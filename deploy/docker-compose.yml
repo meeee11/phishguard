@@ -1,0 +1,104 @@
+# Production-ish deployment for the fishtool console.
+#
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# The defaults below trade a little convenience for a much smaller blast
+# radius than `docker run` gives you. Read the comments before changing them —
+# a few are load-bearing.
+
+services:
+  fishtool:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      # Swap to `runtime-slim` to ship without the MinGW C++ cross-compiler.
+      # The in-app EXE builder shells out to it, so payloads then have to be
+      # built elsewhere (or not at all) — in exchange the container carries no
+      # compiler, which is the largest attack surface in the default image.
+      # target: runtime-slim
+    image: fishtool:local
+    container_name: fishtool
+    restart: unless-stopped
+    ports:
+      # Admin console. Either terminate TLS in front of it (see note 2
+      # below) or give the container its own certificate via -tls-cert /
+      # -tls-key and publish 8443 instead — the console speaks HTTPS natively
+      # then, and the session cookie's Secure flag follows automatically.
+      - "8080:8080"
+      # Shared virtual-host listeners for domain-mode landing pages, bound on
+      # first use. Comment out if you only use port-mode sites.
+      - "80:80"
+      - "443:443"
+      # Port-mode sites and beacon listeners use whatever ports their records
+      # say; publish each one you actually use, e.g. "8443:8443".
+    volumes:
+      # Every piece of runtime state lives here: the SQLite database, uploaded
+      # attachments, site assets, issued certificates, evidence, the master key
+      # and the admin path. Back it up — see docs/backup-restore.md.
+      - fishtool-data:/data
+    environment:
+      # The image has no $HOME for the unprivileged user and the root filesystem
+      # is read-only, so point anything that writes to a scratch dir at the
+      # tmpfs below (the build pipeline creates its temp dirs there).
+      HOME: /tmp
+      TMPDIR: /tmp
+    # The root filesystem is immutable: nothing the app writes lives outside
+    # /data and /tmp. That neutralises a whole class of "planted a file"
+    # persistence and makes the running container differ from its image only in
+    # /data.
+    read_only: true
+    tmpfs:
+      # size must cover concurrent EXE builds (a per-target build writes a
+      # source file, the MinGW output and step intermediates).
+      - /tmp:size=1g,mode=1777
+    # Nothing here needs to escalate, and the binary only binds ports.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      # Keeps the :80/:443 vhost listeners working as the non-root user on
+      # Docker versions that do not set net.ipv4.ip_unprivileged_port_start=0.
+      - NET_BIND_SERVICE
+    # Bound the damage from a runaway build: MinGW compiling a pathological
+    # template is the realistic way this container eats a host.
+    mem_limit: 4g
+    cpus: 4
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  fishtool-data:
+
+# Two operational constraints worth knowing:
+#
+# 1. SQLite is single-writer and schema initialization/verification runs at
+#    startup with no cross-process lock. Do NOT run two containers against the
+#    same /data volume — concurrent startup can race schema initialization.
+#    `docker compose up --scale fishtool=2` is not supported.
+#
+# 2. Put TLS in front (or inside). By default the console speaks plain HTTP,
+#    and the admin session cookie is issued without the Secure flag unless the
+#    request arrives over HTTPS or carries `X-Forwarded-Proto: https`. Two ways
+#    to fix that:
+#
+#    a) A proxy that terminates TLS and sets that header; also pass the proxy
+#       address as -trusted-proxies so client IPs stay meaningful in the audit
+#       log and in rate limiting:
+#
+#         command: ["-addr", "0.0.0.0:8080", "-data-dir", "/data",
+#                   "-trusted-proxies", "172.17.0.1"]
+#
+#    b) Native TLS — mount the certificate pair and publish the HTTPS port
+#       (mind the read-only root: mount under /data or another volume):
+#
+#         volumes:
+#           - fishtool-data:/data
+#           - ./console.crt:/data/console.crt:ro
+#           - ./console.key:/data/console.key:ro
+#         command: ["-addr", "0.0.0.0:8443", "-data-dir", "/data",
+#                   "-tls-cert", "/data/console.crt", "-tls-key", "/data/console.key"]
+#         # and publish "8443:8443" instead of 8080.

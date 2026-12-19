@@ -1,0 +1,4 @@
+Hello {{.DisplayName}},
+
+QR code test email fixture ({{.OrgName}}).
+Fallback URL: {{.ClickURL}}

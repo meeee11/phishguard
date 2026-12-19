@@ -1,0 +1,253 @@
+package mcp
+
+import (
+	"fmt"
+	"strings"
+)
+
+type resourceInfo struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	MimeType    string `json:"mimeType"`
+}
+
+type resourceContent struct {
+	URI      string `json:"uri"`
+	MimeType string `json:"mimeType"`
+	Text     string `json:"text"`
+}
+
+type promptArg struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Required    bool   `json:"required,omitempty"`
+}
+
+type promptInfo struct {
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Arguments   []promptArg `json:"arguments,omitempty"`
+}
+
+type promptMessage struct {
+	Role    string      `json:"role"`
+	Content textContent `json:"content"`
+}
+
+type builtinResource struct {
+	info resourceInfo
+	text string
+}
+
+var builtinResources = []builtinResource{
+	{
+		info: resourceInfo{
+			URI:         "phishguard://guides/drill-sop",
+			Name:        "Drill Preparation & Safety SOP",
+			Description: "Authoritative step-by-step SOP, safety gates, public_url rules, and common pitfalls for preparing and analyzing drills.",
+			MimeType:    "text/markdown",
+		},
+		text: `# PHISHGUARD Drill SOP (MCP Quick Reference)
+
+## 1. Safety & Governance Gates
+- Only authorized internal security-awareness drills are permitted.
+- Destructive tools require confirm=true; check *_deletion_impact first when available.
+- Sending switch (allow_sending, default false): when off, campaigns_start, campaigns_test_send, campaigns_resend, campaigns_retry_failed, real-send smtp_accounts_test/smtp_pools_test, and schedule edits on already-armed (scheduled/running) campaigns are blocked. Creating or editing draft schedules and validate_only=true SMTP probes are allowed.
+- Mask sensitive captured fields (passwords/OTPs/tokens) when summarizing campaigns_form_submissions unless explicitly asked otherwise.
+
+## 2. Standard Workflow (Minimal Tool Calls)
+1. **Inventory**: Call drill_overview first (1 call replaces readiness + ops + mcp settings + asset listing). Reuse existing healthy SMTP/sites/templates/scenarios whenever possible.
+2. **Audience**: Prefer audience_prepare_roster (1 call atomically upserts people with auto-created org_path placements, creates/appends the roster version, and publishes it). Passing the returned roster_version_id to campaigns_create automatically enrolls all members.
+3. **Scenario & Template (Fast Paths First)**:
+   - Prefer kits_list -> kits_instantiate for ready-made bundles, scenarios_create_from_blueprint for templates, or scenarios_ai_generate for one-shot AI scenario generation.
+   - After manual edits, always run scenarios_validate and optionally dry-run with scenarios_sandbox_render before serving.
+4. **Landing Site**:
+   - Port mode: default bind_addr="0.0.0.0" (use 127.0.0.1 only for local-only tests). Always set a reachable public_url.
+   - Check local port availability with check_port, start with sites_start, dry-run routing/policy with sites_simulate, and verify reachability with sites_probe_url + sites_preview_link.
+5. **Campaign Assembly**:
+   - Create draft with campaigns_create -> run campaigns_precheck (fix all blocking=true issues).
+   - Default stop point: deliver a precheck-passing ready draft. Only call campaigns_test_send or campaigns_start if explicitly instructed and allow_sending=true.
+6. **Monitoring & Debrief**:
+   - Use campaign_summary for live progress (config + precheck + funnel + jobs in 1 call) and campaign_debrief for post-drill debriefs (1 call for structured JSON report + auto-masked form submissions). Drill further with campaigns_war_room, campaigns_report_json, campaigns_logs, and drop_events_list as needed.
+
+## 3. Universal API Contracts
+- Pagination: page is 1-based; page_size max is 100. Loop pages while page * page_size < total.
+- Partial PUT (*_update): omit unchanged fields; pass "" to clear; never pass explicit null.
+- Idempotency: pass a fresh unique command_id on mutating calls; reuse the same command_id only when retrying identical arguments.
+- Optimistic locking: pass the resource's updated_at (UTC ms integer) as expected_revision when updating shared records.
+- Errors: RFC 9457 problem JSON — branch on key and fields rather than prose.
+`,
+	},
+	{
+		info: resourceInfo{
+			URI:         "phishguard://guides/template-variables",
+			Name:        "Email Template Variables & Rules",
+			Description: "Authoritative whitelist of Go template placeholders, QR code rules, and anti-patterns enforced by backend validation.",
+			MimeType:    "text/markdown",
+		},
+		text: `# PHISHGUARD Email Template Contract
+
+## Whitelisted Placeholders (Case-Sensitive)
+- {{.DisplayName}} — recipient display name (falls back to mailbox local part)
+- {{.Email}} — recipient email address
+- {{.OrgName}} — campaign organization name
+- {{.CampaignName}} — campaign name
+- {{.ClickURL}} — primary tracked click URL (auto-adapts to site custom click prefix; preferred)
+- {{.ClickURL_<Label>}} — labeled tracked click URL (must declare <Label> in comma-separated link_labels)
+- {{.TrackingBaseURL}} / {{.ClickToken}} / {{.ClickToken_<Label>}} — low-level components ({{.TrackingBaseURL}}/r/{{.ClickToken}})
+- {{.QRCode}} — inline <img src="cid:..." /> tracked QR tag (HTML body only; scans record qr_scanned)
+- {{.QRCodeURL}} — raw cid:... URL for custom <img> styling
+- {{.QRCode_<Label>}} / {{.QRCodeURL_<Label>}} — labeled tracked QR codes (declare <Label> in link_labels)
+- {{.OpenToken}} — open-tracking token (rarely needed manually)
+
+## Hard Rules
+1. NEVER hand-write {{.TrackingPixel}} — the mailer auto-injects the 1x1 open pixel when track_pixel=1.
+2. NEVER hardcode IP/host URLs in email bodies — always use {{.ClickURL}} or {{.TrackingBaseURL}}/r/{{.ClickToken}}.
+3. NEVER invent undefined placeholders (e.g. {{.Name}}, {{display_name}}, {{.URL}}) — backend rejects with 422.
+4. Valid template status enum: active | draft | archived (never inactive).
+5. When using {{.QRCode}}, ensure the bound site's public_url is reachable by mobile devices (not 127.0.0.1) and len(public_url) + 36 <= 213 bytes.
+6. Run templates_spam_check before finalizing to catch spam triggers and missing text_body.
+`,
+	},
+	{
+		info: resourceInfo{
+			URI:         "phishguard://guides/scenario-schema",
+			Name:        "Scenario Authoring Schema & Enums",
+			Description: "Authoritative enums, HTML capture rules, priority ordering, and JSON condition/action formats for scenarios.",
+			MimeType:    "text/markdown",
+		},
+		text: `# PHISHGUARD Scenario Authoring Reference
+
+## Enums
+- access_policy: visited_or_current (recommended default) | current_only | open
+- status: active | draft | archived
+- page_type: form | static | redirect | delay | external | proxy
+- track_behaviors (JSON array or string): subset of focus, blur, input, heartbeat, page_leave, link_click, download, button_click
+- trigger_type: form_submit | button_click | auto_timer | page_load
+- action_type: navigate | redirect | landing | alert | feedback | webhook | end_flow | pipeline
+
+## Critical Rules
+1. **Priority order**: HIGHER integer runs FIRST (e.g. conditional retry rule priority=20, unconditional fallback priority=10).
+2. **Form capture**: Every input to capture MUST have a name attribute. Use distinct field names across multi-page forms (e.g. username/password on /login, otp_code on /mfa) so per-target tables show all steps cleanly.
+3. **No custom submit JS**: Do NOT write fetch/XHR submit handlers or hardcode /flow/{token}/submit. Standard <form method="post"> is intercepted automatically by the runtime script.
+4. **Button navigation**: Add data-flow-navigate="/target-path" on elements and pair with a button_click transition.
+5. **JSON fields**: config_json, track_behaviors, trigger_config, conditions_json, and action_config accept either native JSON objects/arrays OR serialized JSON strings.
+6. **Common action_config shapes**:
+   - navigate / landing / end_flow: {"path": "/next-page"}
+   - redirect: {"url": "https://example.com"}
+   - feedback / alert: {"message": "Invalid credentials, please try again", "feedback_mode": "inline"}
+   - pipeline: {"steps": [{"action_type": "feedback", "action_config": {...}}, {"action_type": "navigate", "action_config": {"path": "/mfa"}}]}
+7. **Common conditions_json shapes**:
+   - {"logic": "and", "rules": [{"field": "$flow.page_submit_count", "op": "eq", "value": "1"}]}
+   - {"field": "otp_code", "op": "regex", "value": "^[0-9]{6}$"}
+8. **Always validate**: Set entry_page_id via scenarios_update, run scenarios_validate (zero errors), and dry-run with scenarios_sandbox_render.
+`,
+	},
+}
+
+var builtinPrompts = []promptInfo{
+	{
+		Name:        "prepare_phishing_drill",
+		Description: "Guided end-to-end phishing drill preparation workflow (inventory -> scenario/template -> site -> precheck-ready draft).",
+		Arguments: []promptArg{
+			{Name: "theme", Description: "Drill theme or pretext (e.g. 'IT SSO password expiry', 'HR annual benefits review')", Required: true},
+			{Name: "audience", Description: "Target department, roster name, or list of email addresses", Required: false},
+			{Name: "channel", Description: "Delivery channel: link | qr | multi_link | attachment (default link)", Required: false},
+		},
+	},
+	{
+		Name:        "analyze_campaign_results",
+		Description: "Executive & tactical post-drill analysis covering funnel, department risk, form captures (masked), and drop reasons.",
+		Arguments: []promptArg{
+			{Name: "campaign_id", Description: "Target campaign ID to analyze", Required: true},
+		},
+	},
+	{
+		Name:        "troubleshoot_delivery",
+		Description: "Diagnose why drill emails failed, bounced, or were dropped/filtered.",
+		Arguments: []promptArg{
+			{Name: "campaign_id", Description: "Optional campaign ID to inspect", Required: false},
+		},
+	},
+}
+
+func listResources() []resourceInfo {
+	out := make([]resourceInfo, len(builtinResources))
+	for i, r := range builtinResources {
+		out[i] = r.info
+	}
+	return out
+}
+
+func readResource(uri string) (resourceContent, bool) {
+	for _, r := range builtinResources {
+		if r.info.URI == uri {
+			return resourceContent{URI: r.info.URI, MimeType: r.info.MimeType, Text: r.text}, true
+		}
+	}
+	return resourceContent{}, false
+}
+
+func listPrompts() []promptInfo {
+	out := make([]promptInfo, len(builtinPrompts))
+	copy(out, builtinPrompts)
+	return out
+}
+
+func getPrompt(name string, args map[string]string) (string, []promptMessage, bool) {
+	switch name {
+	case "prepare_phishing_drill":
+		theme := strings.TrimSpace(args["theme"])
+		if theme == "" {
+			theme = "internal IT security verification"
+		}
+		audience := strings.TrimSpace(args["audience"])
+		if audience == "" {
+			audience = "(inspect existing rosters/org units and ask the operator if unclear)"
+		}
+		channel := strings.TrimSpace(args["channel"])
+		if channel == "" {
+			channel = "link"
+		}
+		text := fmt.Sprintf(`Prepare an authorized PHISHGUARD security-awareness phishing drill with minimal unnecessary calls:
+- Theme: %s
+- Audience: %s
+- Channel: %s
+
+Execution steps:
+1. Call drill_overview first to inspect readiness, allow_sending status, and existing reusable SMTP/sites/templates/scenarios/rosters.
+2. Prepare new targets in one step via audience_prepare_roster (or reuse an existing published roster_version_id from drill_overview).
+3. Check phishguard://guides/template-variables and phishguard://guides/scenario-schema if creating custom content.
+4. Prefer kits_list -> kits_instantiate, scenarios_create_from_blueprint, or scenarios_ai_generate over building pages one by one.
+5. Validate the scenario with scenarios_validate and dry-run key steps with scenarios_sandbox_render; verify email deliverability with templates_spam_check.
+6. Bind/start the landing site (check_port if creating a new port-mode site; ensure public_url is reachable), then verify with sites_simulate and sites_probe_url.
+7. Create the campaign draft via campaigns_create, run campaigns_precheck, and fix any blocking issues.
+8. Stop at a precheck-passing ready draft and present a concise summary of all asset IDs, URLs, and precheck findings before sending anything.`, theme, audience, channel)
+		return "Prepare a precheck-ready phishing drill draft", []promptMessage{{Role: "user", Content: textContent{Type: "text", Text: text}}}, true
+
+	case "analyze_campaign_results":
+		cid := strings.TrimSpace(args["campaign_id"])
+		text := fmt.Sprintf(`Analyze PHISHGUARD campaign %q and produce a structured security-awareness debrief:
+1. Call campaign_debrief(campaign_id=%q) for the structured JSON report (funnel, org-unit risk, link hotspots, daily trend, drop reasons, previous-drill comparison) plus auto-masked form submissions.
+2. Call campaign_summary(campaign_id=%q) and campaigns_war_room(campaign_id=%q) if live send jobs, waves, or geo/device breakdowns are needed.
+3. Check drop_events_list(campaign_id=%q) to inspect individual scanner-filtered or blocked events if drop counts are elevated.
+4. Deliver: (a) executive funnel KPIs, (b) highest-risk departments & recurring patterns, (c) delivery/filtering anomalies, and (d) concrete remediation recommendations. Keep captured credentials masked unless explicitly asked otherwise.`, cid, cid, cid, cid, cid)
+		return "Analyze phishing drill outcomes and risk hotspots", []promptMessage{{Role: "user", Content: textContent{Type: "text", Text: text}}}, true
+
+	case "troubleshoot_delivery":
+		cid := strings.TrimSpace(args["campaign_id"])
+		scope := "the platform's SMTP and delivery pipeline"
+		if cid != "" {
+			scope = fmt.Sprintf("campaign %q", cid)
+		}
+		text := fmt.Sprintf(`Diagnose email delivery and tracking issues for %s:
+1. Check campaigns_precheck and campaigns_logs (if campaign_id is provided) to identify exact SMTP errors or skipped targets.
+2. Check smtp_accounts_list, run smtp_accounts_test with validate_only=true, and run smtp_accounts_dns_check for MX/SPF/DMARC/DKIM issues.
+3. Check settings_bounces_list and drop_events_list for hard-bounce suppressions, blocked emails, or scanner filters.
+4. Check settings_connectivity_get if private/loopback targets are failing.
+5. Summarize root causes with exact RFC 9457 error keys and concrete fixes.`, scope)
+		return "Troubleshoot phishing drill delivery and tracking issues", []promptMessage{{Role: "user", Content: textContent{Type: "text", Text: text}}}, true
+	}
+	return "", nil, false
+}

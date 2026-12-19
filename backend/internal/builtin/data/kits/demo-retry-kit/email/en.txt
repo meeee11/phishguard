@@ -1,0 +1,7 @@
+Hello {{.DisplayName}},
+
+This is a neutral test email for drill pipeline verification ({{.OrgName}}).
+Open the demo verification flow here:
+{{.ClickURL}}
+
+Campaign: {{.CampaignName}}

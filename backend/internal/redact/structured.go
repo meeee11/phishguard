@@ -1,0 +1,273 @@
+package redact
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+var (
+	bearerRE   = regexp.MustCompile(`(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{6,})`)
+	jwtRE      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b`)
+	kvRE       = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.\-]{1,64})(\s*[=:]\s*)([^&\r\n;,"'<>]{1,512})`)
+	jsonPairRE = regexp.MustCompile(`(?i)"([^"\\\r\n]{1,64})"\s*:\s*"((?:\\.|[^"\\\r\n]){1,512})"`)
+	xmlTagRE   = regexp.MustCompile(`(?i)<([A-Za-z0-9_:-]{1,64})(?:\s[^>]*)?>([^<\r\n]{1,512})</([A-Za-z0-9_:-]{1,64})>`)
+)
+
+// Options controls structured payload and inline secret redaction.
+type Options struct {
+	ExactKey  string   // Additional exact key to treat as sensitive (e.g. callback token param)
+	ExtraKeys []string // Operator-configured extra sensitive key names/substrings
+	Strict    bool     // When true, all secrets use Placeholder ("[REDACTED:len=N]") instead of MaskValue
+}
+
+// ScrubInline redacts Bearer tokens, JWTs, sensitive JSON string pairs, XML tags,
+// and plain key=value / key:value pairs inside unstructured text.
+func ScrubInline(raw, scope string, opts Options, redactedSet map[string]bool) string {
+	if raw == "" {
+		return raw
+	}
+	mark := func(key string) {
+		if redactedSet != nil {
+			redactedSet[key] = true
+		}
+	}
+	out := bearerRE.ReplaceAllStringFunc(raw, func(m string) string {
+		parts := bearerRE.FindStringSubmatch(m)
+		if len(parts) == 3 {
+			mark(scope + ":bearer")
+			return parts[1] + MaskSecret("bearer", parts[2], opts.Strict)
+		}
+		return m
+	})
+	out = jwtRE.ReplaceAllStringFunc(out, func(m string) string {
+		mark(scope + ":jwt")
+		return MaskSecret("jwt", m, opts.Strict)
+	})
+	out = jsonPairRE.ReplaceAllStringFunc(out, func(m string) string {
+		parts := jsonPairRE.FindStringSubmatch(m)
+		if len(parts) == 3 && IsCallbackSensitiveKey(parts[1], opts.ExactKey, opts.ExtraKeys) {
+			mark(scope + ":" + strings.ToLower(parts[1]))
+			return fmt.Sprintf("%q:%q", parts[1], MaskSecret(parts[1], parts[2], opts.Strict))
+		}
+		return m
+	})
+	out = xmlTagRE.ReplaceAllStringFunc(out, func(m string) string {
+		parts := xmlTagRE.FindStringSubmatch(m)
+		if len(parts) == 4 && strings.EqualFold(parts[1], parts[3]) && IsCallbackSensitiveKey(parts[1], opts.ExactKey, opts.ExtraKeys) {
+			mark(scope + ":" + strings.ToLower(parts[1]))
+			return "<" + parts[1] + ">" + MaskSecret(parts[1], parts[2], opts.Strict) + "</" + parts[3] + ">"
+		}
+		return m
+	})
+	out = kvRE.ReplaceAllStringFunc(out, func(m string) string {
+		parts := kvRE.FindStringSubmatch(m)
+		if len(parts) == 4 && IsCallbackSensitiveKey(parts[1], opts.ExactKey, opts.ExtraKeys) {
+			mark(scope + ":" + strings.ToLower(parts[1]))
+			return parts[1] + parts[2] + MaskSecret(parts[1], parts[3], opts.Strict)
+		}
+		return m
+	})
+	return out
+}
+
+// ScrubReferer removes credentials from URL userinfo, redacts sensitive query
+// parameters, and scrubs inline Bearer/JWT/KV tokens from an HTTP Referer value.
+func ScrubReferer(raw string, opts Options, redactedSet map[string]bool) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ScrubInline(raw, "referer", opts, redactedSet)
+	}
+	if u.User != nil {
+		u.User = url.User("REDACTED")
+		if redactedSet != nil {
+			redactedSet["referer:userinfo"] = true
+		}
+	}
+	if u.RawQuery != "" {
+		q := u.Query()
+		changed := false
+		for k, vals := range q {
+			if IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys) {
+				for i, v := range vals {
+					if v != "" {
+						vals[i] = MaskSecret(k, v, opts.Strict)
+						changed = true
+						if redactedSet != nil {
+							redactedSet["referer:"+k] = true
+						}
+					}
+				}
+				q[k] = vals
+			}
+		}
+		if changed {
+			u.RawQuery = q.Encode()
+		}
+	}
+	return ScrubInline(u.String(), "referer", opts, redactedSet)
+}
+
+// RedactQueryValues redacts sensitive query parameters and scrubs inline secrets
+// inside non-sensitive values, returning a JSON-ready map.
+func RedactQueryValues(query url.Values, opts Options, redactedSet map[string]bool) map[string]any {
+	out := make(map[string]any, len(query))
+	for k, vals := range query {
+		sens := IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys)
+		maskFn := func(v string) string {
+			if sens && v != "" {
+				if redactedSet != nil {
+					redactedSet[k] = true
+				}
+				return MaskSecret(k, v, opts.Strict)
+			}
+			return ScrubInline(v, "query", opts, redactedSet)
+		}
+		if len(vals) == 1 {
+			out[k] = maskFn(vals[0])
+		} else {
+			arr := make([]string, len(vals))
+			for i, v := range vals {
+				arr[i] = maskFn(v)
+			}
+			out[k] = arr
+		}
+	}
+	return out
+}
+
+// RedactJSONValue recursively walks parsed JSON objects, arrays, and string leaves
+// to redact sensitive keys and inline secrets.
+func RedactJSONValue(v any, opts Options, redactedSet map[string]bool) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys) {
+				switch sv := val.(type) {
+				case string:
+					if sv != "" {
+						out[k] = MaskSecret(k, sv, opts.Strict)
+						if redactedSet != nil {
+							redactedSet["body:"+k] = true
+						}
+					} else {
+						out[k] = ""
+					}
+				case nil:
+					out[k] = nil
+				default:
+					b, _ := json.Marshal(sv)
+					out[k] = MaskSecret(k, string(b), opts.Strict)
+					if redactedSet != nil {
+						redactedSet["body:"+k] = true
+					}
+				}
+			} else {
+				out[k] = RedactJSONValue(val, opts, redactedSet)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, elem := range x {
+			out[i] = RedactJSONValue(elem, opts, redactedSet)
+		}
+		return out
+	case string:
+		return ScrubInline(x, "body", opts, redactedSet)
+	default:
+		return v
+	}
+}
+
+// RedactBody parses and redacts JSON, x-www-form-urlencoded, multipart/form-data,
+// XML, and plain-text request bodies.
+func RedactBody(raw, contentType string, opts Options, redactedSet map[string]bool) string {
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	trimmed := strings.TrimSpace(raw)
+	if strings.Contains(ct, "json") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var parsed any
+		if json.Unmarshal([]byte(trimmed), &parsed) == nil {
+			redacted := RedactJSONValue(parsed, opts, redactedSet)
+			if b, err := json.Marshal(redacted); err == nil {
+				return string(b)
+			}
+		}
+	}
+	if strings.Contains(ct, "application/x-www-form-urlencoded") {
+		if vals, err := url.ParseQuery(trimmed); err == nil && len(vals) > 0 {
+			out := make(map[string]any, len(vals))
+			for k, list := range vals {
+				sens := IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys)
+				maskFn := func(v string) string {
+					if sens && v != "" {
+						if redactedSet != nil {
+							redactedSet["body:"+k] = true
+						}
+						return MaskSecret(k, v, opts.Strict)
+					}
+					return ScrubInline(v, "body", opts, redactedSet)
+				}
+				if len(list) == 1 {
+					out[k] = maskFn(list[0])
+				} else {
+					arr := make([]string, len(list))
+					for i, v := range list {
+						arr[i] = maskFn(v)
+					}
+					out[k] = arr
+				}
+			}
+			if b, err := json.Marshal(out); err == nil {
+				return string(b)
+			}
+		}
+	}
+	if strings.Contains(ct, "multipart/form-data") {
+		if _, params, err := mime.ParseMediaType(contentType); err == nil && params["boundary"] != "" {
+			mr := multipart.NewReader(strings.NewReader(raw), params["boundary"])
+			out := make(map[string]any)
+			for i := 0; i < 64; i++ {
+				part, perr := mr.NextPart()
+				if perr != nil {
+					break
+				}
+				name := strings.TrimSpace(part.FormName())
+				valBytes, _ := io.ReadAll(io.LimitReader(part, 8192))
+				_ = part.Close()
+				if name == "" {
+					continue
+				}
+				if fn := part.FileName(); fn != "" {
+					out[name] = fmt.Sprintf("[file:%s (%d bytes)]", fn, len(valBytes))
+					continue
+				}
+				v := string(valBytes)
+				if IsCallbackSensitiveKey(name, opts.ExactKey, opts.ExtraKeys) && v != "" {
+					if redactedSet != nil {
+						redactedSet["body:"+name] = true
+					}
+					out[name] = MaskSecret(name, v, opts.Strict)
+				} else {
+					out[name] = ScrubInline(v, "body", opts, redactedSet)
+				}
+			}
+			if len(out) > 0 {
+				if b, err := json.Marshal(out); err == nil {
+					return string(b)
+				}
+			}
+		}
+	}
+	return ScrubInline(raw, "body", opts, redactedSet)
+}

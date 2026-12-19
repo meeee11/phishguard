@@ -1,0 +1,20 @@
+{
+  "id": "demo-multistep-kit",
+  "order": 20,
+  "name": {
+    "zh": "多步动作链测试套装",
+    "en": "Multi-Step Pipeline Demo Kit"
+  },
+  "description": {
+    "zh": "中性测试样板：演示跨字段校验（$input.email 匹配 $target.email）、两步表单衔接、动作链 set_var 写入变量与完成页回显。",
+    "en": "Neutral test fixture demonstrating cross-field email matching, two-step form chaining, and pipeline set_var state rendering."
+  },
+  "category": "workflow",
+  "channel": "link",
+  "difficulty": "medium",
+  "accent_color": "#4f46e5",
+  "tags": ["demo", "multi-step", "pipeline"],
+  "highlights": ["cross_neq", "pipeline", "set_var"],
+  "has_email": true,
+  "has_scenario": true
+}

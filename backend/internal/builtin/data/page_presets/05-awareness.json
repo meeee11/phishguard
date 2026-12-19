@@ -1,0 +1,11 @@
+{
+  "id": "demo-awareness-card",
+  "order": 50,
+  "name": { "zh": "安全意识宣教完成页", "en": "Security Awareness Notice" },
+  "description": { "zh": "三点安全核对清单完成页，适合作为场景的 completion_path 终点页。", "en": "Clean completion page with three safety reminders for your scenario completion_path." },
+  "category": "awareness",
+  "page_type": "static",
+  "default_path": "/education",
+  "config_json": "{}",
+  "html_base": "awareness_card"
+}

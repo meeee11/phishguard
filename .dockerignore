@@ -1,0 +1,75 @@
+# Build context for deploy/Dockerfile is the repository root (`context: ..`
+# in docker-compose.yml), so without this file every `docker build` ships the
+# whole working tree to the daemon — including the data directory that holds
+# master.key and beacon_rsa.pem. Those bytes then sit in the daemon's context
+# cache (and in the build history of a remote builder) even though no COPY
+# line ever puts them in an image.
+#
+# Two classes below, and the second is not just about size:
+#
+#   1. Secrets and local state that must never leave the machine.
+#   2. Trees the Dockerfile builds *inside* the image. `COPY frontend/ ./` runs
+#      after `RUN npm ci`, so a host-side frontend/node_modules gets copied
+#      over the freshly installed one — on Windows/macOS that replaces the
+#      Linux native binaries (esbuild, rollup) with the host's and the build
+#      dies at `npm run build:embed`.
+#
+# Matching is against the context-relative path (Go filepath.Match semantics,
+# anchored at the root), so nested trees need an explicit `**/` prefix — a
+# bare `node_modules` would only cover the top-level one.
+
+# ── 1. Secrets, runtime state, local scratch ──────────────────────────────
+# The data dir carries the master encryption key, the beacon RSA keypair, the
+# SQLite database and logs. Same rules as .gitignore, for the same reason.
+data/
+data-*/
+backend/data*/
+backend/dist/
+cookies.txt
+.env
+.env.*
+!.env.example
+*.log
+
+# VCS metadata: history can contain secrets that were committed and later
+# removed, and it is the largest single item in the context.
+.git
+.gitignore
+
+# Agent / editor session state, local UI/e2e runtime state, design references.
+.zcode
+.agents
+.claude
+.vscode
+.idea
+.ui-test-data/
+.playwright-cli/
+output/
+参考/
+
+# ── 2. Trees the Dockerfile builds inside the image ──────────────────────
+# node_modules is the load-bearing one (see the note above).
+**/node_modules
+frontend/.vite/
+frontend/.vite-dev.*.log
+frontend/dist/
+backend/internal/frontend/frontend_dist/
+backend/e2e_pp_steps.py
+docs/
+CHANGELOG.md
+
+# Go caches and local binaries — the image compiles its own.
+.gocache/
+**/.gocache/
+.gomodcache/
+**/.gomodcache/
+.tmp/
+backend/.tmp/
+**/bin/
+dist/
+dist-stats.html
+*.exe
+*.test
+*.out
+coverage.txt
+coverage.html

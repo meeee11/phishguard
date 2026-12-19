@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{{.page.Title}}</title></head>
+<body>
+  <main class="card">
+    <h2 style="margin:0 0 8px">HTTP 实时校验测试页</h2>
+    <p style="margin:0 0 16px;font-size:13px;color:#64748b">本场景演示在动作链中调用白名单决策接口，请先在场景设置中替换为您的测试校验服务地址。</p>
+    <form method="POST">
+      <div class="field">
+        <label>测试邮箱</label>
+        <input name="email" type="email" value="{{.target.Email}}" required />
+      </div>
+      <div data-flow-error class="err"></div>
+      <button type="submit" class="btn">触发实时校验</button>
+    </form>
+  </main>
+</body>
+</html>

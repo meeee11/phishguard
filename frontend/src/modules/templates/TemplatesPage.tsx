@@ -1,0 +1,364 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import {
+  BookOpen, Copy, Download, Eye, FileJson, FileText, Mail, Monitor,
+  Moon, PackagePlus, Pencil, Plus, Smartphone, Sun, Trash2, Upload,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { getErrorMessage, triggerBlobDownload } from '@/api/client';
+import {
+  batchDeleteEmailTemplates, cloneEmailTemplate, deleteEmailTemplate,
+  exportEmailTemplate, importEmailTemplates, listEmailTemplates, updateEmailTemplate,
+} from '@/api/content';
+import type { EmailTemplate, PaginatedResponse } from '@/api/generated';
+import { queryKeys } from '@/api/queryKeys';
+import {
+  Badge, Button, DataSurface, DataTable, EmptyState, Modal, PageContainer, PageHeader,
+  Pagination, SearchInput, Segmented, SelectionBar, Switch, useConfirm,
+} from '@/design-system';
+import { useT } from '@/i18n';
+import { downloadCsv } from '@/lib/csv';
+import { formatDateTime } from '@/lib/format';
+import { useBatchAction } from '@/lib/useBatchAction';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { usePageSize } from '@/lib/usePageSize';
+import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
+import type { EmailBlueprint } from './TemplateBlueprintsModal';
+import { renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl } from './templatePreviewUtils';
+
+const TemplateBlueprintsModal = lazy(() => import('./TemplateBlueprintsModal').then(m => ({ default: m.TemplateBlueprintsModal })));
+const TemplateEditorSheet = lazy(() => import('./TemplateEditorSheet').then(m => ({ default: m.TemplateEditorSheet })));
+const TemplateGuideModal = lazy(() => import('./TemplateGuideModal').then(m => ({ default: m.TemplateGuideModal })));
+const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
+
+export function TemplatesPage() {
+  const { t } = useT();
+  const qc = useQueryClient();
+  const { confirm } = useConfirm();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [page, setPage] = useUrlPageParam();
+  const [pageSize, setPageSize] = usePageSize('templates', 20);
+  const [urlQ, setUrlQ] = useUrlSearchParam('q', '');
+  const [search, setSearch] = useState(urlQ);
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const [statusFilter, setStatusFilter] = useUrlSearchParam('status', '');
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editing, setEditing] = useState<EmailTemplate | null>(null);
+  const [seedBlueprint, setSeedBlueprint] = useState<{ blueprint: EmailBlueprint; title: string } | null>(null);
+  const [blueprintsOpen, setBlueprintsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [saveKitTarget, setSaveKitTarget] = useState<EmailTemplate | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<EmailTemplate | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [darkPreview, setDarkPreview] = useState(false);
+
+  const openEditor = (tpl: EmailTemplate | null, seed: { blueprint: EmailBlueprint; title: string } | null = null) => {
+    setEditing(tpl); setSeedBlueprint(seed); setSheetOpen(true);
+  };
+  const invalidateTemplates = () => void qc.invalidateQueries({ queryKey: queryKeys.templates.all });
+
+  const batchDelete = useBatchAction({
+    execute: batchDeleteEmailTemplates,
+    onDone: () => { setSelectedIds([]); invalidateTemplates(); },
+  });
+
+  useEffect(() => { setSelectedIds(prev => (prev.length === 0 ? prev : [])); }, [page, pageSize, debouncedSearch, statusFilter, sorting]);
+  useEffect(() => { setSearch(urlQ); }, [urlQ]);
+  useEffect(() => { if (debouncedSearch !== urlQ) setUrlQ(debouncedSearch); }, [debouncedSearch, urlQ, setUrlQ]);
+  useEffect(() => {
+    if (searchParams.get('new') === '1' || searchParams.get('create') === '1') {
+      openEditor(null);
+      const next = new URLSearchParams(searchParams);
+      next.delete('new'); next.delete('create');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const sampleQrDataUrl = useSampleQrDataUrl(Boolean(previewTarget?.html_body?.includes('{{.QRCode')));
+
+  const activeSort = sorting[0];
+  const listQuery = useQuery({
+    queryKey: queryKeys.templates.list(page, pageSize, debouncedSearch, statusFilter, activeSort?.id, activeSort?.desc),
+    queryFn: () => listEmailTemplates(page, pageSize, {
+      q: debouncedSearch, status: statusFilter, sortBy: activeSort?.id,
+      sortDir: activeSort ? (activeSort.desc ? 'desc' : 'asc') : '',
+    }),
+    placeholderData: prev => prev,
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: (tpl: EmailTemplate) => updateEmailTemplate(tpl.id, { status: tpl.status === 'active' ? 'draft' : 'active' }),
+    onMutate: async tpl => {
+      await qc.cancelQueries({ queryKey: queryKeys.templates.all });
+      const prevLists = qc.getQueriesData<PaginatedResponse<EmailTemplate>>({ queryKey: queryKeys.templates.all });
+      const nextStatus = tpl.status === 'active' ? 'draft' : 'active';
+      qc.setQueriesData<PaginatedResponse<EmailTemplate>>({ queryKey: queryKeys.templates.all }, old =>
+        old && Array.isArray(old.data)
+          ? { ...old, data: old.data.map(item => (item.id === tpl.id ? { ...item, status: nextStatus } : item)) }
+          : old,
+      );
+      return { prevLists };
+    },
+    onError: (err, _tpl, ctx) => {
+      for (const [key, data] of ctx?.prevLists ?? []) qc.setQueryData(key, data);
+      toast.error(getErrorMessage(err));
+    },
+    onSettled: invalidateTemplates,
+  });
+
+  const cloneMutation = useMutation({
+    mutationFn: (id: string) => cloneEmailTemplate(id),
+    onSuccess: cloned => { toast.success(t('templates.cloned', { name: cloned.name })); invalidateTemplates(); },
+    onError: err => toast.error(getErrorMessage(err)),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: async (file: File) => importEmailTemplates(JSON.parse(await file.text()) as Record<string, unknown>),
+    onSuccess: res => { toast.success(t('templates.imported', { count: res.count })); invalidateTemplates(); },
+    onError: err => toast.error(getErrorMessage(err)),
+  });
+
+  const handleExportJson = async (tpl: EmailTemplate) => {
+    try {
+      const data = await exportEmailTemplate(tpl.id);
+      triggerBlobDownload(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'template'}.json`);
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
+  const statusLabel = (raw?: string) =>
+    raw === 'active' ? t('templates.status.active') : raw === 'archived' ? t('templates.status.archived') : t('templates.status.draft');
+
+  const handleDelete = async (tpl: EmailTemplate) => {
+    if (!(await confirm({ title: t('common.confirmDeleteTitle'), description: t('templates.deleteConfirm', { name: tpl.name }), danger: true }))) return;
+    try {
+      await deleteEmailTemplate(tpl.id);
+      toast.success(t('common.deleted'));
+      invalidateTemplates();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
+  const columns = useMemo<ColumnDef<EmailTemplate, unknown>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: t('templates.col.nameSubject'),
+        cell: ({ row: { original: r } }) => (
+          <div className="max-w-[300px] min-w-0 xl:max-w-[380px]">
+            <div className="truncate font-medium text-ink" title={r.name}>{r.name}</div>
+            <div className="mt-0.5 truncate text-xs text-ink-muted" title={r.subject}>{r.subject}</div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: t('templates.col.status'),
+        cell: ({ row: { original: r } }) => (
+          <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+            <Switch
+              checked={r.status === 'active'}
+              disabled={toggleStatusMutation.isPending && toggleStatusMutation.variables?.id === r.id}
+              aria-label={`${r.name} · ${t('templates.col.status')}`}
+              onCheckedChange={() => toggleStatusMutation.mutate(r)}
+            />
+            <Badge size="sm" tone={r.status === 'active' ? 'success' : r.status === 'archived' ? 'neutral' : 'warning'}>{statusLabel(r.status)}</Badge>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'attachment_ids',
+        header: t('templates.col.attachments'),
+        enableSorting: false,
+        cell: ({ row }) => <Badge size="sm" tone="neutral">{t('templates.attachmentCount', { count: (row.original.attachment_ids ?? []).length })}</Badge>,
+      },
+      {
+        accessorKey: 'updated_at',
+        header: t('common.updatedAt'),
+        cell: ({ row }) => <span className="font-mono text-xs whitespace-nowrap text-ink-muted tnum">{formatDateTime(row.original.updated_at)}</span>,
+      },
+      {
+        id: 'actions',
+        header: t('common.actions'),
+        enableSorting: false,
+        cell: ({ row: { original: r } }) => (
+          <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+            {[
+              { title: t('common.preview'), icon: <Eye className="h-3.5 w-3.5" />, onClick: () => setPreviewTarget(r) },
+              { title: t('kits.saveToHub'), icon: <PackagePlus className="h-3.5 w-3.5" />, onClick: () => setSaveKitTarget(r) },
+              { title: t('templates.clone'), icon: <Copy className="h-3.5 w-3.5" />, onClick: () => cloneMutation.mutate(r.id) },
+              { title: t('templates.exportJson'), icon: <FileJson className="h-3.5 w-3.5" />, onClick: () => void handleExportJson(r) },
+              { title: t('common.edit'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => openEditor(r) },
+              { title: t('common.delete'), icon: <Trash2 className="h-3.5 w-3.5 text-danger" />, onClick: () => void handleDelete(r) },
+            ].map(act => (
+              <Button key={act.title} size="iconSm" variant="ghost" onClick={act.onClick} title={act.title} aria-label={act.title}>{act.icon}</Button>
+            ))}
+          </div>
+        ),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t, toggleStatusMutation.isPending, toggleStatusMutation.variables?.id],
+  );
+
+  const isPristineEmpty = !listQuery.isLoading && !listQuery.error && (listQuery.data?.total ?? 0) === 0 && !search.trim() && !statusFilter;
+
+  return (
+    <PageContainer>
+      <PageHeader
+        title={t('templates.title')}
+        description={t('templates.subtitle')}
+        actions={
+          <>
+            <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importMutation.mutate(f); e.target.value = ''; }} />
+            <Button variant="secondary" size="sm" loading={importMutation.isPending} onClick={() => importInputRef.current?.click()}><Upload className="h-3.5 w-3.5" />{t('templates.importJson')}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('templates.guide.btn')}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.blueprints.title')}</Button>
+            <Button variant="primary" size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('templates.new')}</Button>
+          </>
+        }
+      />
+
+      <DataSurface
+        toolbar={
+          isPristineEmpty ? undefined : (
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+              <SearchInput value={search} onChange={setSearch} placeholder={t('templates.searchPlaceholder')} className="w-full sm:w-60" />
+              <Segmented<string> size="sm" value={statusFilter} onChange={setStatusFilter} options={[{ value: '', label: t('common.all') }, { value: 'active', label: t('templates.status.active') }, { value: 'draft', label: t('templates.status.draft') }, { value: 'archived', label: t('templates.status.archived') }]} />
+            </div>
+          )
+        }
+        footer={<Pagination page={page} pageSize={pageSize} total={listQuery.data?.total ?? 0} onPageChange={setPage} onPageSizeChange={setPageSize} />}
+      >
+        <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
+          <Button
+            size="xs"
+            variant="secondary"
+            onClick={() => {
+              const idSet = new Set(selectedIds);
+              const picked = (listQuery.data?.data ?? []).filter(r => idSet.has(r.id));
+              if (!picked.length) return;
+              downloadCsv(
+                'templates_selected.csv',
+                [t('common.name'), t('templates.subject'), t('common.status'), t('common.updatedAt')],
+                picked.map(r => [r.name, r.subject, statusLabel(r.status), formatDateTime(r.updated_at)]),
+              );
+            }}
+          >
+            <Download className="h-3 w-3" />{t('common.exportSelectedCsv')}
+          </Button>
+          <Button
+            size="xs"
+            variant="dangerOutline"
+            loading={batchDelete.pending}
+            onClick={() =>
+              void confirm({
+                title: t('common.batchDeleteConfirmTitle', { count: selectedIds.length }),
+                description: t('common.batchDeleteConfirmDesc'),
+                confirmLabel: t('common.delete'),
+                danger: true,
+              }).then(ok => (ok ? batchDelete.run(selectedIds) : undefined))
+            }
+          >
+            <Trash2 className="h-3 w-3" />{t('common.batchDelete')}
+          </Button>
+        </SelectionBar>
+        <DataTable
+          selectable
+          selectedIds={selectedIds}
+          onSelectionChange={setSelectedIds}
+          data={listQuery.data?.data ?? []}
+          rowKey={r => r.id}
+          loading={listQuery.isLoading}
+          fetching={listQuery.isFetching}
+          error={listQuery.error}
+          onRetry={() => void listQuery.refetch()}
+          manualSorting
+          sorting={sorting}
+          onSortingChange={next => { setSorting(next); setPage(1); }}
+          onRowClick={openEditor}
+          emptyState={
+            search.trim() || statusFilter ? (
+              <EmptyState icon={<Mail className="h-5 w-5" />} title={t('common.noResults')} action={<Button variant="secondary" size="sm" onClick={() => { setSearch(''); setUrlQ(''); setStatusFilter(''); }}>{t('common.resetFilters')}</Button>} />
+            ) : (
+              <EmptyState
+                icon={<Mail className="h-5 w-5" />}
+                title={t('templates.empty')}
+                description={t('templates.emptyDesc')}
+                action={
+                  <>
+                    <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.blueprints.title')}</Button>
+                    <Button variant="primary" size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('templates.new')}</Button>
+                  </>
+                }
+              />
+            )
+          }
+          columns={columns}
+        />
+      </DataSurface>
+
+      <Suspense fallback={null}>
+        {sheetOpen && <TemplateEditorSheet open={sheetOpen} onOpenChange={setSheetOpen} editing={editing} seedBlueprint={seedBlueprint} />}
+        {blueprintsOpen && <TemplateBlueprintsModal open={blueprintsOpen} onOpenChange={setBlueprintsOpen} onApply={(blueprint, title) => openEditor(null, { blueprint, title })} />}
+        {guideOpen && <TemplateGuideModal open={guideOpen} onOpenChange={setGuideOpen} />}
+        {saveKitTarget && (
+          <KitEditorModal open onOpenChange={open => { if (!open) setSaveKitTarget(null); }} initialSource={{ kind: 'email', name: saveKitTarget.name, fromEmailTemplateId: saveKitTarget.id }} />
+        )}
+      </Suspense>
+
+      <Modal
+        open={previewTarget !== null}
+        onOpenChange={open => { if (!open) setPreviewTarget(null); }}
+        title={previewTarget?.name ?? ''}
+        description={previewTarget ? substituteTemplatePreviewText(previewTarget.subject, true, previewTarget.name) : undefined}
+        size="xl"
+        expandable
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setPreviewTarget(null)}>{t('common.close')}</Button>
+            {previewTarget && (
+              <Button variant="primary" size="sm" onClick={() => { const target = previewTarget; setPreviewTarget(null); openEditor(target); }}>
+                <Pencil className="h-3.5 w-3.5" />{t('common.edit')}
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex items-center justify-end gap-2">
+            <Button size="xs" variant="ghost" onClick={() => setDarkPreview(prev => !prev)}>
+              {darkPreview ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              {darkPreview ? t('templates.lightPreview') : t('templates.darkPreview')}
+            </Button>
+            <Segmented<'desktop' | 'mobile'>
+              size="sm"
+              value={previewViewport}
+              onChange={setPreviewViewport}
+              options={[
+                { value: 'desktop', label: <span className="inline-flex items-center gap-1"><Monitor className="h-3.5 w-3.5" />{t('scenarios.editor.previewDesktop')}</span> },
+                { value: 'mobile', label: <span className="inline-flex items-center gap-1"><Smartphone className="h-3.5 w-3.5" />{t('scenarios.editor.previewMobile')}</span> },
+              ]}
+            />
+          </div>
+          <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
+            <iframe
+              title="Template preview"
+              sandbox=""
+              srcDoc={renderTemplatePreviewHtml(
+                previewTarget?.html_body ?? '', true, previewTarget?.text_body ?? '', t('templates.previewEmpty'),
+                { sampleQrDataUrl, fallbackCampaign: previewTarget?.name, darkMode: darkPreview },
+              )}
+              className={`h-[54vh] min-h-[360px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-230px)] ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`}
+            />
+          </div>
+        </div>
+      </Modal>
+    </PageContainer>
+  );
+}

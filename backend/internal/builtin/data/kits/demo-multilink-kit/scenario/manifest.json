@@ -1,0 +1,39 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "complete",
+  "reentry_policy": "reuse_session",
+  "entry_page_path": "landing",
+  "pages": [
+    {
+      "path": "landing",
+      "title": { "zh": "按钮确认测试页", "en": "Button Confirm Test" },
+      "page_type": "static",
+      "html_base": "landing",
+      "config_json": "{}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 80, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "button_click",
+          "trigger_config": "{\"action\":\"confirm\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"complete\"}"
+        }
+      ]
+    },
+    {
+      "path": "complete",
+      "title": { "zh": "测试完成宣教页", "en": "Demo Completion Notice" },
+      "page_type": "static",
+      "html_base": "complete",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 1,
+      "pos": { "x": 460, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

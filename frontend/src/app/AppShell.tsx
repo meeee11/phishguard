@@ -1,0 +1,426 @@
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { NavigationType, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useIsFetching } from '@tanstack/react-query';
+import {
+  ChevronDown, ChevronRight, Globe, KeyRound, Keyboard, LayoutDashboard, LogOut, Mail, Menu,
+  Package, PanelLeftClose, PanelLeftOpen, Paperclip, Radio, Scale, Search, Send, Server,
+  Settings, ShieldAlert, Users, WifiOff, Workflow, Wrench, X,
+} from 'lucide-react';
+import { Badge, Button, Tooltip, TooltipProvider } from '@/design-system';
+import { useT, type TranslationKey } from '@/i18n';
+import { cn } from '@/lib/cn';
+import { useAuth } from '@/modules/auth/AuthContext';
+import { APP_VERSION } from '@/version';
+import { AppearanceMenu } from './AppearanceMenu';
+import { BrandMark } from './BrandMark';
+import { NotificationsPopover } from './NotificationsPopover';
+import { prefetchRoute } from './routeLoaders';
+
+const loadCommandMenu = () => import('./CommandMenu').then(m => ({ default: m.CommandMenu }));
+const CommandMenu = lazy(loadCommandMenu);
+const ChangePasswordModal = lazy(() => import('@/modules/auth/ChangePasswordModal').then(m => ({ default: m.ChangePasswordModal })));
+const ShortcutsModal = lazy(() => import('./ShortcutsModal').then(m => ({ default: m.ShortcutsModal })));
+const MobileNavDrawer = lazy(() => import('./MobileNavDrawer').then(m => ({ default: m.MobileNavDrawer })));
+const LegalNoticeModal = lazy(() => import('./LegalNoticeModal').then(m => ({ default: m.LegalNoticeModal })));
+
+const TopFetchBar = memo(function TopFetchBar() {
+  const fetching = useIsFetching();
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (fetching > 0) {
+      const timer = window.setTimeout(() => setVisible(true), 150);
+      return () => window.clearTimeout(timer);
+    }
+    setVisible(false);
+    return undefined;
+  }, [fetching]);
+  if (!visible) return null;
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 z-30 h-[2px] overflow-hidden bg-brand/15">
+      <div className="animate-indeterminate-bar h-full w-1/2 rounded-full bg-brand" />
+    </div>
+  );
+});
+
+interface NavEntry { to: string; labelKey: TranslationKey; icon: ReactNode; matchPrefixes?: string[] }
+interface NavSection { id: string; labelKey: TranslationKey; collapsible?: boolean; items: NavEntry[] }
+
+const NAV_SECTIONS: NavSection[] = [
+  { id: 'core', labelKey: 'nav.group.core', items: [
+    { to: '/dashboard', labelKey: 'nav.dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
+    { to: '/campaigns', labelKey: 'nav.campaigns', icon: <Send className="h-4 w-4" /> },
+  ] },
+  { id: 'prep', labelKey: 'nav.group.prep', items: [
+    { to: '/kits', labelKey: 'nav.kits', icon: <Package className="h-4 w-4" /> },
+    { to: '/targets', labelKey: 'nav.audience', icon: <Users className="h-4 w-4" />, matchPrefixes: ['/targets', '/org', '/rosters'] },
+    { to: '/templates', labelKey: 'nav.templates', icon: <Mail className="h-4 w-4" /> },
+    { to: '/scenarios', labelKey: 'nav.scenarios', icon: <Workflow className="h-4 w-4" /> },
+    { to: '/attachments', labelKey: 'nav.attachments', icon: <Paperclip className="h-4 w-4" /> },
+  ] },
+  { id: 'infra', labelKey: 'nav.group.infra', items: [
+    { to: '/sites', labelKey: 'nav.sites', icon: <Globe className="h-4 w-4" /> },
+    { to: '/smtp', labelKey: 'nav.smtp', icon: <Server className="h-4 w-4" /> },
+  ] },
+  { id: 'redteam', labelKey: 'nav.group.redteam', collapsible: true, items: [
+    { to: '/beacon', labelKey: 'nav.beacon', icon: <Radio className="h-4 w-4" /> },
+    { to: '/exetools', labelKey: 'nav.exetools', icon: <Wrench className="h-4 w-4" /> },
+  ] },
+  { id: 'system', labelKey: 'nav.group.system', items: [
+    { to: '/audit', labelKey: 'nav.audit', icon: <ShieldAlert className="h-4 w-4" />, matchPrefixes: ['/audit', '/drop-events'] },
+    { to: '/settings', labelKey: 'nav.settings', icon: <Settings className="h-4 w-4" />, matchPrefixes: ['/settings', '/llm'] },
+  ] },
+];
+
+const G_ROUTES: Record<string, string> = {
+  d: '/dashboard', c: '/campaigns', k: '/kits', t: '/targets', m: '/templates', f: '/scenarios',
+  s: '/sites', e: '/smtp', b: '/beacon', x: '/exetools', a: '/audit', ',': '/settings',
+};
+
+const SIDEBAR_COLLAPSED_KEY = 'fishtool:v3:sidebarCollapsed';
+const REDTEAM_OPEN_KEY = 'fishtool:v3:redteamOpen';
+const matchesPath = (pathname: string, prefixes: string[]) => prefixes.some(p => pathname === p || pathname.startsWith(`${p}/`));
+
+function resolveBreadcrumb(pathname: string, t: (k: TranslationKey) => string) {
+  if (pathname.startsWith('/notifications')) {
+    return { group: t('nav.group.system'), label: t('nav.notifications'), to: '/notifications', isSubpage: pathname !== '/notifications' };
+  }
+  for (const section of NAV_SECTIONS) {
+    for (const item of section.items) {
+      if (matchesPath(pathname, item.matchPrefixes ?? [item.to])) {
+        return { group: t(section.labelKey), label: t(item.labelKey), to: item.to, isSubpage: pathname !== item.to };
+      }
+    }
+  }
+  return null;
+}
+
+function readSidebarCollapsed(): boolean {
+  try { return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch { return false; }
+}
+
+function readRedteamOpen(): boolean {
+  try { return window.localStorage.getItem(REDTEAM_OPEN_KEY) !== '0'; } catch { return true; }
+}
+
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable || Boolean(el.closest('[contenteditable="true"], [role="dialog"]'));
+}
+
+function IconTipButton({ label, side, icon, onClick }: { label: string; side: 'top' | 'right'; icon: ReactNode; onClick: () => void }) {
+  return (
+    <Tooltip content={label} side={side}>
+      <Button variant="ghost" size="iconSm" onClick={onClick} aria-label={label}>{icon}</Button>
+    </Tooltip>
+  );
+}
+
+export function AppShell() {
+  const { user, logout } = useAuth();
+  const { t } = useT();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
+  const [redteamOpen, setRedteamOpen] = useState<boolean>(readRedteamOpen);
+  const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [sseConnected, setSseConnected] = useState(true);
+  const [sseBadgeArmed, setSseBadgeArmed] = useState(false);
+  const [chordActive, setChordActive] = useState(false);
+
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+  const chordPrefixRef = useRef<{ key: string; ts: number } | null>(null);
+  const chordTimerRef = useRef<number>(0);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const scrollPathRef = useRef(location.pathname);
+  const handleSseStatusChange = useCallback((connected: boolean) => setSseConnected(connected), []);
+
+  useEffect(() => {
+    const clearChord = () => {
+      chordPrefixRef.current = null;
+      window.clearTimeout(chordTimerRef.current);
+      chordTimerRef.current = 0;
+      setChordActive(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmdOpen(p => !p); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey || cmdOpen || passwordOpen || isEditableTarget(e.target)) return;
+      const key = e.key, lower = key.toLowerCase(), now = Date.now(), pending = chordPrefixRef.current;
+      if (pending?.key === 'g' && now - pending.ts < 1200) {
+        clearChord();
+        const target = G_ROUTES[lower];
+        if (target) { e.preventDefault(); void navigate(target); return; }
+      }
+      if (key === '?') { clearChord(); e.preventDefault(); setShortcutsOpen(p => !p); }
+      else if (lower === 'g') {
+        chordPrefixRef.current = { key: 'g', ts: now };
+        setChordActive(true);
+        window.clearTimeout(chordTimerRef.current);
+        chordTimerRef.current = window.setTimeout(clearChord, 1200);
+      } else if (lower === 'n') { clearChord(); e.preventDefault(); void navigate('/campaigns?new=1'); }
+      else clearChord();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => { window.removeEventListener('keydown', onKeyDown); window.clearTimeout(chordTimerRef.current); };
+  }, [cmdOpen, passwordOpen, navigate]);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const toggleRedteamOpen = () => {
+    setRedteamOpen(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem(REDTEAM_OPEN_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const handleMainScroll = useCallback((e: React.UIEvent<HTMLElement>) => {
+    const map = scrollPositionsRef.current;
+    map.set(scrollPathRef.current, e.currentTarget.scrollTop);
+    if (map.size > 40) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onUp = () => setOnline(true), onDown = () => setOnline(false);
+    window.addEventListener('online', onUp);
+    window.addEventListener('offline', onDown);
+    return () => { window.removeEventListener('online', onUp); window.removeEventListener('offline', onDown); };
+  }, []);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+    scrollPathRef.current = location.pathname;
+    const el = mainRef.current;
+    if (!el) return;
+    if (navigationType === NavigationType.Pop) {
+      const saved = scrollPositionsRef.current.get(location.pathname) ?? 0;
+      const frame = window.requestAnimationFrame(() => { if (mainRef.current) mainRef.current.scrollTop = saved; });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    el.scrollTop = 0;
+    return undefined;
+  }, [location.pathname, navigationType]);
+
+  useEffect(() => {
+    if (sseConnected) { setSseBadgeArmed(true); return; }
+    if (sseBadgeArmed) return;
+    const timer = window.setTimeout(() => setSseBadgeArmed(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [sseConnected, sseBadgeArmed]);
+
+  const breadcrumb = resolveBreadcrumb(location.pathname, t);
+  const appName = t('app.name');
+  useEffect(() => {
+    if (typeof document !== 'undefined') document.title = breadcrumb ? `${breadcrumb.label} · ${appName}` : appName;
+  }, [breadcrumb, appName]);
+
+  const username = user?.username ?? 'admin';
+  const avatarInitial = (user?.username ?? 'A').slice(0, 1).toUpperCase();
+  const collapseLabel = sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar');
+
+  const renderSidebarBody = (collapsed: boolean) => (
+    <div className="flex h-full flex-col">
+      <div className={cn('flex h-[var(--topbar-height)] shrink-0 items-center border-b border-border', collapsed ? 'justify-center px-2' : 'justify-between px-4')}>
+        {collapsed ? (
+          <Tooltip content={`${appName} ${APP_VERSION}`} side="right">
+            <NavLink to="/dashboard" onMouseEnter={() => prefetchRoute('/dashboard')} onFocus={() => prefetchRoute('/dashboard')} aria-label={appName} className="inline-flex items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+              <BrandMark />
+            </NavLink>
+          </Tooltip>
+        ) : (
+          <NavLink to="/dashboard" onMouseEnter={() => prefetchRoute('/dashboard')} onFocus={() => prefetchRoute('/dashboard')} className="flex min-w-0 items-center gap-2.5">
+            <BrandMark />
+            <div className="flex min-w-0 items-center gap-1.5 leading-none">
+              <span className="text-xs font-bold tracking-[0.12em] text-ink">{appName}</span>
+              <span className="rounded border border-border bg-surface/80 px-1 py-0.5 font-mono text-[10px] leading-none text-ink-muted">{APP_VERSION}</span>
+            </div>
+          </NavLink>
+        )}
+        {!collapsed && (
+          <button type="button" onClick={() => setMobileNavOpen(false)} title={t('common.close')} aria-label={t('common.close')} className="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink lg:hidden">
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <nav className={cn('flex-1 overflow-y-auto overscroll-contain py-3.5', collapsed ? 'space-y-2.5 px-2' : 'space-y-4 px-2.5')} aria-label={t('a11y.primaryNav')}>
+        {NAV_SECTIONS.map((section, idx) => {
+          const itemsNode = (
+            <ul className={cn(collapsed ? 'space-y-1' : 'mt-1 space-y-0.5')}>
+              {section.items.map(item => {
+                const active = matchesPath(location.pathname, item.matchPrefixes ?? [item.to]);
+                const link = (
+                  <NavLink
+                    to={item.to} onMouseEnter={() => prefetchRoute(item.to)} onFocus={() => prefetchRoute(item.to)}
+                    aria-label={collapsed ? t(item.labelKey) : undefined}
+                    className={cn(
+                      'group relative flex items-center rounded-md text-[13px]',
+                      collapsed ? 'justify-center px-0 py-1.5' : 'gap-2.5 px-2.5 py-1.5',
+                      active
+                        ? cn('bg-surface font-semibold text-ink shadow-xs ring-1 ring-border', !collapsed && 'before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-brand')
+                        : 'font-medium text-ink-secondary transition-colors duration-100 hover:bg-surface-hover/85 hover:text-ink',
+                    )}
+                  >
+                    <span className={cn('shrink-0 transition-colors', active ? 'text-brand' : 'text-ink-muted group-hover:text-ink-secondary')}>{item.icon}</span>
+                    {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
+                  </NavLink>
+                );
+                return <li key={item.to}>{collapsed ? <Tooltip content={t(item.labelKey)} side="right">{link}</Tooltip> : link}</li>;
+              })}
+            </ul>
+          );
+          if (collapsed) return <div key={section.id} className={cn(idx > 0 && 'border-t border-border/60 pt-3')}>{itemsNode}</div>;
+          if (section.collapsible) {
+            return (
+              <div key={section.id}>
+                <button type="button" aria-expanded={redteamOpen} onClick={toggleRedteamOpen} className="flex w-full items-center justify-between px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ink-muted uppercase transition-colors hover:text-ink">
+                  <span>{t(section.labelKey)}</span>
+                  {redteamOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                </button>
+                {redteamOpen && itemsNode}
+              </div>
+            );
+          }
+          return (
+            <div key={section.id}>
+              <div className="px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ink-muted uppercase">{t(section.labelKey)}</div>
+              {itemsNode}
+            </div>
+          );
+        })}
+      </nav>
+
+      <div className={cn('shrink-0 border-t border-border', collapsed ? 'p-2' : 'p-2.5')}>
+        {collapsed ? (
+          <div className="flex flex-col items-center gap-2 py-1">
+            <Tooltip content={username} side="right">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-brand-border/70 bg-brand-soft text-xs font-semibold text-brand-ink">{avatarInitial}</div>
+            </Tooltip>
+            <IconTipButton label={t('auth.changePasswordTitle')} side="right" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setPasswordOpen(true)} />
+            <IconTipButton label={t('legal.sidebarTrigger')} side="right" icon={<Scale className="h-3.5 w-3.5" />} onClick={() => setLegalOpen(true)} />
+            <IconTipButton label={t('nav.logout')} side="right" icon={<LogOut className="h-3.5 w-3.5" />} onClick={() => { void logout(); }} />
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/85 bg-surface/80 px-2.5 py-2 shadow-xs">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-brand-border/70 bg-brand-soft text-xs font-semibold text-brand-ink">{avatarInitial}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-ink" title={username}>{username}</div>
+                  <div className="text-[11px] text-ink-muted">{t('nav.adminRole')}</div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <IconTipButton label={t('auth.changePasswordTitle')} side="top" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setPasswordOpen(true)} />
+                <IconTipButton label={t('nav.logout')} side="top" icon={<LogOut className="h-3.5 w-3.5" />} onClick={() => { void logout(); }} />
+              </div>
+            </div>
+            <button type="button" onClick={() => setLegalOpen(true)} className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5 truncate"><Scale className="h-3 w-3 shrink-0" /><span className="truncate">{t('legal.sidebarTrigger')}</span></span>
+              <span className="shrink-0 font-mono text-[10px] opacity-80">AGPL-3.0</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <TooltipProvider delayDuration={320} skipDelayDuration={250}>
+      <div className="flex h-screen overflow-hidden bg-canvas">
+        <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:rounded-lg focus:bg-brand focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-on-brand focus:shadow-popover">
+          {t('common.skipToContent')}
+        </a>
+        <aside className={cn('hidden shrink-0 border-r border-border bg-sidebar transition-[width] duration-200 ease-[var(--ease-out-expo)] lg:block', sidebarCollapsed ? 'w-16' : 'w-[var(--sidebar-width)]')}>
+          {renderSidebarBody(sidebarCollapsed)}
+        </aside>
+        {mobileNavOpen && (
+          <Suspense fallback={null}>
+            <MobileNavDrawer open={mobileNavOpen} onOpenChange={setMobileNavOpen} ariaLabel={t('a11y.primaryNav')}>
+              {renderSidebarBody(false)}
+            </MobileNavDrawer>
+          </Suspense>
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="relative flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border bg-surface/90 px-4 backdrop-blur-md sm:px-6">
+            <TopFetchBar />
+            <div className="flex min-w-0 items-center gap-2">
+              <Button variant="ghost" size="icon" onClick={() => setMobileNavOpen(true)} title={t('a11y.openMenu')} aria-label={t('a11y.openMenu')} className="lg:hidden">
+                <Menu className="h-4 w-4" />
+              </Button>
+              <Tooltip content={collapseLabel} side="bottom">
+                <Button variant="ghost" size="icon" onClick={toggleSidebarCollapsed} aria-label={collapseLabel} aria-expanded={!sidebarCollapsed} className="hidden text-ink-secondary hover:text-ink lg:inline-flex">
+                  {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+                </Button>
+              </Tooltip>
+              {breadcrumb && (
+                <>
+                  <span aria-hidden className="hidden h-4 w-px bg-border lg:inline-block" />
+                  <nav aria-label={t('a11y.breadcrumb')} className="flex min-w-0 items-center gap-1.5 text-xs">
+                    <span className="hidden truncate text-ink-muted sm:inline">{breadcrumb.group}</span>
+                    <span className="hidden text-ink-placeholder sm:inline">/</span>
+                    {breadcrumb.isSubpage
+                      ? <NavLink to={breadcrumb.to} className="truncate font-semibold text-ink transition-colors hover:text-brand-ink">{breadcrumb.label}</NavLink>
+                      : <span className="truncate font-semibold text-ink">{breadcrumb.label}</span>}
+                  </nav>
+                </>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!online ? <Badge tone="danger" size="sm"><WifiOff className="h-3 w-3" />{t('common.offline')}</Badge>
+                : !sseConnected && sseBadgeArmed ? <Badge tone="warning" size="sm" dot>{t('common.reconnecting')}</Badge> : null}
+              <button
+                type="button" onMouseEnter={() => { void loadCommandMenu(); }} onFocus={() => { void loadCommandMenu(); }} onClick={() => setCmdOpen(true)}
+                className="hidden h-8 w-56 items-center justify-between gap-2 rounded-lg border border-border-strong/85 bg-canvas/80 px-2.5 text-xs text-ink-muted shadow-xs transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:flex"
+              >
+                <span className="flex items-center gap-1.5 truncate"><Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" /><span className="truncate">{t('common.searchPlaceholder')}</span></span>
+                <kbd className="rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-secondary">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+              </button>
+              <span aria-hidden className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" />
+              <Button variant="ghost" size="icon" onMouseEnter={() => { void loadCommandMenu(); }} onClick={() => setCmdOpen(true)} title={t('common.search')} aria-label={t('common.search')} className="sm:hidden">
+                <Search className="h-4 w-4" />
+              </Button>
+              <NotificationsPopover onSseStatusChange={handleSseStatusChange} />
+              <Tooltip content={t('nav.shortcutsTitle')} side="bottom">
+                <Button variant="ghost" size="icon" aria-label={t('nav.shortcutsTitle')} onClick={() => setShortcutsOpen(true)} className="hidden text-ink-secondary hover:text-ink sm:inline-flex">
+                  <Keyboard className="h-4 w-4" />
+                </Button>
+              </Tooltip>
+              <AppearanceMenu />
+            </div>
+          </header>
+          <main ref={mainRef} id="main-content" tabIndex={-1} onScroll={handleMainScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none"><Outlet /></main>
+        </div>
+        {chordActive && (
+          <div role="status" aria-live="polite" className="animate-pop-in fixed bottom-4 left-1/2 z-[75] flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-tooltip px-3.5 py-1.5 text-xs text-tooltip-ink shadow-popover">
+            <kbd className="rounded bg-tooltip-ink/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold">G</kbd>
+            <span className="truncate">{t('common.shortcutChordHint')}</span>
+          </div>
+        )}
+        <Suspense fallback={null}>
+          {cmdOpen && <CommandMenu open={cmdOpen} onOpenChange={setCmdOpen} onOpenShortcuts={() => setShortcutsOpen(true)} />}
+          {passwordOpen && <ChangePasswordModal open={passwordOpen} onOpenChange={setPasswordOpen} />}
+          {shortcutsOpen && <ShortcutsModal open={shortcutsOpen} onOpenChange={setShortcutsOpen} isMac={isMac} />}
+          {legalOpen && <LegalNoticeModal open={legalOpen} onOpenChange={setLegalOpen} />}
+        </Suspense>
+      </div>
+    </TooltipProvider>
+  );
+}

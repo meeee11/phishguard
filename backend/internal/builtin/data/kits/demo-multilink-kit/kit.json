@@ -1,0 +1,20 @@
+{
+  "id": "demo-multilink-kit",
+  "order": 40,
+  "name": {
+    "zh": "多链接追踪测试套装",
+    "en": "Multi-Link Tracking Demo Kit"
+  },
+  "description": {
+    "zh": "中性测试样板：邮件声明 primary / secondary 两个追踪标签链接，搭配按钮点击确认与完成页。",
+    "en": "Neutral test fixture declaring primary and secondary labeled tracking links paired with a button-confirmation flow."
+  },
+  "category": "tracking",
+  "channel": "multi_link",
+  "difficulty": "easy",
+  "accent_color": "#d97706",
+  "tags": ["demo", "multi-link", "button-click"],
+  "highlights": ["link_labels", "ClickURL_primary", "button_click"],
+  "has_email": true,
+  "has_scenario": true
+}

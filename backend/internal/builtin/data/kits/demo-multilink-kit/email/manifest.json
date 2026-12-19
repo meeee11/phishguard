@@ -1,0 +1,12 @@
+{
+  "type": "tracking",
+  "subject": {
+    "zh": "[{{.OrgName}} 演练测试] 多链接独立归因测试通知",
+    "en": "[{{.OrgName}} Drill Demo] Multi-Link Attribution Test"
+  },
+  "notes": {
+    "zh": "内置测试样板：演示 link_labels（primary, secondary）多链接独立点击统计。",
+    "en": "Built-in test fixture demonstrating independent click counts per link_labels (primary, secondary)."
+  },
+  "link_labels": "primary, secondary"
+}

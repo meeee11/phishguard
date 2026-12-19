@@ -1,0 +1,1948 @@
+package flow
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"fishtool/internal/doctime"
+	domainflow "fishtool/internal/domain/flow"
+	domaintracking "fishtool/internal/domain/tracking"
+	"fishtool/internal/dropevent"
+	"fishtool/internal/logutil"
+	"fishtool/internal/store"
+	"fishtool/internal/util"
+	"fishtool/pkg/contract"
+	"fishtool/pkg/i18n"
+	"fishtool/pkg/msg"
+	"fishtool/pkg/safeweb"
+)
+
+const (
+	scenarioCacheTTL, sessionNotFoundCacheTTL                              = 30 * time.Second, 5 * time.Second
+	sessionTTL, cleanupInterval                                            = 30 * time.Minute, 60 * time.Second
+	sessionCacheShards, sessionCacheMaxPerShd                              = 64, (100_000 + 63) / 64
+	webhookQueueDepth, webhookDrainTimeout                                 = 64, 5 * time.Second
+	decisionBreakerThreshold, decisionBreakerCap                           = 5, 128
+	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
+	pageLoadChainKey                                                       = "_page_load_chain"
+	cacheScenario, cachePublished, cacheTransitions, cacheEntryPage uint8  = 0, 1, 2, 3
+	ctxTrace, ctxNoWebhook                                          ctxKey = 0, 1
+)
+
+type ctxKey uint8
+
+var (
+	ErrSessionInactive    = errors.New("flow session is not active")
+	unfilledVarMarker     = regexp.MustCompile(`\{\{\.[A-Za-z0-9_.]+\}\}`)
+	emptyTransitionBundle = &compiledTransitionBundle{}
+	osRules               = []uaRule{
+		{"ios", []string{"iphone", "ipad", "ipod"}}, {"android", []string{"android"}},
+		{"windows", []string{"windows"}}, {"macos", []string{"mac os x", "macintosh"}},
+		{"linux", []string{"linux"}},
+	}
+	browserRules = []uaRule{
+		{"edge", []string{"edg/", "edge/"}}, {"firefox", []string{"firefox/", "fxios/"}},
+		{"chrome", []string{"chrome/", "crios/"}}, {"safari", []string{"safari/"}},
+	}
+)
+
+type uaRule struct {
+	label string
+	subs  []string
+}
+
+type FlowStore interface {
+	GetScenario(context.Context, string) (store.Scenario, error)
+	GetScenarioPage(context.Context, string) (store.ScenarioPage, error)
+	GetScenarioPageByPath(context.Context, string, string) (store.ScenarioPage, error)
+	ListScenarioPages(context.Context, string) ([]store.ScenarioPage, int, error)
+	ListScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, int, error)
+	CreateFlowSession(context.Context, store.FlowSession) (store.FlowSession, error)
+	GetFlowSessionByToken(context.Context, string) (store.FlowSession, error)
+	UpdateFlowSession(context.Context, store.FlowSession) (store.FlowSession, error)
+	FinishFlowSession(context.Context, string, string) error
+	ListExpiredSessions(context.Context, doctime.Instant, int) ([]store.FlowSession, error)
+	GetTrackingTokenByHash(context.Context, string) (store.TrackingToken, error)
+	GetCampaign(context.Context, string) (store.Campaign, error)
+	GetTarget(context.Context, string, string) (store.CampaignTarget, error)
+	WriteCampaignEvent(context.Context, store.CampaignEvent) error
+	WriteDropEvent(context.Context, store.DropEvent) error
+}
+
+type EvalTraceStep struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id,omitempty"`
+	Trigger  string `json:"trigger,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Priority int    `json:"priority,omitempty"`
+	Matched  bool   `json:"matched"`
+	Reason   string `json:"reason,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type TransitionResult struct {
+	Redirect            string      `json:"redirect,omitempty"`
+	Action              string      `json:"action,omitempty"`
+	Message             msg.Message `json:"-"`
+	FeedbackMode        string      `json:"feedback_mode,omitempty"`
+	ErrorSelector       string      `json:"error_selector,omitempty"`
+	ClearFields         []string    `json:"clear_fields,omitempty"`
+	FocusField          string      `json:"focus_field,omitempty"`
+	DelayMs             int         `json:"delay_ms,omitempty"`
+	CustomEvent         string      `json:"custom_event,omitempty"`
+	LockPage            bool        `json:"-"`
+	MatchedTransitionID string      `json:"-"`
+	MatchedActionType   string      `json:"-"`
+}
+
+type Rendering struct {
+	Redirect      string   `json:"redirect,omitempty"`
+	Action        string   `json:"action,omitempty"`
+	Message       string   `json:"message,omitempty"`
+	FeedbackMode  string   `json:"feedback_mode,omitempty"`
+	ErrorSelector string   `json:"error_selector,omitempty"`
+	ClearFields   []string `json:"clear_fields,omitempty"`
+	FocusField    string   `json:"focus_field,omitempty"`
+	DelayMs       int      `json:"delay_ms,omitempty"`
+	CustomEvent   string   `json:"custom_event,omitempty"`
+}
+
+func (r *TransitionResult) Render(lang i18n.Language) Rendering {
+	if r == nil {
+		return Rendering{}
+	}
+	out := Rendering{
+		Redirect: r.Redirect, Action: r.Action, FeedbackMode: r.FeedbackMode,
+		ErrorSelector: r.ErrorSelector, ClearFields: r.ClearFields,
+		FocusField: r.FocusField, DelayMs: r.DelayMs, CustomEvent: r.CustomEvent,
+	}
+	if r.Message.Key.Valid() || r.Message.Text != "" {
+		out.Message = i18n.Render(lang, r.Message)
+	}
+	return out
+}
+
+type SubmitMeta struct {
+	IP, UserAgent, Referer, AcceptLanguage, FormID, ButtonAction, DeviceTypeOverride string
+	PasswordFields                                                                   []string
+}
+
+type AccessDeniedError struct{ RedirectPath string }
+
+func (e *AccessDeniedError) Error() string { return "access denied, redirect to " + e.RedirectPath }
+
+type RedirectRequiredError struct{ URL string }
+
+func (e *RedirectRequiredError) Error() string { return "redirect required: " + e.URL }
+
+// ── Sharded Session Cache ──
+
+type sessionCacheShard struct {
+	mu       sync.RWMutex
+	sessions map[string]sessionEntry
+	_        [24]byte
+}
+
+type sessionEntry struct {
+	session   *store.FlowSession
+	notFound  bool
+	expiresAt time.Time
+}
+
+type sessionCache struct {
+	shards   [sessionCacheShards]sessionCacheShard
+	ttl      time.Duration
+	stopCh   chan struct{}
+	stopWg   sync.WaitGroup
+	stopOnce sync.Once
+}
+
+func sessionShardIndex(tokenHash string) uint32 {
+	var h uint32 = 2166136261
+	for i := 0; i < len(tokenHash) && i < 8; i++ {
+		h = (h ^ uint32(tokenHash[i])) * 16777619
+	}
+	return (h ^ (h >> 6)) & (sessionCacheShards - 1)
+}
+
+func newSessionCache(ttl, interval time.Duration) *sessionCache {
+	c := &sessionCache{ttl: ttl, stopCh: make(chan struct{})}
+	c.stopWg.Add(1)
+	go func() {
+		defer c.stopWg.Done()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.stopCh:
+				return
+			case <-ticker.C:
+				now := time.Now()
+				for i := range c.shards {
+					c.shards[i].mu.Lock()
+					c.shards[i].evictExpiredLocked(now)
+					c.shards[i].mu.Unlock()
+				}
+			}
+		}
+	}()
+	return c
+}
+
+func (sh *sessionCacheShard) evictExpiredLocked(now time.Time) {
+	for k, e := range sh.sessions {
+		if now.After(e.expiresAt) {
+			delete(sh.sessions, k)
+		}
+	}
+}
+
+func (c *sessionCache) getState(tokenHash string) (*store.FlowSession, bool, bool) {
+	sh := &c.shards[sessionShardIndex(tokenHash)]
+	sh.mu.RLock()
+	entry, ok := sh.sessions[tokenHash]
+	sh.mu.RUnlock()
+	if !ok {
+		return nil, false, false
+	}
+	if now := time.Now(); now.After(entry.expiresAt) {
+		sh.mu.Lock()
+		if cur, still := sh.sessions[tokenHash]; still && now.After(cur.expiresAt) {
+			delete(sh.sessions, tokenHash)
+		}
+		sh.mu.Unlock()
+		return nil, false, false
+	}
+	if entry.notFound {
+		return nil, true, true
+	}
+	cp := *entry.session
+	return &cp, false, true
+}
+
+func (c *sessionCache) putEntry(tokenHash string, entry sessionEntry, forceEvict bool) {
+	now := time.Now()
+	sh := &c.shards[sessionShardIndex(tokenHash)]
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if sh.sessions == nil {
+		sh.sessions = make(map[string]sessionEntry, 16)
+	}
+	if cur, ok := sh.sessions[tokenHash]; entry.notFound && ok && !cur.notFound && now.Before(cur.expiresAt) {
+		return
+	}
+	if len(sh.sessions) >= sessionCacheMaxPerShd {
+		sh.evictExpiredLocked(now)
+		if len(sh.sessions) >= sessionCacheMaxPerShd {
+			if !forceEvict {
+				return
+			}
+			target := sessionCacheMaxPerShd - max(sessionCacheMaxPerShd/10, 1)
+			for k := range sh.sessions {
+				delete(sh.sessions, k)
+				if len(sh.sessions) <= target {
+					break
+				}
+			}
+		}
+	}
+	sh.sessions[tokenHash] = entry
+}
+
+func (c *sessionCache) Set(tokenHash string, fs *store.FlowSession) {
+	if fs != nil {
+		cp := *fs
+		c.putEntry(tokenHash, sessionEntry{session: &cp, expiresAt: time.Now().Add(c.ttl)}, true)
+	}
+}
+
+func (c *sessionCache) Delete(tokenHash string) {
+	sh := &c.shards[sessionShardIndex(tokenHash)]
+	sh.mu.Lock()
+	delete(sh.sessions, tokenHash)
+	sh.mu.Unlock()
+}
+
+func (c *sessionCache) stop() {
+	c.stopOnce.Do(func() { close(c.stopCh) })
+	c.stopWg.Wait()
+}
+
+// ── Template Substitution ──
+
+func substituteVars(content string, vars map[string]string) string {
+	if len(vars) == 0 || !strings.Contains(content, "{{.") {
+		return content
+	}
+	var sb strings.Builder
+	wrote, pos := false, 0
+	for pos < len(content) {
+		rel := strings.Index(content[pos:], "{{.")
+		if rel < 0 {
+			break
+		}
+		start, afterOpen := pos+rel, pos+rel+3
+		relClose := strings.Index(content[afterOpen:], "}}")
+		if relClose < 0 {
+			break
+		}
+		closeIdx := afterOpen + relClose
+		if inner := strings.Index(content[afterOpen:closeIdx], "{{."); inner >= 0 {
+			if wrote {
+				sb.WriteString(content[pos : afterOpen+inner])
+			}
+			pos = afterOpen + inner
+			continue
+		}
+		if val, ok := vars[content[afterOpen:closeIdx]]; ok {
+			if !wrote {
+				sb.Grow(len(content) + 64)
+				sb.WriteString(content[:start])
+				wrote = true
+			} else {
+				sb.WriteString(content[pos:start])
+			}
+			sb.WriteString(html.EscapeString(val))
+		} else if wrote {
+			sb.WriteString(content[pos : closeIdx+2])
+		}
+		pos = closeIdx + 2
+	}
+	if !wrote {
+		return content
+	}
+	sb.WriteString(content[pos:])
+	return sb.String()
+}
+
+// ── FlowEngine & Copy-on-Write Scenario Cache ──
+
+type FlowEngine struct {
+	Store       FlowStore
+	Cache       *sessionCache
+	HTTPClient  *http.Client
+	MasterKey   []byte
+	ValidateURL func(string) error
+
+	sessionLocksMu       sync.Mutex
+	sessionLockMap       map[string]*sessionLockEntry
+	webhookMu            sync.Mutex
+	webhookClosed        bool
+	webhookQueue         chan webhookTask
+	webhookCtx           context.Context
+	webhookCancel        context.CancelFunc
+	webhookWG, cleanupWG sync.WaitGroup
+	webhookOnce          sync.Once
+	formSubmitNotifier   func(ctx context.Context, campaignID, targetID string, fields map[string]string)
+	emailBlocker         func(email string) bool
+	drops                *dropevent.Recorder
+	scenarioCache        scenarioCache
+	decisionBreaker      decisionBreaker
+}
+
+type sessionLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (e *FlowEngine) lockSession(key string) func() {
+	e.sessionLocksMu.Lock()
+	if e.sessionLockMap == nil {
+		e.sessionLockMap = make(map[string]*sessionLockEntry, 64)
+	}
+	ent := e.sessionLockMap[key]
+	if ent == nil {
+		ent = &sessionLockEntry{}
+		e.sessionLockMap[key] = ent
+	}
+	ent.refs++
+	e.sessionLocksMu.Unlock()
+
+	ent.mu.Lock()
+	return func() {
+		ent.mu.Unlock()
+		e.sessionLocksMu.Lock()
+		ent.refs--
+		if ent.refs == 0 {
+			delete(e.sessionLockMap, key)
+		}
+		e.sessionLocksMu.Unlock()
+	}
+}
+
+type snapshotReader interface {
+	GetScenarioPublishedSnapshot(context.Context, string) (domainflow.ScenarioPublishedSnapshot, error)
+}
+
+type compiledPublishedScenario struct {
+	scenario               store.Scenario
+	pagesByID, pagesByPath map[string]store.ScenarioPage
+	entryPage              store.ScenarioPage
+	hasEntry               bool
+	transitions            map[string]*compiledTransitionBundle
+}
+
+type cacheKey struct {
+	kind uint8
+	id   string
+}
+
+type ttlEntry struct {
+	val     any
+	expires time.Time
+}
+
+type scenarioCacheSnap struct {
+	entries     map[cacheKey]ttlEntry
+	anonRenders map[anonRenderKey]anonRenderEntry
+}
+
+type scenarioCache struct {
+	mu   sync.Mutex
+	snap atomic.Pointer[scenarioCacheSnap]
+}
+
+func copyMapWith[K comparable, V any](src map[K]V, key K, val V) map[K]V {
+	dst := maps.Clone(src)
+	if dst == nil {
+		dst = make(map[K]V, 1)
+	}
+	dst[key] = val
+	return dst
+}
+
+func (e *FlowEngine) updateScenarioCache(mutate func(*scenarioCacheSnap)) {
+	e.scenarioCache.mu.Lock()
+	var next scenarioCacheSnap
+	if old := e.scenarioCache.snap.Load(); old != nil {
+		next = *old
+	}
+	mutate(&next)
+	e.scenarioCache.snap.Store(&next)
+	e.scenarioCache.mu.Unlock()
+}
+
+func cachedLoad[V any](e *FlowEngine, kind uint8, id string, fetch func() (V, error)) (V, error) {
+	key, now := cacheKey{kind, id}, time.Now()
+	if snap := e.scenarioCache.snap.Load(); snap != nil {
+		if ent, ok := snap.entries[key]; ok && now.Before(ent.expires) {
+			return ent.val.(V), nil
+		}
+	}
+	val, err := fetch()
+	if err != nil {
+		return val, err
+	}
+	e.updateScenarioCache(func(next *scenarioCacheSnap) {
+		if len(next.entries) >= 512 {
+			pruned := make(map[cacheKey]ttlEntry, len(next.entries)/2)
+			for k, ent := range next.entries {
+				if now.Before(ent.expires) {
+					pruned[k] = ent
+				}
+			}
+			next.entries = pruned
+		}
+		next.entries = copyMapWith(next.entries, key, ttlEntry{val: val, expires: now.Add(scenarioCacheTTL)})
+	})
+	return val, nil
+}
+
+func (e *FlowEngine) cachedScenario(ctx context.Context, scenarioID string) (store.Scenario, error) {
+	return cachedLoad(e, cacheScenario, scenarioID, func() (store.Scenario, error) {
+		return e.Store.GetScenario(ctx, scenarioID)
+	})
+}
+
+func (e *FlowEngine) cachedTransitionBundle(ctx context.Context, pageID string) (*compiledTransitionBundle, error) {
+	return cachedLoad(e, cacheTransitions, pageID, func() (*compiledTransitionBundle, error) {
+		items, _, err := e.Store.ListScenarioTransitions(ctx, pageID)
+		if err != nil {
+			return nil, err
+		}
+		return buildCompiledTransitionBundle(items), nil
+	})
+}
+
+func (e *FlowEngine) published(ctx context.Context, scenarioID string) *compiledPublishedScenario {
+	sc, err := e.cachedScenario(ctx, scenarioID)
+	if err != nil || sc.Config.PublishMode != domainflow.PublishModeSnapshot {
+		return nil
+	}
+	sr, ok := e.Store.(snapshotReader)
+	if !ok {
+		return nil
+	}
+	pub, err := cachedLoad(e, cachePublished, scenarioID, func() (*compiledPublishedScenario, error) {
+		rawSnap, err := sr.GetScenarioPublishedSnapshot(ctx, scenarioID)
+		if err != nil {
+			return nil, err
+		}
+		c := &compiledPublishedScenario{
+			scenario: rawSnap.Scenario, pagesByID: make(map[string]store.ScenarioPage, len(rawSnap.Pages)),
+			pagesByPath: make(map[string]store.ScenarioPage, len(rawSnap.Pages)),
+			transitions: make(map[string]*compiledTransitionBundle, len(rawSnap.Pages)),
+		}
+		for _, p := range rawSnap.Pages {
+			c.pagesByID[p.ID], c.pagesByPath[canonicalClickPath(p.Path)] = p, p
+		}
+		if ep, ok := c.pagesByID[c.scenario.EntryPageID]; ok && c.scenario.EntryPageID != "" {
+			c.entryPage, c.hasEntry = ep, true
+		} else if len(rawSnap.Pages) > 0 {
+			c.entryPage, c.hasEntry = rawSnap.Pages[0], true
+		}
+		byPage := make(map[string][]store.ScenarioTransition, len(rawSnap.Pages))
+		for _, tr := range rawSnap.Transitions {
+			byPage[tr.FromPageID] = append(byPage[tr.FromPageID], tr)
+		}
+		for _, p := range rawSnap.Pages {
+			c.transitions[p.ID] = buildCompiledTransitionBundle(byPage[p.ID])
+		}
+		return c, nil
+	})
+	if err != nil {
+		return nil
+	}
+	return pub
+}
+
+func pageOrNotFound(m map[string]store.ScenarioPage, k string) (store.ScenarioPage, error) {
+	if p, ok := m[k]; ok {
+		return p, nil
+	}
+	return store.ScenarioPage{}, store.ErrNotFound
+}
+
+func (e *FlowEngine) RuntimeScenario(ctx context.Context, scenarioID string) (store.Scenario, error) {
+	if pub := e.published(ctx, scenarioID); pub != nil {
+		return pub.scenario, nil
+	}
+	return e.cachedScenario(ctx, scenarioID)
+}
+
+func (e *FlowEngine) RuntimePageByPath(ctx context.Context, scenarioID, path string) (store.ScenarioPage, error) {
+	if pub := e.published(ctx, scenarioID); pub != nil {
+		return pageOrNotFound(pub.pagesByPath, canonicalClickPath(path))
+	}
+	return e.Store.GetScenarioPageByPath(ctx, scenarioID, path)
+}
+
+func (e *FlowEngine) RuntimePageByID(ctx context.Context, scenarioID, pageID string) (store.ScenarioPage, error) {
+	if pub := e.published(ctx, scenarioID); pub != nil {
+		return pageOrNotFound(pub.pagesByID, pageID)
+	}
+	return e.Store.GetScenarioPage(ctx, pageID)
+}
+
+func (e *FlowEngine) RuntimeFindEntryPage(ctx context.Context, sc store.Scenario) (store.ScenarioPage, error) {
+	if pub := e.published(ctx, sc.ID); pub != nil {
+		if !pub.hasEntry {
+			return store.ScenarioPage{}, fmt.Errorf("scenario has no pages")
+		}
+		return pub.entryPage, nil
+	}
+	return e.FindEntryPage(ctx, sc)
+}
+
+func (e *FlowEngine) runtimeTransitionBundle(ctx context.Context, scenarioID, pageID string) (*compiledTransitionBundle, error) {
+	if scenarioID != "" {
+		if pub := e.published(ctx, scenarioID); pub != nil {
+			if b, ok := pub.transitions[pageID]; ok {
+				return b, nil
+			}
+			return emptyTransitionBundle, nil
+		}
+	}
+	return e.cachedTransitionBundle(ctx, pageID)
+}
+
+func (e *FlowEngine) InvalidateScenarioCache() {
+	if e != nil {
+		e.scenarioCache.mu.Lock()
+		e.scenarioCache.snap.Store(nil)
+		e.scenarioCache.mu.Unlock()
+	}
+}
+
+func (e *FlowEngine) SetEmailBlocker(fn func(email string) bool) { e.emailBlocker = fn }
+
+func (e *FlowEngine) SetFormSubmitNotifier(fn func(ctx context.Context, campaignID, targetID string, fields map[string]string)) {
+	e.formSubmitNotifier = fn
+}
+
+func (e *FlowEngine) validateURL(raw string) error {
+	if e.ValidateURL != nil {
+		return e.ValidateURL(raw)
+	}
+	_, err := safeweb.ValidateURL(raw)
+	return err
+}
+
+func NewFlowEngine(st FlowStore, masterKey []byte) *FlowEngine {
+	safeClient := safeweb.NewClient()
+	safeClient.Timeout = 30 * time.Second
+	webhookCtx, webhookCancel := context.WithCancel(context.Background())
+	e := &FlowEngine{
+		Store: st, Cache: newSessionCache(sessionTTL, cleanupInterval), HTTPClient: safeClient,
+		MasterKey: masterKey, ValidateURL: func(raw string) error { _, err := safeweb.ValidateURL(raw); return err },
+		webhookQueue: make(chan webhookTask, webhookQueueDepth),
+		webhookCtx:   webhookCtx, webhookCancel: webhookCancel, drops: dropevent.New(st),
+	}
+	const webhookWorkers = 4
+	e.webhookWG.Add(webhookWorkers)
+	for range webhookWorkers {
+		go func() {
+			defer e.webhookWG.Done()
+			for task := range e.webhookQueue {
+				if e.webhookCtx.Err() != nil {
+					return
+				}
+				e.fireWebhook(task.url, &task.session)
+			}
+		}()
+	}
+	return e
+}
+
+type webhookTask struct {
+	url     string
+	session store.FlowSession
+}
+
+func (e *FlowEngine) enqueueWebhook(url string, session store.FlowSession) {
+	e.webhookMu.Lock()
+	defer e.webhookMu.Unlock()
+	if e.webhookClosed || e.webhookQueue == nil {
+		return
+	}
+	select {
+	case e.webhookQueue <- webhookTask{url, session}:
+	default:
+		logutil.Warnf("flow webhook queue full (depth %d), dropping url=%s", webhookQueueDepth, url)
+	}
+}
+
+func (e *FlowEngine) Close() {
+	if e == nil {
+		return
+	}
+	if e.webhookQueue != nil {
+		e.webhookOnce.Do(func() {
+			e.webhookMu.Lock()
+			e.webhookClosed = true
+			close(e.webhookQueue)
+			e.webhookMu.Unlock()
+		})
+		done := make(chan struct{})
+		go func() { e.webhookWG.Wait(); close(done) }()
+		timer := time.NewTimer(webhookDrainTimeout)
+		select {
+		case <-done:
+			timer.Stop()
+		case <-timer.C:
+			e.webhookCancel()
+			<-done
+		}
+		e.webhookCancel()
+	}
+	if e.Cache != nil {
+		e.Cache.stop()
+	}
+	e.cleanupWG.Wait()
+}
+
+func (e *FlowEngine) FindEntryPage(ctx context.Context, sc store.Scenario) (store.ScenarioPage, error) {
+	return cachedLoad(e, cacheEntryPage, sc.ID+"|"+sc.EntryPageID, func() (store.ScenarioPage, error) {
+		if sc.EntryPageID != "" {
+			return e.Store.GetScenarioPage(ctx, sc.EntryPageID)
+		}
+		pages, _, err := e.Store.ListScenarioPages(ctx, sc.ID)
+		if err != nil {
+			return store.ScenarioPage{}, err
+		}
+		if len(pages) == 0 {
+			return store.ScenarioPage{}, fmt.Errorf("scenario has no pages")
+		}
+		return pages[0], nil
+	})
+}
+
+func (e *FlowEngine) CreateSessionWithToken(ctx context.Context, rawToken, scenarioID, campaignID, targetID string) (string, store.FlowSession, error) {
+	now := doctime.Now()
+	// Leave ID empty so store generates an independent random ID; never persist raw bearer page tokens as primary keys.
+	session := store.FlowSession{
+		PageTokenHash: TokenHash(rawToken),
+		ScenarioID:    scenarioID, CampaignID: campaignID, TargetID: targetID,
+		VariablesJSON: "{}", VisitedPages: "[]", SubmittedPages: "[]",
+		StartedAt: now, LastActiveAt: now, Status: "active",
+	}
+	created, err := e.Store.CreateFlowSession(ctx, session)
+	if err != nil {
+		e.Cache.Delete(session.PageTokenHash)
+		return "", created, err
+	}
+	e.Cache.Set(created.PageTokenHash, &created)
+	return rawToken, created, nil
+}
+
+func (e *FlowEngine) GetSession(ctx context.Context, publicToken string) (*store.FlowSession, error) {
+	tokenHash := TokenHash(publicToken)
+	fs, notFound, hit := e.Cache.getState(tokenHash)
+	if hit && notFound {
+		return nil, store.ErrNotFound
+	}
+	if !hit {
+		loaded, err := e.Store.GetFlowSessionByToken(ctx, tokenHash)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				e.Cache.putEntry(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false)
+			}
+			return nil, err
+		}
+		fs = &loaded
+	}
+	if fs.Status != "active" {
+		return nil, ErrSessionInactive
+	}
+	if !hit {
+		e.Cache.Set(tokenHash, fs)
+	}
+	return fs, nil
+}
+
+func (e *FlowEngine) SessionCompletedWithCompletionPath(ctx context.Context, publicToken string) bool {
+	if e == nil || strings.TrimSpace(publicToken) == "" {
+		return false
+	}
+	fs, err := e.Store.GetFlowSessionByToken(ctx, TokenHash(publicToken))
+	if err != nil || fs.Status != "completed" {
+		return false
+	}
+	sc, err := e.RuntimeScenario(ctx, fs.ScenarioID)
+	return err == nil && sc.Config.ReentryPolicy != domainflow.ReentryNewSessionOnComplete &&
+		sc.Config.ReentryPolicy != domainflow.ReentryAlwaysFresh && strings.TrimSpace(sc.CompletionPath) != ""
+}
+
+func (e *FlowEngine) ScenarioReentryPolicy(ctx context.Context, scenarioID string) domainflow.ReentryPolicy {
+	if e != nil && strings.TrimSpace(scenarioID) != "" {
+		if sc, err := e.RuntimeScenario(ctx, scenarioID); err == nil {
+			return sc.Config.ReentryPolicy
+		}
+	}
+	return domainflow.ReentryDefault
+}
+
+func (e *FlowEngine) CachedSessionByHash(ctx context.Context, tokenHash string) (store.FlowSession, error) {
+	if e == nil || tokenHash == "" {
+		return store.FlowSession{}, store.ErrNotFound
+	}
+	if e.Cache != nil {
+		if fs, notFound, hit := e.Cache.getState(tokenHash); hit {
+			if notFound || fs == nil {
+				return store.FlowSession{}, store.ErrNotFound
+			}
+			return *fs, nil
+		}
+	}
+	loaded, err := e.Store.GetFlowSessionByToken(ctx, tokenHash)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) && e.Cache != nil {
+			e.Cache.putEntry(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false)
+		}
+		return store.FlowSession{}, err
+	}
+	if e.Cache != nil {
+		e.Cache.Set(tokenHash, &loaded)
+	}
+	return loaded, nil
+}
+
+func (e *FlowEngine) withActiveSession(ctx context.Context, session *store.FlowSession, fn func() error) error {
+	if session == nil || session.PageTokenHash == "" {
+		return fmt.Errorf("invalid flow session")
+	}
+	unlock := e.lockSession(session.PageTokenHash)
+	defer unlock()
+	current, err := e.CachedSessionByHash(ctx, session.PageTokenHash)
+	if err != nil {
+		return err
+	}
+	if current.Status != "active" {
+		return ErrSessionInactive
+	}
+	*session = current
+	return fn()
+}
+
+func (e *FlowEngine) persistSession(ctx context.Context, session *store.FlowSession) error {
+	updated, err := e.Store.UpdateFlowSession(ctx, *session)
+	if err != nil {
+		return err
+	}
+	*session = updated
+	e.Cache.Set(session.PageTokenHash, session)
+	return nil
+}
+
+func (e *FlowEngine) recordDrop(ctx context.Context, session *store.FlowSession, kind, channel, detail string) {
+	e.drops.Record(ctx, store.DropEvent{
+		Kind: kind, CampaignID: session.CampaignID, TargetID: session.TargetID, Channel: channel, Detail: detail,
+	})
+}
+
+func alertResult(key msg.Key) *TransitionResult {
+	return &TransitionResult{Action: "alert", Message: msg.M(key, nil)}
+}
+
+func firstOrZero[T any](s []T) (z T) {
+	if len(s) > 0 {
+		return s[0]
+	}
+	return z
+}
+
+func autoTimerFromBundle(b *compiledTransitionBundle, err error) (int, bool) {
+	if err == nil && b != nil && b.hasAutoTimer {
+		return b.autoTimerSeconds, b.autoTimerSilent
+	}
+	return 0, false
+}
+
+func addTraceStep(ctx context.Context, step EvalTraceStep) {
+	if steps, ok := ctx.Value(ctxTrace).(*[]EvalTraceStep); ok && steps != nil {
+		*steps = append(*steps, step)
+	}
+}
+
+func webhookSuppressed(ctx context.Context) bool { v, _ := ctx.Value(ctxNoWebhook).(bool); return v }
+
+// ── Page Rendering ──
+
+func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session *store.FlowSession, page store.ScenarioPage, behaviors domaintracking.Behaviors, opts ...RenderOptions) (string, error) {
+	renderOpts := normalizeRenderOptions(firstOrZero(opts))
+	var content string
+	err := e.withActiveSession(ctx, session, func() error {
+		now := doctime.New(util.Now())
+		sc, err := e.RuntimeScenario(ctx, session.ScenarioID)
+		if err != nil {
+			return fmt.Errorf("load scenario: %w", err)
+		}
+		if !e.isPageAccessible(sc.AccessPolicy, page, session) {
+			if cur, cerr := e.RuntimePageByID(ctx, session.ScenarioID, session.CurrentPageID); cerr == nil {
+				return &AccessDeniedError{RedirectPath: "/" + cur.Path}
+			}
+			return fmt.Errorf("access denied")
+		}
+		transBundle, tErr := e.runtimeTransitionBundle(ctx, session.ScenarioID, page.ID)
+		hasMarkers := strings.Contains(page.HTMLContent, "{{.")
+		var targetAttrs, campaignAttrs map[string]string
+		if (hasMarkers && strings.Contains(page.HTMLContent, "{{.target.")) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depTarget != 0) {
+			targetAttrs = e.loadTargetAttrs(ctx, session.CampaignID, session.TargetID)
+		}
+		if (hasMarkers && strings.Contains(page.HTMLContent, "{{.campaign.")) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depCampaign != 0) {
+			campaignAttrs = e.loadCampaignAttrs(ctx, session.CampaignID)
+		}
+
+		sessionVars := parseSessionVars(session.VariablesJSON)
+		rawContent := page.HTMLContent
+		if hasMarkers {
+			rawContent = substituteVars(rawContent, e.buildTemplateVarsFromMap(sessionVars, page, targetAttrs, campaignAttrs))
+		}
+		autoSec, autoSilent := autoTimerFromBundle(transBundle, tErr)
+		redactPw := renderOpts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
+		if !redactPw && !renderOpts.RedactPasswordsResolved {
+			redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
+		}
+		content = finalizePageHTML(sc, page, rawContent, scriptOptions{
+			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
+			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
+			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
+		})
+
+		chain := pageLoadChainFromVars(sessionVars)
+		session.CurrentPageID = page.ID
+		if sessionVars[pageLoadChainKey] != "" {
+			session.SetVariable(pageLoadChainKey, "")
+		}
+		session.AppendVisitedPage("/"+page.Path, now.Format(time.RFC3339Nano))
+		session.LastActiveAt = now
+		if err := e.persistSession(ctx, session); err != nil {
+			return fmt.Errorf("update session: %w", err)
+		}
+		if tErr == nil && transBundle.hasPageLoad {
+			var vl varLookup
+			vlReady := false
+			for i := range transBundle.compiled {
+				ct := &transBundle.compiled[i]
+				if ct.raw.TriggerType != string(domainflow.TriggerPageLoad) || ct.cond == invalidExpr {
+					continue
+				}
+				if !vlReady {
+					vl = e.buildVarLookup(ctx, session, page, nil, targetAttrs, campaignAttrs, renderOpts.Meta, "page_load", transBundle.pageLoadDeps)
+					vlReady = true
+				}
+				if !ct.cond.eval(&vl) {
+					continue
+				}
+				target := ""
+				if ct.raw.ActionType == string(domainflow.ActionNavigate) && ct.action.err == nil {
+					target = ct.action.canonicalPath
+				}
+				if target != "" && slices.Contains(chain, target) {
+					e.persistPageLoadChain(ctx, session, chain, "restore")
+					e.recordDrop(ctx, session, store.DropTriggerRejected, "flow", "page_load 回环已阻断（"+page.Path+"）")
+					logutil.Warnf("flow: page_load cycle blocked scenario=%s page=%s replaying page=%s", session.ScenarioID, page.Path, target)
+					break
+				}
+				result, actionErr := e.executeCompiledAction(ctx, sc, session, ct, &vl)
+				if actionErr != nil {
+					return actionErr
+				}
+				if result != nil && result.Redirect != "" {
+					if hop := defaultStr(target, canonicalClickPath(result.Redirect)); hop != "" && !slices.Contains(chain, hop) {
+						chain = append(chain, hop)
+					}
+					e.persistPageLoadChain(ctx, session, chain, "persist")
+					return &RedirectRequiredError{URL: result.Redirect}
+				}
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return content, nil
+}
+
+func pageLoadChainFromVars(vars map[string]string) []string {
+	var out []string
+	for _, p := range strings.Split(strings.TrimSpace(vars[pageLoadChainKey]), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.ScenarioPage, behaviors domaintracking.Behaviors, opts ...RenderOptions) (string, error) {
+	renderOpts := normalizeRenderOptions(firstOrZero(opts))
+	sc, err := e.RuntimeScenario(ctx, page.ScenarioID)
+	if err != nil {
+		return "", fmt.Errorf("load scenario: %w", err)
+	}
+	bundle, bErr := e.runtimeTransitionBundle(ctx, page.ScenarioID, page.ID)
+	autoSec, autoSilent := autoTimerFromBundle(bundle, bErr)
+	key := anonRenderKey{page.ScenarioID, page.ID, behaviorBitmask(behaviors), renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.MountPrefix}
+	src := anonRenderSrc{sc.LayoutHTML, sc.ThemeCSS, page.Title, page.PageType, page.HTMLContent, page.ConfigJSON}
+	if snap := e.scenarioCache.snap.Load(); snap != nil {
+		if ent, ok := snap.anonRenders[key]; ok && ent.src == src {
+			return ent.rendered, nil
+		}
+	}
+	content := page.HTMLContent
+	if strings.Contains(content, "{{.") {
+		if leftovers := unfilledVarMarker.FindAllString(content, 5); len(leftovers) > 0 {
+			logutil.Warnf("flow: anonymous render page=%s has unfilled markers %v", page.Path, leftovers)
+		}
+		content = StripUnfilledMarkers(content)
+	}
+	rendered := finalizePageHTML(sc, page, content, scriptOptions{
+		Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
+		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
+		AutoTimerSilent: autoSilent, RedactPasswords: domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords,
+	})
+	entry := anonRenderEntry{src, rendered}
+	e.updateScenarioCache(func(next *scenarioCacheSnap) {
+		if len(next.anonRenders) >= anonRenderCacheCap {
+			next.anonRenders = map[anonRenderKey]anonRenderEntry{key: entry}
+		} else {
+			next.anonRenders = copyMapWith(next.anonRenders, key, entry)
+		}
+	})
+	return rendered, nil
+}
+
+func StripUnfilledMarkers(content string) string {
+	if !strings.Contains(content, "{{.") {
+		return content
+	}
+	return unfilledVarMarker.ReplaceAllString(content, "")
+}
+
+func insertBeforeFirstHeadClose(doc, snippet string) string {
+	if idx := indexASCIIFold(doc, "</head>"); idx >= 0 {
+		return doc[:idx] + snippet + doc[idx:]
+	}
+	return doc
+}
+
+func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string) string {
+	if sc.LayoutHTML != "" {
+		// Replace {{.page.Title}} BEFORE injecting {{.content}} so user content isn't re-substituted.
+		layout := strings.ReplaceAll(sc.LayoutHTML, "{{.page.Title}}", html.EscapeString(page.Title))
+		content = strings.ReplaceAll(layout, "{{.content}}", content)
+	} else {
+		content = EnsureDocumentShell(content, page.Title)
+	}
+	if sc.ThemeCSS != "" {
+		safeCSS := strings.ReplaceAll(sc.ThemeCSS, "</style", `<\/style`)
+		content = insertBeforeFirstHeadClose(content, "<style>"+safeCSS+"</style>")
+	}
+	return content
+}
+
+func finalizePageHTML(sc store.Scenario, page store.ScenarioPage, content string, opts scriptOptions) string {
+	return insertBeforeBodyEnd(assemblePageHTML(sc, page, content), cachedFlowJS(page, opts), true)
+}
+
+func (e *FlowEngine) persistPageLoadChain(ctx context.Context, session *store.FlowSession, chain []string, op string) {
+	current, err := e.Store.GetFlowSessionByToken(ctx, session.PageTokenHash)
+	if err == nil {
+		current.SetVariable(pageLoadChainKey, strings.Join(chain, ","))
+		*session = current
+		err = e.persistSession(ctx, session)
+	}
+	if err != nil {
+		logutil.Errorf("flow: %s page_load chain scenario=%s: %v", op, session.ScenarioID, err)
+	}
+}
+
+// ── Submit, Trigger & Transition Dispatch ──
+
+func (e *FlowEngine) withActivePageAction(ctx context.Context, session *store.FlowSession, pageID string, fn func() (*TransitionResult, error)) (*TransitionResult, error) {
+	var out *TransitionResult
+	err := e.withActiveSession(ctx, session, func() error {
+		if session.CurrentPageID != pageID {
+			out = alertResult(contract.FlowAlertPageExpired)
+			return nil
+		}
+		var err error
+		out, err = fn()
+		return err
+	})
+	return out, err
+}
+
+func (e *FlowEngine) loadAndEval(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, triggerType string, data map[string]string, reqMeta SubmitMeta) (*TransitionResult, error) {
+	sc, err := e.RuntimeScenario(ctx, session.ScenarioID)
+	if err != nil {
+		return nil, fmt.Errorf("load scenario: %w", err)
+	}
+	bundle, err := e.runtimeTransitionBundle(ctx, session.ScenarioID, page.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load transitions: %w", err)
+	}
+	return e.evaluateAndExecuteCompiled(ctx, sc, session, page, bundle.compiled, triggerType, data, reqMeta)
+}
+
+func (e *FlowEngine) ProcessSubmit(ctx context.Context, lang i18n.Language, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, meta ...SubmitMeta) (*TransitionResult, error) {
+	reqMeta := firstOrZero(meta)
+	return e.withActivePageAction(ctx, session, page.ID, func() (*TransitionResult, error) {
+		if page.PageType != string(domainflow.PageForm) {
+			e.recordDrop(ctx, session, store.DropWrongPageType, "form", "非表单页面收到提交，已忽略（"+page.Path+"，"+page.PageType+"）")
+			return alertResult(contract.FlowAlertInvalidAction), nil
+		}
+		pageCfg := domainflow.ParsePageConfig(page.ConfigJSON)
+		submitPolicy, prevAttempts, maxSubmits := pageCfg.EffectiveSubmitPolicy(), session.PageSubmitCount(page.ID), pageCfg.EffectiveMaxSubmits()
+		if submitPolicy == domainflow.SubmitOnce && session.HasSubmittedPage(page.ID) {
+			e.recordDrop(ctx, session, store.DropDuplicateSubmit, "form", "页面已提交过，重复提交被忽略（"+page.Path+"）")
+			return alertResult(contract.FlowAlertDuplicateSubmit), nil
+		}
+		if submitPolicy == domainflow.SubmitAllowRetry && (session.HasSubmittedPage(page.ID) || prevAttempts >= maxSubmits) {
+			e.recordDrop(ctx, session, store.DropDuplicateSubmit, "form", fmt.Sprintf("页面已达最大提交次数上限（%s，%d/%d）", page.Path, prevAttempts, maxSubmits))
+			if strings.TrimSpace(pageCfg.MaxSubmitMessage) != "" {
+				return &TransitionResult{Action: "alert", Message: msg.TextOf(pageCfg.MaxSubmitMessage)}, nil
+			}
+			return alertResult(contract.FlowAlertDuplicateSubmit), nil
+		}
+		emailBlocked := false
+		if session.CampaignID != "" && session.TargetID != "" {
+			emailBlocked, _ = e.drops.EmailBlocked(ctx, e.emailBlocker, session.CampaignID, session.TargetID, "form", "邮箱在黑名单中，提交未入库")
+		}
+		// Strip client-submitted keys that collide with internal session variables (__sc:, __v:, _page_load_chain, etc.).
+		cleanFormData := make(map[string]string, len(formData))
+		for k, v := range formData {
+			if !domainflow.IsReservedSubmitFieldKey(k) {
+				cleanFormData[k] = v
+			}
+		}
+		redactPw := pageCfg.RedactPasswords || e.campaignRedactsPasswords(ctx, session.CampaignID)
+		storedData := cleanFormData
+		var redactedFields []string
+		if redactPw {
+			pwHints := append([]string(nil), reqMeta.PasswordFields...)
+			pwHints = append(pwHints, CachedHTMLPasswordInputNames(page)...)
+			storedData, redactedFields = domainflow.RedactPasswordFields(cleanFormData, pwHints)
+		}
+		if !emailBlocked {
+			for k, v := range storedData {
+				session.SetVariable(k, v)
+			}
+		}
+		pageAttempt, _ := session.IncrementPageSubmitCount(page.ID)
+		if submitPolicy == domainflow.SubmitOnce {
+			session.MarkPageSubmitted(page.ID)
+		}
+		session.MarkPageLeft(util.Now().Format(time.RFC3339Nano), "submit")
+		session.SetVariable(pageLoadChainKey, "")
+		if err := e.persistSession(ctx, session); err != nil {
+			return nil, fmt.Errorf("persist submission state: %w", err)
+		}
+		evalCtx := ctx
+		if !emailBlocked {
+			e.writeSubmissionEvent(ctx, session, page, storedData, reqMeta, pageAttempt, redactPw, redactedFields)
+		} else {
+			evalCtx = context.WithValue(ctx, ctxNoWebhook, true)
+		}
+		res, err := e.loadAndEval(evalCtx, session, page, "form_submit", storedData, reqMeta)
+		if err != nil {
+			return nil, err
+		}
+		if submitPolicy != domainflow.SubmitOnce && session.Status == "active" && !session.HasSubmittedPage(page.ID) &&
+			((res != nil && (res.Redirect != "" || res.LockPage)) || (submitPolicy == domainflow.SubmitAllowRetry && pageAttempt >= maxSubmits)) {
+			session.MarkPageSubmitted(page.ID)
+			_ = e.persistSession(ctx, session)
+		}
+		return res, nil
+	})
+}
+
+func (e *FlowEngine) ProcessTrigger(ctx context.Context, lang i18n.Language, session *store.FlowSession, page store.ScenarioPage, triggerType string, data map[string]string, meta ...SubmitMeta) (*TransitionResult, error) {
+	reqMeta := firstOrZero(meta)
+	reqMeta.ButtonAction = defaultStr(reqMeta.ButtonAction, strings.TrimSpace(data["action"]))
+	return e.withActivePageAction(ctx, session, page.ID, func() (*TransitionResult, error) {
+		session.MarkPageLeft(util.Now().Format(time.RFC3339Nano), triggerType)
+		session.SetVariable(pageLoadChainKey, "")
+		if err := e.persistSession(ctx, session); err != nil {
+			return nil, fmt.Errorf("persist trigger state: %w", err)
+		}
+		return e.loadAndEval(ctx, session, page, triggerType, data, reqMeta)
+	})
+}
+
+func matchTrigger(ct *compiledTransition, triggerType, formID, wantAction, wantPath string, logErr bool) (bool, string) {
+	if triggerType == "form_submit" && ct.trigger.FormID != "" && ct.trigger.FormID != formID {
+		return false, "form_id_mismatch"
+	}
+	if triggerType == "button_click" {
+		if ct.trigger.Action != "" {
+			if ct.trigger.Action != wantAction {
+				return false, "action_mismatch"
+			}
+		} else if ct.action.err != nil {
+			if logErr {
+				logutil.Errorf("flow action config invalid JSON (click tracking degraded): scenario=%s transition=%s err=%v", ct.raw.ScenarioID, ct.raw.ID, ct.action.err)
+			}
+		} else if ct.action.canonicalPath != "" && ct.action.canonicalPath != wantPath {
+			return false, "path_mismatch"
+		}
+	}
+	return true, ""
+}
+
+func (e *FlowEngine) evaluateAndExecuteCompiled(
+	ctx context.Context, sc store.Scenario, session *store.FlowSession, page store.ScenarioPage,
+	compiled []compiledTransition, triggerType string, data map[string]string, reqMeta SubmitMeta,
+) (*TransitionResult, error) {
+	if len(compiled) == 0 {
+		return alertResult(contract.FlowAlertInvalidAction), nil
+	}
+	var wantPath, wantAction string
+	if triggerType == "button_click" {
+		wantPath, wantAction = canonicalClickPath(data["path"]), defaultStr(data["action"], strings.TrimSpace(reqMeta.ButtonAction))
+	}
+	var deps varDepMask
+	anyCandidate := false
+	for i := range compiled {
+		ct := &compiled[i]
+		if ct.raw.TriggerType != triggerType || ct.cond == invalidExpr {
+			continue
+		}
+		if ok, _ := matchTrigger(ct, triggerType, reqMeta.FormID, wantAction, wantPath, false); !ok {
+			continue
+		}
+		anyCandidate = true
+		deps |= ct.cond.deps | ct.action.pipelineDeps
+	}
+	if !anyCandidate {
+		return alertResult(contract.FlowAlertInvalidAction), nil
+	}
+	vl := varLookup{currentPageID: session.CurrentPageID}
+	if deps != 0 {
+		vl = e.buildVarLookup(ctx, session, page, data, nil, nil, reqMeta, triggerType, deps)
+	}
+	for i := range compiled {
+		ct := &compiled[i]
+		if ct.raw.TriggerType != triggerType {
+			continue
+		}
+		trace := func(matched bool, reason string) {
+			addTraceStep(ctx, EvalTraceStep{Kind: "transition", ID: ct.raw.ID, Trigger: triggerType, Action: ct.raw.ActionType, Priority: ct.raw.Priority, Matched: matched, Reason: reason})
+		}
+		if ok, reason := matchTrigger(ct, triggerType, reqMeta.FormID, wantAction, wantPath, true); !ok {
+			trace(false, reason)
+			continue
+		}
+		if ct.cond == invalidExpr {
+			trace(false, "invalid_condition")
+			continue
+		}
+		if ct.cond.eval(&vl) {
+			trace(true, "")
+			res, err := e.executeCompiledAction(ctx, sc, session, ct, &vl)
+			if res != nil {
+				res.MatchedTransitionID, res.MatchedActionType = ct.raw.ID, ct.raw.ActionType
+			}
+			return res, err
+		}
+		trace(false, "condition_false")
+	}
+	return alertResult(contract.FlowAlertInvalidAction), nil
+}
+
+func (e *FlowEngine) ButtonClickAllowedFor(ctx context.Context, scenarioID, pageID, action, path string) (allowed, declared bool, err error) {
+	bundle, err := e.runtimeTransitionBundle(ctx, scenarioID, pageID)
+	if err != nil || !bundle.hasButtonClick {
+		return false, false, err
+	}
+	if act := strings.TrimSpace(action); act != "" {
+		if _, ok := bundle.buttonActions[act]; ok {
+			return true, true, nil
+		}
+	}
+	if bundle.buttonAnyPath {
+		return true, true, nil
+	}
+	_, ok := bundle.buttonPaths[canonicalClickPath(path)]
+	return ok, true, nil
+}
+
+func ValidRuntimeTrigger(t string) bool {
+	return domainflow.TriggerType(t) == domainflow.TriggerButtonClick || domainflow.TriggerType(t) == domainflow.TriggerAutoTimer
+}
+
+func canonicalClickPath(path string) string { return strings.Trim(strings.TrimSpace(path), "/") }
+
+// ── Variable Lookup, Action & Pipeline Execution ──
+
+func (e *FlowEngine) buildVarLookup(
+	ctx context.Context, session *store.FlowSession, page store.ScenarioPage,
+	formData, targetAttrs, campaignAttrs map[string]string, meta SubmitMeta, triggerType string, deps varDepMask,
+) varLookup {
+	vl := varLookup{currentPageID: session.CurrentPageID}
+	var allVars map[string]string
+	if deps&(depInput|depVar|depFlow) != 0 {
+		allVars = parseSessionVars(session.VariablesJSON)
+	}
+	if deps&depInput != 0 {
+		vl.maps[nsInput] = make(map[string]string, len(allVars)+len(formData))
+	}
+	if deps&depVar != 0 {
+		vl.maps[nsVar] = make(map[string]string)
+	}
+	for k, v := range allVars {
+		if name, ok := strings.CutPrefix(k, "__v:"); ok && deps&depVar != 0 {
+			vl.maps[nsVar][name] = v
+		} else if deps&depInput != 0 && !domainflow.IsInternalSessionVarKey(k) {
+			vl.maps[nsInput][k] = v
+		}
+	}
+	if deps&depInput != 0 {
+		maps.Copy(vl.maps[nsInput], formData)
+	}
+	if deps&depTarget != 0 {
+		if targetAttrs == nil {
+			targetAttrs = e.loadTargetAttrs(ctx, session.CampaignID, session.TargetID)
+		}
+		vl.maps[nsTarget] = targetAttrs
+	}
+	if deps&depCampaign != 0 {
+		if campaignAttrs == nil {
+			campaignAttrs = e.loadCampaignAttrs(ctx, session.CampaignID)
+		}
+		vl.maps[nsCampaign] = campaignAttrs
+	}
+	if deps&depFlow != 0 {
+		pageCount, _ := strconv.Atoi(allVars["__sc:"+page.ID])
+		totalCount, _ := strconv.Atoi(allVars["__sc_total"])
+		elapsed := 0
+		if !session.StartedAt.IsZero() {
+			elapsed = max(int(util.Now().Sub(session.StartedAt.Time).Seconds()), 0)
+		}
+		vl.maps[nsFlow] = map[string]string{
+			"current_page": session.CurrentPageID, "current_path": "/" + canonicalClickPath(page.Path),
+			"page_submit_count": strconv.Itoa(pageCount), "total_submit_count": strconv.Itoa(totalCount),
+			"visited_count": strconv.Itoa(session.VisitedCount()), "elapsed_seconds": strconv.Itoa(elapsed),
+			"last_trigger": triggerType, "form_id": meta.FormID, "button_action": meta.ButtonAction,
+		}
+	}
+	if deps&depEnv != 0 {
+		vl.maps[nsEnv] = envAttrsFromMeta(meta, util.Now())
+	}
+	return vl
+}
+
+func (e *FlowEngine) resolveTargetPage(ctx context.Context, scenarioID, targetPageID, path string) (store.ScenarioPage, error) {
+	if id := strings.TrimSpace(targetPageID); id != "" {
+		if p, err := e.RuntimePageByID(ctx, scenarioID, id); err == nil && p.ScenarioID == scenarioID {
+			return p, nil
+		}
+	}
+	return e.RuntimePageByPath(ctx, scenarioID, path)
+}
+
+func clampDelayMs(ms int) int { return min(max(ms, 0), domainflow.MaxFeedbackDelayMs) }
+
+func buildFeedbackResult(actionType string, st domainflow.PipelineStep) *TransitionResult {
+	if actionType == "" {
+		actionType = string(domainflow.ActionAlert)
+	}
+	res := &TransitionResult{
+		Action: actionType, FeedbackMode: string(st.FeedbackMode), ErrorSelector: st.ErrorSelector,
+		ClearFields: st.ClearFields, FocusField: st.FocusField, DelayMs: clampDelayMs(st.DelayMs),
+		CustomEvent: st.CustomEvent, LockPage: st.LockPage != nil && *st.LockPage,
+	}
+	if st.Message == "" {
+		res.Message = msg.M(contract.FlowAlertActionFailed, nil)
+	} else {
+		res.Message = msg.TextOf(st.Message)
+	}
+	return res
+}
+
+func (e *FlowEngine) executeStepAction(ctx context.Context, session *store.FlowSession, st domainflow.PipelineStep) (*TransitionResult, string, error) {
+	switch st.Type {
+	case string(domainflow.ActionNavigate):
+		nextPage, err := e.resolveTargetPage(ctx, session.ScenarioID, st.TargetPageID, st.Path)
+		if err != nil {
+			return nil, "", fmt.Errorf("target page %s: %w", st.Path, err)
+		}
+		session.CurrentPageID = nextPage.ID
+		if err := e.persistSession(ctx, session); err != nil {
+			return nil, "", err
+		}
+		target := "/" + strings.Trim(nextPage.Path, "/")
+		return &TransitionResult{Redirect: target, DelayMs: clampDelayMs(st.DelayMs), LockPage: true}, target, nil
+	case string(domainflow.ActionRedirect):
+		if st.URL == "" || !safeweb.ValidRedirectTarget(st.URL) {
+			return alertResult(contract.FlowAlertConfigError), "", nil
+		}
+		if err := e.finishSession(ctx, session, "completed"); err != nil {
+			return nil, "", err
+		}
+		e.writeFlowEvent(ctx, session, "flow_completed", map[string]string{"outcome": "redirect", "url": st.URL})
+		return &TransitionResult{Redirect: st.URL, DelayMs: clampDelayMs(st.DelayMs), LockPage: true}, st.URL, nil
+	case string(domainflow.ActionLanding), string(domainflow.ActionEndFlow):
+		if err := e.finishSession(ctx, session, "completed"); err != nil {
+			return nil, "", err
+		}
+		if st.Type == string(domainflow.ActionLanding) {
+			e.writeFlowEvent(ctx, session, "education_opened", nil)
+		} else {
+			e.writeFlowEvent(ctx, session, "flow_completed", map[string]string{"outcome": "end_flow"})
+		}
+		target := ""
+		if nextPage, err := e.resolveTargetPage(ctx, session.ScenarioID, st.TargetPageID, st.Path); err == nil {
+			target = "/" + strings.Trim(nextPage.Path, "/")
+		} else if st.Path != "" {
+			target = "/" + canonicalClickPath(st.Path)
+		}
+		if target != "/" && target != "" {
+			return &TransitionResult{Redirect: target, DelayMs: clampDelayMs(st.DelayMs), LockPage: true}, target, nil
+		}
+		return &TransitionResult{LockPage: true}, target, nil
+	case string(domainflow.ActionFeedback), string(domainflow.ActionAlert):
+		return buildFeedbackResult(st.Type, st), st.Message, nil
+	default:
+		return alertResult(contract.FlowAlertUnknownAction), "", nil
+	}
+}
+
+func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, session *store.FlowSession, steps []compiledPipelineStep, vl *varLookup) (*TransitionResult, error) {
+	if len(steps) == 0 {
+		return alertResult(contract.FlowAlertConfigError), nil
+	}
+	varsDirty := false
+	persistVars := func() error {
+		if !varsDirty {
+			return nil
+		}
+		varsDirty = false
+		return e.persistSession(ctx, session)
+	}
+	for idx, cs := range steps {
+		st, stepID := cs.step, strconv.Itoa(idx)
+		traceStep := func(matched bool, reason, detail string) {
+			addTraceStep(ctx, EvalTraceStep{Kind: "pipeline_step", ID: stepID, Action: st.Type, Matched: matched, Reason: reason, Detail: detail})
+		}
+		if cs.when == invalidExpr {
+			traceStep(false, "invalid_condition", "")
+			continue
+		}
+		if cs.when != nil && !cs.when.eval(vl) {
+			traceStep(false, "condition_false", "")
+			continue
+		}
+		switch st.Type {
+		case "set_var":
+			val := resolveStepValue(st.Value, vl)
+			session.SetFlowVar(st.Key, val)
+			if vl != nil {
+				if vl.maps[nsVar] == nil {
+					vl.maps[nsVar] = make(map[string]string)
+				}
+				vl.maps[nsVar][st.Key] = val
+			}
+			varsDirty = true
+			traceStep(true, "", st.Key+"="+val)
+		case string(domainflow.ActionWebhook):
+			if st.URL != "" && !webhookSuppressed(ctx) {
+				e.enqueueWebhook(st.URL, *session)
+			}
+			traceStep(true, "", st.URL)
+		case "decision_http":
+			resMap := e.executeDecisionHTTP(ctx, sc.Config, st, vl)
+			if vl != nil {
+				vl.maps[nsCheck] = resMap
+			}
+			traceStep(true, "", fmt.Sprintf("ok=%s status=%s err=%s", resMap["ok"], resMap["status"], resMap["error"]))
+			if st.OnError == "fail" && resMap["ok"] != "true" {
+				_ = persistVars()
+				return buildFeedbackResult(string(domainflow.ActionFeedback), st), nil
+			}
+		case "navigate", "redirect", "landing", "end_flow", "feedback", "alert":
+			if err := persistVars(); err != nil {
+				return nil, err
+			}
+			res, detail, err := e.executeStepAction(ctx, session, st)
+			if err != nil {
+				return nil, err
+			}
+			if detail != "" || st.Type != string(domainflow.ActionRedirect) {
+				traceStep(true, "", detail)
+			}
+			return res, nil
+		default:
+			logutil.Warnf("flow pipeline unknown step type=%s scenario=%s", st.Type, session.ScenarioID)
+		}
+	}
+	if err := persistVars(); err != nil {
+		return nil, err
+	}
+	return alertResult(contract.FlowAlertSubmitted), nil
+}
+
+func (e *FlowEngine) executeCompiledAction(ctx context.Context, sc store.Scenario, session *store.FlowSession, ct *compiledTransition, vl *varLookup) (*TransitionResult, error) {
+	tr, cfg := ct.raw, ct.action
+	if cfg.err != nil {
+		logutil.Errorf("flow action config invalid JSON: scenario=%s transition=%s type=%s err=%v", session.ScenarioID, tr.ID, tr.ActionType, cfg.err)
+	}
+	switch tr.ActionType {
+	case "navigate", "redirect", "landing", "end_flow", "alert", "feedback":
+		if tr.ActionType == "navigate" && cfg.TargetPageID == "" && cfg.Path == "" {
+			return alertResult(contract.FlowAlertConfigError), nil
+		}
+		res, _, err := e.executeStepAction(ctx, session, cfg.asStep(tr.ActionType))
+		return res, err
+	case "webhook":
+		if cfg.URL != "" && !webhookSuppressed(ctx) {
+			e.enqueueWebhook(cfg.URL, *session)
+		}
+		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {
+			st := domainflow.PipelineStep{Type: fb}
+			if strings.HasPrefix(fb, "/") {
+				st.Type, st.Path = "navigate", fb
+			}
+			res, _, err := e.executeStepAction(ctx, session, st)
+			return res, err
+		}
+		return alertResult(contract.FlowAlertSubmitted), nil
+	case "pipeline":
+		return e.executePipeline(ctx, sc, session, cfg.steps, vl)
+	default:
+		return alertResult(contract.FlowAlertUnknownAction), nil
+	}
+}
+
+func (e *FlowEngine) finishSession(ctx context.Context, session *store.FlowSession, status string) error {
+	if err := e.Store.FinishFlowSession(ctx, session.ID, status); err != nil {
+		return fmt.Errorf("finish flow session: %w", err)
+	}
+	now := doctime.Now()
+	session.Status, session.FinishedAt, session.LastActiveAt = status, now, now
+	e.Cache.Delete(session.PageTokenHash)
+	return nil
+}
+
+// ── Decision HTTP & Request Forensics ──
+
+func containsAny(s string, subs ...string) bool {
+	return slices.ContainsFunc(subs, func(sub string) bool { return strings.Contains(s, sub) })
+}
+
+func matchUA(ua string, rules []uaRule) string {
+	for _, r := range rules {
+		if containsAny(ua, r.subs...) {
+			return r.label
+		}
+	}
+	return "other"
+}
+
+func envAttrsFromMeta(meta SubmitMeta, now time.Time) map[string]string {
+	ua := strings.ToLower(meta.UserAgent)
+	dev := strings.ToLower(strings.TrimSpace(meta.DeviceTypeOverride))
+	if dev == "" {
+		switch {
+		case ua == "":
+			dev = "desktop"
+		case containsAny(ua, "ipad", "tablet") || (strings.Contains(ua, "android") && !strings.Contains(ua, "mobile")):
+			dev = "tablet"
+		case containsAny(ua, "mobile", "iphone", "ipod", "android", "windows phone"):
+			dev = "mobile"
+		default:
+			dev = "desktop"
+		}
+	}
+	lang := strings.TrimSpace(meta.AcceptLanguage)
+	if idx := strings.IndexAny(lang, ",;"); idx >= 0 {
+		lang = strings.TrimSpace(lang[:idx])
+	}
+	return map[string]string{
+		"ip": meta.IP, "user_agent": meta.UserAgent, "referer": meta.Referer,
+		"device_type": dev, "os": matchUA(ua, osRules), "browser": matchUA(ua, browserRules),
+		"lang": strings.ToLower(lang), "hour": fmt.Sprintf("%02d", now.Hour()),
+	}
+}
+
+type breakerEntry struct {
+	failures  int
+	openUntil time.Time
+}
+
+type decisionBreaker struct {
+	mu      sync.Mutex
+	entries map[string]breakerEntry
+}
+
+func (b *decisionBreaker) allow(host string, now time.Time) bool {
+	b.mu.Lock()
+	ent, ok := b.entries[host]
+	b.mu.Unlock()
+	return !ok || ent.openUntil.IsZero() || !now.Before(ent.openUntil)
+}
+
+func (b *decisionBreaker) record(host string, ok bool, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ok {
+		delete(b.entries, host)
+		return
+	}
+	if b.entries == nil {
+		b.entries = make(map[string]breakerEntry, 8)
+	} else if len(b.entries) >= decisionBreakerCap {
+		clear(b.entries)
+	}
+	ent := b.entries[host]
+	if ent.failures++; ent.failures >= decisionBreakerThreshold {
+		ent.openUntil, ent.failures = now.Add(decisionBreakerCooldown), 0
+	}
+	b.entries[host] = ent
+}
+
+func (e *FlowEngine) executeDecisionHTTP(ctx context.Context, scCfg domainflow.ScenarioConfig, step domainflow.PipelineStep, vl *varLookup) map[string]string {
+	out := map[string]string{"ok": "false", "status": "0"}
+	fail := func(code string) map[string]string { out["error"] = code; return out }
+
+	rawURL := strings.TrimSpace(step.URL)
+	parsedURL, parseErr := url.Parse(rawURL)
+	if rawURL == "" || parseErr != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+		return fail("invalid_url")
+	}
+	if !scCfg.DecisionHostAllowed(rawURL) {
+		logutil.Warnf("flow decision_http denied: url=%s not in scenario decision_hosts", rawURL)
+		return fail("host_not_allowlisted")
+	}
+	if err := e.validateURL(rawURL); err != nil {
+		logutil.Warnf("flow decision_http blocked url=%s: %v", rawURL, err)
+		return fail("ssrf_blocked")
+	}
+	hostKey := strings.ToLower(parsedURL.Host)
+	if !e.decisionBreaker.allow(hostKey, time.Now()) {
+		return fail("circuit_open")
+	}
+	payloadMap := make(map[string]string, len(step.FieldMap))
+	for outKey, srcExpr := range step.FieldMap {
+		if domainflow.IsSensitiveFieldName(outKey) || domainflow.IsSensitiveFieldName(srcExpr) {
+			return fail("sensitive_field_blocked")
+		}
+		payloadMap[outKey] = resolveStepValue(srcExpr, vl)
+	}
+	timeoutMs := step.TimeoutMs
+	if timeoutMs <= 0 {
+		timeoutMs = domainflow.DefaultDecisionMs
+	}
+	timeout := time.Duration(min(max(timeoutMs, 100), domainflow.MaxDecisionTimeout)) * time.Millisecond
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	method, reqURL := http.MethodPost, rawURL
+	var reqBody io.Reader
+	if strings.EqualFold(strings.TrimSpace(step.Method), http.MethodGet) {
+		q := parsedURL.Query()
+		for k, v := range payloadMap {
+			q.Set(k, v)
+		}
+		parsedURL.RawQuery = q.Encode()
+		method, reqURL = http.MethodGet, parsedURL.String()
+	} else {
+		reqBody = strings.NewReader(marshalJSONStr(payloadMap))
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, reqURL, reqBody)
+	if err != nil {
+		return fail("request_error")
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+
+	client := *e.HTTPClient
+	client.Timeout = timeout
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		e.decisionBreaker.record(hostKey, false, time.Now())
+		return fail("network_error")
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, decisionMaxRespBytes))
+	out["status"] = strconv.Itoa(resp.StatusCode)
+	e.decisionBreaker.record(hostKey, resp.StatusCode < 500, time.Now())
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		out["ok"] = "true"
+	case resp.StatusCode >= 500:
+		out["error"] = "upstream_5xx"
+	default:
+		out["error"] = "upstream_4xx"
+	}
+
+	var parsed any
+	if len(body) > 0 && json.Unmarshal(body, &parsed) == nil {
+		setScalar := func(k string, v any) {
+			if s, ok := scalarToString(v); ok {
+				out[k] = s
+			}
+		}
+		if len(step.Extract) == 0 {
+			if obj, ok := parsed.(map[string]any); ok {
+				for k, v := range obj {
+					if k != "status" && k != "error" {
+						setScalar(k, v)
+					}
+				}
+			}
+		} else {
+			for dstKey, jsonPath := range step.Extract {
+				if v, ok := lookupJSONDotPath(parsed, jsonPath); ok {
+					setScalar(dstKey, v)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func resolveStepValue(expr string, vl *varLookup) string {
+	trimmed := strings.TrimSpace(expr)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "$") && vl != nil {
+		if ref, _ := compileFieldRef(trimmed); ref.ns != nsRaw {
+			return vl.get(ref)
+		}
+	}
+	return expr
+}
+
+func lookupJSONDotPath(root any, dotPath string) (any, bool) {
+	cur := root
+	for _, p := range strings.Split(strings.TrimSpace(dotPath), ".") {
+		if p == "" {
+			continue
+		}
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[p]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+func scalarToString(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "", true
+	case bool:
+		return strconv.FormatBool(x), true
+	case string, float64:
+		return toString(v), true
+	}
+	return "", false
+}
+
+// ── Events, Webhooks, Cleanup & Helpers ──
+
+func (e *FlowEngine) writeEvent(ctx context.Context, session *store.FlowSession, ev store.CampaignEvent) error {
+	if session == nil || session.CampaignID == "" || session.TargetID == "" {
+		return nil
+	}
+	ev.CampaignID, ev.TargetID = session.CampaignID, session.TargetID
+	if session.PageTokenHash != "" {
+		if tok, err := e.Store.GetTrackingTokenByHash(ctx, session.PageTokenHash); err == nil {
+			ev.TokenID = tok.ID
+		}
+	}
+	return e.Store.WriteCampaignEvent(ctx, ev)
+}
+
+type pwInputCacheKey struct {
+	pageID      string
+	updatedNano int64
+	htmlLen     int
+}
+
+var (
+	pwInputCacheMu sync.RWMutex
+	pwInputCache   = make(map[pwInputCacheKey][]string, 64)
+)
+
+// CachedHTMLPasswordInputNames memoizes regex-based password <input> extraction
+// per (pageID, updatedAt, htmlLen) to avoid re-scanning full HTML on every
+// input_typed/input_blurred event and form submission.
+func CachedHTMLPasswordInputNames(page store.ScenarioPage) []string {
+	if page.HTMLContent == "" {
+		return nil
+	}
+	if page.ID == "" {
+		return domainflow.ExtractHTMLPasswordInputNames(page.HTMLContent)
+	}
+	key := pwInputCacheKey{pageID: page.ID, updatedNano: page.UpdatedAt.UnixNano(), htmlLen: len(page.HTMLContent)}
+	pwInputCacheMu.RLock()
+	names, ok := pwInputCache[key]
+	pwInputCacheMu.RUnlock()
+	if ok {
+		return names
+	}
+	names = domainflow.ExtractHTMLPasswordInputNames(page.HTMLContent)
+	pwInputCacheMu.Lock()
+	if len(pwInputCache) >= 512 {
+		clear(pwInputCache)
+	}
+	pwInputCache[key] = names
+	pwInputCacheMu.Unlock()
+	return names
+}
+
+func (e *FlowEngine) campaignRedactsPasswords(ctx context.Context, campaignID string) bool {
+	if e == nil || e.Store == nil || strings.TrimSpace(campaignID) == "" {
+		return false
+	}
+	c, err := e.Store.GetCampaign(ctx, campaignID)
+	return err == nil && c.RedactPasswords != 0
+}
+
+func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) {
+	if session == nil || session.CampaignID == "" || session.TargetID == "" {
+		return
+	}
+	meta := make(map[string]string, len(formData)+5)
+	maps.Copy(meta, formData)
+	meta["path"] = "/" + strings.Trim(page.Path, "/")
+	if attempt > 0 {
+		meta["_attempt"] = strconv.Itoa(attempt)
+	}
+	if reqMeta.FormID != "" {
+		meta["_form_id"] = reqMeta.FormID
+	}
+	if redactPw {
+		meta["_passwords_redacted"] = "1"
+		if len(redactedFields) > 0 {
+			meta["_redacted_fields"] = strings.Join(redactedFields, ",")
+		}
+	}
+	if err := e.writeEvent(ctx, session, store.CampaignEvent{
+		EventType: string(store.EventFormSubmitted), IP: reqMeta.IP, UserAgent: reqMeta.UserAgent,
+		Referer: reqMeta.Referer, PageID: page.ID, MetadataJSON: marshalJSONStr(meta),
+	}); err != nil {
+		logutil.Errorf("flow: write form_submitted event: campaign=%s target=%s err=%v", session.CampaignID, session.TargetID, err)
+	}
+	if fn := e.formSubmitNotifier; fn != nil {
+		fn(ctx, session.CampaignID, session.TargetID, formData)
+	}
+}
+
+func (e *FlowEngine) writeFlowEvent(ctx context.Context, session *store.FlowSession, eventType string, meta map[string]string) {
+	metaJSON := "{}"
+	if len(meta) > 0 {
+		metaJSON = marshalJSONStr(meta)
+	}
+	_ = e.writeEvent(ctx, session, store.CampaignEvent{EventType: eventType, MetadataJSON: metaJSON})
+}
+
+func (e *FlowEngine) fireWebhook(url string, session *store.FlowSession) {
+	if err := e.validateURL(url); err != nil {
+		logutil.Errorf("flow webhook blocked url=%s: %v", url, err)
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"event_type": "form_submitted", "scenario_id": session.ScenarioID,
+		"campaign_id": session.CampaignID, "target_id": session.TargetID, "fields": session.GetPublicVariables(),
+	})
+	baseCtx := e.webhookCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	for attempt := 0; attempt < 3 && baseCtx.Err() == nil; attempt++ {
+		reqCtx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			cancel()
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := e.HTTPClient.Do(req)
+		cancel()
+		if resp != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+		}
+		if err == nil && resp != nil && resp.StatusCode < 500 {
+			return
+		}
+		if attempt < 2 {
+			timer := time.NewTimer(time.Duration(1<<attempt) * time.Second)
+			select {
+			case <-timer.C:
+			case <-baseCtx.Done():
+				timer.Stop()
+				return
+			}
+		}
+	}
+}
+
+func (e *FlowEngine) buildTemplateVarsFromMap(flowData map[string]string, page store.ScenarioPage, targetAttrs, campaignAttrs map[string]string) map[string]string {
+	vars := map[string]string{
+		"page.Title": page.Title, "page.Path": page.Path, "flow.page_submit_count": "0",
+		"target.DisplayName": targetAttrs["display_name"], "target.Email": targetAttrs["email"],
+		"target.OrgPath": targetAttrs["org_path"], "target.Tags": targetAttrs["tags"],
+		"campaign.OrgName": campaignAttrs["org_name"], "campaign.Name": campaignAttrs["name"],
+	}
+	for k, v := range flowData {
+		switch {
+		case strings.HasPrefix(k, "__v:"):
+			name := k[4:]
+			vars["var."+name] = v
+			if _, exists := vars["flow."+name]; !exists {
+				vars["flow."+name] = v
+			}
+		case k == "__sc:"+page.ID:
+			vars["flow.page_submit_count"] = v
+		case k == "__sc_total":
+			vars["flow.total_submit_count"] = v
+		case !domainflow.IsInternalSessionVarKey(k):
+			vars["flow."+k] = v
+		}
+	}
+	return vars
+}
+
+func (e *FlowEngine) StartCleanupLoop(ctx context.Context) {
+	type batchExpirer interface {
+		BatchExpireFlowSessions(context.Context, doctime.Instant, int) ([]string, error)
+	}
+	e.cleanupWG.Add(1)
+	go func() {
+		defer e.cleanupWG.Done()
+		ticker := time.NewTicker(cleanupInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				before := doctime.New(doctime.Now().Add(-sessionTTL))
+				if be, ok := e.Store.(batchExpirer); ok {
+					if hashes, err := be.BatchExpireFlowSessions(ctx, before, 200); err == nil {
+						for _, h := range hashes {
+							e.Cache.Delete(h)
+						}
+					}
+				} else if sessions, err := e.Store.ListExpiredSessions(ctx, before, 100); err == nil {
+					for _, fs := range sessions {
+						_ = e.Store.FinishFlowSession(ctx, fs.ID, "expired")
+						e.Cache.Delete(fs.PageTokenHash)
+					}
+				}
+			}
+		}
+	}()
+}
+
+func (e *FlowEngine) isPageAccessible(policy string, page store.ScenarioPage, session *store.FlowSession) bool {
+	if policy == "current_only" {
+		return page.ID == session.CurrentPageID
+	}
+	if (policy != "visited_or_current" && policy != "") || page.ID == session.CurrentPageID {
+		return true
+	}
+	if session.VisitedPages == "" || session.VisitedPages == "[]" {
+		return false
+	}
+	var visited []struct{ Path string }
+	_ = json.Unmarshal([]byte(session.VisitedPages), &visited)
+	return slices.ContainsFunc(visited, func(v struct{ Path string }) bool { return v.Path == "/"+page.Path || v.Path == page.Path })
+}
+
+func (e *FlowEngine) loadTargetAttrs(ctx context.Context, campaignID, targetID string) map[string]string {
+	if campaignID != "" && targetID != "" {
+		if t, err := e.Store.GetTarget(ctx, campaignID, targetID); err == nil {
+			return map[string]string{"email": t.Email, "display_name": t.DisplayName, "status": t.Status, "org_path": t.OrgPathSnapshot, "tags": t.Tags}
+		}
+	}
+	return map[string]string{}
+}
+
+func (e *FlowEngine) loadCampaignAttrs(ctx context.Context, campaignID string) map[string]string {
+	if campaignID != "" {
+		if c, err := e.Store.GetCampaign(ctx, campaignID); err == nil {
+			return map[string]string{"org_name": c.OrgName, "name": c.Name, "status": c.Status}
+		}
+	}
+	return map[string]string{}
+}

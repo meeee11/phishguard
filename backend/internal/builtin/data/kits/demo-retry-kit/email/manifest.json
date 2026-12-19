@@ -1,0 +1,12 @@
+{
+  "type": "general",
+  "subject": {
+    "zh": "[{{.OrgName}} 演练测试] 示例核验通知（测试样板）",
+    "en": "[{{.OrgName}} Drill Demo] Sample Verification Notice (Test Fixture)"
+  },
+  "notes": {
+    "zh": "内置测试样板：用于验证标准链接追踪、表单首次重试提示与完成页流转。",
+    "en": "Built-in test fixture for validating standard link tracking, first-attempt retry feedback, and completion flow."
+  },
+  "link_labels": ""
+}

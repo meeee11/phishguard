@@ -1,0 +1,5 @@
+您好 {{.DisplayName}}，
+
+多链接归因测试邮件（{{.OrgName}}）：
+主入口 (primary): {{.ClickURL_primary}}
+辅助入口 (secondary): {{.ClickURL_secondary}}

@@ -1,0 +1,41 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "result",
+  "reentry_policy": "reuse_session",
+  "decision_hosts": ["decision.example.test"],
+  "entry_page_path": "check",
+  "pages": [
+    {
+      "path": "check",
+      "title": { "zh": "外部接口实时校验页", "en": "HTTP Decision Check Form" },
+      "page_type": "form",
+      "html_base": "check",
+      "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 80, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "pipeline",
+          "action_config": "{\"steps\":[{\"type\":\"decision_http\",\"url\":\"https://decision.example.test/verify\",\"method\":\"POST\",\"timeout_ms\":2500,\"field_map\":{\"email\":\"$input.email\",\"department\":\"$target.org_path\"},\"extract\":{\"verified\":\"ok\"}},{\"type\":\"landing\",\"path\":\"result\",\"when\":{\"logic\":\"and\",\"rules\":[{\"field\":\"$check.ok\",\"op\":\"eq\",\"value\":\"true\"}]}},{\"type\":\"feedback\",\"message\":\"外部测试校验未通过（示例接口不可达或返回失败），请配置真实决策接口后重试。\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\"}]}",
+          "action_config_en": "{\"steps\":[{\"type\":\"decision_http\",\"url\":\"https://decision.example.test/verify\",\"method\":\"POST\",\"timeout_ms\":2500,\"field_map\":{\"email\":\"$input.email\",\"department\":\"$target.org_path\"},\"extract\":{\"verified\":\"ok\"}},{\"type\":\"landing\",\"path\":\"result\",\"when\":{\"logic\":\"and\",\"rules\":[{\"field\":\"$check.ok\",\"op\":\"eq\",\"value\":\"true\"}]}},{\"type\":\"feedback\",\"message\":\"Demo decision endpoint returned failure or is unreachable. Point decision_http to your test verifier and retry.\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\"}]}"
+        }
+      ]
+    },
+    {
+      "path": "result",
+      "title": { "zh": "校验通过完成页", "en": "Verified Completion Page" },
+      "page_type": "static",
+      "html_base": "result",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 1,
+      "pos": { "x": 480, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

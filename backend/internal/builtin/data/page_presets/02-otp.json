@@ -1,0 +1,11 @@
+{
+  "id": "demo-otp-card",
+  "order": 20,
+  "name": { "zh": "二次校验码测试页", "en": "Demo Verification Code Step" },
+  "description": { "zh": "6 位测试校验码卡片，适用于多步流程第二步演练测试。", "en": "Six-digit demo code input card for step-two multi-page drill flows." },
+  "category": "form",
+  "page_type": "form",
+  "default_path": "/verify-step2",
+  "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+  "html_base": "otp_card"
+}

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{{.page.Title}}</title></head>
+<body>
+  <main class="card">
+    <div class="step">STEP 1 / 2 · 测试样板</div>
+    <h2 style="margin:0 0 8px">确认测试邮箱</h2>
+    <p style="margin:0 0 16px;font-size:13px;color:#64748b">输入与收件人一致的邮箱可进入下一步，否则将展示页内错误提示。</p>
+    <form method="POST">
+      <div class="field">
+        <label>测试邮箱</label>
+        <input name="email" type="email" placeholder="tester@example.test" required />
+      </div>
+      <div data-flow-error class="err"></div>
+      <button type="submit" class="btn">下一步</button>
+    </form>
+  </main>
+</body>
+</html>

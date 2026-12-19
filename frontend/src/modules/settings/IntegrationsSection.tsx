@@ -1,0 +1,387 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronDown, KeyRound, Send, Trash2, Webhook } from 'lucide-react';
+import { toast } from 'sonner';
+import { checkMingw } from '@/api/exetools';
+import type { NotificationWebhooksResponse, UpdateNotificationWebhooksRequest } from '@/api/generated';
+import { getAcmeSettings, getMingwSettings, getNotificationSettings, getNotificationWebhooks, testNotificationWebhook, updateAcmeSettings, updateMingwSettings, updateNotificationSettings, updateNotificationWebhooks } from '@/api/system';
+import { queryKeys } from '@/api/queryKeys';
+import { Badge, Button, Field, Input, Skeleton, Switch } from '@/design-system';
+import { useT, type TranslationKey } from '@/i18n';
+import { cn } from '@/lib/cn';
+import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
+import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
+
+type WebhookChannelKey = 'feishu' | 'wecom' | 'dingtalk' | 'webhook';
+interface ChannelDraft { enabled: boolean; url: string; secret: string; secretSet: boolean; clearSecret: boolean; }
+type WebhooksDraft = Record<WebhookChannelKey, ChannelDraft>;
+
+const EMPTY_CHANNEL: ChannelDraft = { enabled: false, url: '', secret: '', secretSet: false, clearSecret: false };
+const EMPTY_DRAFT: WebhooksDraft = { feishu: { ...EMPTY_CHANNEL }, wecom: { ...EMPTY_CHANNEL }, dingtalk: { ...EMPTY_CHANNEL }, webhook: { ...EMPTY_CHANNEL } };
+
+const CHANNEL_META: ReadonlyArray<{ key: WebhookChannelKey; titleKey: TranslationKey; descKey: TranslationKey; urlPlaceholder: string; supportsSecret: boolean }> = [
+  { key: 'feishu', titleKey: 'settings.int.channelFeishu', descKey: 'settings.int.channelFeishuDesc', urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...', supportsSecret: true },
+  { key: 'wecom', titleKey: 'settings.int.channelWeCom', descKey: 'settings.int.channelWeComDesc', urlPlaceholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...', supportsSecret: false },
+  { key: 'dingtalk', titleKey: 'settings.int.channelDingTalk', descKey: 'settings.int.channelDingTalkDesc', urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...', supportsSecret: true },
+  { key: 'webhook', titleKey: 'settings.int.channelWebhook', descKey: 'settings.int.channelWebhookDesc', urlPlaceholder: 'https://alerts.company.com/webhooks/phishguard', supportsSecret: true },
+];
+
+const hydrateDraft = (data: NotificationWebhooksResponse): WebhooksDraft => {
+  const toCh = (v: NotificationWebhooksResponse[WebhookChannelKey]): ChannelDraft => ({
+    enabled: Boolean(v?.enabled), url: v?.url ?? '', secret: '', secretSet: Boolean(v?.secret_set), clearSecret: false,
+  });
+  return { feishu: toCh(data.feishu), wecom: toCh(data.wecom), dingtalk: toCh(data.dingtalk), webhook: toCh(data.webhook) };
+};
+
+const buildUpdatePayload = (draft: WebhooksDraft): UpdateNotificationWebhooksRequest => {
+  const pack = (c: ChannelDraft, sec: boolean) => ({ enabled: c.enabled, url: c.url.trim(), secret: sec ? c.secret.trim() : '', clear_secret: sec ? c.clearSecret : false });
+  return { feishu: pack(draft.feishu, true), wecom: pack(draft.wecom, false), dingtalk: pack(draft.dingtalk, true), webhook: pack(draft.webhook, true) };
+};
+
+const webhooksSig = (d: WebhooksDraft) => JSON.stringify(buildUpdatePayload(d));
+const channelChanged = (cur: ChannelDraft, prev: ChannelDraft | undefined) =>
+  Boolean(prev && (cur.enabled !== prev.enabled || cur.url.trim() !== prev.url.trim() || cur.secret.trim() !== '' || cur.clearSecret !== prev.clearSecret));
+
+export function NotificationsFeishuSection() {
+  const { t } = useT();
+  const notifSaved = useSavedFeedback();
+  const webhooksSaved = useSavedFeedback();
+  const notifQuery = useQuery({ queryKey: queryKeys.settings.notification, queryFn: getNotificationSettings });
+  const webhooksQuery = useQuery({ queryKey: queryKeys.settings.webhooks, queryFn: getNotificationWebhooks });
+
+  const [credOnceOverride, setCredOnceOverride] = useState<boolean | null>(null);
+  const credOnce = credOnceOverride ?? notifQuery.data?.credential_alert_once ?? true;
+
+  const webhooks = useSyncedDraft(webhooksQuery.data, hydrateDraft, webhooksSig);
+  const draft = webhooks.draft ?? EMPTY_DRAFT;
+  const [testingChannel, setTestingChannel] = useState<WebhookChannelKey | null>(null);
+  const [expandedOverrides, setExpandedOverrides] = useState<Partial<Record<WebhookChannelKey, boolean>>>({});
+
+  useSettingsUnsavedGuard(webhooks.dirty);
+
+  const updateChannel = (key: WebhookChannelKey, patch: Partial<ChannelDraft>) =>
+    webhooks.setDraft(prev => {
+      const base = prev ?? EMPTY_DRAFT;
+      return { ...base, [key]: { ...base[key], ...patch } };
+    });
+
+  const saveNotifMutation = useSettingsMutation({
+    mutationFn: (v: boolean) => updateNotificationSettings(v),
+    invalidate: [queryKeys.settings.notification], successToast: t('settings.int.notifSavedToast'),
+    onSuccess: () => { setCredOnceOverride(null); notifSaved.markSaved(); },
+    onError: () => setCredOnceOverride(null),
+  });
+  const saveWebhooksMutation = useSettingsMutation({
+    mutationFn: () => updateNotificationWebhooks(buildUpdatePayload(draft)),
+    invalidate: [queryKeys.settings.webhooks], successToast: t('settings.int.webhooksSavedToast'),
+    onSuccess: res => { webhooks.syncFrom(res); webhooksSaved.markSaved(); },
+  });
+  const testChannelMutation = useSettingsMutation({
+    mutationFn: (key: WebhookChannelKey) => {
+      setTestingChannel(key);
+      const item = draft[key], supportsSecret = key !== 'wecom', trimmedSecret = item.secret.trim();
+      return testNotificationWebhook({ channel: key, url: item.url.trim(), secret: supportsSecret && trimmedSecret ? trimmedSecret : undefined, clear_secret: supportsSecret ? item.clearSecret : false });
+    },
+    onSuccess: res => { if (res.ok) toast.success(res.message || t('settings.int.webhookTestOk')); else toast.error(res.message || t('settings.int.webhookTestFail')); },
+    onSettled: () => setTestingChannel(null),
+  });
+
+  const canSaveWebhooks = Boolean(webhooks.dirty && webhooksQuery.data && !webhooksQuery.isLoading && !webhooksQuery.isError);
+  useFormSaveShortcut(canSaveWebhooks && !saveWebhooksMutation.isPending, () => saveWebhooksMutation.mutate());
+
+  const webhookChanges = useMemo(() => {
+    if (!webhooks.dirty || !webhooks.savedDraft) return [];
+    const list: string[] = [];
+    for (const meta of CHANNEL_META) {
+      const cur = draft[meta.key], prev = webhooks.savedDraft[meta.key];
+      if (!channelChanged(cur, prev)) continue;
+      const parts: string[] = [];
+      if (cur.enabled !== prev.enabled) parts.push(`${prev.enabled ? t('settings.ux.on') : t('settings.ux.off')} → ${cur.enabled ? t('settings.ux.on') : t('settings.ux.off')}`);
+      if (cur.url.trim() !== prev.url.trim()) parts.push(t('settings.ux.urlModified'));
+      if (cur.secret.trim()) parts.push(t('settings.ux.secretModified'));
+      else if (cur.clearSecret) parts.push(t('settings.ux.secretCleared'));
+      list.push(`${t(meta.titleKey)}: ${parts.join(' · ')}`);
+    }
+    return list;
+  }, [webhooks.dirty, webhooks.savedDraft, draft, t]);
+
+  const enabledCount = CHANNEL_META.filter(m => draft[m.key].enabled && draft[m.key].url.trim()).length;
+
+  return (
+    <div className="space-y-6">
+      <SettingsCard
+        title={t('settings.int.alertNoiseTitle')} description={t('settings.int.alertNoiseDesc')}
+        instant saving={saveNotifMutation.isPending} savedAt={notifSaved.savedAt} justSaved={notifSaved.justSaved}
+        actions={
+          <Switch
+            checked={credOnce}
+            disabled={notifQuery.isLoading || notifQuery.isError || saveNotifMutation.isPending}
+            onCheckedChange={v => { setCredOnceOverride(v); saveNotifMutation.mutate(v); }}
+            label={t('settings.int.alertOnceSwitch')}
+          />
+        }
+      />
+
+      <SettingsCard
+        icon={<Webhook className="h-4 w-4 text-brand" />} title={t('settings.int.webhooksTitle')} description={t('settings.int.webhooksDesc')}
+        dirty={webhooks.dirty} saving={saveWebhooksMutation.isPending} savedAt={webhooksSaved.savedAt} justSaved={webhooksSaved.justSaved}
+        badges={<Badge tone={enabledCount > 0 ? 'success' : 'neutral'} size="sm">{t('settings.int.enabledCount', { count: enabledCount })}</Badge>}
+        actions={
+          <SaveActions
+            dirty={webhooks.dirty}
+            onDiscard={() => { webhooks.reset(); toast.info(t('settings.ux.discardDone')); }}
+            disabled={!canSaveWebhooks}
+            loading={saveWebhooksMutation.isPending}
+            onSave={() => saveWebhooksMutation.mutate()}
+          />
+        }
+        contentClassName="space-y-4"
+      >
+        <QueryBody
+          isLoading={webhooksQuery.isLoading} isError={webhooksQuery.isError} error={webhooksQuery.error} onRetry={() => void webhooksQuery.refetch()}
+          skeleton={<div className="grid gap-4 xl:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)}</div>}
+        >
+          <SettingsChangeBar dirty={webhooks.dirty} changes={webhookChanges} />
+          <div className="grid gap-4 xl:grid-cols-2">
+            {CHANNEL_META.map(meta => {
+              const ch = draft[meta.key];
+              const isModified = channelChanged(ch, webhooks.savedDraft?.[meta.key]);
+              const isTesting = testChannelMutation.isPending && testingChannel === meta.key;
+              const hasUrl = Boolean(ch.url.trim());
+              const isActive = ch.enabled && hasUrl;
+              const isOpen = expandedOverrides[meta.key] ?? (ch.enabled || isModified || hasUrl);
+              return (
+                <div
+                  key={meta.key}
+                  className={cn(
+                    'flex flex-col justify-between rounded-xl border p-4 transition-colors',
+                    isModified ? 'border-warning-border/80 bg-warning-soft/15 shadow-xs'
+                      : ch.enabled ? 'border-brand-border/65 bg-surface shadow-xs'
+                        : 'border-border bg-surface-muted/25',
+                  )}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-semibold text-ink">{t(meta.titleKey)}</span>
+                          {!isOpen && <Badge tone={hasUrl ? 'info' : 'neutral'} size="sm">{hasUrl ? t('settings.ux.configured') : t('settings.ux.notConfigured')}</Badge>}
+                          {isModified && <Badge tone="warning" size="sm">{t('settings.ux.modifiedTag')}</Badge>}
+                          {meta.supportsSecret && ch.secretSet && !ch.clearSecret && <Badge tone="success" size="sm"><KeyRound className="h-3 w-3" />{t('settings.int.secretConfigured')}</Badge>}
+                          {meta.supportsSecret && ch.clearSecret && <Badge tone="warning" size="sm">{t('settings.int.clearSecretPending')}</Badge>}
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-ink-muted">{t(meta.descKey)}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 pt-0.5">
+                        <Switch
+                          checked={ch.enabled}
+                          onCheckedChange={enabled => {
+                            updateChannel(meta.key, { enabled });
+                            if (enabled) setExpandedOverrides(prev => ({ ...prev, [meta.key]: true }));
+                          }}
+                          aria-label={`${t(meta.titleKey)} ${t('settings.int.channelEnabled')}`}
+                        />
+                        <Button
+                          type="button" size="xs" variant="ghost"
+                          aria-expanded={isOpen}
+                          onClick={() => setExpandedOverrides(prev => ({ ...prev, [meta.key]: !isOpen }))}
+                        >
+                          <span>{isOpen ? t('settings.ux.collapseConfig') : t('settings.ux.expandConfig')}</span>
+                          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none', isOpen && 'rotate-180')} aria-hidden />
+                        </Button>
+                      </div>
+                    </div>
+
+                    {isOpen && (
+                      <div className="space-y-3 border-t border-border/60 pt-3">
+                        <TextField label={t('settings.int.webhookUrl')} value={ch.url} onChange={url => updateChannel(meta.key, { url })} placeholder={meta.urlPlaceholder} className="font-mono text-xs" />
+                        {meta.supportsSecret && (
+                          <Field label={t('settings.int.signingSecret')}>
+                            <div className="flex items-center gap-2">
+                              <Input
+                                type="password" value={ch.secret} className="font-mono text-xs"
+                                onChange={e => updateChannel(meta.key, { secret: e.target.value, clearSecret: e.target.value.trim() ? false : ch.clearSecret })}
+                                placeholder={ch.secretSet && !ch.clearSecret ? t('settings.int.secretKeepPlaceholder') : t('settings.int.signingSecretPlaceholder')}
+                              />
+                              {ch.secretSet && (
+                                <Button type="button" size="xs" variant={ch.clearSecret ? 'danger' : 'ghost'} title={t('settings.int.clearSecret')} onClick={() => updateChannel(meta.key, { clearSecret: !ch.clearSecret, secret: !ch.clearSecret ? '' : ch.secret })}>
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </Field>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-ink-muted">
+                      <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', isActive ? 'bg-success' : ch.enabled ? 'bg-warning' : 'bg-ink-muted/40')} aria-hidden />
+                      <span className="truncate">
+                        {isActive ? t('settings.int.channelActive') : ch.enabled ? t('settings.ux.channelMissingUrl') : t('settings.int.channelInactive')}
+                      </span>
+                    </span>
+                    <Button size="xs" variant="secondary" disabled={!hasUrl} loading={isTesting} onClick={() => testChannelMutation.mutate(meta.key)}>
+                      <Send className="h-3 w-3" />{t('settings.int.sendTest')}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </QueryBody>
+      </SettingsCard>
+    </div>
+  );
+}
+
+interface AcmeDraft { enabled: boolean; email: string; }
+const toAcmeDraft = (d: { enabled: boolean; email?: string }): AcmeDraft => ({ enabled: d.enabled, email: d.email ?? '' });
+const acmeSig = (d: AcmeDraft) => JSON.stringify({ enabled: d.enabled, email: d.email.trim() });
+
+function AcmeCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+  const { t } = useT();
+  const savedFeedback = useSavedFeedback();
+  const acmeQuery = useQuery({ queryKey: queryKeys.settings.acme, queryFn: getAcmeSettings });
+  const acme = useSyncedDraft(acmeQuery.data, toAcmeDraft, acmeSig);
+  const acmeErrs = useFieldErrors<'email'>();
+  const enabled = acme.draft?.enabled ?? false;
+  const email = acme.draft?.email ?? '';
+
+  useEffect(() => {
+    onDirtyChange?.(acme.dirty);
+    return () => onDirtyChange?.(false);
+  }, [acme.dirty, onDirtyChange]);
+
+  const saveMutation = useSettingsMutation({
+    mutationFn: () => updateAcmeSettings({ enabled, email: email.trim() }),
+    invalidate: [queryKeys.settings.acme], fieldErrors: acmeErrs, successToast: t('settings.int.acmeSavedToast'),
+    onSuccess: saved => { acme.syncFrom(saved); savedFeedback.markSaved(); },
+  });
+
+  const canSave = Boolean(acme.dirty && acmeQuery.data && !acmeQuery.isLoading && !acmeQuery.isError);
+  useFormSaveShortcut(canSave && !saveMutation.isPending, () => saveMutation.mutate());
+
+  const changes = useMemo(() => {
+    if (!acme.dirty || !acme.draft || !acme.savedDraft) return [];
+    const list: string[] = [];
+    if (acme.draft.enabled !== acme.savedDraft.enabled) {
+      list.push(`${t('settings.int.acmeSwitch')}: ${acme.savedDraft.enabled ? t('settings.ux.on') : t('settings.ux.off')} → ${acme.draft.enabled ? t('settings.ux.on') : t('settings.ux.off')}`);
+    }
+    if (acme.draft.email.trim() !== acme.savedDraft.email.trim()) {
+      list.push(`${t('settings.int.acmeEmail')}: ${acme.savedDraft.email.trim() || '—'} → ${acme.draft.email.trim() || '—'}`);
+    }
+    return list;
+  }, [acme.dirty, acme.draft, acme.savedDraft, t]);
+
+  return (
+    <SettingsCard
+      title={t('settings.int.acmeTitle')} description={t('settings.int.acmeDesc')} contentClassName="space-y-4"
+      dirty={acme.dirty} saving={saveMutation.isPending} savedAt={savedFeedback.savedAt} justSaved={savedFeedback.justSaved}
+      badges={acmeQuery.data ? <Badge size="sm" tone={acmeQuery.data.enabled ? 'success' : 'neutral'} dot>{acmeQuery.data.enabled ? t('settings.ux.on') : t('settings.ux.off')}</Badge> : undefined}
+      actions={
+        <SaveActions
+          dirty={acme.dirty}
+          onDiscard={() => { acme.reset(); acmeErrs.clearAll(); toast.info(t('settings.ux.discardDone')); }}
+          disabled={!canSave}
+          loading={saveMutation.isPending}
+          saveLabel={t('settings.sec.saveConfig')}
+          onSave={() => saveMutation.mutate()}
+        />
+      }
+    >
+      <QueryBody isLoading={acmeQuery.isLoading} isError={acmeQuery.isError} error={acmeQuery.error} onRetry={() => void acmeQuery.refetch()}>
+        <SettingsChangeBar dirty={acme.dirty} changes={changes} />
+        <Switch checked={enabled} onCheckedChange={v => acme.setDraft(prev => ({ enabled: v, email: prev?.email ?? '' }))} label={t('settings.int.acmeSwitch')} />
+        <div className={cn(!enabled && !email.trim() && 'opacity-70')}>
+          <TextField
+            label={t('settings.int.acmeEmail')} hint={t('settings.int.acmeEmailHint')} error={acmeErrs.errors.email}
+            type="email" value={email}
+            onChange={v => { acme.setDraft(prev => ({ enabled: prev?.enabled ?? false, email: v })); acmeErrs.clearField('email'); }}
+            placeholder="ops@company.com" className="font-mono text-xs"
+          />
+        </div>
+      </QueryBody>
+    </SettingsCard>
+  );
+}
+
+interface MingwDraft { x64: string; x86: string; }
+const toMingwDraft = (d: { x64?: string; x86?: string }): MingwDraft => ({ x64: d.x64 ?? '', x86: d.x86 ?? '' });
+const mingwSig = (d: MingwDraft) => JSON.stringify({ x64: d.x64.trim(), x86: d.x86.trim() });
+
+function MingwCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+  const { t } = useT();
+  const savedFeedback = useSavedFeedback();
+  const mingwQuery = useQuery({ queryKey: queryKeys.settings.mingw, queryFn: getMingwSettings });
+  const mingwCheckQuery = useQuery({ queryKey: queryKeys.exetools.mingw, queryFn: checkMingw, staleTime: 60_000, retry: 0 });
+  const mingw = useSyncedDraft(mingwQuery.data, toMingwDraft, mingwSig);
+  const mingwErrs = useFieldErrors<'x64' | 'x86'>();
+  const x64 = mingw.draft?.x64 ?? '';
+  const x86 = mingw.draft?.x86 ?? '';
+
+  useEffect(() => {
+    onDirtyChange?.(mingw.dirty);
+    return () => onDirtyChange?.(false);
+  }, [mingw.dirty, onDirtyChange]);
+
+  const saveMutation = useSettingsMutation({
+    mutationFn: () => updateMingwSettings({ x64: x64.trim(), x86: x86.trim() }),
+    invalidate: [queryKeys.settings.mingw, queryKeys.exetools.mingw], fieldErrors: mingwErrs, successToast: t('settings.int.mingwSavedToast'),
+    onSuccess: saved => { mingw.syncFrom(saved); savedFeedback.markSaved(); },
+  });
+
+  const canSave = Boolean(mingw.dirty && mingwQuery.data && !mingwQuery.isLoading && !mingwQuery.isError);
+  useFormSaveShortcut(canSave && !saveMutation.isPending, () => saveMutation.mutate());
+
+  const changes = useMemo(() => {
+    if (!mingw.dirty || !mingw.draft || !mingw.savedDraft) return [];
+    const list: string[] = [];
+    if (mingw.draft.x64.trim() !== mingw.savedDraft.x64.trim()) list.push(`${t('settings.int.mingw64')}: ${t('settings.ux.pathsModified')}`);
+    if (mingw.draft.x86.trim() !== mingw.savedDraft.x86.trim()) list.push(`${t('settings.int.mingw32')}: ${t('settings.ux.pathsModified')}`);
+    return list;
+  }, [mingw.dirty, mingw.draft, mingw.savedDraft, t]);
+
+  return (
+    <SettingsCard
+      title={t('settings.int.mingwTitle')} description={t('settings.int.mingwDesc')} contentClassName="space-y-4"
+      dirty={mingw.dirty} saving={saveMutation.isPending} savedAt={savedFeedback.savedAt} justSaved={savedFeedback.justSaved}
+      badges={mingwCheckQuery.isLoading ? <Badge size="sm" tone="neutral">{t('exetools.mingwChecking')}</Badge> : mingwCheckQuery.data?.ok ? <Badge size="sm" tone="success" dot title={mingwCheckQuery.data.compiler ?? ''}>{t('exetools.mingwReady')}</Badge> : <Badge size="sm" tone="danger" dot>{t('exetools.mingwNone')}</Badge>}
+      actions={
+        <SaveActions
+          dirty={mingw.dirty}
+          onDiscard={() => { mingw.reset(); mingwErrs.clearAll(); toast.info(t('settings.ux.discardDone')); }}
+          disabled={!canSave}
+          loading={saveMutation.isPending}
+          saveLabel={t('settings.int.savePaths')}
+          onSave={() => saveMutation.mutate()}
+        />
+      }
+    >
+      {mingwCheckQuery.data?.ok && mingwCheckQuery.data.compiler && (
+        <div className="rounded-lg border border-success-border/60 bg-success-soft/35 px-3 py-2 font-mono text-xs text-success-ink">{mingwCheckQuery.data.compiler}</div>
+      )}
+      <QueryBody isLoading={mingwQuery.isLoading} isError={mingwQuery.isError} error={mingwQuery.error} onRetry={() => void mingwQuery.refetch()} skeleton={<Skeleton className="h-28 w-full" />}>
+        <SettingsChangeBar dirty={mingw.dirty} changes={changes} />
+        <div className="grid gap-4 md:grid-cols-2">
+          <TextField label={t('settings.int.mingw64')} error={mingwErrs.errors.x64} value={x64} onChange={v => { mingw.setDraft(prev => ({ x64: v, x86: prev?.x86 ?? '' })); mingwErrs.clearField('x64'); }} placeholder={t('settings.int.autoDetectPlaceholder')} className="font-mono text-xs" />
+          <TextField label={t('settings.int.mingw32')} error={mingwErrs.errors.x86} value={x86} onChange={v => { mingw.setDraft(prev => ({ x64: prev?.x64 ?? '', x86: v })); mingwErrs.clearField('x86'); }} placeholder={t('settings.int.autoDetectPlaceholder')} className="font-mono text-xs" />
+        </div>
+      </QueryBody>
+    </SettingsCard>
+  );
+}
+
+export function ToolchainSection() {
+  const [acmeDirty, setAcmeDirty] = useState(false);
+  const [mingwDirty, setMingwDirty] = useState(false);
+  useSettingsUnsavedGuard(acmeDirty || mingwDirty);
+  return (
+    <div className="grid items-start gap-6 xl:grid-cols-2">
+      <AcmeCard onDirtyChange={setAcmeDirty} />
+      <MingwCard onDirtyChange={setMingwDirty} />
+    </div>
+  );
+}

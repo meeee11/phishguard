@@ -1,0 +1,20 @@
+{
+  "id": "demo-scenario-awareness-only",
+  "order": 80,
+  "name": {
+    "zh": "纯点击宣教测试场景",
+    "en": "Click-Only Awareness Demo Scenario"
+  },
+  "description": {
+    "zh": "独立场景测试样板：零表单、单页直达安全意识宣教提示，适合仅统计邮件点击率的轻量级演练。",
+    "en": "Standalone zero-form demo scenario landing directly on an awareness notice page for click-rate baseline drills."
+  },
+  "category": "awareness",
+  "channel": "link",
+  "difficulty": "easy",
+  "accent_color": "#0f172a",
+  "tags": ["demo", "standalone", "awareness"],
+  "highlights": ["zero_form", "static_landing"],
+  "has_email": false,
+  "has_scenario": true
+}

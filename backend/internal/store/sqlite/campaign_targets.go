@@ -1,0 +1,606 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"fishtool/internal/doctime"
+	domaincampaign "fishtool/internal/domain/campaign"
+	"fishtool/internal/secret"
+	"fishtool/internal/store"
+)
+
+type OrgUnitStat = domaincampaign.OrgUnitStat
+type CampaignTargetOutcome = domaincampaign.TargetOutcome
+
+const (
+	addTargetsBatchSize = 400
+	maxTargetsPerEnroll = 20000
+
+	campaignTargetColumns = `id, campaign_id, person_id, roster_version_id, org_unit_id,
+		address, display_name, org_path_snapshot, tags, status, send_status, send_error,
+		claim_action, claim_at, claim_job_id, first_sent_at, last_sent_at, created_at, updated_at`
+)
+
+func forEachChunked(ctx context.Context, exec sqlExecutor, ids []string, q func(ph string) string, prefix []any, fn func(rowScanner) error) error {
+	return chunkStrings(ids, addTargetsBatchSize, func(chunk []string) error {
+		return forEachRow(ctx, exec, q(placeholders(len(chunk))), append(append([]any{}, prefix...), toAnySlice(chunk)...), fn)
+	})
+}
+
+func scanCampaignTarget(r rowScanner) (CampaignTarget, error) {
+	var t CampaignTarget
+	err := r.Scan(&t.ID, &t.CampaignID, &t.PersonID, &t.RosterVersionID, &t.OrgUnitID,
+		&t.Email, &t.DisplayName, &t.OrgPathSnapshot, &t.Tags, &t.Status,
+		&t.SendStatus, &t.SendError, &t.ClaimAction, &t.ClaimAt, &t.ClaimJobID,
+		&t.FirstSentAt, &t.LastSentAt, &t.CreatedAt, &t.UpdatedAt)
+	return t, err
+}
+
+func (s *Store) ListTargets(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignTarget, int, error) {
+	return s.ListTargetsFiltered(ctx, campaignID, "", "", page, pageSize)
+}
+
+func (s *Store) ListTargetIdentities(ctx context.Context, campaignID string) (map[string]store.TargetIdentity, error) {
+	out := make(map[string]store.TargetIdentity)
+	err := forEachRow(ctx, s.cached(),
+		`SELECT id, address, display_name, COALESCE(org_path_snapshot,'') FROM campaign_targets WHERE campaign_id = ? AND status != 'removed'`,
+		[]any{campaignID}, func(r rowScanner) error {
+			var id, email, displayName, orgPath string
+			if err := r.Scan(&id, &email, &displayName, &orgPath); err != nil {
+				return err
+			}
+			company, dept := splitOrgPath(orgPath)
+			out[id] = store.TargetIdentity{TargetID: id, Email: email, DisplayName: displayName, Company: company, Department: dept}
+			return nil
+		})
+	return out, wrapErr("list target identities", err)
+}
+
+func (s *Store) ListTargetsFiltered(ctx context.Context, campaignID string, search, sendStatus string, page, pageSize int) ([]CampaignTarget, int, error) {
+	var w whereBuilder
+	w.add(`campaign_id = ?`, campaignID)
+	w.add(`status != 'removed'`)
+	w.like(strings.TrimSpace(search), "address", "display_name", "org_path_snapshot")
+	w.eq("send_status", strings.TrimSpace(sendStatus))
+	where := w.sql()
+	list, total, err := listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_targets`+where,
+		`SELECT `+campaignTargetColumns+` FROM campaign_targets`+where+` ORDER BY created_at, rowid`,
+		w.args, page, pageSize, scanCampaignTarget)
+	return list, total, wrapErr("list targets", err)
+}
+
+func (s *Store) ListPendingTargets(ctx context.Context, campaignID string, limit int) ([]CampaignTarget, error) {
+	if limit <= 0 {
+		return []CampaignTarget{}, nil
+	}
+	list, err := queryAll(ctx, s.reader(ctx),
+		`SELECT `+campaignTargetColumns+` FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending' ORDER BY t.created_at, t.rowid LIMIT ?`,
+		[]any{campaignID, limit}, scanCampaignTarget)
+	return list, wrapErr("list pending targets", err)
+}
+
+func (s *Store) ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]CampaignTarget, error) {
+	if len(ids) == 0 {
+		return []CampaignTarget{}, nil
+	}
+	var list []CampaignTarget
+	err := forEachChunked(ctx, s.reader(ctx), ids, func(ph string) string {
+		return `SELECT ` + campaignTargetColumns + ` FROM campaign_targets WHERE campaign_id = ? AND status != 'removed' AND id IN (` + ph + `) ORDER BY created_at, rowid`
+	}, []any{campaignID}, func(r rowScanner) error {
+		t, err := scanCampaignTarget(r)
+		if err == nil {
+			list = append(list, t)
+		}
+		return err
+	})
+	return list, wrapErr("list targets by ids", err)
+}
+
+func (s *Store) CountActiveTargets(ctx context.Context, campaignID string) (int, error) {
+	n, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status != 'removed'`, campaignID)
+	return n, wrapErr("count targets", err)
+}
+
+func (s *Store) ListTargetDomains(ctx context.Context, campaignID string) ([]string, error) {
+	out, err := queryStrings(ctx, s.reader(ctx),
+		`SELECT DISTINCT substr(address, instr(address, '@') + 1) FROM campaign_targets WHERE campaign_id = ? AND status != 'removed' AND instr(address, '@') > 1 AND length(address) > instr(address, '@')`,
+		campaignID)
+	return out, wrapErr("list target domains", err)
+}
+
+func (s *Store) GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error) {
+	t, err := getOne(ctx, s.reader(ctx),
+		`SELECT `+campaignTargetColumns+` FROM campaign_targets WHERE campaign_id = ? AND id = ? AND status != 'removed'`,
+		[]any{campaignID, targetID}, scanCampaignTarget)
+	return t, wrapErr("get target", err)
+}
+
+func parseTargetEmail(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if open := strings.LastIndex(trimmed, "<"); open >= 0 && strings.HasSuffix(trimmed, ">") {
+		if addr := strings.TrimSpace(trimmed[open+1 : len(trimmed)-1]); addr != "" {
+			return strings.TrimSpace(trimmed[:open]), addr
+		}
+	}
+	return "", trimmed
+}
+
+type targetCandidate struct{ PersonID, AddressID, Address, DisplayName string }
+type targetSnapshot struct{ PersonID, AddressID, Address, DisplayName, OrgUnitID, OrgPath, Tags string }
+type targetRow struct{ id, status, sendStatus string }
+
+func (r targetRow) revivable() bool             { return r.status == "removed" && r.sendStatus == "sent" }
+func normalizeAddressKey(address string) string { return strings.ToLower(strings.TrimSpace(address)) }
+
+func (s *Store) AddTargets(ctx context.Context, campaignID string, addresses []string) (int, error) {
+	return s.AddTargetsWithRosterVersion(ctx, campaignID, addresses, "")
+}
+
+func (s *Store) AddTargetsWithRosterVersion(ctx context.Context, campaignID string, addresses []string, rosterVersionID string) (int, error) {
+	candidates := make([]targetCandidate, 0, len(addresses))
+	for _, raw := range addresses {
+		if name, addr := parseTargetEmail(raw); strings.TrimSpace(addr) != "" {
+			candidates = append(candidates, targetCandidate{Address: strings.TrimSpace(addr), DisplayName: name})
+		}
+	}
+	added, _, err := s.addTargetCandidates(ctx, campaignID, strings.TrimSpace(rosterVersionID), candidates)
+	return added, err
+}
+
+func (s *Store) AddTargetsByPersonIDs(ctx context.Context, campaignID string, personIDs []string) (added, skipped int, err error) {
+	candidates := make([]targetCandidate, 0, len(personIDs))
+	for _, id := range personIDs {
+		if pid := strings.TrimSpace(id); pid != "" {
+			candidates = append(candidates, targetCandidate{PersonID: pid})
+		}
+	}
+	return s.addTargetCandidates(ctx, campaignID, "", candidates)
+}
+
+func (s *Store) AddTargetsFromRosterVersion(ctx context.Context, campaignID, versionID string) (added, skipped int, err error) {
+	exec := s.reader(ctx)
+	if _, err := queryScalar[int](ctx, exec, `SELECT 1 FROM roster_versions WHERE id = ?`, versionID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, ErrNotFound
+		}
+		return 0, 0, wrapErr("check roster version", err)
+	}
+	candidates, err := queryAll(ctx, exec,
+		`SELECT person_id, address_id FROM roster_members WHERE version_id = ? ORDER BY address_snapshot ASC, person_id ASC`,
+		[]any{versionID}, func(r rowScanner) (targetCandidate, error) {
+			var c targetCandidate
+			return c, r.Scan(&c.PersonID, &c.AddressID)
+		})
+	if err != nil {
+		return 0, 0, wrapErr("read roster version members", err)
+	}
+	return s.addTargetCandidates(ctx, campaignID, versionID, candidates)
+}
+
+func (s *Store) AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID string, includeDescendants bool) (added, skipped int, err error) {
+	if _, err := s.GetUnit(ctx, orgUnitID); err != nil {
+		return 0, 0, err
+	}
+	people, total, err := s.ListPersons(ctx, PersonFilter{OrgUnitID: orgUnitID, IncludeDescendants: includeDescendants, Status: "active"}, 1, maxTargetsPerEnroll)
+	if err != nil {
+		return 0, 0, err
+	}
+	if total > maxTargetsPerEnroll {
+		return 0, 0, ErrTooManyTargets
+	}
+	candidates := make([]targetCandidate, len(people))
+	for i, p := range people {
+		candidates[i] = targetCandidate{PersonID: p.ID}
+	}
+	return s.addTargetCandidates(ctx, campaignID, "", candidates)
+}
+
+func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersionID string, candidates []targetCandidate) (added, skipped int, err error) {
+	if len(candidates) == 0 {
+		return 0, 0, nil
+	}
+	err = RunInTx(ctx, s.db, func(ctx context.Context) error {
+		added, skipped = 0, 0
+		exec, now := s.executor(ctx), doctime.Now()
+		snapshots, serr := s.resolveTargetSnapshots(ctx, exec, candidates)
+		if serr != nil {
+			return serr
+		}
+		hasExisting, herr := queryScalar[int](ctx, exec, `SELECT EXISTS(SELECT 1 FROM campaign_targets WHERE campaign_id = ? LIMIT 1)`, campaignID)
+		if herr != nil {
+			return wrapErr("check campaign has targets", herr)
+		}
+		existing := map[string]targetRow{}
+		if hasExisting == 1 {
+			if existing, serr = s.existingTargetRows(ctx, exec, campaignID, snapshots); serr != nil {
+				return serr
+			}
+		}
+		var reviveStmt, insertStmt *sql.Stmt
+		defer func() {
+			for _, st := range []*sql.Stmt{reviveStmt, insertStmt} {
+				if st != nil {
+					_ = st.Close()
+				}
+			}
+		}()
+		prep := func(dst **sql.Stmt, op, q string) error {
+			if *dst != nil {
+				return nil
+			}
+			var e error
+			*dst, e = exec.PrepareContext(ctx, q)
+			return wrapErr(op, e)
+		}
+
+		for _, snap := range snapshots {
+			if snap.Address == "" {
+				skipped++
+				continue
+			}
+			key := normalizeAddressKey(snap.Address)
+			if row, dup := existing[key]; dup {
+				if !row.revivable() {
+					skipped++
+					continue
+				}
+				if err := prep(&reviveStmt, "prepare revive target", `UPDATE campaign_targets
+					SET status = 'active', send_status = 'pending', send_error = '', claim_action = '', claim_at = NULL, claim_job_id = '',
+						first_sent_at = NULL, last_sent_at = NULL, person_id = ?, roster_version_id = ?, org_unit_id = ?, display_name = ?,
+						org_path_snapshot = ?, tags = ?, updated_at = ? WHERE id = ?`); err != nil {
+					return err
+				}
+				if _, err := reviveStmt.ExecContext(ctx, snap.PersonID, rosterVersionID, snap.OrgUnitID, snap.DisplayName, snap.OrgPath, snap.Tags, now, row.id); err != nil {
+					return wrapErr("revive target", err)
+				}
+				existing[key] = targetRow{id: row.id, status: "active"}
+				added++
+				continue
+			}
+			id, terr := secret.Token(128)
+			if terr != nil {
+				return wrapErr("generate target token", terr)
+			}
+			if err := prep(&insertStmt, "prepare add target", `INSERT INTO campaign_targets
+				(id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'pending', '', ?, ?) ON CONFLICT DO NOTHING`); err != nil {
+				return err
+			}
+			res, ierr := insertStmt.ExecContext(ctx, id, campaignID, snap.PersonID, rosterVersionID, snap.OrgUnitID, snap.Address, snap.DisplayName, snap.OrgPath, snap.Tags, now, now)
+			if ierr != nil {
+				return wrapErr("add target", ierr)
+			}
+			existing[key] = targetRow{id: id, status: "active"}
+			n, _ := res.RowsAffected()
+			added += int(n)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return added, skipped, nil
+}
+
+func (s *Store) existingTargetRows(ctx context.Context, exec sqlExecutor, campaignID string, snapshots []targetSnapshot) (map[string]targetRow, error) {
+	out, wanted := map[string]targetRow{}, make([]string, 0, len(snapshots))
+	for _, snap := range snapshots {
+		if snap.Address != "" {
+			wanted = append(wanted, normalizeAddressKey(snap.Address))
+		}
+	}
+	err := forEachChunked(ctx, exec, wanted, func(ph string) string {
+		return `SELECT lower(trim(address)), id, status, send_status FROM campaign_targets WHERE campaign_id = ? AND lower(trim(address)) IN (` + ph + `) AND (status != 'removed' OR send_status = 'sent')`
+	}, []any{campaignID}, func(r rowScanner) error {
+		var addr string
+		var row targetRow
+		if err := r.Scan(&addr, &row.id, &row.status, &row.sendStatus); err != nil {
+			return err
+		}
+		out[addr] = row
+		return nil
+	})
+	return out, wrapErr("check existing targets", err)
+}
+
+type primaryMem struct{ orgUnitID, orgPath, tags string }
+
+func loadPrimaryMemberships(ctx context.Context, exec sqlExecutor, personIDs []string, names, unitPaths map[string]string) (map[string]primaryMem, error) {
+	if len(personIDs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]primaryMem, len(personIDs))
+	err := forEachChunked(ctx, exec, personIDs, func(ph string) string {
+		return `SELECT m.person_id, m.org_unit_id, m.tags FROM memberships m WHERE m.person_id IN (` + ph + `) AND ` + activeMembershipCond + ` ORDER BY m.person_id, m.is_primary DESC, m.valid_from ASC, m.id ASC`
+	}, nil, func(r rowScanner) error {
+		var pid, orgUnitID, tags string
+		if err := r.Scan(&pid, &orgUnitID, &tags); err != nil {
+			return err
+		}
+		if _, seen := out[pid]; seen {
+			return nil
+		}
+		var orgPath string
+		if idPath := unitPaths[orgUnitID]; idPath != "" {
+			orgPath = namePathFromIDs(names, idPath)
+		}
+		out[pid] = primaryMem{orgUnitID: orgUnitID, orgPath: orgPath, tags: tags}
+		return nil
+	})
+	return out, wrapErr("resolve target memberships", err)
+}
+
+func (s *Store) resolveTargetSnapshots(ctx context.Context, exec sqlExecutor, candidates []targetCandidate) ([]targetSnapshot, error) {
+	names, unitPaths, err := unitNameAndPathLookup(ctx, exec)
+	if err != nil {
+		return nil, err
+	}
+	var personIDs, addresses []string
+	seenPerson, seenAddr, needPrimary := map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+	for _, c := range candidates {
+		if c.PersonID != "" {
+			if c.AddressID == "" {
+				needPrimary[c.PersonID] = struct{}{}
+			}
+			if _, dup := seenPerson[c.PersonID]; !dup {
+				seenPerson[c.PersonID], personIDs = struct{}{}, append(personIDs, c.PersonID)
+			}
+		} else if key := normalizeAddressKey(c.Address); key != "" {
+			if _, dup := seenAddr[key]; !dup {
+				seenAddr[key], addresses = struct{}{}, append(addresses, key)
+			}
+		}
+	}
+
+	byID, activeSet := make(map[string]targetSnapshot, len(personIDs)), make(map[string]struct{}, len(personIDs))
+	var activePersonIDs, fallbackPersonIDs []string
+	if err := forEachChunked(ctx, exec, personIDs, func(ph string) string {
+		return `SELECT id, display_name, status FROM persons WHERE id IN (` + ph + `)`
+	}, nil, func(r rowScanner) error {
+		var pid, displayName, status string
+		if err := r.Scan(&pid, &displayName, &status); err != nil {
+			return err
+		}
+		if status != "active" {
+			byID[pid] = targetSnapshot{PersonID: pid}
+			return nil
+		}
+		byID[pid] = targetSnapshot{PersonID: pid, DisplayName: displayName}
+		activeSet[pid], activePersonIDs = struct{}{}, append(activePersonIDs, pid)
+		if _, want := needPrimary[pid]; want {
+			fallbackPersonIDs = append(fallbackPersonIDs, pid)
+		}
+		return nil
+	}); err != nil {
+		return nil, wrapErr("resolve target snapshots", err)
+	}
+
+	if err := forEachChunked(ctx, exec, fallbackPersonIDs, func(ph string) string {
+		return `SELECT person_id, id, address FROM person_addresses WHERE person_id IN (` + ph + `) ORDER BY person_id, is_primary DESC, created_at ASC, id ASC`
+	}, nil, func(r rowScanner) error {
+		var pid, aid, addr string
+		if err := r.Scan(&pid, &aid, &addr); err != nil {
+			return err
+		}
+		if snap := byID[pid]; snap.Address == "" {
+			snap.AddressID, snap.Address = aid, addr
+			byID[pid] = snap
+		}
+		return nil
+	}); err != nil {
+		return nil, wrapErr("resolve target primary addresses", err)
+	}
+
+	mems, err := loadPrimaryMemberships(ctx, exec, activePersonIDs, names, unitPaths)
+	if err != nil {
+		return nil, err
+	}
+	for pid, m := range mems {
+		snap := byID[pid]
+		snap.OrgUnitID, snap.OrgPath, snap.Tags = m.orgUnitID, m.orgPath, m.tags
+		byID[pid] = snap
+	}
+
+	byAddress, addrByPerson := make(map[string]targetSnapshot, len(addresses)), make(map[string][]string, len(addresses))
+	var addrPersonIDs []string
+	if err := forEachChunked(ctx, exec, addresses, func(ph string) string {
+		return `SELECT lower(trim(a.address)), p.id, p.display_name FROM person_addresses a JOIN persons p ON p.id = a.person_id WHERE lower(trim(a.address)) IN (` + ph + `)`
+	}, nil, func(r rowScanner) error {
+		var addr, pid, displayName string
+		if err := r.Scan(&addr, &pid, &displayName); err != nil {
+			return err
+		}
+		byAddress[addr] = targetSnapshot{PersonID: pid, DisplayName: displayName, Address: addr}
+		if _, seen := addrByPerson[pid]; !seen {
+			addrPersonIDs = append(addrPersonIDs, pid)
+		}
+		addrByPerson[pid] = append(addrByPerson[pid], addr)
+		return nil
+	}); err != nil {
+		return nil, wrapErr("resolve target snapshots", err)
+	}
+	if addrMems, err := loadPrimaryMemberships(ctx, exec, addrPersonIDs, names, unitPaths); err != nil {
+		return nil, err
+	} else {
+		for pid, m := range addrMems {
+			for _, addr := range addrByPerson[pid] {
+				snap := byAddress[addr]
+				snap.OrgUnitID, snap.OrgPath, snap.Tags = m.orgUnitID, m.orgPath, m.tags
+				byAddress[addr] = snap
+			}
+		}
+	}
+
+	var pinnedIDs []string
+	seenPinned := map[string]struct{}{}
+	for _, c := range candidates {
+		if _, active := activeSet[c.PersonID]; c.PersonID != "" && c.AddressID != "" && active && c.AddressID != byID[c.PersonID].AddressID {
+			if _, dup := seenPinned[c.AddressID]; !dup {
+				seenPinned[c.AddressID], pinnedIDs = struct{}{}, append(pinnedIDs, c.AddressID)
+			}
+		}
+	}
+	pinnedByKey := make(map[string]string, len(pinnedIDs))
+	if err := forEachChunked(ctx, exec, pinnedIDs, func(ph string) string {
+		return `SELECT id, person_id, address FROM person_addresses WHERE id IN (` + ph + `)`
+	}, nil, func(r rowScanner) error {
+		var aid, pid, addr string
+		if err := r.Scan(&aid, &pid, &addr); err != nil {
+			return err
+		}
+		pinnedByKey[aid+"|"+pid] = addr
+		return nil
+	}); err != nil {
+		return nil, wrapErr("resolve pinned addresses", err)
+	}
+
+	out := make([]targetSnapshot, 0, len(candidates))
+	for _, c := range candidates {
+		if c.PersonID != "" {
+			snap, ok := byID[c.PersonID]
+			if _, active := activeSet[c.PersonID]; !ok || !active {
+				out = append(out, targetSnapshot{PersonID: c.PersonID})
+				continue
+			}
+			if c.AddressID != "" && c.AddressID != snap.AddressID {
+				if pinned := pinnedByKey[c.AddressID+"|"+c.PersonID]; pinned == "" {
+					out = append(out, targetSnapshot{PersonID: c.PersonID})
+					continue
+				} else {
+					snap.AddressID, snap.Address = c.AddressID, pinned
+				}
+			}
+			out = append(out, snap)
+			continue
+		}
+		addr := normalizeAddressKey(c.Address)
+		if snap, ok := byAddress[addr]; ok {
+			snap.DisplayName = defaultStr(snap.DisplayName, c.DisplayName)
+			out = append(out, snap)
+		} else {
+			out = append(out, targetSnapshot{Address: addr, DisplayName: c.DisplayName})
+		}
+	}
+	return out, nil
+}
+
+func unitNameAndPathLookup(ctx context.Context, exec sqlExecutor) (names, paths map[string]string, err error) {
+	names, paths = map[string]string{}, map[string]string{}
+	err = forEachRow(ctx, exec, `SELECT id, name, path FROM org_units`, nil, func(r rowScanner) error {
+		var id, name, path string
+		if err := r.Scan(&id, &name, &path); err != nil {
+			return err
+		}
+		names[id], paths[id] = name, path
+		return nil
+	})
+	return names, paths, wrapErr("org name lookup", err)
+}
+
+func namePathFromIDs(names map[string]string, idPath string) string {
+	parts := []string{}
+	for _, id := range strings.Split(strings.Trim(idPath, "/"), "/") {
+		if name, ok := names[id]; ok {
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, " / ")
+}
+
+func (s *Store) RemoveTargets(ctx context.Context, campaignID string, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	now, removed := doctime.Now(), 0
+	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
+		exec := s.executor(ctx)
+		removed = 0
+		return chunkStrings(ids, addTargetsBatchSize, func(batch []string) error {
+			n, err := execAffected(ctx, exec, `UPDATE campaign_targets
+				SET status = 'removed',
+					send_status = CASE WHEN send_status = 'claimed' THEN 'failed' ELSE send_status END,
+					send_error = CASE WHEN send_status = 'claimed' THEN ? ELSE send_error END,
+					claim_action = '', claim_at = NULL, claim_job_id = '', updated_at = ?
+				WHERE campaign_id = ? AND status != 'removed' AND id IN (`+placeholders(len(batch))+`)`,
+				append([]any{domaincampaign.RemovedDuringSendMessage, now, campaignID}, toAnySlice(batch)...)...)
+			if err != nil {
+				return wrapErr("remove targets", err)
+			}
+			removed += int(n)
+			_, err = revokeTargetLinks(ctx, exec, campaignID, batch, revokeReasonTargetRemoved)
+			return err
+		})
+	})
+	if err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) ([]OrgUnitStat, error) {
+	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
+	if err != nil {
+		return nil, wrapErr("campaign org unit stats", err)
+	}
+	evFrom, args := eventsSource("target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
+		`campaign_id = ? AND scanner_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
+	args = append(args, campaignID, string(domaincampaign.DrillCountedTargetState))
+	q := `WITH per_target AS (SELECT target_id,
+			MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
+			MAX(CASE WHEN event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END) AS clicked,
+			MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
+		FROM ` + evFrom + ` GROUP BY target_id)
+		SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(*),
+			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(COALESCE(e.opened, 0)), 0), COALESCE(SUM(COALESCE(e.clicked, 0)), 0), COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
+		FROM campaign_targets t LEFT JOIN per_target e ON e.target_id = t.id
+		WHERE t.campaign_id = ? AND t.status = ? GROUP BY t.org_unit_id ORDER BY COUNT(*) DESC, t.org_unit_id ASC`
+
+	out, snaps, needOrg := []OrgUnitStat{}, []string{}, false
+	if err := forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
+		var st OrgUnitStat
+		var snap string
+		if err := r.Scan(&st.OrgUnitID, &snap, &st.Targets, &st.Sent, &st.Opened, &st.Clicked, &st.Submitted); err != nil {
+			return err
+		}
+		needOrg = needOrg || st.OrgUnitID != ""
+		out, snaps = append(out, st), append(snaps, snap)
+		return nil
+	}); err != nil {
+		return nil, wrapErr("campaign org unit stats", err)
+	}
+	var names, paths map[string]string
+	if needOrg {
+		if names, paths, err = unitNameAndPathLookup(ctx, s.reader(ctx)); err != nil {
+			return nil, err
+		}
+	}
+	for i := range out {
+		if idPath := paths[out[i].OrgUnitID]; idPath != "" {
+			out[i].Path = namePathFromIDs(names, idPath)
+		}
+		out[i].Path = defaultStr(out[i].Path, snaps[i])
+		out[i].Company, out[i].Department = splitOrgPath(out[i].Path)
+	}
+	return out, nil
+}
+
+func splitOrgPath(path string) (string, string) {
+	segments := []string{}
+	for _, part := range strings.Split(path, " / ") {
+		if seg := strings.TrimSpace(part); seg != "" {
+			segments = append(segments, seg)
+		}
+	}
+	switch len(segments) {
+	case 0:
+		return "", ""
+	case 1:
+		return segments[0], ""
+	default:
+		return segments[0], strings.Join(segments[1:], " / ")
+	}
+}

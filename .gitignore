@@ -1,0 +1,75 @@
+# Runtime state and secrets
+/data/
+/data-*/
+/backend/data*/
+/dist-stats.html
+/node_modules/
+/.env
+/.env.*
+!/.env.example
+# Curl/browser cookie exports must never be committed
+cookies.txt
+
+# Go build outputs
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Local Go caches, when tests are run with workspace-local cache paths
+.gocache/
+.gomodcache/
+
+# Node / frontend outputs
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+/frontend/.vite-dev.*.log
+/frontend/.env
+/frontend/.env.*
+!/frontend/.env.example
+*.tsbuildinfo
+
+# Embedded frontend build output (Vite outputs here directly)
+/backend/internal/frontend/frontend_dist/*
+# ...except the placeholder that keeps //go:embed compiling on a clean clone
+# (go:embed rejects a directory with no embeddable files). Restored after every
+# build by frontend/scripts/restore-embed-placeholder.mjs.
+!/backend/internal/frontend/frontend_dist/embed-placeholder.txt
+
+# Playwright temp files
+/.playwright-cli/
+/output/
+
+# Local UI test runtime state (may contain databases, logs, and keys)
+/.ui-test-data/
+
+# Local agent/editor session state
+/.agents/
+/.claude/
+/.zcode/
+
+# Backup files
+*~
+*.go.*
+
+# Temporary generated reports and debug artifacts
+/backend/internal/**/*.pdf
+
+# Test data
+/testdata/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Backend dev scratch (local test binaries + dev data)
+/.tmp/
+/backend/.tmp/
+# Local design reference files
+/参考/

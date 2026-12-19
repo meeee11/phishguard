@@ -1,0 +1,6 @@
+Hello {{.DisplayName}},
+
+Open the multi-step pipeline test flow ({{.OrgName}}):
+{{.ClickURL}}
+
+Campaign: {{.CampaignName}}

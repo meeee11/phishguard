@@ -1,0 +1,5 @@
+Hello {{.DisplayName}},
+
+This is a built-in QR code demo email ({{.OrgName}}).
+Fallback test link:
+{{.ClickURL}}

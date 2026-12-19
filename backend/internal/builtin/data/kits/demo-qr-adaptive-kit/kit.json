@@ -1,0 +1,20 @@
+{
+  "id": "demo-qr-adaptive-kit",
+  "order": 30,
+  "name": {
+    "zh": "二维码与双端分流测试套装",
+    "en": "QR Code & Adaptive Device Demo Kit"
+  },
+  "description": {
+    "zh": "中性测试样板：内嵌 {{.QRCode}} 二维码的测试邮件，搭配按 $env.device_type 自动分流移动端（含倒计时）与桌面端的测试场景。",
+    "en": "Neutral test fixture pairing an inline {{.QRCode}} test email with a 4-page device-routing scenario (mobile countdown + desktop view)."
+  },
+  "category": "mobile",
+  "channel": "qr",
+  "difficulty": "medium",
+  "accent_color": "#059669",
+  "tags": ["demo", "qr", "device-routing"],
+  "highlights": ["QRCode", "page_load", "auto_timer"],
+  "has_email": true,
+  "has_scenario": true
+}

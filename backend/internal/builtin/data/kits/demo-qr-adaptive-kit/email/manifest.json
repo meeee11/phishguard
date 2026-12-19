@@ -1,0 +1,12 @@
+{
+  "type": "mobile",
+  "subject": {
+    "zh": "[{{.OrgName}} 演练测试] 二维码扫码与终端分流测试",
+    "en": "[{{.OrgName}} Drill Demo] QR Scan & Device Routing Test"
+  },
+  "notes": {
+    "zh": "内置测试样板：用于验证内嵌二维码 CID 渲染及扫码后的移动端/桌面端分流。",
+    "en": "Built-in test fixture for validating embedded QR CID rendering and mobile/desktop routing."
+  },
+  "link_labels": ""
+}

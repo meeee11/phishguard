@@ -1,0 +1,4 @@
+您好 {{.DisplayName}}，
+
+这是一份独立的演练测试邮件样板（{{.OrgName}}）。
+测试链接：{{.ClickURL}}

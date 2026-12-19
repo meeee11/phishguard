@@ -1,0 +1,12 @@
+{
+  "type": "mobile",
+  "subject": {
+    "zh": "[{{.OrgName}} 演练测试] 二维码测试邮件样板",
+    "en": "[{{.OrgName}} Drill Demo] QR Code Test Email Fixture"
+  },
+  "notes": {
+    "zh": "独立单邮件测试样板，展示 {{.QRCode}} 内嵌二维码渲染。",
+    "en": "Standalone demo email demonstrating inline {{.QRCode}} rendering."
+  },
+  "link_labels": ""
+}

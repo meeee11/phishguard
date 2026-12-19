@@ -1,0 +1,11 @@
+{
+  "id": "demo-form-card",
+  "order": 10,
+  "name": { "zh": "标准测试表单页", "en": "Standard Demo Form" },
+  "description": { "zh": "含邮箱与测试确认码输入项，预置 data-flow-error 行内错误占位区。", "en": "Includes email and test code inputs with a built-in data-flow-error banner." },
+  "category": "form",
+  "page_type": "form",
+  "default_path": "/verify",
+  "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+  "html_base": "form_card"
+}

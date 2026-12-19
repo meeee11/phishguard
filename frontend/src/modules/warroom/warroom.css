@@ -1,0 +1,243 @@
+/* Tactical War-Room Command Surface (code-split from global tokens.css) */
+.war-room-canvas {
+  --wr-bg: #020611;
+  --wr-header-bg: rgba(5, 11, 24, 0.94);
+  --wr-panel-bg: rgba(6, 13, 28, 0.9);
+  --wr-panel-elevated: rgba(9, 19, 40, 0.93);
+  --wr-tooltip-bg: rgba(4, 10, 24, 0.97);
+  --wr-border: rgba(56, 189, 248, 0.16);
+  --wr-border-strong: rgba(56, 189, 248, 0.34);
+  --wr-border-danger: rgba(244, 63, 94, 0.36);
+  --wr-corner: rgba(56, 189, 248, 0.72);
+  --wr-corner-danger: rgba(251, 113, 133, 0.85);
+  --wr-dot-stroke: #030712;
+  --wr-sky: #38bdf8;
+  --wr-cyan: #22d3ee;
+  --wr-indigo: #818cf8;
+  --wr-amber: #f59e0b;
+  --wr-rose: #fb7185;
+  --wr-rose-strong: #f43f5e;
+  --wr-emerald: #34d399;
+  --wr-fuchsia: #d946ef;
+  --wr-slate: #94a3b8;
+  --wr-glow-sky: rgba(56, 189, 248, 0.52);
+  --wr-glow-indigo: rgba(129, 140, 248, 0.48);
+  --wr-glow-amber: rgba(245, 158, 11, 0.5);
+  --wr-glow-rose: rgba(244, 63, 94, 0.58);
+  --wr-glow-emerald: rgba(52, 211, 153, 0.42);
+  --wr-glow-fuchsia: rgba(217, 70, 239, 0.55);
+  --wr-track: rgba(148, 163, 184, 0.12);
+  --wr-tick: rgba(148, 163, 184, 0.35);
+  --wr-grid: rgba(56, 189, 248, 0.09);
+  --wr-crosshair: rgba(56, 189, 248, 0.45);
+  --wr-bg-top: rgba(14, 165, 233, 0.24);
+  --wr-bg-bl: rgba(99, 102, 241, 0.12);
+  --wr-bg-br: rgba(244, 63, 94, 0.09);
+
+  background-color: var(--wr-bg);
+  background-image:
+    radial-gradient(ellipse 72% 38% at 50% -8%, var(--wr-bg-top), transparent 68%),
+    radial-gradient(ellipse 46% 32% at 12% 100%, var(--wr-bg-bl), transparent 70%),
+    radial-gradient(ellipse 46% 32% at 88% 100%, var(--wr-bg-br), transparent 70%),
+    linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+.war-room-canvas[data-posture='elevated'] {
+  --wr-bg-top: rgba(245, 158, 11, 0.2);
+  --wr-bg-bl: rgba(14, 165, 233, 0.13);
+  --wr-bg-br: rgba(245, 158, 11, 0.12);
+}
+.war-room-canvas[data-posture='critical'] {
+  --wr-bg-top: rgba(244, 63, 94, 0.24);
+  --wr-bg-bl: rgba(14, 165, 233, 0.14);
+  --wr-bg-br: rgba(244, 63, 94, 0.16);
+}
+
+.war-room-horizon-scan {
+  background: linear-gradient(180deg, transparent 0%, rgba(56, 189, 248, 0.03) 38%, rgba(56, 189, 248, 0.11) 50%, rgba(56, 189, 248, 0.03) 62%, transparent 100%);
+  animation: wr-horizon-scan 9.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.war-room-canvas[data-posture='critical'] .war-room-horizon-scan {
+  background: linear-gradient(180deg, transparent 0%, rgba(244, 63, 94, 0.035) 38%, rgba(244, 63, 94, 0.12) 50%, rgba(56, 189, 248, 0.035) 62%, transparent 100%);
+}
+/* Pre-feathered radial aura avoids continuous blur-3xl Gaussian rasterization */
+.war-room-aura-orb {
+  background: radial-gradient(ellipse 60% 70% at 50% 15%, var(--wr-bg-top) 0%, transparent 72%);
+}
+
+.war-room-header {
+  background-color: var(--wr-header-bg);
+  border-color: var(--wr-border);
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.14), 0 8px 32px -12px rgba(0, 0, 0, 0.85);
+}
+.war-room-rail-spark {
+  background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.18) 25%, rgba(34, 211, 238, 0.95) 50%, rgba(56, 189, 248, 0.18) 75%, transparent 100%);
+  animation: wr-rail-scan 5.6s linear infinite;
+}
+.war-room-title-wing {
+  position: relative;
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.18) 0%, rgba(6, 13, 28, 0.72) 100%);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.48);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 18px) 100%, 18px 100%);
+  box-shadow: 0 8px 24px -10px rgba(56, 189, 248, 0.45);
+}
+
+.war-room-eq-bar { transform-origin: bottom center; animation: wr-eq-bar 1.15s ease-in-out infinite; }
+.war-room-eq-bar-2 { animation-delay: 0.18s; animation-duration: 0.95s; }
+.war-room-eq-bar-3 { animation-delay: 0.36s; animation-duration: 1.25s; }
+.war-room-eq-bar-4 { animation-delay: 0.52s; animation-duration: 1.05s; }
+
+.war-room-hud {
+  position: relative;
+  contain: layout paint style;
+  background-color: var(--wr-panel-bg);
+  border: 1px solid var(--wr-border);
+  background-image:
+    linear-gradient(var(--wr-corner), var(--wr-corner)), linear-gradient(var(--wr-corner), var(--wr-corner)),
+    linear-gradient(var(--wr-corner), var(--wr-corner)), linear-gradient(var(--wr-corner), var(--wr-corner)),
+    linear-gradient(var(--wr-corner), var(--wr-corner)), linear-gradient(var(--wr-corner), var(--wr-corner)),
+    linear-gradient(var(--wr-corner), var(--wr-corner)), linear-gradient(var(--wr-corner), var(--wr-corner)),
+    linear-gradient(180deg, rgba(56, 189, 248, 0.05) 0%, transparent 32%);
+  background-repeat: no-repeat;
+  background-position: top left, top left, top right, top right, bottom left, bottom left, bottom right, bottom right, top center;
+  background-size: 12px 1.5px, 1.5px 12px, 12px 1.5px, 1.5px 12px, 12px 1.5px, 1.5px 12px, 12px 1.5px, 1.5px 12px, 100% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 14px 36px -18px rgba(0, 0, 0, 0.9);
+}
+.war-room-hud-danger {
+  border-color: var(--wr-border-danger);
+  --wr-corner: var(--wr-corner-danger);
+  box-shadow: inset 0 1px 0 rgba(244, 63, 94, 0.16), 0 0 32px -14px rgba(244, 63, 94, 0.5);
+}
+.war-room-hud-hero {
+  background-color: var(--wr-panel-elevated);
+  border-color: var(--wr-border-strong);
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.18), inset 0 0 46px -22px rgba(56, 189, 248, 0.24), 0 18px 44px -18px rgba(0, 0, 0, 0.92);
+}
+
+.war-room-kpi-ribbon {
+  contain: layout paint style;
+  background-color: var(--wr-panel-bg);
+  border: 1px solid var(--wr-border);
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.1), 0 12px 32px -16px rgba(0, 0, 0, 0.88);
+}
+.war-room-kpi-sweep {
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
+  animation: wr-kpi-sweep 6.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+/* Compositor-only opacity flash replaces per-frame box-shadow repaint */
+.war-room-kpi-flash::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 80% 80% at 50% 0%, rgba(56, 189, 248, 0.22), transparent 75%);
+  animation: wr-flash-fade 1.6s ease-out forwards;
+}
+
+.war-room-ticker {
+  contain: layout paint style;
+  background-color: rgba(4, 10, 22, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.08), 0 8px 24px -14px rgba(0, 0, 0, 0.85);
+}
+.war-room-marquee-viewport {
+  mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 97%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3%, #000 97%, transparent 100%);
+}
+.war-room-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: wr-marquee var(--wr-marquee-dur, 38s) linear infinite;
+}
+.war-room-ticker:hover .war-room-marquee-track { animation-play-state: paused; }
+
+.war-room-bar-shimmer { position: relative; overflow: hidden; }
+.war-room-bar-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.08) 30%, rgba(255, 255, 255, 0.42) 50%, rgba(255, 255, 255, 0.08) 70%, transparent 100%);
+  transform: translate3d(-120%, 0, 0);
+  animation: wr-bar-shimmer 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.war-room-osc-scan {
+  background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.025) 48%, rgba(34, 211, 238, 0.11) 90%, rgba(125, 211, 252, 0.42) 98%, transparent 100%);
+  animation: wr-osc-scan 6.4s linear infinite;
+}
+
+.war-room-radar-sweep, .war-room-sonar-wave, .war-room-blip-pulse, .war-room-shockwave, .war-room-orbit-slow, .war-room-orbit-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.war-room-radar-sweep { animation: wr-orbit-slow 4.5s linear infinite; }
+.war-room-sonar-wave { animation: wr-sonar-wave 3.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.war-room-sonar-wave-delayed { animation-delay: 1.7s; }
+.war-room-blip-pulse { animation: wr-blip-pulse 2.4s ease-in-out infinite; }
+.war-room-shockwave { animation: wr-shockwave 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.war-room-orbit-slow { animation: wr-orbit-slow 24s linear infinite; }
+.war-room-orbit-rev { animation: wr-orbit-rev 18s linear infinite; }
+
+.war-room-photon, .war-room-photon-delayed { animation: wr-photon-travel 1.75s linear infinite; }
+.war-room-photon-delayed { animation-delay: 0.88s; }
+.war-room-stage-surge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 1px solid rgba(56, 189, 248, 0.85);
+  background: rgba(56, 189, 248, 0.14);
+  animation: wr-flash-fade 1.8s ease-out forwards;
+}
+.war-room-incident-banner { animation: wr-incident-in 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+.war-room-incident-progress { transform-origin: left center; animation: wr-incident-countdown 5.2s linear forwards; }
+
+.war-room-spotlight { box-shadow: inset 0 0 18px -10px rgba(56, 189, 248, 0.45), 0 0 18px -8px rgba(56, 189, 248, 0.35); }
+.war-room-tooltip { background-color: var(--wr-tooltip-bg); border-color: var(--wr-border-strong); }
+.war-room-pulse-flash { box-shadow: 0 0 24px -3px rgba(56, 189, 248, 0.85); }
+.war-room-fresh { box-shadow: 0 0 28px -6px rgba(56, 189, 248, 0.72); animation: wr-fresh-in 480ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+.war-room-clock-glow { text-shadow: 0 0 14px rgba(56, 189, 248, 0.38); }
+.war-room-num-glow-sky { text-shadow: 0 0 18px rgba(56, 189, 248, 0.34); }
+.war-room-num-glow-amber { text-shadow: 0 0 18px rgba(245, 158, 11, 0.34); }
+.war-room-num-glow-rose { text-shadow: 0 0 22px rgba(244, 63, 94, 0.48); }
+.war-room-num-glow-emerald { text-shadow: 0 0 18px rgba(52, 211, 153, 0.36); }
+.war-room-num-glow-fuchsia { text-shadow: 0 0 22px rgba(217, 70, 239, 0.48); }
+
+.war-room-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
+.war-room-scroll::-webkit-scrollbar-track { background: transparent; }
+.war-room-scroll::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.22); border-radius: 9999px; border: none; }
+.war-room-scroll::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.45); }
+
+@keyframes wr-orbit-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes wr-orbit-rev { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+@keyframes wr-fresh-in { from { opacity: 0.35; transform: translate3d(12px, 0, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+@keyframes wr-horizon-scan { 0% { transform: translate3d(0, -18vh, 0); opacity: 0; } 12% { opacity: 0.9; } 85% { opacity: 0.85; } 100% { transform: translate3d(0, 112vh, 0); opacity: 0; } }
+@keyframes wr-rail-scan { 0% { transform: translate3d(-110%, 0, 0); } 100% { transform: translate3d(420%, 0, 0); } }
+@keyframes wr-eq-bar { 0%, 100% { transform: scaleY(0.28); } 45% { transform: scaleY(1); } 75% { transform: scaleY(0.55); } }
+@keyframes wr-kpi-sweep { 0% { transform: translate3d(-120%, 0, 0); opacity: 0; } 12% { opacity: 0.95; } 32%, 100% { transform: translate3d(260%, 0, 0); opacity: 0; } }
+@keyframes wr-flash-fade { 0% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes wr-marquee { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+@keyframes wr-bar-shimmer { 0% { transform: translate3d(-120%, 0, 0); } 65%, 100% { transform: translate3d(220%, 0, 0); } }
+@keyframes wr-osc-scan { 0% { transform: translate3d(-100%, 0, 0); opacity: 0; } 10% { opacity: 1; } 88% { opacity: 0.95; } 100% { transform: translate3d(920%, 0, 0); opacity: 0; } }
+@keyframes wr-sonar-wave { 0% { transform: scale(0.35); opacity: 0.62; } 75% { opacity: 0.14; } 100% { transform: scale(1.12); opacity: 0; } }
+@keyframes wr-blip-pulse { 0%, 100% { opacity: 0.45; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
+@keyframes wr-shockwave { 0% { transform: scale(0.52); opacity: 0.9; } 100% { transform: scale(1.25); opacity: 0; } }
+@keyframes wr-photon-travel { 0% { transform: translate3d(0, 0, 0); opacity: 0; } 16%, 82% { opacity: 1; } 100% { transform: translate3d(28px, 0, 0); opacity: 0; } }
+@keyframes wr-incident-in { from { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+@keyframes wr-incident-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+.war-room-canvas[data-motion='paused'] *,
+.war-room-canvas[data-motion='paused'] *::before,
+.war-room-canvas[data-motion='paused'] *::after { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .war-room-canvas *, .war-room-canvas *::before, .war-room-canvas *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

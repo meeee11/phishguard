@@ -1,0 +1,68 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "done",
+  "reentry_policy": "new_session_on_completed",
+  "entry_page_path": "step-1",
+  "pages": [
+    {
+      "path": "step-1",
+      "title": { "zh": "步骤一：邮箱匹配测试", "en": "Step 1: Email Match Test" },
+      "page_type": "form",
+      "html_base": "step1",
+      "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 60, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{}",
+          "conditions_json": "{\"logic\":\"and\",\"rules\":[{\"field\":\"$input.email\",\"op\":\"cross_neq\",\"field_b\":\"$target.email\"}]}",
+          "priority": 20,
+          "action_type": "feedback",
+          "action_config": "{\"message\":\"测试校验提示：输入的邮箱与当前目标收件人不匹配，请核对后重试。\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"focus_field\":\"email\",\"delay_ms\":250}",
+          "action_config_en": "{\"message\":\"Validation demo: entered email does not match the target recipient. Please try again.\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"focus_field\":\"email\",\"delay_ms\":250}"
+        },
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "navigate",
+          "action_config": "{\"path\":\"step-2\"}"
+        }
+      ]
+    },
+    {
+      "path": "step-2",
+      "title": { "zh": "步骤二：补充字段测试", "en": "Step 2: Extra Field Test" },
+      "page_type": "form",
+      "html_base": "step2",
+      "config_json": "{\"submit_policy\":\"once\"}",
+      "require_token": 1,
+      "sort_order": 1,
+      "pos": { "x": 400, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "pipeline",
+          "action_config": "{\"steps\":[{\"type\":\"set_var\",\"key\":\"stage\",\"value\":\"demo_confirmed\"},{\"type\":\"landing\",\"path\":\"done\"}]}"
+        }
+      ]
+    },
+    {
+      "path": "done",
+      "title": { "zh": "测试完成页", "en": "Demo Completion" },
+      "page_type": "static",
+      "html_base": "done",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 2,
+      "pos": { "x": 740, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

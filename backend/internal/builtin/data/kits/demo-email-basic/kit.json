@@ -1,0 +1,20 @@
+{
+  "id": "demo-email-basic",
+  "order": 50,
+  "name": {
+    "zh": "标准链接测试邮件模板",
+    "en": "Standard Link Demo Email"
+  },
+  "description": {
+    "zh": "独立单邮件测试样板：仅含标准追踪链接与常用变量占位符，可自由搭配任意落地场景。",
+    "en": "Standalone demo email with standard click tracking and recipient personalization placeholders, ready to pair with any scenario."
+  },
+  "category": "general",
+  "channel": "link",
+  "difficulty": "easy",
+  "accent_color": "#0284c7",
+  "tags": ["demo", "standalone", "email"],
+  "highlights": ["ClickURL", "DisplayName", "OrgName"],
+  "has_email": true,
+  "has_scenario": false
+}

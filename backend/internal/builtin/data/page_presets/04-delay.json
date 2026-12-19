@@ -1,0 +1,11 @@
+{
+  "id": "demo-delay-card",
+  "order": 40,
+  "name": { "zh": "倒计时过渡测试页", "en": "Countdown Transition Page" },
+  "description": { "zh": "带 data-flow-countdown 倒计时展示的延时过渡页，配合 auto_timer 流转使用。", "en": "Delay transition page with a live data-flow-countdown indicator for auto_timer rules." },
+  "category": "delay",
+  "page_type": "delay",
+  "default_path": "/loading",
+  "config_json": "{\"delay_seconds\":5,\"message\":\"Loading\"}",
+  "html_base": "delay_card"
+}

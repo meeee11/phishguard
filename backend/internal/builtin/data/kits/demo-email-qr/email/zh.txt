@@ -1,0 +1,4 @@
+您好 {{.DisplayName}}，
+
+二维码测试邮件样板（{{.OrgName}}）。
+备用测试链接：{{.ClickURL}}

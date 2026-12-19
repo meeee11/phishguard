@@ -1,0 +1,11 @@
+{
+  "id": "demo-action-card",
+  "order": 30,
+  "name": { "zh": "按钮确认测试页", "en": "Button Action Demo Card" },
+  "description": { "zh": "内置 data-flow-action=\"confirm\" 按钮，适用于按钮点击触发流转。", "en": "Static card with data-flow-action=\"confirm\" wired for button_click transitions." },
+  "category": "static",
+  "page_type": "static",
+  "default_path": "/confirm",
+  "config_json": "{}",
+  "html_base": "action_card"
+}

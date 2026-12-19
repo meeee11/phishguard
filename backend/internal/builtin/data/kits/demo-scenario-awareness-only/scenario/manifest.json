@@ -1,0 +1,19 @@
+{
+  "access_policy": "open",
+  "completion_path": "awareness",
+  "reentry_policy": "reuse_session",
+  "entry_page_path": "awareness",
+  "pages": [
+    {
+      "path": "awareness",
+      "title": { "zh": "安全意识宣教页", "en": "Awareness Notice Page" },
+      "page_type": "static",
+      "html_base": "awareness",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 0,
+      "pos": { "x": 160, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

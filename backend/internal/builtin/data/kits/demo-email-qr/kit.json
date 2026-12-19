@@ -1,0 +1,20 @@
+{
+  "id": "demo-email-qr",
+  "order": 60,
+  "name": {
+    "zh": "二维码扫码测试邮件模板",
+    "en": "QR Code Demo Email"
+  },
+  "description": {
+    "zh": "独立单邮件测试样板：内嵌自动生成的追踪二维码图片与备用文本链接，便于快速测试扫码演练。",
+    "en": "Standalone demo email embedding an inline tracking QR code plus fallback link for mobile scan drills."
+  },
+  "category": "mobile",
+  "channel": "qr",
+  "difficulty": "easy",
+  "accent_color": "#0d9488",
+  "tags": ["demo", "standalone", "qr"],
+  "highlights": ["QRCode", "ClickURL"],
+  "has_email": true,
+  "has_scenario": false
+}

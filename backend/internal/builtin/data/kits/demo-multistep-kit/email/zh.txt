@@ -1,0 +1,6 @@
+您好 {{.DisplayName}}，
+
+请访问下方链接体验多步交互测试流程（{{.OrgName}}）：
+{{.ClickURL}}
+
+演练编号：{{.CampaignName}}

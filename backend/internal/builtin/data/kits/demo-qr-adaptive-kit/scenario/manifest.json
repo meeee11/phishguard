@@ -1,0 +1,95 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "notice",
+  "reentry_policy": "reuse_session",
+  "entry_page_path": "router",
+  "pages": [
+    {
+      "path": "router",
+      "title": { "zh": "入口终端分流页", "en": "Device Entry Router" },
+      "page_type": "static",
+      "html_base": "router",
+      "config_json": "{}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 60, "y": 180 },
+      "transitions": [
+        {
+          "trigger_type": "page_load",
+          "trigger_config": "{}",
+          "conditions_json": "{\"logic\":\"and\",\"rules\":[{\"field\":\"$env.device_type\",\"op\":\"eq\",\"value\":\"mobile\"}]}",
+          "priority": 20,
+          "action_type": "navigate",
+          "action_config": "{\"path\":\"mobile\"}"
+        },
+        {
+          "trigger_type": "page_load",
+          "trigger_config": "{}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "navigate",
+          "action_config": "{\"path\":\"desktop\"}"
+        }
+      ]
+    },
+    {
+      "path": "mobile",
+      "title": { "zh": "移动端测试页", "en": "Mobile Test View" },
+      "page_type": "static",
+      "html_base": "mobile",
+      "config_json": "{}",
+      "require_token": 1,
+      "sort_order": 1,
+      "pos": { "x": 400, "y": 80 },
+      "transitions": [
+        {
+          "trigger_type": "button_click",
+          "trigger_config": "{\"action\":\"ack\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"notice\"}"
+        },
+        {
+          "trigger_type": "auto_timer",
+          "trigger_config": "{\"seconds\":8,\"silent\":true}",
+          "conditions_json": "{}",
+          "priority": 20,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"notice\"}"
+        }
+      ]
+    },
+    {
+      "path": "desktop",
+      "title": { "zh": "桌面端测试页", "en": "Desktop Test View" },
+      "page_type": "static",
+      "html_base": "desktop",
+      "config_json": "{}",
+      "require_token": 1,
+      "sort_order": 2,
+      "pos": { "x": 400, "y": 280 },
+      "transitions": [
+        {
+          "trigger_type": "button_click",
+          "trigger_config": "{\"action\":\"ack\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"notice\"}"
+        }
+      ]
+    },
+    {
+      "path": "notice",
+      "title": { "zh": "演练完成提示页", "en": "Demo Completion Notice" },
+      "page_type": "static",
+      "html_base": "notice",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 3,
+      "pos": { "x": 760, "y": 180 },
+      "transitions": []
+    }
+  ]
+}

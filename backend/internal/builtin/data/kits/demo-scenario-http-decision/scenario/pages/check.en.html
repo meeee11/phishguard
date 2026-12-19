@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{{.page.Title}}</title></head>
+<body>
+  <main class="card">
+    <h2 style="margin:0 0 8px">HTTP Decision Test Page</h2>
+    <p style="margin:0 0 16px;font-size:13px;color:#64748b">Demonstrates invoking an allowlisted decision_http endpoint inside a pipeline. Update the endpoint URL in scenario settings before live testing.</p>
+    <form method="POST">
+      <div class="field">
+        <label>Test Email</label>
+        <input name="email" type="email" value="{{.target.Email}}" required />
+      </div>
+      <div data-flow-error class="err"></div>
+      <button type="submit" class="btn">Run Decision Check</button>
+    </form>
+  </main>
+</body>
+</html>

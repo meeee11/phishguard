@@ -1,0 +1,4 @@
+Hello {{.DisplayName}},
+
+Standalone drill demo email ({{.OrgName}}).
+Test link: {{.ClickURL}}

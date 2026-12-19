@@ -1,0 +1,21 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --font-sans: var(--font-sans); --font-mono: var(--font-mono);
+  --color-canvas: var(--canvas); --color-sidebar: var(--sidebar); --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted); --color-surface-hover: var(--surface-hover); --color-surface-active: var(--surface-active);
+  --color-segment-active: var(--segment-active); --color-segment-active-border: var(--segment-active-border);
+  --color-tooltip: var(--tooltip-bg); --color-tooltip-ink: var(--tooltip-ink);
+  --color-border: var(--border); --color-border-strong: var(--border-strong);
+  --color-ink: var(--ink); --color-ink-secondary: var(--ink-secondary); --color-ink-muted: var(--ink-muted); --color-ink-placeholder: var(--ink-placeholder);
+  --color-brand: var(--brand); --color-brand-hover: var(--brand-hover); --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border); --color-brand-ink: var(--brand-ink); --color-on-brand: var(--on-brand);
+  --color-success: var(--success); --color-success-soft: var(--success-soft); --color-success-border: var(--success-border); --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning); --color-warning-soft: var(--warning-soft); --color-warning-border: var(--warning-border); --color-warning-ink: var(--warning-ink);
+  --color-danger: var(--danger); --color-danger-hover: var(--danger-hover); --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border); --color-danger-ink: var(--danger-ink); --color-on-danger: var(--on-danger);
+  --color-info: var(--info); --color-info-soft: var(--info-soft); --color-info-border: var(--info-border); --color-info-ink: var(--info-ink);
+  --color-risk: var(--risk); --color-risk-soft: var(--risk-soft); --color-risk-border: var(--risk-border); --color-risk-ink: var(--risk-ink);
+  --shadow-xs: var(--shadow-xs); --shadow-primary: var(--shadow-primary); --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover); --shadow-popover: var(--shadow-popover); --shadow-dialog: var(--shadow-dialog);
+}

@@ -1,0 +1,664 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"fishtool/internal/doctime"
+	domainattachment "fishtool/internal/domain/attachment"
+	domainbeacon "fishtool/internal/domain/beacon"
+	domaincampaign "fishtool/internal/domain/campaign"
+	domaindashboard "fishtool/internal/domain/dashboard"
+	domainexetools "fishtool/internal/domain/exetools"
+	domainflow "fishtool/internal/domain/flow"
+	domainkit "fishtool/internal/domain/kit"
+	domainllm "fishtool/internal/domain/llm"
+	domainmcp "fishtool/internal/domain/mcp"
+	domainnotification "fishtool/internal/domain/notification"
+	domainoperations "fishtool/internal/domain/operations"
+	domainorg "fishtool/internal/domain/org"
+	domainperson "fishtool/internal/domain/person"
+	domainroster "fishtool/internal/domain/roster"
+	domainsite "fishtool/internal/domain/site"
+	domainsmtp "fishtool/internal/domain/smtp"
+	domaintemplate "fishtool/internal/domain/template"
+	domaintracking "fishtool/internal/domain/tracking"
+	domainuser "fishtool/internal/domain/user"
+)
+
+type (
+	User                       = domainuser.User
+	Session                    = domainuser.Session
+	AuditLog                   = domainuser.AuditLog
+	AuditLogFilter             = domainuser.AuditLogFilter
+	Attachment                 = domainattachment.Attachment
+	Campaign                   = domaincampaign.Campaign
+	CampaignStatus             = domaincampaign.CampaignStatus
+	BeaconListener             = domainbeacon.Listener
+	BeaconVictim               = domainbeacon.Victim
+	BeaconVictimActivityCounts = domainbeacon.VictimActivityCounts
+	VictimTagGroup             = domainbeacon.VictimTagGroup
+	ScenarioListItem           = domainflow.ScenarioListItem
+	ScenarioStats              = domainflow.ScenarioStats
+	Notification               = domainnotification.Notification
+	NotificationStats          = domainnotification.NotificationStats
+	CodeTemplate               = domainexetools.CodeTemplate
+	PostProcessProfile         = domainexetools.PostProcessProfile
+	BuildAudit                 = domainexetools.BuildAudit
+	CampaignTarget             = domaincampaign.CampaignTarget
+	CampaignTargetOutcome      = domaincampaign.TargetOutcome
+	OrgUnitStat                = domaincampaign.OrgUnitStat
+	Person                     = domainperson.Person
+	PersonAddress              = domainperson.Address
+	PersonSearchRow            = domainperson.SearchRow
+	PersonRiskProfile          = domainperson.PersonRiskProfile
+	PersonCampaignRisk         = domainperson.PersonCampaignRisk
+	PersonFormSubmission       = domainperson.PersonFormSubmission
+	PersonFilter               = domainperson.Filter
+	PersonImportRow            = domainperson.ImportRow
+	PersonImportResult         = domainperson.ImportResult
+	OrgUnit                    = domainorg.Unit
+	Membership                 = domainorg.Membership
+	OrgStats                   = domainorg.Stats
+	OrgDeletionImpact          = domainorg.DeletionImpact
+	OrgRiskTrendPoint          = domainorg.RiskTrendPoint
+	Roster                     = domainroster.Roster
+	RosterVersion              = domainroster.Version
+	RosterVersionUsage         = domainroster.VersionUsage
+	PersonRosterRef            = domainroster.PersonRef
+	RosterMember               = domainroster.Member
+	RosterDiff                 = domainroster.Diff
+	SiteAsset                  = domainsite.SiteAsset
+	CampaignSendLog            = domaincampaign.CampaignSendLog
+	CampaignSendJob            = domaincampaign.CampaignSendJob
+	BatchEntry                 = domaincampaign.BatchEntry
+	DashboardCampaignOverview  = domaindashboard.CampaignOverview
+	EventDayCount              = domaindashboard.EventDayCount
+	LLMConfig                  = domainllm.LLMConfig
+	MCPToken                   = domainmcp.Token
+	MCPToolCallRecord          = domainmcp.ToolCallRecord
+	MCPToolCallStatRow         = domainmcp.ToolCallStatRow
+	SiteService                = domainsite.SiteService
+	SiteStats                  = domainsite.Stats
+	SiteTimelineItem           = domainsite.TimelineItem
+	SiteVisitLog               = domainsite.SiteVisitLog
+	SiteCallbackCapture        = domainsite.CallbackCapture
+	SMTPAccount                = domainsmtp.SMTPAccount
+	EmailBounce                = domainsmtp.EmailBounce
+	SmtpPool                   = domainsmtp.Pool
+	SmtpPoolMember             = domainsmtp.PoolMember
+	SmtpPoolRoute              = domainsmtp.PoolRoute
+	SMTPStats                  = domainsmtp.Stats
+	EmailTemplate              = domaintemplate.EmailTemplate
+	DrillKit                   = domainkit.DrillKit
+	DrillKitFilter             = domainkit.Filter
+	TrackingToken              = domaintracking.TrackingToken
+	TargetLinkStatus           = domaintracking.TargetLinkStatus
+	CampaignEvent              = domaintracking.CampaignEvent
+	DropEvent                  = domaintracking.DropEvent
+	EventExtent                = domaintracking.EventExtent
+	StageDayCount              = domaintracking.StageDayCount
+	CampaignDeletionImpact     = domaincampaign.DeletionImpact
+	SiteDeletionImpact         = domainsite.DeletionImpact
+	SiteDashboardSummary       = domainsite.DashboardSummary
+	TargetStats                = domaintracking.TargetStats
+	PageLinkStat               = domaintracking.PageLinkStat
+	CampaignFunnel             = domaintracking.CampaignFunnel
+	OperationalStats           = domainoperations.Stats
+	ReadinessSnapshot          = domainoperations.ReadinessSnapshot
+	Scenario                   = domainflow.Scenario
+	ScenarioConfig             = domainflow.ScenarioConfig
+	ScenarioPublishedSnapshot  = domainflow.ScenarioPublishedSnapshot
+	ScenarioPage               = domainflow.ScenarioPage
+	ScenarioTransition         = domainflow.ScenarioTransition
+	FlowSession                = domainflow.FlowSession
+)
+
+type PaginatedResponse[T any] struct {
+	Data     []T `json:"data"`
+	Total    int `json:"total"`
+	Page     int `json:"page"`
+	PageSize int `json:"page_size"`
+}
+
+const (
+	StatusDraft            = domaincampaign.StatusDraft
+	StatusScheduled        = domaincampaign.StatusScheduled
+	StatusRunning          = domaincampaign.StatusRunning
+	StatusPaused           = domaincampaign.StatusPaused
+	StatusCompleted        = domaincampaign.StatusCompleted
+	StatusCancelled        = domaincampaign.StatusCancelled
+	InterruptedSendMessage = domaincampaign.InterruptedSendMessage
+
+	DropEmailBlocked    = domaintracking.DropEmailBlocked
+	DropDuplicateSubmit = domaintracking.DropDuplicateSubmit
+	DropScanner         = domaintracking.DropScanner
+	DropInvalidToken    = domaintracking.DropInvalidToken
+	DropWrongPageType   = domaintracking.DropWrongPageType
+	DropTriggerRejected = domaintracking.DropTriggerRejected
+	DropStalePage       = domaintracking.DropStalePage
+
+	SendPending = domaincampaign.SendPending
+	SendSent    = domaincampaign.SendSent
+	SendFailed  = domaincampaign.SendFailed
+
+	JobImmediate     = domaincampaign.JobImmediate
+	JobScheduled     = domaincampaign.JobScheduled
+	JobInterval      = domaincampaign.JobInterval
+	JobBatchSchedule = domaincampaign.JobBatchSchedule
+
+	JobPending   = domaincampaign.JobPending
+	JobRunning   = domaincampaign.JobRunning
+	JobSucceeded = domaincampaign.JobSucceeded
+	JobFailed    = domaincampaign.JobFailed
+	JobCancelled = domaincampaign.JobCancelled
+
+	EventEmailQueued     = domaintracking.EventEmailQueued
+	EventEmailSent       = domaintracking.EventEmailSent
+	EventEmailFailed     = domaintracking.EventEmailFailed
+	EventEmailOpened     = domaintracking.EventEmailOpened
+	EventLinkClicked     = domaintracking.EventLinkClicked
+	EventPageVisited     = domaintracking.EventPageVisited
+	EventPageHeartbeat   = domaintracking.EventPageHeartbeat
+	EventInputFocused    = domaintracking.EventInputFocused
+	EventInputBlurred    = domaintracking.EventInputBlurred
+	EventPageLeft        = domaintracking.EventPageLeft
+	EventInputTyped      = domaintracking.EventInputTyped
+	EventButtonClicked   = domaintracking.EventButtonClicked
+	EventPageLinkClicked = domaintracking.EventPageLinkClicked
+	EventFileDownloaded  = domaintracking.EventFileDownloaded
+	EventFormSubmitted   = domaintracking.EventFormSubmitted
+	EventEducationOpened = domaintracking.EventEducationOpened
+	EventFlowCompleted   = domaintracking.EventFlowCompleted
+
+	TokenOpen  = domaintracking.TokenOpen
+	TokenClick = domaintracking.TokenClick
+	TokenPage  = domaintracking.TokenPage
+)
+
+type UserStore interface {
+	EnsureAdmin(ctx context.Context) (username, password string, err error)
+	GetUserByUsername(ctx context.Context, username string) (User, error)
+	GetUserByID(ctx context.Context, id string) (User, error)
+	GetAdminUser(ctx context.Context) (User, error)
+	CreateSession(ctx context.Context, userID string, ttl time.Duration) (string, Session, error)
+	GetActiveSessionByToken(ctx context.Context, token string) (Session, error)
+	RevokeSessionByToken(ctx context.Context, token string) error
+	UpdateUserPassword(ctx context.Context, userID, passwordHash string) error
+	RevokeUserSessionsExcept(ctx context.Context, userID, keepSessionID string) error
+	DeleteStaleSessions(ctx context.Context, before doctime.Instant, limit int) (int64, error)
+	PruneAuditLogs(ctx context.Context, before doctime.Instant, limit int) (int64, error)
+	PruneSiteVisitLogs(ctx context.Context, before doctime.Instant, limit int) (int64, error)
+}
+
+type AuditStore interface {
+	WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
+	ListAuditLogs(ctx context.Context, filter AuditLogFilter, page, pageSize int) ([]AuditLog, int, error)
+	ListAuditLogFacets(ctx context.Context, filter AuditLogFilter) (actions []string, resourceTypes []string, err error)
+}
+
+type AttachmentStore interface {
+	ListAttachments(ctx context.Context, search string, page, pageSize int) ([]Attachment, int, error)
+	SearchAttachments(ctx context.Context, search string, limit int) ([]Attachment, error)
+	GetAttachment(ctx context.Context, id string) (Attachment, error)
+	CreateAttachment(ctx context.Context, item Attachment) (Attachment, error)
+	UpdateAttachment(ctx context.Context, item Attachment) (Attachment, error)
+	DeleteAttachment(ctx context.Context, id string) error
+}
+
+type CampaignStore interface {
+	CampaignLifecycleStore
+	CampaignJobStore
+	CampaignTargetStore
+	CampaignSendStore
+}
+
+type CampaignLifecycleStore interface {
+	ListCampaigns(ctx context.Context, search string, status string, page, pageSize int) ([]Campaign, int, error)
+	GetCampaign(ctx context.Context, id string) (Campaign, error)
+	GetCampaignStatus(ctx context.Context, id string) (string, error)
+	CreateCampaign(ctx context.Context, c Campaign) (Campaign, error)
+	UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error)
+	ClearCampaignSchedule(ctx context.Context, id string) error
+	BumpCampaignScheduleVersion(ctx context.Context, id string) (int, error)
+	DeleteCampaign(ctx context.Context, id string) error
+	CloneCampaign(ctx context.Context, id string) (Campaign, error)
+	SetCampaignStatus(ctx context.Context, id, status string) error
+	SetCampaignStatusIfCurrent(ctx context.Context, id, expected, status string) (bool, error)
+}
+
+type CampaignJobStore interface {
+	CreateCampaignSendJob(ctx context.Context, job CampaignSendJob) (CampaignSendJob, error)
+	GetCampaignSendJob(ctx context.Context, id string) (CampaignSendJob, error)
+	ListCampaignSendJobs(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignSendJob, int, error)
+	ListPendingCampaignSendJobs(ctx context.Context, campaignID string) ([]CampaignSendJob, error)
+	ListSucceededBatchNumbers(ctx context.Context, campaignID string, version int) ([]int, error)
+	CountCampaignSendJobs(ctx context.Context, campaignID string) (int, error)
+	CountAllCampaignSendJobs(ctx context.Context, campaignID string) (int, error)
+	CountCampaignsByStatus(ctx context.Context) (map[string]int, error)
+	CancelPendingCampaignSendJobs(ctx context.Context, campaignID string) error
+	ListDueCampaignSendJobs(ctx context.Context, now doctime.Instant, limit int) ([]CampaignSendJob, error)
+	ListDueCampaignSendJobsForCampaign(ctx context.Context, campaignID string, now doctime.Instant, limit int) ([]CampaignSendJob, error)
+	NextPendingCampaignSendJobTime(ctx context.Context) (doctime.Instant, bool, error)
+	ClaimCampaignSendJob(ctx context.Context, id string) (bool, error)
+	TouchCampaignSendJob(ctx context.Context, id string) error
+	CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) error
+	FailCampaignSendJob(ctx context.Context, id, message string) error
+	ListInterruptedCampaignIDs(ctx context.Context) ([]string, error)
+	ListAbandonedCampaignSendJobs(ctx context.Context, minAge time.Duration) ([]CampaignSendJob, error)
+}
+
+type TargetIdentity struct {
+	TargetID    string `json:"target_id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	Company     string `json:"company"`
+	Department  string `json:"department"`
+}
+
+type CampaignTargetStore interface {
+	ListTargets(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignTarget, int, error)
+	ListTargetsFiltered(ctx context.Context, campaignID, search, sendStatus string, page, pageSize int) ([]CampaignTarget, int, error)
+	ListPendingTargets(ctx context.Context, campaignID string, limit int) ([]CampaignTarget, error)
+	ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]CampaignTarget, error)
+	ListTargetIdentities(ctx context.Context, campaignID string) (map[string]TargetIdentity, error)
+	GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error)
+	AddTargets(ctx context.Context, campaignID string, emails []string) (int, error)
+	AddTargetsWithRosterVersion(ctx context.Context, campaignID string, emails []string, rosterVersionID string) (int, error)
+	AddTargetsByPersonIDs(ctx context.Context, campaignID string, personIDs []string) (added, skipped int, err error)
+	AddTargetsFromRosterVersion(ctx context.Context, campaignID, versionID string) (added, skipped int, err error)
+	AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID string, includeDescendants bool) (added, skipped int, err error)
+	RemoveTargets(ctx context.Context, campaignID string, targetIDs []string) (int, error)
+	CountActiveTargets(ctx context.Context, campaignID string) (int, error)
+	ListTargetDomains(ctx context.Context, campaignID string) ([]string, error)
+	GetCampaignOrgUnitStats(ctx context.Context, campaignID string) ([]OrgUnitStat, error)
+	CountPendingTargets(ctx context.Context, campaignID string) (int, error)
+}
+
+type CampaignSendStore interface {
+	ClaimTargetSend(ctx context.Context, targetID, jobID string) (bool, error)
+	ReleaseTargetClaim(ctx context.Context, targetID, jobID string) error
+	ClaimManualResend(ctx context.Context, targetID, jobID string) (bool, error)
+	RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcome) (recorded bool, err error)
+	TouchTargetClaim(ctx context.Context, targetID, jobID string) error
+	ResetFailedTargets(ctx context.Context, campaignID string) (int, error)
+	ReconcileClaimedTargets(ctx context.Context, message string) (int, error)
+	ReapAbandonedTargetClaims(ctx context.Context, minAge time.Duration, message string) (int, error)
+	WriteSendLog(ctx context.Context, log CampaignSendLog) error
+	ListSendLogs(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignSendLog, int, error)
+	ListSendLogsFiltered(ctx context.Context, campaignID, search, status string, page, pageSize int) ([]CampaignSendLog, int, error)
+	ListSendLogsInWindow(ctx context.Context, campaignID string, from, to doctime.Instant, action string, limit int) ([]CampaignSendLog, error)
+}
+
+type TemplateStore interface {
+	ListEmailTemplates(ctx context.Context, filterType, status, search string, page, pageSize int) ([]EmailTemplate, int, error)
+	GetEmailTemplate(ctx context.Context, id string) (EmailTemplate, error)
+	CreateEmailTemplate(ctx context.Context, t EmailTemplate) (EmailTemplate, error)
+	UpdateEmailTemplate(ctx context.Context, t EmailTemplate) (EmailTemplate, error)
+	DeleteEmailTemplate(ctx context.Context, id string) error
+	CountCampaignsUsingEmailTemplate(ctx context.Context, id string) (int, error)
+}
+
+type SMTPStore interface {
+	ListSMTPAccounts(ctx context.Context, search, health string, page, pageSize int) ([]SMTPAccount, int, error)
+	SearchSMTPAccounts(ctx context.Context, search string, limit int) ([]SMTPAccount, error)
+	SearchSmtpPools(ctx context.Context, search string, limit int) ([]SmtpPool, error)
+	SearchPersons(ctx context.Context, search string, limit int) ([]PersonSearchRow, error)
+	SearchRosters(ctx context.Context, search string, limit int) ([]Roster, error)
+	SearchOrgUnits(ctx context.Context, search string, limit int) ([]OrgUnit, error)
+	GetSMTPAccount(ctx context.Context, id string) (SMTPAccount, error)
+	GetSmtpPool(ctx context.Context, id string) (SmtpPool, error)
+	UnitPathByID(ctx context.Context, id string) (string, bool, error)
+	CreateSmtpPool(ctx context.Context, p SmtpPool) (SmtpPool, error)
+	ListSmtpPools(ctx context.Context) ([]SmtpPool, error)
+	UpdateSmtpPool(ctx context.Context, p SmtpPool) (SmtpPool, error)
+	DeleteSmtpPool(ctx context.Context, id string) error
+	CreateSMTPAccount(ctx context.Context, a SMTPAccount) (SMTPAccount, error)
+	UpdateSMTPAccount(ctx context.Context, a SMTPAccount) (SMTPAccount, error)
+	DeleteSMTPAccount(ctx context.Context, id string) error
+	CountCampaignsUsingSMTPAccount(ctx context.Context, id string) (int, error)
+	SetSMTPDefault(ctx context.Context, id string) error
+	ClearSMTPDefault(ctx context.Context, id string) error
+	RecordSMTPTestResult(ctx context.Context, id string, ok bool) error
+	GetSMTPStats(ctx context.Context, month string) (SMTPStats, error)
+}
+
+type LLMStore interface {
+	ListLLMConfigs(ctx context.Context, search string, page, pageSize int) ([]LLMConfig, int, error)
+	GetLLMConfig(ctx context.Context, id string) (LLMConfig, error)
+	CreateLLMConfig(ctx context.Context, c LLMConfig) (LLMConfig, error)
+	UpdateLLMConfig(ctx context.Context, c LLMConfig) (LLMConfig, error)
+	DeleteLLMConfig(ctx context.Context, id string) error
+}
+
+type MCPTokenStore interface {
+	ListMCPTokens(ctx context.Context) ([]MCPToken, error)
+	CreateMCPToken(ctx context.Context, t MCPToken) (MCPToken, error)
+	GetMCPTokenByHash(ctx context.Context, tokenHash string) (MCPToken, error)
+	TouchMCPTokenLastUsed(ctx context.Context, id string, at doctime.Instant) error
+	RevokeMCPToken(ctx context.Context, id string, at doctime.Instant) error
+	RecordMCPToolCall(ctx context.Context, rec MCPToolCallRecord) error
+	ListMCPToolCallStats(ctx context.Context) ([]MCPToolCallStatRow, error)
+	ResetMCPToolCallStats(ctx context.Context) error
+}
+
+type SiteStore interface {
+	ListSiteServices(ctx context.Context, search string, page, pageSize int) ([]SiteService, int, error)
+	ListSiteServicesByRuntime(ctx context.Context, search, runtimeStatus string, runningIDs []string, page, pageSize int) ([]SiteService, int, error)
+	GetSiteDashboardSummary(ctx context.Context) (SiteDashboardSummary, error)
+	GetSiteService(ctx context.Context, id string) (SiteService, error)
+	SiteTrackBehaviors(ctx context.Context, id string) (string, error)
+	CreateSiteService(ctx context.Context, ss SiteService) (SiteService, error)
+	UpdateSiteService(ctx context.Context, ss SiteService) (SiteService, error)
+	SetSiteServiceStatus(ctx context.Context, id, status string) error
+	ResetRunningSiteStatuses(ctx context.Context) (int, error)
+	DeleteSiteService(ctx context.Context, id string) error
+	GetSiteCFTunnelToken(ctx context.Context, siteID string) (string, error)
+	SetSiteCFTunnelToken(ctx context.Context, siteID, encryptedToken string) error
+	WriteVisitLog(ctx context.Context, log SiteVisitLog) error
+	ListVisitLogs(ctx context.Context, siteServiceID string, page, pageSize int) ([]SiteVisitLog, int, error)
+	GetSiteStats(ctx context.Context, weekCutoff doctime.Instant) (SiteStats, error)
+	GetSiteTimeline(ctx context.Context, siteID, target, eventFilter string, page, pageSize int) ([]SiteTimelineItem, int, error)
+	GetSiteTimelineTargets(ctx context.Context, siteID, eventFilter string) ([]string, error)
+	CreateSiteCallbackCapture(ctx context.Context, item SiteCallbackCapture) (SiteCallbackCapture, error)
+	ListSiteCallbackCaptures(ctx context.Context, siteID, search, attributedFilter string, page, pageSize int) ([]SiteCallbackCapture, int, error)
+	CountSiteCallbackCaptures(ctx context.Context, siteID string) (total int, attributed int, err error)
+	DeleteSiteCallbackCapture(ctx context.Context, siteID, captureID string) error
+	ClearSiteCallbackCaptures(ctx context.Context, siteID string) (int64, error)
+}
+
+type SiteAssetStore interface {
+	UpsertSiteAsset(ctx context.Context, a SiteAsset) (stored SiteAsset, previousStorageName string, err error)
+	ListSiteAssets(ctx context.Context, siteID string) ([]SiteAsset, error)
+	GetSiteAssetByName(ctx context.Context, siteID, name string) (SiteAsset, error)
+	SiteDeletionImpact(ctx context.Context, siteID string) (SiteDeletionImpact, error)
+	DeleteSiteAsset(ctx context.Context, siteID, id string) (storageName string, err error)
+	SetSiteFavicon(ctx context.Context, siteID, assetName string) error
+	SiteFaviconAsset(ctx context.Context, siteID string) (SiteAsset, error)
+}
+
+type TrackingStore interface {
+	CreateTrackingToken(ctx context.Context, t TrackingToken) (TrackingToken, error)
+	CreateDistributionTokens(ctx context.Context, tokens []TrackingToken, markSent bool) error
+	MarkTargetsDeliveredExternally(ctx context.Context, campaignID string, targetIDs []string) error
+	GetLatestActiveClickTokens(ctx context.Context, campaignID string, targetIDs []string) ([]TrackingToken, error)
+	GetTargetLinkStatuses(ctx context.Context, campaignID, search string, page, pageSize int) ([]TargetLinkStatus, int, error)
+	RevokeTargetLinks(ctx context.Context, campaignID string, targetIDs []string) (int64, error)
+	GetTrackingTokenByHash(ctx context.Context, hash string) (TrackingToken, error)
+	MarkTokenSeen(ctx context.Context, id string) (first bool, err error)
+	WriteCampaignEvent(ctx context.Context, e CampaignEvent) error
+	ListCampaignEvents(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignEvent, int, error)
+	ListCampaignEventsByType(ctx context.Context, campaignID, eventType string, page, pageSize int) ([]CampaignEvent, int, error)
+	ArchiveEndedCampaignEvents(ctx context.Context, endedBefore doctime.Instant) (int64, error)
+	ListTargetEvents(ctx context.Context, campaignID, targetID string, page, pageSize int) ([]CampaignEvent, int, error)
+	ListTargetEventsFiltered(ctx context.Context, campaignID, targetID string, page, pageSize int, userAgentFilters []string) ([]CampaignEvent, int, error)
+	WriteDropEvent(ctx context.Context, e DropEvent) error
+	ListDropEvents(ctx context.Context, campaignID, kind string, page, pageSize int) ([]DropEvent, int, error)
+	CountDropEventsByKind(ctx context.Context, campaignID string) (map[string]int, error)
+}
+
+type DashboardStore interface {
+	GetDashboardCampaignOverview(ctx context.Context) (DashboardCampaignOverview, error)
+	GetLatestActiveCampaign(ctx context.Context) (Campaign, error)
+	CountEventsByDay(ctx context.Context, since doctime.Instant) ([]EventDayCount, error)
+}
+
+type OrgStore interface {
+	ListUnits(ctx context.Context) ([]OrgUnit, error)
+	GetUnit(ctx context.Context, id string) (OrgUnit, error)
+	CreateUnit(ctx context.Context, u OrgUnit) (OrgUnit, error)
+	UpdateUnit(ctx context.Context, u OrgUnit) (OrgUnit, error)
+	MoveUnit(ctx context.Context, id, newParentID string) (OrgUnit, error)
+	DeleteUnit(ctx context.Context, id string, purgeHistory bool) error
+	GetOrgStats(ctx context.Context, month string, asOf int64) (OrgStats, error)
+	GetOrgUnitDeletionImpact(ctx context.Context, id string) (OrgDeletionImpact, error)
+	PromoteMembership(ctx context.Context, unitID, id string) (Membership, error)
+	ListUnitMembers(ctx context.Context, unitID string, includeDescendants bool, search string, asOf int64, page, pageSize int) ([]Person, int, error)
+	ListUnitMemberships(ctx context.Context, unitID string, includeDescendants, includeEnded bool, asOf int64, page, pageSize int) ([]Membership, int, error)
+	GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeDescendants bool) ([]OrgRiskTrendPoint, error)
+}
+
+type PersonStore interface {
+	ListPersons(ctx context.Context, f PersonFilter, page, pageSize int) ([]Person, int, error)
+	ListPersonsByAddresses(ctx context.Context, addresses []string) ([]Person, error)
+	GetPerson(ctx context.Context, id string) (Person, error)
+	CreatePerson(ctx context.Context, p Person) (Person, error)
+	UpdatePerson(ctx context.Context, p Person) (Person, error)
+	DeletePerson(ctx context.Context, id string) error
+	ListPersonTags(ctx context.Context, f PersonFilter) ([]string, error)
+	ListPersonMemberships(ctx context.Context, personID string, includeEnded bool) ([]Membership, error)
+	CountUnplacedPersons(ctx context.Context) (int, error)
+	GetPersonRiskProfile(ctx context.Context, personID string) (PersonRiskProfile, error)
+	ListPersonFormSubmissions(ctx context.Context, personID string, page, pageSize int) ([]PersonFormSubmission, int, error)
+	ImportPersons(ctx context.Context, rows []PersonImportRow, rosterID, rosterName, note, source, placementMode string) (PersonImportResult, error)
+	ResolveOrgPath(ctx context.Context, path string) (string, error)
+}
+
+type MembershipStore interface {
+	GetMembership(ctx context.Context, id string) (Membership, error)
+	AssignMembership(ctx context.Context, m Membership) (Membership, error)
+	EndMembership(ctx context.Context, id string) error
+}
+
+type RosterStore interface {
+	CreateRoster(ctx context.Context, r Roster) (Roster, error)
+	GetRoster(ctx context.Context, id string) (Roster, error)
+	ListRosters(ctx context.Context, orgUnitID string, includeDescendants bool, search string, page, pageSize int) ([]Roster, int, error)
+	UpdateRoster(ctx context.Context, r Roster) (Roster, error)
+	DeleteRoster(ctx context.Context, id string) error
+	CreateRosterVersion(ctx context.Context, rosterID, note string, members []RosterMember) (RosterVersion, error)
+	GetRosterVersion(ctx context.Context, id string) (RosterVersion, error)
+	ListRosterVersions(ctx context.Context, rosterID string) ([]RosterVersion, error)
+	ListRosterMembers(ctx context.Context, versionID string) ([]RosterMember, error)
+	ListRosterMembersPage(ctx context.Context, versionID, search string, page, pageSize int) ([]RosterMember, int, error)
+	ListPersonRosters(ctx context.Context, personID string) ([]PersonRosterRef, error)
+	AddRosterMembers(ctx context.Context, versionID string, members []RosterMember) (int, error)
+	RemoveRosterMember(ctx context.Context, versionID, personID string) error
+	PublishRosterVersion(ctx context.Context, versionID string) (RosterVersion, error)
+	DeleteRosterVersion(ctx context.Context, versionID string) error
+	CountRosterVersionUsages(ctx context.Context, versionID string) (int, error)
+	ListCampaignsByRosterVersion(ctx context.Context, versionID string) ([]RosterVersionUsage, error)
+	DiffRosterVersions(ctx context.Context, fromVersionID, toVersionID string) (RosterDiff, error)
+}
+
+type CodeTemplateStore interface {
+	ListCodeTemplates(ctx context.Context, page, pageSize int) ([]CodeTemplate, int, error)
+	SearchCodeTemplates(ctx context.Context, search string, limit int) ([]CodeTemplate, error)
+	GetCodeTemplate(ctx context.Context, id string) (CodeTemplate, error)
+	CreateCodeTemplate(ctx context.Context, t CodeTemplate) (CodeTemplate, error)
+	UpdateCodeTemplate(ctx context.Context, t CodeTemplate) (CodeTemplate, error)
+	DeleteCodeTemplate(ctx context.Context, id string) error
+	EnsureDefaultTemplate(ctx context.Context, defaultCode string) error
+}
+
+type PostProcessProfileStore interface {
+	ListProfiles(ctx context.Context, template string, page, pageSize int) ([]PostProcessProfile, int, error)
+	SearchPostProcessProfiles(ctx context.Context, search string, limit int) ([]PostProcessProfile, error)
+	GetProfile(ctx context.Context, id string) (PostProcessProfile, error)
+	CreateProfile(ctx context.Context, p PostProcessProfile) (PostProcessProfile, error)
+	UpdateProfile(ctx context.Context, p PostProcessProfile) (PostProcessProfile, error)
+	DeleteProfile(ctx context.Context, id string) error
+}
+
+type BuildAuditStore interface {
+	WriteBuildAudit(ctx context.Context, a BuildAudit) error
+	ListBuildAudits(ctx context.Context, codeTemplateID, result, q string, page, pageSize int) ([]BuildAudit, int, error)
+	GetBuildAuditByPayloadID(ctx context.Context, payloadID string) (BuildAudit, error)
+	RevokeBuildAudit(ctx context.Context, payloadID string) error
+	ClaimPayloadSequence(ctx context.Context, payloadID string, session []byte, seq int64) (bool, error)
+}
+
+type BeaconStore interface {
+	ListListeners(ctx context.Context, search string, page, pageSize int) ([]BeaconListener, int, error)
+	SearchBeaconListeners(ctx context.Context, search string, limit int) ([]BeaconListener, error)
+	GetListener(ctx context.Context, id string) (BeaconListener, error)
+	CreateListener(ctx context.Context, l BeaconListener) (BeaconListener, error)
+	UpdateListener(ctx context.Context, l BeaconListener) (BeaconListener, error)
+	DeleteListener(ctx context.Context, id string) error
+	SetListenerStatus(ctx context.Context, id, status string) error
+	ListRunningListeners(ctx context.Context) ([]BeaconListener, error)
+	ListVictims(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]BeaconVictim, int, error)
+	CountVictimActivity(ctx context.Context, listenerID, search string) (BeaconVictimActivityCounts, error)
+	ListenerHostCounts(ctx context.Context) (map[string]int, error)
+	ListVictimTagGroups(ctx context.Context, search, activity string, page, pageSize int) ([]VictimTagGroup, int, error)
+	ListVictimsByTag(ctx context.Context, tag string, page, pageSize int) ([]BeaconVictim, int, error)
+	GetVictim(ctx context.Context, id string) (BeaconVictim, error)
+	CreateVictim(ctx context.Context, v BeaconVictim) (BeaconVictim, error)
+	DeleteVictim(ctx context.Context, id string) ([]string, error)
+	DeleteAllVictims(ctx context.Context) ([]string, error)
+	DeleteVictimsByIDs(ctx context.Context, ids []string) ([]string, int, error)
+	ListReferencedScreenshotFiles(ctx context.Context) (map[string]struct{}, error)
+}
+
+type NotificationStore interface {
+	CreateNotification(ctx context.Context, n Notification) (Notification, error)
+	ListNotifications(ctx context.Context, page, pageSize int, unreadOnly bool, types []string) ([]Notification, int, error)
+	CountNotificationStats(ctx context.Context) (NotificationStats, error)
+	CountUnreadNotifications(ctx context.Context) (int, error)
+	MarkNotificationRead(ctx context.Context, id string) error
+	MarkAllNotificationsRead(ctx context.Context) error
+	DeleteNotification(ctx context.Context, id string) error
+	DeleteReadNotifications(ctx context.Context) (int, error)
+	PruneStaleNotifications(ctx context.Context, before doctime.Instant, limit int) (int64, error)
+}
+
+type SettingsStore interface {
+	GetSystemSetting(ctx context.Context, key string) (string, bool, error)
+	DeleteSystemSetting(ctx context.Context, key string) error
+	SetSystemSetting(ctx context.Context, key, valueJSON string) error
+}
+
+type TrackingStatsStore interface {
+	GetCampaignFunnel(ctx context.Context, campaignID string) (CampaignFunnel, error)
+	GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error)
+	GetCampaignStats(ctx context.Context, campaignID, search string, stage string, page, pageSize int) ([]TargetStats, int, error)
+	GetCampaignLinkStats(ctx context.Context, campaignID string) ([]PageLinkStat, error)
+	CampaignDeletionImpact(ctx context.Context, campaignID string) (CampaignDeletionImpact, error)
+	GetLabelClickCounts(ctx context.Context, campaignID string) (map[string]map[string]int, error)
+	CampaignEventExtents(ctx context.Context, campaignID string) (map[string]EventExtent, error)
+	CampaignFirstTouchByDay(ctx context.Context, campaignID string) ([]StageDayCount, error)
+	PreviousCompletedCampaign(ctx context.Context, campaignID string, createdAt doctime.Instant) (Campaign, error)
+}
+
+type ScenarioStore interface {
+	ListScenarios(ctx context.Context, search string, page, pageSize int) ([]Scenario, int, error)
+	ListScenarioItems(ctx context.Context, search, status string, page, pageSize int) ([]ScenarioListItem, int, error)
+	GetScenarioStats(ctx context.Context) (ScenarioStats, error)
+	GetScenario(ctx context.Context, id string) (Scenario, error)
+	CreateScenario(ctx context.Context, s Scenario) (Scenario, error)
+	UpdateScenario(ctx context.Context, s Scenario) (Scenario, error)
+	UpdateScenarioConfig(ctx context.Context, scenarioID string, cfg ScenarioConfig) error
+	GetScenarioPublishedSnapshot(ctx context.Context, scenarioID string) (ScenarioPublishedSnapshot, error)
+	SaveScenarioPublishedSnapshot(ctx context.Context, scenarioID string, snap ScenarioPublishedSnapshot) error
+	DeleteScenario(ctx context.Context, id string) error
+	CountSitesUsingScenario(ctx context.Context, id string) (int, error)
+	ListScenarioPages(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error)
+	GetScenarioPage(ctx context.Context, id string) (ScenarioPage, error)
+	GetScenarioPageByPath(ctx context.Context, scenarioID, path string) (ScenarioPage, error)
+	CreateScenarioPage(ctx context.Context, p ScenarioPage) (ScenarioPage, error)
+	UpdateScenarioPage(ctx context.Context, p ScenarioPage) (ScenarioPage, error)
+	DeleteScenarioPage(ctx context.Context, id string) error
+	UpdateScenarioPagesOrder(ctx context.Context, scenarioID string, ids []string) error
+	ListScenarioTransitions(ctx context.Context, pageID string) ([]ScenarioTransition, int, error)
+	ListAllScenarioTransitions(ctx context.Context, scenarioID string) ([]ScenarioTransition, error)
+	GetScenarioTransition(ctx context.Context, id string) (ScenarioTransition, error)
+	CreateScenarioTransition(ctx context.Context, t ScenarioTransition) (ScenarioTransition, error)
+	UpdateScenarioTransition(ctx context.Context, t ScenarioTransition) (ScenarioTransition, error)
+	DeleteScenarioTransition(ctx context.Context, id string) error
+}
+
+type FlowSessionStore interface {
+	CreateFlowSession(ctx context.Context, s FlowSession) (FlowSession, error)
+	GetFlowSessionByToken(ctx context.Context, tokenHash string) (FlowSession, error)
+	GetFlowSessionByTarget(ctx context.Context, targetID string) (FlowSession, error)
+	UpdateFlowSession(ctx context.Context, s FlowSession) (FlowSession, error)
+	FinishFlowSession(ctx context.Context, id, status string) error
+	ListExpiredSessions(ctx context.Context, before doctime.Instant, limit int) ([]FlowSession, error)
+}
+
+type FlowStatsStore interface {
+	GetFlowJourney(ctx context.Context, tokenHash string) ([]domainflow.FlowJourneyEvent, int, error)
+	GetFlowJourneyByTarget(ctx context.Context, targetID string) ([]domainflow.FlowJourneyEvent, int, error)
+	GetPageFunnel(ctx context.Context, campaignID string) ([]domainflow.PageFunnelRow, error)
+	GetBranchDistribution(ctx context.Context, campaignID string) ([]domainflow.BranchRow, error)
+}
+
+type MaintenanceStore interface {
+	BackupTo(ctx context.Context, destPath string) error
+	DBPageStats(ctx context.Context) (allocatedBytes, freeBytes int64, err error)
+}
+
+type BounceStore interface {
+	ListEmailBounces(ctx context.Context, search string, page, pageSize int) ([]EmailBounce, int, error)
+	RecordEmailBounce(ctx context.Context, b EmailBounce) (EmailBounce, error)
+	DeleteEmailBounce(ctx context.Context, email string) error
+	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
+}
+
+type DrillKitStore interface {
+	ListDrillKits(ctx context.Context, f DrillKitFilter) ([]DrillKit, error)
+	GetDrillKit(ctx context.Context, id string) (DrillKit, error)
+	CreateDrillKit(ctx context.Context, k DrillKit) (DrillKit, error)
+	UpdateDrillKit(ctx context.Context, k DrillKit) (DrillKit, error)
+	DeleteDrillKit(ctx context.Context, id string) error
+}
+
+type Pingable interface {
+	Ping(ctx context.Context) error
+}
+
+type OperationalStatsStore interface {
+	GetOperationalStats(ctx context.Context) (OperationalStats, error)
+}
+
+type TxRunner interface {
+	RunInTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+type Store interface {
+	UserStore
+	AuditStore
+	AttachmentStore
+	CampaignStore
+	CampaignArchiveStore
+	TemplateStore
+	SMTPStore
+	LLMStore
+	MCPTokenStore
+	SiteStore
+	SiteAssetStore
+	TrackingStore
+	DashboardStore
+	OrgStore
+	PersonStore
+	MembershipStore
+	RosterStore
+	SettingsStore
+	TrackingStatsStore
+	BeaconStore
+	NotificationStore
+	CodeTemplateStore
+	PostProcessProfileStore
+	BuildAuditStore
+	ScenarioStore
+	FlowSessionStore
+	FlowStatsStore
+	OperationalStatsStore
+	MaintenanceStore
+	BounceStore
+	DrillKitStore
+	Pingable
+	TxRunner
+}
+
+func FormatJobTime(t time.Time) string { return domaincampaign.FormatJobTime(t) }
+func ParseBatchSchedule(raw string) ([]BatchEntry, error) {
+	return domaincampaign.ParseBatchSchedule(raw)
+}
+func NormalizeBatchSchedule(raw string) (string, error) {
+	return domaincampaign.NormalizeBatchSchedule(raw)
+}
+func NormalizeScheduleTime(raw string) (string, error) {
+	return domaincampaign.NormalizeScheduleTime(raw)
+}
+func ParseScheduleTime(raw string) (time.Time, error) { return domaincampaign.ParseScheduleTime(raw) }

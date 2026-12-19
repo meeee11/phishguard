@@ -1,0 +1,1054 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"fishtool/internal/doctime"
+	"fishtool/internal/logutil"
+)
+
+//go:embed migrations/schema.sql
+var schemaSQL string
+
+const (
+	schemaVersion       = "schema"
+	schemaStampSQL      = `CREATE TABLE IF NOT EXISTS schema_stamp (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL, checksum TEXT NOT NULL)`
+	schemaMigrationsSQL = `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL)`
+)
+
+// knownBaselineStamps maps historical schema_stamp checksums to migration versions.
+var knownBaselineStamps = map[string]int{
+	"64109a416da9207ab5ae9a89d5f760dff241440e42dbec15d2f3cafa51d121d1": 0,  // v2.12.0 baseline
+	"875691a1e846a866f83e3fa95cfb84151e49b4f03aa36bbdcf47f5e4e8b1f91d": 3,  // v2.12.0 post-v3
+	"3319d07df292579b5ef069a1e6f3568477d16f2f58eb70abbb725de24f65d09c": 4,  // v2.14.0 post-v4
+	"662a76074b91a000f1e015802a20297364e0baff35582d4c615dc753ed74645c": 7,  // v2.15.0 post-v7
+	"fa7abcb2a165fdce20725abce31f3383c3fec1545e621b09f333d80349a706fc": 8,  // v2.15.0 post-v8
+	"ef93fa19f61125ebdac58ee668babb0947aa47c02c7cd6334567dc18691d5e40": 9,  // v2.15.0 post-v9
+	"4ad7756052a129aa8a2577a1fba1aa93704f29ce9675a881c8ac1e6d6bfa30fe": 10, // v2.15.0 post-v10
+}
+
+type schemaMigration struct {
+	Version          int
+	Name             string
+	SQL              string
+	NonTransactional bool
+	ApplyDB          func(ctx context.Context, db *sql.DB) error
+	ApplyTx          func(ctx context.Context, tx *sql.Tx) error
+}
+
+// incrementalMigrations is append-only; never edit a released migration's SQL (checksummed).
+var incrementalMigrations = []schemaMigration{
+	{
+		Version:          1,
+		Name:             "auto_vacuum_incremental",
+		SQL:              "PRAGMA auto_vacuum = INCREMENTAL;\nVACUUM;",
+		NonTransactional: true,
+		ApplyDB:          ensureIncrementalAutoVacuum,
+	},
+	{
+		Version: 2,
+		Name:    "dkim_custom_headers_and_sendlog_idx",
+		SQL: strings.Join([]string{
+			`ALTER TABLE smtp_accounts ADD COLUMN dkim_enabled INTEGER NOT NULL DEFAULT 0 CHECK (dkim_enabled IN (0, 1));`,
+			`ALTER TABLE smtp_accounts ADD COLUMN dkim_domain TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE smtp_accounts ADD COLUMN dkim_selector TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE smtp_accounts ADD COLUMN dkim_private_key_enc TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE smtp_accounts ADD COLUMN custom_headers_json TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE campaigns ADD COLUMN custom_headers_json TEXT NOT NULL DEFAULT '';`,
+			`CREATE INDEX IF NOT EXISTS idx_campaign_send_logs_smtp_day ON campaign_send_logs(smtp_account_id, status, created_at);`,
+		}, "\n"),
+		ApplyTx: func(ctx context.Context, tx *sql.Tx) error {
+			for _, c := range [][3]string{
+				{"smtp_accounts", "dkim_enabled", "INTEGER NOT NULL DEFAULT 0 CHECK (dkim_enabled IN (0, 1))"},
+				{"smtp_accounts", "dkim_domain", "TEXT NOT NULL DEFAULT ''"},
+				{"smtp_accounts", "dkim_selector", "TEXT NOT NULL DEFAULT ''"},
+				{"smtp_accounts", "dkim_private_key_enc", "TEXT NOT NULL DEFAULT ''"},
+				{"smtp_accounts", "custom_headers_json", "TEXT NOT NULL DEFAULT ''"},
+				{"campaigns", "custom_headers_json", "TEXT NOT NULL DEFAULT ''"},
+			} {
+				if err := addColumnIfMissing(ctx, tx, c[0], c[1], c[2]); err != nil {
+					return err
+				}
+			}
+			_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_campaign_send_logs_smtp_day ON campaign_send_logs(smtp_account_id, status, created_at)`)
+			return wrapErr("create idx_campaign_send_logs_smtp_day", err)
+		},
+	},
+	{
+		Version:          3,
+		Name:             "beacon_victims_soft_listener_ref",
+		SQL:              "rebuild beacon_victims without hard listener_id foreign key so archived campaigns remain restorable after listener deletion",
+		NonTransactional: true,
+		ApplyDB:          migrateBeaconVictimsSoftListenerRef,
+	},
+	{
+		Version: 4,
+		Name:    "perf_indexes_warmup_and_bounces",
+		SQL: strings.Join([]string{
+			`CREATE INDEX IF NOT EXISTS idx_campaign_events_token ON campaign_events(token_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_campaign_events_archive_token ON campaign_events_archive(token_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_campaign_events_archive_created_type ON campaign_events_archive(created_at, event_type);`,
+			`CREATE INDEX IF NOT EXISTS idx_campaign_tracking_tokens_parent ON campaign_tracking_tokens(parent_token_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_campaigns_site_service ON campaigns(site_service_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_flow_sessions_campaign ON flow_sessions(campaign_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_flow_sessions_target_active ON flow_sessions(target_id, last_active_at);`,
+			`CREATE INDEX IF NOT EXISTS idx_campaign_send_logs_target ON campaign_send_logs(target_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);`,
+			`CREATE INDEX IF NOT EXISTS idx_campaign_targets_status_send ON campaign_targets(status, send_status);`,
+			`DROP INDEX IF EXISTS idx_campaign_tracking_tokens_hash;`,
+			`DROP INDEX IF EXISTS idx_flow_sessions_token;`,
+			`DROP INDEX IF EXISTS idx_user_sessions_token_hash;`,
+			`ALTER TABLE smtp_accounts ADD COLUMN warmup_enabled INTEGER NOT NULL DEFAULT 0 CHECK (warmup_enabled IN (0, 1));`,
+			`ALTER TABLE smtp_accounts ADD COLUMN warmup_start_cap INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE smtp_accounts ADD COLUMN warmup_daily_step INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE smtp_accounts ADD COLUMN warmup_started_at INTEGER;`,
+			`CREATE TABLE IF NOT EXISTS email_bounces (email TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', smtp_account_id TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', bounce_count INTEGER NOT NULL DEFAULT 1, last_bounced_at INTEGER NOT NULL, created_at INTEGER NOT NULL);`,
+			`CREATE INDEX IF NOT EXISTS idx_email_bounces_last_bounced ON email_bounces(last_bounced_at DESC);`,
+		}, "\n"),
+		ApplyTx: migrateV4WarmupAndBounces,
+	},
+	{
+		Version: 5,
+		Name:    "drill_kits_library",
+		SQL: strings.Join([]string{
+			`CREATE TABLE IF NOT EXISTS drill_kits (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('bundle', 'email', 'scenario')), name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'general', channel TEXT NOT NULL DEFAULT '', difficulty TEXT NOT NULL DEFAULT '', accent_color TEXT NOT NULL DEFAULT '#2563eb', tags_json TEXT NOT NULL DEFAULT '[]', highlights_json TEXT NOT NULL DEFAULT '[]', email_snapshot_json TEXT NOT NULL DEFAULT '', scenario_snapshot_json TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);`,
+			`CREATE INDEX IF NOT EXISTS idx_drill_kits_kind_updated ON drill_kits(kind, updated_at DESC);`,
+		}, "\n"),
+	},
+	{
+		Version: 6,
+		Name:    "mcp_tool_call_stats",
+		SQL: strings.Join([]string{
+			`CREATE TABLE IF NOT EXISTS mcp_tool_call_stats (tool_name TEXT NOT NULL, tool_group TEXT NOT NULL, token_id TEXT NOT NULL DEFAULT '', call_count INTEGER NOT NULL DEFAULT 0, success_count INTEGER NOT NULL DEFAULT 0, error_count INTEGER NOT NULL DEFAULT 0, total_duration_ms INTEGER NOT NULL DEFAULT 0, last_called_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (tool_name, token_id));`,
+			`CREATE INDEX IF NOT EXISTS idx_mcp_tool_call_stats_group ON mcp_tool_call_stats(tool_group);`,
+			`CREATE INDEX IF NOT EXISTS idx_mcp_tool_call_stats_token ON mcp_tool_call_stats(token_id);`,
+			`CREATE INDEX IF NOT EXISTS idx_mcp_tool_call_stats_last ON mcp_tool_call_stats(last_called_at DESC);`,
+		}, "\n"),
+	},
+	{
+		Version:          7,
+		Name:             "campaign_events_page_link_download",
+		SQL:              "ALTER TABLE campaign_events CHECK ADD ('page_link_clicked','file_downloaded');\nALTER TABLE campaign_events_archive CHECK ADD ('page_link_clicked','file_downloaded');",
+		NonTransactional: true,
+		ApplyDB:          migrateCampaignEventsPageLinkDownload,
+	},
+	{
+		Version: 8,
+		Name:    "attachments_dynamic_docs",
+		SQL: strings.Join([]string{
+			`ALTER TABLE attachments ADD COLUMN kind TEXT NOT NULL DEFAULT 'static';`,
+			`ALTER TABLE attachments ADD COLUMN spec_json TEXT NOT NULL DEFAULT '';`,
+		}, "\n"),
+		ApplyTx: func(ctx context.Context, tx *sql.Tx) error {
+			ok, err := tableExists(ctx, tx, "attachments")
+			if err != nil || !ok {
+				return err
+			}
+			for _, c := range [][3]string{
+				{"attachments", "kind", "TEXT NOT NULL DEFAULT 'static'"},
+				{"attachments", "spec_json", "TEXT NOT NULL DEFAULT ''"},
+			} {
+				if err := addColumnIfMissing(ctx, tx, c[0], c[1], c[2]); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	},
+	{
+		Version: 9,
+		Name:    "campaign_redact_passwords_and_site_callbacks",
+		SQL: strings.Join([]string{
+			`ALTER TABLE campaigns ADD COLUMN redact_passwords INTEGER NOT NULL DEFAULT 0 CHECK (redact_passwords IN (0, 1));`,
+			`CREATE TABLE IF NOT EXISTS site_callback_captures (id TEXT PRIMARY KEY, site_service_id TEXT NOT NULL, rule_path TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT 'GET', request_path TEXT NOT NULL DEFAULT '/', query_json TEXT NOT NULL DEFAULT '{}', headers_json TEXT NOT NULL DEFAULT '{}', body_preview TEXT NOT NULL DEFAULT '', body_bytes INTEGER NOT NULL DEFAULT 0, body_truncated INTEGER NOT NULL DEFAULT 0 CHECK (body_truncated IN (0, 1)), content_type TEXT NOT NULL DEFAULT '', redacted_keys_json TEXT NOT NULL DEFAULT '[]', source_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '', token_id TEXT NOT NULL DEFAULT '', target_email TEXT NOT NULL DEFAULT '', attributed INTEGER NOT NULL DEFAULT 0 CHECK (attributed IN (0, 1)), created_at INTEGER NOT NULL, FOREIGN KEY (site_service_id) REFERENCES site_services(id) ON DELETE CASCADE);`,
+			`CREATE INDEX IF NOT EXISTS idx_site_callback_captures_site_created ON site_callback_captures(site_service_id, created_at DESC);`,
+			`CREATE INDEX IF NOT EXISTS idx_site_callback_captures_campaign ON site_callback_captures(campaign_id, created_at DESC);`,
+		}, "\n"),
+		ApplyTx: func(ctx context.Context, tx *sql.Tx) error {
+			if ok, err := tableExists(ctx, tx, "campaigns"); err != nil {
+				return err
+			} else if ok {
+				if err := addColumnIfMissing(ctx, tx, "campaigns", "redact_passwords", "INTEGER NOT NULL DEFAULT 0 CHECK (redact_passwords IN (0, 1))"); err != nil {
+					return err
+				}
+			}
+			for _, stmt := range []string{
+				`CREATE TABLE IF NOT EXISTS site_callback_captures (id TEXT PRIMARY KEY, site_service_id TEXT NOT NULL, rule_path TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT 'GET', request_path TEXT NOT NULL DEFAULT '/', query_json TEXT NOT NULL DEFAULT '{}', headers_json TEXT NOT NULL DEFAULT '{}', body_preview TEXT NOT NULL DEFAULT '', body_bytes INTEGER NOT NULL DEFAULT 0, body_truncated INTEGER NOT NULL DEFAULT 0 CHECK (body_truncated IN (0, 1)), content_type TEXT NOT NULL DEFAULT '', redacted_keys_json TEXT NOT NULL DEFAULT '[]', source_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '', token_id TEXT NOT NULL DEFAULT '', target_email TEXT NOT NULL DEFAULT '', attributed INTEGER NOT NULL DEFAULT 0 CHECK (attributed IN (0, 1)), created_at INTEGER NOT NULL, FOREIGN KEY (site_service_id) REFERENCES site_services(id) ON DELETE CASCADE)`,
+				`CREATE INDEX IF NOT EXISTS idx_site_callback_captures_site_created ON site_callback_captures(site_service_id, created_at DESC)`,
+				`CREATE INDEX IF NOT EXISTS idx_site_callback_captures_campaign ON site_callback_captures(campaign_id, created_at DESC)`,
+			} {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("migration v9 (%s): %w", stmt[:40], err)
+				}
+			}
+			return nil
+		},
+	},
+	{
+		Version:          10,
+		Name:             "fix_archive_fk_and_cleanup_indexes",
+		SQL:              "rebuild campaign_events_archive with campaign_id FK only;\nDROP INDEX IF EXISTS idx_campaign_events_created_date;\nDROP INDEX IF EXISTS idx_campaign_events_type;",
+		NonTransactional: true,
+		ApplyDB:          migrateV10ArchiveFKAndIndexCleanup,
+	},
+	{
+		Version:          11,
+		Name:             "entity_config_columns_and_snapshots",
+		SQL:              "move site_config/cf_tunnel_token/scenario_config/scenario_snapshot out of system_settings into entity columns and scenario_published_snapshots; add FK cascade on site_assets",
+		NonTransactional: true,
+		ApplyDB:          migrateV11EntityConfigAndSnapshots,
+	},
+}
+
+func migrateV4WarmupAndBounces(ctx context.Context, tx *sql.Tx) error {
+	if ok, err := tableExists(ctx, tx, "smtp_accounts"); err != nil {
+		return err
+	} else if ok {
+		for _, c := range [][3]string{
+			{"smtp_accounts", "warmup_enabled", "INTEGER NOT NULL DEFAULT 0 CHECK (warmup_enabled IN (0, 1))"},
+			{"smtp_accounts", "warmup_start_cap", "INTEGER NOT NULL DEFAULT 0"},
+			{"smtp_accounts", "warmup_daily_step", "INTEGER NOT NULL DEFAULT 0"},
+			{"smtp_accounts", "warmup_started_at", "INTEGER"},
+		} {
+			if err := addColumnIfMissing(ctx, tx, c[0], c[1], c[2]); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS email_bounces (email TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', smtp_account_id TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', bounce_count INTEGER NOT NULL DEFAULT 1, last_bounced_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`); err != nil {
+		return fmt.Errorf("migration v4 (create email_bounces): %w", err)
+	}
+	for _, idx := range [][2]string{
+		{"email_bounces", `CREATE INDEX IF NOT EXISTS idx_email_bounces_last_bounced ON email_bounces(last_bounced_at DESC)`},
+		{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_campaign_events_token ON campaign_events(token_id)`},
+		{"campaign_events_archive", `CREATE INDEX IF NOT EXISTS idx_campaign_events_archive_token ON campaign_events_archive(token_id)`},
+		{"campaign_events_archive", `CREATE INDEX IF NOT EXISTS idx_campaign_events_archive_created_type ON campaign_events_archive(created_at, event_type)`},
+		{"campaign_tracking_tokens", `CREATE INDEX IF NOT EXISTS idx_campaign_tracking_tokens_parent ON campaign_tracking_tokens(parent_token_id)`},
+		{"campaigns", `CREATE INDEX IF NOT EXISTS idx_campaigns_site_service ON campaigns(site_service_id)`},
+		{"flow_sessions", `CREATE INDEX IF NOT EXISTS idx_flow_sessions_campaign ON flow_sessions(campaign_id)`},
+		{"flow_sessions", `CREATE INDEX IF NOT EXISTS idx_flow_sessions_target_active ON flow_sessions(target_id, last_active_at)`},
+		{"campaign_send_logs", `CREATE INDEX IF NOT EXISTS idx_campaign_send_logs_target ON campaign_send_logs(target_id)`},
+		{"user_sessions", `CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at)`},
+		{"campaign_targets", `CREATE INDEX IF NOT EXISTS idx_campaign_targets_status_send ON campaign_targets(status, send_status)`},
+	} {
+		if ok, err := tableExists(ctx, tx, idx[0]); err != nil {
+			return err
+		} else if ok {
+			if _, err := tx.ExecContext(ctx, idx[1]); err != nil {
+				return fmt.Errorf("migration v4 (%s): %w", idx[1], err)
+			}
+		}
+	}
+	for _, drop := range []string{
+		`DROP INDEX IF EXISTS idx_campaign_tracking_tokens_hash`,
+		`DROP INDEX IF EXISTS idx_flow_sessions_token`,
+		`DROP INDEX IF EXISTS idx_user_sessions_token_hash`,
+	} {
+		if _, err := tx.ExecContext(ctx, drop); err != nil {
+			return fmt.Errorf("migration v4 (%s): %w", drop, err)
+		}
+	}
+	return nil
+}
+
+func ensureIncrementalAutoVacuum(ctx context.Context, db *sql.DB) error {
+	mode, err := queryScalar[int](ctx, db, `PRAGMA auto_vacuum`)
+	if err != nil {
+		return fmt.Errorf("read auto_vacuum: %w", err)
+	}
+	if mode == 2 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+		return fmt.Errorf("enable auto_vacuum=INCREMENTAL: %w", err)
+	}
+	_, err = db.ExecContext(ctx, `VACUUM`)
+	return wrapErr("rewrite database for incremental auto_vacuum", err)
+}
+
+func schemaChecksum(sqlText string) string {
+	sum := sha256.Sum256([]byte(strings.ReplaceAll(sqlText, "\r\n", "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func Migrate(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return errors.New("migrate: nil database")
+	}
+	fresh, err := databaseIsEmpty(ctx, db)
+	if err != nil {
+		return err
+	}
+	if fresh {
+		if err := applySchema(ctx, db); err != nil {
+			return err
+		}
+	} else if err := verifyOrUpgrade(ctx, db); err != nil {
+		return err
+	}
+	return ensureRuntimePerfIndexes(ctx, db)
+}
+
+func databaseIsEmpty(ctx context.Context, db *sql.DB) (bool, error) {
+	n, err := queryCount(ctx, db, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+	return n == 0, wrapErr("probe database", err)
+}
+
+func tableExists(ctx context.Context, exec sqlExecutor, name string) (bool, error) {
+	n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name)
+	return n > 0, wrapErr("probe table "+name, err)
+}
+
+func withForeignKeysOff(ctx context.Context, db *sql.DB, label string, fn func(tx *sql.Tx) error) error {
+	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return fmt.Errorf("%s: disable foreign keys: %w", label, err)
+	}
+	defer func() { _, _ = db.ExecContext(context.Background(), `PRAGMA foreign_keys=ON`) }()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("%s: begin tx: %w", label, err)
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := checkForeignKeys(ctx, tx, label); err != nil {
+		return err
+	}
+	return wrapErr(label+": commit", tx.Commit())
+}
+
+func applySchema(ctx context.Context, db *sql.DB) error {
+	statements, err := splitSQLStatements(schemaSQL)
+	if err != nil {
+		return fmt.Errorf("parse schema: %w", err)
+	}
+	if len(statements) == 0 {
+		return errors.New("schema is empty")
+	}
+	prevMax := db.Stats().MaxOpenConnections
+	db.SetMaxOpenConns(1)
+	defer db.SetMaxOpenConns(prevMax)
+
+	if err := ensureIncrementalAutoVacuum(ctx, db); err != nil {
+		return fmt.Errorf("schema apply: %w", err)
+	}
+	if err := withForeignKeysOff(ctx, db, "schema apply", func(tx *sql.Tx) error {
+		for _, stmt := range statements {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("apply schema: %w", err)
+			}
+		}
+		for _, ddl := range []string{schemaStampSQL, schemaMigrationsSQL} {
+			if _, err := tx.ExecContext(ctx, ddl); err != nil {
+				return fmt.Errorf("apply schema bookkeeping: %w", err)
+			}
+		}
+		now := doctime.Now()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_stamp (version, applied_at, checksum) VALUES (?, ?, ?)`,
+			schemaVersion, now, schemaChecksum(schemaSQL)); err != nil {
+			return fmt.Errorf("apply schema: stamp: %w", err)
+		}
+		for _, m := range incrementalMigrations {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
+				m.Version, m.Name, schemaChecksum(m.SQL), now); err != nil {
+				return fmt.Errorf("apply schema: record migration %d: %w", m.Version, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	logutil.Infof("migrate: applied fresh schema (%d statements, %d migrations recorded, auto_vacuum=INCREMENTAL)",
+		len(statements), len(incrementalMigrations))
+	return nil
+}
+
+func verifyOrUpgrade(ctx context.Context, db *sql.DB) error {
+	hasStamp, err := tableExists(ctx, db, "schema_stamp")
+	if err != nil {
+		return err
+	}
+	hasMigrations, err := tableExists(ctx, db, "schema_migrations")
+	if err != nil {
+		return err
+	}
+	if !hasStamp && !hasMigrations {
+		return errors.New("this database has tables but no schema stamp — it was not created by this build. Move the file aside (e.g. rename fishtool.db to fishtool.db.old) and start again; a fresh database is created from the current schema")
+	}
+
+	currentStamp := schemaChecksum(schemaSQL)
+	if !hasMigrations {
+		checksum, err := readSchemaStamp(ctx, db)
+		if err != nil {
+			return err
+		}
+		if checksum == currentStamp {
+			return bootstrapMigrationsBookkeeping(ctx, db, latestMigrationVersion())
+		}
+		baseVer, known := knownBaselineStamps[checksum]
+		if !known {
+			return fmt.Errorf("unrecognized schema stamp (recorded %s, build has %s) — cannot safely upgrade in place. If this database is from an unsupported dev build, move the file aside (e.g. rename fishtool.db to fishtool.db.old) and start again",
+				shortChecksum(checksum), shortChecksum(currentStamp))
+		}
+		return runPendingMigrations(ctx, db, migrationsAfter(baseVer), baseVer)
+	}
+
+	applied, maxApplied, err := loadAppliedMigrations(ctx, db)
+	if err != nil {
+		return err
+	}
+	if latest := latestMigrationVersion(); maxApplied > latest {
+		return fmt.Errorf("database schema migration version %d is newer than this build (max %d) — refusing to downgrade", maxApplied, latest)
+	}
+
+	byVersion := make(map[int]schemaMigration, len(incrementalMigrations))
+	for _, m := range incrementalMigrations {
+		byVersion[m.Version] = m
+	}
+	for ver, got := range applied {
+		m, ok := byVersion[ver]
+		if !ok {
+			return fmt.Errorf("database records unknown migration version %d — refusing to open divergent schema", ver)
+		}
+		if want := schemaChecksum(m.SQL); got != want {
+			return fmt.Errorf("migration %03d_%s checksum mismatch (recorded %s, build has %s) — database history diverges from this build",
+				m.Version, m.Name, shortChecksum(got), shortChecksum(want))
+		}
+	}
+
+	var pending []schemaMigration
+	for _, m := range incrementalMigrations {
+		if _, ok := applied[m.Version]; !ok {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		if hasStamp {
+			checksum, err := readSchemaStamp(ctx, db)
+			if err != nil {
+				return err
+			}
+			if checksum != currentStamp {
+				if _, known := knownBaselineStamps[checksum]; known {
+					// Recover cleanly when a previous upgrade recorded all migrations in
+					// schema_migrations but crashed before updating schema_stamp.
+					if _, err := db.ExecContext(ctx,
+						`UPDATE schema_stamp SET applied_at = ?, checksum = ? WHERE version = ?`,
+						doctime.Now(), currentStamp, schemaVersion); err != nil {
+						return fmt.Errorf("heal schema_stamp after interrupted upgrade: %w", err)
+					}
+					logutil.Warnf("migrate: healed stale baseline schema_stamp (%s -> %s)", shortChecksum(checksum), shortChecksum(currentStamp))
+					return nil
+				}
+				return fmt.Errorf("unrecognized schema stamp (recorded %s, build has %s) — schema_stamp disagrees with the current build even though all migrations are recorded",
+					shortChecksum(checksum), shortChecksum(currentStamp))
+			}
+		}
+		return nil
+	}
+	return runPendingMigrations(ctx, db, pending, maxApplied)
+}
+
+func readSchemaStamp(ctx context.Context, db *sql.DB) (string, error) {
+	checksum, err := queryScalar[string](ctx, db, `SELECT checksum FROM schema_stamp WHERE version = ?`, schemaVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("schema stamp row missing — this database's bookkeeping is inconsistent with the current build. Move the file aside (e.g. rename fishtool.db to fishtool.db.old) and start again")
+	}
+	return checksum, wrapErr("read schema stamp", err)
+}
+
+func loadAppliedMigrations(ctx context.Context, db *sql.DB) (map[int]string, int, error) {
+	applied, err := queryMap[int, string](ctx, db, `SELECT version, checksum FROM schema_migrations ORDER BY version ASC`)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read schema_migrations: %w", err)
+	}
+	maxVer := 0
+	for ver := range applied {
+		if ver > maxVer {
+			maxVer = ver
+		}
+	}
+	return applied, maxVer, nil
+}
+
+func latestMigrationVersion() int {
+	maxVer := 0
+	for _, m := range incrementalMigrations {
+		if m.Version > maxVer {
+			maxVer = m.Version
+		}
+	}
+	return maxVer
+}
+
+func migrationsAfter(version int) []schemaMigration {
+	var out []schemaMigration
+	for _, m := range incrementalMigrations {
+		if m.Version > version {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func bootstrapMigrationsBookkeeping(ctx context.Context, db *sql.DB, upTo int) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin migrations bootstrap: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, schemaMigrationsSQL); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	now := doctime.Now()
+	for _, m := range incrementalMigrations {
+		if m.Version > upTo {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
+			m.Version, m.Name, schemaChecksum(m.SQL), now); err != nil {
+			return fmt.Errorf("seed migration %d: %w", m.Version, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func runPendingMigrations(ctx context.Context, db *sql.DB, pending []schemaMigration, baselineVersion int) error {
+	if len(pending) == 0 {
+		return nil
+	}
+	prevMax := db.Stats().MaxOpenConnections
+	db.SetMaxOpenConns(1)
+	defer db.SetMaxOpenConns(prevMax)
+
+	backupPath, err := createPreMigrationBackup(ctx, db)
+	if err != nil {
+		return fmt.Errorf("pre-migration backup failed (database untouched): %w", err)
+	}
+	if backupPath != "" {
+		logutil.Infof("migrate: created pre-migration hot backup at %s", backupPath)
+	}
+	for _, ddl := range []string{schemaStampSQL, schemaMigrationsSQL} {
+		if _, err := db.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("ensure migration bookkeeping: %w", err)
+		}
+	}
+	if baselineVersion > 0 {
+		if err := bootstrapMigrationsBookkeeping(ctx, db, baselineVersion); err != nil {
+			return err
+		}
+	}
+	for _, m := range pending {
+		if err := applyOneMigration(ctx, db, m); err != nil {
+			if backupPath != "" {
+				return fmt.Errorf("migration %03d_%s failed (rollback backup saved at %s): %w", m.Version, m.Name, backupPath, err)
+			}
+			return fmt.Errorf("migration %03d_%s failed: %w", m.Version, m.Name, err)
+		}
+		logutil.Infof("migrate: applied %03d_%s", m.Version, m.Name)
+	}
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO schema_stamp (version, applied_at, checksum) VALUES (?, ?, ?) ON CONFLICT(version) DO UPDATE SET applied_at = excluded.applied_at, checksum = excluded.checksum`,
+		schemaVersion, doctime.Now(), schemaChecksum(schemaSQL)); err != nil {
+		return fmt.Errorf("update schema_stamp: %w", err)
+	}
+	logutil.Infof("migrate: completed %d incremental migration(s)", len(pending))
+	return nil
+}
+
+func execSQLStatements(ctx context.Context, exec sqlExecutor, sqlText string) error {
+	stmts, err := splitSQLStatements(sqlText)
+	if err != nil {
+		return fmt.Errorf("parse SQL: %w", err)
+	}
+	for _, stmt := range stmts {
+		if _, err := exec.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyOneMigration(ctx context.Context, db *sql.DB, m schemaMigration) error {
+	checksum := schemaChecksum(m.SQL)
+	if m.NonTransactional {
+		if m.ApplyDB != nil {
+			if err := m.ApplyDB(ctx, db); err != nil {
+				return err
+			}
+		} else if err := execSQLStatements(ctx, db, m.SQL); err != nil {
+			return err
+		}
+		_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
+			m.Version, m.Name, checksum, doctime.Now())
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if m.ApplyTx != nil {
+		if err := m.ApplyTx(ctx, tx); err != nil {
+			return err
+		}
+	} else if err := execSQLStatements(ctx, tx, m.SQL); err != nil {
+		return err
+	}
+	if err := checkForeignKeys(ctx, tx, fmt.Sprintf("migration %03d_%s", m.Version, m.Name)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
+		m.Version, m.Name, checksum, doctime.Now()); err != nil {
+		return fmt.Errorf("record migration: %w", err)
+	}
+	return tx.Commit()
+}
+
+func checkForeignKeys(ctx context.Context, tx *sql.Tx, label string) error {
+	violations := 0
+	err := forEachRow(ctx, tx, `SELECT "table", rowid FROM pragma_foreign_key_check`, nil, func(rowScanner) error {
+		violations++
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("%s: foreign_key_check: %w", label, err)
+	}
+	if violations > 0 {
+		return fmt.Errorf("%s: %d foreign-key violation(s); rolled back", label, violations)
+	}
+	return nil
+}
+
+func addColumnIfMissing(ctx context.Context, tx *sql.Tx, table, column, columnDef string) error {
+	n, err := queryCount(ctx, tx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column)
+	if err != nil {
+		return fmt.Errorf("inspect %s.%s: %w", table, column, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE "%s" ADD COLUMN "%s" %s`, table, column, columnDef))
+	return wrapErr("add column "+table+"."+column, err)
+}
+
+func migrateBeaconVictimsSoftListenerRef(ctx context.Context, db *sql.DB) error {
+	if ok, err := tableExists(ctx, db, "beacon_victims"); err != nil || !ok {
+		return err
+	}
+	hasFK := false
+	if err := forEachRow(ctx, db, `PRAGMA foreign_key_list(beacon_victims)`, nil, func(rowScanner) error {
+		hasFK = true
+		return nil
+	}); err != nil {
+		return fmt.Errorf("inspect beacon_victims foreign keys: %w", err)
+	}
+	if !hasFK {
+		return nil
+	}
+	const cols = `id, listener_id, hostname, username, mac_address, internal_ips, public_ip, os_version, uptime, screenshot_file, screenshot_local, socket_source_ip, first_seen_at, last_seen_at, created_at, updated_at, payload_id, extra_data, campaign_id, target_id`
+	const createSQL = `CREATE TABLE "beacon_victims_new" (id TEXT PRIMARY KEY, listener_id TEXT NOT NULL, hostname TEXT NOT NULL DEFAULT 'Unknown', username TEXT NOT NULL DEFAULT 'Unknown', mac_address TEXT NOT NULL DEFAULT '', internal_ips TEXT NOT NULL DEFAULT '', public_ip TEXT NOT NULL DEFAULT '', os_version TEXT NOT NULL DEFAULT 'Unknown', uptime TEXT NOT NULL DEFAULT '', screenshot_file TEXT NOT NULL DEFAULT '', screenshot_local TEXT NOT NULL DEFAULT '', socket_source_ip TEXT NOT NULL DEFAULT '', first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, payload_id TEXT NOT NULL DEFAULT '', extra_data TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '')`
+	return withForeignKeysOff(ctx, db, "migration 003_beacon_victims_soft_listener_ref", func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			createSQL,
+			`INSERT INTO "beacon_victims_new" (` + cols + `) SELECT ` + cols + ` FROM "beacon_victims"`,
+			`DROP TABLE "beacon_victims"`,
+			`ALTER TABLE "beacon_victims_new" RENAME TO "beacon_victims"`,
+			`CREATE INDEX idx_beacon_victims_campaign ON beacon_victims(campaign_id)`,
+			`CREATE INDEX idx_beacon_victims_listener ON beacon_victims(listener_id, last_seen_at)`,
+			`CREATE INDEX idx_beacon_victims_mac ON beacon_victims(mac_address)`,
+			`CREATE INDEX idx_beacon_victims_target ON beacon_victims(target_id)`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("rebuild beacon_victims: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+const (
+	campaignEventCols = `id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, visible_state, duration_ms, metadata_json, scanner_suspected, forward_suspected, invalid_token_suspected, created_at, created_date`
+
+	campaignEventColumnsDef = `id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, target_id TEXT NOT NULL, token_id TEXT, event_type TEXT NOT NULL CHECK (event_type IN ('email_queued','email_sent','email_failed','email_opened','link_scanned','link_clicked','qr_scanned','page_visited','page_heartbeat','input_focused','input_blurred','page_left','input_typed','button_clicked','page_link_clicked','file_downloaded','form_submitted','education_opened','flow_completed','payload_executed','reported_by_user')), ip TEXT, user_agent TEXT, referer TEXT, page_id TEXT, visible_state TEXT CHECK (visible_state IS NULL OR visible_state IN ('visible', 'hidden')), duration_ms INTEGER, metadata_json TEXT NOT NULL DEFAULT '{}', scanner_suspected INTEGER NOT NULL DEFAULT 0 CHECK (scanner_suspected IN (0, 1)), forward_suspected INTEGER NOT NULL DEFAULT 0 CHECK (forward_suspected IN (0, 1)), invalid_token_suspected INTEGER NOT NULL DEFAULT 0 CHECK (invalid_token_suspected IN (0, 1)), created_at INTEGER NOT NULL, created_date TEXT NOT NULL DEFAULT ''`
+
+	liveEventBody    = ` (` + campaignEventColumnsDef + `, FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE, FOREIGN KEY (target_id) REFERENCES campaign_targets(id) ON DELETE CASCADE, FOREIGN KEY (token_id) REFERENCES campaign_tracking_tokens(id) ON DELETE CASCADE)`
+	archiveEventBody = ` (` + campaignEventColumnsDef + `, FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE)`
+)
+
+func rebuildCampaignEventsTable(ctx context.Context, tx *sql.Tx, name, body string, indexes []string) error {
+	tmp := name + "_new"
+	stmts := append([]string{
+		`CREATE TABLE "` + tmp + `"` + body,
+		`INSERT INTO "` + tmp + `" (` + campaignEventCols + `) SELECT ` + campaignEventCols + ` FROM "` + name + `"`,
+		`DROP TABLE "` + name + `"`,
+		`ALTER TABLE "` + tmp + `" RENAME TO "` + name + `"`,
+	}, indexes...)
+	for _, stmt := range stmts {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("rebuild %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func migrateCampaignEventsPageLinkDownload(ctx context.Context, db *sql.DB) error {
+	needsRebuild := func(table string) (bool, error) {
+		ddl, err := queryScalar[string](ctx, db, `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = ?`, table)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("inspect %s ddl: %w", table, err)
+		}
+		return !strings.Contains(ddl, "'page_link_clicked'") || !strings.Contains(ddl, "'file_downloaded'"), nil
+	}
+	rebuildLive, err := needsRebuild("campaign_events")
+	if err != nil {
+		return err
+	}
+	rebuildArchive, err := needsRebuild("campaign_events_archive")
+	if err != nil {
+		return err
+	}
+	if !rebuildLive && !rebuildArchive {
+		return nil
+	}
+
+	return withForeignKeysOff(ctx, db, "migration 007_campaign_events_page_link_download", func(tx *sql.Tx) error {
+		if rebuildLive {
+			if err := rebuildCampaignEventsTable(ctx, tx, "campaign_events", liveEventBody, []string{
+				`CREATE INDEX idx_campaign_events_campaign_created ON campaign_events(campaign_id, created_at DESC)`,
+				`CREATE INDEX idx_campaign_events_campaign_target_created ON campaign_events(campaign_id, target_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_campaign_type_created ON campaign_events(campaign_id, event_type, created_at)`,
+				`CREATE INDEX idx_campaign_events_created_date ON campaign_events(created_date)`,
+				`CREATE INDEX idx_campaign_events_created_type ON campaign_events(created_at, event_type)`,
+				`CREATE INDEX idx_campaign_events_target_created ON campaign_events(target_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_type ON campaign_events(event_type)`,
+				`CREATE INDEX idx_campaign_events_token ON campaign_events(token_id)`,
+			}); err != nil {
+				return err
+			}
+		}
+		if rebuildArchive {
+			if err := rebuildCampaignEventsTable(ctx, tx, "campaign_events_archive", archiveEventBody, []string{
+				`CREATE INDEX idx_campaign_events_archive_campaign ON campaign_events_archive(campaign_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_archive_target ON campaign_events_archive(target_id, campaign_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_archive_type ON campaign_events_archive(campaign_id, event_type, created_at)`,
+				`CREATE INDEX idx_campaign_events_archive_token ON campaign_events_archive(token_id)`,
+				`CREATE INDEX idx_campaign_events_archive_created_type ON campaign_events_archive(created_at, event_type)`,
+			}); err != nil {
+				return err
+			}
+		}
+		_, _ = tx.ExecContext(ctx, `DROP INDEX IF EXISTS idx_perf_ce_funnel`)
+		_, _ = tx.ExecContext(ctx, `DROP INDEX IF EXISTS idx_perf_cea_funnel`)
+		return nil
+	})
+}
+
+func migrateV10ArchiveFKAndIndexCleanup(ctx context.Context, db *sql.DB) error {
+	ddl, err := queryScalar[string](ctx, db, `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'campaign_events_archive'`)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect campaign_events_archive ddl: %w", err)
+	}
+	needsArchiveFix := ddl != "" && (strings.Contains(ddl, "REFERENCES campaign_targets") || strings.Contains(ddl, "REFERENCES campaign_tracking_tokens"))
+
+	return withForeignKeysOff(ctx, db, "migration 010_fix_archive_fk_and_cleanup_indexes", func(tx *sql.Tx) error {
+		if needsArchiveFix {
+			if err := rebuildCampaignEventsTable(ctx, tx, "campaign_events_archive", archiveEventBody, []string{
+				`CREATE INDEX idx_campaign_events_archive_campaign ON campaign_events_archive(campaign_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_archive_target ON campaign_events_archive(target_id, campaign_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_archive_type ON campaign_events_archive(campaign_id, event_type, created_at)`,
+				`CREATE INDEX idx_campaign_events_archive_token ON campaign_events_archive(token_id)`,
+				`CREATE INDEX idx_campaign_events_archive_created_type ON campaign_events_archive(created_at, event_type)`,
+			}); err != nil {
+				return err
+			}
+		}
+		for _, drop := range []string{
+			`DROP INDEX IF EXISTS idx_campaign_events_created_date`,
+			`DROP INDEX IF EXISTS idx_campaign_events_type`,
+		} {
+			if _, err := tx.ExecContext(ctx, drop); err != nil {
+				return fmt.Errorf("migration 010 (%s): %w", drop, err)
+			}
+		}
+		return nil
+	})
+}
+
+func migrateV11EntityConfigAndSnapshots(ctx context.Context, db *sql.DB) error {
+	siteAssetsDDL, err := queryScalar[string](ctx, db, `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'site_assets'`)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect site_assets ddl: %w", err)
+	}
+	needsSiteAssetsFK := siteAssetsDDL != "" && !strings.Contains(siteAssetsDDL, "REFERENCES site_services")
+
+	return withForeignKeysOff(ctx, db, "migration 011_entity_config_columns_and_snapshots", func(tx *sql.Tx) error {
+		hasSites, err := tableExists(ctx, tx, "site_services")
+		if err != nil {
+			return err
+		}
+		if hasSites {
+			for _, col := range [][2]string{
+				{"config_json", "TEXT NOT NULL DEFAULT '{}'"},
+				{"cf_tunnel_token_enc", "TEXT NOT NULL DEFAULT ''"},
+			} {
+				if err := addColumnIfMissing(ctx, tx, "site_services", col[0], col[1]); err != nil {
+					return err
+				}
+			}
+		}
+
+		hasScenarios, err := tableExists(ctx, tx, "scenarios")
+		if err != nil {
+			return err
+		}
+		if hasScenarios {
+			if err := addColumnIfMissing(ctx, tx, "scenarios", "config_json", "TEXT NOT NULL DEFAULT '{}'"); err != nil {
+				return err
+			}
+		}
+
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS "scenario_published_snapshots" (
+			scenario_id TEXT PRIMARY KEY REFERENCES scenarios(id) ON DELETE CASCADE,
+			snapshot_json TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL
+		)`); err != nil {
+			return fmt.Errorf("create scenario_published_snapshots: %w", err)
+		}
+
+		if needsSiteAssetsFK && hasSites {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM site_assets WHERE site_id NOT IN (SELECT id FROM site_services)`); err != nil {
+				return fmt.Errorf("prune orphan site_assets: %w", err)
+			}
+			for _, step := range []string{
+				`CREATE TABLE "site_assets__new" (
+					id TEXT PRIMARY KEY,
+					site_id TEXT NOT NULL REFERENCES site_services(id) ON DELETE CASCADE,
+					name TEXT NOT NULL,
+					content_type TEXT NOT NULL,
+					size_bytes INTEGER NOT NULL DEFAULT 0,
+					sha256 TEXT NOT NULL DEFAULT '',
+					storage_name TEXT NOT NULL,
+					created_at INTEGER NOT NULL,
+					UNIQUE(site_id, name)
+				)`,
+				`INSERT INTO site_assets__new (id, site_id, name, content_type, size_bytes, sha256, storage_name, created_at)
+				 SELECT id, site_id, name, content_type, size_bytes, sha256, storage_name, created_at FROM site_assets`,
+				`DROP TABLE site_assets`,
+				`ALTER TABLE site_assets__new RENAME TO site_assets`,
+				`CREATE INDEX idx_site_assets_site ON site_assets(site_id)`,
+			} {
+				if _, err := tx.ExecContext(ctx, step); err != nil {
+					return fmt.Errorf("rebuild site_assets with FK: %w", err)
+				}
+			}
+		}
+
+		hasSettings, err := tableExists(ctx, tx, "system_settings")
+		if err != nil || !hasSettings {
+			return err
+		}
+		type kvRow struct {
+			key, val  string
+			updatedAt int64
+		}
+		var legacy []kvRow
+		if err := forEachRow(ctx, tx,
+			`SELECT key, value_json, updated_at FROM system_settings WHERE key LIKE 'site_config:%' OR key LIKE 'site_cf_tunnel_token:%' OR key LIKE 'scenario_config:%' OR key LIKE 'scenario_snapshot:%'`,
+			nil, func(r rowScanner) error {
+				var row kvRow
+				if err := r.Scan(&row.key, &row.val, &row.updatedAt); err != nil {
+					return err
+				}
+				legacy = append(legacy, row)
+				return nil
+			}); err != nil {
+			return fmt.Errorf("read legacy entity system_settings: %w", err)
+		}
+		for _, row := range legacy {
+			switch {
+			case strings.HasPrefix(row.key, "site_config:") && hasSites:
+				id := strings.TrimPrefix(row.key, "site_config:")
+				val := strings.TrimSpace(row.val)
+				if val == "" {
+					val = "{}"
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE site_services SET config_json = ? WHERE id = ?`, val, id); err != nil {
+					return fmt.Errorf("migrate %s: %w", row.key, err)
+				}
+			case strings.HasPrefix(row.key, "site_cf_tunnel_token:") && hasSites:
+				id := strings.TrimPrefix(row.key, "site_cf_tunnel_token:")
+				if _, err := tx.ExecContext(ctx, `UPDATE site_services SET cf_tunnel_token_enc = ? WHERE id = ?`, strings.TrimSpace(row.val), id); err != nil {
+					return fmt.Errorf("migrate %s: %w", row.key, err)
+				}
+			case strings.HasPrefix(row.key, "scenario_config:") && hasScenarios:
+				id := strings.TrimPrefix(row.key, "scenario_config:")
+				val := strings.TrimSpace(row.val)
+				if val == "" {
+					val = "{}"
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE scenarios SET config_json = ? WHERE id = ?`, val, id); err != nil {
+					return fmt.Errorf("migrate %s: %w", row.key, err)
+				}
+			case strings.HasPrefix(row.key, "scenario_snapshot:") && hasScenarios:
+				id := strings.TrimPrefix(row.key, "scenario_snapshot:")
+				if _, err := tx.ExecContext(ctx,
+					`INSERT OR REPLACE INTO scenario_published_snapshots (scenario_id, snapshot_json, updated_at) SELECT id, ?, ? FROM scenarios WHERE id = ?`,
+					row.val, row.updatedAt, id); err != nil {
+					return fmt.Errorf("migrate %s: %w", row.key, err)
+				}
+			}
+		}
+		if len(legacy) > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM system_settings WHERE key LIKE 'site_config:%' OR key LIKE 'site_cf_tunnel_token:%' OR key LIKE 'scenario_config:%' OR key LIKE 'scenario_snapshot:%'`); err != nil {
+				return fmt.Errorf("purge migrated entity system_settings: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func createPreMigrationBackup(ctx context.Context, db *sql.DB) (string, error) {
+	mainPath, err := mainDatabaseFilePath(ctx, db)
+	if err != nil || mainPath == "" {
+		return "", err
+	}
+	ts := time.Now().Format("20060102-150405")
+	backupPath := fmt.Sprintf("%s.pre-migrate-%s.bak", mainPath, ts)
+	if _, err := os.Stat(backupPath); err == nil {
+		backupPath = fmt.Sprintf("%s.pre-migrate-%s-%09d.bak", mainPath, ts, time.Now().Nanosecond())
+	}
+	if strings.ContainsRune(backupPath, 0) {
+		return "", errors.New("VACUUM INTO: invalid backup path")
+	}
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backupPath); err != nil {
+		_ = os.Remove(backupPath)
+		return "", fmt.Errorf("VACUUM INTO %s: %w", backupPath, err)
+	}
+	_ = os.Chmod(backupPath, 0600)
+	return backupPath, nil
+}
+
+func mainDatabaseFilePath(ctx context.Context, db *sql.DB) (string, error) {
+	var mainFile string
+	err := forEachRow(ctx, db, `PRAGMA database_list`, nil, func(r rowScanner) error {
+		var seq int
+		var name, file string
+		if err := r.Scan(&seq, &name, &file); err != nil {
+			return err
+		}
+		if name == "main" {
+			mainFile = strings.TrimSpace(file)
+		}
+		return nil
+	})
+	return mainFile, wrapErr("pragma database_list", err)
+}
+
+func shortChecksum(checksum string) string {
+	if len(checksum) > 12 {
+		return checksum[:12]
+	}
+	return checksum
+}
+
+func splitSQLStatements(sqlText string) ([]string, error) {
+	var statements []string
+	var statement strings.Builder
+	var inSingle, inDouble, inLine, inBlock bool
+
+	for i := 0; i < len(sqlText); i++ {
+		ch := sqlText[i]
+		var next byte
+		if i+1 < len(sqlText) {
+			next = sqlText[i+1]
+		}
+		switch {
+		case inLine:
+			statement.WriteByte(ch)
+			if ch == '\n' {
+				inLine = false
+			}
+			continue
+		case inBlock:
+			statement.WriteByte(ch)
+			if ch == '*' && next == '/' {
+				statement.WriteByte(next)
+				i++
+				inBlock = false
+			}
+			continue
+		case inSingle:
+			statement.WriteByte(ch)
+			if ch == '\'' {
+				if next == '\'' {
+					statement.WriteByte(next)
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		case inDouble:
+			statement.WriteByte(ch)
+			if ch == '"' {
+				if next == '"' {
+					statement.WriteByte(next)
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		switch {
+		case ch == '-' && next == '-':
+			statement.WriteString("--")
+			i++
+			inLine = true
+		case ch == '/' && next == '*':
+			statement.WriteString("/*")
+			i++
+			inBlock = true
+		case ch == '\'':
+			statement.WriteByte(ch)
+			inSingle = true
+		case ch == '"':
+			statement.WriteByte(ch)
+			inDouble = true
+		case ch == ';':
+			if s := strings.TrimSpace(statement.String()); s != "" {
+				statements = append(statements, s)
+			}
+			statement.Reset()
+		default:
+			statement.WriteByte(ch)
+		}
+	}
+	if inSingle {
+		return nil, errors.New("unterminated single-quoted string")
+	}
+	if inDouble {
+		return nil, errors.New("unterminated double-quoted identifier")
+	}
+	if inBlock {
+		return nil, errors.New("unterminated block comment")
+	}
+	if s := strings.TrimSpace(statement.String()); s != "" {
+		statements = append(statements, s)
+	}
+	return statements, nil
+}

@@ -1,0 +1,122 @@
+package flow
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	domaintracking "fishtool/internal/domain/tracking"
+	"fishtool/internal/store"
+)
+
+func TestCompiledExpressionsAndHelpers(t *testing.T) {
+	vars := &varLookup{flat: map[string]string{
+		"$input.email": "alice@corp.test", "$input.confirm": "alice@corp.test", "$input.name": "你好世界",
+		"$input.age": "25", "$input.role": "admin", "$input.empty": "   ", "$input.date": "2026-06-15", "$input.bad_date": "not-a-date",
+	}}
+	for _, tc := range []struct {
+		name, raw string
+		want      bool
+	}{
+		{"empty", "", true}, {"empty_obj", "{}", true}, {"empty_arr", "[]", true}, {"invalid_json", "{bad", false},
+		{"eq_and_contains", `{"logic":"and","rules":[{"field":"$input.email","op":"eq","value":"alice@corp.test"},{"field":"$input.email","op":"contains","value":"@corp"},{"field":"$input.email","op":"starts_with","value":"alice"},{"field":"$input.email","op":"ends_with","value":".test"},{"field":"$input.email","op":"not_contains","value":"evil"},{"field":"$input.email","op":"neq","value":"bob"}]}`, true},
+		{"or_and_not", `{"logic":"or","rules":[{"field":"$input.role","op":"eq","value":"guest"},{"logic":"not","rules":[{"field":"$input.role","op":"eq","value":"guest"}]}]}`, true},
+		{"empty_checks", `{"logic":"and","rules":[{"field":"$input.empty","op":"is_empty"},{"field":"$input.email","op":"is_not_empty"}]}`, true},
+		{"rune_length", `{"logic":"and","rules":[{"field":"$input.name","op":"length_eq","value":4},{"field":"$input.name","op":"length_gte","value":4},{"field":"$input.name","op":"length_lte","value":4},{"field":"$input.name","op":"length_gt","value":3},{"field":"$input.name","op":"length_lt","value":5}]}`, true},
+		{"numeric_and_between", `{"logic":"and","rules":[{"field":"$input.age","op":"gt","value":20},{"field":"$input.age","op":"gte","value":25},{"field":"$input.age","op":"lt","value":30},{"field":"$input.age","op":"lte","value":25},{"field":"$input.age","op":"between","min":18,"max":30}]}`, true},
+		{"in_small_and_set", `{"logic":"and","rules":[{"field":"$input.role","op":"in","value":["admin","ops"]},{"field":"$input.role","op":"in","value":["a","b","c","d","e","f","admin"]},{"field":"$input.role","op":"not_in","value":["guest","anon"]}]}`, true},
+		{"regex_ok", `{"logic":"and","rules":[{"field":"$input.email","op":"regex","value":"^alice@.*\\.test$"},{"field":"$input.email","op":"regex","value":""}]}`, true},
+		{"regex_invalid", `{"logic":"and","rules":[{"field":"$input.email","op":"regex","value":"[unclosed"}]}`, false},
+		{"cross_fields", `{"logic":"and","rules":[{"field":"$input.email","op":"cross_eq","field_b":"$input.confirm"},{"field":"$input.email","op":"cross_neq","field_b":"$input.role"}]}`, true},
+		{"date_ops", `{"logic":"and","rules":[{"field":"$input.date","op":"date_after","value":"2026-01-01"},{"field":"$input.date","op":"date_before","value":"2026-12-31"},{"field":"$input.date","op":"date_between","start":"2026-06-01","end":"2026-06-30"}]}`, true},
+		{"date_invalid", `{"logic":"and","rules":[{"field":"$input.bad_date","op":"date_after","value":"2026-01-01"}]}`, false},
+	} {
+		ce := compileExpressionJSON(tc.raw)
+		if got := ce != invalidExpr && ce.eval(vars); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if toInt(3.5) != 0 || toInt(float64(7)) != 7 || toInt(" 42 ") != 42 || toString(json.Number("99")) != "99" {
+		t.Fatal("toInt/toString edge check failed")
+	}
+	if h := TokenHash("abc"); len(h) != 64 || h != TokenHash("abc") {
+		t.Fatalf("unexpected TokenHash=%q", h)
+	}
+}
+
+func TestSubstituteVarsShellAndSessionCacheTTL(t *testing.T) {
+	got := substituteVars("Hi {{.target.Name}} {{.flow.a}} {{.unknown}}", map[string]string{
+		"target.Name": "<b>{{.flow.a}}</b>",
+		"flow.a":      "val",
+	})
+	if got != "Hi &lt;b&gt;{{.flow.a}}&lt;/b&gt; val {{.unknown}}" {
+		t.Fatalf("substituteVars = %q", got)
+	}
+	if StripUnfilledMarkers("x {{.a.b}} y") != "x  y" {
+		t.Fatalf("StripUnfilledMarkers failed")
+	}
+	frag := EnsureDocumentShell("<form></form>", "A < B")
+	if !strings.Contains(frag, "<!DOCTYPE html>") || !strings.Contains(frag, "<title>A &lt; B</title>") || !strings.Contains(frag, "<form></form>") {
+		t.Fatalf("EnsureDocumentShell fragment = %s", frag)
+	}
+	if out := EnsureDocumentShell("<html><head></head><body>x</body></html>", "T"); !strings.Contains(out, "<head><title>T</title></head>") {
+		t.Fatalf("EnsureDocumentShell head inject = %s", out)
+	}
+	if out := EnsureDocumentShell("<html><head><title>Keep</title></head><body>x</body></html>", "New"); !strings.Contains(out, "<title>Keep</title>") || strings.Contains(out, "New") {
+		t.Fatalf("EnsureDocumentShell kept title = %s", out)
+	}
+	if out := EnsureDocumentShell("<html><body>x</body></html>", "T"); !strings.Contains(out, "<html><head><title>T</title></head><body>") {
+		t.Fatalf("EnsureDocumentShell headless = %s", out)
+	}
+
+	c := newSessionCache(40*time.Millisecond, 20*time.Millisecond)
+	defer c.stop()
+	c.Set("k1", &store.FlowSession{ID: "s1", Status: "active"})
+	if fs, nf, hit := c.getState("k1"); !hit || nf || fs == nil || fs.ID != "s1" {
+		t.Fatalf("cache hit before ttl failed: %v %v %v", fs, nf, hit)
+	}
+	time.Sleep(70 * time.Millisecond)
+	if fs, nf, hit := c.getState("k1"); hit || nf || fs != nil {
+		t.Fatalf("cache should expire: %v %v %v", fs, nf, hit)
+	}
+}
+
+func TestBuildFlowJSAndSandboxBridge(t *testing.T) {
+	page := store.ScenarioPage{
+		ID: "p1", PageType: "form",
+		ConfigJSON: `{"tracking":{"mode":"only_selected","exclude_fields":["secret"],"rules":[{"match":"href","value":"/ok","track":true}]}}`,
+	}
+	jsDefault := buildFlowJS(page, 0, "", scriptOptions{})
+	if jsDefault != buildFlowJS(page, 0, "", scriptOptions{FlowPrefix: "flow", EventPrefix: "event"}) {
+		t.Fatal("default and explicit /flow /event prefixes should emit identical JS")
+	}
+	for _, want := range []string{
+		"u.origin!==location.origin", "input_typed", "input_blurred", "value:String(el.value||'').slice(0,512)",
+		"clearTimeout(_typeTimers[k])", "window.doSubmit", "{cancelable:true,bubbles:true}", "_busy(f,on)",
+		"only_selected", "_exf(el)", "keepalive:true", "auxclick", "a.href=_nav(raw)",
+	} {
+		if !strings.Contains(jsDefault, want) {
+			t.Errorf("buildFlowJS missing %q", want)
+		}
+	}
+	if idx := strings.Index(jsDefault, "'input_focused'"); idx < 0 || strings.Contains(jsDefault[idx:idx+90], "el.value") {
+		t.Fatal("input_focused must not capture el.value")
+	}
+	custom := buildFlowJS(page, 5, "", scriptOptions{
+		Behaviors:  domaintracking.Behaviors{domaintracking.BehaviorHeartbeat: false, domaintracking.BehaviorFocus: true},
+		FlowPrefix: "api/step", EventPrefix: "telemetry", MountPrefix: "/oa/", AutoTimerSeconds: 5,
+	})
+	for _, want := range []string{"'/api/step/'", "'/telemetry/'", "var _mpfx='/oa';", "auto_timer"} {
+		if !strings.Contains(custom, want) {
+			t.Errorf("custom buildFlowJS missing %q", want)
+		}
+	}
+	if strings.Contains(custom, "page_heartbeat") {
+		t.Error("disabled heartbeat behavior must not be emitted")
+	}
+	sbHTML := injectSandboxBridge("<html><body><a href='/x'>x</a></BODY></html>", page)
+	if !strings.Contains(sbHTML, "pg-sandbox-track") || strings.Index(sbHTML, "__pgSandboxBound") > strings.Index(strings.ToLower(sbHTML), "</body>") {
+		t.Fatalf("injectSandboxBridge failed: %s", sbHTML)
+	}
+}

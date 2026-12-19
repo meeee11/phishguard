@@ -1,0 +1,48 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "education",
+  "reentry_policy": "reuse_session",
+  "entry_page_path": "verify",
+  "pages": [
+    {
+      "path": "verify",
+      "title": { "zh": "测试表单核验页", "en": "Test Verification Form" },
+      "page_type": "form",
+      "html_base": "verify",
+      "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 80, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{\"form_id\":\"demo-verify-form\"}",
+          "conditions_json": "{\"logic\":\"and\",\"rules\":[{\"field\":\"$flow.page_submit_count\",\"op\":\"eq\",\"value\":\"1\"}]}",
+          "priority": 20,
+          "action_type": "feedback",
+          "action_config": "{\"message\":\"测试提示：首次提交已触发重试规则，请重新确认测试编号后再次提交。\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"clear_fields\":[\"test_code\"],\"focus_field\":\"test_code\",\"delay_ms\":350}",
+          "action_config_en": "{\"message\":\"Demo notice: first submission triggered the retry rule. Re-enter the test code and submit again.\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"clear_fields\":[\"test_code\"],\"focus_field\":\"test_code\",\"delay_ms\":350}"
+        },
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{\"form_id\":\"demo-verify-form\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"education\"}"
+        }
+      ]
+    },
+    {
+      "path": "education",
+      "title": { "zh": "演练宣教完成页", "en": "Drill Awareness Page" },
+      "page_type": "static",
+      "html_base": "education",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 1,
+      "pos": { "x": 460, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

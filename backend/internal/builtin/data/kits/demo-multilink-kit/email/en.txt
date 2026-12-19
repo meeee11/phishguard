@@ -1,0 +1,5 @@
+Hello {{.DisplayName}},
+
+Multi-link attribution demo ({{.OrgName}}):
+Primary: {{.ClickURL_primary}}
+Secondary: {{.ClickURL_secondary}}

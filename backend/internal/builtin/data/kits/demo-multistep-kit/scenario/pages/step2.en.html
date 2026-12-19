@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{{.page.Title}}</title></head>
+<body>
+  <main class="card">
+    <div class="step">STEP 2 / 2 · DEMO FIXTURE</div>
+    <h2 style="margin:0 0 8px">Enter Test Group</h2>
+    <p style="font-size:13px;color:#64748b">Matched email from step 1: {{.flow.email}}</p>
+    <form method="POST">
+      <div class="field">
+        <label>Test Group</label>
+        <input name="test_group" type="text" placeholder="e.g. QA Team A" required />
+      </div>
+      <button type="submit" class="btn">Complete Demo</button>
+    </form>
+  </main>
+</body>
+</html>

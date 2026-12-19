@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{{.page.Title}}</title></head>
+<body>
+  <main class="card">
+    <div class="step">STEP 1 / 2 · DEMO FIXTURE</div>
+    <h2 style="margin:0 0 8px">Confirm Test Email</h2>
+    <p style="margin:0 0 16px;font-size:13px;color:#64748b">Enter the target email to advance, or another address to observe the inline mismatch feedback.</p>
+    <form method="POST">
+      <div class="field">
+        <label>Test Email</label>
+        <input name="email" type="email" placeholder="tester@example.test" required />
+      </div>
+      <div data-flow-error class="err"></div>
+      <button type="submit" class="btn">Continue</button>
+    </form>
+  </main>
+</body>
+</html>

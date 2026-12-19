@@ -1,0 +1,12 @@
+{
+  "type": "general",
+  "subject": {
+    "zh": "[{{.OrgName}} 演练测试] 标准测试邮件模板",
+    "en": "[{{.OrgName}} Drill Demo] Standard Test Email Template"
+  },
+  "notes": {
+    "zh": "独立单邮件测试样板，可直接编辑正文后用于任意演练活动。",
+    "en": "Standalone demo email template ready to customize for any campaign."
+  },
+  "link_labels": ""
+}

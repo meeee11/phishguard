@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.page.Title}}</title>
+  <style>
+    :root{color-scheme:light;--accent:{{KIT_ACCENT}}}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px 16px;background:linear-gradient(180deg,#f8fafc 0%,#eef2f7 100%);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#0f172a}
+    .card{width:100%;max-width:460px;background:#fff;border:1px solid #e2e8f0;border-top:3px solid var(--accent);border-radius:16px;padding:28px;box-shadow:0 12px 32px -12px rgba(15,23,42,.12)}
+    .pill{display:inline-block;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:11px;font-weight:600;margin-bottom:14px}
+    h2{margin:0 0 10px;font-size:20px;line-height:1.35}
+    .lead{margin:0 0 22px;font-size:14px;line-height:1.68;color:#475569}
+    .btn{width:100%;padding:12px 20px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:600;font-size:14px;cursor:pointer;transition:opacity .15s}
+    .btn:hover{opacity:.92}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="pill">{{.campaign.OrgName}} · Drill Notice</span>
+    <h2>Demo Action Confirmation</h2>
+    <p class="lead">Hello {{.target.DisplayName}}, review this internal notice and click below to continue (triggers <code>button_click</code> action <code>confirm</code>).</p>
+    <button type="button" class="btn" data-flow-action="confirm">Confirm &amp; Continue</button>
+  </main>
+</body>
+</html>

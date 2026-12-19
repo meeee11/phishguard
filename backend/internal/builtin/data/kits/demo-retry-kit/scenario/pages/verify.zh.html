@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{{.page.Title}}</title></head>
+<body>
+  <main class="card">
+    <span class="tag">演练测试页面 · DEMO</span>
+    <h2 style="margin:0 0 6px">{{.campaign.OrgName}} 测试核验表单</h2>
+    <p style="margin:0 0 18px;font-size:13px;color:#6b7280">您好 {{.target.DisplayName}}，本页面为内置测试样板，提交测试数据即可验证首错重试流转。</p>
+    <form id="demo-verify-form" method="POST">
+      <div class="field">
+        <label>测试邮箱</label>
+        <input name="email" type="email" value="{{.target.Email}}" required />
+      </div>
+      <div class="field">
+        <label>测试确认码</label>
+        <input name="test_code" type="text" placeholder="请输入任意测试字符（如 DEMO-01）" required />
+      </div>
+      <div data-flow-error class="err"></div>
+      <button type="submit" class="btn">提交测试数据</button>
+    </form>
+  </main>
+</body>
+</html>

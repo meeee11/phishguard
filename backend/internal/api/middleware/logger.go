@@ -1,0 +1,53 @@
+package middleware
+
+import (
+	"net/http"
+	"time"
+
+	"fishtool/internal/logutil"
+)
+
+type responseWriter struct {
+	http.ResponseWriter
+	status      int
+	bytes       int64
+	wroteHeader bool
+}
+
+type flushResponseWriter struct{ *responseWriter }
+
+func (rw *responseWriter) Unwrap() http.ResponseWriter { return rw.ResponseWriter }
+
+func (rw *responseWriter) WriteHeader(code int) {
+	if rw.wroteHeader {
+		return
+	}
+	rw.status, rw.wroteHeader = code, true
+	rw.ResponseWriter.WriteHeader(code)
+}
+
+func (rw *responseWriter) Write(b []byte) (int, error) {
+	rw.wroteHeader = true
+	n, err := rw.ResponseWriter.Write(b)
+	rw.bytes += int64(n)
+	return n, err
+}
+
+func (rw *flushResponseWriter) Flush() { rw.ResponseWriter.(http.Flusher).Flush() }
+
+func wrapResponseWriter(w http.ResponseWriter) (*responseWriter, http.ResponseWriter) {
+	rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
+	if _, ok := w.(http.Flusher); ok {
+		return rw, &flushResponseWriter{responseWriter: rw}
+	}
+	return rw, rw
+}
+
+func Logger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rw, ww := wrapResponseWriter(w)
+		next.ServeHTTP(ww, r)
+		logutil.Infof("%s %s %d %s %s %dB", r.Method, r.URL.Path, rw.status, time.Since(start).Round(time.Microsecond), GetRequestID(r.Context()), rw.bytes)
+	})
+}

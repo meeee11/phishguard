@@ -1,0 +1,12 @@
+{
+  "type": "workflow",
+  "subject": {
+    "zh": "[{{.OrgName}} 演练测试] 多步表单动作链测试通知",
+    "en": "[{{.OrgName}} Drill Demo] Multi-Step Form Pipeline Test"
+  },
+  "notes": {
+    "zh": "内置测试样板：搭配多步动作链场景验证跨页变量与动作链流转。",
+    "en": "Built-in test fixture paired with the multi-step pipeline demo scenario."
+  },
+  "link_labels": ""
+}

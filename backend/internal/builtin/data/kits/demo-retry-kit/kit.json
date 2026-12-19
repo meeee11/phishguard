@@ -1,0 +1,20 @@
+{
+  "id": "demo-retry-kit",
+  "order": 10,
+  "name": {
+    "zh": "基础重试核验测试套装",
+    "en": "Basic Retry Verification Demo Kit"
+  },
+  "description": {
+    "zh": "中性演练测试样板：包含标准链接测试邮件与两页核验流程（首次提交提示错误重试，二次提交进入宣教完成页）。",
+    "en": "Neutral drill test fixture combining a standard link test email with a two-page flow (inline retry hint on first submit, awareness page on second)."
+  },
+  "category": "general",
+  "channel": "link",
+  "difficulty": "easy",
+  "accent_color": "#2563eb",
+  "tags": ["demo", "retry", "inline-feedback"],
+  "highlights": ["allow_retry", "page_submit_count", "inline_feedback"],
+  "has_email": true,
+  "has_scenario": true
+}

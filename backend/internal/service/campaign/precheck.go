@@ -1,0 +1,548 @@
+package campaign
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/mail"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"fishtool/internal/attachmentfile"
+	domainsite "fishtool/internal/domain/site"
+	"fishtool/internal/domain/template"
+	"fishtool/internal/service/docgen"
+	"fishtool/internal/service/exebuild"
+	"fishtool/internal/store"
+	"fishtool/internal/util"
+	"fishtool/pkg/contract"
+	"fishtool/pkg/i18n"
+	"fishtool/pkg/msg"
+	"fishtool/pkg/qrcode"
+)
+
+type PrecheckItem struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
+	Blocking bool   `json:"blocking"`
+	Owner    string `json:"owner,omitempty"`
+}
+
+const (
+	PrecheckOwnerSMTP            = "smtp"
+	PrecheckOwnerTemplates       = "templates"
+	PrecheckOwnerSites           = "sites"
+	PrecheckOwnerTargets         = "targets"
+	PrecheckOwnerSchedule        = "schedule"
+	exeAttachmentPrecheckTimeout = 30 * time.Second
+	mxCacheTTL                   = 30 * time.Minute
+	mxCacheMaxEntries            = 2048
+	mxLookupTimeout              = 3 * time.Second
+	mxLookupBudget               = 12 * time.Second
+)
+
+var (
+	lookupMXHosts  = defaultLookupMXHosts
+	mxCacheMu      sync.RWMutex
+	mxCache        = map[string]mxCacheEntry{}
+	precheckOwners = map[string]string{
+		"smtp": PrecheckOwnerSMTP, "smtp_direct_mx": PrecheckOwnerSMTP,
+		"email_template": PrecheckOwnerTemplates, "attachments": PrecheckOwnerTemplates, "site_prefix_mismatch": PrecheckOwnerTemplates,
+		"site": PrecheckOwnerSites, "site_url": PrecheckOwnerSites, "site_url_reachability": PrecheckOwnerSites,
+		"site_access_window": PrecheckOwnerSites, "site_geoip": PrecheckOwnerSites, "scenario": PrecheckOwnerSites,
+		"qr_reachability": PrecheckOwnerSites, "qr_payload": PrecheckOwnerSites, "tracking": PrecheckOwnerSites,
+		"targets": PrecheckOwnerTargets, "schedule": PrecheckOwnerSchedule,
+	}
+)
+
+type PrecheckResult struct {
+	Error            string         `json:"error,omitempty"`
+	Ready            bool           `json:"ready"`
+	Blockers         int            `json:"blockers"`
+	Warnings         int            `json:"warnings"`
+	Items            []PrecheckItem `json:"items"`
+	NoPendingTargets bool           `json:"-"`
+}
+
+func (r *PrecheckResult) AddItem(key, label, status, message string, blocking bool) {
+	if blocking && status == "failed" {
+		r.Ready = false
+		r.Blockers++
+	}
+	if status == "warning" {
+		r.Warnings++
+	}
+	r.Items = append(r.Items, PrecheckItem{Key: key, Label: label, Status: status, Message: message, Blocking: blocking, Owner: precheckOwners[key]})
+}
+
+func (r *PrecheckResult) RefreshError(ctx context.Context) {
+	if r.Ready {
+		r.Error = ""
+		return
+	}
+	var blockers []string
+	for _, item := range r.Items {
+		if item.Blocking && item.Status == "failed" {
+			blockers = append(blockers, item.Label)
+		}
+	}
+	r.Error = i18n.RenderCtx(ctx, msg.M(contract.PrecheckErrorSummary, msg.Params{"reasons": strings.Join(blockers, i18n.T(ctx, "precheck.error.sep"))}))
+}
+
+func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusChecker, campaignID string) (PrecheckResult, error) {
+	campaign, err := st.GetCampaign(ctx, campaignID)
+	if err != nil {
+		return PrecheckResult{}, err
+	}
+	t := func(k string) string { return i18n.T(ctx, k) }
+	tf := func(k msg.Key, p msg.Params) string { return i18n.RenderCtx(ctx, msg.M(k, p)) }
+	result := PrecheckResult{Ready: true}
+	add := result.AddItem
+	addK := func(key, status, message string, blocking bool) {
+		add(key, t("precheck.label."+key), status, message, blocking)
+	}
+
+	if campaign.Status == string(store.StatusCompleted) || campaign.Status == string(store.StatusCancelled) {
+		addK("status", "failed", t("precheck.status.ended_failed"), true)
+	} else {
+		addK("status", "passed", t("precheck.status.passed"), false)
+	}
+
+	checkOneSMTP := func(key, label string, acc store.SMTPAccount, missing bool) {
+		switch {
+		case missing:
+			add(key, label, "failed", t("precheck.smtp.missing_account"), true)
+		case acc.Status != "active":
+			add(key, label, "failed", t("precheck.smtp.inactive"), true)
+		case acc.Mode == "direct_mx":
+			add(key, label, "passed", tf(contract.PrecheckSMTPDirectMX, msg.Params{"from": acc.FromAddress, "ehlo": acc.EHLOName}), false)
+		case acc.Host == "" || acc.Port <= 0 || acc.FromAddress == "":
+			add(key, label, "failed", t("precheck.smtp.incomplete"), true)
+		case acc.Username != "" && acc.PasswordEncrypted != "" && acc.TLSMode != "tls" && acc.TLSMode != "starttls":
+			add(key, label, "failed", tf(contract.PrecheckSMTPTLSRequired, msg.Params{"mode": acc.TLSMode}), true)
+		default:
+			add(key, label, "passed", fmt.Sprintf("%s:%d / %s", acc.Host, acc.Port, acc.FromAddress), false)
+		}
+	}
+
+	type dmCheck struct {
+		key string
+		acc store.SMTPAccount
+	}
+	var directMX []dmCheck
+	if campaign.SMTPPoolID != "" {
+		pool, perr := st.GetSmtpPool(ctx, campaign.SMTPPoolID)
+		switch {
+		case perr != nil:
+			addK("smtp", "failed", t("precheck.smtp_pool.missing"), true)
+		case len(pool.Members) == 0:
+			addK("smtp", "failed", t("precheck.smtp_pool.empty"), true)
+		default:
+			for i, m := range pool.Members {
+				acc, aerr := st.GetSMTPAccount(ctx, m.SMTPAccountID)
+				name := acc.Name
+				if aerr != nil {
+					name = m.AccountName
+				}
+				checkOneSMTP(fmt.Sprintf("smtp_pool_member_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp_pool"), name), acc, aerr != nil)
+				if aerr == nil && acc.Mode == "direct_mx" {
+					directMX = append(directMX, dmCheck{fmt.Sprintf("smtp_pool_member_%d_direct_mx", i+1), acc})
+				}
+			}
+		}
+	} else if campaign.SMTPAccountID == "" {
+		addK("smtp", "failed", t("precheck.smtp.missing"), true)
+	} else {
+		acc, aerr := st.GetSMTPAccount(ctx, campaign.SMTPAccountID)
+		checkOneSMTP("smtp", t("precheck.label.smtp"), acc, aerr != nil)
+		if aerr == nil && acc.Mode == "direct_mx" {
+			directMX = append(directMX, dmCheck{"smtp_direct_mx", acc})
+		}
+	}
+	if len(directMX) > 0 {
+		if domains, derr := st.ListTargetDomains(ctx, campaign.ID); derr == nil {
+			for _, dm := range directMX {
+				precheckDirectMX(ctx, dm.key, dm.acc, domains, add)
+			}
+		}
+	}
+
+	var tmpl store.EmailTemplate
+	tmplLoaded := false
+	if campaign.EmailTemplateID != "" {
+		if fetched, err := st.GetEmailTemplate(ctx, campaign.EmailTemplateID); err == nil {
+			tmpl, tmplLoaded = fetched, true
+		}
+	}
+	unknown := template.UnknownPlaceholders(tmpl.LinkLabels, []string{tmpl.Subject, tmpl.HTMLBody, tmpl.TextBody})
+	switch {
+	case campaign.EmailTemplateID == "":
+		addK("email_template", "failed", t("precheck.template.missing"), true)
+	case !tmplLoaded:
+		addK("email_template", "failed", t("precheck.template.missing_template"), true)
+	case strings.TrimSpace(tmpl.Subject) == "" || (strings.TrimSpace(tmpl.HTMLBody) == "" && strings.TrimSpace(tmpl.TextBody) == ""):
+		addK("email_template", "failed", t("precheck.template.empty"), true)
+	case len(unknown) > 0:
+		addK("email_template", "failed", tf("precheck.template.unknown_vars", msg.Params{"vars": strings.Join(unknown, ", ")}), true)
+	case tmpl.Status != "active":
+		addK("email_template", "warning", t("precheck.template.inactive"), false)
+	default:
+		addK("email_template", "passed", tmpl.Name, false)
+	}
+
+	activeTargets, err := st.CountActiveTargets(ctx, campaign.ID)
+	if err != nil {
+		return PrecheckResult{}, err
+	}
+	pendingTargets, err := st.CountPendingTargets(ctx, campaign.ID)
+	if err != nil {
+		return PrecheckResult{}, err
+	}
+	if activeTargets == 0 {
+		addK("targets", "failed", t("precheck.targets.none"), true)
+	} else if pendingTargets == 0 {
+		addK("targets", "failed", t("precheck.targets.no_pending"), true)
+		result.NoPendingTargets = true
+	} else {
+		addK("targets", "passed", tf(contract.PrecheckTargetsPassed, msg.Params{"active": activeTargets, "pending": pendingTargets}), false)
+	}
+
+	if campaign.SiteServiceID == "" {
+		addK("site", "failed", t("precheck.site.missing"), true)
+	} else if site, err := st.GetSiteService(ctx, campaign.SiteServiceID); err != nil {
+		addK("site", "failed", t("precheck.site.missing_site"), true)
+	} else if runner == nil || !runner.IsRunning(site.ID) {
+		addK("site", "failed", t("precheck.site.not_running"), true)
+	} else {
+		if strings.TrimSpace(site.PublicURL) == "" {
+			if trackingBaseURL(site) == "" {
+				addK("site_url", "failed", t("precheck.site_url.wildcard"), true)
+			} else {
+				addK("site_url", "warning", t("precheck.site_url.fallback"), false)
+			}
+		}
+		var dynNeedsClick, dynNeedsQR bool
+		if tmplLoaded && len(tmpl.AttachmentIDs) > 0 {
+			if ag, ok := st.(interface {
+				GetAttachment(context.Context, string) (store.Attachment, error)
+			}); ok {
+				for _, aid := range tmpl.AttachmentIDs {
+					if att, aerr := ag.GetAttachment(ctx, aid); aerr == nil && att.IsDynamic() {
+						needs := docgen.NeedsFromMetadata(att)
+						if needs.NeedsClick {
+							dynNeedsClick = true
+						}
+						if needs.NeedsQR {
+							dynNeedsQR = true
+						}
+					}
+				}
+			}
+		}
+		prefixes, hasQR := site.Config.EffectivePrefixes(), (tmplLoaded && strings.Contains(tmpl.HTMLBody, "{{.QRCode")) || dynNeedsQR
+		if host := trackingHostOf(site); host != "" && !hostLooksPublic(host) {
+			if hasQR {
+				addK("qr_reachability", "warning", tf(contract.PrecheckQRPrivateHost, msg.Params{"host": host}), false)
+			} else {
+				add("site_url_reachability", t("precheck.label.site_url"), "warning", tf(contract.PrecheckSitePrivateHost, msg.Params{"host": host}), false)
+			}
+		}
+		if hasQR {
+			if base := trackingBaseURL(site); base != "" && qrPayloadBytes(base, prefixes) > qrcode.MaxPayloadBytes(qrcode.LevelM) {
+				addK("qr_payload", "warning", tf(contract.PrecheckQRPayloadTooLong, msg.Params{"length": len(base)}), false)
+			}
+		}
+		if tmplLoaded && prefixes.Click != domainsite.DefaultPrefixClick && templateContainsAny(tmpl, "/r/{{.ClickToken") {
+			params := msg.Params{"prefix": "/" + prefixes.Click + "/", "legacy": "/r/{{.ClickToken}}", "click_url": "{{.ClickURL}}"}
+			if !templateContainsAny(tmpl, "{{.ClickURL") {
+				add("site_prefix_mismatch", t("precheck.label.site_prefix"), "failed", tf("precheck.site_prefix.legacy_template_blocking", params), true)
+			} else {
+				add("site_prefix_mismatch", t("precheck.label.site_prefix"), "warning", tf("precheck.site_prefix.legacy_template_warning", params), false)
+			}
+		}
+		if until := site.Config.AccessPolicy.ActiveUntil; until > 0 && util.Now().UnixMilli() > until {
+			addK("site_access_window", "warning", tf("precheck.site_access.window_expired", msg.Params{"until": time.UnixMilli(until).UTC().Format("2006-01-02 15:04:05 UTC")}), false)
+		}
+		if site.ScenarioID == "" {
+			if (tmplLoaded && templateContainsAny(tmpl, "{{.ClickToken", "{{.ClickURL", "{{.QRCode")) || dynNeedsClick || dynNeedsQR {
+				addK("scenario", "failed", t("precheck.scenario.unlinked_blocking"), true)
+			} else {
+				addK("scenario", "warning", t("precheck.scenario.unlinked"), false)
+			}
+		}
+		addK("site", "passed", tf(contract.PrecheckSitePassed, msg.Params{"host": defaultString(site.BindAddr, "127.0.0.1"), "port": site.Port}), false)
+	}
+
+	if campaign.TrackPixel == 0 {
+		addK("tracking", "warning", t("precheck.tracking.off"), false)
+	} else {
+		addK("tracking", "passed", t("precheck.tracking.on"), false)
+	}
+	switch {
+	case campaign.ScheduledAt.Valid() && campaign.ScheduledAt.Time.Before(time.Now().Add(-time.Minute)):
+		addK("schedule", "warning", t("precheck.schedule.past"), false)
+	case campaign.ScheduledAt.Valid():
+		addK("schedule", "passed", t("precheck.schedule.scheduled"), false)
+	case campaign.BatchSchedule != "":
+		if _, err := store.ParseBatchSchedule(campaign.BatchSchedule); err != nil {
+			addK("schedule", "failed", t("precheck.schedule.invalid_batch"), true)
+		} else {
+			addK("schedule", "passed", t("precheck.schedule.batch_set"), false)
+		}
+	default:
+		addK("schedule", "passed", t("precheck.schedule.immediate"), false)
+	}
+
+	result.RefreshError(ctx)
+	return result, nil
+}
+
+func (s *Service) extendDeliveryPrecheck(ctx context.Context, campaignID string, result *PrecheckResult) {
+	if s == nil || s.store == nil || result == nil {
+		return
+	}
+	t := func(k string) string { return i18n.T(ctx, k) }
+	tf := func(k msg.Key, p msg.Params) string { return i18n.RenderCtx(ctx, msg.M(k, p)) }
+	campaign, err := s.store.GetCampaign(ctx, campaignID)
+	if err != nil {
+		result.AddItem("delivery_check", t("precheck.label.delivery"), "failed", t("precheck.delivery_unverified"), true)
+		return
+	}
+	if s.geoIP != nil && campaign.SiteServiceID != "" {
+		if site, err := s.store.GetSiteService(ctx, campaign.SiteServiceID); err == nil {
+			geoSt := s.geoIP.Status()
+			if ap := site.Config.AccessPolicy; (len(ap.AllowRegions) > 0 || len(ap.DenyRegions) > 0) && !geoSt.Installed && len(geoSt.IntranetZones) == 0 {
+				result.AddItem("site_geoip", t("precheck.label.site_geoip"), "warning", t("precheck.site_geoip.db_missing"), false)
+			}
+		}
+	}
+	if campaign.EmailTemplateID == "" {
+		return
+	}
+	tmpl, err := s.store.GetEmailTemplate(ctx, campaign.EmailTemplateID)
+	if err != nil {
+		result.AddItem("delivery_check", t("precheck.label.delivery"), "failed", t("precheck.delivery_unverified"), true)
+		return
+	}
+	if len(tmpl.AttachmentIDs) > 0 {
+		s.precheckTemplateAttachments(ctx, tmpl, result, t, tf)
+	}
+	if strings.TrimSpace(tmpl.CodeTemplateID) != "" {
+		lbl := t("precheck.label.code_attachment")
+		if s.exeBuildSvc == nil {
+			result.AddItem("code_attachment", lbl, "failed", t("precheck.exe.no_service"), true)
+		} else {
+			checkCtx, cancel := context.WithTimeout(ctx, exeAttachmentPrecheckTimeout)
+			err := s.exeBuildSvc.CheckCampaignAttachment(checkCtx, exebuild.CampaignAttachmentRequest{
+				CodeTemplateID: tmpl.CodeTemplateID, CampaignID: campaign.ID, TargetID: "precheck", TargetLabel: "precheck@example.invalid", TrackingToken: "precheck",
+			})
+			cancel()
+			if err != nil {
+				result.AddItem("code_attachment", lbl, "failed", tf(contract.PrecheckExeFailed, msg.Params{"reason": err}), true)
+			} else {
+				result.AddItem("code_attachment", lbl, "passed", t("precheck.exe.passed"), false)
+			}
+		}
+	}
+}
+
+func (s *Service) precheckTemplateAttachments(ctx context.Context, tmpl store.EmailTemplate, result *PrecheckResult, t func(string) string, tf func(msg.Key, msg.Params) string) {
+	lbl := t("precheck.label.attachments")
+	fail := func(key msg.Key, name string) {
+		result.AddItem("attachments", lbl, "failed", tf(key, msg.Params{"name": name}), true)
+	}
+	for _, id := range tmpl.AttachmentIDs {
+		att, err := s.store.GetAttachment(ctx, id)
+		if err != nil {
+			fail(contract.PrecheckAttachmentMissing, id)
+			return
+		}
+		if !att.NeedsDiskFile() {
+			if _, err := docgen.Compile(att, nil); err != nil {
+				result.AddItem("attachments", lbl, "failed", tf(contract.PrecheckAttachmentInvalidDynamic, msg.Params{"name": att.Name, "reason": err.Error()}), true)
+				return
+			}
+			continue
+		}
+		if strings.TrimSpace(s.attachmentDir) == "" {
+			result.AddItem("attachments", lbl, "failed", t("precheck.attachments.no_dir"), true)
+			return
+		}
+		path, err := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
+		if err != nil {
+			fail(contract.PrecheckAttachmentInvalidPath, att.Name)
+			return
+		}
+		if info, err := os.Stat(path); err != nil {
+			fail(contract.PrecheckAttachmentUnreadable, att.Name)
+			return
+		} else if info.IsDir() {
+			fail(contract.PrecheckAttachmentIsDir, att.Name)
+			return
+		}
+		if att.IsDynamic() {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				fail(contract.PrecheckAttachmentUnreadable, att.Name)
+				return
+			}
+			if _, err := docgen.Compile(att, raw); err != nil {
+				result.AddItem("attachments", lbl, "failed", tf(contract.PrecheckAttachmentInvalidDynamic, msg.Params{"name": att.Name, "reason": err.Error()}), true)
+				return
+			}
+		}
+	}
+	result.AddItem("attachments", lbl, "passed", tf(contract.PrecheckAttachmentsPassed, msg.Params{"count": len(tmpl.AttachmentIDs)}), false)
+}
+
+type mxCacheEntry struct {
+	hosts []string
+	at    time.Time
+}
+
+func defaultLookupMXHosts(ctx context.Context, domain string) ([]string, error) {
+	now := time.Now()
+	mxCacheMu.RLock()
+	if entry, ok := mxCache[domain]; ok && now.Sub(entry.at) < mxCacheTTL {
+		mxCacheMu.RUnlock()
+		return entry.hosts, nil
+	}
+	mxCacheMu.RUnlock()
+	records, err := net.DefaultResolver.LookupMX(ctx, domain)
+	if err != nil || len(records) == 0 {
+		return nil, err
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].Pref < records[j].Pref })
+	hosts := make([]string, len(records))
+	for i, r := range records {
+		hosts[i] = strings.TrimSuffix(strings.ToLower(r.Host), ".")
+	}
+	mxCacheMu.Lock()
+	if len(mxCache) >= mxCacheMaxEntries {
+		for k, v := range mxCache {
+			if now.Sub(v.at) >= mxCacheTTL {
+				delete(mxCache, k)
+			}
+		}
+		if len(mxCache) >= mxCacheMaxEntries {
+			clear(mxCache)
+		}
+	}
+	mxCache[domain] = mxCacheEntry{hosts, now}
+	mxCacheMu.Unlock()
+	return hosts, nil
+}
+
+func precheckDirectMX(ctx context.Context, key string, account store.SMTPAccount, domains []string, add func(string, string, string, string, bool)) {
+	fromDomain := domainOfAddress(account.FromAddress)
+	if fromDomain == "" || len(domains) == 0 {
+		return
+	}
+	budgetCtx, cancel := context.WithTimeout(ctx, mxLookupBudget)
+	defer cancel()
+	lookup := func(domain string) ([]string, error) {
+		lctx, lcancel := context.WithTimeout(budgetCtx, mxLookupTimeout)
+		defer lcancel()
+		return lookupMXHosts(lctx, domain)
+	}
+	fromHosts, err := lookup(fromDomain)
+	if err != nil || len(fromHosts) == 0 {
+		return
+	}
+	fromSet := make(map[string]bool, len(fromHosts))
+	for _, h := range fromHosts {
+		fromSet[h] = true
+	}
+	var shared []string
+	seen := map[string]bool{}
+	for _, d := range domains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d == "" || seen[d] {
+			continue
+		}
+		if seen[d] = true; len(seen) > 25 || budgetCtx.Err() != nil {
+			break
+		}
+		if d == fromDomain {
+			shared = append(shared, d)
+			continue
+		}
+		if hosts, err := lookup(d); err == nil {
+			for _, h := range hosts {
+				if fromSet[h] {
+					shared = append(shared, d)
+					break
+				}
+			}
+		}
+	}
+	if len(shared) > 0 {
+		add(key, i18n.T(ctx, "precheck.label.direct_mx"), "warning",
+			i18n.RenderCtx(ctx, msg.M(contract.PrecheckDirectMXSharedProvider, msg.Params{"from_domain": account.FromAddress, "domains": strings.Join(shared, "、")})), false)
+	}
+}
+
+func domainOfAddress(address string) string {
+	trimmed := strings.TrimSpace(address)
+	if parsed, err := mail.ParseAddress(trimmed); err == nil && parsed.Address != "" {
+		trimmed = parsed.Address
+	}
+	if at := strings.LastIndex(trimmed, "@"); at >= 0 && at+1 < len(trimmed) {
+		return strings.ToLower(strings.TrimSpace(trimmed[at+1:]))
+	}
+	return ""
+}
+
+func templateContainsAny(tmpl store.EmailTemplate, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(tmpl.Subject, n) || strings.Contains(tmpl.HTMLBody, n) || strings.Contains(tmpl.TextBody, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultString(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}
+
+func trackingHostOf(site store.SiteService) string {
+	if base := strings.TrimSpace(site.PublicURL); base != "" {
+		if u, err := url.Parse(base); err == nil && u.Host != "" {
+			return u.Hostname()
+		}
+		return ""
+	}
+	if len(site.Hostnames) > 0 {
+		return strings.ToLower(strings.TrimSpace(site.Hostnames[0]))
+	}
+	return strings.TrimSpace(site.BindAddr)
+}
+
+func hostLooksPublic(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+	}
+	if !strings.Contains(host, ".") {
+		return false
+	}
+	for _, suffix := range []string{".local", ".internal", ".intranet", ".lan", ".home", ".corp", ".test", ".localdomain", ".invalid"} {
+		if strings.HasSuffix(host, suffix) {
+			return false
+		}
+	}
+	return true
+}

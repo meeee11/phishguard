@@ -1,0 +1,20 @@
+{
+  "id": "demo-scenario-http-decision",
+  "order": 70,
+  "name": {
+    "zh": "HTTP 实时校验演示场景",
+    "en": "HTTP Decision Pipeline Demo Scenario"
+  },
+  "description": {
+    "zh": "独立场景测试样板：演示动作链中的 decision_http 实时外调接口校验，并按返回结果分流至成功页或页内错误重试。",
+    "en": "Standalone demo scenario showcasing pipeline decision_http calls with conditional branching between success landing and inline retry."
+  },
+  "category": "workflow",
+  "channel": "link",
+  "difficulty": "hard",
+  "accent_color": "#7c3aed",
+  "tags": ["demo", "standalone", "decision-http", "pipeline"],
+  "highlights": ["decision_http", "decision_hosts", "allow_retry"],
+  "has_email": false,
+  "has_scenario": true
+}

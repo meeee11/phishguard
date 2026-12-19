@@ -1,0 +1,135 @@
+package campaign
+
+import (
+	"archive/zip"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"fishtool/internal/doctime"
+	domaincampaign "fishtool/internal/domain/campaign"
+	domainexetools "fishtool/internal/domain/exetools"
+	"fishtool/internal/store"
+	"fishtool/internal/store/sqlite"
+	"fishtool/pkg/i18n"
+)
+
+func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
+	ctx := context.Background()
+	_ = i18n.Load()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := sqlite.New(db)
+
+	root := t.TempDir()
+	archiveDir, evidenceDir := filepath.Join(root, "archives"), filepath.Join(root, "evidence")
+	svc := New(st, nil, nil, nil)
+	svc.SetArchiveDirs(archiveDir, evidenceDir)
+
+	live, err := st.CreateCampaign(ctx, store.Campaign{Name: "Live", Status: string(domaincampaign.StatusRunning)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ArchiveCampaign(ctx, live.ID, "tester"); !errors.Is(err, store.ErrCampaignNotArchivable) {
+		t.Fatalf("live archive err = %v, want ErrCampaignNotArchivable", err)
+	}
+
+	c, err := st.CreateCampaign(ctx, store.Campaign{Name: "Q3 演练", OrgName: "Acme", Status: string(domaincampaign.StatusCompleted)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddTargets(ctx, c.ID, []string{"victim@example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	targets, _, _ := st.ListTargets(ctx, c.ID, 0, 0)
+	for _, ev := range []string{"email_opened", "link_clicked", "form_submitted"} {
+		if err := st.WriteCampaignEvent(ctx, sqlite.CampaignEvent{CampaignID: c.ID, TargetID: targets[0].ID, EventType: ev}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const payloadID = "payload-evidence-1"
+	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: payloadID, Result: "success"}); err != nil {
+		t.Fatal(err)
+	}
+	now := doctime.Now()
+	if err := st.CreateDistributionTokens(ctx, []store.TrackingToken{{
+		CampaignID: c.ID, TargetID: targets[0].ID, TokenHash: "hash-1", TokenType: "click",
+		Status: "active", CreatedAt: now, ExpiresAt: doctime.New(now.AddDate(0, 0, 1)),
+	}}, false); err != nil {
+		t.Fatal(err)
+	}
+	evFile := filepath.Join(evidenceDir, "screenshots", payloadID, "shot.png")
+	if err := os.MkdirAll(filepath.Dir(evFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(evFile, []byte("png-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := svc.ArchiveCampaign(ctx, c.ID, "tester")
+	if err != nil || !info.ArchivedAt.Valid() || info.Size <= 0 || info.Counts["campaign_events"] != 3 || info.Counts["pruned_campaign_events"] != 3 {
+		t.Fatalf("archive failed: info=%+v err=%v", info, err)
+	}
+	zipPath, name, size, err := svc.ArchiveFilePath(ctx, c.ID)
+	if err != nil || size != info.Size || !strings.HasSuffix(name, ".zip") {
+		t.Fatalf("ArchiveFilePath = (%q,%q,%d,%v)", zipPath, name, size, err)
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]bool{}
+	for _, f := range zr.File {
+		entries[f.Name] = true
+	}
+	_ = zr.Close()
+	for _, want := range []string{"manifest.json", "campaign.json", "README.txt", "exports/campaign_events.csv", "files/evidence/screenshots/payload-evidence-1/shot.png"} {
+		if !entries[want] {
+			t.Fatalf("archive missing %s", want)
+		}
+	}
+	if _, total, _ := st.ListCampaignEvents(ctx, c.ID, 1, 100); total != 0 {
+		t.Fatalf("events after prune = %d, want 0", total)
+	}
+	if _, err := os.Stat(evFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("evidence file survived prune: %v", err)
+	}
+
+	// Copy ZIP before server-copy restore, then verify upload restore & mismatch guard.
+	uploadCopy := filepath.Join(t.TempDir(), "upload.zip")
+	rawZip, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uploadCopy, rawZip, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	other, _ := st.CreateCampaign(ctx, store.Campaign{Name: "Other", Status: string(domaincampaign.StatusCompleted)})
+	if _, err := svc.ArchiveCampaign(ctx, other.ID, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RestoreCampaign(ctx, other.ID, uploadCopy); err == nil {
+		t.Fatal("expected RestoreCampaign to reject archive belonging to another campaign")
+	}
+
+	restored, err := svc.RestoreCampaign(ctx, c.ID, "")
+	if err != nil || restored.ArchivedAt.Valid() {
+		t.Fatalf("restore failed: archived=%v err=%v", restored.ArchivedAt.Valid(), err)
+	}
+	if _, total, _ := st.ListCampaignEvents(ctx, c.ID, 1, 100); total != 3 {
+		t.Fatalf("events after restore = %d, want 3", total)
+	}
+	if got, err := os.ReadFile(evFile); err != nil || string(got) != "png-bytes" {
+		t.Fatalf("evidence after restore = %q (%v)", got, err)
+	}
+	if err := verifyArchiveFiles(&zip.Reader{}, archiveManifest{Files: []archiveManifestFile{{Path: "bomb", Size: maxArchiveEntryBytes + 1}}}); err == nil {
+		t.Fatal("expected oversized archive entry rejection")
+	}
+}

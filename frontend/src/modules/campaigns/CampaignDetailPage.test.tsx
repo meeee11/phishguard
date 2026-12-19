@@ -1,0 +1,141 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Campaign } from '@/api/generated';
+import { renderWithProviders } from '@/test/renderWithProviders';
+import { CampaignDetailPage } from './CampaignDetailPage';
+
+vi.mock('@/api/campaigns', () => ({
+  getCampaign: vi.fn(), getCampaignFunnel: vi.fn(), getCampaignPrecheck: vi.fn(), getCampaignStats: vi.fn(),
+  getCampaignOrgUnitStats: vi.fn(), getCampaignLinkStats: vi.fn(), getFormSubmissions: vi.fn(),
+  getFlowFunnel: vi.fn(), getFlowBranches: vi.fn(), getFlowStatusByTarget: vi.fn(),
+  getTargetEvents: vi.fn(), listCampaignTargets: vi.fn(), listTargetLinks: vi.fn(),
+  getAttachmentDistStatus: vi.fn(), addCampaignTargets: vi.fn(), archiveCampaign: vi.fn(),
+  batchRemoveCampaignTargets: vi.fn(), cloneCampaign: vi.fn(), deleteCampaign: vi.fn(),
+  downloadCampaignArchiveZip: vi.fn(), downloadCampaignBundle: vi.fn(), downloadCampaignReportDocx: vi.fn(),
+  downloadCampaignReportHtml: vi.fn(), downloadCampaignReportJson: vi.fn(),
+  downloadCampaignReportPdf: vi.fn(), downloadTargetAttachment: vi.fn(),
+  exportTargetAttachmentsZip: vi.fn(), generateTargetLinks: vi.fn(),
+  getCampaignDeletionImpact: vi.fn(), removeCampaignTarget: vi.fn(),
+  resendTargetEmail: vi.fn(), restoreCampaign: vi.fn(), revokeTargetLinks: vi.fn(),
+  setCampaignLifecycle: vi.fn(),
+  campaignUrls: { reportSvg: () => '/api/campaigns/cmp-1/report.svg', reportHtmlPreview: () => '/api/campaigns/cmp-1/report?format=html&inline=1' },
+  campaignDownloads: { statsCsv: vi.fn(), eventsCsv: vi.fn(), logsCsv: vi.fn(), formSubmissionsCsv: vi.fn(), linksCsv: vi.fn(), targetEventsCsv: vi.fn() },
+}));
+vi.mock('@/api/infra', () => ({ getSite: vi.fn() }));
+vi.mock('@/api/audience', () => ({ getRoster: vi.fn(), listOrgUnits: vi.fn(), listPeople: vi.fn(), listRosters: vi.fn(), resolvePeopleByAddresses: vi.fn() }));
+vi.mock('@/lib/sse', () => ({ campaignTopic: (id: string) => `campaign:${id}`, siteTopic: (id: string) => `site:${id}`, useLiveInvalidation: vi.fn(() => true) }));
+vi.mock('./CampaignDeliveryTab', () => ({ CampaignDeliveryTab: () => <div data-testid="delivery-tab" /> }));
+
+import {
+  downloadCampaignReportDocx, getCampaign, getCampaignFunnel, getCampaignLinkStats,
+  getCampaignOrgUnitStats, getCampaignPrecheck, getCampaignStats, getFlowBranches, getFlowFunnel,
+  getFormSubmissions, listCampaignTargets, restoreCampaign,
+} from '@/api/campaigns';
+import { getSite } from '@/api/infra';
+
+const makeCampaign = (over: Partial<Campaign> = {}): Campaign => ({
+  id: 'cmp-1', name: 'Q4 Security Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
+  smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
+  notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
+  send_per_email_interval_seconds: 2, send_per_email_interval_max_seconds: 5, batch_schedule: '',
+  starts_at: 0, scheduled_at: 0, ends_at: 0, schedule_version: 1,
+  created_at: 1700000000000, updated_at: 1700000000000, archived_at: 0, archive_size: 0, target_count: 10,
+  ...over,
+});
+
+describe('CampaignDetailPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getCampaign).mockResolvedValue(makeCampaign());
+    vi.mocked(getCampaignFunnel).mockResolvedValue({
+      target_total: 10, pending: 0, sent: 10, failed: 0, opened: 6, clicked: 4, qr_scanned: 0,
+      interacted: 3, downloaded: 2, submitted: 2, delivery_rate: 100, open_rate: 60, click_rate: 40, download_rate: 20, submit_rate: 20,
+    });
+    vi.mocked(getCampaignPrecheck).mockResolvedValue({
+      ready: true, blockers: 0, warnings: 0,
+      items: [
+        { key: 'smtp', label: 'SMTP', status: 'passed', message: 'ok', blocking: false, owner: 'smtp' },
+        { key: 'targets', label: 'Targets', status: 'passed', message: '10 targets', blocking: false, owner: 'targets' },
+        { key: 'site', label: 'Site', status: 'passed', message: 'running', blocking: false, owner: 'sites' },
+        { key: 'scenario', label: 'Scenario', status: 'passed', message: 'bound', blocking: false, owner: 'sites' },
+        { key: 'email_template', label: 'Template', status: 'passed', message: 'ok', blocking: false, owner: 'templates' },
+      ],
+    });
+    vi.mocked(getSite).mockResolvedValue({
+      id: 'site-1', name: 'SSO Portal', bind_addr: '0.0.0.0', port: 8080, serving_mode: 'port', scheme: 'http',
+      hostnames: [], scenario_id: 'sc-1', scenario_name: 'Corp SSO Flow', track_behaviors: '', public_url: 'https://sso.example.test',
+      favicon_asset_id: '', status: 'running', requests: 12, submissions: 2, created_at: 1700000000000, updated_at: 1700000000000,
+    });
+    vi.mocked(getCampaignStats).mockResolvedValue({ data: [], total: 0, page: 1, page_size: 20 });
+    vi.mocked(getCampaignOrgUnitStats).mockResolvedValue({ departments: [] });
+    vi.mocked(getCampaignLinkStats).mockResolvedValue({
+      items: [{ event_type: 'file_downloaded', link_kind: 'download', label: 'Security Handbook PDF', href: '/assets/handbook.pdf', page_path: '/portal', goal: true, unique_targets: 2, click_count: 3, last_clicked_at: 1700000000000 }],
+      summary: { total_clicks: 3, link_clicks: 0, download_clicks: 3, goal_clicks: 3, distinct_links: 1, downloaded_count: 2 },
+    });
+    vi.mocked(getFormSubmissions).mockResolvedValue({ submissions: [], total: 0, page: 1, page_size: 15, field_keys: [] });
+    vi.mocked(getFlowFunnel).mockResolvedValue([{ page_path: '/login', page_title: 'SSO Login', visits: 10, submissions: 5 }]);
+    vi.mocked(getFlowBranches).mockResolvedValue([{ from_page: '/login', to_page: '/mfa', count: 5 }]);
+    vi.mocked(listCampaignTargets).mockResolvedValue({ data: [], total: 0, page: 1, page_size: 20 });
+  });
+
+  it('renders live tabs, flow/hotspot analytics, and drills hotspot clicks into activity records', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1'], routePath: '/campaigns/:id' });
+
+    expect(await screen.findByText('Q4 Security Drill')).toBeInTheDocument();
+    expect(await screen.findByText('5 节点链路健康拓扑')).toBeInTheDocument();
+    expect(screen.getByText('全链路就绪')).toBeInTheDocument();
+    expect(screen.getByText('Corp SSO Flow')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '数据概览' })).toHaveAttribute('data-state', 'active');
+    expect(screen.getByRole('tab', { name: '投递控制' })).toBeInTheDocument();
+    expect(await screen.findByText('SSO Login', undefined, { timeout: 5000 })).toBeInTheDocument();
+
+    const hotspotBtn = await screen.findByRole('button', { name: /Security Handbook PDF/ });
+    await user.click(hotspotBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '行为明细' })).toHaveAttribute('data-state', 'active');
+      expect(getCampaignStats).toHaveBeenCalledWith('cmp-1', 1, 20, '', 'downloaded');
+    }, { timeout: 5000 });
+  });
+
+  it('counts deduplicated emails live inside Add Targets modal and supports report preview & DOCX export', async () => {
+    const user = userEvent.setup();
+    vi.mocked(downloadCampaignReportDocx).mockResolvedValue({ blob: new Blob(['PK']), filename: 'report.docx' });
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1?tab=targets'], routePath: '/campaigns/:id' });
+
+    await user.click(await screen.findByRole('button', { name: '添加目标' }));
+    await user.type(screen.getByRole('textbox'), 'alice@example.com\nbob@example.com\nalice@example.com');
+    expect(screen.getByText('已识别 2 个去重邮箱')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    await user.click(await screen.findByRole('button', { name: '放弃修改' }));
+
+    await user.click(screen.getByRole('button', { name: '报告与导出' }));
+    await user.click(await screen.findByRole('menuitem', { name: '预览报告' }));
+    await user.click(await screen.findByRole('radio', { name: 'HTML 交互预览' }));
+    expect(document.querySelector('iframe')?.getAttribute('src')).toContain('format=html&inline=1');
+    await user.click(screen.getByRole('button', { name: '导出 Word 报告' }));
+    expect(downloadCampaignReportDocx).toHaveBeenCalledWith('cmp-1');
+  });
+
+  it('renders archive panel for archived campaigns and confirms ZIP upload restore', async () => {
+    const user = userEvent.setup();
+    vi.mocked(getCampaign).mockResolvedValue(makeCampaign({
+      status: 'completed', archived_at: 1700500000000, archive_size: 2 * 1024 * 1024, target_count: 120,
+      archive_summary: JSON.stringify({ campaign_targets: 120, campaign_events: 45, campaign_events_archive: 30, report: 1 }),
+    }));
+    vi.mocked(restoreCampaign).mockResolvedValue(makeCampaign({ status: 'completed', target_count: 120 }));
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1'], routePath: '/campaigns/:id' });
+
+    expect(await screen.findByText('冷存储归档快照')).toBeInTheDocument();
+    expect(screen.getByText('75')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '数据概览' })).not.toBeInTheDocument();
+
+    const zipFile = new File(['PK-bytes'], 'backup.zip', { type: 'application/zip' });
+    await user.upload(screen.getByLabelText('选择 ZIP 并恢复'), zipFile);
+    expect(await screen.findByText('确认上传归档包恢复')).toBeInTheDocument();
+    const btns = screen.getAllByRole('button', { name: '从归档恢复' });
+    await user.click(btns[btns.length - 1]!);
+    expect(restoreCampaign).toHaveBeenCalledWith('cmp-1', zipFile);
+  });
+});
