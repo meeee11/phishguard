@@ -27,6 +27,7 @@ import (
 	"fishtool/internal/logutil"
 	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
+	"fishtool/internal/updater"
 	"fishtool/internal/util"
 	"fishtool/internal/version"
 	"fishtool/pkg/i18n"
@@ -124,11 +125,16 @@ func main() {
 	trustedProxies := flag.String("trusted-proxies", "", "comma-separated IPs/CIDRs of trusted reverse proxies")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate (PEM) for the admin listener")
 	tlsKey := flag.String("tls-key", "", "TLS private key (PEM) for the admin listener")
+	waitPID := flag.Int("wait-pid", 0, "wait for parent PID to exit before starting (used during self-update)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version.Get().CLIString())
 		return
 	}
+	if *waitPID > 0 {
+		updater.WaitForProcessExit(*waitPID, 15*time.Second)
+	}
+	updater.CleanupStaleFiles()
 
 	mustStd := func(label string, err error) {
 		if err != nil {
@@ -196,6 +202,13 @@ func main() {
 	server.SetDev(*dev)
 	server.SetDataDir(*dataDir)
 	server.SetListenAddr(*addr)
+	restartCh := make(chan string, 1)
+	server.SetRestartCallback(func(exe string) {
+		select {
+		case restartCh <- exe:
+		default:
+		}
+	})
 	if err := server.RestoreBeaconListeners(context.Background()); err != nil {
 		logger.Warnf("restore beacon listeners: %v", err)
 	}
@@ -237,6 +250,7 @@ func main() {
 	}()
 
 	var serveErr error
+	var restartExe string
 waitLoop:
 	for {
 		select {
@@ -245,6 +259,10 @@ waitLoop:
 				serveErr = err
 				logger.Errorf("server error: %v", err)
 			}
+			break waitLoop
+		case exe := <-restartCh:
+			restartExe = exe
+			logger.Infof("self-update restart triggered for %s", exe)
 			break waitLoop
 		case <-enterPressed:
 			logger.Infof("console hidden by user request; service keeps running")
@@ -268,6 +286,13 @@ waitLoop:
 	)
 	if err := graceful.Close(30*time.Second, closers...); err != nil {
 		logger.Errorf("graceful shutdown: %v", err)
+	}
+	if restartExe != "" && strings.TrimSpace(os.Getenv("FISHTOOL_EXTERNAL_SUPERVISOR")) == "" {
+		if err := updater.SpawnReplacement(restartExe, os.Args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "self-update: failed to spawn %s: %v\n", restartExe, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if serveErr != nil {
 		os.Exit(1)

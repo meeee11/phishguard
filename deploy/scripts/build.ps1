@@ -2,6 +2,10 @@
     [string]$Output,
     [string]$TargetOS = "",
     [string]$TargetArch = "",
+    [string]$UpdatePubKey = "",
+    [string]$UpdatePrivKey = "",
+    [string]$ReleaseNotes = "",
+    [switch]$PackageUpdate,
     [switch]$SkipFrontend,
     [switch]$SkipFormat
 )
@@ -105,6 +109,16 @@ if (-not [string]::IsNullOrWhiteSpace($gitCommit)) {
 if (-not [string]::IsNullOrWhiteSpace($gitDirty)) {
     $ldflags += " -X fishtool/internal/version.Dirty=$gitDirty"
 }
+$resolvedUpdatePubKey = $UpdatePubKey.Trim()
+if ([string]::IsNullOrWhiteSpace($resolvedUpdatePubKey) -and -not [string]::IsNullOrWhiteSpace($env:FISHTOOL_UPDATE_PUBKEY)) {
+    $resolvedUpdatePubKey = $env:FISHTOOL_UPDATE_PUBKEY.Trim()
+}
+if (-not [string]::IsNullOrWhiteSpace($resolvedUpdatePubKey)) {
+    if (Test-Path $resolvedUpdatePubKey) {
+        $resolvedUpdatePubKey = (Get-Content -Raw -Path $resolvedUpdatePubKey).Trim()
+    }
+    $ldflags += " -X fishtool/internal/updater.PublicKeyBase64=$resolvedUpdatePubKey"
+}
 
 # go build must run from inside the backend module
 # -trimpath keeps the builder's absolute paths (and its OS username) out of the
@@ -141,6 +155,32 @@ if ($TargetOS -eq "windows") {
 }
 
 Write-Host "Built $Output"
+
+if ($PackageUpdate -or -not [string]::IsNullOrWhiteSpace($UpdatePrivKey)) {
+    $privArg = $UpdatePrivKey.Trim()
+    if ([string]::IsNullOrWhiteSpace($privArg) -and -not [string]::IsNullOrWhiteSpace($env:FISHTOOL_UPDATE_PRIVKEY)) {
+        $privArg = $env:FISHTOOL_UPDATE_PRIVKEY.Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($privArg)) {
+        throw "PackageUpdate requested but neither -UpdatePrivKey nor FISHTOOL_UPDATE_PRIVKEY is set"
+    }
+    $pkgOut = Join-Path (Split-Path -Parent $Output) "fishtool-$appVersion-$TargetOS-$TargetArch.pgupdate"
+    Push-Location (Join-Path $repoRoot "backend")
+    try {
+        Remove-Item Env:GOOS -ErrorAction SilentlyContinue
+        Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
+        $packArgs = @("run", "./cmd/packupdate", "-binary", $Output, "-version", $appVersion, "-os", $TargetOS, "-arch", $TargetArch, "-priv-key", $privArg, "-out", $pkgOut)
+        if (-not [string]::IsNullOrWhiteSpace($gitCommit)) { $packArgs += @("-commit", $gitCommit) }
+        if (-not [string]::IsNullOrWhiteSpace($ReleaseNotes)) { $packArgs += @("-notes", $ReleaseNotes) }
+        & go @packArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "packupdate failed with exit code $LASTEXITCODE"
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
 
 # Ship the docs next to the binary: docs/ is the single directory an external
 # model is pointed at (README entry + MCP reference + agent setup playbook), so

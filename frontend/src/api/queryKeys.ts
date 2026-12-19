@@ -202,6 +202,7 @@ export const queryKeys = {
     mingw: ['settings', 'mingw'] as const,
     mcp: ['settings', 'mcp'] as const,
     geoip: ['settings', 'geoip'] as const,
+    update: ['settings', 'update'] as const,
   },
   llmConfigs: {
     all: ['llm-configs'] as const,

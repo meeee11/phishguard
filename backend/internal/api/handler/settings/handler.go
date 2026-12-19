@@ -31,6 +31,7 @@ import (
 	beaconservice "fishtool/internal/service/beacon"
 	"fishtool/internal/service/notification"
 	"fishtool/internal/store"
+	"fishtool/internal/updater"
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
@@ -64,6 +65,8 @@ type Handler struct {
 	guard                             *guard.Guard
 	secret                            *shared.SecretService
 	geoip                             *geoip.Service
+	updater                           *updater.Service
+	verifyPassword                    func(r *http.Request, password string) (string, bool)
 	vhostPorts                        VhostPortRunner
 	adminListenAddr                   string
 }

@@ -38,6 +38,7 @@ import (
 	"fishtool/internal/api/middleware"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/attachmentfile"
+	internalauth "fishtool/internal/auth"
 	"fishtool/internal/crypto"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/frontend"
@@ -66,6 +67,7 @@ import (
 	_ "fishtool/internal/service/postprocess/templates"
 	"fishtool/internal/service/sitehost"
 	"fishtool/internal/store"
+	"fishtool/internal/updater"
 )
 
 // serverHandlers groups HTTP handler instances mounted by Server.
@@ -108,6 +110,7 @@ type serverServices struct {
 	beaconService *beaconservice.Service
 	ingressGuard  *guard.Guard
 	geoipSvc      *geoip.Service
+	updaterSvc    *updater.Service
 	cfTunnel      *cftunnel.Manager
 	exeToolsSvc   *exetoolsservice.Service
 	exeBuildSvc   *exebuild.Service
@@ -377,6 +380,34 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 			AuditLogsDeleted: res.AuditLogsDeleted, VisitLogsDeleted: res.VisitLogsDeleted, EventsArchived: res.EventsArchived,
 		}
 	})
+	s.updaterSvc = updater.NewService(dataDir)
+	s.updaterSvc.SetRuntimeProbe(func(ctx context.Context) (int, int, int) {
+		runningCampaigns := 0
+		if st != nil {
+			if counts, err := st.CountCampaignsByStatus(ctx); err == nil {
+				runningCampaigns = counts["running"]
+			}
+		}
+		return runningCampaigns, s.siteRunner.RunningCount(), s.beaconService.RunningCount()
+	})
+	if st != nil {
+		s.updaterSvc.SetBackupDB(st.BackupTo)
+	}
+	s.settingsHandler.SetUpdater(s.updaterSvc)
+	s.settingsHandler.SetPasswordVerifier(func(r *http.Request, password string) (string, bool) {
+		if s.authHandler == nil || st == nil {
+			return "", false
+		}
+		u, ok := s.authHandler.CurrentUser(r)
+		if !ok {
+			return "", false
+		}
+		fresh, err := st.GetUserByID(r.Context(), u.ID)
+		if err != nil {
+			return "", false
+		}
+		return fresh.Username, internalauth.VerifyPassword(password, fresh.PasswordHash)
+	})
 }
 
 func (s *Server) makeAttachmentResolver(st store.Store, dir string) func(string) ([]byte, string, error) {
@@ -429,6 +460,9 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 		}
 		if raw, ok, err := st.GetSystemSetting(ctx, settings.GeoIPIntranetZonesSettingKey); err == nil && ok {
 			s.settingsHandler.LoadGeoIPIntranetZones(raw)
+		}
+		if raw, ok, err := st.GetSystemSetting(ctx, settings.SystemUpdateSettingKey); err == nil && ok {
+			s.settingsHandler.LoadSystemUpdateConfig(raw)
 		}
 	}
 	s.settingsHandler.SetOnGeoIPChanged(s.campaignHandler.InvalidateAllWarRooms)
@@ -492,7 +526,7 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
-		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" || p == ap+"/api/exetools/generate-exe" || p == ap+"/api/campaigns/bundle/import" ||
+		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" || p == ap+"/api/settings/update/stage" || p == ap+"/api/exetools/generate-exe" || p == ap+"/api/campaigns/bundle/import" ||
 			(strings.HasPrefix(p, prefix) && strings.HasSuffix(p, "/restore")))
 	}
 }
@@ -505,6 +539,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			switch p {
 			case ap + "/api/settings/db/backup", ap + "/api/settings/db/vacuum",
 				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload",
+				ap + "/api/settings/update/stage", ap + "/api/settings/update/apply", ap + "/api/settings/update/check",
 				ap + "/api/exetools/generate-exe", ap + "/api/exetools/generate-code":
 				return true
 			}
@@ -518,6 +553,12 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 }
 
 func (s *Server) SetDev(v bool) { s.mu.Lock(); s.dev = v; s.mu.Unlock() }
+
+func (s *Server) SetRestartCallback(fn func(newExePath string)) {
+	if s != nil && s.updaterSvc != nil {
+		s.updaterSvc.SetRestartCallback(fn)
+	}
+}
 
 func (s *Server) SetGuardMaxBuckets(n int) {
 	if s != nil && s.ingressGuard != nil {
@@ -548,6 +589,7 @@ func (s *Server) SetDataDir(dir string) {
 	})
 	runIf(s.siteHandler != nil, func() { s.siteHandler.SetAssetsDir(filepath.Join(dir, "site_assets")) })
 	runIf(s.geoipSvc != nil, func() { s.geoipSvc.SetDir(filepath.Join(dir, "geoip")) })
+	runIf(s.updaterSvc != nil, func() { s.updaterSvc.SetDataDir(dir) })
 	runIf(s.cfTunnel != nil, func() { s.cfTunnel.SetDir(filepath.Join(dir, "tools")) })
 	s.SetAttachmentDir(filepath.Join(dir, "attachments"))
 	s.SetEvidenceDir(filepath.Join(dir, "evidence"))

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, Bell, ChevronDown, ChevronRight, Globe, KeyRound, ListFilter, Server, Shield, Sparkles, Wrench } from 'lucide-react';
+import { Activity, ArrowUpCircle, Bell, ChevronDown, ChevronRight, Globe, KeyRound, ListFilter, Server, Shield, Sparkles, Wrench } from 'lucide-react';
 import { PageContainer, PageHeader, Skeleton } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -8,6 +8,7 @@ import { cn } from '@/lib/cn';
 const OpsSection = lazy(() => import('./OpsHealthSection').then(m => ({ default: m.OpsSection })));
 const HealthSection = lazy(() => import('./OpsHealthSection').then(m => ({ default: m.HealthSection })));
 const ToolchainSection = lazy(() => import('./IntegrationsSection').then(m => ({ default: m.ToolchainSection })));
+const SystemUpdateSection = lazy(() => import('./SystemUpdateSection').then(m => ({ default: m.SystemUpdateSection })));
 const SecuritySection = lazy(() => import('./SecuritySection').then(m => ({ default: m.SecuritySection })));
 const FilteringSection = lazy(() => import('./FilteringSection').then(m => ({ default: m.FilteringSection })));
 const NetworkGeoipSection = lazy(() => import('./NetworkGeoipSection').then(m => ({ default: m.NetworkGeoipSection })));
@@ -15,7 +16,7 @@ const NotificationsFeishuSection = lazy(() => import('./IntegrationsSection').th
 const LlmSection = lazy(() => import('./LlmSection').then(m => ({ default: m.LlmSection })));
 const McpSection = lazy(() => import('./McpSection').then(m => ({ default: m.McpSection })));
 
-type SectionId = 'ops' | 'health' | 'toolchain' | 'security' | 'filtering' | 'network' | 'notifications' | 'llm' | 'mcp';
+type SectionId = 'ops' | 'health' | 'toolchain' | 'update' | 'security' | 'filtering' | 'network' | 'notifications' | 'llm' | 'mcp';
 type SectionTuple = readonly [SectionId, TranslationKey, TranslationKey, typeof Server];
 
 const SECTION_GROUPS: ReadonlyArray<{ id: string; labelKey: TranslationKey; items: ReadonlyArray<SectionTuple> }> = [
@@ -23,6 +24,7 @@ const SECTION_GROUPS: ReadonlyArray<{ id: string; labelKey: TranslationKey; item
     ['ops', 'settings.tab.ops', 'settings.sectionDesc.ops', Server],
     ['health', 'settings.tab.health', 'settings.sectionDesc.health', Activity],
     ['toolchain', 'settings.tab.toolchain', 'settings.sectionDesc.toolchain', Wrench],
+    ['update', 'settings.tab.update', 'settings.sectionDesc.update', ArrowUpCircle],
   ] },
   { id: 'security', labelKey: 'settings.group.security', items: [
     ['security', 'settings.tab.guard', 'settings.sectionDesc.security', Shield],
@@ -120,6 +122,7 @@ export function SettingsPage() {
             {active === 'ops' && <OpsSection />}
             {active === 'health' && <HealthSection />}
             {active === 'toolchain' && <ToolchainSection />}
+            {active === 'update' && <SystemUpdateSection />}
             {active === 'security' && <SecuritySection />}
             {active === 'filtering' && <FilteringSection />}
             {active === 'network' && <NetworkGeoipSection />}

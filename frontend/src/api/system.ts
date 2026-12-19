@@ -214,3 +214,113 @@ export const removeGeoipDatabase = (target: 'all' | 'v4' | 'v6' = 'all') =>
   apiRequest<GeoIPStatus>('settingsGeoipDelete', { query: { target } });
 export const lookupGeoip = (ip: string) =>
   apiRequest<{ ip: string; installed: boolean; location: GeoIPLocation }>('settingsGeoipLookup', { query: { ip } });
+
+export interface SystemUpdateManifest {
+  schema: number;
+  version: string;
+  os: string;
+  arch: string;
+  binary_name?: string;
+  binary_size: number;
+  binary_sha256: string;
+  min_version?: string;
+  built_at?: string;
+  commit?: string;
+  notes?: string;
+}
+
+export interface SystemUpdatePreflight {
+  running_campaigns: number;
+  running_sites: number;
+  running_listeners: number;
+  disk_available_bytes: number;
+  executable_writable: boolean;
+}
+
+export interface SystemUpdateStaged {
+  stage_id: string;
+  filename: string;
+  uploaded_at: string;
+  expires_at: string;
+  manifest: SystemUpdateManifest;
+  version_relation: 'upgrade' | 'same' | 'downgrade';
+  signature_valid: boolean;
+  checksum_valid: boolean;
+  probe_output: string;
+  preflight: SystemUpdatePreflight;
+}
+
+export interface SystemUpdateBackup {
+  name: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface SystemUpdateRecord {
+  from_version: string;
+  to_version: string;
+  applied_at: string;
+  backup_file?: string;
+  actor?: string;
+}
+
+export interface SystemUpdateStatus {
+  current: {
+    version: string;
+    commit?: string;
+    short_commit?: string;
+    build_time?: string;
+    dirty?: boolean;
+    go_version: string;
+    os: string;
+    arch: string;
+  };
+  started_at: string;
+  executable_path?: string;
+  can_self_update: boolean;
+  disabled_reason?: string;
+  public_key_configured: boolean;
+  public_key_source: 'embedded' | 'env' | 'setting' | 'none';
+  public_key_fingerprint?: string;
+  public_key_editable: boolean;
+  public_key?: string;
+  manifest_url?: string;
+  staged?: SystemUpdateStaged | null;
+  backups: SystemUpdateBackup[];
+  last_update?: SystemUpdateRecord | null;
+}
+
+export interface SystemUpdateOnlineCheck {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  version_relation: 'upgrade' | 'same' | 'downgrade';
+  signature_valid: boolean;
+  manifest: SystemUpdateManifest;
+  download_url?: string;
+  checked_at: string;
+}
+
+export interface SystemUpdateApplyResult {
+  accepted: boolean;
+  from_version: string;
+  to_version: string;
+  backup_file?: string;
+  restarting: boolean;
+  record: SystemUpdateRecord;
+}
+
+export const getSystemUpdateStatus = apiCall<SystemUpdateStatus>('settingsUpdateStatus');
+export const saveSystemUpdateConfig = (body: { public_key: string; manifest_url: string }) =>
+  apiRequest<SystemUpdateStatus>('settingsUpdateConfigPut', { body });
+export const checkSystemUpdateOnline = (manifestUrl = '') =>
+  apiRequest<SystemUpdateOnlineCheck>('settingsUpdateCheck', {
+    body: manifestUrl ? { manifest_url: manifestUrl } : {},
+    timeoutMs: 30_000,
+  });
+export const stageSystemUpdatePackage = (file: File) =>
+  apiRequest<SystemUpdateStaged>('settingsUpdateStage', { formData: fileFormData(file), timeoutMs: 300_000 });
+export const discardSystemUpdateStage = () =>
+  apiRequest<ActionOKResponse>('settingsUpdateStageDiscard');
+export const applySystemUpdate = (body: { stage_id: string; current_password: string; allow_downgrade?: boolean }) =>
+  apiRequest<SystemUpdateApplyResult>('settingsUpdateApply', { body, timeoutMs: 120_000 });

@@ -100,7 +100,7 @@ describe('Settings overview', () => {
     const picker = screen.getByRole('combobox', { name: '选择设置项' });
     expect(picker).toHaveValue('ops');
     expect(within(picker).getAllByRole('group')).toHaveLength(3);
-    expect(within(picker).getAllByRole('option')).toHaveLength(9);
+    expect(within(picker).getAllByRole('option')).toHaveLength(10);
     fireEvent.change(picker, { target: { value: 'health' } });
     expect(await screen.findByRole('region', { name: '健康与指标' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '健康与指标', current: 'page' })).toBeInTheDocument();
