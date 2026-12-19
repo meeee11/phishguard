@@ -1,22 +1,20 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Download, Eye, Layers, Mail, Package, Pencil, Plus, Trash2, Upload, Workflow } from 'lucide-react';
+import { Layers, Mail, Package, Plus, Upload, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload } from '@/api/client';
 import { cloneDrillKit, deleteDrillKit, exportDrillKit, importDrillKit, listDrillKits, type DrillKit } from '@/api/kits';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Alert, Badge, Button, EmptyState, PageContainer, PageHeader, SearchInput,
+  Alert, Button, EmptyState, PageContainer, PageHeader, SearchInput,
   Segmented, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
-import {
-  KIT_CHANNELS, kitCategoryLabelKey, kitChannelLabelKey,
-  kitDifficultyLabelKey, kitKindLabelKey, kitKindTone,
-} from './kitMeta';
+import { KitCard } from './KitCard';
+import { KIT_CHANNELS, kitChannelLabelKey } from './kitMeta';
 
 const KitEditorModal = lazy(() => import('./KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 const KitPreviewModal = lazy(() => import('./KitPreviewModal').then(m => ({ default: m.KitPreviewModal })));
@@ -173,61 +171,15 @@ export function KitsPage() {
       ) : (
         <div className="grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
           {items.map(item => (
-            <div key={item.id} className="group flex flex-col justify-between overflow-hidden rounded-xl border border-border bg-surface shadow-card transition-[border-color,box-shadow] duration-150 hover:border-border-strong hover:shadow-card-hover">
-              <div className="h-1 w-full" style={{ backgroundColor: item.accent_color }} />
-              <div className="flex flex-1 flex-col gap-3 p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge size="sm" tone={kitKindTone(item.kind)}>{t(kitKindLabelKey(item.kind))}</Badge>
-                    <Badge size="sm" tone={item.source === 'builtin' ? 'neutral' : 'success'}>
-                      {item.source === 'builtin' ? t('kits.source.builtin') : t('kits.source.custom')}
-                    </Badge>
-                  </div>
-                  {item.difficulty && <span className="text-[11px] font-medium text-ink-muted">{t(kitDifficultyLabelKey(item.difficulty))}</span>}
-                </div>
-                <div>
-                  <button type="button" onClick={() => setPreviewKit(item)} className="text-left text-sm font-semibold text-ink transition-colors group-hover:text-brand-ink">{item.name}</button>
-                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-muted">{item.description || '—'}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  {item.has_email && (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-muted/45 px-2 py-0.5 text-ink-secondary">
-                      <Mail className="h-3 w-3 text-info" />{t('kits.card.hasEmail')}
-                    </span>
-                  )}
-                  {item.has_scenario && (
-                    <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-muted/45 px-2 py-0.5 text-ink-secondary">
-                      <Workflow className="h-3 w-3 text-warning" />{t('kits.card.hasScenario', { count: item.page_count })}
-                    </span>
-                  )}
-                  <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-ink-muted">
-                    {t(kitCategoryLabelKey(item.category))}
-                  </span>
-                </div>
-                {item.highlights.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {item.highlights.slice(0, 4).map(h => (
-                      <span key={h} className="rounded border border-border bg-surface-muted/55 px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary">{h}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2 border-t border-border bg-surface-muted/15 px-4 py-2.5">
-                <Button size="xs" variant="soft" onClick={() => setPreviewKit(item)}>
-                  <Eye className="h-3 w-3" />{t('kits.card.previewUse')}
-                </Button>
-                <div className="flex items-center gap-1">
-                  <Button size="iconSm" variant="ghost" onClick={() => cloneMutation.mutate(item)} title={t('kits.card.cloneCustom')} aria-label={t('kits.card.cloneCustom')}><Copy className="h-3.5 w-3.5" /></Button>
-                  <Button size="iconSm" variant="ghost" onClick={() => void handleExport(item)} title={t('kits.card.exportJson')} aria-label={t('kits.card.exportJson')}><Download className="h-3.5 w-3.5" /></Button>
-                  {item.source === 'custom' && (
-                    <>
-                      <Button size="iconSm" variant="ghost" onClick={() => openEditor(item)} title={t('common.edit')} aria-label={t('common.edit')}><Pencil className="h-3.5 w-3.5" /></Button>
-                      <Button size="iconSm" variant="ghost" onClick={() => void handleDelete(item)} title={t('common.delete')} aria-label={t('common.delete')}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
+            <KitCard
+              key={item.id}
+              item={item}
+              onPreview={setPreviewKit}
+              onClone={k => cloneMutation.mutate(k)}
+              onExport={k => void handleExport(k)}
+              onEdit={openEditor}
+              onDelete={k => void handleDelete(k)}
+            />
           ))}
         </div>
       )}

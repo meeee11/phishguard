@@ -3,7 +3,7 @@ import { ShieldCheck } from 'lucide-react';
 import { useT } from '@/i18n';
 
 // Keep resource restrictions local to the preview. Never write the policy into a template.
-const previewPolicy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
+export const PREVIEW_CSP_POLICY = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
 
 export function TemplatePreviewFrame({ srcDoc, className }: { srcDoc: string; className: string }) {
   const { t } = useT();
@@ -19,7 +19,7 @@ export function TemplatePreviewFrame({ srcDoc, className }: { srcDoc: string; cl
         aria-describedby={notice}
         sandbox=""
         referrerPolicy="no-referrer"
-        srcDoc={previewPolicy + srcDoc}
+        srcDoc={PREVIEW_CSP_POLICY + srcDoc}
         className={className}
       />
     </div>

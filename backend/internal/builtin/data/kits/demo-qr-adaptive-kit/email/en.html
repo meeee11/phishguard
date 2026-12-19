@@ -4,7 +4,7 @@
   <p style="margin:0 0 12px;font-size:14px;line-height:1.65;">Hello {{.DisplayName}},</p>
   <p style="margin:0 0 16px;font-size:14px;line-height:1.65;">Scan the test QR code below from a mobile device to test the mobile route, or open the fallback link for the desktop route.</p>
   <div style="margin:20px 0;padding:18px;text-align:center;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;">
-    <img src="{{.QRCode}}" alt="Demo QR Code" width="168" height="168" style="display:inline-block;border-radius:6px;" />
+    <img src="{{.QRCodeURL}}" alt="Demo QR Code" width="168" height="168" style="display:inline-block;border-radius:6px;" />
     <div style="margin-top:8px;font-size:12px;color:#64748b;">Test QR Code (bound to per-target tracking token)</div>
   </div>
   <p style="margin:16px 0;font-size:13px;">Fallback link: <a href="{{.ClickURL}}" style="color:{{KIT_ACCENT}};font-weight:600;">Open Desktop Test View</a></p>

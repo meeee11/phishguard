@@ -3,8 +3,19 @@ import { fetchSampleQrBlob } from '@/api/content';
 
 const QR_TAG_RE = /\{\{\.QRCode(?:_[^}]*)?\}\}/g;
 const QR_URL_RE = /\{\{\.QRCodeURL(?:_[^}]*)?\}\}/g;
+const QR_IN_SRC_RE = /(\bsrc\s*=\s*["'])\{\{\.QRCode(?:URL)?(?:_[^}]*)?\}\}(["'])/gi;
 const NAMED_CLICK_RE = /\{\{\.ClickToken_([^}]+)\}\}/g;
 const NAMED_CLICK_URL_RE = /\{\{\.ClickURL_([^}]+)\}\}/g;
+
+// Crisp crisp-edges inline SVG placeholder QR (data: URI, 100% CSP img-src data: compliant, zero network calls)
+const FALLBACK_QR_SVG =
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges">` +
+  `<rect width="29" height="29" fill="white"/>` +
+  `<path fill="black" d="M2 2h7v7H2zm1 1v5h5V3zm1 1h3v3H4zm16-2h7v7h-7zm1 1v5h5V3zm1 1h3v3h-3zM2 20h7v7H2zm1 1v5h5v-5zm1 1h3v3H4z` +
+  `M11 2h2v2h-2zm4 0h3v1h-3zm-3 3h2v2h-2zm4 1h2v3h-2zm-5 3h3v1h-3zm-9 2h3v2H2zm5 0h2v3H7zm4 0h4v2h-4zm6 0h3v2h-3zm5 0h5v2h-5z` +
+  `M2 14h2v3H2zm3 1h3v2H5zm5-1h2v4h-2zm4 1h3v2h-3zm5-1h2v3h-2zm4 0h4v2h-4zM11 19h2v2h-2zm4-1h4v2h-4zm6 1h2v2h-2zm4 0h2v3h-2z` +
+  `M11 22h3v2h-3zm5 0h2v5h-2zm3 1h3v2h-3zm5 1h3v3h-3zM11 25h3v2h-3zm9 1h2v1h-2z"/></svg>`;
+const FALLBACK_QR_DATA_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(FALLBACK_QR_SVG)}`;
 
 export type TemplateStatus = 'active' | 'draft' | 'archived';
 
@@ -37,9 +48,13 @@ export function renderTemplatePreviewHtml(
     : '';
   if (rawHtml.trim()) {
     let out = rawHtml;
-    if (opts?.sampleQrDataUrl && out.includes('{{.QRCode')) {
-      const img = `<img src="${opts.sampleQrDataUrl}" alt="QR Code" style="width:160px;height:160px;display:inline-block;border:1px solid lightgray;border-radius:8px;padding:4px;background:white;" />`;
-      out = out.replace(QR_URL_RE, opts.sampleQrDataUrl).replace(QR_TAG_RE, img);
+    if (out.includes('{{.QRCode')) {
+      const qrSrc = opts?.sampleQrDataUrl || FALLBACK_QR_DATA_URL;
+      const img = `<img src="${qrSrc}" alt="QR Code" style="width:160px;height:160px;display:inline-block;border:1px solid lightgray;border-radius:8px;padding:4px;background:white;" />`;
+      out = out
+        .replace(QR_IN_SRC_RE, `$1${qrSrc}$2`)
+        .replace(QR_URL_RE, qrSrc)
+        .replace(QR_TAG_RE, img);
     }
     return `${darkStyle}${substituteTemplatePreviewText(out, withSamples, opts?.fallbackCampaign)}`;
   }

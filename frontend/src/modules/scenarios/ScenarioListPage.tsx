@@ -2,7 +2,10 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Copy, Download, FileCode2, GitBranch, Layers, LayoutTemplate, Package, PackagePlus, Plus, Sparkles, Trash2, Upload, Workflow } from 'lucide-react';
+import {
+  Columns2, Copy, Download, FileCode2, GitBranch, Layers, LayoutGrid, LayoutTemplate,
+  Package, PackagePlus, PanelRightOpen, Plus, Sparkles, Trash2, Upload, Workflow,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload } from '@/api/client';
 import {
@@ -26,10 +29,31 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { usePageSize } from '@/lib/usePageSize';
 import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone } from './scenarioFlowUtils';
+import { ScenarioGalleryGrid, ScenarioSidePreview } from './ScenarioPreviewPanels';
 import { ModalFooter } from './scenarioUi';
 
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 const ScenarioAiGenerateModal = lazy(() => import('./ScenarioAiGenerateModal').then(m => ({ default: m.ScenarioAiGenerateModal })));
+
+type ScenarioViewMode = 'split' | 'gallery';
+const VIEW_STORAGE_KEY = 'phishguard.scenarios.view';
+const PREVIEW_OPEN_STORAGE_KEY = 'phishguard.scenarios.previewOpen';
+
+function readInitialViewMode(): ScenarioViewMode {
+  try {
+    return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'gallery' ? 'gallery' : 'split';
+  } catch {
+    return 'split';
+  }
+}
+
+function readInitialPreviewOpen(): boolean {
+  try {
+    return window.localStorage.getItem(PREVIEW_OPEN_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 export function ScenarioListPage() {
   const { t, locale } = useT();
@@ -46,7 +70,21 @@ export function ScenarioListPage() {
   const debouncedSearch = useDebouncedValue(search, 250);
   const [status, setStatus] = useUrlSearchParam('status', '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [viewMode, setViewModeState] = useState<ScenarioViewMode>(readInitialViewMode);
+  const [previewOpen, setPreviewOpenState] = useState<boolean>(readInitialPreviewOpen);
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [createOpen, setCreateOpen] = useState(false);
+
+  const setViewMode = (mode: ScenarioViewMode) => {
+    setViewModeState(mode);
+    try { window.localStorage.setItem(VIEW_STORAGE_KEY, mode); } catch { /* ignore */ }
+  };
+
+  const setPreviewOpen = (open: boolean) => {
+    setPreviewOpenState(open);
+    try { window.localStorage.setItem(PREVIEW_OPEN_STORAGE_KEY, open ? '1' : '0'); } catch { /* ignore */ }
+  };
   const [form, setForm] = useState({ name: '', description: '', accessPolicy: 'visited_or_current' });
   const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
@@ -115,15 +153,35 @@ export function ScenarioListPage() {
     catch (err) { toast.error(getErrorMessage(err)); }
   };
 
+  const stats = statsQuery.data;
+  const catalogRows = useMemo(() => catalogQuery.data?.data ?? [], [catalogQuery.data?.data]);
+  const activePreview = useMemo(() => {
+    if (catalogRows.length === 0) return null;
+    if (activePreviewId) {
+      const found = catalogRows.find(s => s.id === activePreviewId);
+      if (found) return found;
+    }
+    return catalogRows[0] ?? null;
+  }, [catalogRows, activePreviewId]);
+  const showSidePreview = viewMode === 'split' && previewOpen && catalogRows.length > 0 && activePreview !== null;
+
   const columns = useMemo<ColumnDef<ScenarioListItem, unknown>[]>(() => [
     {
       accessorKey: 'name', header: t('scenarios.col.name'),
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="font-medium text-ink">{row.original.name}</div>
-          {row.original.description && <div className="max-w-md truncate text-xs text-ink-muted">{row.original.description}</div>}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const isActive = previewOpen && activePreview?.id === row.original.id;
+        return (
+          <div className={cn('min-w-0 max-w-[clamp(9rem,100cqw-10rem,18rem)] space-y-1 transition-colors', isActive && 'border-l-2 border-brand pl-2.5')}>
+            <div className="flex items-center gap-1.5">
+              <span className={cn('truncate font-medium', isActive ? 'text-brand-ink' : 'text-ink')} title={row.original.name}>{row.original.name}</span>
+              {row.original.entry_path && (
+                <code className="shrink-0 rounded bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-ink-secondary">{row.original.entry_path}</code>
+              )}
+            </div>
+            {row.original.description && <div className="truncate text-xs text-ink-muted" title={row.original.description}>{row.original.description}</div>}
+          </div>
+        );
+      },
     },
     {
       accessorKey: 'status', header: t('scenarios.col.status'),
@@ -140,21 +198,26 @@ export function ScenarioListPage() {
       },
     },
     {
-      accessorKey: 'entry_path', header: t('scenarios.col.entryPath'),
-      cell: ({ row }) => <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-xs text-ink-secondary">{row.original.entry_path || t('scenarios.col.unset')}</code>,
-    },
-    {
       accessorKey: 'page_count', header: t('scenarios.col.pagesTransitions'),
-      cell: ({ row }) => <span className="text-xs text-ink-secondary tnum">{t('scenarios.col.pagesTransitionsVal', { pages: row.original.page_count, transitions: row.original.transition_count })}</span>,
+      cell: ({ row }) => <span className="text-xs whitespace-nowrap text-ink-secondary tnum">{t('scenarios.col.pagesTransitionsVal', { pages: row.original.page_count, transitions: row.original.transition_count })}</span>,
     },
     {
       accessorKey: 'updated_at', header: t('common.updatedAt'),
-      cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{formatDateTime(row.original.updated_at)}</span>,
+      cell: ({ row }) => <span className="font-mono text-xs whitespace-nowrap text-ink-muted tnum">{formatDateTime(row.original.updated_at)}</span>,
     },
     {
       id: 'actions', header: t('common.actions'), enableSorting: false,
       cell: ({ row }) => (
-        <div className="flex justify-end" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+          <Button
+            size="iconSm"
+            variant="ghost"
+            onClick={() => void navigate(`/scenarios/${row.original.id}`)}
+            title={t('scenarios.action.openCanvas')}
+            aria-label={t('scenarios.action.openCanvas')}
+          >
+            <Workflow className="size-3.5" />
+          </Button>
           <ActionMenu items={[
             { label: t('scenarios.action.openCanvas'), icon: <Workflow className="h-3.5 w-3.5" />, onSelect: () => void navigate(`/scenarios/${row.original.id}`) },
             { label: t('scenarios.action.duplicate'), icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => duplicateMutation.mutate(row.original.id) },
@@ -166,10 +229,8 @@ export function ScenarioListPage() {
       ),
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [t]);
+  ], [t, previewOpen, activePreview?.id]);
 
-  const stats = statsQuery.data;
-  const catalogRows = catalogQuery.data?.data ?? [];
   const filteredEmpty = hasFilters && !catalogQuery.isLoading && catalogRows.length === 0;
 
   return (
@@ -200,38 +261,102 @@ export function ScenarioListPage() {
         </div>
       ) : null}
 
-      <DataSurface
-        toolbar={!catalogQuery.isLoading && !catalogQuery.error && (catalogQuery.data?.total ?? 0) === 0 && !hasFilters ? undefined : (
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-            <SearchInput value={search} onChange={setSearch} placeholder={t('scenarios.searchPlaceholder')} className="w-full sm:w-60" />
-            <Segmented<string> size="sm" value={status} onChange={setStatus} options={[{ value: '', label: t('common.all') }, ...selectOpts(t, ['active', 'draft', 'archived'], STATUS_KEY)]} />
-            {hasFilters && !filteredEmpty && <Button size="xs" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
-          </div>
-        )}
-        footer={<Pagination page={page} pageSize={pageSize} total={catalogQuery.data?.total ?? 0} onPageChange={setPage} onPageSizeChange={setPageSize} />}
-      >
-        <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
-          <Button size="xs" variant="secondary" onClick={() => {
-            const idSet = new Set(selectedIds);
-            const picked = (catalogQuery.data?.data ?? []).filter(s => idSet.has(s.id));
-            if (picked.length) downloadCsv('scenarios_selected.csv', [t('common.name'), t('common.status'), t('common.description'), t('common.updatedAt')], picked.map(s => [s.name, labelOf(t, STATUS_KEY, s.status), s.description || '', formatDateTime(s.updated_at)]));
-          }}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
-          <Button size="xs" variant="dangerOutline" loading={batchDelete.pending} onClick={() => void confirm({ title: t('common.batchDeleteConfirmTitle', { count: selectedIds.length }), description: t('common.batchDeleteConfirmDesc'), confirmLabel: t('common.delete'), danger: true }).then(ok => { if (ok) void batchDelete.run(selectedIds); })}><Trash2 className="h-3 w-3" />{t('common.batchDelete')}</Button>
-        </SelectionBar>
-
-        <DataTable
-          selectable selectedIds={selectedIds} onSelectionChange={setSelectedIds}
-          data={catalogQuery.data?.data ?? []} rowKey={s => s.id}
-          loading={catalogQuery.isLoading} fetching={catalogQuery.isFetching} error={catalogQuery.error}
-          onRetry={() => void catalogQuery.refetch()} onRowClick={s => void navigate(`/scenarios/${s.id}`)} onRowMouseEnter={s => prefetchRoute(`/scenarios/${s.id}`)}
-          emptyState={hasFilters ? (
-            <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.filteredEmptyTitle')} description={t('scenarios.filteredEmptyDesc')} action={<Button variant="secondary" size="sm" onClick={resetFilters}>{t('common.resetFilters')}</Button>} />
-          ) : (
-            <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={() => setAiGenerateOpen(true)}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
+      <div className={cn('grid gap-5', showSidePreview && '@5xl/page:grid-cols-[minmax(0,1.15fr)_minmax(380px,0.85fr)] @5xl/page:items-start')}>
+        <DataSurface
+          toolbar={!catalogQuery.isLoading && !catalogQuery.error && (catalogQuery.data?.total ?? 0) === 0 && !hasFilters ? undefined : (
+            <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2.5 py-1">
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-2 @2xl/page:w-auto">
+                <SearchInput value={search} onChange={setSearch} placeholder={t('scenarios.searchPlaceholder')} className="w-full @2xl/page:w-60" />
+                <Segmented<string> size="sm" value={status} onChange={setStatus} options={[{ value: '', label: t('common.all') }, ...selectOpts(t, ['active', 'draft', 'archived'], STATUS_KEY)]} />
+                {hasFilters && !filteredEmpty && <Button size="xs" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
+              </div>
+              <div className="flex items-center gap-2">
+                <Segmented<ScenarioViewMode>
+                  ariaLabel={t('scenarios.viewMode')}
+                  size="sm"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={[
+                    { value: 'split', label: <span className="inline-flex items-center gap-1"><Columns2 className="size-3.5" />{t('scenarios.view.split')}</span> },
+                    { value: 'gallery', label: <span className="inline-flex items-center gap-1"><LayoutGrid className="size-3.5" />{t('scenarios.view.gallery')}</span> },
+                  ]}
+                />
+                {viewMode === 'split' && !previewOpen && catalogRows.length > 0 && (
+                  <Button size="sm" variant="secondary" onClick={() => setPreviewOpen(true)}>
+                    <PanelRightOpen className="size-3.5" />{t('scenarios.showPreview')}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
-          columns={columns}
-        />
-      </DataSurface>
+          footer={<Pagination page={page} pageSize={pageSize} total={catalogQuery.data?.total ?? 0} onPageChange={setPage} onPageSizeChange={setPageSize} />}
+        >
+          <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
+            <Button size="xs" variant="secondary" onClick={() => {
+              const idSet = new Set(selectedIds);
+              const picked = catalogRows.filter(s => idSet.has(s.id));
+              if (picked.length) downloadCsv('scenarios_selected.csv', [t('common.name'), t('common.status'), t('common.description'), t('common.updatedAt')], picked.map(s => [s.name, labelOf(t, STATUS_KEY, s.status), s.description || '', formatDateTime(s.updated_at)]));
+            }}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
+            <Button size="xs" variant="dangerOutline" loading={batchDelete.pending} onClick={() => void confirm({ title: t('common.batchDeleteConfirmTitle', { count: selectedIds.length }), description: t('common.batchDeleteConfirmDesc'), confirmLabel: t('common.delete'), danger: true }).then(ok => { if (ok) void batchDelete.run(selectedIds); })}><Trash2 className="h-3 w-3" />{t('common.batchDelete')}</Button>
+          </SelectionBar>
+
+          {viewMode === 'gallery' ? (
+            catalogQuery.isLoading ? (
+              <div className="grid gap-4 p-4 @xl/page:grid-cols-2 @5xl/page:grid-cols-3">
+                {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-64 w-full rounded-xl" />)}
+              </div>
+            ) : catalogRows.length === 0 ? (
+              <div className="py-10">
+                {hasFilters ? (
+                  <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.filteredEmptyTitle')} description={t('scenarios.filteredEmptyDesc')} action={<Button variant="secondary" size="sm" onClick={resetFilters}>{t('common.resetFilters')}</Button>} />
+                ) : (
+                  <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={() => setAiGenerateOpen(true)}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
+                )}
+              </div>
+            ) : (
+              <ScenarioGalleryGrid
+                items={catalogRows}
+                selectedIds={selectedIds}
+                onSelectionChange={setSelectedIds}
+                onOpenCanvas={id => void navigate(`/scenarios/${id}`)}
+                onPrefetch={id => prefetchRoute(`/scenarios/${id}`)}
+                onDuplicate={id => duplicateMutation.mutate(id)}
+                onSaveKit={setSaveKitTarget}
+                onExport={(id, name) => void handleExport(id, name)}
+                onDelete={item => void handleDeleteOne(item)}
+              />
+            )
+          ) : (
+            <DataTable
+              selectable selectedIds={selectedIds} onSelectionChange={setSelectedIds}
+              data={catalogRows} rowKey={s => s.id}
+              loading={catalogQuery.isLoading} fetching={catalogQuery.isFetching} error={catalogQuery.error}
+              onRetry={() => void catalogQuery.refetch()}
+              onRowClick={s => {
+                if (previewOpen) setActivePreviewId(s.id);
+                else void navigate(`/scenarios/${s.id}`);
+              }}
+              onRowMouseEnter={s => prefetchRoute(`/scenarios/${s.id}`)}
+              emptyState={hasFilters ? (
+                <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.filteredEmptyTitle')} description={t('scenarios.filteredEmptyDesc')} action={<Button variant="secondary" size="sm" onClick={resetFilters}>{t('common.resetFilters')}</Button>} />
+              ) : (
+                <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={() => setAiGenerateOpen(true)}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
+              )}
+              columns={columns}
+            />
+          )}
+        </DataSurface>
+
+        {showSidePreview && activePreview && (
+          <ScenarioSidePreview
+            scenario={activePreview}
+            viewport={previewViewport}
+            onViewportChange={setPreviewViewport}
+            onOpenCanvas={id => void navigate(`/scenarios/${id}`)}
+            onCollapse={() => setPreviewOpen(false)}
+          />
+        )}
+      </div>
 
       <Modal
         open={createOpen}
