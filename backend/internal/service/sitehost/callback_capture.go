@@ -309,7 +309,9 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var campaignID, targetID, tokenID, targetEmail, personID string
+	var canaryTok store.TrackingToken
 	attributed := false
+	isCanary := false
 	strictRedact := false
 	if rawToken != "" {
 		if tok, _, ok := sr.lookupTokenDigest(r, bgCtx, rawToken); ok && tok.CampaignID != "" && tok.TargetID != "" {
@@ -318,7 +320,9 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 				!(cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID)) {
 				campaignID, targetID, tokenID, attributed = tok.CampaignID, tok.TargetID, tok.ID, true
 				strictRedact = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
-				if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
+				if tok.IsCanary {
+					isCanary, canaryTok = true, tok
+				} else if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
 					targetEmail, personID = target.Email, target.PersonID
 				}
 			}
@@ -398,31 +402,41 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	slices.Sort(redactedKeys)
 
 	clientIP := shared.ClientIP(r)
-	capItem := store.SiteCallbackCapture{
-		SiteServiceID: siteID,
-		RulePath:      rule.path,
-		Method:        r.Method,
-		RequestPath:   r.URL.Path,
-		QueryJSON:     string(queryBytes),
-		HeadersJSON:   string(headersBytes),
-		BodyPreview:   bodyPreview,
-		BodyBytes:     bodyBytes,
-		BodyTruncated: bodyTruncated,
-		ContentType:   truncateUTF8(ct, 128),
-		RedactedKeys:  redactedKeys,
-		SourceIP:      clientIP,
-		UserAgent:     truncateUTF8(r.UserAgent(), 512),
-		Referer:       truncateUTF8(safeReferer, 1024),
-		Origin:        truncateUTF8(strings.TrimSpace(r.Header.Get("Origin")), 256),
-		CampaignID:    campaignID,
-		TargetID:      targetID,
-		TokenID:       tokenID,
-		TargetEmail:   targetEmail,
-		Attributed:    attributed,
-	}
-	if cs, ok := sr.store.(callbackCaptureStore); ok {
-		if _, err := cs.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
-			logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, r.URL.Path, err)
+	if isCanary {
+		cbMeta, _ := json.Marshal(map[string]any{
+			"rule_path":    rule.path,
+			"method":       r.Method,
+			"request_path": r.URL.Path,
+			"body_bytes":   bodyBytes,
+		})
+		sr.recordCanaryEvent(bgCtx, canaryTok, "callback_captured", clientIP, truncateUTF8(r.UserAgent(), 512), "", string(cbMeta))
+	} else {
+		capItem := store.SiteCallbackCapture{
+			SiteServiceID: siteID,
+			RulePath:      rule.path,
+			Method:        r.Method,
+			RequestPath:   r.URL.Path,
+			QueryJSON:     string(queryBytes),
+			HeadersJSON:   string(headersBytes),
+			BodyPreview:   bodyPreview,
+			BodyBytes:     bodyBytes,
+			BodyTruncated: bodyTruncated,
+			ContentType:   truncateUTF8(ct, 128),
+			RedactedKeys:  redactedKeys,
+			SourceIP:      clientIP,
+			UserAgent:     truncateUTF8(r.UserAgent(), 512),
+			Referer:       truncateUTF8(safeReferer, 1024),
+			Origin:        truncateUTF8(strings.TrimSpace(r.Header.Get("Origin")), 256),
+			CampaignID:    campaignID,
+			TargetID:      targetID,
+			TokenID:       tokenID,
+			TargetEmail:   targetEmail,
+			Attributed:    attributed,
+		}
+		if cs, ok := sr.store.(callbackCaptureStore); ok {
+			if _, err := cs.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
+				logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, r.URL.Path, err)
+			}
 		}
 	}
 
@@ -442,11 +456,13 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 		status = rule.responseStatus
 	}
 
-	sr.writeVisitLogRow(r, siteID, r.URL.Path, clientIP, targetEmail, personID, attributed, status, written, start)
-	if sr.broker != nil {
-		sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
-		if attributed && campaignID != "" {
-			sr.PublishCampaignActivity(bgCtx, campaignID)
+	if !isCanary {
+		sr.writeVisitLogRow(r, siteID, r.URL.Path, clientIP, targetEmail, personID, attributed, status, written, start)
+		if sr.broker != nil {
+			sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
+			if attributed && campaignID != "" {
+				sr.PublishCampaignActivity(bgCtx, campaignID)
+			}
 		}
 	}
 }

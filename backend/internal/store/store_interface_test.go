@@ -32,7 +32,7 @@ func TestStoreCompositionHasNoOverlap(t *testing.T) {
 		example any
 	}{
 		{"UserStore", (*UserStore)(nil)}, {"AuditStore", (*AuditStore)(nil)}, {"AttachmentStore", (*AttachmentStore)(nil)},
-		{"CampaignStore", (*CampaignStore)(nil)}, {"CampaignArchiveStore", (*CampaignArchiveStore)(nil)}, {"TemplateStore", (*TemplateStore)(nil)},
+		{"CampaignStore", (*CampaignStore)(nil)}, {"CampaignArchiveStore", (*CampaignArchiveStore)(nil)}, {"CampaignCanaryStore", (*CampaignCanaryStore)(nil)}, {"TemplateStore", (*TemplateStore)(nil)},
 		{"SMTPStore", (*SMTPStore)(nil)}, {"LLMStore", (*LLMStore)(nil)}, {"MCPTokenStore", (*MCPTokenStore)(nil)},
 		{"SiteStore", (*SiteStore)(nil)}, {"SiteAssetStore", (*SiteAssetStore)(nil)}, {"TrackingStore", (*TrackingStore)(nil)},
 		{"DashboardStore", (*DashboardStore)(nil)}, {"PersonStore", (*PersonStore)(nil)}, {"OrgStore", (*OrgStore)(nil)},

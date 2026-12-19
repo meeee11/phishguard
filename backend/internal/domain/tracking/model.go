@@ -25,6 +25,7 @@ const (
 	EventFormSubmitted, EventEducationOpened, EventFlowCompleted                EventType = "form_submitted", "education_opened", "flow_completed"
 	EventPayloadExecuted                                                        EventType = "payload_executed"
 	TokenOpen, TokenClick, TokenQR, TokenPage                                   TokenType = "open", "click", "qr", "page"
+	CanaryTargetIDPrefix                                                                  = "canary_"
 	BehaviorFocus, BehaviorBlur, BehaviorInput, BehaviorHeartbeat                         = "focus", "blur", "input", "heartbeat"
 	BehaviorPageLeave, BehaviorLinkClick, BehaviorDownload, BehaviorButtonClick           = "page_leave", "link_click", "download", "button_click"
 	DropEmailBlocked, DropDuplicateSubmit, DropScanner, DropInvalidToken                  = "email_block", "duplicate_submit", "scanner_suspected", "invalid_token"
@@ -55,6 +56,8 @@ var (
 
 func (e EventType) Valid() bool { return slices.Contains(allEventTypes, e) }
 
+func IsCanaryTargetID(id string) bool { return strings.HasPrefix(id, CanaryTargetIDPrefix) }
+
 type TrackingToken struct {
 	ID            string          `json:"id"`
 	CampaignID    string          `json:"campaign_id"`
@@ -71,6 +74,7 @@ type TrackingToken struct {
 	LastSeenAt    doctime.Instant `json:"last_seen_at"`
 	CreatedAt     doctime.Instant `json:"created_at"`
 	SecretEnc     string          `json:"-"`
+	IsCanary      bool            `json:"-"`
 }
 
 type CampaignEvent struct {

@@ -72,7 +72,8 @@ func isCachePreservingMutation(subPath string) bool {
 		return true
 	}
 	return (strings.HasPrefix(subPath, "/api/notifications/") && strings.HasSuffix(subPath, "/read")) ||
-		(strings.HasPrefix(subPath, "/api/site-services/") && strings.HasSuffix(subPath, "/simulate"))
+		(strings.HasPrefix(subPath, "/api/site-services/") && strings.HasSuffix(subPath, "/simulate")) ||
+		(strings.HasPrefix(subPath, "/api/campaigns/") && (strings.HasSuffix(subPath, "/canary") || strings.HasSuffix(subPath, "/canary/send")))
 }
 
 // buildRouter enforces fail-closed API access via explicit public vs authenticated sub-routers:
@@ -296,6 +297,9 @@ func (s *Server) registerRoutes() {
 		{"POST /campaigns/{id}/attachments/export", s.campaignHandler.AttachmentExport},
 		{"POST /campaigns/{id}/send", s.campaignHandler.SendEmails},
 		{"POST /campaigns/{id}/test-send", s.campaignHandler.TestSend},
+		{"GET /campaigns/{id}/canary", s.campaignHandler.GetCanaryStatus},
+		{"POST /campaigns/{id}/canary/send", s.campaignHandler.SendCanaryTest},
+		{"DELETE /campaigns/{id}/canary", s.campaignHandler.ClearCanary},
 		{"GET /campaigns/{id}/precheck", s.campaignHandler.Precheck},
 		{"GET /campaigns/{id}/deletion-impact", s.campaignHandler.DeletionImpact},
 		{"GET /campaigns/{id}/jobs", s.campaignHandler.Jobs},

@@ -321,6 +321,9 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		s.siteRunner.PublishCampaignActivity(ctx, campaignID)
 		s.siteRunner.NotifyFormSubmitted(ctx, campaignID, targetID, fields)
 	})
+	s.flowEngine.SetCanaryEventNotifier(func(_ context.Context, campaignID string) {
+		s.siteRunner.PublishCampaignCanary(campaignID)
+	})
 	s.flowEngine.StartCleanupLoop(s.closeCtx)
 
 	s.campaign = campaignservice.New(st, s.siteRunner, s.secretSvc.Decrypt, s.broker)
@@ -330,6 +333,10 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.campaign.SetSiteAssetsDir(filepath.Join(dataDir, "site_assets"))
 	s.campaign.SetGeoIP(s.geoipSvc)
 	s.campaign.SetTokenRevocationHook(func(cid string, tids []string) { s.siteRunner.InvalidateTargetTokens(cid, tids) })
+	s.campaign.SetCanaryClearHook(func(cid string, hashes []string) {
+		s.siteRunner.InvalidateCanaryTokens(cid)
+		s.flowEngine.InvalidateCanarySessions(hashes)
+	})
 	s.campaign.SetCampaignSiteInvalidationHook(s.siteRunner.InvalidateCampaignSite)
 	if len(s.masterKey) == 32 {
 		s.campaign.SetSecretCipher(s.secretSvc.Encrypt)

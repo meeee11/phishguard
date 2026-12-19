@@ -99,12 +99,16 @@ export function CampaignDetailPage() {
         return;
       }
       const has = (tp: string) => events.some(e => e.type === tp);
-      const [s, p, a, siteEv] = [has('campaign.status'), has('campaign.progress'), has('campaign.activity'), has('site.status')];
+      const [s, p, a, siteEv, canaryEv] = [has('campaign.status'), has('campaign.progress'), has('campaign.activity'), has('site.status'), has('campaign.canary')];
+      if (canaryEv) {
+        void qc.invalidateQueries({ queryKey: queryKeys.campaigns.canary(id) });
+      }
       if (siteEv && siteId) {
         void qc.invalidateQueries({ queryKey: queryKeys.sites.detail(siteId) });
         void qc.invalidateQueries({ queryKey: queryKeys.campaigns.precheck(id) });
+        void qc.invalidateQueries({ queryKey: queryKeys.campaigns.canary(id) });
       }
-      if (s || (!p && !a && !siteEv)) {
+      if (s || (!p && !a && !siteEv && !canaryEv)) {
         void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(id), exact: true });
         void qc.invalidateQueries({ queryKey: queryKeys.campaigns.precheck(id) });
       }

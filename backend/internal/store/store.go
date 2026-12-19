@@ -71,6 +71,9 @@ type (
 	SiteAsset                  = domainsite.SiteAsset
 	CampaignSendLog            = domaincampaign.CampaignSendLog
 	CampaignSendJob            = domaincampaign.CampaignSendJob
+	CanaryTarget               = domaincampaign.CanaryTarget
+	CanaryToken                = domaincampaign.CanaryToken
+	CanaryEvent                = domaincampaign.CanaryEvent
 	BatchEntry                 = domaincampaign.BatchEntry
 	DashboardCampaignOverview  = domaindashboard.CampaignOverview
 	EventDayCount              = domaindashboard.EventDayCount
@@ -603,6 +606,19 @@ type DrillKitStore interface {
 	DeleteDrillKit(ctx context.Context, id string) error
 }
 
+type CampaignCanaryStore interface {
+	CreateCanaryTarget(ctx context.Context, t CanaryTarget) (CanaryTarget, error)
+	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (CanaryTarget, error)
+	ListCanaryTargets(ctx context.Context, campaignID string) ([]CanaryTarget, error)
+	UpdateCanaryTargetSendResult(ctx context.Context, id, smtpAccountID, smtpAccountName, sendStatus, sendError string, sentAt doctime.Instant) error
+	CreateCanaryToken(ctx context.Context, tok CanaryToken) (CanaryToken, error)
+	GetCanaryTokenByHash(ctx context.Context, hash string) (CanaryToken, error)
+	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
+	RecordCanaryEvent(ctx context.Context, ev CanaryEvent) (CanaryEvent, error)
+	ListCanaryEvents(ctx context.Context, campaignID string, limit int) ([]CanaryEvent, error)
+	ClearCanaryData(ctx context.Context, campaignID string) (deletedTargets int64, sessionHashes []string, err error)
+}
+
 type Pingable interface {
 	Ping(ctx context.Context) error
 }
@@ -621,6 +637,7 @@ type Store interface {
 	AttachmentStore
 	CampaignStore
 	CampaignArchiveStore
+	CampaignCanaryStore
 	TemplateStore
 	SMTPStore
 	LLMStore

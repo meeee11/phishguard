@@ -23,6 +23,7 @@ import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { generateUUID } from '@/lib/uuid';
 import { nextWaveKey, parseBatchSchedule, serializeBatchSchedule, useCampaignAction, validateBatchWaves, type BatchWaveRow } from './campaignHelpers';
 import { LoadErrorAlert } from './campaignUi';
+import { CampaignCanaryCard } from './CampaignCanaryCard';
 import { CampaignTestSendModal } from './CampaignTestSendModal';
 
 type DeliveryMode = 'immediate' | 'scheduled' | 'waves';
@@ -209,6 +210,12 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
 
   return (
     <div className="space-y-5">
+      <CampaignCanaryCard
+        campaign={campaign}
+        precheckReady={Boolean(precheck?.ready)}
+        onLaunchOfficial={() => void handleTriggerSend()}
+        launchingOfficial={sendMutation.isPending}
+      />
       <div className="grid items-start gap-5 @5xl/page:grid-cols-12">
         <div ref={scheduleCardRef} className={campaign.archived_at ? '@5xl/page:col-span-12' : '@5xl/page:col-span-7'}>
           <Card>

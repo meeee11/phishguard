@@ -28,6 +28,90 @@ export interface CampaignCompareItem {
   id: string; name: string; org_name: string; status: string; created_at: MillisTime; target_count: number;
   funnel: CampaignFunnel; open_rate: number; click_rate: number; submit_rate: number; org_unit_stats: OrgUnitStat[];
 }
+export interface CanaryTarget {
+  id: string;
+  campaign_id: string;
+  email: string;
+  display_name: string;
+  smtp_account_id: string;
+  smtp_account_name: string;
+  send_status: 'pending' | 'sent' | 'failed';
+  send_error: string;
+  sent_at?: MillisTime | null;
+  opened_at?: MillisTime | null;
+  clicked_at?: MillisTime | null;
+  qr_scanned_at?: MillisTime | null;
+  visited_at?: MillisTime | null;
+  downloaded_at?: MillisTime | null;
+  submitted_at?: MillisTime | null;
+  callback_at?: MillisTime | null;
+  last_event_type: string;
+  last_event_at?: MillisTime | null;
+  last_ip: string;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+export interface CanaryEvent {
+  id: string;
+  campaign_id: string;
+  canary_target_id: string;
+  target_email?: string;
+  token_id?: string;
+  event_type: string;
+  page_id?: string;
+  ip?: string;
+  user_agent?: string;
+  metadata_json?: string;
+  created_at: MillisTime;
+}
+export interface CanarySummary {
+  total: number;
+  sent: number;
+  failed: number;
+  opened: number;
+  clicked: number;
+  qr_scanned: number;
+  visited: number;
+  downloaded: number;
+  submitted: number;
+  callback_captured: number;
+}
+export interface CanaryStages {
+  delivered: boolean;
+  opened: boolean;
+  clicked: boolean;
+  visited: boolean;
+  completed: boolean;
+}
+export interface CanaryStatus {
+  campaign_id: string;
+  site_running: boolean;
+  tracking_base_url: string;
+  track_pixel_enabled: boolean;
+  has_form_pages: boolean;
+  has_callback_rules: boolean;
+  link_verified: boolean;
+  full_chain_verified: boolean;
+  summary: CanarySummary;
+  stages: CanaryStages;
+  targets: CanaryTarget[];
+  events: CanaryEvent[];
+}
+export interface CanaryRecipientInput {
+  email: string;
+  display_name?: string;
+}
+export interface CanarySendResult {
+  status: CanaryStatus;
+  attempted: number;
+  sent: number;
+  failed: number;
+  dkim_signed: boolean;
+  inline_qr_count: number;
+  attachment_count: number;
+  skipped_exe_build: boolean;
+  tracking_base_url: string;
+}
 
 const ARCHIVE_TIMEOUT_MS = 15 * 60_000;
 const ARTIFACT_TIMEOUT_MS = 11 * 60_000;
@@ -55,6 +139,9 @@ export const getCampaignPrecheck = apiById<PrecheckResult>('campaignsPrecheck');
 export const sendCampaignEmails = (id: string, commandId?: string) =>
   apiRequest<{ queued: number; job_id: string }>('campaignsSend', { params: { id }, query: commandId ? { command_id: commandId } : undefined });
 export const testSendCampaign = apiIdBody<CampaignTestSendResponse, CampaignTestSendRequest>('campaignsTestSend', { timeoutMs: 50_000 });
+export const getCampaignCanary = apiById<CanaryStatus>('campaignsCanaryGet');
+export const sendCampaignCanary = apiIdBody<CanarySendResult, { recipients: CanaryRecipientInput[]; reset_previous?: boolean }>('campaignsCanarySend', { timeoutMs: 125_000 });
+export const clearCampaignCanary = (id: string) => apiRequest<{ cleared: number }>('campaignsCanaryClear', { params: { id } });
 export const retryFailedTargets = apiById<{ retried: number; job_id: string; message?: string }>('campaignsRetryFailed');
 export const resendTargetEmail = (id: string, targetId: string) =>
   apiRequest<{ status: string }>('campaignsResendTarget', { params: { id, targetId }, timeoutMs: ARTIFACT_TIMEOUT_MS });

@@ -94,6 +94,46 @@ func init() {
 	}
 }
 
+type canaryTrackingStore interface {
+	GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error)
+	CreateCanaryToken(ctx context.Context, t store.CanaryToken) (store.CanaryToken, error)
+	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
+	RecordCanaryEvent(ctx context.Context, e store.CanaryEvent) (store.CanaryEvent, error)
+	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (store.CanaryTarget, error)
+}
+
+func canaryToTrackingToken(ct store.CanaryToken) store.TrackingToken {
+	return store.TrackingToken{
+		ID: ct.ID, CampaignID: ct.CampaignID, TargetID: ct.CanaryTargetID,
+		TokenHash: ct.TokenHash, TokenType: ct.TokenType, ParentTokenID: ct.ParentTokenID,
+		Label: ct.Label, Status: "active", ExpiresAt: ct.ExpiresAt,
+		FirstSeenAt: ct.FirstSeenAt, LastSeenAt: ct.LastSeenAt, CreatedAt: ct.CreatedAt,
+		IsCanary: true,
+	}
+}
+
+func (sr *Runner) PublishCampaignCanary(campaignID string) {
+	if sr == nil || sr.broker == nil || campaignID == "" {
+		return
+	}
+	sr.broker.Publish(events.Event{Topic: events.CampaignTopic(campaignID), Type: events.TypeCampaignCanary, CampaignID: campaignID})
+}
+
+func (sr *Runner) recordCanaryEvent(ctx context.Context, tok store.TrackingToken, eventType, ip, ua, pageID, meta string) {
+	cs, ok := sr.store.(canaryTrackingStore)
+	if !ok || tok.CampaignID == "" || tok.TargetID == "" {
+		return
+	}
+	if _, err := cs.RecordCanaryEvent(ctx, store.CanaryEvent{
+		CampaignID: tok.CampaignID, CanaryTargetID: tok.TargetID, TokenID: tok.ID,
+		EventType: eventType, PageID: pageID, IP: ip, UserAgent: ua, MetadataJSON: meta,
+	}); err != nil {
+		logutil.Errorf("RecordCanaryEvent(%s) campaign=%s target=%s: %v", eventType, tok.CampaignID, tok.TargetID, err)
+		return
+	}
+	sr.PublishCampaignCanary(tok.CampaignID)
+}
+
 func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw string) (store.TrackingToken, [32]byte, bool) {
 	if raw == "" {
 		return store.TrackingToken{}, [32]byte{}, false
@@ -117,8 +157,23 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 			ctx = context.WithoutCancel(r.Context())
 		}
 	}
-	tok, err := sr.store.GetTrackingTokenByHash(ctx, hex.EncodeToString(digest[:]))
-	if err != nil || !active(tok) {
+	hashHex := hex.EncodeToString(digest[:])
+	tok, err := sr.store.GetTrackingTokenByHash(ctx, hashHex)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if cs, ok := sr.store.(canaryTrackingStore); ok {
+				if ct, cerr := cs.GetCanaryTokenByHash(ctx, hashHex); cerr == nil {
+					tok = canaryToTrackingToken(ct)
+					if active(tok) {
+						sr.tokenCache.setDigest(digest, tok)
+						return tok, digest, true
+					}
+				}
+			}
+		}
+		return store.TrackingToken{}, digest, false
+	}
+	if !active(tok) {
 		return store.TrackingToken{}, digest, false
 	}
 	sr.tokenCache.setDigest(digest, tok)
@@ -192,6 +247,30 @@ func (sr *Runner) lookupTokenWithDigest(r *http.Request, prefix, tokenType, site
 }
 
 func (sr *Runner) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingToken, digest [32]byte, eventType string, suspicious DetectScanResult) {
+	if tok.IsCanary {
+		now := doctime.Now()
+		ctx := context.WithoutCancel(r.Context())
+		if eventType == string(domaintracking.EventEmailOpened) && tok.LastSeenAt.Valid() && now.Time.Sub(tok.LastSeenAt.Time) < 5*time.Second {
+			return
+		}
+		if cs, ok := sr.store.(canaryTrackingStore); ok {
+			_, _ = cs.MarkCanaryTokenSeen(ctx, tok.ID)
+		}
+		if !tok.FirstSeenAt.Valid() {
+			tok.FirstSeenAt = now
+		}
+		tok.LastSeenAt = now
+		sr.tokenCache.setDigest(digest, tok)
+		extra := map[string]any{}
+		if tok.Label != "" {
+			extra["label"] = tok.Label
+		}
+		if suspicious.ScannerSuspected != 0 {
+			extra["scanner_suspected"] = 1
+		}
+		sr.recordCanaryEvent(ctx, tok, eventType, shared.ClientIP(r), r.UserAgent(), "", campaignEventMetadataJSON(r, "{}", extra))
+		return
+	}
 	var shouldRecord bool
 	var ctx context.Context
 	if suspicious.ScannerSuspected != 0 {
@@ -306,14 +385,37 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID string
 		logutil.Errorf("mint page token parent=%s: %v", parent.ID, err)
 		return "", false
 	}
+	cacheTTL := redirectPageTokenCacheTTL
+	if isScanner {
+		cacheTTL = min(cacheTTL, scannerPageTokenTTL)
+	}
+	if parent.IsCanary {
+		cs, ok := sr.store.(canaryTrackingStore)
+		if !ok {
+			return "", false
+		}
+		ct := store.CanaryToken{
+			CampaignID: parent.CampaignID, CanaryTargetID: parent.TargetID,
+			TokenHash: secret.SHA256Hex(pageRaw), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
+		}
+		if isScanner {
+			ct.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
+		}
+		if pageTok, err := cs.CreateCanaryToken(context.WithoutCancel(reqCtx), ct); err != nil || pageTok.ID == "" {
+			if err != nil {
+				logutil.Errorf("CreateCanaryToken(page) parent=%s: %v", parent.ID, err)
+			}
+			return "", false
+		}
+		sr.redirectPageTokens.recordPageAndMint(parent.ID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
+		return pageRaw, true
+	}
 	newTok := store.TrackingToken{
 		CampaignID: parent.CampaignID, TargetID: parent.TargetID,
 		TokenHash: secret.SHA256Hex(pageRaw), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
 	}
-	cacheTTL := redirectPageTokenCacheTTL
 	if isScanner {
 		newTok.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
-		cacheTTL = min(cacheTTL, scannerPageTokenTTL)
 	}
 	if pageTok, err := sr.store.CreateTrackingToken(context.WithoutCancel(reqCtx), newTok); err != nil || pageTok.ID == "" {
 		if err != nil {
@@ -727,7 +829,7 @@ func (sr *Runner) flowHandlerSubmitWithConfig(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	if sr.ingress != nil {
+	if sr.ingress != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
 		if dec := sr.ingress.CheckFormSubmit(cmp.Or(sr.drops.TargetEmail(flowCtx, session.CampaignID, session.TargetID), session.TargetID), shared.ClientIPKey(r)); !dec.Allowed {
 			if dec.Tripped {
 				sr.recordFlowDrop(flowCtx, session, store.DropDuplicateSubmit, "form", fmt.Sprintf("触发表单提交访问防护（%s，命中 %d 次），已临时静默拦截", dec.Rule, dec.Hits))
@@ -803,7 +905,7 @@ func (sr *Runner) flowHandlerTriggerWithConfig(w http.ResponseWriter, r *http.Re
 }
 
 func (sr *Runner) recordFlowDrop(ctx context.Context, session *store.FlowSession, kind, channel, detail string) {
-	if sr.drops != nil && session != nil {
+	if sr.drops != nil && session != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
 		sr.drops.Record(ctx, store.DropEvent{Kind: kind, CampaignID: session.CampaignID, TargetID: session.TargetID, Channel: channel, Detail: detail})
 	}
 }
@@ -840,6 +942,15 @@ func newCampaignEvent(r *http.Request, tok store.TrackingToken, eventType, ip st
 func (sr *Runner) recordPageVisit(r *http.Request, id string, tok store.TrackingToken, tracked, preview bool, status, bytes int, started time.Time, extra map[string]any) {
 	if tracked {
 		ip, bgCtx := shared.ClientIP(r), context.WithoutCancel(r.Context())
+		if tok.IsCanary {
+			if cs, ok := sr.store.(canaryTrackingStore); ok {
+				_, _ = cs.MarkCanaryTokenSeen(bgCtx, tok.ID)
+			}
+			fields := map[string]any{"path": r.URL.Path}
+			maps.Copy(fields, extra)
+			sr.recordCanaryEvent(bgCtx, tok, "page_visited", ip, r.UserAgent(), "", campaignEventMetadataJSON(r, "{}", fields))
+			return
+		}
 		var email, personID string
 		if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
 			email, personID = target.Email, target.PersonID
@@ -896,6 +1007,17 @@ func (sr *Runner) PublishCampaignActivity(ctx context.Context, campaignID string
 }
 
 func (sr *Runner) recordCampaignEvent(ctx context.Context, e store.CampaignEvent) error {
+	if domaintracking.IsCanaryTargetID(e.TargetID) {
+		switch domaintracking.EventType(e.EventType) {
+		case domaintracking.EventPageHeartbeat, domaintracking.EventInputFocused, domaintracking.EventInputBlurred,
+			domaintracking.EventPageLeft, domaintracking.EventInputTyped:
+			return nil
+		}
+		sr.recordCanaryEvent(ctx, store.TrackingToken{
+			ID: e.TokenID, CampaignID: e.CampaignID, TargetID: e.TargetID, IsCanary: true,
+		}, e.EventType, e.IP, e.UserAgent, e.PageID, e.MetadataJSON)
+		return nil
+	}
 	if e.EventType != string(domaintracking.EventFormSubmitted) && e.EventType != string(domaintracking.EventFileDownloaded) {
 		sr.ensureAsyncWriter().enqueue(asyncWriteItem{kind: asyncWriteCampaignEvent, campaignEvent: e})
 		return nil

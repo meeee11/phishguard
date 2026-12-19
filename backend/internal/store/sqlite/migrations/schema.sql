@@ -852,3 +852,64 @@ CREATE UNIQUE INDEX ux_person_addresses_normalized
 CREATE UNIQUE INDEX ux_rosters_name ON rosters(name);
 CREATE UNIQUE INDEX ux_roster_versions_no
   ON roster_versions(roster_id, version_no);
+CREATE TABLE "campaign_canary_targets" (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  smtp_account_id TEXT NOT NULL DEFAULT '',
+  smtp_account_name TEXT NOT NULL DEFAULT '',
+  send_status TEXT NOT NULL DEFAULT 'pending' CHECK (send_status IN ('pending', 'sent', 'failed')),
+  send_error TEXT NOT NULL DEFAULT '',
+  sent_at INTEGER,
+  opened_at INTEGER,
+  clicked_at INTEGER,
+  qr_scanned_at INTEGER,
+  visited_at INTEGER,
+  downloaded_at INTEGER,
+  submitted_at INTEGER,
+  callback_at INTEGER,
+  last_event_type TEXT NOT NULL DEFAULT '',
+  last_event_at INTEGER,
+  last_ip TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE);
+CREATE INDEX idx_campaign_canary_targets_campaign
+  ON campaign_canary_targets(campaign_id, created_at DESC);
+CREATE TABLE "campaign_canary_tokens" (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL,
+  canary_target_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_type TEXT NOT NULL CHECK (token_type IN ('open', 'click', 'qr', 'page')),
+  parent_token_id TEXT,
+  label TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER NOT NULL,
+  first_seen_at INTEGER,
+  last_seen_at INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
+  FOREIGN KEY (canary_target_id) REFERENCES campaign_canary_targets(id) ON DELETE CASCADE,
+  FOREIGN KEY (parent_token_id) REFERENCES campaign_canary_tokens(id) ON DELETE CASCADE);
+CREATE INDEX idx_campaign_canary_tokens_campaign
+  ON campaign_canary_tokens(campaign_id);
+CREATE INDEX idx_campaign_canary_tokens_target
+  ON campaign_canary_tokens(canary_target_id);
+CREATE TABLE "campaign_canary_events" (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL,
+  canary_target_id TEXT NOT NULL,
+  token_id TEXT,
+  event_type TEXT NOT NULL,
+  page_id TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
+  FOREIGN KEY (canary_target_id) REFERENCES campaign_canary_targets(id) ON DELETE CASCADE);
+CREATE INDEX idx_campaign_canary_events_campaign_created
+  ON campaign_canary_events(campaign_id, created_at DESC);
+CREATE INDEX idx_campaign_canary_events_target
+  ON campaign_canary_events(canary_target_id, created_at DESC);

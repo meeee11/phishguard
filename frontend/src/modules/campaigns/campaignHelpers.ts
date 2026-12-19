@@ -175,3 +175,33 @@ export function serializeBatchSchedule(rows: BatchWaveRow[]): string {
     ),
   );
 }
+
+const CANARY_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const CANARY_NAMED_EMAIL_RE = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/;
+
+export function parseCanaryRecipients(raw: string): { recipients: { email: string; display_name?: string }[]; invalid: string[] } {
+  const tokens = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const recipients: { email: string; display_name?: string }[] = [];
+  const invalid: string[] = [];
+
+  for (const token of tokens) {
+    let email: string;
+    let displayName = '';
+    const named = CANARY_NAMED_EMAIL_RE.exec(token);
+    if (named) {
+      displayName = named[1]!.trim().replace(/^["']|["']$/g, '');
+      email = named[2]!.trim();
+    } else if (CANARY_EMAIL_RE.test(token)) {
+      email = token;
+    } else {
+      invalid.push(token);
+      continue;
+    }
+    const key = email.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    recipients.push(displayName ? { email, display_name: displayName } : { email });
+  }
+  return { recipients, invalid };
+}

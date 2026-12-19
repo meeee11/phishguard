@@ -147,11 +147,13 @@ type Service struct {
 	attachmentDir, siteAssetsDir, archiveDir, evidenceDir string
 	archiveRepo                                           ArchiveRepository
 	bundleRepo                                            BundleRepository
+	canaryRepo                                            CanaryRepository
 	exeBuildSvc                                           EXEBuildService
 	notifier                                              notification.Notifier
 	geoIP                                                 geoIPStatusProvider
 	senderHealth                                          *SenderHealth
 	tokenRevoked                                          TokenRevocationHook
+	canaryClearHook                                       func(campaignID string, sessionHashes []string)
 	campaignSiteInvalidated                               func(campaignID string)
 	dispatchMu, sweepMu                                   sync.Mutex
 	workers                                               map[string]*campaignWorker
@@ -166,14 +168,16 @@ func New(st CampaignRepository, runner SiteStatusChecker, decrypt SecretDecrypto
 	}
 	svc.archiveRepo, _ = st.(ArchiveRepository)
 	svc.bundleRepo, _ = st.(BundleRepository)
+	svc.canaryRepo, _ = st.(CanaryRepository)
 	return svc
 }
 
-func (s *Service) SetBuildService(svc EXEBuildService)             { s.exeBuildSvc = svc }
-func (s *Service) SetSecretCipher(c SecretCipher)                  { s.secretCipher = c }
-func (s *Service) SetNotifier(n notification.Notifier)             { s.notifier = n }
-func (s *Service) SetTokenRevocationHook(fn TokenRevocationHook)   { s.tokenRevoked = fn }
-func (s *Service) SetCampaignSiteInvalidationHook(fn func(string)) { s.campaignSiteInvalidated = fn }
+func (s *Service) SetBuildService(svc EXEBuildService)                       { s.exeBuildSvc = svc }
+func (s *Service) SetSecretCipher(c SecretCipher)                            { s.secretCipher = c }
+func (s *Service) SetNotifier(n notification.Notifier)                       { s.notifier = n }
+func (s *Service) SetTokenRevocationHook(fn TokenRevocationHook)             { s.tokenRevoked = fn }
+func (s *Service) SetCanaryClearHook(fn func(string, []string))              { s.canaryClearHook = fn }
+func (s *Service) SetCampaignSiteInvalidationHook(fn func(string))           { s.campaignSiteInvalidated = fn }
 func (s *Service) SetAttachmentDir(dir string)                     { s.attachmentDir = dir }
 func (s *Service) SetSiteAssetsDir(dir string)                     { s.siteAssetsDir = dir }
 func (s *Service) SetArchiveDirs(archiveDir, evidenceDir string) {

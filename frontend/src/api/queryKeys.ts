@@ -19,6 +19,7 @@ export const queryKeys = {
     warRoom: (id: string | undefined) => ['campaigns', id, 'war-room'] as const,
     funnel: (id: string | undefined) => ['campaigns', id, 'funnel'] as const,
     precheck: (id: string) => ['campaigns', id, 'precheck'] as const,
+    canary: (id: string) => ['campaigns', id, 'canary'] as const,
     waveTargetsPicker: (id: string, q: string) => ['campaigns', id, 'wave-targets-picker', q] as const,
     orgStats: (id: string) => ['campaigns', id, 'org-stats'] as const,
     flowFunnel: (id: string) => ['campaigns', id, 'flow-funnel'] as const,

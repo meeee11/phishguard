@@ -1321,8 +1321,10 @@ func (sr *Runner) maybeTrackAssetDownload(r *http.Request, siteID string, asset 
 		fields["from_path"] = ref
 	}
 	ip := shared.ClientIP(r)
-	if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-		sr.writeVisitLogRow(r, siteID, r.URL.Path, ip, target.Email, target.PersonID, true, http.StatusOK, int(asset.SizeBytes), started)
+	if !tok.IsCanary {
+		if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
+			sr.writeVisitLogRow(r, siteID, r.URL.Path, ip, target.Email, target.PersonID, true, http.StatusOK, int(asset.SizeBytes), started)
+		}
 	}
 	ev := newCampaignEvent(r, tok, string(domaintracking.EventFileDownloaded), ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
 	if err := sr.recordCampaignEvent(bgCtx, ev); err != nil {

@@ -2,6 +2,7 @@ package dto
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -251,6 +252,44 @@ func (r CampaignTestSendRequest) Validate(ctx context.Context) *validator.Valida
 	}
 	v.MaxLength("display_name", strings.TrimSpace(r.DisplayName), 120)
 	return v
+}
+
+type CampaignCanaryRecipient struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+type CampaignCanarySendRequest struct {
+	Recipients    []CampaignCanaryRecipient `json:"recipients"`
+	ResetPrevious bool                      `json:"reset_previous,omitempty"`
+}
+
+func (r CampaignCanarySendRequest) Validate(ctx context.Context) *validator.Validator {
+	v := validator.NewCtx(ctx)
+	if len(r.Recipients) == 0 {
+		v.Required("recipients", "")
+		return v
+	}
+	if len(r.Recipients) > 10 {
+		v.Custom("recipients", func() string {
+			return i18n.RenderCtx(ctx, msg.M("campaign.canary_too_many", msg.Params{"max": 10}))
+		})
+		return v
+	}
+	for i, rcpt := range r.Recipients {
+		email := strings.TrimSpace(rcpt.Email)
+		field := fmt.Sprintf("recipients[%d].email", i)
+		v.Required(field, email)
+		if email != "" {
+			v.Email(field, email)
+		}
+		v.MaxLength(fmt.Sprintf("recipients[%d].display_name", i), strings.TrimSpace(rcpt.DisplayName), 120)
+	}
+	return v
+}
+
+type CampaignCanaryClearResponse struct {
+	Cleared int64 `json:"cleared"`
 }
 
 type (

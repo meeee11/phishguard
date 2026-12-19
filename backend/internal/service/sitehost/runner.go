@@ -566,6 +566,21 @@ func (sr *Runner) InvalidateTargetTokens(campaignID string, targetIDs []string) 
 	})
 }
 
+func (sr *Runner) InvalidateCanaryTokens(campaignID string) int {
+	if sr == nil || campaignID == "" {
+		return 0
+	}
+	sr.redirectPageTokens.m.prune(func(_ redirectPageTokenKey, st redirectState) bool {
+		return st.campaignID == campaignID && domaintracking.IsCanaryTargetID(st.targetID)
+	})
+	if sr.tokenCache == nil {
+		return 0
+	}
+	return sr.tokenCache.prune(func(_ [32]byte, tok store.TrackingToken) bool {
+		return tok.IsCanary && tok.CampaignID == campaignID
+	})
+}
+
 func (sr *Runner) InvalidateCampaignSite(campaignID string) {
 	if sr != nil && campaignID != "" {
 		sr.campaignSites.delete(campaignID)

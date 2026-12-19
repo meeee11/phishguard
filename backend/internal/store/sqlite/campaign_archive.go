@@ -148,6 +148,11 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 			}
 			deleted[table] = int(cnt)
 		}
+		for _, table := range []string{"campaign_canary_events", "campaign_canary_tokens", "campaign_canary_targets"} {
+			if _, err := exec.ExecContext(ctx, `DELETE FROM `+table+` WHERE campaign_id = ?`, id); err != nil {
+				return fmt.Errorf("prune %s: %w", table, err)
+			}
+		}
 		return nil
 	})
 	if err != nil {

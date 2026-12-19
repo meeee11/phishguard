@@ -21,6 +21,7 @@ const (
 	TypeCampaignStatus   = "campaign.status"
 	TypeCampaignActivity = "campaign.activity"
 	TypeCampaignProgress = "campaign.progress"
+	TypeCampaignCanary   = "campaign.canary"
 	TypeSiteVisit        = "site.visit"
 	TypeSiteStatus       = "site.status"
 	TypeNotificationNew  = "notification.new"
