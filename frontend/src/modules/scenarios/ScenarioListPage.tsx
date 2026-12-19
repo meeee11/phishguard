@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
   Columns2, Copy, Download, FileCode2, GitBranch, Layers, LayoutGrid, LayoutTemplate,
-  Package, PackagePlus, PanelRightOpen, Plus, Sparkles, Trash2, Upload, Workflow,
+  Package, PackagePlus, PanelRightOpen, Play, Plus, Sparkles, Trash2, Upload, Workflow,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload } from '@/api/client';
@@ -34,6 +34,7 @@ import { ModalFooter } from './scenarioUi';
 
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 const ScenarioAiGenerateModal = lazy(() => import('./ScenarioAiGenerateModal').then(m => ({ default: m.ScenarioAiGenerateModal })));
+const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m => ({ default: m.ScenarioSandboxModal })));
 
 type ScenarioViewMode = 'split' | 'gallery';
 const VIEW_STORAGE_KEY = 'phishguard.scenarios.view';
@@ -91,6 +92,7 @@ export function ScenarioListPage() {
   const [selectedBlueprintId, setSelectedBlueprintId] = useState('');
   const [blueprintName, setBlueprintName] = useState('');
   const [saveKitTarget, setSaveKitTarget] = useState<ScenarioListItem | null>(null);
+  const [sandboxTarget, setSandboxTarget] = useState<ScenarioListItem | null>(null);
 
   const batchDelete = useBatchAction({
     execute: batchDeleteScenarios,
@@ -209,6 +211,17 @@ export function ScenarioListPage() {
       id: 'actions', header: t('common.actions'), enableSorting: false,
       cell: ({ row }) => (
         <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+          {row.original.page_count > 0 && (
+            <Button
+              size="iconSm"
+              variant="ghost"
+              onClick={() => setSandboxTarget(row.original)}
+              title={t('scenarios.sandbox.openFromList')}
+              aria-label={t('scenarios.sandbox.openFromList')}
+            >
+              <Play className="size-3.5" />
+            </Button>
+          )}
           <Button
             size="iconSm"
             variant="ghost"
@@ -220,6 +233,9 @@ export function ScenarioListPage() {
           </Button>
           <ActionMenu items={[
             { label: t('scenarios.action.openCanvas'), icon: <Workflow className="h-3.5 w-3.5" />, onSelect: () => void navigate(`/scenarios/${row.original.id}`) },
+            ...(row.original.page_count > 0
+              ? [{ label: t('scenarios.sandbox.openFromList'), icon: <Play className="h-3.5 w-3.5" />, onSelect: () => setSandboxTarget(row.original) }]
+              : []),
             { label: t('scenarios.action.duplicate'), icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => duplicateMutation.mutate(row.original.id) },
             { label: t('kits.saveToHub'), icon: <PackagePlus className="h-3.5 w-3.5" />, onSelect: () => setSaveKitTarget(row.original) },
             { label: t('scenarios.action.exportJson'), icon: <Download className="h-3.5 w-3.5" />, onSelect: () => void handleExport(row.original.id, row.original.name) },
@@ -319,6 +335,7 @@ export function ScenarioListPage() {
                 selectedIds={selectedIds}
                 onSelectionChange={setSelectedIds}
                 onOpenCanvas={id => void navigate(`/scenarios/${id}`)}
+                onOpenSandbox={setSandboxTarget}
                 onPrefetch={id => prefetchRoute(`/scenarios/${id}`)}
                 onDuplicate={id => duplicateMutation.mutate(id)}
                 onSaveKit={setSaveKitTarget}
@@ -353,6 +370,7 @@ export function ScenarioListPage() {
             viewport={previewViewport}
             onViewportChange={setPreviewViewport}
             onOpenCanvas={id => void navigate(`/scenarios/${id}`)}
+            onOpenSandbox={setSandboxTarget}
             onCollapse={() => setPreviewOpen(false)}
           />
         )}
@@ -448,6 +466,18 @@ export function ScenarioListPage() {
             open
             onOpenChange={setAiGenerateOpen}
             onCreated={(id, name, pagesCount) => afterCreate(id, t('scenarios.importedToast', { name, pages: pagesCount }))}
+          />
+        </Suspense>
+      )}
+
+      {sandboxTarget && (
+        <Suspense fallback={null}>
+          <ScenarioSandboxModal
+            open
+            onOpenChange={open => { if (!open) setSandboxTarget(null); }}
+            scenarioId={sandboxTarget.id}
+            scenarioName={sandboxTarget.name}
+            hasPublishedSnapshot={sandboxTarget.config?.publish_mode === 'snapshot' && (sandboxTarget.config.published_version ?? 0) > 0}
           />
         </Suspense>
       )}

@@ -1487,6 +1487,16 @@ export interface SandboxPageSummary {
   submit_policy?: string;
 }
 
+export interface SandboxAutoplayHint {
+  action: string;
+  form_id?: string;
+  button_path?: string;
+  button_action?: string;
+  delay_ms?: number;
+  field_hints?: Record<string, string>;
+  other_branches?: number;
+}
+
 export interface SandboxResult {
   html: string;
   page_id: string;
@@ -1514,6 +1524,7 @@ export interface SandboxResult {
   ended: boolean;
   transition_count: number;
   current_triggers?: string[];
+  autoplay_hint?: SandboxAutoplayHint | null;
   trace?: EvalTraceStep[];
   pages: SandboxPageSummary[];
 }

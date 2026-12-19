@@ -242,9 +242,10 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	})
 	s.mcpServer.SetDispatch(s.dispatchInternal)
 
+	cspSources := append(frontend.CSPScriptSources(ap), flowengine.SandboxBridgeCSPSource())
 	s.chain = middleware.Chain(s.internalMux,
 		middleware.RequestID,
-		middleware.SecurityHeaders(strings.Join(frontend.CSPScriptSources(ap), " ")),
+		middleware.SecurityHeaders(strings.Join(cspSources, " ")),
 		middleware.LimitRequestBody(32<<20, isArchiveUpload(ap)),
 		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap),
 			ap+"/api/events/stream", ap+"/api/llm/generate", ap+"/api/llm/generate-stream",

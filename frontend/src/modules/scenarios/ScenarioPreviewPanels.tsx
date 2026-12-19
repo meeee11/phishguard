@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Copy, Download, Globe, Monitor, PackagePlus, PanelRightClose, Smartphone, Trash2, Workflow,
+  Copy, Download, Globe, Monitor, PackagePlus, PanelRightClose, Play, Smartphone, Trash2, Workflow,
 } from 'lucide-react';
 import { getScenario } from '@/api/content';
 import type { ScenarioListItem, ScenarioPage } from '@/api/generated';
@@ -37,6 +37,7 @@ interface ScenarioSidePreviewProps {
   viewport: 'desktop' | 'mobile';
   onViewportChange: (next: 'desktop' | 'mobile') => void;
   onOpenCanvas: (id: string) => void;
+  onOpenSandbox?: (item: ScenarioListItem) => void;
   onCollapse: () => void;
 }
 
@@ -45,6 +46,7 @@ export function ScenarioSidePreview({
   viewport,
   onViewportChange,
   onOpenCanvas,
+  onOpenSandbox,
   onCollapse,
 }: ScenarioSidePreviewProps) {
   const { t } = useT();
@@ -122,6 +124,11 @@ export function ScenarioSidePreview({
           >
             {viewport === 'desktop' ? <Smartphone className="size-3.5" /> : <Monitor className="size-3.5" />}
           </Button>
+          {onOpenSandbox && scenario.page_count > 0 && (
+            <Button size="xs" variant="soft" onClick={() => onOpenSandbox(scenario)}>
+              <Play className="size-3 fill-current" />{t('scenarios.sandbox.openFromList')}
+            </Button>
+          )}
           <Button size="xs" variant="secondary" onClick={() => onOpenCanvas(scenario.id)}>
             <Workflow className="size-3" />{t('scenarios.previewOpenEditor')}
           </Button>
@@ -199,6 +206,7 @@ interface ScenarioGalleryCardProps {
   selected: boolean;
   onToggleSelect: (id: string, checked: boolean) => void;
   onOpenCanvas: (id: string) => void;
+  onOpenSandbox?: (item: ScenarioListItem) => void;
   onPrefetch: (id: string) => void;
   onDuplicate: (id: string) => void;
   onSaveKit: (item: ScenarioListItem) => void;
@@ -211,6 +219,7 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
   selected,
   onToggleSelect,
   onOpenCanvas,
+  onOpenSandbox,
   onPrefetch,
   onDuplicate,
   onSaveKit,
@@ -346,6 +355,9 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
             <ActionMenu
               items={[
                 { label: t('scenarios.action.openCanvas'), icon: <Workflow className="size-3.5" />, onSelect: () => onOpenCanvas(item.id) },
+                ...(onOpenSandbox && item.page_count > 0
+                  ? [{ label: t('scenarios.sandbox.openFromList'), icon: <Play className="size-3.5" />, onSelect: () => onOpenSandbox(item) }]
+                  : []),
                 { label: t('scenarios.action.duplicate'), icon: <Copy className="size-3.5" />, onSelect: () => onDuplicate(item.id) },
                 { label: t('kits.saveToHub'), icon: <PackagePlus className="size-3.5" />, onSelect: () => onSaveKit(item) },
                 { label: t('scenarios.action.exportJson'), icon: <Download className="size-3.5" />, onSelect: () => onExport(item.id, item.name) },
@@ -373,6 +385,7 @@ interface ScenarioGalleryGridProps {
   selectedIds: string[];
   onSelectionChange: (next: string[]) => void;
   onOpenCanvas: (id: string) => void;
+  onOpenSandbox?: (item: ScenarioListItem) => void;
   onPrefetch: (id: string) => void;
   onDuplicate: (id: string) => void;
   onSaveKit: (item: ScenarioListItem) => void;
@@ -385,6 +398,7 @@ export function ScenarioGalleryGrid({
   selectedIds,
   onSelectionChange,
   onOpenCanvas,
+  onOpenSandbox,
   onPrefetch,
   onDuplicate,
   onSaveKit,
@@ -405,6 +419,7 @@ export function ScenarioGalleryGrid({
           selected={selectedSet.has(item.id)}
           onToggleSelect={handleToggleSelect}
           onOpenCanvas={onOpenCanvas}
+          onOpenSandbox={onOpenSandbox}
           onPrefetch={onPrefetch}
           onDuplicate={onDuplicate}
           onSaveKit={onSaveKit}

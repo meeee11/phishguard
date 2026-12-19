@@ -2,6 +2,8 @@ package flow
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -45,6 +47,16 @@ type SandboxPageSummary struct {
 	SubmitPolicy string `json:"submit_policy,omitempty"`
 }
 
+type SandboxAutoplayHint struct {
+	Action        string            `json:"action"`
+	FormID        string            `json:"form_id,omitempty"`
+	ButtonPath    string            `json:"button_path,omitempty"`
+	ButtonAction  string            `json:"button_action,omitempty"`
+	DelayMs       int               `json:"delay_ms,omitempty"`
+	FieldHints    map[string]string `json:"field_hints,omitempty"`
+	OtherBranches int               `json:"other_branches,omitempty"`
+}
+
 type SandboxResult struct {
 	HTML               string               `json:"html"`
 	PageID             string               `json:"page_id"`
@@ -72,11 +84,50 @@ type SandboxResult struct {
 	Ended              bool                 `json:"ended"`
 	TransitionCount    int                  `json:"transition_count"`
 	CurrentTriggers    []string             `json:"current_triggers,omitempty"`
+	AutoplayHint       *SandboxAutoplayHint `json:"autoplay_hint,omitempty"`
 	Trace              []EvalTraceStep      `json:"trace,omitempty"`
 	Pages              []SandboxPageSummary `json:"pages"`
 }
 
-const sandboxBridgeScript = `<script>(function(){if(window.__pgSandboxBound)return;window.__pgSandboxBound=true;document.addEventListener('submit',function(ev){var form=ev.target;if(!form||form.tagName!=='FORM')return;ev.preventDefault();ev.stopPropagation();if(ev.stopImmediatePropagation)ev.stopImmediatePropagation();var data={};if(typeof FormData!=='undefined'){new FormData(form).forEach(function(v,k){data[k]=String(v);});}for(var els=form.elements||[],i=0;i<els.length;i++){var el=els[i];if(!el||!el.name||el.disabled)continue;if((el.type==='checkbox'||el.type==='radio')&&!el.checked)continue;if(!(el.name in data))data[el.name]=String(el.value||'');}window.parent.postMessage({type:'pg-sandbox-submit',formData:data,formId:form.getAttribute('data-flow-form')||form.id||''},'*');},true);window.doSubmit=function(){var f=document.querySelector('form');if(f)f.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}));};document.addEventListener('click',function(ev){var el=ev.target&&ev.target.closest?ev.target.closest('[data-flow-action],[data-flow-navigate]'):null;if(!el)return;ev.preventDefault();ev.stopPropagation();window.parent.postMessage({type:'pg-sandbox-click',action:el.getAttribute('data-flow-action')||'',path:el.getAttribute('data-flow-navigate')||''},'*');},true);window.addEventListener('message',function(ev){var d=ev.data;if(!d||d.type!=='pg-sandbox-feedback')return;var f=document.querySelector('form');if(f&&d.clearFields&&d.clearFields.length){for(var i=0;i<d.clearFields.length;i++){var el=f.querySelector('[name='+JSON.stringify(d.clearFields[i])+']');if(el)el.value='';}}if(f&&d.focusField){var fel=f.querySelector('[name='+JSON.stringify(d.focusField)+']');if(fel&&fel.focus)fel.focus();}if(!d.message)return;if(d.feedbackMode==='inline'){var box=d.errorSelector?document.querySelector(d.errorSelector):null;if(!box&&f)box=f.querySelector('[data-flow-error],#flow-error');if(!box)box=document.querySelector('[data-flow-error],#flow-error');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=d.message;box.style.display='block';}}});})();</script>`
+const sandboxBridgeScriptBody = `(function(){if(window.__pgSandboxBound)return;window.__pgSandboxBound=true;
+var submitForm=function(form){if(!form||form.tagName!=='FORM')return;var data={};if(typeof FormData!=='undefined'){new FormData(form).forEach(function(v,k){data[k]=String(v);});}for(var els=form.elements||[],i=0;i<els.length;i++){var el=els[i];if(!el||!el.name||el.disabled)continue;if((el.type==='checkbox'||el.type==='radio')&&!el.checked)continue;if(!(el.name in data))data[el.name]=String(el.value||'');}window.parent.postMessage({type:'pg-sandbox-submit',formData:data,formId:form.getAttribute('data-flow-form')||form.id||''},'*');};
+document.addEventListener('submit',function(ev){var form=ev.target;if(!form||form.tagName!=='FORM')return;ev.preventDefault();ev.stopPropagation();if(ev.stopImmediatePropagation)ev.stopImmediatePropagation();submitForm(form);},true);
+window.doSubmit=function(){var f=document.querySelector('form');if(f)submitForm(f);};
+document.addEventListener('click',function(ev){var el=ev.target&&ev.target.closest?ev.target.closest('[data-flow-action],[data-flow-navigate]'):null;if(!el)return;ev.preventDefault();ev.stopPropagation();window.parent.postMessage({type:'pg-sandbox-click',action:el.getAttribute('data-flow-action')||'',path:el.getAttribute('data-flow-navigate')||''},'*');},true);
+var actor={runId:0,timers:[],raf:0,active:false,root:null,cursor:null,badge:null,pos:{x:80,y:80},hlEl:null,hlPrev:''};
+var clearHl=function(){if(actor.hlEl){actor.hlEl.style.boxShadow=actor.hlPrev;actor.hlEl=null;actor.hlPrev='';}};
+var stopActor=function(hide){actor.runId++;actor.active=false;for(var i=0;i<actor.timers.length;i++)clearTimeout(actor.timers[i]);actor.timers=[];if(actor.raf){cancelAnimationFrame(actor.raf);actor.raf=0;}clearHl();if(hide&&actor.root){actor.root.style.opacity='0';}};
+var wait=function(ms,rid,fn){var id=setTimeout(function(){if(actor.runId!==rid)return;fn();},Math.max(16,ms));actor.timers.push(id);};
+var ensureCursor=function(){if(actor.root)return;var st=document.createElement('style');st.textContent='@keyframes pgRipple{0%{transform:translate(-50%,-50%) scale(.25);opacity:.9}100%{transform:translate(-50%,-50%) scale(2.4);opacity:0}}';document.head&&document.head.appendChild(st);var r=document.createElement('div');r.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483647;opacity:0;transition:opacity .18s ease';var c=document.createElement('div');c.style.cssText='position:fixed;top:0;left:0;transform:translate3d(80px,80px,0);will-change:transform;display:flex;align-items:flex-start;gap:4px';c.innerHTML='<svg width="24" height="24" viewBox="0 0 24 24" style="filter:drop-shadow(0 2px 4px rgba(15,23,42,.38));transition:transform .09s ease"><path d="M4 2.5L19.5 11.2L12.6 13.1L9.6 20.2L4 2.5Z" fill="#0f172a" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/></svg>';var b=document.createElement('span');b.style.cssText='margin-top:16px;padding:3px 8px;border-radius:999px;background:rgba(15,23,42,.92);color:#fff;font:600 11px/1.2 system-ui,-apple-system,sans-serif;white-space:nowrap;box-shadow:0 4px 12px rgba(15,23,42,.24);display:none';c.appendChild(b);r.appendChild(c);document.body&&document.body.appendChild(r);actor.root=r;actor.cursor=c;actor.badge=b;};
+var setPos=function(x,y){actor.pos={x:x,y:y};if(actor.cursor)actor.cursor.style.transform='translate3d('+x.toFixed(1)+'px,'+y.toFixed(1)+'px,0)';};
+var setLabel=function(txt){if(!actor.badge)return;if(txt){actor.badge.textContent=txt;actor.badge.style.display='inline-block';}else{actor.badge.style.display='none';}};
+var spawnRipple=function(x,y){if(!actor.root)return;var d=document.createElement('div');d.style.cssText='position:fixed;left:'+x+'px;top:'+y+'px;width:22px;height:22px;border-radius:50%;border:2px solid #2563eb;background:rgba(37,99,235,.18);animation:pgRipple .48s cubic-bezier(.16,1,.3,1) forwards';actor.root.appendChild(d);setTimeout(function(){d.remove();},520);var svg=actor.cursor&&actor.cursor.querySelector('svg');if(svg){svg.style.transform='scale(.84)';setTimeout(function(){svg.style.transform='scale(1)';},110);}};
+var moveTo=function(el,speed,rid,label,done){if(!el){done();return;}if(el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'});wait(Math.round(110/speed),rid,function(){var rect=el.getBoundingClientRect();var tx=Math.max(12,Math.min(window.innerWidth-16,rect.left+rect.width*0.5));var ty=Math.max(12,Math.min(window.innerHeight-16,rect.top+rect.height*0.5));var sx=actor.pos.x,sy=actor.pos.y;var mx=(sx+tx)/2+(ty-sy)*0.08,my=(sy+ty)/2-(tx-sx)*0.08;var dist=Math.hypot(tx-sx,ty-sy);var dur=Math.max(160,Math.min(540,180+dist*0.55))/speed;var t0=performance.now();setLabel(label);var step=function(now){if(actor.runId!==rid)return;var p=Math.min(1,(now-t0)/dur);var e=1-Math.pow(1-p,3);var u=1-e;var x=u*u*sx+2*u*e*mx+e*e*tx;var y=u*u*sy+2*u*e*my+e*e*ty;setPos(x,y);if(p<1){actor.raf=requestAnimationFrame(step);}else{actor.raf=0;done();}};actor.raf=requestAnimationFrame(step);});};
+var isVisible=function(el){if(!el||el.disabled)return false;var t=(el.type||'').toLowerCase();if(t==='hidden'||t==='submit'||t==='button'||t==='reset'||t==='image'||t==='file')return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;};
+var inferValue=function(el,hints,sample,hasEmailField,retry){var nm=el.name||'';if(hints&&nm&&hints[nm])return hints[nm];var low=(nm+' '+(el.id||'')+' '+(el.placeholder||'')+' '+(el.getAttribute('autocomplete')||'')).toLowerCase();var tp=(el.type||'text').toLowerCase();if(tp==='password'||/pass|pwd|密码|口令/.test(low))return retry?'Demo@2026#2':'Demo@2026!';if(/otp|totp|mfa|verify|captcha|sms|code|验证码|确认码|动态码/.test(low))return retry?'882914':'654321';if(/emp|staff|badge|工号|员工编号/.test(low))return retry?'EMP-2049':'EMP-2048';if(tp==='email'||/email|mail|邮箱/.test(low))return sample.email||'alice@example.com';if(tp==='tel'||/phone|mobile|tel|手机/.test(low))return '13800138000';if(/dept|org|部门|组织/.test(low))return sample.org||'Engineering';if(/user|account|login|账号/.test(low))return hasEmailField?(sample.name||'alice'):(sample.email||'alice@example.com');if(/name|姓名/.test(low))return sample.name||'Alice Zhang';if(tp==='number')return retry?'882914':'123456';return retry?'Demo Retry':'Demo Input';};
+var setNativeVal=function(el,v){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+var typeInto=function(el,val,speed,rid,done){clearHl();actor.hlEl=el;actor.hlPrev=el.style.boxShadow||'';el.style.boxShadow='0 0 0 3px rgba(37,99,235,.32)';if(el.focus)el.focus();var tag=(el.tagName||'').toUpperCase();var tp=(el.type||'').toLowerCase();if(tag==='SELECT'){for(var i=0;i<el.options.length;i++){if(el.options[i].value){el.selectedIndex=i;break;}}el.dispatchEvent(new Event('change',{bubbles:true}));wait(Math.round(160/speed),rid,function(){clearHl();done();});return;}if(tp==='checkbox'||tp==='radio'){el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));wait(Math.round(140/speed),rid,function(){clearHl();done();});return;}setNativeVal(el,'');var idx=0;var per=Math.max(18,Math.min(54,Math.round(720/Math.max(1,val.length))))/speed;var next=function(){if(actor.runId!==rid)return;idx++;setNativeVal(el,val.slice(0,idx));if(idx<val.length){wait(per,rid,next);}else{wait(Math.round(150/speed),rid,function(){clearHl();done();});}};wait(Math.round(90/speed),rid,next);};
+var notifyCursor=function(){window.parent.postMessage({type:'pg-sandbox-cursor',x:Math.round(actor.pos.x),y:Math.round(actor.pos.y)},'*');};
+var onHuman=function(ev){if(!actor.active||!ev.isTrusted)return;stopActor(true);window.parent.postMessage({type:'pg-sandbox-play-interrupted'},'*');};
+document.addEventListener('pointerdown',onHuman,true);document.addEventListener('keydown',onHuman,true);
+var normNav=function(p){p=String(p||'').trim();if(!p)return '';return p.charAt(0)==='/'?p:'/'+p;};
+window.addEventListener('message',function(ev){var d=ev.data;if(!d||typeof d!=='object')return;
+if(d.type==='pg-sandbox-feedback'){var f=document.querySelector('form');if(f&&d.clearFields&&d.clearFields.length){for(var i=0;i<d.clearFields.length;i++){var el=f.querySelector('[name='+JSON.stringify(d.clearFields[i])+']');if(el)el.value='';}}if(f&&d.focusField){var fel=f.querySelector('[name='+JSON.stringify(d.focusField)+']');if(fel&&fel.focus)fel.focus();}if(!d.message)return;if(d.feedbackMode==='inline'){var box=d.errorSelector?document.querySelector(d.errorSelector):null;if(!box&&f)box=f.querySelector('[data-flow-error],#flow-error');if(!box)box=document.querySelector('[data-flow-error],#flow-error');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=d.message;box.style.display='block';}}return;}
+if(d.type==='pg-sandbox-play-cancel'){stopActor(true);return;}
+if(d.type!=='pg-sandbox-play-step')return;
+stopActor(false);var rid=actor.runId;actor.active=true;ensureCursor();if(d.startCursor&&typeof d.startCursor.x==='number'&&typeof d.startCursor.y==='number'){setPos(d.startCursor.x,d.startCursor.y);}actor.root.style.opacity='1';
+var speed=Number(d.speed)||1;var labels=d.labels||{typing:'Typing...',clicking:'Click',submitting:'Submit'};var sample=d.sample||{};
+if(d.action==='button_click'){var btn=null;if(d.buttonAction)btn=document.querySelector('[data-flow-action='+JSON.stringify(d.buttonAction)+']');if(!btn&&d.buttonPath){btn=document.querySelector('[data-flow-navigate='+JSON.stringify(d.buttonPath)+']');if(!btn){var wantNav=normNav(d.buttonPath);var navs=document.querySelectorAll('[data-flow-navigate]');for(var ni=0;ni<navs.length;ni++){if(normNav(navs[ni].getAttribute('data-flow-navigate'))===wantNav){btn=navs[ni];break;}}}}if(!btn)btn=document.querySelector('[data-flow-action],[data-flow-navigate]');if(!btn){stopActor(true);window.parent.postMessage({type:'pg-sandbox-play-error',runId:d.runId,reason:'no_button'},'*');return;}moveTo(btn,speed,rid,labels.clicking,function(){spawnRipple(actor.pos.x,actor.pos.y);notifyCursor();wait(Math.round(180/speed),rid,function(){actor.active=false;window.parent.postMessage({type:'pg-sandbox-click',action:btn.getAttribute('data-flow-action')||'',path:btn.getAttribute('data-flow-navigate')||''},'*');});});return;}
+if(d.action==='form_submit'){var form=null;if(d.formId)form=document.querySelector('form[data-flow-form='+JSON.stringify(d.formId)+'],form#'+d.formId.replace(/[^a-zA-Z0-9_-]/g,''));if(!form)form=document.querySelector('form');if(!form){stopActor(true);window.parent.postMessage({type:'pg-sandbox-play-error',runId:d.runId,reason:'no_form'},'*');return;}var rawEls=Array.prototype.slice.call(form.elements||[]);var visibleEls=[];var inputs=[];var hasEmailField=false;for(var k=0;k<rawEls.length;k++){var fe=rawEls[k];if(!fe||!fe.name||!isVisible(fe))continue;visibleEls.push(fe);if((fe.type||'').toLowerCase()==='email'||/email|mail/.test((fe.name||'').toLowerCase()))hasEmailField=true;if(d.onlyEmpty&&String(fe.value||'').trim()!=='')continue;inputs.push(fe);}if(d.onlyEmpty&&inputs.length===0&&visibleEls.length>0){var pick=null;if(d.focusField){for(var fi=0;fi<visibleEls.length;fi++){if(visibleEls[fi].name===d.focusField){pick=visibleEls[fi];break;}}}if(!pick){for(var pi=0;pi<visibleEls.length;pi++){if((visibleEls[pi].type||'').toLowerCase()==='password'){pick=visibleEls[pi];break;}}}inputs.push(pick||visibleEls[visibleEls.length-1]);}var stepInput=function(pos){if(actor.runId!==rid)return;if(pos>=inputs.length){var sub=form.querySelector('button[type="submit"],input[type="submit"],button:not([type]),[onclick*="doSubmit"]')||document.querySelector('[onclick*="doSubmit"]')||form;moveTo(sub,speed,rid,labels.submitting,function(){spawnRipple(actor.pos.x,actor.pos.y);notifyCursor();wait(Math.round(200/speed),rid,function(){actor.active=false;submitForm(form);});});return;}var cur=inputs[pos];var val=inferValue(cur,d.fieldHints||{},sample,hasEmailField,Boolean(d.onlyEmpty));if(!d.onlyEmpty&&String(cur.value||'').trim()===val&&(cur.tagName||'').toUpperCase()!=='SELECT'){stepInput(pos+1);return;}moveTo(cur,speed,rid,labels.typing,function(){spawnRipple(actor.pos.x,actor.pos.y);typeInto(cur,val,speed,rid,function(){stepInput(pos+1);});});};stepInput(0);}
+});
+var _cfgEl=document.getElementById('__pg_sb_cfg');var _sb={b:{},c:{}};if(_cfgEl){try{_sb=JSON.parse(_cfgEl.textContent||'{}');}catch(_e){}}var _tcfg=_sb.c||{};` + jsTrackEvalSnippet + `document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[href]'):null;if(a&&!a.closest('[data-flow-action],[data-flow-navigate]')){var raw=(a.getAttribute('href')||'').trim();if(!raw||raw.charAt(0)==='#'||/^javascript:/i.test(raw))return;ev.preventDefault();var kind='external',abs=raw,intPath='';if(/^mailto:/i.test(raw)){kind='mailto';}else if(/^tel:/i.test(raw)){kind='tel';}else{try{var u=new URL(raw,location.href);abs=u.href;var same=u.origin===location.origin;if(a.hasAttribute('download')||(same&&u.pathname.indexOf('/assets/')===0)||_dlRe.test(u.pathname)){kind='download';}else if(same){kind='internal';intPath=u.pathname;}}catch(_e){}}var isDl=kind==='download',catOn=isDl?!!(_sb.b&&_sb.b.download):!!(_sb.b&&_sb.b.link_click),res=_evalEl(a,raw,abs);window.parent.postMessage({type:'pg-sandbox-track',tracked:catOn&&res.ok,eventType:isDl?'file_downloaded':'page_link_clicked',linkKind:kind,label:res.label,href:raw,goal:res.goal,reason:!catOn?(isDl?'behavior_off:download':'behavior_off:link_click'):res.reason,internalPath:intPath},'*');return;}var btn=ev.target&&ev.target.closest?ev.target.closest('button,input[type=button]'):null;if(btn&&!btn.closest('[data-flow-action],[data-flow-navigate]')){if(btn.tagName==='BUTTON'&&(!btn.type||btn.type==='submit')&&btn.closest('form'))return;var catOn=!!(_sb.b&&_sb.b.button_click),res=_evalEl(btn,btn.id||'',btn.id||'');window.parent.postMessage({type:'pg-sandbox-track',tracked:catOn&&res.ok,eventType:'button_clicked',linkKind:'button',label:res.label,href:'',goal:res.goal,reason:!catOn?'behavior_off:button_click':res.reason},'*');}},true);})();`
+
+// SandboxBridgeCSPSource returns the CSP SHA-256 hash source permitting the
+// sandbox iframe bridge script to execute under the Admin Console's strict CSP.
+func SandboxBridgeCSPSource() string {
+	sum := sha256.Sum256([]byte(sandboxBridgeScriptBody))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}
 
 type sandboxMemStore struct {
 	FlowStore
@@ -337,7 +388,148 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 	result.SubmittedPages, result.VisitedPages = outSubmitted, outVisited
 	result.PageSubmitCount, result.TotalSubmitCount = sess.PageSubmitCount(curPage.ID), sess.TotalSubmitCount()
 	result.TransitionCount, result.CurrentTriggers, result.Trace = len(destTrans), triggers, trace
+	result.AutoplayHint = buildSandboxAutoplayHint(curPage, destTrans, outVisited, result.Ended || result.RedirectURL != "")
 	return result, nil
+}
+
+func extractConditionFieldHints(raw string, dst map[string]string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" {
+		return
+	}
+	var root map[string]any
+	if json.Unmarshal([]byte(raw), &root) != nil {
+		return
+	}
+	var walk func(node map[string]any)
+	walk = func(node map[string]any) {
+		if rules, ok := node["rules"].([]any); ok {
+			for _, item := range rules {
+				if sub, ok := item.(map[string]any); ok {
+					walk(sub)
+				}
+			}
+			return
+		}
+		field, _ := node["field"].(string)
+		field = strings.TrimSpace(field)
+		if field == "" || strings.HasPrefix(field, "$") {
+			return
+		}
+		if _, exists := dst[field]; exists {
+			return
+		}
+		op, _ := node["op"].(string)
+		val, _ := node["value"].(string)
+		val = strings.TrimSpace(val)
+		switch strings.ToLower(strings.TrimSpace(op)) {
+		case "eq", "equals", "==", "contains":
+			if val != "" {
+				dst[field] = val
+			}
+		case "regex", "matches":
+			switch {
+			case strings.Contains(val, "{6}"):
+				dst[field] = "654321"
+			case strings.Contains(val, "{4}"):
+				dst[field] = "1234"
+			case strings.Contains(val, "@"):
+				dst[field] = "alice@example.com"
+			}
+		}
+	}
+	walk(root)
+}
+
+func buildSandboxAutoplayHint(page store.ScenarioPage, transitions []store.ScenarioTransition, visited []string, stopped bool) *SandboxAutoplayHint {
+	if stopped {
+		return &SandboxAutoplayHint{Action: "end"}
+	}
+	visitedSet := make(map[string]bool, len(visited))
+	for _, vp := range visited {
+		visitedSet[canonicalClickPath(vp)] = true
+	}
+	sorted := slices.Clone(transitions)
+	slices.SortFunc(sorted, func(a, b store.ScenarioTransition) int {
+		if a.Priority != b.Priority {
+			return b.Priority - a.Priority
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+
+	var (
+		formTrs   []store.ScenarioTransition
+		buttonTrs []store.ScenarioTransition
+		timerTrs  []store.ScenarioTransition
+	)
+	for _, tr := range sorted {
+		switch tr.TriggerType {
+		case string(domainflow.TriggerFormSubmit):
+			formTrs = append(formTrs, tr)
+		case string(domainflow.TriggerButtonClick):
+			buttonTrs = append(buttonTrs, tr)
+		case string(domainflow.TriggerAutoTimer):
+			timerTrs = append(timerTrs, tr)
+		}
+	}
+
+	if len(formTrs) > 0 {
+		hints := map[string]string{}
+		formID := ""
+		for _, tr := range formTrs {
+			tc := domainflow.ParseTriggerConfig(tr.TriggerConfig)
+			if formID == "" && strings.TrimSpace(tc.FormID) != "" {
+				formID = strings.TrimSpace(tc.FormID)
+			}
+			// Prefer condition hints from advancing transitions over retry feedback rules.
+			if tr.ActionType != string(domainflow.ActionFeedback) && tr.ActionType != string(domainflow.ActionAlert) {
+				extractConditionFieldHints(tr.ConditionsJSON, hints)
+			}
+		}
+		if len(hints) == 0 {
+			hints = nil
+		}
+		return &SandboxAutoplayHint{
+			Action:        string(domainflow.TriggerFormSubmit),
+			FormID:        formID,
+			FieldHints:    hints,
+			OtherBranches: len(buttonTrs),
+		}
+	}
+
+	if len(buttonTrs) > 0 {
+		chosen := buttonTrs[0]
+		for _, tr := range buttonTrs {
+			ac := decodeActionConfig(tr.ActionConfig)
+			if p := strings.TrimSpace(ac.Path); p != "" && !visitedSet[canonicalClickPath(p)] {
+				chosen = tr
+				break
+			}
+		}
+		tc := domainflow.ParseTriggerConfig(chosen.TriggerConfig)
+		ac := decodeActionConfig(chosen.ActionConfig)
+		return &SandboxAutoplayHint{
+			Action:        string(domainflow.TriggerButtonClick),
+			ButtonPath:    strings.TrimSpace(ac.Path),
+			ButtonAction:  strings.TrimSpace(tc.Action),
+			OtherBranches: len(buttonTrs) - 1,
+		}
+	}
+
+	if len(timerTrs) > 0 || page.PageType == string(domainflow.PageDelay) {
+		delayMs := 1000
+		if len(timerTrs) > 0 {
+			if secs := domainflow.ParseTriggerConfig(timerTrs[0].TriggerConfig).Seconds; secs > 0 {
+				delayMs = min(2200, max(700, secs*350))
+			}
+		}
+		return &SandboxAutoplayHint{
+			Action:  string(domainflow.TriggerAutoTimer),
+			DelayMs: delayMs,
+		}
+	}
+
+	return &SandboxAutoplayHint{Action: "end"}
 }
 
 func injectSandboxBridge(doc string, page store.ScenarioPage) string {
@@ -349,6 +541,6 @@ func injectSandboxBridge(doc string, page store.ScenarioPage) string {
 		Behaviors domaintracking.Behaviors `json:"b"`
 		Config    runtimeTrackConfig       `json:"c"`
 	}{Behaviors: behaviors, Config: buildRuntimeTrackConfig(page)})
-	trackScript := `<script>(function(){var _sb=` + stateJSON + `;var _tcfg=_sb.c;` + jsTrackEvalSnippet + `document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[href]'):null;if(a&&!a.closest('[data-flow-action],[data-flow-navigate]')){var raw=(a.getAttribute('href')||'').trim();if(!raw||raw.charAt(0)==='#'||/^javascript:/i.test(raw))return;ev.preventDefault();var kind='external',abs=raw,intPath='';if(/^mailto:/i.test(raw)){kind='mailto';}else if(/^tel:/i.test(raw)){kind='tel';}else{try{var u=new URL(raw,location.href);abs=u.href;var same=u.origin===location.origin;if(a.hasAttribute('download')||(same&&u.pathname.indexOf('/assets/')===0)||_dlRe.test(u.pathname)){kind='download';}else if(same){kind='internal';intPath=u.pathname;}}catch(_e){}}var isDl=kind==='download',catOn=isDl?!!_sb.b.download:!!_sb.b.link_click,res=_evalEl(a,raw,abs);window.parent.postMessage({type:'pg-sandbox-track',tracked:catOn&&res.ok,eventType:isDl?'file_downloaded':'page_link_clicked',linkKind:kind,label:res.label,href:raw,goal:res.goal,reason:!catOn?(isDl?'behavior_off:download':'behavior_off:link_click'):res.reason,internalPath:intPath},'*');return;}var btn=ev.target&&ev.target.closest?ev.target.closest('button,input[type=button]'):null;if(btn&&!btn.closest('[data-flow-action],[data-flow-navigate]')){if(btn.tagName==='BUTTON'&&(!btn.type||btn.type==='submit')&&btn.closest('form'))return;var catOn=!!_sb.b.button_click,res=_evalEl(btn,btn.id||'',btn.id||'');window.parent.postMessage({type:'pg-sandbox-track',tracked:catOn&&res.ok,eventType:'button_clicked',linkKind:'button',label:res.label,href:'',goal:res.goal,reason:!catOn?'behavior_off:button_click':res.reason},'*');}},true);})();</script>`
-	return insertBeforeBodyEnd(doc, sandboxBridgeScript+trackScript, true)
+	cfgTag := `<script id="__pg_sb_cfg" type="application/json">` + strings.ReplaceAll(stateJSON, "</", `<\/`) + `</script>`
+	return insertBeforeBodyEnd(doc, cfgTag+`<script>`+sandboxBridgeScriptBody+`</script>`, true)
 }

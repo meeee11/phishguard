@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { CheckCircle2, ChevronDown, ChevronRight, Play, RotateCcw, Slash, Star, Timer } from 'lucide-react';
+import {
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, MousePointerClick, Pause,
+  Play, RotateCcw, Slash, Square, Star, Timer,
+} from 'lucide-react';
 import { getErrorMessage } from '@/api/client';
 import { renderScenarioSandbox } from '@/api/content';
 import type { SandboxRequest, SandboxResult } from '@/api/generated';
@@ -17,6 +20,11 @@ interface PendingFeedback {
 interface SandboxTrackProbe {
   tracked: boolean; eventType: string; linkKind: string; label: string; href: string; goal: boolean; reason: string; internalPath?: string;
 }
+type PlayStatus = 'idle' | 'playing' | 'paused' | 'completed' | 'blocked';
+type PlaySpeed = '0.75' | '1' | '2';
+
+const MAX_AUTOPLAY_STEPS = 12;
+const MAX_SAME_PAGE_ATTEMPTS = 3;
 
 const asMsgStr = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 function asStringMap(v: unknown): Record<string, string> {
@@ -51,6 +59,50 @@ export function ScenarioSandboxModal({
   const [trackProbe, setTrackProbe] = useState<SandboxTrackProbe | null>(null);
   const debSample = useDebouncedValue(`${sample.email}\0${sample.org}\0${sample.tags}`, 400);
 
+  // Playback Director state & refs
+  const [playStatus, setPlayStatus] = useState<PlayStatus>('idle');
+  const [playSpeed, setPlaySpeed] = useState<PlaySpeed>('1');
+  const [playCaption, setPlayCaption] = useState('');
+  const playStatusRef = useRef<PlayStatus>('idle');
+  const playSpeedRef = useRef<number>(1);
+  const playRunIdRef = useRef(0);
+  const playTimerRef = useRef<number | null>(null);
+  const playStepCountRef = useRef(0);
+  const seenExtraBranchRef = useRef(false);
+  const cursorPosRef = useRef<{ x: number; y: number }>({ x: 76, y: 76 });
+  const samePageAttemptsRef = useRef<{ pageId: string; count: number }>({ pageId: '', count: 0 });
+  const prevPageKeyRef = useRef('');
+  const pendingAutoplayResRef = useRef<{ res: SandboxResult; retry: boolean } | null>(null);
+  const runStepRef = useRef<(req: SandboxRequest, options?: { remountFrame?: boolean }) => void>(() => {});
+  const sampleRef = useRef(sample);
+  useEffect(() => {
+    sampleRef.current = sample;
+  }, [sample]);
+  useEffect(() => {
+    playSpeedRef.current = Number(playSpeed) || 1;
+  }, [playSpeed]);
+
+  const clearPlayTimer = useCallback(() => {
+    if (playTimerRef.current !== null) {
+      window.clearTimeout(playTimerRef.current);
+      playTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelIframeActor = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage({ type: 'pg-sandbox-play-cancel' }, '*');
+  }, []);
+
+  const haltPlayback = useCallback((nextStatus: PlayStatus, caption = '') => {
+    playRunIdRef.current += 1;
+    clearPlayTimer();
+    pendingAutoplayResRef.current = null;
+    cancelIframeActor();
+    playStatusRef.current = nextStatus;
+    setPlayStatus(nextStatus);
+    setPlayCaption(caption);
+  }, [clearPlayTimer, cancelIframeActor]);
+
   const postFeedback = useCallback((fb: PendingFeedback | null) => {
     if (!fb || !iframeRef.current?.contentWindow) return;
     iframeRef.current.contentWindow.postMessage({
@@ -59,19 +111,136 @@ export function ScenarioSandboxModal({
     }, '*');
   }, []);
 
+  const dispatchAutoplayForResult = useCallback((res: SandboxResult, retryAfterFeedback: boolean, initialDelayMs?: number) => {
+    if (playStatusRef.current !== 'playing') return;
+    const pageLabel = res.page_path || res.page_title || '/';
+
+    if (res.action_type === 'page_not_found') {
+      haltPlayback('blocked', t('scenarios.sandbox.autoplayBlockedNotFound', { page: pageLabel, target: res.action_message || '' }));
+      return;
+    }
+    if (res.action_type === 'none' && res.trigger_type) {
+      haltPlayback('blocked', t('scenarios.sandbox.autoplayBlockedNoMatch', { page: pageLabel }));
+      return;
+    }
+    const hint = res.autoplay_hint;
+    if ((hint?.other_branches ?? 0) > 0) seenExtraBranchRef.current = true;
+
+    if (res.ended || Boolean(res.redirect_url) || !hint || hint.action === 'end') {
+      const steps = playStepCountRef.current;
+      haltPlayback(
+        'completed',
+        t(seenExtraBranchRef.current ? 'scenarios.sandbox.autoplayCompletedBranchHint' : 'scenarios.sandbox.autoplayCompleted', { steps }),
+      );
+      return;
+    }
+    if (playStepCountRef.current >= MAX_AUTOPLAY_STEPS) {
+      haltPlayback('blocked', t('scenarios.sandbox.autoplayBlockedMaxSteps', { max: MAX_AUTOPLAY_STEPS }));
+      return;
+    }
+    if (samePageAttemptsRef.current.pageId === res.page_id) {
+      if (samePageAttemptsRef.current.count >= MAX_SAME_PAGE_ATTEMPTS) {
+        haltPlayback('blocked', t('scenarios.sandbox.autoplayBlockedLoop', { page: pageLabel }));
+        return;
+      }
+    } else {
+      samePageAttemptsRef.current = { pageId: res.page_id, count: 0 };
+    }
+
+    const nextStepNo = playStepCountRef.current + 1;
+    const speed = playSpeedRef.current;
+    const runId = ++playRunIdRef.current;
+    clearPlayTimer();
+
+    if (hint.action === 'auto_timer') {
+      setPlayCaption(t('scenarios.sandbox.autoplayStepTimer', { step: nextStepNo, page: pageLabel }));
+      const waitMs = Math.round((hint.delay_ms || 1000) / speed);
+      playTimerRef.current = window.setTimeout(() => {
+        if (playStatusRef.current !== 'playing' || playRunIdRef.current !== runId) return;
+        playStepCountRef.current += 1;
+        samePageAttemptsRef.current.count += 1;
+        runStepRef.current({ page_id: res.page_id, ...carrySession(res), trigger_type: 'auto_timer' });
+      }, Math.max(120, waitMs));
+      return;
+    }
+
+    const waitMs = initialDelayMs ?? Math.round((retryAfterFeedback ? 1150 : 280) / speed);
+    if (retryAfterFeedback) {
+      setPlayCaption(t('scenarios.sandbox.autoplayStepRetry', { step: nextStepNo, page: pageLabel }));
+    } else if (hint.action === 'button_click') {
+      setPlayCaption(t('scenarios.sandbox.autoplayStepClick', { step: nextStepNo, page: pageLabel }));
+    } else {
+      setPlayCaption(t('scenarios.sandbox.autoplayStepForm', { step: nextStepNo, page: pageLabel }));
+    }
+
+    playTimerRef.current = window.setTimeout(() => {
+      if (playStatusRef.current !== 'playing' || playRunIdRef.current !== runId) return;
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      samePageAttemptsRef.current.count += 1;
+      if (retryAfterFeedback) {
+        setPlayCaption(t('scenarios.sandbox.autoplayStepForm', { step: nextStepNo, page: pageLabel }));
+      }
+      win.postMessage({
+        type: 'pg-sandbox-play-step',
+        runId,
+        speed,
+        action: hint.action,
+        formId: hint.form_id || '',
+        buttonPath: hint.button_path || '',
+        buttonAction: hint.button_action || '',
+        fieldHints: hint.field_hints ?? {},
+        onlyEmpty: retryAfterFeedback,
+        focusField: res.focus_field || '',
+        sample: {
+          email: sampleRef.current.email.trim() || 'alice@example.com',
+          name: 'Alice Zhang',
+          org: sampleRef.current.org.trim() || 'Engineering',
+        },
+        startCursor: cursorPosRef.current,
+        labels: {
+          typing: t('scenarios.sandbox.autoplayTyping'),
+          clicking: t('scenarios.sandbox.autoplayClicking'),
+          submitting: t('scenarios.sandbox.autoplaySubmitting'),
+        },
+      }, '*');
+    }, Math.max(40, waitMs));
+  }, [clearPlayTimer, haltPlayback, t]);
+
   const { mutate: mutateStep, reset: resetStep, isPending, isError, error } = useMutation({
-    mutationFn: async (vars: { req: SandboxRequest; seq: number }) => ({
+    mutationFn: async (vars: { req: SandboxRequest; seq: number; forceRemount: boolean }) => ({
       res: await renderScenarioSandbox(scenarioId, vars.req),
       seq: vars.seq,
+      forceRemount: vars.forceRemount,
     }),
-    onSuccess: ({ res, seq }) => {
+    onSuccess: ({ res, seq, forceRemount }) => {
       if (seq !== stepSeqRef.current) return;
+      const prevKey = prevPageKeyRef.current;
+      const nextKey = `${res.page_id}:${forceRemount ? 'remount' : 'stay'}`;
+      const pageChanged = forceRemount || !prevKey || !prevKey.startsWith(`${res.page_id}:`);
+      prevPageKeyRef.current = nextKey;
+
       setResult(res);
-      if ((res.action_type === 'feedback' || res.action_type === 'alert') && (res.action_message || res.clear_fields?.length || res.focus_field)) {
+      const isFeedback = (res.action_type === 'feedback' || res.action_type === 'alert')
+        && Boolean(res.action_message || res.clear_fields?.length || res.focus_field);
+      if (isFeedback) {
         const fb: PendingFeedback = { message: res.action_message ?? '', feedbackMode: res.feedback_mode || (res.action_type === 'alert' ? 'alert' : 'inline'), errorSelector: res.error_selector, clearFields: res.clear_fields, focusField: res.focus_field };
         pendingFeedbackRef.current = fb;
         postFeedback(fb);
       } else pendingFeedbackRef.current = null;
+
+      if (playStatusRef.current === 'playing') {
+        if (pageChanged) {
+          pendingAutoplayResRef.current = { res, retry: false };
+        } else {
+          dispatchAutoplayForResult(res, isFeedback);
+        }
+      }
+    },
+    onError: () => {
+      if (playStatusRef.current === 'playing') {
+        haltPlayback('blocked', '');
+      }
     },
   });
 
@@ -87,18 +256,64 @@ export function ScenarioSandboxModal({
       const seq = ++stepSeqRef.current;
       mutateStep({
         seq,
+        forceRemount: Boolean(options?.remountFrame),
         req: { sample_email: email, sample_name: 'Alice Zhang', sample_org_path: org, sample_tags: tags || undefined, device_type: device, use_published: pub || undefined, ...req },
       });
     },
     [mutateStep, sample, viewport, hasPublishedSnapshot, sourceMode],
   );
+  useEffect(() => {
+    runStepRef.current = runStep;
+  }, [runStep]);
+
+  const startAutoplay = useCallback((fromStart = false) => {
+    clearPlayTimer();
+    cancelIframeActor();
+    setTrackProbe(null);
+    playStatusRef.current = 'playing';
+    setPlayStatus('playing');
+
+    const shouldReset = fromStart
+      || !result
+      || result.ended
+      || Boolean(result.redirect_url)
+      || result.autoplay_hint?.action === 'end';
+
+    if (shouldReset) {
+      playStepCountRef.current = 0;
+      seenExtraBranchRef.current = false;
+      samePageAttemptsRef.current = { pageId: '', count: 0 };
+      cursorPosRef.current = { x: 76, y: 76 };
+      prevPageKeyRef.current = '';
+      setPlayCaption(t('scenarios.sandbox.autoplayStart'));
+      runStep({}, { remountFrame: true });
+      return;
+    }
+    if (playStatus === 'blocked') {
+      samePageAttemptsRef.current = { pageId: result.page_id, count: 0 };
+    }
+    dispatchAutoplayForResult(result, false, 120);
+  }, [clearPlayTimer, cancelIframeActor, result, playStatus, runStep, dispatchAutoplayForResult, t]);
 
   useEffect(() => {
-    if (!open) { stepSeqRef.current += 1; setResult(null); setTrackProbe(null); pendingFeedbackRef.current = null; resetStep(); return; }
+    if (!open) {
+      stepSeqRef.current += 1;
+      haltPlayback('idle', '');
+      prevPageKeyRef.current = '';
+      setResult(null);
+      setTrackProbe(null);
+      pendingFeedbackRef.current = null;
+      resetStep();
+      return;
+    }
+    haltPlayback('idle', '');
+    prevPageKeyRef.current = '';
     setTrackProbe(null);
     runStep({}, { remountFrame: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, scenarioId, sourceMode, mutateStep, resetStep]);
+
+  useEffect(() => () => { clearPlayTimer(); }, [clearPlayTimer]);
 
   useEffect(() => {
     if (!open || !result?.page_id) return;
@@ -108,19 +323,36 @@ export function ScenarioSandboxModal({
     const tags = tg.trim();
     const pub = hasPublishedSnapshot && sourceMode === 'published';
     if (targetSig(email, org, tags, viewport, pub) === lastTargetRef.current) return;
+    if (playStatusRef.current === 'playing') haltPlayback('paused', t('scenarios.sandbox.autoplayPaused'));
     runStep({ page_id: result.page_id, ...carrySession(result), sample_email: email, sample_org_path: org, sample_tags: tags || undefined, device_type: viewport, use_published: pub || undefined });
-  }, [open, debSample, viewport, hasPublishedSnapshot, sourceMode, result, runStep]);
+  }, [open, debSample, viewport, hasPublishedSnapshot, sourceMode, result, runStep, haltPlayback, t]);
 
   useEffect(() => {
     if (!open) return;
     const onMessage = (ev: MessageEvent<unknown>) => {
       if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow || !ev.data || typeof ev.data !== 'object') return;
       const msg = ev.data as Record<string, unknown>;
-      if (msg.type === 'pg-sandbox-submit') {
+      if (msg.type === 'pg-sandbox-cursor') {
+        if (typeof msg.x === 'number' && typeof msg.y === 'number') {
+          cursorPosRef.current = { x: msg.x, y: msg.y };
+        }
+      } else if (msg.type === 'pg-sandbox-play-interrupted') {
+        if (playStatusRef.current === 'playing') {
+          haltPlayback('paused', t('scenarios.sandbox.autoplayInterrupted'));
+        }
+      } else if (msg.type === 'pg-sandbox-play-error') {
+        if (playStatusRef.current === 'playing') {
+          const pageLabel = result?.page_path || result?.page_title || '/';
+          const key = msg.reason === 'no_button' ? 'scenarios.sandbox.autoplayBlockedNoButton' : 'scenarios.sandbox.autoplayBlockedNoForm';
+          haltPlayback('blocked', t(key, { page: pageLabel }));
+        }
+      } else if (msg.type === 'pg-sandbox-submit') {
         setTrackProbe(null);
+        if (playStatusRef.current === 'playing') playStepCountRef.current += 1;
         runStep({ page_id: result?.page_id, ...carrySession(result), trigger_type: 'form_submit', form_data: asStringMap(msg.formData), form_id: asMsgStr(msg.formId) || undefined });
       } else if (msg.type === 'pg-sandbox-click') {
         setTrackProbe(null);
+        if (playStatusRef.current === 'playing') playStepCountRef.current += 1;
         runStep({ page_id: result?.page_id, ...carrySession(result), trigger_type: 'button_click', click_path: asMsgStr(msg.path), button_action: asMsgStr(msg.action) || undefined });
       } else if (msg.type === 'pg-sandbox-track') {
         setTrackProbe({ tracked: Boolean(msg.tracked), eventType: asMsgStr(msg.eventType, 'page_link_clicked'), linkKind: asMsgStr(msg.linkKind, 'external'), label: asMsgStr(msg.label), href: asMsgStr(msg.href), goal: Boolean(msg.goal), reason: asMsgStr(msg.reason), internalPath: asMsgStr(msg.internalPath) });
@@ -128,7 +360,7 @@ export function ScenarioSandboxModal({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [open, result, runStep]);
+  }, [open, result, runStep, haltPlayback, t]);
 
   const varEntries = Object.entries(result?.variables ?? {});
   const flowVarEntries = Object.entries(result?.flow_vars ?? {});
@@ -155,7 +387,12 @@ export function ScenarioSandboxModal({
     ? (result?.pages ?? []).find(p => normPath(p.path).toLowerCase() === normPath(trackProbe.internalPath!).toLowerCase())
     : undefined;
   const timerBtn = (
-    <Button size="xs" variant="secondary" disabled={!result?.page_id || !hasAutoTimer || isPending} onClick={() => runStep({ page_id: result?.page_id, ...carrySession(result), trigger_type: 'auto_timer' })}>
+    <Button
+      size="xs"
+      variant="secondary"
+      disabled={!result?.page_id || !hasAutoTimer || isPending || playStatus === 'playing'}
+      onClick={() => runStep({ page_id: result?.page_id, ...carrySession(result), trigger_type: 'auto_timer' })}
+    >
       <Timer className="h-3 w-3" />{t('scenarios.sandbox.triggerTimer')}
     </Button>
   );
@@ -181,7 +418,14 @@ export function ScenarioSandboxModal({
       expandable
       footer={
         <>
-          <Button size="sm" variant="secondary" loading={isPending} onClick={() => runStep({}, { remountFrame: true })}><RotateCcw className="h-3.5 w-3.5" />{t('scenarios.sandbox.reset')}</Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={isPending && playStatus !== 'playing'}
+            onClick={() => { haltPlayback('idle', ''); runStep({}, { remountFrame: true }); }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />{t('scenarios.sandbox.reset')}
+          </Button>
           <Button variant="primary" size="sm" onClick={() => onOpenChange(false)}>{t('common.close')}</Button>
         </>
       }
@@ -189,12 +433,69 @@ export function ScenarioSandboxModal({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/35 p-2.5">
           <div className="flex flex-wrap items-center gap-2">
+            {/* Auto-play director controls */}
+            <div className="flex items-center gap-1.5 rounded-lg border border-brand-border/60 bg-surface px-1.5 py-1 shadow-2xs">
+              {playStatus === 'playing' ? (
+                <Button size="xs" variant="secondary" onClick={() => haltPlayback('paused', t('scenarios.sandbox.autoplayPaused'))}>
+                  <Pause className="size-3" />{t('scenarios.sandbox.autoplayPause')}
+                </Button>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="primary"
+                  disabled={!result?.page_id || isPending}
+                  onClick={() => startAutoplay(playStatus === 'completed')}
+                >
+                  <Play className="size-3 fill-current" />
+                  {playStatus === 'paused'
+                    ? t('scenarios.sandbox.autoplayResume')
+                    : playStatus === 'completed'
+                      ? t('scenarios.sandbox.autoplayReplay')
+                      : t('scenarios.sandbox.autoplayStart')}
+                </Button>
+              )}
+              {(playStatus === 'playing' || playStatus === 'paused') && (
+                <Button
+                  size="iconSm"
+                  variant="ghost"
+                  onClick={() => haltPlayback('idle', '')}
+                  title={t('scenarios.sandbox.autoplayStop')}
+                  aria-label={t('scenarios.sandbox.autoplayStop')}
+                >
+                  <Square className="size-3 fill-current" />
+                </Button>
+              )}
+              <Segmented<PlaySpeed>
+                ariaLabel={t('scenarios.sandbox.autoplaySpeed')}
+                size="sm"
+                value={playSpeed}
+                onChange={next => {
+                  playSpeedRef.current = Number(next) || 1;
+                  setPlaySpeed(next);
+                }}
+                options={[
+                  { value: '0.75', label: '0.75×' },
+                  { value: '1', label: '1×' },
+                  { value: '2', label: '2×' },
+                ]}
+              />
+            </div>
+
             {result && (result.pages?.length ?? 0) > 0 && (
-              <Select size="sm" value={result.page_id} onValueChange={pid => runStep({ page_id: pid, ...carrySession(result) }, { remountFrame: true })} className="w-52 bg-surface" options={result.pages.map(p => ({ value: p.id, label: `${p.is_entry ? '★ ' : ''}${p.title || p.path} (${p.path})` }))} />
+              <Select
+                size="sm"
+                value={result.page_id}
+                onValueChange={pid => {
+                  if (playStatusRef.current === 'playing') haltPlayback('paused', t('scenarios.sandbox.autoplayPaused'));
+                  runStep({ page_id: pid, ...carrySession(result) }, { remountFrame: true });
+                }}
+                className="w-48 bg-surface"
+                options={result.pages.map(p => ({ value: p.id, label: `${p.is_entry ? '★ ' : ''}${p.title || p.path} (${p.path})` }))}
+              />
             )}
-            <Input value={sample.email} onChange={e => setSample(s => ({ ...s, email: e.target.value }))} placeholder={t('scenarios.sandbox.sampleEmail')} className="h-8 w-44 bg-surface font-mono text-xs" />
-            <Input value={sample.org} onChange={e => setSample(s => ({ ...s, org: e.target.value }))} placeholder={t('scenarios.sandbox.sampleOrg')} className="h-8 w-32 bg-surface text-xs" />
-            <Input value={sample.tags} onChange={e => setSample(s => ({ ...s, tags: e.target.value }))} placeholder={t('scenarios.sandbox.sampleTags')} className="h-8 w-28 bg-surface text-xs" />
+            <Input value={sample.email} onChange={e => setSample(s => ({ ...s, email: e.target.value }))} placeholder={t('scenarios.sandbox.sampleEmail')} className="h-8 w-40 bg-surface font-mono text-xs" />
+            <Input value={sample.org} onChange={e => setSample(s => ({ ...s, org: e.target.value }))} placeholder={t('scenarios.sandbox.sampleOrg')} className="h-8 w-28 bg-surface text-xs" />
+            <Input value={sample.tags} onChange={e => setSample(s => ({ ...s, tags: e.target.value }))} placeholder={t('scenarios.sandbox.sampleTags')} className="h-8 w-24 bg-surface text-xs" />
             {hasAutoTimer ? timerBtn : <Tooltip content={t('scenarios.sandbox.triggerTimerDisabled')} side="bottom"><span className="inline-flex">{timerBtn}</span></Tooltip>}
           </div>
           <div className="flex items-center gap-2">
@@ -235,7 +536,7 @@ export function ScenarioSandboxModal({
         )}
 
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
+          <div className="relative flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
             {isPending && !result ? <Skeleton className="h-[520px] w-full rounded-lg" /> : (
               <iframe
                 key={`${result?.page_id ?? 'empty'}-${frameNonce}`}
@@ -243,9 +544,41 @@ export function ScenarioSandboxModal({
                 title="Scenario interactive sandbox"
                 sandbox="allow-scripts allow-forms"
                 srcDoc={result?.html ?? ''}
-                onLoad={() => { if (pendingFeedbackRef.current) postFeedback(pendingFeedbackRef.current); }}
-                className={cn('h-[min(62vh,580px)] min-h-[460px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-280px)]', viewport === 'mobile' && 'max-w-[390px]')}
+                onLoad={() => {
+                  if (pendingFeedbackRef.current) postFeedback(pendingFeedbackRef.current);
+                  const queued = pendingAutoplayResRef.current;
+                  if (queued && playStatusRef.current === 'playing') {
+                    pendingAutoplayResRef.current = null;
+                    dispatchAutoplayForResult(queued.res, queued.retry);
+                  }
+                }}
+                className={cn('h-[min(56vh,520px)] min-h-[420px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-280px)]', viewport === 'mobile' && 'max-w-[390px]')}
               />
+            )}
+
+            {/* Floating live narration subtitle pill during / after auto-play */}
+            {playCaption && playStatus !== 'idle' && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={cn(
+                  'pointer-events-none absolute top-5 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-md',
+                  playStatus === 'completed'
+                    ? 'border-success-border bg-success-soft/95 text-success-ink'
+                    : playStatus === 'blocked'
+                      ? 'border-warning-border bg-warning-soft/95 text-warning-ink'
+                      : 'border-border-strong bg-surface/95 text-ink',
+                )}
+              >
+                {playStatus === 'completed' ? (
+                  <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-hidden />
+                ) : playStatus === 'blocked' ? (
+                  <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
+                ) : (
+                  <MousePointerClick className={cn('size-3.5 shrink-0 text-brand', playStatus === 'playing' && 'animate-pulse')} aria-hidden />
+                )}
+                <span className="truncate">{playCaption}</span>
+              </div>
             )}
           </div>
           <div className="flex max-h-[580px] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface-muted/30 p-3 text-xs">

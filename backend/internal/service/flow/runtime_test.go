@@ -350,3 +350,148 @@ func TestFlowSecurityReservedKeysAndPasswordRedaction(t *testing.T) {
 		t.Fatalf("expected password.confirm to be redacted in VariablesJSON: %s", updated.VariablesJSON)
 	}
 }
+
+func TestSimulateSandboxAutoplayHints(t *testing.T) {
+	eng, st := newRuntimeEngine(t)
+	ctx := context.Background()
+
+	sc, _ := st.CreateScenario(ctx, store.Scenario{Name: "autoplay-hints", AccessPolicy: "open"})
+	pForm, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
+		ScenarioID:  sc.ID,
+		Path:        "login",
+		Title:       "Login",
+		PageType:    "form",
+		ConfigJSON:  `{"submit_policy":"allow_retry","max_submits":3}`,
+		HTMLContent: `<form id="sso-form"><input name="corp_code" /><input name="otp" /><button type="submit">Go</button></form>`,
+	})
+	pChoice, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
+		ScenarioID:  sc.ID,
+		Path:        "choice",
+		Title:       "Choice",
+		PageType:    "static",
+		HTMLContent: `<button data-flow-action="back" data-flow-navigate="/login">Back</button><button data-flow-action="next" data-flow-navigate="/wait">Next</button>`,
+	})
+	pDelay, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
+		ScenarioID:  sc.ID,
+		Path:        "wait",
+		Title:       "Wait",
+		PageType:    "delay",
+		HTMLContent: `<p>Checking...</p>`,
+	})
+	pEnd, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
+		ScenarioID:  sc.ID,
+		Path:        "done",
+		Title:       "Done",
+		PageType:    "static",
+		HTMLContent: `<p>Finished</p>`,
+	})
+	sc.EntryPageID, sc.CompletionPath = pForm.ID, "/done"
+	sc, _ = st.UpdateScenario(ctx, sc)
+
+	// High-priority retry feedback rule should NOT pollute advancing FieldHints.
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID:     sc.ID,
+		FromPageID:     pForm.ID,
+		TriggerType:    "form_submit",
+		TriggerConfig:  `{"form_id":"sso-form"}`,
+		Priority:       30,
+		ConditionsJSON: `{"logic":"and","rules":[{"field":"corp_code","op":"eq","value":"WRONG"},{"field":"$flow.page_submit_count","op":"eq","value":"1"}]}`,
+		ActionType:     "feedback",
+		ActionConfig:   `{"message":"Try again","feedback_mode":"inline","clear_fields":["otp"],"focus_field":"otp"}`,
+	})
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID:     sc.ID,
+		FromPageID:     pForm.ID,
+		TriggerType:    "form_submit",
+		TriggerConfig:  `{"form_id":"sso-form"}`,
+		Priority:       10,
+		ConditionsJSON: `{"logic":"and","rules":[{"field":"corp_code","op":"eq","value":"ACME-9"},{"field":"otp","op":"regex","value":"^\\d{6}$"}]}`,
+		ActionType:     "navigate",
+		ActionConfig:   `{"path":"/choice"}`,
+	})
+	// Extra button branch alongside form to exercise OtherBranches.
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID:    sc.ID,
+		FromPageID:    pForm.ID,
+		TriggerType:   "button_click",
+		TriggerConfig: `{"action":"skip"}`,
+		Priority:      5,
+		ActionType:    "navigate",
+		ActionConfig:  `{"path":"/done"}`,
+	})
+	// Choice page: higher-priority button points back to already-visited /login, lower-priority points to unvisited /wait.
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID:    sc.ID,
+		FromPageID:    pChoice.ID,
+		TriggerType:   "button_click",
+		TriggerConfig: `{"action":"back"}`,
+		Priority:      20,
+		ActionType:    "navigate",
+		ActionConfig:  `{"path":"/login"}`,
+	})
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID:    sc.ID,
+		FromPageID:    pChoice.ID,
+		TriggerType:   "button_click",
+		TriggerConfig: `{"action":"next"}`,
+		Priority:      10,
+		ActionType:    "navigate",
+		ActionConfig:  `{"path":"/wait"}`,
+	})
+	// Delay page auto_timer -> /done.
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID:    sc.ID,
+		FromPageID:    pDelay.ID,
+		TriggerType:   "auto_timer",
+		TriggerConfig: `{"seconds":5}`,
+		Priority:      10,
+		ActionType:    "landing",
+		ActionConfig:  `{"path":"/done"}`,
+	})
+
+	// 1) Entry form page hint
+	resForm, err := eng.SimulateSandbox(ctx, sc.ID, SandboxRequest{})
+	noErr(t, err)
+	if resForm.AutoplayHint == nil || resForm.AutoplayHint.Action != "form_submit" {
+		t.Fatalf("expected form_submit hint, got %+v", resForm.AutoplayHint)
+	}
+	if resForm.AutoplayHint.FormID != "sso-form" || resForm.AutoplayHint.OtherBranches != 1 {
+		t.Fatalf("unexpected form hint metadata: %+v", resForm.AutoplayHint)
+	}
+	if resForm.AutoplayHint.FieldHints["corp_code"] != "ACME-9" || resForm.AutoplayHint.FieldHints["otp"] != "654321" {
+		t.Fatalf("unexpected field hints: %+v", resForm.AutoplayHint.FieldHints)
+	}
+	if !strings.Contains(resForm.HTML, "pg-sandbox-play-step") || !strings.Contains(resForm.HTML, "pgRipple") {
+		t.Fatalf("expected virtual cursor bridge injected into sandbox HTML")
+	}
+	if csp := SandboxBridgeCSPSource(); !strings.HasPrefix(csp, "'sha256-") || !strings.HasSuffix(csp, "'") {
+		t.Fatalf("unexpected SandboxBridgeCSPSource: %q", csp)
+	}
+	if !strings.Contains(resForm.HTML, `<script id="__pg_sb_cfg" type="application/json">`) || !strings.Contains(resForm.HTML, `<script>`+sandboxBridgeScriptBody+`</script>`) {
+		t.Fatalf("expected JSON config tag + exact static CSP-hashed bridge script in sandbox HTML")
+	}
+
+	// 2) Button page skips visited /login and chooses unvisited /wait
+	resChoice, err := eng.SimulateSandbox(ctx, sc.ID, SandboxRequest{
+		PageID:       pChoice.ID,
+		VisitedPages: []string{"/login"},
+	})
+	noErr(t, err)
+	if resChoice.AutoplayHint == nil || resChoice.AutoplayHint.Action != "button_click" || resChoice.AutoplayHint.ButtonAction != "next" || resChoice.AutoplayHint.ButtonPath != "/wait" || resChoice.AutoplayHint.OtherBranches != 1 {
+		t.Fatalf("unexpected button_click hint: %+v", resChoice.AutoplayHint)
+	}
+
+	// 3) Delay page returns auto_timer with clamped DelayMs
+	resDelay, err := eng.SimulateSandbox(ctx, sc.ID, SandboxRequest{PageID: pDelay.ID})
+	noErr(t, err)
+	if resDelay.AutoplayHint == nil || resDelay.AutoplayHint.Action != "auto_timer" || resDelay.AutoplayHint.DelayMs != 1750 {
+		t.Fatalf("unexpected auto_timer hint: %+v", resDelay.AutoplayHint)
+	}
+
+	// 4) Terminal page returns end
+	resEnd, err := eng.SimulateSandbox(ctx, sc.ID, SandboxRequest{PageID: pEnd.ID})
+	noErr(t, err)
+	if resEnd.AutoplayHint == nil || resEnd.AutoplayHint.Action != "end" {
+		t.Fatalf("expected end hint on terminal page, got %+v", resEnd.AutoplayHint)
+	}
+}
