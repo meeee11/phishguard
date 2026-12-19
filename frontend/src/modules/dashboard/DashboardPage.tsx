@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity, ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, Circle,
-  Globe, LayoutDashboard, Play, Plus, Radio, RefreshCw, Send, Users,
+  Globe, Play, Plus, Radio, RefreshCw, Send, Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { setCampaignLifecycle } from '@/api/campaigns';
@@ -118,7 +118,6 @@ export function DashboardPage() {
     <PageContainer>
       <PageHeader
         layout="responsive"
-        icon={<LayoutDashboard className="size-5" />}
         title={t('dashboard.title')}
         description={<span aria-live="polite">{t(maskIdentity ? 'dashboard.subtitle' : 'dashboard.detailsVisible')}</span>}
         badge={

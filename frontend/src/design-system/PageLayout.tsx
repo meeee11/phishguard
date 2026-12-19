@@ -17,10 +17,10 @@ export function PageContainer({ variant = 'standard', className, ...props }: Pag
 
 export interface PageHeaderProps {
   title: ReactNode; description?: ReactNode; backTo?: string; backLabel?: string;
-  icon?: ReactNode; badge?: ReactNode; actions?: ReactNode; layout?: 'row' | 'stacked' | 'responsive'; className?: string;
+  badge?: ReactNode; actions?: ReactNode; layout?: 'row' | 'stacked' | 'responsive'; className?: string;
 }
 
-export function PageHeader({ title, description, backTo, backLabel, icon, badge, actions, layout = 'row', className }: PageHeaderProps) {
+export function PageHeader({ title, description, backTo, backLabel, badge, actions, layout = 'row', className }: PageHeaderProps) {
   const { t } = useT();
   const resolvedBackLabel = backLabel ?? t('common.back');
   return (
@@ -30,12 +30,7 @@ export function PageHeader({ title, description, backTo, backLabel, icon, badge,
       layout === 'responsive' && '@4xl/page:flex-row @4xl/page:flex-wrap @4xl/page:items-center @4xl/page:justify-between',
       className,
     )}>
-      <div className={cn('min-w-0', (backTo || icon) && 'flex items-start gap-3', layout === 'responsive' && '@4xl/page:flex-[1_1_23rem]')}>
-        {icon && (
-          <span aria-hidden className="mt-1 hidden size-11 shrink-0 items-center justify-center rounded-xl border border-brand-border/70 bg-brand-soft text-brand-ink @md/page:inline-flex">
-            {icon}
-          </span>
-        )}
+      <div className={cn('min-w-0', backTo && 'flex items-start gap-3', layout === 'responsive' && '@4xl/page:flex-[1_1_23rem]')}>
         {backTo && (
           <Link
             to={backTo} title={resolvedBackLabel} aria-label={resolvedBackLabel}

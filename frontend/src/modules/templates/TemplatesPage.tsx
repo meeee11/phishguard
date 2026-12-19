@@ -288,7 +288,6 @@ export function TemplatesPage() {
     <PageContainer>
       <PageHeader
         layout="responsive"
-        icon={<Mail className="size-5" />}
         title={t('templates.title')}
         description={<span aria-live="polite">{t(hideSubjects ? 'templates.subtitle' : 'templates.subjectsVisible')}</span>}
         badge={<PrivacyToggle label={t('templates.hideSubject')} pressed={hideSubjects} onChange={setHideSubjects} />}
