@@ -58,12 +58,28 @@ export function Spinner({ size = 20, className }: { size?: number; className?: s
   return <Loader2 size={size} className={cn('animate-spin text-brand', className)} aria-hidden />;
 }
 
-export interface QueryBoundaryProps<T> {
-  isLoading: boolean; error: unknown; data: T | undefined; onRetry?: () => void;
-  loadingFallback?: ReactNode; children: (data: T) => ReactNode;
+/** Omit raw server errors and potentially sensitive request details. */
+export function LoadNotice({ label, stale, onRetry, className }: {
+  label: string; stale?: boolean; onRetry: () => void; className?: string;
+}) {
+  const { t } = useT();
+  return (
+    <Alert
+      className={className} tone={stale ? 'warning' : 'danger'}
+      title={t(stale ? 'common.refreshFailedFor' : 'common.loadFailedFor', { label })}
+      action={<Button size="xs" variant="secondary" onClick={onRetry}>{t('common.retry')}</Button>}
+    >
+      {t(stale ? 'common.staleDataHint' : 'common.loadFailedHint')}
+    </Alert>
+  );
 }
 
-export function QueryBoundary<T>({ isLoading, error, data, onRetry, loadingFallback, children }: QueryBoundaryProps<T>) {
+export interface QueryBoundaryProps<T> {
+  isLoading: boolean; error: unknown; data: T | undefined; onRetry?: () => void;
+  loadingFallback?: ReactNode; errorFallback?: ReactNode; children: (data: T) => ReactNode;
+}
+
+export function QueryBoundary<T>({ isLoading, error, data, onRetry, loadingFallback, errorFallback, children }: QueryBoundaryProps<T>) {
   const { t } = useT();
   if (isLoading && data === undefined) {
     return (
@@ -76,7 +92,7 @@ export function QueryBoundary<T>({ isLoading, error, data, onRetry, loadingFallb
       </div>
     );
   }
-  const renderError = (tone: AlertTone) => (
+  const defaultError = (tone: AlertTone) => (
     <Alert
       tone={tone} title={t('common.loadFailed')}
       action={onRetry && <Button size="xs" variant="secondary" onClick={onRetry}><RefreshCw className="h-3 w-3" />{t('common.retry')}</Button>}
@@ -84,8 +100,8 @@ export function QueryBoundary<T>({ isLoading, error, data, onRetry, loadingFallb
       {getErrorMessage(error, t('common.loadFailed'))}
     </Alert>
   );
-  if (error && data === undefined) return <div className="p-5">{renderError('danger')}</div>;
+  if (error && data === undefined) return errorFallback ?? <div className="p-5">{defaultError('danger')}</div>;
   if (data === undefined) return null;
-  if (error) return <div className="space-y-4">{renderError('warning')}{children(data)}</div>;
+  if (error) return <div className="space-y-4">{errorFallback ?? defaultError('warning')}{children(data)}</div>;
   return <>{children(data)}</>;
 }

@@ -1,7 +1,7 @@
 export { Button, type ButtonProps } from './Button';
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, StatCard, type CardProps, type StatCardProps, type StatTone } from './Card';
-export { PageContainer, PageHeader, DataSurface, type PageContainerProps, type PageWidthVariant, type PageHeaderProps, type DataSurfaceProps } from './PageLayout';
+export { PageContainer, PageHeader, PrivacyToggle, DataSurface, type PageContainerProps, type PageWidthVariant, type PageHeaderProps, type DataSurfaceProps } from './PageLayout';
 export { PageTabs, type TabItem, type PageTabsProps } from './Tabs';
 export { Segmented, type SegmentedOption, type SegmentedProps } from './Segmented';
 export { Field, Input, Textarea, SearchInput, type FieldProps, type InputProps, type TextareaProps, type SearchInputProps } from './FormControls';
@@ -16,5 +16,5 @@ export { Popover, PopoverTrigger, PopoverContent } from './Popover';
 export { TooltipProvider, Tooltip } from './Tooltip';
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmContext';
 export { DataTable, Pagination, SelectionBar, type DataTableProps, type PaginationProps, type SelectionBarProps } from './DataTable';
-export { Alert, EmptyState, Skeleton, Spinner, QueryBoundary, type AlertProps, type AlertTone, type EmptyStateProps, type QueryBoundaryProps } from './Feedback';
+export { Alert, EmptyState, LoadNotice, Skeleton, Spinner, QueryBoundary, type AlertProps, type AlertTone, type EmptyStateProps, type QueryBoundaryProps } from './Feedback';
 export { CodeEditor, type CodeEditorHandle, type CodeEditorProps, type CodeLanguage } from './CodeEditor';

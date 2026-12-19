@@ -25,6 +25,7 @@ import { TemplateSpamPanel } from './TemplateSpamPanel';
 import {
   normalizeTemplateStatus, renderTemplatePreviewHtml, useSampleQrDataUrl, type TemplateStatus,
 } from './templatePreviewUtils';
+import { TemplatePreviewFrame } from './TemplatePreviewFrame';
 
 const TEMPLATE_VARS = [
   '{{.DisplayName}}', '{{.Email}}', '{{.OrgName}}', '{{.CampaignName}}', '{{.ClickURL}}',
@@ -418,7 +419,7 @@ export function TemplateEditorSheet({
                 {editorTab === 'split' && !fullscreenPreviewOpen && (
                   <Field label={t('templates.tab.preview')}>
                     <div className="overflow-hidden rounded-xl border border-border bg-surface-muted/45 p-2">
-                      <iframe title="Template split preview" sandbox="" srcDoc={previewSrcDoc} className="h-[320px] w-full rounded-lg border border-border-strong bg-white shadow-xs group-data-[expanded=true]/sheet:h-[52vh]" />
+                      <TemplatePreviewFrame srcDoc={previewSrcDoc} className="h-[320px] w-full rounded-lg border border-border-strong bg-white shadow-xs group-data-[expanded=true]/sheet:h-[52vh]" />
                     </div>
                   </Field>
                 )}
@@ -428,7 +429,7 @@ export function TemplateEditorSheet({
 
           {editorTab === 'preview' && !fullscreenPreviewOpen && (
             <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
-              <iframe title="Template live preview" sandbox="" srcDoc={previewSrcDoc} className={`h-[380px] w-full rounded-lg border border-border-strong bg-white shadow-xs group-data-[expanded=true]/sheet:h-[60vh] ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
+              <TemplatePreviewFrame srcDoc={previewSrcDoc} className={`h-[380px] w-full rounded-lg border border-border-strong bg-white shadow-xs group-data-[expanded=true]/sheet:h-[60vh] ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
             </div>
           )}
 
@@ -532,7 +533,7 @@ export function TemplateEditorSheet({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-end gap-2">{renderPreviewControls(true)}</div>
           <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
-            <iframe title="Template fullscreen preview" sandbox="" srcDoc={previewSrcDoc} className={`h-[calc(94vh-220px)] min-h-[460px] w-full rounded-lg border border-border-strong bg-white shadow-sm ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
+            <TemplatePreviewFrame srcDoc={previewSrcDoc} className={`h-[calc(94vh-220px)] min-h-[460px] w-full rounded-lg border border-border-strong bg-white shadow-sm ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
           </div>
         </div>
       </Modal>

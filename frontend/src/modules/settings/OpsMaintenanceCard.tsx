@@ -1,15 +1,16 @@
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArchiveRestore, DatabaseBackup, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { Archive, ArchiveRestore, DatabaseBackup, Download, Play, RotateCcw, Sparkles } from 'lucide-react';
 import type { RetentionPolicy } from '@/api/generated';
 import { downloadDbBackup, getRetentionPolicy, runRetentionNow, updateRetentionPolicy, vacuumDatabase } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Button, Field, Input } from '@/design-system';
+import { Alert, Button, CardContent, CardFooter, Field, Input } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes } from '@/lib/format';
 import { triggerBlobDownload, useConfirmAction, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
 import { SaveActions, SettingsCard, SettingsChangeBar, SwitchBox } from './settingsUi';
+import { LegalNoticeCard } from './LegalNoticeCard';
 
 type RetentionDaysKey = 'audit_log_days' | 'visit_log_days' | 'event_archive_days' | 'notification_days';
 type RetentionInputDraft = Record<RetentionDaysKey, string> & { auto_cleanup: boolean };
@@ -40,7 +41,34 @@ const retentionSig = (d: RetentionInputDraft) => {
   return p ? JSON.stringify(p) : `invalid:${JSON.stringify(d)}`;
 };
 
-export function OpsMaintenanceCard() {
+function DatabaseMaintenanceCard() {
+  const { t } = useT();
+  const backupMutation = useSettingsMutation({
+    mutationFn: async () => { const res = await downloadDbBackup(); triggerBlobDownload(res.blob, res.filename); },
+    successToast: t('settings.ops.dbBackupDone'),
+  });
+  const vacuumMutation = useSettingsMutation({
+    mutationFn: vacuumDatabase, invalidate: [queryKeys.ops.all],
+    successToast: res => t('settings.ops.dbVacuumDone', { reclaimed: formatBytes(Math.max(0, res.reclaimed_bytes)), before: formatBytes(res.allocated_bytes_before), after: formatBytes(res.allocated_bytes_after) }),
+  });
+
+  return (
+    <SettingsCard
+      icon={<DatabaseBackup className="size-4 text-brand-ink" aria-hidden />}
+      title={t('settings.ops.maintenanceTitle')} description={t('settings.ops.maintenanceDesc')}
+      contentClassName="flex flex-wrap items-center gap-2"
+    >
+      <Button size="sm" variant="secondary" loading={backupMutation.isPending} onClick={() => backupMutation.mutate()}>
+        <Download className="size-3.5" aria-hidden />{t('settings.ops.dbBackup')}
+      </Button>
+      <Button size="sm" variant="secondary" loading={vacuumMutation.isPending} onClick={() => vacuumMutation.mutate()}>
+        <Sparkles className="size-3.5" aria-hidden />{t('settings.ops.dbVacuum')}
+      </Button>
+    </SettingsCard>
+  );
+}
+
+function RetentionCard() {
   const { t } = useT();
   const qc = useQueryClient();
   const askConfirm = useConfirmAction();
@@ -50,14 +78,6 @@ export function OpsMaintenanceCard() {
   const { draft: inputs, setDraft: setInputs, savedDraft, dirty, syncFrom, reset } = useSyncedDraft(retentionQuery.data, policyToInputs, retentionSig);
   const effectiveDraft = inputs ? inputsToPolicy(inputs) : null;
 
-  const backupMutation = useSettingsMutation({
-    mutationFn: async () => { const res = await downloadDbBackup(); triggerBlobDownload(res.blob, res.filename); },
-    successToast: t('settings.ops.dbBackupDone'),
-  });
-  const vacuumMutation = useSettingsMutation({
-    mutationFn: vacuumDatabase, invalidate: [queryKeys.ops.all],
-    successToast: res => t('settings.ops.dbVacuumDone', { reclaimed: formatBytes(Math.max(0, res.reclaimed_bytes)), before: formatBytes(res.allocated_bytes_before), after: formatBytes(res.allocated_bytes_after) }),
-  });
   const saveRetentionMutation = useSettingsMutation({
     mutationFn: (policy: RetentionPolicy) => updateRetentionPolicy(policy), invalidate: [queryKeys.settings.retention],
     successToast: t('settings.ops.retentionSaved'),
@@ -91,41 +111,26 @@ export function OpsMaintenanceCard() {
   }, [inputs, savedDraft, t]);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <SettingsCard title={t('settings.ops.maintenanceTitle')} description={t('settings.ops.maintenanceDesc')} contentClassName="flex flex-wrap items-center gap-3">
-        <Button size="sm" variant="primary" loading={backupMutation.isPending} onClick={() => backupMutation.mutate()}><DatabaseBackup className="h-3.5 w-3.5" />{t('settings.ops.dbBackup')}</Button>
-        <Button size="sm" variant="secondary" loading={vacuumMutation.isPending} onClick={() => vacuumMutation.mutate()}><Sparkles className="h-3.5 w-3.5" />{t('settings.ops.dbVacuum')}</Button>
-      </SettingsCard>
-
-      <SettingsCard
-        title={t('settings.ops.retentionTitle')} description={t('settings.ops.retentionDesc')}
-        dirty={dirty} saving={saveRetentionMutation.isPending} savedAt={savedFeedback.savedAt} justSaved={savedFeedback.justSaved}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm" variant="dangerOutline"
-              disabled={policyUnavailable || busy || dirty || !effectiveDraft}
-              loading={runRetentionMutation.isPending}
-              onClick={() => askConfirm({ title: t('settings.ops.retentionRunNow'), description: t('settings.ops.retentionWarning'), confirmLabel: t('settings.ops.retentionRunNow'), danger: true }, () => runRetentionMutation.mutate())}
-            >
-              <Play className="h-3.5 w-3.5" />{t('settings.ops.retentionRunNow')}
-            </Button>
-            {inputs && (
-              <SaveActions
-                disabled={!canSave}
-                loading={saveRetentionMutation.isPending}
-                onSave={() => { if (effectiveDraft) saveRetentionMutation.mutate(effectiveDraft); }}
-              />
-            )}
-          </div>
-        }
-      >
+    <SettingsCard
+      icon={<Archive className="size-4 text-brand-ink" aria-hidden />}
+      title={t('settings.ops.retentionTitle')} description={t('settings.ops.retentionDesc')}
+      dirty={dirty} saving={saveRetentionMutation.isPending} savedAt={savedFeedback.savedAt} justSaved={savedFeedback.justSaved}
+      actions={inputs && !retentionQuery.isError && (
+        <SaveActions
+          disabled={!canSave}
+          loading={saveRetentionMutation.isPending}
+          onSave={() => { if (effectiveDraft) saveRetentionMutation.mutate(effectiveDraft); }}
+        />
+      )}
+      rawBody
+    >
+      <CardContent className="@container/retention">
         {retentionQuery.isError ? (
           <Alert tone="danger" action={<Button size="xs" variant="secondary" onClick={() => void retentionQuery.refetch()}>{t('common.retry')}</Button>}>
             {t('common.loadFailed')}
           </Alert>
         ) : inputs ? (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <SettingsChangeBar
               dirty={dirty}
               changes={changes}
@@ -144,7 +149,7 @@ export function OpsMaintenanceCard() {
               hint={t('settings.ops.retentionAutoCleanupHint')}
               className={cn(savedDraft !== null && inputs.auto_cleanup !== savedDraft.auto_cleanup && 'border-warning-border/60 bg-warning-soft/20')}
             />
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-4 @sm/retention:grid-cols-2">
               {RETENTION_FIELDS.map(([key, labelKey, min, max]) => {
                 const isValid = validDays(inputs[key], min, max);
                 const isChanged = savedDraft !== null && inputs[key] !== savedDraft[key];
@@ -167,7 +172,30 @@ export function OpsMaintenanceCard() {
         ) : (
           <div className="flex items-center gap-2 text-xs text-ink-muted"><ArchiveRestore className="h-3.5 w-3.5" />{t('common.loading')}</div>
         )}
-      </SettingsCard>
+      </CardContent>
+      <CardFooter>
+        <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-ink-secondary">{t('settings.ops.retentionManualHint')}</p>
+        <Button
+          size="sm" variant="dangerOutline"
+          disabled={policyUnavailable || busy || dirty || !effectiveDraft}
+          loading={runRetentionMutation.isPending}
+          onClick={() => askConfirm({ title: t('settings.ops.retentionRunNow'), description: t('settings.ops.retentionWarning'), confirmLabel: t('settings.ops.retentionRunNow'), danger: true }, () => runRetentionMutation.mutate())}
+        >
+          <Play className="size-3.5" aria-hidden />{t('settings.ops.retentionRunNow')}
+        </Button>
+      </CardFooter>
+    </SettingsCard>
+  );
+}
+
+export function OpsMaintenanceCard() {
+  return (
+    <div className="grid items-start gap-4 @3xl/ops:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @3xl/ops:grid-rows-[auto_1fr]">
+      <DatabaseMaintenanceCard />
+      <div className="min-w-0 @3xl/ops:row-span-2">
+        <RetentionCard />
+      </div>
+      <LegalNoticeCard />
     </div>
   );
 }

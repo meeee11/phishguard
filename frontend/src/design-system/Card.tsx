@@ -47,21 +47,26 @@ const STAT_ICON_STYLE: Record<StatTone, string> = {
 
 export interface StatCardProps {
   label: string; value: ReactNode; sub?: ReactNode; icon?: ReactNode; tone?: StatTone;
-  badge?: ReactNode; onClick?: () => void; className?: string; valueClassName?: string;
+  badge?: ReactNode; onClick?: () => void; className?: string; valueClassName?: string; grouped?: boolean;
 }
 
-export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, onClick, className, valueClassName }: StatCardProps) {
+export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, onClick, className, valueClassName, grouped }: StatCardProps) {
   return (
     <Card
       interactive={Boolean(onClick)} onClick={onClick}
       role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
       onKeyDown={onClick ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
-      className={cn('group/stat p-4', onClick && 'cursor-pointer focus-visible:outline-2 focus-visible:outline-brand', className)}
+      className={cn(
+        'group/stat p-4', onClick && 'cursor-pointer focus-visible:outline-2 focus-visible:outline-brand',
+        grouped && 'rounded-none border-0 p-3 shadow-none hover:shadow-none focus-visible:-outline-offset-2 @md/page:p-4',
+        grouped && onClick && 'hover:bg-surface-hover',
+        className,
+      )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-xs font-medium tracking-[0.005em] text-ink-muted">{label}</span>
+            <span className={cn('text-xs font-medium tracking-[0.005em] text-ink-muted', grouped ? 'text-ink-secondary' : 'truncate')}>{label}</span>
             {badge}
             {onClick && (
               <ArrowUpRight className="h-3 w-3 shrink-0 text-ink-placeholder opacity-0 transition-[opacity,transform] duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:-translate-y-0.5 group-hover/stat:text-brand-ink group-hover/stat:opacity-100 group-focus-visible/stat:opacity-100" aria-hidden />
@@ -70,10 +75,10 @@ export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, onC
           <div className={cn('mt-2 truncate text-[1.625rem] leading-none font-semibold tracking-[-0.025em] text-ink tnum', valueClassName)}>
             {value}
           </div>
-          {sub && <div className="mt-1.5 truncate text-xs text-ink-muted">{sub}</div>}
+          {sub && <div className={cn('mt-1.5 text-xs text-ink-muted', grouped ? 'text-pretty leading-relaxed' : 'truncate')}>{sub}</div>}
         </div>
         {icon && (
-          <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border shadow-xs', STAT_ICON_STYLE[tone])} aria-hidden>
+          <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border shadow-xs', STAT_ICON_STYLE[tone], grouped && 'hidden @xl/page:flex')} aria-hidden>
             {icon}
           </div>
         )}

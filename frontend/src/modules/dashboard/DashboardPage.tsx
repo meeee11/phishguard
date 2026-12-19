@@ -1,19 +1,18 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity, ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, ChevronUp, Circle,
-  Globe, Play, Plus, Radio, RefreshCw, Send, Users,
+  Globe, LayoutDashboard, Play, Plus, Radio, RefreshCw, Send, Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { setCampaignLifecycle } from '@/api/campaigns';
 import { getDashboardReadiness, getDashboardSummary, getDashboardTimeseries } from '@/api/dashboard';
 import { startSite } from '@/api/infra';
-import { getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle,
-  EmptyState, PageContainer, PageHeader, QueryBoundary, Segmented, Skeleton, StatCard, useConfirm,
+  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle,
+  EmptyState, LoadNotice, PageContainer, PageHeader, PrivacyToggle, QueryBoundary, Segmented, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -28,15 +27,23 @@ const TrendChart = lazy(() => import('./TrendChart').then(m => ({ default: m.Tre
 
 type RangeDays = '7' | '30' | '90';
 const ONBOARDING_KEY = 'fishtool.v3.onboarding.collapsed';
-const readCollapsed = () => { try { return localStorage.getItem(ONBOARDING_KEY) === '1'; } catch { return false; } };
+function readCollapsed() {
+  try {
+    const saved = localStorage.getItem(ONBOARDING_KEY);
+    return saved === null ? window.matchMedia('(max-width: 639px)').matches : saved === '1';
+  } catch { return false; }
+}
 const prefetchHandlers = (path: string) => ({ onMouseEnter: () => prefetchRoute(path), onFocus: () => prefetchRoute(path) });
 
-function ErrorRetryAlert({ error, onRetry, className }: { error: unknown; onRetry: () => void; className?: string }) {
+function DashboardSkeleton() {
   const { t } = useT();
   return (
-    <Alert tone="danger" className={className} title={t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={onRetry}>{t('common.retry')}</Button>}>
-      {getErrorMessage(error)}
-    </Alert>
+    <div role="status" className="space-y-4">
+      <span className="sr-only">{t('common.loading')}</span>
+      <Skeleton className="h-56 rounded-xl @4xl/page:h-28" />
+      <Skeleton className="h-40 rounded-xl" />
+      <Skeleton className="h-64 rounded-xl" />
+    </div>
   );
 }
 
@@ -48,6 +55,8 @@ export function DashboardPage() {
   const [rangeParam, setRangeParam] = useUrlSearchParam('days', '7');
   const range: RangeDays = rangeParam === '30' || rangeParam === '90' ? rangeParam : '7';
   const [onboardingCollapsed, setOnboardingCollapsed] = useState(readCollapsed);
+  const [maskIdentity, setMaskIdentity] = useState(true);
+  const checklistId = useId();
 
   const toggleOnboarding = () =>
     setOnboardingCollapsed(prev => {
@@ -61,7 +70,6 @@ export function DashboardPage() {
   const timeseriesQuery = useQuery({
     queryKey: queryKeys.dashboard.timeseries(range),
     queryFn: () => getDashboardTimeseries(Number(range)),
-    placeholderData: prev => prev,
   });
 
   const onActionDone = (extraKey: readonly string[]) => () => {
@@ -69,7 +77,7 @@ export function DashboardPage() {
     void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
     void qc.invalidateQueries({ queryKey: extraKey });
   };
-  const onActionError = (err: unknown) => toast.error(getErrorMessage(err, t('common.opFailed')));
+  const onActionError = () => toast.error(t('common.opFailed'));
   const startSiteMutation = useMutation({ mutationFn: startSite, onSuccess: onActionDone(queryKeys.sites.all), onError: onActionError });
   const campaignQuickMutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'pause' | 'start' }) => setCampaignLifecycle(id, action),
@@ -104,20 +112,28 @@ export function DashboardPage() {
   }, [readinessQuery.data]);
 
   const showOnboarding = readinessQuery.data !== undefined && (!onboarding.allDone || readinessQuery.data.campaigns === 0);
+  const combinedFailure = summaryQuery.isLoadingError && readinessQuery.isLoadingError;
 
   return (
     <PageContainer>
       <PageHeader
+        layout="responsive"
+        icon={<LayoutDashboard className="size-5" />}
         title={t('dashboard.title')}
-        description={t('dashboard.subtitle')}
-        badge={sseConnected ? <Badge tone="success" dot size="sm">{t('common.live')}</Badge> : undefined}
+        description={<span aria-live="polite">{t(maskIdentity ? 'dashboard.subtitle' : 'dashboard.detailsVisible')}</span>}
+        badge={
+          <>
+            {sseConnected && <Badge tone="success" dot size="sm">{t('common.live')}</Badge>}
+            <PrivacyToggle label={t('dashboard.maskIdentity')} pressed={maskIdentity} onChange={setMaskIdentity} />
+          </>
+        }
         actions={
           <>
             <Button variant="secondary" size="sm" {...prefetchHandlers('/war-room')} onClick={() => void navigate('/war-room')}>
               <Radio className="h-3.5 w-3.5 text-brand" />{t('warRoom.openBtn')}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all })} loading={summaryQuery.isFetching}>
-              <RefreshCw className="h-3.5 w-3.5" />{t('common.refresh')}
+              {!summaryQuery.isFetching && <RefreshCw className="size-3.5" aria-hidden />}{t('common.refresh')}
             </Button>
             <Button variant="primary" size="sm" onClick={() => void navigate('/campaigns?new=1')}>
               <Plus className="h-3.5 w-3.5" />{t('dashboard.newCampaign')}
@@ -126,34 +142,36 @@ export function DashboardPage() {
         }
       />
 
-      {readinessQuery.isError && <ErrorRetryAlert error={readinessQuery.error} onRetry={() => void readinessQuery.refetch()} className="mb-6" />}
+      {readinessQuery.isError && !combinedFailure && (
+        <LoadNotice label={t('dashboard.onboarding.title')} stale={Boolean(readinessQuery.data)} onRetry={() => void readinessQuery.refetch()} className="mb-4" />
+      )}
 
       {showOnboarding && (
-        <Card className="mb-6 overflow-hidden border-brand-border/70">
-          <div className="h-1 w-full bg-surface-muted">
+        <Card className="mb-4">
+          <div aria-hidden className="h-1 w-full bg-surface-muted">
             <div className="h-full bg-brand transition-[width] duration-300" style={{ width: `${(onboarding.doneCount / onboarding.steps.length) * 100}%` }} />
           </div>
-          <div className={cn('flex flex-wrap items-center justify-between gap-3 bg-brand-soft/40 px-5 py-3.5', !onboardingCollapsed && 'border-b border-border')}>
-            <div>
-              <div className="flex items-center gap-2">
+          <div className={cn('flex flex-wrap items-center justify-between gap-3 px-4 py-4 @md/page:px-5', !onboardingCollapsed && 'border-b border-border')}>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-ink">{t('dashboard.onboarding.title')}</h2>
                 <Badge tone={onboarding.allDone ? 'success' : 'brand'} size="sm">{t('dashboard.onboarding.progress', { done: onboarding.doneCount, total: onboarding.steps.length })}</Badge>
               </div>
-              <p className="mt-0.5 text-xs text-ink-secondary">{t('dashboard.onboarding.subtitle')}</p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-muted">{t('dashboard.onboarding.subtitle')}</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onboarding.allDone && readinessQuery.data?.campaigns === 0 && (
                 <Button variant="primary" size="xs" onClick={() => void navigate('/campaigns?new=1')}>
                   <Plus className="h-3.5 w-3.5" />{t('dashboard.onboarding.createFirstDrill')}
                 </Button>
               )}
-              <Button variant="ghost" size="xs" onClick={toggleOnboarding} aria-expanded={!onboardingCollapsed}>
+              <Button variant="ghost" size="xs" onClick={toggleOnboarding} aria-expanded={!onboardingCollapsed} aria-controls={checklistId}>
                 {onboardingCollapsed ? t('common.expand') : t('common.collapse')}
                 {onboardingCollapsed ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronUp className="h-3.5 w-3.5" aria-hidden />}
               </Button>
             </div>
           </div>
-          {!onboardingCollapsed && (
+          <div id={checklistId} hidden={onboardingCollapsed}>
             <div className="grid gap-2 p-4 @lg/page:grid-cols-2 @4xl/page:grid-cols-5">
               {onboarding.steps.map((step, idx) => {
                 const isNext = !step.done && onboarding.steps.findIndex(s => !s.done) === idx;
@@ -181,20 +199,58 @@ export function DashboardPage() {
                 );
               })}
             </div>
-          )}
+          </div>
         </Card>
       )}
 
-      <QueryBoundary isLoading={summaryQuery.isLoading} error={summaryQuery.error} data={summaryQuery.data} onRetry={() => void summaryQuery.refetch()}>
+      <QueryBoundary
+        isLoading={summaryQuery.isLoading} error={summaryQuery.error} data={summaryQuery.data}
+        loadingFallback={<DashboardSkeleton />}
+        errorFallback={
+          <LoadNotice
+            label={t('dashboard.title')} stale={Boolean(summaryQuery.data)}
+            onRetry={() => {
+              void summaryQuery.refetch();
+              if (combinedFailure) void readinessQuery.refetch();
+            }}
+          />
+        }
+      >
         {summary => {
           const runningCount = summary.status_counts?.running ?? 0;
           const recentSites = summary.recent_sites ?? summary.running_sites ?? [];
           const recentCampaigns = summary.recent_campaigns ?? [];
 
           return (
-            <div className="space-y-6">
+            <div className="space-y-4">
+              <section aria-label={t('dashboard.summary')} className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-card @4xl/page:grid-cols-4">
+                <StatCard
+                  grouped label={t('dashboard.kpi.campaigns')} value={formatNumber(summary.campaign_total)}
+                  sub={t('dashboard.kpi.runningSub', { running: runningCount, scheduled: summary.status_counts?.scheduled ?? 0, draft: summary.status_counts?.draft ?? 0 })}
+                  icon={<Send className="size-4" />} tone="brand" onClick={() => void navigate('/campaigns')}
+                />
+                <StatCard
+                  grouped label={t('dashboard.kpi.targets')} value={formatNumber(summary.target_total)}
+                  sub={t('dashboard.kpi.targetsSub')} icon={<Users className="size-4" />} tone="info"
+                  onClick={() => void navigate('/targets')}
+                />
+                <StatCard
+                  grouped label={t('dashboard.kpi.sites')}
+                  value={<span>{formatNumber(summary.running_site_total)}<span className="text-base font-normal text-ink-muted"> / {formatNumber(summary.site_total)}</span></span>}
+                  sub={t('dashboard.kpi.sitesSub', { total: summary.site_total })}
+                  icon={<Globe className="size-4" />} tone="success" onClick={() => void navigate('/sites')}
+                />
+                <StatCard
+                  grouped label={t('dashboard.kpi.running')} value={formatNumber(runningCount)}
+                  sub={summary.archived_total > 0 ? t('dashboard.kpi.archivedSub', { count: summary.archived_total }) : t('dashboard.kpi.runningActiveSub')}
+                  icon={<Activity className="size-4" />} tone={runningCount > 0 ? 'success' : 'neutral'}
+                  onClick={() => void navigate('/campaigns?status=running')}
+                />
+              </section>
+
               <DashboardCommandDeck
                 summary={summary}
+                maskIdentity={maskIdentity}
                 readinessReady={readinessQuery.data?.ready}
                 actionPending={campaignQuickMutation.isPending}
                 onPause={id => campaignQuickMutation.mutate({ id, action: 'pause' })}
@@ -207,35 +263,32 @@ export function DashboardPage() {
                 }}
               />
 
-              <div className="grid gap-4 @xl/page:grid-cols-2 @4xl/page:grid-cols-4">
-                <StatCard label={t('dashboard.kpi.campaigns')} value={formatNumber(summary.campaign_total)} sub={t('dashboard.kpi.runningSub', { running: runningCount, scheduled: summary.status_counts?.scheduled ?? 0, draft: summary.status_counts?.draft ?? 0 })} icon={<Send className="h-4 w-4" />} tone="brand" onClick={() => void navigate('/campaigns')} />
-                <StatCard label={t('dashboard.kpi.targets')} value={formatNumber(summary.target_total)} sub={t('dashboard.kpi.targetsSub')} icon={<Users className="h-4 w-4" />} tone="info" onClick={() => void navigate('/targets')} />
-                <StatCard label={t('dashboard.kpi.sites')} value={<span>{formatNumber(summary.running_site_total)}<span className="text-base font-normal text-ink-muted"> / {formatNumber(summary.site_total)}</span></span>} sub={t('dashboard.kpi.sitesSub', { total: summary.site_total })} icon={<Globe className="h-4 w-4" />} tone="success" onClick={() => void navigate('/sites')} />
-                <StatCard label={t('dashboard.kpi.running')} value={formatNumber(runningCount)} sub={summary.archived_total > 0 ? t('dashboard.kpi.archivedSub', { count: summary.archived_total }) : t('dashboard.kpi.runningActiveSub')} icon={<Activity className="h-4 w-4" />} tone={runningCount > 0 ? 'success' : 'neutral'} onClick={() => void navigate('/campaigns?status=running')} />
-              </div>
-
               <Card>
                 <CardHeader>
                   <div><CardTitle>{t('dashboard.trend.title')}</CardTitle><CardDescription>{t('dashboard.trend.subtitle')}</CardDescription></div>
-                  <Segmented<RangeDays> value={range} onChange={setRangeParam} size="sm" options={[{ value: '7', label: t('dashboard.trend.days7') }, { value: '30', label: t('dashboard.trend.days30') }, { value: '90', label: t('dashboard.trend.days90') }]} />
+                  <Segmented<RangeDays> ariaLabel={t('dashboard.trend.range')} value={range} onChange={setRangeParam} size="sm" options={[{ value: '7', label: t('dashboard.trend.days7') }, { value: '30', label: t('dashboard.trend.days30') }, { value: '90', label: t('dashboard.trend.days90') }]} />
                 </CardHeader>
-                <CardContent>
-                  {timeseriesQuery.isLoading ? <Skeleton className="h-64 w-full" /> : timeseriesQuery.isError ? (
-                    <ErrorRetryAlert error={timeseriesQuery.error} onRetry={() => void timeseriesQuery.refetch()} />
+                <CardContent className="min-w-0 p-3 @md/page:p-5">
+                  {timeseriesQuery.isError ? (
+                    <LoadNotice label={t('dashboard.trend.title')} onRetry={() => void timeseriesQuery.refetch()} />
                   ) : (
-                    <Suspense fallback={<Skeleton className="h-64 w-full" />}><TrendChart data={timeseriesQuery.data?.series ?? []} days={Number(range)} /></Suspense>
+                    <div aria-busy={timeseriesQuery.isLoading}>
+                      <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+                        {timeseriesQuery.isLoading ? <Skeleton className="h-64 w-full" /> : <TrendChart data={timeseriesQuery.data?.series ?? []} days={Number(range)} />}
+                      </Suspense>
+                    </div>
                   )}
                 </CardContent>
               </Card>
 
-              <div className="grid gap-6 @4xl/page:grid-cols-2">
+              <div className="grid gap-4 @4xl/page:grid-cols-2">
                 <Card>
                   <CardHeader>
                     <CardTitle>{t('dashboard.recentCampaigns')}</CardTitle>
                     <Button variant="ghost" size="xs" onClick={() => void navigate('/campaigns')}>{t('common.viewAll')}<ArrowRight className="h-3.5 w-3.5" /></Button>
                   </CardHeader>
                   <div className="divide-y divide-border">
-                    {recentCampaigns.length === 0 ? <EmptyState icon={<Send className="h-4 w-4" />} title={t('common.empty')} className="py-10" /> : recentCampaigns.map(c => {
+                    {recentCampaigns.length === 0 ? <EmptyState icon={<Send className="h-4 w-4" />} title={t('dashboard.noRecentCampaigns')} className="py-10" /> : recentCampaigns.map(c => {
                       const f = summary.recent_funnels?.[c.id];
                       return (
                         <button key={c.id} type="button" {...prefetchHandlers(`/campaigns/${c.id}`)} onClick={() => void navigate(`/campaigns/${c.id}`)} className="group/row flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-surface-hover/70">
@@ -263,14 +316,16 @@ export function DashboardPage() {
                     <Button variant="ghost" size="xs" onClick={() => void navigate('/sites')}>{t('common.viewAll')}<ArrowRight className="h-3.5 w-3.5" /></Button>
                   </CardHeader>
                   <div className="divide-y divide-border">
-                    {recentSites.length === 0 ? <EmptyState icon={<Globe className="h-4 w-4" />} title={t('common.empty')} className="py-10" /> : recentSites.map(site => {
+                    {recentSites.length === 0 ? <EmptyState icon={<Globe className="h-4 w-4" />} title={t('dashboard.noRecentSites')} className="py-10" /> : recentSites.map(site => {
                       const isRunning = site.status === 'running';
                       const isError = site.status === 'error';
                       return (
                         <div key={site.id} className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-surface-hover/70">
                           <button type="button" {...prefetchHandlers(`/sites/${site.id}`)} onClick={() => void navigate(`/sites/${site.id}`)} className="min-w-0 flex-1 text-left">
                             <div className="truncate text-sm font-medium text-ink hover:text-brand-ink">{site.name}</div>
-                            <div className="mt-0.5 truncate font-mono text-xs text-ink-muted">{site.public_url || `${site.bind_addr}:${site.port}`}</div>
+                            <div className="mt-0.5 truncate text-xs text-ink-muted">
+                              {maskIdentity ? t('dashboard.addressHidden') : site.public_url || `${site.bind_addr}:${site.port}`}
+                            </div>
                           </button>
                           <div className="flex shrink-0 items-center gap-2">
                             <Badge tone={isRunning ? 'success' : isError ? 'danger' : 'neutral'} dot pulse={isRunning} size="sm">

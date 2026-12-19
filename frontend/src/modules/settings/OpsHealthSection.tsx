@@ -1,14 +1,13 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, ArrowUpRight, Cpu, Database, HardDrive, Layers, RefreshCw, Server } from 'lucide-react';
-import { getHealthDetail, getMetricsText, getOperationsStatus } from '@/api/system';
+import { Activity, ArrowUpRight, Cpu, Database, Folder, HardDrive, Layers, RefreshCw, Server } from 'lucide-react';
+import { getHealthDetail, getMetricsText, getOperationsStatus, type OperationsStatus } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, QueryBoundary, Skeleton, StatCard, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, Card, CardFooter, QueryBoundary, Skeleton, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
-import { formatBytes, formatDateTime, formatDurationSeconds, formatNumber } from '@/lib/format';
+import { formatBytes, formatDateTime, formatDurationSeconds, formatNumber, formatShortTime } from '@/lib/format';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
-import { LegalNoticeCard } from './LegalNoticeCard';
 import { OpsMaintenanceCard } from './OpsMaintenanceCard';
 import { useCopyFeedback } from './settingsHooks';
 import { CopyButton, DisclosurePanel, MetricTile, QueryBody, SettingsCard } from './settingsUi';
@@ -51,20 +50,141 @@ function classifyHealthTone(value: string): BadgeTone {
   return v.startsWith('expiring') || v.startsWith('warn') || v.includes('degraded') ? 'warning' : 'danger';
 }
 
-export function OpsSection() {
+function hasDiskCapacity(storage: OperationsStatus['storage']) {
+  const { disk_available_bytes: available, disk_total_bytes: total } = storage;
+  return storage.status === 'ok' && Number.isFinite(total) && total > 0 && available >= 0 && available <= total;
+}
+
+function OperationsSummary({ ops, refreshing, onRefresh }: {
+  ops: OperationsStatus; refreshing: boolean; onRefresh: () => void;
+}) {
   const { t, locale } = useT();
+  const { application, database, storage, scheduler } = ops;
+  const healthy = ops.status === 'ok';
+  const metrics = [
+    {
+      label: t('settings.ops.statusLabel'), icon: Server,
+      value: healthy ? t('settings.ops.healthy') : t('settings.ops.degraded'),
+      color: healthy ? 'text-success-ink' : 'text-warning-ink',
+      detail: t('settings.ops.uptimeSub', { uptime: formatDurationSeconds(application.uptime_seconds, locale) }),
+    },
+    {
+      label: t('settings.ops.dbSize'), icon: Database,
+      value: database.status === 'ok' ? formatBytes(database.allocated_bytes) : '—',
+      detail: t(database.status === 'ok' ? 'settings.ops.sqliteOk' : 'settings.ops.sqliteUnavailable'),
+    },
+    {
+      label: t('settings.ops.dataUsage'), icon: Folder,
+      value: storage.status === 'ok' ? formatBytes(storage.data_usage_bytes) : '—',
+      detail: hasDiskCapacity(storage)
+        ? t('settings.ops.diskAvailSub', { size: formatBytes(storage.disk_available_bytes) })
+        : t('settings.ops.diskUnavailable'),
+    },
+    {
+      label: t('settings.ops.scheduler'), icon: Cpu,
+      value: formatNumber(scheduler.pending_jobs + scheduler.running_jobs),
+      color: scheduler.failed_jobs > 0 || !scheduler.running ? 'text-warning-ink' : undefined,
+      detail: t('settings.ops.schedulerSub', { sent: scheduler.emails_sent, failed: scheduler.emails_failed }),
+    },
+  ];
+
+  return (
+    <Card>
+      <dl className="grid grid-cols-2 gap-y-5 py-5 @3xl/ops:grid-cols-4">
+        {metrics.map(({ label, icon: Icon, value, color, detail }) => (
+          <div key={label} className="row-span-2 grid min-w-0 grid-rows-subgrid gap-y-2 border-border px-4 even:border-l @md/ops:px-5 @3xl/ops:not-first:border-l">
+            <dt className="flex items-start gap-2 text-xs font-medium text-ink-secondary">
+              <Icon aria-hidden className="size-4 shrink-0 text-brand-ink" />{label}
+            </dt>
+            <dd className="space-y-1 [overflow-wrap:anywhere] tnum">
+              <div className={`text-xl leading-8 font-semibold tracking-tight @md/ops:text-2xl ${color ?? 'text-ink'}`}>{value}</div>
+              <div className="text-xs leading-5 text-ink-muted">{detail}</div>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <CardFooter className="gap-x-4 gap-y-2 px-4 py-2.5 text-xs text-ink-muted @md/ops:px-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+          <span>{t('settings.ops.versionPrefix')} <span className="font-mono font-medium text-ink">{formatAppVersion(application.version)}</span>
+            {application.commit && <span className="font-mono"> ({application.commit}{application.dirty && '-dirty'})</span>}
+          </span>
+          <span className="font-mono">{application.go_version} · {application.os}/{application.architecture}</span>
+        </div>
+        <div className="flex grow flex-wrap items-center justify-between gap-3 @3xl/ops:grow-0">
+          <time className="tnum" dateTime={ops.refreshed_at} title={formatDateTime(ops.refreshed_at, true)}>
+            {t('settings.ops.updatedAt', { time: formatShortTime(ops.refreshed_at) })}
+          </time>
+          <Button size="sm" variant="secondary" loading={refreshing} onClick={onRefresh}>
+            {!refreshing && <RefreshCw className="size-3.5" aria-hidden />}{t('common.refresh')}
+          </Button>
+        </div>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function StorageCard({ storage, database }: Pick<OperationsStatus, 'storage' | 'database'>) {
+  const { t } = useT();
+  const { disk_available_bytes: available, disk_total_bytes: total } = storage;
+  const hasSpaceInfo = hasDiskCapacity(storage);
+  const used = total - available;
+  const percent = hasSpaceInfo ? Math.round(used / total * 100) : 0;
+  const color = percent >= 90 ? 'text-danger' : percent >= 75 ? 'text-warning' : 'text-brand';
+  const usedLabel = t(storage.disk_free_bytes > available ? 'settings.ops.diskUsedReserved' : 'settings.ops.diskUsed', { used: formatBytes(used) });
+  const totalLabel = t('settings.ops.diskTotal', { total: formatBytes(total) });
+
+  return (
+    <SettingsCard
+      title={t('settings.ops.storageTitle')}
+      icon={<HardDrive className="size-4 text-brand-ink" aria-hidden />}
+      contentClassName="flex flex-wrap items-center gap-x-5 gap-y-4"
+    >
+      {hasSpaceInfo ? (
+        <div className="flex min-w-0 flex-[2_1_12rem] items-center gap-3">
+          <div
+            role="meter" aria-label={t('settings.ops.diskUsage')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
+            aria-valuetext={`${percent}% · ${usedLabel} · ${totalLabel}`}
+            className="relative grid size-20 shrink-0 place-items-center"
+          >
+            <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90" fill="none" strokeWidth="7" stroke="currentColor" aria-hidden>
+              <circle cx="40" cy="40" r="35" className="text-surface-hover" />
+              <circle cx="40" cy="40" r="35" className={color} pathLength="100" strokeDasharray={`${percent} 100`} />
+            </svg>
+            <span className="text-lg font-semibold tracking-tight tnum">{percent}%</span>
+          </div>
+          <div className="space-y-1 text-xs leading-5 text-ink-secondary tnum">
+            <div className="font-medium text-ink">{t('settings.ops.diskUsage')}</div>
+            <div>{usedLabel}</div>
+            <div>{totalLabel}</div>
+          </div>
+        </div>
+      ) : (
+        <p className="flex-1 basis-36 text-xs text-ink-muted">{t('settings.ops.diskUnavailable')}</p>
+      )}
+      <dl className="min-w-0 flex-1 basis-32 space-y-2 text-xs">
+        {([
+          ['settings.ops.dbSize', database.status === 'ok' ? database.allocated_bytes : null],
+          ['settings.ops.entAttachments', storage.status === 'ok' ? storage.attachment_bytes : null],
+          ['settings.ops.screenshots', storage.status === 'ok' ? storage.screenshot_bytes : null],
+        ] as const).map(([key, value]) => (
+          <div key={key} className="flex items-baseline justify-between gap-2">
+            <dt className="text-ink-muted">{t(key)}</dt>
+            <dd className="font-medium whitespace-nowrap tnum">{formatBytes(value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </SettingsCard>
+  );
+}
+
+export function OpsSection() {
+  const { t } = useT();
   const navigate = useNavigate();
   const opsQuery = useQuery({ queryKey: queryKeys.ops.status, queryFn: getOperationsStatus, refetchInterval: 30_000 });
 
   return (
     <QueryBoundary isLoading={opsQuery.isLoading} error={opsQuery.error} data={opsQuery.data} onRetry={() => void opsQuery.refetch()}>
       {ops => {
-        const commitSuffix = ops.application.commit ? ` (${ops.application.commit}${ops.application.dirty ? '-dirty' : ''})` : '';
-        const diskTotal = ops.storage.disk_total_bytes || 0;
-        const diskUsed = diskTotal > 0 ? Math.max(0, diskTotal - ops.storage.disk_available_bytes) : 0;
-        const diskPct = diskTotal > 0 ? Math.min(100, Math.round((diskUsed / diskTotal) * 100)) : 0;
-        const isOk = ops.status === 'ok';
-        const statusText = isOk ? t('settings.ops.healthy') : t('settings.ops.degraded');
         const entities = [
           { label: t('settings.ops.entCampaigns'), val: formatNumber(ops.entities.campaigns), to: '/campaigns' },
           { label: t('settings.ops.entTemplates'), val: formatNumber(ops.entities.email_templates), to: '/templates' },
@@ -77,70 +197,35 @@ export function OpsSection() {
         ];
 
         return (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-card">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-                <Badge size="sm" tone={isOk ? 'success' : 'warning'} dot>{statusText}</Badge>
-                <span className="font-mono font-medium text-ink">{t('settings.ops.versionPrefix')} {formatAppVersion(ops.application.version)}{commitSuffix}</span>
-                <span className="text-border-strong" aria-hidden>·</span>
-                <span className="font-mono text-ink-muted">{ops.application.go_version} · {ops.application.os}/{ops.application.architecture}</span>
-              </div>
-              <Button size="xs" variant="secondary" loading={opsQuery.isFetching} onClick={() => void opsQuery.refetch()}>
-                <RefreshCw className="h-3.5 w-3.5" />{t('common.refresh')}
-              </Button>
-            </div>
+          <div className="@container/ops space-y-4">
+            <OperationsSummary ops={ops} refreshing={opsQuery.isFetching} onRefresh={() => void opsQuery.refetch()} />
 
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <StatCard label={t('settings.ops.statusLabel')} value={statusText} valueClassName="text-lg leading-8" sub={t('settings.ops.uptimeSub', { uptime: formatDurationSeconds(ops.application.uptime_seconds, locale) })} icon={<Server className="h-4 w-4" />} tone={isOk ? 'success' : 'warning'} />
-              <StatCard label={t('settings.ops.dbSize')} value={formatBytes(ops.database.allocated_bytes)} sub={t('settings.ops.sqliteSub', { status: ops.database.status })} icon={<Database className="h-4 w-4" />} tone="brand" />
-              <StatCard label={t('settings.ops.dataUsage')} value={formatBytes(ops.storage.data_usage_bytes)} sub={t('settings.ops.diskAvailSub', { size: formatBytes(ops.storage.disk_available_bytes) })} icon={<HardDrive className="h-4 w-4" />} tone="info" />
-              <StatCard label={t('settings.ops.scheduler')} value={formatNumber(ops.scheduler.pending_jobs + ops.scheduler.running_jobs)} sub={t('settings.ops.schedulerSub', { sent: ops.scheduler.emails_sent, failed: ops.scheduler.emails_failed })} icon={<Cpu className="h-4 w-4" />} tone={ops.scheduler.failed_jobs > 0 || !ops.scheduler.running ? 'warning' : 'success'} />
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid gap-4 @3xl/ops:grid-cols-2">
               <SettingsCard
                 title={t('settings.ops.schedulerTitle')}
-                badges={<Badge size="sm" tone={ops.scheduler.running ? 'success' : 'danger'} dot>{ops.scheduler.running ? t('settings.ops.schedulerRunning') : t('settings.ops.schedulerStopped')}</Badge>}
+                icon={<Cpu className="size-4 text-brand-ink" aria-hidden />}
+                actions={<Badge size="sm" tone={ops.scheduler.running ? 'success' : 'danger'} dot>{ops.scheduler.running ? t('settings.ops.schedulerRunning') : t('settings.ops.schedulerStopped')}</Badge>}
                 contentClassName="space-y-3"
               >
-                <div className="grid grid-cols-3 gap-2.5 text-xs">
+                <dl className="grid grid-cols-3 gap-3 text-xs">
                   {([
                     ['settings.ops.jobsProcessed', ops.scheduler.jobs_processed],
                     ['settings.ops.pendingTargets', ops.scheduler.pending_targets],
                     ['settings.ops.failedJobs', ops.scheduler.failed_jobs],
-                  ] as const).map(([k, v]) => <MetricTile key={k} className="p-2.5" valueClassName="mt-0.5 text-sm" label={t(k)} value={formatNumber(v)} />)}
-                </div>
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-surface-muted/25 px-3 py-2 text-xs">
+                  ] as const).map(([key, value]) => (
+                    <div key={key} className="flex flex-col justify-between gap-1">
+                      <dt className="text-ink-muted">{t(key)}</dt>
+                      <dd className="text-lg font-semibold [overflow-wrap:anywhere] tnum">{formatNumber(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
                   <span className="text-ink-muted">{t('settings.ops.lastRun')}</span>
-                  <span className="font-mono font-medium text-ink tnum">{ops.scheduler.last_run_at ? formatDateTime(ops.scheduler.last_run_at, true) : '—'}</span>
+                  <span className="font-medium text-ink tnum">{ops.scheduler.last_run_at ? formatDateTime(ops.scheduler.last_run_at, true) : '—'}</span>
                 </div>
                 {ops.scheduler.last_run_error && <Alert tone="danger">{ops.scheduler.last_run_error}</Alert>}
               </SettingsCard>
-
-              <SettingsCard
-                title={t('settings.ops.storageTitle')}
-                actions={diskTotal > 0 ? <Badge size="sm" tone={diskPct >= 90 ? 'danger' : diskPct >= 75 ? 'warning' : 'neutral'}>{diskPct}%</Badge> : undefined}
-                contentClassName="space-y-3 text-xs"
-              >
-                {diskTotal > 0 && (
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-ink-muted tnum">
-                      <span>{t('settings.ops.diskUsed', { used: formatBytes(diskUsed), total: formatBytes(diskTotal) })}</span>
-                      <span>{t('settings.ops.diskAvailSub', { size: formatBytes(ops.storage.disk_available_bytes) })}</span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
-                      <div className={diskPct >= 90 ? 'h-full bg-danger' : diskPct >= 75 ? 'h-full bg-warning' : 'h-full bg-brand'} style={{ width: `${diskPct}%` }} />
-                    </div>
-                  </div>
-                )}
-                <div className="grid grid-cols-3 gap-2.5">
-                  {([
-                    ['settings.ops.dbSize', ops.database.allocated_bytes],
-                    ['settings.ops.entAttachments', ops.storage.attachment_bytes],
-                    ['settings.ops.screenshots', ops.storage.screenshot_bytes],
-                  ] as const).map(([k, v]) => <MetricTile key={k} className="p-2.5" valueClassName="mt-0.5 text-xs" label={t(k)} value={formatBytes(v)} />)}
-                </div>
-              </SettingsCard>
+              <StorageCard storage={ops.storage} database={ops.database} />
             </div>
 
             <DisclosurePanel
@@ -174,7 +259,6 @@ export function OpsSection() {
             </DisclosurePanel>
 
             <OpsMaintenanceCard />
-            <LegalNoticeCard />
           </div>
         );
       }}

@@ -106,10 +106,10 @@ function DialogShell({
           onPointerDownOutside={prevent} onInteractOutside={prevent} onEscapeKeyDown={prevent}
           className={contentClassName(expanded)}
         >
-          <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
-            <div className="min-w-0">
+          <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-4 py-3 sm:gap-4 sm:px-5 sm:py-4">
+            <div className="max-h-[22dvh] min-w-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
               <DialogPrimitive.Title className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</DialogPrimitive.Title>
-              {description && <DialogPrimitive.Description className="mt-0.5 text-xs text-ink-muted">{description}</DialogPrimitive.Description>}
+              {description && <DialogPrimitive.Description className="mt-1 text-xs leading-relaxed text-ink-secondary">{description}</DialogPrimitive.Description>}
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {expandable && (
@@ -124,9 +124,9 @@ function DialogShell({
               )}
             </div>
           </div>
-          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5 sm:py-4">{children}</div>
           {footer && (
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface-muted/40 px-5 py-3">{footer}</div>
+            <div className="flex max-h-[30dvh] shrink-0 flex-wrap items-center justify-end gap-2 overflow-y-auto overscroll-contain border-t border-border bg-surface-muted/40 px-4 py-3 sm:px-5">{footer}</div>
           )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
@@ -141,7 +141,8 @@ export function Modal({ size = 'md', ...props }: ModalProps) {
       overlayClassName="animate-fade-in fixed inset-0 z-50 bg-[var(--overlay)] backdrop-blur-[2px]"
       contentClassName={expanded => cn(
         'group/modal animate-pop-in fixed top-1/2 left-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-dialog transition-[width,height,max-width,max-height] duration-150',
-        expanded ? 'h-[94vh] max-h-[94vh] w-[calc(100vw-2rem)] max-w-none' : cn('max-h-[88vh] w-[calc(100vw-2rem)]', MODAL_WIDTH[size]),
+        'w-[calc(100vw-1rem)] sm:w-[calc(100vw-2rem)]',
+        expanded ? 'h-[94dvh] max-h-[94dvh] max-w-none' : cn('max-h-[88dvh]', MODAL_WIDTH[size]),
       )}
     />
   );

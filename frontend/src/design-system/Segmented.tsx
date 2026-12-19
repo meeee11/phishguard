@@ -6,10 +6,10 @@ export interface SegmentedOption<T extends string> {
 }
 export interface SegmentedProps<T extends string> {
   value: T; onChange: (value: T) => void; options: readonly SegmentedOption<T>[];
-  size?: 'sm' | 'md'; className?: string;
+  size?: 'sm' | 'md'; className?: string; ariaLabel?: string;
 }
 
-export function Segmented<T extends string>({ value, onChange, options, size = 'md', className }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ value, onChange, options, size = 'md', className, ariaLabel }: SegmentedProps<T>) {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     const count = options.length;
     if (!count) return;
@@ -26,7 +26,7 @@ export function Segmented<T extends string>({ value, onChange, options, size = '
 
   const hasActiveMatch = options.some(opt => opt.value === value);
   return (
-    <div role="radiogroup" className={cn('inline-flex max-w-full items-center overflow-x-auto overscroll-x-contain rounded-lg border border-border bg-surface-muted/90 p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}>
+    <div role="radiogroup" aria-label={ariaLabel} className={cn('inline-flex max-w-full items-center overflow-x-auto overscroll-x-contain rounded-lg border border-border bg-surface-muted/90 p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}>
       {options.map((opt, idx) => {
         const active = opt.value === value;
         return (

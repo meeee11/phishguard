@@ -20,10 +20,10 @@ const HIT_META: Record<string, { labelKey: TranslationKey; tone: 'danger' | 'war
   email_opened: { labelKey: 'dashboard.pulse.hitOpened', tone: 'info' },
 };
 
-function HitEventRow({ hit, onClick }: { hit: DashboardLiveHitEvent; onClick: () => void }) {
+function HitEventRow({ hit, maskIdentity, onClick }: { hit: DashboardLiveHitEvent; maskIdentity: boolean; onClick: () => void }) {
   const { t, locale } = useT();
   const meta = HIT_META[hit.event_type] ?? { labelKey: 'dashboard.pulse.hitClicked', tone: 'brand' as const };
-  const label = hit.target_name || hit.target_email || '—';
+  const label = maskIdentity ? t('dashboard.identityHidden') : hit.target_name || hit.target_email || '—';
   return (
     <button
       type="button"
@@ -34,7 +34,7 @@ function HitEventRow({ hit, onClick }: { hit: DashboardLiveHitEvent; onClick: ()
         <Badge size="sm" tone={meta.tone} className="shrink-0">{t(meta.labelKey)}</Badge>
         <div className="min-w-0">
           <div className="truncate text-xs font-medium text-ink">{label}</div>
-          {(hit.department || (hit.target_name && hit.target_email)) && (
+          {!maskIdentity && (hit.department || (hit.target_name && hit.target_email)) && (
             <div className="truncate text-[10.5px] text-ink-muted">
               {hit.department || hit.target_email}
             </div>
@@ -53,12 +53,14 @@ function HitEventRow({ hit, onClick }: { hit: DashboardLiveHitEvent; onClick: ()
 
 export function DashboardCommandDeck({
   summary,
+  maskIdentity,
   readinessReady,
   actionPending,
   onPause,
   onResume,
 }: {
   summary: DashboardSummary;
+  maskIdentity: boolean;
   readinessReady?: boolean;
   actionPending: boolean;
   onPause: (id: string) => void;
@@ -102,7 +104,7 @@ export function DashboardCommandDeck({
             >
               {campaign.name}
             </button>
-            {campaign.org_name && (
+            {!maskIdentity && campaign.org_name && (
               <span className="hidden items-center gap-1 rounded bg-surface/80 px-1.5 py-0.5 text-[11px] text-ink-secondary @md/page:inline-flex">
                 <Building2 className="h-3 w-3 text-ink-muted" aria-hidden />{campaign.org_name}
               </span>
@@ -194,6 +196,7 @@ export function DashboardCommandDeck({
                   <HitEventRow
                     key={hit.id}
                     hit={hit}
+                    maskIdentity={maskIdentity}
                     onClick={() => void navigate(`/campaigns/${campaign.id}?tab=records`)}
                   />
                 ))}
@@ -293,7 +296,7 @@ export function DashboardCommandDeck({
         ) : (
           <div className="space-y-2">
             {topRisk.map((dept, idx) => {
-              const title = dept.department || dept.path || dept.company || '—';
+              const title = maskIdentity ? t('dashboard.departmentHidden') : dept.department || dept.path || dept.company || '—';
               const sub = dept.company && dept.department ? dept.company : t('dashboard.prep.deptMeta', { campaigns: dept.campaigns, sent: dept.sent });
               return (
                 <button
@@ -324,7 +327,7 @@ export function DashboardCommandDeck({
                         <div className="absolute inset-y-0 left-0 rounded-full bg-risk" style={{ width: `${Math.min(100, dept.submit_rate)}%` }} />
                       </div>
                     </div>
-                    <span className="max-w-[110px] truncate text-[10px] text-ink-muted">{sub}</span>
+                    {!maskIdentity && <span className="max-w-[110px] truncate text-[10px] text-ink-muted">{sub}</span>}
                   </div>
                 </button>
               );

@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Activity, Bell, Globe, KeyRound, ListFilter, Server, Shield, Sparkles, Wrench } from 'lucide-react';
+import { Activity, Bell, ChevronDown, ChevronRight, Globe, KeyRound, ListFilter, Server, Shield, Sparkles, Wrench } from 'lucide-react';
 import { PageContainer, PageHeader, Skeleton } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -48,83 +48,86 @@ export function SettingsPage() {
   const { t } = useT();
   const [searchParams, setSearchParams] = useSearchParams();
   const [active, activeLabelKey, activeDescKey, ActiveIcon] = resolveSection(searchParams.get('tab'));
-  const activeGroup = SECTION_GROUPS.find(g => g.items.some(([id]) => id === active)) ?? SECTION_GROUPS[0]!;
-  const activeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const titleId = useId();
+  const sectionTitle = useRef<HTMLHeadingElement>(null);
+  const activeButton = useRef<HTMLButtonElement>(null);
+  const previousSection = useRef(active);
 
   useEffect(() => {
-    const el = activeBtnRef.current;
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    activeButton.current?.scrollIntoView({ block: 'nearest' });
+    if (previousSection.current !== active) {
+      sectionTitle.current?.scrollIntoView({ block: 'nearest' });
+      previousSection.current = active;
     }
   }, [active]);
 
   const setActive = (id: SectionId) => {
+    if (active === id) return;
     const sp = new URLSearchParams(searchParams);
     sp.set('tab', id);
     setSearchParams(sp, { replace: true });
   };
 
   return (
-    <PageContainer variant="standard">
-      <PageHeader title={t('settings.title')} description={t('settings.subtitle')} />
-      <nav aria-label={t('settings.title')} className="mb-6 overflow-x-auto overscroll-x-contain rounded-xl border border-border bg-surface p-2 shadow-card [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:overflow-visible lg:p-2.5">
-        <div className="flex min-w-max items-center gap-2 lg:grid lg:min-w-0 lg:grid-cols-3 lg:items-start lg:gap-0 lg:divide-x lg:divide-border">
-          {SECTION_GROUPS.map((group, groupIdx) => (
-            <div
-              key={group.id}
-              className={cn(
-                'flex shrink-0 items-center gap-1 lg:block lg:px-3',
-                groupIdx === 0 && 'lg:pl-1.5',
-                groupIdx === SECTION_GROUPS.length - 1 && 'lg:pr-1.5',
-                groupIdx > 0 && 'border-l border-border pl-2 lg:border-l-0 lg:pl-3',
-              )}
+    <PageContainer>
+      <div className="grid items-start gap-4 @5xl/page:grid-cols-[13rem_minmax(0,1fr)] @5xl/page:gap-6 @6xl/page:gap-8">
+        <nav aria-label={t('settings.title')} className="flex min-w-0 flex-wrap items-center justify-between gap-3 @5xl/page:sticky @5xl/page:top-6 @5xl/page:block">
+          <PageHeader title={t('settings.title')} className="mb-0 @5xl/page:mb-5" />
+          <div className="relative min-w-0 grow basis-full @md/page:max-w-72 @md/page:basis-72 @5xl/page:hidden">
+            <ActiveIcon aria-hidden className="pointer-events-none absolute top-1/2 left-3 hidden size-4 -translate-y-1/2 text-brand-ink @xs/page:block" />
+            <select
+              aria-label={t('settings.selectSection')}
+              className="h-11 w-full cursor-pointer appearance-none rounded-lg border border-border-strong bg-surface pr-9 pl-3 text-sm font-medium text-ink shadow-xs focus-visible:outline-brand @xs/page:pl-10"
+              value={active} onChange={event => setActive(resolveSection(event.currentTarget.value)[0])}
             >
-              <div className="hidden px-2 pb-1.5 text-[11px] font-semibold tracking-wide text-ink-muted lg:block">{t(group.labelKey)}</div>
-              <div className="flex items-center gap-1 lg:flex-wrap">
-                {group.items.map(([id, labelKey, , Icon]) => {
-                  const isSelected = active === id;
-                  return (
-                    <button
-                      key={id} ref={isSelected ? activeBtnRef : undefined} type="button" aria-current={isSelected ? 'page' : undefined} onClick={() => setActive(id)}
-                      className={cn(
-                        'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50',
-                        isSelected ? 'bg-brand-soft text-brand-ink shadow-xs ring-1 ring-brand-border/85' : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
-                      )}
-                    >
-                      <Icon className={cn('h-3.5 w-3.5 shrink-0', isSelected ? 'text-brand' : 'text-ink-muted')} aria-hidden />
-                      <span>{t(labelKey)}</span>
-                    </button>
-                  );
-                })}
+              {SECTION_GROUPS.map(group => (
+                <optgroup key={group.id} label={t(group.labelKey)}>
+                  {group.items.map(([id, labelKey]) => <option key={id} value={id}>{t(labelKey)}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-ink-muted" />
+          </div>
+          <div className="hidden max-h-[calc(100dvh-var(--topbar-height)-6.5rem)] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-surface shadow-card @5xl/page:block">
+            {SECTION_GROUPS.map(group => (
+              <div key={group.id} role="group" aria-label={t(group.labelKey)} className="space-y-1 px-2.5 py-3">
+                <div className="px-2.5 pb-1 text-xs font-medium text-ink-muted">{t(group.labelKey)}</div>
+                {group.items.map(([id, labelKey, , Icon]) => (
+                  <button
+                    key={id} type="button" ref={active === id ? activeButton : undefined}
+                    aria-current={active === id ? 'page' : undefined} onClick={() => setActive(id)}
+                    className={cn(
+                      'flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[0.8125rem] leading-5 transition-colors focus-visible:outline-brand',
+                      active === id ? 'bg-brand-soft font-semibold text-brand-ink' : 'font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink',
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" aria-hidden />
+                    {t(labelKey)}
+                    {active === id && <ChevronRight className="ml-auto size-3.5 shrink-0" aria-hidden />}
+                  </button>
+                ))}
               </div>
-            </div>
-          ))}
-        </div>
-      </nav>
+            ))}
+          </div>
+        </nav>
 
-      <div className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border/80 pb-3.5">
-        <div className="flex items-center gap-2">
-          <ActiveIcon className="h-4 w-4 shrink-0 text-brand" aria-hidden />
-          <span className="text-xs font-medium text-ink-muted">{t(activeGroup.labelKey)}</span>
-          <span className="text-ink-muted/50" aria-hidden>/</span>
-          <h2 className="text-sm font-semibold tracking-[-0.01em] text-ink">{t(activeLabelKey)}</h2>
-        </div>
-        <span className="hidden text-border-strong sm:inline" aria-hidden>·</span>
-        <p className="text-xs text-ink-muted">{t(activeDescKey)}</p>
-      </div>
-
-      <div className="min-w-0" role="region" aria-label={t(activeLabelKey)}>
-        <Suspense fallback={<div className="space-y-4"><Skeleton className="h-28 w-full rounded-xl" /><Skeleton className="h-52 w-full rounded-xl" /></div>}>
-          {active === 'ops' && <OpsSection />}
-          {active === 'health' && <HealthSection />}
-          {active === 'toolchain' && <ToolchainSection />}
-          {active === 'security' && <SecuritySection />}
-          {active === 'filtering' && <FilteringSection />}
-          {active === 'network' && <NetworkGeoipSection />}
-          {active === 'notifications' && <NotificationsFeishuSection />}
-          {active === 'llm' && <LlmSection />}
-          {active === 'mcp' && <McpSection />}
-        </Suspense>
+        <section className="min-w-0" aria-labelledby={titleId}>
+          <header className="mb-4 flex items-baseline gap-3 @5xl/page:mb-5">
+            <h2 id={titleId} ref={sectionTitle} className="sr-only shrink-0 scroll-mt-6 text-xl leading-8 font-semibold tracking-tight @5xl/page:not-sr-only">{t(activeLabelKey)}</h2>
+            <p className="text-[0.8125rem] leading-relaxed text-ink-secondary">{t(activeDescKey)}</p>
+          </header>
+          <Suspense fallback={<div className="space-y-4"><Skeleton className="h-28 w-full rounded-xl" /><Skeleton className="h-52 w-full rounded-xl" /></div>}>
+            {active === 'ops' && <OpsSection />}
+            {active === 'health' && <HealthSection />}
+            {active === 'toolchain' && <ToolchainSection />}
+            {active === 'security' && <SecuritySection />}
+            {active === 'filtering' && <FilteringSection />}
+            {active === 'network' && <NetworkGeoipSection />}
+            {active === 'notifications' && <NotificationsFeishuSection />}
+            {active === 'llm' && <LlmSection />}
+            {active === 'mcp' && <McpSection />}
+          </Suspense>
+        </section>
       </div>
     </PageContainer>
   );

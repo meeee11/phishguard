@@ -1,6 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 
@@ -17,15 +17,25 @@ export function PageContainer({ variant = 'standard', className, ...props }: Pag
 
 export interface PageHeaderProps {
   title: ReactNode; description?: ReactNode; backTo?: string; backLabel?: string;
-  badge?: ReactNode; actions?: ReactNode; layout?: 'row' | 'stacked'; className?: string;
+  icon?: ReactNode; badge?: ReactNode; actions?: ReactNode; layout?: 'row' | 'stacked' | 'responsive'; className?: string;
 }
 
-export function PageHeader({ title, description, backTo, backLabel, badge, actions, layout = 'row', className }: PageHeaderProps) {
+export function PageHeader({ title, description, backTo, backLabel, icon, badge, actions, layout = 'row', className }: PageHeaderProps) {
   const { t } = useT();
   const resolvedBackLabel = backLabel ?? t('common.back');
   return (
-    <header className={cn('mb-5 flex flex-col gap-3', layout === 'row' && 'sm:flex-row sm:items-start sm:justify-between', className)}>
-      <div className={cn('min-w-0', backTo && 'flex items-start gap-3')}>
+    <header className={cn(
+      'mb-5 flex flex-col gap-3',
+      layout === 'row' && 'sm:flex-row sm:items-start sm:justify-between',
+      layout === 'responsive' && '@4xl/page:flex-row @4xl/page:flex-wrap @4xl/page:items-center @4xl/page:justify-between',
+      className,
+    )}>
+      <div className={cn('min-w-0', (backTo || icon) && 'flex items-start gap-3', layout === 'responsive' && '@4xl/page:flex-[1_1_23rem]')}>
+        {icon && (
+          <span aria-hidden className="mt-1 hidden size-11 shrink-0 items-center justify-center rounded-xl border border-brand-border/70 bg-brand-soft text-brand-ink @md/page:inline-flex">
+            {icon}
+          </span>
+        )}
         {backTo && (
           <Link
             to={backTo} title={resolvedBackLabel} aria-label={resolvedBackLabel}
@@ -42,8 +52,23 @@ export function PageHeader({ title, description, backTo, backLabel, badge, actio
           {description && <p className="text-[0.8125rem] leading-relaxed text-ink-secondary">{description}</p>}
         </div>
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2 sm:mt-0.5">{actions}</div>}
+      {actions && <div className={cn('flex shrink-0 flex-wrap items-center gap-2 sm:mt-0.5', layout === 'responsive' && 'max-w-full')}>{actions}</div>}
     </header>
+  );
+}
+
+export function PrivacyToggle({ label, pressed, onChange }: { label: string; pressed: boolean; onChange: (pressed: boolean) => void }) {
+  const Icon = pressed ? EyeOff : Eye;
+  return (
+    <button
+      type="button" aria-pressed={pressed} onClick={() => onChange(!pressed)}
+      className={cn(
+        'inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+        pressed ? 'border-brand-border bg-brand-soft text-brand-ink hover:border-brand' : 'border-border-strong bg-surface text-ink-secondary hover:bg-surface-hover',
+      )}
+    >
+      <Icon className="size-3.5 shrink-0" aria-hidden />{label}
+    </button>
   );
 }
 

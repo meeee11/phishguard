@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
-import { ChevronRight, FileText, Lock, Scale } from 'lucide-react';
+import { ChevronRight, FileText, Lock, Scale, ShieldCheck } from 'lucide-react';
 import type { LegalTab } from '@/app/legalContent';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/design-system';
 import { useT } from '@/i18n';
@@ -19,21 +19,24 @@ export function LegalNoticeCard() {
   const [doc, setDoc] = useState<LegalTab | null>(null);
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="border-b-0 pb-3">
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <CardTitle>{t('legal.settingsCardTitle')}</CardTitle>
+            <CardTitle className="flex min-w-0 items-start gap-2">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand-ink" aria-hidden />
+              {t('legal.settingsCardTitle')}
+            </CardTitle>
             <Badge size="sm" tone="neutral" className="font-mono">AGPL-3.0</Badge>
           </div>
-          <CardDescription>{t('legal.settingsCardDesc')}</CardDescription>
+          <CardDescription className="leading-relaxed">{t('legal.settingsCardDesc')}</CardDescription>
         </div>
       </CardHeader>
-      <CardContent className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2 p-4">
+      <CardContent className="grid divide-y divide-border border-t border-border p-0">
         {documents.map(({ id, label, icon: Icon }) => (
           <Button
             key={id}
-            variant="secondary"
-            className="h-auto min-h-11 min-w-0 justify-start gap-2 whitespace-normal px-3 py-2 text-left"
+            variant="ghost"
+            className="h-auto min-h-11 min-w-0 justify-start gap-2 rounded-none px-5 py-2 text-left text-[0.8125rem] whitespace-normal focus-visible:-outline-offset-2"
             aria-haspopup="dialog"
             onClick={() => setDoc(id)}
           >

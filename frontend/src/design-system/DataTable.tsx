@@ -114,12 +114,14 @@ const DataTableRow = memo(DataTableRowInner) as typeof DataTableRowInner;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
 export interface DataTableProps<T> {
+  ariaLabel?: string;
   columns: ColumnDef<T, unknown>[];
   data: T[];
   rowKey: (row: T) => string;
   loading?: boolean;
   fetching?: boolean;
   error?: unknown;
+  errorFallback?: ReactNode;
   onRetry?: () => void;
   skeletonRows?: number;
   emptyState?: ReactNode;
@@ -137,10 +139,10 @@ export interface DataTableProps<T> {
 }
 
 export function DataTable<T>({
-  columns, data, rowKey, loading = false, fetching = false, error, onRetry, skeletonRows = 6,
+  columns, data, rowKey, loading = false, fetching = false, error, errorFallback, onRetry, skeletonRows = 6,
   emptyState, onRowClick, onRowMouseEnter, selectable = false, selectedIds, onSelectionChange,
   manualSorting = false, sorting: controlledSorting, onSortingChange: onControlledSortingChange,
-  virtualizeThreshold = 80, estimateRowHeight = 49, className,
+  virtualizeThreshold = 80, estimateRowHeight = 49, className, ariaLabel,
 }: DataTableProps<T>) {
   const { t } = useT();
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
@@ -258,7 +260,7 @@ export function DataTable<T>({
     }
   }, [virtualized, onScroll, syncScrollEdges]);
 
-  const errorBanner = error ? (
+  const errorBanner = error ? errorFallback ?? (
     <Alert tone="danger" title={t('common.loadFailed')} action={onRetry && <Button size="xs" variant="secondary" onClick={onRetry}>{t('common.retry')}</Button>}>
       {getErrorMessage(error)}
     </Alert>
@@ -266,7 +268,8 @@ export function DataTable<T>({
 
   if (loading && data.length === 0) {
     return (
-      <div className="animate-delayed-reveal divide-y divide-border">
+      <div role="status" className="animate-delayed-reveal divide-y divide-border">
+        <span className="sr-only">{t('common.loading')}</span>
         <div className="flex items-center gap-4 bg-surface-muted/50 px-4 py-2.5">
           <Skeleton className="h-3.5 w-24" /><Skeleton className="h-3.5 w-20" /><Skeleton className="ml-auto h-3.5 w-16" />
         </div>
@@ -305,7 +308,7 @@ export function DataTable<T>({
         className={cn('w-full overflow-x-auto overscroll-x-contain', virtualized && 'max-h-[72vh] overflow-y-auto overscroll-y-contain')}
       >
       {errorBanner && <div className="border-b border-border px-4 py-2.5">{errorBanner}</div>}
-      <table className="w-full border-collapse text-left text-sm" aria-rowcount={virtualized ? rows.length + 1 : undefined}>
+      <table aria-label={ariaLabel} className="w-full border-collapse text-left text-sm" aria-rowcount={virtualized ? rows.length + 1 : undefined}>
         <thead className={virtualized ? 'sticky top-0 z-10 bg-surface' : undefined}>
           {table.getHeaderGroups().map(group => (
             <tr key={group.id} className="border-b border-border bg-surface-muted/65">

@@ -44,7 +44,7 @@ describe('DashboardCommandDeck', () => {
     });
 
     renderWithProviders(
-      <DashboardCommandDeck summary={summary} readinessReady actionPending={false} onPause={onPause} onResume={vi.fn()} />,
+      <DashboardCommandDeck summary={summary} maskIdentity={false} readinessReady actionPending={false} onPause={onPause} onResume={vi.fn()} />,
     );
 
     expect(screen.getByText('实时演练脉冲')).toBeInTheDocument();
@@ -69,7 +69,7 @@ describe('DashboardCommandDeck', () => {
     });
 
     renderWithProviders(
-      <DashboardCommandDeck summary={summary} readinessReady actionPending={false} onPause={vi.fn()} onResume={vi.fn()} />,
+      <DashboardCommandDeck summary={summary} maskIdentity={false} readinessReady actionPending={false} onPause={vi.fn()} onResume={vi.fn()} />,
     );
 
     expect(screen.getByText('演练筹备指挥台')).toBeInTheDocument();

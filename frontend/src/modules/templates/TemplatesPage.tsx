@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
-  BookOpen, Copy, Download, Eye, FileJson, FileText, Mail, Monitor,
+  BookOpen, Copy, Download, Eye, EyeOff, FileJson, FileText, Mail, Monitor,
   Moon, PackagePlus, Pencil, Plus, Smartphone, Sun, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -15,8 +15,8 @@ import {
 import type { EmailTemplate, PaginatedResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, DataSurface, DataTable, EmptyState, Modal, PageContainer, PageHeader,
-  Pagination, SearchInput, Segmented, SelectionBar, Switch, useConfirm,
+  Badge, Button, DataSurface, DataTable, EmptyState, LoadNotice, Modal, PageContainer, PageHeader,
+  Pagination, PrivacyToggle, SearchInput, Segmented, SelectionBar, Spinner, Switch, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { downloadCsv } from '@/lib/csv';
@@ -26,6 +26,7 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
 import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import type { EmailBlueprint } from './TemplateBlueprintsModal';
+import { TemplatePreviewFrame } from './TemplatePreviewFrame';
 import { renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl } from './templatePreviewUtils';
 
 const TemplateBlueprintsModal = lazy(() => import('./TemplateBlueprintsModal').then(m => ({ default: m.TemplateBlueprintsModal })));
@@ -44,6 +45,7 @@ export function TemplatesPage() {
   const [pageSize, setPageSize] = usePageSize('templates', 20);
   const [urlQ, setUrlQ] = useUrlSearchParam('q', '');
   const [search, setSearch] = useState(urlQ);
+  const [hideSubjects, setHideSubjects] = useState(true);
   const debouncedSearch = useDebouncedValue(search, 250);
   const [statusFilter, setStatusFilter] = useUrlSearchParam('status', '');
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -90,7 +92,6 @@ export function TemplatesPage() {
       q: debouncedSearch, status: statusFilter, sortBy: activeSort?.id,
       sortDir: activeSort ? (activeSort.desc ? 'desc' : 'asc') : '',
     }),
-    placeholderData: prev => prev,
   });
 
   const toggleStatusMutation = useMutation({
@@ -148,11 +149,17 @@ export function TemplatesPage() {
     () => [
       {
         accessorKey: 'name',
-        header: t('templates.col.nameSubject'),
+        header: t(hideSubjects ? 'templates.name' : 'templates.col.nameSubject'),
         cell: ({ row: { original: r } }) => (
-          <div className="max-w-[300px] min-w-0 xl:max-w-[380px]">
+          <div className="min-w-0 max-w-[clamp(7rem,100cqw-11rem,16rem)] space-y-1 @4xl/page:max-w-80 @6xl/page:max-w-96">
             <div className="truncate font-medium text-ink" title={r.name}>{r.name}</div>
-            <div className="mt-0.5 truncate text-xs text-ink-muted" title={r.subject}>{r.subject}</div>
+            {hideSubjects ? (
+              <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+                <EyeOff className="size-3.5 shrink-0" aria-hidden />{t('templates.subjectHidden')}
+              </div>
+            ) : (
+              <div className="truncate text-xs text-ink-secondary" title={r.subject}>{r.subject || '—'}</div>
+            )}
           </div>
         ),
       },
@@ -187,23 +194,26 @@ export function TemplatesPage() {
         header: t('common.actions'),
         enableSorting: false,
         cell: ({ row: { original: r } }) => (
-          <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+          <div role="group" aria-label={r.name} className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
             {[
               { title: t('common.preview'), icon: <Eye className="h-3.5 w-3.5" />, onClick: () => setPreviewTarget(r) },
               { title: t('kits.saveToHub'), icon: <PackagePlus className="h-3.5 w-3.5" />, onClick: () => setSaveKitTarget(r) },
               { title: t('templates.clone'), icon: <Copy className="h-3.5 w-3.5" />, onClick: () => cloneMutation.mutate(r.id) },
               { title: t('templates.exportJson'), icon: <FileJson className="h-3.5 w-3.5" />, onClick: () => void handleExportJson(r) },
               { title: t('common.edit'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => openEditor(r) },
-              { title: t('common.delete'), icon: <Trash2 className="h-3.5 w-3.5 text-danger" />, onClick: () => void handleDelete(r) },
             ].map(act => (
               <Button key={act.title} size="iconSm" variant="ghost" onClick={act.onClick} title={act.title} aria-label={act.title}>{act.icon}</Button>
             ))}
+            <span className="mx-1 h-4 w-px bg-border" aria-hidden />
+            <Button size="iconSm" variant="ghost" onClick={() => void handleDelete(r)} title={t('common.delete')} aria-label={t('common.delete')} className="text-danger hover:bg-danger-soft hover:text-danger-ink">
+              <Trash2 className="size-3.5" aria-hidden />
+            </Button>
           </div>
         ),
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, toggleStatusMutation.isPending, toggleStatusMutation.variables?.id],
+    [t, hideSubjects, toggleStatusMutation.isPending, toggleStatusMutation.variables?.id],
   );
 
   const isPristineEmpty = !listQuery.isLoading && !listQuery.error && (listQuery.data?.total ?? 0) === 0 && !search.trim() && !statusFilter;
@@ -211,29 +221,41 @@ export function TemplatesPage() {
   return (
     <PageContainer>
       <PageHeader
+        layout="responsive"
+        icon={<Mail className="size-5" />}
         title={t('templates.title')}
-        description={t('templates.subtitle')}
+        description={<span aria-live="polite">{t(hideSubjects ? 'templates.subtitle' : 'templates.subjectsVisible')}</span>}
+        badge={<PrivacyToggle label={t('templates.hideSubject')} pressed={hideSubjects} onChange={setHideSubjects} />}
         actions={
-          <>
+          <div className="grid w-full grid-cols-2 gap-2 @xl/page:flex @xl/page:flex-wrap [&>button]:h-auto [&>button]:min-h-8 [&>button]:whitespace-normal [&>button]:py-1.5 [&_svg]:shrink-0">
             <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importMutation.mutate(f); e.target.value = ''; }} />
             <Button variant="secondary" size="sm" loading={importMutation.isPending} onClick={() => importInputRef.current?.click()}><Upload className="h-3.5 w-3.5" />{t('templates.importJson')}</Button>
             <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('templates.guide.btn')}</Button>
-            <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.blueprints.title')}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.libraryButton')}</Button>
             <Button variant="primary" size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('templates.new')}</Button>
-          </>
+          </div>
         }
       />
 
       <DataSurface
         toolbar={
           isPristineEmpty ? undefined : (
-            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-              <SearchInput value={search} onChange={setSearch} placeholder={t('templates.searchPlaceholder')} className="w-full sm:w-60" />
-              <Segmented<string> size="sm" value={statusFilter} onChange={setStatusFilter} options={[{ value: '', label: t('common.all') }, { value: 'active', label: t('templates.status.active') }, { value: 'draft', label: t('templates.status.draft') }, { value: 'archived', label: t('templates.status.archived') }]} />
+            <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-3 py-1">
+              <SearchInput value={search} onChange={setSearch} placeholder={t('templates.searchPlaceholder')} className="w-full @2xl/page:w-72" />
+              <Segmented<string>
+                ariaLabel={t('templates.col.status')} size="sm" value={statusFilter} onChange={setStatusFilter}
+                className="w-full [&>button]:flex-1 [&>button]:justify-center @2xl/page:w-auto"
+                options={[
+                  { value: '', label: t('common.all') },
+                  { value: 'active', label: t('templates.status.active') },
+                  { value: 'draft', label: t('templates.status.draft') },
+                  { value: 'archived', label: t('templates.status.archived') },
+                ]}
+              />
             </div>
           )
         }
-        footer={<Pagination page={page} pageSize={pageSize} total={listQuery.data?.total ?? 0} onPageChange={setPage} onPageSizeChange={setPageSize} />}
+        footer={listQuery.data && listQuery.data.total > 0 && <Pagination page={page} pageSize={pageSize} total={listQuery.data.total} onPageChange={setPage} onPageSizeChange={setPageSize} />}
       >
         <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
           <Button
@@ -269,6 +291,8 @@ export function TemplatesPage() {
           </Button>
         </SelectionBar>
         <DataTable
+          ariaLabel={t('templates.title')}
+          className="@max-md/page:[&_:is(th,td)]:px-2"
           selectable
           selectedIds={selectedIds}
           onSelectionChange={setSelectedIds}
@@ -277,7 +301,7 @@ export function TemplatesPage() {
           loading={listQuery.isLoading}
           fetching={listQuery.isFetching}
           error={listQuery.error}
-          onRetry={() => void listQuery.refetch()}
+          errorFallback={<LoadNotice label={t('templates.title')} stale={Boolean(listQuery.data)} onRetry={() => void listQuery.refetch()} />}
           manualSorting
           sorting={sorting}
           onSortingChange={next => { setSorting(next); setPage(1); }}
@@ -290,12 +314,6 @@ export function TemplatesPage() {
                 icon={<Mail className="h-5 w-5" />}
                 title={t('templates.empty')}
                 description={t('templates.emptyDesc')}
-                action={
-                  <>
-                    <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.blueprints.title')}</Button>
-                    <Button variant="primary" size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('templates.new')}</Button>
-                  </>
-                }
               />
             )
           }
@@ -303,7 +321,11 @@ export function TemplatesPage() {
         />
       </DataSurface>
 
-      <Suspense fallback={null}>
+      <Suspense fallback={
+        <div role="status" className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-sm text-ink shadow-dialog">
+          <Spinner size={16} />{t('common.loading')}
+        </div>
+      }>
         {sheetOpen && <TemplateEditorSheet open={sheetOpen} onOpenChange={setSheetOpen} editing={editing} seedBlueprint={seedBlueprint} />}
         {blueprintsOpen && <TemplateBlueprintsModal open={blueprintsOpen} onOpenChange={setBlueprintsOpen} onApply={(blueprint, title) => openEditor(null, { blueprint, title })} />}
         {guideOpen && <TemplateGuideModal open={guideOpen} onOpenChange={setGuideOpen} />}
@@ -331,12 +353,13 @@ export function TemplatesPage() {
         }
       >
         <div className="space-y-3">
-          <div className="flex items-center justify-end gap-2">
-            <Button size="xs" variant="ghost" onClick={() => setDarkPreview(prev => !prev)}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button size="xs" variant="ghost" aria-pressed={darkPreview} onClick={() => setDarkPreview(prev => !prev)}>
               {darkPreview ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               {darkPreview ? t('templates.lightPreview') : t('templates.darkPreview')}
             </Button>
             <Segmented<'desktop' | 'mobile'>
+              ariaLabel={t('templates.previewSize')}
               size="sm"
               value={previewViewport}
               onChange={setPreviewViewport}
@@ -347,9 +370,7 @@ export function TemplatesPage() {
             />
           </div>
           <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
-            <iframe
-              title="Template preview"
-              sandbox=""
+            <TemplatePreviewFrame
               srcDoc={renderTemplatePreviewHtml(
                 previewTarget?.html_body ?? '', true, previewTarget?.text_body ?? '', t('templates.previewEmpty'),
                 { sampleQrDataUrl, fallbackCampaign: previewTarget?.name, darkMode: darkPreview },
