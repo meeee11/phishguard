@@ -70,9 +70,9 @@ const (
 	maxFontCaches   = 4
 )
 
-func cacheGet[K comparable, V any](mu *sync.RWMutex, m map[K]V, k K) (V, bool) {
+func cacheGet[K comparable, V any](mu *sync.RWMutex, m *map[K]V, k K) (V, bool) {
 	mu.RLock()
-	v, ok := m[k]
+	v, ok := (*m)[k]
 	mu.RUnlock()
 	return v, ok
 }
@@ -95,7 +95,7 @@ func (fs *Fonts) face(w Weight) *Face {
 
 func (fs *Fonts) outline(buf *sfnt.Buffer, gid sfnt.GlyphIndex, w Weight) (GlyphKey, Path) {
 	key := GlyphKey{uint32(gid), w}
-	if path, ok := cacheGet(&fs.mu, fs.outlines, key); ok {
+	if path, ok := cacheGet(&fs.mu, &fs.outlines, key); ok {
 		return key, path
 	}
 	path, _ := fs.face(w).outline(buf, gid)
@@ -285,7 +285,7 @@ func (f *Face) metric(buf *sfnt.Buffer, r rune) glyphMetric {
 	if uint32(r) < 128 {
 		return glyphMetric{f.asciiGID[r], f.asciiAdv[r], f.asciiValid[r]}
 	}
-	if m, ok := cacheGet(&f.metricMu, f.runes, r); ok {
+	if m, ok := cacheGet(&f.metricMu, &f.runes, r); ok {
 		return m
 	}
 	var m glyphMetric
@@ -302,7 +302,7 @@ func (f *Face) metric(buf *sfnt.Buffer, r rune) glyphMetric {
 
 func (f *Face) kernEm(buf *sfnt.Buffer, a, b sfnt.GlyphIndex) float64 {
 	pair := uint64(a)<<32 | uint64(b)
-	if kv, ok := cacheGet(&f.metricMu, f.kerns, pair); ok {
+	if kv, ok := cacheGet(&f.metricMu, &f.kerns, pair); ok {
 		return kv
 	}
 	var kv float64

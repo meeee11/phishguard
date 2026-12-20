@@ -447,17 +447,17 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 		}
 	}()
 
-	args, errResp := parseArgs(tool, rawArgs)
-	if errResp != nil {
-		errResp.ID = reqID
-		return *errResp
-	}
 	toolErr := func(text string) rpcResponse {
 		return rpcResponse{JSONRPC: jsonrpcVersion, ID: reqID, Result: callText(text, true, nil)}
 	}
 	if tok.ReadOnly && tool.mutates() {
 		return toolErr("Refused: this is a read-only token and " + tool.Name +
 			" changes state. Create a write token for mutating tools; read-only tokens are for exploration and monitoring.")
+	}
+	args, errResp := parseArgs(tool, rawArgs)
+	if errResp != nil {
+		errResp.ID = reqID
+		return *errResp
 	}
 	tokenLabel := tok.Name
 	if len(tok.ID) >= 8 {

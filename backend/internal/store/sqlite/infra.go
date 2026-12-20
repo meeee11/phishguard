@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -148,12 +149,46 @@ func ensureSQLiteReaderPragmas(dsn string) string {
 	})
 }
 
+func (s *Store) mainDBFilePath(ctx context.Context) string {
+	rows, err := s.reader(ctx).QueryContext(ctx, `PRAGMA database_list`)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if rows.Scan(&seq, &name, &file) == nil && name == "main" {
+			return strings.TrimSpace(file)
+		}
+	}
+	return ""
+}
+
 func (s *Store) BackupTo(ctx context.Context, destPath string) error {
 	if strings.TrimSpace(destPath) == "" || strings.ContainsRune(destPath, 0) {
 		return errors.New("backup database: invalid destination path")
 	}
-	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath)
-	return wrapErr("backup database", err)
+	// Run VACUUM INTO on a dedicated short-lived connection when file-backed so we
+	// never starve s.db's single-writer MaxOpenConns(1) pool during disk copy.
+	var err error
+	if dbFile := s.mainDBFilePath(ctx); dbFile != "" && dbFile != ":memory:" {
+		backupConn, openErr := sql.Open(SQLiteDriverName, appendSQLiteParams(dbFile, []string{"_pragma=busy_timeout(5000)"}))
+		if openErr == nil {
+			backupConn.SetMaxOpenConns(1)
+			_, err = backupConn.ExecContext(ctx, `VACUUM INTO ?`, destPath)
+			_ = backupConn.Close()
+		} else {
+			_, err = s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath)
+		}
+	} else {
+		_, err = s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath)
+	}
+	if err != nil {
+		return wrapErr("backup database", err)
+	}
+	_ = os.Chmod(destPath, 0o600)
+	return nil
 }
 
 func (s *Store) DBPageStats(ctx context.Context) (allocatedBytes, freeBytes int64, err error) {

@@ -111,7 +111,7 @@ export function LoginPage() {
   const hasCooldown = cooldown > 0;
   useEffect(() => {
     if (!hasCooldown) return;
-    const id = window.setInterval(() => setCooldown(c => { const next = Math.max(0, c - 1); if (next === 0) setError(null); return next; }), 1000);
+    const id = window.setInterval(() => setCooldown(c => Math.max(0, c - 1)), 1000);
     return () => window.clearInterval(id);
   }, [hasCooldown]);
 
@@ -142,12 +142,13 @@ export function LoginPage() {
       if (err instanceof ApiError && err.status === 429) {
         const waitSec = err.retryAfter && err.retryAfter > 0 ? err.retryAfter : 60;
         setCooldown(waitSec);
-        setError(t('auth.retryAfter', { seconds: waitSec }));
+        setError(null);
       } else setError(getErrorMessage(err, t('common.opFailed')));
     } finally { setSubmitting(false); }
   };
 
   const clearErr = () => { if (error && cooldown === 0) setError(null); };
+  const displayError = cooldown > 0 ? t('auth.retryAfter', { seconds: cooldown }) : error;
   const pwdLabel = showPassword ? t('auth.hidePassword') : t('auth.showPassword');
 
   return (
@@ -192,8 +193,8 @@ export function LoginPage() {
               <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">{t('auth.subtitle')}</p>
             </header>
             <form onSubmit={e => { void handleSubmit(e); }} className="mt-7 space-y-5">
-              {sessionExpired && !error && <Alert tone="info">{t('auth.sessionExpired')}</Alert>}
-              {error && <Alert tone="danger">{error}</Alert>}
+              {sessionExpired && !displayError && <Alert tone="info">{t('auth.sessionExpired')}</Alert>}
+              {displayError && <Alert tone="danger">{displayError}</Alert>}
               <Field label={t('auth.username')} htmlFor="login-username">
                 <Input id="login-username" autoComplete="username" autoFocus value={username} onChange={e => { setUsername(e.target.value); clearErr(); }} placeholder={t('auth.usernamePlaceholder')} className="h-10" />
               </Field>

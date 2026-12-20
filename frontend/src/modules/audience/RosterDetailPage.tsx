@@ -67,7 +67,11 @@ export function RosterDetailPage() {
   const verErrs = useFieldErrors<'note' | 'person_ids'>();
 
   const [selectedVid, setSelectedVid] = useState('');
-  const memberTbl = useTableState('roster-version-members', 25, '', selectedVid);
+  const rosterQuery = useQuery({ queryKey: queryKeys.rosters.detail(id), queryFn: () => getRoster(id), enabled: Boolean(id) });
+  const versions = rosterQuery.data?.versions ?? [];
+  const effectiveVid = versions.some(v => v.id === selectedVid) ? selectedVid : (versions[0]?.id ?? '');
+
+  const memberTbl = useTableState('roster-version-members', 25, '', effectiveVid);
   const pickerTbl = useTableState('roster-people-picker', 10);
 
   const [newVer, setNewVer] = useState({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
@@ -78,22 +82,26 @@ export function RosterDetailPage() {
   const [loadedAddresses, setLoadedAddresses] = useState<Record<string, AddressResponse[]>>({});
   const [diff, setDiff] = useState({ open: false, from: '', to: '' });
 
-  const { setSearchReset: resetMemberSearch } = memberTbl;
-  useEffect(() => { resetMemberSearch(''); }, [selectedVid, resetMemberSearch]);
-
-  const rosterQuery = useQuery({ queryKey: queryKeys.rosters.detail(id), queryFn: () => getRoster(id), enabled: Boolean(id) });
   useEffect(() => {
-    const versions = rosterQuery.data?.versions ?? [];
-    if (versions.length > 0 && !selectedVid) setSelectedVid(versions[0]!.id);
-  }, [rosterQuery.data, selectedVid]);
+    setSelectedVid('');
+    setNewVer({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
+    setNewVerPersonIds([]);
+    setAddMembersOpen(false);
+    setPickedPersonIds([]);
+    setAddressOverrides({});
+    setDiff({ open: false, from: '', to: '' });
+  }, [id]);
+
+  const { setSearchReset: resetMemberSearch } = memberTbl;
+  useEffect(() => { resetMemberSearch(''); }, [effectiveVid, resetMemberSearch]);
 
   const membersQuery = useQuery({
-    queryKey: queryKeys.rosterVersions.members(selectedVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
-    queryFn: () => listRosterVersionMembers(selectedVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
-    enabled: Boolean(selectedVid), placeholderData: prev => prev,
+    queryKey: queryKeys.rosterVersions.members(effectiveVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
+    queryFn: () => listRosterVersionMembers(effectiveVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
+    enabled: Boolean(effectiveVid), placeholderData: prev => prev,
   });
   const existingMemberIdSet = useMemo(() => new Set((membersQuery.data?.data ?? []).map(m => m.person_id)), [membersQuery.data?.data]);
-  const usageQuery = useQuery({ queryKey: queryKeys.rosterVersions.usage(selectedVid), queryFn: () => getRosterVersionUsage(selectedVid), enabled: Boolean(selectedVid) });
+  const usageQuery = useQuery({ queryKey: queryKeys.rosterVersions.usage(effectiveVid), queryFn: () => getRosterVersionUsage(effectiveVid), enabled: Boolean(effectiveVid) });
   const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.rosterImport, queryFn: () => listOrgUnits(false), enabled: newVer.open });
   const peoplePickerQuery = useQuery({
     queryKey: queryKeys.people.picker(pickerTbl.page, pickerTbl.pageSize, pickerTbl.debouncedSearch),
@@ -131,7 +139,7 @@ export function RosterDetailPage() {
     finally { setNewVer(s => ({ ...s, importing: false })); }
   };
 
-  const versionInvalidate = [['roster-versions', selectedVid], ['rosters', id]] as const;
+  const versionInvalidate = [['roster-versions', effectiveVid], ['rosters', id]] as const;
   const createVerMutation = useToastMutation({
     mutationFn: () => createRosterVersion(id, { note: newVer.note.trim(), person_ids: newVerPersonIds, members: [] }),
     successMessage: created => t('roster.detail.createdVerToast', { no: created.version_no }), invalidate: [['rosters', id]],
@@ -142,20 +150,20 @@ export function RosterDetailPage() {
   const addMembersMutation = useToastMutation({
     mutationFn: () =>
       pickedPersonIds.some(pid => Boolean(addressOverrides[pid]))
-        ? addRosterVersionMembers(selectedVid, [], pickedPersonIds.map(pid => ({ person_id: pid, address_id: addressOverrides[pid] ?? '' })))
-        : addRosterVersionMembers(selectedVid, pickedPersonIds),
+        ? addRosterVersionMembers(effectiveVid, [], pickedPersonIds.map(pid => ({ person_id: pid, address_id: addressOverrides[pid] ?? '' })))
+        : addRosterVersionMembers(effectiveVid, pickedPersonIds),
     successMessage: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: versionInvalidate,
     onSuccess: () => { setPickedPersonIds([]); setAddressOverrides({}); setAddMembersOpen(false); },
   });
-  const removeMemberMutation = useToastMutation({ mutationFn: (pid: string) => removeRosterVersionMember(selectedVid, pid), successMessage: t('roster.detail.removedMemberToast'), invalidate: versionInvalidate });
+  const removeMemberMutation = useToastMutation({ mutationFn: (pid: string) => removeRosterVersionMember(effectiveVid, pid), successMessage: t('roster.detail.removedMemberToast'), invalidate: versionInvalidate });
   const { mutate: removeMemberMutate } = removeMemberMutation;
 
   const batchRemove = useBatchAction({
-    execute: pids => batchRemoveRosterVersionMembers(selectedVid, pids),
+    execute: pids => batchRemoveRosterVersionMembers(effectiveVid, pids),
     onDone: () => { memberTbl.setSelectedIds([]); invalidateKeys(qc, ...versionInvalidate); },
   });
 
-  const activeVersion = useMemo(() => (rosterQuery.data?.versions ?? []).find(v => v.id === selectedVid), [rosterQuery.data?.versions, selectedVid]);
+  const activeVersion = useMemo(() => (rosterQuery.data?.versions ?? []).find(v => v.id === effectiveVid), [rosterQuery.data?.versions, effectiveVid]);
 
   const memberColumns = useMemo<ColumnDef<RosterMemberResponse, unknown>[]>(
     () => [
@@ -261,8 +269,8 @@ export function RosterDetailPage() {
                   <div className="divide-y divide-border">
                     {versions.length === 0 ? <EmptyState title={t('roster.detail.noVersions')} className="py-8" /> : versions.map(ver => (
                       <button
-                        key={ver.id} type="button" aria-current={selectedVid === ver.id ? 'true' : undefined} onClick={() => setSelectedVid(ver.id)}
-                        className={cn('flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-hover', selectedVid === ver.id && 'bg-brand-soft/45')}
+                        key={ver.id} type="button" aria-current={effectiveVid === ver.id ? 'true' : undefined} onClick={() => setSelectedVid(ver.id)}
+                        className={cn('flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-hover', effectiveVid === ver.id && 'bg-brand-soft/45')}
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
@@ -344,7 +352,7 @@ export function RosterDetailPage() {
                     selectionBar={
                       <SelectionCsvBar
                         count={memberTbl.selectedIds.length} onClear={() => memberTbl.setSelectedIds([])}
-                        onExport={() => exportSelectedCsv(memberTbl.selectedIds, membersQuery.data?.data ?? [], m => m.person_id, `roster_${selectedVid}_members_selected.csv`, [t('audience.people.nameLabel'), t('campaign.detail.targets.col.email')], m => [m.display_name || '', m.address])}
+                        onExport={() => exportSelectedCsv(memberTbl.selectedIds, membersQuery.data?.data ?? [], m => m.person_id, `roster_${effectiveVid}_members_selected.csv`, [t('audience.people.nameLabel'), t('campaign.detail.targets.col.email')], m => [m.display_name || '', m.address])}
                         afterExport={
                           activeVersion?.editable && (
                             <Button

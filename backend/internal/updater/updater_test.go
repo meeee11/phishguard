@@ -40,11 +40,11 @@ func makeTestService(t *testing.T, pubB64 string) (*Service, string, string) {
 		t.Fatal(err)
 	}
 	svc := NewService(dataDir)
-	svc.SetExecutablePath(exePath)
-	svc.SetVersionFunc(func() version.Info {
+	svc.setExecutablePath(exePath)
+	svc.setVersionFunc(func() version.Info {
 		return version.Info{Version: "v2.16.0", OS: runtime.GOOS, Arch: runtime.GOARCH, GoVersion: runtime.Version()}
 	})
-	svc.SetBinaryProbe(func(_ context.Context, binPath string) (string, error) {
+	svc.setBinaryProbe(func(_ context.Context, binPath string) (string, error) {
 		b, err := os.ReadFile(binPath)
 		if err != nil {
 			return "", err
@@ -219,7 +219,7 @@ func TestCheckOnlineSignedManifest(t *testing.T) {
 		_, _ = w.Write(manifestBytes)
 	}))
 	defer ts.Close()
-	svc.SetHTTPClient(ts.Client())
+	svc.setHTTPClient(ts.Client())
 
 	res, err := svc.CheckOnline(context.Background(), ts.URL+"/manifest.json")
 	if err != nil {

@@ -169,10 +169,10 @@ func (s *Store) AddTargetsFromRosterVersion(ctx context.Context, campaignID, ver
 		return 0, 0, wrapErr("check roster version", err)
 	}
 	candidates, err := queryAll(ctx, exec,
-		`SELECT person_id, address_id FROM roster_members WHERE version_id = ? ORDER BY address_snapshot ASC, person_id ASC`,
+		`SELECT person_id, address_id, COALESCE(address_snapshot, '') FROM roster_members WHERE version_id = ? ORDER BY address_snapshot ASC, person_id ASC`,
 		[]any{versionID}, func(r rowScanner) (targetCandidate, error) {
 			var c targetCandidate
-			return c, r.Scan(&c.PersonID, &c.AddressID)
+			return c, r.Scan(&c.PersonID, &c.AddressID, &c.Address)
 		})
 	if err != nil {
 		return 0, 0, wrapErr("read roster version members", err)
@@ -466,11 +466,13 @@ func (s *Store) resolveTargetSnapshots(ctx context.Context, exec sqlExecutor, ca
 				continue
 			}
 			if c.AddressID != "" && c.AddressID != snap.AddressID {
-				if pinned := pinnedByKey[c.AddressID+"|"+c.PersonID]; pinned == "" {
+				if pinned := pinnedByKey[c.AddressID+"|"+c.PersonID]; pinned != "" {
+					snap.AddressID, snap.Address = c.AddressID, pinned
+				} else if snapAddr := normalizeAddressKey(c.Address); snapAddr != "" {
+					snap.AddressID, snap.Address = "", snapAddr
+				} else if snap.Address == "" {
 					out = append(out, targetSnapshot{PersonID: c.PersonID})
 					continue
-				} else {
-					snap.AddressID, snap.Address = c.AddressID, pinned
 				}
 			}
 			out = append(out, snap)

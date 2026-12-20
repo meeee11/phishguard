@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -37,11 +37,19 @@ export function OrgUnitDetailPage() {
   const [includeDescendants, setIncludeDescendants] = useState(true);
   const [includeEnded, setIncludeEnded] = useState(false);
   const [asOfDate, setAsOfDate] = useState('');
-  const tbl = useTableState('org-unit-members', 20, '', `${includeDescendants}-${includeEnded}-${asOfDate}`);
+  const tbl = useTableState('org-unit-members', 20, '', `${id}-${includeDescendants}-${includeEnded}-${asOfDate}`);
   const [editOpen, setEditOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assign, setAssign] = useState(INITIAL_ASSIGN);
   const assignErrs = useFieldErrors<'person_id' | 'org_unit_id'>();
+
+  useEffect(() => {
+    setEditOpen(false);
+    setAssignOpen(false);
+    setAssign(INITIAL_ASSIGN);
+    assignErrs.clearAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   const onDeleted = useCallback(() => { void navigate('/targets?tab=org'); }, [navigate]);
   const orgDelete = useOrgUnitDelete(onDeleted);

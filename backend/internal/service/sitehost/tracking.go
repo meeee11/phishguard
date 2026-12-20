@@ -538,11 +538,17 @@ func (sr *Runner) handleEventWithConfig(w http.ResponseWriter, r *http.Request, 
 		}
 	} else if req.EventType == string(domaintracking.EventInputTyped) || req.EventType == string(domaintracking.EventInputBlurred) {
 		bgCtx := context.WithoutCancel(r.Context())
-		page, hasPage := sr.resolveInputEventPage(bgCtx, tok.TokenHash, strings.TrimSpace(req.PageID))
-		if sr.shouldRedactInputEvent(bgCtx, tok.CampaignID, page, hasPage) {
+		pages := sr.resolveInputEventPages(bgCtx, tok.TokenHash, strings.TrimSpace(req.PageID))
+		if sr.shouldRedactInputEventPages(bgCtx, tok.CampaignID, pages) {
+			seenPW := map[string]struct{}{}
 			var pwNames []string
-			if hasPage {
-				pwNames = flowengine.CachedHTMLPasswordInputNames(page)
+			for _, page := range pages {
+				for _, nm := range flowengine.CachedHTMLPasswordInputNames(page) {
+					if _, dup := seenPW[nm]; !dup {
+						seenPW[nm] = struct{}{}
+						pwNames = append(pwNames, nm)
+					}
+				}
 			}
 			rawMeta = redactInputEventMetadata(rawMeta, pwNames)
 		}
@@ -554,38 +560,54 @@ func (sr *Runner) handleEventWithConfig(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-func (sr *Runner) resolveInputEventPage(ctx context.Context, tokenHash, reqPageID string) (store.ScenarioPage, bool) {
-	pageID := reqPageID
-	var scenarioID string
+func (sr *Runner) resolveInputEventPages(ctx context.Context, tokenHash, reqPageID string) []store.ScenarioPage {
+	var scenarioID, curPageID string
 	if sr.flowEngine != nil && tokenHash != "" {
 		if sess, err := sr.flowEngine.CachedSessionByHash(ctx, tokenHash); err == nil {
 			scenarioID = sess.ScenarioID
-			if sess.CurrentPageID != "" {
-				pageID = sess.CurrentPageID
+			curPageID = sess.CurrentPageID
+		}
+	}
+	load := func(pid string) (store.ScenarioPage, bool) {
+		if pid == "" {
+			return store.ScenarioPage{}, false
+		}
+		if sr.flowEngine != nil && scenarioID != "" {
+			if page, err := sr.flowEngine.RuntimePageByID(ctx, scenarioID, pid); err == nil {
+				return page, true
 			}
 		}
-	}
-	if pageID == "" {
+		if sr.store != nil {
+			if page, err := sr.store.GetScenarioPage(ctx, pid); err == nil {
+				if scenarioID == "" || page.ScenarioID == scenarioID {
+					return page, true
+				}
+			}
+		}
 		return store.ScenarioPage{}, false
 	}
-	if sr.flowEngine != nil && scenarioID != "" {
-		if page, err := sr.flowEngine.RuntimePageByID(ctx, scenarioID, pageID); err == nil {
-			return page, true
+	pages := make([]store.ScenarioPage, 0, 2)
+	if p, ok := load(curPageID); ok {
+		pages = append(pages, p)
+	}
+	if reqPageID != "" && reqPageID != curPageID {
+		if p, ok := load(reqPageID); ok {
+			pages = append(pages, p)
 		}
 	}
-	if sr.store != nil {
-		if page, err := sr.store.GetScenarioPage(ctx, pageID); err == nil {
-			return page, true
-		}
-	}
-	return store.ScenarioPage{}, false
+	return pages
 }
 
-func (sr *Runner) shouldRedactInputEvent(ctx context.Context, campaignID string, page store.ScenarioPage, hasPage bool) bool {
+func (sr *Runner) shouldRedactInputEventPages(ctx context.Context, campaignID string, pages []store.ScenarioPage) bool {
 	if sr.campaignRedactsPasswords(ctx, campaignID) {
 		return true
 	}
-	return hasPage && domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
+	for _, page := range pages {
+		if domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords {
+			return true
+		}
+	}
+	return false
 }
 
 func redactInputEventMetadata(raw string, htmlPasswordFields []string) string {
@@ -980,6 +1002,10 @@ func (sr *Runner) logUntrackedVisit(r *http.Request, id, path string, status, by
 }
 
 func (sr *Runner) writeVisitLogRow(r *http.Request, id, path, ip, targetEmail, targetPersonID string, tracked bool, status, bytes int, started time.Time) {
+	sr.writeVisitLogRowWithReferer(r, id, path, ip, targetEmail, targetPersonID, r.Referer(), tracked, status, bytes, started)
+}
+
+func (sr *Runner) writeVisitLogRowWithReferer(r *http.Request, id, path, ip, targetEmail, targetPersonID, referer string, tracked bool, status, bytes int, started time.Time) {
 	xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
 	if len(xff) > 512 {
 		xff = xff[:512]
@@ -987,7 +1013,7 @@ func (sr *Runner) writeVisitLogRow(r *http.Request, id, path, ip, targetEmail, t
 	sr.ensureAsyncWriter().enqueue(asyncWriteItem{
 		kind: asyncWriteVisitLog, publishSiteID: pick(tracked, id, ""),
 		visitLog: store.SiteVisitLog{
-			SiteServiceID: id, IP: ip, UserAgent: r.UserAgent(), Referer: r.Referer(),
+			SiteServiceID: id, IP: ip, UserAgent: r.UserAgent(), Referer: referer,
 			Path: path, TargetEmail: targetEmail, PersonID: targetPersonID,
 			Method: r.Method, Status: status, DurationMs: time.Since(started).Milliseconds(),
 			Bytes: bytes, Host: r.Host, XFF: xff, Tracked: tracked,

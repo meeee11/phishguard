@@ -6,9 +6,9 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"unicode"
 
 	domainsite "fishtool/internal/domain/site"
+	domaintpl "fishtool/internal/domain/template"
 	"fishtool/internal/secret"
 	"fishtool/internal/service/docgen"
 	"fishtool/internal/service/mailer"
@@ -306,29 +306,7 @@ func splitLinkLabels(raw string) []string {
 }
 
 func assignLinkVarKeys(labels []string) map[string]string {
-	out, used := make(map[string]string, len(labels)), make(map[string]bool, len(labels))
-	for _, label := range labels {
-		if s := sanitizeLinkLabel(label); s != "" {
-			varKey := "ClickToken_" + s
-			for n := 2; used[varKey]; n++ {
-				varKey = fmt.Sprintf("ClickToken_%s_%d", s, n)
-			}
-			used[varKey], out[label] = true, varKey
-		}
-	}
-	return out
-}
-
-func sanitizeLinkLabel(label string) string {
-	var b strings.Builder
-	for _, r := range label {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	return strings.TrimRight(b.String(), "_")
+	return domaintpl.AssignLinkVarKeys(labels)
 }
 
 type trackingTarget struct {

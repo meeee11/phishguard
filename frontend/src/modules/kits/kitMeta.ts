@@ -45,15 +45,16 @@ const SCENARIO_SAMPLES: ReadonlyArray<[string, string]> = [
 export function composeKitScenarioPagePreview(
   pageHtml: string, themeCss: string, layoutHtml: string, originalAccent: string, nextAccent: string,
 ): string {
-  const css = applyPreviewAccent(themeCss || '', originalAccent, nextAccent);
+  const css = applyPreviewAccent(themeCss || '', originalAccent, nextAccent).replace(/<\/style/gi, '<\\/style');
   const rawPage = applyPreviewAccent(pageHtml || '', originalAccent, nextAccent);
-  let doc = layoutHtml?.includes('{{CONTENT}}')
-    ? applyPreviewAccent(layoutHtml, originalAccent, nextAccent).replace('{{CONTENT}}', rawPage)
+  const contentPlaceholder = /\{\{\s*\.[cC]ontent\s*\}\}|\{\{CONTENT\}\}/;
+  let doc = layoutHtml && contentPlaceholder.test(layoutHtml)
+    ? applyPreviewAccent(layoutHtml, originalAccent, nextAccent).replace(contentPlaceholder, () => rawPage)
     : rawPage;
   if (!/<html[\s>]/i.test(doc)) {
     doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${doc}</body></html>`;
   } else if (css) {
-    doc = /<\/head>/i.test(doc) ? doc.replace(/<\/head>/i, `<style>${css}</style></head>`) : `<style>${css}</style>${doc}`;
+    doc = /<\/head>/i.test(doc) ? doc.replace(/<\/head>/i, () => `<style>${css}</style></head>`) : `<style>${css}</style>${doc}`;
   }
   return SCENARIO_SAMPLES.reduce((acc, [k, v]) => acc.replaceAll(k, v), doc);
 }

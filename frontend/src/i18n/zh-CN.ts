@@ -1302,6 +1302,13 @@ export const zhCN = {
   'scenarios.editor.alertMsgPlaceholder': '密码错误，请重试',
   'scenarios.editor.defaultInputPlaceholder': '账号',
   'scenarios.editor.defaultSubmitLabel': '继续',
+  'scenarios.editor.defaultFormLead': '您好 {{.target.DisplayName}}，请核对并提交以下内部演练信息。',
+  'scenarios.editor.defaultEmailLabel': '工作邮箱',
+  'scenarios.editor.defaultCodeLabel': '核验确认码',
+  'scenarios.editor.defaultCodePlaceholder': '请输入核验确认码',
+  'scenarios.editor.defaultDelayLead': '页面将在 <strong data-flow-countdown>5</strong> 秒后自动跳转…',
+  'scenarios.editor.defaultStaticLead': '您好 {{.target.DisplayName}}，请阅读下方内部安全演练说明后继续。',
+  'scenarios.editor.defaultConfirmLabel': '确认并继续',
 
   // Sites
   'sites.title': '落地站点',
@@ -3531,6 +3538,8 @@ export const zhCN = {
   'attachments.docx.noVars': '未检测到占位符变量，仍可作为普通文档发送或在 Word 中补充 {{.ClickURL}}。',
   'attachments.preview.sampleName': '预览姓名',
   'attachments.preview.sampleOrg': '预览机构',
+  'attachments.preview.defaultSampleName': '张明',
+  'attachments.preview.defaultSampleOrg': '示例科技集团',
   'attachments.preview.rerender': '重新渲染',
   'attachments.preview.downloadSample': '下载渲染样本',
   'attachments.preview.icsRawTitle': 'RFC 5545 日程源码 (METHOD:REQUEST)',

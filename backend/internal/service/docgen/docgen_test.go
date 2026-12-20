@@ -143,3 +143,68 @@ func TestRenderTrackedNoticePDF(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderDocxQRCodeURLAndSplitTrailingBrace(t *testing.T) {
+	// Run 1 has a complete placeholder followed by a trailing '{' that starts the next placeholder in Run 2.
+	docXML := `<?xml version="1.0" encoding="UTF-8"?><w:document><w:body><w:p><w:r><w:t>{{.DisplayName}} {</w:t></w:r><w:r><w:t>{.OrgName}}</w:t></w:r></w:p></w:body></w:document>`
+	relsXML := `<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="http://{{.QRCodeURL}}/" TargetMode="External"/></Relationships>`
+	raw := buildTestDocx(t, docXML, relsXML, nil)
+
+	spec, err := InspectDocx(raw)
+	if err != nil {
+		t.Fatalf("InspectDocx: %v", err)
+	}
+	if !spec.HasQRSlot {
+		t.Fatalf("expected HasQRSlot=true for text/rels {{.QRCodeURL}}, got %+v", spec)
+	}
+	ca, err := Compile(domainatt.Attachment{ID: "d2", Name: "qr-link.docx", Kind: domainatt.KindDocxTemplate}, raw)
+	if err != nil {
+		t.Fatalf("Compile DOCX: %v", err)
+	}
+	if !ca.Needs.NeedsQR {
+		t.Fatal("expected CompiledAttachment.Needs.NeedsQR=true")
+	}
+	res, err := ca.Render(SampleVars("bob@corp.test", "张三", "星河", "https://drill.test/r/a", "https://drill.test/qr/tok777"))
+	if err != nil {
+		t.Fatalf("Render DOCX: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(res.Data), int64(len(res.Data)))
+	if err != nil {
+		t.Fatalf("open rendered docx: %v", err)
+	}
+	readEntry := func(name string) string {
+		for _, f := range zr.File {
+			if f.Name == name {
+				rc, _ := f.Open()
+				defer rc.Close()
+				b, _ := io.ReadAll(rc)
+				return string(b)
+			}
+		}
+		t.Fatalf("missing %s", name)
+		return ""
+	}
+	if gotDoc := readEntry("word/document.xml"); !strings.Contains(gotDoc, "张三 星河") {
+		t.Fatalf("expected coalesced DisplayName + OrgName, got %s", gotDoc)
+	}
+	if gotRels := readEntry("word/_rels/document.xml.rels"); !strings.Contains(gotRels, `Target="https://drill.test/qr/tok777"`) {
+		t.Fatalf("expected clean QRCodeURL target without trailing slash, got %s", gotRels)
+	}
+}
+
+func TestRenderICSExplicitZeroReminder(t *testing.T) {
+	ca, err := Compile(domainatt.Attachment{
+		ID: "a2", Name: "silent-invite", Kind: domainatt.KindICSInvite,
+		SpecJSON: `{"summary":"Silent Sync","reminder_min":0}`,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Compile ICS: %v", err)
+	}
+	res, err := ca.Render(SampleVars("a@b.test", "A", "Org", "https://drill.test/r/1", ""))
+	if err != nil {
+		t.Fatalf("Render ICS: %v", err)
+	}
+	if strings.Contains(res.CalendarBody, "BEGIN:VALARM") {
+		t.Fatalf("expected explicit reminder_min=0 to suppress VALARM:\n%s", res.CalendarBody)
+	}
+}

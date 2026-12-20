@@ -40,7 +40,7 @@ func (s *svgSink) register(key GlyphKey, outline Path) string {
 		return def.id
 	}
 	if s.fonts != nil {
-		if def, ok := cacheGet(&s.fonts.mu, s.fonts.svgGlyphs, key); ok {
+		if def, ok := cacheGet(&s.fonts.mu, &s.fonts.svgGlyphs, key); ok {
 			s.defs[key], s.order = def, append(s.order, key)
 			return def.id
 		}

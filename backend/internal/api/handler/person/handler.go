@@ -328,23 +328,34 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		req := crud.MustDecodeValid[dto.CreatePersonRequest](r)
 		orgUnitID := strings.TrimSpace(req.OrgUnitID)
 		h.mustCheckOrgRef(r, orgUnitID)
-		created, err := h.store.CreatePerson(r.Context(), store.Person{
-			DisplayName: req.DisplayName, Status: req.Status, Notes: req.Notes, Addresses: req.ResolvedAddresses(),
+		var created store.Person
+		err := h.store.RunInTx(r.Context(), func(txCtx context.Context) error {
+			var cerr error
+			created, cerr = h.store.CreatePerson(txCtx, store.Person{
+				DisplayName: req.DisplayName, Status: req.Status, Notes: req.Notes, Addresses: req.ResolvedAddresses(),
+			})
+			if cerr != nil {
+				return cerr
+			}
+			if orgUnitID == "" {
+				if path := req.ResolvedOrgPath(); path != "" {
+					resolved, rerr := h.store.ResolveOrgPath(txCtx, path)
+					if rerr != nil {
+						return rerr
+					}
+					orgUnitID = resolved
+				}
+			}
+			if orgUnitID != "" {
+				if _, aerr := h.store.AssignMembership(txCtx, store.Membership{
+					PersonID: created.ID, OrgUnitID: orgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual",
+				}); aerr != nil {
+					return aerr
+				}
+			}
+			return nil
 		})
 		checkPerson(err, "person.create_failed")
-		if orgUnitID == "" {
-			if path := req.ResolvedOrgPath(); path != "" {
-				resolved, rerr := h.store.ResolveOrgPath(r.Context(), path)
-				crud.CheckInt(rerr, "resolve org failed")
-				orgUnitID = resolved
-			}
-		}
-		if orgUnitID != "" {
-			_, err := h.store.AssignMembership(r.Context(), store.Membership{
-				PersonID: created.ID, OrgUnitID: orgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual",
-			})
-			checkPerson(err, "person.place_failed")
-		}
 		crud.Audit(h.audit, r, "person_created", "person", created.ID, fmt.Sprintf(`{"org_unit":%q}`, orgUnitID))
 		h.writeDetail(w, r, created.ID, http.StatusCreated)
 	})

@@ -894,10 +894,21 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 }
 
 func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, now doctime.Instant, backLinkTargets bool) (string, bool, error) {
-	personID, err := queryScalar[string](ctx, exec,
-		`SELECT person_id FROM person_addresses WHERE lower(trim(address)) = ?`, normalizeAddressKey(addresses[0].Address))
-	switch {
-	case err == nil:
+	var personID string
+	for _, a := range addresses {
+		owner, err := queryScalar[string](ctx, exec,
+			`SELECT person_id FROM person_addresses WHERE lower(trim(address)) = ?`, normalizeAddressKey(a.Address))
+		switch {
+		case err == nil:
+			if personID != "" && personID != owner {
+				return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
+			}
+			personID = owner
+		case !errors.Is(err, sql.ErrNoRows):
+			return "", false, fmt.Errorf("lookup imported address: %w", err)
+		}
+	}
+	if personID != "" {
 		name, notes, status := strings.TrimSpace(row.DisplayName), row.Notes, row.Status
 		if _, err := exec.ExecContext(ctx,
 			`UPDATE persons SET display_name = CASE WHEN ? = '' THEN display_name ELSE ? END, notes = CASE WHEN ? = '' THEN notes ELSE ? END, status = CASE WHEN ? = '' THEN status ELSE ? END, updated_at = ? WHERE id = ?`,
@@ -916,10 +927,7 @@ func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow,
 				}
 				continue
 			case err == nil:
-				if a.IsPrimary {
-					return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
-				}
-				continue
+				return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
 			case !errors.Is(err, sql.ErrNoRows):
 				return "", false, fmt.Errorf("check imported address: %w", err)
 			}
@@ -929,15 +937,10 @@ func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow,
 				}
 			}
 			if err := insertAddressesOpts(ctx, exec, personID, []PersonAddress{a}, now, backLinkTargets); err != nil {
-				if errors.Is(err, ErrPersonExists) {
-					continue
-				}
 				return "", false, err
 			}
 		}
 		return personID, false, nil
-	case !errors.Is(err, sql.ErrNoRows):
-		return "", false, fmt.Errorf("lookup imported address: %w", err)
 	}
 	var id string
 	if err := ensureID(&id); err != nil {

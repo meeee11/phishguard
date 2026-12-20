@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"fishtool/internal/api/dto"
@@ -59,9 +60,11 @@ type Handler struct {
 	conflicts  *sitehost.ConflictChecker
 	audit      shared.AuditFn
 	broker     *events.Broker
-	assetsDir  string
-	tunnel     *cftunnel.Manager
-	secretSvc  shared.SecretCipher
+	assetsDir         string
+	tunnel            *cftunnel.Manager
+	secretSvc         shared.SecretCipher
+	tunnelAutoMu      sync.Mutex
+	tunnelAutoCancels map[string]context.CancelFunc
 }
 
 func New(st store.Store, sr SiteRunner, conflicts *sitehost.ConflictChecker, a shared.AuditFn) *Handler {
@@ -270,6 +273,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (h *Handler) deleteSiteCore(ctx context.Context, id string) error {
+	h.cancelAutoStartTunnel(id)
 	if h.tunnel != nil {
 		h.tunnel.Stop(id)
 	}
@@ -319,6 +323,7 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Stop(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
+		h.cancelAutoStartTunnel(id)
 		if h.tunnel != nil {
 			h.tunnel.Stop(id)
 		}
@@ -372,6 +377,7 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			case "stop":
+				h.cancelAutoStartTunnel(id)
 				if h.tunnel != nil {
 					h.tunnel.Stop(id)
 				}

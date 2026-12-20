@@ -414,8 +414,9 @@ type scenarioCacheSnap struct {
 }
 
 type scenarioCache struct {
-	mu   sync.Mutex
-	snap atomic.Pointer[scenarioCacheSnap]
+	mu    sync.Mutex
+	epoch atomic.Uint64
+	snap  atomic.Pointer[scenarioCacheSnap]
 }
 
 func copyMapWith[K comparable, V any](src map[K]V, key K, val V) map[K]V {
@@ -440,6 +441,7 @@ func (e *FlowEngine) updateScenarioCache(mutate func(*scenarioCacheSnap)) {
 
 func cachedLoad[V any](e *FlowEngine, kind uint8, id string, fetch func() (V, error)) (V, error) {
 	key, now := cacheKey{kind, id}, time.Now()
+	startEpoch := e.scenarioCache.epoch.Load()
 	if snap := e.scenarioCache.snap.Load(); snap != nil {
 		if ent, ok := snap.entries[key]; ok && now.Before(ent.expires) {
 			return ent.val.(V), nil
@@ -450,6 +452,9 @@ func cachedLoad[V any](e *FlowEngine, kind uint8, id string, fetch func() (V, er
 		return val, err
 	}
 	e.updateScenarioCache(func(next *scenarioCacheSnap) {
+		if e.scenarioCache.epoch.Load() != startEpoch {
+			return
+		}
 		if len(next.entries) >= 512 {
 			pruned := make(map[cacheKey]ttlEntry, len(next.entries)/2)
 			for k, ent := range next.entries {
@@ -575,6 +580,7 @@ func (e *FlowEngine) runtimeTransitionBundle(ctx context.Context, scenarioID, pa
 func (e *FlowEngine) InvalidateScenarioCache() {
 	if e != nil {
 		e.scenarioCache.mu.Lock()
+		e.scenarioCache.epoch.Add(1)
 		e.scenarioCache.snap.Store(nil)
 		e.scenarioCache.mu.Unlock()
 	}
@@ -893,7 +899,14 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
 		})
 
+		if domaintracking.IsCanaryTargetID(session.TargetID) {
+			ctx = context.WithValue(ctx, ctxNoWebhook, true)
+		}
 		chain := pageLoadChainFromVars(sessionVars)
+		curCanon := canonicalClickPath(page.Path)
+		if curCanon != "" && !slices.Contains(chain, curCanon) {
+			chain = append(chain, curCanon)
+		}
 		session.CurrentPageID = page.ID
 		if sessionVars[pageLoadChainKey] != "" {
 			session.SetVariable(pageLoadChainKey, "")
@@ -933,7 +946,15 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 					return actionErr
 				}
 				if result != nil && result.Redirect != "" {
-					if hop := defaultStr(target, canonicalClickPath(result.Redirect)); hop != "" && !slices.Contains(chain, hop) {
+					isInternal := strings.HasPrefix(result.Redirect, "/") && !strings.HasPrefix(result.Redirect, "//")
+					hop := defaultStr(target, canonicalClickPath(result.Redirect))
+					if isInternal && hop != "" && slices.Contains(chain, hop) {
+						e.persistPageLoadChain(ctx, session, chain, "restore")
+						e.recordDrop(ctx, session, store.DropTriggerRejected, "flow", "page_load 回环已阻断（"+page.Path+"）")
+						logutil.Warnf("flow: page_load post-exec cycle blocked scenario=%s page=%s target=%s", session.ScenarioID, page.Path, hop)
+						break
+					}
+					if hop != "" && !slices.Contains(chain, hop) {
 						chain = append(chain, hop)
 					}
 					e.persistPageLoadChain(ctx, session, chain, "persist")
@@ -962,6 +983,7 @@ func pageLoadChainFromVars(vars map[string]string) []string {
 
 func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.ScenarioPage, behaviors domaintracking.Behaviors, opts ...RenderOptions) (string, error) {
 	renderOpts := normalizeRenderOptions(firstOrZero(opts))
+	startEpoch := e.scenarioCache.epoch.Load()
 	sc, err := e.RuntimeScenario(ctx, page.ScenarioID)
 	if err != nil {
 		return "", fmt.Errorf("load scenario: %w", err)
@@ -989,6 +1011,9 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 	})
 	entry := anonRenderEntry{src, rendered}
 	e.updateScenarioCache(func(next *scenarioCacheSnap) {
+		if e.scenarioCache.epoch.Load() != startEpoch {
+			return
+		}
 		if len(next.anonRenders) >= anonRenderCacheCap {
 			next.anonRenders = map[anonRenderKey]anonRenderEntry{key: entry}
 		} else {
@@ -1432,12 +1457,17 @@ func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, ses
 			varsDirty = true
 			traceStep(true, "", st.Key+"="+val)
 		case string(domainflow.ActionWebhook):
-			if st.URL != "" && !webhookSuppressed(ctx) {
+			if st.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
 				e.enqueueWebhook(st.URL, *session)
 			}
 			traceStep(true, "", st.URL)
 		case "decision_http":
-			resMap := e.executeDecisionHTTP(ctx, sc.Config, st, vl)
+			var resMap map[string]string
+			if webhookSuppressed(ctx) {
+				resMap = map[string]string{"ok": "false", "status": "0", "error": "suppressed_in_sandbox"}
+			} else {
+				resMap = e.executeDecisionHTTP(ctx, sc.Config, st, vl)
+			}
 			if vl != nil {
 				vl.maps[nsCheck] = resMap
 			}
@@ -1481,7 +1511,7 @@ func (e *FlowEngine) executeCompiledAction(ctx context.Context, sc store.Scenari
 		res, _, err := e.executeStepAction(ctx, session, cfg.asStep(tr.ActionType))
 		return res, err
 	case "webhook":
-		if cfg.URL != "" && !webhookSuppressed(ctx) {
+		if cfg.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
 			e.enqueueWebhook(cfg.URL, *session)
 		}
 		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {

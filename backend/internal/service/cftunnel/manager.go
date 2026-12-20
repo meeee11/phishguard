@@ -4,6 +4,9 @@ package cftunnel
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -22,6 +26,7 @@ import (
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/logutil"
 	"fishtool/internal/store"
+	"fishtool/pkg/safeweb"
 )
 
 const (
@@ -106,19 +111,11 @@ func New(toolsDir string) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
 		toolsDir: toolsDir, tunnels: make(map[string]*activeTunnel), closeCtx: ctx, cancel: cancel,
-		httpClient: &http.Client{
-			Timeout:   10 * time.Minute,
-			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second},
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 5 {
-					return errors.New("too many redirects")
-				}
-				if !strings.EqualFold(req.URL.Scheme, "https") {
-					return fmt.Errorf("refusing non-https redirect to %s", req.URL.Scheme)
-				}
-				return nil
-			},
-		},
+		httpClient: safeweb.NewOutboundClient(safeweb.OutboundPolicy{
+			HTTPSOnly:             true,
+			Timeout:               10 * time.Minute,
+			ResponseHeaderTimeout: 30 * time.Second,
+		}),
 	}
 }
 
@@ -152,18 +149,31 @@ func (m *Manager) Close() {
 	}
 	m.mu.Lock()
 	m.closed = true
-	ids := make([]string, 0, len(m.tunnels))
-	for id := range m.tunnels {
-		ids = append(ids, id)
+	cancels := make([]context.CancelFunc, 0, len(m.tunnels))
+	for _, entry := range m.tunnels {
+		if entry != nil && entry.cancel != nil {
+			cancels = append(cancels, entry.cancel)
+		}
 	}
 	m.mu.Unlock()
-	for _, id := range ids {
-		m.Stop(id)
-	}
 	if m.cancel != nil {
 		m.cancel()
 	}
-	m.wg.Wait()
+	for _, c := range cancels {
+		c()
+	}
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(6 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		logutil.Warnf("cftunnel: close timed out waiting for tunnel processes")
+	}
 }
 
 func (m *Manager) IsActive(siteID string) bool {
@@ -302,9 +312,62 @@ type writeFunc func([]byte) (int, error)
 
 func (f writeFunc) Write(p []byte) (int, error) { return f(p) }
 
+func (m *Manager) fetchExpectedSHA256(assetName string) (string, error) {
+	req, err := http.NewRequestWithContext(m.closeCtx, http.MethodGet, "https://api.github.com/repos/cloudflare/cloudflared/releases/latest", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "fishtool-cloudflared-fetch")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("release metadata HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", err
+	}
+	var rel struct {
+		Body   string `json:"body"`
+		Assets []struct {
+			Name   string `json:"name"`
+			Digest string `json:"digest"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(raw, &rel); err != nil {
+		return "", err
+	}
+	for _, a := range rel.Assets {
+		if a.Name == assetName && strings.HasPrefix(strings.ToLower(a.Digest), "sha256:") {
+			return strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:")), nil
+		}
+	}
+	for _, line := range strings.Split(rel.Body, "\n") {
+		if !strings.Contains(line, assetName) {
+			continue
+		}
+		for _, tok := range strings.Fields(strings.NewReplacer(":", " ", "`", " ", "|", " ").Replace(line)) {
+			if len(tok) == 64 {
+				if _, err := hex.DecodeString(tok); err == nil {
+					return strings.ToLower(tok), nil
+				}
+			}
+		}
+	}
+	return "", errors.New("sha256 checksum not found in upstream release metadata")
+}
+
 func (m *Manager) runBinaryDownload(toolsDir, url string) error {
 	if err := os.MkdirAll(toolsDir, 0700); err != nil {
 		return fmt.Errorf("create tools dir: %w", err)
+	}
+	wantSHA, shaErr := m.fetchExpectedSHA256(path.Base(url))
+	if shaErr != nil {
+		return fmt.Errorf("verify cloudflared release checksum: %w", shaErr)
 	}
 	req, err := http.NewRequestWithContext(m.closeCtx, http.MethodGet, url, nil)
 	if err != nil {
@@ -338,12 +401,16 @@ func (m *Manager) runBinaryDownload(toolsDir, url string) error {
 			_ = os.Remove(tmpPath)
 		}
 	}()
+	hasher := sha256.New()
 	var written int64
 	if _, err := io.CopyBuffer(writeFunc(func(b []byte) (int, error) {
 		if written+int64(len(b)) > maxBinaryBytes {
 			return 0, fmt.Errorf("cloudflared binary exceeds %d MiB limit", maxBinaryBytes>>20)
 		}
 		n, wErr := tmpFile.Write(b)
+		if n > 0 {
+			_, _ = hasher.Write(b[:n])
+		}
 		written += int64(n)
 		m.dlMu.Lock()
 		m.downloadedBytes = written
@@ -357,6 +424,10 @@ func (m *Manager) runBinaryDownload(toolsDir, url string) error {
 	}
 	if written == 0 {
 		return errors.New("downloaded cloudflared binary is empty")
+	}
+	gotSHA := hex.EncodeToString(hasher.Sum(nil))
+	if !strings.EqualFold(gotSHA, wantSHA) {
+		return fmt.Errorf("cloudflared sha256 mismatch: got %s, want %s", gotSHA, wantSHA)
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(tmpPath, 0755); err != nil {
@@ -493,13 +564,23 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 	if err != nil {
 		m.wg.Done()
 		entry.cancel()
-		m.updateEntry(ss.ID, entry, func(c *activeTunnel) bool {
-			c.State, c.Error = StateError, sanitizeSecret(err.Error(), tok)
-			return true
-		})
+		close(entry.done)
+		if tunnelCtx.Err() != nil {
+			m.mu.Lock()
+			if m.tunnels[ss.ID] == entry {
+				delete(m.tunnels, ss.ID)
+			}
+			m.mu.Unlock()
+		} else {
+			m.updateEntry(ss.ID, entry, func(c *activeTunnel) bool {
+				c.State, c.Error = StateError, sanitizeSecret(err.Error(), tok)
+				return true
+			})
+		}
 		return m.Status(ss.ID), err
 	}
 	cmd := exec.CommandContext(tunnelCtx, binPath, args...)
+	configureParentDeath(cmd)
 	cmd.WaitDelay = 3 * time.Second
 	if isNamed {
 		baseEnv := make([]string, 0, len(os.Environ())+1)
@@ -516,7 +597,16 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 		_, _ = pw.Close(), pr.Close()
 		cleanErr := sanitizeSecret(err.Error(), tok)
 		entry.cancel()
-		m.updateEntry(ss.ID, entry, func(c *activeTunnel) bool { c.State, c.Error = StateError, cleanErr; return true })
+		close(entry.done)
+		if tunnelCtx.Err() != nil {
+			m.mu.Lock()
+			if m.tunnels[ss.ID] == entry {
+				delete(m.tunnels, ss.ID)
+			}
+			m.mu.Unlock()
+		} else {
+			m.updateEntry(ss.ID, entry, func(c *activeTunnel) bool { c.State, c.Error = StateError, cleanErr; return true })
+		}
 		return m.Status(ss.ID), fmt.Errorf("start cloudflared: %s", cleanErr)
 	}
 	_ = pw.Close()
@@ -639,9 +729,11 @@ func (m *Manager) Stop(siteID string) SiteTunnelStatus {
 	m.mu.Unlock()
 	if ok {
 		entry.cancel()
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
 		select {
 		case <-entry.done:
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 		}
 	}
 	return m.Status(siteID)

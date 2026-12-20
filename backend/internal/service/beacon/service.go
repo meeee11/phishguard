@@ -44,6 +44,8 @@ type Store interface {
 type Service struct {
 	store           Store
 	mu              sync.RWMutex
+	opMu            sync.Mutex
+	opLocks         map[string]*sync.Mutex
 	listeners       map[string]*managedListener
 	evidenceDir     string
 	connectionSlots chan struct{}
@@ -227,7 +229,24 @@ func (s *Service) evidenceDirPath() string {
 	return s.evidenceDir
 }
 
+func (s *Service) lockListenerOp(id string) func() {
+	s.opMu.Lock()
+	if s.opLocks == nil {
+		s.opLocks = make(map[string]*sync.Mutex)
+	}
+	m, ok := s.opLocks[id]
+	if !ok {
+		m = &sync.Mutex{}
+		s.opLocks[id] = m
+	}
+	s.opMu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
 func (s *Service) StartListener(ctx context.Context, id string) error {
+	unlock := s.lockListenerOp(id)
+	defer unlock()
 	s.mu.RLock()
 	_, running := s.listeners[id]
 	s.mu.RUnlock()
@@ -285,7 +304,9 @@ func (s *Service) StartListener(ctx context.Context, id string) error {
 		_ = rawLn.Close()
 		cancel()
 		s.mu.Lock()
-		delete(s.listeners, id)
+		if s.listeners[id] == ml {
+			delete(s.listeners, id)
+		}
 		s.mu.Unlock()
 		return fmt.Errorf("set listener status: %w", err)
 	}
@@ -317,6 +338,8 @@ func (s *Service) serveListener(id string, ml *managedListener, ln net.Listener)
 }
 
 func (s *Service) StopListener(ctx context.Context, id string) error {
+	unlock := s.lockListenerOp(id)
+	defer unlock()
 	s.mu.Lock()
 	ml, ok := s.listeners[id]
 	if ok {

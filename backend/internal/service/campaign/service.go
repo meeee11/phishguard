@@ -289,8 +289,13 @@ func (s *Service) SetCampaignStatusAndSyncJobs(ctx context.Context, id, status s
 			return nil
 		}
 	})
-	if err == nil && s.campaignSiteInvalidated != nil {
-		s.campaignSiteInvalidated(campaign.ID)
+	if err == nil {
+		if campaign.Status == string(store.StatusPaused) || campaign.Status == string(store.StatusCompleted) || campaign.Status == string(store.StatusCancelled) {
+			s.cancelCampaignWorker(campaign.ID)
+		}
+		if s.campaignSiteInvalidated != nil {
+			s.campaignSiteInvalidated(campaign.ID)
+		}
 	}
 	if err == nil && status == string(store.StatusCompleted) {
 		s.notifyCampaign(context.Background(), notification.LevelInfo, notification.TypeCampaignCompleted, "notification.completed_title", "notification.completed_body", campaign)
@@ -336,6 +341,7 @@ func (s *Service) RemoveTargets(ctx context.Context, campaignID string, targetID
 }
 
 func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error) {
+	s.cancelCampaignWorker(id)
 	archivePath := s.ArchiveFileForDelete(ctx, id)
 	targets, _, err := s.store.ListTargets(ctx, id, 0, 0)
 	if err != nil {

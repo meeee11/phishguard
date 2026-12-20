@@ -104,6 +104,7 @@ export const KitCard = memo(function KitCard({
         tabIndex={0}
         onClick={() => onPreview(item)}
         onKeyDown={e => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onPreview(item);

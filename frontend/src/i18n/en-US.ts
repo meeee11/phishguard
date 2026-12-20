@@ -1327,6 +1327,13 @@ export const enUS: Record<TranslationKey, string> = {
   'scenarios.editor.alertMsgPlaceholder': 'Incorrect password, please try again',
   'scenarios.editor.defaultInputPlaceholder': 'Username',
   'scenarios.editor.defaultSubmitLabel': 'Continue',
+  'scenarios.editor.defaultFormLead': 'Hello {{.target.DisplayName}}, please review and submit the following verification details.',
+  'scenarios.editor.defaultEmailLabel': 'Work Email',
+  'scenarios.editor.defaultCodeLabel': 'Verification Code',
+  'scenarios.editor.defaultCodePlaceholder': 'Enter verification code',
+  'scenarios.editor.defaultDelayLead': 'Redirecting automatically in <strong data-flow-countdown>5</strong> seconds…',
+  'scenarios.editor.defaultStaticLead': 'Hello {{.target.DisplayName}}, please review the security exercise notice below before continuing.',
+  'scenarios.editor.defaultConfirmLabel': 'Confirm and Continue',
 
   // Sites
   'sites.title': 'Landing Sites',
@@ -3573,6 +3580,8 @@ export const enUS: Record<TranslationKey, string> = {
   'attachments.docx.noVars': 'No placeholders detected yet. You can still send as-is or add {{.ClickURL}} in Word.',
   'attachments.preview.sampleName': 'Sample Name',
   'attachments.preview.sampleOrg': 'Sample Org',
+  'attachments.preview.defaultSampleName': 'Alice Chen',
+  'attachments.preview.defaultSampleOrg': 'Example Corp',
   'attachments.preview.rerender': 'Re-render',
   'attachments.preview.downloadSample': 'Download Rendered Sample',
   'attachments.preview.icsRawTitle': 'RFC 5545 Calendar Source (METHOD:REQUEST)',

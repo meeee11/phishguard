@@ -25,7 +25,7 @@ import (
 )
 
 var exportStatStage = map[string]int{
-	string(domaintracking.EventEmailOpened): 0, string(domaintracking.EventLinkClicked): 1,
+	string(domaintracking.EventEmailOpened): 0, string(domaintracking.EventLinkClicked): 1, string(domaintracking.EventQRScanned): 1,
 	string(domaintracking.EventInputFocused): 2, string(domaintracking.EventInputBlurred): 2, string(domaintracking.EventInputTyped): 2,
 	string(domaintracking.EventButtonClicked): 2, string(domaintracking.EventPageLinkClicked): 2, string(domaintracking.EventFileDownloaded): 2,
 }

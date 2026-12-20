@@ -363,8 +363,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	if fail(w, r, normalizeCampaign(r.Context(), &existing)) {
 		return
 	}
-	replaceJobs := req.ScheduledAt != nil || req.BatchSchedule != nil ||
-		((req.SendBatchSize != nil || req.SendIntervalSeconds != nil) && (existing.ScheduledAt.Valid() || existing.BatchSchedule != ""))
+	scheduleChanged := !existing.ScheduledAt.Equal(before.ScheduledAt) || existing.BatchSchedule != before.BatchSchedule
+	cadenceChanged := (existing.SendBatchSize != before.SendBatchSize || existing.SendIntervalSeconds != before.SendIntervalSeconds) &&
+		existing.ScheduledAt.Valid() && existing.BatchSchedule == ""
+	replaceJobs := scheduleChanged || cadenceChanged
 	if shared.MCPDisallowSending(r.Context()) {
 		becomesActive := existing.Status == string(store.StatusScheduled) || existing.Status == string(store.StatusRunning)
 		wasArmed := before.Status == string(store.StatusScheduled) || before.Status == string(store.StatusRunning)

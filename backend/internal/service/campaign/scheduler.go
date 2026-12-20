@@ -201,10 +201,22 @@ func (s *Service) waitPerEmailInterval(ctx context.Context, c store.Campaign, jo
 	if delay <= 0 {
 		return nil
 	}
-	if err := sleepCtx(ctx, delay); err != nil {
-		return err
+	const leaseRenewChunk = 4 * time.Minute
+	rem := delay
+	for rem > 0 {
+		step := min(rem, leaseRenewChunk)
+		if err := sleepCtx(ctx, step); err != nil {
+			return err
+		}
+		rem -= step
+		if jobID != "" && rem > 0 && s.store != nil {
+			_ = s.store.TouchCampaignSendJob(ctx, jobID)
+		}
+		if err := s.EnsureSendCanContinue(ctx, c.ID, jobID); err != nil {
+			return err
+		}
 	}
-	return s.EnsureSendCanContinue(ctx, c.ID, jobID)
+	return nil
 }
 
 func (s *Service) RunScheduler(ctx context.Context) {
@@ -369,7 +381,22 @@ func (s *Service) runSendJobRecovered(ctx context.Context, jobID string) {
 	s.RunSendJob(ctx, jobID)
 }
 
-type campaignWorker struct{ kick chan struct{} }
+type campaignWorker struct {
+	kick   chan struct{}
+	cancel context.CancelFunc
+}
+
+func (s *Service) cancelCampaignWorker(campaignID string) {
+	if s == nil || campaignID == "" {
+		return
+	}
+	s.dispatchMu.Lock()
+	w := s.workers[campaignID]
+	s.dispatchMu.Unlock()
+	if w != nil && w.cancel != nil {
+		w.cancel()
+	}
+}
 
 func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bool {
 	s.dispatchMu.Lock()
@@ -385,16 +412,18 @@ func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bo
 	if len(s.workers) >= maxCampaignWorkers {
 		return false
 	}
-	w := &campaignWorker{kick: make(chan struct{}, 1)}
+	wCtx, wCancel := context.WithCancel(ctx)
+	w := &campaignWorker{kick: make(chan struct{}, 1), cancel: wCancel}
 	w.kick <- struct{}{}
 	s.workers[campaignID] = w
 	s.workerWG.Add(1)
-	go s.campaignWorkerLoop(ctx, campaignID, w)
+	go s.campaignWorkerLoop(wCtx, campaignID, w)
 	return true
 }
 
 func (s *Service) campaignWorkerLoop(ctx context.Context, campaignID string, w *campaignWorker) {
 	defer s.workerWG.Done()
+	defer w.cancel()
 	unregister := func() {
 		if s.workers[campaignID] == w {
 			delete(s.workers, campaignID)

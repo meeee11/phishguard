@@ -99,8 +99,19 @@ export function ScenarioListPage() {
     onDone: () => { setSelectedIds([]); void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all }); },
   });
 
-  useEffect(() => { setSearch(urlQ); }, [urlQ]);
-  useEffect(() => { if (debouncedSearch !== urlQ) setUrlQ(debouncedSearch); }, [debouncedSearch, urlQ, setUrlQ]);
+  const lastCommittedQRef = useRef(urlQ);
+  useEffect(() => {
+    if (urlQ !== lastCommittedQRef.current) {
+      lastCommittedQRef.current = urlQ;
+      setSearch(urlQ);
+    }
+  }, [urlQ]);
+  useEffect(() => {
+    if (debouncedSearch !== urlQ) {
+      lastCommittedQRef.current = debouncedSearch;
+      setUrlQ(debouncedSearch);
+    }
+  }, [debouncedSearch, urlQ, setUrlQ]);
   useEffect(() => { setSelectedIds([]); }, [page, pageSize, debouncedSearch, status]);
 
   const openCreateModal = () => { createErrs.clearAll(); setForm({ name: '', description: '', accessPolicy: 'visited_or_current' }); setCreateOpen(true); };

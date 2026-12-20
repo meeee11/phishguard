@@ -1,4 +1,4 @@
-import { forwardRef, useId, useMemo, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, useId, useMemo, useState, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react';
 import { AlertCircle, Search, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -72,6 +72,53 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     </div>
   );
 });
+
+export interface NumberInputProps extends Omit<InputProps, 'type' | 'value' | 'onChange' | 'min' | 'max'> {
+  value: number;
+  onValueChange: (value: number) => void;
+  min?: number;
+  max?: number;
+  fallback?: number;
+}
+
+export function NumberInput({ value, onValueChange, min, max, fallback, onFocus, onBlur, ...props }: NumberInputProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const clamp = (n: number) => {
+    let out = n;
+    if (min !== undefined && out < min) out = min;
+    if (max !== undefined && out > max) out = max;
+    return out;
+  };
+  return (
+    <Input
+      type="number"
+      min={min}
+      max={max}
+      value={draft ?? String(value)}
+      onFocus={e => {
+        setDraft(String(value));
+        onFocus?.(e);
+      }}
+      onChange={e => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const trimmed = raw.trim();
+        if (trimmed === '' || trimmed === '-') return;
+        const parsed = parseInt(trimmed, 10);
+        if (Number.isFinite(parsed)) onValueChange(clamp(parsed));
+      }}
+      onBlur={e => {
+        if (draft !== null) {
+          const parsed = parseInt(draft.trim(), 10);
+          onValueChange(clamp(Number.isFinite(parsed) ? parsed : (fallback ?? min ?? 0)));
+          setDraft(null);
+        }
+        onBlur?.(e);
+      }}
+      {...props}
+    />
+  );
+}
 
 export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> { hasError?: boolean }
 

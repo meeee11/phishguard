@@ -226,3 +226,49 @@ func TestArchiveRestoreRejectsCrossCampaignInjection(t *testing.T) {
 		t.Fatalf("rejected cross-campaign restore should preserve archive stamp: %+v err=%v", arch, err)
 	}
 }
+
+func TestArchiveCanaryIsolationFunnelAndMutationGuards(t *testing.T) {
+	ctx := context.Background()
+	st, campaignID, _ := archiveFixture(t)
+
+	// Insert a canary flow_session for campaignID; Dump/Archive/Restore must ignore it cleanly.
+	now := doctime.Now().UnixMilli()
+	_, err := st.db.Exec(
+		`INSERT INTO flow_sessions (id, page_token_hash, scenario_id, campaign_id, target_id, current_page_id, started_at, last_active_at) VALUES (?,?,?,?,?, 'page-1', ?, ?)`,
+		"flow-canary-1", "flow-hash-canary", "scenario-1", campaignID, "canary_run1_t1", now, now,
+	)
+	mustOK(t, err)
+
+	dumps, err := st.DumpCampaignTables(ctx, campaignID)
+	mustOK(t, err)
+	if len(dumps["flow_sessions"].Rows) != 1 {
+		t.Fatalf("DumpCampaignTables included canary flow_session: got %d rows, want 1", len(dumps["flow_sessions"].Rows))
+	}
+
+	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "c.zip", 256, `{}`, expectedCounts(dumps))
+	mustOK(t, err)
+
+	// Workspace funnel must exclude targets belonging to the archived campaign (only otherID's 1 target remains).
+	wf, err := st.GetWorkspaceFunnel(ctx)
+	mustOK(t, err)
+	if wf.TargetTotal != 1 {
+		t.Fatalf("GetWorkspaceFunnel TargetTotal = %d after archiving 1 of 2 campaigns, want 1", wf.TargetTotal)
+	}
+
+	// Archived campaign refuses UpdateCampaign and SetCampaignStatus.
+	c, err := st.GetCampaign(ctx, campaignID)
+	mustOK(t, err)
+	c.Name = "Mutated While Archived"
+	if _, err := st.UpdateCampaign(ctx, c); !errors.Is(err, store.ErrCampaignAlreadyArchived) {
+		t.Fatalf("UpdateCampaign on archived err = %v, want ErrCampaignAlreadyArchived", err)
+	}
+	if err := st.SetCampaignStatus(ctx, campaignID, string(domaincampaign.StatusDraft)); !errors.Is(err, store.ErrCampaignAlreadyArchived) {
+		t.Fatalf("SetCampaignStatus on archived err = %v, want ErrCampaignAlreadyArchived", err)
+	}
+	if err := st.SetCampaignStatus(ctx, campaignID, "bogus_status"); err == nil {
+		t.Fatal("SetCampaignStatus accepted invalid status")
+	}
+
+	// Restore succeeds even when the canary flow_session row was kept or absent.
+	mustOK(t, st.RestoreCampaignData(ctx, campaignID, dumps))
+}

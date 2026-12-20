@@ -23,6 +23,7 @@ import { useDraftPersist } from '@/lib/useDraftPersist';
 import { useEditorHistory } from '@/lib/useEditorHistory';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
+import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { PageTrackingConfigurator } from './PageTrackingConfigurator';
 import { ScenarioPageAiBar } from './ScenarioPageAiBar';
 import { useScenarioRunningLock, useUndoRedoShortcuts } from './scenarioEditorHooks';
@@ -225,7 +226,8 @@ export function ScenarioPageEditorPage() {
     <iframe
       title={fullscreen ? 'Scenario Page Fullscreen Preview' : 'Scenario Page Preview'}
       sandbox=""
-      srcDoc={previewSrcDoc}
+      referrerPolicy="no-referrer"
+      srcDoc={previewSrcDoc ? PREVIEW_CSP_POLICY + previewSrcDoc : ''}
       className={cn(
         'w-full rounded-lg border border-border-strong bg-white',
         fullscreen ? 'h-[calc(94vh-220px)] min-h-[480px] shadow-sm' : 'h-[clamp(440px,calc(100vh-330px),700px)] shadow-xs',

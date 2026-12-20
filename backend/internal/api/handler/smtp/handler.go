@@ -194,6 +194,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 				response.WriteValidationErrors(w, r, map[string][]string{"username": {i18n.T(r.Context(), "smtp.direct_mx_no_credentials")}})
 				return
 			}
+		} else if before.PasswordEncrypted != "" && (req.Password == nil || *req.Password == "") &&
+			(!strings.EqualFold(strings.TrimSpace(existing.Host), strings.TrimSpace(before.Host)) || existing.Port != before.Port) {
+			response.WriteValidationErrors(w, r, map[string][]string{"password": {"re-enter password when changing SMTP host or port"}})
+			return
 		}
 		updated, err := h.store.UpdateSMTPAccount(r.Context(), existing)
 		updated = crud.Lookup("smtp.not_found", "smtp.update_failed", updated, err)

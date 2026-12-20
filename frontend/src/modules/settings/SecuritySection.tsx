@@ -4,13 +4,13 @@ import { Activity, Plus, ShieldBan, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import { addAccessGuardBan, getAccessGuard, removeAccessGuardBan, unbanAccessGuard, updateAccessGuard, type AccessGuardConfig, type GuardRule } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, CardContent, EmptyState, Input, Skeleton, Switch } from '@/design-system';
+import { Badge, Button, CardContent, EmptyState, Field, NumberInput, Skeleton, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { parsePosInt, useConfirmAction, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
+import { useConfirmAction, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
 import { DisclosurePanel, LoadErrorAlert, MetricTile, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 type RuleKey = 'formTarget' | 'formIp' | 'c2Ip' | 'c2Payload' | 'anon';
@@ -61,7 +61,7 @@ function GuardRuleRow({ title, hint, rule, mins, modified, onChange }: {
         {numFields.map(([k, label, min]) => (
           <div key={k}>
             <label className="mb-1 block text-[11px] text-ink-muted sm:hidden">{label}</label>
-            <Input type="number" min={min} aria-label={`${title} ${label}`} value={rule[k]} onChange={e => onChange({ [k]: parsePosInt(e.target.value, min) })} className="h-8 font-mono text-xs tnum" />
+            <NumberInput min={min} fallback={min} aria-label={`${title} ${label}`} value={rule[k]} onValueChange={v => onChange({ [k]: v })} className="h-8 font-mono text-xs tnum" />
           </div>
         ))}
       </div>
@@ -211,7 +211,9 @@ export function SecuritySection() {
         <div className="rounded-xl border border-border bg-surface-muted/25 p-3.5">
           <div className="flex flex-wrap items-start gap-2.5">
             <TextField label={t('settings.sec.ipCidrLabel')} fieldClassName="w-full sm:w-44" error={banErrs.errors.ip} value={banIp} onChange={v => { setBanIp(v); banErrs.clearField('ip'); }} placeholder="203.0.113.10" className="font-mono text-xs" />
-            <TextField label={t('settings.sec.banHoursLabel')} fieldClassName="w-28" type="number" min={1} error={banErrs.errors.hours} value={banHours} onChange={v => { setBanHours(parseInt(v, 10) || 24); banErrs.clearField('hours'); }} />
+            <Field label={t('settings.sec.banHoursLabel')} className="w-28" error={banErrs.errors.hours}>
+              <NumberInput min={1} fallback={24} hasError={Boolean(banErrs.errors.hours)} value={banHours} onValueChange={v => { setBanHours(v); banErrs.clearField('hours'); }} />
+            </Field>
             <TextField label={t('common.remark')} fieldClassName="min-w-44 flex-1" error={banErrs.errors.note} value={banNote} onChange={v => { setBanNote(v); banErrs.clearField('note'); }} placeholder={t('settings.sec.reasonPlaceholder')} />
             <Button size="md" variant="secondary" className="sm:mt-[22px]" disabled={!banIp.trim()} loading={addBanMutation.isPending} onClick={() => addBanMutation.mutate()}><Plus className="h-3.5 w-3.5" />{t('settings.sec.addBan')}</Button>
           </div>

@@ -577,6 +577,7 @@ type Service struct {
 	snap                atomic.Pointer[xdbSnapshot]
 	zonesSnap           atomic.Pointer[[]compiledZone]
 	dlMu                sync.Mutex
+	closed              bool
 	downloading         bool
 	dlPreset, dlStage   string
 	dlBytes, totalBytes int64
@@ -631,6 +632,9 @@ func (s *Service) Close() {
 	if s == nil {
 		return
 	}
+	s.dlMu.Lock()
+	s.closed = true
+	s.dlMu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -928,14 +932,18 @@ func (s *Service) StartDownload(presetID string, includeIPv6 bool) error {
 		return ErrUnknownPreset
 	}
 	s.dlMu.Lock()
+	if s.closed {
+		s.dlMu.Unlock()
+		return errors.New("geoip service closed")
+	}
 	if s.downloading {
 		s.dlMu.Unlock()
 		return ErrDownloadInProgress
 	}
 	s.downloading, s.dlPreset, s.dlStage, s.dlBytes, s.totalBytes, s.lastError = true, preset.ID, "ipv4", 0, 0, ""
+	s.wg.Add(1)
 	s.dlMu.Unlock()
 
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		err := s.runDownload(preset, includeIPv6)

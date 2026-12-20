@@ -151,15 +151,16 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			Password string `json:"password"`
 		}](r)
 		ip, ipKey, username := shared.ClientIP(r), shared.ClientIPKey(r), strings.ToLower(strings.TrimSpace(req.Username))
+		limIP := rateLimitRawIP(r, ip)
 		now := time.Now()
 		// Enforce source-IP lockout BEFORE password verification to block online brute-force,
 		// while preserving account availability for a legitimate admin on another IP.
-		if srcBlocked, _, retryAfter := h.limiter.throttledDims(ip, ipKey, username, now); srcBlocked {
+		if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, username, now); srcBlocked {
 			_ = h.store.WriteAudit(r.Context(), "", "auth_login_locked", "user", "", "{}", ip, r.UserAgent())
 			writeLoginThrottled(w, r, retryAfter)
 			return
 		}
-		if ok, retryAfter := h.limiter.allowVerify(ip, ipKey, username, now); !ok {
+		if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, username, now); !ok {
 			_ = h.store.WriteAudit(r.Context(), "", "auth_login_verify_rate", "user", "", "{}", ip, r.UserAgent())
 			writeLoginThrottled(w, r, retryAfter)
 			return
@@ -192,9 +193,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) rejectLogin(w http.ResponseWriter, r *http.Request, ip, ipKey, username, auditAction string) {
 	now := time.Now()
+	limIP := rateLimitRawIP(r, ip)
 	_ = h.store.WriteAudit(r.Context(), "", auditAction, "user", "", "{}", ip, r.UserAgent())
-	srcBlocked, acctBlocked, retryAfter := h.limiter.throttledDims(ip, ipKey, username, now)
-	h.limiter.failureExcluding(ip, ipKey, username, now, srcBlocked, acctBlocked)
+	srcBlocked, acctBlocked, retryAfter := h.limiter.throttledDims(limIP, ipKey, username, now)
+	h.limiter.failureExcluding(limIP, ipKey, username, now, srcBlocked, acctBlocked)
 	if srcBlocked || acctBlocked {
 		writeLoginThrottled(w, r, retryAfter)
 		return
@@ -273,12 +275,13 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		fresh, err := h.store.GetUserByID(r.Context(), user.ID)
 		crud.CheckInt(err, "load user failed")
 		ip, ipKey, uname := shared.ClientIP(r), shared.ClientIPKey(r), strings.ToLower(strings.TrimSpace(fresh.Username))
+		limIP := rateLimitRawIP(r, ip)
 		now := time.Now()
-		if srcBlocked, _, retryAfter := h.limiter.throttledDims(ip, ipKey, uname, now); srcBlocked {
+		if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, uname, now); srcBlocked {
 			writeLoginThrottled(w, r, retryAfter)
 			return
 		}
-		if ok, retryAfter := h.limiter.allowVerify(ip, ipKey, uname, now); !ok {
+		if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, uname, now); !ok {
 			writeLoginThrottled(w, r, retryAfter)
 			return
 		}
@@ -290,7 +293,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		defer func() { <-h.verifySlots }()
 		if !auth.VerifyPassword(req.CurrentPassword, fresh.PasswordHash) {
-			h.limiter.failure(ip, ipKey, uname, now)
+			h.limiter.failure(limIP, ipKey, uname, now)
 			crud.Fail(apperr.NewValidationKey(msg.M("auth.current_password_wrong", nil)))
 		}
 		h.limiter.success(ipKey, uname)
@@ -345,13 +348,59 @@ func (h *Handler) currentUserWithExpiry(r *http.Request) (store.User, time.Time,
 	return user, exp, true
 }
 
+func rateLimitRawIP(r *http.Request, ip string) string {
+	if shared.IsTrustedProxyPeer(r) {
+		return ""
+	}
+	return ip
+}
+
+// VerifyCurrentUserPassword verifies the currently authenticated user's password
+// using the same rate limiter, PBKDF2 concurrency semaphore, and audit logging as Login.
+func (h *Handler) VerifyCurrentUserPassword(r *http.Request, password string) (string, error) {
+	if h == nil || h.store == nil {
+		return "", apperr.NewServiceUnavailableKey(msg.M("error.not_configured", nil))
+	}
+	user, ok := h.CurrentUser(r)
+	if !ok {
+		return "", apperr.NewUnauthorizedKey(msg.M("error.unauthorized", nil))
+	}
+	fresh, err := h.store.GetUserByID(r.Context(), user.ID)
+	if err != nil {
+		return "", apperr.NewInternal("load user failed", err)
+	}
+	ip, ipKey, uname := shared.ClientIP(r), shared.ClientIPKey(r), strings.ToLower(strings.TrimSpace(fresh.Username))
+	limIP := rateLimitRawIP(r, ip)
+	now := time.Now()
+	if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, uname, now); srcBlocked {
+		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_locked", "user", fresh.ID, "{}", ip, r.UserAgent())
+		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": max(int(retryAfter.Seconds()), 1)}))
+	}
+	if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, uname, now); !ok {
+		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_rate", "user", fresh.ID, "{}", ip, r.UserAgent())
+		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": max(int(retryAfter.Seconds()), 1)}))
+	}
+	if !h.acquireVerifySlot(r.Context()) {
+		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": 5}))
+	}
+	verified := auth.VerifyPassword(password, fresh.PasswordHash)
+	<-h.verifySlots
+	if !verified {
+		h.limiter.failure(limIP, ipKey, uname, now)
+		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_failed", "user", fresh.ID, "{}", ip, r.UserAgent())
+		return "", apperr.NewForbiddenKey(msg.M("updater.wrong_password", nil))
+	}
+	h.limiter.success(ipKey, uname)
+	return fresh.Username, nil
+}
+
 func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if actor, ok := shared.InternalActorFromContext(r.Context()); ok {
 			next(w, r.WithContext(shared.WithActor(r.Context(), actor)))
 			return
 		}
-		user, ok := h.CurrentUser(r)
+		user, exp, ok := h.currentUserWithExpiry(r)
 		if !ok {
 			response.WriteUnauthorized(w, r)
 			return
@@ -360,7 +409,11 @@ func (h *Handler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			response.WriteForbidden(w, r)
 			return
 		}
-		next(w, r.WithContext(shared.WithActor(r.Context(), user)))
+		ctx := shared.WithActor(r.Context(), user)
+		if !exp.IsZero() {
+			ctx = shared.WithSessionExpiry(ctx, exp)
+		}
+		next(w, r.WithContext(ctx))
 	}
 }
 

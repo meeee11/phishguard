@@ -150,7 +150,7 @@ func (d *pdfDoc) glyphResource(key GlyphKey, outline Path) (string, int) {
 		return res.name, res.obj
 	}
 	if d.fonts != nil {
-		if ent, ok := cacheGet(&d.fonts.mu, d.fonts.pdfGlyphs, key); ok {
+		if ent, ok := cacheGet(&d.fonts.mu, &d.fonts.pdfGlyphs, key); ok {
 			obj := d.w.addPrepackedStream(ent.dict, ent.stream)
 			d.glyphs[key] = glyphRes{ent.name, obj}
 			return ent.name, obj

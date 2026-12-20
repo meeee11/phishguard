@@ -1,4 +1,4 @@
-import type { JSX } from 'react';
+import { useState, type JSX } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button, Select } from '@/design-system';
 import { useT } from '@/i18n';
@@ -38,6 +38,56 @@ const INP = 'h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 
 const parseNum = (raw: string): number | string => { const s = raw.trim(); if (!s) return ''; const n = Number(s); return Number.isFinite(n) ? n : s; };
 const listStr = (v: ExprRule['value']) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 
+function CsvListInput({ value, onCommit, placeholder, className }: {
+  value: ExprRule['value']; onCommit: (items: string[]) => void; placeholder: string; className: string;
+}) {
+  const canonical = listStr(value);
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      value={draft ?? canonical}
+      onFocus={() => setDraft(canonical)}
+      onChange={e => {
+        const next = e.target.value;
+        setDraft(next);
+        onCommit(splitCsv(next));
+      }}
+      onBlur={() => setDraft(null)}
+      placeholder={placeholder}
+      className={className}
+    />
+  );
+}
+
+function NumericDraftInput({ value, onCommit, placeholder, className }: {
+  value: string | number | undefined; onCommit: (val: number | string) => void; placeholder: string; className: string;
+}) {
+  const canonical = value !== undefined ? String(value) : '';
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={draft ?? canonical}
+      onFocus={() => setDraft(canonical)}
+      onChange={e => {
+        const next = e.target.value;
+        setDraft(next);
+        const trimmed = next.trim();
+        if (trimmed === '' || (!/[.,]$/.test(trimmed) && trimmed !== '-' && trimmed !== '+')) {
+          onCommit(parseNum(next));
+        }
+      }}
+      onBlur={() => {
+        if (draft !== null) onCommit(parseNum(draft));
+        setDraft(null);
+      }}
+      placeholder={placeholder}
+      className={className}
+    />
+  );
+}
+
 function normalizeTree(rawJson: string): ExprRule {
   try {
     const p: unknown = JSON.parse(rawJson || '{}');
@@ -75,11 +125,20 @@ export function ConditionBuilder({ json, onChange, detectedFields }: { json: str
     if (NO_VAL.has(op)) return null;
     if (op === 'between' || op === 'date_between') {
       const isDate = op === 'date_between';
+      if (isDate) {
+        return (
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <input type="text" value={item.start ?? ''} onChange={e => mutateAt(indices, r => { r.start = e.target.value; })} placeholder={t('scenarios.condition.startDatePlaceholder')} className={INP} />
+            <span className="text-xs text-ink-muted">~</span>
+            <input type="text" value={item.end ?? ''} onChange={e => mutateAt(indices, r => { r.end = e.target.value; })} placeholder={t('scenarios.condition.endDatePlaceholder')} className={INP} />
+          </div>
+        );
+      }
       return (
         <div className="flex min-w-0 flex-1 items-center gap-1">
-          <input type="text" inputMode={isDate ? undefined : 'decimal'} value={isDate ? (item.start ?? '') : item.min !== undefined ? String(item.min) : ''} onChange={e => mutateAt(indices, r => { if (isDate) r.start = e.target.value; else r.min = parseNum(e.target.value); })} placeholder={t(isDate ? 'scenarios.condition.startDatePlaceholder' : 'scenarios.condition.minPlaceholder')} className={INP} />
+          <NumericDraftInput value={item.min} onCommit={val => mutateAt(indices, r => { r.min = val; })} placeholder={t('scenarios.condition.minPlaceholder')} className={INP} />
           <span className="text-xs text-ink-muted">~</span>
-          <input type="text" inputMode={isDate ? undefined : 'decimal'} value={isDate ? (item.end ?? '') : item.max !== undefined ? String(item.max) : ''} onChange={e => mutateAt(indices, r => { if (isDate) r.end = e.target.value; else r.max = parseNum(e.target.value); })} placeholder={t(isDate ? 'scenarios.condition.endDatePlaceholder' : 'scenarios.condition.maxPlaceholder')} className={INP} />
+          <NumericDraftInput value={item.max} onCommit={val => mutateAt(indices, r => { r.max = val; })} placeholder={t('scenarios.condition.maxPlaceholder')} className={INP} />
         </div>
       );
     }
@@ -92,7 +151,7 @@ export function ConditionBuilder({ json, onChange, detectedFields }: { json: str
       );
     }
     if (LIST.has(op)) {
-      return <input value={listStr(item.value)} onChange={e => mutateAt(indices, r => { r.value = splitCsv(e.target.value); })} placeholder={t('scenarios.condition.listPlaceholder')} className={INP} />;
+      return <CsvListInput value={item.value} onCommit={items => mutateAt(indices, r => { r.value = items; })} placeholder={t('scenarios.condition.listPlaceholder')} className={INP} />;
     }
     return <input value={typeof item.value === 'string' || typeof item.value === 'number' ? String(item.value) : ''} onChange={e => mutateAt(indices, r => { r.value = e.target.value; })} placeholder={t('scenarios.condition.valuePlaceholder')} className={INP} />;
   };

@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	"fishtool/internal/version"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/msg"
+	"fishtool/pkg/safeweb"
 )
 
 const (
@@ -478,20 +481,129 @@ func safeBundleZipPath(raw string) (string, bool) {
 	return cleaned, true
 }
 
-func readZipFileBytes(f *zip.File, limit int64) ([]byte, error) {
+func readZipFileBudget(f *zip.File, limit int64, remaining *int64) ([]byte, error) {
+	if remaining != nil && *remaining <= 0 {
+		return nil, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
+	}
+	effLimit := limit
+	budgetCapped := false
+	if remaining != nil && *remaining < effLimit {
+		effLimit = *remaining
+		budgetCapped = true
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	data, err := io.ReadAll(io.LimitReader(rc, effLimit+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > limit {
+	if int64(len(data)) > effLimit {
+		if budgetCapped {
+			return nil, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
+		}
 		return nil, apperr.NewValidationKey(msg.M("campaign.bundle.entry_too_large", nil))
 	}
+	if remaining != nil {
+		*remaining -= int64(len(data))
+	}
 	return data, nil
+}
+
+func bundleReservedPagePath(canonPath string) bool {
+	if canonPath == "" {
+		return true
+	}
+	first, _, _ := strings.Cut(strings.ToLower(canonPath), "/")
+	return slices.Contains([]string{"assets", "event", "favicon.ico", "flow", "healthz", "o", "qr", "r", ".well-known"}, first)
+}
+
+func validateImportedBundleScenario(bsc *bundleScenario) (domainflow.ScenarioConfig, error) {
+	scCfg := domainflow.ScenarioConfig{
+		ReentryPolicy: bsc.ReentryPolicy,
+		DecisionHosts: append([]string(nil), bsc.DecisionHosts...),
+	}
+	if err := scCfg.Validate(); err != nil {
+		return scCfg, apperr.NewValidation(err.Error())
+	}
+	if len(bsc.Pages) > maxBundleEntries {
+		return scCfg, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+	}
+	seenPaths := make(map[string]bool, len(bsc.Pages))
+	for _, bp := range bsc.Pages {
+		cp := domainflow.CanonicalPagePath(bp.Path)
+		if cp == "" || bundleReservedPagePath(cp) || seenPaths[cp] {
+			return scCfg, apperr.NewValidation(fmt.Sprintf("invalid or duplicate imported page path: %q", bp.Path))
+		}
+		seenPaths[cp] = true
+		pt := cmp.Or(strings.TrimSpace(bp.PageType), string(domainflow.PageStatic))
+		if !domainflow.PageType(pt).Valid() {
+			return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported page_type: %q", bp.PageType))
+		}
+		if strings.TrimSpace(bp.ConfigJSON) != "" {
+			if !json.Valid([]byte(bp.ConfigJSON)) {
+				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid page config_json on %q", cp))
+			}
+			pc := domainflow.ParsePageConfig(bp.ConfigJSON)
+			if err := pc.Validate(); err != nil {
+				return scCfg, apperr.NewValidation(err.Error())
+			}
+			if pc.URL != "" && !safeweb.ValidRedirectTarget(pc.URL) {
+				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid page redirect url on %q", cp))
+			}
+		}
+		for _, tr := range bp.Transitions {
+			if !domainflow.TriggerType(strings.TrimSpace(tr.TriggerType)).Valid() {
+				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported trigger_type: %q", tr.TriggerType))
+			}
+			if !domainflow.ActionType(strings.TrimSpace(tr.ActionType)).Valid() {
+				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported action_type: %q", tr.ActionType))
+			}
+			if strings.TrimSpace(tr.ConditionsJSON) != "" && !json.Valid([]byte(tr.ConditionsJSON)) {
+				return scCfg, apperr.NewValidation("invalid imported transition conditions_json")
+			}
+			if strings.TrimSpace(tr.ActionConfig) != "" {
+				var ac domainflow.ActionConfig
+				if err := json.Unmarshal([]byte(tr.ActionConfig), &ac); err != nil {
+					return scCfg, apperr.NewValidation("invalid imported transition action_config")
+				}
+				if (tr.ActionType == string(domainflow.ActionRedirect) || tr.ActionType == string(domainflow.ActionWebhook)) &&
+					ac.URL != "" && !safeweb.ValidRedirectTarget(ac.URL) {
+					return scCfg, apperr.NewValidation("invalid imported transition url")
+				}
+				if tr.ActionType == string(domainflow.ActionPipeline) {
+					if len(ac.Steps) > domainflow.MaxPipelineSteps {
+						return scCfg, apperr.NewValidation("imported pipeline exceeds max steps")
+					}
+					for _, step := range ac.Steps {
+						if err := domainflow.ValidatePipelineStep(step); err != nil {
+							return scCfg, apperr.NewValidation(err.Error())
+						}
+					}
+				}
+			}
+		}
+	}
+	return scCfg, nil
+}
+
+func detectImportedContentType(raw []byte, kind, fallback string) string {
+	if len(raw) > 0 {
+		if detected := strings.TrimSpace(http.DetectContentType(raw)); detected != "" {
+			return detected
+		}
+	}
+	switch kind {
+	case domainatt.KindPDFDoc:
+		return "application/pdf"
+	case domainatt.KindICSInvite:
+		return "text/calendar; charset=utf-8"
+	case domainatt.KindDocxTemplate:
+		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	}
+	return fallback
 }
 
 func applyBundlePrefix(prefix, base string) string {
@@ -539,7 +651,6 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	}
 
 	files := make(map[string]*zip.File, len(zr.File))
-	var totalUncompressed uint64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -551,18 +662,15 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		if _, dup := files[clean]; dup {
 			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
 		}
-		totalUncompressed += f.UncompressedSize64
-		if totalUncompressed > maxBundleUncompressedBytes {
-			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
-		}
 		files[clean] = f
 	}
 
+	remainingBudget := int64(maxBundleUncompressedBytes)
 	manifestFile, ok := files["manifest.json"]
 	if !ok {
 		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_manifest", nil))
 	}
-	manifestBytes, err := readZipFileBytes(manifestFile, maxBundleJSONBytes)
+	manifestBytes, err := readZipFileBudget(manifestFile, maxBundleJSONBytes, &remainingBudget)
 	if err != nil {
 		return BundleImportResult{}, err
 	}
@@ -595,7 +703,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		assetEntries []bundleSiteAssetEntry
 	)
 	if f, ok := files["email_template.json"]; ok {
-		b, err := readZipFileBytes(f, maxBundleJSONBytes)
+		b, err := readZipFileBudget(f, maxBundleJSONBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
@@ -606,16 +714,19 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		btpl = &v
 	}
 	if f, ok := files["attachments/index.json"]; ok {
-		b, err := readZipFileBytes(f, maxBundleJSONBytes)
+		b, err := readZipFileBudget(f, maxBundleJSONBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
 		if err := json.Unmarshal(b, &attEntries); err != nil {
 			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil)).WithCause(err)
 		}
+		if len(attEntries) > maxBundleEntries {
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
 	}
 	if f, ok := files["scenario.json"]; ok {
-		b, err := readZipFileBytes(f, maxBundleJSONBytes)
+		b, err := readZipFileBudget(f, maxBundleJSONBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
@@ -626,7 +737,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		bsc = &v
 	}
 	if f, ok := files["site_blueprint.json"]; ok {
-		b, err := readZipFileBytes(f, maxBundleJSONBytes)
+		b, err := readZipFileBudget(f, maxBundleJSONBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
@@ -637,19 +748,51 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		siteBP = &v
 	}
 	if f, ok := files["site_assets/index.json"]; ok {
-		b, err := readZipFileBytes(f, maxBundleJSONBytes)
+		b, err := readZipFileBudget(f, maxBundleJSONBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
 		if err := json.Unmarshal(b, &assetEntries); err != nil {
 			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil)).WithCause(err)
 		}
+		if len(assetEntries) > maxBundleEntries {
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
 	}
 	if btpl == nil && bsc == nil && siteBP == nil {
 		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
 	}
 
-	// Pre-read and verify all binary payloads before mutating DB.
+	// Validate scenario & site config before decompressing payloads or touching disk/DB.
+	var validatedScCfg domainflow.ScenarioConfig
+	if bsc != nil && len(bsc.Pages) > 0 {
+		validatedScCfg, err = validateImportedBundleScenario(bsc)
+		if err != nil {
+			return BundleImportResult{}, err
+		}
+	}
+	var validatedSiteCfg domainsite.Config
+	if siteBP != nil {
+		validatedSiteCfg = siteBP.Config
+		validatedSiteCfg.Ingress = domainsite.IngressConfig{}
+		if len(validatedSiteCfg.Mounts) > 0 {
+			filtered := make([]domainsite.RouteMount, 0, len(validatedSiteCfg.Mounts))
+			for _, m := range validatedSiteCfg.Mounts {
+				if m.Kind != domainsite.MountKindScenario {
+					filtered = append(filtered, m)
+				}
+			}
+			validatedSiteCfg.Mounts = filtered
+		}
+		validatedSiteCfg.Normalize()
+		if err := validatedSiteCfg.Validate(); err != nil {
+			return BundleImportResult{}, apperr.NewValidation(err.Error())
+		}
+	}
+
+	// Pre-read and verify all binary payloads before mutating DB, enforcing unique file_path references
+	// and a single shared actual-decompressed-bytes budget.
+	usedPayloadPaths := make(map[string]bool, len(attEntries)+len(assetEntries))
 	attPayloads := make(map[string][]byte, len(attEntries))
 	for _, ae := range attEntries {
 		att := domainatt.Attachment{Kind: ae.Kind}
@@ -662,7 +805,11 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			res.Warnings = append(res.Warnings, fmt.Sprintf("missing attachment payload: %s", ae.Name))
 			continue
 		}
-		raw, err := readZipFileBytes(zf, maxBundleEntryBytes)
+		if usedPayloadPaths[cleanPath] {
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
+		usedPayloadPaths[cleanPath] = true
+		raw, err := readZipFileBudget(zf, maxBundleEntryBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
@@ -686,7 +833,11 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		if !ok || !exists {
 			continue
 		}
-		raw, err := readZipFileBytes(zf, domainsite.MaxAssetBytes)
+		if usedPayloadPaths[cleanPath] {
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
+		usedPayloadPaths[cleanPath] = true
+		raw, err := readZipFileBudget(zf, domainsite.MaxAssetBytes, &remainingBudget)
 		if err != nil {
 			return BundleImportResult{}, err
 		}
@@ -706,13 +857,19 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	type stagedAttachment struct {
 		entry       bundleAttachmentEntry
 		storageName string
+		contentType string
 		size        int64
 		sha         string
 	}
 	stagedAtts := make([]stagedAttachment, 0, len(attEntries))
 	for _, ae := range attEntries {
 		kind := (domainatt.Attachment{Kind: ae.Kind}).EffectiveKind()
-		sa := stagedAttachment{entry: ae, size: ae.SizeBytes, sha: ae.SHA256}
+		sa := stagedAttachment{
+			entry:       ae,
+			contentType: detectImportedContentType(nil, kind, "application/octet-stream"),
+			size:        ae.SizeBytes,
+			sha:         ae.SHA256,
+		}
 		if kind == domainatt.KindStatic || kind == domainatt.KindDocxTemplate {
 			raw, has := attPayloads[ae.Ref]
 			if !has {
@@ -743,6 +900,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			writtenFiles = append(writtenFiles, dstPath)
 			sum := sha256.Sum256(raw)
 			sa.storageName, sa.size, sa.sha = storageName, int64(len(raw)), hex.EncodeToString(sum[:])
+			sa.contentType = detectImportedContentType(raw, kind, "application/octet-stream")
 		}
 		stagedAtts = append(stagedAtts, sa)
 	}
@@ -750,6 +908,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	type stagedSiteAsset struct {
 		entry       bundleSiteAssetEntry
 		storageName string
+		contentType string
 		size        int64
 		sha         string
 	}
@@ -780,7 +939,8 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		writtenFiles = append(writtenFiles, dstPath)
 		sum := sha256.Sum256(raw)
 		stagedAssets = append(stagedAssets, stagedSiteAsset{
-			entry: ae, storageName: storageName, size: int64(len(raw)), sha: hex.EncodeToString(sum[:]),
+			entry: ae, storageName: storageName, contentType: detectImportedContentType(raw, "", "application/octet-stream"),
+			size: int64(len(raw)), sha: hex.EncodeToString(sum[:]),
 		})
 	}
 
@@ -793,7 +953,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 				Name:        cmp.Or(strings.TrimSpace(sa.entry.Name), "attachment"),
 				Kind:        (domainatt.Attachment{Kind: sa.entry.Kind}).EffectiveKind(),
 				SpecJSON:    sa.entry.SpecJSON,
-				ContentType: cmp.Or(strings.TrimSpace(sa.entry.ContentType), "application/octet-stream"),
+				ContentType: sa.contentType,
 				StorageName: sa.storageName,
 				SizeBytes:   sa.size,
 				SHA256:      sa.sha,
@@ -840,10 +1000,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			if accessPolicy != "" && !domainflow.AccessPolicy(accessPolicy).Valid() {
 				accessPolicy = string(domainflow.AccessVisitedOrCurrent)
 			}
-			scCfg := domainflow.ScenarioConfig{
-				ReentryPolicy: bsc.ReentryPolicy,
-				DecisionHosts: append([]string(nil), bsc.DecisionHosts...),
-			}
+			scCfg := validatedScCfg
 			createdSc, err := s.bundleRepo.CreateScenario(tx, store.Scenario{
 				Name:           scName,
 				Description:    bsc.Description,
@@ -867,7 +1024,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 					ScenarioID:     createdSc.ID,
 					Path:           cp,
 					Title:          bp.Title,
-					PageType:       cmp.Or(bp.PageType, "custom"),
+					PageType:       cmp.Or(strings.TrimSpace(bp.PageType), string(domainflow.PageStatic)),
 					HTMLContent:    bp.HTMLContent,
 					ConfigJSON:     bp.ConfigJSON,
 					TrackBehaviors: bp.TrackBehaviors,
@@ -955,10 +1112,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			)
 			if siteBP != nil {
 				trackBehaviors = siteBP.TrackBehaviors
-				siteCfg = siteBP.Config
-				// Guarantee ingress secrets/tunnels are never imported.
-				siteCfg.Ingress = domainsite.IngressConfig{}
-				siteCfg.Normalize()
+				siteCfg = validatedSiteCfg
 				faviconName = strings.TrimSpace(siteBP.FaviconAssetName)
 			}
 			var scenarioID string
@@ -986,7 +1140,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 				if _, _, err := s.bundleRepo.UpsertSiteAsset(tx, store.SiteAsset{
 					SiteID:      createdSite.ID,
 					Name:        sa.entry.Name,
-					ContentType: cmp.Or(strings.TrimSpace(sa.entry.ContentType), "application/octet-stream"),
+					ContentType: sa.contentType,
 					SizeBytes:   sa.size,
 					SHA256:      sa.sha,
 					StorageName: sa.storageName,

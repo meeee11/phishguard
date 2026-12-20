@@ -183,7 +183,7 @@ export function CampaignCanaryCard({
     onError: err => toast.error(getErrorMessage(err, t('common.opFailed'))),
   });
 
-  if (campaign.archived_at || (isTerminal && !hasRecords)) {
+  if (campaign.archived_at || (isTerminal && !canaryQuery.isLoading && !hasRecords)) {
     return null;
   }
 

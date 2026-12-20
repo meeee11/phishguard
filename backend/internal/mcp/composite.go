@@ -69,11 +69,24 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	q10 := url.Values{"page": {"1"}, "page_size": {"10"}}
 
 	var (
-		mu     sync.Mutex
-		wg     sync.WaitGroup
-		out    = map[string]any{}
-		assets = map[string]any{}
+		mu            sync.Mutex
+		wg            sync.WaitGroup
+		out           = map[string]any{}
+		assets        = map[string]any{}
+		partialErrors = map[string]any{}
 	)
+	recordPartialErr := func(key string, status int, errBody string) {
+		if status >= 200 && status < 300 {
+			return
+		}
+		msg := strings.TrimSpace(errBody)
+		if msg == "" {
+			msg = http.StatusText(status)
+		}
+		mu.Lock()
+		partialErrors[key] = map[string]any{"status": status, "error": msg}
+		mu.Unlock()
+	}
 	spawn := func(fn func()) {
 		wg.Add(1)
 		go func() {
@@ -84,7 +97,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 
 	if allowGroup("dashboard") {
 		spawn(func() {
-			readiness, _, _ := callJSON(ctx, call, http.MethodGet, "/api/dashboard/readiness", nil, nil, "GET /api/dashboard/readiness")
+			readiness, st, eb := callJSON(ctx, call, http.MethodGet, "/api/dashboard/readiness", nil, nil, "GET /api/dashboard/readiness")
+			recordPartialErr("readiness", st, eb)
 			mu.Lock()
 			out["readiness"] = readiness
 			mu.Unlock()
@@ -92,7 +106,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("ops") {
 		spawn(func() {
-			ops, _, _ := callJSON(ctx, call, http.MethodGet, "/api/operations/status", nil, nil, "GET /api/operations/status")
+			ops, st, eb := callJSON(ctx, call, http.MethodGet, "/api/operations/status", nil, nil, "GET /api/operations/status")
+			recordPartialErr("ops", st, eb)
 			mu.Lock()
 			out["ops"] = ops
 			mu.Unlock()
@@ -100,7 +115,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("settings") {
 		spawn(func() {
-			mcpCfg, _, _ := callJSON(ctx, call, http.MethodGet, "/api/settings/mcp", nil, nil, "GET /api/settings/mcp")
+			mcpCfg, st, eb := callJSON(ctx, call, http.MethodGet, "/api/settings/mcp", nil, nil, "GET /api/settings/mcp")
+			recordPartialErr("mcp", st, eb)
 			mu.Lock()
 			out["mcp"] = mcpCfg
 			mu.Unlock()
@@ -108,13 +124,15 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("smtp") {
 		spawn(func() {
-			smtpRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/smtp-accounts", q20, nil, "GET /api/smtp-accounts")
+			smtpRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/smtp-accounts", q20, nil, "GET /api/smtp-accounts")
+			recordPartialErr("smtp_accounts", st, eb)
 			mu.Lock()
 			assets["smtp_accounts"] = compactAssetRows(smtpRaw, []string{"id", "name", "mode", "from_address", "health_status", "is_default"})
 			mu.Unlock()
 		})
 		spawn(func() {
-			poolsRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/smtp-pools", nil, nil, "GET /api/smtp-pools")
+			poolsRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/smtp-pools", nil, nil, "GET /api/smtp-pools")
+			recordPartialErr("smtp_pools", st, eb)
 			mu.Lock()
 			assets["smtp_pools"] = compactAssetRows(poolsRaw, []string{"id", "name", "strategy", "member_count"})
 			mu.Unlock()
@@ -122,7 +140,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("sites") {
 		spawn(func() {
-			sitesRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/site-services", q20, nil, "GET /api/site-services")
+			sitesRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/site-services", q20, nil, "GET /api/site-services")
+			recordPartialErr("sites", st, eb)
 			mu.Lock()
 			assets["sites"] = compactAssetRows(sitesRaw, []string{"id", "name", "serving_mode", "status", "runtime_status", "public_url", "bind_addr", "port", "scenario_id"})
 			mu.Unlock()
@@ -130,7 +149,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("scenarios") {
 		spawn(func() {
-			scenariosRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/scenarios/catalog", q20, nil, "GET /api/scenarios/catalog")
+			scenariosRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/scenarios/catalog", q20, nil, "GET /api/scenarios/catalog")
+			recordPartialErr("scenarios", st, eb)
 			mu.Lock()
 			assets["scenarios"] = compactAssetRows(scenariosRaw, []string{"id", "name", "status", "entry_path", "page_count", "transition_count"})
 			mu.Unlock()
@@ -138,7 +158,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("templates") {
 		spawn(func() {
-			templatesRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/email-templates", q20, nil, "GET /api/email-templates")
+			templatesRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/email-templates", q20, nil, "GET /api/email-templates")
+			recordPartialErr("templates", st, eb)
 			mu.Lock()
 			assets["templates"] = compactAssetRows(templatesRaw, []string{"id", "name", "subject", "type", "status"})
 			mu.Unlock()
@@ -146,7 +167,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("rosters") {
 		spawn(func() {
-			rostersRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/rosters", q20, nil, "GET /api/rosters")
+			rostersRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/rosters", q20, nil, "GET /api/rosters")
+			recordPartialErr("rosters", st, eb)
 			mu.Lock()
 			assets["rosters"] = compactAssetRows(rostersRaw, []string{"id", "name", "active_version_id", "version_count", "member_count"})
 			mu.Unlock()
@@ -154,7 +176,8 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	if allowGroup("campaigns") {
 		spawn(func() {
-			campaignsRaw, _, _ := callJSON(ctx, call, http.MethodGet, "/api/campaigns", q10, nil, "GET /api/campaigns")
+			campaignsRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/campaigns", q10, nil, "GET /api/campaigns")
+			recordPartialErr("recent_campaigns", st, eb)
 			mu.Lock()
 			out["recent_campaigns"] = compactAssetRows(campaignsRaw, []string{"id", "name", "status", "target_count", "scheduled_at", "started_at"})
 			mu.Unlock()
@@ -162,6 +185,9 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 	}
 	wg.Wait()
 	out["assets"] = assets
+	if len(partialErrors) > 0 {
+		out["partial_errors"] = partialErrors
+	}
 	b, _ := json.Marshal(out)
 	return callText(string(b), false, out)
 }
@@ -202,28 +228,49 @@ func runCampaignSummary(ctx context.Context, call InternalCaller, args Args) cal
 	}
 
 	var (
-		wg       sync.WaitGroup
-		precheck any
-		funnel   any
-		jobs     any
+		mu                     sync.Mutex
+		wg                     sync.WaitGroup
+		precheck, funnel, jobs any
+		partialErrors          = map[string]any{}
 	)
+	recordErr := func(key string, st int, eb string) {
+		if st >= 200 && st < 300 {
+			return
+		}
+		msg := strings.TrimSpace(eb)
+		if msg == "" {
+			msg = http.StatusText(st)
+		}
+		mu.Lock()
+		partialErrors[key] = map[string]any{"status": st, "error": msg}
+		mu.Unlock()
+	}
 	if finished, reason := campaignIsFinishedOrArchived(camp); finished {
 		precheck = map[string]any{"skipped": true, "reason": "not applicable for " + reason + " campaign"}
 	} else {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			precheck, _, _ = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/precheck", nil, nil, "GET /api/campaigns/{campaign_id}/precheck")
+			var st int
+			var eb string
+			precheck, st, eb = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/precheck", nil, nil, "GET /api/campaigns/{campaign_id}/precheck")
+			recordErr("precheck", st, eb)
 		}()
 	}
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		funnel, _, _ = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/funnel", nil, nil, "GET /api/campaigns/{campaign_id}/funnel")
+		var st int
+		var eb string
+		funnel, st, eb = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/funnel", nil, nil, "GET /api/campaigns/{campaign_id}/funnel")
+		recordErr("funnel", st, eb)
 	}()
 	go func() {
 		defer wg.Done()
-		jobs, _, _ = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/jobs", nil, nil, "GET /api/campaigns/{campaign_id}/jobs")
+		var st int
+		var eb string
+		jobs, st, eb = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/jobs", nil, nil, "GET /api/campaigns/{campaign_id}/jobs")
+		recordErr("jobs", st, eb)
 	}()
 	wg.Wait()
 
@@ -232,6 +279,9 @@ func runCampaignSummary(ctx context.Context, call InternalCaller, args Args) cal
 		"precheck": precheck,
 		"funnel":   funnel,
 		"jobs":     jobs,
+	}
+	if len(partialErrors) > 0 {
+		out["partial_errors"] = partialErrors
 	}
 	b, _ := json.Marshal(out)
 	return callText(string(b), false, out)
@@ -334,11 +384,13 @@ func runCampaignDebrief(ctx context.Context, call InternalCaller, args Args) cal
 	cid := url.PathEscape(rawCID)
 
 	var (
-		wg         sync.WaitGroup
-		reportRaw  any
-		repStatus  int
-		repErrBody string
-		subsRaw    any
+		wg          sync.WaitGroup
+		reportRaw   any
+		repStatus   int
+		repErrBody  string
+		subsRaw     any
+		subsStatus  int
+		subsErrBody string
 	)
 	wg.Add(1)
 	go func() {
@@ -351,7 +403,7 @@ func runCampaignDebrief(ctx context.Context, call InternalCaller, args Args) cal
 		go func() {
 			defer wg.Done()
 			q := url.Values{"page": {"1"}, "page_size": {fmt.Sprintf("%d", subLimit)}, "mode": {"target"}}
-			subsRaw, _, _ = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/form-submissions", q, nil, "GET /api/campaigns/{campaign_id}/form-submissions")
+			subsRaw, subsStatus, subsErrBody = callJSON(ctx, call, http.MethodGet, "/api/campaigns/"+cid+"/form-submissions", q, nil, "GET /api/campaigns/{campaign_id}/form-submissions")
 		}()
 	}
 	wg.Wait()
@@ -363,11 +415,22 @@ func runCampaignDebrief(ctx context.Context, call InternalCaller, args Args) cal
 		return callText(repErrBody, true, nil)
 	}
 	out := map[string]any{
-		"report":             reportRaw,
-		"submissions_masked": true,
+		"report": reportRaw,
 	}
 	if includeSubs {
-		out["form_submissions"] = maskFormSubmissionsPayload(subsRaw)
+		if subsStatus >= 200 && subsStatus < 300 {
+			out["submissions_masked"] = true
+			out["form_submissions"] = maskFormSubmissionsPayload(subsRaw)
+		} else {
+			errMsg := strings.TrimSpace(subsErrBody)
+			if errMsg == "" {
+				errMsg = http.StatusText(subsStatus)
+			}
+			out["submissions_masked"] = false
+			out["partial_errors"] = map[string]any{
+				"form_submissions": map[string]any{"status": subsStatus, "error": errMsg},
+			}
+		}
 	}
 	b, _ := json.Marshal(out)
 	return callText(string(b), false, out)

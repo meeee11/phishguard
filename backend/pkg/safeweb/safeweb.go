@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,10 +43,45 @@ var (
 		netip.MustParsePrefix("::/96"),
 		netip.MustParsePrefix("fec0::/10"),
 		netip.MustParsePrefix("::ffff:0:0:0/96"),
+		netip.MustParsePrefix("fd00:ec2::254/128"),
 	}
 	ErrBlockedURL   = errors.New("blocked: URL target is not a public address")
 	sharedTransport = NewOutboundTransport(OutboundPolicy{})
+	transportMu     sync.Mutex
+	transportCache  = map[transportCacheKey]*http.Transport{}
 )
+
+type transportCacheKey struct {
+	allowPrivate          bool
+	disableKeepAlives     bool
+	dialTimeout           time.Duration
+	responseHeaderTimeout time.Duration
+	tlsServerName         string
+}
+
+func cachedOutboundTransport(p OutboundPolicy) *http.Transport {
+	if !p.AllowPrivate && !p.DisableKeepAlives && p.ResponseHeaderTimeout == 0 && p.DialTimeout == 0 && p.TLSServerName == "" {
+		return sharedTransport
+	}
+	key := transportCacheKey{
+		allowPrivate:          p.AllowPrivate,
+		disableKeepAlives:     p.DisableKeepAlives,
+		dialTimeout:           p.DialTimeout,
+		responseHeaderTimeout: p.ResponseHeaderTimeout,
+		tlsServerName:         p.TLSServerName,
+	}
+	transportMu.Lock()
+	defer transportMu.Unlock()
+	if tr, ok := transportCache[key]; ok {
+		return tr
+	}
+	if len(transportCache) >= 32 {
+		return NewOutboundTransport(p)
+	}
+	tr := NewOutboundTransport(p)
+	transportCache[key] = tr
+	return tr
+}
 
 // OutboundPolicy defines unified SSRF, TLS, redirect, and timeout settings for
 // server-initiated outbound HTTP/TCP connections (LLM, webhooks, proxy, probes).
@@ -175,14 +211,8 @@ func NewOutboundClient(p OutboundPolicy) *http.Client {
 	if p.DisableRedirects {
 		checkRedirect = NoRedirectCheck
 	}
-	var tr *http.Transport
-	if !p.AllowPrivate && !p.DisableKeepAlives && p.ResponseHeaderTimeout == 0 && p.DialTimeout == 0 && p.TLSServerName == "" {
-		tr = sharedTransport
-	} else {
-		tr = NewOutboundTransport(p)
-	}
 	return &http.Client{
-		Transport:     tr,
+		Transport:     cachedOutboundTransport(p),
 		Timeout:       p.Timeout,
 		CheckRedirect: checkRedirect,
 	}

@@ -215,7 +215,7 @@ func compileFieldRef(field string) (fieldRef, varDepMask) {
 			return fieldRef{varNamespace(i + 1), field[len(pfx):], field}, varDepMask(1 << i)
 		}
 	}
-	return fieldRef{nsRaw, field, field}, depAll
+	return fieldRef{nsRaw, field, field}, depInput | depVar
 }
 
 type varLookup struct {
@@ -227,6 +227,15 @@ type varLookup struct {
 func (vl *varLookup) get(ref fieldRef) string {
 	if vl.flat != nil {
 		return vl.flat[ref.full]
+	}
+	if ref.ns == nsRaw {
+		if v, ok := vl.maps[nsInput][ref.key]; ok {
+			return v
+		}
+		if v, ok := vl.maps[nsVar][ref.key]; ok {
+			return v
+		}
+		return ""
 	}
 	if v, ok := vl.maps[ref.ns][ref.key]; ok {
 		return v
@@ -247,6 +256,10 @@ func (ce *compiledExpr) eval(vl *varLookup) bool { return ce == nil || ce.always
 
 func compileExpression(root expressionRule) *compiledExpr {
 	if len(root.Rules) == 0 {
+		if root.Field != "" || root.Op != "" {
+			fn, deps := compileRule(root)
+			return &compiledExpr{fn: fn, deps: deps}
+		}
 		return &compiledExpr{alwaysTrue: true}
 	}
 	fn, deps := compileGroup(root.Logic, root.Rules)

@@ -105,18 +105,25 @@ func LimitRequestBody(maxBytes int64, skip ...func(*http.Request) bool) Middlewa
 	}
 }
 
-func SecurityHeaders(scriptSources string) Middleware {
-	if scriptSources != "" && !strings.HasPrefix(scriptSources, " ") {
-		scriptSources = " " + scriptSources
+func SecurityHeadersScoped(adminPrefix, adminScriptSources string) Middleware {
+	adminScriptSources = strings.TrimSpace(adminScriptSources)
+	if adminScriptSources != "" {
+		adminScriptSources = " " + adminScriptSources
 	}
-	csp := fmt.Sprintf(cspTemplate, scriptSources)
+	publicCSP := fmt.Sprintf(cspTemplate, "")
+	adminCSP := fmt.Sprintf(cspTemplate, adminScriptSources)
+	prefixSlash := strings.TrimRight(adminPrefix, "/") + "/"
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hdr := w.Header()
 			hdr.Set("X-Content-Type-Options", "nosniff")
 			hdr.Set("X-Frame-Options", "DENY")
 			hdr.Set("Referrer-Policy", "same-origin")
-			hdr.Set("Content-Security-Policy", csp)
+			if adminPrefix == "" || r.URL.Path == adminPrefix || strings.HasPrefix(r.URL.Path, prefixSlash) {
+				hdr.Set("Content-Security-Policy", adminCSP)
+			} else {
+				hdr.Set("Content-Security-Policy", publicCSP)
+			}
 			if shared.RequestIsTLS(r) {
 				hdr.Set("Strict-Transport-Security", "max-age=31536000")
 			}

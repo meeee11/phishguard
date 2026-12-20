@@ -1,9 +1,23 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 
 export function MobileNavDrawer({ open, onOpenChange, ariaLabel, children }: {
   open: boolean; onOpenChange: (open: boolean) => void; ariaLabel: string; children: ReactNode;
 }) {
+  useEffect(() => {
+    if (!open || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    if (mq.matches) {
+      onOpenChange(false);
+      return;
+    }
+    const handleChange = (e: MediaQueryListEvent) => {
+      if (e.matches) onOpenChange(false);
+    };
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, [open, onOpenChange]);
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>

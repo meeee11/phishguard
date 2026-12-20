@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -124,6 +125,7 @@ type Runner struct {
 	vhostFallbackMinted                       bool
 	certDir, assetsDir, acmeEmail             string
 	acmeManager                               *autocert.Manager
+	acmeActive                                *atomic.Bool
 	tunnelActiveFn                            func(siteID string) bool
 	liveHandlers                              map[string]*liveSiteHandler
 	portCerts                                 map[string]*atomic.Pointer[tls.Certificate]
@@ -210,11 +212,24 @@ func (sr *Runner) Close() {
 	sr.vhostMu.Lock()
 	httpSrv, tlsSrv := sr.vhostHTTPSrv, sr.vhostTLSSrv
 	sr.vhostHTTPSrv, sr.vhostTLSSrv = nil, nil
+	if sr.acmeActive != nil {
+		sr.acmeActive.Store(false)
+		sr.acmeActive = nil
+	}
+	sr.acmeManager = nil
 	clear(sr.vhostRegistry)
 	clear(sr.vhostSites)
 	clear(sr.portCerts)
 	sr.vhostSnap.Store(nil)
 	sr.vhostMu.Unlock()
+	sr.proxyMu.Lock()
+	for _, rp := range sr.proxyCache {
+		if tr, ok := rp.Transport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
+	}
+	clear(sr.proxyCache)
+	sr.proxyMu.Unlock()
 	sr.liveMu.Lock()
 	clear(sr.liveHandlers)
 	sr.liveMu.Unlock()
@@ -325,6 +340,7 @@ func (sr *Runner) Start(id string) error {
 		_ = ln.Close()
 		return err
 	}
+	sr.markStarted(id)
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			logutil.Errorf("site %s error: %v", id, err)
@@ -333,7 +349,6 @@ func (sr *Runner) Start(id string) error {
 			_ = sr.store.SetSiteServiceStatus(context.Background(), id, string(domainsite.ServiceStatusStopped))
 		}
 	}()
-	sr.markStarted(id)
 	return nil
 }
 
@@ -399,7 +414,10 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 			cfg.openSlash, cfg.clickSlash, cfg.qrSlash, cfg.eventSlash, cfg.assetsSlash, cfg.flowSlash, cfg.prefixes.HideHealthz
 	}
 	mux := http.NewServeMux()
-	if sr.assetsDir != "" {
+	sr.mu.RLock()
+	hasAssetsDir := sr.assetsDir != ""
+	sr.mu.RUnlock()
+	if hasAssetsDir {
 		mux.HandleFunc(assetsSlash, sr.siteAssetHandler(id, assetsSlash))
 	}
 	if allowed := cfg.allowedFlowScenarios(ss.ScenarioID); sr.flowEngine != nil && len(allowed) > 0 {
@@ -900,8 +918,10 @@ func (sr *Runner) dispatchVhost(w http.ResponseWriter, r *http.Request, isTLS bo
 		sr.vhostMu.RLock()
 		tlsPort := sr.vhostTLSPort
 		sr.vhostMu.RUnlock()
+		_, reqPort, splitErr := net.SplitHostPort(strings.TrimSpace(r.Host))
+		behindStandardPort := splitErr == nil && reqPort == "80"
 		hostPort := hostname
-		if tlsPort > 0 && tlsPort != 443 {
+		if tlsPort > 0 && tlsPort != 443 && !behindStandardPort {
 			hostPort = net.JoinHostPort(hostname, strconv.Itoa(tlsPort))
 		}
 		target := "https://" + hostPort + r.URL.EscapedPath()
@@ -1001,12 +1021,34 @@ func acmeDirCache(dir string) autocert.Cache {
 	return autocert.DirCache(cacheDir)
 }
 
+func (sr *Runner) newACMEManagerLocked(email, certDir string) *autocert.Manager {
+	if sr.acmeActive != nil {
+		sr.acmeActive.Store(false)
+	}
+	active := &atomic.Bool{}
+	active.Store(true)
+	sr.acmeActive = active
+	return &autocert.Manager{
+		Prompt: autocert.AcceptTOS, Email: email, Cache: acmeDirCache(certDir),
+		HostPolicy: func(ctx context.Context, host string) error {
+			if !active.Load() {
+				return errors.New("acme: manager disabled")
+			}
+			return sr.acmeHostPolicy(ctx, host)
+		},
+		RenewBefore: 30 * 24 * time.Hour,
+	}
+}
+
 func (sr *Runner) SetCertDir(dir string) {
 	sr.vhostMu.Lock()
 	defer sr.vhostMu.Unlock()
+	if dir == sr.certDir {
+		return
+	}
 	sr.certDir = dir
 	if sr.acmeManager != nil {
-		sr.acmeManager.Cache = cmp.Or(acmeDirCache(dir), sr.acmeManager.Cache)
+		sr.acmeManager = sr.newACMEManagerLocked(sr.acmeEmail, dir)
 	}
 }
 
@@ -1014,14 +1056,18 @@ func (sr *Runner) ConfigureACME(enabled bool, email string) {
 	sr.vhostMu.Lock()
 	defer sr.vhostMu.Unlock()
 	if !enabled {
+		if sr.acmeActive != nil {
+			sr.acmeActive.Store(false)
+			sr.acmeActive = nil
+		}
 		sr.acmeManager, sr.acmeEmail = nil, ""
 		return
 	}
 	trimmed := strings.TrimSpace(email)
-	sr.acmeManager = &autocert.Manager{
-		Prompt: autocert.AcceptTOS, Email: trimmed, Cache: acmeDirCache(sr.certDir),
-		HostPolicy: sr.acmeHostPolicy, RenewBefore: 30 * 24 * time.Hour,
+	if sr.acmeManager != nil && sr.acmeEmail == trimmed {
+		return
 	}
+	sr.acmeManager = sr.newACMEManagerLocked(trimmed, sr.certDir)
 	sr.acmeEmail = trimmed
 }
 

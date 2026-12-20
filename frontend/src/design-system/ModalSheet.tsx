@@ -61,6 +61,7 @@ function DialogShell({
   const opener = useRef<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const confirmingRef = useRef(false);
 
   const handleOpenAutoFocus = useCallback((e: Event) => {
     if (restoreFocus && document.activeElement instanceof HTMLElement && !contentRef.current?.contains(document.activeElement)) {
@@ -75,10 +76,15 @@ function DialogShell({
     if (!next) {
       if (!dismissible) return;
       if (dirty) {
+        if (confirmingRef.current) return;
+        confirmingRef.current = true;
         void confirm({
           title: t('common.unsavedCloseTitle'), description: t('common.unsavedCloseDesc'),
           confirmLabel: t('common.discardChanges'), cancelLabel: t('common.keepEditing'), danger: true,
-        }).then(ok => { if (ok) { setExpanded(defaultExpanded); onOpenChange(false); } });
+        }).then(ok => {
+          confirmingRef.current = false;
+          if (ok) { setExpanded(defaultExpanded); onOpenChange(false); }
+        }).catch(() => { confirmingRef.current = false; });
         return;
       }
       setExpanded(defaultExpanded);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { notifyUnauthorized } from '@/api/client';
 import type { SSEEventType, SSETopic } from '@/api/generated';
 import { withAdminApiPath } from './adminPath';
 
@@ -29,6 +30,8 @@ class SSEHub {
   private retryDelay = 1000;
   private retryTimer = 0;
   private syncTimer = 0;
+  private consecutiveClosedErrors = 0;
+  private authCheckInFlight = false;
 
   subscribe(sub: Subscriber): () => void {
     this.subscribers.add(sub);
@@ -78,6 +81,7 @@ class SSEHub {
     this.closeSource();
     this.activeTopicsKey = '';
     this.hadDisconnect = false;
+    this.consecutiveClosedErrors = 0;
     this.retryDelay = 1000;
     this.setConnected(false);
   }
@@ -89,8 +93,45 @@ class SSEHub {
     if (desired === this.activeTopicsKey && (this.source || this.retryTimer)) return;
     this.activeTopicsKey = desired;
     this.closeSource();
+    this.setConnected(false);
     this.retryDelay = 1000;
+    this.consecutiveClosedErrors = 0;
     this.openSource(desired);
+  }
+
+  private probeAuthAndScheduleRetry(topicsKey: string, delay: number): void {
+    if (this.consecutiveClosedErrors >= 2 && !this.authCheckInFlight && typeof fetch === 'function') {
+      this.authCheckInFlight = true;
+      void fetch(withAdminApiPath('/auth/me'), { credentials: 'same-origin' })
+        .then(res => {
+          this.authCheckInFlight = false;
+          if (res.status === 401) {
+            this.teardown();
+            notifyUnauthorized();
+            return;
+          }
+          if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0 && !this.source && !this.retryTimer) {
+            this.retryTimer = window.setTimeout(() => {
+              this.retryTimer = 0;
+              if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0) this.openSource(topicsKey);
+            }, delay);
+          }
+        })
+        .catch(() => {
+          this.authCheckInFlight = false;
+          if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0 && !this.source && !this.retryTimer) {
+            this.retryTimer = window.setTimeout(() => {
+              this.retryTimer = 0;
+              if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0) this.openSource(topicsKey);
+            }, delay);
+          }
+        });
+      return;
+    }
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = 0;
+      if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0) this.openSource(topicsKey);
+    }, delay);
   }
 
   private openSource(topicsKey: string): void {
@@ -102,6 +143,7 @@ class SSEHub {
       if (this.source !== current) return;
       const recovering = this.hadDisconnect;
       this.hadDisconnect = false;
+      this.consecutiveClosedErrors = 0;
       this.retryDelay = 1000;
       this.setConnected(true);
       if (recovering) for (const sub of this.subscribers) sub.onReconnect();
@@ -123,12 +165,10 @@ class SSEHub {
       current.onopen = current.onmessage = current.onerror = null;
       current.close();
       this.source = null;
+      this.consecutiveClosedErrors += 1;
       const delay = this.retryDelay;
       this.retryDelay = Math.min(this.retryDelay * 2, 30_000);
-      this.retryTimer = window.setTimeout(() => {
-        this.retryTimer = 0;
-        if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0) this.openSource(topicsKey);
-      }, delay);
+      this.probeAuthAndScheduleRetry(topicsKey, delay);
     };
   }
 }
@@ -215,6 +255,14 @@ export function useLiveInvalidation({
   }, []);
 
   const connected = useEventStream({ topics, enabled, onReconnect, onEvent: scheduleRefresh });
+  const topicsKey = [...new Set(topics)].sort().join(',');
+
+  useEffect(() => () => {
+    window.clearTimeout(timerRef.current);
+    timerRef.current = 0;
+    pendingEventsRef.current = [];
+    pendingHiddenRef.current = false;
+  }, [enabled, topicsKey]);
 
   useEffect(() => {
     if (!enabled || typeof document === 'undefined') return;
@@ -232,8 +280,6 @@ export function useLiveInvalidation({
     }, pollIntervalMs);
     return () => window.clearInterval(id);
   }, [enabled, pollEnabled, connected, pollIntervalMs]);
-
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   return connected;
 }

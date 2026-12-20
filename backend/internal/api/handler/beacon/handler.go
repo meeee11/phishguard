@@ -27,6 +27,7 @@ import (
 	"fishtool/internal/attachmentfile"
 	"fishtool/internal/doctime"
 	storeBeacon "fishtool/internal/domain/beacon"
+	"fishtool/internal/logutil"
 	beaconservice "fishtool/internal/service/beacon"
 	eventssvc "fishtool/internal/service/events"
 	"fishtool/internal/store"
@@ -463,21 +464,40 @@ func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filenam
 	crud.CheckInt(err, "build victim export CSV")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", response.AttachmentFilename(filename))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	w.WriteHeader(http.StatusOK)
 	zw := zip.NewWriter(w)
 	defer zw.Close()
 	counters, dir := map[string]int{}, h.getEvidenceDir()
 	var manifest []zipManifestRow
-	writeEntry := func(name string, data []byte) {
-		if ew, zerr := zw.Create(name); zerr == nil {
-			n, _ := ew.Write(data)
-			sum := sha256.Sum256(data[:n])
-			manifest = append(manifest, zipManifestRow{Path: name, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(n)})
+	var writeErr error
+	writeEntry := func(name string, data []byte) bool {
+		if writeErr != nil {
+			return false
 		}
+		ew, zerr := zw.Create(name)
+		if zerr != nil {
+			writeErr = zerr
+			return false
+		}
+		n, werr := ew.Write(data)
+		if werr != nil {
+			writeErr = werr
+			return false
+		}
+		sum := sha256.Sum256(data[:n])
+		manifest = append(manifest, zipManifestRow{Path: name, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(n)})
+		return true
 	}
 	for _, label := range order {
+		if writeErr != nil {
+			break
+		}
 		dirName := sanitizeFilename(label)
 		for _, v := range groups[label] {
+			if writeErr != nil || r.Context().Err() != nil {
+				break
+			}
 			counters[dirName]++
 			seq := counters[dirName]
 			jsonData, _ := json.MarshalIndent(victimExportEntry{
@@ -486,7 +506,9 @@ func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filenam
 				Uptime: v.Uptime, ScreenshotLocal: v.ScreenshotLocal, ScreenshotFile: v.ScreenshotFile,
 				SocketSourceIP: v.SocketSourceIP, ExtraJSON: v.ExtraJSON, FirstSeenAt: v.FirstSeenAt, LastSeenAt: v.LastSeenAt,
 			}, "", "  ")
-			writeEntry(fmt.Sprintf("%s/%03d_info.json", dirName, seq), jsonData)
+			if !writeEntry(fmt.Sprintf("%s/%03d_info.json", dirName, seq), jsonData) {
+				break
+			}
 			if v.ScreenshotFile != "" {
 				if p, ok := evidenceFilePath(dir, v.PayloadID, v.ScreenshotFile); ok {
 					if data, rerr := os.ReadFile(p); rerr == nil {
@@ -494,21 +516,31 @@ func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filenam
 						if strings.HasSuffix(strings.ToLower(v.ScreenshotFile), ".png") {
 							ext = ".png"
 						}
-						writeEntry(fmt.Sprintf("%s/%03d_screenshot%s", dirName, seq, ext), data)
+						if !writeEntry(fmt.Sprintf("%s/%03d_screenshot%s", dirName, seq, ext), data) {
+							break
+						}
 					}
 				}
 			}
 		}
 	}
-	if ew, zerr := zw.Create("_summary.csv"); zerr == nil {
-		_, _ = ew.Write(csvBuf)
+	if writeErr == nil {
+		if ew, zerr := zw.Create("_summary.csv"); zerr == nil {
+			_, writeErr = ew.Write(csvBuf)
+		} else {
+			writeErr = zerr
+		}
 	}
-	if len(manifest) > 0 {
+	if writeErr == nil && len(manifest) > 0 {
 		if data, merr := json.MarshalIndent(map[string]any{"format": 1, "entries": manifest}, "", "  "); merr == nil {
 			if ew, zerr := zw.Create("_manifest.json"); zerr == nil {
-				_, _ = ew.Write(data)
+				_, writeErr = ew.Write(data)
 			}
 		}
+	}
+	if writeErr != nil {
+		logutil.Errorf("write victim zip %s: %v", filename, writeErr)
+		return
 	}
 	crud.Audit(h.audit, r, "export", "beacon_victim", "", auditMeta)
 }

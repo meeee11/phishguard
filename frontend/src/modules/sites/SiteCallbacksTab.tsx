@@ -101,13 +101,15 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
     },
     onSuccess: updated => {
       const cb = updated.config?.callback_capture;
-      const nextSig = JSON.stringify(buildPayload(
-        Boolean(cb?.enabled),
-        String(cb?.max_per_minute || 120),
-        (cb?.redact_keys ?? []).join(', '),
-        (cb?.rules ?? []).map(ruleToDraft),
-      ));
-      setSyncedSig(nextSig);
+      const nextEnabled = Boolean(cb?.enabled);
+      const nextMax = String(cb?.max_per_minute || 120);
+      const nextRedact = (cb?.redact_keys ?? []).join(', ');
+      const nextRules = (cb?.rules ?? []).map(ruleToDraft);
+      setEnabled(nextEnabled);
+      setMaxPerMin(nextMax);
+      setRedactKeysText(nextRedact);
+      setRules(nextRules);
+      setSyncedSig(JSON.stringify(buildPayload(nextEnabled, nextMax, nextRedact, nextRules)));
       toast.success(t('sites.callbacks.savedToast'));
       qc.setQueryData(queryKeys.sites.detail(site.id), updated);
       void qc.invalidateQueries({ queryKey: queryKeys.sites.routes(site.id) });
@@ -121,6 +123,7 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
   useEffect(() => {
     if (!isDirty || saveConfigMutation.isPending) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveConfigMutation.mutate();

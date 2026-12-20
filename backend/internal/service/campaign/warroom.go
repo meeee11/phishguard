@@ -420,7 +420,10 @@ func extractFeedDetail(eventType, metadataJSON string) string {
 	for _, k := range []string{"label", "file_name", "text", "href"} {
 		if s, _ := meta[k].(string); strings.TrimSpace(s) != "" {
 			s = strings.TrimSpace(s)
-			return warRoomTern(len(s) > 64, s[:min(len(s), 64)]+"…", s)
+			if r := []rune(s); len(r) > 64 {
+				return string(r[:64]) + "…"
+			}
+			return s
 		}
 	}
 	return ""

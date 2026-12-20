@@ -44,6 +44,7 @@ type (
 	mcpProvenanceContextKey struct{}
 	mcpPolicyContextKey     struct{}
 	trustLoopbackCFKey      struct{}
+	sessionExpiryContextKey struct{}
 )
 
 type MCPPolicy struct {
@@ -89,6 +90,13 @@ func MCPProvenanceFromContext(ctx context.Context) string {
 }
 func WithTrustLoopbackCF(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), trustLoopbackCFKey{}, true))
+}
+func WithSessionExpiry(ctx context.Context, exp time.Time) context.Context {
+	return context.WithValue(ctx, sessionExpiryContextKey{}, exp)
+}
+func SessionExpiryFromContext(ctx context.Context) (time.Time, bool) {
+	t, ok := ctx.Value(sessionExpiryContextKey{}).(time.Time)
+	return t, ok && !t.IsZero()
 }
 
 var (
@@ -141,6 +149,21 @@ func TrustedProxiesOrigin() string {
 	return TrustedProxiesFromDefault
 }
 func TrustedProxiesConfigured() bool { p := trustedProxies.Load(); return p != nil && !p.Empty() }
+
+func IsTrustedProxyPeer(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	p := trustedProxies.Load()
+	if p == nil || p.Empty() {
+		return false
+	}
+	peer, err := netip.ParseAddr(PeerIP(r))
+	if err != nil {
+		return false
+	}
+	return p.Contains(peer.Unmap())
+}
 
 func ClientIP(r *http.Request) string {
 	if r != nil {

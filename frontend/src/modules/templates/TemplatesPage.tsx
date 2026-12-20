@@ -107,8 +107,19 @@ export function TemplatesPage() {
   });
 
   useEffect(() => { setSelectedIds(prev => (prev.length === 0 ? prev : [])); }, [page, pageSize, debouncedSearch, statusFilter, sorting]);
-  useEffect(() => { setSearch(urlQ); }, [urlQ]);
-  useEffect(() => { if (debouncedSearch !== urlQ) setUrlQ(debouncedSearch); }, [debouncedSearch, urlQ, setUrlQ]);
+  const lastCommittedQRef = useRef(urlQ);
+  useEffect(() => {
+    if (urlQ !== lastCommittedQRef.current) {
+      lastCommittedQRef.current = urlQ;
+      setSearch(urlQ);
+    }
+  }, [urlQ]);
+  useEffect(() => {
+    if (debouncedSearch !== urlQ) {
+      lastCommittedQRef.current = debouncedSearch;
+      setUrlQ(debouncedSearch);
+    }
+  }, [debouncedSearch, urlQ, setUrlQ]);
   useEffect(() => {
     if (searchParams.get('new') === '1' || searchParams.get('create') === '1') {
       openEditor(null);
@@ -431,7 +442,7 @@ export function TemplatesPage() {
               manualSorting
               sorting={sorting}
               onSortingChange={next => { setSorting(next); setPage(1); }}
-              onRowClick={r => setActivePreviewId(r.id)}
+              onRowClick={r => { if (previewOpen) setActivePreviewId(r.id); else openEditor(r); }}
               emptyState={
                 search.trim() || statusFilter ? (
                   <EmptyState icon={<Mail className="h-5 w-5" />} title={t('common.noResults')} action={<Button variant="secondary" size="sm" onClick={() => { setSearch(''); setUrlQ(''); setStatusFilter(''); }}>{t('common.resetFilters')}</Button>} />

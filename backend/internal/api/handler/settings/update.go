@@ -23,7 +23,7 @@ type SystemUpdateConfig struct {
 }
 
 func (h *Handler) SetUpdater(u *updater.Service) { h.updater = u }
-func (h *Handler) SetPasswordVerifier(fn func(r *http.Request, password string) (string, bool)) {
+func (h *Handler) SetPasswordVerifier(fn func(r *http.Request, password string) (string, error)) {
 	h.verifyPassword = fn
 }
 
@@ -171,12 +171,15 @@ func (h *Handler) HandleSystemUpdateApply(w http.ResponseWriter, r *http.Request
 		}](r)
 		crud.ReqVal(strings.TrimSpace(req.StageID) != "", "updater.stage_id_required")
 		crud.ReqVal(req.CurrentPassword != "", "updater.password_required")
+		if !h.updater.HasStage(req.StageID) {
+			checkUpdaterErr(&updater.Error{Code: updater.ErrCodeStageNotFound, Detail: "staged update not found or expired; please re-upload the package"}, "")
+		}
 
 		actor := "admin"
 		if h.verifyPassword != nil {
-			username, ok := h.verifyPassword(r, req.CurrentPassword)
-			if !ok {
-				crud.Fail(apperr.NewForbiddenKey(msg.M("updater.wrong_password", nil)))
+			username, err := h.verifyPassword(r, req.CurrentPassword)
+			if err != nil {
+				crud.Fail(err)
 			}
 			actor = username
 		}

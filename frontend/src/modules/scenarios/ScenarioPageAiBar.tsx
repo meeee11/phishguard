@@ -138,6 +138,7 @@ export function ScenarioPageAiBar({
       return;
     }
 
+    abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setPrevHtml(htmlContent);
@@ -167,11 +168,13 @@ export function ScenarioPageAiBar({
       let flushTimer: number | null = null;
       const flushNow = () => {
         if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
+        if (abortRef.current !== ctrl || ctrl.signal.aborted) return;
         lastFlush = performance.now();
         onApplyHtml(acc);
       };
       try {
         for await (const chunk of stream) {
+          if (abortRef.current !== ctrl || ctrl.signal.aborted) break;
           acc += chunk;
           const elapsed = performance.now() - lastFlush;
           if (elapsed >= 80) flushNow();
@@ -180,16 +183,18 @@ export function ScenarioPageAiBar({
       } finally {
         if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
       }
-      if (!ctrl.signal.aborted && acc) {
+      if (abortRef.current === ctrl && !ctrl.signal.aborted && acc) {
         const cleaned = stripHtmlCodeFence(acc);
         onApplyHtml(cleaned);
         toast.success(t('scenarios.ai.pageGeneratedToast'));
       }
     } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError') toast.error(getErrorMessage(err));
+      if ((err as { name?: string })?.name !== 'AbortError' && abortRef.current === ctrl) toast.error(getErrorMessage(err));
     } finally {
-      if (abortRef.current === ctrl) abortRef.current = null;
-      setStreaming(false);
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+        setStreaming(false);
+      }
     }
   };
 

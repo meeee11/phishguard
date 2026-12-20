@@ -169,8 +169,9 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open exported zip: %v", err)
 	}
+	budget := int64(maxBundleUncompressedBytes)
 	for _, f := range zr.File {
-		raw, rerr := readZipFileBytes(f, maxBundleEntryBytes)
+		raw, rerr := readZipFileBudget(f, maxBundleEntryBytes, &budget)
 		if rerr != nil {
 			t.Fatalf("read entry %s: %v", f.Name, rerr)
 		}
@@ -240,7 +241,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	var tampered bytes.Buffer
 	tw := zip.NewWriter(&tampered)
 	for _, f := range zr.File {
-		raw, _ := readZipFileBytes(f, maxBundleEntryBytes)
+		raw, _ := readZipFileBudget(f, maxBundleEntryBytes, nil)
 		if strings.HasSuffix(f.Name, "payload.bin") {
 			raw = append(raw, '!')
 		}
@@ -263,5 +264,47 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	_ = bw.Close()
 	if _, err := svc.ImportCampaignBundle(ctx, badZip.Bytes(), BundleImportOptions{}); err == nil {
 		t.Fatal("expected zip-slip bundle to be rejected")
+	}
+
+	// Verify duplicate manifest file_path aliasing (zip bomb vector) is rejected
+	var aliasZip bytes.Buffer
+	aw := zip.NewWriter(&aliasZip)
+	writeAlias := func(name string, body []byte) {
+		w, _ := aw.Create(name)
+		_, _ = w.Write(body)
+	}
+	mAlias, _ := json.Marshal(BundleManifest{Format: BundleFormatID, FormatVersion: BundleFormatVersion, Name: "alias-bomb"})
+	writeAlias("manifest.json", mAlias)
+	payload := []byte("shared-payload")
+	writeAlias("attachments/shared.bin", payload)
+	idxAlias, _ := json.Marshal([]bundleAttachmentEntry{
+		{Ref: "a1", Name: "f1.bin", FilePath: "attachments/shared.bin"},
+		{Ref: "a2", Name: "f2.bin", FilePath: "attachments/shared.bin"},
+	})
+	writeAlias("attachments/index.json", idxAlias)
+	_ = aw.Close()
+	if _, err := svc.ImportCampaignBundle(ctx, aliasZip.Bytes(), BundleImportOptions{}); err == nil {
+		t.Fatal("expected duplicate attachment file_path alias to be rejected")
+	}
+
+	// Verify invalid scenario page_type is rejected instead of being persisted/published
+	var badTypeZip bytes.Buffer
+	btw := zip.NewWriter(&badTypeZip)
+	writeBT := func(name string, body []byte) {
+		w, _ := btw.Create(name)
+		_, _ = w.Write(body)
+	}
+	mBT, _ := json.Marshal(BundleManifest{Format: BundleFormatID, FormatVersion: BundleFormatVersion, Name: "bad-page-type"})
+	writeBT("manifest.json", mBT)
+	scBT, _ := json.Marshal(bundleScenario{
+		Name: "bad",
+		Pages: []bundleScenarioPage{
+			{Path: "/entry", Title: "Entry", PageType: "bogus_type"},
+		},
+	})
+	writeBT("scenario.json", scBT)
+	_ = btw.Close()
+	if _, err := svc.ImportCampaignBundle(ctx, badTypeZip.Bytes(), BundleImportOptions{}); err == nil {
+		t.Fatal("expected invalid scenario page_type in bundle to be rejected")
 	}
 }

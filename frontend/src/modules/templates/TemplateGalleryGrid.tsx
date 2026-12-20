@@ -26,8 +26,7 @@ interface TemplateGalleryCardProps {
 
 function shortDate(ts?: number | string | null): string {
   const full = formatDateTime(ts);
-  // "YYYY-MM-DD HH:mm" -> "MM.DD"
-  if (full.length >= 10 && full[4] === '-' && full[7] === '-') {
+  if (full.length >= 10 && (full[4] === '/' || full[4] === '-') && (full[7] === '/' || full[7] === '-')) {
     return `${full.slice(5, 7)}.${full.slice(8, 10)}`;
   }
   return full;
@@ -74,6 +73,7 @@ const TemplateGalleryCard = memo(function TemplateGalleryCard({
         tabIndex={0}
         onClick={() => onPreview(tpl)}
         onKeyDown={e => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onPreview(tpl);

@@ -17,7 +17,7 @@ import { STATUS_KEY, labelOf, statusTone } from './scenarioFlowUtils';
 
 function shortDate(ts?: number | string | null): string {
   const full = formatDateTime(ts);
-  if (full.length >= 10 && full[4] === '-' && full[7] === '-') {
+  if (full.length >= 10 && (full[4] === '/' || full[4] === '-') && (full[7] === '/' || full[7] === '-')) {
     return `${full.slice(5, 7)}.${full.slice(8, 10)}`;
   }
   return full;
@@ -292,6 +292,7 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
         tabIndex={0}
         onClick={() => onOpenCanvas(item.id)}
         onKeyDown={e => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onOpenCanvas(item.id);

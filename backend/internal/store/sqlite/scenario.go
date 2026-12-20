@@ -414,7 +414,7 @@ func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([
 	if err != nil {
 		return nil, fmt.Errorf("branch distribution check archive: %w", err)
 	}
-	const cteTail = `), ranked_submits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS submit_path, created_at, ROW_NUMBER() OVER (PARTITION BY target_id ORDER BY created_at DESC, id DESC) AS rn FROM all_events WHERE event_type = 'form_submitted'), page_visits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS visit_path, created_at FROM all_events WHERE event_type = 'page_visited') SELECT COALESCE(rs.submit_path, '(entry)') AS from_page, COALESCE(pv.visit_path, '') AS to_page, COUNT(DISTINCT pv.target_id) AS count FROM page_visits pv LEFT JOIN ranked_submits rs ON rs.target_id = pv.target_id AND rs.rn = 1 AND rs.created_at < pv.created_at GROUP BY from_page, to_page ORDER BY count DESC`
+	const cteTail = `), submits AS (SELECT id, target_id, json_extract(metadata_json, '$.path') AS submit_path, created_at FROM all_events WHERE event_type = 'form_submitted'), page_visits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS visit_path, created_at FROM all_events WHERE event_type = 'page_visited') SELECT COALESCE((SELECT s.submit_path FROM submits s WHERE s.target_id = pv.target_id AND s.created_at < pv.created_at ORDER BY s.created_at DESC, s.id DESC LIMIT 1), '(entry)') AS from_page, COALESCE(pv.visit_path, '') AS to_page, COUNT(DISTINCT pv.target_id) AS count FROM page_visits pv GROUP BY from_page, to_page ORDER BY count DESC`
 	const evFilter = ` WHERE campaign_id = ? AND scanner_suspected = 0 AND event_type IN ('form_submitted', 'page_visited')`
 	q, args := `WITH all_events AS (SELECT id, target_id, event_type, metadata_json, created_at FROM campaign_events`+evFilter+cteTail, []any{campaignID}
 	if hasArchive {
@@ -430,7 +430,7 @@ func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([
 	return branches, wrapErr("branch distribution", err)
 }
 func normalizeAnalyticsPath(path string) string {
-	if path = strings.TrimSpace(path); path == "" {
+	if path = strings.TrimSpace(path); path == "" || path == "(entry)" {
 		return path
 	}
 	return "/" + strings.Trim(path, "/")

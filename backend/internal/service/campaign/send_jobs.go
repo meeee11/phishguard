@@ -204,7 +204,7 @@ func (s *Service) ensureCampaignSendJobsMode(ctx context.Context, c store.Campai
 			return s.store.CancelPendingCampaignSendJobs(ctx, c.ID)
 		}
 		return nil
-	case string(store.StatusCompleted), string(store.StatusCancelled):
+	case string(store.StatusPaused), string(store.StatusCompleted), string(store.StatusCancelled):
 		return s.store.CancelPendingCampaignSendJobs(ctx, c.ID)
 	}
 	if !replace {
@@ -576,6 +576,10 @@ func (s *Service) processBatchTarget(
 		}
 		if aerr := s.senderHealth.AcquireSlot(claimCtx, accountID, PerEmailIntervalForCampaign(campaign)); aerr != nil {
 			return 0, 0, aerr
+		}
+		touchJobIfDue(sendCtx)
+		if cerr := s.EnsureSendCanContinue(claimCtx, campaign.ID, jobID); cerr != nil {
+			return 0, 0, cerr
 		}
 	}
 	if claimed, claimErr := s.store.ClaimTargetSend(claimCtx, t.ID, jobID); claimErr != nil || !claimed {

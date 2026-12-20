@@ -132,4 +132,35 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	if err := verifyArchiveFiles(&zip.Reader{}, archiveManifest{Files: []archiveManifestFile{{Path: "bomb", Size: maxArchiveEntryBytes + 1}}}); err == nil {
 		t.Fatal("expected oversized archive entry rejection")
 	}
+
+	// Regression: extractEvidence must reject path-traversal entries even if prefix matches an allowed payloadID.
+	maliciousZip := filepath.Join(t.TempDir(), "traversal.zip")
+	f, err := os.Create(maliciousZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("files/evidence/screenshots/" + payloadID + "/../../other/other/evil.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("evil"))
+	_ = zw.Close()
+	_ = f.Close()
+	mzr, err := zip.OpenReader(maliciousZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mzr.Close() })
+	targetDir := t.TempDir()
+	evilPath := "files/evidence/screenshots/" + payloadID + "/../../other/other/evil.png"
+	testSvc := New(st, nil, nil, nil)
+	testSvc.SetArchiveDirs(archiveDir, targetDir)
+	manifest := archiveManifest{Files: []archiveManifestFile{{Path: evilPath, Size: 4}}}
+	if _, err := testSvc.extractEvidence(&mzr.Reader, manifest, map[string]bool{payloadID: true}); err == nil {
+		t.Fatal("expected extractEvidence to reject traversal entry outside allowed payload scope")
+	}
+	if _, err := os.Stat(filepath.Join(targetDir, "other", "other", "evil.png")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("traversal file was written outside allowed payload scope: %v", err)
+	}
 }

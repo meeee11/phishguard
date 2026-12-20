@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -46,7 +46,9 @@ export function NetworkGeoipSection() {
   const canSaveVhost = Boolean(vhost.dirty && !vhostQuery.isLoading && !vhostQuery.isError && portsValid && !sameVhostPort);
   const canSaveProxy = Boolean(proxy.dirty && !proxyQuery.isLoading && !proxyQuery.isError);
 
-  useSettingsUnsavedGuard(proxy.dirty || vhost.dirty);
+  const [geoipDirty, setGeoipDirty] = useState(false);
+
+  useSettingsUnsavedGuard(proxy.dirty || vhost.dirty || geoipDirty);
 
   const saveProxyMutation = useSettingsMutation({
     mutationFn: () => updateTrustedProxies(proxiesSpec.trim()),
@@ -106,7 +108,7 @@ export function NetworkGeoipSection() {
 
   return (
     <div className="space-y-6">
-      <GeoipCard />
+      <GeoipCard onDirtyChange={setGeoipDirty} />
 
       <SettingsCard
         title={t('settings.network.connectivityTitle')}

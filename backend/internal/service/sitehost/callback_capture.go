@@ -457,7 +457,7 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if !isCanary {
-		sr.writeVisitLogRow(r, siteID, r.URL.Path, clientIP, targetEmail, personID, attributed, status, written, start)
+		sr.writeVisitLogRowWithReferer(r, siteID, r.URL.Path, clientIP, targetEmail, personID, truncateUTF8(safeReferer, 1024), attributed, status, written, start)
 		if sr.broker != nil {
 			sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
 			if attributed && campaignID != "" {

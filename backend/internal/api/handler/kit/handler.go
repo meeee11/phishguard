@@ -384,9 +384,16 @@ func (h *Handler) captureScenario(ctx context.Context, scenarioID string) (*doma
 		}
 		ts := make([]domainkit.ScenarioTransitionSnapshot, 0, len(trans))
 		for _, tr := range trans {
+			cfg := tr.ActionConfig
+			for pid, ppath := range idToPath {
+				if rewritten, changed, rerr := domainflow.RewriteTransitionPageRefs(tr.ActionType, cfg, pid, "", ppath); rerr == nil && changed {
+					cfg = rewritten
+				}
+			}
+			cfg = domainflow.RemapTransitionPageIDs(tr.ActionType, cfg, nil, map[string]string{})
 			ts = append(ts, domainkit.ScenarioTransitionSnapshot{
 				TriggerType: tr.TriggerType, TriggerConfig: tr.TriggerConfig, ConditionsJSON: tr.ConditionsJSON,
-				Priority: tr.Priority, ActionType: tr.ActionType, ActionConfig: tr.ActionConfig,
+				Priority: tr.Priority, ActionType: tr.ActionType, ActionConfig: cfg,
 			})
 		}
 		snap.Pages = append(snap.Pages, domainkit.ScenarioPageSnapshot{

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
@@ -67,8 +67,22 @@ export function CampaignsPage() {
   const [wizardOpen, setWizardOpen] = useState(searchParams.get('new') === '1');
   const [bundleImportOpen, setBundleImportOpen] = useState(searchParams.get('importBundle') === '1');
 
-  useEffect(() => { setSearchInput(urlQ); }, [urlQ]);
-  useEffect(() => { if (debouncedSearch !== urlQ) setUrlQ(debouncedSearch); }, [debouncedSearch, urlQ, setUrlQ]);
+  const lastCommittedQRef = useRef(urlQ);
+  const prevDebouncedQRef = useRef(debouncedSearch);
+  useEffect(() => {
+    if (urlQ !== lastCommittedQRef.current) {
+      lastCommittedQRef.current = urlQ;
+      setSearchInput(urlQ);
+    }
+  }, [urlQ]);
+  useEffect(() => {
+    if (debouncedSearch === prevDebouncedQRef.current) return;
+    prevDebouncedQRef.current = debouncedSearch;
+    if (debouncedSearch !== lastCommittedQRef.current) {
+      lastCommittedQRef.current = debouncedSearch;
+      setUrlQ(debouncedSearch);
+    }
+  }, [debouncedSearch, setUrlQ]);
   useEffect(() => {
     const wantsNew = searchParams.get('new') === '1';
     const wantsImport = searchParams.get('importBundle') === '1';

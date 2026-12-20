@@ -49,6 +49,7 @@ type RotatingWriter struct {
 	keepDays    int
 	file        *os.File
 	curDate     string
+	closed      bool
 }
 
 func NewRotatingWriter(dir, prefix string, keepDays int) (*RotatingWriter, error) {
@@ -59,6 +60,9 @@ func NewRotatingWriter(dir, prefix string, keepDays int) (*RotatingWriter, error
 func (w *RotatingWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.closed {
+		return 0, os.ErrClosed
+	}
 	if util.Now().Format("2006-01-02") != w.curDate {
 		if err := w.rotate(); err != nil {
 			return 0, err
@@ -70,6 +74,7 @@ func (w *RotatingWriter) Write(p []byte) (int, error) {
 func (w *RotatingWriter) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closed = true
 	if w.file == nil {
 		return nil
 	}

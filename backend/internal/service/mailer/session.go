@@ -8,8 +8,20 @@ import (
 	"net/smtp"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"fishtool/pkg/safeweb"
 )
+
+var allowPrivateRelay atomic.Bool
+
+func init() { allowPrivateRelay.Store(true) }
+
+// SetAllowPrivateRelay toggles whether SMTP relay hosts may resolve to private/loopback IPs.
+// Direct-MX lookups always disallow private/loopback/metadata addresses; cloud metadata ranges
+// are always blocked regardless of this setting.
+func SetAllowPrivateRelay(allow bool) { allowPrivateRelay.Store(allow) }
 
 type smtpSession struct {
 	addr, host         string
@@ -48,9 +60,30 @@ func cappedDeadline(ctx context.Context, d time.Duration) time.Time {
 }
 
 func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*smtp.Client, net.Conn, error) {
-	conn, err := (&net.Dialer{Timeout: 30 * time.Second}).DialContext(ctx, "tcp", s.addr)
+	allowPrivate := s.relayHints && allowPrivateRelay.Load()
+	dialHost, dialPort, err := net.SplitHostPort(s.addr)
 	if err != nil {
-		return nil, nil, &PreDataError{fmt.Errorf("连接失败: %w", err)}
+		dialHost = s.host
+		dialPort = strconv.Itoa(s.port)
+	}
+	addrs, err := safeweb.ResolveHost(ctx, dialHost, allowPrivate)
+	if err != nil {
+		return nil, nil, &PreDataError{fmt.Errorf("目标地址被拒绝或解析失败: %w", err)}
+	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second}
+	var conn net.Conn
+	var dialErr error
+	for _, a := range addrs {
+		conn, dialErr = dialer.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), dialPort))
+		if dialErr == nil {
+			break
+		}
+	}
+	if dialErr != nil || conn == nil {
+		if dialErr == nil {
+			dialErr = fmt.Errorf("no dialable address for %s", dialHost)
+		}
+		return nil, nil, &PreDataError{fmt.Errorf("连接失败: %w", dialErr)}
 	}
 	if err := conn.SetDeadline(deadline); err != nil {
 		_ = conn.Close()

@@ -129,9 +129,9 @@ export function TemplateEditorSheet({
   const formErrs = useFieldErrors<'name' | 'subject' | 'html_body' | 'text_body' | 'notes' | 'link_labels'>();
 
   useEffect(() => {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
     if (!open) {
-      aiAbortRef.current?.abort();
-      aiAbortRef.current = null;
       setAi(prev => ({ ...prev, streaming: false }));
       return;
     }
@@ -149,7 +149,7 @@ export function TemplateEditorSheet({
     };
     setForm(snap);
     setInitialSnapshot(snap);
-    setAi(prev => ({ ...prev, prompt: '', prevHtml: null }));
+    setAi(prev => ({ ...prev, prompt: '', prevHtml: null, streaming: false }));
     setCustomQrText('');
     setFullscreenPreviewOpen(false);
     setSessionKey(k => k + 1);
@@ -227,6 +227,7 @@ export function TemplateEditorSheet({
   const handleAiStream = async () => {
     const prompt = ai.prompt.trim();
     if (!prompt || ai.streaming) return;
+    aiAbortRef.current?.abort();
     const ctrl = new AbortController();
     aiAbortRef.current = ctrl;
     setAi(prev => ({ ...prev, prevHtml: form.htmlBody, streaming: true }));
@@ -242,11 +243,13 @@ export function TemplateEditorSheet({
       let flushTimer: number | null = null;
       const flushNow = () => {
         if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
+        if (aiAbortRef.current !== ctrl || ctrl.signal.aborted) return;
         lastFlush = performance.now();
         patch({ htmlBody: acc });
       };
       try {
         for await (const chunk of generateLlmContentStream(prompt, ctrl.signal, overrides)) {
+          if (aiAbortRef.current !== ctrl || ctrl.signal.aborted) break;
           acc += chunk;
           const elapsed = performance.now() - lastFlush;
           if (elapsed >= 80) flushNow();
@@ -255,15 +258,17 @@ export function TemplateEditorSheet({
       } finally {
         if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
       }
-      if (!ctrl.signal.aborted && acc) {
+      if (aiAbortRef.current === ctrl && !ctrl.signal.aborted && acc) {
         patch({ htmlBody: stripCodeFence(acc) });
         toast.success(t('templates.aiGenerated'));
       }
     } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError') toast.error(getErrorMessage(err));
+      if ((err as { name?: string })?.name !== 'AbortError' && aiAbortRef.current === ctrl) toast.error(getErrorMessage(err));
     } finally {
-      if (aiAbortRef.current === ctrl) aiAbortRef.current = null;
-      setAi(prev => ({ ...prev, streaming: false }));
+      if (aiAbortRef.current === ctrl) {
+        aiAbortRef.current = null;
+        setAi(prev => ({ ...prev, streaming: false }));
+      }
     }
   };
 

@@ -147,7 +147,7 @@ func compileDocx(data []byte) (*compiledDocx, error) {
 	}
 
 	varSet := map[string]bool{}
-	hasClick := false
+	hasClick, hasQRVar := false, false
 	var qrPaths []string
 	for i := range rawEntries {
 		ent := &rawEntries[i]
@@ -162,6 +162,9 @@ func compileDocx(data []byte) (*compiledDocx, error) {
 				varSet[name] = true
 				if name == "ClickURL" || name == "ClickToken" || strings.HasPrefix(name, "Click") {
 					hasClick = true
+				}
+				if name == "QRCodeURL" || name == "QRURL" || strings.HasPrefix(name, "QRCode") {
+					hasQRVar = true
 				}
 			}
 		}
@@ -178,7 +181,7 @@ func compileDocx(data []byte) (*compiledDocx, error) {
 		spec: domainatt.DocxTemplateSpec{
 			DetectedVars: vars,
 			HasClickLink: hasClick,
-			HasQRSlot:    len(qrPaths) > 0,
+			HasQRSlot:    len(qrPaths) > 0 || hasQRVar,
 			QRMediaPaths: qrPaths,
 		},
 	}, nil
@@ -213,7 +216,8 @@ func coalesceDocxPlaceholders(xmlBytes []byte) []byte {
 		for i := 0; i < len(texts); i++ {
 			for {
 				openIdx := strings.LastIndex(texts[i], "{{")
-				if openIdx < 0 && strings.HasSuffix(texts[i], "{") && i+1 < len(texts) && strings.HasPrefix(texts[i+1], "{") {
+				if (openIdx < 0 || strings.Contains(texts[i][openIdx:], "}}")) &&
+					strings.HasSuffix(texts[i], "{") && i+1 < len(texts) && strings.HasPrefix(texts[i+1], "{") {
 					texts[i] += "{"
 					texts[i+1] = texts[i+1][1:]
 					openIdx = len(texts[i]) - 2
@@ -272,6 +276,7 @@ func normalizeRelsPlaceholders(b []byte) []byte {
 	s := reEncodedVarToken.ReplaceAllString(string(b), "{{.$1}}")
 	s = reRawPrefixedURL.ReplaceAllString(s, "{{.$1}}")
 	s = strings.ReplaceAll(s, "{{.ClickURL}}/\"", "{{.ClickURL}}\"")
+	s = strings.ReplaceAll(s, "{{.QRCodeURL}}/\"", "{{.QRCodeURL}}\"")
 	s = strings.ReplaceAll(s, "{{.QRURL}}/\"", "{{.QRURL}}\"")
 	return []byte(s)
 }

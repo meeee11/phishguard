@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles } from 'lucide-react';
 import type { SiteConfig, SiteFallbackConfig, SiteHeaderKV, SiteRouteMount, SiteRoutePrefixes, SiteService } from '@/api/generated';
@@ -119,26 +119,39 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
   const siteId = site.id;
   const { t } = useT();
   const [draft, setDraft] = useState<RoutesDraft>(() => extractDraft(site.config));
-  const hydratedJson = useMemo(() => JSON.stringify(site.config ?? {}), [site.config]);
+  const initialSnapshot = useMemo(() => JSON.stringify(buildConfigPatch(extractDraft(site.config))), [site.config]);
+  const currentPatch = useMemo(() => buildConfigPatch(draft), [draft]);
+  const isDirty = useMemo(() => JSON.stringify(currentPatch) !== initialSnapshot, [currentPatch, initialSnapshot]);
+  const isDirtyRef = useRef(isDirty);
+  const syncedSiteIdRef = useRef(siteId);
+
   useEffect(() => {
-    setDraft(extractDraft(site.config));
+    if (syncedSiteIdRef.current !== siteId) {
+      syncedSiteIdRef.current = siteId;
+      setDraft(extractDraft(site.config));
+      return;
+    }
+    if (!isDirtyRef.current) setDraft(extractDraft(site.config));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [siteId, hydratedJson]);
+  }, [siteId, initialSnapshot]);
+  useEffect(() => { isDirtyRef.current = isDirty; }, [isDirty]);
 
   const routesQuery = useQuery({ queryKey: queryKeys.sites.routes(siteId), queryFn: () => getSiteRoutes(siteId), enabled: Boolean(siteId) });
   const scenarioOptions = useScenarioOptions(true, true);
 
-  const initialSnapshot = useMemo(() => JSON.stringify(buildConfigPatch(extractDraft(site.config))), [site.config]);
-  const currentPatch = useMemo(() => buildConfigPatch(draft), [draft]);
-  const isDirty = useMemo(() => JSON.stringify(currentPatch) !== initialSnapshot, [currentPatch, initialSnapshot]);
-
-  const saveMutation = useSiteConfigMutation(site, 'sites.config.savedToast', queryKeys.sites.routes(siteId));
+  const saveMutation = useSiteConfigMutation(
+    site,
+    'sites.config.savedToast',
+    queryKeys.sites.routes(siteId),
+    updated => setDraft(extractDraft(updated.config)),
+  );
   useUnsavedSiteGuard(isDirty && !saveMutation.isPending);
 
   const { prefixes, mounts, headers, fallback } = draft;
   const forbiddenHeaderHit = useMemo(() => headers.find(h => FORBIDDEN_HEADERS.has(h.name.trim().toLowerCase()))?.name.trim() ?? '', [headers]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (isDirty && !forbiddenHeaderHit && !saveMutation.isPending) saveMutation.mutate(currentPatch);

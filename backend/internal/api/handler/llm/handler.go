@@ -97,10 +97,15 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		existing, err := h.store.GetLLMConfig(r.Context(), r.PathValue("id"))
 		existing = crud.Lookup("llm.not_found", "llm.query_failed", existing, err)
 		req := crud.MustDecodeValid[dto.UpdateLLMConfigRequest](r)
+		beforeBase := strings.TrimRight(strings.TrimSpace(existing.APIBase), "/")
+		hadKey := existing.APIKeyEncrypted != ""
 		req.ApplyTo(&existing)
 		plainKey := ""
 		if req.APIKey != nil {
 			plainKey = *req.APIKey
+		}
+		if hadKey && strings.TrimSpace(plainKey) == "" && strings.TrimRight(strings.TrimSpace(existing.APIBase), "/") != beforeBase {
+			crud.Fail(apperr.NewValidation("re-enter api_key when changing api_base"))
 		}
 		h.mustCheckEncrypt(r.Context(), existing.APIBase, plainKey, &existing.APIKeyEncrypted)
 		updated, err := h.store.UpdateLLMConfig(r.Context(), existing)

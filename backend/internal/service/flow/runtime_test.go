@@ -228,17 +228,39 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: scLoop.ID, FromPageID: pL2.ID, TriggerType: "page_load", ActionType: "navigate", ActionConfig: `{"path":"l1"}`})
 	cLoop, tLoop := addCampaignTarget(t, st, "loop@example.test")
 	ls := startSessionAt(t, eng, "loop-tok", scLoop.ID, pL1.ID, cLoop.ID, tLoop.ID)
-	if _, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL1, nil); !errors.As(err, &redir) {
-		t.Fatalf("L1->L2 expected redirect, got %v", err)
+	if _, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL1, nil); !errors.As(err, &redir) || redir.URL != "/l2" {
+		t.Fatalf("L1->L2 expected redirect to /l2, got %v", err)
 	}
-	if _, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL2, nil); !errors.As(err, &redir) {
-		t.Fatalf("L2->L1 expected redirect, got %v", err)
-	}
-	if html, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL1, nil); err != nil || html == "" {
-		t.Fatalf("cycle break failed: err=%v", err)
+	// L2->L1 immediately closes the L1->L2->L1 cycle and breaks without bouncing back to L1.
+	if html, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL2, nil); err != nil || html == "" {
+		t.Fatalf("cycle break on L2->L1 failed: err=%v", err)
 	}
 	if kinds, _ := st.CountDropEventsByKind(ctx, cLoop.ID); kinds[store.DropTriggerRejected] == 0 {
 		t.Fatal("expected DropTriggerRejected for blocked page_load cycle")
+	}
+
+	// Pipeline page_load cycle protection (P1 -> P2 -> P1 via ActionPipeline).
+	scPipeLoop, _ := st.CreateScenario(ctx, store.Scenario{Name: "pipe-loop", AccessPolicy: "open"})
+	pPL1, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{ScenarioID: scPipeLoop.ID, Path: "pl1", Title: "PL1", PageType: "static"})
+	pPL2, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{ScenarioID: scPipeLoop.ID, Path: "pl2", Title: "PL2", PageType: "static"})
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID: scPipeLoop.ID, FromPageID: pPL1.ID, TriggerType: "page_load",
+		ActionType: "pipeline", ActionConfig: `{"steps":[{"type":"navigate","path":"pl2"}]}`,
+	})
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{
+		ScenarioID: scPipeLoop.ID, FromPageID: pPL2.ID, TriggerType: "page_load",
+		ActionType: "pipeline", ActionConfig: `{"steps":[{"type":"navigate","path":"pl1"}]}`,
+	})
+	cPL, tPL := addCampaignTarget(t, st, "pipeloop@example.test")
+	pls := startSessionAt(t, eng, "pipe-loop-tok", scPipeLoop.ID, pPL1.ID, cPL.ID, tPL.ID)
+	if _, err := eng.RenderPage(ctx, i18n.ZH, &pls, pPL1, nil); !errors.As(err, &redir) || redir.URL != "/pl2" {
+		t.Fatalf("PL1->PL2 pipeline expected redirect to /pl2, got %v", err)
+	}
+	if html, err := eng.RenderPage(ctx, i18n.ZH, &pls, pPL2, nil); err != nil || html == "" {
+		t.Fatalf("pipeline cycle break on PL2->PL1 failed: err=%v", err)
+	}
+	if kinds, _ := st.CountDropEventsByKind(ctx, cPL.ID); kinds[store.DropTriggerRejected] == 0 {
+		t.Fatal("expected DropTriggerRejected for blocked pipeline page_load cycle")
 	}
 
 	// Blocked email suppresses event + notifier, keeps pre-ban history, restores after unblock.

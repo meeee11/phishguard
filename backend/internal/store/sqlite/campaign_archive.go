@@ -46,10 +46,17 @@ func (s *Store) CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]st
 	return out, wrapErr("campaign payload ids", err)
 }
 
+func archiveTableFilter(table string) string {
+	if table == "flow_sessions" {
+		return `campaign_id = ? AND target_id NOT LIKE 'canary_%'`
+	}
+	return `campaign_id = ?`
+}
+
 func (s *Store) DumpCampaignTables(ctx context.Context, id string) (map[string]store.TableDump, error) {
 	exec, out := s.reader(ctx), make(map[string]store.TableDump, len(campaignArchiveTables))
 	for _, table := range campaignArchiveTables {
-		rows, err := exec.QueryContext(ctx, `SELECT * FROM `+table+` WHERE campaign_id = ? ORDER BY rowid`, id)
+		rows, err := exec.QueryContext(ctx, `SELECT * FROM `+table+` WHERE `+archiveTableFilter(table)+` ORDER BY rowid`, id)
 		if err != nil {
 			return nil, fmt.Errorf("dump %s: %w", table, err)
 		}
@@ -133,7 +140,7 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 			if !slices.Contains(campaignArchiveTables, table) {
 				return fmt.Errorf("archive count: table %q is not campaign-owned", table)
 			}
-			got, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM `+table+` WHERE campaign_id = ?`, id)
+			got, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM `+table+` WHERE `+archiveTableFilter(table), id)
 			if err != nil {
 				return fmt.Errorf("count %s for archive: %w", table, err)
 			}
@@ -209,13 +216,16 @@ func restoreTable(ctx context.Context, exec sqlExecutor, table, expectedCampaign
 		return fmt.Errorf("restore %s: manifest has no columns", table)
 	}
 	quoted := make([]string, len(dump.Columns))
-	campaignColIdx := -1
+	campaignColIdx, targetColIdx := -1, -1
 	for i, col := range dump.Columns {
 		if !allowed[col] {
 			return fmt.Errorf("restore %s: unknown column %q", table, col)
 		}
 		if col == "campaign_id" {
 			campaignColIdx = i
+		}
+		if col == "target_id" {
+			targetColIdx = i
 		}
 		quoted[i] = `"` + col + `"`
 	}
@@ -239,6 +249,9 @@ func restoreTable(ctx context.Context, exec sqlExecutor, table, expectedCampaign
 		cidCell := row[campaignColIdx]
 		if cidCell.Kind != 's' || cidCell.S != expectedCampaignID {
 			return fmt.Errorf("restore %s: row campaign_id mismatch (expected %q)", table, expectedCampaignID)
+		}
+		if table == "flow_sessions" && targetColIdx >= 0 && row[targetColIdx].Kind == 's' && strings.HasPrefix(row[targetColIdx].S, "canary_") {
+			continue
 		}
 		for i, cell := range row {
 			args[i] = cell.Value()

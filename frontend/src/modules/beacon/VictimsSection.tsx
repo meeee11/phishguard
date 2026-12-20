@@ -80,7 +80,7 @@ export function VictimsSection({
     if (picked.length === 0) return;
     downloadCsv(
       'beacon_victims_selected.csv',
-      [t('beacon.hostsHostname'), 'Username', t('beacon.hostsListener'), t('beacon.hostsSystem'), t('beacon.hostsPublicIp'), t('beacon.hostsSourceIp'), t('beacon.hostsLastSeen')],
+      [t('beacon.hostsHostname'), t('beacon.hostsUsername'), t('beacon.hostsListener'), t('beacon.hostsSystem'), t('beacon.hostsPublicIp'), t('beacon.hostsSourceIp'), t('beacon.hostsLastSeen')],
       picked.map(v => [v.hostname || '', v.username || '', listenerNameById[v.listener_id] ?? v.listener_id, v.os_version || '', v.public_ip || '', v.socket_source_ip || '', formatDateTime(v.last_seen_at, true)]),
     );
   };

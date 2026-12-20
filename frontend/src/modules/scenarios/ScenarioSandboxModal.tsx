@@ -72,6 +72,7 @@ export function ScenarioSandboxModal({
   const cursorPosRef = useRef<{ x: number; y: number }>({ x: 76, y: 76 });
   const samePageAttemptsRef = useRef<{ pageId: string; count: number }>({ pageId: '', count: 0 });
   const prevPageKeyRef = useRef('');
+  const prevHtmlRef = useRef('');
   const pendingAutoplayResRef = useRef<{ res: SandboxResult; retry: boolean } | null>(null);
   const runStepRef = useRef<(req: SandboxRequest, options?: { remountFrame?: boolean }) => void>(() => {});
   const sampleRef = useRef(sample);
@@ -217,21 +218,25 @@ export function ScenarioSandboxModal({
       if (seq !== stepSeqRef.current) return;
       const prevKey = prevPageKeyRef.current;
       const nextKey = `${res.page_id}:${forceRemount ? 'remount' : 'stay'}`;
-      const pageChanged = forceRemount || !prevKey || !prevKey.startsWith(`${res.page_id}:`);
+      const nextHtml = res.html ?? '';
+      const htmlChanged = nextHtml !== prevHtmlRef.current;
+      const frameWillReload = forceRemount || !prevKey || !prevKey.startsWith(`${res.page_id}:`) || htmlChanged;
       prevPageKeyRef.current = nextKey;
+      prevHtmlRef.current = nextHtml;
 
+      if (forceRemount) setFrameNonce(n => n + 1);
       setResult(res);
       const isFeedback = (res.action_type === 'feedback' || res.action_type === 'alert')
         && Boolean(res.action_message || res.clear_fields?.length || res.focus_field);
       if (isFeedback) {
         const fb: PendingFeedback = { message: res.action_message ?? '', feedbackMode: res.feedback_mode || (res.action_type === 'alert' ? 'alert' : 'inline'), errorSelector: res.error_selector, clearFields: res.clear_fields, focusField: res.focus_field };
         pendingFeedbackRef.current = fb;
-        postFeedback(fb);
+        if (!frameWillReload) postFeedback(fb);
       } else pendingFeedbackRef.current = null;
 
       if (playStatusRef.current === 'playing') {
-        if (pageChanged) {
-          pendingAutoplayResRef.current = { res, retry: false };
+        if (frameWillReload) {
+          pendingAutoplayResRef.current = { res, retry: isFeedback };
         } else {
           dispatchAutoplayForResult(res, isFeedback);
         }
@@ -252,7 +257,7 @@ export function ScenarioSandboxModal({
       const device = req.device_type ?? viewport;
       const pub = req.use_published ?? (hasPublishedSnapshot && sourceMode === 'published');
       lastTargetRef.current = targetSig(email, org, tags, device, pub);
-      if (options?.remountFrame) { pendingFeedbackRef.current = null; setFrameNonce(n => n + 1); }
+      if (options?.remountFrame) { pendingFeedbackRef.current = null; }
       const seq = ++stepSeqRef.current;
       mutateStep({
         seq,
@@ -290,6 +295,8 @@ export function ScenarioSandboxModal({
       return;
     }
     if (playStatus === 'blocked') {
+      playStepCountRef.current = 0;
+      seenExtraBranchRef.current = false;
       samePageAttemptsRef.current = { pageId: result.page_id, count: 0 };
     }
     dispatchAutoplayForResult(result, false, 120);
@@ -422,7 +429,15 @@ export function ScenarioSandboxModal({
             size="sm"
             variant="secondary"
             loading={isPending && playStatus !== 'playing'}
-            onClick={() => { haltPlayback('idle', ''); runStep({}, { remountFrame: true }); }}
+            onClick={() => {
+              playStepCountRef.current = 0;
+              seenExtraBranchRef.current = false;
+              samePageAttemptsRef.current = { pageId: '', count: 0 };
+              prevPageKeyRef.current = '';
+              prevHtmlRef.current = '';
+              haltPlayback('idle', '');
+              runStep({}, { remountFrame: true });
+            }}
           >
             <RotateCcw className="h-3.5 w-3.5" />{t('scenarios.sandbox.reset')}
           </Button>
@@ -537,12 +552,13 @@ export function ScenarioSandboxModal({
 
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
           <div className="relative flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
-            {isPending && !result ? <Skeleton className="h-[520px] w-full rounded-lg" /> : (
+            {!result && !isError ? <Skeleton className="h-[520px] w-full rounded-lg" /> : (
               <iframe
                 key={`${result?.page_id ?? 'empty'}-${frameNonce}`}
                 ref={iframeRef}
                 title="Scenario interactive sandbox"
                 sandbox="allow-scripts allow-forms"
+                referrerPolicy="no-referrer"
                 srcDoc={result?.html ?? ''}
                 onLoad={() => {
                   if (pendingFeedbackRef.current) postFeedback(pendingFeedbackRef.current);

@@ -42,6 +42,10 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
   const [rowErrors, setRowErrors] = useState<Array<{ line: number; email?: string; message: string }>>([]);
 
   const selectFile = (file: File | null) => { setCsvFile(file); setCommandId(file ? generateUUID() : ''); setResult(null); setRowErrors([]); };
+  const patchForm = (fn: (prev: typeof INITIAL_CSV) => typeof INITIAL_CSV) => {
+    setForm(fn);
+    if (csvFile) setCommandId(generateUUID());
+  };
   useEffect(() => { if (open) { setCsvFile(null); setCommandId(''); setForm(INITIAL_CSV); setResult(null); setRowErrors([]); } }, [open]);
 
   const csvRostersQuery = useQuery({
@@ -57,8 +61,8 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
     }),
     successMessage: res => t('audience.csv.importedToast', { created: res.created, updated: res.updated }),
     invalidate: [queryKeys.people.all, queryKeys.orgUnits.all, queryKeys.rosters.all],
-    onSuccess: res => { setResult(res); setRowErrors([]); },
-    onError: err => { if (err instanceof ApiError && err.rowErrors?.length) setRowErrors(err.rowErrors); },
+    onSuccess: res => { setResult(res); setRowErrors([]); setCommandId(generateUUID()); },
+    onError: err => { if (err instanceof ApiError && err.rowErrors?.length) setRowErrors(err.rowErrors); setCommandId(generateUUID()); },
   });
 
   const handleDownloadSampleCsv = () => {
@@ -107,23 +111,23 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
         <Field label={t('audience.csv.rosterLabel')} hint={t('audience.csv.rosterHint')}>
           <div className="space-y-2.5">
             <Segmented<'none' | 'new' | 'existing'>
-              size="sm" value={form.rosterMode} onChange={rosterMode => setForm(s => ({ ...s, rosterMode }))}
+              size="sm" value={form.rosterMode} onChange={rosterMode => patchForm(s => ({ ...s, rosterMode }))}
               options={[{ value: 'none', label: t('audience.csv.rosterModeNone') }, { value: 'new', label: t('audience.csv.rosterModeNew') }, { value: 'existing', label: t('audience.csv.rosterModeExisting') }]}
             />
-            {form.rosterMode === 'new' && <Input value={form.rosterName} onChange={e => setForm(s => ({ ...s, rosterName: e.target.value }))} placeholder={t('audience.csv.rosterPlaceholder')} />}
+            {form.rosterMode === 'new' && <Input value={form.rosterName} onChange={e => patchForm(s => ({ ...s, rosterName: e.target.value }))} placeholder={t('audience.csv.rosterPlaceholder')} />}
             {form.rosterMode === 'existing' && (
-              <Combobox value={form.rosterId} onValueChange={rosterId => setForm(s => ({ ...s, rosterId }))} searchPlaceholder={t('campaign.wizard.searchRoster')} placeholder={t('audience.csv.selectRoster')} options={toRosterOptions(csvRostersQuery.data?.data ?? [], t)} />
+              <Combobox value={form.rosterId} onValueChange={rosterId => patchForm(s => ({ ...s, rosterId }))} searchPlaceholder={t('campaign.wizard.searchRoster')} placeholder={t('audience.csv.selectRoster')} options={toRosterOptions(csvRostersQuery.data?.data ?? [], t)} />
             )}
           </div>
         </Field>
         <Field label={t('audience.csv.placementModeLabel')}>
           <Select
-            value={form.placementMode} onValueChange={v => setForm(s => ({ ...s, placementMode: v === 'add' ? 'add' : 'move' }))}
+            value={form.placementMode} onValueChange={v => patchForm(s => ({ ...s, placementMode: v === 'add' ? 'add' : 'move' }))}
             options={[{ value: 'move', label: t('audience.csv.placementMoveTitle'), description: t('audience.csv.placementMoveDesc') }, { value: 'add', label: t('audience.csv.placementAddTitle'), description: t('audience.csv.placementAddDesc') }]}
           />
         </Field>
         <Field label={t('audience.people.importNote')}>
-          <Input value={form.note} onChange={e => setForm(s => ({ ...s, note: e.target.value }))} placeholder={t('roster.detail.verNotePlaceholder')} />
+          <Input value={form.note} onChange={e => patchForm(s => ({ ...s, note: e.target.value }))} placeholder={t('roster.detail.verNotePlaceholder')} />
         </Field>
         {result && (
           <div className="space-y-2">

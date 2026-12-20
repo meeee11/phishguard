@@ -34,8 +34,9 @@ func scanSendLog(r rowScanner) (CampaignSendLog, error) {
 func (s *Store) ClaimTargetSend(ctx context.Context, targetID, jobID string) (bool, error) {
 	now := doctime.Now()
 	n, err := execAffected(ctx, s.cached(), `UPDATE campaign_targets SET send_status=?, claim_action=?, claim_at=?, claim_job_id=?, updated_at=?
-		WHERE id=? AND status='active' AND send_status=? AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id = campaign_targets.campaign_id AND c.status IN `+campaignSendableStatuses+`)`,
-		domaincampaign.SendClaimed, domaincampaign.ClaimSend, now, jobID, now, targetID, domaincampaign.SendPending)
+		WHERE id=? AND status='active' AND send_status=? AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id = campaign_targets.campaign_id AND c.status IN `+campaignSendableStatuses+`)
+		AND (? = '' OR NOT EXISTS (SELECT 1 FROM campaign_send_jobs j WHERE j.id = ? AND j.status != 'running'))`,
+		domaincampaign.SendClaimed, domaincampaign.ClaimSend, now, jobID, now, targetID, domaincampaign.SendPending, jobID, jobID)
 	return n == 1, wrapErr("claim target send", err)
 }
 

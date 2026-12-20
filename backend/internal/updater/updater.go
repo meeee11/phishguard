@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 	"fishtool/internal/logutil"
 	"fishtool/internal/systemstats"
 	"fishtool/internal/version"
+	"fishtool/pkg/safeweb"
 )
 
 const (
@@ -202,12 +204,14 @@ type Service struct {
 }
 
 func NewService(dataDir string) *Service {
+	client := safeweb.NewClient()
+	client.Timeout = onlineHTTPClient
 	return &Service{
 		dataDir:          strings.TrimSpace(dataDir),
 		startedAt:        time.Now().UTC(),
 		currentVersionFn: version.Get,
 		binaryProbe:      defaultBinaryProbe,
-		httpClient:       &http.Client{Timeout: onlineHTTPClient},
+		httpClient:       client,
 	}
 }
 
@@ -219,13 +223,13 @@ func (s *Service) SetDataDir(dir string) {
 	}
 }
 
-func (s *Service) SetExecutablePath(path string) {
+func (s *Service) setExecutablePath(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.exePathOverride = path
 }
 
-func (s *Service) SetVersionFunc(fn func() version.Info) {
+func (s *Service) setVersionFunc(fn func() version.Info) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if fn != nil {
@@ -251,7 +255,7 @@ func (s *Service) SetRestartCallback(fn RestartFn) {
 	s.onRestart = fn
 }
 
-func (s *Service) SetBinaryProbe(fn BinaryProbeFn) {
+func (s *Service) setBinaryProbe(fn BinaryProbeFn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if fn != nil {
@@ -259,7 +263,7 @@ func (s *Service) SetBinaryProbe(fn BinaryProbeFn) {
 	}
 }
 
-func (s *Service) SetHTTPClient(c *http.Client) {
+func (s *Service) setHTTPClient(c *http.Client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c != nil {
@@ -463,13 +467,16 @@ func CleanupStaleFiles() {
 		exe = real
 	}
 	dir := filepath.Dir(exe)
+	exeBase := filepath.Base(exe)
+	oldPrefix := exeBase + ".old"
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".fishtool-update-") && strings.HasSuffix(name, ".tmp") {
+		if (strings.HasPrefix(name, ".fishtool-update-") && strings.HasSuffix(name, ".tmp")) ||
+			name == oldPrefix || strings.HasPrefix(name, oldPrefix+".") {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
@@ -630,6 +637,11 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 	}
 
 	s.mu.Lock()
+	if s.applying {
+		s.mu.Unlock()
+		_ = os.Remove(stagedBinPath)
+		return StagedSummary{}, newErr(ErrCodeBusy, "an update is currently being applied")
+	}
 	if s.staged != nil {
 		_ = os.Remove(s.staged.stagedPath)
 	}
@@ -637,6 +649,16 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 	s.mu.Unlock()
 
 	return summary, nil
+}
+
+func (s *Service) HasStage(stageID string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cleanupExpiredStageLocked()
+	return s.staged != nil && s.staged.summary.StageID == strings.TrimSpace(stageID)
 }
 
 func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool, actor string) (ApplyResult, error) {
@@ -745,10 +767,11 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 	if u == "" {
 		return OnlineCheckResult{}, newErr(ErrCodeOnlineCheckFailed, "manifest_url is not configured")
 	}
-	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-		return OnlineCheckResult{}, newErr(ErrCodeOnlineCheckFailed, "manifest_url must start with http:// or https://")
+	parsedURL, err := url.Parse(u)
+	if err != nil || (parsedURL.Scheme != "https" && parsedURL.Scheme != "http") || parsedURL.Host == "" {
+		return OnlineCheckResult{}, newErr(ErrCodeOnlineCheckFailed, "manifest_url must be a valid http:// or https:// URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return OnlineCheckResult{}, newErr(ErrCodeOnlineCheckFailed, "%v", err)
 	}
@@ -767,7 +790,10 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 
 	sigValid := false
 	if len(pk) > 0 {
-		sigReq, serr := http.NewRequestWithContext(ctx, http.MethodGet, u+".sig", nil)
+		sigURL := *parsedURL
+		sigURL.Path += ".sig"
+		sigURL.RawPath = ""
+		sigReq, serr := http.NewRequestWithContext(ctx, http.MethodGet, sigURL.String(), nil)
 		if serr == nil {
 			if sigResp, derr := client.Do(sigReq); derr == nil {
 				defer sigResp.Body.Close()
@@ -997,6 +1023,12 @@ func validateManifest(m *Manifest) error {
 	m.Version = version.Normalize(m.Version)
 	if _, err := parseSemver(m.Version); err != nil {
 		return newErr(ErrCodeInvalidManifest, "invalid semver version %q", m.Version)
+	}
+	if strings.TrimSpace(m.MinVersion) != "" {
+		m.MinVersion = version.Normalize(m.MinVersion)
+		if _, err := parseSemver(m.MinVersion); err != nil {
+			return newErr(ErrCodeInvalidManifest, "invalid semver min_version %q", m.MinVersion)
+		}
 	}
 	m.OS = strings.ToLower(strings.TrimSpace(m.OS))
 	m.Arch = strings.ToLower(strings.TrimSpace(m.Arch))

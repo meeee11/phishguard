@@ -275,11 +275,15 @@ waitLoop:
 	stopSignals()
 	schedCancel()
 
-	closers := []graceful.Closer{graceful.CloserFunc(rw.Close), graceful.CloserFunc(s.Close), graceful.DBCloser(db)}
+	// graceful.Close runs closers in LIFO order: close broker/HTTP/server first,
+	// then flush & release SQLite cached prepared statements (s.Close) BEFORE closing db/readDB,
+	// and close the rotating log writer last.
+	closers := []graceful.Closer{graceful.CloserFunc(rw.Close), graceful.DBCloser(db)}
 	if readDB != nil {
 		closers = append(closers, graceful.DBCloser(readDB))
 	}
 	closers = append(closers,
+		graceful.CloserFunc(s.Close),
 		graceful.CloserFunc(func() error { server.Close(); return nil }),
 		graceful.HTTPServerCloser(httpServer),
 		graceful.CloserFunc(func() error { server.CloseBroker(); return nil }),

@@ -7,11 +7,11 @@ import { getErrorMessage } from '@/api/client';
 import { SMTP_POOL_STRATEGIES, type DNSRecordCheck, type SMTPAccountResponse, type SmtpPool, type SmtpPoolMemberRequest, type SmtpPoolRouteRequest } from '@/api/generated';
 import { checkSmtpAccountDns, createSmtpPool, listSmtpAccounts, testSmtpAccount, testSmtpPool, updateSmtpPool } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, Select, Textarea, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, NumberInput, Select, Textarea, type BadgeTone } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { IconBtn, ListSection, ProbeStateView } from './smtpUi';
-import { POOL_STRATEGY_KEY, parseIntMin, useGuardedProbe } from './smtpUtils';
+import { POOL_STRATEGY_KEY, useGuardedProbe } from './smtpUtils';
 
 type KeyedMember = SmtpPoolMemberRequest & { _key: number };
 type KeyedRoute = SmtpPoolRouteRequest & { _key: number };
@@ -147,9 +147,9 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
               <div className="col-span-2 sm:col-span-5">
                 <Combobox value={m.smtp_account_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchAccount')} onValueChange={v => setMembers(l => patchRow(l, m._key, { smtp_account_id: v }))} options={accountOptions.filter(o => o.value === m.smtp_account_id || !usedMemberIds.has(o.value))} />
               </div>
-              <Input type="number" min={0} value={m.priority} className={`col-span-1 h-8 text-xs sm:col-span-2 ${strategy !== 'failover' ? 'opacity-65' : 'border-brand/60'}`} placeholder={t('smtp.poolModal.colPriority')} title={t('smtp.poolModal.colPriority')} onChange={e => setMembers(l => patchRow(l, m._key, { priority: parseIntMin(e.target.value, 0) }))} />
-              <Input type="number" min={1} value={m.weight} className={`col-span-1 h-8 text-xs sm:col-span-2 ${strategy !== 'weighted' ? 'opacity-65' : 'border-brand/60'}`} placeholder={t('smtp.poolModal.colWeight')} title={t('smtp.poolModal.colWeight')} onChange={e => setMembers(l => patchRow(l, m._key, { weight: parseIntMin(e.target.value, 1) }))} />
-              <Input type="number" min={0} value={m.daily_cap} className="col-span-1 h-8 text-xs sm:col-span-2" placeholder={t('smtp.poolModal.colDailyCapShort')} title={t('smtp.poolModal.colDailyCap')} onChange={e => setMembers(l => patchRow(l, m._key, { daily_cap: parseIntMin(e.target.value, 0) }))} />
+              <NumberInput min={0} fallback={0} value={m.priority} className={`col-span-1 h-8 text-xs sm:col-span-2 ${strategy !== 'failover' ? 'opacity-65' : 'border-brand/60'}`} placeholder={t('smtp.poolModal.colPriority')} title={t('smtp.poolModal.colPriority')} onValueChange={priority => setMembers(l => patchRow(l, m._key, { priority }))} />
+              <NumberInput min={1} fallback={1} value={m.weight} className={`col-span-1 h-8 text-xs sm:col-span-2 ${strategy !== 'weighted' ? 'opacity-65' : 'border-brand/60'}`} placeholder={t('smtp.poolModal.colWeight')} title={t('smtp.poolModal.colWeight')} onValueChange={weight => setMembers(l => patchRow(l, m._key, { weight }))} />
+              <NumberInput min={0} fallback={0} value={m.daily_cap} className="col-span-1 h-8 text-xs sm:col-span-2" placeholder={t('smtp.poolModal.colDailyCapShort')} title={t('smtp.poolModal.colDailyCap')} onValueChange={daily_cap => setMembers(l => patchRow(l, m._key, { daily_cap }))} />
               <IconBtn size="icon" className="justify-self-end sm:col-span-1" label={t('common.delete')} onClick={() => setMembers(l => l.filter(it => it._key !== m._key))} icon={<X className="h-3.5 w-3.5" />} />
             </div>
           ))}

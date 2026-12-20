@@ -8,11 +8,6 @@ import { useT } from '@/i18n';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 
-export const parsePosInt = (raw: string, fallback: number) => {
-  const n = parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 1 ? n : fallback;
-};
-
 export function useSettingsUnsavedGuard(dirty: boolean) {
   const { t } = useT();
   useUnsavedChangesGuard({
@@ -35,14 +30,14 @@ export function useSyncedDraft<TData, TDraft>(
 ) {
   const [draft, setDraft] = useState<TDraft | null>(null);
   const [savedDraft, setSavedDraft] = useState<TDraft | null>(null);
-  const [syncedSig, setSyncedSig] = useState('');
+  const [syncedSig, setSyncedSig] = useState<string | null>(null);
   const serverDraft = useMemo(() => (data !== undefined ? toDraft(data) : null), [data, toDraft]);
-  const serverSig = useMemo(() => (serverDraft !== null ? signature(serverDraft) : ''), [serverDraft, signature]);
-  const draftSig = useMemo(() => (draft !== null ? signature(draft) : ''), [draft, signature]);
-  const dirty = Boolean(draft !== null && syncedSig && draftSig !== syncedSig);
+  const serverSig = useMemo(() => (serverDraft !== null ? signature(serverDraft) : null), [serverDraft, signature]);
+  const draftSig = useMemo(() => (draft !== null ? signature(draft) : null), [draft, signature]);
+  const dirty = Boolean(draft !== null && syncedSig !== null && draftSig !== syncedSig);
 
   useEffect(() => {
-    if (serverDraft === null || !serverSig || serverSig === syncedSig || (dirty && syncedSig !== '')) return;
+    if (serverDraft === null || serverSig === null || serverSig === syncedSig || (dirty && syncedSig !== null)) return;
     setSyncedSig(serverSig);
     setSavedDraft(serverDraft);
     setDraft(serverDraft);
@@ -85,6 +80,7 @@ export function useFormSaveShortcut(enabled: boolean, onSave: () => void) {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveRef.current();

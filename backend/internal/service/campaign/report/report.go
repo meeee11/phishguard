@@ -388,6 +388,14 @@ func (doc *document) channelSection() []report.Block {
 	var out []report.Block
 	if f.Clicked > 0 {
 		direct := max(0, f.Clicked-f.QRScanned)
+		if len(d.Stats) > 0 {
+			direct = 0
+			for _, st := range d.Stats {
+				if st.LinkClicked > st.QRScanned {
+					direct++
+				}
+			}
+		}
 		rows := []report.Bar{{Label: tr("report.channel_link"), Value: float64(direct), Total: float64(f.TargetTotal), Display: fraction(direct, f.TargetTotal), Tone: report.ToneWarning}}
 		if f.QRScanned > 0 {
 			rows = append(rows, report.Bar{Label: tr("report.channel_qr"), Value: float64(f.QRScanned), Total: float64(f.TargetTotal), Display: fraction(f.QRScanned, f.TargetTotal), Tone: report.ToneRisk, Hint: tr("report.channel_qr_hint")})

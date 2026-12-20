@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -583,6 +584,9 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 			return rollback(fmt.Errorf("archive evidence entry %s is not a regular file", f.Name))
 		}
 		rel := strings.TrimPrefix(f.Name, "files/evidence/")
+		if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return rollback(fmt.Errorf("archive path escapes evidence root: %s", f.Name))
+		}
 		// Expect <category>/<payload_id>/<filename> and enforce payload_id belongs to this campaign.
 		parts := strings.Split(rel, "/")
 		if len(parts) < 3 || !allowedPayloads[parts[1]] {

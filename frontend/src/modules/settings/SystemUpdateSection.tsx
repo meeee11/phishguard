@@ -15,7 +15,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Checkbox, Field, Input } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { formatBytes, formatDateTime } from '@/lib/format';
+import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
 import { useCopyFeedback, useSavedFeedback } from './settingsHooks';
 import { CopyButton, DisclosurePanel, MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
 
@@ -79,11 +79,16 @@ export function SystemUpdateSection() {
     ),
   );
 
+  const restartState = restarting?.state;
+  const restartPrevStartedAt = restarting?.prevStartedAt ?? '';
+  const restartToVersion = restarting?.result.to_version ?? '';
+
   // Poll backend after apply() returns 202 until the restarted binary comes back online.
   useEffect(() => {
-    if (!restarting || restarting.state !== 'waiting') return;
+    if (restartState !== 'waiting') return;
     let cancelled = false;
     const startedMs = Date.now();
+    let reloadTimer: number | null = null;
     const tickTimer = window.setInterval(() => {
       if (cancelled) return;
       const elapsed = Math.floor((Date.now() - startedMs) / 1000);
@@ -98,9 +103,9 @@ export function SystemUpdateSection() {
       void getSystemUpdateStatus()
         .then(next => {
           if (cancelled) return;
-          if (next.started_at !== restarting.prevStartedAt || next.current.version === restarting.result.to_version) {
+          if (next.started_at !== restartPrevStartedAt || next.current.version === restartToVersion) {
             setRestarting(prev => (prev ? { ...prev, state: 'online' } : null));
-            window.setTimeout(() => {
+            reloadTimer = window.setTimeout(() => {
               if (!cancelled) window.location.reload();
             }, 1500);
           }
@@ -112,8 +117,9 @@ export function SystemUpdateSection() {
       cancelled = true;
       window.clearInterval(tickTimer);
       window.clearInterval(pollTimer);
+      if (reloadTimer !== null) window.clearTimeout(reloadTimer);
     };
-  }, [restarting]);
+  }, [restartState, restartPrevStartedAt, restartToVersion]);
 
   const configMutation = useMutation({
     mutationFn: () => saveSystemUpdateConfig({
@@ -574,16 +580,19 @@ export function SystemUpdateSection() {
                     {t(onlineResult.signature_valid ? 'settings.update.onlineSigVerified' : 'settings.update.onlineSigUnverified')}
                   </Badge>
                 </div>
-                {onlineResult.download_url && (
-                  <a
-                    href={onlineResult.download_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline"
-                  >
-                    {t('settings.update.onlineDownloadLink')}<ExternalLink className="size-3" />
-                  </a>
-                )}
+                {(() => {
+                  const safeDownloadUrl = safeHttpUrl(onlineResult.download_url);
+                  return safeDownloadUrl ? (
+                    <a
+                      href={safeDownloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline"
+                    >
+                      {t('settings.update.onlineDownloadLink')}<ExternalLink className="size-3" />
+                    </a>
+                  ) : null;
+                })()}
               </div>
             )}
 
@@ -594,11 +603,11 @@ export function SystemUpdateSection() {
               <div className="space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-[11px] text-ink">
                   <code className="min-w-0 flex-1 break-all">{PACK_GEN_KEY_CMD}</code>
-                  <CopyButton label={t('common.copy')} copied={copiedKey === 'gen'} onClick={() => { void copy('gen', PACK_GEN_KEY_CMD); }} />
+                  <CopyButton label={t('common.copy')} copied={copiedKey === 'gen'} onClick={() => { void copy(PACK_GEN_KEY_CMD, t('common.copied'), 'gen'); }} />
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-[11px] text-ink">
                   <code className="min-w-0 flex-1 break-all">{PACK_BUILD_CMD}</code>
-                  <CopyButton label={t('common.copy')} copied={copiedKey === 'pack'} onClick={() => { void copy('pack', PACK_BUILD_CMD); }} />
+                  <CopyButton label={t('common.copy')} copied={copiedKey === 'pack'} onClick={() => { void copy(PACK_BUILD_CMD, t('common.copied'), 'pack'); }} />
                 </div>
               </div>
             </DisclosurePanel>

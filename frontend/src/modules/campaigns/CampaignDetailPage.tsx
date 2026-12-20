@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity, Archive, ArchiveRestore, BarChart3, Check, ChevronDown, Code2, Copy,
@@ -76,6 +76,13 @@ export function CampaignDetailPage() {
   const [saveKitOpen, setSaveKitOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<TargetStats | null>(null);
   const openReportPreview = () => setReport(r => ({ open: true, mode: 'pdf', img: 'loading', zoom: 100, nonce: r.nonce + 1 }));
+
+  useEffect(() => {
+    setReport({ open: false, mode: 'pdf', img: 'loading', zoom: 100, nonce: 0 });
+    setEditOpen(false);
+    setSaveKitOpen(false);
+    setInspectTarget(null);
+  }, [id]);
 
   const campaignQuery = useQuery({ queryKey: queryKeys.campaigns.detail(id), queryFn: () => getCampaign(id), enabled: Boolean(id) });
   const isTerminalStatus = campaignQuery.data?.status === 'completed' || campaignQuery.data?.status === 'cancelled';
@@ -322,14 +329,14 @@ export function CampaignDetailPage() {
               />
 
               <Suspense fallback={<div className="animate-delayed-reveal"><Skeleton className="h-64 w-full rounded-xl" /></div>}>
-                {effectiveTab === 'archive' && <CampaignArchivePanel campaign={campaign} />}
-                {effectiveTab === 'stats' && <CampaignStatsTab campaignId={id} funnel={funnelQuery.data} onSelectStage={st => updateParams('records', st)} />}
-                {effectiveTab === 'delivery' && <CampaignDeliveryTab campaign={campaign} funnel={funnelQuery.data} onOpenLogs={() => updateParams('logs')} />}
-                {effectiveTab === 'logs' && <CampaignLogsTab campaignId={id} />}
-                {effectiveTab === 'records' && <CampaignRecordsTab campaignId={id} onInspectTarget={setInspectTarget} />}
-                {effectiveTab === 'forms' && <CampaignFormsTab campaignId={id} />}
-                {effectiveTab === 'targets' && <CampaignTargetsTab campaignId={id} campaignStatus={campaign.status} isArchived={isArchived} funnel={funnelQuery.data} onInspectTarget={setInspectTarget} />}
-                {effectiveTab === 'distribution' && <CampaignDistributionTab campaignId={id} />}
+                {effectiveTab === 'archive' && <CampaignArchivePanel key={id} campaign={campaign} />}
+                {effectiveTab === 'stats' && <CampaignStatsTab key={id} campaignId={id} funnel={funnelQuery.data} onSelectStage={st => updateParams('records', st)} />}
+                {effectiveTab === 'delivery' && <CampaignDeliveryTab key={id} campaign={campaign} funnel={funnelQuery.data} onOpenLogs={() => updateParams('logs')} />}
+                {effectiveTab === 'logs' && <CampaignLogsTab key={id} campaignId={id} />}
+                {effectiveTab === 'records' && <CampaignRecordsTab key={id} campaignId={id} onInspectTarget={setInspectTarget} />}
+                {effectiveTab === 'forms' && <CampaignFormsTab key={id} campaignId={id} />}
+                {effectiveTab === 'targets' && <CampaignTargetsTab key={id} campaignId={id} campaignStatus={campaign.status} isArchived={isArchived} funnel={funnelQuery.data} onInspectTarget={setInspectTarget} />}
+                {effectiveTab === 'distribution' && <CampaignDistributionTab key={id} campaignId={id} />}
               </Suspense>
 
               <Suspense fallback={null}>

@@ -37,9 +37,9 @@ func TestPlaceholderIdempotentAndParseable(t *testing.T) {
 }
 
 func TestExtractHTMLPasswordInputNames(t *testing.T) {
-	html := `<form><input type="text" name="user"><input name="x_secret_9" type="password"><input type=PASSWORD name='f2'></form>`
+	html := `<form><input type="text" name="user"><input name="x_secret_9" type="password"><input type=PASSWORD name='f2'><input data-name="hint" type="password" name="real_pw"></form>`
 	got := ExtractHTMLPasswordInputNames(html)
-	if len(got) != 2 || got[0] != "x_secret_9" || got[1] != "f2" {
+	if len(got) != 3 || got[0] != "x_secret_9" || got[1] != "f2" || got[2] != "real_pw" {
 		t.Fatalf("ExtractHTMLPasswordInputNames = %v", got)
 	}
 }
@@ -66,6 +66,20 @@ func TestStructuredRedactionAcrossFormats(t *testing.T) {
 	ref := ScrubReferer("https://alice:topsecret@idp.example.com/cb?code=OAUTH99999&state=ok", opts, map[string]bool{})
 	if strings.Contains(ref, "topsecret") || strings.Contains(ref, "OAUTH99999") {
 		t.Fatalf("Referer leaked credential: %s", ref)
+	}
+	if !strings.Contains(ref, "code=%5BREDACTED%3Alen%3D10%5D") {
+		t.Fatalf("Referer double-redacted or corrupted placeholder: %s", ref)
+	}
+	// Malformed x-www-form-urlencoded body (invalid % escape) still redacts password via fallback.
+	badForm := RedactBody("user=alice&password=My%ZZSecret9&note=ok", "application/x-www-form-urlencoded", opts, map[string]bool{})
+	if strings.Contains(badForm, "My%ZZSecret9") || !strings.Contains(badForm, "[REDACTED:len=12]") {
+		t.Fatalf("malformed form body leaked secret: %s", badForm)
+	}
+	// Long secret (>512 bytes) in unstructured JSON still redacted.
+	longPw := strings.Repeat("S", 700)
+	longOut := RedactBody(`{"password":"`+longPw+`"`, "text/plain", opts, map[string]bool{})
+	if strings.Contains(longOut, "SSSSSSSS") || !strings.Contains(longOut, "[REDACTED:len=700]") {
+		t.Fatalf("long unstructured secret leaked: %s", longOut)
 	}
 }
 

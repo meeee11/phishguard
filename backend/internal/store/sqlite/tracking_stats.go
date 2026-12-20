@@ -153,7 +153,8 @@ func (s *Store) GetCampaignFunnels(ctx context.Context, campaignIDs []string) (m
 func (s *Store) GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error) {
 	countedState := string(domaincampaign.DrillCountedTargetState)
 	var f CampaignFunnel
-	if err := s.cachedQueryRow(ctx, `SELECT `+targetFunnelCountsSQL+` FROM campaign_targets INDEXED BY idx_campaign_targets_status_send WHERE status = ?`,
+	if err := s.cachedQueryRow(ctx, `SELECT `+targetFunnelCountsSQL+` FROM campaign_targets INDEXED BY idx_campaign_targets_status_send
+		WHERE status = ? AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id = campaign_targets.campaign_id AND c.archived_at = 0)`,
 		countedState).Scan(&f.TargetTotal, &f.Pending, &f.Sent, &f.Failed); err != nil {
 		return CampaignFunnel{}, wrapErr("get funnel target counts", err)
 	}

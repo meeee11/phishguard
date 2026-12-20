@@ -9,7 +9,6 @@ import { Alert, Badge, Button, Input, Skeleton, Switch, type BadgeTone } from '@
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime } from '@/lib/format';
-import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { useConfirmAction, useSettingsMutation } from './settingsHooks';
 import { QueryBody, DisclosurePanel, SettingsCard } from './settingsUi';
 
@@ -26,7 +25,7 @@ function serializeZones(list: GeoIPIntranetZone[]): string {
   return JSON.stringify(list.map(z => [z.cidr.trim(), z.label.trim()]));
 }
 
-export function GeoipCard() {
+export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const { t, locale } = useT();
   const qc = useQueryClient();
   const askConfirm = useConfirmAction();
@@ -80,12 +79,11 @@ export function GeoipCard() {
     },
     successToast: res => t('settings.sec.geoipZonesSavedToast', { count: res.zones.length }),
   });
-  useUnsavedChangesGuard({
-    dirty: zonesDirty && !saveZonesMutation.isPending,
-    title: t('common.unsavedTitle'),
-    description: t('common.unsavedDesc'),
-    confirmLabel: t('common.discard'),
-  });
+  const effectiveDirty = zonesDirty && !saveZonesMutation.isPending;
+  useEffect(() => {
+    onDirtyChange?.(effectiveDirty);
+    return () => { onDirtyChange?.(false); };
+  }, [effectiveDirty, onDirtyChange]);
   const lookupMutation = useSettingsMutation({ mutationFn: (ip: string) => lookupGeoip(ip), onSuccess: setLookupResult });
 
   const activePresetMeta = status?.presets.find(p => p.id === selectedPreset) ?? status?.presets[0];

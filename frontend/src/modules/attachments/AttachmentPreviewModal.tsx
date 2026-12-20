@@ -39,8 +39,8 @@ export function AttachmentPreviewModal({
   item, typeBadgeLabel, onClose, onDownloadStatic,
 }: AttachmentPreviewModalProps) {
   const { t } = useT();
-  const [sampleName, setSampleName] = useState('张明');
-  const [sampleOrg, setSampleOrg] = useState('示例科技集团');
+  const [sampleName, setSampleName] = useState(() => t('attachments.preview.defaultSampleName'));
+  const [sampleOrg, setSampleOrg] = useState(() => t('attachments.preview.defaultSampleOrg'));
   const [downloadingSample, setDownloadingSample] = useState(false);
   const [preview, setPreview] = useState<{
     url: string | null; text: string | null; loading: boolean; error: string | null;

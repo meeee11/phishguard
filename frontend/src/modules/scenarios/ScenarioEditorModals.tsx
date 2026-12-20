@@ -12,10 +12,11 @@ import {
   type Scenario, type ScenarioPage,
 } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Checkbox, EmptyState, Field, Input, Modal, Select, Textarea, useConfirm } from '@/design-system';
+import { Badge, Button, Checkbox, EmptyState, Field, Input, Modal, NumberInput, Select, Textarea, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { ConditionBuilder } from './ConditionBuilder';
 import {
   ACTION_KEY, FEEDBACK_MODE_KEY, PAGE_TYPE_KEY, PIPELINE_STEP_KEY, PIPELINE_STEP_TYPES, TRIGGER_KEY,
@@ -75,15 +76,15 @@ export function AddPageModal({
     mutationFn: () => {
       const safeTitle = escapeHtmlText(form.title.trim());
       const defaultBody = form.pageType === 'form'
-        ? `<p class="lead">您好 {{.target.DisplayName}}，请核对并提交以下内部演练信息。</p>
+        ? `<p class="lead">${escapeHtmlText(t('scenarios.editor.defaultFormLead'))}</p>
       <form method="POST">
         <div class="field">
-          <label for="f-email">工作邮箱</label>
+          <label for="f-email">${escapeHtmlText(t('scenarios.editor.defaultEmailLabel'))}</label>
           <input id="f-email" name="email" type="email" value="{{.target.Email}}" placeholder="${escapeHtmlText(t('scenarios.editor.defaultInputPlaceholder'))}" required />
         </div>
         <div class="field">
-          <label for="f-code">核验确认码</label>
-          <input id="f-code" name="confirm_code" type="text" placeholder="请输入核验确认码" required />
+          <label for="f-code">${escapeHtmlText(t('scenarios.editor.defaultCodeLabel'))}</label>
+          <input id="f-code" name="confirm_code" type="text" placeholder="${escapeHtmlText(t('scenarios.editor.defaultCodePlaceholder'))}" required />
         </div>
         <div data-flow-error class="err" role="alert"></div>
         <button type="submit" class="btn">${escapeHtmlText(t('scenarios.editor.defaultSubmitLabel'))}</button>
@@ -91,12 +92,12 @@ export function AddPageModal({
         : form.pageType === 'delay'
           ? `<div style="text-align:center;padding:8px 0">
         <div class="spinner"></div>
-        <p class="lead" style="margin:0">页面将在 <strong data-flow-countdown>5</strong> 秒后自动跳转…</p>
+        <p class="lead" style="margin:0">${t('scenarios.editor.defaultDelayLead')}</p>
       </div>`
-          : `<p class="lead">您好 {{.target.DisplayName}}，请阅读下方内部安全演练说明后继续。</p>
-      <button type="button" class="btn" data-flow-action="confirm">确认并继续</button>`;
+          : `<p class="lead">${escapeHtmlText(t('scenarios.editor.defaultStaticLead'))}</p>
+      <button type="button" class="btn" data-flow-action="confirm">${escapeHtmlText(t('scenarios.editor.defaultConfirmLabel'))}</button>`;
       const defaultHtml = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${locale === 'en-US' ? 'en' : 'zh-CN'}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -343,7 +344,7 @@ export function TransitionEditorModal({
             </div>
             {draft.trigger_type === 'auto_timer' && (
               <Field label={t('scenarios.editor.timerSeconds')} error={errs.errors.trigger_config} className="max-w-xs">
-                <Input type="number" min={1} max={3600} value={draft.seconds} hasError={Boolean(errs.errors.trigger_config)} onChange={e => patchDraft({ seconds: Math.max(1, parseInt(e.target.value, 10) || 1) }, 'trigger_config')} />
+                <NumberInput min={1} max={3600} fallback={1} value={draft.seconds} hasError={Boolean(errs.errors.trigger_config)} onValueChange={seconds => patchDraft({ seconds }, 'trigger_config')} />
               </Field>
             )}
             {isPageTargetAction(draft.action_type) && (
@@ -390,7 +391,7 @@ export function TransitionEditorModal({
                             <div className="grid gap-2 sm:grid-cols-4">
                               <Select size="sm" value={step.method || 'POST'} onValueChange={v => updateStep(idx, { method: v })} options={[{ value: 'POST', label: 'POST' }, { value: 'GET', label: 'GET' }]} />
                               <Input value={step.url} onChange={e => updateStep(idx, { url: e.target.value })} placeholder="https://decision.internal/check" className="h-8 font-mono text-xs sm:col-span-2" />
-                              <Input type="number" min={100} max={3000} value={step.timeout_ms} onChange={e => updateStep(idx, { timeout_ms: parseInt(e.target.value, 10) || 2000 })} className="h-8 font-mono text-xs" />
+                              <NumberInput min={100} max={3000} fallback={2000} value={step.timeout_ms} onValueChange={timeout_ms => updateStep(idx, { timeout_ms })} className="h-8 font-mono text-xs" />
                             </div>
                             <Input value={step.field_map_json} onChange={e => updateStep(idx, { field_map_json: e.target.value })} placeholder={t('scenarios.pipeline.fieldMap')} className="h-8 font-mono text-xs" />
                             <Input value={step.extract_json} onChange={e => updateStep(idx, { extract_json: e.target.value })} placeholder={t('scenarios.pipeline.extractMap')} className="h-8 font-mono text-xs" />
@@ -426,11 +427,11 @@ export function TransitionEditorModal({
           <CollapsibleSection open={advancedOpen} onToggle={() => setAdvancedOpen(v => !v)} icon={<SlidersHorizontal className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />} title={t('scenarios.trans.advancedTitle')} badge={advancedCount > 0 ? <Badge size="sm" tone="info">{t('scenarios.trans.advancedCountBadge', { count: advancedCount })}</Badge> : undefined} hint={t('scenarios.trans.advancedHint')}>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t('scenarios.editor.priorityLabel')} hint={t('scenarios.editor.priorityHint')} error={errs.errors.priority}>
-                <Input type="number" value={draft.priority} hasError={Boolean(errs.errors.priority)} onChange={e => patchDraft({ priority: parseInt(e.target.value, 10) || 0 }, 'priority')} />
+                <NumberInput fallback={0} value={draft.priority} hasError={Boolean(errs.errors.priority)} onValueChange={priority => patchDraft({ priority }, 'priority')} />
               </Field>
               {(isPageTargetAction(draft.action_type) || draft.action_type === 'redirect' || draft.action_type === 'alert' || draft.action_type === 'feedback') && (
                 <Field label={t('scenarios.feedback.delayMs')}>
-                  <Input type="number" min={0} max={5000} value={draft.delay_ms} onChange={e => patchDraft({ delay_ms: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+                  <NumberInput min={0} max={5000} fallback={0} value={draft.delay_ms} onValueChange={delay_ms => patchDraft({ delay_ms })} />
                 </Field>
               )}
             </div>
@@ -499,7 +500,7 @@ export function ScenarioPreviewModal({
         </div>
         <div className="flex justify-center overflow-auto overscroll-contain rounded-lg border border-border bg-surface-muted/40 p-3">
           {previewDoc ? (
-            <iframe title="scenario-preview" sandbox="" srcDoc={previewDoc} className={cn('h-[520px] rounded-lg border border-border bg-surface shadow-sm', viewport === 'mobile' ? 'w-[375px]' : 'w-full')} />
+            <iframe title="scenario-preview" sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + previewDoc} className={cn('h-[520px] rounded-lg border border-border bg-surface shadow-sm', viewport === 'mobile' ? 'w-[375px]' : 'w-full')} />
           ) : (
             <div className="py-16"><EmptyState title={t('scenarios.editor.previewEmptyHtml')} /></div>
           )}

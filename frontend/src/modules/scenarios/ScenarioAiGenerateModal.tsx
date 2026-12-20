@@ -16,6 +16,7 @@ import {
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { ACTION_KEY, PAGE_TYPE_KEY, TRIGGER_KEY, composeScenarioPreviewHtml, labelOf } from './scenarioFlowUtils';
 import { AiStylePresetPicker } from './AiStylePresetPicker';
 import { ViewportSegmented } from './scenarioUi';
@@ -362,7 +363,8 @@ export function ScenarioAiGenerateModal({
                 <iframe
                   title={`AI Scenario Page Preview - ${activePage.path}`}
                   sandbox=""
-                  srcDoc={previewHtml}
+                  referrerPolicy="no-referrer"
+                  srcDoc={PREVIEW_CSP_POLICY + previewHtml}
                   className={cn(
                     'h-[380px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200',
                     previewViewport === 'mobile' ? 'max-w-[390px]' : '',

@@ -106,29 +106,51 @@ func (s *Store) ListRecentHitEvents(ctx context.Context, campaignIDs []string, p
 		return result, nil
 	}
 	const hitTypes = `('form_submitted','file_downloaded','payload_executed','link_clicked','qr_scanned','email_opened')`
-	for _, cid := range campaignIDs {
+	scanHit := func(r rowScanner) (domaindashboard.LiveHitEvent, error) {
+		var ev domaindashboard.LiveHitEvent
+		var orgPath string
+		if err := r.Scan(&ev.ID, &ev.CampaignID, &ev.EventType, &ev.TargetEmail, &ev.TargetName, &orgPath, &ev.CreatedAt); err != nil {
+			return ev, err
+		}
+		comp, dept := splitOrgPath(orgPath)
+		if dept != "" {
+			ev.Department = dept
+		} else {
+			ev.Department = comp
+		}
+		return ev, nil
+	}
+	if len(campaignIDs) == 1 {
 		rows, err := queryAllCached(ctx, s, `SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, ''), COALESCE(t.display_name, ''), COALESCE(t.org_path_snapshot, ''), e.created_at
 			FROM campaign_events e
 			LEFT JOIN campaign_targets t ON t.id = e.target_id
 			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.event_type IN `+hitTypes+` AND (t.id IS NULL OR t.status != 'removed')
-			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{cid, perCampaign}, func(r rowScanner) (domaindashboard.LiveHitEvent, error) {
-			var ev domaindashboard.LiveHitEvent
-			var orgPath string
-			if err := r.Scan(&ev.ID, &ev.CampaignID, &ev.EventType, &ev.TargetEmail, &ev.TargetName, &orgPath, &ev.CreatedAt); err != nil {
-				return ev, err
-			}
-			comp, dept := splitOrgPath(orgPath)
-			if dept != "" {
-				ev.Department = dept
-			} else {
-				ev.Department = comp
-			}
-			return ev, nil
-		})
+			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{campaignIDs[0], perCampaign}, scanHit)
 		if err != nil {
 			return nil, wrapErr("list recent hit events", err)
 		}
-		result[cid] = rows
+		result[campaignIDs[0]] = rows
+		return result, nil
+	}
+	args := append(toAnySlice(campaignIDs), perCampaign)
+	q := `WITH ranked AS (
+			SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, '') AS email, COALESCE(t.display_name, '') AS name,
+				COALESCE(t.org_path_snapshot, '') AS org_path, e.created_at,
+				ROW_NUMBER() OVER (PARTITION BY e.campaign_id ORDER BY e.created_at DESC, e.rowid DESC) AS rn
+			FROM campaign_events e
+			LEFT JOIN campaign_targets t ON t.id = e.target_id
+			WHERE e.campaign_id IN (` + placeholders(len(campaignIDs)) + `) AND e.scanner_suspected = 0 AND e.event_type IN ` + hitTypes + ` AND (t.id IS NULL OR t.status != 'removed')
+		)
+		SELECT id, campaign_id, event_type, email, name, org_path, created_at FROM ranked WHERE rn <= ? ORDER BY campaign_id, rn`
+	if err := forEachRow(ctx, s.reader(ctx), q, args, func(r rowScanner) error {
+		ev, err := scanHit(r)
+		if err != nil {
+			return err
+		}
+		result[ev.CampaignID] = append(result[ev.CampaignID], ev)
+		return nil
+	}); err != nil {
+		return nil, wrapErr("list recent hit events", err)
 	}
 	return result, nil
 }
@@ -147,6 +169,8 @@ func roundRatePct(num, den int) float64 {
 func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, topN int) ([]domaindashboard.RiskOrgUnit, error) {
 	if recentCampaignLimit <= 0 {
 		recentCampaignLimit = 12
+	} else if recentCampaignLimit > 50 {
+		recentCampaignLimit = 50
 	}
 	if topN <= 0 {
 		topN = 3
@@ -192,7 +216,7 @@ func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, top
 		snaps   []string
 		needOrg bool
 	)
-	if err := forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), q, args, func(r rowScanner) error {
 		var row domaindashboard.RiskOrgUnit
 		var snap string
 		if err := r.Scan(&row.OrgUnitID, &snap, &row.Campaigns, &row.Sent, &row.Clicked, &row.Submitted); err != nil {

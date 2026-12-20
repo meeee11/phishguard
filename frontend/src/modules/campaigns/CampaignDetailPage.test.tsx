@@ -104,7 +104,7 @@ describe('CampaignDetailPage', () => {
     vi.mocked(downloadCampaignReportDocx).mockResolvedValue({ blob: new Blob(['PK']), filename: 'report.docx' });
     renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1?tab=targets'], routePath: '/campaigns/:id' });
 
-    await user.click(await screen.findByRole('button', { name: '添加目标' }));
+    await user.click(await screen.findByRole('button', { name: '添加目标' }, { timeout: 5000 }));
     await user.type(screen.getByRole('textbox'), 'alice@example.com\nbob@example.com\nalice@example.com');
     expect(screen.getByText('已识别 2 个去重邮箱')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '取消' }));

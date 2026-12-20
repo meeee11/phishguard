@@ -145,9 +145,6 @@ func renderICS(attID, filename string, spec domainatt.ICSInviteSpec, vars Render
 	add("SEQUENCE:0")
 	add("TRANSP:OPAQUE")
 	rem := spec.ReminderMin
-	if rem == 0 && strings.TrimSpace(spec.StartTime) == "" {
-		rem = 15
-	}
 	if rem > 0 {
 		add("BEGIN:VALARM")
 		add("ACTION:DISPLAY")

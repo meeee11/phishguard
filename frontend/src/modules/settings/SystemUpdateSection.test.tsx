@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SystemUpdateStaged, SystemUpdateStatus } from '@/api/system';
 import { renderWithProviders } from '@/test/renderWithProviders';
 import { SystemUpdateSection } from './SystemUpdateSection';
@@ -72,6 +72,10 @@ describe('SystemUpdateSection', () => {
     mockApi.getSystemUpdateStatus.mockResolvedValue(baseStatus);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('displays build overview, checks online manifest, and lists automatic backups', async () => {
     mockApi.checkSystemUpdateOnline.mockResolvedValue({
       current_version: 'v2.16.0',
@@ -133,5 +137,64 @@ describe('SystemUpdateSection', () => {
 
     expect(await screen.findByText('新版本已就位，正在平滑重启服务…')).toBeInTheDocument();
     expect(screen.getByText(/pre-update-v2\.16\.0-20261220-020500\.db/)).toBeInTheDocument();
+  });
+
+  it('polls update status across 1s elapsed ticks without starvation and blocks unsafe download URLs', async () => {
+    mockApi.checkSystemUpdateOnline.mockResolvedValue({
+      current_version: 'v2.16.0',
+      latest_version: 'v2.17.0',
+      update_available: true,
+      version_relation: 'upgrade',
+      signature_valid: true,
+      manifest: stagedSample.manifest,
+      download_url: 'javascript:alert(1)',
+      checked_at: '2026-12-20T02:05:00Z',
+    });
+
+    const { unmount } = renderWithProviders(<SystemUpdateSection />);
+    expect(await screen.findByText('v2.16.0')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '检查在线更新' }));
+    expect(await screen.findByText('发现新版本 v2.17.0（当前 v2.16.0）')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /下载离线更新包/ })).not.toBeInTheDocument();
+    unmount();
+
+    // Verify restart polling fires across elapsed-second ticks and transitions to recovered.
+    mockApi.getSystemUpdateStatus
+      .mockResolvedValueOnce({ ...baseStatus, staged: stagedSample })
+      .mockRejectedValueOnce(new Error('restarting'))
+      .mockResolvedValueOnce({
+        ...baseStatus,
+        current: { ...baseStatus.current, version: 'v2.17.0' },
+        started_at: '2026-12-20T02:06:00Z',
+      });
+    mockApi.applySystemUpdate.mockResolvedValue({
+      accepted: true,
+      from_version: 'v2.16.0',
+      to_version: 'v2.17.0',
+      backup_file: 'pre-update-v2.16.0.db',
+      restarting: true,
+      record: { from_version: 'v2.16.0', to_version: 'v2.17.0', applied_at: '2026-12-20T02:05:00Z' },
+    });
+
+    renderWithProviders(<SystemUpdateSection />);
+    expect(await screen.findByText('v2.17.0')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('输入当前登录密码以授权替换程序'), {
+      target: { value: 'super-secret-pass' },
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    fireEvent.click(screen.getByRole('button', { name: '自动备份并立即升级' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('新版本已就位，正在平滑重启服务…')).toBeInTheDocument();
+
+    // Advance 3.5s (spanning three 1s elapsed ticks and two 1.5s poll intervals)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500);
+    });
+    expect(mockApi.getSystemUpdateStatus.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText(/已成功升级至 v2\.17\.0/)).toBeInTheDocument();
   });
 });

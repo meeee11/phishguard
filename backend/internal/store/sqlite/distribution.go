@@ -146,8 +146,33 @@ func markTargetsDeliveredExternallyInCampaign(ctx context.Context, exec sqlExecu
 	}
 	now := doctime.Now()
 	return chunkStrings(targetIDs, addTargetsBatchSize, func(chunk []string) error {
-		return execOp(ctx, exec, "mark targets delivered externally",
-			`UPDATE campaign_targets SET send_status='sent', send_error='', first_sent_at=COALESCE(first_sent_at, ?), last_sent_at=?, updated_at=? WHERE status='active' AND send_status != 'claimed' AND campaign_id=? AND id IN (`+placeholders(len(chunk))+`)`,
-			append([]any{now, now, now, campaignID}, toAnySlice(chunk)...)...)
+		ph := placeholders(len(chunk))
+		qArgs := append([]any{campaignID}, toAnySlice(chunk)...)
+		newlySent, err := queryAll(ctx, exec,
+			`SELECT id FROM campaign_targets WHERE status='active' AND send_status NOT IN ('sent','claimed') AND campaign_id=? AND id IN (`+ph+`)`,
+			qArgs, func(r rowScanner) (string, error) {
+				var id string
+				return id, r.Scan(&id)
+			})
+		if err != nil {
+			return wrapErr("list externally delivered targets", err)
+		}
+		if err := execOp(ctx, exec, "mark targets delivered externally",
+			`UPDATE campaign_targets SET send_status='sent', send_error='', first_sent_at=COALESCE(first_sent_at, ?), last_sent_at=?, updated_at=? WHERE status='active' AND send_status != 'claimed' AND campaign_id=? AND id IN (`+ph+`)`,
+			append([]any{now, now, now, campaignID}, toAnySlice(chunk)...)...); err != nil {
+			return err
+		}
+		for _, tid := range newlySent {
+			evID, err := secret.Token(128)
+			if err != nil {
+				return err
+			}
+			if err := execOp(ctx, exec, "record external email_sent event",
+				`INSERT INTO campaign_events (id, campaign_id, target_id, event_type, metadata_json, created_at) VALUES (?,?,?,'email_sent','{"channel":"external"}',?)`,
+				evID, campaignID, tid, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }

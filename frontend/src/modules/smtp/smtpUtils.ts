@@ -14,11 +14,6 @@ export const POOL_STRATEGY_KEY: Record<string, TranslationKey> = {
   weighted: 'smtp.strategy.weighted',
 };
 
-export const parseIntMin = (raw: string, min: number): number => {
-  const n = Number.parseInt(raw, 10);
-  return Number.isNaN(n) ? min : Math.max(min, n);
-};
-
 export const parsePort = (raw: string): number => {
   const p = Number.parseInt(raw, 10);
   return Number.isInteger(p) ? p : 0;

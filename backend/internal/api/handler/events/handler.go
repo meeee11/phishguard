@@ -83,7 +83,13 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.activeStreams.Add(-1)
 
-	streamCtx, cancelStream := context.WithCancel(r.Context())
+	var streamCtx context.Context
+	var cancelStream context.CancelFunc
+	if exp, ok := shared.SessionExpiryFromContext(r.Context()); ok {
+		streamCtx, cancelStream = context.WithDeadline(r.Context(), exp)
+	} else {
+		streamCtx, cancelStream = context.WithCancel(r.Context())
+	}
 	defer cancelStream()
 	var uid, tokHash string
 	if actor, ok := shared.ActorFromContext(r.Context()); ok {

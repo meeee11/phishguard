@@ -57,6 +57,7 @@ type Handler struct {
 	audit                             shared.AuditFn
 	applyACME                         func(bool, string)
 	applyNotification                 func(bool)
+	applyConnectivity                 func(bool)
 	applyMinGW                        func(string, string)
 	applyRetention                    func(dto.RetentionPolicy)
 	runRetention                      func(context.Context) dto.RetentionRunResult
@@ -66,7 +67,7 @@ type Handler struct {
 	secret                            *shared.SecretService
 	geoip                             *geoip.Service
 	updater                           *updater.Service
-	verifyPassword                    func(r *http.Request, password string) (string, bool)
+	verifyPassword                    func(r *http.Request, password string) (string, error)
 	vhostPorts                        VhostPortRunner
 	adminListenAddr                   string
 }
@@ -77,6 +78,7 @@ func (h *Handler) SetSecretService(s *shared.SecretService)       { h.secret = s
 func (h *Handler) SetGeoIP(g *geoip.Service)                      { h.geoip = g }
 func (h *Handler) SetApplyACME(fn func(bool, string))             { h.applyACME = fn }
 func (h *Handler) SetApplyNotification(fn func(bool))             { h.applyNotification = fn }
+func (h *Handler) SetApplyConnectivity(fn func(bool))             { h.applyConnectivity = fn }
 func (h *Handler) SetApplyMinGW(fn func(string, string))          { h.applyMinGW = fn }
 func (h *Handler) SetMaintenanceStore(st store.Store)             { h.maintenance = st }
 func (h *Handler) SetBounceStore(st store.BounceStore)            { h.bounces = st }
@@ -295,7 +297,7 @@ func (h *Handler) HandleLLM(w http.ResponseWriter, r *http.Request) {
 	h.serveBoolFlag(w, r, "llm", "allow_private_endpoints", "settings.llm_load_failed", "settings.llm_save_failed", nil)
 }
 func (h *Handler) HandleConnectivity(w http.ResponseWriter, r *http.Request) {
-	h.serveBoolFlag(w, r, "connectivity", "allow_private_targets", "settings.connectivity_load_failed", "settings.connectivity_save_failed", nil)
+	h.serveBoolFlag(w, r, "connectivity", "allow_private_targets", "settings.connectivity_load_failed", "settings.connectivity_save_failed", h.applyConnectivity)
 }
 func (h *Handler) HandleMinGW(w http.ResponseWriter, r *http.Request) {
 	serveSetting(h, w, r, settingSpec[mingwSettings]{
@@ -449,9 +451,13 @@ func (h *Handler) mergeWebhookChannel(existing notification.StoredWebhookChannel
 	if !supportsSecret || upd.ClearSecret {
 		return next
 	}
+	urlChanged := u != strings.TrimSpace(existing.URL)
 	switch {
 	case sec != "":
 		next.SecretEnc = h.sealSecret(sec)
+	case urlChanged:
+		// Never carry over a stored write-only secret to a different webhook endpoint URL.
+		next.SecretEnc = ""
 	case strings.TrimSpace(existing.SecretEnc) != "":
 		next.SecretEnc = strings.TrimSpace(existing.SecretEnc)
 	case strings.TrimSpace(existing.Secret) != "":

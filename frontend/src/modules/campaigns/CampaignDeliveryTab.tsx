@@ -129,6 +129,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
     },
     onSuccess: updated => {
       fieldErrs.clearAll();
+      setCfg(formFromCampaign(updated));
       setSyncedSig(configSig(updated));
       toast.success(t('common.saved'));
       void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(campaign.id) });
@@ -142,11 +143,11 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
 
   const sendMutation = useCampaignAction(() => sendCampaignEmails(campaign.id, generateUUID()), {
     toastMsg: r => t('campaign.delivery.queuedToast', { count: r.queued }),
-    invalidate: [['campaigns', campaign.id], ['campaigns', campaign.id, 'jobs'], ['campaigns', campaign.id, 'logs']],
+    invalidate: [['campaigns', campaign.id], ['campaigns', campaign.id, 'jobs'], ['campaigns', campaign.id, 'logs'], queryKeys.campaigns.listAll, queryKeys.dashboard.all],
   });
   const retryMutation = useCampaignAction(() => retryFailedTargets(campaign.id), {
     toastMsg: r => t('campaign.delivery.retriedToast', { count: r.retried }),
-    invalidate: [['campaigns', campaign.id], ['campaigns', campaign.id, 'logs']],
+    invalidate: [['campaigns', campaign.id], ['campaigns', campaign.id, 'jobs'], ['campaigns', campaign.id, 'logs'], queryKeys.campaigns.listAll, queryKeys.dashboard.all],
   });
 
   const precheck = precheckQuery.data;
@@ -161,6 +162,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
   useEffect(() => {
     if (isTerminal || !isConfigDirty || saveMutation.isPending) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveMutation.mutate();

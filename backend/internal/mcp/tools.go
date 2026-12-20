@@ -487,7 +487,7 @@ func registerTools() []Tool {
 		ep("exetools_default_template", "GET /api/exetools/default-template", "The seeded default C++ template (starting point for custom templates)."),
 		epBody[dto.GenerateCodeRequest]("exetools_generate_code", "POST /api/exetools/generate-code", "Generate C++ template source from a natural-language prompt via the configured LLM (no compile; consumes LLM tokens and writes an audit record).", "Prompt and optional config_id/model.", fBodyReq),
 		ep("exetools_mingw_check", "GET /api/exetools/mingw-check", "Check MinGW cross-compiler availability (both architectures)."),
-		epR("exetools_check_connectivity", "POST /api/exetools/check-connectivity", "Probe a listener's reachability from this host.", rs("host", "Host to probe."), ri("port", "Port to probe.")),
+		ep("exetools_check_connectivity", "POST /api/exetools/check-connectivity", "Probe a listener's reachability from this host.", rs("host", "Host to probe."), ri("port", "Port to probe.")),
 		ep("exetools_postprocess_steps", "GET /api/exetools/post-process-steps", "Catalog of available build post-processing steps."),
 		ep("exetools_postprocess_profiles_list", "GET /api/exetools/post-process-profiles", "List saved post-processing profiles."),
 		ep("exetools_postprocess_profile_get", "GET /api/exetools/post-process-profiles/{profile_id}", "Get one post-processing profile."),
@@ -503,8 +503,8 @@ func registerTools() []Tool {
 		epBody[dto.CreateLLMConfigRequest]("llm_configs_create", "POST /api/llm-configs", "Register an OpenAI/Anthropic-compatible LLM endpoint.", "Endpoint incl. API key.", fBodyReq),
 		epBody[dto.UpdateLLMConfigRequest]("llm_configs_update", "PUT /api/llm-configs/{config_id}", "Update an LLM endpoint; api_key blank/absent keeps the stored key.", "Fields to change.", 0),
 		epD("llm_configs_delete", "DELETE /api/llm-configs/{config_id}", "Delete an LLM endpoint configuration."),
-		epBody[dto.TestLLMRequest]("llm_configs_probe", "POST /api/llm/test", "Statelessly probe an unsaved (or saved via config_id) LLM endpoint connection without persisting changes.", "Endpoint credentials/config_id and model to test.", fBodyReq|fReadSafe),
-		epBody[dto.FetchLLMModelsRequest]("llm_models_probe", "POST /api/llm-configs/models", "Fetch the model list for a specific saved config_id or unsaved LLM endpoint.", "Endpoint parameters or config_id.", fBodyReq|fReadSafe),
+		epBody[dto.TestLLMRequest]("llm_configs_probe", "POST /api/llm/test", "Statelessly probe an unsaved (or saved via config_id) LLM endpoint connection without persisting changes.", "Endpoint credentials/config_id and model to test.", fBodyReq),
+		epBody[dto.FetchLLMModelsRequest]("llm_models_probe", "POST /api/llm-configs/models", "Fetch the model list for a specific saved config_id or unsaved LLM endpoint.", "Endpoint parameters or config_id.", fBodyReq),
 		epBody[dto.GenerateLLMRequest]("llm_generate", "POST /api/llm/generate", "One-shot LLM text generation (e.g. drafting a training email template for review).", "Prompt and parameters.", fBodyReq),
 	)
 	return tools

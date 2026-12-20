@@ -14,7 +14,7 @@ vi.mock('@/api/system', () => ({
 }));
 vi.mock('@/api/exetools', () => ({ checkMingw: vi.fn() }));
 import { checkMingw } from '@/api/exetools';
-import { getAccessGuard, getAcmeSettings, getConnectivityPolicySettings, getGeoipStatus, getMingwSettings, getTrustedProxies, getVhostPorts, updateAccessGuard, updateConnectivityPolicySettings } from '@/api/system';
+import { getAccessGuard, getAcmeSettings, getConnectivityPolicySettings, getGeoipStatus, getMingwSettings, getTrustedProxies, getVhostPorts, updateAccessGuard, updateConnectivityPolicySettings, updateTrustedProxies } from '@/api/system';
 
 describe('Security, Network & SettingsPage smoke', () => {
   beforeEach(() => {
@@ -29,6 +29,7 @@ describe('Security, Network & SettingsPage smoke', () => {
     });
     vi.mocked(updateAccessGuard).mockImplementation(cfg => Promise.resolve(cfg));
     vi.mocked(getTrustedProxies).mockResolvedValue({ spec: '' });
+    vi.mocked(updateTrustedProxies).mockImplementation(spec => Promise.resolve({ spec }));
     vi.mocked(getVhostPorts).mockResolvedValue({ http_port: 80, tls_port: 443 });
     vi.mocked(getConnectivityPolicySettings).mockResolvedValue({ allow_private_targets: true });
     vi.mocked(updateConnectivityPolicySettings).mockImplementation(allow => Promise.resolve({ allow_private_targets: allow }));
@@ -60,5 +61,17 @@ describe('Security, Network & SettingsPage smoke', () => {
     renderWithProviders(<SettingsPage />, { initialEntries: ['/settings?tab=mingw'] });
     expect(await screen.findByText('MinGW C++ 编译器路径')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '证书与编译' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('enables saving Trusted Proxies when initial server spec is empty', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NetworkGeoipSection />, { initialEntries: ['/settings?tab=network'] });
+    const proxyBox = await screen.findByPlaceholderText('127.0.0.1, 10.0.0.0/8, 172.16.0.0/12');
+    await user.type(proxyBox, '10.0.0.0/8');
+    const saveBtns = screen.getAllByRole('button', { name: '保存配置' });
+    const proxySaveBtn = saveBtns[saveBtns.length - 1]!;
+    expect(proxySaveBtn).toBeEnabled();
+    await user.click(proxySaveBtn);
+    await waitFor(() => expect(updateTrustedProxies).toHaveBeenCalledWith('10.0.0.0/8'));
   });
 });

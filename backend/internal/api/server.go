@@ -38,7 +38,6 @@ import (
 	"fishtool/internal/api/middleware"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/attachmentfile"
-	internalauth "fishtool/internal/auth"
 	"fishtool/internal/crypto"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/frontend"
@@ -62,12 +61,15 @@ import (
 	"fishtool/internal/service/exebuild/steps/zip"
 	exetoolsservice "fishtool/internal/service/exetools"
 	flowengine "fishtool/internal/service/flow"
+	"fishtool/internal/service/mailer"
 	notificationservice "fishtool/internal/service/notification"
 	"fishtool/internal/service/postprocess"
 	_ "fishtool/internal/service/postprocess/templates"
 	"fishtool/internal/service/sitehost"
 	"fishtool/internal/store"
 	"fishtool/internal/updater"
+	"fishtool/pkg/apperr"
+	"fishtool/pkg/msg"
 )
 
 // serverHandlers groups HTTP handler instances mounted by Server.
@@ -248,7 +250,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	cspSources := append(frontend.CSPScriptSources(ap), flowengine.SandboxBridgeCSPSource())
 	s.chain = middleware.Chain(s.internalMux,
 		middleware.RequestID,
-		middleware.SecurityHeaders(strings.Join(cspSources, " ")),
+		middleware.SecurityHeadersScoped(ap, strings.Join(cspSources, " ")),
 		middleware.LimitRequestBody(32<<20, isArchiveUpload(ap)),
 		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap),
 			ap+"/api/events/stream", ap+"/api/llm/generate", ap+"/api/llm/generate-stream",
@@ -401,19 +403,11 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		s.updaterSvc.SetBackupDB(st.BackupTo)
 	}
 	s.settingsHandler.SetUpdater(s.updaterSvc)
-	s.settingsHandler.SetPasswordVerifier(func(r *http.Request, password string) (string, bool) {
-		if s.authHandler == nil || st == nil {
-			return "", false
+	s.settingsHandler.SetPasswordVerifier(func(r *http.Request, password string) (string, error) {
+		if s.authHandler == nil {
+			return "", apperr.NewServiceUnavailableKey(msg.M("error.not_configured", nil))
 		}
-		u, ok := s.authHandler.CurrentUser(r)
-		if !ok {
-			return "", false
-		}
-		fresh, err := st.GetUserByID(r.Context(), u.ID)
-		if err != nil {
-			return "", false
-		}
-		return fresh.Username, internalauth.VerifyPassword(password, fresh.PasswordHash)
+		return s.authHandler.VerifyCurrentUserPassword(r, password)
 	})
 }
 
@@ -505,6 +499,15 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	}
 	if loadSettingJSON(st, ctx, "notification", &notif) && notif.CredentialAlertOnce != nil {
 		s.siteRunner.SetCredentialAlertOnce(*notif.CredentialAlertOnce)
+	}
+	s.settingsHandler.SetApplyConnectivity(mailer.SetAllowPrivateRelay)
+	var conn struct {
+		AllowPrivateTargets *bool `json:"allow_private_targets"`
+	}
+	if loadSettingJSON(st, ctx, "connectivity", &conn) && conn.AllowPrivateTargets != nil {
+		mailer.SetAllowPrivateRelay(*conn.AllowPrivateTargets)
+	} else {
+		mailer.SetAllowPrivateRelay(true)
 	}
 	s.settingsHandler.SetApplyMinGW(s.exeGen.Configure)
 	s.exeGen.Configure(settings.ReadMinGW(ctx, st))

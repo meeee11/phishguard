@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"fishtool/internal/csvutil"
 	"fishtool/internal/doctime"
@@ -198,9 +199,11 @@ func AttachmentFilename(name string) string {
 func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows func(write func(...string)) error) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", AttachmentFilename(filename))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	eb := getJSONBuf()
 	defer putJSONBuf(eb)
 	buf := &eb.buf
+	type csvWriteAbort struct{}
 	var writeErr error
 	flushBuf := func() {
 		if writeErr == nil && buf.Len() > 0 {
@@ -212,7 +215,7 @@ func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows fu
 	}
 	flushCSV := func(fields ...string) {
 		if writeErr != nil {
-			return
+			panic(csvWriteAbort{})
 		}
 		for i, f := range fields {
 			if i > 0 {
@@ -230,11 +233,24 @@ func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows fu
 		buf.WriteString("\r\n")
 		if buf.Len() >= 4096 {
 			flushBuf()
+			if writeErr != nil {
+				panic(csvWriteAbort{})
+			}
 		}
 	}
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
-	flushCSV(headers...)
-	rowsErr := rows(flushCSV)
+	var rowsErr error
+	func() {
+		defer func() {
+			if rv := recover(); rv != nil {
+				if _, ok := rv.(csvWriteAbort); !ok {
+					panic(rv)
+				}
+			}
+		}()
+		flushCSV(headers...)
+		rowsErr = rows(flushCSV)
+	}()
 	flushBuf()
 	if writeErr != nil {
 		logutil.Errorf("write CSV export %s: %v", filename, writeErr)

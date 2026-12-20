@@ -2,12 +2,14 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/secret"
+	"fishtool/internal/store"
 	"fishtool/pkg/i18n"
 )
 
@@ -190,17 +192,26 @@ func (s *Store) CreateCampaign(ctx context.Context, c Campaign) (Campaign, error
 
 func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error) {
 	c.UpdatedAt = doctime.Now()
+	statusVal := strings.TrimSpace(c.Status)
+	if statusVal != "" && !domaincampaign.CampaignStatus(statusVal).Valid() {
+		return Campaign{}, fmt.Errorf("invalid campaign status %q", statusVal)
+	}
 	err := execMustAffect(ctx, s.executor(ctx), `UPDATE campaigns SET name=?, org_name=?, org_unit_id=?,
-		status=CASE WHEN status IN ('draft','scheduled') THEN ? ELSE status END,
+		status=CASE WHEN status IN ('draft','scheduled') AND ? != '' THEN ? ELSE status END,
 		smtp_account_id=?, smtp_pool_id=?, email_template_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
 		send_batch_size=?, send_interval_seconds=?, send_per_email_interval_seconds=?, send_per_email_interval_max_seconds=?,
 		batch_schedule=?, starts_at=?, ends_at=?,
-		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=?`,
-		c.Name, c.OrgName, c.OrgUnitID, c.Status, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
+		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at = 0`,
+		c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
 		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.StartsAt, c.EndsAt, c.ScheduleVersion, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.UpdatedAt, c.ID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if archivedMS, qerr := queryScalar[int64](ctx, s.reader(ctx), `SELECT archived_at FROM campaigns WHERE id = ?`, c.ID); qerr == nil && archivedMS > 0 {
+				return Campaign{}, store.ErrCampaignAlreadyArchived
+			}
+		}
 		return Campaign{}, wrapErr("update campaign", err)
 	}
 	return c, nil
@@ -221,21 +232,23 @@ func (s *Store) BumpCampaignScheduleVersion(ctx context.Context, id string) (int
 }
 
 func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) {
-	src, err := s.GetCampaign(ctx, id)
-	if err != nil {
-		return Campaign{}, err
-	}
 	newID, err := secret.Token(128)
 	if err != nil {
 		return Campaign{}, wrapErr("generate token", err)
 	}
-	now, clone := doctime.Now(), src
-	clone.ID, clone.Name, clone.Status = newID, cloneName(ctx, src.Name), string(domaincampaign.StatusDraft)
-	clone.ScheduledAt, clone.BatchSchedule, clone.StartsAt, clone.EndsAt = doctime.Instant{}, "", doctime.Instant{}, doctime.Instant{}
-	clone.ScheduleVersion, clone.ArchivedAt, clone.ArchiveSize, clone.ArchiveSummary = 0, doctime.Instant{}, 0, ""
-	clone.CreatedAt, clone.UpdatedAt = now, now
-
+	var clone Campaign
 	err = RunInTx(ctx, s.db, func(ctx context.Context) error {
+		src, err := s.GetCampaign(ctx, id)
+		if err != nil {
+			return err
+		}
+		now := doctime.Now()
+		clone = src
+		clone.ID, clone.Name, clone.Status = newID, cloneName(ctx, src.Name), string(domaincampaign.StatusDraft)
+		clone.ScheduledAt, clone.BatchSchedule, clone.StartsAt, clone.EndsAt = doctime.Instant{}, "", doctime.Instant{}, doctime.Instant{}
+		clone.ScheduleVersion, clone.ArchivedAt, clone.ArchiveSize, clone.ArchiveSummary = 0, doctime.Instant{}, 0, ""
+		clone.CreatedAt, clone.UpdatedAt = now, now
+
 		exec := s.executor(ctx)
 		if err := insertCampaignRow(ctx, exec, clone); err != nil {
 			return wrapErr("clone campaign: insert", err)
@@ -293,15 +306,22 @@ func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
 }
 
 func (s *Store) SetCampaignStatus(ctx context.Context, id, status string) error {
+	if !domaincampaign.CampaignStatus(status).Valid() {
+		return fmt.Errorf("invalid campaign status %q", status)
+	}
 	exec := s.executor(ctx)
-	n, err := execAffected(ctx, exec, `UPDATE campaigns SET status=?, updated_at=? WHERE id=? AND (status NOT IN ('completed','cancelled') OR status=?)`, status, doctime.Now(), id, status)
+	n, err := execAffected(ctx, exec, `UPDATE campaigns SET status=?, updated_at=? WHERE id=? AND archived_at = 0 AND (status NOT IN ('completed','cancelled') OR status=?)`, status, doctime.Now(), id, status)
 	if err != nil {
 		return wrapErr("set campaign status", err)
 	}
 	if n == 0 {
-		current, err := getOne(ctx, exec, `SELECT status FROM campaigns WHERE id=?`, []any{id}, scanString)
-		if err != nil {
+		var current string
+		var archivedMS int64
+		if err := exec.QueryRowContext(ctx, `SELECT status, archived_at FROM campaigns WHERE id=?`, id).Scan(&current, &archivedMS); err != nil {
 			return wrapErr("get campaign status after rejected update", err)
+		}
+		if archivedMS > 0 {
+			return store.ErrCampaignAlreadyArchived
 		}
 		return fmt.Errorf("%w: %s -> %s", ErrCampaignTerminal, current, status)
 	}

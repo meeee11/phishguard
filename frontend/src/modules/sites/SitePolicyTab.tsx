@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Clock, Globe2, Play, Plus, RotateCcw, Save, ShieldAlert, ShieldCheck, X } from 'lucide-react';
@@ -106,29 +106,44 @@ export function SitePolicyTab({ site }: { site: SiteService }) {
   const siteId = site.id;
   const { t } = useT();
   const [draft, setDraft] = useState(() => extractPolicyDraft(site.config));
-  const hydratedJson = useMemo(() => JSON.stringify(site.config?.access_policy ?? {}), [site.config?.access_policy]);
-  useEffect(() => {
-    setDraft(extractPolicyDraft(site.config));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [siteId, hydratedJson]);
+  const initialJson = useMemo(() => JSON.stringify(buildAccessPolicy(extractPolicyDraft(site.config))), [site.config]);
+  const currentPolicy = useMemo(() => buildAccessPolicy(draft), [draft]);
+  const isDirty = useMemo(() => JSON.stringify(currentPolicy) !== initialJson, [currentPolicy, initialJson]);
+  const isDirtyRef = useRef(isDirty);
+  const syncedSiteIdRef = useRef(siteId);
 
   const [sim, setSim] = useState({ ip: '203.0.113.10', path: '/', method: 'GET', ua: '', hasToken: true });
   const [simResult, setSimResult] = useState<SiteSimulateResponse | null>(null);
 
+  useEffect(() => {
+    if (syncedSiteIdRef.current !== siteId) {
+      syncedSiteIdRef.current = siteId;
+      setDraft(extractPolicyDraft(site.config));
+      setSimResult(null);
+      return;
+    }
+    if (!isDirtyRef.current) setDraft(extractPolicyDraft(site.config));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteId, initialJson]);
+  useEffect(() => { isDirtyRef.current = isDirty; }, [isDirty]);
+
   const geoipQuery = useQuery({ queryKey: queryKeys.settings.geoip, queryFn: getGeoipStatus, staleTime: 60_000 });
-  const initialJson = useMemo(() => JSON.stringify(buildAccessPolicy(extractPolicyDraft(site.config))), [site.config]);
-  const currentPolicy = useMemo(() => buildAccessPolicy(draft), [draft]);
-  const isDirty = useMemo(() => JSON.stringify(currentPolicy) !== initialJson, [currentPolicy, initialJson]);
 
   const fromMs = parseWallClockMs(draft.active_from_str);
   const untilMs = parseWallClockMs(draft.active_until_str);
   const timeWindowInvalid = fromMs > 0 && untilMs > 0 && untilMs <= fromMs;
 
-  const saveMutation = useSiteConfigMutation(site, 'sites.policy.savedToast');
+  const saveMutation = useSiteConfigMutation(
+    site,
+    'sites.policy.savedToast',
+    undefined,
+    updated => setDraft(extractPolicyDraft(updated.config)),
+  );
   useUnsavedSiteGuard(isDirty && !saveMutation.isPending);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (isDirty && !timeWindowInvalid && !saveMutation.isPending) saveMutation.mutate({ access_policy: currentPolicy });

@@ -98,7 +98,12 @@ export function useUnsavedSiteGuard(dirty: boolean) {
   useUnsavedChangesGuard({ dirty, blockSearchChange: true, title: t('common.unsavedCloseTitle'), description: t('common.unsavedCloseDesc'), confirmLabel: t('common.discardChanges') });
 }
 
-export function useSiteConfigMutation(site: SiteService, successKey: TranslationKey, extraKey?: readonly unknown[]) {
+export function useSiteConfigMutation(
+  site: SiteService,
+  successKey: TranslationKey,
+  extraKey?: readonly unknown[],
+  onSaved?: (updated: SiteService) => void,
+) {
   const { t } = useT();
   const qc = useQueryClient();
   return useMutation({
@@ -107,6 +112,7 @@ export function useSiteConfigMutation(site: SiteService, successKey: Translation
       qc.setQueryData(queryKeys.sites.detail(site.id), updated);
       if (extraKey) void qc.invalidateQueries({ queryKey: extraKey });
       void qc.invalidateQueries({ queryKey: queryKeys.sites.all });
+      onSaved?.(updated);
       toast.success(t(successKey));
     },
     onError: toastErr,

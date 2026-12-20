@@ -51,7 +51,7 @@ const NAV_DEFS: ReadonlyArray<readonly [string, TranslationKey, string, string, 
   ['/beacon', 'nav.beacon', 'G B', 'beacon c2 listeners victims hosts callback 反连 监听 受控端 回连', Radio],
   ['/exetools', 'nav.exetools', 'G X', 'exetools exe payload builder mingw pe 构建 载荷 模板', Wrench],
   ['/audit', 'nav.audit', 'G A', 'audit logs drops events 审计 日志 拦截', ShieldAlert],
-  ['/settings', 'nav.settings', 'G ,', 'settings security llm mcp acme mingw ops health 设置 安全 模型', Settings],
+  ['/settings', 'nav.settings', 'G ,', 'settings security llm mcp acme mingw ops health update upgrade 设置 安全 模型 更新 升级', Settings],
 ];
 
 const GROUP_CLS = '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-muted';

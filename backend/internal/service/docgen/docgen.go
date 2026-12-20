@@ -82,6 +82,9 @@ func Compile(att domainatt.Attachment, fileBytes []byte) (*CompiledAttachment, e
 		if err != nil {
 			return nil, fmt.Errorf("invalid ics_invite spec: %w", err)
 		}
+		if spec.ReminderMin == 0 && !strings.Contains(att.SpecJSON, `"reminder_min"`) {
+			spec.ReminderMin = 15
+		}
 		if err := ValidateICSSpec(spec); err != nil {
 			return nil, err
 		}

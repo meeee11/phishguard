@@ -276,6 +276,12 @@ func (p *Painter) wrapAtoms(s string, size float64, bold bool, maxWidth float64)
 			flush()
 		}
 		flush()
+		if a.width > maxWidth {
+			for _, piece := range p.breakAtom(a, size, bold, maxWidth) {
+				lines = append(lines, []atom{piece})
+			}
+			continue
+		}
 		cur, curW = []atom{a}, a.width
 	}
 	flush()
@@ -283,23 +289,33 @@ func (p *Painter) wrapAtoms(s string, size float64, bold bool, maxWidth float64)
 }
 
 func (p *Painter) breakAtom(a atom, size float64, bold bool, maxWidth float64) []atom {
-	s, start, w := a.text, 0, 0.0
+	s, start, w, lastBreak := a.text, 0, 0.0, -1
 	var out []atom
 	emit := func(end int) {
 		if end > start {
 			t := s[start:end]
-			out, start, w = append(out, atom{text: t, width: p.TextWidth(t, size, bold)}), end, 0
+			out, start, lastBreak = append(out, atom{text: t, width: p.TextWidth(t, size, bold)}), end, -1
+			w = 0
 		}
 	}
 	for i := 0; i < len(s); {
 		r, rlen := utf8.DecodeRuneInString(s[i:])
 		rw := p.runeWidth(r, size, bold)
 		if w+rw > maxWidth && i > start {
-			emit(i)
+			if lastBreak > start {
+				emit(lastBreak)
+				// Recompute width from new start up to i.
+				w = p.TextWidth(s[start:i], size, bold)
+				if w+rw > maxWidth && i > start {
+					emit(i)
+				}
+			} else {
+				emit(i)
+			}
 		}
 		w, i = w+rw, i+rlen
 		if strings.ContainsRune("@.-_/:,;", r) {
-			emit(i)
+			lastBreak = i
 		}
 	}
 	emit(len(s))

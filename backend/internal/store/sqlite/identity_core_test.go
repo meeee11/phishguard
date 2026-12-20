@@ -143,6 +143,35 @@ func TestPersonAddressUniquenessImportReclaimAndMemberships(t *testing.T) {
 	if len(targets) != 1 || targets[0].PersonID == "" {
 		t.Fatalf("orphan target not reclaimed: %+v", targets)
 	}
+
+	// Regression: ImportPersons resolves existing person across ANY address in row (not only addresses[0])
+	// and rejects rows whose addresses span two different existing people.
+	impMulti, err := st.ImportPersons(ctx, []PersonImportRow{
+		{
+			DisplayName: "Alice Alias",
+			Addresses: []PersonAddress{
+				{Address: "alice-new-alias@corp.test", IsPrimary: true},
+				{Address: "alice@corp.test"},
+			},
+			OrgUnitID: unitID,
+		},
+	}, "", "Q1 Alias Merge", "", domainorg.SourceImport, domainperson.ImportModeMove)
+	mustOK(t, err)
+	if impMulti.Created != 0 || impMulti.Updated != 1 {
+		t.Fatalf("multi-address existing match = %+v, want Created=0 Updated=1", impMulti)
+	}
+	if _, err := st.ImportPersons(ctx, []PersonImportRow{
+		{
+			DisplayName: "Conflict",
+			Addresses: []PersonAddress{
+				{Address: "alice@corp.test", IsPrimary: true},
+				{Address: "bob@corp.test"},
+			},
+			OrgUnitID: unitID,
+		},
+	}, "", "Q1 Conflict", "", domainorg.SourceImport, domainperson.ImportModeMove); !errors.Is(err, ErrPersonExists) {
+		t.Fatalf("cross-person address conflict err = %v, want ErrPersonExists", err)
+	}
 }
 
 func TestRosterVersioningFreezeInUseGuardAndDiff(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -278,6 +279,52 @@ func TestHelpersAndSyntheticBold(t *testing.T) {
 	if _, err := os.Stat(`C:\Windows\Fonts\msyh.ttc`); err == nil {
 		if f, err := loadFonts(`C:\Windows\Fonts\msyh.ttc`); err != nil || !f.Synthetic || f.weight(true) != WeightSyntheticBold {
 			t.Fatalf("expected synthetic bold fallback: err=%v synth=%v", err, f != nil && f.Synthetic)
+		}
+	}
+}
+
+func TestConcurrentDOCXRenderNoRace(t *testing.T) {
+	fonts := testFonts(t)
+	spec, blocks, chrome := sampleSpecAndBlocks()
+	// Include a second chart block so RenderDOCX triggers concurrent chart goroutines too.
+	blocks = append(blocks, Chart([]Series{{Name: "趋势", Color: Light.Series[0], Values: []float64{5, 12, 9}}}, []string{"D1", "D2", "D3"}, ""))
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			data, err := RenderDOCX(spec, blocks, chrome, PDFInfo{Title: spec.Title}, Light, fonts)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(data) < 4096 {
+				errs <- fmt.Errorf("unexpected small docx: %d", len(data))
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+func TestWrapLongURLGreedyBreak(t *testing.T) {
+	fonts := testFonts(t)
+	p := NewPainter(nullCanvas{}, fonts)
+	url := "https://portal.example.com/r/abcdef1234567890/verify?token=xyz987654321"
+	lines := p.Wrap("访问链接 "+url, 9.5, false, 180)
+	if len(lines) < 2 {
+		t.Fatalf("expected long URL to wrap into >=2 lines, got %q", lines)
+	}
+	for _, ln := range lines {
+		if ln == "/" || ln == ":" {
+			t.Fatalf("breakAtom produced degenerate single-punctuation line %q in %q", ln, lines)
+		}
+		if w := p.TextWidth(ln, 9.5, false); w > 180.5 {
+			t.Fatalf("wrapped line %q exceeded maxWidth=180 (got %.2f)", ln, w)
 		}
 	}
 }

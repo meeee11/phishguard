@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { Calendar, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
 import { useT } from '@/i18n';
@@ -154,7 +154,10 @@ function TimeDigitInput({
   value, max, ariaLabel, onCommit, onEnterDone,
 }: { value: number; max: number; ariaLabel: string; onCommit: (next: number) => void; onEnterDone: () => void }) {
   const [draft, setDraft] = useState(() => pad2(value));
-  useEffect(() => { setDraft(pad2(value)); }, [value]);
+  const focusedRef = useRef(false);
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(pad2(value));
+  }, [value]);
 
   const commitDraft = () => {
     const num = draft === '' ? value : Math.max(0, Math.min(max, Number(draft)));
@@ -165,7 +168,7 @@ function TimeDigitInput({
   return (
     <input
       type="text" inputMode="numeric" maxLength={2} aria-label={ariaLabel} value={draft}
-      onFocus={e => e.currentTarget.select()}
+      onFocus={e => { focusedRef.current = true; e.currentTarget.select(); }}
       onKeyDown={e => {
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault();
@@ -175,6 +178,7 @@ function TimeDigitInput({
           onCommit(next);
         } else if (e.key === 'Enter') {
           e.preventDefault();
+          focusedRef.current = false;
           commitDraft();
           onEnterDone();
         }
@@ -187,7 +191,7 @@ function TimeDigitInput({
           if (num >= 0 && num <= max) onCommit(num);
         }
       }}
-      onBlur={commitDraft}
+      onBlur={() => { focusedRef.current = false; commitDraft(); }}
       className="h-7 w-12 rounded-md border border-border-strong bg-surface-muted/50 text-center font-mono text-xs text-ink tnum focus:border-brand focus:outline-none"
     />
   );

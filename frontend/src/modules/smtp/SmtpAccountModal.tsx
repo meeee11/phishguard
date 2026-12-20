@@ -6,13 +6,13 @@ import { getErrorMessage } from '@/api/client';
 import type { SMTPAccountResponse } from '@/api/generated';
 import { getSmtpAccount } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, Input, Modal, ModalClose, Segmented, Select, Skeleton, Switch, Textarea } from '@/design-system';
+import { Badge, Button, Field, Input, Modal, ModalClose, NumberInput, Segmented, Select, Skeleton, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { copyToClipboard } from '@/lib/clipboard';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { CustomHeadersEditor } from './CustomHeadersEditor';
 import { ToggleSectionCard } from './smtpUi';
-import { accountFormSig, domainFromEmail, initAccountForm, parseIntMin, parsePort, submitAccountForm, type AccountForm, type AcctErrKey } from './smtpUtils';
+import { accountFormSig, domainFromEmail, initAccountForm, parsePort, submitAccountForm, type AccountForm, type AcctErrKey } from './smtpUtils';
 
 type StringFormKey = { [K in keyof AccountForm]: AccountForm[K] extends string ? K : never }[keyof AccountForm];
 
@@ -239,8 +239,8 @@ export function SmtpAccountModal({
           checked={form.warmupEnabled} onCheckedChange={warmupEnabled => patch({ warmupEnabled })} switchLabel={t('smtp.warmup.enabled')} expanded={form.warmupEnabled}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('smtp.warmup.startCap')}><Input type="number" min={1} value={form.warmupStartCap} onChange={e => patch({ warmupStartCap: parseIntMin(e.target.value, 1) })} className="font-mono" /></Field>
-            <Field label={t('smtp.warmup.dailyStep')}><Input type="number" min={0} value={form.warmupDailyStep} onChange={e => patch({ warmupDailyStep: parseIntMin(e.target.value, 0) })} className="font-mono" /></Field>
+            <Field label={t('smtp.warmup.startCap')}><NumberInput min={1} fallback={1} value={form.warmupStartCap} onValueChange={warmupStartCap => patch({ warmupStartCap })} className="font-mono" /></Field>
+            <Field label={t('smtp.warmup.dailyStep')}><NumberInput min={0} fallback={0} value={form.warmupDailyStep} onValueChange={warmupDailyStep => patch({ warmupDailyStep })} className="font-mono" /></Field>
           </div>
           {editingAccount?.warmup_enabled && <Switch checked={form.resetWarmup} onCheckedChange={resetWarmup => patch({ resetWarmup })} label={<span className="text-xs text-ink-secondary">{t('smtp.warmup.reset')}</span>} />}
         </ToggleSectionCard>

@@ -92,8 +92,8 @@ export function Combobox({
             <div className="flex items-center gap-2 border-b border-border px-2.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
               <Command.Input
-                value={largeList ? search : undefined}
-                onValueChange={largeList ? setSearch : undefined}
+                value={search}
+                onValueChange={setSearch}
                 placeholder={searchPlaceholder ?? t('common.searchOptions')}
                 className="h-9 w-full bg-transparent text-xs text-ink placeholder:text-ink-placeholder focus:outline-none"
               />
@@ -103,7 +103,7 @@ export function Combobox({
               {allowEmpty && (!largeList || !search.trim() || resolvedEmptyLabel.toLowerCase().includes(search.trim().toLowerCase())) && (
                 <Command.Item
                   value={`__empty__ ${resolvedEmptyLabel}`}
-                  onSelect={() => { onValueChange(''); setOpen(false); }}
+                  onSelect={() => { onValueChange(''); setSearch(''); setOpen(false); }}
                   className="relative flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-ink-secondary outline-none select-none data-[selected=true]:bg-surface-hover data-[selected=true]:text-ink"
                 >
                   <span>{resolvedEmptyLabel}</span>
@@ -113,7 +113,7 @@ export function Combobox({
               {renderedOptions.map(({ opt, searchValue }) => (
                 <Command.Item
                   key={opt.value} value={searchValue} disabled={opt.disabled}
-                  onSelect={() => { if (!opt.disabled) { onValueChange(opt.value); setOpen(false); } }}
+                  onSelect={() => { if (!opt.disabled) { onValueChange(opt.value); setSearch(''); setOpen(false); } }}
                   className="relative flex cursor-pointer items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-ink outline-none select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45 data-[selected=true]:bg-surface-hover"
                 >
                   <div className="min-w-0 flex-1">

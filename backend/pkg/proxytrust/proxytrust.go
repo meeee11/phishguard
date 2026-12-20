@@ -133,6 +133,7 @@ func RateLimitKey(addr netip.Addr) string {
 }
 
 func parseAddr(raw string) (netip.Addr, bool) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return netip.Addr{}, false
 	}

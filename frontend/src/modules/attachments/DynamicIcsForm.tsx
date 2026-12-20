@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { ICSInviteSpec } from '@/api/content';
-import { Alert, Button, Field, Input, Textarea } from '@/design-system';
+import { Alert, Button, Field, Input, NumberInput, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { ICS_PRESETS, ICS_VARS } from './dynamicAttachmentPresets';
 
@@ -62,21 +62,21 @@ export function DynamicIcsForm({
           />
         </Field>
         <Field label={t('attachments.ics.durationMin')}>
-          <Input
-            type="number"
+          <NumberInput
             min={15}
             max={480}
-            value={String(icsSpec.duration_min)}
-            onChange={e => setIcsSpec(s => ({ ...s, duration_min: Number(e.target.value) || 60 }))}
+            fallback={60}
+            value={icsSpec.duration_min}
+            onValueChange={v => setIcsSpec(s => ({ ...s, duration_min: v }))}
           />
         </Field>
         <Field label={t('attachments.ics.reminderMin')}>
-          <Input
-            type="number"
+          <NumberInput
             min={0}
             max={1440}
-            value={String(icsSpec.reminder_min)}
-            onChange={e => setIcsSpec(s => ({ ...s, reminder_min: Number(e.target.value) || 0 }))}
+            fallback={0}
+            value={icsSpec.reminder_min}
+            onValueChange={v => setIcsSpec(s => ({ ...s, reminder_min: v }))}
           />
         </Field>
       </div>

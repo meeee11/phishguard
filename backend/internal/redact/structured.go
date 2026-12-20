@@ -14,9 +14,9 @@ import (
 var (
 	bearerRE   = regexp.MustCompile(`(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{6,})`)
 	jwtRE      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b`)
-	kvRE       = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.\-]{1,64})(\s*[=:]\s*)([^&\r\n;,"'<>]{1,512})`)
-	jsonPairRE = regexp.MustCompile(`(?i)"([^"\\\r\n]{1,64})"\s*:\s*"((?:\\.|[^"\\\r\n]){1,512})"`)
-	xmlTagRE   = regexp.MustCompile(`(?i)<([A-Za-z0-9_:-]{1,64})(?:\s[^>]*)?>([^<\r\n]{1,512})</([A-Za-z0-9_:-]{1,64})>`)
+	kvRE       = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.\-]{1,64})(\s*[=:]\s*)([^&\r\n;,"'<>]+)`)
+	jsonPairRE = regexp.MustCompile(`(?i)"([^"\\\r\n]{1,64})"\s*:\s*"((?:\\.|[^"\\\r\n])+)"`)
+	xmlTagRE   = regexp.MustCompile(`(?is)<([A-Za-z0-9_:-]{1,64})(?:\s[^>]*)?>([^<]+)</([A-Za-z0-9_:-]{1,64})>`)
 )
 
 // Options controls structured payload and inline secret redaction.
@@ -93,28 +93,68 @@ func ScrubReferer(raw string, opts Options, redactedSet map[string]bool) string 
 			redactedSet["referer:userinfo"] = true
 		}
 	}
+	if u.Path != "" {
+		u.Path = ScrubInline(u.Path, "referer", opts, redactedSet)
+		u.RawPath = ""
+	}
+	if u.Fragment != "" {
+		u.Fragment = ScrubInline(u.Fragment, "referer", opts, redactedSet)
+		u.RawFragment = ""
+	}
 	if u.RawQuery != "" {
-		q := u.Query()
-		changed := false
-		for k, vals := range q {
-			if IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys) {
+		q, qerr := url.ParseQuery(u.RawQuery)
+		if qerr == nil {
+			for k, vals := range q {
+				sens := IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys)
 				for i, v := range vals {
-					if v != "" {
+					if v == "" {
+						continue
+					}
+					if sens {
 						vals[i] = MaskSecret(k, v, opts.Strict)
-						changed = true
 						if redactedSet != nil {
 							redactedSet["referer:"+k] = true
 						}
+					} else {
+						vals[i] = ScrubInline(v, "referer", opts, redactedSet)
 					}
 				}
 				q[k] = vals
 			}
-		}
-		if changed {
 			u.RawQuery = q.Encode()
+		} else {
+			u.RawQuery = scrubLooseFormPairs(u.RawQuery, "referer", opts, redactedSet)
 		}
 	}
-	return ScrubInline(u.String(), "referer", opts, redactedSet)
+	return u.String()
+}
+
+func scrubLooseFormPairs(raw, scope string, opts Options, redactedSet map[string]bool) string {
+	parts := strings.Split(raw, "&")
+	for i, part := range parts {
+		k, v, hasEq := strings.Cut(part, "=")
+		if !hasEq || v == "" {
+			parts[i] = ScrubInline(part, scope, opts, redactedSet)
+			continue
+		}
+		decodedKey := k
+		if dk, err := url.QueryUnescape(k); err == nil {
+			decodedKey = dk
+		}
+		if IsCallbackSensitiveKey(decodedKey, opts.ExactKey, opts.ExtraKeys) {
+			decodedVal := v
+			if dv, err := url.QueryUnescape(v); err == nil {
+				decodedVal = dv
+			}
+			if redactedSet != nil {
+				redactedSet[scope+":"+decodedKey] = true
+			}
+			parts[i] = k + "=" + MaskSecret(decodedKey, decodedVal, opts.Strict)
+		} else {
+			parts[i] = k + "=" + ScrubInline(v, scope, opts, redactedSet)
+		}
+	}
+	return strings.Join(parts, "&")
 }
 
 // RedactQueryValues redacts sensitive query parameters and scrubs inline secrets
@@ -231,6 +271,8 @@ func RedactBody(raw, contentType string, opts Options, redactedSet map[string]bo
 			if b, err := json.Marshal(out); err == nil {
 				return string(b)
 			}
+		} else if trimmed != "" {
+			return scrubLooseFormPairs(trimmed, "body", opts, redactedSet)
 		}
 	}
 	if strings.Contains(ct, "multipart/form-data") {

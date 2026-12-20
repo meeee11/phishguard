@@ -189,6 +189,11 @@ func ParseBatchSchedule(raw string) ([]BatchEntry, error) {
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		return nil, fmt.Errorf("parse batch_schedule: %w", err)
 	}
+	type timedEntry struct {
+		entry BatchEntry
+		at    time.Time
+	}
+	timed := make([]timedEntry, len(entries))
 	assigned := make(map[string]int, len(entries))
 	for i := range entries {
 		e := &entries[i]
@@ -208,8 +213,12 @@ func ParseBatchSchedule(raw string) ([]BatchEntry, error) {
 			return nil, fmt.Errorf("parse batch_schedule: entry %d: %w", i+1, err)
 		}
 		e.ScheduledAt = FormatJobTime(t)
+		timed[i] = timedEntry{entry: *e, at: t}
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ScheduledAt < entries[j].ScheduledAt })
+	sort.SliceStable(timed, func(i, j int) bool { return timed[i].at.Before(timed[j].at) })
+	for i := range timed {
+		entries[i] = timed[i].entry
+	}
 	return entries, nil
 }
 

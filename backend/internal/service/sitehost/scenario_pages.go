@@ -481,8 +481,8 @@ func isGetOrHead(method string) bool { return method == http.MethodGet || method
 
 func (sr *Runner) findSimEntryPage(ctx context.Context, scenarioID string) (store.ScenarioPage, bool) {
 	if scenarioID != "" && sr.flowEngine != nil {
-		if sc, err := sr.store.GetScenario(ctx, scenarioID); err == nil {
-			if entry, err := sr.flowEngine.FindEntryPage(ctx, sc); err == nil {
+		if sc, err := sr.flowEngine.RuntimeScenario(ctx, scenarioID); err == nil {
+			if entry, err := sr.flowEngine.RuntimeFindEntryPage(ctx, sc); err == nil {
 				return entry, true
 			}
 		}
@@ -638,7 +638,15 @@ func (sr *Runner) simulateScenarioRoute(ctx context.Context, res domainsite.Simu
 		res.Action, res.TargetPath, res.RedirectURL, res.StatusCode = "scenario_root", target, target, http.StatusFound
 		return res
 	}
-	page, err := sr.store.GetScenarioPageByPath(ctx, scenarioID, subPath)
+	var (
+		page store.ScenarioPage
+		err  error
+	)
+	if sr.flowEngine != nil {
+		page, err = sr.flowEngine.RuntimePageByPath(ctx, scenarioID, subPath)
+	} else {
+		page, err = sr.store.GetScenarioPageByPath(ctx, scenarioID, subPath)
+	}
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			res.Action, res.StatusCode = "error", http.StatusInternalServerError

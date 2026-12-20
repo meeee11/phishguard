@@ -8,8 +8,8 @@ import (
 
 var (
 	htmlInputTagRE     = regexp.MustCompile(`(?is)<input\b[^>]*>`)
-	htmlTypePasswordRE = regexp.MustCompile(`(?i)\btype\s*=\s*(?:"password"|'password'|password(?:\s|>|/))`)
-	htmlAttrNameRE     = regexp.MustCompile(`(?i)\bname\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>` + "`" + `/]+))`)
+	htmlTypePasswordRE = regexp.MustCompile(`(?i)(?:^|[\s"'/])type\s*=\s*(?:"password"|'password'|password(?:\s|>|/))`)
+	htmlAttrNameRE     = regexp.MustCompile(`(?i)(?:^|[\s"'/])name\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>` + "`" + `/]+))`)
 )
 
 // ExtractHTMLPasswordInputNames statically extracts all <input type="password" name="...">

@@ -54,6 +54,19 @@ func (h *Handler) loadSiteCFTunnelToken(ctx context.Context, siteID string) (str
 	return h.secretSvc.Decrypt(enc, shared.LabelSiteCFTunnelToken)
 }
 
+func (h *Handler) cancelAutoStartTunnel(siteID string) {
+	if h == nil || siteID == "" {
+		return
+	}
+	h.tunnelAutoMu.Lock()
+	cancel := h.tunnelAutoCancels[siteID]
+	delete(h.tunnelAutoCancels, siteID)
+	h.tunnelAutoMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (h *Handler) maybeAutoStartTunnel(ss store.SiteService) {
 	in := ss.Config.Ingress
 	if h.tunnel == nil || h.tunnel.IsActive(ss.ID) || !in.TunnelAutoStart {
@@ -79,11 +92,27 @@ func (h *Handler) maybeAutoStartTunnel(ss store.SiteService) {
 		logutil.Infof("site %s: skipping cloudflare tunnel auto-start (cloudflared binary not installed)", ss.ID)
 		return
 	}
+	autoCtx, cancel := context.WithCancel(context.Background())
+	h.tunnelAutoMu.Lock()
+	if h.tunnelAutoCancels == nil {
+		h.tunnelAutoCancels = make(map[string]context.CancelFunc)
+	}
+	if prev := h.tunnelAutoCancels[ss.ID]; prev != nil {
+		prev()
+	}
+	h.tunnelAutoCancels[ss.ID] = cancel
+	h.tunnelAutoMu.Unlock()
 	go func() {
-		if h.siteRunner != nil && !h.siteRunner.IsRunning(ss.ID) {
+		defer func() {
+			cancel()
+			h.tunnelAutoMu.Lock()
+			delete(h.tunnelAutoCancels, ss.ID)
+			h.tunnelAutoMu.Unlock()
+		}()
+		if autoCtx.Err() != nil || (h.siteRunner != nil && !h.siteRunner.IsRunning(ss.ID)) {
 			return
 		}
-		if _, err := h.tunnel.Start(context.Background(), ss, opts); err != nil &&
+		if _, err := h.tunnel.Start(autoCtx, ss, opts); err != nil &&
 			!errors.Is(err, cftunnel.ErrTunnelAlreadyRunning) && !errors.Is(err, context.Canceled) {
 			logutil.Warnf("site %s: auto-start cloudflare tunnel failed: %v", ss.ID, err)
 		}
