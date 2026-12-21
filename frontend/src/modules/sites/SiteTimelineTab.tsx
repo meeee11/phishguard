@@ -14,11 +14,17 @@ import { usePageSize } from '@/lib/usePageSize';
 import { formatClientIp, httpStatusTone, toastErr } from './siteShared';
 
 const TIMELINE_EVENT_KEY: Record<string, TranslationKey> = {
-  visit: 'sites.detail.ev.visit', email_opened: 'sites.detail.ev.emailOpened',
-  link_clicked: 'sites.detail.ev.linkClick', page_link_clicked: 'sites.detail.ev.pageLinkClicked',
-  file_downloaded: 'sites.detail.ev.fileDownloaded', input_typed: 'sites.detail.ev.inputTyped',
-  button_clicked: 'sites.detail.ev.buttonClicked', form_submitted: 'sites.detail.ev.formSubmit',
-  education_opened: 'sites.detail.ev.educationOpened', reported_by_user: 'sites.detail.ev.reportedByUser',
+  visit: 'sites.detail.ev.visit', email_queued: 'sites.detail.ev.emailQueued', email_sent: 'sites.detail.ev.emailSent',
+  email_failed: 'sites.detail.ev.emailFailed', email_opened: 'sites.detail.ev.emailOpened',
+  link_scanned: 'sites.detail.ev.linkScanned', link_clicked: 'sites.detail.ev.linkClick',
+  qr_scanned: 'sites.detail.ev.qrScanned', page_visited: 'sites.detail.ev.pageVisited',
+  page_link_clicked: 'sites.detail.ev.pageLinkClicked', file_downloaded: 'sites.detail.ev.fileDownloaded',
+  input_focused: 'sites.detail.ev.inputFocused', input_blurred: 'sites.detail.ev.inputBlurred',
+  input_typed: 'sites.detail.ev.inputTyped', button_clicked: 'sites.detail.ev.buttonClicked',
+  page_heartbeat: 'sites.detail.ev.pageHeartbeat', page_left: 'sites.detail.ev.pageLeft',
+  form_submitted: 'sites.detail.ev.formSubmit', education_opened: 'sites.detail.ev.educationOpened',
+  flow_completed: 'sites.detail.ev.flowCompleted', payload_executed: 'sites.detail.ev.payloadExecuted',
+  callback_captured: 'sites.detail.ev.callbackCaptured', reported_by_user: 'sites.detail.ev.reportedByUser',
 };
 
 function summarizeTimelineMetadata(raw?: string): string {
@@ -33,8 +39,8 @@ function summarizeTimelineMetadata(raw?: string): string {
   } catch { return raw.slice(0, 80); }
 }
 
-const timelineRowKey = (r: { created_at?: string | number | null; source?: string; path?: string; ip?: string; email?: string }) =>
-  `${String(r.created_at ?? '')}-${r.source ?? ''}-${r.path ?? ''}-${r.ip ?? ''}-${r.email ?? ''}`;
+const timelineRowKey = (r: { created_at?: string | number | null; source?: string; event_type?: string; method?: string; status?: number; path?: string; ip?: string; email?: string; detail?: string; metadata_json?: string }) =>
+  `${String(r.created_at ?? '')}|${r.source ?? ''}|${r.event_type ?? ''}|${r.method ?? ''}|${String(r.status ?? '')}|${r.path ?? ''}|${r.ip ?? ''}|${r.email ?? ''}|${r.detail ?? ''}|${r.metadata_json ?? ''}`;
 
 export function SiteTimelineTab({ siteId }: { siteId: string }) {
   const { t } = useT();
@@ -84,8 +90,8 @@ export function SiteTimelineTab({ siteId }: { siteId: string }) {
       if (!picked.length) return;
       downloadCsv(
         `site_${siteId}_timeline_selected.csv`,
-        [t('sites.detail.col.time'), t('sites.detail.col.type'), t('sites.detail.col.visitorIp'), 'IP', t('sites.detail.col.path'), 'Status'],
-        picked.map(r => [formatDateTime(r.created_at, true), r.event_type || r.method || r.source, r.email || '', r.ip || '', r.path || '/', r.status ?? '']),
+        [t('sites.detail.col.time'), t('sites.detail.col.type'), t('sites.detail.col.visitorIp'), 'IP', t('sites.detail.col.path'), t('sites.detail.csv.status')],
+        picked.map(r => [formatDateTime(r.created_at, true), (r.event_type && TIMELINE_EVENT_KEY[r.event_type] ? t(TIMELINE_EVENT_KEY[r.event_type]!) : r.event_type) || r.method || r.source, r.email || '', r.ip || '', r.path || '/', r.status ?? '']),
       );
       return;
     }
@@ -94,7 +100,7 @@ export function SiteTimelineTab({ siteId }: { siteId: string }) {
     if (!picked.length) return;
     downloadCsv(
       `site_${siteId}_visit_logs_selected.csv`,
-      [t('sites.detail.col.time'), t('sites.detail.col.method'), 'Status', t('sites.detail.col.path'), 'Duration (ms)', 'Bytes', 'IP', t('sites.detail.col.ua')],
+      [t('sites.detail.col.time'), t('sites.detail.col.method'), t('sites.detail.csv.status'), t('sites.detail.col.path'), t('sites.detail.csv.durationMs'), t('sites.detail.csv.bytes'), 'IP', t('sites.detail.col.ua')],
       picked.map(r => [formatDateTime(r.created_at, true), r.method || 'GET', r.status || 200, r.path || '/', r.duration_ms, r.bytes, r.xff?.split(',')[0]?.trim() || r.ip || '', r.user_agent || '']),
     );
   };

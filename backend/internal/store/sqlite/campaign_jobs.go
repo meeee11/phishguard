@@ -17,7 +17,7 @@ type CampaignSendJob = domaincampaign.CampaignSendJob
 
 const campaignSendJobSelectSQL = `SELECT j.id, j.campaign_id, j.kind, j.batch_no, j.batch_size, j.run_at,
 	j.status, j.attempts, j.locked_at, j.started_at, j.finished_at, j.sent_count, j.failed_count,
-	j.last_error, j.schedule_version, j.created_at, j.updated_at FROM campaign_send_jobs j`
+	j.last_error, j.schedule_version, j.target_ids_json, j.created_at, j.updated_at FROM campaign_send_jobs j`
 
 func dueBound(now doctime.Instant) int64 {
 	if ms, ok := now.Encode(); ok {
@@ -30,7 +30,7 @@ func scanCampaignSendJob(r rowScanner) (CampaignSendJob, error) {
 	var j CampaignSendJob
 	err := r.Scan(&j.ID, &j.CampaignID, &j.Kind, &j.BatchNo, &j.BatchSize, &j.RunAt, &j.Status, &j.Attempts,
 		&j.LockedAt, &j.StartedAt, &j.FinishedAt, &j.SentCount, &j.FailedCount, &j.LastError,
-		&j.ScheduleVersion, &j.CreatedAt, &j.UpdatedAt)
+		&j.ScheduleVersion, &j.TargetIDsJSON, &j.CreatedAt, &j.UpdatedAt)
 	return j, err
 }
 
@@ -46,10 +46,10 @@ func (s *Store) CreateCampaignSendJob(ctx context.Context, job CampaignSendJob) 
 		job.RunAt = now
 	}
 	_, err = s.executor(ctx).ExecContext(ctx, `INSERT INTO campaign_send_jobs
-		(id, campaign_id, kind, batch_no, batch_size, run_at, status, attempts, locked_at, started_at, finished_at, sent_count, failed_count, last_error, schedule_version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, campaign_id, kind, batch_no, batch_size, run_at, status, attempts, locked_at, started_at, finished_at, sent_count, failed_count, last_error, schedule_version, target_ids_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		job.ID, job.CampaignID, job.Kind, job.BatchNo, job.BatchSize, job.RunAt, job.Status, job.Attempts,
-		job.LockedAt, job.StartedAt, job.FinishedAt, job.SentCount, job.FailedCount, job.LastError, job.ScheduleVersion, job.CreatedAt, job.UpdatedAt)
+		job.LockedAt, job.StartedAt, job.FinishedAt, job.SentCount, job.FailedCount, job.LastError, job.ScheduleVersion, job.TargetIDsJSON, job.CreatedAt, job.UpdatedAt)
 	return job, wrapErr("create campaign send job", err)
 }
 

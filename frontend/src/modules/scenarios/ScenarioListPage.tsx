@@ -16,7 +16,7 @@ import { SCENARIO_ACCESS_POLICIES, type ScenarioListItem } from '@/api/generated
 import { queryKeys } from '@/api/queryKeys';
 import { prefetchRoute } from '@/app/routeLoaders';
 import {
-  ActionMenu, Badge, Button, DataSurface, DataTable, EmptyState, Field, Input, Modal, PageContainer,
+  ActionMenu, Alert, Badge, Button, DataSurface, DataTable, EmptyState, Field, Input, Modal, PageContainer,
   PageHeader, Pagination, SearchInput, Segmented, Select, SelectionBar, Skeleton, StatCard, Textarea, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
@@ -57,7 +57,7 @@ function readInitialPreviewOpen(): boolean {
 }
 
 export function ScenarioListPage() {
-  const { t, locale } = useT();
+  const { t, dynamicT, locale } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { confirm } = useConfirm();
@@ -100,6 +100,7 @@ export function ScenarioListPage() {
   });
 
   const lastCommittedQRef = useRef(urlQ);
+  const prevDebouncedQRef = useRef(debouncedSearch);
   useEffect(() => {
     if (urlQ !== lastCommittedQRef.current) {
       lastCommittedQRef.current = urlQ;
@@ -107,11 +108,13 @@ export function ScenarioListPage() {
     }
   }, [urlQ]);
   useEffect(() => {
-    if (debouncedSearch !== urlQ) {
+    if (debouncedSearch === prevDebouncedQRef.current) return;
+    prevDebouncedQRef.current = debouncedSearch;
+    if (debouncedSearch !== lastCommittedQRef.current) {
       lastCommittedQRef.current = debouncedSearch;
       setUrlQ(debouncedSearch);
     }
-  }, [debouncedSearch, urlQ, setUrlQ]);
+  }, [debouncedSearch, setUrlQ]);
   useEffect(() => { setSelectedIds([]); }, [page, pageSize, debouncedSearch, status]);
 
   const openCreateModal = () => { createErrs.clearAll(); setForm({ name: '', description: '', accessPolicy: 'visited_or_current' }); setCreateOpen(true); };
@@ -332,6 +335,16 @@ export function ScenarioListPage() {
               <div className="grid gap-4 p-4 @xl/page:grid-cols-2 @5xl/page:grid-cols-3">
                 {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-64 w-full rounded-xl" />)}
               </div>
+            ) : catalogQuery.isError ? (
+              <div className="p-4">
+                <Alert
+                  tone="danger"
+                  title={t('common.loadFailed')}
+                  action={<Button size="xs" variant="secondary" onClick={() => void catalogQuery.refetch()}>{t('common.retry')}</Button>}
+                >
+                  {getErrorMessage(catalogQuery.error)}
+                </Alert>
+              </div>
             ) : catalogRows.length === 0 ? (
               <div className="py-10">
                 {hasFilters ? (
@@ -448,7 +461,7 @@ export function ScenarioListPage() {
                       <Badge size="sm" tone="neutral">{t('scenarios.blueprints.pagesCount', { count: bp.page_count })}</Badge>
                     </div>
                     <p className="mt-1 text-xs text-ink-secondary">{locale === 'en-US' ? bp.description_en || bp.description : bp.description}</p>
-                    {bp.highlights.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{bp.highlights.map(tag => <Badge key={tag} size="sm" tone={active ? 'brand' : 'neutral'}>{tag}</Badge>)}</div>}
+                    {bp.highlights.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{bp.highlights.map(tag => <Badge key={tag} size="sm" tone={active ? 'brand' : 'neutral'}>{dynamicT(`scenarios.blueprints.tag.${tag.replace(/\./g, '_')}`) ?? tag}</Badge>)}</div>}
                   </button>
                 );
               })}

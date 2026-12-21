@@ -58,7 +58,7 @@ describe('WarRoomPage', () => {
     const user = userEvent.setup();
     renderWarRoom();
 
-    expect(await screen.findByText('LIVE WAR ROOM')).toBeInTheDocument();
+    expect(await screen.findByText('实时战况大屏')).toBeInTheDocument();
     expect(await screen.findByText('综合暴露风险指数')).toBeInTheDocument();
     expect(screen.getByText('张*')).toBeInTheDocument();
     expect(screen.getByText('223.5.*.*')).toBeInTheDocument();

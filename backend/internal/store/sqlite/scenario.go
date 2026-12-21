@@ -365,10 +365,11 @@ func (s *Store) GetPageFunnel(ctx context.Context, campaignID string) ([]domainf
 		return nil, fmt.Errorf("page funnel check archive: %w", err)
 	}
 	const aggHead = `SELECT COALESCE(json_extract(e.metadata_json, '$.path'), '') AS page_path, COUNT(DISTINCT CASE WHEN e.event_type='page_visited' THEN e.target_id END) AS visits, COUNT(DISTINCT CASE WHEN e.event_type='form_submitted' THEN e.target_id END) AS submissions FROM `
+	const activeJoin = ` JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'`
 	const aggTail = ` GROUP BY page_path HAVING visits > 0 ORDER BY MIN(CASE WHEN e.event_type='page_visited' THEN e.created_at END) ASC`
-	q, args := aggHead+`campaign_events e WHERE e.campaign_id = ? AND e.event_type IN ('page_visited','form_submitted') AND e.scanner_suspected = 0`+aggTail, []any{campaignID}
+	q, args := aggHead+`campaign_events e`+activeJoin+` WHERE e.campaign_id = ? AND e.event_type IN ('page_visited','form_submitted') AND e.scanner_suspected = 0`+aggTail, []any{campaignID}
 	if hasArchive {
-		q = aggHead + `(SELECT target_id, event_type, metadata_json, created_at FROM campaign_events WHERE campaign_id = ? AND event_type IN ('page_visited','form_submitted') AND scanner_suspected = 0 UNION ALL SELECT target_id, event_type, metadata_json, created_at FROM campaign_events_archive WHERE campaign_id = ? AND event_type IN ('page_visited','form_submitted') AND scanner_suspected = 0) e` + aggTail
+		q = aggHead + `(SELECT target_id, event_type, metadata_json, created_at FROM campaign_events WHERE campaign_id = ? AND event_type IN ('page_visited','form_submitted') AND scanner_suspected = 0 UNION ALL SELECT target_id, event_type, metadata_json, created_at FROM campaign_events_archive WHERE campaign_id = ? AND event_type IN ('page_visited','form_submitted') AND scanner_suspected = 0) e` + activeJoin + aggTail
 		args = []any{campaignID, campaignID}
 	}
 	funnel, err := queryAllCached(ctx, s, q, args, func(r rowScanner) (domainflow.PageFunnelRow, error) {
@@ -415,10 +416,10 @@ func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([
 		return nil, fmt.Errorf("branch distribution check archive: %w", err)
 	}
 	const cteTail = `), submits AS (SELECT id, target_id, json_extract(metadata_json, '$.path') AS submit_path, created_at FROM all_events WHERE event_type = 'form_submitted'), page_visits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS visit_path, created_at FROM all_events WHERE event_type = 'page_visited') SELECT COALESCE((SELECT s.submit_path FROM submits s WHERE s.target_id = pv.target_id AND s.created_at < pv.created_at ORDER BY s.created_at DESC, s.id DESC LIMIT 1), '(entry)') AS from_page, COALESCE(pv.visit_path, '') AS to_page, COUNT(DISTINCT pv.target_id) AS count FROM page_visits pv GROUP BY from_page, to_page ORDER BY count DESC`
-	const evFilter = ` WHERE campaign_id = ? AND scanner_suspected = 0 AND event_type IN ('form_submitted', 'page_visited')`
-	q, args := `WITH all_events AS (SELECT id, target_id, event_type, metadata_json, created_at FROM campaign_events`+evFilter+cteTail, []any{campaignID}
+	const evFilter = ` e JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active' WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.event_type IN ('form_submitted', 'page_visited')`
+	q, args := `WITH all_events AS (SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at FROM campaign_events`+evFilter+cteTail, []any{campaignID}
 	if hasArchive {
-		q = `WITH all_events AS (SELECT id, target_id, event_type, metadata_json, created_at FROM campaign_events` + evFilter + ` UNION ALL SELECT id, target_id, event_type, metadata_json, created_at FROM campaign_events_archive` + evFilter + cteTail
+		q = `WITH all_events AS (SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at FROM campaign_events` + evFilter + ` UNION ALL SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at FROM campaign_events_archive` + evFilter + cteTail
 		args = []any{campaignID, campaignID}
 	}
 	branches, err := queryAllCached(ctx, s, q, args, func(r rowScanner) (domainflow.BranchRow, error) {

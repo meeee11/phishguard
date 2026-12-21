@@ -120,37 +120,16 @@ func (s *Store) ListRecentHitEvents(ctx context.Context, campaignIDs []string, p
 		}
 		return ev, nil
 	}
-	if len(campaignIDs) == 1 {
+	for _, cid := range campaignIDs {
 		rows, err := queryAllCached(ctx, s, `SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, ''), COALESCE(t.display_name, ''), COALESCE(t.org_path_snapshot, ''), e.created_at
 			FROM campaign_events e
 			LEFT JOIN campaign_targets t ON t.id = e.target_id
 			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.event_type IN `+hitTypes+` AND (t.id IS NULL OR t.status != 'removed')
-			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{campaignIDs[0], perCampaign}, scanHit)
+			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{cid, perCampaign}, scanHit)
 		if err != nil {
 			return nil, wrapErr("list recent hit events", err)
 		}
-		result[campaignIDs[0]] = rows
-		return result, nil
-	}
-	args := append(toAnySlice(campaignIDs), perCampaign)
-	q := `WITH ranked AS (
-			SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, '') AS email, COALESCE(t.display_name, '') AS name,
-				COALESCE(t.org_path_snapshot, '') AS org_path, e.created_at,
-				ROW_NUMBER() OVER (PARTITION BY e.campaign_id ORDER BY e.created_at DESC, e.rowid DESC) AS rn
-			FROM campaign_events e
-			LEFT JOIN campaign_targets t ON t.id = e.target_id
-			WHERE e.campaign_id IN (` + placeholders(len(campaignIDs)) + `) AND e.scanner_suspected = 0 AND e.event_type IN ` + hitTypes + ` AND (t.id IS NULL OR t.status != 'removed')
-		)
-		SELECT id, campaign_id, event_type, email, name, org_path, created_at FROM ranked WHERE rn <= ? ORDER BY campaign_id, rn`
-	if err := forEachRow(ctx, s.reader(ctx), q, args, func(r rowScanner) error {
-		ev, err := scanHit(r)
-		if err != nil {
-			return err
-		}
-		result[ev.CampaignID] = append(result[ev.CampaignID], ev)
-		return nil
-	}); err != nil {
-		return nil, wrapErr("list recent hit events", err)
+		result[cid] = rows
 	}
 	return result, nil
 }

@@ -115,6 +115,12 @@ func toString(v any) string {
 	switch x := v.(type) {
 	case string:
 		return x
+	case bool:
+		return strconv.FormatBool(x)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
 	case json.Number:
 		return x.String()
 	case float64:
@@ -494,9 +500,9 @@ func buildCompiledTransitionBundle(items []store.ScenarioTransition) *compiledTr
 }
 
 type anonRenderKey struct {
-	scenarioID, pageID                   string
-	behaviorMask                         uint16
-	flowPrefix, eventPrefix, mountPrefix string
+	scenarioID, pageID                                 string
+	behaviorMask                                       uint16
+	flowPrefix, eventPrefix, mountPrefix, assetsPrefix string
 }
 
 type anonRenderSrc struct {

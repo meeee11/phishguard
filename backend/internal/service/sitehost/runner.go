@@ -85,12 +85,18 @@ type vhostEntry struct {
 	uploadedCert   *atomic.Pointer[tls.Certificate]
 }
 
+type siteOpLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type Runner struct {
 	mu, vhostMu, liveMu                       sync.RWMutex
 	startedMu, limiterMu, submittedNotifiedMu sync.Mutex
 	previewMu, proxyMu, vhostLifecycleMu      sync.Mutex
+	closed                                    atomic.Bool
 	siteOpMu                                  sync.Mutex
-	siteOpLocks                               map[string]*sync.Mutex
+	siteOpLocks                               map[string]*siteOpLock
 	callbackRateMu                            sync.Mutex
 	callbackRates                             map[string]callbackRateWindow
 	lastCallbackPrune                         time.Time
@@ -182,6 +188,9 @@ func (sr *Runner) cleanupPortSite(id string, srv *http.Server, live *liveSiteHan
 }
 
 func (sr *Runner) Close() {
+	sr.mu.Lock()
+	sr.closed.Store(true)
+	sr.mu.Unlock()
 	for deadline := time.Now().Add(8 * time.Second); ; {
 		if time.Now().After(deadline) {
 			logutil.Warnf("site runner: shutdown timed out, stopping remaining sites")
@@ -244,21 +253,36 @@ func (sr *Runner) Close() {
 func (sr *Runner) lockSiteOp(id string) func() {
 	sr.siteOpMu.Lock()
 	if sr.siteOpLocks == nil {
-		sr.siteOpLocks = make(map[string]*sync.Mutex, 16)
+		sr.siteOpLocks = make(map[string]*siteOpLock, 16)
 	}
-	m := sr.siteOpLocks[id]
-	if m == nil {
-		m = &sync.Mutex{}
-		sr.siteOpLocks[id] = m
+	l := sr.siteOpLocks[id]
+	if l == nil {
+		l = &siteOpLock{}
+		sr.siteOpLocks[id] = l
 	}
+	l.refs++
 	sr.siteOpMu.Unlock()
-	m.Lock()
-	return m.Unlock
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		sr.siteOpMu.Lock()
+		l.refs--
+		if l.refs == 0 && sr.siteOpLocks[id] == l {
+			delete(sr.siteOpLocks, id)
+		}
+		sr.siteOpMu.Unlock()
+	}
 }
 
 func (sr *Runner) Start(id string) error {
+	if sr.closed.Load() {
+		return errors.New("site runner is closed")
+	}
 	unlock := sr.lockSiteOp(id)
 	defer unlock()
+	if sr.closed.Load() {
+		return errors.New("site runner is closed")
+	}
 	sr.mu.RLock()
 	_, exists := sr.servers[id]
 	sr.mu.RUnlock()
@@ -320,6 +344,11 @@ func (sr *Runner) Start(id string) error {
 		})
 	}
 	sr.mu.Lock()
+	if sr.closed.Load() {
+		sr.mu.Unlock()
+		_ = ln.Close()
+		return errors.New("site runner is closed")
+	}
 	if _, exists := sr.servers[id]; exists {
 		sr.mu.Unlock()
 		_ = ln.Close()
@@ -782,6 +811,10 @@ func (sr *Runner) registerVhostSite(ss store.SiteService, handler http.Handler) 
 		}
 	}
 	sr.vhostMu.Lock()
+	if sr.closed.Load() {
+		sr.vhostMu.Unlock()
+		return errors.New("site runner is closed")
+	}
 	for _, h := range hostnames {
 		if entry, ok := sr.vhostRegistry[h]; ok && entry.siteID != ss.ID {
 			sr.vhostMu.Unlock()
@@ -881,6 +914,9 @@ func (sr *Runner) ensureVhostListeners() error {
 	defer sr.vhostLifecycleMu.Unlock()
 	sr.vhostMu.Lock()
 	defer sr.vhostMu.Unlock()
+	if sr.closed.Load() {
+		return errors.New("site runner is closed")
+	}
 	if len(sr.vhostSites) == 0 || (sr.vhostHTTPSrv != nil && sr.vhostTLSSrv != nil) {
 		return nil
 	}
@@ -919,7 +955,7 @@ func (sr *Runner) dispatchVhost(w http.ResponseWriter, r *http.Request, isTLS bo
 		tlsPort := sr.vhostTLSPort
 		sr.vhostMu.RUnlock()
 		_, reqPort, splitErr := net.SplitHostPort(strings.TrimSpace(r.Host))
-		behindStandardPort := splitErr == nil && reqPort == "80"
+		behindStandardPort := splitErr != nil || reqPort == "80"
 		hostPort := hostname
 		if tlsPort > 0 && tlsPort != 443 && !behindStandardPort {
 			hostPort = net.JoinHostPort(hostname, strconv.Itoa(tlsPort))

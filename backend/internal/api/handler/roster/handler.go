@@ -1,6 +1,7 @@
 package roster
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -136,7 +137,17 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
-	crud.BatchIDs(w, r, shared.MaxBatchSize, h.store.DeleteRoster, h.audit, "rosters_batch_deleted", "roster")
+	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
+		err := h.store.DeleteRoster(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrRosterHasPublishedVersion):
+			return apperr.NewConflictKey(msg.M("roster.has_published_versions", nil))
+		case errors.Is(err, store.ErrRosterInUse):
+			return apperr.NewConflictKey(msg.M("roster.in_use", nil))
+		default:
+			return err
+		}
+	}, h.audit, "rosters_batch_deleted", "roster")
 }
 
 func (h *Handler) ListVersions(w http.ResponseWriter, r *http.Request) {

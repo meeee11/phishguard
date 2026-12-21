@@ -11,6 +11,7 @@ import (
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
+	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
 
@@ -161,45 +162,45 @@ func (s *Service) AttachmentDistributionStatus(ctx context.Context, campaignID s
 		return AttachmentDistributionStatus{}, err
 	}
 	if s.exeBuildSvc == nil {
-		return AttachmentDistributionStatus{Reason: "EXE 构建服务未配置"}, nil
+		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_exebuild_not_configured")}, nil
 	}
 	if campaign.EmailTemplateID == "" {
-		return AttachmentDistributionStatus{Reason: "演练未选择邮件模板"}, nil
+		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_no_template")}, nil
 	}
 	if tmpl, err := s.store.GetEmailTemplate(ctx, campaign.EmailTemplateID); err != nil {
-		return AttachmentDistributionStatus{Reason: "邮件模板不存在"}, nil
+		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_template_missing")}, nil
 	} else if tmpl.CodeTemplateID == "" {
-		return AttachmentDistributionStatus{Reason: "邮件模板未绑定代码模板：普通附件不含逐目标身份，可直接在附件库下载"}, nil
+		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_no_code_template")}, nil
 	}
 	return AttachmentDistributionStatus{Enabled: true}, nil
 }
 
-func (s *Service) BuildTargetAttachments(ctx context.Context, campaignID string, targetIDs []string, allTargets, markSent bool) ([]TargetAttachment, error) {
+func (s *Service) StreamTargetAttachments(ctx context.Context, campaignID string, targetIDs []string, allTargets, markSent bool, onAttachment func(TargetAttachment) error) (int, error) {
 	campaign, err := s.loadCampaignForDist(ctx, campaignID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if s.exeBuildSvc == nil {
-		return nil, apperr.NewValidationKey(msg.M("campaign.exebuild_missing", nil))
+		return 0, apperr.NewValidationKey(msg.M("campaign.exebuild_missing", nil))
 	}
 	if campaign.EmailTemplateID == "" {
-		return nil, apperr.NewValidationKey(msg.M("campaign.no_email_template", nil))
+		return 0, apperr.NewValidationKey(msg.M("campaign.no_email_template", nil))
 	}
 	tmpl, err := s.store.GetEmailTemplate(ctx, campaign.EmailTemplateID)
 	if err != nil {
-		return nil, apperr.NewNotFoundKey(msg.M("template.not_found", nil)).WithCause(err)
+		return 0, apperr.NewNotFoundKey(msg.M("template.not_found", nil)).WithCause(err)
 	}
 	if tmpl.CodeTemplateID == "" {
-		return nil, apperr.NewValidationKey(msg.M("campaign.template_without_code", nil))
+		return 0, apperr.NewValidationKey(msg.M("campaign.template_without_code", nil))
 	}
 	targets, err := s.resolveTargets(ctx, campaignID, targetIDs, allTargets, "campaign.no_attachment_targets")
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	if len(targets) > MaxExportTargets {
-		return nil, apperr.NewValidationKey(msg.M(contract.CampaignExportTooManyTargets, msg.Params{"max": MaxExportTargets, "selected": len(targets)}))
+		return 0, apperr.NewValidationKey(msg.M(contract.CampaignExportTooManyTargets, msg.Params{"max": MaxExportTargets, "selected": len(targets)}))
 	}
-	attachments := make([]TargetAttachment, 0, len(targets))
+	written := 0
 	for _, t := range targets {
 		buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
 		artifact, berr := s.exeBuildSvc.BuildCampaignAttachment(buildCtx, exebuild.CampaignAttachmentRequest{
@@ -207,17 +208,32 @@ func (s *Service) BuildTargetAttachments(ctx context.Context, campaignID string,
 		})
 		cancel()
 		if berr != nil {
-			return nil, apperr.NewInternal(string(contract.CampaignAttachmentBuildFailed)+" "+t.Email, berr)
+			return written, apperr.NewInternal(string(contract.CampaignAttachmentBuildFailed)+" "+t.Email, berr)
 		}
-		attachments = append(attachments, TargetAttachment{
+		if err := onAttachment(TargetAttachment{
 			TargetID: t.ID, Email: t.Email, DisplayName: t.DisplayName,
 			Filename: artifact.Filename, ContentType: artifact.ContentType, PayloadID: artifact.Metadata.PayloadID, Data: artifact.Data,
-		})
+		}); err != nil {
+			return written, err
+		}
+		written++
 	}
 	if markSent {
 		if err := s.store.MarkTargetsDeliveredExternally(ctx, campaignID, targetIDsOf(targets)); err != nil {
-			return nil, apperr.NewInternal("mark sent failed", err)
+			return written, apperr.NewInternal("mark sent failed", err)
 		}
+	}
+	return written, nil
+}
+
+func (s *Service) BuildTargetAttachments(ctx context.Context, campaignID string, targetIDs []string, allTargets, markSent bool) ([]TargetAttachment, error) {
+	var attachments []TargetAttachment
+	_, err := s.StreamTargetAttachments(ctx, campaignID, targetIDs, allTargets, markSent, func(att TargetAttachment) error {
+		attachments = append(attachments, att)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return attachments, nil
 }

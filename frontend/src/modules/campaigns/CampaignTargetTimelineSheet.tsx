@@ -25,6 +25,7 @@ const EVENT_LABELS: Record<string, [string, string, BadgeTone]> = {
   page_heartbeat: ['页面心跳', 'Heartbeat', 'neutral'], page_left: ['页面离开', 'Page Left', 'neutral'],
   form_submitted: ['表单提交', 'Form Submitted', 'danger'], education_opened: ['教育页打开', 'Education Opened', 'success'],
   flow_completed: ['流程完成', 'Flow Completed', 'success'], payload_executed: ['载荷执行', 'Payload Executed', 'danger'],
+  callback_captured: ['回调捕获', 'Callback Captured', 'danger'],
 };
 
 const getEventDisplay = (type: string, locale: Locale): { label: string; tone: BadgeTone } => {
@@ -220,7 +221,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
                     </div>
                   )}
                   <div className="mt-1.5 font-mono text-[11px] text-ink-secondary">
-                    IP: {ev.ip || '—'} · Page: {resolvePageName(ev.page_id)}{ev.duration_ms > 0 ? ` · ${ev.duration_ms}ms` : ''}
+                    IP: {ev.ip || '—'} · {t('campaign.detail.forms.colPage')}: {resolvePageName(ev.page_id)}{ev.duration_ms > 0 ? ` · ${ev.duration_ms}ms` : ''}
                   </div>
                   {ev.user_agent && <div className="mt-1 break-all text-[11px] text-ink-muted">UA: {ev.user_agent}</div>}
                   {metaPretty && <pre className="mt-2 max-h-32 overflow-auto overscroll-contain rounded-md border border-border/70 bg-surface p-2 font-mono text-[10px] leading-relaxed text-ink-secondary">{metaPretty}</pre>}

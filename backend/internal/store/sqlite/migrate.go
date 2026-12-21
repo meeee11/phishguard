@@ -222,6 +222,19 @@ var incrementalMigrations = []schemaMigration{
 			`CREATE INDEX IF NOT EXISTS idx_campaign_canary_events_target ON campaign_canary_events(canary_target_id, created_at DESC);`,
 		}, "\n"),
 	},
+	{
+		Version: 13,
+		Name:    "campaign_send_jobs_target_ids",
+		SQL:     `ALTER TABLE campaign_send_jobs ADD COLUMN target_ids_json TEXT NOT NULL DEFAULT '';`,
+		ApplyTx: func(ctx context.Context, tx *sql.Tx) error {
+			if ok, err := tableExists(ctx, tx, "campaign_send_jobs"); err != nil {
+				return err
+			} else if ok {
+				return addColumnIfMissing(ctx, tx, "campaign_send_jobs", "target_ids_json", "TEXT NOT NULL DEFAULT ''")
+			}
+			return nil
+		},
+	},
 }
 
 func migrateV4WarmupAndBounces(ctx context.Context, tx *sql.Tx) error {

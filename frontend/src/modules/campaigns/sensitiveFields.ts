@@ -15,10 +15,12 @@ export function maskSensitiveValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(maskSensitiveValue);
   if (!value || typeof value !== 'object') return value;
   const src = value as Record<string, unknown>;
+  const isSensitiveDiffEntry = typeof src.field === 'string' && isSensitiveFormField(src.field);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(src)) {
-    if (isSensitiveFormField(k) && typeof v === 'string' && v.length > 0) {
-      out[k] = parseRedactedPasswordLen(v) !== null ? v : '••••••••';
+    const isDiffSensitiveVal = isSensitiveDiffEntry && (k === 'before' || k === 'after');
+    if ((isSensitiveFormField(k) || isDiffSensitiveVal) && v !== null && v !== undefined && v !== '') {
+      out[k] = typeof v === 'string' && parseRedactedPasswordLen(v) !== null ? v : '••••••••';
     } else if (v && typeof v === 'object') {
       out[k] = maskSensitiveValue(v);
     } else {

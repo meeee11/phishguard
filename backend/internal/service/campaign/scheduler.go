@@ -382,8 +382,10 @@ func (s *Service) runSendJobRecovered(ctx context.Context, jobID string) {
 }
 
 type campaignWorker struct {
-	kick   chan struct{}
-	cancel context.CancelFunc
+	kick       chan struct{}
+	cancel     context.CancelFunc
+	canceled   bool
+	reschedule bool
 }
 
 func (s *Service) cancelCampaignWorker(campaignID string) {
@@ -392,6 +394,9 @@ func (s *Service) cancelCampaignWorker(campaignID string) {
 	}
 	s.dispatchMu.Lock()
 	w := s.workers[campaignID]
+	if w != nil {
+		w.canceled = true
+	}
 	s.dispatchMu.Unlock()
 	if w != nil && w.cancel != nil {
 		w.cancel()
@@ -402,6 +407,10 @@ func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bo
 	s.dispatchMu.Lock()
 	defer s.dispatchMu.Unlock()
 	if w, ok := s.workers[campaignID]; ok {
+		if w.canceled {
+			w.reschedule = true
+			return false
+		}
 		select {
 		case w.kick <- struct{}{}:
 			return true
@@ -424,17 +433,21 @@ func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bo
 func (s *Service) campaignWorkerLoop(ctx context.Context, campaignID string, w *campaignWorker) {
 	defer s.workerWG.Done()
 	defer w.cancel()
-	unregister := func() {
+	unregister := func() bool {
 		if s.workers[campaignID] == w {
 			delete(s.workers, campaignID)
 		}
+		return w.reschedule
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			s.dispatchMu.Lock()
-			unregister()
+			needWake := unregister()
 			s.dispatchMu.Unlock()
+			if needWake {
+				s.WakeScheduler()
+			}
 			return
 		case <-w.kick:
 		}
@@ -447,13 +460,24 @@ func (s *Service) campaignWorkerLoop(ctx context.Context, campaignID string, w *
 				s.runSendJobRecovered(ctx, jobID)
 			}
 			s.dispatchMu.Lock()
+			if ctx.Err() != nil || w.canceled {
+				needWake := unregister()
+				s.dispatchMu.Unlock()
+				if needWake {
+					s.WakeScheduler()
+				}
+				return
+			}
 			select {
 			case <-w.kick:
 				s.dispatchMu.Unlock()
 				continue
 			default:
-				unregister()
+				needWake := unregister()
 				s.dispatchMu.Unlock()
+				if needWake {
+					s.WakeScheduler()
+				}
 				return
 			}
 		}

@@ -81,37 +81,58 @@ export interface NumberInputProps extends Omit<InputProps, 'type' | 'value' | 'o
   fallback?: number;
 }
 
-export function NumberInput({ value, onValueChange, min, max, fallback, onFocus, onBlur, ...props }: NumberInputProps) {
-  const [draft, setDraft] = useState<string | null>(null);
+export function NumberInput({ value, onValueChange, min, max, fallback, onFocus, onBlur, onKeyDown, ...props }: NumberInputProps) {
+  const [edit, setEdit] = useState<{ base: number; text: string } | null>(null);
   const clamp = (n: number) => {
-    let out = n;
+    let out = Math.trunc(n);
     if (min !== undefined && out < min) out = min;
     if (max !== undefined && out > max) out = max;
     return out;
+  };
+  const parseDraft = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (trimmed === '' || trimmed === '-' || trimmed === '+') return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? clamp(n) : null;
+  };
+  const activeDraft = edit !== null && edit.base === value ? edit.text : null;
+  const commitDraft = (text: string) => {
+    const parsed = parseDraft(text);
+    const next = parsed ?? clamp(fallback ?? min ?? 0);
+    onValueChange(next);
+    setEdit(null);
   };
   return (
     <Input
       type="number"
       min={min}
       max={max}
-      value={draft ?? String(value)}
+      value={activeDraft ?? String(value)}
       onFocus={e => {
-        setDraft(String(value));
+        setEdit({ base: value, text: String(value) });
         onFocus?.(e);
       }}
       onChange={e => {
         const raw = e.target.value;
-        setDraft(raw);
-        const trimmed = raw.trim();
-        if (trimmed === '' || trimmed === '-') return;
-        const parsed = parseInt(trimmed, 10);
-        if (Number.isFinite(parsed)) onValueChange(clamp(parsed));
+        const parsed = parseDraft(raw);
+        if (parsed !== null) {
+          setEdit({ base: parsed, text: raw });
+          onValueChange(parsed);
+        } else {
+          setEdit({ base: value, text: raw });
+        }
+      }}
+      onKeyDown={e => {
+        if (activeDraft !== null && (e.key === 'Enter' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'))) {
+          commitDraft(activeDraft);
+        }
+        onKeyDown?.(e);
       }}
       onBlur={e => {
-        if (draft !== null) {
-          const parsed = parseInt(draft.trim(), 10);
-          onValueChange(clamp(Number.isFinite(parsed) ? parsed : (fallback ?? min ?? 0)));
-          setDraft(null);
+        if (activeDraft !== null) {
+          commitDraft(activeDraft);
+        } else {
+          setEdit(null);
         }
         onBlur?.(e);
       }}

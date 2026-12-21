@@ -32,6 +32,7 @@ class SSEHub {
   private syncTimer = 0;
   private consecutiveClosedErrors = 0;
   private authCheckInFlight = false;
+  private authCheckAbort: AbortController | null = null;
 
   subscribe(sub: Subscriber): () => void {
     this.subscribers.add(sub);
@@ -78,6 +79,9 @@ class SSEHub {
   private teardown(): void {
     window.clearTimeout(this.syncTimer);
     this.syncTimer = 0;
+    this.authCheckAbort?.abort();
+    this.authCheckAbort = null;
+    this.authCheckInFlight = false;
     this.closeSource();
     this.activeTopicsKey = '';
     this.hadDisconnect = false;
@@ -90,7 +94,7 @@ class SSEHub {
     if (typeof EventSource === 'undefined') return;
     const desired = this.desiredTopicsKey();
     if (!desired) { this.teardown(); return; }
-    if (desired === this.activeTopicsKey && (this.source || this.retryTimer)) return;
+    if (desired === this.activeTopicsKey && (this.source || this.retryTimer || this.authCheckInFlight)) return;
     this.activeTopicsKey = desired;
     this.closeSource();
     this.setConnected(false);
@@ -102,8 +106,12 @@ class SSEHub {
   private probeAuthAndScheduleRetry(topicsKey: string, delay: number): void {
     if (this.consecutiveClosedErrors >= 2 && !this.authCheckInFlight && typeof fetch === 'function') {
       this.authCheckInFlight = true;
-      void fetch(withAdminApiPath('/auth/me'), { credentials: 'same-origin' })
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      this.authCheckAbort = ctrl;
+      void fetch(withAdminApiPath('/auth/me'), { credentials: 'same-origin', signal: ctrl?.signal })
         .then(res => {
+          if (this.authCheckAbort !== ctrl || this.subscribers.size === 0) return;
+          this.authCheckAbort = null;
           this.authCheckInFlight = false;
           if (res.status === 401) {
             this.teardown();
@@ -118,6 +126,8 @@ class SSEHub {
           }
         })
         .catch(() => {
+          if (this.authCheckAbort !== ctrl) return;
+          this.authCheckAbort = null;
           this.authCheckInFlight = false;
           if (this.activeTopicsKey === topicsKey && this.subscribers.size > 0 && !this.source && !this.retryTimer) {
             this.retryTimer = window.setTimeout(() => {

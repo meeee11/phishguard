@@ -102,6 +102,13 @@ func (s *Store) RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcom
 	return recorded, nil
 }
 
+func (s *Store) ListFailedTargetIDs(ctx context.Context, campaignID string) ([]string, error) {
+	ids, err := queryStrings(ctx, s.executor(ctx),
+		`SELECT id FROM campaign_targets WHERE campaign_id = ? AND status = 'active' AND send_status = ? ORDER BY rowid ASC`,
+		campaignID, domaincampaign.SendFailed)
+	return ids, wrapErr("list failed target ids", err)
+}
+
 func (s *Store) ReleaseTargetClaim(ctx context.Context, targetID, jobID string) error {
 	_, err := s.cachedExec(ctx, `UPDATE campaign_targets SET send_status=?, claim_action='', claim_at=NULL, claim_job_id='', updated_at=? WHERE id=? AND status='active' AND send_status=? AND claim_job_id=?`,
 		domaincampaign.SendPending, doctime.Now(), targetID, domaincampaign.SendClaimed, jobID)

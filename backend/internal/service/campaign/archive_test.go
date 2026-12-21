@@ -164,3 +164,88 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 		t.Fatalf("traversal file was written outside allowed payload scope: %v", err)
 	}
 }
+
+func TestArchivePayloadTraversalAndManifestAliasingRejected(t *testing.T) {
+	ctx := context.Background()
+	_ = i18n.Load()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "archive-sec.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := sqlite.New(db)
+
+	root := t.TempDir()
+	archiveDir, evidenceDir := filepath.Join(root, "archives"), filepath.Join(root, "evidence")
+	svc := New(st, nil, nil, nil)
+	svc.SetArchiveDirs(archiveDir, evidenceDir)
+
+	// Sensitive sibling file outside evidenceDir that a traversal payload_id must NEVER read or delete.
+	outsideSecret := filepath.Join(root, "outside-secret.txt")
+	if err := os.WriteFile(outsideSecret, []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Shared payload referenced by another active campaign must NOT be deleted when c1 is archived.
+	const sharedPayload = "shared-payload-01"
+	sharedFile := filepath.Join(evidenceDir, "screenshots", sharedPayload, "keep.png")
+	if err := os.MkdirAll(filepath.Dir(sharedFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sharedFile, []byte("keep-me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c1, err := st.CreateCampaign(ctx, store.Campaign{Name: "C1", Status: string(domaincampaign.StatusCompleted)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := st.CreateCampaign(ctx, store.Campaign{Name: "C2", Status: string(domaincampaign.StatusRunning)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inject traversal payload_id and shared payload_id into build_audits for c1, plus shared payload_id on c2.
+	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c1.ID, PayloadID: "../../", Result: "success"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c1.ID, PayloadID: sharedPayload, Result: "success"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c2.ID, PayloadID: sharedPayload, Result: "success"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.ArchiveCampaign(ctx, c1.ID, "tester"); err != nil {
+		t.Fatalf("ArchiveCampaign c1: %v", err)
+	}
+	if _, err := os.Stat(outsideSecret); err != nil {
+		t.Fatalf("outside secret was touched/deleted by traversal payload_id: %v", err)
+	}
+	if _, err := os.Stat(sharedFile); err != nil {
+		t.Fatalf("shared evidence file referenced by c2 was wrongly deleted: %v", err)
+	}
+	zipPath, _, _, err := svc.ArchiveFilePath(ctx, c1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	for _, zf := range zr.File {
+		if strings.Contains(zf.Name, "outside-secret") {
+			t.Fatalf("traversal payload_id exfiltrated outside file into archive: %s", zf.Name)
+		}
+	}
+
+	// Duplicate manifest entries aliasing the same ZIP entry must be rejected (P1-9).
+	dupManifest := archiveManifest{
+		Files: []archiveManifestFile{
+			{Path: "README.txt", Size: 1},
+			{Path: "README.txt", Size: 1},
+		},
+	}
+	if err := verifyArchiveFiles(&zr.Reader, dupManifest); err == nil {
+		t.Fatal("expected verifyArchiveFiles to reject duplicate manifest paths")
+	}
+}

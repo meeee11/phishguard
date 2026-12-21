@@ -45,10 +45,11 @@ func NewSenderHealth() *SenderHealth {
 	return &SenderHealth{entries: map[string]*breakerEntry{}, rr: map[string]int{}, lastSent: map[string]time.Time{}}
 }
 
-func (h *SenderHealth) AcquireSlot(ctx context.Context, accountID string, interval time.Duration) error {
+func (h *SenderHealth) AcquireSlotWithTick(ctx context.Context, accountID string, interval time.Duration, onTick func() error) error {
 	if interval <= 0 || accountID == "" {
 		return nil
 	}
+	const maxSleepChunk = 4 * time.Minute
 	for {
 		h.mu.Lock()
 		wait := time.Until(h.lastSent[accountID].Add(interval))
@@ -58,8 +59,17 @@ func (h *SenderHealth) AcquireSlot(ctx context.Context, accountID string, interv
 			return nil
 		}
 		h.mu.Unlock()
-		if err := sleepCtx(ctx, wait); err != nil {
+		chunk := wait
+		if chunk > maxSleepChunk {
+			chunk = maxSleepChunk
+		}
+		if err := sleepCtx(ctx, chunk); err != nil {
 			return err
+		}
+		if onTick != nil {
+			if err := onTick(); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -184,13 +194,18 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 		return nil, fmt.Errorf("load sender pool: %w", err)
 	}
 	sp, now := &senderPool{pool: pool, health: s.senderHealth, rrKey: campaign.ID}, util.Now()
-	for i := range sp.pool.Members {
-		if acct, err := s.store.GetSMTPAccount(ctx, sp.pool.Members[i].SMTPAccountID); err == nil {
-			if wcap := acct.EffectiveWarmupCap(now); wcap > 0 && (sp.pool.Members[i].DailyCap <= 0 || wcap < sp.pool.Members[i].DailyCap) {
-				sp.pool.Members[i].DailyCap = wcap
-			}
+	activeMembers := make([]store.SmtpPoolMember, 0, len(sp.pool.Members))
+	for _, m := range sp.pool.Members {
+		acct, aerr := s.store.GetSMTPAccount(ctx, m.SMTPAccountID)
+		if aerr != nil || acct.Status != "active" {
+			continue
 		}
+		if wcap := acct.EffectiveWarmupCap(now); wcap > 0 && (m.DailyCap <= 0 || wcap < m.DailyCap) {
+			m.DailyCap = wcap
+		}
+		activeMembers = append(activeMembers, m)
 	}
+	sp.pool.Members = activeMembers
 	for _, r := range pool.Routes {
 		if path, ok, err := s.store.UnitPathByID(ctx, r.OrgUnitID); err != nil {
 			return nil, err

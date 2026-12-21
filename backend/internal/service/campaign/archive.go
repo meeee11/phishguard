@@ -34,11 +34,38 @@ import (
 
 const (
 	archiveFormatVersion    = 1
-	maxArchiveManifestBytes = 256 << 20
+	maxArchiveManifestBytes = 32 << 20
 	maxArchiveEntryBytes    = 512 << 20
 	maxArchiveTotalBytes    = 4 << 30
+	maxArchiveEntries       = 20_000
 	archiveReadme           = "PHISHGUARD campaign archive\nContents: manifest.json, campaign.json, report.pdf (or report-error.txt), exports/*.csv, files/evidence/.\nRestore from the archived campaign screen using the server copy or by uploading this ZIP.\n"
 )
+
+func validArchivePayloadID(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func safeEvidencePayloadDir(evidenceDir, catName, pid string) (string, bool) {
+	if !validArchivePayloadID(catName) || !validArchivePayloadID(pid) {
+		return "", false
+	}
+	catDir := filepath.Clean(filepath.Join(evidenceDir, catName))
+	target := filepath.Clean(filepath.Join(catDir, pid))
+	rel, err := filepath.Rel(catDir, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return target, true
+}
 
 type countingWriter struct {
 	w io.Writer
@@ -219,11 +246,18 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 	}
 
 	if s.evidenceDir != "" && len(payloadIDs) > 0 {
-		if cats, err := os.ReadDir(s.evidenceDir); err == nil {
-			for _, cat := range cats {
-				if cat.IsDir() {
-					for _, pid := range payloadIDs {
-						_ = os.RemoveAll(filepath.Join(s.evidenceDir, cat.Name(), pid))
+		removable, err := s.archiveRepo.FilterUnreferencedPayloadIDs(ctx, payloadIDs)
+		if err != nil {
+			logutil.Warnf("archive %s: filter unreferenced payloads failed: %v", id, err)
+		} else if len(removable) > 0 {
+			if cats, err := os.ReadDir(s.evidenceDir); err == nil {
+				for _, cat := range cats {
+					if cat.IsDir() {
+						for _, pid := range removable {
+							if target, ok := safeEvidencePayloadDir(s.evidenceDir, cat.Name(), pid); ok {
+								_ = os.RemoveAll(target)
+							}
+						}
 					}
 				}
 			}
@@ -345,7 +379,7 @@ func (s *Service) writeEvidenceFiles(payloadIDs []string, writeStream func(strin
 	}
 	seen, uniqueIDs := make(map[string]bool, len(payloadIDs)), make([]string, 0, len(payloadIDs))
 	for _, id := range payloadIDs {
-		if id != "" && !seen[id] {
+		if validArchivePayloadID(id) && !seen[id] {
 			seen[id] = true
 			uniqueIDs = append(uniqueIDs, id)
 		}
@@ -358,27 +392,32 @@ func (s *Service) writeEvidenceFiles(payloadIDs []string, writeStream func(strin
 		}
 		return err
 	}
+	cleanRoot := filepath.Clean(s.evidenceDir)
 	for _, cat := range cats {
-		if !cat.IsDir() {
+		if !cat.IsDir() || cat.Type()&fs.ModeSymlink != 0 {
 			continue
 		}
 		for _, pid := range uniqueIDs {
-			err := filepath.WalkDir(filepath.Join(s.evidenceDir, cat.Name(), pid), func(path string, entry fs.DirEntry, walkErr error) error {
+			pidDir, ok := safeEvidencePayloadDir(cleanRoot, cat.Name(), pid)
+			if !ok {
+				continue
+			}
+			err := filepath.WalkDir(pidDir, func(p string, entry fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					if errors.Is(walkErr, os.ErrNotExist) {
 						return nil
 					}
 					return walkErr
 				}
-				if entry.IsDir() {
+				if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 					return nil
 				}
-				rel, err := filepath.Rel(s.evidenceDir, path)
-				if err != nil {
-					return err
+				rel, err := filepath.Rel(cleanRoot, p)
+				if err != nil || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || rel == ".." || filepath.IsAbs(rel) {
+					return fmt.Errorf("evidence path escapes root: %s", p)
 				}
 				return writeStream("files/evidence/"+filepath.ToSlash(rel), func(w io.Writer) error {
-					src, err := os.Open(path)
+					src, err := os.Open(p)
 					if err != nil {
 						return err
 					}
@@ -454,15 +493,29 @@ func readArchiveManifest(reader *zip.Reader, campaignID string) (archiveManifest
 }
 
 func verifyArchiveFiles(reader *zip.Reader, manifest archiveManifest) error {
+	if len(reader.File) > maxArchiveEntries || len(manifest.Files) > maxArchiveEntries {
+		return fmt.Errorf("archive entry count exceeds limit %d", maxArchiveEntries)
+	}
 	byName := make(map[string]*zip.File, len(reader.File))
 	for _, f := range reader.File {
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("archive contains symlink entry %s", f.Name)
+		}
+		if f.Name == "" || strings.HasPrefix(f.Name, "/") || strings.Contains(f.Name, "\\") || path.Clean(f.Name) != f.Name || !filepath.IsLocal(filepath.FromSlash(f.Name)) {
+			return fmt.Errorf("archive contains invalid entry path %s", f.Name)
+		}
 		if _, dup := byName[f.Name]; dup {
 			return fmt.Errorf("archive contains duplicate entry %s", f.Name)
 		}
 		byName[f.Name] = f
 	}
 	var totalBytes int64
+	seenManifest := make(map[string]bool, len(manifest.Files))
 	for _, want := range manifest.Files {
+		if seenManifest[want.Path] {
+			return fmt.Errorf("archive manifest references duplicate path %s", want.Path)
+		}
+		seenManifest[want.Path] = true
 		if want.Size < 0 || want.Size > maxArchiveEntryBytes {
 			return fmt.Errorf("archive payload %s size %d exceeds limit", want.Path, want.Size)
 		}
@@ -556,7 +609,7 @@ func allowedEvidencePayloads(manifest archiveManifest, campaignID string) map[st
 		if len(row) <= pidIdx || len(row) <= cidIdx {
 			continue
 		}
-		if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID && row[pidIdx].Kind == 's' && row[pidIdx].S != "" {
+		if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID && row[pidIdx].Kind == 's' && validArchivePayloadID(row[pidIdx].S) {
 			allowed[row[pidIdx].S] = true
 		}
 	}

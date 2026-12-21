@@ -27,6 +27,7 @@ import (
 	domainflow "fishtool/internal/domain/flow"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
+	"fishtool/internal/redact"
 	"fishtool/internal/secret"
 	"fishtool/internal/service/events"
 	flowengine "fishtool/internal/service/flow"
@@ -768,10 +769,27 @@ func writeJSONQuoted(buf *bytes.Buffer, s string) {
 
 // ── Flow submit & trigger HTTP handlers ─────────────────────────────────────
 
+var defaultRefererRedactOpts = redact.Options{ExtraKeys: []string{"t", "preview"}}
+
+func scrubRequestRefererRaw(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	return truncateUTF8(redact.ScrubReferer(raw, defaultRefererRedactOpts, nil), 1024)
+}
+
+func scrubRequestReferer(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	return scrubRequestRefererRaw(r.Referer())
+}
+
 func requestSubmitMeta(r *http.Request) flowengine.SubmitMeta {
 	return flowengine.SubmitMeta{
 		IP: shared.ClientIP(r), UserAgent: r.UserAgent(),
-		Referer: r.Referer(), AcceptLanguage: r.Header.Get("Accept-Language"),
+		Referer: scrubRequestReferer(r), AcceptLanguage: r.Header.Get("Accept-Language"),
 	}
 }
 
@@ -956,7 +974,7 @@ func (sr *Runner) flowRoutesHandlerWithConfig(siteID string, allowedScenarios []
 func newCampaignEvent(r *http.Request, tok store.TrackingToken, eventType, ip string, susp DetectScanResult, meta string) store.CampaignEvent {
 	return store.CampaignEvent{
 		CampaignID: tok.CampaignID, TargetID: tok.TargetID, TokenID: tok.ID,
-		EventType: eventType, IP: ip, UserAgent: r.UserAgent(), Referer: r.Referer(),
+		EventType: eventType, IP: ip, UserAgent: r.UserAgent(), Referer: scrubRequestReferer(r),
 		ScannerSuspected: susp.ScannerSuspected, InvalidTokenSuspected: susp.InvalidTokenSuspected, MetadataJSON: meta,
 	}
 }
@@ -1002,7 +1020,7 @@ func (sr *Runner) logUntrackedVisit(r *http.Request, id, path string, status, by
 }
 
 func (sr *Runner) writeVisitLogRow(r *http.Request, id, path, ip, targetEmail, targetPersonID string, tracked bool, status, bytes int, started time.Time) {
-	sr.writeVisitLogRowWithReferer(r, id, path, ip, targetEmail, targetPersonID, r.Referer(), tracked, status, bytes, started)
+	sr.writeVisitLogRowWithReferer(r, id, path, ip, targetEmail, targetPersonID, scrubRequestReferer(r), tracked, status, bytes, started)
 }
 
 func (sr *Runner) writeVisitLogRowWithReferer(r *http.Request, id, path, ip, targetEmail, targetPersonID, referer string, tracked bool, status, bytes int, started time.Time) {
@@ -1178,6 +1196,8 @@ type asyncWriter struct {
 	mu              sync.RWMutex
 	started         atomic.Bool
 	closed          bool
+	closeOnce       sync.Once
+	closing         chan struct{}
 	queue           chan asyncWriteItem
 	wg              sync.WaitGroup
 	dropped         atomic.Int64
@@ -1195,6 +1215,9 @@ func (w *asyncWriter) enqueue(item asyncWriteItem) bool {
 			return false
 		}
 		if !w.started.Load() {
+			if w.closing == nil {
+				w.closing = make(chan struct{})
+			}
 			w.queue = make(chan asyncWriteItem, asyncWriteQueueCap)
 			w.started.Store(true)
 			w.wg.Add(1)
@@ -1237,12 +1260,18 @@ func (w *asyncWriter) flush() {
 	select {
 	case w.queue <- asyncWriteItem{kind: asyncWriteFlushBarrier, done: ch}:
 		w.mu.RUnlock()
+	case <-w.closing:
+		w.mu.RUnlock()
+		w.wg.Wait()
+		return
 	case <-timer.C:
 		w.mu.RUnlock()
 		return
 	}
 	select {
 	case <-ch:
+	case <-w.closing:
+		w.wg.Wait()
 	case <-timer.C:
 	}
 }
@@ -1250,6 +1279,9 @@ func (w *asyncWriter) flush() {
 func (w *asyncWriter) stop() {
 	if w == nil {
 		return
+	}
+	if w.closing != nil {
+		w.closeOnce.Do(func() { close(w.closing) })
 	}
 	w.mu.Lock()
 	started := w.started.Load()
@@ -1376,7 +1408,20 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 }
 
 func (sr *Runner) ensureAsyncWriter() *asyncWriter {
-	return lazyInit(&sr.limiterMu, &sr.writerPtr, func() *asyncWriter { return &asyncWriter{sr: sr} })
+	if sr.closed.Load() {
+		return nil
+	}
+	w := lazyInit(&sr.limiterMu, &sr.writerPtr, func() *asyncWriter {
+		if sr.closed.Load() {
+			return nil
+		}
+		return &asyncWriter{sr: sr, closing: make(chan struct{})}
+	})
+	if w != nil && sr.closed.Load() {
+		w.stop()
+		return nil
+	}
+	return w
 }
 
 // ── Lock-free caches, sharded TTL maps, rate limiters & HTTP compression ────
@@ -1751,7 +1796,7 @@ func (c *assetBlobCache) put(key assetBlobKey, data []byte, contentType string) 
 }
 
 type renderedRespKey struct {
-	scenarioID, pageID, siteBehaviors, pageBehaviors, flowPrefix, eventPrefix, mountPrefix string
+	scenarioID, pageID, siteBehaviors, pageBehaviors, flowPrefix, eventPrefix, assetsPrefix, mountPrefix string
 }
 type renderedRespEntry struct {
 	compressedBody

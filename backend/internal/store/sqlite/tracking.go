@@ -285,22 +285,70 @@ func (s *Store) ArchiveEndedCampaignEvents(ctx context.Context, endedBefore doct
 	return moved, nil
 }
 
+func (s *Store) ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]CampaignEvent, error) {
+	if limit <= 0 {
+		limit = 5000
+	}
+	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	liveWhere, args := `campaign_id = ? AND `+activeTargetEventFilter, []any{campaignID}
+	if eventType != "" {
+		liveWhere += ` AND event_type = ?`
+		args = append(args, eventType)
+	}
+	if !hasArchive {
+		qArgs := append(append([]any{}, args...), limit)
+		return queryAll(ctx, s.cached(), `SELECT `+campaignEventListColumns+` FROM campaign_events WHERE `+liveWhere+` ORDER BY created_at DESC, rowid DESC LIMIT ?`, qArgs, scanCampaignEvent)
+	}
+	archiveWhere := `campaign_id = ? AND ` + activeTargetEventFilterOn("campaign_events_archive") + ` AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id = campaign_events_archive.campaign_id)`
+	if eventType != "" {
+		archiveWhere += ` AND event_type = ?`
+	}
+	q := `SELECT ` + campaignEventOuterColumns + ` FROM (
+		SELECT * FROM (` + campaignEventsReadBoth + liveWhere + ` ORDER BY created_at DESC, rowid DESC LIMIT ?)
+		UNION ALL
+		SELECT * FROM (SELECT ` + campaignEventListColumns + `, 0 AS _rowid FROM campaign_events_archive WHERE ` + archiveWhere + ` ORDER BY created_at DESC LIMIT ?)
+	) ORDER BY created_at DESC, _rowid DESC LIMIT ?`
+	qArgs := append(append(append(append([]any{}, args...), limit), args...), limit, limit)
+	return queryAll(ctx, s.reader(ctx), q, qArgs, scanCampaignEvent)
+}
+
 func (s *Store) archiveOneCampaign(ctx context.Context, campaignID string) (int64, error) {
+	ids, err := queryStrings(ctx, s.reader(ctx),
+		`SELECT id FROM campaign_events WHERE campaign_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+		campaignID, archiveEventBatch)
+	if err != nil {
+		return 0, fmt.Errorf("archive campaign events (select %s): %w", campaignID, err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
 	var moved int64
-	err := RunInTx(ctx, s.db, func(txctx context.Context) error {
+	err = RunInTx(ctx, s.db, func(txctx context.Context) error {
 		exec := s.executor(txctx)
-		if _, err := exec.ExecContext(txctx, `INSERT INTO campaign_events_archive (`+campaignEventMoveColumns+`)
-			SELECT `+campaignEventMoveColumns+` FROM campaign_events
-			WHERE campaign_id = ? AND id IN (SELECT id FROM campaign_events WHERE campaign_id = ? ORDER BY rowid LIMIT ?)`,
-			campaignID, campaignID, archiveEventBatch); err != nil {
-			return fmt.Errorf("archive campaign events (insert %s): %w", campaignID, err)
-		}
-		var err error
-		moved, err = execAffected(txctx, exec, `DELETE FROM campaign_events WHERE campaign_id = ? AND id IN (SELECT id FROM campaign_events_archive WHERE campaign_id = ?)`, campaignID, campaignID)
-		if err != nil {
-			return fmt.Errorf("archive campaign events (delete %s): %w", campaignID, err)
-		}
-		return nil
+		return chunkStrings(ids, addTargetsBatchSize, func(chunk []string) error {
+			ph := placeholders(len(chunk))
+			qArgs := make([]any, 0, len(chunk)+1)
+			qArgs = append(qArgs, campaignID)
+			for _, id := range chunk {
+				qArgs = append(qArgs, id)
+			}
+			if _, err := exec.ExecContext(txctx,
+				`INSERT OR IGNORE INTO campaign_events_archive (`+campaignEventMoveColumns+`)
+				SELECT `+campaignEventMoveColumns+` FROM campaign_events
+				WHERE campaign_id = ? AND id IN (`+ph+`)`, qArgs...); err != nil {
+				return fmt.Errorf("archive campaign events (insert %s): %w", campaignID, err)
+			}
+			n, err := execAffected(txctx, exec,
+				`DELETE FROM campaign_events WHERE campaign_id = ? AND id IN (`+ph+`)`, qArgs...)
+			if err != nil {
+				return fmt.Errorf("archive campaign events (delete %s): %w", campaignID, err)
+			}
+			moved += n
+			return nil
+		})
 	})
 	return moved, err
 }

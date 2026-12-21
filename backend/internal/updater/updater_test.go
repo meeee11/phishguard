@@ -229,3 +229,66 @@ func TestCheckOnlineSignedManifest(t *testing.T) {
 		t.Fatalf("unexpected online check result: %+v", res)
 	}
 }
+
+func TestStageDoesNotExecuteBinaryProbeDeferredToApply(t *testing.T) {
+	_, priv, pubB64 := genTestKeys(t)
+	svc, _, exePath := makeTestService(t, pubB64)
+
+	var probeCalls atomic.Int32
+	var probeErr atomic.Bool
+	svc.setBinaryProbe(func(_ context.Context, binPath string) (string, error) {
+		probeCalls.Add(1)
+		if probeErr.Load() {
+			return "", errors.New("probe failed")
+		}
+		return "ok:" + filepath.Base(binPath), nil
+	})
+	svc.SetBackupDB(func(_ context.Context, destPath string) error {
+		return os.WriteFile(destPath, []byte("SNAP"), 0o600)
+	})
+	svc.SetRestartCallback(func(string) {})
+
+	newBin := filepath.Join(t.TempDir(), "fishtool-next.bin")
+	if err := os.WriteFile(newBin, []byte("NEW-BINARY-DEFERRED-PROBE"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(t.TempDir(), "next.pgupdate")
+	if _, err := PackPackage(newBin, Manifest{Version: "v2.19.0", OS: runtime.GOOS, Arch: runtime.GOARCH}, priv, pkgPath); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(pkgPath)
+
+	staged, err := svc.StagePackage(context.Background(), "next.pgupdate", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("StagePackage: %v", err)
+	}
+	if probeCalls.Load() != 0 {
+		t.Fatalf("StagePackage executed binary probe (%d times), want 0 (must defer to Apply)", probeCalls.Load())
+	}
+
+	// Probe failure inside Apply must abort BEFORE replacing executable.
+	probeErr.Store(true)
+	if _, err := svc.Apply(context.Background(), staged.StageID, false, "admin"); err == nil {
+		t.Fatal("expected Apply to fail when binary probe fails")
+	}
+	if probeCalls.Load() != 1 {
+		t.Fatalf("Apply probe calls = %d, want 1", probeCalls.Load())
+	}
+	gotBin, _ := os.ReadFile(exePath)
+	if string(gotBin) != "OLD-BINARY-v2.16.0" {
+		t.Fatalf("executable modified despite failed probe: %q", string(gotBin))
+	}
+
+	// Re-stage and run Apply with succeeding probe to verify replacement completes.
+	probeErr.Store(false)
+	staged2, err := svc.StagePackage(context.Background(), "next.pgupdate", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("re-stage: %v", err)
+	}
+	if _, err := svc.Apply(context.Background(), staged2.StageID, false, "admin"); err != nil {
+		t.Fatalf("Apply after fixing probe: %v", err)
+	}
+	if probeCalls.Load() != 2 {
+		t.Fatalf("Apply probe calls = %d, want 2", probeCalls.Load())
+	}
+}

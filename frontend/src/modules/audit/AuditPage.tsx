@@ -200,7 +200,7 @@ export function AuditPage() {
       accessorKey: 'metadata_json', header: t('audit.drawer.metadata'), enableSorting: false,
       meta: { className: 'hidden @4xl/page:table-cell' },
       cell: ({ row }) => {
-        const s = formatAuditMetadataSummary(row.original.metadata_json, locale);
+        const s = formatAuditMetadataSummary(row.original.metadata_json, locale, 100, maskSensitive);
         return s ? <div className="max-w-xs truncate text-xs text-ink-muted" title={s}>{s}</div> : <span className="text-xs text-ink-muted">—</span>;
       },
     },
@@ -324,7 +324,7 @@ export function AuditPage() {
           footer={<Pagination page={auditPage} pageSize={auditPageSize} total={auditQuery.data?.total ?? 0} onPageChange={setAuditPage} onPageSizeChange={setAuditPageSize} />}
         >
           <SelectionBar count={selectedAuditIds.length} onClear={() => setSelectedAuditIds([])}>
-            <Button size="xs" variant="secondary" onClick={() => exportSelected('audit_logs_selected.csv', selectedAuditIds, auditQuery.data?.data, [t('audit.col.time'), t('audit.col.actor'), 'IP', t('audit.col.action'), t('audit.col.resource'), 'Resource ID', 'Metadata'], r => [formatDateTime(r.created_at, true), r.actor_username || r.actor_user_id || 'system', r.ip || '', r.action, r.resource_type, r.resource_id || '', r.metadata_json || ''])}>
+            <Button size="xs" variant="secondary" onClick={() => exportSelected('audit_logs_selected.csv', selectedAuditIds, auditQuery.data?.data, [t('audit.col.time'), t('audit.col.actor'), 'IP', t('audit.col.action'), t('audit.col.resource'), t('audit.csv.resourceId'), t('audit.csv.metadata')], r => [formatDateTime(r.created_at, true), r.actor_username || r.actor_user_id || 'system', r.ip || '', getAuditActionLabel(r.action, r.resource_type, locale), getAuditResourceLabel(r.resource_type, locale), r.resource_id || '', r.metadata_json || ''])}>
               <Download className="h-3 w-3" />{t('common.exportSelectedCsv')}
             </Button>
           </SelectionBar>
@@ -389,7 +389,7 @@ export function AuditPage() {
           footer={<Pagination page={dropPage} pageSize={dropPageSize} total={dropsQuery.data?.total ?? 0} onPageChange={setDropPage} onPageSizeChange={setDropPageSize} />}
         >
           <SelectionBar count={selectedDropIds.length} onClear={() => setSelectedDropIds([])}>
-            <Button size="xs" variant="secondary" onClick={() => exportSelected('drop_events_selected.csv', selectedDropIds, dropsQuery.data?.data, [t('audit.col.time'), t('audit.drops.col.kind'), 'Stored', t('audit.drops.col.target'), 'Campaign', 'Channel', t('audit.drops.col.detail')], d => [formatDateTime(d.created_at, true), d.kind, d.stored ? 'yes' : 'no', d.email || d.target_name || '', d.campaign_name || d.campaign_id || '', d.channel || '', d.detail || ''])}>
+            <Button size="xs" variant="secondary" onClick={() => exportSelected('drop_events_selected.csv', selectedDropIds, dropsQuery.data?.data, [t('audit.col.time'), t('audit.drops.col.kind'), t('audit.drops.csv.stored'), t('audit.drops.col.target'), t('audit.drops.csv.campaign'), t('audit.drops.csv.channel'), t('audit.drops.col.detail')], d => [formatDateTime(d.created_at, true), DROP_KIND_KEY[d.kind] ? t(DROP_KIND_KEY[d.kind]!) : d.kind, d.stored ? t('common.yes') : t('common.no'), d.email || d.target_name || '', d.campaign_name || d.campaign_id || '', d.channel || '', d.detail || ''])}>
               <Download className="h-3 w-3" />{t('common.exportSelectedCsv')}
             </Button>
           </SelectionBar>

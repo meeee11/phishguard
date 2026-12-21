@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useConfirm } from '@/design-system';
 
@@ -8,10 +8,13 @@ export interface UnsavedChangesGuardOptions {
   description: string;
   confirmLabel: string;
   blockSearchChange?: boolean;
+  onProceed?: () => void;
 }
 
-export function useUnsavedChangesGuard({ dirty, title, description, confirmLabel, blockSearchChange = false }: UnsavedChangesGuardOptions) {
+export function useUnsavedChangesGuard({ dirty, title, description, confirmLabel, blockSearchChange = false, onProceed }: UnsavedChangesGuardOptions) {
   const { confirm } = useConfirm();
+  const onProceedRef = useRef(onProceed);
+  useEffect(() => { onProceedRef.current = onProceed; });
 
   useEffect(() => {
     if (!dirty) return;
@@ -29,8 +32,12 @@ export function useUnsavedChangesGuard({ dirty, title, description, confirmLabel
     let active = true;
     void confirm({ title, description, confirmLabel, danger: true }).then(ok => {
       if (!active) return;
-      if (ok) blocker.proceed();
-      else blocker.reset();
+      if (ok) {
+        onProceedRef.current?.();
+        blocker.proceed();
+      } else {
+        blocker.reset();
+      }
     });
     return () => { active = false; };
   }, [blocker, confirm, title, description, confirmLabel]);

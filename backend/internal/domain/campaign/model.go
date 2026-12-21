@@ -147,6 +147,7 @@ type CampaignSendJob struct {
 	FailedCount     int             `json:"failed_count"`
 	LastError       string          `json:"last_error"`
 	ScheduleVersion int             `json:"schedule_version"`
+	TargetIDsJSON   string          `json:"-"`
 	CreatedAt       doctime.Instant `json:"created_at"`
 	UpdatedAt       doctime.Instant `json:"updated_at"`
 }

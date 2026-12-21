@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, KeyRound, Send, Trash2, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
@@ -241,7 +241,13 @@ interface AcmeDraft { enabled: boolean; email: string; }
 const toAcmeDraft = (d: { enabled: boolean; email?: string }): AcmeDraft => ({ enabled: d.enabled, email: d.email ?? '' });
 const acmeSig = (d: AcmeDraft) => JSON.stringify({ enabled: d.enabled, email: d.email.trim() });
 
-function AcmeCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+function AcmeCard({
+  onDirtyChange,
+  onSaveActionChange,
+}: {
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaveActionChange?: (action: (() => void) | null) => void;
+}) {
   const { t } = useT();
   const savedFeedback = useSavedFeedback();
   const acmeQuery = useQuery({ queryKey: queryKeys.settings.acme, queryFn: getAcmeSettings });
@@ -262,7 +268,13 @@ function AcmeCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void 
   });
 
   const canSave = Boolean(acme.dirty && acmeQuery.data && !acmeQuery.isLoading && !acmeQuery.isError);
-  useFormSaveShortcut(canSave && !saveMutation.isPending, () => saveMutation.mutate());
+  const saveMutateRef = useRef(saveMutation.mutate);
+  useEffect(() => { saveMutateRef.current = saveMutation.mutate; });
+  useEffect(() => {
+    const active = canSave && !saveMutation.isPending;
+    onSaveActionChange?.(active ? () => saveMutateRef.current() : null);
+    return () => onSaveActionChange?.(null);
+  }, [canSave, saveMutation.isPending, onSaveActionChange]);
 
   const changes = useMemo(() => {
     if (!acme.dirty || !acme.draft || !acme.savedDraft) return [];
@@ -312,7 +324,13 @@ interface MingwDraft { x64: string; x86: string; }
 const toMingwDraft = (d: { x64?: string; x86?: string }): MingwDraft => ({ x64: d.x64 ?? '', x86: d.x86 ?? '' });
 const mingwSig = (d: MingwDraft) => JSON.stringify({ x64: d.x64.trim(), x86: d.x86.trim() });
 
-function MingwCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+function MingwCard({
+  onDirtyChange,
+  onSaveActionChange,
+}: {
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaveActionChange?: (action: (() => void) | null) => void;
+}) {
   const { t } = useT();
   const savedFeedback = useSavedFeedback();
   const mingwQuery = useQuery({ queryKey: queryKeys.settings.mingw, queryFn: getMingwSettings });
@@ -334,7 +352,13 @@ function MingwCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
   });
 
   const canSave = Boolean(mingw.dirty && mingwQuery.data && !mingwQuery.isLoading && !mingwQuery.isError);
-  useFormSaveShortcut(canSave && !saveMutation.isPending, () => saveMutation.mutate());
+  const saveMutateRef = useRef(saveMutation.mutate);
+  useEffect(() => { saveMutateRef.current = saveMutation.mutate; });
+  useEffect(() => {
+    const active = canSave && !saveMutation.isPending;
+    onSaveActionChange?.(active ? () => saveMutateRef.current() : null);
+    return () => onSaveActionChange?.(null);
+  }, [canSave, saveMutation.isPending, onSaveActionChange]);
 
   const changes = useMemo(() => {
     if (!mingw.dirty || !mingw.draft || !mingw.savedDraft) return [];
@@ -377,11 +401,21 @@ function MingwCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void
 export function ToolchainSection() {
   const [acmeDirty, setAcmeDirty] = useState(false);
   const [mingwDirty, setMingwDirty] = useState(false);
+  const acmeSaveRef = useRef<(() => void) | null>(null);
+  const mingwSaveRef = useRef<(() => void) | null>(null);
+  const [acmeSaveable, setAcmeSaveable] = useState(false);
+  const [mingwSaveable, setMingwSaveable] = useState(false);
+  const onAcmeSaveAction = useCallback((fn: (() => void) | null) => { acmeSaveRef.current = fn; setAcmeSaveable(Boolean(fn)); }, []);
+  const onMingwSaveAction = useCallback((fn: (() => void) | null) => { mingwSaveRef.current = fn; setMingwSaveable(Boolean(fn)); }, []);
   useSettingsUnsavedGuard(acmeDirty || mingwDirty);
+  useFormSaveShortcut(acmeSaveable || mingwSaveable, () => {
+    acmeSaveRef.current?.();
+    mingwSaveRef.current?.();
+  });
   return (
     <div className="grid items-start gap-6 xl:grid-cols-2">
-      <AcmeCard onDirtyChange={setAcmeDirty} />
-      <MingwCard onDirtyChange={setMingwDirty} />
+      <AcmeCard onDirtyChange={setAcmeDirty} onSaveActionChange={onAcmeSaveAction} />
+      <MingwCard onDirtyChange={setMingwDirty} onSaveActionChange={onMingwSaveAction} />
     </div>
   );
 }

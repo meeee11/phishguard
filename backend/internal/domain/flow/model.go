@@ -660,7 +660,7 @@ func RewriteTransitionPageRefs(actionType, rawConfig, pageID, oldPath, newPath s
 	return editActionJSON(rawConfig, func(rawMap map[string]any) bool {
 		changed := false
 		if actionType == string(ActionWebhook) {
-			if fb, _ := rawMap["fallback"].(string); strings.HasPrefix(strings.TrimSpace(fb), "/") && CanonicalPagePath(fb) == oldCanon {
+			if fb, _ := rawMap["fallback"].(string); strings.HasPrefix(strings.TrimSpace(fb), "/") && oldCanon != "" && CanonicalPagePath(fb) == oldCanon {
 				rawMap["fallback"], changed = "/"+newCanon, true
 			}
 			return changed

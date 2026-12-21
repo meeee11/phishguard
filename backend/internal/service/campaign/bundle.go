@@ -28,6 +28,7 @@ import (
 	"fishtool/internal/store"
 	"fishtool/internal/version"
 	"fishtool/pkg/apperr"
+	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 	"fishtool/pkg/safeweb"
 )
@@ -792,6 +793,13 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 
 	// Pre-read and verify all binary payloads before mutating DB, enforcing unique file_path references
 	// and a single shared actual-decompressed-bytes budget.
+	isEN := i18n.Lang(ctx) == i18n.EN
+	warnText := func(zhFmt, enFmt string, args ...any) string {
+		if isEN {
+			return fmt.Sprintf(enFmt, args...)
+		}
+		return fmt.Sprintf(zhFmt, args...)
+	}
 	usedPayloadPaths := make(map[string]bool, len(attEntries)+len(assetEntries))
 	attPayloads := make(map[string][]byte, len(attEntries))
 	for _, ae := range attEntries {
@@ -802,7 +810,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		cleanPath, ok := safeBundleZipPath(ae.FilePath)
 		zf, exists := files[cleanPath]
 		if !ok || !exists {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("missing attachment payload: %s", ae.Name))
+			res.Warnings = append(res.Warnings, warnText("缺少附件实体文件，已跳过：%s", "missing attachment payload: %s", ae.Name))
 			continue
 		}
 		if usedPayloadPaths[cleanPath] {
@@ -825,7 +833,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	siteAssetPayloads := make(map[string][]byte, len(assetEntries))
 	for _, sa := range assetEntries {
 		if !domainsite.ValidAssetName(sa.Name) {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("skipped invalid site asset name: %s", sa.Name))
+			res.Warnings = append(res.Warnings, warnText("已跳过非法站点静态资源文件名：%s", "skipped invalid site asset name: %s", sa.Name))
 			continue
 		}
 		cleanPath, ok := safeBundleZipPath(sa.FilePath)
@@ -876,7 +884,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 				continue
 			}
 			if s.attachmentDir == "" {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("attachment storage unavailable: %s", ae.Name))
+				res.Warnings = append(res.Warnings, warnText("附件存储目录未配置，已跳过：%s", "attachment storage unavailable: %s", ae.Name))
 				continue
 			}
 			if err := os.MkdirAll(s.attachmentDir, 0o700); err != nil {
@@ -1152,7 +1160,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			}
 			if faviconName != "" && importedAssetNames[faviconName] {
 				if err := s.bundleRepo.SetSiteFavicon(tx, createdSite.ID, faviconName); err != nil {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("restore favicon failed: %v", err))
+					res.Warnings = append(res.Warnings, warnText("恢复站点图标 (Favicon) 失败：%v", "restore favicon failed: %v", err))
 				}
 			}
 		}

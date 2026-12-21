@@ -58,20 +58,36 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	target, event := q.Get("target"), q.Get("event")
 	if q.Get("export") == "1" {
+		anonLbl, victimLbl := i18n.T(ctx, "export.identity_anonymous"), i18n.T(ctx, "export.identity_victim")
+		pageVisitLbl := i18n.T(ctx, "export.event_page_visited")
 		exportPagedCSV(w, r, "site_timeline_"+response.TruncateRunes(id, 8)+".csv",
-			[]string{"时间", "身份", "事件", "路径", "目标邮箱", "IP", "UA", "Referer", "方法", "状态", "耗时ms", "字节", "元数据"},
+			[]string{
+				i18n.T(ctx, "export.col_time"), i18n.T(ctx, "export.col_identity"), i18n.T(ctx, "export.col_event"),
+				i18n.T(ctx, "export.col_path"), i18n.T(ctx, "export.col_target_email"), i18n.T(ctx, "export.col_ip"),
+				i18n.T(ctx, "export.col_user_agent"), i18n.T(ctx, "export.col_referer"), i18n.T(ctx, "export.col_method"),
+				i18n.T(ctx, "export.col_status"), i18n.T(ctx, "export.col_duration_ms"), i18n.T(ctx, "export.col_bytes"),
+				i18n.T(ctx, "export.col_metadata"),
+			},
 			func(p int) ([]domainsite.TimelineItem, int, error) {
 				return h.store.GetSiteTimeline(ctx, id, target, event, p, shared.ExportPageSize)
 			},
 			func(it domainsite.TimelineItem, write func(...string)) {
-				identity, eventName, method, status, tookMs, size := map[bool]string{false: "匿名", true: "受害者"}[it.Source == "event" || it.Tracked], "页面访问", "", "", "", ""
+				identity, eventName, method, status, tookMs, size := anonLbl, pageVisitLbl, "", "", "", ""
+				if it.Source == "event" || it.Tracked {
+					identity = victimLbl
+				}
 				if it.Source == "event" {
-					eventName = it.EventType
+					evKey := "export.event_" + it.EventType
+					if evLbl := i18n.T(ctx, evKey); evLbl != evKey {
+						eventName = evLbl
+					} else {
+						eventName = it.EventType
+					}
 				} else {
 					method, status, tookMs, size = it.Method, strconv.Itoa(it.Status), strconv.FormatInt(it.DurationMs, 10), strconv.Itoa(it.Bytes)
 				}
 				write(response.CSVTime(it.CreatedAt), identity, eventName, it.Path, it.Email, it.IP, it.UserAgent, it.Referer, method, status, tookMs, size, it.MetadataJSON)
-			}, "导出中断：后续页拉取失败，文件不完整: ", "timeline export truncated at page fetch")
+			}, i18n.T(ctx, "export.truncated")+": ", "timeline export truncated at page fetch")
 		return
 	}
 	page, pageSize := shared.PageParams(r)
@@ -89,7 +105,13 @@ func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
 	ctx := store.WithVisitLogFilter(r.Context(), store.VisitLogFilter{Query: q.Get("q"), Method: q.Get("method"), Status: statusCode})
 	if q.Get("export") == "1" {
 		exportPagedCSV(w, r, "site_visit_logs_"+response.TruncateRunes(id, 8)+".csv",
-			[]string{"时间", "方法", "路径", "状态码", "耗时ms", "字节", "IP", "XFF", "Host", "目标邮箱", "是否追踪", "UA", "Referer"},
+			[]string{
+				i18n.T(ctx, "export.col_time"), i18n.T(ctx, "export.col_method"), i18n.T(ctx, "export.col_path"),
+				i18n.T(ctx, "export.col_status_code"), i18n.T(ctx, "export.col_duration_ms"), i18n.T(ctx, "export.col_bytes"),
+				i18n.T(ctx, "export.col_ip"), i18n.T(ctx, "export.col_xff"), i18n.T(ctx, "export.col_host"),
+				i18n.T(ctx, "export.col_target_email"), i18n.T(ctx, "export.col_tracked"), i18n.T(ctx, "export.col_user_agent"),
+				i18n.T(ctx, "export.col_referer"),
+			},
 			func(p int) ([]store.SiteVisitLog, int, error) {
 				return h.store.ListVisitLogs(ctx, id, p, shared.ExportPageSize)
 			},
@@ -97,7 +119,7 @@ func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
 				write(response.CSVTime(l.CreatedAt), l.Method, l.Path, strconv.Itoa(l.Status),
 					strconv.FormatInt(l.DurationMs, 10), strconv.Itoa(l.Bytes), l.IP, l.XFF, l.Host, l.TargetEmail,
 					map[bool]string{false: "0", true: "1"}[l.Tracked], l.UserAgent, l.Referer)
-			}, "导出中断: ", "visit logs export truncated")
+			}, i18n.T(ctx, "export.truncated")+": ", "visit logs export truncated")
 		return
 	}
 	page, pageSize := shared.PageParams(r)
@@ -218,7 +240,7 @@ func (h *Handler) Routes(w http.ResponseWriter, r *http.Request) {
 				}
 				desc := cb.Note
 				if desc == "" {
-					desc = "Callback capture"
+					desc = tr("site.route_callback_capture", nil)
 				}
 				add(cb.Path, strings.Join(methods, ","), desc, "callback")
 			}

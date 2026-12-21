@@ -21,7 +21,7 @@ type CreateCampaignRequest struct {
 	OrgName                        string            `json:"org_name" mcp:"optional;desc=Organization label printed in reports and templates"`
 	OrgUnitID                      string            `json:"org_unit_id" mcp:"optional;desc=Owning organization unit ID"`
 	RosterVersionID                string            `json:"roster_version_id" mcp:"optional;desc=Published roster version ID; members are automatically enrolled as campaign targets on create"`
-	Status                         string            `json:"status" mcp:"optional;enum=draft|scheduled|running;desc=Initial status (default draft; saving a schedule keeps status=draft until campaigns_start)"`
+	Status                         string            `json:"status" mcp:"optional;enum=draft|scheduled;desc=Initial status (default draft; saving a schedule keeps status=draft until campaigns_start)"`
 	SMTPAccountID                  string            `json:"smtp_account_id" mcp:"optional;desc=Single SMTP account ID (mutually exclusive with smtp_pool_id; if both are passed smtp_pool_id wins)"`
 	SMTPPoolID                     string            `json:"smtp_pool_id" mcp:"optional;desc=Sender pool ID (mutually exclusive with smtp_account_id; takes precedence if both are provided)"`
 	EmailTemplateID                string            `json:"email_template_id" mcp:"optional;desc=Bound email template ID"`
@@ -147,8 +147,7 @@ func (r UpdateCampaignRequest) ApplyTo(c *store.Campaign) {
 		if *r.SMTPPoolID != "" {
 			c.SMTPAccountID = ""
 		}
-	}
-	if r.SMTPAccountID != nil && *r.SMTPAccountID != "" {
+	} else if r.SMTPAccountID != nil && *r.SMTPAccountID != "" {
 		c.SMTPPoolID = ""
 	}
 	setPtr(&c.EmailTemplateID, r.EmailTemplateID)

@@ -131,15 +131,29 @@ func (ca *CompiledAttachment) Render(vars RenderVars) (RenderResult, error) {
 }
 
 // SampleVars returns realistic demo variables for preview/download verification.
-func SampleVars(email, displayName, orgName, clickURL, qrURL string) RenderVars {
+// Pass optional lang ("en" or default "zh") to localize sample defaults.
+func SampleVars(email, displayName, orgName, clickURL, qrURL string, lang ...string) RenderVars {
+	isEN := len(lang) > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang[0])), "en")
 	if strings.TrimSpace(email) == "" {
-		email = "zhangsan@example.com"
+		if isEN {
+			email = "alex.chen@example.com"
+		} else {
+			email = "zhangsan@example.com"
+		}
 	}
 	if strings.TrimSpace(displayName) == "" {
-		displayName = "张明"
+		if isEN {
+			displayName = "Alex Chen"
+		} else {
+			displayName = "张明"
+		}
 	}
 	if strings.TrimSpace(orgName) == "" {
-		orgName = "示例科技集团"
+		if isEN {
+			orgName = "Acme Corp"
+		} else {
+			orgName = "示例科技集团"
+		}
 	}
 	if strings.TrimSpace(clickURL) == "" {
 		clickURL = "https://portal.example.com/r/sample-preview-token"
@@ -147,16 +161,20 @@ func SampleVars(email, displayName, orgName, clickURL, qrURL string) RenderVars 
 	if strings.TrimSpace(qrURL) == "" {
 		qrURL = "https://portal.example.com/qr/sample-preview-qr"
 	}
+	campName, organizerName := "安全意识预览样本", "综合行政与信息化中心"
+	if isEN {
+		campName, organizerName = "Security Awareness Preview", "IT Operations & Administration"
+	}
 	return RenderVars{
 		Email:           strings.TrimSpace(email),
 		DisplayName:     strings.TrimSpace(displayName),
 		OrgName:         strings.TrimSpace(orgName),
-		CampaignName:    "安全意识预览样本",
+		CampaignName:    campName,
 		ClickURL:        strings.TrimSpace(clickURL),
 		ClickToken:      "sample-preview-token",
 		TrackingBaseURL: "https://portal.example.com",
 		QRURL:           strings.TrimSpace(qrURL),
-		OrganizerName:   "综合行政与信息化中心",
+		OrganizerName:   organizerName,
 		OrganizerEmail:  "notice@example.com",
 		TargetKey:       "preview-sample",
 	}

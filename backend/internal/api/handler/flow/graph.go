@@ -16,6 +16,8 @@ import (
 	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
+	"fishtool/pkg/i18n"
+	"fishtool/pkg/msg"
 )
 
 func (h *Handler) runningSitesForScenario(ctx context.Context, sid string) ([]string, error) {
@@ -78,17 +80,18 @@ func (h *Handler) PreviewScenario(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ValidateScenario(w http.ResponseWriter, r *http.Request) {
 	if sc, pages, allTrans, ok := h.loadGraph(w, r, r.PathValue("id")); ok {
-		response.WriteJSON(w, http.StatusOK, runScenarioValidation(sc, pages, allTrans))
+		response.WriteJSON(w, http.StatusOK, runScenarioValidation(r.Context(), sc, pages, allTrans))
 	}
 }
 
-func runScenarioValidation(sc store.Scenario, pages []store.ScenarioPage, allTrans []store.ScenarioTransition) dto.ScenarioValidationResponse {
-	rep := flowengine.ValidateScenarioGraph(sc, pages, allTrans)
+func runScenarioValidation(ctx context.Context, sc store.Scenario, pages []store.ScenarioPage, allTrans []store.ScenarioTransition) dto.ScenarioValidationResponse {
+	lang := string(i18n.Lang(ctx))
+	rep := flowengine.ValidateScenarioGraph(sc, pages, allTrans, lang)
 	issues := make([]dto.ScenarioValidationIssue, 0, len(rep.Issues))
 	for _, iss := range rep.Issues {
 		issues = append(issues, dto.ScenarioValidationIssue{Level: iss.Level, Code: iss.Code, Message: iss.Message, Params: iss.Params})
 	}
-	for _, qrep := range analyzeScenarioPagesQuality(pages, allTrans) {
+	for _, qrep := range analyzeScenarioPagesQuality(ctx, pages, allTrans) {
 		for _, iss := range qrep.Issues {
 			switch iss.Code {
 			case "empty_html", "truncated_html", "form_missing_tag", "form_external_action", "form_input_missing_name",
@@ -97,7 +100,7 @@ func runScenarioValidation(sc store.Scenario, pages []store.ScenarioPage, allTra
 				issues = append(issues, dto.ScenarioValidationIssue{
 					Level:   "warning",
 					Code:    "page_" + iss.Code,
-					Message: "页面 \"/" + qrep.Path + "\"：" + iss.Message,
+					Message: i18n.RenderCtx(ctx, msg.M("flow.validate_page_prefix", msg.Params{"path": qrep.Path, "message": iss.Message})),
 					Params:  iss.Params,
 				})
 			}
@@ -150,7 +153,7 @@ func (h *Handler) FlowGraph(w http.ResponseWriter, r *http.Request) {
 		if !pageIDs[t.FromPageID] || t.ActionType == string(domainflow.ActionAlert) || t.ActionType == string(domainflow.ActionFeedback) || t.ActionType == string(domainflow.ActionRedirect) {
 			continue
 		}
-		condSum := t.TriggerType + tern(t.ConditionsJSON != "" && t.ConditionsJSON != "{}", " (条件)", "")
+		condSum := t.TriggerType + tern(t.ConditionsJSON != "" && t.ConditionsJSON != "{}", i18n.T(r.Context(), "flow.graph_cond_suffix"), "")
 		refs, _ := domainflow.ExtractTransitionTargetRefs(t.ActionType, t.ActionConfig)
 		for idx, ref := range refs {
 			if targetID := tern(pageIDs[ref.TargetPageID], ref.TargetPageID, pathToID[domainflow.CanonicalPagePath(ref.Path)]); targetID != "" {
@@ -183,7 +186,7 @@ func (h *Handler) PublishScenario(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if v := runScenarioValidation(sc, pages, allTrans); !v.Valid {
+	if v := runScenarioValidation(ctx, sc, pages, allTrans); !v.Valid {
 		msgText := "scenario validation failed"
 		if len(v.Issues) > 0 {
 			msgText = v.Issues[0].Message

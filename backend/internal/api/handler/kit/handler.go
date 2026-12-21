@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"fishtool/internal/api/dto"
@@ -15,9 +16,11 @@ import (
 	domainflow "fishtool/internal/domain/flow"
 	domainkit "fishtool/internal/domain/kit"
 	domaintemplate "fishtool/internal/domain/template"
+	"fishtool/internal/service/sitehost"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/msg"
+	"fishtool/pkg/safeweb"
 )
 
 type Handler struct {
@@ -489,12 +492,44 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 		if len(k.Scenario.Pages) == 0 {
 			return apperr.NewValidationKey(msg.M("scenario.page_required", nil))
 		}
+		if k.Scenario.AccessPolicy != "" && !domainflow.AccessPolicy(k.Scenario.AccessPolicy).Valid() {
+			return apperr.NewValidationKey(msg.M("scenario.invalid_access_policy", nil))
+		}
+		if k.Scenario.Config != nil {
+			scCfg := domainflow.ScenarioConfig{
+				ReentryPolicy: k.Scenario.Config.ReentryPolicy,
+				DecisionHosts: k.Scenario.Config.DecisionHosts,
+				CanvasLayout:  k.Scenario.Config.CanvasLayout,
+			}
+			scCfg.Normalize()
+			if err := scCfg.Validate(); err != nil {
+				return apperr.NewValidation(err.Error())
+			}
+			k.Scenario.Config.ReentryPolicy = scCfg.ReentryPolicy
+			k.Scenario.Config.DecisionHosts = scCfg.DecisionHosts
+			k.Scenario.Config.CanvasLayout = scCfg.CanvasLayout
+		}
+		validPath := func(cp string) bool {
+			if cp == "" || strings.Contains(cp, "..") || strings.Contains(cp, "\\") || strings.Contains(cp, "//") {
+				return false
+			}
+			if strings.ContainsFunc(cp, func(r rune) bool {
+				return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '/')
+			}) {
+				return false
+			}
+			prefix := strings.ToLower(strings.SplitN(cp, "/", 2)[0])
+			return !slices.ContainsFunc(sitehost.VictimRoutePrefixes, func(p string) bool { return strings.EqualFold(p, prefix) })
+		}
 		seen := make(map[string]bool, len(k.Scenario.Pages))
 		for i := range k.Scenario.Pages {
 			p := &k.Scenario.Pages[i]
 			p.Path = domainflow.CanonicalPagePath(p.Path)
 			if p.Path == "" {
 				return apperr.NewValidationKey(msg.M("flow.page_path_required", nil))
+			}
+			if !validPath(p.Path) {
+				return apperr.NewValidationKey(msg.M("flow.page_path_invalid", nil))
 			}
 			if seen[p.Path] {
 				return apperr.NewValidationKey(msg.M("scenario.duplicate_paths", msg.Params{"path": p.Path}))
@@ -507,8 +542,15 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 				return apperr.NewValidation(fmt.Sprintf("invalid page_type %q", p.PageType))
 			}
 			if p.ConfigJSON != "" {
-				if err := domainflow.ParsePageConfig(p.ConfigJSON).Validate(); err != nil {
+				if !json.Valid([]byte(p.ConfigJSON)) {
+					return apperr.NewValidationKey(msg.M("flow.config_json_invalid", nil))
+				}
+				pc := domainflow.ParsePageConfig(p.ConfigJSON)
+				if err := pc.Validate(); err != nil {
 					return apperr.NewValidation(err.Error())
+				}
+				if p.PageType == string(domainflow.PageRedirect) && pc.URL != "" && !safeweb.ValidRedirectTarget(pc.URL) {
+					return apperr.NewValidationKey(msg.M("flow.redirect_url_invalid", nil))
 				}
 			}
 			for _, tr := range p.Transitions {
@@ -518,7 +560,43 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 				if !domainflow.ActionType(tr.ActionType).Valid() {
 					return apperr.NewValidation(fmt.Sprintf("invalid action_type %q", tr.ActionType))
 				}
+				if tr.TriggerConfig != "" && !json.Valid([]byte(tr.TriggerConfig)) {
+					return apperr.NewValidationKey(msg.M("flow.field_json_invalid", msg.Params{"field": "trigger_config"}))
+				}
+				if tr.ConditionsJSON != "" && !json.Valid([]byte(tr.ConditionsJSON)) {
+					return apperr.NewValidationKey(msg.M("flow.field_json_invalid", msg.Params{"field": "conditions_json"}))
+				}
+				if tr.ActionConfig != "" && !json.Valid([]byte(tr.ActionConfig)) {
+					return apperr.NewValidationKey(msg.M("flow.action_config_invalid", nil))
+				}
+				var ac struct {
+					URL   string                    `json:"url"`
+					Steps []domainflow.PipelineStep `json:"steps"`
+				}
+				if tr.ActionConfig != "" {
+					_ = json.Unmarshal([]byte(tr.ActionConfig), &ac)
+				}
+				if tr.ActionType == string(domainflow.ActionRedirect) && ac.URL != "" && !safeweb.ValidRedirectTarget(ac.URL) {
+					return apperr.NewValidationKey(msg.M("flow.redirect_url_invalid", nil))
+				}
+				if tr.ActionType == string(domainflow.ActionWebhook) && ac.URL != "" && !safeweb.ValidRedirectTarget(ac.URL) {
+					return apperr.NewValidationKey(msg.M("flow.redirect_url_invalid", nil))
+				}
+				if tr.ActionType == string(domainflow.ActionPipeline) {
+					if len(ac.Steps) == 0 || len(ac.Steps) > domainflow.MaxPipelineSteps {
+						return apperr.NewValidationKey(msg.M("flow.action_config_invalid", nil))
+					}
+					for _, st := range ac.Steps {
+						if err := domainflow.ValidatePipelineStep(st); err != nil {
+							return apperr.NewValidation(err.Error())
+						}
+					}
+				}
 			}
+		}
+		k.Scenario.CompletionPath = domainflow.CanonicalPagePath(k.Scenario.CompletionPath)
+		if k.Scenario.CompletionPath != "" && (!validPath(k.Scenario.CompletionPath) || !seen[k.Scenario.CompletionPath]) {
+			return apperr.NewValidationKey(msg.M("scenario.completion_missing", msg.Params{"path": k.Scenario.CompletionPath}))
 		}
 	}
 	return nil

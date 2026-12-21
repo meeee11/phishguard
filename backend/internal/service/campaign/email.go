@@ -206,6 +206,9 @@ func (s *Service) getAccountCache(ctx context.Context, accountID string, campaig
 	if err != nil {
 		return accountCache{}, fmt.Errorf("获取SMTP配置失败: %w", err)
 	}
+	if account.Status != "active" {
+		return accountCache{}, fmt.Errorf("发件邮箱 %s 已禁用，无法发信", account.Name)
+	}
 	ac := accountCache{
 		account: account, fromAddr: mailer.FormatAddress(account.FromName, account.FromAddress),
 		mergedHeaders: mailer.MergeCustomHeaders(account.CustomHeaders, campaignHeaders),

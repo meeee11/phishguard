@@ -44,10 +44,10 @@ const PAGE_TEMPLATE_VARS = [
   '{{.flow.email}}', '{{.flow.username}}', '{{.flow.page_submit_count}}', '{{.var.stage}}',
 ] as const;
 
-const TRACKING_SNIPPETS: ReadonlyArray<{ id: string; labelKey: TranslationKey; html: string }> = [
-  { id: 'ext', labelKey: 'scenarios.tracking.snippetExternal', html: '<a href="https://example.com" data-track-label="查看详情">查看详情</a>' },
-  { id: 'dl', labelKey: 'scenarios.tracking.snippetDownload', html: '<a href="/assets/notice.pdf" download data-track-label="下载附件">下载附件</a>' },
-  { id: 'goal', labelKey: 'scenarios.tracking.snippetGoal', html: '<a href="https://example.com" data-track-goal="1" data-track-label="立即确认">立即确认</a>' },
+const TRACKING_SNIPPETS: ReadonlyArray<{ id: string; labelKey: TranslationKey; zh: string; en: string }> = [
+  { id: 'ext', labelKey: 'scenarios.tracking.snippetExternal', zh: '<a href="https://example.com" data-track-label="查看详情">查看详情</a>', en: '<a href="https://example.com" data-track-label="View Details">View Details</a>' },
+  { id: 'dl', labelKey: 'scenarios.tracking.snippetDownload', zh: '<a href="/assets/notice.pdf" download data-track-label="下载附件">下载附件</a>', en: '<a href="/assets/notice.pdf" download data-track-label="Download Attachment">Download Attachment</a>' },
+  { id: 'goal', labelKey: 'scenarios.tracking.snippetGoal', zh: '<a href="https://example.com" data-track-goal="1" data-track-label="立即确认">立即确认</a>', en: '<a href="https://example.com" data-track-goal="1" data-track-label="Confirm Now">Confirm Now</a>' },
 ];
 
 const GUIDE_VARS: ReadonlyArray<readonly [string, TranslationKey]> = [
@@ -61,7 +61,7 @@ const CHIP_CLS = 'inline-flex items-center gap-1.5 rounded-full border border-bo
 type PageErrKey = 'title' | 'path' | 'page_type' | 'html_content' | 'config_json' | 'track_behaviors';
 
 export function ScenarioPageEditorPage() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { id = '', pid = '' } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -107,7 +107,10 @@ export function ScenarioPageEditorPage() {
     { enabled: Boolean(page) && hydratedPageId === page?.id && !lockedByRunningSite && !sitesLoading, validate: isValidPageDraft },
   );
 
-  useUnsavedChangesGuard({ dirty, title: t('common.unsavedTitle'), description: t('common.unsavedDesc'), confirmLabel: t('common.discard') });
+  useUnsavedChangesGuard({
+    dirty, title: t('common.unsavedTitle'), description: t('common.unsavedDesc'), confirmLabel: t('common.discard'),
+    onProceed: () => clearDraft(serverBaselineRef.current ?? undefined),
+  });
 
   useEffect(() => {
     if (!page) return;
@@ -367,7 +370,7 @@ export function ScenarioPageEditorPage() {
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-muted/20 px-3 py-1.5">
                           <span className="text-[11px] font-medium text-ink-muted">{t('scenarios.tracking.insertSnippet')}</span>
-                          {TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite} onClick={() => insertSnippet(sn.html, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
+                          {TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite} onClick={() => insertSnippet(locale === 'en-US' ? sn.en : sn.zh, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
                         </div>
                         {pageErrs.errors.html_content && <p className="border-b border-danger-border bg-danger-soft px-4 py-2 text-xs text-danger-ink" role="alert">{pageErrs.errors.html_content}</p>}
                         <CodeEditor ref={editorRef} value={draft.htmlContent} readOnly={lockedByRunningSite} onChange={v => { if (!lockedByRunningSite) patchDraft({ htmlContent: v }, 'html_content'); }} language="html" height="clamp(440px, calc(100vh - 330px), 700px)" />

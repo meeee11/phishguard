@@ -15,6 +15,7 @@ import (
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/csvutil"
+	"fishtool/internal/doctime"
 	"fishtool/internal/domain/tracking"
 	"fishtool/internal/geoip"
 	"fishtool/internal/store"
@@ -50,6 +51,7 @@ var (
 		{Target: store.ErrInvalidAddress, Make: apperr.NewValidationKey, Key: "validator.email"},
 		{Target: store.ErrMembershipExists, Make: apperr.NewValidationKey, Key: "org.membership_exists"},
 		{Target: store.ErrMembershipOverlap, Make: apperr.NewConflictKey, Key: "org.membership_overlap"},
+		{Target: store.ErrMembershipWindowInvalid, Make: apperr.NewValidationKey, Key: "org.membership_window_invalid"},
 		{Target: store.ErrRosterNameAmbiguous, Make: apperr.NewConflictKey, Key: "roster.name_ambiguous"},
 		{Target: store.ErrOrgUnitInUse, Make: apperr.NewValidationKey, Key: "org.in_use"},
 		{Target: store.ErrMultiplePrimaryAddresses, Make: apperr.NewValidationKey, Key: "person.multiple_primary"},
@@ -159,7 +161,7 @@ func (h *Handler) ImportCSV(w http.ResponseWriter, r *http.Request) {
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
-	shared.RunCommandedFingerprint(w, r, "persons.import", shared.MultipartFingerprint(r), h.importCSVRows)
+	shared.RunCommandedFingerprint(w, r, "persons.import", func() string { return shared.MultipartFingerprint(r) }, h.importCSVRows)
 }
 
 func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
@@ -294,18 +296,31 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	crud.Serve(w, r, func() {
 		filter := personFilterFromQuery(r, false)
-		var all []store.Person
-		crud.CheckInt(shared.ForEachPage(
-			func(page int) ([]store.Person, int, error) {
-				return h.store.ListPersons(r.Context(), filter, page, shared.ExportPageSize)
-			},
-			func(batch []store.Person) error { all = append(all, batch...); return nil },
-		), "people export failed")
+		firstPage, total, err := h.store.ListPersons(r.Context(), filter, 1, shared.ExportPageSize)
+		crud.CheckInt(err, "people export failed")
 		response.ExportCSV(w, fmt.Sprintf("people_%s.csv", time.Now().Format("20060102_150405")),
 			[]string{"email", "name", "org_path", "tags", "status", "notes"},
 			func(write func(...string)) error {
-				for _, p := range all {
-					write(p.PrimaryAddress, p.DisplayName, p.OrgPath, strings.Join(p.Tags, ","), p.Status, p.Notes)
+				writeBatch := func(batch []store.Person) {
+					for _, p := range batch {
+						write(p.PrimaryAddress, p.DisplayName, p.OrgPath, strings.Join(p.Tags, ","), p.Status, p.Notes)
+					}
+				}
+				writeBatch(firstPage)
+				if len(firstPage) == 0 || len(firstPage) >= total {
+					return nil
+				}
+				written := len(firstPage)
+				for page := 2; written < total; page++ {
+					batch, _, err := h.store.ListPersons(r.Context(), filter, page, shared.ExportPageSize)
+					if err != nil {
+						return err
+					}
+					if len(batch) == 0 {
+						break
+					}
+					writeBatch(batch)
+					written += len(batch)
 				}
 				return nil
 			})
@@ -396,7 +411,13 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
-	crud.BatchIDs(w, r, shared.MaxBatchSize, h.store.DeletePerson, h.audit, "persons_batch_deleted", "person")
+	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
+		err := h.store.DeletePerson(ctx, id)
+		if errors.Is(err, store.ErrPersonInPublishedRoster) {
+			return apperr.NewConflictKey(msg.M("person.in_published_roster", nil))
+		}
+		return err
+	}, h.audit, "persons_batch_deleted", "person")
 }
 
 func (h *Handler) ListMemberships(w http.ResponseWriter, r *http.Request) {
@@ -411,12 +432,21 @@ func (h *Handler) AssignMembership(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		req := crud.MustDecode[dto.AssignMembershipRequest](r)
 		req.PersonID = id
+		req.OrgUnitID = strings.TrimSpace(req.OrgUnitID)
+		crud.ReqVal(req.OrgUnitID != "", "org.unit_required")
 		crud.MustValid(req.Validate(r.Context()))
 		mustPerson(h.store.GetPerson(r.Context(), id))
 		h.mustCheckOrgRef(r, req.OrgUnitID)
-		created, err := h.store.AssignMembership(r.Context(), store.Membership{
+		m := store.Membership{
 			PersonID: id, OrgUnitID: req.OrgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual", IsPrimary: req.IsPrimary,
-		})
+		}
+		if req.ValidFrom != nil {
+			m.ValidFrom = doctime.New(time.UnixMilli(*req.ValidFrom))
+		}
+		if req.ValidTo != nil {
+			m.ValidTo = doctime.New(time.UnixMilli(*req.ValidTo))
+		}
+		created, err := h.store.AssignMembership(r.Context(), m)
 		checkPerson(err, "person.place_failed")
 		crud.Audit(h.audit, r, "membership_assigned", "person", id, fmt.Sprintf(`{"org_unit":%q}`, req.OrgUnitID))
 		response.WriteJSON(w, http.StatusCreated, dto.MembershipResponseFromStore(created))

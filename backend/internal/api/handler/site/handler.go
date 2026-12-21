@@ -64,7 +64,11 @@ type Handler struct {
 	tunnel            *cftunnel.Manager
 	secretSvc         shared.SecretCipher
 	tunnelAutoMu      sync.Mutex
-	tunnelAutoCancels map[string]context.CancelFunc
+	tunnelAutoCancels map[string]*tunnelAutoEntry
+}
+
+type tunnelAutoEntry struct {
+	cancel context.CancelFunc
 }
 
 func New(st store.Store, sr SiteRunner, conflicts *sitehost.ConflictChecker, a shared.AuditFn) *Handler {
@@ -341,7 +345,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ListNetworkInterfaces(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		list := []map[string]any{{"name": "all interfaces", "address": "0.0.0.0", "ips": []string{"0.0.0.0"}}}
+		list := []map[string]any{{"name": i18n.T(r.Context(), "site.all_interfaces"), "address": "0.0.0.0", "ips": []string{"0.0.0.0"}}}
 		for _, iface := range crud.Must(net.Interfaces()) {
 			addrs, _ := iface.Addrs()
 			var ips []string

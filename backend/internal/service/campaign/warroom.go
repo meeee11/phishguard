@@ -44,10 +44,12 @@ func warRoomTern[T any](cond bool, a, b T) T {
 	return b
 }
 
-func runWarRoomQuery[T any](wg *sync.WaitGroup, cid, name string, dst *T, fallback T, fn func() (T, error)) {
+func runWarRoomQuery[T any](wg *sync.WaitGroup, sem chan struct{}, cid, name string, dst *T, fallback T, fn func() (T, error)) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		sem <- struct{}{}
+		defer func() { <-sem }()
 		if v, err := fn(); err != nil {
 			logutil.Warnf("war_room(%s): %s: %v", cid, name, err)
 			*dst = fallback
@@ -101,18 +103,25 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		extents    map[string]store.EventExtent
 		wg         sync.WaitGroup
 	)
-	runWarRoomQuery(&wg, cid, "GetCampaignOrgUnitStats", &orgStats, nil, func() ([]store.OrgUnitStat, error) { return repo.GetCampaignOrgUnitStats(ctx, cid) })
-	runWarRoomQuery(&wg, cid, "ListTargetIdentities", &identities, map[string]store.TargetIdentity{}, func() (map[string]store.TargetIdentity, error) { return repo.ListTargetIdentities(ctx, cid) })
-	runWarRoomQuery(&wg, cid, "CampaignFirstTouchByDay", &dayCounts, nil, func() ([]store.StageDayCount, error) { return repo.CampaignFirstTouchByDay(ctx, cid) })
-	runWarRoomQuery(&wg, cid, "CountDropEventsByKind", &dropCounts, map[string]int{}, func() (map[string]int, error) { return repo.CountDropEventsByKind(ctx, cid) })
-	runWarRoomQuery(&wg, cid, "CampaignEventExtents", &extents, map[string]store.EventExtent{}, func() (map[string]store.EventExtent, error) { return repo.CampaignEventExtents(ctx, cid) })
-	runWarRoomQuery(&wg, cid, "ListCampaignSendJobs", &jobsRes, jobsSnap{}, func() (jobsSnap, error) {
+	sem := make(chan struct{}, 4)
+	runWarRoomQuery(&wg, sem, cid, "GetCampaignOrgUnitStats", &orgStats, nil, func() ([]store.OrgUnitStat, error) { return repo.GetCampaignOrgUnitStats(ctx, cid) })
+	runWarRoomQuery(&wg, sem, cid, "ListTargetIdentities", &identities, map[string]store.TargetIdentity{}, func() (map[string]store.TargetIdentity, error) { return repo.ListTargetIdentities(ctx, cid) })
+	runWarRoomQuery(&wg, sem, cid, "CampaignFirstTouchByDay", &dayCounts, nil, func() ([]store.StageDayCount, error) { return repo.CampaignFirstTouchByDay(ctx, cid) })
+	runWarRoomQuery(&wg, sem, cid, "CountDropEventsByKind", &dropCounts, map[string]int{}, func() (map[string]int, error) { return repo.CountDropEventsByKind(ctx, cid) })
+	runWarRoomQuery(&wg, sem, cid, "CampaignEventExtents", &extents, map[string]store.EventExtent{}, func() (map[string]store.EventExtent, error) { return repo.CampaignEventExtents(ctx, cid) })
+	runWarRoomQuery(&wg, sem, cid, "ListCampaignSendJobs", &jobsRes, jobsSnap{}, func() (jobsSnap, error) {
 		l, n, e := repo.ListCampaignSendJobs(ctx, cid, 1, 50)
 		return jobsSnap{l, n}, e
 	})
+	fastRecent, hasFastRecent := repo.(interface {
+		ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]store.CampaignEvent, error)
+	})
 	for idx, evType := range warRoomSignalTypes {
 		i, et := idx, evType
-		runWarRoomQuery(&wg, cid, "ListCampaignEventsByType("+et+")", &batches[i], nil, func() ([]store.CampaignEvent, error) {
+		runWarRoomQuery(&wg, sem, cid, "ListCampaignEventsByType("+et+")", &batches[i], nil, func() ([]store.CampaignEvent, error) {
+			if hasFastRecent {
+				return fastRecent.ListRecentCampaignEventsByType(ctx, cid, et, warRoomStageCap)
+			}
 			b, _, e := repo.ListCampaignEventsByType(ctx, cid, et, 1, warRoomStageCap)
 			return b, e
 		})

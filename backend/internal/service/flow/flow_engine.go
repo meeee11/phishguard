@@ -41,13 +41,22 @@ const (
 	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
 	pageLoadChainKey                                                       = "_page_load_chain"
 	cacheScenario, cachePublished, cacheTransitions, cacheEntryPage uint8  = 0, 1, 2, 3
-	ctxTrace, ctxNoWebhook                                          ctxKey = 0, 1
+	ctxTrace, ctxNoWebhook, ctxPageLoadChain                        ctxKey = 0, 1, 2
 )
 
 type ctxKey uint8
 
+func pageLoadChainFromCtx(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	chain, _ := ctx.Value(ctxPageLoadChain).([]string)
+	return chain
+}
+
 var (
-	ErrSessionInactive    = errors.New("flow session is not active")
+	ErrSessionInactive      = errors.New("flow session is not active")
+	errPageLoadCycleBlocked = errors.New("page_load cycle blocked")
 	unfilledVarMarker     = regexp.MustCompile(`\{\{\.[A-Za-z0-9_.]+\}\}`)
 	emptyTransitionBundle = &compiledTransitionBundle{}
 	osRules               = []uaRule{
@@ -941,12 +950,19 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 					logutil.Warnf("flow: page_load cycle blocked scenario=%s page=%s replaying page=%s", session.ScenarioID, page.Path, target)
 					break
 				}
-				result, actionErr := e.executeCompiledAction(ctx, sc, session, ct, &vl)
+				plCtx := context.WithValue(ctx, ctxPageLoadChain, chain)
+				result, actionErr := e.executeCompiledAction(plCtx, sc, session, ct, &vl)
+				if errors.Is(actionErr, errPageLoadCycleBlocked) {
+					e.persistPageLoadChain(ctx, session, chain, "restore")
+					e.recordDrop(ctx, session, store.DropTriggerRejected, "flow", "page_load 回环已阻断（"+page.Path+"）")
+					logutil.Warnf("flow: page_load cycle blocked scenario=%s page=%s", session.ScenarioID, page.Path)
+					break
+				}
 				if actionErr != nil {
 					return actionErr
 				}
 				if result != nil && result.Redirect != "" {
-					isInternal := strings.HasPrefix(result.Redirect, "/") && !strings.HasPrefix(result.Redirect, "//")
+					isInternal := strings.HasPrefix(result.Redirect, "/") && !strings.HasPrefix(result.Redirect, "//") && !strings.HasPrefix(result.Redirect, "/\\") && !strings.Contains(result.Redirect, "\\")
 					hop := defaultStr(target, canonicalClickPath(result.Redirect))
 					if isInternal && hop != "" && slices.Contains(chain, hop) {
 						e.persistPageLoadChain(ctx, session, chain, "restore")
@@ -990,7 +1006,7 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 	}
 	bundle, bErr := e.runtimeTransitionBundle(ctx, page.ScenarioID, page.ID)
 	autoSec, autoSilent := autoTimerFromBundle(bundle, bErr)
-	key := anonRenderKey{page.ScenarioID, page.ID, behaviorBitmask(behaviors), renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.MountPrefix}
+	key := anonRenderKey{page.ScenarioID, page.ID, behaviorBitmask(behaviors), renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.AssetsPrefix, renderOpts.MountPrefix}
 	src := anonRenderSrc{sc.LayoutHTML, sc.ThemeCSS, page.Title, page.PageType, page.HTMLContent, page.ConfigJSON}
 	if snap := e.scenarioCache.snap.Load(); snap != nil {
 		if ent, ok := snap.anonRenders[key]; ok && ent.src == src {
@@ -1378,6 +1394,10 @@ func (e *FlowEngine) executeStepAction(ctx context.Context, session *store.FlowS
 		if err != nil {
 			return nil, "", fmt.Errorf("target page %s: %w", st.Path, err)
 		}
+		hop := canonicalClickPath(nextPage.Path)
+		if plChain := pageLoadChainFromCtx(ctx); len(plChain) > 0 && hop != "" && slices.Contains(plChain, hop) {
+			return nil, "", errPageLoadCycleBlocked
+		}
 		session.CurrentPageID = nextPage.ID
 		if err := e.persistSession(ctx, session); err != nil {
 			return nil, "", err
@@ -1394,6 +1414,15 @@ func (e *FlowEngine) executeStepAction(ctx context.Context, session *store.FlowS
 		e.writeFlowEvent(ctx, session, "flow_completed", map[string]string{"outcome": "redirect", "url": st.URL})
 		return &TransitionResult{Redirect: st.URL, DelayMs: clampDelayMs(st.DelayMs), LockPage: true}, st.URL, nil
 	case string(domainflow.ActionLanding), string(domainflow.ActionEndFlow):
+		target := ""
+		if nextPage, err := e.resolveTargetPage(ctx, session.ScenarioID, st.TargetPageID, st.Path); err == nil {
+			target = "/" + strings.Trim(nextPage.Path, "/")
+		} else if st.Path != "" {
+			target = "/" + canonicalClickPath(st.Path)
+		}
+		if hop := canonicalClickPath(target); len(pageLoadChainFromCtx(ctx)) > 0 && hop != "" && slices.Contains(pageLoadChainFromCtx(ctx), hop) {
+			return nil, "", errPageLoadCycleBlocked
+		}
 		if err := e.finishSession(ctx, session, "completed"); err != nil {
 			return nil, "", err
 		}
@@ -1401,12 +1430,6 @@ func (e *FlowEngine) executeStepAction(ctx context.Context, session *store.FlowS
 			e.writeFlowEvent(ctx, session, "education_opened", nil)
 		} else {
 			e.writeFlowEvent(ctx, session, "flow_completed", map[string]string{"outcome": "end_flow"})
-		}
-		target := ""
-		if nextPage, err := e.resolveTargetPage(ctx, session.ScenarioID, st.TargetPageID, st.Path); err == nil {
-			target = "/" + strings.Trim(nextPage.Path, "/")
-		} else if st.Path != "" {
-			target = "/" + canonicalClickPath(st.Path)
 		}
 		if target != "/" && target != "" {
 			return &TransitionResult{Redirect: target, DelayMs: clampDelayMs(st.DelayMs), LockPage: true}, target, nil
@@ -1446,6 +1469,10 @@ func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, ses
 		}
 		switch st.Type {
 		case "set_var":
+			if domainflow.IsSensitiveFieldName(st.Value) {
+				traceStep(false, "sensitive_field_blocked", st.Key)
+				continue
+			}
 			val := resolveStepValue(st.Value, vl)
 			session.SetFlowVar(st.Key, val)
 			if vl != nil {
@@ -1515,9 +1542,12 @@ func (e *FlowEngine) executeCompiledAction(ctx context.Context, sc store.Scenari
 			e.enqueueWebhook(cfg.URL, *session)
 		}
 		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {
-			st := domainflow.PipelineStep{Type: fb}
-			if strings.HasPrefix(fb, "/") {
-				st.Type, st.Path = "navigate", fb
+			var st domainflow.PipelineStep
+			if domainflow.ActionType(fb).Valid() && fb != string(domainflow.ActionWebhook) && fb != string(domainflow.ActionPipeline) {
+				st = cfg.asStep(fb)
+			} else {
+				st = cfg.asStep(string(domainflow.ActionNavigate))
+				st.Path = fb
 			}
 			res, _, err := e.executeStepAction(ctx, session, st)
 			return res, err
@@ -1913,11 +1943,11 @@ func (e *FlowEngine) fireWebhook(url string, session *store.FlowSession) {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := e.HTTPClient.Do(req)
-		cancel()
 		if resp != nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
 		}
+		cancel()
 		if err == nil && resp != nil && resp.StatusCode < 500 {
 			return
 		}

@@ -235,7 +235,7 @@ func registerTools() []Tool {
 	)
 	// Sites
 	add("sites",
-		epPage("sites_list", "GET /api/site-services", "List landing-site services with derived runtime status.", ps("q", "Search over name/hostname."), ps("status", "Filter by status."), ps("hostname", "Filter by vhost hostname.")),
+		epPage("sites_list", "GET /api/site-services", "List landing-site services with derived runtime status.", ps("q", "Search over name/hostname."), ps("status", "Filter by status.")),
 		ep("sites_get", "GET /api/site-services/{site_id}", "Get one site service (mode, ports/hostnames, routing, status)."),
 		epBody[dto.CreateSiteServiceRequest]("sites_create", "POST /api/site-services", "Create a landing-site service (port or domain mode).", "Site configuration.", fBodyReq),
 		epBody[dto.UpdateSiteServiceRequest]("sites_update", "PUT /api/site-services/{site_id}", "Update a site service.", "Fields to change.", 0),
@@ -255,7 +255,7 @@ func registerTools() []Tool {
 		epD("sites_callback_delete", "DELETE /api/site-services/{site_id}/callbacks/{capture_id}", "Delete one callback capture record.", rs("capture_id", "Capture id from sites_callbacks_list.")),
 		epD("sites_callbacks_clear", "DELETE /api/site-services/{site_id}/callbacks", "Delete all callback capture records for this site."),
 		ep("sites_network_interfaces", "GET /api/network-interfaces", "List the host's network interfaces (for choosing site bind addresses)."),
-		epR("check_port", "POST /api/check-port", "Check whether a local TCP port is free to bind on loopback (127.0.0.1:<port>) to avoid port conflicts. Only checks local bind availability — does NOT verify cloud security groups, host firewalls, or external reachability (use sites_probe_url + external preview verification for reachability).", rs("bind_addr", "Display address (probe binds loopback only)."), ri("port", "Port to probe (1-65535).")),
+		epR("check_port", "POST /api/check-port", "Check whether a local TCP port is free to bind on bind_addr (defaults to 127.0.0.1 when omitted) to avoid port conflicts. Only checks local bind availability — does NOT verify cloud security groups, host firewalls, or external reachability (use sites_probe_url + external preview verification for reachability).", ps("bind_addr", "Local IP address to probe (optional; defaults to 127.0.0.1)."), ri("port", "Port to probe (1-65535).")),
 		ep("sites_tunnel_status", "GET /api/site-services/{site_id}/tunnel", "Read the Cloudflare Tunnel runtime status for one landing site."),
 		epBody[tunnelStartBody]("sites_tunnel_start", "POST /api/site-services/{site_id}/tunnel/start", "Start a Cloudflare Quick or Named Tunnel for a running landing site.", "Optional tunnel mode, protocol, sync_public_url, and tunnel_token.", 0),
 		ep("sites_tunnel_stop", "POST /api/site-services/{site_id}/tunnel/stop", "Stop the running Cloudflare Tunnel for a landing site."),
@@ -348,7 +348,7 @@ func registerTools() []Tool {
 	)
 	// Organization units
 	add("org-units",
-		ep("org_units_list", "GET /api/org-units", "List the organization tree (company → departments).", ps("q", "Search over unit names."), ps("as_of", "Historical view date (YYYY-MM-DD); default now.")),
+		ep("org_units_list", "GET /api/org-units", "List the organization tree (company → departments).", pb("stats", "Include org stats (required for as_of to take effect)."), ps("as_of", "Historical view date (YYYY-MM-DD, RFC3339, or epoch ms); default now.")),
 		ep("org_units_get", "GET /api/org-units/{org_unit_id}", "Get one organization unit."),
 		epBody[dto.CreateOrgUnitRequest]("org_units_create", "POST /api/org-units", "Create an organization unit.", "Unit name and parent.", fBodyReq),
 		epBody[dto.UpdateOrgUnitRequest]("org_units_update", "PUT /api/org-units/{org_unit_id}", "Update an organization unit.", "Fields to change.", 0),
@@ -385,7 +385,7 @@ func registerTools() []Tool {
 			ps("note", "Optional version note."),
 			pe("placement_mode", "How org placement updates existing memberships: move (default) or add.", "move", "add"),
 			pb("publish", "Publish the created roster version immediately (default true).")),
-		epPage("rosters_list", "GET /api/rosters", "List rosters (versioned target lists).", ps("q", "Search over name."), ps("org_unit_id", "Restrict to a unit."), ps("from", "Created-from date filter."), ps("to", "Created-to date filter.")),
+		epPage("rosters_list", "GET /api/rosters", "List rosters (versioned target lists).", ps("q", "Search over name."), ps("org_unit_id", "Restrict to a unit.")),
 		ep("rosters_get", "GET /api/rosters/{roster_id}", "Get one roster."),
 		epBody[dto.CreateRosterRequest]("rosters_create", "POST /api/rosters", "Create a roster container (starts with version_count=0; call roster_versions_create with at least one member to create version 1).", "Roster name etc.", fBodyReq),
 		epBody[dto.UpdateRosterRequest]("rosters_update", "PUT /api/rosters/{roster_id}", "Update roster metadata.", "Fields to change.", 0),
@@ -396,7 +396,14 @@ func registerTools() []Tool {
 		epD("roster_version_delete", "DELETE /api/roster-versions/{version_id}", "Delete a draft roster version (published versions are refused)."),
 		ep("roster_version_publish", "POST /api/roster-versions/{version_id}/publish", "Publish a draft roster version (becomes the roster's active version)."),
 		ep("roster_version_usage", "GET /api/roster-versions/{version_id}/usage", "Which campaigns use this roster version."),
-		ep("roster_version_diff", "GET /api/roster-versions/diff", "Member diff between two roster versions.", rs("from_version_id", "Baseline version id."), rs("to_version_id", "Comparison version id.")),
+		epFn("roster_version_diff", "GET /api/roster-versions/diff", "Member diff between two roster versions.", fReadSafe,
+			func(a Args) (Request, error) {
+				return Request{
+					Method: "GET",
+					Path:   "/api/roster-versions/diff",
+					Query:  url.Values{"from": {a.String("from_version_id")}, "to": {a.String("to_version_id")}},
+				}, nil
+			}, rs("from_version_id", "Baseline version id."), rs("to_version_id", "Comparison version id.")),
 		epBody[dto.AddRosterMembersRequest]("roster_version_members_add", "POST /api/roster-versions/{version_id}/members", "Add people to a draft roster version.", "Person ids to add.", fBodyReq),
 		ep("roster_version_members_remove", "DELETE /api/roster-versions/{version_id}/members/{person_id}", "Remove one person from a draft roster version."),
 	)
@@ -468,7 +475,7 @@ func registerTools() []Tool {
 		ep("beacon_listeners_start", "POST /api/beacon-listeners/{listener_id}/start", "Start listening."),
 		ep("beacon_listeners_stop", "POST /api/beacon-listeners/{listener_id}/stop", "Stop listening."),
 		epD("beacon_payload_revoke", "POST /api/beacon-payloads/{payload_id}/revoke", "Revoke one payload's callback credential (running executables stop being accepted; audit row kept)."),
-		epPage("beacon_victims_list", "GET /api/beacon-victims", "List callback hosts with activity counters, paginated.", ps("listener_id", "Filter by listener."), ps("tag", "Filter by target tag.")),
+		epPage("beacon_victims_list", "GET /api/beacon-victims", "List callback hosts with activity counters, paginated.", ps("listener_id", "Filter by listener."), ps("q", "Search over hostname, username, IP, payload_id, or target."), pe("activity", "Filter by activity state.", "active", "recent", "offline")),
 		ep("beacon_victims_get", "GET /api/beacon-victims/{victim_id}", "One host's detail: system info, activity timeline, screenshot references."),
 		epD("beacon_victim_delete", "DELETE /api/beacon-victims/{victim_id}", "Delete one callback record and its evidence."),
 		epFn("beacon_victims_bulk_delete", "POST /api/beacon-victims/bulk-delete", "Delete selected callback records in one call.", fConfirm,

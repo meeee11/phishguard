@@ -10,7 +10,7 @@ import type { Attachment } from '@/api/generated';
 import { Button, Modal, ModalClose, Segmented } from '@/design-system';
 import { useT } from '@/i18n';
 import {
-  DEFAULT_ICS, DEFAULT_PDF, ICS_PRESETS, localInputToRFC3339, PDF_PRESETS,
+  getDefaultIcs, getDefaultPdf, getIcsPresets, getPdfPresets, localInputToRFC3339,
   rfc3339ToLocalInput, type DynamicMode,
 } from './dynamicAttachmentPresets';
 import { DynamicDocxForm } from './DynamicDocxForm';
@@ -25,12 +25,12 @@ export interface DynamicAttachmentModalProps {
 }
 
 export function DynamicAttachmentModal({ open, editing, onOpenChange, onSaved }: DynamicAttachmentModalProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
 
   const [mode, setMode] = useState<DynamicMode>('pdf_doc');
-  const [name, setName] = useState(PDF_PRESETS[0]!.filename);
-  const [pdfSpec, setPdfSpec] = useState<PDFDocSpec>(DEFAULT_PDF);
-  const [icsSpec, setIcsSpec] = useState<ICSInviteSpec>(DEFAULT_ICS);
+  const [name, setName] = useState(() => getPdfPresets(locale)[0]!.filename);
+  const [pdfSpec, setPdfSpec] = useState<PDFDocSpec>(() => getDefaultPdf(locale));
+  const [icsSpec, setIcsSpec] = useState<ICSInviteSpec>(() => getDefaultIcs(locale));
   const [icsLocalTime, setIcsLocalTime] = useState('');
   const [docxDynamicEnabled, setDocxDynamicEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -41,10 +41,12 @@ export function DynamicAttachmentModal({ open, editing, onOpenChange, onSaved }:
 
   useEffect(() => {
     if (!open) { setInitialSig(''); return; }
+    const defaultPdf = getDefaultPdf(locale);
+    const defaultIcs = getDefaultIcs(locale);
     if (!editing) {
-      const defPdf = { ...DEFAULT_PDF };
-      const defIcs = { ...DEFAULT_ICS };
-      const defName = PDF_PRESETS[0]!.filename;
+      const defPdf = { ...defaultPdf };
+      const defIcs = { ...defaultIcs };
+      const defName = getPdfPresets(locale)[0]!.filename;
       setMode('pdf_doc');
       setName(defName);
       setPdfSpec(defPdf);
@@ -56,30 +58,30 @@ export function DynamicAttachmentModal({ open, editing, onOpenChange, onSaved }:
     }
     setName(editing.name);
     if (editing.kind === 'pdf_doc') {
-      const parsedPdf = { ...DEFAULT_PDF, ...(parseAttachmentSpec<Partial<PDFDocSpec>>(editing.spec_json) ?? {}) };
+      const parsedPdf = { ...defaultPdf, ...(parseAttachmentSpec<Partial<PDFDocSpec>>(editing.spec_json) ?? {}) };
       setMode('pdf_doc');
       setPdfSpec(parsedPdf);
-      setInitialSig(JSON.stringify({ mode: 'pdf_doc', name: editing.name, pdfSpec: parsedPdf, icsSpec: DEFAULT_ICS, icsLocalTime: '', docxDynamicEnabled: true }));
+      setInitialSig(JSON.stringify({ mode: 'pdf_doc', name: editing.name, pdfSpec: parsedPdf, icsSpec: defaultIcs, icsLocalTime: '', docxDynamicEnabled: true }));
     } else if (editing.kind === 'ics_invite') {
-      const parsed = { ...DEFAULT_ICS, ...(parseAttachmentSpec<Partial<ICSInviteSpec>>(editing.spec_json) ?? {}) };
+      const parsed = { ...defaultIcs, ...(parseAttachmentSpec<Partial<ICSInviteSpec>>(editing.spec_json) ?? {}) };
       const localTime = rfc3339ToLocalInput(parsed.start_time);
       setMode('ics_invite');
       setIcsSpec(parsed);
       setIcsLocalTime(localTime);
-      setInitialSig(JSON.stringify({ mode: 'ics_invite', name: editing.name, pdfSpec: DEFAULT_PDF, icsSpec: parsed, icsLocalTime: localTime, docxDynamicEnabled: true }));
+      setInitialSig(JSON.stringify({ mode: 'ics_invite', name: editing.name, pdfSpec: defaultPdf, icsSpec: parsed, icsLocalTime: localTime, docxDynamicEnabled: true }));
     } else {
       const dynEnabled = editing.kind === 'docx_template';
       setMode('docx_template');
       setDocxDynamicEnabled(dynEnabled);
-      setInitialSig(JSON.stringify({ mode: 'docx_template', name: editing.name, pdfSpec: DEFAULT_PDF, icsSpec: DEFAULT_ICS, icsLocalTime: '', docxDynamicEnabled: dynEnabled }));
+      setInitialSig(JSON.stringify({ mode: 'docx_template', name: editing.name, pdfSpec: defaultPdf, icsSpec: defaultIcs, icsLocalTime: '', docxDynamicEnabled: dynEnabled }));
     }
-  }, [open, editing]);
+  }, [open, editing, locale]);
 
   const handleModeChange = (next: DynamicMode) => {
     setMode(next);
     if (!isEditing) {
-      if (next === 'pdf_doc') setName(PDF_PRESETS[0]!.filename);
-      else if (next === 'ics_invite') setName(ICS_PRESETS[0]!.filename);
+      if (next === 'pdf_doc') setName(getPdfPresets(locale)[0]!.filename);
+      else if (next === 'ics_invite') setName(getIcsPresets(locale)[0]!.filename);
     }
   };
 

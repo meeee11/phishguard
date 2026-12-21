@@ -34,13 +34,20 @@ export function useUndoRedoShortcuts(opts: {
   useEffect(() => { ref.current = opts; });
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
       const cur = ref.current;
       const key = e.key.toLowerCase();
-      if (key === 's' && cur.onSave) { e.preventDefault(); cur.onSave(); return; }
+      if (document.querySelector('[role="dialog"]')) return;
+      if (key === 's' && cur.onSave) {
+        if (cur.disabled) return;
+        e.preventDefault();
+        cur.onSave();
+        return;
+      }
       const target = e.target;
+      const ignoreSel = cur.ignoreSelector ? `${cur.ignoreSelector}, [role="dialog"]` : '[contenteditable="true"], [role="dialog"]';
       const ignored = target instanceof HTMLElement &&
-        (['input', 'textarea', 'select'].includes(target.tagName.toLowerCase()) || target.isContentEditable || Boolean(target.closest(cur.ignoreSelector ?? '[contenteditable="true"], [role="dialog"]')));
+        (['input', 'textarea', 'select'].includes(target.tagName.toLowerCase()) || target.isContentEditable || Boolean(target.closest(ignoreSel)));
       if (cur.disabled || ignored) return;
       if (key === 'z' && !e.shiftKey) { if (cur.canUndo) { e.preventDefault(); cur.undo(); } }
       else if ((key === 'z' && e.shiftKey) || key === 'y') { if (cur.canRedo) { e.preventDefault(); cur.redo(); } }

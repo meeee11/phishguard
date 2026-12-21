@@ -311,7 +311,7 @@ export interface SystemUpdateApplyResult {
 }
 
 export const getSystemUpdateStatus = apiCall<SystemUpdateStatus>('settingsUpdateStatus');
-export const saveSystemUpdateConfig = (body: { public_key: string; manifest_url: string }) =>
+export const saveSystemUpdateConfig = (body: { public_key: string; manifest_url: string; current_password?: string }) =>
   apiRequest<SystemUpdateStatus>('settingsUpdateConfigPut', { body });
 export const checkSystemUpdateOnline = (manifestUrl = '') =>
   apiRequest<SystemUpdateOnlineCheck>('settingsUpdateCheck', {

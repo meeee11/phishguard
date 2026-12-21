@@ -814,6 +814,7 @@ func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string) {
 		gz.Reset(buf)
 		_, werr := io.WriteString(gz, body)
 		cerr := gz.Close()
+		gz.Reset(io.Discard)
 		htmlGzipPool.Put(gz)
 		if werr == nil && cerr == nil && buf.Len() > 0 && buf.Len() < len(body) {
 			hdr["Vary"] = varyAcceptEncHeader
@@ -1014,7 +1015,7 @@ func (sr *Runner) serveAnonymousPage(w http.ResponseWriter, r *http.Request, id,
 	content = cmp.Or(content, flowengine.EnsureDocumentShell(flowengine.StripUnfilledMarkers(page.HTMLContent), page.Title))
 	art := sr.cachedRenderedResp(renderedRespKey{
 		scenarioID, page.ID, siteBehavRaw, page.TrackBehaviors,
-		renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.MountPrefix,
+		renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.AssetsPrefix, renderOpts.MountPrefix,
 	}, content)
 	hdr := w.Header()
 	hdr["Referrer-Policy"], hdr["Content-Type"] = noReferrerHeader, htmlContentTypeHeader
@@ -1107,21 +1108,28 @@ func (sr *Runner) proxyForURL(rawURL string) (*httputil.ReverseProxy, error) {
 	if rp, ok := sr.proxyCache[target.String()]; ok {
 		return rp, nil
 	}
-	rp := httputil.NewSingleHostReverseProxy(target)
-	rp.Transport = safeweb.NewProxyTransport()
-	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		logutil.Errorf("proxy %s -> %s: %v", r.URL.Path, target.Redacted(), err)
-		w.WriteHeader(http.StatusBadGateway)
-	}
-	innerDirector := rp.Director
-	rp.Director = func(req *http.Request) {
-		innerDirector(req)
-		req.Host = target.Host
-		if q := req.URL.Query(); q.Has("t") || q.Has("preview") {
-			q.Del("t")
-			q.Del("preview")
-			req.URL.RawQuery = q.Encode()
-		}
+	rp := &httputil.ReverseProxy{
+		Transport: safeweb.NewProxyTransport(),
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = target.Host
+			if q := pr.Out.URL.Query(); q.Has("t") || q.Has("preview") {
+				q.Del("t")
+				q.Del("preview")
+				pr.Out.URL.RawQuery = q.Encode()
+			}
+			if ref := pr.Out.Header.Get("Referer"); ref != "" {
+				if scrubbed := scrubRequestRefererRaw(ref); scrubbed != "" {
+					pr.Out.Header.Set("Referer", scrubbed)
+				} else {
+					pr.Out.Header.Del("Referer")
+				}
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			logutil.Errorf("proxy %s -> %s: %v", r.URL.Path, target.Redacted(), err)
+			w.WriteHeader(http.StatusBadGateway)
+		},
 	}
 	rp.ModifyResponse = func(resp *http.Response) error {
 		victimTLS := false
@@ -1135,7 +1143,11 @@ func (sr *Runner) proxyForURL(rawURL string) (*httputil.ReverseProxy, error) {
 		if loc := resp.Header.Get("Location"); loc != "" {
 			if parsed, perr := url.Parse(loc); perr == nil && parsed.IsAbs() && strings.EqualFold(parsed.Hostname(), target.Hostname()) {
 				parsed.Scheme, parsed.Host = "", ""
-				resp.Header.Set("Location", parsed.String())
+				rewritten := parsed.String()
+				if strings.HasPrefix(rewritten, "//") || strings.HasPrefix(rewritten, "/\\") || strings.Contains(rewritten, "\\") {
+					rewritten = "/" + strings.TrimLeft(strings.ReplaceAll(rewritten, "\\", "/"), "/")
+				}
+				resp.Header.Set("Location", rewritten)
 			}
 		}
 		if raw := resp.Header.Values("Set-Cookie"); len(raw) > 0 {
@@ -1232,6 +1244,9 @@ func isProxyMethod(method string) bool {
 }
 
 func withRequestAccessToken(r *http.Request, target string, tracked bool) string {
+	if strings.Contains(target, "\\") || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
+		return target
+	}
 	u, err := url.Parse(target)
 	if err != nil || ((u.IsAbs() || u.Host != "") && (!strings.EqualFold(u.Host, r.Host) || (u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https"))) {
 		return target
@@ -1325,7 +1340,7 @@ func (sr *Runner) maybeTrackAssetDownload(r *http.Request, siteID string, asset 
 		"href": r.URL.Path, "label": label, "file_name": asset.Name, "link_kind": "download",
 		"size_bytes": asset.SizeBytes, "source": "server_asset", "goal": fastQueryParam(r.URL.RawQuery, "goal") == "1",
 	}
-	if ref := strings.TrimSpace(r.Referer()); ref != "" {
+	if ref := scrubRequestReferer(r); ref != "" {
 		fields["from_path"] = ref
 	}
 	ip := shared.ClientIP(r)

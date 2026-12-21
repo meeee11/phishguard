@@ -42,6 +42,9 @@ func (s *memStore) DeleteSystemSetting(_ context.Context, k string) error {
 func (s *memStore) ListSiteServices(_ context.Context, _ string, _, _ int) ([]store.SiteService, int, error) {
 	return s.sites, len(s.sites), nil
 }
+func (s *memStore) ListListeners(_ context.Context, _ string, _, _ int) ([]store.BeaconListener, int, error) {
+	return nil, 0, nil
+}
 
 type fakeVhostRunner struct {
 	httpPort, tlsPort int

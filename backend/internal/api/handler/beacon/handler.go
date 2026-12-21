@@ -109,7 +109,11 @@ func (h *Handler) UpdateListener(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		cur, err := h.store.GetListener(r.Context(), id)
 		cur = crud.Lookup("beacon.listener_not_found", "beacon.listener_query_failed", cur, err)
+		beforeBind, beforePort := cur.BindAddr, cur.Port
 		crud.MustDecodeValid[dto.UpdateListenerRequest](r).ApplyTo(&cur)
+		if h.listenerSvc != nil && h.listenerSvc.IsRunning(id) && (cur.BindAddr != beforeBind || cur.Port != beforePort) {
+			crud.Fail(apperr.NewConflict("cannot change bind_addr or port while listener is running; stop it first"))
+		}
 		updated, err := h.store.UpdateListener(r.Context(), cur)
 		checkListenerWriteErr(err, cur.Port, "update beacon listener")
 		crud.Audit(h.audit, r, "update", "beacon_listener", id, "{}")

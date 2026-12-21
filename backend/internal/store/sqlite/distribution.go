@@ -162,15 +162,22 @@ func markTargetsDeliveredExternallyInCampaign(ctx context.Context, exec sqlExecu
 			append([]any{now, now, now, campaignID}, toAnySlice(chunk)...)...); err != nil {
 			return err
 		}
-		for _, tid := range newlySent {
-			evID, err := secret.Token(128)
+		if len(newlySent) > 0 {
+			evStmt, err := exec.PrepareContext(ctx,
+				`INSERT INTO campaign_events (id, campaign_id, target_id, event_type, metadata_json, created_at, created_date) VALUES (?,?,?,'email_sent','{"channel":"external"}',?,?)`)
 			if err != nil {
-				return err
+				return wrapErr("prepare external email_sent event", err)
 			}
-			if err := execOp(ctx, exec, "record external email_sent event",
-				`INSERT INTO campaign_events (id, campaign_id, target_id, event_type, metadata_json, created_at) VALUES (?,?,?,'email_sent','{"channel":"external"}',?)`,
-				evID, campaignID, tid, now); err != nil {
-				return err
+			defer evStmt.Close()
+			dateStr := now.Date()
+			for _, tid := range newlySent {
+				evID, err := secret.Token(128)
+				if err != nil {
+					return err
+				}
+				if _, err := evStmt.ExecContext(ctx, evID, campaignID, tid, now, dateStr); err != nil {
+					return wrapErr("record external email_sent event", err)
+				}
 			}
 		}
 		return nil

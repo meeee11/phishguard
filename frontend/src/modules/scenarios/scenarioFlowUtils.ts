@@ -589,7 +589,7 @@ export function composeScenarioPreviewHtml(
   if (scenario.theme_css) {
     const safeCss = scenario.theme_css.replace(/<\/style/gi, '<\\/style');
     const style = `<style>${safeCss}</style>`;
-    content = /<\/head>/i.test(content) ? content.replace(/<\/head>/i, `${style}</head>`) : `${style}${content}`;
+    content = /<\/head>/i.test(content) ? content.replace(/<\/head>/i, () => `${style}</head>`) : `${style}${content}`;
   }
   return content;
 }

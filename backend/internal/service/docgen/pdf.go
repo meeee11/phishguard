@@ -1,13 +1,14 @@
 package docgen
 
 import (
-	"errors"
 	"strings"
 	"time"
 
 	domainatt "fishtool/internal/domain/attachment"
 	"fishtool/internal/report"
 	"fishtool/internal/service/mailer"
+	"fishtool/pkg/apperr"
+	"fishtool/pkg/msg"
 )
 
 const ContentTypePDF = "application/pdf"
@@ -22,13 +23,13 @@ var validPDFThemes = map[string]bool{
 
 func ValidatePDFSpec(spec domainatt.PDFDocSpec) error {
 	if !validPDFThemes[strings.ToLower(strings.TrimSpace(spec.Theme))] {
-		return errors.New("无效的 PDF 版式 theme（可选 official_notice | it_guide | finance_check | security_alert）")
+		return apperr.NewValidationKey(msg.M("docgen.pdf_invalid_theme", nil))
 	}
 	if strings.TrimSpace(spec.Title) == "" {
-		return errors.New("PDF 文档标题 title 不能为空")
+		return apperr.NewValidationKey(msg.M("docgen.pdf_title_required", nil))
 	}
 	if strings.TrimSpace(spec.Body) == "" {
-		return errors.New("PDF 文档正文 body 不能为空")
+		return apperr.NewValidationKey(msg.M("docgen.pdf_body_required", nil))
 	}
 	return nil
 }

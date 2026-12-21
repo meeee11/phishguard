@@ -55,16 +55,17 @@ func streamPagedCSV[T any](w http.ResponseWriter, r *http.Request, filename, err
 }
 
 func (h *Handler) ExportSendLogs(w http.ResponseWriter, r *http.Request) {
-	cid := r.PathValue("id")
-	streamPagedCSV(w, r, fmt.Sprintf("send_logs_%s.csv", time.Now().Format("20060102_150405")), "send-logs", []string{"时间", "邮箱", "操作", "状态", "消息", "click_token_hash"},
+	cid, ctx := r.PathValue("id"), r.Context()
+	headers := translateCols(ctx, "export.col_time", "export.col_email", "export.col_action", "export.col_status", "export.col_message", "export.col_click_token_hash")
+	streamPagedCSV(w, r, fmt.Sprintf("send_logs_%s.csv", time.Now().Format("20060102_150405")), "send-logs", headers,
 		func(p int) ([]store.CampaignSendLog, int, error) {
-			return h.store.ListSendLogs(r.Context(), cid, p, shared.ExportPageSize)
+			return h.store.ListSendLogs(ctx, cid, p, shared.ExportPageSize)
 		},
 		func(l store.CampaignSendLog, write func(...string)) {
 			write(response.CSVTime(l.CreatedAt), l.Email, l.Action, l.Status, l.Message, l.ClickTokenHash)
 		},
 		func(err error) []string {
-			return []string{time.Now().Format("2006-01-02 15:04:05"), "", "", "", i18n.T(r.Context(), "export.truncated"), err.Error()}
+			return []string{time.Now().Format("2006-01-02 15:04:05"), "", "", "", i18n.T(ctx, "export.truncated"), err.Error()}
 		},
 	)
 }
@@ -205,17 +206,10 @@ func sortedBoolKeys(m map[string]bool) []string {
 }
 
 func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode, pagePathFilter string, resolveGeo bool) ([]dto.FormSubmissionRow, []string, []dto.FormSubmissionPageSummary, error) {
-	events, _, err := h.store.ListCampaignEventsByType(ctx, cid, string(domaintracking.EventFormSubmitted), 0, 0)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	identities, err := h.store.ListTargetIdentities(ctx, cid)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	slices.SortFunc(events, func(a, b store.CampaignEvent) int {
-		return cmp.Or(a.CreatedAt.Time.Compare(b.CreatedAt.Time), cmp.Compare(a.ID, b.ID))
-	})
 	type pageMeta struct {
 		path, title string
 		order       int
@@ -264,10 +258,15 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 		order, count    int
 		targets, fields map[string]bool
 	}
+	type timedStep struct {
+		at   doctime.Instant
+		step dto.FormSubmissionStep
+	}
 	type formRow struct {
 		dto.FormSubmissionRow
-		rawAt    doctime.Instant
-		pageSeen map[string]bool
+		rawAt      doctime.Instant
+		pageSeen   map[string]bool
+		timedSteps []timedStep
 	}
 	pageMap, groups, fieldSet := map[string]*pageAgg{}, map[string]*formRow{}, map[string]bool{}
 	normFilter, entryMode := normalizeFormPagePath(pagePathFilter), normalizeFormMode(mode) == "entry"
@@ -287,52 +286,77 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 		ipCache[ip] = loc
 		return loc
 	}
-	for _, ev := range events {
-		if ev.EventType != string(domaintracking.EventFormSubmitted) || ev.TargetID == "" || ev.ScannerSuspected != 0 {
-			continue
-		}
-		fields := domaintracking.FormFieldsFromMetadata(ev.MetadataJSON)
-		if len(fields) == 0 {
-			continue
-		}
-		pPath, pTitle, pOrder := resolvePage(ev)
-		if pPath != "" {
-			agg, ok := pageMap[pPath]
-			if !ok {
-				agg = &pageAgg{path: pPath, title: pTitle, order: pOrder, targets: map[string]bool{}, fields: map[string]bool{}}
-				pageMap[pPath] = agg
+	err = shared.ForEachPage(
+		func(page int) ([]store.CampaignEvent, int, error) {
+			return h.store.ListCampaignEventsByType(ctx, cid, string(domaintracking.EventFormSubmitted), page, shared.ExportPageSize)
+		},
+		func(events []store.CampaignEvent) error {
+			for _, ev := range events {
+				if ev.EventType != string(domaintracking.EventFormSubmitted) || ev.TargetID == "" || ev.ScannerSuspected != 0 {
+					continue
+				}
+				fields := domaintracking.FormFieldsFromMetadata(ev.MetadataJSON)
+				if len(fields) == 0 {
+					continue
+				}
+				pPath, pTitle, pOrder := resolvePage(ev)
+				if pPath != "" {
+					agg, ok := pageMap[pPath]
+					if !ok {
+						agg = &pageAgg{path: pPath, title: pTitle, order: pOrder, targets: map[string]bool{}, fields: map[string]bool{}}
+						pageMap[pPath] = agg
+					}
+					agg.title, agg.count, agg.targets[ev.TargetID] = cmp.Or(agg.title, pTitle), agg.count+1, true
+					for k := range fields {
+						agg.fields[k] = true
+					}
+				}
+				if normFilter != "" && pPath != normFilter {
+					continue
+				}
+				for k := range fields {
+					fieldSet[k] = true
+				}
+				loc, gk := lookupIP(ev.IP), tern(entryMode, ev.ID, ev.TargetID)
+				g, ok := groups[gk]
+				if !ok {
+					ident := identities[ev.TargetID]
+					g = &formRow{FormSubmissionRow: dto.FormSubmissionRow{EventID: tern(entryMode, ev.ID, ""), TargetID: ev.TargetID, Email: ident.Email, DisplayName: ident.DisplayName, Fields: map[string]string{}}, pageSeen: map[string]bool{}}
+					groups[gk] = g
+				}
+				g.timedSteps = append(g.timedSteps, timedStep{
+					at:   ev.CreatedAt,
+					step: dto.FormSubmissionStep{EventID: ev.ID, PagePath: pPath, PageTitle: pTitle, SubmittedAt: response.CSVTime(ev.CreatedAt), IP: ev.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display, UserAgent: ev.UserAgent, Fields: fields},
+				})
 			}
-			agg.title, agg.count, agg.targets[ev.TargetID] = cmp.Or(agg.title, pTitle), agg.count+1, true
-			for k := range fields {
-				agg.fields[k] = true
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, g := range groups {
+		slices.SortFunc(g.timedSteps, func(a, b timedStep) int {
+			return cmp.Or(a.at.Time.Compare(b.at.Time), cmp.Compare(a.step.EventID, b.step.EventID))
+		})
+		g.Steps = make([]dto.FormSubmissionStep, len(g.timedSteps))
+		for i, ts := range g.timedSteps {
+			st := ts.step
+			g.Steps[i] = st
+			if !g.rawAt.Valid() || !ts.at.Before(g.rawAt) {
+				g.rawAt, g.SubmittedAt, g.UserAgent = ts.at, st.SubmittedAt, cmp.Or(st.UserAgent, g.UserAgent)
+				if st.IP != "" {
+					g.IP, g.Country, g.Province, g.City, g.District, g.ISP, g.Location = st.IP, st.Country, st.Province, st.City, st.District, st.ISP, st.Location
+				}
+			}
+			for k, v := range st.Fields {
+				g.Fields[k] = v
+			}
+			if st.PagePath != "" && !g.pageSeen[st.PagePath] {
+				g.pageSeen[st.PagePath], g.Pages = true, append(g.Pages, st.PagePath)
 			}
 		}
-		if normFilter != "" && pPath != normFilter {
-			continue
-		}
-		for k := range fields {
-			fieldSet[k] = true
-		}
-		loc, gk := lookupIP(ev.IP), tern(entryMode, ev.ID, ev.TargetID)
-		g, ok := groups[gk]
-		if !ok {
-			ident := identities[ev.TargetID]
-			g = &formRow{FormSubmissionRow: dto.FormSubmissionRow{EventID: tern(entryMode, ev.ID, ""), TargetID: ev.TargetID, Email: ident.Email, DisplayName: ident.DisplayName, Fields: map[string]string{}}, pageSeen: map[string]bool{}}
-			groups[gk] = g
-		}
-		if !g.rawAt.Valid() || !ev.CreatedAt.Before(g.rawAt) {
-			g.rawAt, g.SubmittedAt, g.UserAgent = ev.CreatedAt, response.CSVTime(ev.CreatedAt), cmp.Or(ev.UserAgent, g.UserAgent)
-			if ev.IP != "" {
-				g.IP, g.Country, g.Province, g.City, g.District, g.ISP, g.Location = ev.IP, loc.Country, loc.Province, loc.City, loc.District, loc.ISP, loc.Display
-			}
-		}
-		for k, v := range fields {
-			g.Fields[k] = v
-		}
-		if pPath != "" && !g.pageSeen[pPath] {
-			g.pageSeen[pPath], g.Pages = true, append(g.Pages, pPath)
-		}
-		g.Steps = append(g.Steps, dto.FormSubmissionStep{EventID: ev.ID, PagePath: pPath, PageTitle: pTitle, SubmittedAt: response.CSVTime(ev.CreatedAt), IP: ev.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display, UserAgent: ev.UserAgent, Fields: fields})
+		g.timedSteps = nil
 	}
 	pageSummaries := make([]dto.FormSubmissionPageSummary, 0, len(pageMap))
 	for _, agg := range pageMap {

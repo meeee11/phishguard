@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -33,13 +35,24 @@ func callJSON(ctx context.Context, call InternalCaller, method, path string, q u
 }
 
 func compactAssetRows(raw any, keep []string) map[string]any {
-	m, ok := raw.(map[string]any)
-	if !ok {
+	var (
+		rows  []any
+		total any
+	)
+	switch v := raw.(type) {
+	case []any:
+		rows = v
+		total = len(v)
+	case map[string]any:
+		rows, _ = v["data"].([]any)
+		if rows == nil {
+			rows, _ = v["items"].([]any)
+		}
+		if t, ok := v["total"]; ok {
+			total = t
+		}
+	default:
 		return map[string]any{"total": 0, "items": []any{}}
-	}
-	rows, _ := m["data"].([]any)
-	if rows == nil {
-		rows, _ = m["items"].([]any)
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
@@ -51,13 +64,16 @@ func compactAssetRows(raw any, keep []string) map[string]any {
 		for _, k := range keep {
 			if v, exists := row[k]; exists && v != "" && v != nil {
 				slim[k] = v
+			} else if k == "member_count" {
+				if members, ok := row["members"].([]any); ok {
+					slim[k] = len(members)
+				}
 			}
 		}
 		items = append(items, slim)
 	}
-	total := any(len(items))
-	if t, ok := m["total"]; ok {
-		total = t
+	if total == nil {
+		total = len(items)
 	}
 	return map[string]any{"total": total, "items": items}
 }
@@ -127,7 +143,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			smtpRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/smtp-accounts", q20, nil, "GET /api/smtp-accounts")
 			recordPartialErr("smtp_accounts", st, eb)
 			mu.Lock()
-			assets["smtp_accounts"] = compactAssetRows(smtpRaw, []string{"id", "name", "mode", "from_address", "health_status", "is_default"})
+			assets["smtp_accounts"] = compactAssetRows(smtpRaw, []string{"id", "name", "mode", "from_address", "status", "last_test_ok", "is_default"})
 			mu.Unlock()
 		})
 		spawn(func() {
@@ -143,7 +159,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			sitesRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/site-services", q20, nil, "GET /api/site-services")
 			recordPartialErr("sites", st, eb)
 			mu.Lock()
-			assets["sites"] = compactAssetRows(sitesRaw, []string{"id", "name", "serving_mode", "status", "runtime_status", "public_url", "bind_addr", "port", "scenario_id"})
+			assets["sites"] = compactAssetRows(sitesRaw, []string{"id", "name", "serving_mode", "status", "public_url", "bind_addr", "port", "scenario_id"})
 			mu.Unlock()
 		})
 	}
@@ -170,7 +186,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			rostersRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/rosters", q20, nil, "GET /api/rosters")
 			recordPartialErr("rosters", st, eb)
 			mu.Lock()
-			assets["rosters"] = compactAssetRows(rostersRaw, []string{"id", "name", "active_version_id", "version_count", "member_count"})
+			assets["rosters"] = compactAssetRows(rostersRaw, []string{"id", "name", "latest_version_no", "version_count"})
 			mu.Unlock()
 		})
 	}
@@ -179,7 +195,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			campaignsRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/campaigns", q10, nil, "GET /api/campaigns")
 			recordPartialErr("recent_campaigns", st, eb)
 			mu.Lock()
-			out["recent_campaigns"] = compactAssetRows(campaignsRaw, []string{"id", "name", "status", "target_count", "scheduled_at", "started_at"})
+			out["recent_campaigns"] = compactAssetRows(campaignsRaw, []string{"id", "name", "status", "target_count", "sent_count", "opened_count", "clicked_count", "submitted_count", "scheduled_at", "starts_at"})
 			mu.Unlock()
 		})
 	}
@@ -493,7 +509,16 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 		importBody["placement_mode"] = pm
 	}
 
-	impRaw, impStatus, impErr := callJSON(ctx, call, http.MethodPost, "/api/persons/import", nil, importBody, "POST /api/persons/import")
+	var impQuery url.Values
+	if cmdID := strings.TrimSpace(args.String("command_id")); cmdID != "" {
+		derived := cmdID + ":import"
+		if len(derived) > 128 {
+			sum := sha256.Sum256([]byte(cmdID))
+			derived = "imp:" + hex.EncodeToString(sum[:16])
+		}
+		impQuery = url.Values{"command_id": {derived}}
+	}
+	impRaw, impStatus, impErr := callJSON(ctx, call, http.MethodPost, "/api/persons/import", impQuery, importBody, "POST /api/persons/import")
 	if impStatus < 200 || impStatus >= 300 {
 		if strings.TrimSpace(impErr) == "" {
 			impErr = http.StatusText(impStatus)

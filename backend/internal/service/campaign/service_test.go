@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"fishtool/internal/api/shared"
+	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domainsite "fishtool/internal/domain/site"
 	domainsmtp "fishtool/internal/domain/smtp"
@@ -340,5 +341,77 @@ func TestConcurrentBatchStopAndDeliveryPipeline(t *testing.T) {
 	sch.Stop(2 * time.Second)
 	if sch.Stats().Running {
 		t.Fatal("scheduler should report Running=false after Stop")
+	}
+}
+
+func TestRetryFailedTargetsPreservesFutureWaves(t *testing.T) {
+	ctx := context.Background()
+	st := openCampaignTestStore(t)
+	svc := New(st, nil, nil, nil)
+
+	camp, err := st.CreateCampaign(ctx, store.Campaign{
+		Name:   "Wave Retry Drill",
+		Status: string(domaincampaign.StatusRunning),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddTargets(ctx, camp.ID, []string{"failed@example.test", "future@example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	targets, _, err := st.ListTargets(ctx, camp.ID, 1, 10)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("targets = %d (%v)", len(targets), err)
+	}
+	var failedID, futureID string
+	for _, tgt := range targets {
+		if tgt.Email == "failed@example.test" {
+			failedID = tgt.ID
+		} else {
+			futureID = tgt.ID
+		}
+	}
+	// Mark failed target as failed via Claim + RecordTargetSendOutcome.
+	if ok, err := st.ClaimTargetSend(ctx, failedID, ""); err != nil || !ok {
+		t.Fatalf("claim failed target: ok=%v err=%v", ok, err)
+	}
+	if _, err := st.RecordTargetOutcome(ctx, domaincampaign.TargetOutcome{
+		CampaignID: camp.ID, TargetID: failedID, Email: "failed@example.test",
+		Action: string(domaincampaign.ClaimSend), Status: domaincampaign.SendFailed, Message: "temp smtp error",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Arm a future pending wave job for wave 2.
+	futureRunAt := time.Now().Add(2 * time.Hour)
+	waveJob, err := st.CreateCampaignSendJob(ctx, store.CampaignSendJob{
+		CampaignID: camp.ID,
+		Kind:       string(domaincampaign.JobBatchSchedule),
+		BatchNo:    2,
+		BatchSize:  1,
+		RunAt:      doctime.New(futureRunAt),
+		Status:     string(domaincampaign.JobPending),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	retried, retryJob, err := svc.RetryFailedTargets(ctx, camp.ID)
+	if err != nil {
+		t.Fatalf("RetryFailedTargets: %v", err)
+	}
+	if retried != 1 || retryJob.ID == "" {
+		t.Fatalf("retried=%d retryJob=%+v", retried, retryJob)
+	}
+	if !strings.Contains(retryJob.TargetIDsJSON, failedID) || strings.Contains(retryJob.TargetIDsJSON, futureID) {
+		t.Fatalf("retry job TargetIDsJSON = %q, want only %q", retryJob.TargetIDsJSON, failedID)
+	}
+	// Future wave job must STILL be pending (not cancelled!).
+	gotWave, err := st.GetCampaignSendJob(ctx, waveJob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotWave.Status != string(domaincampaign.JobPending) {
+		t.Fatalf("future wave job status = %q, want pending", gotWave.Status)
 	}
 }

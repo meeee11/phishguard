@@ -239,7 +239,7 @@ export function OrgUnitFormModal({
         ? updateOrgUnit(editingUnit.id, { name: name.trim(), notes: notes.trim() })
         : createOrgUnit({ name: name.trim(), parent_id: parentId, kind, code: '', industry: '', notes: notes.trim() }),
     successMessage: t('common.saved'),
-    invalidate: [['org-units']],
+    invalidate: [['org-units'], ['people'], ['rosters']],
     onSuccess: () => { unitErrs.clearAll(); onOpenChange(false); },
     onError: err => unitErrs.setFromError(err),
   });
@@ -256,7 +256,8 @@ export function OrgUnitFormModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (name.trim() && !saveUnitMutation.isPending) saveUnitMutation.mutate();
       }

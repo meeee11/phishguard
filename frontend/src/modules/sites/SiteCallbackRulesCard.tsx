@@ -130,7 +130,7 @@ export function SiteCallbackRulesCard({
 
                   <div className="grid gap-3 sm:grid-cols-3">
                     <Field label={t('sites.callbacks.rule.path')} required>
-                      <Input value={r.path} onChange={e => onPatchRule(idx, { path: e.target.value })} placeholder="/cb/oauth 或 /cb/*" className="font-mono" />
+                      <Input value={r.path} onChange={e => onPatchRule(idx, { path: e.target.value })} placeholder={t('sites.callbacks.rule.pathPlaceholder')} className="font-mono" />
                     </Field>
                     <Field label={t('sites.callbacks.rule.tokenParam')}>
                       <Input value={r.token_param} onChange={e => onPatchRule(idx, { token_param: e.target.value })} placeholder="t" className="font-mono" />

@@ -8,6 +8,7 @@ import {
   type PostProcessProfile, type StepConfig,
 } from '@/api/exetools';
 import { getErrorMessage } from '@/api/client';
+import type { PaginatedResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, EmptyState, Field, Input, Pagination, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
@@ -66,6 +67,9 @@ export function PostProcessProfilesTab({ onDirtyChange }: { onDirtyChange: (dirt
     mutationFn: (id: string) => deleteProfile(id),
     onSuccess: (_res, id) => {
       toast.success(t('exetools.pp.deleted'));
+      qc.setQueriesData<PaginatedResponse<PostProcessProfile>>({ queryKey: ['exetools', 'profiles'] }, old =>
+        old && Array.isArray(old.data) ? { ...old, data: old.data.filter(item => item.id !== id), total: Math.max(0, (old.total ?? old.data.length) - 1) } : old,
+      );
       if (ed.profile?.id === id) { autoPickedRef.current = false; setEd(EMPTY_EDITOR); }
       invalidate();
     },

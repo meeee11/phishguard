@@ -3,7 +3,6 @@ package docgen
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,28 +10,30 @@ import (
 
 	domainatt "fishtool/internal/domain/attachment"
 	"fishtool/internal/service/mailer"
+	"fishtool/pkg/apperr"
+	"fishtool/pkg/msg"
 )
 
 const ContentTypeICS = "text/calendar; charset=utf-8; method=REQUEST"
 
 func ValidateICSSpec(spec domainatt.ICSInviteSpec) error {
 	if strings.TrimSpace(spec.Summary) == "" {
-		return errors.New("会议标题 summary 不能为空")
+		return apperr.NewValidationKey(msg.M("docgen.ics_summary_required", nil))
 	}
 	if spec.DurationMin < 0 || spec.DurationMin > 480 {
-		return errors.New("会议时长 duration_min 须在 0-480 分钟之间")
+		return apperr.NewValidationKey(msg.M("docgen.ics_duration_range", nil))
 	}
 	if spec.ReminderMin < 0 || spec.ReminderMin > 1440 {
-		return errors.New("提醒时间 reminder_min 须在 0-1440 分钟之间")
+		return apperr.NewValidationKey(msg.M("docgen.ics_reminder_range", nil))
 	}
 	if org := strings.TrimSpace(spec.OrganizerEmail); org != "" {
 		if strings.ContainsAny(org, "\r\n\x00 \t") || !strings.Contains(org, "@") {
-			return errors.New("组织者邮箱 organizer_email 格式无效")
+			return apperr.NewValidationKey(msg.M("docgen.ics_organizer_invalid", nil))
 		}
 	}
 	if st := strings.TrimSpace(spec.StartTime); st != "" {
 		if _, err := parseICSStartTime(st); err != nil {
-			return fmt.Errorf("开始时间 start_time 格式无效（需 RFC3339 或 YYYY-MM-DD HH:MM）: %w", err)
+			return apperr.NewValidationKey(msg.M("docgen.ics_start_time_invalid", nil)).WithCause(err)
 		}
 	}
 	return nil
@@ -82,7 +83,18 @@ func renderICS(attID, filename string, spec domainatt.ICSInviteSpec, vars Render
 	location := mailer.ReplaceVars(locRaw, vmap)
 	descRaw := strings.TrimSpace(spec.Description)
 	if descRaw == "" {
-		descRaw = "请通过以下链接提前查看会议议程并进入线上会议室：\n{{.ClickURL}}"
+		hasCJK := false
+		for _, r := range summary {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				hasCJK = true
+				break
+			}
+		}
+		if hasCJK {
+			descRaw = "请通过以下链接提前查看会议议程并进入线上会议室：\n{{.ClickURL}}"
+		} else {
+			descRaw = "Please review the meeting agenda and join the online meeting via the link below:\n{{.ClickURL}}"
+		}
 	}
 	description := mailer.ReplaceVars(descRaw, vmap)
 

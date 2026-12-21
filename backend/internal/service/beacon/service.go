@@ -41,11 +41,17 @@ type Store interface {
 	GetTarget(ctx context.Context, campaignID, targetID string) (store.CampaignTarget, error)
 }
 
+type refLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type Service struct {
 	store           Store
 	mu              sync.RWMutex
+	closed          bool
 	opMu            sync.Mutex
-	opLocks         map[string]*sync.Mutex
+	opLocks         map[string]*refLock
 	listeners       map[string]*managedListener
 	evidenceDir     string
 	connectionSlots chan struct{}
@@ -232,24 +238,37 @@ func (s *Service) evidenceDirPath() string {
 func (s *Service) lockListenerOp(id string) func() {
 	s.opMu.Lock()
 	if s.opLocks == nil {
-		s.opLocks = make(map[string]*sync.Mutex)
+		s.opLocks = make(map[string]*refLock)
 	}
-	m, ok := s.opLocks[id]
+	rl, ok := s.opLocks[id]
 	if !ok {
-		m = &sync.Mutex{}
-		s.opLocks[id] = m
+		rl = &refLock{}
+		s.opLocks[id] = rl
 	}
+	rl.refs++
 	s.opMu.Unlock()
-	m.Lock()
-	return m.Unlock
+	rl.mu.Lock()
+	return func() {
+		rl.mu.Unlock()
+		s.opMu.Lock()
+		rl.refs--
+		if rl.refs == 0 && s.opLocks[id] == rl {
+			delete(s.opLocks, id)
+		}
+		s.opMu.Unlock()
+	}
 }
 
 func (s *Service) StartListener(ctx context.Context, id string) error {
 	unlock := s.lockListenerOp(id)
 	defer unlock()
 	s.mu.RLock()
+	closed := s.closed
 	_, running := s.listeners[id]
 	s.mu.RUnlock()
+	if closed {
+		return errors.New("beacon service is closed")
+	}
 	if running {
 		return nil
 	}
@@ -291,6 +310,12 @@ func (s *Service) StartListener(ctx context.Context, id string) error {
 	ml := &managedListener{listener: rawLn, config: cfg, cancel: cancel, server: srv}
 
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = rawLn.Close()
+		cancel()
+		return errors.New("beacon service is closed")
+	}
 	if _, ok := s.listeners[id]; ok {
 		s.mu.Unlock()
 		_ = rawLn.Close()
@@ -398,6 +423,7 @@ func (s *Service) RestoreRunningListeners(ctx context.Context) error {
 
 func (s *Service) Close() {
 	s.mu.Lock()
+	s.closed = true
 	listeners := s.listeners
 	s.listeners = make(map[string]*managedListener)
 	s.mu.Unlock()
@@ -470,25 +496,6 @@ func (s *Service) beaconHTTPHandler(cfg store.BeaconListener) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		prefix := make([]byte, callbackHeaderLen+callbackEnvelopeLen)
-		if _, err := io.ReadFull(r.Body, prefix); err != nil {
-			return
-		}
-		headerPayloadID, typ, ok := ParseCallbackHeader(prefix[:callbackHeaderLen])
-		if !ok {
-			return
-		}
-		// Reject unknown or unauthorized payload IDs BEFORE allocating large buffers or holding file upload slots.
-		if _, authOK := s.authorizePayload(r.Context(), headerPayloadID); !authOK {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		limit := frameSizeLimit(typ)
-		lenOff := callbackHeaderLen + callbackKeyWrapLen + callbackNonceLen
-		bodyLen := binary.BigEndian.Uint32(prefix[lenOff : lenOff+callbackLenFieldLen])
-		if uint64(bodyLen) < prefixLen || uint64(bodyLen) > uint64(limit) {
-			return
-		}
 		select {
 		case s.connectionSlots <- struct{}{}:
 			var released bool
@@ -499,6 +506,26 @@ func (s *Service) beaconHTTPHandler(cfg store.BeaconListener) http.Handler {
 				}
 			}
 			defer releaseSlot()
+			prefix := make([]byte, callbackHeaderLen+callbackEnvelopeLen)
+			if _, err := io.ReadFull(r.Body, prefix); err != nil {
+				return
+			}
+			headerPayloadID, typ, ok := ParseCallbackHeader(prefix[:callbackHeaderLen])
+			if !ok {
+				return
+			}
+			// Reject unknown or unauthorized payload IDs BEFORE allocating large buffers or holding file upload slots.
+			headerAudit, authOK := s.authorizePayload(r.Context(), headerPayloadID)
+			if !authOK {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			limit := frameSizeLimit(typ)
+			lenOff := callbackHeaderLen + callbackKeyWrapLen + callbackNonceLen
+			bodyLen := binary.BigEndian.Uint32(prefix[lenOff : lenOff+callbackLenFieldLen])
+			if uint64(bodyLen) < prefixLen || uint64(bodyLen) > uint64(limit) {
+				return
+			}
 			if typ == CallbackTypeFile && s.fileUploadSlots != nil {
 				select {
 				case s.fileUploadSlots <- struct{}{}:
@@ -523,7 +550,7 @@ func (s *Service) beaconHTTPHandler(cfg store.BeaconListener) http.Handler {
 			if host, _, err := net.SplitHostPort(sourceIP); err == nil {
 				sourceIP = host
 			}
-			s.processFrame(context.WithoutCancel(r.Context()), cfg, data, sourceIP, releaseSlot)
+			s.processFrame(context.WithoutCancel(r.Context()), cfg, data, sourceIP, headerAudit, releaseSlot)
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, "busy", http.StatusServiceUnavailable)
@@ -546,7 +573,7 @@ func (s *Service) authorizePayload(ctx context.Context, payloadID string) (store
 	return audit, true
 }
 
-func (s *Service) processFrame(ctx context.Context, cfg store.BeaconListener, data []byte, sourceIP string, releaseSlot func()) {
+func (s *Service) processFrame(ctx context.Context, cfg store.BeaconListener, data []byte, sourceIP string, preAuth store.BuildAudit, releaseSlot func()) {
 	if len(data) < callbackHeaderLen {
 		return
 	}
@@ -573,13 +600,20 @@ func (s *Service) processFrame(ctx context.Context, cfg store.BeaconListener, da
 		if json.Unmarshal(plaintext, &payload) != nil {
 			return
 		}
-		if headerPID != "" && payload.PayloadID != "" && headerPID != payload.PayloadID {
+		if payload.PayloadID == "" {
+			return
+		}
+		if headerPID != "" && headerPID != payload.PayloadID {
 			logutil.Warnf("beacon: rejected frame with mismatched header/body payload_id")
 			return
 		}
-		audit, ok := s.authorizePayload(ctx, payload.PayloadID)
-		if !ok {
-			return
+		audit := preAuth
+		if audit.PayloadID != payload.PayloadID {
+			var authOK bool
+			audit, authOK = s.authorizePayload(ctx, payload.PayloadID)
+			if !authOK {
+				return
+			}
 		}
 		if !s.claimReplayState(ctx, payload.PayloadID, session, seq) {
 			logutil.Warnf("beacon: dropped replayed frame (sequence did not advance)")
@@ -591,12 +625,17 @@ func (s *Service) processFrame(ctx context.Context, cfg store.BeaconListener, da
 		if !ok {
 			return
 		}
-		if headerPID != "" && meta.PayloadID != "" && headerPID != meta.PayloadID {
+		if meta.PayloadID == "" {
+			return
+		}
+		if headerPID != "" && headerPID != meta.PayloadID {
 			logutil.Warnf("beacon: rejected file frame with mismatched header/body payload_id")
 			return
 		}
-		if _, ok := s.authorizePayload(ctx, meta.PayloadID); !ok {
-			return
+		if preAuth.PayloadID != meta.PayloadID {
+			if _, ok := s.authorizePayload(ctx, meta.PayloadID); !ok {
+				return
+			}
 		}
 		if !s.claimReplayState(ctx, meta.PayloadID, session, seq) {
 			logutil.Warnf("beacon: dropped replayed file frame (sequence did not advance)")

@@ -160,10 +160,14 @@ func reportComparison(ctx context.Context, st ReportStore, campaign store.Campai
 }
 
 func rateComparison(label string, f store.CampaignFunnel) *campaignreport.Comparison {
-	if f.TargetTotal <= 0 {
+	denom := f.Sent
+	if denom <= 0 {
+		denom = f.TargetTotal
+	}
+	if denom <= 0 {
 		return nil
 	}
-	total := float64(f.TargetTotal)
+	total := float64(denom)
 	return &campaignreport.Comparison{
 		Label: label, OpenRate: float64(f.Opened) / total,
 		ClickRate: float64(f.Clicked) / total, SubmitRate: float64(f.Submitted) / total,

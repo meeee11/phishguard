@@ -2,8 +2,10 @@ package campaign
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,6 +95,11 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 			return
 		}
 		batchTargetIDs = entries[job.BatchNo-1].TargetIDs
+	} else if rawIDs := strings.TrimSpace(job.TargetIDsJSON); rawIDs != "" {
+		if perr := json.Unmarshal([]byte(rawIDs), &batchTargetIDs); perr != nil {
+			failJob("目标列表解析失败："+perr.Error(), "")
+			return
+		}
 	}
 
 	sent, failed, err := s.SendCampaignBatch(ctx, campaign, batchSize, job.ID, batchTargetIDs)
@@ -137,7 +144,7 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 			emptyPending = true
 			return nil
 		}
-		if job.Kind != string(store.JobBatchSchedule) {
+		if job.Kind != string(store.JobBatchSchedule) && strings.TrimSpace(job.TargetIDsJSON) == "" {
 			if _, err := s.store.CreateCampaignSendJob(txCtx, store.CampaignSendJob{
 				CampaignID: campaign.ID, Kind: string(store.JobInterval),
 				BatchSize: BatchSizeForCampaign(campaign), RunAt: NextIntervalRunAt(job, campaign),
@@ -283,7 +290,25 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 		if c.Status == string(store.StatusCompleted) || c.Status == string(store.StatusCancelled) {
 			return ErrCampaignEnded
 		}
+		var retryTargetIDs []string
+		preserveScheduled := false
 		if resetFailed {
+			if lister, ok := s.store.(interface {
+				ListFailedTargetIDs(context.Context, string) ([]string, error)
+			}); ok {
+				retryTargetIDs, err = lister.ListFailedTargetIDs(txCtx, campaignID)
+				if err != nil {
+					return err
+				}
+			}
+			if jobs, _, jerr := s.store.ListCampaignSendJobs(txCtx, c.ID, 1, 50); jerr == nil {
+				for _, j := range jobs {
+					if j.Status == string(store.JobPending) && (j.Kind == string(store.JobBatchSchedule) || j.Kind == string(store.JobScheduled)) {
+						preserveScheduled = true
+						break
+					}
+				}
+			}
 			if count, err = s.store.ResetFailedTargets(txCtx, campaignID); err != nil {
 				return err
 			}
@@ -295,6 +320,22 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 					return err
 				}
 			}
+		}
+		if preserveScheduled && len(retryTargetIDs) > 0 {
+			if c.Status != string(store.StatusRunning) {
+				if err := s.store.SetCampaignStatus(txCtx, c.ID, string(store.StatusRunning)); err != nil {
+					return err
+				}
+			}
+			rawIDs, _ := json.Marshal(retryTargetIDs)
+			job, err = s.store.CreateCampaignSendJob(txCtx, store.CampaignSendJob{
+				CampaignID:    c.ID,
+				Kind:          string(store.JobImmediate),
+				BatchSize:     len(retryTargetIDs),
+				TargetIDsJSON: string(rawIDs),
+				RunAt:         doctime.Now(),
+			})
+			return err
 		}
 		if err := s.store.CancelPendingCampaignSendJobs(txCtx, c.ID); err != nil {
 			return err
@@ -566,26 +607,35 @@ func (s *Service) processBatchTarget(
 	noHealthy := fmt.Errorf("%w: 池内全部发件邮箱暂不可用（熔断或达每日上限），批次已暂停", ErrNoHealthySender)
 	release := func() { _ = s.store.ReleaseTargetClaim(context.WithoutCancel(sendCtx), t.ID, jobID) }
 
-	if campaign.SMTPPoolID != "" {
-		accountID, _, rerr := s.resolveSenderForTarget(claimCtx, campaign, t, scope)
-		if errors.Is(rerr, ErrNoHealthySender) {
-			return 0, 0, noHealthy
-		}
-		if rerr != nil {
-			return 0, 0, rerr
-		}
-		if aerr := s.senderHealth.AcquireSlot(claimCtx, accountID, PerEmailIntervalForCampaign(campaign)); aerr != nil {
-			return 0, 0, aerr
-		}
-		touchJobIfDue(sendCtx)
-		if cerr := s.EnsureSendCanContinue(claimCtx, campaign.ID, jobID); cerr != nil {
-			return 0, 0, cerr
-		}
-	}
 	if claimed, claimErr := s.store.ClaimTargetSend(claimCtx, t.ID, jobID); claimErr != nil || !claimed {
 		return 0, 0, claimErr
 	}
 	touchJobIfDue(sendCtx)
+
+	if campaign.SMTPPoolID != "" {
+		accountID, _, rerr := s.resolveSenderForTarget(claimCtx, campaign, t, scope)
+		if errors.Is(rerr, ErrNoHealthySender) {
+			release()
+			return 0, 0, noHealthy
+		}
+		if rerr != nil {
+			release()
+			return 0, 0, rerr
+		}
+		aerr := s.senderHealth.AcquireSlotWithTick(claimCtx, accountID, PerEmailIntervalForCampaign(campaign), func() error {
+			touchJobIfDue(sendCtx)
+			return s.EnsureSendCanContinue(claimCtx, campaign.ID, jobID)
+		})
+		if aerr != nil {
+			release()
+			return 0, 0, aerr
+		}
+		touchJobIfDue(sendCtx)
+		if cerr := s.EnsureSendCanContinue(claimCtx, campaign.ID, jobID); cerr != nil {
+			release()
+			return 0, 0, cerr
+		}
+	}
 
 	var (
 		sendResult EmailSendResult

@@ -172,6 +172,7 @@ CREATE TABLE "campaign_send_jobs" (
   failed_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NOT NULL DEFAULT '',
   schedule_version INTEGER NOT NULL DEFAULT 0,
+  target_ids_json TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE

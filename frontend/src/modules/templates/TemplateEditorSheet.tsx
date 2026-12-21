@@ -215,7 +215,8 @@ export function TemplateEditorSheet({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && canSaveHotkeyRef.current) {
+      if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's' && canSaveHotkeyRef.current) {
         e.preventDefault();
         saveMutateRef.current();
       }

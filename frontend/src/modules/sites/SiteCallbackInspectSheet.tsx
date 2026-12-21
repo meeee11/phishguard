@@ -84,7 +84,7 @@ export function SiteCallbackInspectSheet({
           )}
 
           <div className="space-y-1.5">
-            <div className="font-semibold text-ink">Query Parameters</div>
+            <div className="font-semibold text-ink">{t('sites.callbacks.detailQueryParams')}</div>
             <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-surface-muted/45 p-3 font-mono text-[11px] leading-relaxed text-ink">
               {prettyJsonText(item.query_json)}
             </pre>
@@ -92,7 +92,7 @@ export function SiteCallbackInspectSheet({
 
           {item.headers_json && item.headers_json !== '{}' && (
             <div className="space-y-1.5">
-              <div className="font-semibold text-ink">Captured Headers</div>
+              <div className="font-semibold text-ink">{t('sites.callbacks.detailHeaders')}</div>
               <pre className="max-h-44 overflow-auto rounded-lg border border-border bg-surface-muted/45 p-3 font-mono text-[11px] leading-relaxed text-ink">
                 {prettyJsonText(item.headers_json)}
               </pre>
@@ -102,7 +102,7 @@ export function SiteCallbackInspectSheet({
           {item.body_preview && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink">Body Preview ({item.body_bytes} B)</span>
+                <span className="font-semibold text-ink">{t('sites.callbacks.detailBodyPreview', { bytes: item.body_bytes })}</span>
                 {item.content_type && <span className="font-mono text-[11px] text-ink-muted">{item.content_type}</span>}
               </div>
               <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-surface-muted/45 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink">

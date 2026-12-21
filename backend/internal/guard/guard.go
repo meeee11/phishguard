@@ -620,11 +620,14 @@ func (g *Guard) allowSharded(bk bucketKey, rule string, r Rule, dropIdx int, dim
 			ek = pip.canonicalKey()
 		}
 		g.mu.Lock()
-		g.recordEventLocked(Event{
+		cb := g.recordEventLocked(Event{
 			ID: newEventID(), At: now, Entry: dropEntryNames[dropIdx], Dimension: dim,
 			Rule: rule, Key: ek, Hits: hits, Until: until,
 		})
 		g.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
 		g.drops[dropIdx].Add(1)
 		return false, true, hits
 	}
@@ -657,16 +660,14 @@ func (g *Guard) manualBlockedParsed(p parsedIP) bool {
 	return true
 }
 
-func (g *Guard) recordEventLocked(e Event) {
+func (g *Guard) recordEventLocked(e Event) func() {
 	if len(g.events) < maxEvents {
 		g.events = append(g.events, e)
 	} else {
 		copy(g.events, g.events[1:])
 		g.events[maxEvents-1] = e
 	}
-	if fn := g.onChange; fn != nil {
-		go fn()
-	}
+	return g.onChange
 }
 
 func newEventID() string {
@@ -700,17 +701,20 @@ func (g *Guard) AddManualBan(ip, note string, d time.Duration) {
 		d = 30 * 24 * time.Hour
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now, key := time.Now(), shared.IPKey(ip)
 	if g.manual == nil {
 		g.manual = map[string]ManualBan{}
 	}
 	g.manual[key] = ManualBan{IP: ip, Note: note, Until: now.Add(d)}
 	g.syncManualLocked()
-	g.recordEventLocked(Event{
+	cb := g.recordEventLocked(Event{
 		ID: newEventID(), At: now, Entry: "manual", Dimension: DimIP,
 		Rule: "manual", Key: key, Until: now.Add(d), Manual: true, Note: note,
 	})
+	g.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 func (g *Guard) RemoveManualBan(ip string) bool {

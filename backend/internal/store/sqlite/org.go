@@ -514,6 +514,7 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 			COALESCE(SUM(COALESCE(e.clicked, 0)), 0),
 			COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
 		FROM matched_targets t JOIN campaigns c ON c.id = t.campaign_id LEFT JOIN ev_agg e ON e.target_id = t.id
+		WHERE c.archived_at = 0 AND c.status != 'draft'
 		GROUP BY c.id, c.name, c.created_at ORDER BY c.created_at ASC, c.id ASC`
 
 	points, err := queryAll(ctx, exec, query, toAnySlice(unitIDs), func(r rowScanner) (domainorg.RiskTrendPoint, error) {

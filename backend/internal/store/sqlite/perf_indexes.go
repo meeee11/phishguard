@@ -52,6 +52,11 @@ var runtimePerfIndexes = []runtimePerfIndex{
 	{"notifications", "idx_perf_notif_read_created_level", `CREATE INDEX IF NOT EXISTS idx_perf_notif_read_created_level ON notifications(read, created_at DESC, level)`},
 	{"site_visit_logs", "idx_perf_svl_site_target_email", `CREATE INDEX IF NOT EXISTS idx_perf_svl_site_target_email ON site_visit_logs(site_service_id, target_email)`},
 	{"campaign_events", "idx_perf_ce_recent_hits", `CREATE INDEX IF NOT EXISTS idx_perf_ce_recent_hits ON campaign_events(campaign_id, created_at DESC) WHERE scanner_suspected = 0 AND event_type IN (` + recentHitTypes + `)`},
+	{"campaign_events", "idx_perf_ce_page_flow", `CREATE INDEX IF NOT EXISTS idx_perf_ce_page_flow ON campaign_events(campaign_id, event_type, target_id, created_at) WHERE scanner_suspected = 0 AND event_type IN ('page_visited','form_submitted')`},
+	{"campaign_events_archive", "idx_perf_cea_page_flow", `CREATE INDEX IF NOT EXISTS idx_perf_cea_page_flow ON campaign_events_archive(campaign_id, event_type, target_id, created_at) WHERE scanner_suspected = 0 AND event_type IN ('page_visited','form_submitted')`},
+	{"user_sessions", "idx_perf_user_sessions_expires", `CREATE INDEX IF NOT EXISTS idx_perf_user_sessions_expires ON user_sessions(expires_at)`},
+	{"user_sessions", "idx_perf_user_sessions_revoked", `CREATE INDEX IF NOT EXISTS idx_perf_user_sessions_revoked ON user_sessions(revoked_at) WHERE status = 'revoked' AND revoked_at IS NOT NULL`},
+	{"email_template_attachments", "idx_perf_eta_attachment", `CREATE INDEX IF NOT EXISTS idx_perf_eta_attachment ON email_template_attachments(attachment_id)`},
 }
 
 func ensureRuntimePerfIndexes(ctx context.Context, db *sql.DB) error {

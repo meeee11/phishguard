@@ -10,7 +10,7 @@ import { listListeners } from '@/api/beacon';
 import { ApiError, getErrorMessage, triggerBlobDownload } from '@/api/client';
 import { listLlmConfigs } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import type { CodeTemplateResponse, CodeTemplateSummary } from '@/api/generated';
+import type { CodeTemplateResponse, CodeTemplateSummary, PaginatedResponse } from '@/api/generated';
 import {
   buildCompileFormData, checkConnectivity, createCodeTemplate, deleteCodeTemplate, generateCode,
   generateExe, getCodeTemplate, getDefaultTemplate, listCodeTemplates, listProfiles, stripStepKeys,
@@ -106,7 +106,9 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
     if (!keepTargetLabel) { setCompile(IDLE_COMPILE); setUi({ connectivity: null, logOpen: false, lastBuild: null, prevCode: null, listenerId: '' }); }
   };
 
+  const activeTemplateSessionRef = useRef(0);
   const resetBlank = (draft: boolean) => {
+    activeTemplateSessionRef.current += 1;
     loadedTemplateIdRef.current = null;
     setSelectedId(null); setDraftNew(draft); setForm({ ...EMPTY_FORM }); setCode('');
     setBaseline({ ...EMPTY_FORM, code: '', post_process: '' });
@@ -115,7 +117,10 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
   };
 
   useEffect(() => {
-    if (requestedTemplateId && requestedTemplateId !== selectedId) { loadedTemplateIdRef.current = null; setSelectedId(requestedTemplateId); setDraftNew(false); }
+    if (requestedTemplateId && requestedTemplateId !== selectedId) {
+      activeTemplateSessionRef.current += 1;
+      loadedTemplateIdRef.current = null; setSelectedId(requestedTemplateId); setDraftNew(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedTemplateId]);
   useEffect(() => { if (!selectedId && !draftNew && (listQuery.data?.data ?? []).length > 0) setSelectedId(listQuery.data!.data[0]!.id); }, [selectedId, draftNew, listQuery.data]);
@@ -162,9 +167,11 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
   };
   const handleCompile = async () => {
     if (compile.running || (!selectedId && !draftNew)) return;
+    const compileSession = activeTemplateSessionRef.current;
     const snapshot = { ...form };
     let templateId = selectedId;
     if (dirty) { const savedId = await handleSave(); if (!savedId) return; templateId = savedId; }
+    if (activeTemplateSessionRef.current !== compileSession) return;
     setCompile({ running: true, seconds: 0, error: null }); setUi({ logOpen: false });
     if (compileTimerRef.current !== null) window.clearInterval(compileTimerRef.current);
     const timer = window.setInterval(() => setCompile(p => (p.running ? { ...p, seconds: p.seconds + 1 } : p)), 1000);
@@ -178,18 +185,23 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
       const result = await generateExe(formData, generateUUID());
       triggerBlobDownload(result.blob, result.filename);
       if (result.warning) toast.warning(result.warning);
-      setUi({ lastBuild: { time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), filename: result.filename, size: result.blob.size, blob: result.blob } });
+      if (activeTemplateSessionRef.current === compileSession) {
+        setUi({ lastBuild: { time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), filename: result.filename, size: result.blob.size, blob: result.blob } });
+      }
       toast.success(t('exetools.tpl.compileDone'));
       void qc.invalidateQueries({ queryKey: queryKeys.exetools.buildAuditsAll });
     } catch (err) {
-      setCompile({ running: false, seconds: 0, error: getErrorMessage(err, t('exetools.tpl.compileFailed')) });
-      setUi({ logOpen: true }); return;
+      if (activeTemplateSessionRef.current === compileSession) {
+        setCompile({ running: false, seconds: 0, error: getErrorMessage(err, t('exetools.tpl.compileFailed')) });
+        setUi({ logOpen: true });
+      }
+      return;
     } finally {
       window.clearInterval(timer);
       if (compileTimerRef.current === timer) compileTimerRef.current = null;
       setCompile(p => (p.running ? { ...p, running: false } : p));
     }
-    setCompile(IDLE_COMPILE);
+    if (activeTemplateSessionRef.current === compileSession) setCompile(IDLE_COMPILE);
   };
 
   const actionStateRef = useRef({ dirty, busy, save: handleSave, build: handleCompile });
@@ -215,16 +227,26 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteCodeTemplate(id),
-    onSuccess: () => { toast.success(t('exetools.tpl.deleted')); resetBlank(false); void qc.invalidateQueries({ queryKey: queryKeys.exetools.all }); },
+    onSuccess: (_res, id) => {
+      toast.success(t('exetools.tpl.deleted'));
+      qc.setQueriesData<PaginatedResponse<CodeTemplateSummary>>({ queryKey: queryKeys.exetools.codeTemplatesAll }, old =>
+        old && Array.isArray(old.data) ? { ...old, data: old.data.filter(item => item.id !== id), total: Math.max(0, (old.total ?? old.data.length) - 1) } : old,
+      );
+      qc.removeQueries({ queryKey: queryKeys.exetools.codeTemplate(id) });
+      resetBlank(false);
+      void qc.invalidateQueries({ queryKey: queryKeys.exetools.all });
+    },
     onError: err => toast.error(getErrorMessage(err, t('exetools.tpl.deleteFailed'))),
   });
 
   const guardDiscard = useConfirmDiscard(dirty, 'tpl');
   const selectTemplate = async (id: string | null) => {
+    if (compile.running) return;
     if ((id === selectedId && !draftNew) || !(await guardDiscard())) return;
+    activeTemplateSessionRef.current += 1;
     loadedTemplateIdRef.current = null; setSelectedId(id); setDraftNew(false); setUi({ listenerId: '' }); setTemplateParam(id);
   };
-  const startNew = async () => { if (await guardDiscard()) resetBlank(true); };
+  const startNew = async () => { if (!compile.running && await guardDiscard()) resetBlank(true); };
   const handleResetDefault = async () => { if (await confirm({ title: t('exetools.tpl.resetTitle'), description: t('exetools.tpl.resetMessage'), danger: true })) resetMutation.mutate(); };
   const handleDelete = async () => {
     if (selectedId && await confirm({ title: t('exetools.tpl.deleteTitle'), description: t('exetools.tpl.deleteMsg', { name: form.name || '—' }), danger: true, confirmLabel: t('common.delete') })) {

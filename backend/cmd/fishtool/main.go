@@ -276,9 +276,9 @@ waitLoop:
 	schedCancel()
 
 	// graceful.Close runs closers in LIFO order: close broker/HTTP/server first,
-	// then flush & release SQLite cached prepared statements (s.Close) BEFORE closing db/readDB,
-	// and close the rotating log writer last.
-	closers := []graceful.Closer{graceful.CloserFunc(rw.Close), graceful.DBCloser(db)}
+	// then flush & release SQLite cached prepared statements (s.Close) BEFORE closing db/readDB.
+	// Close the rotating log writer AFTER reporting any graceful shutdown error so it is never lost.
+	closers := []graceful.Closer{graceful.DBCloser(db)}
 	if readDB != nil {
 		closers = append(closers, graceful.DBCloser(readDB))
 	}
@@ -291,6 +291,7 @@ waitLoop:
 	if err := graceful.Close(30*time.Second, closers...); err != nil {
 		logger.Errorf("graceful shutdown: %v", err)
 	}
+	_ = rw.Close()
 	if restartExe != "" && strings.TrimSpace(os.Getenv("FISHTOOL_EXTERNAL_SUPERVISOR")) == "" {
 		if err := updater.SpawnReplacement(restartExe, os.Args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "self-update: failed to spawn %s: %v\n", restartExe, err)

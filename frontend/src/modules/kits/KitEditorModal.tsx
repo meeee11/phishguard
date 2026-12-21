@@ -254,10 +254,10 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
               <div className="space-y-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label={t('kits.editor.emailSubject')} required><Input value={f.emailSubject} onChange={e => patch({ emailSubject: e.target.value })} placeholder={t('kits.editor.emailSubjectPlaceholder')} /></Field>
-                  <Field label={t('kits.editor.emailLinkLabels')}><Input value={f.emailLinkLabels} onChange={e => patch({ emailLinkLabels: e.target.value })} placeholder="primary, secondary" /></Field>
+                  <Field label={t('kits.editor.emailLinkLabels')}><Input value={f.emailLinkLabels} onChange={e => patch({ emailLinkLabels: e.target.value })} placeholder={t('kits.editor.linkLabelsPlaceholder')} /></Field>
                 </div>
-                <Field label={t('kits.editor.emailHtml')}><Textarea rows={5} className="font-mono text-xs" value={f.emailHtml} onChange={e => patch({ emailHtml: e.target.value })} placeholder='<p>Hello {{.DisplayName}}, <a href="{{.ClickURL}}">Open</a></p>' /></Field>
-                <Field label={t('kits.editor.emailText')}><Textarea rows={2} className="font-mono text-xs" value={f.emailText} onChange={e => patch({ emailText: e.target.value })} placeholder="Hello {{.DisplayName}}, {{.ClickURL}}" /></Field>
+                <Field label={t('kits.editor.emailHtml')}><Textarea rows={5} className="font-mono text-xs" value={f.emailHtml} onChange={e => patch({ emailHtml: e.target.value })} placeholder={t('kits.editor.emailHtmlPlaceholder')} /></Field>
+                <Field label={t('kits.editor.emailText')}><Textarea rows={2} className="font-mono text-xs" value={f.emailText} onChange={e => patch({ emailText: e.target.value })} placeholder={t('kits.editor.emailTextPlaceholder')} /></Field>
               </div>
             )}
           </div>

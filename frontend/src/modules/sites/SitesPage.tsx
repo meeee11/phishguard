@@ -211,8 +211,8 @@ export function SitesPage() {
     if (!picked.length) return;
     downloadCsv(
       'sites_selected.csv',
-      [t('common.name'), t('common.status'), 'public_url', 'bind_addr', 'port', t('common.updatedAt')],
-      picked.map(s => [s.name, s.status, s.public_url || '', s.bind_addr || '', s.port || '', formatDateTime(s.updated_at)]),
+      [t('common.name'), t('common.status'), t('sites.csv.publicUrl'), t('sites.csv.bindAddr'), t('sites.csv.port'), t('common.updatedAt')],
+      picked.map(s => [s.name, s.status === 'running' ? t('sites.running') : t('sites.stopped'), s.public_url || '', s.bind_addr || '', s.port || '', formatDateTime(s.updated_at)]),
     );
   };
 

@@ -3,7 +3,7 @@ import type { PDFDocSpec } from '@/api/content';
 import { Button, Field, Input, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { PDF_PRESETS, PDF_THEMES, TEXT_VARS } from './dynamicAttachmentPresets';
+import { getPdfPresets, PDF_THEMES, TEXT_VARS } from './dynamicAttachmentPresets';
 
 export interface DynamicPdfFormProps {
   isEditing: boolean;
@@ -16,7 +16,8 @@ export interface DynamicPdfFormProps {
 export function DynamicPdfForm({
   isEditing, name, onNameChange, pdfSpec, setPdfSpec,
 }: DynamicPdfFormProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
+  const pdfPresets = getPdfPresets(locale);
 
   return (
     <div className="space-y-4">
@@ -24,7 +25,7 @@ export function DynamicPdfForm({
         <div className="rounded-lg border border-border bg-surface-muted/45 p-3">
           <div className="mb-2 text-[11px] font-medium text-ink-muted">{t('attachments.modal.presets')}</div>
           <div className="flex flex-wrap gap-1.5">
-            {PDF_PRESETS.map(p => (
+            {pdfPresets.map(p => (
               <Button
                 key={p.key}
                 type="button"

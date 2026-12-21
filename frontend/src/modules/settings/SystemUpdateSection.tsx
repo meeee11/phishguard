@@ -59,6 +59,7 @@ export function SystemUpdateSection() {
 
   const [dragOver, setDragOver] = useState(false);
   const [password, setPassword] = useState('');
+  const [configPassword, setConfigPassword] = useState('');
   const [allowDowngrade, setAllowDowngrade] = useState(false);
   const [pubkeyDraft, setPubkeyDraft] = useState<string | null>(null);
   const [manifestUrlDraft, setManifestUrlDraft] = useState<string | null>(null);
@@ -72,9 +73,10 @@ export function SystemUpdateSection() {
 
   const pubkeyVal = pubkeyDraft ?? (status?.public_key ?? '');
   const manifestUrlVal = manifestUrlDraft ?? (status?.manifest_url ?? '');
+  const pubkeyDirty = Boolean(status && status.public_key_editable && pubkeyVal.trim() !== (status.public_key ?? '').trim());
   const configDirty = Boolean(
     status && (
-      (status.public_key_editable && pubkeyVal.trim() !== (status.public_key ?? '').trim())
+      pubkeyDirty
       || manifestUrlVal.trim() !== (status.manifest_url ?? '').trim()
     ),
   );
@@ -103,7 +105,10 @@ export function SystemUpdateSection() {
       void getSystemUpdateStatus()
         .then(next => {
           if (cancelled) return;
-          if (next.started_at !== restartPrevStartedAt || next.current.version === restartToVersion) {
+          const restarted = restartPrevStartedAt
+            ? next.started_at !== restartPrevStartedAt
+            : next.current.version === restartToVersion;
+          if (restarted) {
             setRestarting(prev => (prev ? { ...prev, state: 'online' } : null));
             reloadTimer = window.setTimeout(() => {
               if (!cancelled) window.location.reload();
@@ -125,11 +130,13 @@ export function SystemUpdateSection() {
     mutationFn: () => saveSystemUpdateConfig({
       public_key: status?.public_key_editable ? pubkeyVal.trim() : '',
       manifest_url: manifestUrlVal.trim(),
+      current_password: pubkeyDirty ? configPassword : undefined,
     }),
     onSuccess: updated => {
       qc.setQueryData(queryKeys.settings.update, updated);
       setPubkeyDraft(null);
       setManifestUrlDraft(null);
+      setConfigPassword('');
       savedBadge.markSaved();
       toast.success(t('common.saved'));
     },
@@ -355,6 +362,7 @@ export function SystemUpdateSection() {
                   }
                 }}
                 onKeyDown={e => {
+                  if (e.target !== e.currentTarget) return;
                   if ((e.key === 'Enter' || e.key === ' ') && status.can_self_update && status.public_key_configured && !stageMutation.isPending) {
                     e.preventDefault();
                     fileInputRef.current?.click();
@@ -521,9 +529,9 @@ export function SystemUpdateSection() {
           actions={
             <SaveActions
               dirty={configDirty}
-              onDiscard={() => { setPubkeyDraft(null); setManifestUrlDraft(null); }}
+              onDiscard={() => { setPubkeyDraft(null); setManifestUrlDraft(null); setConfigPassword(''); }}
               onSave={() => configMutation.mutate()}
-              disabled={!configDirty || configMutation.isPending}
+              disabled={!configDirty || (pubkeyDirty && !configPassword) || configMutation.isPending}
               loading={configMutation.isPending}
             />
           }
@@ -545,6 +553,18 @@ export function SystemUpdateSection() {
                 className="font-mono text-xs"
               />
             </Field>
+            {pubkeyDirty && (
+              <Field label={t('settings.update.passwordLabel')} required>
+                <Input
+                  type="password"
+                  autoComplete="current-password"
+                  value={configPassword}
+                  onChange={e => setConfigPassword(e.target.value)}
+                  placeholder={t('settings.update.passwordPh')}
+                  className="max-w-sm text-xs"
+                />
+              </Field>
+            )}
 
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-0 flex-1">

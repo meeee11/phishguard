@@ -212,9 +212,9 @@ export function AttachmentPreviewModal({
                       <span>{previewIcsFields.summary || item.name}</span>
                     </div>
                     <div className="mt-2 grid gap-1.5 text-ink-secondary sm:grid-cols-2">
-                      {previewIcsFields.dtstart && <div><span className="text-ink-muted">DTSTART: </span><span className="font-mono">{previewIcsFields.dtstart}</span></div>}
-                      {previewIcsFields.organizer && <div className="truncate"><span className="text-ink-muted">ORGANIZER: </span><span className="font-mono">{previewIcsFields.organizer}</span></div>}
-                      {previewIcsFields.location && <div className="truncate sm:col-span-2"><span className="text-ink-muted">LOCATION: </span><span className="font-mono text-brand-ink">{previewIcsFields.location}</span></div>}
+                      {previewIcsFields.dtstart && <div><span className="text-ink-muted">{t('attachments.preview.icsStart')}: </span><span className="font-mono">{previewIcsFields.dtstart}</span></div>}
+                      {previewIcsFields.organizer && <div className="truncate"><span className="text-ink-muted">{t('attachments.preview.icsOrganizer')}: </span><span className="font-mono">{previewIcsFields.organizer}</span></div>}
+                      {previewIcsFields.location && <div className="truncate sm:col-span-2"><span className="text-ink-muted">{t('attachments.preview.icsLocation')}: </span><span className="font-mono text-brand-ink">{previewIcsFields.location}</span></div>}
                     </div>
                   </div>
                 )}

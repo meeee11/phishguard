@@ -410,17 +410,20 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 		if failCond(w, r, condKey{len(req.Targets) == 0 && !req.All, "campaign.distribution_selection_required"}) {
 			return
 		}
-		atts, err := h.svc.BuildTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent)
-		if fail(w, r, err) {
-			return
-		}
-		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", response.AttachmentFilename("campaign-attachments-"+cid+".zip"))
-		w.WriteHeader(http.StatusOK)
-		zw := zip.NewWriter(w)
-		defer zw.Close()
-		used := make(map[string]bool, len(atts))
-		for _, att := range atts {
+		var (
+			zw            *zip.Writer
+			headersSent   bool
+			used          = make(map[string]bool)
+			writeFailed   bool
+		)
+		count, err := h.svc.StreamTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent, func(att campaignservice.TargetAttachment) error {
+			if !headersSent {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Disposition", response.AttachmentFilename("campaign-attachments-"+cid+".zip"))
+				w.WriteHeader(http.StatusOK)
+				zw = zip.NewWriter(w)
+				headersSent = true
+			}
 			name := attachmentZipEntryName(att)
 			if used[name] {
 				name = attachmentZipEntryName(campaignservice.TargetAttachment{TargetID: att.TargetID, Filename: att.Filename, Email: sanitizeAttachmentNamePart(att.Email, 60) + "__" + sanitizeAttachmentNamePart(att.TargetID, 16)})
@@ -429,18 +432,36 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			used[name] = true
-			if entry, err := zw.Create(name); err != nil {
-				logutil.Errorf("attachment export zip campaign=%s target=%s: %v", cid, att.TargetID, err)
-				return
-			} else if _, err = entry.Write(att.Data); err != nil {
-				logutil.Errorf("attachment export zip campaign=%s target=%s: %v", cid, att.TargetID, err)
+			entry, err := zw.Create(name)
+			if err != nil {
+				writeFailed = true
+				return err
+			}
+			if _, err = entry.Write(att.Data); err != nil {
+				writeFailed = true
+				return err
+			}
+			return nil
+		})
+		if zw != nil {
+			_ = zw.Close()
+		}
+		if err != nil {
+			if !headersSent {
+				fail(w, r, err)
 				return
 			}
+			if !writeFailed {
+				logutil.Errorf("attachment export build failed mid-stream campaign=%s written=%d: %v", cid, count, err)
+			} else {
+				logutil.Errorf("attachment export zip write failed campaign=%s written=%d: %v", cid, count, err)
+			}
+			return
 		}
 		if req.MarkSent {
 			h.InvalidateWarRoom(cid)
 		}
-		h.auditLog(r, "campaign_attachments_exported", cid, fmt.Sprintf(`{"count":%d,"mark_sent":%v}`, len(atts), req.MarkSent))
+		h.auditLog(r, "campaign_attachments_exported", cid, fmt.Sprintf(`{"count":%d,"mark_sent":%v}`, count, req.MarkSent))
 	})
 }
 

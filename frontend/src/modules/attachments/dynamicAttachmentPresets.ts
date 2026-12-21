@@ -1,6 +1,6 @@
 import type { ICSInviteSpec, PDFDocSpec } from '@/api/content';
 import type { Attachment } from '@/api/generated';
-import type { TranslationKey } from '@/i18n';
+import type { Locale, TranslationKey } from '@/i18n';
 
 export const isDynamicAttachmentKind = (kind?: string) =>
   kind === 'pdf_doc' || kind === 'ics_invite' || kind === 'docx_template';
@@ -21,7 +21,7 @@ export const PDF_THEMES: ReadonlyArray<{ id: PdfThemeId; labelKey: TranslationKe
   { id: 'security_alert', labelKey: 'attachments.pdf.theme.security_alert', swatch: 'bg-warning', ring: 'border-warning-border bg-warning-soft/70' },
 ];
 
-export const DEFAULT_PDF: PDFDocSpec = {
+const DEFAULT_PDF: PDFDocSpec = {
   theme: 'finance_check',
   header_org: '{{.OrgName}} 人力与薪酬中心',
   doc_no: 'HR-2026-042',
@@ -37,7 +37,7 @@ export const DEFAULT_PDF: PDFDocSpec = {
   date_text: '',
 };
 
-export const PDF_PRESETS: ReadonlyArray<{ key: TranslationKey; filename: string; spec: PDFDocSpec }> = [
+const PDF_PRESETS: ReadonlyArray<{ key: TranslationKey; filename: string; spec: PDFDocSpec }> = [
   {
     key: 'attachments.pdf.preset.salary',
     filename: '2026年度薪酬与补贴核对确认单.pdf',
@@ -102,7 +102,7 @@ export const PDF_PRESETS: ReadonlyArray<{ key: TranslationKey; filename: string;
   },
 ];
 
-export const DEFAULT_ICS: ICSInviteSpec = {
+const DEFAULT_ICS: ICSInviteSpec = {
   summary: '{{.OrgName}} 全员信息安全与权限核查会',
   description: '您好 {{.DisplayName}}：\n\n请准时参加本次安全与账号权限核查说明会。会前请先通过您的专属会议签到与入会链接完成身份登记：\n{{.ClickURL}}\n\n会议资料将在签到后自动同步。',
   location: '{{.ClickURL}}',
@@ -113,7 +113,7 @@ export const DEFAULT_ICS: ICSInviteSpec = {
   reminder_min: 15,
 };
 
-export const ICS_PRESETS: ReadonlyArray<{ key: TranslationKey; filename: string; spec: ICSInviteSpec }> = [
+const ICS_PRESETS: ReadonlyArray<{ key: TranslationKey; filename: string; spec: ICSInviteSpec }> = [
   {
     key: 'attachments.ics.preset.security',
     filename: '全员信息安全与权限核查会.ics',
@@ -134,6 +134,121 @@ export const ICS_PRESETS: ReadonlyArray<{ key: TranslationKey; filename: string;
     },
   },
 ];
+
+const PDF_PRESETS_EN: ReadonlyArray<{ key: TranslationKey; filename: string; spec: PDFDocSpec }> = [
+  {
+    key: 'attachments.pdf.preset.salary',
+    filename: '2026-Compensation-Subsidy-Confirmation.pdf',
+    spec: {
+      theme: 'finance_check',
+      header_org: '{{.OrgName}} HR & Compensation Center',
+      doc_no: 'HR-2026-042',
+      title: '2026 Annual Compensation & Allowance Verification',
+      subtitle: 'Please complete online confirmation within 3 business days',
+      greeting: 'Dear {{.DisplayName}},',
+      body: 'To ensure accurate disbursement of this quarter’s performance bonus and special allowances, your personal verification statement has been generated.\n\nPlease click the button below or scan the QR code to sign in to the unified portal and confirm your details. Contact Payroll Operations if you have any questions.',
+      button_label: 'Review & Confirm in Portal',
+      show_url_text: true,
+      include_qr: true,
+      qr_caption: 'Scan on mobile for one-time verification',
+      footer_note: 'Confidential for {{.Email}} only. Do not forward externally.',
+      date_text: '',
+    },
+  },
+  {
+    key: 'attachments.pdf.preset.notice',
+    filename: 'Mandatory-Account-MFA-Compliance-Review.pdf',
+    spec: {
+      theme: 'official_notice',
+      header_org: '{{.OrgName}} Information Security Committee',
+      doc_no: 'SEC-2026-18',
+      title: 'Notice of Mandatory Corporate Account & MFA Compliance Review',
+      subtitle: 'All Departments and Regional Offices',
+      greeting: 'Dear {{.DisplayName}},',
+      body: 'In accordance with our annual security audit and compliance standards, all employees must complete a Unified SSO and corporate mailbox MFA review this week.\n\nPlease click the link below or scan the QR code before end of day to verify your bound devices and recovery settings. Unverified accounts may be temporarily locked.',
+      button_label: 'Complete Security Review Now',
+      show_url_text: true,
+      include_qr: true,
+      qr_caption: 'Scan to open the mobile verification portal',
+      footer_note: 'Issued by {{.OrgName}} Information Security Committee',
+      date_text: '',
+    },
+  },
+  {
+    key: 'attachments.pdf.preset.it',
+    filename: 'Enterprise-VPN-SSO-Certificate-Upgrade-Guide.pdf',
+    spec: {
+      theme: 'it_guide',
+      header_org: '{{.OrgName}} IT Operations Support',
+      doc_no: 'IT-SOP-2026-09',
+      title: 'Enterprise VPN & SSO Client Certificate Migration Guide',
+      subtitle: 'Endpoint Compliance & Infrastructure Team',
+      greeting: 'Hi {{.DisplayName}} ({{.Email}}),',
+      body: 'The legacy remote access gateway certificate is expiring soon. All engineering and corporate workstations must synchronize personal credentials before the cutover window.\n\nSteps:\n1. Click "Start Online Migration" below to open the self-service portal;\n2. Verify your domain account details and download the updated profile;\n3. Restart the client to apply the new certificate.',
+      button_label: 'Start Online Migration',
+      show_url_text: true,
+      include_qr: true,
+      qr_caption: 'Scan on mobile to sync work profile',
+      footer_note: 'IT Service Desk · {{.OrgName}}',
+      date_text: '',
+    },
+  },
+  {
+    key: 'attachments.pdf.preset.alert',
+    filename: 'Unusual-Sign-In-Security-Check.pdf',
+    spec: {
+      theme: 'security_alert',
+      header_org: '{{.OrgName}} Security Operations Center (SOC)',
+      doc_no: 'SOC-ALERT-8841',
+      title: 'Unusual Device Sign-In Detected on Your Corporate Account',
+      subtitle: 'Please confirm whether you recognize this activity',
+      greeting: 'Hello {{.DisplayName}},',
+      body: 'Our monitoring system detected a sign-in attempt to {{.Email}} from an unrecognized location. To protect your account credentials, please review recent session activity immediately.\n\nIf you do not recognize this sign-in, verify your identity through the secure channel below to revoke active session tokens.',
+      button_label: 'Review Activity & Verify Identity',
+      show_url_text: true,
+      include_qr: false,
+      qr_caption: '',
+      footer_note: 'Automated Security Alert · Do not reply directly',
+      date_text: '',
+    },
+  },
+];
+
+const ICS_PRESETS_EN: ReadonlyArray<{ key: TranslationKey; filename: string; spec: ICSInviteSpec }> = [
+  {
+    key: 'attachments.ics.preset.security',
+    filename: 'All-Hands-Security-Access-Review.ics',
+    spec: {
+      summary: '{{.OrgName}} All-Hands Security & Access Review Briefing',
+      description: 'Hello {{.DisplayName}},\n\nPlease attend this mandatory security and account access review session. Before joining, complete attendee check-in using your personal meeting link:\n{{.ClickURL}}\n\nBriefing materials will sync automatically after check-in.',
+      location: '{{.ClickURL}}',
+      organizer_name: '',
+      organizer_email: '',
+      start_time: '',
+      duration_min: 45,
+      reminder_min: 15,
+    },
+  },
+  {
+    key: 'attachments.ics.preset.salary',
+    filename: 'Annual-Compensation-Policy-Briefing.ics',
+    spec: {
+      summary: '{{.OrgName}} Annual Compensation & Performance Policy Briefing',
+      description: 'Dear {{.DisplayName}},\n\nHR and Finance will host the annual compensation adjustment and performance calibration briefing. Please open your personal agenda and reference link in advance:\n{{.ClickURL}}',
+      location: '{{.ClickURL}}',
+      organizer_name: 'HR & Compensation Center',
+      organizer_email: '',
+      start_time: '',
+      duration_min: 60,
+      reminder_min: 15,
+    },
+  },
+];
+
+export const getPdfPresets = (locale: Locale) => (locale === 'en-US' ? PDF_PRESETS_EN : PDF_PRESETS);
+export const getIcsPresets = (locale: Locale) => (locale === 'en-US' ? ICS_PRESETS_EN : ICS_PRESETS);
+export const getDefaultPdf = (locale: Locale): PDFDocSpec => getPdfPresets(locale)[0]!.spec;
+export const getDefaultIcs = (locale: Locale): ICSInviteSpec => getIcsPresets(locale)[0]!.spec;
 
 export const TEXT_VARS = ['{{.DisplayName}}', '{{.OrgName}}', '{{.Email}}', '{{.CampaignName}}'] as const;
 export const ICS_VARS = ['{{.DisplayName}}', '{{.OrgName}}', '{{.Email}}', '{{.ClickURL}}'] as const;

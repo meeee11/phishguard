@@ -77,7 +77,11 @@ func (h *Handler) HandleSystemUpdateStatus(w http.ResponseWriter, r *http.Reques
 func (h *Handler) HandleSystemUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		h.requireUpdater()
-		req := crud.MustDecode[SystemUpdateConfig](r)
+		req := crud.MustDecode[struct {
+			PublicKey       string `json:"public_key"`
+			ManifestURL     string `json:"manifest_url"`
+			CurrentPassword string `json:"current_password"`
+		}](r)
 		req.PublicKey = strings.TrimSpace(req.PublicKey)
 		req.ManifestURL = strings.TrimSpace(req.ManifestURL)
 
@@ -93,6 +97,15 @@ func (h *Handler) HandleSystemUpdateConfig(w http.ResponseWriter, r *http.Reques
 		if req.ManifestURL != "" && !strings.HasPrefix(req.ManifestURL, "https://") && !strings.HasPrefix(req.ManifestURL, "http://") {
 			crud.Fail(apperr.NewValidationKey(msg.M("updater.invalid_manifest_url", nil)))
 		}
+		pubkeyChanged := cur.PublicKeyEditable && req.PublicKey != cur.PublicKey
+		if pubkeyChanged {
+			crud.ReqVal(req.CurrentPassword != "", "updater.password_required")
+			if h.verifyPassword != nil {
+				if _, err := h.verifyPassword(r, req.CurrentPassword); err != nil {
+					crud.Fail(err)
+				}
+			}
+		}
 
 		// Preserve empty public key when locked so embedded/env key remains active.
 		saveCfg := SystemUpdateConfig{
@@ -104,6 +117,9 @@ func (h *Handler) HandleSystemUpdateConfig(w http.ResponseWriter, r *http.Reques
 		}
 		if h.store != nil {
 			h.saveJSON(r.Context(), SystemUpdateSettingKey, saveCfg, "save system update config failed")
+		}
+		if pubkeyChanged {
+			h.updater.DiscardStage()
 		}
 		h.updater.Configure(saveCfg.PublicKey, saveCfg.ManifestURL)
 		updated := h.updater.Status()

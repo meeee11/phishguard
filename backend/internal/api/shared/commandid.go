@@ -41,10 +41,10 @@ type commandRegistry struct {
 }
 
 func RunCommanded(w http.ResponseWriter, r *http.Request, scope string, exec func(http.ResponseWriter, *http.Request)) {
-	RunCommandedFingerprint(w, r, scope, commandFingerprint(r), exec)
+	RunCommandedFingerprint(w, r, scope, func() string { return commandFingerprint(r) }, exec)
 }
 
-func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope, fingerprint string, exec func(http.ResponseWriter, *http.Request)) {
+func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope string, fingerprintFn func() string, exec func(http.ResponseWriter, *http.Request)) {
 	commandID := strings.TrimSpace(r.URL.Query().Get("command_id"))
 	if commandID == "" {
 		exec(w, r)
@@ -53,6 +53,10 @@ func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope, fing
 	if len(commandID) > commandIDMaxLen {
 		response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("error.command_id_invalid", nil)))
 		return
+	}
+	fingerprint := ""
+	if fingerprintFn != nil {
+		fingerprint = fingerprintFn()
 	}
 	key, reg := scope+"\x00"+commandID, Commands
 	reg.mu.Lock()

@@ -188,12 +188,18 @@ func (h *Handler) pageInScenario(ctx context.Context, sid, pid string) (store.Sc
 	return page, err
 }
 
+func validScenarioPathFormat(canonPath string) bool {
+	if canonPath == "" || strings.Contains(canonPath, "..") || strings.Contains(canonPath, "\\") || strings.Contains(canonPath, "//") {
+		return false
+	}
+	return !strings.ContainsFunc(canonPath, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '/')
+	})
+}
+
 func validatePage(ctx context.Context, page store.ScenarioPage) error {
 	page.Path = domainflow.CanonicalPagePath(page.Path)
-	badPath := page.Path == "" || strings.Contains(page.Path, "..") || strings.Contains(page.Path, "\\") || strings.Contains(page.Path, "//") ||
-		strings.ContainsFunc(page.Path, func(r rune) bool {
-			return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '/')
-		})
+	badPath := !validScenarioPathFormat(page.Path)
 	if err := firstCondErr(ctx, condKey{page.Path == "" || strings.TrimSpace(page.Title) == "", "flow.page_path_required"}, condKey{badPath, "flow.page_path_invalid"}); err != nil {
 		return err
 	}

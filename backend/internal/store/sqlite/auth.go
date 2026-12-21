@@ -113,8 +113,20 @@ func (s *Store) RevokeUserSessionsExcept(ctx context.Context, userID, keepSessio
 	return execOp(ctx, s.executor(ctx), "revoke other sessions", `UPDATE user_sessions SET status = 'revoked', revoked_at = ? WHERE user_id = ? AND status = 'active' AND id <> ?`, doctime.Now(), userID, keepSessionID)
 }
 func (s *Store) DeleteStaleSessions(ctx context.Context, before doctime.Instant, limit int) (int64, error) {
-	n, err := execAffected(ctx, s.executor(ctx), `DELETE FROM user_sessions WHERE id IN (SELECT id FROM user_sessions WHERE expires_at < ? OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoked_at < ?) LIMIT ?)`, before, before, limit)
-	return n, wrapErr("delete stale sessions", err)
+	if limit <= 0 {
+		return 0, nil
+	}
+	exec := s.executor(ctx)
+	n1, err := execAffected(ctx, exec, `DELETE FROM user_sessions WHERE id IN (SELECT id FROM user_sessions WHERE expires_at < ? LIMIT ?)`, before, limit)
+	if err != nil {
+		return n1, wrapErr("delete stale sessions (expired)", err)
+	}
+	rem := limit - int(n1)
+	if rem <= 0 {
+		return n1, nil
+	}
+	n2, err := execAffected(ctx, exec, `DELETE FROM user_sessions WHERE id IN (SELECT id FROM user_sessions WHERE status = 'revoked' AND revoked_at IS NOT NULL AND revoked_at < ? LIMIT ?)`, before, rem)
+	return n1 + n2, wrapErr("delete stale sessions (revoked)", err)
 }
 func (s *Store) WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error {
 	id, err := secret.Token(128)

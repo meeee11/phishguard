@@ -4,7 +4,7 @@ import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Rout
 import type { SiteConfig, SiteFallbackConfig, SiteHeaderKV, SiteRouteMount, SiteRoutePrefixes, SiteService } from '@/api/generated';
 import { getSiteRoutes } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, Input, Segmented, Select, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, Input, NumberInput, Segmented, Select, Switch, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { useScenarioOptions, useSiteConfigMutation, useUnsavedSiteGuard } from './siteShared';
 import { DashedNotice, DeleteIconBtn, SectionCard } from './siteUi';
@@ -304,7 +304,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
                   <div className="space-y-3">
                     <div className="grid gap-3 sm:grid-cols-12">
                       <Field label={t('sites.config.mountContentType')} className="sm:col-span-9"><Input value={m.content_type ?? ''} onChange={e => updateMount(m._key, { content_type: e.target.value })} placeholder="text/plain; charset=utf-8" className="h-8 font-mono text-xs" /></Field>
-                      <Field label={t('sites.config.mountStatusCode')} className="sm:col-span-3"><Input type="number" min={200} max={599} value={m.status_code ?? 200} onChange={e => updateMount(m._key, { status_code: Number.parseInt(e.target.value, 10) || 200 })} className="h-8 font-mono text-xs" /></Field>
+                      <Field label={t('sites.config.mountStatusCode')} className="sm:col-span-3"><NumberInput min={200} max={599} fallback={200} value={m.status_code ?? 200} onValueChange={status_code => updateMount(m._key, { status_code })} className="h-8 font-mono text-xs" /></Field>
                     </div>
                     <Field label={t('sites.config.mountBody')}><Textarea rows={3} value={m.body ?? ''} onChange={e => updateMount(m._key, { body: e.target.value })} placeholder={'User-agent: *\nDisallow: /\n'} className="font-mono text-xs" /></Field>
                   </div>
@@ -354,7 +354,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
         )}
         {fallback.mode === 'html' && (
           <div className="space-y-3">
-            <Field label={t('sites.config.fallbackStatusCode')} className="max-w-[180px]"><Input type="number" min={200} max={599} value={fallback.status_code || '200'} onChange={e => setFallback(f => ({ ...f, status_code: e.target.value }))} className="font-mono text-xs" /></Field>
+            <Field label={t('sites.config.fallbackStatusCode')} className="max-w-[180px]"><Input type="number" min={200} max={599} value={fallback.status_code} onChange={e => setFallback(f => ({ ...f, status_code: e.target.value }))} onBlur={() => { if (!fallback.status_code.trim()) setFallback(f => ({ ...f, status_code: '200' })); }} className="font-mono text-xs" /></Field>
             <Field label={t('sites.config.fallbackHtmlLabel')} hint={`${fallbackHtmlBytes} / ${MAX_FALLBACK_HTML_BYTES} B`}>
               <Textarea rows={5} value={fallback.html} onChange={e => setFallback(f => ({ ...f, html: e.target.value }))} placeholder={t('sites.config.fallbackHtmlPlaceholder')} className="font-mono text-xs" />
             </Field>

@@ -35,14 +35,14 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
     void fetchSampleQrBlob(qrTarget.url)
       .then(blob => new Promise<{ blob: Blob; dataUrl: string }>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => (typeof reader.result === 'string' ? resolve({ blob, dataUrl: reader.result }) : reject(new Error('Failed to decode QR image')));
-        reader.onerror = () => reject(new Error('Failed to read QR image'));
+        reader.onload = () => (typeof reader.result === 'string' ? resolve({ blob, dataUrl: reader.result }) : reject(new Error(t('campaign.detail.dist.qrDecodeFailed'))));
+        reader.onerror = () => reject(new Error(t('campaign.detail.dist.qrReadFailed')));
         reader.readAsDataURL(blob);
       }))
       .then(({ blob, dataUrl }) => { if (!cancelled) setQrState({ loading: false, error: null, blob, dataUrl }); })
       .catch(err => { if (!cancelled) setQrState({ loading: false, error: getErrorMessage(err), blob: null, dataUrl: null }); });
     return () => { cancelled = true; };
-  }, [qrTarget]);
+  }, [qrTarget, t]);
 
   const linksQuery = useQuery({
     queryKey: queryKeys.campaigns.links(campaignId, tbl.page, tbl.pageSize, tbl.debouncedSearch),

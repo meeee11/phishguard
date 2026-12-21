@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -53,7 +53,9 @@ export function LlmSection() {
   });
   const deleteMutation = useSettingsMutation({ mutationFn: (id: string) => deleteLlmConfig(id), invalidate: [queryKeys.llmConfigs.all], successToast: t('common.deleted') });
 
+  const modalSessionRef = useRef(0);
   const openModal = (cfg?: LLMConfigResponse) => {
+    modalSessionRef.current += 1;
     setEditing(cfg ?? null);
     const next: LlmFormDraft = {
       name: cfg?.name ?? '', provider: cfg?.provider || 'openai', apiFormat: cfg?.api_format || 'openai',
@@ -66,14 +68,25 @@ export function LlmSection() {
     fieldErrs.clearAll();
     setModalOpen(true);
   };
+  const handleModalOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) modalSessionRef.current += 1;
+    setModalOpen(nextOpen);
+  };
 
   const modalDirty = useMemo(() => modalOpen && initialSig !== '' && llmFormSig(form) !== initialSig, [modalOpen, initialSig, form]);
 
   const fetchModelsMutation = useSettingsMutation({
-    mutationFn: () => fetchLlmModels({ config_id: editing?.id || undefined, provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(), api_key: form.apiKey.trim() }),
+    mutationFn: async (session: number) => ({
+      session,
+      res: await fetchLlmModels({ config_id: editing?.id || undefined, provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(), api_key: form.apiKey.trim() }),
+    }),
     fieldErrors: fieldErrs,
-    onSuccess: res => { const list = res.models ?? []; patchForm({ models: list, ...(list.length > 0 && !form.model ? { model: list[0]! } : {}) }); },
-    successToast: res => t('settings.llm.modelsFetchedToast', { count: (res.models ?? []).length }),
+    onSuccess: ({ session, res }) => {
+      if (modalSessionRef.current !== session) return;
+      const list = res.models ?? [];
+      setForm(prev => ({ ...prev, models: list, ...(list.length > 0 && !prev.model ? { model: list[0]! } : {}) }));
+      toast.success(t('settings.llm.modelsFetchedToast', { count: list.length }));
+    },
   });
 
   const saveMutation = useSettingsMutation({
@@ -96,10 +109,19 @@ export function LlmSection() {
   });
 
   const testUnsavedMutation = useSettingsMutation({
-    mutationFn: () => testLlmUnsaved({ config_id: editing?.id || undefined, provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(), api_key: form.apiKey.trim(), model: form.model.trim() }),
+    mutationFn: async (session: number) => ({
+      session,
+      res: await testLlmUnsaved({ config_id: editing?.id || undefined, provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(), api_key: form.apiKey.trim(), model: form.model.trim() }),
+    }),
     fieldErrors: fieldErrs, suppressErrorToast: true,
-    onSuccess: res => setUnsavedTestRes({ ok: res.success, msg: res.message || (res.success ? t('settings.llm.testOk') : t('settings.llm.testFail')) }),
-    onError: err => setUnsavedTestRes({ ok: false, msg: getErrorMessage(err) }),
+    onSuccess: ({ session, res }) => {
+      if (modalSessionRef.current !== session) return;
+      setUnsavedTestRes({ ok: res.success, msg: res.message || (res.success ? t('settings.llm.testOk') : t('settings.llm.testFail')) });
+    },
+    onError: (err, session) => {
+      if (modalSessionRef.current !== session) return;
+      setUnsavedTestRes({ ok: false, msg: getErrorMessage(err) });
+    },
   });
 
   const firstActiveId = (listQuery.data?.data ?? []).find(c => c.status === 'active')?.id ?? '';
@@ -112,7 +134,13 @@ export function LlmSection() {
         title={t('settings.llm.policyTitle')} description={t('settings.llm.policyDesc')}
         instant saving={policyMutation.isPending} savedAt={policySaved.savedAt} justSaved={policySaved.justSaved}
         badges={!policyQuery.isLoading && !policyQuery.isError ? <Badge size="sm" tone={allowPrivateLlm ? 'success' : 'neutral'}>{allowPrivateLlm ? t('settings.ux.on') : t('settings.ux.off')}</Badge> : undefined}
-        actions={<Switch checked={allowPrivateLlm} onCheckedChange={checked => policyMutation.mutate(checked)} disabled={policyQuery.isLoading || policyMutation.isPending} label={t('settings.llm.policySwitch')} />}
+        actions={
+          policyQuery.isError ? (
+            <Button size="xs" variant="secondary" onClick={() => void policyQuery.refetch()}>{t('common.retry')}</Button>
+          ) : (
+            <Switch checked={allowPrivateLlm} onCheckedChange={checked => policyMutation.mutate(checked)} disabled={policyQuery.isLoading || policyQuery.isError || policyMutation.isPending} label={t('settings.llm.policySwitch')} />
+          )
+        }
       />
 
       <DataSurface
@@ -169,11 +197,11 @@ export function LlmSection() {
       </DataSurface>
 
       <Modal
-        open={modalOpen} onOpenChange={setModalOpen} dirty={modalDirty} restoreFocus
+        open={modalOpen} onOpenChange={handleModalOpenChange} dirty={modalDirty} restoreFocus
         title={editing ? t('settings.llm.editTitle') : t('settings.llm.createTitle')} size="lg"
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <Button variant="secondary" size="sm" disabled={!form.apiBase.trim() || !form.model.trim()} loading={testUnsavedMutation.isPending} onClick={() => testUnsavedMutation.mutate()}>
+            <Button variant="secondary" size="sm" disabled={!form.apiBase.trim() || !form.model.trim()} loading={testUnsavedMutation.isPending} onClick={() => testUnsavedMutation.mutate(modalSessionRef.current)}>
               <CheckCircle2 className="h-3.5 w-3.5" />{t('settings.llm.testUnsaved')}
             </Button>
             <div className="flex items-center gap-2">
@@ -223,7 +251,7 @@ export function LlmSection() {
                 )}
               </Field>
               <div className="sm:col-span-3 sm:mt-[22px]">
-                <Button size="md" variant="secondary" className="w-full" loading={fetchModelsMutation.isPending} onClick={() => fetchModelsMutation.mutate()}>
+                <Button size="md" variant="secondary" className="w-full" loading={fetchModelsMutation.isPending} onClick={() => fetchModelsMutation.mutate(modalSessionRef.current)}>
                   <RefreshCw className="h-3.5 w-3.5" />{t('settings.llm.fetchModels')}
                 </Button>
               </div>

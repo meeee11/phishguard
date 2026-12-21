@@ -15,6 +15,7 @@ import (
 	"time"
 
 	domainflow "fishtool/internal/domain/flow"
+	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
 	"fishtool/pkg/contract"
@@ -515,5 +516,64 @@ func TestSimulateSandboxAutoplayHints(t *testing.T) {
 	noErr(t, err)
 	if resEnd.AutoplayHint == nil || resEnd.AutoplayHint.Action != "end" {
 		t.Fatalf("expected end hint on terminal page, got %+v", resEnd.AutoplayHint)
+	}
+}
+
+func TestConditionToStringScalarTypesAndPageLoadCyclePreservesState(t *testing.T) {
+	// P1-15: toString handles boolean and integer JSON condition values instead of returning "".
+	if got := toString(true); got != "true" {
+		t.Fatalf("toString(true) = %q, want \"true\"", got)
+	}
+	if got := toString(false); got != "false" {
+		t.Fatalf("toString(false) = %q, want \"false\"", got)
+	}
+	if got := toString(42); got != "42" {
+		t.Fatalf("toString(42) = %q, want \"42\"", got)
+	}
+
+	// P1-6: page_load cycle detection blocks BEFORE mutating session.CurrentPageID or finishing session.
+	ctx := context.Background()
+	eng, st := newRuntimeEngine(t)
+	camp, tgt := addCampaignTarget(t, st, "cycle@example.test")
+	sc, err := st.CreateScenario(ctx, store.Scenario{Name: "Cycle Preserve", Status: "active"})
+	noErr(t, err)
+	p1, err := st.CreateScenarioPage(ctx, store.ScenarioPage{ScenarioID: sc.ID, Path: "a", Title: "A", PageType: "static", HTMLContent: "<h1>A</h1>", RequireToken: 1, SortOrder: 1})
+	noErr(t, err)
+	p2, err := st.CreateScenarioPage(ctx, store.ScenarioPage{ScenarioID: sc.ID, Path: "b", Title: "B", PageType: "static", HTMLContent: "<h1>B</h1>", RequireToken: 1, SortOrder: 2})
+	noErr(t, err)
+	sc.EntryPageID = p1.ID
+	_, err = st.UpdateScenario(ctx, sc)
+	noErr(t, err)
+	// /a -> /b on page_load, /b -> /a on page_load (cycle!)
+	_, err = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc.ID, FromPageID: p1.ID, TriggerType: "page_load", Priority: 10, ActionType: "navigate", ActionConfig: `{"path":"/b"}`})
+	noErr(t, err)
+	_, err = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc.ID, FromPageID: p2.ID, TriggerType: "page_load", Priority: 10, ActionType: "navigate", ActionConfig: `{"path":"/a"}`})
+	noErr(t, err)
+
+	sess, err := st.CreateFlowSession(ctx, store.FlowSession{PageTokenHash: "cycle-hash", ScenarioID: sc.ID, CampaignID: camp.ID, TargetID: tgt.ID, CurrentPageID: p1.ID, Status: "active"})
+	noErr(t, err)
+
+	// Step 1: Visit /a -> redirects to /b and persists chain [p1.ID].
+	_, err = eng.RenderPage(ctx, i18n.ZH, &sess, p1, domaintracking.Behaviors{})
+	var redir *RedirectRequiredError
+	if !errors.As(err, &redir) || !strings.Contains(redir.URL, "/b") {
+		t.Fatalf("expected redirect from /a to /b, got %v", err)
+	}
+	sessAfterA, err := st.GetFlowSessionByToken(ctx, "cycle-hash")
+	noErr(t, err)
+	if sessAfterA.CurrentPageID != p2.ID {
+		t.Fatalf("expected CurrentPageID=%s after /a->/b, got %s", p2.ID, sessAfterA.CurrentPageID)
+	}
+
+	// Step 2: Visit /b -> cycle back to /a must be blocked BEFORE mutating session.CurrentPageID back to p1!
+	html, err := eng.RenderPage(ctx, i18n.ZH, &sessAfterA, p2, domaintracking.Behaviors{})
+	noErr(t, err)
+	if !strings.Contains(html, "<h1>B</h1>") {
+		t.Fatalf("expected /b HTML to render on cycle break, got %q", html)
+	}
+	sessAfterB, err := st.GetFlowSessionByToken(ctx, "cycle-hash")
+	noErr(t, err)
+	if sessAfterB.CurrentPageID != p2.ID || sessAfterB.Status != "active" {
+		t.Fatalf("cycle break mutated session state: current=%s status=%s (want %s / active)", sessAfterB.CurrentPageID, sessAfterB.Status, p2.ID)
 	}
 }

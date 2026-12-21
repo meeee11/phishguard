@@ -52,9 +52,22 @@ func mustAsOf(r *http.Request) int64 {
 	if raw == "" {
 		return 0
 	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	crud.ReqVal(err == nil && n > 0, "org.as_of_invalid")
-	return n
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		crud.ReqVal(n > 0, "org.as_of_invalid")
+		return n
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		ms := t.UnixMilli()
+		crud.ReqVal(ms > 0, "org.as_of_invalid")
+		return ms
+	}
+	if t, err := time.Parse("2006-01-02", raw); err == nil {
+		ms := t.Add(24*time.Hour - time.Millisecond).UnixMilli()
+		crud.ReqVal(ms > 0, "org.as_of_invalid")
+		return ms
+	}
+	crud.ReqVal(false, "org.as_of_invalid")
+	return 0
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +228,7 @@ func (h *Handler) BatchEndMemberships(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if m.OrgUnitID != orgUnitID {
-			return errors.New("membership does not belong to this org unit")
+			return apperr.NewNotFoundKey(msg.M("org.membership_not_found", nil))
 		}
 		return h.store.EndMembership(ctx, mid)
 	}, auditFn, "memberships_batch_ended", "org_unit")

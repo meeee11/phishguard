@@ -189,10 +189,15 @@ func (s *Store) GetSMTPStats(ctx context.Context, month string) (domainsmtp.Stat
 		return domainsmtp.Stats{}, fmt.Errorf("smtp stats: month %q is not YYYY-MM", month)
 	}
 	var st domainsmtp.Stats
-	join := ` FROM campaign_send_logs l JOIN campaigns c ON c.id = l.campaign_id WHERE l.action IN ('send', 'resend') AND (l.smtp_account_id != '' OR c.smtp_account_id != '')`
+	if err := s.reader(ctx).QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN `+smtpHealthyCond+` THEN 1 ELSE 0 END), 0) FROM smtp_accounts`).Scan(&st.Accounts, &st.Healthy); err != nil {
+		return domainsmtp.Stats{}, wrapErr("smtp stats accounts", err)
+	}
 	err := s.reader(ctx).QueryRowContext(ctx,
-		`SELECT (SELECT COUNT(*) FROM smtp_accounts), (SELECT COUNT(*) FROM smtp_accounts WHERE `+smtpHealthyCond+`), (SELECT COALESCE(SUM(CASE WHEN l.status = 'sent' THEN 1 ELSE 0 END), 0)`+join+`), (SELECT COALESCE(SUM(CASE WHEN l.status = 'sent' THEN 1 ELSE 0 END), 0)`+join+` AND l.created_at >= ? AND l.created_at < ?)`,
-		start, end).Scan(&st.Accounts, &st.Healthy, &st.SentTotal, &st.SentMonth)
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN l.created_at >= ? AND l.created_at < ? THEN 1 ELSE 0 END), 0)
+		FROM campaign_send_logs l JOIN campaigns c ON c.id = l.campaign_id
+		WHERE l.status = 'sent' AND l.action IN ('send', 'resend') AND (l.smtp_account_id != '' OR c.smtp_account_id != '')`,
+		start, end).Scan(&st.SentTotal, &st.SentMonth)
 	return st, wrapErr("smtp stats", err)
 }
 func (s *Store) CountCampaignsUsingSMTPAccount(ctx context.Context, id string) (int, error) {

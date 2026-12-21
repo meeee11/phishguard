@@ -18,6 +18,7 @@ import (
 	"fishtool/internal/service/sitehost"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
+	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
 
@@ -200,7 +201,9 @@ func (h *Handler) GeneratePageAIStream(w http.ResponseWriter, r *http.Request) {
 
 		controller := http.NewResponseController(w)
 		_ = controller.SetWriteDeadline(time.Now().Add(130 * time.Second))
-		ch, err := provider.ChatCompletionStream(r.Context(), creq)
+		streamCtx, cancelStream := context.WithTimeout(r.Context(), 10*time.Minute)
+		defer cancelStream()
+		ch, err := provider.ChatCompletionStream(streamCtx, creq)
 		crud.CheckInt(err, "stream failed")
 
 		for k, v := range map[string]string{
@@ -212,14 +215,30 @@ func (h *Handler) GeneratePageAIStream(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		flusher.Flush()
 
+		const chunkIdleTimeout = 90 * time.Second
+		idleTimer := time.NewTimer(chunkIdleTimeout)
+		defer idleTimer.Stop()
 		for {
 			select {
-			case <-r.Context().Done():
+			case <-streamCtx.Done():
+				return
+			case <-idleTimer.C:
+				cancelStream()
+				data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+				flusher.Flush()
 				return
 			case chunk, ok := <-ch:
 				if !ok {
 					return
 				}
+				if !idleTimer.Stop() {
+					select {
+					case <-idleTimer.C:
+					default:
+					}
+				}
+				idleTimer.Reset(chunkIdleTimeout)
 				_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
 				if chunk.Err != "" {
 					data, _ := json.Marshal(map[string]string{"error": chunk.Err})
@@ -382,7 +401,14 @@ var (
 	rePlainTextTplMarker = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 )
 
-func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAIRequest) []string {
+func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req dto.GenerateScenarioAIRequest) []string {
+	en := i18n.Lang(ctx) == i18n.EN
+	pick := func(zh, enText string) string {
+		if en {
+			return enText
+		}
+		return zh
+	}
 	var repairs []string
 	addRepair := func(note string) {
 		if !slices.Contains(repairs, note) {
@@ -393,12 +419,12 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 	sc.FormatVersion = "2.0"
 	sc.Name = strings.TrimSpace(rePlainTextTplMarker.ReplaceAllString(sc.Name, ""))
 	if sc.Name == "" {
-		sc.Name = "AI 演练场景"
-		addRepair("自动补充默认场景名称")
+		sc.Name = pick("AI 演练场景", "AI Drill Scenario")
+		addRepair(pick("自动补充默认场景名称", "Filled in default scenario name"))
 	}
 	if cleanedDesc := strings.TrimSpace(rePlainTextTplMarker.ReplaceAllString(sc.Description, "")); cleanedDesc != strings.TrimSpace(sc.Description) {
 		sc.Description = cleanedDesc
-		addRepair("清理场景简介中的模板变量占位符")
+		addRepair(pick("清理场景简介中的模板变量占位符", "Cleaned template placeholders from scenario description"))
 	} else {
 		sc.Description = cleanedDesc
 	}
@@ -420,12 +446,12 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 		cleanPath := rawPath
 		if !isValidScenarioPagePath(cleanPath) {
 			cleanPath = fmt.Sprintf("step-%d", i+1)
-			addRepair("规范化不合规页面路径为 /" + cleanPath)
+			addRepair(pick("规范化不合规页面路径为 /"+cleanPath, "Normalized invalid page path to /"+cleanPath))
 		}
 		base := cleanPath
 		for n := 2; seen[cleanPath]; n++ {
 			cleanPath = fmt.Sprintf("%s-%d", base, n)
-			addRepair("去重冲突页面路径为 /" + cleanPath)
+			addRepair(pick("去重冲突页面路径为 /"+cleanPath, "Deduplicated conflicting page path to /"+cleanPath))
 		}
 		seen[cleanPath] = true
 		if rawPath != "" {
@@ -435,7 +461,7 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 		p.SortOrder = i
 		p.Title = strings.TrimSpace(p.Title)
 		if p.Title == "" {
-			p.Title = "步骤 " + fmt.Sprintf("%d", i+1)
+			p.Title = pick("步骤 ", "Step ") + fmt.Sprintf("%d", i+1)
 		}
 		if !domainflow.PageType(p.PageType).Valid() {
 			if strings.Contains(strings.ToLower(p.HTMLContent), "<form") {
@@ -443,16 +469,16 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 			} else {
 				p.PageType = string(domainflow.PageStatic)
 			}
-			addRepair("修正页面 /" + p.Path + " 的 page_type 为 " + p.PageType)
+			addRepair(pick("修正页面 /"+p.Path+" 的 page_type 为 "+p.PageType, "Corrected page_type of /"+p.Path+" to "+p.PageType))
 		}
 		cleanedHTML := domainflow.ExtractHTMLDocument(p.HTMLContent)
 		if strippedTheme := reBogusThemeCSSStyle.ReplaceAllString(cleanedHTML, ""); strippedTheme != cleanedHTML {
 			cleanedHTML = strippedTheme
-			addRepair("移除冗余的 <style>{{.theme_css}}</style>（系统会自动注入主题 CSS）")
+			addRepair(pick("移除冗余的 <style>{{.theme_css}}</style>（系统会自动注入主题 CSS）", "Removed redundant <style>{{.theme_css}}</style> (injected automatically)"))
 		}
 		if withVP := domainflow.EnsureViewportMeta(cleanedHTML); withVP != cleanedHTML {
 			cleanedHTML = withVP
-			addRepair("自动补充移动端 viewport 元标签")
+			addRepair(pick("自动补充移动端 viewport 元标签", "Added missing mobile viewport meta tag"))
 		}
 		p.HTMLContent = cleanedHTML
 		p.ConfigJSON = ensureJSONText(p.ConfigJSON, "{}")
@@ -484,13 +510,13 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 			sc.EntryPagePath = ep
 		} else {
 			sc.EntryPagePath = sc.Pages[0].Path
-			addRepair("自动指定入口页为 /" + sc.EntryPagePath)
+			addRepair(pick("自动指定入口页为 /"+sc.EntryPagePath, "Set entry page to /"+sc.EntryPagePath))
 		}
 		if cp := resolvePath(sc.CompletionPath); cp != "" {
 			sc.CompletionPath = cp
 		} else {
 			sc.CompletionPath = sc.Pages[len(sc.Pages)-1].Path
-			addRepair("自动指定完成终点页为 /" + sc.CompletionPath)
+			addRepair(pick("自动指定完成终点页为 /"+sc.CompletionPath, "Set completion page to /"+sc.CompletionPath))
 		}
 	}
 
@@ -502,7 +528,7 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 		validTrs := make([]transferTrans, 0, len(p.Transitions))
 		for _, tr := range p.Transitions {
 			if !isValidTransitionTrigger(tr.TriggerType) || !isValidTransitionAction(tr.ActionType) {
-				addRepair("移除无效流转规则（页面 /" + p.Path + "）")
+				addRepair(pick("移除无效流转规则（页面 /"+p.Path+"）", "Removed invalid transition on page /"+p.Path))
 				continue
 			}
 			tr.TriggerConfig = ensureJSONText(tr.TriggerConfig, "{}")
@@ -523,7 +549,7 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 							target = sc.Pages[i+1].Path
 						}
 						if target != "" {
-							addRepair("修正页面 /" + p.Path + " 的流转目标为 /" + target)
+							addRepair(pick("修正页面 /"+p.Path+" 的流转目标为 /"+target, "Repaired transition target on /"+p.Path+" to /"+target))
 						}
 					}
 					if target == "" {
@@ -553,7 +579,7 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 				}
 				if b, err := json.Marshal(rawMap); err == nil {
 					p.ConfigJSON = dto.JSONText(b)
-					addRepair("为含重试反馈的表单页 /" + p.Path + " 自动启用 allow_retry")
+					addRepair(pick("为含重试反馈的表单页 /"+p.Path+" 自动启用 allow_retry", "Enabled allow_retry on form page /"+p.Path+" with retry feedback"))
 				}
 			}
 		}
@@ -600,7 +626,7 @@ func normalizeGeneratedScenario(sc *transferScenario, req dto.GenerateScenarioAI
 	return repairs
 }
 
-func evaluateTransferScenario(imp transferScenario) (dto.ScenarioValidationResponse, []domainflow.PageQualityReport, int) {
+func evaluateTransferScenario(ctx context.Context, imp transferScenario) (dto.ScenarioValidationResponse, []domainflow.PageQualityReport, int) {
 	sc := store.Scenario{
 		ID:             "draft-ai",
 		Name:           imp.Name,
@@ -626,8 +652,8 @@ func evaluateTransferScenario(imp transferScenario) (dto.ScenarioValidationRespo
 			allTrans = append(allTrans, st)
 		}
 	}
-	val := runScenarioValidation(sc, pages, allTrans)
-	reports := analyzeScenarioPagesQuality(pages, allTrans)
+	val := runScenarioValidation(ctx, sc, pages, allTrans)
+	reports := analyzeScenarioPagesQuality(ctx, pages, allTrans)
 	avg := 100
 	if len(reports) > 0 {
 		sum := 0
@@ -639,7 +665,8 @@ func evaluateTransferScenario(imp transferScenario) (dto.ScenarioValidationRespo
 	return val, reports, avg
 }
 
-func analyzeScenarioPagesQuality(pages []store.ScenarioPage, allTrans []store.ScenarioTransition) []domainflow.PageQualityReport {
+func analyzeScenarioPagesQuality(ctx context.Context, pages []store.ScenarioPage, allTrans []store.ScenarioTransition) []domainflow.PageQualityReport {
+	lang := string(i18n.Lang(ctx))
 	transByPage := make(map[string][]store.ScenarioTransition, len(pages))
 	for _, t := range allTrans {
 		transByPage[t.FromPageID] = append(transByPage[t.FromPageID], t)
@@ -666,7 +693,7 @@ func analyzeScenarioPagesQuality(pages []store.ScenarioPage, allTrans []store.Sc
 			ConfigJSON:        p.ConfigJSON,
 			HasInlineFeedback: hasInlineFb,
 			ExpectedActions:   expectedActions,
-		}))
+		}, lang))
 	}
 	return reports
 }
@@ -695,18 +722,24 @@ func (h *Handler) GenerateScenarioAI(w http.ResponseWriter, r *http.Request) {
 		rawJSON := domainflow.ExtractJSONObject(resp.Content)
 		var draft transferScenario
 		if err := json.Unmarshal([]byte(rawJSON), &draft); err != nil {
+			if i18n.Lang(r.Context()) == i18n.EN {
+				crud.Fail(apperr.NewValidation("AI returned invalid scenario JSON; please retry or use a model with stronger structured output: " + err.Error()))
+			}
 			crud.Fail(apperr.NewValidation("AI 返回的场景结构不是有效 JSON，请重试或换用支持结构化输出的模型：" + err.Error()))
 		}
 		if len(draft.Pages) == 0 {
+			if i18n.Lang(r.Context()) == i18n.EN {
+				crud.Fail(apperr.NewValidation("AI generated a scenario with no pages; please refine the prompt and try again"))
+			}
 			crud.Fail(apperr.NewValidation("AI 生成的场景未包含任何页面，请补充场景描述后重试"))
 		}
 
-		repairs := normalizeGeneratedScenario(&draft, req)
+		repairs := normalizeGeneratedScenario(r.Context(), &draft, req)
 		if _, err := validateImportScenario(r.Context(), &draft); err != nil {
 			crud.Fail(err)
 		}
 
-		validation, pageQuality, avgScore := evaluateTransferScenario(draft)
+		validation, pageQuality, avgScore := evaluateTransferScenario(r.Context(), draft)
 		h.auditLog(r, "scenario_ai_generated", "", fmt.Sprintf(`{"name":%q,"pages":%d,"avg_score":%d,"model":%q}`, draft.Name, len(draft.Pages), avgScore, cfg.Model))
 		response.WriteJSON(w, http.StatusOK, dto.ScenarioAIGeneratedResponse{
 			Scenario:     draft,

@@ -2,7 +2,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { ICSInviteSpec } from '@/api/content';
 import { Alert, Button, Field, Input, NumberInput, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
-import { ICS_PRESETS, ICS_VARS } from './dynamicAttachmentPresets';
+import { getIcsPresets, ICS_VARS } from './dynamicAttachmentPresets';
 
 export interface DynamicIcsFormProps {
   isEditing: boolean;
@@ -17,7 +17,8 @@ export interface DynamicIcsFormProps {
 export function DynamicIcsForm({
   isEditing, name, onNameChange, icsSpec, setIcsSpec, icsLocalTime, onIcsLocalTimeChange,
 }: DynamicIcsFormProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
+  const icsPresets = getIcsPresets(locale);
 
   return (
     <div className="space-y-4">
@@ -29,7 +30,7 @@ export function DynamicIcsForm({
         <div className="rounded-lg border border-border bg-surface-muted/45 p-3">
           <div className="mb-2 text-[11px] font-medium text-ink-muted">{t('attachments.modal.presets')}</div>
           <div className="flex flex-wrap gap-1.5">
-            {ICS_PRESETS.map(p => (
+            {icsPresets.map(p => (
               <Button
                 key={p.key}
                 type="button"
@@ -83,7 +84,7 @@ export function DynamicIcsForm({
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t('attachments.ics.organizerName')}>
-          <Input value={icsSpec.organizer_name} onChange={e => setIcsSpec(s => ({ ...s, organizer_name: e.target.value }))} placeholder="IT Security Center" />
+          <Input value={icsSpec.organizer_name} onChange={e => setIcsSpec(s => ({ ...s, organizer_name: e.target.value }))} placeholder={t('attachments.ics.organizerNamePlaceholder')} />
         </Field>
         <Field label={t('attachments.ics.organizerEmail')}>
           <Input value={icsSpec.organizer_email} onChange={e => setIcsSpec(s => ({ ...s, organizer_email: e.target.value }))} placeholder="notice@corp.example" />

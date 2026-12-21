@@ -556,7 +556,7 @@ export function ScenarioSandboxModal({
               <iframe
                 key={`${result?.page_id ?? 'empty'}-${frameNonce}`}
                 ref={iframeRef}
-                title="Scenario interactive sandbox"
+                title={t('scenarios.sandbox.frameTitle')}
                 sandbox="allow-scripts allow-forms"
                 referrerPolicy="no-referrer"
                 srcDoc={result?.html ?? ''}

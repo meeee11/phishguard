@@ -25,6 +25,7 @@ func deflatePDFStream(data []byte) []byte {
 	zw.Reset(&buf)
 	_, _ = zw.Write(data)
 	_ = zw.Close()
+	zw.Reset(io.Discard)
 	pdfZlibPool.Put(zw)
 	return buf.Bytes()
 }

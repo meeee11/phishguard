@@ -28,6 +28,23 @@ type NoticePDFInput struct {
 	DateText    string
 }
 
+func hasCJKRune(parts ...string) bool {
+	for _, s := range parts {
+		for _, r := range s {
+			if (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF) || (r >= 0x3000 && r <= 0x303F) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func noticePick(isZH bool, zh, en string) string {
+	if isZH {
+		return zh
+	}
+	return en
+}
 type noticePalette struct {
 	accent, accentSoft, border, headerBg, headerFg, badgeLabel string
 	formalRule                                                 bool
@@ -84,6 +101,7 @@ func RenderTrackedNoticePDF(in NoticePDFInput) ([]byte, error) {
 	doc.fonts = fonts
 	page := doc.newPage(pageW, pageH)
 	painter := NewPainter(page, fonts)
+	isZH := hasCJKRune(in.HeaderOrg, in.Title, in.Subtitle, in.Greeting, in.Body, in.ButtonLabel, in.QRCaption, in.FooterNote)
 
 	y := pageH - margin
 
@@ -91,7 +109,7 @@ func RenderTrackedNoticePDF(in NoticePDFInput) ([]byte, error) {
 	if pal.formalRule {
 		org := strings.TrimSpace(in.HeaderOrg)
 		if org == "" {
-			org = "企业内部综合办公通知"
+			org = noticePick(isZH, "企业内部综合办公通知", "Internal Corporate Notice")
 		}
 		painter.TextCenter(org, margin, pageW-margin, y-22, 20, true, accent)
 		y -= 36
@@ -130,7 +148,7 @@ func RenderTrackedNoticePDF(in NoticePDFInput) ([]byte, error) {
 	// Title & subtitle.
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
-		title = "重要通知"
+		title = noticePick(isZH, "重要通知", "Important Notice")
 	}
 	for _, line := range painter.Wrap(title, 18, true, contentW) {
 		painter.Text(line, margin, y-16, 18, true, ink)
@@ -212,10 +230,10 @@ func RenderTrackedNoticePDF(in NoticePDFInput) ([]byte, error) {
 
 		btnLabel := strings.TrimSpace(in.ButtonLabel)
 		if btnLabel == "" {
-			btnLabel = "点击前往办理 / 核验"
+			btnLabel = noticePick(isZH, "点击前往办理 / 核验", "Open Portal to Verify")
 		}
 		curY := y - 24
-		painter.Text("在线办理入口", leftX, curY, 10, true, accent)
+		painter.Text(noticePick(isZH, "在线办理入口", "Online Verification Portal"), leftX, curY, 10, true, accent)
 		curY -= 16
 
 		if hasBtn {
@@ -253,7 +271,7 @@ func RenderTrackedNoticePDF(in NoticePDFInput) ([]byte, error) {
 			}
 			capText := strings.TrimSpace(in.QRCaption)
 			if capText == "" {
-				capText = "手机扫码快捷办理"
+				capText = noticePick(isZH, "手机扫码快捷办理", "Scan QR code on mobile")
 			}
 			painter.TextCenter(capText, qrBox.Min.X-8, qrBox.Max.X+8, qrBox.Min.Y-14, 8.5, false, inkMuted)
 		}

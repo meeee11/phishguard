@@ -60,7 +60,10 @@ type transportCacheKey struct {
 }
 
 func cachedOutboundTransport(p OutboundPolicy) *http.Transport {
-	if !p.AllowPrivate && !p.DisableKeepAlives && p.ResponseHeaderTimeout == 0 && p.DialTimeout == 0 && p.TLSServerName == "" {
+	if p.DisableKeepAlives || p.TLSServerName != "" {
+		return NewOutboundTransport(p)
+	}
+	if !p.AllowPrivate && p.ResponseHeaderTimeout == 0 && p.DialTimeout == 0 {
 		return sharedTransport
 	}
 	key := transportCacheKey{

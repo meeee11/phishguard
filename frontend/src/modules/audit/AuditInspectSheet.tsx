@@ -124,8 +124,8 @@ export function AuditInspectSheet({ log, maskSensitive = false, onClose }: { log
                       return (
                         <tr key={`${c.field}-${i}`}>
                           <td className="px-3 py-2 font-medium text-ink">{c.field}</td>
-                          <td className="max-w-[200px] break-all bg-danger-soft/35 px-3 py-2 text-danger-ink">{redactDiff && c.before ? '••••••••' : formatDiffVal(c.before)}</td>
-                          <td className="max-w-[200px] break-all bg-success-soft/35 px-3 py-2 text-success-ink">{redactDiff && c.after ? '••••••••' : formatDiffVal(c.after)}</td>
+                          <td className="max-w-[200px] break-all bg-danger-soft/35 px-3 py-2 text-danger-ink">{redactDiff && c.before !== null && c.before !== undefined && c.before !== '' ? '••••••••' : formatDiffVal(c.before)}</td>
+                          <td className="max-w-[200px] break-all bg-success-soft/35 px-3 py-2 text-success-ink">{redactDiff && c.after !== null && c.after !== undefined && c.after !== '' ? '••••••••' : formatDiffVal(c.after)}</td>
                         </tr>
                       );
                     })}

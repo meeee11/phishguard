@@ -17,8 +17,6 @@ type Campaign = domaincampaign.Campaign
 type CampaignTarget = domaincampaign.CampaignTarget
 type CampaignSendLog = domaincampaign.CampaignSendLog
 
-const campaignSummaryEventTypesSQL = `('email_sent','email_opened','link_clicked','qr_scanned','page_visited','form_submitted')`
-
 func campaignSelectSQL(targetCountExpr, summaryExpr, extraJoin string) string {
 	return `SELECT c.id, c.name, c.org_name, c.org_unit_id, c.status, c.smtp_account_id, c.smtp_pool_id, c.email_template_id,
 		c.site_service_id, c.notes, c.track_pixel, c.redact_passwords, c.send_batch_size, c.send_interval_seconds,
@@ -130,41 +128,17 @@ func (s *Store) attachCampaignFunnelSummaries(ctx context.Context, list []Campai
 		return nil
 	}
 	idxByID, ids := campaignIndex(list)
-	hasArchive, err := s.hasArchiveEventsForCampaigns(ctx, ids)
-	if err != nil {
-		return wrapErr("campaign funnel summaries check archive", err)
-	}
-	hasNonActive, err := s.hasNonActiveTargets(ctx)
-	if err != nil {
-		return wrapErr("campaign funnel summaries check active", err)
-	}
-	outerJoin := ``
-	if hasArchive || hasNonActive {
-		outerJoin = ` JOIN campaign_targets t ON t.id = pt.target_id AND t.status = 'active'`
-	}
-	exec := s.reader(ctx)
 	return chunkStrings(ids, addTargetsBatchSize, func(chunk []string) error {
-		evFrom, qArgs := eventsSource("campaign_id, target_id, event_type", "", "",
-			`campaign_id IN (`+placeholders(len(chunk))+`) AND scanner_suspected = 0 AND event_type IN `+campaignSummaryEventTypesSQL, hasArchive, toAnySlice(chunk))
-		q := `WITH per_target AS (SELECT campaign_id, target_id,
-				MAX(CASE WHEN event_type = 'email_sent' THEN 1 ELSE 0 END) AS sent,
-				MAX(CASE WHEN event_type IN ('email_opened','link_clicked','qr_scanned','page_visited','form_submitted') THEN 1 ELSE 0 END) AS opened,
-				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned','page_visited','form_submitted') THEN 1 ELSE 0 END) AS clicked,
-				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-			FROM ` + evFrom + ` GROUP BY campaign_id, target_id)
-			SELECT pt.campaign_id, SUM(pt.sent), SUM(pt.opened), SUM(pt.clicked), SUM(pt.submitted)
-			FROM per_target pt` + outerJoin + ` GROUP BY pt.campaign_id`
-		return wrapErr("campaign funnel summaries", forEachRow(ctx, exec, q, qArgs, func(r rowScanner) error {
-			var cid string
-			var sent, opened, clicked, submitted int
-			if err := r.Scan(&cid, &sent, &opened, &clicked, &submitted); err != nil {
-				return err
-			}
+		funnels, err := s.GetCampaignFunnels(ctx, chunk)
+		if err != nil {
+			return wrapErr("campaign funnel summaries", err)
+		}
+		for cid, f := range funnels {
 			if idx, ok := idxByID[cid]; ok {
-				list[idx].SentCount, list[idx].OpenedCount, list[idx].ClickedCount, list[idx].SubmittedCount = sent, opened, clicked, submitted
+				list[idx].SentCount, list[idx].OpenedCount, list[idx].ClickedCount, list[idx].SubmittedCount = f.Sent, f.Opened, f.Clicked, f.Submitted
 			}
-			return nil
-		}))
+		}
+		return nil
 	})
 }
 

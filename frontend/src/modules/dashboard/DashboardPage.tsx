@@ -337,7 +337,7 @@ export function DashboardPage() {
                                 loading={startSiteMutation.isPending && startSiteMutation.variables === site.id}
                                 onClick={() => {
                                   void confirm({
-                                    title: t('sites.startConfirmTitle'), description: t('sites.startConfirmDesc', { name: site.name, addr: `${site.bind_addr}:${site.port}` }), confirmLabel: t('sites.start'),
+                                    title: t('sites.startConfirmTitle'), description: t('sites.startConfirmDesc', { name: site.name, addr: maskIdentity ? t('dashboard.addressHidden') : `${site.bind_addr}:${site.port}` }), confirmLabel: t('sites.start'),
                                   }).then(ok => { if (ok) startSiteMutation.mutate(site.id); });
                                 }}
                               >

@@ -194,10 +194,23 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 				response.WriteValidationErrors(w, r, map[string][]string{"username": {i18n.T(r.Context(), "smtp.direct_mx_no_credentials")}})
 				return
 			}
-		} else if before.PasswordEncrypted != "" && (req.Password == nil || *req.Password == "") &&
-			(!strings.EqualFold(strings.TrimSpace(existing.Host), strings.TrimSpace(before.Host)) || existing.Port != before.Port) {
-			response.WriteValidationErrors(w, r, map[string][]string{"password": {"re-enter password when changing SMTP host or port"}})
-			return
+		} else {
+			fe := map[string][]string{}
+			if strings.TrimSpace(existing.Host) == "" {
+				fe["host"] = []string{i18n.T(r.Context(), "validator.required")}
+			}
+			if existing.Port < 1 || existing.Port > 65535 {
+				fe["port"] = []string{i18n.RenderCtx(r.Context(), msg.M("validator.range", msg.Params{"min": 1, "max": 65535}))}
+			}
+			if len(fe) > 0 {
+				response.WriteValidationErrors(w, r, fe)
+				return
+			}
+			if before.PasswordEncrypted != "" && (req.Password == nil || *req.Password == "") &&
+				(!strings.EqualFold(strings.TrimSpace(existing.Host), strings.TrimSpace(before.Host)) || existing.Port != before.Port) {
+				response.WriteValidationErrors(w, r, map[string][]string{"password": {"re-enter password when changing SMTP host or port"}})
+				return
+			}
 		}
 		updated, err := h.store.UpdateSMTPAccount(r.Context(), existing)
 		updated = crud.Lookup("smtp.not_found", "smtp.update_failed", updated, err)
@@ -233,9 +246,9 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, store.ErrSMTPAccountInUse):
 			count, _ := h.store.CountCampaignsUsingSMTPAccount(ctx, id)
-			return errors.New(i18n.RenderCtx(ctx, msg.M(contract.SMTPInUseCampaigns, msg.Params{"count": count})))
+			return apperr.NewConflictKey(msg.M(contract.SMTPInUseCampaigns, msg.Params{"count": count}))
 		case errors.Is(err, store.ErrSmtpPoolInUse):
-			return errors.New(i18n.RenderCtx(ctx, msg.M("smtp.pool_member_in_use", nil)))
+			return apperr.NewConflictKey(msg.M("smtp.pool_member_in_use", nil))
 		default:
 			return err
 		}
@@ -256,7 +269,12 @@ func (h *Handler) DefaultFlag(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	run := func(action string, fn func(context.Context, string) error) func() {
 		return func() {
-			crud.CheckInt(fn(r.Context(), id), action+" failed")
+			if err := fn(r.Context(), id); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					crud.Fail(apperr.NewNotFoundKey(msg.M("smtp.not_found", nil)))
+				}
+				crud.CheckInt(err, action+" failed")
+			}
 			crud.Audit(h.audit, r, action, "smtp_account", id, "{}")
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -299,8 +317,11 @@ func (h *Handler) TestConnection(w http.ResponseWriter, r *http.Request) {
 			response.WriteJSON(w, http.StatusOK, res)
 			return
 		}
+		if shared.MCPDisallowSending(r.Context()) {
+			crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot send SMTP test email"))
+		}
 		started := time.Now()
-		sendErr, internal := h.probeAccountDetailed(r.Context(), acct, req.TestEmail, "用于确认当前发信配置可正常送达")
+		sendErr, internal := h.probeAccountDetailed(r.Context(), acct, req.TestEmail, i18n.T(r.Context(), "smtp.probe_purpose_account"))
 		crud.Check(internal)
 		h.recordTestOutcome(r.Context(), id, sendErr == nil)
 		res := testResult{Success: sendErr == nil, Mode: "send", DurationMs: time.Since(started).Milliseconds()}
@@ -523,6 +544,9 @@ func (h *Handler) TestPool(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
 		req := crud.MustDecodeValid[dto.TestSMTPConnectionRequest](r)
+		if !req.ValidateOnly && shared.MCPDisallowSending(r.Context()) {
+			crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot send SMTP pool test emails"))
+		}
 		pool, err := h.store.GetSmtpPool(r.Context(), id)
 		checkPool(err, "smtp.pool_query_failed")
 		results := make([]dto.SMTPPoolTestMemberResult, len(pool.Members))
@@ -542,7 +566,32 @@ func (h *Handler) TestPool(w http.ResponseWriter, r *http.Request) {
 					results[i] = dto.SMTPPoolTestMemberResult{SMTPAccountID: accountID, Message: aerr.Error(), LatencyMs: time.Since(started).Milliseconds()}
 					return
 				}
-				sendErr, internal := h.probeAccountDetailed(ctx, account, req.TestEmail, "用于确认当前发信池成员可正常送达")
+				if req.ValidateOnly {
+					if account.Mode == "direct_mx" {
+						results[i] = dto.SMTPPoolTestMemberResult{
+							SMTPAccountID: account.ID, Name: account.Name, Success: false,
+							Message:   i18n.RenderCtx(r.Context(), msg.M("smtp.test_validate_direct_mx", nil)),
+							LatencyMs: time.Since(started).Milliseconds(),
+						}
+						return
+					}
+					password, derr := h.secret.Decrypt(account.PasswordEncrypted, shared.LabelSMTPPassword)
+					if derr != nil {
+						results[i] = dto.SMTPPoolTestMemberResult{SMTPAccountID: account.ID, Name: account.Name, Message: derr.Error(), LatencyMs: time.Since(started).Milliseconds()}
+						return
+					}
+					probe, probeErr := mailer.ProbeSMTPContext(ctx, account.Host, account.Port, account.Username, password, account.TLSMode, account.EHLOName)
+					h.recordTestOutcome(ctx, account.ID, probeErr == nil)
+					res := dto.SMTPPoolTestMemberResult{SMTPAccountID: account.ID, Name: account.Name, Success: probeErr == nil, LatencyMs: probe.DurationMs}
+					if probeErr != nil {
+						res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_failed", msg.Params{"error": probeErr.Error()}))
+					} else {
+						res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_validated", msg.Params{"ms": probe.DurationMs}))
+					}
+					results[i] = res
+					return
+				}
+				sendErr, internal := h.probeAccountDetailed(ctx, account, req.TestEmail, i18n.T(r.Context(), "smtp.probe_purpose_pool"))
 				if internal != nil {
 					sendErr = internal
 				}
@@ -565,7 +614,7 @@ func (h *Handler) TestPool(w http.ResponseWriter, r *http.Request) {
 				failed++
 			}
 		}
-		crud.Audit(h.audit, r, "smtp_pool_tested", "smtp_pool", id, fmt.Sprintf(`{"total":%d,"succeeded":%d,"failed":%d}`, len(results), succeeded, failed))
+		crud.Audit(h.audit, r, "smtp_pool_tested", "smtp_pool", id, fmt.Sprintf(`{"total":%d,"succeeded":%d,"failed":%d,"validate_only":%t}`, len(results), succeeded, failed, req.ValidateOnly))
 		response.WriteJSON(w, http.StatusOK, dto.SMTPPoolTestResponse{PoolID: id, Total: len(results), Succeeded: succeeded, Failed: failed, Results: results})
 	})
 }
@@ -592,11 +641,11 @@ func (h *Handler) probeAccountDetailed(ctx context.Context, account store.SMTPAc
 	}
 	detail := fmt.Sprintf("%s (%s:%d)", account.Name, account.Host, account.Port)
 	if directMX {
-		detail = fmt.Sprintf("%s (直连 MX)", account.Name)
+		detail = i18n.RenderCtx(ctx, msg.M("smtp.probe_direct_mx", msg.Params{"name": account.Name}))
 	}
 	m := mailer.Message{
-		From: mailer.FormatAddress(account.FromName, account.FromAddress), To: toEmail, Subject: "邮箱投递验证",
-		TextBody: fmt.Sprintf("您好：\n这是一封投递验证邮件，%s。\n配置：%s\n如非预期收到，请忽略并删除。", purpose, detail),
+		From: mailer.FormatAddress(account.FromName, account.FromAddress), To: toEmail, Subject: i18n.T(ctx, "smtp.probe_subject"),
+		TextBody: i18n.RenderCtx(ctx, msg.M("smtp.probe_body", msg.Params{"purpose": purpose, "detail": detail})),
 		Headers:  account.CustomHeaders, DKIM: dkimCfg,
 	}
 	if directMX {

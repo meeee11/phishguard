@@ -53,6 +53,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.CreateEmailTemplateRequest](r)
+		h.mustCheckAttachmentIDs(r.Context(), req.AttachmentIDs)
 		t, err := h.store.CreateEmailTemplate(r.Context(), req.EmailTemplate())
 		crud.CheckInt(err, "create failed")
 		crud.Audit(h.audit, r, "email_template_created", "email_template", t.ID, "{}")
@@ -86,6 +87,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		before := existing
 		req.ApplyTo(&existing)
 		crud.MustValid(dto.ValidateEmailTemplate(r.Context(), existing))
+		h.mustCheckAttachmentIDs(r.Context(), existing.AttachmentIDs)
 		updated, err := h.store.UpdateEmailTemplate(r.Context(), existing)
 		updated = mustTemplateLookup(r, updated, err)
 		crud.Audit(h.audit, r, "email_template_updated", "email_template", updated.ID, shared.AuditChangeDiff(updated.Name, templateSnap(before), templateSnap(updated)))
@@ -112,12 +114,29 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) mustCheckAttachmentIDs(ctx context.Context, ids []string) {
+	seen := make(map[string]bool, len(ids))
+	for _, aid := range ids {
+		aid = strings.TrimSpace(aid)
+		if aid == "" || seen[aid] {
+			continue
+		}
+		seen[aid] = true
+		if _, err := h.store.GetAttachment(ctx, aid); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				crud.Fail(apperr.NewNotFoundKey(msg.M("attachment.not_found", nil)))
+			}
+			crud.CheckInt(err, "check attachment failed")
+		}
+	}
+}
+
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
 		err := h.store.DeleteEmailTemplate(ctx, id)
 		if errors.Is(err, store.ErrEmailTemplateInUse) {
 			count, _ := h.store.CountCampaignsUsingEmailTemplate(ctx, id)
-			return errors.New(i18n.RenderCtx(ctx, msg.M(contract.TemplateInUseCampaigns, msg.Params{"count": count})))
+			return apperr.NewConflictKey(msg.M(contract.TemplateInUseCampaigns, msg.Params{"count": count}))
 		}
 		return err
 	}, h.audit, "email_templates_batch_deleted", "email_template")
@@ -258,7 +277,7 @@ func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 			crud.Check(crud.Decode(r, &req))
 		}
 		created, err := h.store.CreateEmailTemplate(r.Context(), store.EmailTemplate{
-			Name: cmp.Or(strings.TrimSpace(req.Name), src.Name+" (副本)"), Type: src.Type, Subject: src.Subject,
+			Name: cmp.Or(strings.TrimSpace(req.Name), src.Name+i18n.T(r.Context(), "template.copy_suffix")), Type: src.Type, Subject: src.Subject,
 			HTMLBody: src.HTMLBody, TextBody: src.TextBody, Notes: src.Notes, Status: src.Status,
 			AttachmentIDs: append([]string{}, src.AttachmentIDs...), CodeTemplateID: src.CodeTemplateID, LinkLabels: src.LinkLabels,
 		})
@@ -312,17 +331,27 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		}
 		crud.ReqVal(len(items) > 0, "template.import_empty")
 		crud.ReqVal(len(items) <= 50, "template.import_limit")
-		created := make([]store.EmailTemplate, 0, len(items))
+		prepared := make([]store.EmailTemplate, 0, len(items))
 		for _, it := range items {
 			cr := dto.CreateEmailTemplateRequest{
 				Name: strings.TrimSpace(it.Name), Type: cmp.Or(strings.TrimSpace(it.Type), "link"), Subject: it.Subject,
 				HTMLBody: it.HTMLBody, TextBody: it.TextBody, Notes: it.Notes, Status: cmp.Or(strings.TrimSpace(it.Status), "active"), LinkLabels: it.LinkLabels,
 			}
 			crud.MustValid(cr.Validate(r.Context()))
-			t, err := h.store.CreateEmailTemplate(r.Context(), cr.EmailTemplate())
-			crud.CheckInt(err, "import template failed")
-			created = append(created, t)
+			prepared = append(prepared, cr.EmailTemplate())
 		}
+		created := make([]store.EmailTemplate, 0, len(prepared))
+		err := h.store.RunInTx(r.Context(), func(txCtx context.Context) error {
+			for _, tpl := range prepared {
+				t, cerr := h.store.CreateEmailTemplate(txCtx, tpl)
+				if cerr != nil {
+					return cerr
+				}
+				created = append(created, t)
+			}
+			return nil
+		})
+		crud.CheckInt(err, "import template failed")
 		crud.Audit(h.audit, r, "email_templates_imported", "email_template", "", fmt.Sprintf(`{"count":%d}`, len(created)))
 		if len(created) == 1 && len(req.Templates) == 0 {
 			response.WriteJSON(w, http.StatusCreated, created[0])

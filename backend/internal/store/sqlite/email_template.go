@@ -154,8 +154,11 @@ func (s *Store) setTemplateAttachments(ctx context.Context, templateID string, i
 	}
 	var vals []string
 	args := make([]any, 0, len(ids)*2)
+	seen := make(map[string]bool, len(ids))
 	for _, aid := range ids {
-		if aid != "" {
+		aid = strings.TrimSpace(aid)
+		if aid != "" && !seen[aid] {
+			seen[aid] = true
 			vals, args = append(vals, "(?, ?)"), append(args, templateID, aid)
 		}
 	}

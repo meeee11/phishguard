@@ -77,6 +77,7 @@ type ArchiveRepository interface {
 	ReportStore
 	GetCampaignArchive(ctx context.Context, id string) (store.CampaignArchive, error)
 	CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]string, error)
+	FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []string) ([]string, error)
 	DumpCampaignTables(ctx context.Context, id string) (map[string]store.TableDump, error)
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
 	RestoreCampaignData(ctx context.Context, id string, tables map[string]store.TableDump) error

@@ -241,3 +241,44 @@ func TestIdempotencyRegistry(t *testing.T) {
 		t.Fatal("sending gate or oversize cap check failed")
 	}
 }
+
+func TestMCPAuditV3GuardsAndCompaction(t *testing.T) {
+	// P0-3: smtp_pools_test respects validate_only and blocks real test sends when AllowSending is false.
+	if !requiresSendingEnabled("smtp_pools_test", Args{"body": map[string]any{"test_email": "victim@example.com"}}) {
+		t.Fatal("smtp_pools_test without validate_only must require sending enabled")
+	}
+	if requiresSendingEnabled("smtp_pools_test", Args{"body": map[string]any{"validate_only": true}}) {
+		t.Fatal("smtp_pools_test with validate_only=true must NOT require sending enabled")
+	}
+
+	// P0-3: parseArgs must reject duplicate case-folded keys at top level and inside body.
+	var poolTestTool Tool
+	for _, tool := range registerTools() {
+		if tool.Name == "smtp_pools_test" {
+			poolTestTool = tool
+			break
+		}
+	}
+	if poolTestTool.Name == "" {
+		t.Fatal("smtp_pools_test tool not found")
+	}
+	if _, errResp := parseArgs(poolTestTool, json.RawMessage(`{"pool_id":"p1","validate_only":true,"Validate_Only":false}`)); errResp == nil {
+		t.Fatal("expected parseArgs to reject top-level duplicate case-folded keys")
+	}
+	if _, errResp := parseArgs(poolTestTool, json.RawMessage(`{"pool_id":"p1","body":{"validate_only":true,"VALIDATE_ONLY":false}}`)); errResp == nil {
+		t.Fatal("expected parseArgs to reject nested duplicate case-folded keys")
+	}
+
+	// P1-22: compactAssetRows handles top-level []any responses (e.g. GET /api/smtp-pools) and computes member_count.
+	rawPools := []any{
+		map[string]any{"id": "pool-1", "name": "Primary", "strategy": "failover", "members": []any{map[string]any{"id": "m1"}, map[string]any{"id": "m2"}}},
+	}
+	compact := compactAssetRows(rawPools, []string{"id", "name", "strategy", "member_count"})
+	if compact["total"] != 1 {
+		t.Fatalf("compact total = %v, want 1", compact["total"])
+	}
+	items, ok := compact["items"].([]map[string]any)
+	if !ok || len(items) != 1 || items[0]["member_count"] != 2 {
+		t.Fatalf("compact items mismatch: %#v", compact["items"])
+	}
+}

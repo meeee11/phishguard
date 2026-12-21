@@ -155,9 +155,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc.Name, sc.ID, sc.EntryPageID, sc.Status = strings.TrimSpace(sc.Name), "", "", "active"
+	sc.CompletionPath = domainflow.CanonicalPagePath(sc.CompletionPath)
 	sc.Config.Normalize()
 	sc.Config.PublishedVersion, sc.Config.PublishedAt, sc.Config.DraftDirty = 0, "", false
-	if failCond(w, r, condKey{sc.Name == "", "scenario.name_required"}, condKey{sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), "scenario.invalid_access_policy"}) || failVal(w, r, sc.Config.Validate()) {
+	if failCond(w, r, condKey{sc.Name == "", "scenario.name_required"}, condKey{sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{sc.CompletionPath != "" && !validScenarioPathFormat(sc.CompletionPath), "flow.page_path_invalid"}) || failVal(w, r, sc.Config.Validate()) {
 		return
 	}
 	if created, err := h.store.CreateScenario(r.Context(), sc); !failInt(w, r, "create failed", err) {
@@ -208,13 +209,15 @@ func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 	setTrim(&cur.Status, patch.Status)
 	if patch.CompletionPath != nil {
 		cur.CompletionPath = domainflow.CanonicalPagePath(*patch.CompletionPath)
+		if cur.CompletionPath != "" && !validScenarioPathFormat(cur.CompletionPath) {
+			fail(w, r, errKey(apperr.ErrValidation, "flow.page_path_invalid"))
+			return
+		}
 	}
 	if patch.Config != nil {
 		cfg := *patch.Config
 		cfg.PublishedVersion, cfg.PublishedAt, cfg.DraftDirty = before.Config.PublishedVersion, before.Config.PublishedAt, before.Config.DraftDirty
-		if cfg.PublishMode == "" {
-			cfg.PublishMode = before.Config.PublishMode
-		}
+		cfg.PublishMode = before.Config.PublishMode
 		if cfg.CanvasLayout == nil {
 			cfg.CanvasLayout = before.Config.CanvasLayout
 		}

@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -99,7 +100,23 @@ func (s *Store) checkListenerPortFree(ctx context.Context, port int, excludeID s
 		{`SELECT COUNT(*) FROM beacon_listeners WHERE port = ? AND id != ?`, "check listener port", "another beacon listener", []any{port, excludeID}},
 		{`SELECT COUNT(*) FROM site_services WHERE serving_mode = 'port' AND port = ?`, "check listener port against sites", "a site service", []any{port}},
 	}
-	if port == 80 || port == 443 {
+	vhostHTTP, vhostTLS := 80, 443
+	var rawVhost string
+	if err := s.executor(ctx).QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = 'site_vhost_ports'`).Scan(&rawVhost); err == nil {
+		var vp struct {
+			HTTPPort int `json:"http_port"`
+			TLSPort  int `json:"tls_port"`
+		}
+		if json.Unmarshal([]byte(rawVhost), &vp) == nil {
+			if vp.HTTPPort >= 1 && vp.HTTPPort <= 65535 {
+				vhostHTTP = vp.HTTPPort
+			}
+			if vp.TLSPort >= 1 && vp.TLSPort <= 65535 {
+				vhostTLS = vp.TLSPort
+			}
+		}
+	}
+	if port == vhostHTTP || port == vhostTLS {
 		checks = append(checks, portCheck{`SELECT COUNT(*) FROM site_services WHERE serving_mode = 'domain'`, "check listener port against vhost", "reserved for domain-mode sites", nil})
 	}
 	exec := s.executor(ctx)
@@ -214,7 +231,7 @@ func (s *Store) DeleteVictim(ctx context.Context, id string) ([]string, error) {
 		if payloadID == "" {
 			return nil
 		}
-		if n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM beacon_victims WHERE payload_id = ?`, payloadID); err != nil {
+		if n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM beacon_victims WHERE payload_id != '' AND payload_id = ?`, payloadID); err != nil {
 			return fmt.Errorf("count remaining victims for payload: %w", err)
 		} else if n == 0 {
 			orphans = []string{payloadID}
@@ -257,8 +274,17 @@ func (s *Store) DeleteVictimsByIDs(ctx context.Context, ids []string) ([]string,
 		if payloadIDs = uniqueNonEmpty(payloadIDs); len(payloadIDs) == 0 {
 			return nil
 		}
-		stillPinned, err := querySet(ctx, exec, `SELECT DISTINCT payload_id FROM beacon_victims WHERE payload_id IN (`+placeholders(len(payloadIDs))+`)`, toAnySlice(payloadIDs)...)
-		if err != nil {
+		stillPinned := make(map[string]struct{}, len(payloadIDs))
+		if err := chunkStrings(payloadIDs, addTargetsBatchSize, func(chunk []string) error {
+			part, err := querySet(ctx, exec, `SELECT DISTINCT payload_id FROM beacon_victims WHERE payload_id != '' AND payload_id IN (`+placeholders(len(chunk))+`)`, toAnySlice(chunk)...)
+			if err != nil {
+				return err
+			}
+			for pid := range part {
+				stillPinned[pid] = struct{}{}
+			}
+			return nil
+		}); err != nil {
 			return fmt.Errorf("check remaining victims for payloads: %w", err)
 		}
 		orphans := make([]string, 0, len(payloadIDs))

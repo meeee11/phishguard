@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -82,7 +82,9 @@ export function RosterDetailPage() {
   const [loadedAddresses, setLoadedAddresses] = useState<Record<string, AddressResponse[]>>({});
   const [diff, setDiff] = useState({ open: false, from: '', to: '' });
 
+  const importSessionRef = useRef(0);
   useEffect(() => {
+    importSessionRef.current += 1;
     setSelectedVid('');
     setNewVer({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
     setNewVerPersonIds([]);
@@ -100,7 +102,15 @@ export function RosterDetailPage() {
     queryFn: () => listRosterVersionMembers(effectiveVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
     enabled: Boolean(effectiveVid), placeholderData: prev => prev,
   });
-  const existingMemberIdSet = useMemo(() => new Set((membersQuery.data?.data ?? []).map(m => m.person_id)), [membersQuery.data?.data]);
+  const allVersionMembersQuery = useQuery({
+    queryKey: ['roster-versions', effectiveVid, 'detail'] as const,
+    queryFn: () => getRosterVersion(effectiveVid),
+    enabled: addMembersOpen && Boolean(effectiveVid),
+  });
+  const existingMemberIdSet = useMemo(() => {
+    const list = allVersionMembersQuery.data?.members ?? membersQuery.data?.data ?? [];
+    return new Set(list.map(m => m.person_id));
+  }, [allVersionMembersQuery.data?.members, membersQuery.data?.data]);
   const usageQuery = useQuery({ queryKey: queryKeys.rosterVersions.usage(effectiveVid), queryFn: () => getRosterVersionUsage(effectiveVid), enabled: Boolean(effectiveVid) });
   const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.rosterImport, queryFn: () => listOrgUnits(false), enabled: newVer.open });
   const peoplePickerQuery = useQuery({
@@ -130,13 +140,24 @@ export function RosterDetailPage() {
   });
 
   const importSourceMembers = async (loadIds: () => Promise<string[]>) => {
+    const session = importSessionRef.current;
     setNewVer(s => ({ ...s, importing: true }));
     try {
-      const ids = Array.from(new Set([...newVerPersonIds, ...(await loadIds())]));
-      setNewVerPersonIds(ids); verErrs.clearField('person_ids');
-      toast.success(t('roster.detail.verMembersHint', { count: ids.length }));
-    } catch (err) { toast.error(getErrorMessage(err)); }
-    finally { setNewVer(s => ({ ...s, importing: false })); }
+      const loaded = await loadIds();
+      if (importSessionRef.current !== session) return;
+      let nextCount = 0;
+      setNewVerPersonIds(prev => {
+        const merged = Array.from(new Set([...prev, ...loaded]));
+        nextCount = merged.length;
+        return merged;
+      });
+      verErrs.clearField('person_ids');
+      toast.success(t('roster.detail.verMembersHint', { count: nextCount || loaded.length }));
+    } catch (err) {
+      if (importSessionRef.current === session) toast.error(getErrorMessage(err));
+    } finally {
+      if (importSessionRef.current === session) setNewVer(s => ({ ...s, importing: false }));
+    }
   };
 
   const versionInvalidate = [['roster-versions', effectiveVid], ['rosters', id]] as const;

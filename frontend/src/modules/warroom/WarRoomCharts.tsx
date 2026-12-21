@@ -91,7 +91,7 @@ export const RiskGaugeArc = memo(function RiskGaugeArc({
           <circle cx={CX} cy={CY} r={GR} fill="none" stroke={clamped > 0 ? `url(#gauge-${uid})` : 'transparent'} strokeWidth="9.5" strokeLinecap="round" strokeDasharray={`${filledLen} ${GCIRC}`} transform={`rotate(${START_A} ${CX} ${CY})`} className="transition-[stroke-dasharray] duration-700 ease-out" />
 
           <text x={CX} y={CY + 6} textAnchor="middle" className={cn('fill-current font-mono text-[38px] font-bold tnum', tier.numClass)}>{clamped}</text>
-          <text x={CX} y={CY + 24} textAnchor="middle" className="fill-slate-400 font-mono text-[9px] tracking-[0.22em]">RISK / 100</text>
+          <text x={CX} y={CY + 24} textAnchor="middle" className="fill-slate-400 font-mono text-[9px] tracking-[0.22em]">{t('warRoom.riskScoreScale')}</text>
         </svg>
 
         <div className="absolute inset-x-0 bottom-0 flex justify-center">
@@ -394,7 +394,7 @@ export const DeviceDonutRing = memo(function DeviceDonutRing({ devices }: { devi
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center font-mono tnum">
           <span className="text-sm font-bold text-slate-100">{formatNumber(total)}</span>
-          <span className="text-[8px] tracking-widest text-sky-400/75">DEV</span>
+          <span className="text-[8px] tracking-widest text-sky-400/75">{t('warRoom.devicesShort')}</span>
         </div>
       </div>
       <div className="min-w-0 flex-1 space-y-1">

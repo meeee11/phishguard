@@ -64,6 +64,6 @@ func (s *Store) GetScenarioStats(ctx context.Context) (ScenarioStats, error) {
 		&st.Total, &st.Active, &st.Draft, &st.Archived, &st.LastUpdatedAt); err != nil {
 		return ScenarioStats{}, fmt.Errorf("scenario stats aggregate: %w", err)
 	}
-	err := s.cachedQueryRow(ctx, `SELECT (SELECT COUNT(*) FROM scenario_pages WHERE status != 'deleted'), (SELECT COUNT(*) FROM scenario_transitions WHERE status != 'deleted')`).Scan(&st.Pages, &st.Transitions)
+	err := s.cachedQueryRow(ctx, `SELECT (SELECT COUNT(*) FROM scenario_pages WHERE status != 'deleted' AND scenario_id IN (SELECT id FROM scenarios WHERE status != 'deleted')), (SELECT COUNT(*) FROM scenario_transitions WHERE status != 'deleted' AND scenario_id IN (SELECT id FROM scenarios WHERE status != 'deleted'))`).Scan(&st.Pages, &st.Transitions)
 	return st, wrapErr("scenario stats child counts", err)
 }

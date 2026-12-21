@@ -108,6 +108,7 @@ export function TemplatesPage() {
 
   useEffect(() => { setSelectedIds(prev => (prev.length === 0 ? prev : [])); }, [page, pageSize, debouncedSearch, statusFilter, sorting]);
   const lastCommittedQRef = useRef(urlQ);
+  const prevDebouncedQRef = useRef(debouncedSearch);
   useEffect(() => {
     if (urlQ !== lastCommittedQRef.current) {
       lastCommittedQRef.current = urlQ;
@@ -115,11 +116,13 @@ export function TemplatesPage() {
     }
   }, [urlQ]);
   useEffect(() => {
-    if (debouncedSearch !== urlQ) {
+    if (debouncedSearch === prevDebouncedQRef.current) return;
+    prevDebouncedQRef.current = debouncedSearch;
+    if (debouncedSearch !== lastCommittedQRef.current) {
       lastCommittedQRef.current = debouncedSearch;
       setUrlQ(debouncedSearch);
     }
-  }, [debouncedSearch, urlQ, setUrlQ]);
+  }, [debouncedSearch, setUrlQ]);
   useEffect(() => {
     if (searchParams.get('new') === '1' || searchParams.get('create') === '1') {
       openEditor(null);

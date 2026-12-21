@@ -59,11 +59,11 @@ func (h *Handler) cancelAutoStartTunnel(siteID string) {
 		return
 	}
 	h.tunnelAutoMu.Lock()
-	cancel := h.tunnelAutoCancels[siteID]
+	entry := h.tunnelAutoCancels[siteID]
 	delete(h.tunnelAutoCancels, siteID)
 	h.tunnelAutoMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if entry != nil && entry.cancel != nil {
+		entry.cancel()
 	}
 }
 
@@ -93,20 +93,23 @@ func (h *Handler) maybeAutoStartTunnel(ss store.SiteService) {
 		return
 	}
 	autoCtx, cancel := context.WithCancel(context.Background())
+	entry := &tunnelAutoEntry{cancel: cancel}
 	h.tunnelAutoMu.Lock()
 	if h.tunnelAutoCancels == nil {
-		h.tunnelAutoCancels = make(map[string]context.CancelFunc)
+		h.tunnelAutoCancels = make(map[string]*tunnelAutoEntry)
 	}
-	if prev := h.tunnelAutoCancels[ss.ID]; prev != nil {
-		prev()
+	if prev := h.tunnelAutoCancels[ss.ID]; prev != nil && prev.cancel != nil {
+		prev.cancel()
 	}
-	h.tunnelAutoCancels[ss.ID] = cancel
+	h.tunnelAutoCancels[ss.ID] = entry
 	h.tunnelAutoMu.Unlock()
 	go func() {
 		defer func() {
 			cancel()
 			h.tunnelAutoMu.Lock()
-			delete(h.tunnelAutoCancels, ss.ID)
+			if h.tunnelAutoCancels[ss.ID] == entry {
+				delete(h.tunnelAutoCancels, ss.ID)
+			}
 			h.tunnelAutoMu.Unlock()
 		}()
 		if autoCtx.Err() != nil || (h.siteRunner != nil && !h.siteRunner.IsRunning(ss.ID)) {

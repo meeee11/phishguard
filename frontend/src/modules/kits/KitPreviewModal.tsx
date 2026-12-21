@@ -184,7 +184,7 @@ export function KitPreviewModal({
                   )}
                 </div>
                 <div className="flex justify-center rounded-xl border border-border bg-surface-muted/30 p-3">
-                  <iframe title="Kit email preview" sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + emailPreviewDoc} className={`h-[430px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-260px)] ${frameWidth}`} />
+                  <iframe title={t('kits.preview.emailFrameTitle')} sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + emailPreviewDoc} className={`h-[430px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-260px)] ${frameWidth}`} />
                 </div>
               </div>
             )}
@@ -218,7 +218,7 @@ export function KitPreviewModal({
                   )}
                 </div>
                 <div className="flex justify-center rounded-xl border border-border bg-surface-muted/30 p-3">
-                  <iframe title="Kit scenario preview" sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + scenarioPreviewDoc} className={`h-[400px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-310px)] ${frameWidth}`} />
+                  <iframe title={t('kits.preview.scenarioFrameTitle')} sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + scenarioPreviewDoc} className={`h-[400px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-310px)] ${frameWidth}`} />
                 </div>
               </div>
             )}

@@ -500,7 +500,7 @@ export function ScenarioPreviewModal({
         </div>
         <div className="flex justify-center overflow-auto overscroll-contain rounded-lg border border-border bg-surface-muted/40 p-3">
           {previewDoc ? (
-            <iframe title="scenario-preview" sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + previewDoc} className={cn('h-[520px] rounded-lg border border-border bg-surface shadow-sm', viewport === 'mobile' ? 'w-[375px]' : 'w-full')} />
+            <iframe title={t('scenarios.editor.previewFrameTitle')} sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + previewDoc} className={cn('h-[520px] rounded-lg border border-border bg-surface shadow-sm', viewport === 'mobile' ? 'w-[375px]' : 'w-full')} />
           ) : (
             <div className="py-16"><EmptyState title={t('scenarios.editor.previewEmptyHtml')} /></div>
           )}

@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client';
 import { ConfirmProvider, Skeleton, Spinner } from '@/design-system';
-import { I18nProvider } from '@/i18n';
+import { I18nProvider, useT } from '@/i18n';
 import { getAdminPath, setAdminPath } from '@/lib/adminPath';
 import { AppearanceProvider, useAppearance } from '@/lib/appearance';
 import { AuthProvider, useAuth } from '@/modules/auth/AuthContext';
@@ -136,12 +136,25 @@ function ThemedToaster() {
   return <Suspense fallback={null}><LazyToaster theme={theme} position="bottom-right" richColors closeButton /></Suspense>;
 }
 
+function LocaleQuerySync() {
+  const { locale } = useT();
+  const qc = useQueryClient();
+  const prevLocaleRef = useRef(locale);
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    void qc.invalidateQueries();
+  }, [locale, qc]);
+  return null;
+}
+
 export function App() {
   return (
     <AppearanceProvider>
       <I18nProvider>
         <AppErrorBoundary>
           <QueryClientProvider client={queryClient}>
+            <LocaleQuerySync />
             <ConfirmProvider>
               <AuthProvider>
                 <RouterProvider router={router} />

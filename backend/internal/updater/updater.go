@@ -600,13 +600,11 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		_ = os.Remove(stagedBinPath)
 		return StagedSummary{}, err
 	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	probeOut, err := probeFn(probeCtx, stagedBinPath)
-	if err != nil {
-		_ = os.Remove(stagedBinPath)
-		return StagedSummary{}, newErr(ErrCodeProbeFailed, "staged binary failed self-check: %v", err)
+	if probeFn == nil || isDefaultBinaryProbe(s) {
+		if err := verifyBinaryHeader(stagedBinPath, manifest.OS); err != nil {
+			_ = os.Remove(stagedBinPath)
+			return StagedSummary{}, err
+		}
 	}
 
 	preflight := PreflightInfo{ExecutableWritable: checkDirWritable(exeDir)}
@@ -632,7 +630,7 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		VersionRelation: rel,
 		SignatureValid:  true,
 		ChecksumValid:   true,
-		ProbeOutput:     strings.TrimSpace(probeOut),
+		ProbeOutput:     "",
 		Preflight:       preflight,
 	}
 
@@ -687,6 +685,10 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 	backupDB := s.backupDB
 	dataDir := s.dataDir
 	onRestart := s.onRestart
+	probeFn := s.binaryProbe
+	if probeFn == nil {
+		probeFn = defaultBinaryProbe
+	}
 	s.applying = true
 	s.mu.Unlock()
 
@@ -698,6 +700,19 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 			s.mu.Unlock()
 		}
 	}()
+
+	// Execute binary self-check only during Apply (after password re-authentication).
+	probeCtx, probeCancel := context.WithTimeout(ctx, probeTimeout)
+	defer probeCancel()
+	if _, err := probeFn(probeCtx, entry.stagedPath); err != nil {
+		s.mu.Lock()
+		if s.staged == entry {
+			_ = os.Remove(entry.stagedPath)
+			s.staged = nil
+		}
+		s.mu.Unlock()
+		return ApplyResult{}, newErr(ErrCodeProbeFailed, "staged binary failed self-check: %v", err)
+	}
 
 	var backupFile string
 	if backupDB != nil && dataDir != "" {
@@ -1094,6 +1109,45 @@ func extractAndVerifyBinary(zf *zip.File, destPath string, wantSize int64, wantS
 	gotHash := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(gotHash, wantSHA256) {
 		return newErr(ErrCodeChecksumMismatch, "binary SHA-256 mismatch (got %s)", gotHash)
+	}
+	return nil
+}
+
+func isDefaultBinaryProbe(s *Service) bool {
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	custom := s.binaryProbe != nil
+	s.mu.Unlock()
+	return !custom
+}
+
+func verifyBinaryHeader(binPath, targetOS string) error {
+	f, err := os.Open(binPath)
+	if err != nil {
+		return newErr(ErrCodeProbeFailed, "open staged binary: %v", err)
+	}
+	defer f.Close()
+	var hdr [4]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return newErr(ErrCodeProbeFailed, "staged binary header too short: %v", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(targetOS)) {
+	case "windows":
+		if hdr[0] != 'M' || hdr[1] != 'Z' {
+			return newErr(ErrCodeProbeFailed, "staged windows binary missing MZ header")
+		}
+	case "linux":
+		if hdr != [4]byte{0x7f, 'E', 'L', 'F'} {
+			return newErr(ErrCodeProbeFailed, "staged linux binary missing ELF header")
+		}
+	case "darwin":
+		if hdr != [4]byte{0xfe, 0xed, 0xfa, 0xce} && hdr != [4]byte{0xfe, 0xed, 0xfa, 0xcf} &&
+			hdr != [4]byte{0xce, 0xfa, 0xed, 0xfe} && hdr != [4]byte{0xcf, 0xfa, 0xed, 0xfe} &&
+			hdr != [4]byte{0xca, 0xfe, 0xba, 0xbe} && hdr != [4]byte{0xbe, 0xba, 0xfe, 0xca} {
+			return newErr(ErrCodeProbeFailed, "staged darwin binary missing Mach-O header")
+		}
 	}
 	return nil
 }

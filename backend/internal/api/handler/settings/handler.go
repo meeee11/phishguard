@@ -560,7 +560,7 @@ func (h *Handler) HandleWebhookTest(w http.ResponseWriter, r *http.Request) {
 			func(ctx context.Context, cli *http.Client, target, sec string) (bool, error) {
 				return notification.SendChannelMessage(ctx, cli, ch, target, sec, notification.Input{
 					Level: notification.LevelInfo, Type: notification.TypeTest,
-					Title: "PHISHGUARD 通知中心测试消息", Body: "配置成功，演练提醒将通过此渠道推送。",
+					Title: i18n.T(ctx, "settings.webhook_test_title"), Body: i18n.T(ctx, "settings.webhook_test_body"),
 				})
 			})
 	}})
@@ -591,7 +591,7 @@ func (h *Handler) HandleFeishuTest(w http.ResponseWriter, r *http.Request) {
 		h.runWebhookProbe(w, r, notification.ChannelFeishu, req, true, false,
 			"settings.feishu_missing", "settings.feishu_url_blocked", "feishu secret decrypt failed",
 			func(ctx context.Context, cli *http.Client, target, sec string) (bool, error) {
-				return notification.SendFeishuMessage(ctx, cli, target, sec, "PHISHGUARD 通知中心测试消息：配置成功，演练提醒将通过此机器人推送。")
+				return notification.SendFeishuMessage(ctx, cli, target, sec, i18n.T(ctx, "settings.feishu_test_message"))
 			})
 	}})
 }
@@ -825,6 +825,11 @@ func (h *Handler) HandleVhostPorts(w http.ResponseWriter, r *http.Request) {
 						if ss.ServingMode == "" || ss.ServingMode == string(domainsite.ServingModePort) {
 							checkPort(ss.Port, "site.conflict_port_taken", ss.Name)
 						}
+					}
+				}
+				if listeners, _, err := h.sitePortStore.ListListeners(r.Context(), "", 0, 0); err == nil {
+					for _, l := range listeners {
+						checkPort(l.Port, "site.conflict_port_taken", l.Name)
 					}
 				}
 			}

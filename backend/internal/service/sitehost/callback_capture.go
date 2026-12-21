@@ -315,15 +315,24 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	strictRedact := false
 	if rawToken != "" {
 		if tok, _, ok := sr.lookupTokenDigest(r, bgCtx, rawToken); ok && tok.CampaignID != "" && tok.TargetID != "" {
+			if tok.IsCanary {
+				isCanary, canaryTok = true, tok
+			}
+			strictRedact = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
 			// Prevent cross-site attribution spoofing and respect afterCampaignEnd fallback policy.
-			if sid, _, hasSite := sr.campaignSiteInfo(bgCtx, tok.CampaignID); hasSite && sid == siteID &&
-				!(cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID)) {
-				campaignID, targetID, tokenID, attributed = tok.CampaignID, tok.TargetID, tok.ID, true
-				strictRedact = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
-				if tok.IsCanary {
-					isCanary, canaryTok = true, tok
-				} else if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-					targetEmail, personID = target.Email, target.PersonID
+			if sid, _, hasSite := sr.campaignSiteInfo(bgCtx, tok.CampaignID); hasSite && sid == siteID {
+				if cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID) {
+					if !isCanary {
+						sr.serveFallbackAndLog(w, r, siteID, cfg, start)
+						return
+					}
+				} else {
+					campaignID, targetID, tokenID, attributed = tok.CampaignID, tok.TargetID, tok.ID, true
+					if !isCanary {
+						if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
+							targetEmail, personID = target.Email, target.PersonID
+						}
+					}
 				}
 			}
 		}

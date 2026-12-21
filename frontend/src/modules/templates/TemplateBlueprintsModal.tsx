@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { instantiateDrillKit, listDrillKits, type DrillKit } from '@/api/kits';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Checkbox, EmptyState, Modal, Skeleton } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, EmptyState, Modal, Skeleton } from '@/design-system';
 import { useT } from '@/i18n';
 import { kitKindLabelKey, kitKindTone } from '@/modules/kits/kitMeta';
 
@@ -62,6 +62,14 @@ export function TemplateBlueprintsModal({
         <div className="grid gap-3 sm:grid-cols-2">
           {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28 w-full rounded-xl" />)}
         </div>
+      ) : kitsQuery.isError ? (
+        <Alert
+          tone="danger"
+          title={t('common.loadFailed')}
+          action={<Button size="xs" variant="secondary" onClick={() => void kitsQuery.refetch()}>{t('common.retry')}</Button>}
+        >
+          {getErrorMessage(kitsQuery.error)}
+        </Alert>
       ) : items.length === 0 ? (
         <EmptyState title={t('kits.emptyTitle')} className="py-8" />
       ) : (

@@ -71,7 +71,7 @@ export function OrgUnitDetailPage() {
       person_id: assign.personId, org_unit_id: id, title: assign.title.trim(), tags: splitList(assign.tags),
       valid_from: parseDateMs(assign.validFrom, false), valid_to: parseDateMs(assign.validTo, true), is_primary: assign.primary,
     }),
-    successMessage: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all],
+    successMessage: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
     onSuccess: () => { assignErrs.clearAll(); setAssignOpen(false); setAssign(INITIAL_ASSIGN); },
     onError: err => assignErrs.setFromError(err),
   });

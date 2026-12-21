@@ -22,6 +22,7 @@ import (
 	"fishtool/internal/logutil"
 	"fishtool/internal/service/events"
 	"fishtool/internal/store"
+	"fishtool/pkg/i18n"
 	"fishtool/pkg/safeweb"
 )
 
@@ -100,8 +101,11 @@ func New(st Store, broker *events.Broker) *Service {
 		store: st, broker: broker, client: safeweb.NewClientWithTimeout(webhookTimeout),
 		queue: make(chan Input, webhookQueueDepth), shutdownCtx: shutdownCtx, shutdownCancel: shutdownCancel,
 	}
-	s.wg.Add(1)
-	go s.drainWebhooks()
+	const webhookWorkers = 4
+	s.wg.Add(webhookWorkers)
+	for range webhookWorkers {
+		go s.drainWebhooks()
+	}
 	return s
 }
 
@@ -313,10 +317,17 @@ func hmacSHA256(key, data []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func validateHTTPSWebhookURL(raw string) (*url.URL, error) {
+func notifText(ctx context.Context, zh, en string) string {
+	if i18n.Lang(ctx) == i18n.EN {
+		return en
+	}
+	return zh
+}
+
+func validateHTTPSWebhookURL(ctx context.Context, raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return nil, fmt.Errorf("webhook 地址无效（必须为 https）")
+		return nil, errors.New(notifText(ctx, "webhook 地址无效（必须为 https）", "invalid webhook URL (must use https)"))
 	}
 	return u, nil
 }
@@ -348,7 +359,7 @@ func postWebhookJSON(ctx context.Context, client *http.Client, rawURL string, bo
 	if client == nil {
 		client = safeweb.NewStrictHTTPSClient(webhookTimeout)
 	}
-	if _, err := validateHTTPSWebhookURL(rawURL); err != nil {
+	if _, err := validateHTTPSWebhookURL(ctx, rawURL); err != nil {
 		return 0, nil, err
 	}
 	payload, err := json.Marshal(body)
@@ -381,10 +392,10 @@ func postBotJSON(ctx context.Context, client *http.Client, webhookURL, label str
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("%s返回 HTTP %d", label, status)
+		return fmt.Errorf(notifText(ctx, "%s返回 HTTP %d", "%s returned HTTP %d"), label, status)
 	}
 	if err := json.Unmarshal(respBody, ack); err != nil {
-		return fmt.Errorf("%s返回非 JSON 响应", label)
+		return fmt.Errorf(notifText(ctx, "%s返回非 JSON 响应", "%s returned non-JSON response"), label)
 	}
 	return nil
 }
@@ -394,10 +405,10 @@ func SendChannelMessage(ctx context.Context, client *http.Client, channel, webho
 	case ChannelFeishu:
 		return SendFeishuMessage(ctx, client, webhookURL, secret, formatTextAlert(in))
 	case ChannelWeCom, ChannelDingTalk:
-		targetURL, label := webhookURL, "企业微信"
+		targetURL, label := webhookURL, notifText(ctx, "企业微信", "WeCom")
 		if channel == ChannelDingTalk {
-			label = "钉钉"
-			u, err := validateHTTPSWebhookURL(webhookURL)
+			label = notifText(ctx, "钉钉", "DingTalk")
+			u, err := validateHTTPSWebhookURL(ctx, webhookURL)
 			if err != nil {
 				return false, err
 			}
@@ -418,7 +429,7 @@ func SendChannelMessage(ctx context.Context, client *http.Client, channel, webho
 			return false, err
 		}
 		if ack.ErrCode != 0 {
-			return false, fmt.Errorf("%s拒绝消息: %s", label, ack.ErrMsg)
+			return false, fmt.Errorf(notifText(ctx, "%s拒绝消息: %s", "%s rejected message: %s"), label, ack.ErrMsg)
 		}
 		return true, nil
 	case ChannelWebhook:
@@ -439,11 +450,11 @@ func SendChannelMessage(ctx context.Context, client *http.Client, channel, webho
 			return false, err
 		}
 		if status < 200 || status >= 300 {
-			return false, fmt.Errorf("Webhook 返回 HTTP %d", status)
+			return false, fmt.Errorf(notifText(ctx, "Webhook 返回 HTTP %d", "Webhook returned HTTP %d"), status)
 		}
 		return true, nil
 	default:
-		return false, fmt.Errorf("不支持的通知渠道: %s", channel)
+		return false, fmt.Errorf(notifText(ctx, "不支持的通知渠道: %s", "unsupported notification channel: %s"), channel)
 	}
 }
 
@@ -459,11 +470,12 @@ func SendFeishuMessage(ctx context.Context, client *http.Client, webhookURL, sec
 		Msg        string `json:"msg"`
 		StatusMsg  string `json:"StatusMessage"`
 	}
-	if err := postBotJSON(ctx, client, webhookURL, "飞书", body, &ack); err != nil {
+	feishuLabel := notifText(ctx, "飞书", "Feishu")
+	if err := postBotJSON(ctx, client, webhookURL, feishuLabel, body, &ack); err != nil {
 		return false, err
 	}
 	if ack.Code != 0 || ack.StatusCode != 0 {
-		return false, fmt.Errorf("飞书拒绝消息: %s", firstNonEmpty(ack.Msg, ack.StatusMsg))
+		return false, fmt.Errorf(notifText(ctx, "飞书拒绝消息: %s", "Feishu rejected message: %s"), firstNonEmpty(ack.Msg, ack.StatusMsg))
 	}
 	return true, nil
 }

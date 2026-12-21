@@ -147,8 +147,8 @@ export function SmtpAccountsTab(p: {
     if (picked.length === 0) return;
     downloadCsv(
       'smtp_accounts_selected.csv',
-      [t('common.name'), 'mode', 'host', 'port', 'from_address', 'last_test_status'],
-      picked.map(a => [a.name, a.mode || 'relay', a.host || '', a.port || '', a.from_address, a.last_test_at ? t(a.last_test_ok ? 'smtp.health.passed' : 'smtp.health.failShort') : '']),
+      [t('common.name'), t('smtp.csv.mode'), t('smtp.csv.host'), t('smtp.csv.port'), t('smtp.csv.fromAddress'), t('smtp.csv.lastTestStatus')],
+      picked.map(a => [a.name, a.mode === 'direct_mx' ? t('smtp.mode.directMx') : t('smtp.mode.relay'), a.host || '', a.port || '', a.from_address, a.last_test_at ? t(a.last_test_ok ? 'smtp.health.passed' : 'smtp.health.failShort') : '']),
     );
   };
 

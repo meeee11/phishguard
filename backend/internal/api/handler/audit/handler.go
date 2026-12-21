@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"fishtool/internal/api/dto"
@@ -60,12 +62,22 @@ func (h *Handler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer done()
 	filter := filterFrom(r)
+	ctx := r.Context()
 	response.ExportCSV(w, fmt.Sprintf("audit_logs_%s.csv", time.Now().Format("20060102_150405")),
-		[]string{"时间", "操作者", "操作", "资源类型", "资源ID", "IP", "User-Agent", "详情"},
+		[]string{
+			i18n.T(ctx, "export.col_time"),
+			i18n.T(ctx, "export.col_actor"),
+			i18n.T(ctx, "export.col_action"),
+			i18n.T(ctx, "export.col_resource_type"),
+			i18n.T(ctx, "export.col_resource_id"),
+			i18n.T(ctx, "export.col_ip"),
+			i18n.T(ctx, "export.col_user_agent"),
+			i18n.T(ctx, "export.col_detail"),
+		},
 		func(write func(...string)) error {
 			err := shared.ForEachPage(
 				func(page int) ([]store.AuditLog, int, error) {
-					return h.store.ListAuditLogs(r.Context(), filter, page, shared.ExportPageSize)
+					return h.store.ListAuditLogs(ctx, filter, page, shared.ExportPageSize)
 				},
 				func(logs []store.AuditLog) error {
 					for _, l := range logs {
@@ -78,7 +90,7 @@ func (h *Handler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 					return nil
 				})
 			if err != nil {
-				write(time.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", "", "", "导出中断：后续页拉取失败，文件不完整: "+err.Error())
+				write(time.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", "", i18n.T(ctx, "export.truncated")+": "+err.Error())
 				return fmt.Errorf("audit export truncated at page fetch: %w", err)
 			}
 			return nil
@@ -93,15 +105,18 @@ func (h *Handler) CheckPort(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if req.Port < 0 || req.Port > 65535 {
+	if req.Port < 1 || req.Port > 65535 {
 		response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("audit.invalid_port", nil)))
 		return
 	}
-	display := req.BindAddr
-	if display == "" {
-		display = "0.0.0.0"
+	bindAddr := strings.TrimSpace(req.BindAddr)
+	if bindAddr == "" {
+		bindAddr = "127.0.0.1"
+	} else if net.ParseIP(bindAddr) == nil {
+		response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("validator.ip_invalid", nil)))
+		return
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", req.Port))
+	ln, err := net.Listen("tcp", net.JoinHostPort(bindAddr, strconv.Itoa(req.Port)))
 	if err != nil {
 		response.WriteJSON(w, http.StatusOK, dto.CheckPortResponse{
 			Available: false, Message: i18n.RenderCtx(r.Context(), msg.M("audit.port_in_use", msg.Params{"error": err.Error()})),
@@ -110,7 +125,7 @@ func (h *Handler) CheckPort(w http.ResponseWriter, r *http.Request) {
 	}
 	ln.Close()
 	response.WriteJSON(w, http.StatusOK, dto.CheckPortResponse{
-		Available: true, Message: i18n.RenderCtx(r.Context(), msg.M("audit.port_available", msg.Params{"addr": display, "port": req.Port})),
+		Available: true, Message: i18n.RenderCtx(r.Context(), msg.M("audit.port_available", msg.Params{"addr": bindAddr, "port": req.Port})),
 	})
 }
 

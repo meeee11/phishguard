@@ -269,21 +269,39 @@ func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
 		crud.ReqInt(ok, "streaming not supported")
 		controller := http.NewResponseController(w)
 		_ = controller.SetWriteDeadline(time.Now().Add(130 * time.Second))
-		ch, err := provider.ChatCompletionStream(r.Context(), creq)
+		streamCtx, cancelStream := context.WithTimeout(r.Context(), 10*time.Minute)
+		defer cancelStream()
+		ch, err := provider.ChatCompletionStream(streamCtx, creq)
 		crud.CheckInt(err, "stream failed")
 		for k, v := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"} {
 			w.Header().Set(k, v)
 		}
 		w.WriteHeader(http.StatusOK)
 		flusher.Flush()
+		const chunkIdleTimeout = 90 * time.Second
+		idleTimer := time.NewTimer(chunkIdleTimeout)
+		defer idleTimer.Stop()
 		for {
 			select {
-			case <-r.Context().Done():
+			case <-streamCtx.Done():
+				return
+			case <-idleTimer.C:
+				cancelStream()
+				data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+				flusher.Flush()
 				return
 			case chunk, ok := <-ch:
 				if !ok {
 					return
 				}
+				if !idleTimer.Stop() {
+					select {
+					case <-idleTimer.C:
+					default:
+					}
+				}
+				idleTimer.Reset(chunkIdleTimeout)
 				_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
 				if chunk.Err != "" {
 					data, _ := json.Marshal(map[string]string{"error": chunk.Err})

@@ -197,4 +197,75 @@ describe('SystemUpdateSection', () => {
     expect(mockApi.getSystemUpdateStatus.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText(/已成功升级至 v2\.17\.0/)).toBeInTheDocument();
   });
+
+  it('requires current_password when modifying the release public key and waits for started_at change on same-version restart', async () => {
+    mockApi.saveSystemUpdateConfig.mockResolvedValue({ ...baseStatus, public_key: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=' });
+    const { unmount } = renderWithProviders(<SystemUpdateSection />);
+    expect(await screen.findByText('v2.16.0')).toBeInTheDocument();
+
+    const keyInput = screen.getByDisplayValue(baseStatus.public_key ?? '');
+    fireEvent.change(keyInput, { target: { value: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=' } });
+
+    const saveBtn = screen.getByRole('button', { name: '保存' });
+    expect(saveBtn).toBeDisabled();
+
+    const pwInput = screen.getByPlaceholderText('输入当前登录密码以授权替换程序');
+    fireEvent.change(pwInput, { target: { value: 'admin-pw-123' } });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(mockApi.saveSystemUpdateConfig).toHaveBeenCalledWith({
+        public_key: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=',
+        manifest_url: baseStatus.manifest_url,
+        current_password: 'admin-pw-123',
+      });
+    });
+    unmount();
+
+    // Same-version reinstall: old process still answering with same started_at must NOT be treated as recovered.
+    const sameVerStaged: SystemUpdateStaged = {
+      ...stagedSample,
+      manifest: { ...stagedSample.manifest, version: 'v2.16.0' },
+      version_relation: 'same',
+    };
+    mockApi.getSystemUpdateStatus
+      .mockResolvedValueOnce({ ...baseStatus, staged: sameVerStaged })
+      .mockResolvedValueOnce({ ...baseStatus, staged: null, started_at: baseStatus.started_at })
+      .mockResolvedValueOnce({ ...baseStatus, staged: null, started_at: '2026-12-20T02:10:00Z' });
+    mockApi.applySystemUpdate.mockResolvedValue({
+      accepted: true,
+      from_version: 'v2.16.0',
+      to_version: 'v2.16.0',
+      backup_file: 'pre-update-v2.16.0.db',
+      restarting: true,
+      record: { from_version: 'v2.16.0', to_version: 'v2.16.0', applied_at: '2026-12-20T02:05:00Z' },
+    });
+
+    renderWithProviders(<SystemUpdateSection />);
+    expect(await screen.findByText('Ed25519 签名有效')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('输入当前登录密码以授权替换程序'), {
+      target: { value: 'super-secret-pass' },
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    fireEvent.click(screen.getByRole('button', { name: '自动备份并立即升级' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // After first poll (same started_at), must STILL be restarting, NOT recovered.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(screen.getByText('新版本已就位，正在平滑重启服务…')).toBeInTheDocument();
+    expect(screen.queryByText(/已成功升级至/)).not.toBeInTheDocument();
+
+    // After second poll (new started_at), transitions to recovered.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(screen.getByText(/已成功升级至 v2\.16\.0/)).toBeInTheDocument();
+  });
 });

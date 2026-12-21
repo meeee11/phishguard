@@ -136,7 +136,7 @@ export function RosterFormModal({
       return editingRoster ? updateRoster(editingRoster.id, payload) : createRoster(payload);
     },
     successMessage: () => (editingRoster ? t('audience.rosters.updatedToast') : t('common.created')),
-    invalidate: [['rosters']],
+    invalidate: [['rosters'], ['org-units']],
     onSuccess: saved => { rosterErrs.clearAll(); onOpenChange(false); if (!editingRoster) void navigate(`/rosters/${saved.id}`); },
     onError: err => rosterErrs.setFromError(err),
   });
@@ -148,7 +148,8 @@ export function RosterFormModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (name.trim() && !saveRosterMutation.isPending) saveRosterMutation.mutate();
       }

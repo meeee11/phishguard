@@ -70,7 +70,7 @@ func (h *Handler) HandleGenerateEXE(w http.ResponseWriter, r *http.Request) {
 		if r.MultipartForm != nil {
 			defer r.MultipartForm.RemoveAll()
 		}
-		shared.RunCommandedFingerprint(w, r, "exetools.generate_exe", shared.MultipartFingerprint(r), func(w http.ResponseWriter, r *http.Request) {
+		shared.RunCommandedFingerprint(w, r, "exetools.generate_exe", func() string { return shared.MultipartFingerprint(r) }, func(w http.ResponseWriter, r *http.Request) {
 			crud.Serve(w, r, func() {
 				tplID, listenerID := r.FormValue("code_template_id"), r.FormValue("listener_id")
 				crud.ReqVal(tplID != "" || listenerID != "", "exetools.target_required")

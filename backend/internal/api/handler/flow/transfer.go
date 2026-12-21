@@ -13,6 +13,7 @@ import (
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
+	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
 
@@ -182,7 +183,8 @@ func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
 	if fail(w, r, crud.Decode(r, &req)) {
 		return
 	}
-	bp, found := domainflow.GetBlueprint(strings.TrimSpace(req.BlueprintID))
+	lang := i18n.Lang(r.Context())
+	bp, found := domainflow.GetBlueprint(strings.TrimSpace(req.BlueprintID), string(lang))
 	if failCond(w, r, condKey{!found, "scenario.blueprint_not_found"}) {
 		return
 	}
@@ -197,8 +199,10 @@ func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
 		seedPages[i] = seedPage{isEntry: cp == entryPath, transitions: trs, page: store.ScenarioPage{Path: cp, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON, RequireToken: p.RequireToken, SortOrder: p.SortOrder, Status: "active"}}
 	}
 	name := strings.TrimSpace(req.Name)
+	defaultName := tern(lang == i18n.EN && bp.Summary.NameEN != "", bp.Summary.NameEN, bp.Summary.Name)
+	defaultDesc := tern(lang == i18n.EN && bp.Summary.DescEN != "", bp.Summary.DescEN, bp.Summary.Description)
 	if createdSc, err := h.createScenarioTx(r.Context(), scenarioSeed{
-		scenario: store.Scenario{Name: tern(name != "", name, bp.Summary.Name), Description: bp.Summary.Description, LayoutHTML: bp.LayoutHTML, ThemeCSS: bp.ThemeCSS, AccessPolicy: string(bp.AccessPolicy), CompletionPath: bp.CompletionPath, Status: "active", Config: domainflow.ScenarioConfig{ReentryPolicy: bp.ReentryPolicy}},
+		scenario: store.Scenario{Name: tern(name != "", name, defaultName), Description: defaultDesc, LayoutHTML: bp.LayoutHTML, ThemeCSS: bp.ThemeCSS, AccessPolicy: string(bp.AccessPolicy), CompletionPath: bp.CompletionPath, Status: "active", Config: domainflow.ScenarioConfig{ReentryPolicy: bp.ReentryPolicy}},
 		pages:    seedPages, layoutByPath: layoutByPath, forceUpdate: true,
 	}); !failInt(w, r, "create from blueprint failed", err) {
 		h.auditLog(r, "scenario_created", createdSc.ID, auditMetaName(createdSc.Name))
@@ -271,6 +275,9 @@ func validateImportScenario(ctx context.Context, imp *transferScenario) (domainf
 			for _, ref := range refs {
 				if ref.Path != "" && !seenPaths[ref.Path] {
 					return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.Path}))
+				}
+				if ref.Path == "" && ref.TargetPageID != "" {
+					return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.TargetPageID}))
 				}
 			}
 		}

@@ -13,7 +13,7 @@ import type { Campaign, CampaignFunnel, PrecheckItem } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,
-  Checkbox, DateTimePicker, EmptyState, Field, Input, Modal, SearchInput, Skeleton, Switch, useConfirm,
+  Checkbox, DateTimePicker, EmptyState, Field, Input, Modal, NumberInput, SearchInput, Skeleton, Switch, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDateTime, formatPercent, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
@@ -46,12 +46,13 @@ const formFromCampaign = (c: Campaign): DeliveryForm => {
   };
 };
 
-const configSig = (c: Campaign) =>
+const formConfigSig = (f: DeliveryForm) =>
   JSON.stringify({
-    batchSize: String(c.send_batch_size || 50), intervalSec: String(c.send_interval_seconds ?? 60),
-    perEmailMin: String(c.send_per_email_interval_seconds || 0), perEmailMax: String(c.send_per_email_interval_max_seconds || 0),
-    trackPixel: c.track_pixel !== 0, scheduledAt: toDatetimeLocalValue(c.scheduled_at), batchSchedule: c.batch_schedule ?? '',
+    batchSize: f.batchSize, intervalSec: f.intervalSec, perEmailMin: f.perEmailMin, perEmailMax: f.perEmailMax, trackPixel: f.trackPixel,
+    scheduledAt: f.mode === 'scheduled' ? f.scheduledAt : '', batchSchedule: f.mode === 'waves' ? serializeBatchSchedule(f.waves) : '',
   });
+
+const configSig = (c: Campaign) => formConfigSig(formFromCampaign(c));
 
 const precheckFixLink = (item: PrecheckItem, c: Campaign): string | null =>
   item.status === 'passed' ? null : ({ smtp: '/smtp', templates: '/templates', sites: c.site_service_id ? `/sites/${c.site_service_id}` : '/sites', targets: `/campaigns/${c.id}?tab=targets`, schedule: '#schedule' }[item.owner ?? ''] ?? null);
@@ -83,13 +84,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [campaign.send_batch_size, campaign.send_interval_seconds, campaign.send_per_email_interval_seconds, campaign.send_per_email_interval_max_seconds, campaign.track_pixel, campaign.scheduled_at, campaign.batch_schedule],
   );
-  const localConfigSig = useMemo(
-    () => JSON.stringify({
-      batchSize: cfg.batchSize, intervalSec: cfg.intervalSec, perEmailMin: cfg.perEmailMin, perEmailMax: cfg.perEmailMax, trackPixel: cfg.trackPixel,
-      scheduledAt: cfg.mode === 'scheduled' ? cfg.scheduledAt : '', batchSchedule: cfg.mode === 'waves' ? serializeBatchSchedule(cfg.waves) : '',
-    }),
-    [cfg],
-  );
+  const localConfigSig = useMemo(() => formConfigSig(cfg), [cfg]);
 
   const [syncedSig, setSyncedSig] = useState(serverConfigSig);
   const lastCampaignIdRef = useRef(campaign.id);
@@ -341,7 +336,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
                                 </Button>
                               </Field>
                               <Field label={t('campaign.schedule.waveSize')} className="w-24">
-                                <Input type="number" min={1} disabled={w.targetIds.length > 0} value={String(w.targetIds.length > 0 ? w.targetIds.length : w.batchSize)} onChange={e => updateWaves(prev => prev.map((r, i) => (i === idx ? { ...r, batchSize: Math.max(1, Number(e.target.value) || 1) } : r)))} />
+                                <NumberInput min={1} fallback={1} disabled={w.targetIds.length > 0} value={w.targetIds.length > 0 ? w.targetIds.length : w.batchSize} onValueChange={batchSize => updateWaves(prev => prev.map((r, i) => (i === idx ? { ...r, batchSize } : r)))} />
                               </Field>
                               <Button size="iconSm" variant="ghost" className="mb-0.5" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => updateWaves(prev => prev.filter((_, i) => i !== idx))}>
                                 <Trash2 className="h-3.5 w-3.5 text-danger" />

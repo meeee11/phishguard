@@ -255,9 +255,22 @@ export function WarRoomPage() {
 
     if (prevCampaignIdRef.current !== data.campaign.id) {
       prevCampaignIdRef.current = data.campaign.id;
+      for (const k of Object.keys(timersRef.current) as Array<keyof typeof timersRef.current>) {
+        const tid = timersRef.current[k];
+        if (tid !== null) {
+          window.clearTimeout(tid);
+          timersRef.current[k] = null;
+        }
+      }
       seenFeedIdsRef.current = new Set(data.live_feed.map(it => it.id));
       prevSubmittedRef.current = curBreach;
       prevKpiRef.current = curKpi;
+      setLiveIncident(null);
+      setFreshIds(new Set());
+      setHighlightedDepts(new Set());
+      setActiveStageKey(null);
+      setKpiFlash(EMPTY_KPI_FLASH);
+      setLivePulseFlash(false);
       return;
     }
 
@@ -380,9 +393,12 @@ export function WarRoomPage() {
             <button type="button" onClick={() => void navigate(activeCampaignId ? `/campaigns/${activeCampaignId}` : '/campaigns')} className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/20 bg-slate-950/85 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-sky-400/45 hover:text-white">
               <ArrowLeft className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t('warRoom.exit')}</span>
             </button>
-            {campaigns.length > 0 && (
+            {(campaigns.length > 0 || Boolean(data?.campaign)) && (
               <div className="relative min-w-0">
                 <select aria-label={t('warRoom.switchCampaign')} value={activeCampaignId} onChange={e => { if (e.target.value) void navigate(`/campaigns/${e.target.value}/war-room`, { replace: true }); }} className="max-w-[220px] appearance-none truncate rounded-md border border-sky-500/25 bg-slate-950/90 py-1.5 pr-7 pl-2.5 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none sm:max-w-[250px]">
+                  {data?.campaign && !campaigns.some(c => c.id === data.campaign.id) && (
+                    <option key={data.campaign.id} value={data.campaign.id} className="bg-slate-950 text-slate-100">{data.campaign.name}</option>
+                  )}
                   {campaigns.map(c => <option key={c.id} value={c.id} className="bg-slate-950 text-slate-100">{c.name}</option>)}
                 </select>
                 <ChevronDown className="pointer-events-none absolute top-1/2 right-2 h-3.5 w-3.5 -translate-y-1/2 text-sky-400/70" />
@@ -434,7 +450,13 @@ export function WarRoomPage() {
           </div>
         </header>
 
-        {!campaignsQuery.isLoading && !activeCampaignId ? (
+        {!activeCampaignId && campaignsQuery.isError ? (
+          <div className="war-room-hud war-room-hud-danger flex flex-1 flex-col items-center justify-center gap-3 rounded-lg p-10 text-center">
+            <ShieldAlert className="h-8 w-8 text-rose-400" />
+            <p className="text-sm font-medium text-rose-200">{getErrorMessage(campaignsQuery.error)}</p>
+            <button type="button" onClick={() => void campaignsQuery.refetch()} className="rounded-md border border-rose-500/45 bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25">{t('common.retry')}</button>
+          </div>
+        ) : !campaignsQuery.isLoading && !activeCampaignId ? (
           <div className="war-room-hud flex flex-1 flex-col items-center justify-center gap-4 rounded-lg p-12 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-lg border border-sky-500/35 bg-sky-500/10 text-sky-400"><Activity className="h-7 w-7 animate-pulse" /></div>
             <div className="space-y-1">

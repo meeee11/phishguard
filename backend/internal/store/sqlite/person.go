@@ -465,7 +465,7 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 	if err != nil {
 		return PersonRiskProfile{}, fmt.Errorf("person risk check archive: %w", err)
 	}
-	const ptCTE = `WITH pt AS (SELECT t.id, t.campaign_id, t.first_sent_at, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft')`
+	const ptCTE = `WITH pt AS (SELECT t.id, t.campaign_id, t.first_sent_at, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at = 0)`
 	const aggCols = `SELECT pt.campaign_id, pt.campaign_name, pt.campaign_status, MIN(pt.first_sent_at),
 		COALESCE(SUM(CASE WHEN e.event_type = 'email_opened' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END), 0),

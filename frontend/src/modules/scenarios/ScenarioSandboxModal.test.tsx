@@ -85,7 +85,7 @@ describe('ScenarioSandboxModal interactive auto-play director', () => {
       <ScenarioSandboxModal open onOpenChange={vi.fn()} scenarioId="sc-1" scenarioName="身份核验演练" />,
     );
 
-    const iframe = await screen.findByTitle<HTMLIFrameElement>('Scenario interactive sandbox');
+    const iframe = await screen.findByTitle<HTMLIFrameElement>('交互式场景沙盒预览');
     const { fakeWin, postMessage } = attachFakeIframeWindow(iframe);
     const playBtn = await screen.findByRole('button', { name: '自动播放' });
     expect(playBtn).toBeEnabled();
@@ -136,7 +136,7 @@ describe('ScenarioSandboxModal interactive auto-play director', () => {
     await waitFor(() => {
       expect(mockApi.renderScenarioSandbox).toHaveBeenCalledTimes(3);
     });
-    const nextIframe = screen.getByTitle<HTMLIFrameElement>('Scenario interactive sandbox');
+    const nextIframe = screen.getByTitle<HTMLIFrameElement>('交互式场景沙盒预览');
     fireEvent.load(nextIframe);
 
     expect(await screen.findByText('整套场景播放完成（共 2 步）')).toBeInTheDocument();
@@ -150,7 +150,7 @@ describe('ScenarioSandboxModal interactive auto-play director', () => {
       <ScenarioSandboxModal open onOpenChange={vi.fn()} scenarioId="sc-1" scenarioName="身份核验演练" />,
     );
 
-    const iframe = await screen.findByTitle<HTMLIFrameElement>('Scenario interactive sandbox');
+    const iframe = await screen.findByTitle<HTMLIFrameElement>('交互式场景沙盒预览');
     const { fakeWin, postMessage } = attachFakeIframeWindow(iframe);
     fireEvent.click(await screen.findByRole('button', { name: '自动播放' }));
 

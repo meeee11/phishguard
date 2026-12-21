@@ -532,12 +532,41 @@ func bodyFieldFold(body map[string]any, name string) (any, bool) {
 	if v, ok := body[name]; ok {
 		return v, true
 	}
-	for k, v := range body {
+	keys := make([]string, 0, len(body))
+	for k := range body {
 		if strings.EqualFold(k, name) {
-			return v, true
+			keys = append(keys, k)
 		}
 	}
-	return nil, false
+	if len(keys) == 0 {
+		return nil, false
+	}
+	slices.Sort(keys)
+	return body[keys[len(keys)-1]], true
+}
+
+func detectDuplicateFoldedKey(v any) (string, bool) {
+	switch cur := v.(type) {
+	case map[string]any:
+		seen := make(map[string]string, len(cur))
+		for k, child := range cur {
+			low := strings.ToLower(k)
+			if prev, dup := seen[low]; dup && prev != k {
+				return k, true
+			}
+			seen[low] = k
+			if bad, found := detectDuplicateFoldedKey(child); found {
+				return bad, true
+			}
+		}
+	case []any:
+		for _, item := range cur {
+			if bad, found := detectDuplicateFoldedKey(item); found {
+				return bad, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (s *Server) requiresSendingForCall(ctx context.Context, outer *http.Request, tool string, args Args, tokenLabel string, settings Settings, readOnly bool) bool {
@@ -634,6 +663,9 @@ func parseArgs(tool Tool, raw json.RawMessage) (Args, *rpcResponse) {
 	if len(raw) > 0 && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		if err := json.Unmarshal(raw, &args); err != nil {
 			return bad("arguments is not a JSON object")
+		}
+		if dupKey, hasDup := detectDuplicateFoldedKey(map[string]any(args)); hasDup {
+			return bad(fmt.Sprintf("duplicate case-insensitive argument key %q", dupKey))
 		}
 	}
 	declared := make(map[string]bool, len(tool.Params))

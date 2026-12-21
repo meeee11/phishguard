@@ -305,13 +305,14 @@ func (s *Store) GetLabelClickCounts(ctx context.Context, campaignID string) (map
 	if err != nil {
 		return nil, wrapErr("query label click counts", err)
 	}
+	countedState := string(domaincampaign.DrillCountedTargetState)
 	const cond = `campaign_id = ? AND event_type IN ('link_clicked','qr_scanned') AND scanner_suspected = 0 AND token_id IS NOT NULL`
-	q, args := `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM campaign_events ce JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE ce.`+cond+` AND tt.label != '' GROUP BY ce.target_id, tt.label`, []any{campaignID}
+	q, args := `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM campaign_events ce JOIN campaign_targets ct ON ct.id = ce.target_id AND ct.status = ? JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE ce.`+cond+` AND tt.label != '' GROUP BY ce.target_id, tt.label`, []any{countedState, campaignID}
 	if hasArchive {
 		q = `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM (SELECT target_id, token_id FROM campaign_events WHERE ` + cond +
 			` UNION ALL SELECT target_id, token_id FROM campaign_events_archive WHERE ` + cond +
-			`) ce JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE tt.label != '' GROUP BY ce.target_id, tt.label`
-		args = []any{campaignID, campaignID}
+			`) ce JOIN campaign_targets ct ON ct.id = ce.target_id AND ct.status = ? JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE tt.label != '' GROUP BY ce.target_id, tt.label`
+		args = []any{campaignID, campaignID, countedState}
 	}
 	out := make(map[string]map[string]int)
 	err = forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
