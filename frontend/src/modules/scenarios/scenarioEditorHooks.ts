@@ -3,11 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import type { ScenarioWithPages } from '@/api/content';
 import { listSites } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 
 export function useScenarioRunningLock(scenarioId: string, data: ScenarioWithPages | undefined) {
-  const sitesQuery = useQuery({ queryKey: queryKeys.sites.runningCheck, queryFn: () => listSites(1, 100, '', 'running') });
+  const sitesQuery = useQuery({ queryKey: queryKeys.sites.runningCheck, queryFn: () => fetchAllPages((page, pageSize) => listSites(page, pageSize, '', 'running')) });
   const boundRunningSites = useMemo(
-    () => (sitesQuery.data?.data ?? []).filter(s => s.scenario_id === scenarioId || (s.config?.mounts ?? []).some(m => m.kind === 'scenario' && m.scenario_id === scenarioId)),
+    () => (sitesQuery.data ?? []).filter(s => s.scenario_id === scenarioId || (s.config?.mounts ?? []).some(m => m.kind === 'scenario' && m.scenario_id === scenarioId)),
     [sitesQuery.data, scenarioId],
   );
   const serverNames = data?.bound_running_sites;

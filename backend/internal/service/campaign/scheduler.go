@@ -200,16 +200,18 @@ func (s *Service) waitPerEmailIntervalDuration(ctx context.Context, campaignID, 
 	if delay <= 0 {
 		return nil
 	}
-	const leaseRenewChunk = 4 * time.Minute
+	const sleepStep, touchEvery = 2 * time.Second, 5 * time.Second
 	rem := delay
+	lastTouch := time.Now()
 	for rem > 0 {
-		step := min(rem, leaseRenewChunk)
+		step := min(rem, sleepStep)
 		if err := sleepCtx(ctx, step); err != nil {
 			return err
 		}
 		rem -= step
-		if jobID != "" && rem > 0 && s.store != nil {
+		if jobID != "" && rem > 0 && s.store != nil && time.Since(lastTouch) >= touchEvery {
 			_ = s.store.TouchCampaignSendJob(ctx, jobID)
+			lastTouch = time.Now()
 		}
 		if err := s.EnsureSendCanContinue(ctx, campaignID, jobID); err != nil {
 			return err
@@ -395,6 +397,8 @@ func (s *Service) runSendJobRecovered(ctx context.Context, jobID string) {
 	s.RunSendJob(ctx, jobID)
 }
 
+type schedulerParentCtxKey struct{}
+
 type campaignWorker struct {
 	kick       chan struct{}
 	cancel     context.CancelFunc
@@ -435,7 +439,8 @@ func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bo
 	if len(s.workers) >= maxCampaignWorkers {
 		return false
 	}
-	wCtx, wCancel := context.WithCancel(ctx)
+	rawWCtx, wCancel := context.WithCancel(ctx)
+	wCtx := context.WithValue(rawWCtx, schedulerParentCtxKey{}, ctx)
 	w := &campaignWorker{kick: make(chan struct{}, 1), cancel: wCancel}
 	w.kick <- struct{}{}
 	s.workers[campaignID] = w

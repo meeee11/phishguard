@@ -243,6 +243,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	s.registerRoutes()
 	s.internalMux = s.buildRouter()
 	s.authHandler.SetOnSessionRevoked(s.eventsHandler.RevokeStreams)
+	s.eventsHandler.SetSessionVerifier(s.authHandler.VerifyActiveSession)
 	if st != nil {
 		s.mcpServer.SetActorResolver(st.GetAdminUser)
 	}
@@ -570,6 +571,9 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			}
 			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" &&
 				(strings.HasSuffix(p, "/timeline") || strings.HasSuffix(p, "/visit-logs")) {
+				return true
+			}
+			if strings.HasPrefix(p, ap+"/api/site-visit-logs/") && r.URL.Query().Get("export") == "1" {
 				return true
 			}
 		}

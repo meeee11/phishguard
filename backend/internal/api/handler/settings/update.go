@@ -135,9 +135,7 @@ func (h *Handler) HandleSystemUpdateCheck(w http.ResponseWriter, r *http.Request
 		var req struct {
 			ManifestURL string `json:"manifest_url"`
 		}
-		if r.Body != nil && r.ContentLength != 0 {
-			_ = json.NewDecoder(r.Body).Decode(&req)
-		}
+		crud.Check(crud.DecodeOptional(r, &req))
 		res, err := h.updater.CheckOnline(r.Context(), req.ManifestURL)
 		checkUpdaterErr(err, "online update check failed")
 		response.WriteJSON(w, http.StatusOK, res)

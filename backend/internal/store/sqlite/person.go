@@ -472,9 +472,9 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 		COALESCE(SUM(CASE WHEN e.event_type = 'form_submitted' THEN 1 ELSE 0 END), 0),
 		MAX(e.created_at),
 		MAX(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned', 'form_submitted') THEN e.created_at END)`
-	q := ptCTE + ` ` + aggCols + ` FROM pt LEFT JOIN campaign_events e ON e.target_id = pt.id AND e.scanner_suspected = 0 GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
+	q := ptCTE + ` ` + aggCols + ` FROM pt LEFT JOIN campaign_events e ON e.target_id = pt.id AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
 	if hasArchive {
-		q = ptCTE + `, pe AS (SELECT target_id, event_type, created_at FROM campaign_events WHERE target_id IN (SELECT id FROM pt) AND scanner_suspected = 0 UNION ALL SELECT target_id, event_type, created_at FROM campaign_events_archive WHERE target_id IN (SELECT id FROM pt) AND scanner_suspected = 0) ` +
+		q = ptCTE + `, pe AS (SELECT target_id, event_type, created_at FROM campaign_events WHERE target_id IN (SELECT id FROM pt) AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT target_id, event_type, created_at FROM campaign_events_archive WHERE target_id IN (SELECT id FROM pt) AND scanner_suspected = 0 AND invalid_token_suspected = 0) ` +
 			aggCols + ` FROM pt LEFT JOIN pe e ON e.target_id = pt.id GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
 	}
 	if err := forEachRow(ctx, s.cached(), q, []any{personID}, func(r rowScanner) error {
@@ -518,11 +518,11 @@ func (s *Store) ListPersonFormSubmissions(ctx context.Context, personID string, 
 	}
 	const ptCTE = `WITH pt AS (SELECT t.id, t.address, c.id AS campaign_id, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft')`
 	const subCols = `SELECT e.id, pt.campaign_id, pt.campaign_name, pt.campaign_status, pt.id, COALESCE(pt.address, ''), COALESCE(e.page_id, ''), COALESCE(sp.path, ''), COALESCE(sp.title, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.metadata_json, '{}'), e.created_at`
-	countSQL := ptCTE + ` SELECT COUNT(*) FROM pt JOIN campaign_events e ON e.target_id = pt.id WHERE +e.event_type = 'form_submitted' AND e.scanner_suspected = 0`
-	dataSQL := ptCTE + ` ` + subCols + ` FROM pt JOIN campaign_events e ON e.target_id = pt.id AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 LEFT JOIN scenario_pages sp ON sp.id = e.page_id ORDER BY e.created_at DESC, e.id DESC`
+	countSQL := ptCTE + ` SELECT COUNT(*) FROM pt JOIN campaign_events e ON e.target_id = pt.id WHERE +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0`
+	dataSQL := ptCTE + ` ` + subCols + ` FROM pt JOIN campaign_events e ON e.target_id = pt.id AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 LEFT JOIN scenario_pages sp ON sp.id = e.page_id ORDER BY e.created_at DESC, e.id DESC`
 	if hasArchive {
-		countSQL = ptCTE + ` SELECT (SELECT COUNT(*) FROM campaign_events e WHERE e.target_id IN (SELECT id FROM pt) AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0) + (SELECT COUNT(*) FROM campaign_events_archive e WHERE e.target_id IN (SELECT id FROM pt) AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0)`
-		dataSQL = ptCTE + `, pe AS (SELECT id, target_id, page_id, ip, user_agent, metadata_json, created_at FROM campaign_events WHERE target_id IN (SELECT id FROM pt) AND +event_type = 'form_submitted' AND scanner_suspected = 0 UNION ALL SELECT id, target_id, page_id, ip, user_agent, metadata_json, created_at FROM campaign_events_archive WHERE target_id IN (SELECT id FROM pt) AND +event_type = 'form_submitted' AND scanner_suspected = 0) ` +
+		countSQL = ptCTE + ` SELECT (SELECT COUNT(*) FROM campaign_events e WHERE e.target_id IN (SELECT id FROM pt) AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0) + (SELECT COUNT(*) FROM campaign_events_archive e WHERE e.target_id IN (SELECT id FROM pt) AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0)`
+		dataSQL = ptCTE + `, pe AS (SELECT id, target_id, page_id, ip, user_agent, metadata_json, created_at FROM campaign_events WHERE target_id IN (SELECT id FROM pt) AND +event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT id, target_id, page_id, ip, user_agent, metadata_json, created_at FROM campaign_events_archive WHERE target_id IN (SELECT id FROM pt) AND +event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0) ` +
 			subCols + ` FROM pe e JOIN pt ON pt.id = e.target_id LEFT JOIN scenario_pages sp ON sp.id = e.page_id ORDER BY e.created_at DESC, e.id DESC`
 	}
 	out, total, err := listPage(ctx, s.cached(), countSQL, dataSQL, []any{personID}, page, pageSize, func(r rowScanner) (PersonFormSubmission, error) {
@@ -546,6 +546,10 @@ func normalizeMailbox(raw string) string {
 }
 
 func normalizeAddresses(in []PersonAddress) ([]PersonAddress, error) {
+	return normalizeAddressesOpts(in, true)
+}
+
+func normalizeAddressesOpts(in []PersonAddress, defaultFirstPrimary bool) ([]PersonAddress, error) {
 	out := make([]PersonAddress, 0, len(in))
 	seen := map[string]struct{}{}
 	primarySet := false
@@ -576,10 +580,25 @@ func normalizeAddresses(in []PersonAddress) ([]PersonAddress, error) {
 	if len(out) == 0 {
 		return nil, ErrNoAddress
 	}
-	if !primarySet {
+	if defaultFirstPrimary && !primarySet {
 		out[0].IsPrimary = true
 	}
 	return out, nil
+}
+
+func ensureHasPrimary(addrs []PersonAddress) []PersonAddress {
+	for _, a := range addrs {
+		if a.IsPrimary {
+			return addrs
+		}
+	}
+	if len(addrs) == 0 {
+		return addrs
+	}
+	cp := make([]PersonAddress, len(addrs))
+	copy(cp, addrs)
+	cp[0].IsPrimary = true
+	return cp
 }
 
 func promoteExistingAddress(ctx context.Context, exec sqlExecutor, personID, address string, now doctime.Instant) error {
@@ -699,7 +718,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 		normAddrs := make([][]PersonAddress, len(rows))
 		allAddrKeys := make([]string, 0, len(rows))
 		for i, row := range rows {
-			addresses, aerr := normalizeAddresses(row.Addresses)
+			addresses, aerr := normalizeAddressesOpts(row.Addresses, false)
 			if aerr != nil {
 				return fmt.Errorf("import row %q: %w", row.DisplayName, aerr)
 			}
@@ -756,6 +775,8 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 		knownPrimary := make(map[string]resolvedAddressInfo, len(rows))
 		createdIDs := make(map[string]bool, len(rows))
 		updatedIDs := make(map[string]bool, len(rows))
+		unplacedNewIDs := make(map[string]bool)
+		unplacedCheckIDs := make(map[string]bool)
 		type reclaimPair struct{ addr, personID string }
 		var reclaims []reclaimPair
 		if hasOrphanTargets == 1 || hasOrphanVisits == 1 {
@@ -787,7 +808,8 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				if err != nil {
 					return fmt.Errorf("prepare insert imported address: %w", err)
 				}
-				for _, a := range addresses {
+				newAddrs := ensureHasPrimary(addresses)
+				for _, a := range newAddrs {
 					var aid string
 					if err := ensureID(&aid); err != nil {
 						return fmt.Errorf("generate token: %w", err)
@@ -810,8 +832,10 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				result.Created++
 				result.PersonIDs = append(result.PersonIDs, pid)
 				if row.OrgUnitID == "" {
-					result.Unplaced++
+					unplacedNewIDs[pid] = true
 				} else {
+					delete(unplacedNewIDs, pid)
+					delete(unplacedCheckIDs, pid)
 					var mid string
 					if err := ensureID(&mid); err != nil {
 						return fmt.Errorf("generate token: %w", err)
@@ -852,14 +876,48 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 			}
 			result.PersonIDs = append(result.PersonIDs, personID)
 			if row.OrgUnitID == "" {
-				result.Unplaced++
+				if created {
+					unplacedNewIDs[personID] = true
+				} else if !unplacedNewIDs[personID] {
+					unplacedCheckIDs[personID] = true
+				}
 				continue
 			}
+			delete(unplacedNewIDs, personID)
+			delete(unplacedCheckIDs, personID)
 			closed, err := movePersonToUnitTx(ctx, exec, personID, row.OrgUnitID, row.Title, row.Tags, source, versionID, placementMode != domainperson.ImportModeAdd, now)
 			if err != nil {
 				return err
 			}
 			result.ClosedPlacements += closed
+		}
+
+		result.Unplaced = len(unplacedNewIDs)
+		if len(unplacedCheckIDs) > 0 {
+			checkList := make([]string, 0, len(unplacedCheckIDs))
+			for pid := range unplacedCheckIDs {
+				checkList = append(checkList, pid)
+			}
+			placed := make(map[string]struct{}, len(checkList))
+			if err := chunked(checkList, func(chunk []string) error {
+				return forEachRow(ctx, exec,
+					`SELECT DISTINCT m.person_id FROM memberships m WHERE m.person_id IN (`+placeholders(len(chunk))+`) AND `+activeMembershipCond,
+					toAnySlice(chunk), func(r rowScanner) error {
+						var pid string
+						if err := r.Scan(&pid); err != nil {
+							return err
+						}
+						placed[pid] = struct{}{}
+						return nil
+					})
+			}); err != nil {
+				return fmt.Errorf("check unplaced imported persons: %w", err)
+			}
+			for _, pid := range checkList {
+				if _, ok := placed[pid]; !ok {
+					result.Unplaced++
+				}
+			}
 		}
 
 		reclaimLoop := func(label, q string, argsFn func(reclaimPair) []any) error {
@@ -961,7 +1019,7 @@ func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow,
 		id, strings.TrimSpace(row.DisplayName), defaultStr(row.Status, domainperson.StatusActive), row.Notes, now, now); err != nil {
 		return "", false, fmt.Errorf("create imported person: %w", err)
 	}
-	return id, true, insertAddressesOpts(ctx, exec, id, addresses, now, backLinkTargets)
+	return id, true, insertAddressesOpts(ctx, exec, id, ensureHasPrimary(addresses), now, backLinkTargets)
 }
 
 func rowMailboxes(addresses []PersonAddress) []string {
@@ -1034,22 +1092,35 @@ func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnit
 	source = defaultStr(source, domainorg.SourceImport)
 	title, tags = strings.TrimSpace(title), normalizeTagsString(tags)
 	currentID, err := queryScalar[string](ctx, exec,
-		`SELECT m.id FROM memberships m WHERE m.person_id = ? AND m.org_unit_id = ? AND m.valid_to IS NULL`, personID, orgUnitID)
+		`SELECT m.id FROM memberships m WHERE m.person_id = ? AND m.org_unit_id = ? AND m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?) ORDER BY m.valid_from ASC, m.id ASC LIMIT 1`,
+		personID, orgUnitID, now, now)
 	switch {
 	case err == nil:
 		if _, err := exec.ExecContext(ctx,
-			`UPDATE memberships SET title = CASE WHEN ? = '' THEN title ELSE ? END, tags = CASE WHEN ? = '' THEN tags ELSE ? END, source = ?, roster_version_id = ?, updated_at = ?, valid_from = MIN(valid_from, ?) WHERE id = ?`,
-			title, title, tags, tags, source, rosterVersionID, now, now, currentID); err != nil {
+			`UPDATE memberships SET title = CASE WHEN ? = '' THEN title ELSE ? END, tags = CASE WHEN ? = '' THEN tags ELSE ? END, source = ?, roster_version_id = ?, updated_at = ? WHERE id = ?`,
+			title, title, tags, tags, source, rosterVersionID, now, currentID); err != nil {
 			return 0, fmt.Errorf("refresh imported membership: %w", err)
 		}
 	case errors.Is(err, sql.ErrNoRows):
+		var validTo any
+		nextFutureFrom, ferr := queryScalar[doctime.Instant](ctx, exec,
+			`SELECT m.valid_from FROM memberships m WHERE m.person_id = ? AND m.org_unit_id = ? AND m.valid_from > ? AND (m.valid_to IS NULL OR m.valid_to > m.valid_from) ORDER BY m.valid_from ASC, m.id ASC LIMIT 1`,
+			personID, orgUnitID, now)
+		if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+			return 0, fmt.Errorf("look up future membership: %w", ferr)
+		}
+		if ferr == nil && nextFutureFrom.Valid() {
+			// Cap the newly inserted active placement right at the next future window so we
+			// never overlap future scheduled placements or violate ux_memberships_active_person_unit.
+			validTo = nextFutureFrom
+		}
 		var id string
 		if err := ensureID(&id); err != nil {
 			return 0, fmt.Errorf("generate token: %w", err)
 		}
 		if _, err := exec.ExecContext(ctx,
-			`INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_version_id, valid_from, valid_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-			id, personID, orgUnitID, title, tags, source, rosterVersionID, now, now, now); err != nil {
+			`INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_version_id, valid_from, valid_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, personID, orgUnitID, title, tags, source, rosterVersionID, now, validTo, now, now); err != nil {
 			return 0, fmt.Errorf("assign imported membership: %w", err)
 		}
 	default:
@@ -1059,7 +1130,7 @@ func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnit
 		return 0, nil
 	}
 	closed, err := execAffected(ctx, exec,
-		`UPDATE memberships SET valid_to = ?, updated_at = ? WHERE id IN (SELECT m.id FROM memberships m WHERE m.person_id = ? AND m.org_unit_id <> ? AND `+activeMembershipCond+`)`,
+		`UPDATE memberships SET valid_to = MAX(valid_from, ?), updated_at = ? WHERE id IN (SELECT m.id FROM memberships m WHERE m.person_id = ? AND m.org_unit_id <> ? AND `+activeMembershipCond+`)`,
 		now, now, personID, orgUnitID)
 	return int(closed), wrapErr("close previous memberships", err)
 }

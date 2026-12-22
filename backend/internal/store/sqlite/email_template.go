@@ -103,6 +103,7 @@ func (s *Store) CreateEmailTemplate(ctx context.Context, t EmailTemplate) (Email
 }
 func (s *Store) UpdateEmailTemplate(ctx context.Context, t EmailTemplate) (EmailTemplate, error) {
 	t.UpdatedAt = doctime.Now()
+	t.Status = defaultStr(t.Status, string(domaincampaign.StatusDraft))
 	err := RunInTx(ctx, s.db, func(txCtx context.Context) error {
 		if err := execMustAffect(txCtx, s.executor(txCtx),
 			`UPDATE email_templates SET name=?, type=?, subject=?, html_body=?, text_body=?, notes=?, status=?, code_template_id=?, link_labels=?, updated_at=? WHERE id=?`,

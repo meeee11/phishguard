@@ -871,6 +871,13 @@ func (s *Service) ManualResend(base context.Context, campaignID, targetID string
 	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(base), manualResendFinishWindow)
 	defer cancelFinish()
 
+	if errors.Is(sendErr, ErrNoHealthySender) || errors.Is(sendErr, ErrRoutedSenderUnavailable) {
+		if err := s.store.ReleaseTargetClaim(finishCtx, targetID, ""); err != nil {
+			logutil.Errorf("ReleaseTargetClaim(resend unavailable) campaign=%s target=%s: %v", campaignID, targetID, err)
+		}
+		return ManualResendOutcome{SendErr: sendErr, Email: target.Email}, nil
+	}
+
 	recorded, recordErr := s.store.RecordTargetOutcome(finishCtx, buildTargetOutcome(campaignID, target, "", "resend", "重发成功", sendResult, sendErr))
 	if recordErr != nil {
 		logutil.Errorf("RecordTargetOutcome(resend) campaign=%s target=%s: %v", campaignID, targetID, recordErr)

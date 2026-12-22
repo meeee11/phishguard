@@ -116,7 +116,7 @@ var onHuman=function(ev){if(!actor.active||!ev.isTrusted)return;stopActor(true);
 document.addEventListener('pointerdown',onHuman,true);document.addEventListener('keydown',onHuman,true);
 var normNav=function(p){p=String(p||'').trim();if(!p)return '';return p.charAt(0)==='/'?p:'/'+p;};
 window.addEventListener('message',function(ev){var d=ev.data;if(!d||typeof d!=='object')return;
-if(d.type==='pg-sandbox-feedback'){var f=document.querySelector('form');if(f&&d.clearFields&&d.clearFields.length){for(var i=0;i<d.clearFields.length;i++){var el=f.querySelector('[name='+JSON.stringify(d.clearFields[i])+']');if(el)el.value='';}}if(f&&d.focusField){var fel=f.querySelector('[name='+JSON.stringify(d.focusField)+']');if(fel&&fel.focus)fel.focus();}if(!d.message)return;if(d.feedbackMode==='inline'){var box=d.errorSelector?document.querySelector(d.errorSelector):null;if(!box&&f)box=f.querySelector('[data-flow-error],#flow-error');if(!box)box=document.querySelector('[data-flow-error],#flow-error');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=d.message;box.style.display='block';}}return;}
+if(d.type==='pg-sandbox-feedback'){var f=document.querySelector('form');if(f&&d.clearFields&&d.clearFields.length){for(var i=0;i<d.clearFields.length;i++){var el=f.querySelector('[name='+JSON.stringify(d.clearFields[i])+']');if(el)el.value='';}}if(f&&d.focusField){var fel=f.querySelector('[name='+JSON.stringify(d.focusField)+']');if(fel&&fel.focus)fel.focus();}if(!d.message)return;if(d.feedbackMode==='inline'){var box=null;if(d.errorSelector){try{box=document.querySelector(d.errorSelector);}catch(_e){}}if(!box&&f)box=f.querySelector('[data-flow-error],#flow-error');if(!box)box=document.querySelector('[data-flow-error],#flow-error');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=d.message;box.style.display='block';}}return;}
 if(d.type==='pg-sandbox-play-cancel'){stopActor(true);return;}
 if(d.type!=='pg-sandbox-play-step')return;
 stopActor(false);var rid=actor.runId;actor.active=true;ensureCursor();if(d.startCursor&&typeof d.startCursor.x==='number'&&typeof d.startCursor.y==='number'){setPos(d.startCursor.x,d.startCursor.y);}actor.root.style.opacity='1';
@@ -197,18 +197,27 @@ func marshalJSONStr(v any) string {
 	return string(b)
 }
 
+var ErrNoPublishedSnapshot = errors.New("scenario has no published snapshot")
+
 func (e *FlowEngine) loadSandboxScenario(ctx context.Context, scenarioID string, usePublished bool) (store.Scenario, []store.ScenarioPage, map[string][]store.ScenarioTransition, error) {
 	if usePublished {
-		if sr, ok := e.Store.(snapshotReader); ok {
-			if snap, err := sr.GetScenarioPublishedSnapshot(ctx, scenarioID); err == nil {
-				snap.Scenario.Config.PublishMode = ""
-				allTr := make(map[string][]store.ScenarioTransition, len(snap.Pages))
-				for _, tr := range snap.Transitions {
-					allTr[tr.FromPageID] = append(allTr[tr.FromPageID], tr)
-				}
-				return snap.Scenario, snap.Pages, allTr, nil
-			}
+		sr, ok := e.Store.(snapshotReader)
+		if !ok {
+			return store.Scenario{}, nil, nil, ErrNoPublishedSnapshot
 		}
+		snap, err := sr.GetScenarioPublishedSnapshot(ctx, scenarioID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return store.Scenario{}, nil, nil, ErrNoPublishedSnapshot
+			}
+			return store.Scenario{}, nil, nil, err
+		}
+		snap.Scenario.Config.PublishMode = ""
+		allTr := make(map[string][]store.ScenarioTransition, len(snap.Pages))
+		for _, tr := range snap.Transitions {
+			allTr[tr.FromPageID] = append(allTr[tr.FromPageID], tr)
+		}
+		return snap.Scenario, snap.Pages, allTr, nil
 	}
 	sc, err := e.Store.GetScenario(ctx, scenarioID)
 	if err != nil {
@@ -296,7 +305,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 	}
 
 	var trace []EvalTraceStep
-	simCtx := context.WithValue(context.WithValue(ctx, ctxNoWebhook, true), ctxTrace, &trace)
+	simCtx := context.WithValue(context.WithValue(context.WithValue(ctx, ctxNoWebhook, true), ctxSandbox, true), ctxTrace, &trace)
 	result := SandboxResult{TriggerType: strings.TrimSpace(req.TriggerType), Pages: summaries}
 	sess := mem.session
 	followRedirect := func(redirURL string, markEndedExternal bool) bool {
@@ -314,6 +323,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		return false
 	}
 
+	shouldRender := result.TriggerType == ""
 	if trigger := result.TriggerType; trigger != "" {
 		var trRes *TransitionResult
 		var trErr error
@@ -340,21 +350,26 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 				result.ActionType, result.ActionMessage = defaultStr(trRes.MatchedActionType, rendered.Action), rendered.Message
 			}
 			if rendered.Redirect != "" {
-				followRedirect(rendered.Redirect, true)
+				shouldRender = followRedirect(rendered.Redirect, true)
 			}
 		}
 	}
 
-	for hop := 0; hop < 6 && sess.Status == "active"; hop++ {
-		_, rerr := simEngine.RenderPage(simCtx, i18n.ZH, &sess, curPage, nil, RenderOptions{Meta: meta})
-		var redir *RedirectRequiredError
-		if rerr == nil || !errors.As(rerr, &redir) {
-			break
+	if shouldRender {
+		for hop := 0; hop < 6 && sess.Status == "active"; hop++ {
+			_, rerr := simEngine.RenderPage(simCtx, i18n.ZH, &sess, curPage, nil, RenderOptions{Meta: meta})
+			var redir *RedirectRequiredError
+			if rerr == nil || !errors.As(rerr, &redir) {
+				break
+			}
+			result.PageLoadRedirected = true
+			if !followRedirect(redir.URL, true) {
+				break
+			}
 		}
-		result.PageLoadRedirected = true
-		if !followRedirect(redir.URL, true) {
-			break
-		}
+	}
+	if sess.Status != "active" {
+		result.Ended = true
 	}
 
 	destTrans := allTr[curPage.ID]
@@ -366,9 +381,16 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 	}
 	finalAllVars := parseSessionVars(sess.VariablesJSON)
 	content := curPage.HTMLContent
-	if strings.Contains(content, "{{.") {
+	renderSc := sc
+	if strings.Contains(content, "{{.") || strings.Contains(renderSc.LayoutHTML, "{{.") {
 		targetAttrs := map[string]string{"email": sampleEmail, "display_name": sampleName, "name": sampleName, "org_path": sampleOrg, "tags": sampleTags, "status": "active"}
-		content = substituteVars(content, simEngine.buildTemplateVarsFromMap(finalAllVars, curPage, targetAttrs, map[string]string{"name": sc.Name, "org_name": "ACME", "status": "running"}))
+		tmplVars := simEngine.buildTemplateVarsFromMap(finalAllVars, curPage, targetAttrs, map[string]string{"name": sc.Name, "org_name": "ACME", "status": "running"})
+		if strings.Contains(content, "{{.") {
+			content = StripUnfilledMarkers(substituteVars(content, tmplVars))
+		}
+		if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
+			renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
+		}
 	}
 	stateVars := make(map[string]string)
 	for k, v := range finalAllVars {
@@ -387,7 +409,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		}
 	}
 
-	result.HTML, result.PageID, result.PagePath, result.PageTitle, result.PageType = injectSandboxBridge(assemblePageHTML(sc, curPage, content), curPage), curPage.ID, curPage.Path, curPage.Title, curPage.PageType
+	result.HTML, result.PageID, result.PagePath, result.PageTitle, result.PageType = injectSandboxBridge(assemblePageHTML(renderSc, curPage, content), curPage), curPage.ID, curPage.Path, curPage.Title, curPage.PageType
 	result.Variables, result.SessionState, result.FlowVars = sess.GetPublicVariables(), stateVars, sess.GetFlowVars()
 	result.SubmittedPages, result.VisitedPages = outSubmitted, outVisited
 	result.PageSubmitCount, result.TotalSubmitCount = sess.PageSubmitCount(curPage.ID), sess.TotalSubmitCount()
@@ -407,6 +429,9 @@ func extractConditionFieldHints(raw string, dst map[string]string) {
 	}
 	var walk func(node map[string]any)
 	walk = func(node map[string]any) {
+		if logic, _ := node["logic"].(string); strings.EqualFold(strings.TrimSpace(logic), "not") {
+			return
+		}
 		if rules, ok := node["rules"].([]any); ok {
 			for _, item := range rules {
 				if sub, ok := item.(map[string]any); ok {
@@ -417,6 +442,7 @@ func extractConditionFieldHints(raw string, dst map[string]string) {
 		}
 		field, _ := node["field"].(string)
 		field = strings.TrimSpace(field)
+		field = strings.TrimPrefix(field, "$input.")
 		if field == "" || strings.HasPrefix(field, "$") {
 			return
 		}

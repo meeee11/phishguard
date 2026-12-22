@@ -56,7 +56,7 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format str
 			crud.WriteLookupError(w, r, lookup.err, "campaign.not_found", "campaign.query_failed")
 			return
 		}
-		if failInt(w, r, "report failed", err) {
+		if failMapped(w, r, err, "report failed") {
 			return
 		}
 		stamp, hdr := util.Now().Format("20060102"), w.Header()
@@ -88,7 +88,7 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format str
 			spec = reportSpec{campaignreport.FormatPDF, "application/pdf", "pdf"}
 		}
 		result, err := campaignreport.Build(r.Context(), data, spec.fmt)
-		if failInt(w, r, "report failed", err) {
+		if failMapped(w, r, err, "report failed") {
 			return
 		}
 		if result.GlyphGaps != "" {

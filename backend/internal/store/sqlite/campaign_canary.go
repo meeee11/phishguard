@@ -197,6 +197,12 @@ func (s *Store) ListCanaryEvents(ctx context.Context, campaignID string, limit i
 	return list, wrapErr("list canary events", err)
 }
 
+func (s *Store) ListCanarySessionHashes(ctx context.Context, campaignID string) ([]string, error) {
+	canaryLike := escapeLike(domaintracking.CanaryTargetIDPrefix) + "%"
+	hashes, err := queryStrings(ctx, s.reader(ctx), `SELECT page_token_hash FROM flow_sessions WHERE campaign_id = ? AND target_id LIKE ? ESCAPE '\'`, campaignID, canaryLike)
+	return hashes, wrapErr("list canary session hashes", err)
+}
+
 func (s *Store) ClearCanaryData(ctx context.Context, campaignID string) (int64, []string, error) {
 	var deleted int64
 	var hashes []string

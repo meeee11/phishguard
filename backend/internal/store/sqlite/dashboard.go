@@ -200,7 +200,7 @@ func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, top
 	ph := placeholders(len(campaignIDs))
 	cArgs := toAnySlice(campaignIDs)
 	evFrom, args := eventsSource("campaign_id, target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id IN (`+ph+`) AND scanner_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, cArgs)
+		`campaign_id IN (`+ph+`) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, cArgs)
 	args = append(args, cArgs...)
 	args = append(args, string(domaincampaign.DrillCountedTargetState))
 	q := `WITH per_target AS (

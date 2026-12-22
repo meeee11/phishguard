@@ -739,11 +739,81 @@ func validateImportedBundleScenario(bsc *bundleScenario) (domainflow.ScenarioCon
 	return scCfg, nil
 }
 
-func detectImportedContentType(raw []byte, fallback string) string {
+var (
+	textSafeExtMIME = map[string]string{
+		".css":         "text/css; charset=utf-8",
+		".js":          "application/javascript; charset=utf-8",
+		".mjs":         "application/javascript; charset=utf-8",
+		".json":        "application/json; charset=utf-8",
+		".svg":         "image/svg+xml",
+		".txt":         "text/plain; charset=utf-8",
+		".csv":         "text/csv; charset=utf-8",
+		".xml":         "application/xml; charset=utf-8",
+		".html":        "text/html; charset=utf-8",
+		".htm":         "text/html; charset=utf-8",
+		".webmanifest": "application/manifest+json",
+	}
+	zipSafeExtMIME = map[string]string{
+		".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		".odt":  "application/vnd.oasis.opendocument.text",
+		".ods":  "application/vnd.oasis.opendocument.spreadsheet",
+		".odp":  "application/vnd.oasis.opendocument.presentation",
+	}
+	binarySafeExtMIME = map[string]string{
+		".woff":  "font/woff",
+		".woff2": "font/woff2",
+		".ttf":   "font/ttf",
+		".otf":   "font/otf",
+		".eot":   "application/vnd.ms-fontobject",
+		".ico":   "image/x-icon",
+		".webp":  "image/webp",
+		".avif":  "image/avif",
+		".wasm":  "application/wasm",
+		".pdf":   "application/pdf",
+	}
+)
+
+func detectImportedContentType(raw []byte, filename, fallback string) string {
+	ext := strings.ToLower(path.Ext(strings.TrimSpace(filename)))
+	detected := ""
 	if len(raw) > 0 {
-		if detected := strings.TrimSpace(http.DetectContentType(raw)); detected != "" {
-			return detected
+		detected = strings.TrimSpace(http.DetectContentType(raw))
+	}
+	base, _, _ := strings.Cut(detected, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	switch base {
+	case "", "text/plain", "text/xml", "application/xml":
+		if ct, ok := textSafeExtMIME[ext]; ok {
+			return ct
 		}
+		if base == "" {
+			if ct, ok := binarySafeExtMIME[ext]; ok {
+				return ct
+			}
+			if ct, ok := zipSafeExtMIME[ext]; ok {
+				return ct
+			}
+		}
+	case "text/html":
+		if ext == ".svg" {
+			return "image/svg+xml"
+		}
+	case "application/zip":
+		if ct, ok := zipSafeExtMIME[ext]; ok {
+			return ct
+		}
+	case "application/octet-stream":
+		if ct, ok := binarySafeExtMIME[ext]; ok {
+			return ct
+		}
+		if ct, ok := textSafeExtMIME[ext]; ok {
+			return ct
+		}
+	}
+	if detected != "" {
+		return detected
 	}
 	return fallback
 }
@@ -1069,7 +1139,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		stagedAtts = append(stagedAtts, stagedAttachment{
 			entry:       ae,
 			storageName: storageName,
-			contentType: detectImportedContentType(raw, "application/octet-stream"),
+			contentType: detectImportedContentType(raw, ae.Name, "application/octet-stream"),
 			size:        int64(len(raw)),
 			sha:         hex.EncodeToString(sum[:]),
 		})
@@ -1108,8 +1178,12 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		}
 		writtenFiles = append(writtenFiles, dstPath)
 		sum := sha256.Sum256(raw)
+		assetFilename := ae.Name
+		if assetFilename == "" {
+			assetFilename = ae.FilePath
+		}
 		stagedAssets = append(stagedAssets, stagedSiteAsset{
-			entry: ae, storageName: storageName, contentType: detectImportedContentType(raw, "application/octet-stream"),
+			entry: ae, storageName: storageName, contentType: detectImportedContentType(raw, assetFilename, "application/octet-stream"),
 			size: int64(len(raw)), sha: hex.EncodeToString(sum[:]),
 		})
 	}

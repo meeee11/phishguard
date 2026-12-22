@@ -16,6 +16,7 @@ import {
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { downloadCsv } from '@/lib/csv';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDateInput, formatDateTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -130,7 +131,7 @@ export function AuditPage() {
   const auditQuery = useQuery({ queryKey: queryKeys.auditLogs.list(auditPage, auditPageSize, filter), queryFn: () => listAuditLogs(auditPage, auditPageSize, filter), enabled: tab === 'audit', placeholderData: p => p });
   const facetsQuery = useQuery({ queryKey: queryKeys.auditLogs.facets(facetsFilter), queryFn: () => getAuditLogFacets(facetsFilter), enabled: tab === 'audit', placeholderData: p => p });
   const dropsQuery = useQuery({ queryKey: queryKeys.dropEvents.list(dropPage, dropPageSize, dropCampaignId, dropKind), queryFn: () => listDropEvents(dropPage, dropPageSize, dropCampaignId, dropKind), enabled: tab === 'drops', placeholderData: p => p });
-  const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.dropFilter, queryFn: () => listCampaigns(1, 100), enabled: tab === 'drops' });
+  const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.dropFilter, queryFn: () => fetchAllPages((page, pageSize) => listCampaigns(page, pageSize)), enabled: tab === 'drops' });
 
   const dropCounts = dropsQuery.data?.counts ?? {};
   const auditRows = auditQuery.data?.data ?? EMPTY_AUDIT;
@@ -371,7 +372,7 @@ export function AuditPage() {
           toolbar={
             <>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Select size="sm" value={dropCampaignId} onValueChange={v => { setDropCampaignId(v); setDropPage(1); }} allowEmpty emptyLabel={t('audit.drops.allCampaigns')} className="w-48" options={(campaignsQuery.data?.data ?? []).map(c => ({ value: c.id, label: c.name }))} />
+                <Select size="sm" value={dropCampaignId} onValueChange={v => { setDropCampaignId(v); setDropPage(1); }} allowEmpty emptyLabel={t('audit.drops.allCampaigns')} className="w-48" options={(campaignsQuery.data ?? []).map(c => ({ value: c.id, label: c.name }))} />
                 <div className="max-w-full overflow-x-auto">
                   <Segmented<string>
                     size="sm"

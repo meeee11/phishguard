@@ -139,7 +139,7 @@
   "report.fact_scope": "目标范围",
   "report.fact_site": "落地页",
   "report.fact_template": "邮件模板",
-  "report.finding_dept_body": "%s 的点击率最高：%d 人中 %d 人点击（%s），约为本次演练平均水平的 %.1f 倍。",
+  "report.finding_dept_body": "%s 的点击率最高：%d 人点击（共 %d 人，点击率 %s），约为本次演练平均水平的 %.1f 倍。",
   "report.finding_dept_title": "风险集中在单一部门",
   "report.finding_download_body": "%d 人在落地页下载了托管文件（占投递人数 %s），在真实攻击中此类行为极易直接导致终端失陷。",
   "report.finding_download_title": "有目标下载了诱饵文件",

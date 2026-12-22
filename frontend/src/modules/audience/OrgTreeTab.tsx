@@ -68,7 +68,7 @@ const OrgTreeRow = memo(function OrgTreeRow({
       <div className="flex shrink-0 items-center gap-1">
         <span className="mr-2 text-xs text-ink-muted tnum">{t('campaign.wizard.memberCount', { count: unit.member_count })}</span>
         <IconBtn label={t('audience.org.addChild')} onClick={() => onCreateUnit(unit)}><Plus className="h-3.5 w-3.5" /></IconBtn>
-        <IconBtn label={t('audience.org.moveAction')} onClick={() => onMoveUnit(unit)}><FolderInput className="h-3.5 w-3.5" /></IconBtn>
+        {!isCompany && <IconBtn label={t('audience.org.moveAction')} onClick={() => onMoveUnit(unit)}><FolderInput className="h-3.5 w-3.5" /></IconBtn>}
         <IconBtn label={t('common.edit')} onClick={() => onEditUnit(unit)}><Pencil className="h-3.5 w-3.5" /></IconBtn>
         <IconBtn label={t('common.delete')} onClick={() => onDeleteUnit(unit)}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconBtn>
       </div>
@@ -327,17 +327,19 @@ export function MoveOrgUnitModal({
     [orderedUnits, movingUnit],
   );
 
+  const allowRootMove = movingUnit?.kind === 'company';
+
   return (
     <Modal
       open={movingUnit !== null} dirty={Boolean(movingUnit && targetParentId !== (movingUnit.parent_id || '')) && !moveUnitMutation.isPending}
       onOpenChange={open => { if (!open) onClose(); }}
       title={t('audience.org.moveTitle')} description={movingUnit ? t('audience.org.moveDesc', { name: movingUnit.name }) : undefined}
-      footer={<ModalFooter confirmLoading={moveUnitMutation.isPending} confirmDisabled={!movingUnit || targetParentId === (movingUnit.parent_id || '')} onConfirm={() => moveUnitMutation.mutate()} />}
+      footer={<ModalFooter confirmLoading={moveUnitMutation.isPending} confirmDisabled={!movingUnit || targetParentId === (movingUnit.parent_id || '') || (!allowRootMove && !targetParentId)} onConfirm={() => moveUnitMutation.mutate()} />}
     >
       <Field label={t('audience.org.moveParentLabel')} error={moveErrs.errors.parent_id}>
         <Combobox
           value={targetParentId} onValueChange={v => { setTargetParentId(v); moveErrs.clearField('parent_id'); }}
-          allowEmpty emptyLabel={t('audience.org.moveToRoot')} searchPlaceholder={t('audience.people.searchOrg')} options={moveOptions}
+          allowEmpty={allowRootMove} emptyLabel={t('audience.org.moveToRoot')} searchPlaceholder={t('audience.people.searchOrg')} options={moveOptions}
         />
       </Field>
     </Modal>

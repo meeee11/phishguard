@@ -129,6 +129,16 @@ func (k *DrillKit) Normalize() {
 	if k.HasScenario {
 		k.PageCount = len(k.Scenario.Pages)
 	}
+	if k.Scenario != nil {
+		if k.Scenario.Pages == nil {
+			k.Scenario.Pages = []ScenarioPageSnapshot{}
+		}
+		for i := range k.Scenario.Pages {
+			if k.Scenario.Pages[i].Transitions == nil {
+				k.Scenario.Pages[i].Transitions = []ScenarioTransitionSnapshot{}
+			}
+		}
+	}
 	switch {
 	case k.HasEmail && k.HasScenario:
 		k.Kind = KindBundle

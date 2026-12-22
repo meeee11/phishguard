@@ -53,17 +53,20 @@ func mustAsOf(r *http.Request) int64 {
 		return 0
 	}
 	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
-		crud.ReqVal(n > 0, "org.as_of_invalid")
+		_, ok := doctime.FromMillis(n)
+		crud.ReqVal(ok, "org.as_of_invalid")
 		return n
 	}
 	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
 		ms := t.UnixMilli()
-		crud.ReqVal(ms > 0, "org.as_of_invalid")
+		_, ok := doctime.FromMillis(ms)
+		crud.ReqVal(ok, "org.as_of_invalid")
 		return ms
 	}
 	if t, err := time.ParseInLocation("2006-01-02", raw, util.Location()); err == nil {
 		ms := t.Add(24*time.Hour - time.Millisecond).UnixMilli()
-		crud.ReqVal(ms > 0, "org.as_of_invalid")
+		_, ok := doctime.FromMillis(ms)
+		crud.ReqVal(ok, "org.as_of_invalid")
 		return ms
 	}
 	crud.ReqVal(false, "org.as_of_invalid")
@@ -72,11 +75,26 @@ func mustAsOf(r *http.Request) int64 {
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		units, err := h.store.ListUnits(r.Context())
+		asOf := mustAsOf(r)
+		var (
+			units []store.OrgUnit
+			err   error
+		)
+		if asOf > 0 {
+			if lister, ok := h.store.(interface {
+				ListUnitsAt(context.Context, int64) ([]store.OrgUnit, error)
+			}); ok {
+				units, err = lister.ListUnitsAt(r.Context(), asOf)
+			} else {
+				units, err = h.store.ListUnits(r.Context())
+			}
+		} else {
+			units, err = h.store.ListUnits(r.Context())
+		}
 		crud.CheckInt(err, "query failed")
 		payload := dto.OrgUnitListResponse{Units: dto.OrgUnitResponsesFromStore(units)}
 		if shared.BoolParam(r, "stats", false) {
-			stats, err := h.store.GetOrgStats(r.Context(), util.Now().Format("2006-01"), mustAsOf(r))
+			stats, err := h.store.GetOrgStats(r.Context(), util.Now().Format("2006-01"), asOf)
 			crud.CheckInt(err, "stats failed")
 			payload.Stats = &stats
 		}
@@ -194,10 +212,14 @@ func (h *Handler) AssignMembership(w http.ResponseWriter, r *http.Request) {
 		}
 		m := store.Membership{PersonID: req.PersonID, OrgUnitID: orgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual", IsPrimary: req.IsPrimary}
 		if req.ValidFrom != nil {
-			m.ValidFrom = doctime.New(time.UnixMilli(*req.ValidFrom))
+			vf, ok := doctime.FromMillis(*req.ValidFrom)
+			crud.ReqVal(ok, "org.membership_window_invalid")
+			m.ValidFrom = vf
 		}
 		if req.ValidTo != nil {
-			m.ValidTo = doctime.New(time.UnixMilli(*req.ValidTo))
+			vt, ok := doctime.FromMillis(*req.ValidTo)
+			crud.ReqVal(ok, "org.membership_window_invalid")
+			m.ValidTo = vt
 		}
 		created, err := h.store.AssignMembership(r.Context(), m)
 		checkOrg(err, "org.assign_failed")
@@ -237,10 +259,19 @@ func (h *Handler) BatchEndMemberships(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RiskTrend(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id, includeDesc := r.PathValue("id"), shared.BoolParam(r, "include_descendants", true)
+		limit := 0
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = min(n, 100)
+			}
+		}
 		unit := mustOrg(h.store.GetUnit(r.Context(), id))
 		points := mustOrg(h.store.GetOrgUnitRiskTrend(r.Context(), id, includeDesc))
 		if points == nil {
 			points = []store.OrgRiskTrendPoint{}
+		}
+		if limit > 0 && len(points) > limit {
+			points = points[len(points)-limit:]
 		}
 		response.WriteJSON(w, http.StatusOK, map[string]any{"org_unit_id": unit.ID, "org_unit_name": unit.Name, "include_descendants": includeDesc, "points": points})
 	})

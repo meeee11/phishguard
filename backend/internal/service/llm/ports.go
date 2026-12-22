@@ -320,7 +320,14 @@ func (p *OpenAIProvider) ChatCompletionStream(ctx context.Context, req ChatReque
 			return false
 		}
 		var raw oaiEnvelope
-		if json.Unmarshal([]byte(payload), &raw) != nil || len(raw.Choices) == 0 {
+		if json.Unmarshal([]byte(payload), &raw) != nil {
+			return true
+		}
+		if raw.Error.Message != "" {
+			emit(StreamChunk{Err: raw.Error.Message})
+			return false
+		}
+		if len(raw.Choices) == 0 {
 			return true
 		}
 		c := StreamChunk{Content: raw.Choices[0].Delta.Content}

@@ -181,9 +181,13 @@ type RestartFn func(newExePath string)
 type BinaryProbeFn func(ctx context.Context, binPath string) (string, error)
 
 type stagedEntry struct {
-	summary    StagedSummary
-	stagedPath string
-	expiresAt  time.Time
+	summary        StagedSummary
+	stagedPath     string
+	expiresAt      time.Time
+	keyGen         uint64
+	pubKey         ed25519.PublicKey
+	expectedSize   int64
+	expectedSHA256 string
 }
 
 type Service struct {
@@ -193,6 +197,7 @@ type Service struct {
 	exePathOverride  string
 	currentVersionFn func() version.Info
 	settingPubKey    string
+	keyGen           uint64
 	manifestURL      string
 	runtimeProbe     RuntimeProbeFn
 	backupDB         BackupDBFn
@@ -210,7 +215,6 @@ func NewService(dataDir string) *Service {
 		dataDir:          strings.TrimSpace(dataDir),
 		startedAt:        time.Now().UTC(),
 		currentVersionFn: version.Get,
-		binaryProbe:      defaultBinaryProbe,
 		httpClient:       client,
 	}
 }
@@ -274,7 +278,11 @@ func (s *Service) setHTTPClient(c *http.Client) {
 func (s *Service) Configure(settingPubKey, manifestURL string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.settingPubKey = strings.TrimSpace(settingPubKey)
+	trimmedKey := strings.TrimSpace(settingPubKey)
+	if trimmedKey != s.settingPubKey {
+		s.keyGen++
+	}
+	s.settingPubKey = trimmedKey
 	s.manifestURL = strings.TrimSpace(manifestURL)
 }
 
@@ -493,6 +501,8 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		s.mu.Unlock()
 		return StagedSummary{}, newErr(ErrCodePubKeyNotConfigured, "configure a trusted Ed25519 public key before staging offline updates")
 	}
+	pkCopy := append(ed25519.PublicKey(nil), pk...)
+	keyGen := s.keyGen
 	exePath, canUpdate, reason := s.selfUpdateCapabilityLocked()
 	if !canUpdate {
 		s.mu.Unlock()
@@ -640,10 +650,24 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		_ = os.Remove(stagedBinPath)
 		return StagedSummary{}, newErr(ErrCodeBusy, "an update is currently being applied")
 	}
+	curPK, _, _, _ := s.resolvePublicKeyLocked()
+	if s.keyGen != keyGen || len(curPK) == 0 || !bytes.Equal(curPK, pkCopy) {
+		s.mu.Unlock()
+		_ = os.Remove(stagedBinPath)
+		return StagedSummary{}, newErr(ErrCodeInvalidSignature, "trusted public key changed during staging; please re-upload the update package")
+	}
 	if s.staged != nil {
 		_ = os.Remove(s.staged.stagedPath)
 	}
-	s.staged = &stagedEntry{summary: summary, stagedPath: stagedBinPath, expiresAt: exp}
+	s.staged = &stagedEntry{
+		summary:        summary,
+		stagedPath:     stagedBinPath,
+		expiresAt:      exp,
+		keyGen:         keyGen,
+		pubKey:         pkCopy,
+		expectedSize:   manifest.BinarySize,
+		expectedSHA256: strings.ToLower(strings.TrimSpace(manifest.BinarySHA256)),
+	}
 	s.mu.Unlock()
 
 	return summary, nil
@@ -669,6 +693,13 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 	if s.staged == nil || s.staged.summary.StageID != strings.TrimSpace(stageID) {
 		s.mu.Unlock()
 		return ApplyResult{}, newErr(ErrCodeStageNotFound, "staged update not found or expired; please re-upload the package")
+	}
+	curPK, _, _, _ := s.resolvePublicKeyLocked()
+	if s.keyGen != s.staged.keyGen || len(curPK) == 0 || !bytes.Equal(curPK, s.staged.pubKey) {
+		_ = os.Remove(s.staged.stagedPath)
+		s.staged = nil
+		s.mu.Unlock()
+		return ApplyResult{}, newErr(ErrCodeInvalidSignature, "trusted public key changed since staging; please re-upload the update package")
 	}
 	exePath, canUpdate, reason := s.selfUpdateCapabilityLocked()
 	if !canUpdate {
@@ -701,6 +732,17 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 		}
 	}()
 
+	// Re-verify staged binary size and SHA-256 on disk immediately before probing.
+	if err := verifyStagedFileIntegrity(entry.stagedPath, entry.expectedSize, entry.expectedSHA256); err != nil {
+		s.mu.Lock()
+		if s.staged == entry {
+			_ = os.Remove(entry.stagedPath)
+			s.staged = nil
+		}
+		s.mu.Unlock()
+		return ApplyResult{}, err
+	}
+
 	// Execute binary self-check only during Apply (after password re-authentication).
 	probeCtx, probeCancel := context.WithTimeout(ctx, probeTimeout)
 	defer probeCancel()
@@ -728,6 +770,17 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 		}
 		backupFile = backupName
 		rotateBackups(backupDir, maxBackupKeep)
+	}
+
+	// Re-verify integrity immediately before atomic executable replacement to close TOCTOU gaps.
+	if err := verifyStagedFileIntegrity(entry.stagedPath, entry.expectedSize, entry.expectedSHA256); err != nil {
+		s.mu.Lock()
+		if s.staged == entry {
+			_ = os.Remove(entry.stagedPath)
+			s.staged = nil
+		}
+		s.mu.Unlock()
+		return ApplyResult{}, err
 	}
 
 	if err := replaceBinaryAtomic(entry.stagedPath, exePath); err != nil {
@@ -1318,6 +1371,34 @@ func rotateBackups(dir string, keep int) {
 	for i := keep; i < len(list); i++ {
 		_ = os.Remove(filepath.Join(dir, list[i].name))
 	}
+}
+
+func verifyStagedFileIntegrity(path string, expectedSize int64, expectedSHA256 string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return newErr(ErrCodeChecksumMismatch, "open staged binary for verification: %v", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return newErr(ErrCodeChecksumMismatch, "stat staged binary: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		return newErr(ErrCodeChecksumMismatch, "staged binary is not a regular file")
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, expectedSize+1))
+	if err != nil {
+		return newErr(ErrCodeChecksumMismatch, "read staged binary: %v", err)
+	}
+	if n != expectedSize || info.Size() != expectedSize {
+		return newErr(ErrCodeChecksumMismatch, "staged binary size mismatch: got %d, want %d", n, expectedSize)
+	}
+	gotHash := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(gotHash, expectedSHA256) {
+		return newErr(ErrCodeChecksumMismatch, "staged binary SHA-256 mismatch")
+	}
+	return nil
 }
 
 func (s *Service) lastUpdatePathLocked() string {

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/mail"
 	"strings"
-	"time"
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
@@ -52,6 +52,7 @@ var (
 		{Target: store.ErrNoAddress, Make: apperr.NewValidationKey, Key: "person.address_required"},
 		{Target: store.ErrInvalidAddress, Make: apperr.NewValidationKey, Key: "validator.email"},
 		{Target: store.ErrMembershipExists, Make: apperr.NewValidationKey, Key: "org.membership_exists"},
+		{Target: store.ErrMembershipEnded, Make: apperr.NewValidationKey, Key: "org.membership_ended"},
 		{Target: store.ErrMembershipOverlap, Make: apperr.NewConflictKey, Key: "org.membership_overlap"},
 		{Target: store.ErrMembershipWindowInvalid, Make: apperr.NewValidationKey, Key: "org.membership_window_invalid"},
 		{Target: store.ErrRosterNameAmbiguous, Make: apperr.NewConflictKey, Key: "roster.name_ambiguous"},
@@ -108,9 +109,24 @@ func (h *Handler) ResolveAddresses(w http.ResponseWriter, r *http.Request) {
 		}
 		people, err := h.store.ListPersonsByAddresses(r.Context(), req.Addresses)
 		crud.CheckInt(err, "resolve addresses failed")
+		wanted := make(map[string]struct{}, len(req.Addresses))
+		for _, raw := range req.Addresses {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
+			}
+			norm := strings.ToLower(trimmed)
+			if parsed, perr := mail.ParseAddress(trimmed); perr == nil && strings.TrimSpace(parsed.Address) != "" {
+				norm = strings.ToLower(strings.TrimSpace(parsed.Address))
+			}
+			wanted[norm] = struct{}{}
+		}
 		matches := make([]dto.PersonResolveMatch, 0, len(people))
 		for _, p := range people {
 			for _, a := range p.Addresses {
+				if _, ok := wanted[strings.ToLower(strings.TrimSpace(a.Address))]; !ok {
+					continue
+				}
 				matches = append(matches, dto.PersonResolveMatch{Address: a.Address, PersonID: p.ID, DisplayName: p.DisplayName, IsPrimary: a.IsPrimary})
 			}
 		}
@@ -276,7 +292,7 @@ func (h *Handler) importOneByOne(txc context.Context, req dto.ImportPeopleReques
 			verifiedUnits[orgUnitID] = struct{}{}
 		}
 		rows = append(rows, store.PersonImportRow{
-			DisplayName: p.DisplayName, Addresses: p.ResolvedAddresses(), Status: p.Status,
+			DisplayName: p.DisplayName, Addresses: p.ResolvedImportAddresses(), Status: p.Status,
 			Notes: p.Notes, OrgUnitID: orgUnitID, Title: p.Title, Tags: strings.Join(p.Tags, ","),
 		})
 	}
@@ -454,10 +470,14 @@ func (h *Handler) AssignMembership(w http.ResponseWriter, r *http.Request) {
 			PersonID: id, OrgUnitID: req.OrgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual", IsPrimary: req.IsPrimary,
 		}
 		if req.ValidFrom != nil {
-			m.ValidFrom = doctime.New(time.UnixMilli(*req.ValidFrom))
+			vf, ok := doctime.FromMillis(*req.ValidFrom)
+			crud.ReqVal(ok, "org.membership_window_invalid")
+			m.ValidFrom = vf
 		}
 		if req.ValidTo != nil {
-			m.ValidTo = doctime.New(time.UnixMilli(*req.ValidTo))
+			vt, ok := doctime.FromMillis(*req.ValidTo)
+			crud.ReqVal(ok, "org.membership_window_invalid")
+			m.ValidTo = vt
 		}
 		created, err := h.store.AssignMembership(r.Context(), m)
 		checkPerson(err, "person.place_failed")

@@ -27,8 +27,8 @@ type Config struct {
 var adminPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._~-]{1,64}$`)
 
 func ValidateAdminPath(path string) error {
-	if path == "/" {
-		return fmt.Errorf("config admin_path is %q: prefix needs at least one character after slash (e.g. /manage-x9f2)", path)
+	if path == "/" || path == "/." || path == "/.." {
+		return fmt.Errorf("config admin_path is %q: prefix must be a concrete non-dot segment (e.g. /manage-x9f2)", path)
 	}
 	if !adminPathPattern.MatchString(path) {
 		return fmt.Errorf("config admin_path %q is not usable: it must match %s", path, adminPathPattern)

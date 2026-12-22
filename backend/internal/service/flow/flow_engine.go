@@ -41,7 +41,7 @@ const (
 	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
 	pageLoadChainKey                                                       = "_page_load_chain"
 	cacheScenario, cachePublished, cacheTransitions, cacheEntryPage uint8  = 0, 1, 2, 3
-	ctxTrace, ctxNoWebhook, ctxPageLoadChain, ctxFlowReqMeta        ctxKey = 0, 1, 2, 3
+	ctxTrace, ctxNoWebhook, ctxPageLoadChain, ctxFlowReqMeta, ctxSandbox, ctxEmailBlocked ctxKey = 0, 1, 2, 3, 4, 5
 )
 
 type ctxKey uint8
@@ -147,9 +147,9 @@ func (r *TransitionResult) Render(lang i18n.Language) Rendering {
 }
 
 type SubmitMeta struct {
-	IP, UserAgent, Referer, AcceptLanguage, FormID, ButtonAction, DeviceTypeOverride string
-	PasswordFields                                                                   []string
-	ScannerSuspected, InvalidTokenSuspected                                          int
+	IP, UserAgent, Referer, AcceptLanguage, FormID, ButtonAction, DeviceTypeOverride, MountPrefix string
+	PasswordFields                                                                                []string
+	ScannerSuspected, InvalidTokenSuspected                                                       int
 }
 
 type AccessDeniedError struct{ RedirectPath string }
@@ -165,7 +165,8 @@ func (e *RedirectRequiredError) Error() string { return "redirect required: " + 
 type sessionCacheShard struct {
 	mu       sync.RWMutex
 	sessions map[string]sessionEntry
-	_        [24]byte
+	epoch    atomic.Uint64
+	_        [16]byte
 }
 
 type sessionEntry struct {
@@ -245,11 +246,26 @@ func (c *sessionCache) getState(tokenHash string) (*store.FlowSession, bool, boo
 	return &cp, false, true
 }
 
+func (c *sessionCache) shardEpoch(tokenHash string) uint64 {
+	return c.shards[sessionShardIndex(tokenHash)].epoch.Load()
+}
+
 func (c *sessionCache) putEntry(tokenHash string, entry sessionEntry, forceEvict bool) {
+	c.putEntryMode(tokenHash, entry, forceEvict, 0, false, false)
+}
+
+func (c *sessionCache) putEntryIfEpoch(tokenHash string, entry sessionEntry, forceEvict bool, expectedEpoch uint64) {
+	c.putEntryMode(tokenHash, entry, forceEvict, expectedEpoch, true, false)
+}
+
+func (c *sessionCache) putEntryMode(tokenHash string, entry sessionEntry, forceEvict bool, expectedEpoch uint64, checkEpoch, bumpEpoch bool) {
 	now := time.Now()
 	sh := &c.shards[sessionShardIndex(tokenHash)]
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
+	if checkEpoch && sh.epoch.Load() != expectedEpoch {
+		return
+	}
 	if sh.sessions == nil {
 		sh.sessions = make(map[string]sessionEntry, 16)
 	}
@@ -272,18 +288,22 @@ func (c *sessionCache) putEntry(tokenHash string, entry sessionEntry, forceEvict
 		}
 	}
 	sh.sessions[tokenHash] = entry
+	if bumpEpoch {
+		sh.epoch.Add(1)
+	}
 }
 
 func (c *sessionCache) Set(tokenHash string, fs *store.FlowSession) {
 	if fs != nil {
 		cp := *fs
-		c.putEntry(tokenHash, sessionEntry{session: &cp, expiresAt: time.Now().Add(c.ttl)}, true)
+		c.putEntryMode(tokenHash, sessionEntry{session: &cp, expiresAt: time.Now().Add(c.ttl)}, true, 0, false, true)
 	}
 }
 
 func (c *sessionCache) Delete(tokenHash string) {
 	sh := &c.shards[sessionShardIndex(tokenHash)]
 	sh.mu.Lock()
+	sh.epoch.Add(1)
 	delete(sh.sessions, tokenHash)
 	sh.mu.Unlock()
 }
@@ -741,11 +761,13 @@ func (e *FlowEngine) GetSession(ctx context.Context, publicToken string) (*store
 	if hit && notFound {
 		return nil, store.ErrNotFound
 	}
+	var epoch uint64
 	if !hit {
+		epoch = e.Cache.shardEpoch(tokenHash)
 		loaded, err := e.Store.GetFlowSessionByToken(ctx, tokenHash)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				e.Cache.putEntry(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false)
+				e.Cache.putEntryIfEpoch(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false, epoch)
 			}
 			return nil, err
 		}
@@ -755,7 +777,8 @@ func (e *FlowEngine) GetSession(ctx context.Context, publicToken string) (*store
 		return nil, ErrSessionInactive
 	}
 	if !hit {
-		e.Cache.Set(tokenHash, fs)
+		cp := *fs
+		e.Cache.putEntryIfEpoch(tokenHash, sessionEntry{session: &cp, expiresAt: time.Now().Add(e.Cache.ttl)}, true, epoch)
 	}
 	return fs, nil
 }
@@ -786,6 +809,7 @@ func (e *FlowEngine) CachedSessionByHash(ctx context.Context, tokenHash string) 
 	if e == nil || tokenHash == "" {
 		return store.FlowSession{}, store.ErrNotFound
 	}
+	var epoch uint64
 	if e.Cache != nil {
 		if fs, notFound, hit := e.Cache.getState(tokenHash); hit {
 			if notFound || fs == nil {
@@ -793,16 +817,18 @@ func (e *FlowEngine) CachedSessionByHash(ctx context.Context, tokenHash string) 
 			}
 			return *fs, nil
 		}
+		epoch = e.Cache.shardEpoch(tokenHash)
 	}
 	loaded, err := e.Store.GetFlowSessionByToken(ctx, tokenHash)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) && e.Cache != nil {
-			e.Cache.putEntry(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false)
+			e.Cache.putEntryIfEpoch(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false, epoch)
 		}
 		return store.FlowSession{}, err
 	}
 	if e.Cache != nil {
-		e.Cache.Set(tokenHash, &loaded)
+		cp := loaded
+		e.Cache.putEntryIfEpoch(tokenHash, sessionEntry{session: &cp, expiresAt: time.Now().Add(e.Cache.ttl)}, true, epoch)
 	}
 	return loaded, nil
 }
@@ -827,11 +853,24 @@ func (e *FlowEngine) withActiveSession(ctx context.Context, session *store.FlowS
 func (e *FlowEngine) persistSession(ctx context.Context, session *store.FlowSession) error {
 	updated, err := e.Store.UpdateFlowSession(ctx, *session)
 	if err != nil {
+		if e.Cache != nil && session != nil && session.PageTokenHash != "" {
+			e.Cache.Delete(session.PageTokenHash)
+		}
 		return err
 	}
 	*session = updated
 	e.Cache.Set(session.PageTokenHash, session)
 	return nil
+}
+
+func (e *FlowEngine) applyEmailBlockContext(ctx context.Context, session *store.FlowSession, channel, detail string) (context.Context, bool) {
+	if e == nil || e.emailBlocker == nil || session == nil || session.CampaignID == "" || session.TargetID == "" || domaintracking.IsCanaryTargetID(session.TargetID) {
+		return ctx, false
+	}
+	if blocked, _ := e.drops.EmailBlocked(ctx, e.emailBlocker, session.CampaignID, session.TargetID, channel, detail); blocked {
+		return context.WithValue(context.WithValue(ctx, ctxNoWebhook, true), ctxEmailBlocked, true), true
+	}
+	return ctx, false
 }
 
 func (e *FlowEngine) recordDrop(ctx context.Context, session *store.FlowSession, kind, channel, detail string) {
@@ -868,6 +907,8 @@ func addTraceStep(ctx context.Context, step EvalTraceStep) {
 }
 
 func webhookSuppressed(ctx context.Context) bool { v, _ := ctx.Value(ctxNoWebhook).(bool); return v }
+func sandboxMode(ctx context.Context) bool       { v, _ := ctx.Value(ctxSandbox).(bool); return v }
+func emailBlockedMode(ctx context.Context) bool  { v, _ := ctx.Value(ctxEmailBlocked).(bool); return v }
 
 // ── Page Rendering ──
 
@@ -900,6 +941,7 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 		if domaintracking.IsCanaryTargetID(session.TargetID) {
 			ctx = context.WithValue(ctx, ctxNoWebhook, true)
 		}
+		ctx, _ = e.applyEmailBlockContext(ctx, session, "flow", "邮箱在黑名单中，页面加载动作不入库")
 		ctx = context.WithValue(ctx, ctxFlowReqMeta, renderOpts.Meta)
 		chain := pageLoadChainFromVars(sessionVars)
 		curCanon := canonicalClickPath(page.Path)
@@ -1090,7 +1132,11 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 		}
 		content = StripUnfilledMarkers(content)
 	}
-	rendered := finalizePageHTML(sc, page, content, scriptOptions{
+	renderSc := sc
+	if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
+		renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, nil)
+	}
+	rendered := finalizePageHTML(renderSc, page, content, scriptOptions{
 		Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 		AutoTimerSilent: autoSilent, RedactPasswords: domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords,
@@ -1121,21 +1167,54 @@ func insertBeforeFirstHeadClose(doc, snippet string) string {
 	if idx := indexASCIIFold(doc, "</head>"); idx >= 0 {
 		return doc[:idx] + snippet + doc[idx:]
 	}
-	return doc
+	if idx := indexASCIIFold(doc, "<body"); idx >= 0 {
+		return doc[:idx] + snippet + doc[idx:]
+	}
+	return snippet + doc
 }
 
 func substituteLayoutVars(layout string, vars map[string]string) string {
-	// Substitute template vars in LayoutHTML while preserving {{.content}} and {{.page.Title}} placeholders.
+	// Single-pass substitution in LayoutHTML preserving {{.content}} and {{.page.Title}}
+	// without sentinel collisions against user-supplied variable values.
 	if !strings.Contains(layout, "{{.") {
 		return layout
 	}
-	const contentSentinel = "\x00PG_CONTENT\x00"
-	const titleSentinel = "\x00PG_TITLE\x00"
-	protected := strings.ReplaceAll(layout, "{{.content}}", contentSentinel)
-	protected = strings.ReplaceAll(protected, "{{.page.Title}}", titleSentinel)
-	protected = StripUnfilledMarkers(substituteVars(protected, vars))
-	protected = strings.ReplaceAll(protected, titleSentinel, "{{.page.Title}}")
-	return strings.ReplaceAll(protected, contentSentinel, "{{.content}}")
+	var sb strings.Builder
+	sb.Grow(len(layout) + 64)
+	pos := 0
+	for pos < len(layout) {
+		rel := strings.Index(layout[pos:], "{{.")
+		if rel < 0 {
+			sb.WriteString(layout[pos:])
+			return sb.String()
+		}
+		start, afterOpen := pos+rel, pos+rel+3
+		relClose := strings.Index(layout[afterOpen:], "}}")
+		if relClose < 0 {
+			sb.WriteString(layout[pos:])
+			return sb.String()
+		}
+		closeIdx := afterOpen + relClose
+		if inner := strings.Index(layout[afterOpen:closeIdx], "{{."); inner >= 0 {
+			sb.WriteString(layout[pos : afterOpen+inner])
+			pos = afterOpen + inner
+			continue
+		}
+		sb.WriteString(layout[pos:start])
+		key := layout[afterOpen:closeIdx]
+		switch key {
+		case "content", "page.Title":
+			sb.WriteString(layout[start : closeIdx+2])
+		default:
+			if val, ok := vars[key]; ok {
+				sb.WriteString(html.EscapeString(val))
+			} else if !unfilledVarMarker.MatchString(layout[start : closeIdx+2]) {
+				sb.WriteString(layout[start : closeIdx+2])
+			}
+		}
+		pos = closeIdx + 2
+	}
+	return sb.String()
 }
 
 var styleCloseRe = regexp.MustCompile(`(?i)</style`)
@@ -1207,7 +1286,7 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, lang i18n.Language, sess
 		}
 		pageCfg := domainflow.ParsePageConfig(page.ConfigJSON)
 		submitPolicy, prevAttempts, maxSubmits := pageCfg.EffectiveSubmitPolicy(), session.PageSubmitCount(page.ID), pageCfg.EffectiveMaxSubmits()
-		if submitPolicy == domainflow.SubmitOnce && session.HasSubmittedPage(page.ID) {
+		if (submitPolicy == domainflow.SubmitOnce || submitPolicy == domainflow.SubmitUnlimited) && session.HasSubmittedPage(page.ID) {
 			e.recordDrop(ctx, session, store.DropDuplicateSubmit, "form", "页面已提交过，重复提交被忽略（"+page.Path+"）")
 			return alertResult(contract.FlowAlertDuplicateSubmit), nil
 		}
@@ -1253,14 +1332,19 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, lang i18n.Language, sess
 		if !emailBlocked {
 			e.writeSubmissionEvent(ctx, session, page, storedData, reqMeta, pageAttempt, redactPw, redactedFields)
 		} else {
-			evalCtx = context.WithValue(ctx, ctxNoWebhook, true)
+			evalCtx = context.WithValue(context.WithValue(ctx, ctxNoWebhook, true), ctxEmailBlocked, true)
 		}
 		res, err := e.loadAndEval(evalCtx, session, page, "form_submit", storedData, reqMeta)
 		if err != nil {
 			return nil, err
 		}
-		if submitPolicy != domainflow.SubmitOnce && session.Status == "active" && !session.HasSubmittedPage(page.ID) &&
-			((res != nil && (res.Redirect != "" || res.LockPage)) || (submitPolicy == domainflow.SubmitAllowRetry && pageAttempt >= maxSubmits)) {
+		shouldLock := false
+		if submitPolicy == domainflow.SubmitAllowRetry {
+			shouldLock = (res != nil && (res.Redirect != "" || res.LockPage)) || pageAttempt >= maxSubmits
+		} else if submitPolicy == domainflow.SubmitUnlimited {
+			shouldLock = res != nil && res.LockPage
+		}
+		if shouldLock && session.Status == "active" && !session.HasSubmittedPage(page.ID) {
 			session.MarkPageSubmitted(page.ID)
 			_ = e.persistSession(ctx, session)
 		}
@@ -1277,7 +1361,8 @@ func (e *FlowEngine) ProcessTrigger(ctx context.Context, lang i18n.Language, ses
 		if err := e.persistSession(ctx, session); err != nil {
 			return nil, fmt.Errorf("persist trigger state: %w", err)
 		}
-		return e.loadAndEval(ctx, session, page, triggerType, data, reqMeta)
+		evalCtx, _ := e.applyEmailBlockContext(ctx, session, "flow", "邮箱在黑名单中，触发动作未入库")
+		return e.loadAndEval(evalCtx, session, page, triggerType, data, reqMeta)
 	})
 }
 
@@ -1553,19 +1638,21 @@ func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, ses
 		}
 		switch st.Type {
 		case "set_var":
-			if domainflow.IsSensitiveFieldName(st.Value) {
+			if strings.HasPrefix(strings.TrimSpace(st.Value), "$") && domainflow.IsSensitiveFieldName(st.Value) {
 				traceStep(false, "sensitive_field_blocked", st.Key)
 				continue
 			}
 			val := resolveStepValue(st.Value, vl)
-			session.SetFlowVar(st.Key, val)
+			if !emailBlockedMode(ctx) {
+				session.SetFlowVar(st.Key, val)
+				varsDirty = true
+			}
 			if vl != nil {
 				if vl.maps[nsVar] == nil {
 					vl.maps[nsVar] = make(map[string]string)
 				}
 				vl.maps[nsVar][st.Key] = val
 			}
-			varsDirty = true
 			traceStep(true, "", st.Key+"="+val)
 		case string(domainflow.ActionWebhook):
 			if st.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
@@ -1574,9 +1661,12 @@ func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, ses
 			traceStep(true, "", st.URL)
 		case "decision_http":
 			var resMap map[string]string
-			if webhookSuppressed(ctx) {
+			switch {
+			case sandboxMode(ctx):
 				resMap = map[string]string{"ok": "false", "status": "0", "error": "suppressed_in_sandbox"}
-			} else {
+			case emailBlockedMode(ctx) || webhookSuppressed(ctx):
+				resMap = map[string]string{"ok": "false", "status": "0", "error": "suppressed_email_blocked"}
+			default:
 				resMap = e.executeDecisionHTTP(ctx, sc.Config, st, vl)
 			}
 			if vl != nil {
@@ -1744,17 +1834,13 @@ func (e *FlowEngine) executeDecisionHTTP(ctx context.Context, scCfg domainflow.S
 		logutil.Warnf("flow decision_http denied: url=%s not in scenario decision_hosts", rawURL)
 		return fail("host_not_allowlisted")
 	}
-	if err := e.validateURL(rawURL); err != nil {
-		logutil.Warnf("flow decision_http blocked url=%s: %v", rawURL, err)
-		return fail("ssrf_blocked")
-	}
 	hostKey := strings.ToLower(parsedURL.Host)
 	if !e.decisionBreaker.allow(hostKey, time.Now()) {
 		return fail("circuit_open")
 	}
 	payloadMap := make(map[string]string, len(step.FieldMap))
 	for outKey, srcExpr := range step.FieldMap {
-		if domainflow.IsSensitiveFieldName(outKey) || domainflow.IsSensitiveFieldName(srcExpr) {
+		if domainflow.IsSensitiveFieldName(outKey) || (strings.HasPrefix(strings.TrimSpace(srcExpr), "$") && domainflow.IsSensitiveFieldName(srcExpr)) {
 			return fail("sensitive_field_blocked")
 		}
 		payloadMap[outKey] = resolveStepValue(srcExpr, vl)
@@ -1766,6 +1852,28 @@ func (e *FlowEngine) executeDecisionHTTP(ctx context.Context, scCfg domainflow.S
 	timeout := time.Duration(min(max(timeoutMs, 100), domainflow.MaxDecisionTimeout)) * time.Millisecond
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if e.ValidateURL != nil {
+		if err := e.ValidateURL(rawURL); err != nil {
+			logutil.Warnf("flow decision_http blocked url=%s: %v", rawURL, err)
+			if !errors.Is(err, safeweb.ErrBlockedURL) {
+				e.decisionBreaker.record(hostKey, false, time.Now())
+			}
+			return fail("ssrf_blocked")
+		}
+	} else {
+		if parsedURL.User != nil || strings.ContainsAny(rawURL, "\r\n\x00") {
+			return fail("ssrf_blocked")
+		}
+		if _, err := safeweb.ResolveHost(reqCtx, parsedURL.Hostname(), false); err != nil {
+			logutil.Warnf("flow decision_http blocked/resolve failed url=%s: %v", rawURL, err)
+			if errors.Is(err, safeweb.ErrBlockedURL) {
+				return fail("ssrf_blocked")
+			}
+			e.decisionBreaker.record(hostKey, false, time.Now())
+			return fail("network_error")
+		}
+	}
 
 	method, reqURL := http.MethodPost, rawURL
 	var reqBody io.Reader
@@ -1811,8 +1919,11 @@ func (e *FlowEngine) executeDecisionHTTP(ctx context.Context, scCfg domainflow.S
 	}
 
 	var parsed any
-	if len(body) > 0 && json.Unmarshal(body, &parsed) == nil {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && len(body) > 0 && json.Unmarshal(body, &parsed) == nil {
 		setScalar := func(k string, v any) {
+			if k == "ok" || k == "status" || k == "error" {
+				return
+			}
 			if s, ok := scalarToString(v); ok {
 				out[k] = s
 			}
@@ -1820,9 +1931,7 @@ func (e *FlowEngine) executeDecisionHTTP(ctx context.Context, scCfg domainflow.S
 		if len(step.Extract) == 0 {
 			if obj, ok := parsed.(map[string]any); ok {
 				for k, v := range obj {
-					if k != "status" && k != "error" {
-						setScalar(k, v)
-					}
+					setScalar(k, v)
 				}
 			}
 		} else {
@@ -1887,7 +1996,7 @@ type canaryFlowStore interface {
 }
 
 func (e *FlowEngine) writeEvent(ctx context.Context, session *store.FlowSession, ev store.CampaignEvent) error {
-	if session == nil || session.CampaignID == "" || session.TargetID == "" {
+	if session == nil || session.CampaignID == "" || session.TargetID == "" || emailBlockedMode(ctx) {
 		return nil
 	}
 	if domaintracking.IsCanaryTargetID(session.TargetID) {
@@ -1973,7 +2082,18 @@ func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.Fl
 	}
 	meta := make(map[string]string, len(formData)+5)
 	maps.Copy(meta, formData)
-	meta["path"] = "/" + strings.Trim(page.Path, "/")
+	pagePath := "/" + strings.Trim(page.Path, "/")
+	if mp := strings.TrimSpace(reqMeta.MountPrefix); mp != "" {
+		mp = "/" + strings.Trim(mp, "/")
+		if mp != "/" && pagePath != mp && !strings.HasPrefix(pagePath, mp+"/") {
+			if pagePath == "/" {
+				pagePath = mp
+			} else {
+				pagePath = mp + pagePath
+			}
+		}
+	}
+	meta["path"] = pagePath
 	if attempt > 0 {
 		meta["_attempt"] = strconv.Itoa(attempt)
 	}

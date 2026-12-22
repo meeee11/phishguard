@@ -78,7 +78,10 @@ func (s *Service) loadPoolBatchTargets(
 	blockedRouted := map[string]int{}
 	unroutedBlocked := false
 	for _, uid := range orgUnitIDs {
-		unitPath := s.resolveUnitPath(ctx, uid, scope)
+		unitPath, uerr := s.resolveUnitPath(ctx, uid, scope)
+		if uerr != nil {
+			return nil, uerr
+		}
 		if routedID, matched := sp.matchRoute(unitPath); matched {
 			if m, exists := sp.memberByID(routedID); exists {
 				if av, _ := sp.health.Available(m, now); av {
@@ -202,12 +205,15 @@ func (s *Service) loadPoolBatchTargets(
 // respecting each member's currently remaining daily/hourly cap so capped accounts are
 // never over-assigned.
 func partitionUnrouted(
-	sp *senderPool, unrouted []store.CampaignTarget, healthy []domainsmtp.PoolMember, now time.Time,
+	sp *senderPool, unrouted []store.CampaignTarget, healthy []domainsmtp.PoolMember, routedCounts map[string]int, now time.Time,
 ) (map[string][]queuedTarget, []queuedTarget) {
 	assigned := make(map[string][]queuedTarget, len(healthy))
 	capLeft := make(map[string]int, len(healthy))
 	for _, m := range healthy {
 		_, rem := sp.health.Available(m, now)
+		if rem > 0 && routedCounts != nil {
+			rem = max(0, rem-routedCounts[m.SMTPAccountID])
+		}
 		capLeft[m.SMTPAccountID] = rem // -1 = unlimited
 	}
 
@@ -330,6 +336,9 @@ func (c *poolBatchCoord) anyAlivePeerHasWorkLocked(self *acctPipeline) bool {
 			return true
 		}
 	}
+	if len(c.recycleQueue) > 0 && c.otherAliveCountLocked(self.member.SMTPAccountID) > 0 {
+		return true
+	}
 	if c.strategy == domainsmtp.PoolFailover && len(c.failoverQueue) > 0 {
 		for _, other := range c.pipelines {
 			if other.alive && other != self {
@@ -414,12 +423,25 @@ func (c *poolBatchCoord) popNext(p *acctPipeline, ctx context.Context) (qt queue
 		return sqt, nil, false
 	}
 	if c.remaining == 0 {
+		p.alive = false
+		c.broadcastLocked()
 		return queuedTarget{}, nil, true
 	}
 	if c.inProgress > 0 || c.anyAlivePeerHasWorkLocked(p) {
 		return queuedTarget{}, c.wakeCh, false
 	}
+	p.alive = false
+	c.broadcastLocked()
 	return queuedTarget{}, nil, true
+}
+
+func (c *poolBatchCoord) markWorkerExited(p *acctPipeline) {
+	c.mu.Lock()
+	if p.alive {
+		p.alive = false
+		c.broadcastLocked()
+	}
+	c.mu.Unlock()
 }
 
 func (c *poolBatchCoord) finishTarget() {
@@ -506,7 +528,7 @@ func (c *poolBatchCoord) retireWorker(p *acctPipeline, current *queuedTarget) (d
 
 func (s *Service) sendPoolBatch(
 	ctx context.Context, campaign store.Campaign, targets []store.CampaignTarget,
-	jobID string, scope *sendScope, sp *senderPool,
+	jobID string, isCurated bool, scope *sendScope, sp *senderPool,
 	checkCanContinue func(context.Context) error, touchJobIfDue func(context.Context),
 ) (int, int, error) {
 	if err := checkCanContinue(ctx); err != nil {
@@ -514,8 +536,20 @@ func (s *Service) sendPoolBatch(
 	}
 	noHealthy := fmt.Errorf("%w: 池内全部发件邮箱暂不可用（熔断或达上限），批次已暂停", ErrNoHealthySender)
 
+	// Snapshot healthy members ONCE before classifying targets to eliminate TOCTOU divergence
+	// between routed classification and pipeline construction under concurrent campaigns.
 	now := util.Now()
+	healthy := make([]domainsmtp.PoolMember, 0, len(sp.pool.Members))
+	healthyByID := make(map[string]bool, len(sp.pool.Members))
+	for _, m := range sp.pool.Members {
+		if av, _ := sp.health.Available(m, now); av {
+			healthy = append(healthy, m)
+			healthyByID[m.SMTPAccountID] = true
+		}
+	}
+
 	routedByAcct := map[string][]queuedTarget{}
+	routedCounts := map[string]int{}
 	initialSkippedRouted := map[string]int{}
 	var unrouted []store.CampaignTarget
 	totalRoutedRunnable := 0
@@ -526,15 +560,17 @@ func (s *Service) sendPoolBatch(
 		}
 		unitPath := ""
 		if t.OrgUnitID != "" && len(sp.routes) > 0 {
-			unitPath = s.resolveUnitPath(ctx, t.OrgUnitID, scope)
+			var uerr error
+			if unitPath, uerr = s.resolveUnitPath(ctx, t.OrgUnitID, scope); uerr != nil {
+				return 0, 0, uerr
+			}
 		}
 		if routedID, matched := sp.matchRoute(unitPath); matched {
-			if m, ok := sp.memberByID(routedID); ok {
-				if av, _ := sp.health.Available(m, now); av {
-					routedByAcct[routedID] = append(routedByAcct[routedID], queuedTarget{target: t, isRouted: true})
-					totalRoutedRunnable++
-					continue
-				}
+			if healthyByID[routedID] {
+				routedByAcct[routedID] = append(routedByAcct[routedID], queuedTarget{target: t, isRouted: true})
+				routedCounts[routedID]++
+				totalRoutedRunnable++
+				continue
 			}
 			initialSkippedRouted[routedID]++
 			continue
@@ -563,12 +599,6 @@ func (s *Service) sendPoolBatch(
 		return 0, 0, nil
 	}
 
-	healthy := make([]domainsmtp.PoolMember, 0, len(sp.pool.Members))
-	for _, m := range sp.pool.Members {
-		if av, _ := sp.health.Available(m, now); av {
-			healthy = append(healthy, m)
-		}
-	}
 	if len(healthy) == 0 {
 		return 0, 0, noHealthy
 	}
@@ -589,7 +619,7 @@ func (s *Service) sendPoolBatch(
 				coord.failoverQueue[i] = queuedTarget{target: t}
 			}
 		} else {
-			assigned, overflow := partitionUnrouted(sp, unrouted, healthy, now)
+			assigned, overflow := partitionUnrouted(sp, unrouted, healthy, routedCounts, now)
 			for id, q := range assigned {
 				if p := coord.byID[id]; p != nil {
 					p.assigned = q
@@ -609,6 +639,7 @@ func (s *Service) sendPoolBatch(
 		wg.Add(1)
 		go func(pipe *acctPipeline) {
 			defer wg.Done()
+			defer coord.markWorkerExited(pipe)
 			s.runAccountPipeline(batchCtx, ctx, cancelBatch, campaign, jobID, scope, sp, coord, pipe, checkCanContinue, touchJobIfDue, &sentTotal, &failedTotal)
 		}(p)
 	}
@@ -635,8 +666,8 @@ func (s *Service) sendPoolBatch(
 	if rem > 0 {
 		return sent, failed, noHealthy
 	}
-	if sent == 0 && failed == 0 && skippedTotal > 0 {
-		return 0, 0, formatRoutedUnavailableError(sp, skippedMap, skippedTotal)
+	if skippedTotal > 0 && (isCurated || sent == 0) {
+		return sent, failed, formatRoutedUnavailableError(sp, skippedMap, skippedTotal)
 	}
 	return sent, failed, nil
 }

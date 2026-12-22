@@ -9,6 +9,7 @@ import { checkSmtpAccountDns, createSmtpPool, listSmtpAccounts, testSmtpAccount,
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, NumberInput, Select, Textarea, type BadgeTone } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { IconBtn, ListSection, ProbeStateView } from './smtpUi';
 import { POOL_STRATEGY_KEY, useGuardedProbe } from './smtpUtils';
@@ -84,7 +85,11 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingPool]);
 
-  const allAccountsQuery = useQuery({ queryKey: queryKeys.smtp.accountsAllPicker, queryFn: () => listSmtpAccounts(1, 200), enabled: open });
+  const allAccountsQuery = useQuery({
+    queryKey: queryKeys.smtp.accountsAllPicker,
+    queryFn: () => fetchAllPages((p, s) => listSmtpAccounts(p, s), { pageSize: 100, maxPages: 20 }),
+    enabled: open,
+  });
   const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.poolRoutes, queryFn: () => listOrgUnits(false), enabled: open });
 
   const savePoolMutation = useMutation({
@@ -102,8 +107,8 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
     onError: err => { poolErrs.setFromError(err); toast.error(getErrorMessage(err)); },
   });
 
-  const accountById = useMemo(() => new Map((allAccountsQuery.data?.data ?? []).map(a => [a.id, a])), [allAccountsQuery.data?.data]);
-  const accountOptions = useMemo(() => (allAccountsQuery.data?.data ?? []).map(a => ({ value: a.id, label: `${a.name} (${a.from_address})` })), [allAccountsQuery.data?.data]);
+  const accountById = useMemo(() => new Map((allAccountsQuery.data ?? []).map(a => [a.id, a])), [allAccountsQuery.data]);
+  const accountOptions = useMemo(() => (allAccountsQuery.data ?? []).map(a => ({ value: a.id, label: `${a.name} (${a.from_address})` })), [allAccountsQuery.data]);
   const orgUnitOptions = useMemo(() => (orgUnitsQuery.data?.units ?? []).map(u => ({ value: u.id, label: u.name_path || u.name })), [orgUnitsQuery.data?.units]);
   const usedMemberIds = useMemo(() => new Set(members.map(m => m.smtp_account_id)), [members]);
   const usedRouteUnitIds = useMemo(() => new Set(routes.map(r => r.org_unit_id)), [routes]);

@@ -369,8 +369,8 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	replaceJobs := scheduleChanged || cadenceChanged
 	if shared.MCPDisallowSending(r.Context()) {
 		becomesActive := existing.Status == string(store.StatusScheduled) || existing.Status == string(store.StatusRunning)
-		wasArmed := before.Status == string(store.StatusScheduled) || before.Status == string(store.StatusRunning)
-		if (becomesActive && before.Status == string(store.StatusDraft)) || (wasArmed && replaceJobs) {
+		wasNonDraft := before.Status != string(store.StatusDraft)
+		if (becomesActive && before.Status == string(store.StatusDraft)) || (wasNonDraft && replaceJobs) {
 			fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot arm or reschedule an active campaign"))
 			return
 		}

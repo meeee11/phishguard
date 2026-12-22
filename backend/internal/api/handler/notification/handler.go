@@ -122,10 +122,11 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 		response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("batch.ids_required", nil)))
 		return
 	}
+	notFoundRule := crud.ErrRule{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "notification.not_found"}
 	res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
 	for _, id := range ids {
 		if err := op(r.Context(), id); err != nil {
-			res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: err.Error()})
+			res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: crud.BatchItemErrorMessage(r.Context(), err, notFoundRule)})
 		} else {
 			res.Succeeded = append(res.Succeeded, id)
 		}

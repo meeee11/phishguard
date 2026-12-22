@@ -585,7 +585,7 @@ func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) 
 		return nil, wrapErr("campaign org unit stats", err)
 	}
 	evFrom, args := eventsSource("target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id = ? AND scanner_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
+		`campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
 	args = append(args, campaignID, string(domaincampaign.DrillCountedTargetState))
 	q := `WITH per_target AS (SELECT target_id,
 			MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,

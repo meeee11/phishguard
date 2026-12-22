@@ -15,6 +15,7 @@ import (
 	"fishtool/internal/builtin"
 	domainflow "fishtool/internal/domain/flow"
 	domainkit "fishtool/internal/domain/kit"
+	domainsite "fishtool/internal/domain/site"
 	domaintemplate "fishtool/internal/domain/template"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/service/sitehost"
@@ -122,8 +123,17 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 				req.FromEmailTemplateID = camp.EmailTemplateID
 			}
 			if scenarioSnap == nil && req.FromScenarioID == "" && camp.SiteServiceID != "" {
-				if site, err := h.store.GetSiteService(r.Context(), camp.SiteServiceID); err == nil && site.ScenarioID != "" {
-					req.FromScenarioID = site.ScenarioID
+				if site, err := h.store.GetSiteService(r.Context(), camp.SiteServiceID); err == nil {
+					if site.ScenarioID != "" {
+						req.FromScenarioID = site.ScenarioID
+					} else {
+						for _, m := range site.Config.Mounts {
+							if m.Kind == domainsite.MountKindScenario && m.ScenarioID != "" {
+								req.FromScenarioID = m.ScenarioID
+								break
+							}
+						}
+					}
 				}
 			}
 		}
@@ -217,16 +227,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 
 func mustDecodeOptional[T any](r *http.Request) T {
 	var req T
-	if r.Body != nil && r.ContentLength != 0 {
-		crud.Check(crud.Decode(r, &req))
-	}
+	crud.Check(crud.DecodeOptional(r, &req))
 	return req
 }
 
 func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id, req := r.PathValue("id"), mustDecodeOptional[dto.CloneDrillKitRequest](r)
-		src, err := h.loadKit(r.Context(), id, requestLocale(r, req.Locale), false)
+		src, err := h.loadKit(r.Context(), id, requestLocale(r, req.Locale), true)
 		src = crud.Lookup("kit.not_found", "kit.query_failed", src, err)
 		src.ID, src.Source, src.CreatedBy, src.Name = "", domainkit.SourceCustom, actorName(r), firstNonEmpty(req.Name, src.Name+" (Copy)")
 		created, err := h.store.CreateDrillKit(r.Context(), src)
@@ -292,7 +300,7 @@ func (h *Handler) Instantiate(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		k, err := h.loadKit(r.Context(), r.PathValue("id"), requestLocale(r, ""), false)
+		k, err := h.loadKit(r.Context(), r.PathValue("id"), requestLocale(r, ""), true)
 		k = crud.Lookup("kit.not_found", "kit.query_failed", k, err)
 		response.WriteJSON(w, http.StatusOK, dto.DrillKitExportDocument{
 			FormatVersion: "1.0", Name: k.Name, Description: k.Description, Category: k.Category,
@@ -487,7 +495,11 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 		if strings.TrimSpace(k.Email.Subject) == "" {
 			return apperr.NewValidationKey(msg.M("kit.email_subject_required", nil))
 		}
-		if unknown := domaintemplate.UnknownPlaceholders(k.Email.LinkLabels, []string{k.Email.Subject, k.Email.HTMLBody, k.Email.TextBody}); len(unknown) > 0 {
+		if strings.TrimSpace(k.Email.HTMLBody) == "" && strings.TrimSpace(k.Email.TextBody) == "" {
+			return apperr.NewValidationKey(msg.M("validator.body_required", nil))
+		}
+		stripKitAccent := func(s string) string { return strings.ReplaceAll(s, "{{KIT_ACCENT}}", "") }
+		if unknown := domaintemplate.UnknownPlaceholders(k.Email.LinkLabels, []string{stripKitAccent(k.Email.Subject), stripKitAccent(k.Email.HTMLBody), stripKitAccent(k.Email.TextBody)}); len(unknown) > 0 {
 			return apperr.NewValidationKey(msg.M("validator.template_unknown_vars", msg.Params{"vars": strings.Join(unknown, ", ")}))
 		}
 	}
@@ -614,6 +626,14 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 						return apperr.NewValidationKey(msg.M("flow.action_config_invalid", nil))
 					}
 				}
+				if tr.ActionType == string(domainflow.ActionNavigate) || tr.ActionType == string(domainflow.ActionLanding) || tr.ActionType == string(domainflow.ActionEndFlow) {
+					if domainflow.CanonicalPagePath(ac.Path) == "" && strings.TrimSpace(ac.TargetPageID) == "" {
+						if tr.ActionType == string(domainflow.ActionNavigate) {
+							return apperr.NewValidationKey(msg.M("flow.navigate_path_required", nil))
+						}
+						return apperr.NewValidationKey(msg.M(contract.FlowActionCompletePathRequired, msg.Params{"action": tr.ActionType}))
+					}
+				}
 				if tr.ActionType == string(domainflow.ActionRedirect) && strings.TrimSpace(ac.URL) != "" && !safeweb.ValidRedirectTarget(ac.URL) {
 					return apperr.NewValidationKey(msg.M("flow.redirect_url_invalid", nil))
 				}
@@ -644,7 +664,10 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 		}
 		for _, p := range k.Scenario.Pages {
 			for _, tr := range p.Transitions {
-				refs, _ := domainflow.ExtractTransitionTargetRefs(tr.ActionType, tr.ActionConfig)
+				refs, rerr := domainflow.ExtractTransitionTargetRefs(tr.ActionType, tr.ActionConfig)
+				if rerr != nil {
+					return apperr.NewValidationKey(msg.M("flow.action_config_invalid", nil))
+				}
 				for _, ref := range refs {
 					if ref.Path != "" && !seen[ref.Path] {
 						return apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.Path}))

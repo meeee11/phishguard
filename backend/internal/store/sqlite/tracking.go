@@ -38,7 +38,10 @@ func activeTargetEventFilterOn(table string) string {
 	return `EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = ` + table + `.target_id AND t.status = 'active')`
 }
 
-// eventsSource returns a direct campaign_events FROM/WHERE fragment or a live+archive UNION ALL subquery (doubling args when archived).
+// eventsSource returns a parenthesized derived-table subquery over campaign_events
+// (or a live+archive UNION ALL subquery, doubling args when archived) so callers
+// can safely attach aliases, JOINs, WHERE filters, or GROUP BY clauses regardless
+// of whether archive rows exist.
 func eventsSource(cols, liveIdx, archIdx, cond string, hasArchive bool, args []any) (string, []any) {
 	idx := func(name string) string {
 		if name == "" {
@@ -47,7 +50,7 @@ func eventsSource(cols, liveIdx, archIdx, cond string, hasArchive bool, args []a
 		return ` INDEXED BY ` + name
 	}
 	if !hasArchive {
-		return `campaign_events` + idx(liveIdx) + ` WHERE ` + cond, args
+		return `(SELECT ` + cols + ` FROM campaign_events` + idx(liveIdx) + ` WHERE ` + cond + `)`, args
 	}
 	src := `(SELECT ` + cols + ` FROM campaign_events` + idx(liveIdx) + ` WHERE ` + cond +
 		` UNION ALL SELECT ` + cols + ` FROM campaign_events_archive` + idx(archIdx) + ` WHERE ` + cond + `)`
@@ -233,7 +236,7 @@ func (s *Store) ListTargetEventsFiltered(ctx context.Context, campaignID, target
 	var uaConds []string
 	for _, p := range userAgentFilters {
 		if p = strings.TrimSpace(p); p != "" {
-			uaConds = append(uaConds, `user_agent NOT LIKE ? ESCAPE '\'`)
+			uaConds = append(uaConds, `COALESCE(user_agent, '') NOT LIKE ? ESCAPE '\'`)
 			args = append(args, "%"+escapeLike(p)+"%")
 		}
 	}

@@ -789,6 +789,7 @@ export interface MembershipResponse {
   primary_address?: string;
   org_unit_id: string;
   unit_name?: string;
+  unit_path?: string;
   title: string;
   tags: string[];
   source: string;

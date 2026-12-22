@@ -200,6 +200,9 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	liveFeed := make([]domaincampaign.WarRoomFeedItem, 0, warRoomFeedCap)
 	for i := range events {
 		ev := &events[i]
+		if ev.InvalidTokenSuspected != 0 {
+			continue
+		}
 		if !hasSQLAgg {
 			if ev.ScannerSuspected == 1 {
 				scannerInEvents++
@@ -293,7 +296,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	} else {
 		if len(osCounts) == 0 {
 			for i := range events {
-				if ev := &events[i]; ev.ScannerSuspected == 0 && ev.EventType == string(domaintracking.EventEmailOpened) && ev.UserAgent != "" && ev.TargetID != "" && !osSeen[ev.TargetID] {
+				if ev := &events[i]; ev.ScannerSuspected == 0 && ev.InvalidTokenSuspected == 0 && ev.EventType == string(domaintracking.EventEmailOpened) && ev.UserAgent != "" && ev.TargetID != "" && !osSeen[ev.TargetID] {
 					os := memoGet(uaCache, ev.UserAgent, parseUA).os
 					osSeen[ev.TargetID], osCounts[os] = true, osCounts[os]+1
 				}
@@ -486,7 +489,7 @@ func buildWarRoomTimeline(events []store.CampaignEvent, dayCounts []store.StageD
 		points[i] = domaincampaign.WarRoomTimelinePoint{Label: bt.Format("15:04"), At: doctime.New(bt)}
 	}
 	for _, ev := range events {
-		if ev.CreatedAt.Valid() && ev.ScannerSuspected == 0 {
+		if ev.CreatedAt.Valid() && ev.ScannerSuspected == 0 && ev.InvalidTokenSuspected == 0 {
 			if idx := int(ev.CreatedAt.Time.In(loc).Truncate(step).Sub(start) / step); idx >= 0 && idx < n {
 				incTimeline(&points[idx], ev.EventType, 1)
 			}

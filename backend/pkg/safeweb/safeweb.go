@@ -105,7 +105,7 @@ type OutboundPolicy struct {
 // always-blocked prefixes (note ::/96 structurally contains ::1).
 func IsAlwaysBlockedAddr(addr netip.Addr) bool {
 	ip := addr.Unmap()
-	if !ip.IsValid() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+	if !ip.IsValid() || ip.Zone() != "" || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
 		return true
 	}
 	if ip.IsLoopback() {
@@ -135,7 +135,7 @@ func ResolveHost(ctx context.Context, host string, allowPrivate bool) ([]netip.A
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
-		if !IsAllowedAddr(addr, allowPrivate) {
+		if addr.Zone() != "" || !IsAllowedAddr(addr, allowPrivate) {
 			return nil, fmt.Errorf("%w: %s", ErrBlockedURL, addr)
 		}
 		return []netip.Addr{addr}, nil
@@ -208,14 +208,33 @@ func NewOutboundTransport(p OutboundPolicy) *http.Transport {
 	return tr
 }
 
+type httpsOnlyRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (rt httpsOnlyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil || req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") {
+		scheme := ""
+		if req != nil && req.URL != nil {
+			scheme = req.URL.Scheme
+		}
+		return nil, fmt.Errorf("%w: https required, got %q", ErrBlockedURL, scheme)
+	}
+	return rt.base.RoundTrip(req)
+}
+
 // NewOutboundClient constructs an http.Client governed by OutboundPolicy.
 func NewOutboundClient(p OutboundPolicy) *http.Client {
 	checkRedirect := SafeCheckRedirect(p.HTTPSOnly)
 	if p.DisableRedirects {
 		checkRedirect = NoRedirectCheck
 	}
+	var tr http.RoundTripper = cachedOutboundTransport(p)
+	if p.HTTPSOnly {
+		tr = httpsOnlyRoundTripper{base: tr}
+	}
 	return &http.Client{
-		Transport:     cachedOutboundTransport(p),
+		Transport:     tr,
 		Timeout:       p.Timeout,
 		CheckRedirect: checkRedirect,
 	}
@@ -305,15 +324,15 @@ func ValidRedirectTarget(raw string) bool {
 		return false
 	}
 	host := strings.Trim(strings.TrimSpace(u.Hostname()), "[]")
-	if host == "" || strings.ContainsAny(host, " \t\\") {
+	if host == "" || strings.ContainsAny(host, " \t\\%") {
 		return false
 	}
 	lowerHost := strings.ToLower(strings.TrimSuffix(host, "."))
 	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
 		return false
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return isPublicIP(ip)
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Zone() == "" && IsAllowedAddr(addr, false)
 	}
 	return true
 }

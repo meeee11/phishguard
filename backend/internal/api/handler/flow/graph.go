@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -182,27 +183,53 @@ func (h *Handler) GetPublishStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) PublishScenario(w http.ResponseWriter, r *http.Request) {
 	id, ctx := r.PathValue("id"), r.Context()
-	sc, pages, allTrans, ok := h.loadGraph(w, r, id)
-	if !ok {
-		return
-	}
-	if v := runScenarioValidation(ctx, sc, pages, allTrans); !v.Valid {
-		msgText := "scenario validation failed"
-		if len(v.Issues) > 0 {
-			msgText = v.Issues[0].Message
+	var (
+		sc      store.Scenario
+		nextVer int
+	)
+	txErr := h.store.RunInTx(ctx, func(tx context.Context) error {
+		loadedSc, err := h.store.GetScenario(tx, id)
+		if err != nil {
+			return err
 		}
-		fail(w, r, apperr.NewValidation(msgText))
-		return
-	}
-	nextVer, nowStr := sc.Config.PublishedVersion+1, time.Now().UTC().Format(time.RFC3339)
-	sc.Config.PublishMode, sc.Config.PublishedVersion, sc.Config.PublishedAt, sc.Config.DraftDirty = domainflow.PublishModeSnapshot, nextVer, nowStr, false
-	snap := domainflow.ScenarioPublishedSnapshot{Version: nextVer, PublishedAt: nowStr, Scenario: sc, Pages: pages, Transitions: allTrans}
-	if failInt(w, r, "publish failed", h.store.RunInTx(ctx, func(tx context.Context) error {
+		pages, _, err := h.store.ListScenarioPages(tx, id)
+		if err != nil {
+			return err
+		}
+		allTrans, err := h.store.ListAllScenarioTransitions(tx, id)
+		if err != nil {
+			return err
+		}
+		if v := runScenarioValidation(tx, loadedSc, pages, allTrans); !v.Valid {
+			msgText := "scenario validation failed"
+			if len(v.Issues) > 0 {
+				msgText = v.Issues[0].Message
+			}
+			return apperr.NewValidation(msgText)
+		}
+		nextVer = loadedSc.Config.PublishedVersion + 1
+		nowStr := time.Now().UTC().Format(time.RFC3339)
+		loadedSc.Config.PublishMode = domainflow.PublishModeSnapshot
+		loadedSc.Config.PublishedVersion = nextVer
+		loadedSc.Config.PublishedAt = nowStr
+		loadedSc.Config.DraftDirty = false
+		snap := domainflow.ScenarioPublishedSnapshot{Version: nextVer, PublishedAt: nowStr, Scenario: loadedSc, Pages: pages, Transitions: allTrans}
 		if err := h.store.SaveScenarioPublishedSnapshot(tx, id, snap); err != nil {
 			return err
 		}
-		return h.store.UpdateScenarioConfig(tx, id, sc.Config)
-	})) {
+		if err := h.store.UpdateScenarioConfig(tx, id, loadedSc.Config); err != nil {
+			return err
+		}
+		sc = loadedSc
+		return nil
+	})
+	if txErr != nil {
+		var ae *apperr.AppError
+		if errors.As(txErr, &ae) {
+			fail(w, r, ae)
+			return
+		}
+		crud.WriteLookupError(w, r, txErr, "scenario.not_found", "publish failed")
 		return
 	}
 	h.invalidateCaches()

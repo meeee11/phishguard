@@ -237,12 +237,19 @@ func sameBatchEntry(a, b store.BatchEntry) bool {
 }
 
 func (s *Service) UpdateCampaign(ctx context.Context, c store.Campaign, replaceJobs bool) (store.Campaign, error) {
+	if replaceJobs {
+		s.cancelCampaignWorker(c.ID)
+	}
 	var updated store.Campaign
 	err := s.runInTx(ctx, func(txCtx context.Context) error {
 		syncCampaignScheduleStatus(&c)
 		var skipBatchNos map[int]bool
+		var prevScheduleVersion int
 		if replaceJobs {
 			before, berr := s.store.GetCampaign(txCtx, c.ID)
+			if berr == nil {
+				prevScheduleVersion = before.ScheduleVersion
+			}
 			if berr == nil && before.BatchSchedule != "" && c.BatchSchedule != "" {
 				if prevSucceeded, serr := s.store.ListSucceededBatchNumbers(txCtx, c.ID, before.ScheduleVersion); serr == nil && len(prevSucceeded) > 0 {
 					oldEntries, oerr := store.ParseBatchSchedule(before.BatchSchedule)
@@ -263,6 +270,19 @@ func (s *Service) UpdateCampaign(ctx context.Context, c store.Campaign, replaceJ
 				return err
 			}
 			c.ScheduleVersion = v
+			if len(skipBatchNos) > 0 {
+				if cf, ok := s.store.(interface {
+					CarryForwardSucceededBatchJobs(context.Context, string, int, int, []int) error
+				}); ok {
+					carry := make([]int, 0, len(skipBatchNos))
+					for bn := range skipBatchNos {
+						carry = append(carry, bn)
+					}
+					if cerr := cf.CarryForwardSucceededBatchJobs(txCtx, c.ID, prevScheduleVersion, v, carry); cerr != nil {
+						return cerr
+					}
+				}
+			}
 		}
 		var err error
 		if updated, err = s.store.UpdateCampaign(txCtx, c); err != nil {
@@ -377,11 +397,20 @@ func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	var canaryHashes []string
+	if lister, ok := s.store.(interface {
+		ListCanarySessionHashes(context.Context, string) ([]string, error)
+	}); ok {
+		canaryHashes, _ = lister.ListCanarySessionHashes(ctx, id)
+	}
 	if err := s.store.DeleteCampaign(ctx, id); err != nil {
 		return "", err
 	}
 	if s.tokenRevoked != nil && len(targets) > 0 {
 		s.tokenRevoked(id, targetIDsOf(targets))
+	}
+	if s.canaryClearHook != nil {
+		s.canaryClearHook(id, canaryHashes)
 	}
 	if s.campaignSiteInvalidated != nil {
 		s.campaignSiteInvalidated(id)

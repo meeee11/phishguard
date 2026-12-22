@@ -106,7 +106,11 @@ func ValidateScenarioGraph(sc store.Scenario, pages []store.ScenarioPage, allTra
 			add(true, "completion_target_missing",
 				pick("动作 "+t.ActionType+" 未配置完成目标页，请为它选择完成后的落地页", "Action "+t.ActionType+" has no target landing page configured"),
 				map[string]string{"action": t.ActionType})
-		} else if isNavActionType(t.ActionType) || t.ActionType == "pipeline" {
+		} else if t.ActionType == string(domainflow.ActionNavigate) && len(refs) == 0 {
+			add(true, "missing_terminal_page",
+				pick("动作 navigate 未配置跳转目标页", "Action navigate has no target page configured"),
+				map[string]string{"action": t.ActionType, "path": ""})
+		} else if isNavActionType(t.ActionType) || t.ActionType == "pipeline" || t.ActionType == string(domainflow.ActionWebhook) {
 			for _, ref := range refs {
 				if want := resolveRef(ref); want == "" || !pagePaths[want] {
 					act := ref.Action

@@ -164,7 +164,7 @@ func (s *Store) fillSiteUsageStats(ctx context.Context, sites []SiteService) err
 	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
 	subArm := func(tbl string, withActive bool) string {
-		q := `SELECT c.site_service_id, COUNT(*) AS cnt FROM campaigns c JOIN ` + tbl + ` e ON e.campaign_id = c.id WHERE c.site_service_id IN (` + ph + `) AND c.site_service_id != '' AND e.event_type = 'form_submitted' AND e.scanner_suspected = 0`
+		q := `SELECT c.site_service_id, COUNT(*) AS cnt FROM campaigns c JOIN ` + tbl + ` e ON e.campaign_id = c.id WHERE c.site_service_id IN (` + ph + `) AND c.site_service_id != '' AND e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0`
 		if withActive {
 			q += ` AND EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = e.target_id AND t.campaign_id = e.campaign_id AND t.status = ?)`
 		}
@@ -475,11 +475,11 @@ func (s *Store) GetSiteStats(ctx context.Context, weekCutoff doctime.Instant) (d
 	const activeExists = `EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = e.target_id AND t.campaign_id = e.campaign_id AND t.status = ?)`
 	const siteBoundJoin = ` JOIN campaigns c ON c.id = e.campaign_id AND c.site_service_id != ''`
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	q, args := head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0) sub`, []any{cutoffMs, cutoffMs}
+	q, args := head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0) sub`, []any{cutoffMs, cutoffMs}
 	if hasArchive {
-		q, args = head+`(SELECT target_id, campaign_id, created_at FROM campaign_events WHERE event_type = 'form_submitted' AND scanner_suspected = 0 UNION ALL SELECT target_id, campaign_id, created_at FROM campaign_events_archive WHERE event_type = 'form_submitted' AND scanner_suspected = 0) e`+siteBoundJoin+` WHERE `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
+		q, args = head+`(SELECT target_id, campaign_id, created_at FROM campaign_events WHERE event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT target_id, campaign_id, created_at FROM campaign_events_archive WHERE event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0) e`+siteBoundJoin+` WHERE `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
 	} else if hasNonActive {
-		q, args = head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
+		q, args = head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
 	}
 	var st domainsite.Stats
 	err = s.cachedQueryRow(ctx, q, args...).Scan(&st.Total, &st.Running, &st.Requests, &st.RequestsWeek, &st.Submissions, &st.SubmissionsWeek)

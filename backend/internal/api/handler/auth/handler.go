@@ -182,11 +182,11 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			h.rejectLogin(w, r, ip, ipKey, username, "auth_login_failed")
 			return
 		}
-		h.limiter.success(ipKey, username)
 		if user.Status != "active" {
 			h.rejectLogin(w, r, ip, ipKey, username, "auth_login_disabled")
 			return
 		}
+		h.limiter.success(ipKey, username)
 		h.issueSession(w, r, user, "auth_login")
 	})
 }
@@ -210,6 +210,11 @@ func (h *Handler) issueSession(w http.ResponseWriter, r *http.Request, user stor
 		crud.Internal(w, r, "session failed", err)
 		return store.Session{}
 	}
+	h.writeIssuedSession(w, r, user, auditAction, token, session)
+	return session
+}
+
+func (h *Handler) writeIssuedSession(w http.ResponseWriter, r *http.Request, user store.User, auditAction, token string, session store.Session) {
 	expiresAt := time.Now().Add(sessionTTL)
 	if session.ExpiresAt.Valid() {
 		expiresAt = session.ExpiresAt.Time
@@ -221,7 +226,6 @@ func (h *Handler) issueSession(w http.ResponseWriter, r *http.Request, user stor
 	response.WriteJSON(w, http.StatusOK, dto.LoginResponse{
 		User: dto.AuthUserSummary{ID: user.ID, Username: user.Username}, ExpiresAt: session.ExpiresAt,
 	})
-	return session
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
@@ -300,22 +304,46 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		newHash, err := auth.HashPassword(req.NewPassword)
 		crud.CheckInt(err, "hash password failed")
 		crud.CheckInt(h.store.UpdateUserPassword(r.Context(), fresh.ID, newHash), "update password failed")
-		if newSession := h.issueSession(w, r, fresh, "password_changed"); newSession.ID != "" {
-			if rerr := h.store.RevokeUserSessionsExcept(r.Context(), fresh.ID, newSession.ID); rerr != nil {
-				logutil.Warnf("auth: revoke other sessions after password change: %v", rerr)
+		revokeCtx, cancelRevoke := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer cancelRevoke()
+		token, newSession, err := h.store.CreateSession(revokeCtx, fresh.ID, sessionTTL)
+		if err != nil {
+			if rerr := h.store.RevokeUserSessionsExcept(revokeCtx, fresh.ID, ""); rerr != nil {
+				logutil.Warnf("auth: revoke all sessions after password change session error: %v", rerr)
 			}
+			h.sessions.dropAll()
+			if h.onSessionRevoked != nil {
+				h.onSessionRevoked(fresh.ID, "")
+			}
+			crud.CheckInt(err, "session failed")
 		}
-		// Flush session cache AFTER DB revocation to eliminate the repopulation race window.
+		if rerr := h.store.RevokeUserSessionsExcept(revokeCtx, fresh.ID, newSession.ID); rerr != nil {
+			logutil.Warnf("auth: revoke other sessions after password change: %v", rerr)
+		}
+		// Flush session cache AFTER DB revocation and BEFORE writing HTTP response.
 		h.sessions.dropAll()
 		if h.onSessionRevoked != nil {
 			h.onSessionRevoked(fresh.ID, "")
 		}
+		h.writeIssuedSession(w, r, fresh, "password_changed", token, newSession)
 	})
 }
 
 func (h *Handler) CurrentUser(r *http.Request) (store.User, bool) {
 	u, _, ok := h.currentUserWithExpiry(r)
 	return u, ok
+}
+
+func (h *Handler) VerifyActiveSession(ctx context.Context, rawToken string) bool {
+	if h == nil || h.store == nil || rawToken == "" {
+		return false
+	}
+	session, err := h.store.GetActiveSessionByToken(ctx, rawToken)
+	if err != nil {
+		return false
+	}
+	user, err := h.store.GetUserByID(ctx, session.UserID)
+	return err == nil && user.Status == "active"
 }
 
 func (h *Handler) currentUserWithExpiry(r *http.Request) (store.User, time.Time, bool) {
@@ -332,6 +360,7 @@ func (h *Handler) currentUserWithExpiry(r *http.Request) (store.User, time.Time,
 	if user, exp, ok := h.sessions.getWithExpiry(token); ok {
 		return user, exp, true
 	}
+	epoch := h.sessions.revokeEpoch.Load()
 	session, err := h.store.GetActiveSessionByToken(r.Context(), token)
 	if err != nil {
 		return store.User{}, time.Time{}, false
@@ -344,7 +373,7 @@ func (h *Handler) currentUserWithExpiry(r *http.Request) (store.User, time.Time,
 	if session.ExpiresAt.Valid() {
 		exp = session.ExpiresAt.Time
 	}
-	h.sessions.put(token, user, exp)
+	h.sessions.putIfEpoch(token, user, exp, epoch)
 	return user, exp, true
 }
 
@@ -581,8 +610,9 @@ type (
 		mu   sync.Mutex
 	}
 	sessionCache struct {
-		shards [sessionCacheShards]sessionShard
-		count  atomic.Int64
+		shards      [sessionCacheShards]sessionShard
+		count       atomic.Int64
+		revokeEpoch atomic.Uint64
 	}
 )
 
@@ -630,10 +660,21 @@ func (c *sessionCache) ensureCap(now time.Time, limit int64) {
 }
 
 func (c *sessionCache) put(token string, user store.User, sessionExpr time.Time) {
+	c.putIfEpoch(token, user, sessionExpr, c.revokeEpoch.Load())
+}
+
+func (c *sessionCache) putIfEpoch(token string, user store.User, sessionExpr time.Time, expectedEpoch uint64) {
+	if c.revokeEpoch.Load() != expectedEpoch {
+		return
+	}
 	now, sum := time.Now(), sessionTokenHash(token)
 	c.ensureCap(now, sessionCacheMaxEntries)
 	sh := c.shardFor(sum)
 	sh.mu.Lock()
+	if c.revokeEpoch.Load() != expectedEpoch {
+		sh.mu.Unlock()
+		return
+	}
 	old, existed := sh.snap.Load(), false
 	next := make(sessionShardMap, 1)
 	if old != nil {
@@ -706,11 +747,13 @@ func (c *sessionCache) evictExpired(now time.Time) {
 }
 
 func (c *sessionCache) drop(token string) {
+	c.revokeEpoch.Add(1)
 	sum := sessionTokenHash(token)
 	c.deleteHash(c.shardFor(sum), sum)
 }
 
 func (c *sessionCache) dropAll() {
+	c.revokeEpoch.Add(1)
 	var removed int64
 	for i := range c.shards {
 		sh := &c.shards[i]
@@ -754,9 +797,14 @@ func (l *loginLimiter) getOrNewLocked(key string) *ratelimit.FixedWindow {
 }
 
 func (l *loginLimiter) evictLocked(now time.Time) {
-	l.attempts.Evict(func(w *ratelimit.FixedWindow) bool {
-		return now.Sub(w.LastSeen) > accountBlockDuration+loginAttemptWindow
-	}, nil)
+	l.attempts.Evict(
+		func(w *ratelimit.FixedWindow) bool {
+			return !w.Blocked(now) && now.Sub(w.LastSeen) > accountBlockDuration+loginAttemptWindow
+		},
+		func(w *ratelimit.FixedWindow) bool {
+			return w.Blocked(now) || (!w.WindowStart.IsZero() && !w.WindowExpired(now, loginAttemptWindow) && w.Count >= maxVerifyPerAccountWindow)
+		},
+	)
 }
 
 func (l *loginLimiter) failure(rawIP, ipKey, username string, now time.Time) {

@@ -643,8 +643,9 @@ func runPendingMigrations(ctx context.Context, db *sql.DB, pending []schemaMigra
 			return err
 		}
 	}
-	for _, m := range pending {
-		if err := applyOneMigration(ctx, db, m); err != nil {
+	for i, m := range pending {
+		isLast := i == len(pending)-1
+		if err := applyOneMigration(ctx, db, m, isLast); err != nil {
 			if backupPath != "" {
 				return fmt.Errorf("migration %03d_%s failed (rollback backup saved at %s): %w", m.Version, m.Name, backupPath, err)
 			}
@@ -652,10 +653,12 @@ func runPendingMigrations(ctx context.Context, db *sql.DB, pending []schemaMigra
 		}
 		logutil.Infof("migrate: applied %03d_%s", m.Version, m.Name)
 	}
-	if _, err := db.ExecContext(ctx,
-		`INSERT INTO schema_stamp (version, applied_at, checksum) VALUES (?, ?, ?) ON CONFLICT(version) DO UPDATE SET applied_at = excluded.applied_at, checksum = excluded.checksum`,
-		schemaVersion, doctime.Now(), schemaChecksum(schemaSQL)); err != nil {
-		return fmt.Errorf("update schema_stamp: %w", err)
+	if pending[len(pending)-1].NonTransactional {
+		if _, err := db.ExecContext(ctx,
+			`INSERT INTO schema_stamp (version, applied_at, checksum) VALUES (?, ?, ?) ON CONFLICT(version) DO UPDATE SET applied_at = excluded.applied_at, checksum = excluded.checksum`,
+			schemaVersion, doctime.Now(), schemaChecksum(schemaSQL)); err != nil {
+			return fmt.Errorf("update schema_stamp: %w", err)
+		}
 	}
 	logutil.Infof("migrate: completed %d incremental migration(s)", len(pending))
 	return nil
@@ -674,7 +677,7 @@ func execSQLStatements(ctx context.Context, exec sqlExecutor, sqlText string) er
 	return nil
 }
 
-func applyOneMigration(ctx context.Context, db *sql.DB, m schemaMigration) error {
+func applyOneMigration(ctx context.Context, db *sql.DB, m schemaMigration, updateStamp bool) error {
 	checksum := schemaChecksum(m.SQL)
 	if m.NonTransactional {
 		if m.ApplyDB != nil {
@@ -703,9 +706,17 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m schemaMigration) error
 	if err := checkForeignKeys(ctx, tx, fmt.Sprintf("migration %03d_%s", m.Version, m.Name)); err != nil {
 		return err
 	}
+	now := doctime.Now()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
-		m.Version, m.Name, checksum, doctime.Now()); err != nil {
+		m.Version, m.Name, checksum, now); err != nil {
 		return fmt.Errorf("record migration: %w", err)
+	}
+	if updateStamp {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO schema_stamp (version, applied_at, checksum) VALUES (?, ?, ?) ON CONFLICT(version) DO UPDATE SET applied_at = excluded.applied_at, checksum = excluded.checksum`,
+			schemaVersion, now, schemaChecksum(schemaSQL)); err != nil {
+			return fmt.Errorf("update schema_stamp: %w", err)
+		}
 	}
 	return tx.Commit()
 }

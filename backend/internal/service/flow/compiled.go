@@ -131,20 +131,30 @@ func toString(v any) string {
 	return ""
 }
 
-func toInt(v any) int {
+func toInt(v any) (int, bool) {
 	switch x := v.(type) {
 	case int:
-		return x
+		return x, true
 	case int64:
-		return int(x)
+		return int(x), true
 	case float64:
-		if i := int(x); float64(i) == x {
-			return i
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, false
 		}
-		return 0
+		if i := int(x); float64(i) == x {
+			return i, true
+		}
+		return 0, false
 	}
-	n, _ := strconv.ParseInt(strings.TrimSpace(toString(v)), 10, 64)
-	return int(n)
+	raw := strings.TrimSpace(toString(v))
+	if raw == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return int(n), true
 }
 
 func parseFloatStrict(s string) (float64, bool) {
@@ -173,21 +183,22 @@ func parseFloatAny(v any) (float64, bool) {
 	return parseFloatStrict(toString(v))
 }
 
-func toStringSlice(v any) []string {
+func toStringSlice(v any) ([]string, bool) {
 	switch arr := v.(type) {
 	case []any:
 		out := make([]string, len(arr))
 		for i, item := range arr {
 			out[i] = toString(item)
 		}
-		return out
+		return out, true
 	case []string:
-		return arr
+		return arr, true
 	}
-	return nil
+	return nil, false
 }
 
 func parseDateFast(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
 	if len(s) == 10 && s[4] == '-' && s[7] == '-' {
 		y, okY := parseASCIIUint(s[0:4])
 		m, okM := parseASCIIUint(s[5:7])
@@ -274,6 +285,12 @@ func compileExpression(root expressionRule) *compiledExpr {
 			fn, deps := compileRule(root)
 			return &compiledExpr{fn: fn, deps: deps}
 		}
+		if logic := strings.ToLower(strings.TrimSpace(root.Logic)); logic != "" {
+			if logic == "and" || logic == "or" {
+				return &compiledExpr{alwaysTrue: true}
+			}
+			return &compiledExpr{fn: alwaysFalseRule}
+		}
 		return &compiledExpr{alwaysTrue: true}
 	}
 	fn, deps := compileGroup(root.Logic, root.Rules)
@@ -281,8 +298,12 @@ func compileExpression(root expressionRule) *compiledExpr {
 }
 
 func compileGroup(logic string, rules []expressionRule) (ruleFunc, varDepMask) {
+	normLogic := strings.ToLower(strings.TrimSpace(logic))
 	if len(rules) == 0 {
-		return alwaysTrueRule, 0
+		if normLogic == "" || normLogic == "and" || normLogic == "or" {
+			return alwaysTrueRule, 0
+		}
+		return alwaysFalseRule, 0
 	}
 	fns := make([]ruleFunc, len(rules))
 	var deps varDepMask
@@ -292,7 +313,7 @@ func compileGroup(logic string, rules []expressionRule) (ruleFunc, varDepMask) {
 		deps |= d
 	}
 	var shortOn, retOn bool
-	switch logic {
+	switch normLogic {
 	case "and", "":
 	case "or":
 		shortOn, retOn = true, true
@@ -325,7 +346,11 @@ func compileRule(r expressionRule) (ruleFunc, varDepMask) {
 		want := r.Op == "is_empty"
 		return func(vl *varLookup) bool { return (strings.TrimSpace(vl.get(field)) == "") == want }, deps
 	case "length_eq", "length_gt", "length_gte", "length_lt", "length_lte":
-		want, pred := toInt(r.Value), cmpPreds[r.Op]
+		want, ok := toInt(r.Value)
+		if !ok {
+			return alwaysFalseRule, deps
+		}
+		pred := cmpPreds[r.Op]
 		return func(vl *varLookup) bool {
 			val := vl.get(field)
 			if n, ok := redact.ParsePlaceholderLen(val); ok {
@@ -351,7 +376,11 @@ func compileRule(r expressionRule) (ruleFunc, varDepMask) {
 			}, deps
 		}
 	case "in", "not_in":
-		want, list := r.Op == "in", toStringSlice(r.Value)
+		list, ok := toStringSlice(r.Value)
+		if !ok {
+			return alwaysFalseRule, deps
+		}
+		want := r.Op == "in"
 		if len(list) > 6 {
 			set := make(map[string]struct{}, len(list))
 			for _, item := range list {

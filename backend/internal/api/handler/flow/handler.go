@@ -157,7 +157,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	sc.Name, sc.ID, sc.EntryPageID, sc.Status = strings.TrimSpace(sc.Name), "", "", "active"
 	sc.CompletionPath = domainflow.CanonicalPagePath(sc.CompletionPath)
 	sc.Config.Normalize()
-	sc.Config.PublishedVersion, sc.Config.PublishedAt, sc.Config.DraftDirty = 0, "", false
+	sc.Config.PublishMode, sc.Config.PublishedVersion, sc.Config.PublishedAt, sc.Config.DraftDirty = "", 0, "", false
 	if failCond(w, r, condKey{sc.Name == "", "scenario.name_required"}, condKey{sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{sc.CompletionPath != "" && !validScenarioPathFormat(sc.CompletionPath), "flow.page_path_invalid"}) || failVal(w, r, sc.Config.Validate()) {
 		return
 	}
@@ -262,18 +262,20 @@ func (h *Handler) DeleteScenario(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, apperr.NewConflictKey(msg.M(contract.ScenarioInUseSites, msg.Params{"count": n})))
 		return
 	}
-	if !failInt(w, r, "delete failed", h.store.DeleteScenario(ctx, id)) {
-		h.invalidateCaches()
-		h.auditLog(r, "scenario_deleted", id, "{}")
-		w.WriteHeader(http.StatusNoContent)
+	if err := h.store.DeleteScenario(ctx, id); err != nil {
+		crud.WriteLookupError(w, r, err, "scenario.not_found", "delete failed")
+		return
 	}
+	h.invalidateCaches()
+	h.auditLog(r, "scenario_deleted", id, "{}")
+	w.WriteHeader(http.StatusNoContent)
 }
 func (h *Handler) BatchDeleteScenarios(w http.ResponseWriter, r *http.Request) {
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
 		if n, err := h.store.CountSitesUsingScenario(ctx, id); err != nil {
 			return err
 		} else if n > 0 {
-			return fmt.Errorf("scenario is bound to %d site(s)", n)
+			return apperr.NewConflictKey(msg.M(contract.ScenarioInUseSites, msg.Params{"count": n}))
 		}
 		if err := h.store.DeleteScenario(ctx, id); err != nil {
 			return err
@@ -284,10 +286,14 @@ func (h *Handler) BatchDeleteScenarios(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) SandboxRender(w http.ResponseWriter, r *http.Request) {
 	var req flowengine.SandboxRequest
-	if r.ContentLength > 0 && fail(w, r, crud.Decode(r, &req)) {
+	if fail(w, r, crud.DecodeOptional(r, &req)) {
 		return
 	}
 	if res, err := h.engine.SimulateSandbox(r.Context(), r.PathValue("id"), req); err != nil {
+		if errors.Is(err, flowengine.ErrNoPublishedSnapshot) {
+			fail(w, r, apperr.NewPrecondition("scenario has no published snapshot"))
+			return
+		}
 		crud.WriteLookupError(w, r, err, "scenario.not_found", "scenario.query_failed")
 	} else {
 		response.WriteJSON(w, http.StatusOK, res)

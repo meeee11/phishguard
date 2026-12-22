@@ -6,7 +6,7 @@ import '@xyflow/react/dist/style.css';
 import { CheckCircle2, Download, Eye, Layers, LayoutGrid, MoreHorizontal, Play, Plus, Rocket, Settings2, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload } from '@/api/client';
-import { exportScenario, getScenario, previewScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult } from '@/api/content';
+import { exportScenario, getScenario, previewScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult, type ScenarioWithPages } from '@/api/content';
 import type { ScenarioPage, ScenarioTransition } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { ActionMenu, Alert, Badge, Button, EmptyState, PageContainer, PageHeader, QueryBoundary } from '@/design-system';
@@ -58,8 +58,13 @@ export function ScenarioEditorPage() {
 
   const persistLayout = useCallback((snapshot: PositionMap) => {
     writeSavedPositions(id, snapshot);
+    if (id) {
+      qc.setQueryData<ScenarioWithPages>(queryKeys.scenarios.detail(id), prev =>
+        prev ? { ...prev, scenario: { ...prev.scenario, config: { ...(prev.scenario.config ?? {}), canvas_layout: snapshot } } } : prev,
+      );
+    }
     if (id && !lockedByRunningSite && typeof updateScenarioLayout === 'function') void updateScenarioLayout(id, snapshot).catch(() => {});
-  }, [id, lockedByRunningSite]);
+  }, [id, lockedByRunningSite, qc]);
 
   const capturePositions = useCallback((): PositionMap => {
     const map: PositionMap = {};
@@ -96,7 +101,7 @@ export function ScenarioEditorPage() {
   const rebuildGraph = useCallback((forceAutoLayout = false) => {
     if (!scenario) return;
     if (forceAutoLayout) clearSavedPositions(id);
-    const savedPos: PositionMap = forceAutoLayout ? {} : { ...readSavedPositions(id), ...(scenario.config?.canvas_layout ?? {}) };
+    const savedPos: PositionMap = forceAutoLayout ? {} : { ...(scenario.config?.canvas_layout ?? {}), ...readSavedPositions(id) };
     const { sortedPages, positions, edges: edgeSpecs } = computeScenarioGraph(scenario, pages, savedPos, t);
 
     const flowNodes: ScenarioFlowNode[] = sortedPages.map(p => ({

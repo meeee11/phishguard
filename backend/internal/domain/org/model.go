@@ -47,7 +47,8 @@ type Membership struct {
 }
 
 func (m Membership) Active() bool {
-	return !m.ValidTo.Valid() && (!m.ValidFrom.Valid() || m.ValidFrom.UnixMilli() <= doctime.Now().UnixMilli())
+	now := doctime.Now().UnixMilli()
+	return (!m.ValidTo.Valid() || m.ValidTo.UnixMilli() > now) && (!m.ValidFrom.Valid() || m.ValidFrom.UnixMilli() <= now)
 }
 
 type Stats struct {

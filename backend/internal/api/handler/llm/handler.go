@@ -279,6 +279,8 @@ func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		flusher.Flush()
 		const chunkIdleTimeout = 90 * time.Second
+		const writeDeadlinePad = 30 * time.Second
+		_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
 		idleTimer := time.NewTimer(chunkIdleTimeout)
 		defer idleTimer.Stop()
 		for {
@@ -287,6 +289,7 @@ func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-idleTimer.C:
 				cancelStream()
+				_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
 				data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 				flusher.Flush()
@@ -302,7 +305,7 @@ func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				idleTimer.Reset(chunkIdleTimeout)
-				_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
 				if chunk.Err != "" {
 					data, _ := json.Marshal(map[string]string{"error": chunk.Err})
 					_, _ = fmt.Fprintf(w, "data: %s\n\n", data)

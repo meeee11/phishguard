@@ -282,3 +282,38 @@ func TestMCPAuditV3GuardsAndCompaction(t *testing.T) {
 		t.Fatalf("compact items mismatch: %#v", compact["items"])
 	}
 }
+
+func TestMCPRateLimiterDoesNotSelfEvictAtCapacity(t *testing.T) {
+	srv := New(nil, "/manage")
+	// Fill ipLimiter and limiter to capacity with distinct keys.
+	for i := 0; i < srv.ipLimiter.Cap()+5; i++ {
+		_ = srv.ipRateLimited("198.51.100." + string(rune('a'+i%26)) + ":" + string(rune('A'+i/26)))
+	}
+	for i := 0; i < srv.limiter.Cap()+5; i++ {
+		_ = srv.rateLimited("tok-fill-" + string(rune('a'+i%26)) + "-" + string(rune('A'+i/26)))
+	}
+
+	// A brand-new abusive IP must accumulate hits instead of being self-evicted on its first request.
+	hitLimit := false
+	for i := 0; i < ipRateMax+5; i++ {
+		if srv.ipRateLimited("203.0.113.99") {
+			hitLimit = true
+			break
+		}
+	}
+	if !hitLimit {
+		t.Fatal("ipRateLimited failed to enforce limit when map was at capacity (self-eviction regression)")
+	}
+
+	// Same for token rate limiter.
+	tokHitLimit := false
+	for i := 0; i < rateMax+5; i++ {
+		if srv.rateLimited("tok-abuser") {
+			tokHitLimit = true
+			break
+		}
+	}
+	if !tokHitLimit {
+		t.Fatal("rateLimited failed to enforce limit when map was at capacity (self-eviction regression)")
+	}
+}

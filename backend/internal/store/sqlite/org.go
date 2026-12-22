@@ -36,12 +36,22 @@ func scanOrgUnitWithCounts(r rowScanner) (OrgUnit, error) {
 }
 
 func (s *Store) ListUnits(ctx context.Context) ([]OrgUnit, error) {
-	list, err := queryAll(ctx, s.cached(), `
+	return s.ListUnitsAt(ctx, 0)
+}
+
+func (s *Store) ListUnitsAt(ctx context.Context, asOf int64) ([]OrgUnit, error) {
+	cond, args := activeMembershipCond, []any(nil)
+	exec := s.cached()
+	if asOf > 0 {
+		cond, args = membershipAtCond, []any{asOf, asOf}
+		exec = s.reader(ctx)
+	}
+	list, err := queryAll(ctx, exec, `
 		SELECT `+orgUnitBaseCols+`, COALESCE(ch.cnt, 0), COALESCE(mb.cnt, 0)
 		FROM org_units u
 		LEFT JOIN (SELECT parent_id, COUNT(*) AS cnt FROM org_units GROUP BY parent_id) ch ON ch.parent_id = u.id
-		LEFT JOIN (SELECT m.org_unit_id, COUNT(DISTINCT m.person_id) AS cnt FROM memberships m WHERE `+activeMembershipCond+` GROUP BY m.org_unit_id) mb ON mb.org_unit_id = u.id
-		ORDER BY u.path ASC, u.name ASC`, nil, scanOrgUnitWithCounts)
+		LEFT JOIN (SELECT m.org_unit_id, COUNT(DISTINCT m.person_id) AS cnt FROM memberships m WHERE `+cond+` GROUP BY m.org_unit_id) mb ON mb.org_unit_id = u.id
+		ORDER BY u.path ASC, u.name ASC`, args, scanOrgUnitWithCounts)
 	if err != nil {
 		return nil, fmt.Errorf("list org units: %w", err)
 	}
@@ -274,15 +284,16 @@ func (s *Store) DeleteUnit(ctx context.Context, id string, purgeHistory bool) er
 		if _, err := getUnitRow(ctx, exec, id); err != nil {
 			return err
 		}
+		now := doctime.Now()
 		var children, active, ended, rostersHere, campaignsHere int
 		if err := exec.QueryRowContext(ctx, `
 			SELECT
 				(SELECT COUNT(*) FROM org_units WHERE parent_id = ?),
-				(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NULL),
-				(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL),
+				(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND (valid_to IS NULL OR valid_to > ?)),
+				(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL AND valid_to <= ?),
 				(SELECT COUNT(*) FROM rosters WHERE org_unit_id = ?),
 				(SELECT COUNT(*) FROM campaigns WHERE org_unit_id = ?)`,
-			id, id, id, id, id).Scan(&children, &active, &ended, &rostersHere, &campaignsHere); err != nil {
+			id, id, now, id, now, id, id).Scan(&children, &active, &ended, &rostersHere, &campaignsHere); err != nil {
 			return fmt.Errorf("delete org unit: %w", err)
 		}
 		if children > 0 || active > 0 {
@@ -291,7 +302,6 @@ func (s *Store) DeleteUnit(ctx context.Context, id string, purgeHistory bool) er
 		if (ended > 0 || rostersHere > 0 || campaignsHere > 0) && !purgeHistory {
 			return ErrOrgUnitHasHistory
 		}
-		now := doctime.Now()
 		if ended > 0 {
 			if _, err := exec.ExecContext(ctx, `DELETE FROM memberships WHERE org_unit_id = ?`, id); err != nil {
 				return fmt.Errorf("delete org unit history: %w", err)
@@ -342,15 +352,16 @@ func (s *Store) GetOrgStats(ctx context.Context, month string, asOf int64) (doma
 }
 
 func (s *Store) GetOrgUnitDeletionImpact(ctx context.Context, id string) (OrgDeletionImpact, error) {
+	now := doctime.Now()
 	var imp OrgDeletionImpact
 	err := s.reader(ctx).QueryRowContext(ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM org_units WHERE parent_id = ?),
-			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NULL),
-			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL),
+			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND (valid_to IS NULL OR valid_to > ?)),
+			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL AND valid_to <= ?),
 			(SELECT COUNT(*) FROM rosters WHERE org_unit_id = ?),
 			(SELECT COUNT(*) FROM campaigns WHERE org_unit_id = ?)`,
-		id, id, id, id, id).Scan(&imp.Children, &imp.ActiveMemberships, &imp.EndedMemberships, &imp.RostersScoped, &imp.CampaignsScoped)
+		id, id, now, id, now, id, id).Scan(&imp.Children, &imp.ActiveMemberships, &imp.EndedMemberships, &imp.RostersScoped, &imp.CampaignsScoped)
 	return imp, wrapErr("org unit deletion impact", err)
 }
 

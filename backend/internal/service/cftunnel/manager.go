@@ -343,7 +343,7 @@ func (m *Manager) fetchExpectedSHA256(assetName string) (string, error) {
 	}
 	for _, a := range rel.Assets {
 		if a.Name == assetName && strings.HasPrefix(strings.ToLower(a.Digest), "sha256:") {
-			return strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:")), nil
+			return strings.TrimPrefix(strings.ToLower(a.Digest), "sha256:"), nil
 		}
 	}
 	for _, line := range strings.Split(rel.Body, "\n") {
@@ -563,9 +563,10 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		m.wg.Done()
+		wasCanceled := tunnelCtx.Err() != nil
 		entry.cancel()
 		close(entry.done)
-		if tunnelCtx.Err() != nil {
+		if wasCanceled {
 			m.mu.Lock()
 			if m.tunnels[ss.ID] == entry {
 				delete(m.tunnels, ss.ID)
@@ -596,9 +597,10 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 		m.wg.Done()
 		_, _ = pw.Close(), pr.Close()
 		cleanErr := sanitizeSecret(err.Error(), tok)
+		wasCanceled := tunnelCtx.Err() != nil
 		entry.cancel()
 		close(entry.done)
-		if tunnelCtx.Err() != nil {
+		if wasCanceled {
 			m.mu.Lock()
 			if m.tunnels[ss.ID] == entry {
 				delete(m.tunnels, ss.ID)
@@ -708,11 +710,36 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 		}
 		return m.Status(ss.ID), errors.New(diag)
 	case <-timer.C:
-		m.Stop(ss.ID)
+		m.stopEntry(ss.ID, entry)
 		return m.Status(ss.ID), fmt.Errorf("timed out after %s waiting for Cloudflare %s", defaultStartTimeout, pickStr(isNamed, "Named Tunnel connection", "Quick Tunnel URL"))
 	case <-ctx.Done():
-		m.Stop(ss.ID)
+		m.stopEntry(ss.ID, entry)
 		return m.Status(ss.ID), ctx.Err()
+	}
+}
+
+func (m *Manager) stopEntry(siteID string, target *activeTunnel) {
+	if m == nil || siteID == "" || target == nil {
+		return
+	}
+	m.mu.Lock()
+	cur, ok := m.tunnels[siteID]
+	if !ok || cur != target {
+		m.mu.Unlock()
+		return
+	}
+	if cur.State == StateError {
+		delete(m.tunnels, siteID)
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+	cur.cancel()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-cur.done:
+	case <-timer.C:
 	}
 }
 

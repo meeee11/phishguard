@@ -262,7 +262,7 @@ func (h *Handler) BatchRemoveMembers(w http.ResponseWriter, r *http.Request) {
 		res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
 		for _, pid := range ids {
 			if err := h.store.RemoveRosterMember(r.Context(), vid, pid); err != nil {
-				res.Failed = append(res.Failed, dto.BatchItemError{ID: pid, Error: err.Error()})
+				res.Failed = append(res.Failed, dto.BatchItemError{ID: pid, Error: crud.BatchItemErrorMessage(r.Context(), err, rosterErrRules...)})
 			} else {
 				res.Succeeded = append(res.Succeeded, pid)
 			}

@@ -280,7 +280,10 @@ func validateImportScenario(ctx context.Context, imp *transferScenario) (domainf
 	}
 	for _, p := range imp.Pages {
 		for _, t := range p.Transitions {
-			refs, _ := domainflow.ExtractTransitionTargetRefs(t.ActionType, string(t.ActionConfig))
+			refs, err := domainflow.ExtractTransitionTargetRefs(t.ActionType, string(t.ActionConfig))
+			if err != nil {
+				return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M("flow.action_config_invalid", nil))
+			}
 			for _, ref := range refs {
 				if ref.Path != "" && !seenPaths[ref.Path] {
 					return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.Path}))

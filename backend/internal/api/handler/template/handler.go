@@ -145,7 +145,7 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleQRPreview(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		customText := strings.TrimSpace(r.URL.Query().Get("text"))
-		crud.ReqVal(len(customText) <= 1024, "template.qr_text_too_long")
+		crud.ReqVal(len(customText) <= qrcode.MaxPayloadBytes(qrcode.LevelM), "template.qr_text_too_long")
 		payload, cc := "https://phish.example.com/qr/SAMPLE-TOKEN", "private, max-age=86400"
 		if customText != "" {
 			payload, cc = customText, "no-store"
@@ -170,8 +170,9 @@ type spamIssue struct {
 }
 
 var (
-	reHTMLTag    = regexp.MustCompile(`<[^>]+>`)
-	reImgTag     = regexp.MustCompile(`(?i)<img\b`)
+	reStyleScriptBlock = regexp.MustCompile(`(?is)<(style|script)\b[^>]*>.*?</(style|script)>`)
+	reHTMLTag          = regexp.MustCompile(`<[^>]+>`)
+	reImgTag           = regexp.MustCompile(`(?i)<img\b`)
 	reLoudPunct  = regexp.MustCompile(`[!?！？]{3,}|\${2,}`)
 	spamTriggers = []string{
 		"urgent", "act now", "verify immediately", "account suspended", "free money",
@@ -187,7 +188,7 @@ var (
 		{regexp.MustCompile(`(?i)<(script|iframe|object|embed|form)\b`), true, "active_html_tags", "high", "HTML contains <script>, <iframe>, or <form>", "Most corporate mail gateways block or quarantine active tags in emails.", 2.5},
 		{regexp.MustCompile(`(?i)https?://(bit\.ly|tinyurl\.com|t\.cn|goo\.gl|ow\.ly|is\.gd|rb\.gy)/`), false, "url_shortener", "high", "Body references a public URL shortener", "Use your configured tracking domain instead of third-party shorteners.", 2.0},
 		{regexp.MustCompile(`(?i)https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:/|["'\s>])`), false, "bare_ip_url", "high", "Body contains a bare IP hyperlink", "Use a domain-mode site hostname to pass URL reputation checks.", 2.0},
-		{regexp.MustCompile(`(?i)font-size\s*:\s*(?:0|1|2)px|display\s*:\s*none|opacity\s*:\s*0(?:\D|$)`), true, "hidden_text_css", "medium", "HTML uses hidden or tiny font styling", "Hidden CSS blocks trigger Bayesian spam classifiers.", 1.2},
+		{regexp.MustCompile(`(?i)font-size\s*:\s*(?:0|1|2)px|display\s*:\s*none|opacity\s*:\s*0(?:\.0+)?(?:\s*[;}"']|$)`), true, "hidden_text_css", "medium", "HTML uses hidden or tiny font styling", "Hidden CSS blocks trigger Bayesian spam classifiers.", 1.2},
 	}
 )
 
@@ -204,7 +205,8 @@ func (h *Handler) HandleSpamCheck(w http.ResponseWriter, r *http.Request) {
 			issues = append(issues, spamIssue{Code: code, Severity: sev, Points: pts, Message: m, Hint: hint})
 		}
 		subj, htmlBody, textBody := strings.TrimSpace(req.Subject), strings.TrimSpace(req.HTMLBody), strings.TrimSpace(req.TextBody)
-		plainFromHTML := strings.TrimSpace(reHTMLTag.ReplaceAllString(htmlBody, " "))
+		visibleHTML := reStyleScriptBlock.ReplaceAllString(htmlBody, " ")
+		plainFromHTML := strings.TrimSpace(reHTMLTag.ReplaceAllString(visibleHTML, " "))
 		if subj == "" {
 			add("missing_subject", "high", 2.5, "Email subject is empty", "Provide a realistic, concise subject line.")
 		} else {
@@ -273,9 +275,7 @@ func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name string `json:"name"`
 		}
-		if r.ContentLength > 0 {
-			crud.Check(crud.Decode(r, &req))
-		}
+		crud.Check(crud.DecodeOptional(r, &req))
 		created, err := h.store.CreateEmailTemplate(r.Context(), store.EmailTemplate{
 			Name: cmp.Or(strings.TrimSpace(req.Name), src.Name+i18n.T(r.Context(), "template.copy_suffix")), Type: src.Type, Subject: src.Subject,
 			HTMLBody: src.HTMLBody, TextBody: src.TextBody, Notes: src.Notes, Status: src.Status,
@@ -357,6 +357,6 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 			response.WriteJSON(w, http.StatusCreated, created[0])
 			return
 		}
-		response.WriteJSON(w, http.StatusCreated, map[string]any{"imported": len(created), "items": created})
+		response.WriteJSON(w, http.StatusCreated, map[string]any{"imported": len(created), "count": len(created), "items": created})
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
@@ -25,11 +26,11 @@ const (
 )
 
 type commandEntry struct {
-	fingerprint, contentType string
-	status                   int
-	body                     []byte
-	overflowed, done         bool
-	expires                  time.Time
+	fingerprint, contentType, contentDisposition string
+	status                                       int
+	body                                         []byte
+	overflowed, done                             bool
+	expires                                      time.Time
 }
 
 var Commands = &commandRegistry{entries: map[string]commandEntry{}, now: time.Now}
@@ -41,10 +42,18 @@ type commandRegistry struct {
 }
 
 func RunCommanded(w http.ResponseWriter, r *http.Request, scope string, exec func(http.ResponseWriter, *http.Request)) {
-	RunCommandedFingerprint(w, r, scope, func() string { return commandFingerprint(r) }, exec)
+	runCommandedInternal(w, r, scope, func() (string, error) { return commandFingerprint(r) }, exec)
 }
 
 func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope string, fingerprintFn func() string, exec func(http.ResponseWriter, *http.Request)) {
+	var fn func() (string, error)
+	if fingerprintFn != nil {
+		fn = func() (string, error) { return fingerprintFn(), nil }
+	}
+	runCommandedInternal(w, r, scope, fn, exec)
+}
+
+func runCommandedInternal(w http.ResponseWriter, r *http.Request, scope string, fingerprintFn func() (string, error), exec func(http.ResponseWriter, *http.Request)) {
 	commandID := strings.TrimSpace(r.URL.Query().Get("command_id"))
 	if commandID == "" {
 		exec(w, r)
@@ -56,12 +65,24 @@ func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope strin
 	}
 	fingerprint := ""
 	if fingerprintFn != nil {
-		fingerprint = fingerprintFn()
+		var err error
+		fingerprint, err = fingerprintFn()
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				ae := apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(err)
+				ae.HTTP = http.StatusRequestEntityTooLarge
+				response.WriteAppError(w, r, ae)
+			} else {
+				response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(err))
+			}
+			return
+		}
 	}
 	key, reg := scope+"\x00"+commandID, Commands
 	reg.mu.Lock()
 	entry, ok := reg.entries[key]
-	if ok && reg.now().After(entry.expires) {
+	if ok && entry.done && reg.now().After(entry.expires) {
 		delete(reg.entries, key)
 		ok = false
 	}
@@ -71,11 +92,17 @@ func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope strin
 		case !entry.done:
 			w.Header().Set("Retry-After", "5")
 			response.WriteAppError(w, r, apperr.NewConflictKey(msg.M("error.command_in_progress", nil)))
-		case entry.fingerprint != fingerprint || entry.overflowed:
+		case entry.fingerprint != fingerprint:
 			response.WriteAppError(w, r, apperr.NewConflictKey(msg.M("error.command_id_conflict", nil)))
+		case entry.overflowed:
+			w.Header().Set("X-Command-Status", "completed")
+			response.WriteAppError(w, r, apperr.NewConflictKey(msg.M("error.command_replay_unavailable", nil)))
 		default:
 			if entry.contentType != "" {
 				w.Header().Set("Content-Type", entry.contentType)
+			}
+			if entry.contentDisposition != "" {
+				w.Header().Set("Content-Disposition", entry.contentDisposition)
 			}
 			w.WriteHeader(entry.status)
 			_, _ = w.Write(entry.body)
@@ -100,13 +127,14 @@ func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope strin
 
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
-	if rec.wrote && rec.status < 500 {
+	if rec.wrote && rec.status >= http.StatusOK && rec.status < http.StatusMultipleChoices {
 		e := commandEntry{
 			fingerprint: fingerprint, status: rec.status, contentType: rec.contentType,
-			body: rec.buf.Bytes(), expires: reg.now().Add(commandTTL), done: true,
+			contentDisposition: rec.contentDisposition,
+			body:               rec.buf.Bytes(), expires: reg.now().Add(commandTTL), done: true,
 		}
 		if rec.overflowed || len(e.body) > commandBodyCap {
-			e.body, e.contentType, e.overflowed = nil, "", true
+			e.body, e.contentType, e.contentDisposition, e.overflowed = nil, "", "", true
 		}
 		reg.entries[key] = e
 	} else {
@@ -114,7 +142,7 @@ func RunCommandedFingerprint(w http.ResponseWriter, r *http.Request, scope strin
 	}
 }
 
-func commandFingerprint(r *http.Request) string {
+func commandFingerprint(r *http.Request) (string, error) {
 	const maxFingerprintBody = 4 << 20
 	h := sha256.New()
 	_, _ = io.WriteString(h, r.Method+" "+r.URL.Path+"\x00")
@@ -122,8 +150,8 @@ func commandFingerprint(r *http.Request) string {
 		origBody := r.Body
 		body, err := io.ReadAll(io.LimitReader(origBody, maxFingerprintBody+1))
 		if err != nil {
-			_, _ = io.WriteString(h, "\x00read_err:"+err.Error())
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			_ = origBody.Close()
+			return "", err
 		} else if len(body) > maxFingerprintBody {
 			_, _ = h.Write(body[:maxFingerprintBody])
 			_, _ = io.WriteString(h, "\x00truncated")
@@ -137,7 +165,7 @@ func commandFingerprint(r *http.Request) string {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func MultipartFingerprint(r *http.Request) string {
@@ -177,15 +205,19 @@ func MultipartFingerprint(r *http.Request) string {
 
 type commandRecorder struct {
 	http.ResponseWriter
-	status            int
-	wrote, overflowed bool
-	contentType       string
-	buf               bytes.Buffer
+	status             int
+	wrote, overflowed  bool
+	contentType        string
+	contentDisposition string
+	buf                bytes.Buffer
 }
 
 func (c *commandRecorder) captureCT() {
 	if ct := c.Header().Get("Content-Type"); ct != "" {
 		c.contentType = ct
+	}
+	if cd := c.Header().Get("Content-Disposition"); cd != "" {
+		c.contentDisposition = cd
 	}
 }
 
@@ -224,7 +256,7 @@ func (c *commandRecorder) Unwrap() http.ResponseWriter { return c.ResponseWriter
 func (reg *commandRegistry) evictLocked() {
 	now := reg.now()
 	for k, e := range reg.entries {
-		if now.After(e.expires) {
+		if e.done && now.After(e.expires) {
 			delete(reg.entries, k)
 		}
 	}
@@ -237,6 +269,9 @@ func (reg *commandRegistry) evictLocked() {
 	}
 	all := make([]kv, 0, len(reg.entries))
 	for k, e := range reg.entries {
+		if !e.done {
+			continue
+		}
 		all = append(all, kv{k, e.expires})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].e.Before(all[j].e) })
@@ -244,5 +279,7 @@ func (reg *commandRegistry) evictLocked() {
 	for i := 0; i < drop && i < len(all); i++ {
 		delete(reg.entries, all[i].k)
 	}
-	logutil.Debugf("command registry evicted %d entries", drop)
+	if drop > 0 && len(all) > 0 {
+		logutil.Debugf("command registry evicted %d entries", min(drop, len(all)))
+	}
 }

@@ -30,7 +30,15 @@ export const batchDeleteEmailTemplates = apiBatchIds<BatchResultResponse>('templ
 export const spamCheckEmailTemplate = apiWithBody<SpamCheckResponse, { subject: string; html_body: string; text_body: string }>('templatesSpamCheck');
 export const cloneEmailTemplate = apiById<EmailTemplate>('templatesClone');
 export const exportEmailTemplate = apiById<Record<string, unknown>>('templatesExport');
-export const importEmailTemplates = apiWithBody<{ imported: EmailTemplate[]; count: number }, Record<string, unknown>>('templatesImport');
+export const importEmailTemplates = async (body: Record<string, unknown>): Promise<{ imported: EmailTemplate[]; count: number }> => {
+  const res = await apiRequest<EmailTemplate | { imported?: number; count?: number; items?: EmailTemplate[] }>('templatesImport', { body });
+  if (res && typeof res === 'object' && 'items' in res && Array.isArray(res.items)) {
+    const count = typeof res.count === 'number' ? res.count : typeof res.imported === 'number' ? res.imported : res.items.length;
+    return { imported: res.items, count };
+  }
+  const single = res as EmailTemplate;
+  return { imported: single?.id ? [single] : [], count: single?.id ? 1 : 0 };
+};
 export const fetchSampleQrBlob = (text?: string) =>
   apiRequest<Blob>('templatesQrPreview', { query: text ? { text } : undefined, responseType: 'blob' });
 

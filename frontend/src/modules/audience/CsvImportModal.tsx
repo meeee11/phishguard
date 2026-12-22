@@ -7,6 +7,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Button, Combobox, Field, Input, Modal, Segmented, Select } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes } from '@/lib/format';
 import { generateUUID } from '@/lib/uuid';
 import { IconBtn, ModalFooter } from './audienceShared';
@@ -50,7 +51,7 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
 
   const csvRostersQuery = useQuery({
     queryKey: queryKeys.rosters.csvPicker,
-    queryFn: () => listRosters(1, 100),
+    queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)),
     enabled: open && form.rosterMode === 'existing',
   });
   const csvImportMutation = useToastMutation({
@@ -62,7 +63,10 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
     successMessage: res => t('audience.csv.importedToast', { created: res.created, updated: res.updated }),
     invalidate: [queryKeys.people.all, queryKeys.orgUnits.all, queryKeys.rosters.all],
     onSuccess: res => { setResult(res); setRowErrors([]); setCommandId(generateUUID()); },
-    onError: err => { if (err instanceof ApiError && err.rowErrors?.length) setRowErrors(err.rowErrors); setCommandId(generateUUID()); },
+    onError: err => {
+      if (err instanceof ApiError && err.rowErrors?.length) setRowErrors(err.rowErrors);
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) setCommandId(generateUUID());
+    },
   });
 
   const handleDownloadSampleCsv = () => {
@@ -116,7 +120,7 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
             />
             {form.rosterMode === 'new' && <Input value={form.rosterName} onChange={e => patchForm(s => ({ ...s, rosterName: e.target.value }))} placeholder={t('audience.csv.rosterPlaceholder')} />}
             {form.rosterMode === 'existing' && (
-              <Combobox value={form.rosterId} onValueChange={rosterId => patchForm(s => ({ ...s, rosterId }))} searchPlaceholder={t('campaign.wizard.searchRoster')} placeholder={t('audience.csv.selectRoster')} options={toRosterOptions(csvRostersQuery.data?.data ?? [], t)} />
+              <Combobox value={form.rosterId} onValueChange={rosterId => patchForm(s => ({ ...s, rosterId }))} searchPlaceholder={t('campaign.wizard.searchRoster')} placeholder={t('audience.csv.selectRoster')} options={toRosterOptions(csvRostersQuery.data ?? [], t)} />
             )}
           </div>
         </Field>

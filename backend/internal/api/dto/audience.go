@@ -96,6 +96,7 @@ type MembershipResponse struct {
 	PrimaryAddress  string          `json:"primary_address,omitempty"`
 	OrgUnitID       string          `json:"org_unit_id"`
 	UnitName        string          `json:"unit_name,omitempty"`
+	UnitPath        string          `json:"unit_path,omitempty"`
 	Title           string          `json:"title"`
 	Tags            []string        `json:"tags"`
 	Source          string          `json:"source"`
@@ -110,7 +111,7 @@ type MembershipResponse struct {
 func MembershipResponseFromStore(m store.Membership) MembershipResponse {
 	return MembershipResponse{
 		ID: m.ID, PersonID: m.PersonID, PersonName: m.PersonName, PrimaryAddress: m.PrimaryAddr,
-		OrgUnitID: m.OrgUnitID, UnitName: m.UnitName, Title: m.Title, Tags: splitCSVTags(m.Tags),
+		OrgUnitID: m.OrgUnitID, UnitName: m.UnitName, UnitPath: m.UnitPath, Title: m.Title, Tags: splitCSVTags(m.Tags),
 		Source: m.Source, RosterVersionID: m.RosterVersionID, ValidFrom: m.ValidFrom, ValidTo: m.ValidTo,
 		Active: m.Active(), CreatedAt: m.CreatedAt, IsPrimary: m.IsPrimary,
 	}
@@ -138,6 +139,22 @@ func (r AssignMembershipRequest) Validate(ctx context.Context) *validator.Valida
 	}
 	v.MaxLength("title", r.Title, 120).MaxLength("tags", strings.Join(r.Tags, ","), 480)
 	v.NoSeparatorInItem("tags", r.Tags)
+	var vfOK, vtOK bool
+	if r.ValidFrom != nil {
+		_, vfOK = doctime.FromMillis(*r.ValidFrom)
+		if !vfOK {
+			v.CustomKey("valid_from", "org.membership_window_invalid", nil)
+		}
+	}
+	if r.ValidTo != nil {
+		_, vtOK = doctime.FromMillis(*r.ValidTo)
+		if !vtOK {
+			v.CustomKey("valid_to", "org.membership_window_invalid", nil)
+		}
+	}
+	if r.ValidFrom != nil && r.ValidTo != nil && vfOK && vtOK && *r.ValidTo < *r.ValidFrom {
+		v.CustomKey("valid_to", "org.membership_window_invalid", nil)
+	}
 	return v
 }
 
@@ -215,6 +232,19 @@ func (r CreatePersonRequest) ResolvedAddresses() []store.PersonAddress {
 	})
 	if len(out) == 0 && strings.TrimSpace(r.Email) != "" {
 		out = append(out, store.PersonAddress{Address: r.Email, Kind: r.AddressKind, IsPrimary: true})
+	}
+	return out
+}
+
+// ResolvedImportAddresses preserves explicit is_primary flags from structured JSON
+// addresses, while leaving single-email (CSV or flat email field) imports non-primary
+// so re-importing an existing person via an alias does not hijack their primary email.
+func (r CreatePersonRequest) ResolvedImportAddresses() []store.PersonAddress {
+	out := mapSlice(r.Addresses, func(a AddressRequest) store.PersonAddress {
+		return store.PersonAddress{Address: a.Address, Kind: a.Kind, IsPrimary: a.IsPrimary}
+	})
+	if len(out) == 0 && strings.TrimSpace(r.Email) != "" {
+		out = append(out, store.PersonAddress{Address: r.Email, Kind: r.AddressKind, IsPrimary: false})
 	}
 	return out
 }

@@ -139,7 +139,7 @@ func (h *Handler) ExportStats(w http.ResponseWriter, r *http.Request) {
 					},
 					func(events []store.CampaignEvent) error {
 						for _, e := range events {
-							if e.TargetID == "" || e.ScannerSuspected != 0 {
+							if e.TargetID == "" || e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
 								continue
 							}
 							at := response.CSVTime(e.CreatedAt)
@@ -154,7 +154,7 @@ func (h *Handler) ExportStats(w http.ResponseWriter, r *http.Request) {
 				},
 				func(events []store.CampaignEvent) error {
 					for _, e := range events {
-						if e.TargetID == "" || e.ScannerSuspected != 0 {
+						if e.TargetID == "" || e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
 							continue
 						}
 						at := response.CSVTime(e.CreatedAt)
@@ -418,7 +418,7 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 			},
 			func(events []store.CampaignEvent) error {
 				for _, ev := range events {
-					if ev.EventType != string(domaintracking.EventFormSubmitted) || ev.TargetID == "" || ev.ScannerSuspected != 0 {
+					if ev.EventType != string(domaintracking.EventFormSubmitted) || ev.TargetID == "" || ev.ScannerSuspected != 0 || ev.InvalidTokenSuspected != 0 {
 						continue
 					}
 					ident, activeTarget := identities[ev.TargetID]

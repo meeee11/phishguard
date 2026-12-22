@@ -82,7 +82,7 @@ func (h *SenderHealth) acquireSlotLeaseWithTick(ctx context.Context, accountID s
 	if h == nil || interval <= 0 || accountID == "" {
 		return slotLease{}, nil
 	}
-	const maxSleepChunk = 2 * time.Minute
+	const maxSleepChunk = 2 * time.Second
 	for {
 		h.mu.Lock()
 		prev := h.lastSent[accountID]
@@ -551,20 +551,24 @@ func (s *Service) cachedSenderPool(ctx context.Context, campaign store.Campaign,
 	return sp, nil
 }
 
-func (s *Service) resolveUnitPath(ctx context.Context, orgUnitID string, scope *sendScope) string {
+func (s *Service) resolveUnitPath(ctx context.Context, orgUnitID string, scope *sendScope) (string, error) {
 	if orgUnitID == "" {
-		return ""
+		return "", nil
 	}
 	if scope != nil {
 		scope.mu.RLock()
 		unitPath, ok := scope.unitPaths[orgUnitID]
 		scope.mu.RUnlock()
 		if ok {
-			return unitPath
+			return unitPath, nil
 		}
 	}
+	p, exists, perr := s.store.UnitPathByID(ctx, orgUnitID)
+	if perr != nil {
+		return "", fmt.Errorf("resolve org unit path %s: %w", orgUnitID, perr)
+	}
 	unitPath := ""
-	if p, exists, perr := s.store.UnitPathByID(ctx, orgUnitID); perr == nil && exists {
+	if exists {
 		unitPath = p
 	}
 	if scope != nil {
@@ -572,7 +576,7 @@ func (s *Service) resolveUnitPath(ctx context.Context, orgUnitID string, scope *
 		scope.unitPaths[orgUnitID] = unitPath
 		scope.mu.Unlock()
 	}
-	return unitPath
+	return unitPath, nil
 }
 
 func (s *Service) resolveSenderForTargetExcluding(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope, excludeAccountID string) (string, string, error) {
@@ -582,7 +586,9 @@ func (s *Service) resolveSenderForTargetExcluding(ctx context.Context, campaign 
 	}
 	unitPath := ""
 	if target.OrgUnitID != "" && len(sp.routes) > 0 {
-		unitPath = s.resolveUnitPath(ctx, target.OrgUnitID, scope)
+		if unitPath, err = s.resolveUnitPath(ctx, target.OrgUnitID, scope); err != nil {
+			return "", "", err
+		}
 	}
 	res, err := sp.resolveExcluding(unitPath, util.Now(), excludeAccountID)
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
 	"fishtool/internal/api/shared"
@@ -127,10 +128,12 @@ type Runner struct {
 	vhostSites                                map[string][]string
 	vhostHTTPSrv, vhostTLSSrv                 *http.Server
 	vhostHTTPPort, vhostTLSPort               int
+	vhostBindAddr                             string
 	vhostFallback                             tls.Certificate
 	vhostFallbackMinted                       bool
 	certDir, assetsDir, acmeEmail             string
 	acmeManager                               *autocert.Manager
+	acmeHTTPHandler                           http.Handler
 	acmeActive                                *atomic.Bool
 	tunnelActiveFn                            func(siteID string) bool
 	liveHandlers                              map[string]*liveSiteHandler
@@ -434,7 +437,7 @@ func (sr *Runner) buildSiteHandler(id string, ss store.SiteService) http.Handler
 	inner := sr.wrapPolicyAndHeaders(id, cfg, sr.buildMuxWithConfig(id, ss, cfg))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if fn := sr.tunnelActiveFn; fn != nil && fn(id) {
-			r = shared.WithTrustLoopbackCF(r)
+			r = shared.WithTrustTunnelCF(r, ss.BindAddr)
 		}
 		inner.ServeHTTP(w, r)
 	})
@@ -457,7 +460,7 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 		mux.HandleFunc(assetsSlash, sc.siteAssetHandler(assetsSlash))
 	}
 	if allowed := cfg.allowedFlowScenarios(ss.ScenarioID); sr.flowEngine != nil && len(allowed) > 0 {
-		mux.HandleFunc(flowSlash, sc.flowRoutesHandler(allowed, flowSlash))
+		mux.HandleFunc(flowSlash, sc.flowRoutesHandler(allowed, ss.ScenarioID, flowSlash))
 	}
 	if (ss.ScenarioID != "" && sr.flowEngine != nil) ||
 		(cfg != nil && (len(cfg.mounts) > 0 || (cfg.callbacks.enabled && len(cfg.callbacks.rules) > 0) || cfg.fallback.mode != domainsite.FallbackModeNotFound || cfg.fallback.statusCode != http.StatusNotFound)) {
@@ -709,14 +712,14 @@ func (sr *Runner) VhostPorts() (int, int) {
 	return sr.effectiveVhostPortsLocked()
 }
 
-func listenVhostPair(needHTTP bool, httpPort int, needTLS bool, tlsPort int) (httpLn, tlsLn net.Listener, err error) {
+func listenVhostPair(bindAddr string, needHTTP bool, httpPort int, needTLS bool, tlsPort int) (httpLn, tlsLn net.Listener, err error) {
 	if needHTTP {
-		if httpLn, err = net.Listen("tcp", fmt.Sprintf(":%d", httpPort)); err != nil {
+		if httpLn, err = net.Listen("tcp", net.JoinHostPort(bindAddr, strconv.Itoa(httpPort))); err != nil {
 			return nil, nil, fmt.Errorf("监听 vhost :%d 失败（可能需要管理员权限）: %w", httpPort, err)
 		}
 	}
 	if needTLS {
-		if tlsLn, err = net.Listen("tcp", fmt.Sprintf(":%d", tlsPort)); err != nil {
+		if tlsLn, err = net.Listen("tcp", net.JoinHostPort(bindAddr, strconv.Itoa(tlsPort))); err != nil {
 			if httpLn != nil {
 				_ = httpLn.Close()
 			}
@@ -741,7 +744,11 @@ func (sr *Runner) startVhostPairLocked(httpLn, tlsLn net.Listener, tag string) (
 	}
 	if tlsLn != nil {
 		srv := newSiteHTTPServer("", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sr.dispatchVhost(w, r, true) }),
-			&tls.Config{GetCertificate: sr.certificateForHost, MinVersion: tls.VersionTLS12}, 10*time.Second, 30*time.Second)
+			&tls.Config{
+				GetCertificate: sr.certificateForHost,
+				MinVersion:     tls.VersionTLS12,
+				NextProtos:     []string{"h2", "http/1.1", acme.ALPNProto},
+			}, 10*time.Second, 30*time.Second)
 		oldTLS, sr.vhostTLSSrv = sr.vhostTLSSrv, srv
 		launch("tls", func() error { return srv.ServeTLS(tlsLn, "", "") })
 	}
@@ -789,12 +796,12 @@ func (sr *Runner) ApplyVhostPorts(httpPort, tlsPort int) error {
 		}
 		needHTTP, needTLS = true, true
 	}
-	httpLn, tlsLn, err := listenVhostPair(needHTTP, httpPort, needTLS, tlsPort)
+	httpLn, tlsLn, err := listenVhostPair(sr.vhostBindAddr, needHTTP, httpPort, needTLS, tlsPort)
 	if err != nil {
 		if crossSwap {
 			sr.vhostHTTPPort, sr.vhostTLSPort = curHTTP, curTLS
-			rbHTTP, _ := net.Listen("tcp", fmt.Sprintf(":%d", curHTTP))
-			rbTLS, _ := net.Listen("tcp", fmt.Sprintf(":%d", curTLS))
+			rbHTTP, _ := net.Listen("tcp", net.JoinHostPort(sr.vhostBindAddr, strconv.Itoa(curHTTP)))
+			rbTLS, _ := net.Listen("tcp", net.JoinHostPort(sr.vhostBindAddr, strconv.Itoa(curTLS)))
 			sr.startVhostPairLocked(rbHTTP, rbTLS, " rollback")
 			err = fmt.Errorf("重绑定 vhost 端口 :%d/:%d 失败: %w", httpPort, tlsPort, err)
 		}
@@ -935,7 +942,7 @@ func (sr *Runner) ensureVhostListeners() error {
 		return nil
 	}
 	httpPort, tlsPort := sr.effectiveVhostPortsLocked()
-	httpLn, tlsLn, err := listenVhostPair(sr.vhostHTTPSrv == nil, httpPort, sr.vhostTLSSrv == nil, tlsPort)
+	httpLn, tlsLn, err := listenVhostPair(sr.vhostBindAddr, sr.vhostHTTPSrv == nil, httpPort, sr.vhostTLSSrv == nil, tlsPort)
 	if err != nil {
 		return err
 	}
@@ -947,10 +954,10 @@ func (sr *Runner) ensureVhostListeners() error {
 func (sr *Runner) vhostHTTPHandler(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
 		sr.vhostMu.RLock()
-		manager := sr.acmeManager
+		handler := sr.acmeHTTPHandler
 		sr.vhostMu.RUnlock()
-		if manager != nil {
-			manager.HTTPHandler(http.NotFoundHandler()).ServeHTTP(w, r)
+		if handler != nil {
+			handler.ServeHTTP(w, r)
 			return
 		}
 	}
@@ -1086,7 +1093,7 @@ func (sr *Runner) newACMEManagerLocked(email, certDir string) *autocert.Manager 
 	active := &atomic.Bool{}
 	active.Store(true)
 	sr.acmeActive = active
-	return &autocert.Manager{
+	m := &autocert.Manager{
 		Prompt: autocert.AcceptTOS, Email: email, Cache: acmeDirCache(certDir),
 		HostPolicy: func(ctx context.Context, host string) error {
 			if !active.Load() {
@@ -1096,6 +1103,8 @@ func (sr *Runner) newACMEManagerLocked(email, certDir string) *autocert.Manager 
 		},
 		RenewBefore: 30 * 24 * time.Hour,
 	}
+	sr.acmeHTTPHandler = m.HTTPHandler(http.NotFoundHandler())
+	return m
 }
 
 func (sr *Runner) SetCertDir(dir string) {
@@ -1118,7 +1127,7 @@ func (sr *Runner) ConfigureACME(enabled bool, email string) {
 			sr.acmeActive.Store(false)
 			sr.acmeActive = nil
 		}
-		sr.acmeManager, sr.acmeEmail = nil, ""
+		sr.acmeManager, sr.acmeHTTPHandler, sr.acmeEmail = nil, nil, ""
 		return
 	}
 	trimmed := strings.TrimSpace(email)
@@ -1158,6 +1167,8 @@ func (sr *Runner) certificateForHost(hello *tls.ClientHelloInfo) (*tls.Certifica
 	if manager != nil && registered && entry.scheme == string(domainsite.SchemeHTTPS) {
 		if cert, err := manager.GetCertificate(hello); err == nil {
 			return cert, nil
+		} else {
+			logutil.Warnf("acme: get certificate for %q failed: %v", hello.ServerName, err)
 		}
 	}
 	return sr.vhostFallbackCertificate()

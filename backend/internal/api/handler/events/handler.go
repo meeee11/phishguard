@@ -39,10 +39,17 @@ type Handler struct {
 	activeStreams atomic.Int64
 	mu            sync.Mutex
 	streams       map[*streamHandle]struct{}
+	verifySession func(ctx context.Context, rawToken string) bool
 }
 
 func New(b *eventssvc.Broker) *Handler {
 	return &Handler{broker: b, maxStreams: 64, streams: map[*streamHandle]struct{}{}}
+}
+
+func (h *Handler) SetSessionVerifier(fn func(ctx context.Context, rawToken string) bool) {
+	if h != nil {
+		h.verifySession = fn
+	}
 }
 
 func (h *Handler) RevokeStreams(userID, rawToken string) {
@@ -91,11 +98,12 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 		streamCtx, cancelStream = context.WithCancel(r.Context())
 	}
 	defer cancelStream()
-	var uid, tokHash string
+	var uid, rawTok, tokHash string
 	if actor, ok := shared.ActorFromContext(r.Context()); ok {
 		uid = actor.ID
 	}
 	if tok, ok := auth.SessionToken(r); ok && tok != "" {
+		rawTok = tok
 		tokHash = secret.SHA256Hex(tok)
 	}
 	handle := &streamHandle{userID: uid, tokenHash: tokHash, cancel: cancelStream}
@@ -107,6 +115,12 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 		delete(h.streams, handle)
 		h.mu.Unlock()
 	}()
+	// Re-check session activity AFTER registering in h.streams so any concurrent
+	// Logout/ChangePassword either saw handle in h.streams or already revoked the DB session.
+	if h.verifySession != nil && rawTok != "" && !h.verifySession(streamCtx, rawTok) {
+		response.WriteAppError(w, r, apperr.New(apperr.ErrUnauthorized, "session revoked"))
+		return
+	}
 
 	topics := make([]string, 0, 10)
 	for _, part := range strings.Split(r.URL.Query().Get("topics"), ",") {

@@ -43,7 +43,13 @@ func FromMillis(ms int64) (Instant, bool) {
 	return Instant{Time: time.UnixMilli(ms)}, true
 }
 
-func (i Instant) Valid() bool { return !i.IsZero() && i.UnixMilli() > 0 }
+func (i Instant) Valid() bool {
+	if i.IsZero() {
+		return false
+	}
+	ms := i.UnixMilli()
+	return ms > 0 && ms <= maxEpochMillis
+}
 
 func (i Instant) Encode() (int64, bool) {
 	if !i.Valid() {

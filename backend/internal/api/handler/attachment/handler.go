@@ -35,14 +35,36 @@ type Handler struct {
 	dirMu      sync.RWMutex
 	storageDir string
 	audit      shared.AuditFn
-	fileMu     sync.Mutex
+	fileMu     sync.RWMutex
 }
 
 func New(st store.Store, storageDir string, audit shared.AuditFn) *Handler {
-	return &Handler{store: st, storageDir: storageDir, audit: audit}
+	h := &Handler{store: st, storageDir: storageDir, audit: audit}
+	h.sweepTombstones(storageDir)
+	return h
 }
 
-func (h *Handler) SetStorageDir(dir string) { h.dirMu.Lock(); h.storageDir = dir; h.dirMu.Unlock() }
+func (h *Handler) SetStorageDir(dir string) {
+	h.dirMu.Lock()
+	h.storageDir = dir
+	h.dirMu.Unlock()
+	h.sweepTombstones(dir)
+}
+
+func (h *Handler) sweepTombstones(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".deleting") {
+			_ = os.Remove(filepath.Join(dir, ent.Name()))
+		}
+	}
+}
 func (h *Handler) getStorageDir() string {
 	h.dirMu.RLock()
 	defer h.dirMu.RUnlock()
@@ -125,6 +147,8 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) serveDiskFile(w http.ResponseWriter, r *http.Request, item store.Attachment) {
+	h.fileMu.RLock()
+	defer h.fileMu.RUnlock()
 	storedPath, err := attachmentfile.StoragePath(h.getStorageDir(), item.StorageName)
 	crud.CheckInt(err, "invalid path")
 	file, err := os.Open(storedPath)
@@ -155,38 +179,65 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) deleteFileAndRow(ctx context.Context, id string) (store.Attachment, *apperr.AppError, error) {
 	h.fileMu.Lock()
 	defer h.fileMu.Unlock()
-	item, err := h.store.GetAttachment(ctx, id)
-	if err != nil {
-		return item, lookupErr(err), err
-	}
-	if item.StorageName == "" || strings.HasPrefix(item.StorageName, "virtual-") {
-		if err := h.store.DeleteAttachment(ctx, id); err != nil {
-			return item, lookupErr(err), err
+	storageDir := h.getStorageDir()
+	h.sweepTombstones(storageDir)
+
+	var (
+		item         store.Attachment
+		originalPath string
+		tombstone    string
+		renamed      bool
+		conflictErr  *apperr.AppError
+	)
+	txErr := h.store.RunInTx(ctx, func(txCtx context.Context) error {
+		refs, err := h.findAttachmentReferences(txCtx, id)
+		if err != nil {
+			return err
 		}
-		return item, nil, nil
-	}
-	originalPath, err := attachmentfile.StoragePath(h.getStorageDir(), item.StorageName)
-	if err != nil {
-		return item, apperr.NewInternal("invalid path", err), err
-	}
-	tombstone, renamed := originalPath+".deleting", false
-	if err := os.Rename(originalPath, tombstone); err == nil {
-		renamed = true
-	} else if errors.Is(err, os.ErrNotExist) {
-		if _, statErr := os.Stat(tombstone); statErr == nil {
-			renamed = true
+		if len(refs) > 0 {
+			conflictErr = apperr.NewConflictKey(msg.M("attachment.still_referenced", msg.Params{"refs": strings.Join(refs, "、")}))
+			return conflictErr
 		}
-	} else {
-		return item, apperr.NewInternal("prepare delete failed", err), err
-	}
-	if err := h.store.DeleteAttachment(ctx, id); err != nil {
+		loaded, err := h.store.GetAttachment(txCtx, id)
+		if err != nil {
+			return err
+		}
+		item = loaded
+		if item.StorageName != "" && !strings.HasPrefix(item.StorageName, "virtual-") {
+			p, err := attachmentfile.StoragePath(storageDir, item.StorageName)
+			if err != nil {
+				return err
+			}
+			originalPath = p
+			tombstone = originalPath + ".deleting"
+			if err := os.Rename(originalPath, tombstone); err == nil {
+				renamed = true
+			} else if errors.Is(err, os.ErrNotExist) {
+				if _, statErr := os.Stat(tombstone); statErr == nil {
+					renamed = true
+				}
+			} else {
+				return err
+			}
+		}
+		if err := h.store.DeleteAttachment(txCtx, id); err != nil {
+			return err
+		}
+		return nil
+	})
+	if txErr != nil {
 		if renamed {
 			_ = os.Rename(tombstone, originalPath)
 		}
-		return item, lookupErr(err), err
+		if conflictErr != nil {
+			return item, conflictErr, conflictErr
+		}
+		return item, lookupErr(txErr), txErr
 	}
-	if err := os.Remove(tombstone); err != nil && !errors.Is(err, os.ErrNotExist) {
-		logutil.Warnf("remove attachment tombstone %s: %v", tombstone, err)
+	if tombstone != "" {
+		if err := os.Remove(tombstone); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logutil.Warnf("remove attachment tombstone %s: %v", tombstone, err)
+		}
 	}
 	return item, nil, nil
 }
@@ -194,11 +245,6 @@ func (h *Handler) deleteFileAndRow(ctx context.Context, id string) (store.Attach
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		refs, err := h.findAttachmentReferences(r.Context(), id)
-		crud.CheckInt(err, "refs failed")
-		if len(refs) > 0 {
-			crud.Fail(apperr.NewConflictKey(msg.M("attachment.still_referenced", msg.Params{"refs": strings.Join(refs, "、")})))
-		}
 		item, aerr, _ := h.deleteFileAndRow(r.Context(), id)
 		if aerr != nil {
 			crud.Fail(aerr)
@@ -210,14 +256,10 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		refs, err := h.findAttachmentReferences(ctx, id)
-		if err != nil {
-			return err
+		_, aerr, err := h.deleteFileAndRow(ctx, id)
+		if aerr != nil {
+			return aerr
 		}
-		if len(refs) > 0 {
-			return apperr.NewConflictKey(msg.M("attachment.still_referenced", msg.Params{"refs": strings.Join(refs, "、")}))
-		}
-		_, _, err = h.deleteFileAndRow(ctx, id)
 		return err
 	}, h.audit, "attachments_batch_deleted", "attachment")
 }
@@ -307,7 +349,7 @@ func sanitizeFilename(name string) string {
 		}
 		return r
 	}, path.Base(strings.ReplaceAll(name, `\`, "/"))))
-	if name == "." || name == ".." {
+	if name == "." || name == ".." || name == "/" || strings.Contains(name, "/") {
 		return ""
 	}
 	if runes := []rune(name); len(runes) > 255 {

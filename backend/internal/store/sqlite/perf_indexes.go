@@ -24,8 +24,8 @@ var runtimePerfIndexes = []runtimePerfIndex{
 	{"campaign_targets", "idx_perf_ct_orphan_addr", `CREATE INDEX IF NOT EXISTS idx_perf_ct_orphan_addr ON campaign_targets(lower(trim(address))) WHERE person_id = ''`},
 	{"persons", "idx_perf_persons_display", `CREATE INDEX IF NOT EXISTS idx_perf_persons_display ON persons(display_name, id)`},
 	{"site_visit_logs", "idx_perf_svl_orphan_email", `CREATE INDEX IF NOT EXISTS idx_perf_svl_orphan_email ON site_visit_logs(lower(trim(target_email))) WHERE person_id = '' AND target_email != ''`},
-	{"memberships", "idx_perf_mem_open_org", `CREATE INDEX IF NOT EXISTS idx_perf_mem_open_org ON memberships(org_unit_id, valid_from, person_id) WHERE valid_to IS NULL`},
-	{"memberships", "idx_perf_mem_open_person", `CREATE INDEX IF NOT EXISTS idx_perf_mem_open_person ON memberships(person_id, is_primary DESC, valid_from ASC, id ASC, org_unit_id, tags) WHERE valid_to IS NULL`},
+	{"memberships", "idx_perf_mem_active_org", `CREATE INDEX IF NOT EXISTS idx_perf_mem_active_org ON memberships(org_unit_id, valid_from, valid_to, person_id)`},
+	{"memberships", "idx_perf_mem_active_person", `CREATE INDEX IF NOT EXISTS idx_perf_mem_active_person ON memberships(person_id, is_primary DESC, valid_from ASC, id ASC, valid_to, org_unit_id, tags)`},
 	{"person_addresses", "idx_perf_pa_person_primary", `CREATE INDEX IF NOT EXISTS idx_perf_pa_person_primary ON person_addresses(person_id, is_primary DESC, created_at ASC, id ASC, address)`},
 	{"campaign_send_logs", "idx_perf_csl_smtp_action_status", `CREATE INDEX IF NOT EXISTS idx_perf_csl_smtp_action_status ON campaign_send_logs(smtp_account_id, action, status)`},
 	{"campaigns", "idx_perf_campaigns_smtp_account", `CREATE INDEX IF NOT EXISTS idx_perf_campaigns_smtp_account ON campaigns(smtp_account_id)`},
@@ -78,6 +78,13 @@ func ensureRuntimePerfIndexes(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("runtime perf indexes: inspect sqlite_master: %w", err)
 	}
 
+	var obsolete []string
+	for _, oldName := range []string{"idx_perf_mem_open_org", "idx_perf_mem_open_person"} {
+		if _, ok := indexes[oldName]; ok {
+			obsolete = append(obsolete, oldName)
+		}
+	}
+
 	var pending []runtimePerfIndex
 	for _, idx := range runtimePerfIndexes {
 		if _, ok := tables[idx.table]; !ok {
@@ -87,7 +94,7 @@ func ensureRuntimePerfIndexes(ctx context.Context, db *sql.DB) error {
 			pending = append(pending, idx)
 		}
 	}
-	if len(pending) == 0 {
+	if len(pending) == 0 && len(obsolete) == 0 {
 		return nil
 	}
 
@@ -96,6 +103,11 @@ func ensureRuntimePerfIndexes(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("runtime perf indexes: begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	for _, oldName := range obsolete {
+		if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS `+oldName); err != nil {
+			return fmt.Errorf("drop obsolete perf index %s: %w", oldName, err)
+		}
+	}
 	for _, idx := range pending {
 		if _, err := tx.ExecContext(ctx, idx.stmt); err != nil {
 			return fmt.Errorf("runtime perf index %s: %w", idx.name, err)

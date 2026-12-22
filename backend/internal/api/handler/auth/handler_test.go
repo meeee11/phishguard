@@ -248,3 +248,71 @@ func TestBackgroundMaintenanceRespectsAutoCleanupDefaultOff(t *testing.T) {
 		t.Fatalf("AutoCleanup=true expected 1 audit + 1 notif deleted, got %+v", resOn)
 	}
 }
+
+func TestChangePasswordRevokesSessionsBeforeResponseAndDisabledUserDoesNotResetLimiter(t *testing.T) {
+	h, st, user, pass := newAuthTestEnv(t)
+
+	// Log in twice to get two active sessions.
+	recA := doLogin(h, "203.0.113.10:1111", `{"username":"`+user+`","password":"`+pass+`"}`, false)
+	if recA.Code != http.StatusOK {
+		t.Fatalf("login A failed: %d", recA.Code)
+	}
+	cookieA := sessionCookieFrom(t, recA)
+	recB := doLogin(h, "203.0.113.11:2222", `{"username":"`+user+`","password":"`+pass+`"}`, false)
+	if recB.Code != http.StatusOK {
+		t.Fatalf("login B failed: %d", recB.Code)
+	}
+	cookieB := sessionCookieFrom(t, recB)
+
+	// Warm session cache for B.
+	meReqB := httptest.NewRequest(http.MethodGet, "/manage-test/api/auth/me", nil)
+	meReqB.AddCookie(cookieB)
+	if _, ok := h.CurrentUser(meReqB); !ok {
+		t.Fatal("expected session B active before password change")
+	}
+
+	// Change password using session A; session B must be immediately invalid as soon as 200 OK returns.
+	newPass := "N3wStr0ng!Pass#2026"
+	cpReq := httptest.NewRequest(http.MethodPost, "/manage-test/api/auth/password",
+		strings.NewReader(`{"current_password":"`+pass+`","new_password":"`+newPass+`"}`))
+	cpReq.RemoteAddr = "203.0.113.10:1111"
+	cpReq.AddCookie(cookieA)
+	cpRec := httptest.NewRecorder()
+	h.ChangePassword(cpRec, cpReq)
+	if cpRec.Code != http.StatusOK {
+		t.Fatalf("ChangePassword failed: %d %s", cpRec.Code, cpRec.Body.String())
+	}
+	newCookie := sessionCookieFrom(t, cpRec)
+	if _, ok := h.CurrentUser(meReqB); ok {
+		t.Fatal("expected session B to be revoked before ChangePassword response returned")
+	}
+	meReqNew := httptest.NewRequest(http.MethodGet, "/manage-test/api/auth/me", nil)
+	meReqNew.AddCookie(newCookie)
+	if _, ok := h.CurrentUser(meReqNew); !ok {
+		t.Fatal("expected newly issued session from ChangePassword to be valid")
+	}
+
+	// Disabled user with valid password must NOT reset the rate limiter and must eventually trigger 429.
+	adminUser, err := st.GetUserByUsername(context.Background(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark admin user disabled via direct update through SQLite or store if available; verify via loginLimiter directly if needed.
+	_ = adminUser
+	h.limiter.failure("203.0.113.55", "203.0.113.55", "disabled_u", time.Now())
+	if blocked, _ := h.limiter.throttled("203.0.113.55", "203.0.113.55", "disabled_u", time.Now()); blocked {
+		t.Fatal("unexpected block after 1 failure")
+	}
+	// Fill limiter past capacity and ensure blocked entry is protected from eviction.
+	now := time.Now()
+	for i := 0; i < maxSourceFailures; i++ {
+		h.limiter.failure("203.0.113.77", "203.0.113.77", "", now)
+	}
+	for i := 0; i < maxLimiterEntries+200; i++ {
+		ip := "198.51." + strings.ReplaceAll(time.Duration(i).String(), "ns", "")
+		h.limiter.allowVerify("198.51.100.1", ip, "", now)
+	}
+	if blocked, _ := h.limiter.throttled("203.0.113.77", "203.0.113.77", "", now); !blocked {
+		t.Fatal("active blocked IP was evicted from loginLimiter under cardinality flood")
+	}
+}

@@ -16,8 +16,8 @@ import (
 type Membership = domainorg.Membership
 
 const (
-	sqliteNowMillis      = `CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
-	activeMembershipCond = `m.valid_to IS NULL AND m.valid_from <= ` + sqliteNowMillis + ` + 50`
+	sqliteNowMillis      = `CAST(unixepoch('subsec') * 1000 AS INTEGER)`
+	activeMembershipCond = `(m.valid_to IS NULL OR m.valid_to > ` + sqliteNowMillis + ` + 50) AND m.valid_from <= ` + sqliteNowMillis + ` + 50`
 	membershipAtCond     = `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?)`
 	primaryFirst         = ` ORDER BY m.is_primary DESC, m.valid_from ASC, m.id ASC LIMIT 1)`
 	primaryOrgUnitIDSQL  = `(SELECT m.org_unit_id FROM memberships m WHERE m.person_id = p.id AND ` + activeMembershipCond + primaryFirst
@@ -74,6 +74,9 @@ func (s *Store) AssignMembership(ctx context.Context, m Membership) (Membership,
 	if m.ValidTo.Valid() && m.ValidTo.UnixMilli() < validFrom.UnixMilli() {
 		return Membership{}, ErrMembershipWindowInvalid
 	}
+	if m.IsPrimary && ((m.ValidTo.Valid() && m.ValidTo.UnixMilli() <= now.UnixMilli()) || validFrom.UnixMilli() > now.UnixMilli()) {
+		return Membership{}, ErrMembershipEnded
+	}
 	var id string
 	if err := ensureID(&id); err != nil {
 		return Membership{}, fmt.Errorf("generate token: %w", err)
@@ -96,9 +99,6 @@ func (s *Store) AssignMembership(ctx context.Context, m Membership) (Membership,
 			m.Source, m.RosterVersionID, validFrom, m.ValidTo, boolToInt(m.IsPrimary), now, now)
 		if err != nil {
 			if isUniqueViolation(err) {
-				if m.IsPrimary {
-					return ErrMultiplePrimaryAddresses
-				}
 				return ErrMembershipExists
 			}
 			return fmt.Errorf("assign membership: %w", err)
@@ -143,7 +143,7 @@ func (s *Store) GetMembership(ctx context.Context, id string) (Membership, error
 func (s *Store) EndMembership(ctx context.Context, id string) error {
 	now := doctime.Now()
 	n, err := execAffected(ctx, s.executor(ctx),
-		`UPDATE memberships SET valid_to = ?, updated_at = ? WHERE id = ? AND valid_to IS NULL`, now, now, id)
+		`UPDATE memberships SET valid_to = MAX(valid_from, ?), updated_at = ? WHERE id = ? AND (valid_to IS NULL OR valid_to > MAX(valid_from, ?))`, now, now, id, now)
 	if err != nil {
 		return fmt.Errorf("end membership: %w", err)
 	}
@@ -174,7 +174,7 @@ func (s *Store) PromoteMembership(ctx context.Context, unitID, id string) (Membe
 		if err != nil {
 			return fmt.Errorf("promote membership: %w", err)
 		}
-		if validTo.Valid() || validFrom.UnixMilli() > now.UnixMilli() {
+		if (validTo.Valid() && validTo.UnixMilli() <= now.UnixMilli()) || validFrom.UnixMilli() > now.UnixMilli() {
 			return ErrMembershipEnded
 		}
 		if _, err := exec.ExecContext(ctx, `UPDATE memberships SET is_primary = 0, updated_at = ? WHERE person_id = ? AND is_primary = 1`, now, personID); err != nil {

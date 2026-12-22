@@ -11,6 +11,7 @@ import type { WarRoomFeedItem } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDurationSeconds, formatNumber } from '@/lib/format';
 import { campaignTopic, useLiveInvalidation } from '@/lib/sse';
 import { campaignStatusKey } from '@/modules/campaigns/statusMeta';
@@ -209,7 +210,7 @@ export function WarRoomPage() {
   const prevCampaignIdRef = useRef('');
   const timersRef = useRef<{ pulse: number | null; incident: number | null; kpiStart: number | null; kpi: number | null; clear: number | null }>({ pulse: null, incident: null, kpiStart: null, kpi: null, clear: null });
 
-  const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.warRoomList, queryFn: () => listCampaigns(1, 50).then(r => r.data), staleTime: 60_000 });
+  const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.warRoomList, queryFn: () => fetchAllPages((page, pageSize) => listCampaigns(page, pageSize)), staleTime: 60_000 });
   const campaigns = useMemo(() => campaignsQuery.data ?? [], [campaignsQuery.data]);
   const activeCampaignId = useMemo(() => {
     if (paramId) return paramId;

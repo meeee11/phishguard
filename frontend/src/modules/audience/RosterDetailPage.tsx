@@ -416,7 +416,7 @@ export function RosterDetailPage() {
                     <Field label={t('audience.roster.importOrg')}>
                       <div className="flex items-center gap-1.5">
                         <Combobox size="sm" value={newVer.importOrgId} onValueChange={importOrgId => setNewVer(s => ({ ...s, importOrgId }))} allowEmpty emptyLabel={t('common.none')} searchPlaceholder={t('audience.people.searchOrg')} className="min-w-0 flex-1" options={toOrgOptions(orgUnitsQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) }))} />
-                        <Button size="sm" variant="secondary" disabled={!newVer.importOrgId || newVer.importing} loading={newVer.importing} onClick={() => void importSourceMembers(async () => (await fetchAllPages((p, s) => listOrgUnitMembers(newVer.importOrgId, p, s, '', true), { pageSize: 200, maxPages: 100 })).map(p => p.id))}><Building2 className="h-3.5 w-3.5" /></Button>
+                        <Button size="sm" variant="secondary" disabled={!newVer.importOrgId || newVer.importing} loading={newVer.importing} onClick={() => void importSourceMembers(async () => (await fetchAllPages((p, s) => listOrgUnitMembers(newVer.importOrgId, p, s, '', true), { pageSize: 100, maxPages: 100 })).map(p => p.id))}><Building2 className="h-3.5 w-3.5" /></Button>
                       </div>
                     </Field>
                   </div>

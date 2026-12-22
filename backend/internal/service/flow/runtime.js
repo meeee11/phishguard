@@ -112,7 +112,7 @@
   }
 
   function setBusy(form, on) {
-    var btns = form.querySelectorAll('button,input[type=submit]');
+    var btns = form.querySelectorAll('button,input[type=submit],input[type=image]');
     for (var i = 0; i < btns.length; i++) {
       var b = btns[i];
       if (on) {
@@ -202,6 +202,7 @@
   function handleTransitionResponse(res, form, onDone) {
     function done() {
       if (res && res.redirect) {
+        stopAutoTimer();
         window.location.href = buildNavURL(res.redirect);
         return;
       }
@@ -262,9 +263,12 @@
       return;
     }
     e.preventDefault();
+    var form = e.target;
+    if (form._pgSubmitting) {
+      return;
+    }
     var fields = {};
     var pwFields = [];
-    var form = e.target;
     var formId = form.getAttribute('data-flow-form') || form.id || '';
     var submitter = e.submitter || null;
     for (var els = form.elements, i = 0; i < els.length; i++) {
@@ -298,10 +302,12 @@
       }
     }
     if (form._pgBusyTimer) clearTimeout(form._pgBusyTimer);
+    form._pgSubmitting = true;
     setBusy(form, true);
     var busyTimer = setTimeout(function () {
       if (form._pgBusyTimer === busyTimer) {
         form._pgBusyTimer = 0;
+        form._pgSubmitting = false;
         setBusy(form, false);
       }
     }, 10000);
@@ -311,6 +317,7 @@
         clearTimeout(busyTimer);
         form._pgBusyTimer = 0;
       }
+      form._pgSubmitting = false;
       setBusy(form, false);
     }
     fetch(submitURL(), {
@@ -593,42 +600,51 @@
     });
   }
 
-  if (cfg.ds > 0) {
-    function startAutoTimer() {
-      var delaySec = cfg.ds;
-      var delayMsg = cfg.dm || '请稍候...';
-      if (document.body) {
-        document.body.dataset.flowDelay = String(delaySec);
-      }
-      var countdownEl = document.querySelector('[data-flow-countdown],#flow-countdown');
-      if (cfg.du && !countdownEl && document.body) {
-        countdownEl = document.createElement('div');
-        countdownEl.id = 'flow-countdown';
-        countdownEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:48px;z-index:9999';
-        countdownEl.textContent = delayMsg;
-        document.body.appendChild(countdownEl);
-      }
-      if (countdownEl) countdownEl.textContent = String(delaySec);
-      var timer = setInterval(function () {
-        delaySec--;
-        if (delaySec > 0) {
-          if (countdownEl) countdownEl.textContent = String(delaySec);
-          return;
-        }
-        clearInterval(timer);
-        if (countdownEl) countdownEl.textContent = '0';
-        if (!hasSession()) return;
-        fetch(triggerURL('type=auto_timer'), {
-          credentials: 'same-origin',
-          headers: { 'X-Requested-With': 'fetch' }
-        })
-          .then(parseFlowResponse)
-          .then(function (res) {
-            handleTransitionResponse(res, null);
-          })
-          .catch(function () {});
-      }, 1000);
+  var autoTimerId = 0;
+  function stopAutoTimer() {
+    if (autoTimerId) {
+      clearInterval(autoTimerId);
+      autoTimerId = 0;
     }
+  }
+  function startAutoTimer() {
+    if (!(cfg.ds > 0)) return;
+    stopAutoTimer();
+    var delaySec = cfg.ds;
+    var delayMsg = cfg.dm || '请稍候...';
+    if (document.body) {
+      document.body.dataset.flowDelay = String(delaySec);
+    }
+    var countdownEl = document.querySelector('[data-flow-countdown],#flow-countdown');
+    if (cfg.du && !countdownEl && document.body) {
+      countdownEl = document.createElement('div');
+      countdownEl.id = 'flow-countdown';
+      countdownEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:48px;z-index:9999';
+      countdownEl.textContent = delayMsg;
+      document.body.appendChild(countdownEl);
+    }
+    if (countdownEl) countdownEl.textContent = String(delaySec);
+    autoTimerId = setInterval(function () {
+      delaySec--;
+      if (delaySec > 0) {
+        if (countdownEl) countdownEl.textContent = String(delaySec);
+        return;
+      }
+      stopAutoTimer();
+      if (countdownEl) countdownEl.textContent = '0';
+      if (!hasSession()) return;
+      fetch(triggerURL('type=auto_timer'), {
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'fetch' }
+      })
+        .then(parseFlowResponse)
+        .then(function (res) {
+          handleTransitionResponse(res, null);
+        })
+        .catch(function () {});
+    }, 1000);
+  }
+  if (cfg.ds > 0) {
     if (document.body || document.readyState !== 'loading') {
       startAutoTimer();
     } else {
@@ -636,18 +652,61 @@
     }
   }
 
+  window.addEventListener('pagehide', stopAutoTimer);
+
+  window.addEventListener('pageshow', function (e) {
+    if (!e || !e.persisted) return;
+    try {
+      var pendings = document.querySelectorAll('[data-pg-pending]');
+      for (var pi = 0; pi < pendings.length; pi++) {
+        delete pendings[pi].dataset.pgPending;
+      }
+      var forms = document.querySelectorAll('form');
+      for (var fi = 0; fi < forms.length; fi++) {
+        if (forms[fi]._pgBusyTimer) {
+          clearTimeout(forms[fi]._pgBusyTimer);
+          forms[fi]._pgBusyTimer = 0;
+        }
+        forms[fi]._pgSubmitting = false;
+        setBusy(forms[fi], false);
+      }
+      if (cfg.ds > 0) {
+        startAutoTimer();
+      }
+    } catch (_e) {}
+  });
+
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest ? e.target.closest('[data-flow-action],[data-flow-navigate]') : null;
     if (!b) return;
     e.preventDefault();
     if (b.dataset && b.dataset.pgPending === '1') return;
+    stopAutoTimer();
     var act = b.dataset.flowAction || '';
     var navPath = b.dataset.flowNavigate || '';
     if (!hasSession()) {
       if (!navPath) return;
-      var dest = applyMount(navPath);
+      var rawNav = navPath.trim();
+      if (rawNav && rawNav.charAt(0) !== '/' && !/^https?:\/\//i.test(rawNav)) {
+        rawNav = '/' + rawNav;
+      }
+      var dest = applyMount(rawNav);
       if (location.search) {
-        dest += dest.indexOf('?') >= 0 ? '&' + location.search.slice(1) : location.search;
+        try {
+          var nu = new URL(dest, location.href);
+          if (nu.origin === location.origin) {
+            var curSp = new URLSearchParams(location.search);
+            curSp.forEach(function (v, k) {
+              if (!nu.searchParams.has(k)) nu.searchParams.set(k, v);
+            });
+            dest = nu.pathname + nu.search + nu.hash;
+          }
+        } catch (_e) {
+          var hashIdx = dest.indexOf('#');
+          var basePart = hashIdx >= 0 ? dest.slice(0, hashIdx) : dest;
+          var hashPart = hashIdx >= 0 ? dest.slice(hashIdx) : '';
+          dest = basePart + (basePart.indexOf('?') >= 0 ? '&' + location.search.slice(1) : location.search) + hashPart;
+        }
       }
       location.href = dest;
       return;
@@ -657,7 +716,11 @@
     }
     if (b.dataset) b.dataset.pgPending = '1';
     var q = 'type=button_click&path=' + encodeURIComponent(navPath) + (act ? '&action=' + encodeURIComponent(act) : '');
+    var pendingTimer = setTimeout(function () {
+      if (b.dataset) delete b.dataset.pgPending;
+    }, 10000);
     function releasePending() {
+      clearTimeout(pendingTimer);
       if (b.dataset) delete b.dataset.pgPending;
     }
     fetch(triggerURL(q), {

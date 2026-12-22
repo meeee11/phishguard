@@ -133,12 +133,35 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 	s.publishProgress(campaign.ID)
 
 	if err != nil {
-		if errors.Is(err, ErrSendStopped) {
-			if s.SendJobWasCancelled(context.WithoutCancel(ctx), job.ID) {
+		if errors.Is(err, ErrSendStopped) || errors.Is(err, context.Canceled) {
+			checkCtx, cancelCheck := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancelCheck()
+			if s.SendJobWasCancelled(checkCtx, job.ID) {
 				recordCancelledCounts(sent, failed)
-			} else {
-				failJobWithCounts("campaign is not running", "", sent, failed)
+				return
 			}
+			if status, serr := s.store.GetCampaignStatus(checkCtx, campaign.ID); serr == nil && status != string(store.StatusRunning) {
+				failJobWithCounts("campaign is not running", "", sent, failed)
+				return
+			}
+			// If this worker was cancelled by a per-campaign restart while the scheduler
+			// itself is still running, requeue the non-cancelled job immediately instead of
+			// stranding it in status='running' until the 15-minute lease reaper fires.
+			if parentCtx, ok := ctx.Value(schedulerParentCtxKey{}).(context.Context); ok && parentCtx != nil && parentCtx.Err() == nil {
+				if rq, ok := s.store.(interface {
+					RequeueCampaignSendJob(context.Context, string, int, int) error
+				}); ok {
+					if rerr := rq.RequeueCampaignSendJob(checkCtx, job.ID, sent, failed); rerr != nil {
+						logutil.Errorf("scheduler: requeue cancelled job %s: %v", job.ID, rerr)
+					} else {
+						s.WakeScheduler()
+						return
+					}
+				}
+			}
+			// Graceful scheduler shutdown (parent ctx cancelled while job is still running):
+			// persist partial progress without falsely failing or auto-pausing the campaign.
+			recordCancelledCounts(sent, failed)
 			return
 		}
 		logutil.Errorf("scheduler: campaign %s job %s failed: %v", campaign.ID, job.ID, err)
@@ -151,7 +174,9 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 	}
 	var createdFollowUp bool
 	var emptyPending bool
-	txErr := s.runInTx(ctx, func(txCtx context.Context) error {
+	completeCtx, cancelComplete := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancelComplete()
+	txErr := s.runInTx(completeCtx, func(txCtx context.Context) error {
 		current, err := s.store.GetCampaign(txCtx, campaign.ID)
 		if err != nil {
 			return err
@@ -187,7 +212,7 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 			failJobWithCounts("campaign is not running", "", sent, failed)
 		} else {
 			logutil.Errorf("scheduler: complete/follow-up job %s: %v", job.ID, txErr)
-			s.pauseCampaignIfStalled(ctx, campaign.ID, "follow-up job creation failed: "+txErr.Error())
+			failJobWithCounts("follow-up job creation failed: "+txErr.Error(), "follow-up job creation failed: "+txErr.Error(), sent, failed)
 		}
 		return
 	}
@@ -320,8 +345,16 @@ func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Ca
 }
 
 func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFailed bool) (int, store.CampaignSendJob, error) {
-	var count int
-	var job store.CampaignSendJob
+	if !resetFailed {
+		// Cancel any running worker BEFORE committing replacement jobs so the old
+		// worker cannot claim the freshly inserted job right before cancellation.
+		s.cancelCampaignWorker(campaignID)
+	}
+	var (
+		count         int
+		job           store.CampaignSendJob
+		statusChanged bool
+	)
 	err := s.runInTx(ctx, func(txCtx context.Context) error {
 		c, err := s.store.GetCampaign(txCtx, campaignID)
 		if err != nil {
@@ -332,6 +365,7 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 		}
 		var retryTargetIDs []string
 		if resetFailed {
+			prevStatus := c.Status
 			if lister, ok := s.store.(interface {
 				ListFailedTargetIDs(context.Context, string) ([]string, error)
 			}); ok {
@@ -344,28 +378,38 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 				return err
 			}
 			if count == 0 {
-				if pending, err := s.store.CountPendingTargets(txCtx, campaignID); err != nil || pending == 0 {
-					return err
-				}
-				if armed, err := s.store.CountCampaignSendJobs(txCtx, campaignID); err != nil || armed > 0 {
-					return err
-				}
+				return nil
 			}
-		}
-		// Always scope retry jobs to the exact failed target IDs so retrying failed
-		// targets never destroys BatchSchedule/ScheduledAt waves or blasts future waves.
-		if resetFailed && len(retryTargetIDs) > 0 {
+			// Always scope retry jobs to the exact failed target IDs so retrying failed
+			// targets never destroys BatchSchedule/ScheduledAt waves or blasts future waves.
 			if c.Status != string(store.StatusRunning) {
 				if err := s.store.SetCampaignStatus(txCtx, c.ID, string(store.StatusRunning)); err != nil {
 					return err
 				}
+				c.Status = string(store.StatusRunning)
+				statusChanged = true
+				// Re-arm remaining future waves for paused scheduled campaigns so the
+				// campaign stays armed after the scoped retry finishes.
+				if prevStatus == string(store.StatusPaused) && (c.BatchSchedule != "" || c.ScheduledAt.Valid()) {
+					if err := s.armRemainingFutureScheduleJobs(txCtx, c); err != nil {
+						return err
+					}
+				}
 			}
-			rawIDs, _ := json.Marshal(retryTargetIDs)
+			rawIDs := ""
+			if len(retryTargetIDs) > 0 {
+				b, _ := json.Marshal(retryTargetIDs)
+				rawIDs = string(b)
+			}
+			batchSz := len(retryTargetIDs)
+			if batchSz == 0 {
+				batchSz = count
+			}
 			job, err = s.store.CreateCampaignSendJob(txCtx, store.CampaignSendJob{
 				CampaignID:      c.ID,
 				Kind:            string(store.JobImmediate),
-				BatchSize:       len(retryTargetIDs),
-				TargetIDsJSON:   string(rawIDs),
+				BatchSize:       batchSz,
+				TargetIDsJSON:   rawIDs,
 				RunAt:           doctime.Now(),
 				ScheduleVersion: c.ScheduleVersion,
 			})
@@ -378,6 +422,7 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 			if err := s.store.SetCampaignStatus(txCtx, c.ID, string(store.StatusRunning)); err != nil {
 				return err
 			}
+			statusChanged = true
 		}
 		job, err = s.createImmediateJob(txCtx, c)
 		return err
@@ -385,10 +430,66 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 	if err != nil {
 		return 0, store.CampaignSendJob{}, err
 	}
+	if statusChanged && s.campaignSiteInvalidated != nil {
+		s.campaignSiteInvalidated(campaignID)
+	}
 	if job.ID != "" {
+		if !resetFailed {
+			s.cancelCampaignWorker(campaignID)
+		}
 		s.WakeScheduler()
 	}
 	return count, job, nil
+}
+
+// armRemainingFutureScheduleJobs re-arms only strictly-future remaining schedule jobs
+// (without blasting past-due waves) when a paused scheduled campaign transitions to
+// running to retry failed targets.
+func (s *Service) armRemainingFutureScheduleJobs(ctx context.Context, c store.Campaign) error {
+	now := util.Now()
+	if c.BatchSchedule != "" {
+		batches, err := store.ParseBatchSchedule(c.BatchSchedule)
+		if err != nil {
+			return err
+		}
+		succeeded := map[int]bool{}
+		nums, err := s.store.ListSucceededBatchNumbers(ctx, c.ID, c.ScheduleVersion)
+		if err != nil {
+			return err
+		}
+		for _, n := range nums {
+			succeeded[n] = true
+		}
+		for i, b := range batches {
+			batchNo := i + 1
+			if succeeded[batchNo] {
+				continue
+			}
+			scheduled, perr := time.Parse(time.RFC3339, b.ScheduledAt)
+			if perr != nil || !scheduled.After(now) {
+				continue
+			}
+			batchSize := b.BatchSize
+			if len(b.TargetIDs) > 0 {
+				batchSize = len(b.TargetIDs)
+			}
+			if _, err := s.store.CreateCampaignSendJob(ctx, store.CampaignSendJob{
+				CampaignID: c.ID, Kind: string(store.JobBatchSchedule), BatchNo: batchNo,
+				BatchSize: batchSize, RunAt: doctime.New(scheduled), ScheduleVersion: c.ScheduleVersion,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if c.ScheduledAt.Valid() && c.ScheduledAt.Time.After(now) {
+		_, err := s.store.CreateCampaignSendJob(ctx, store.CampaignSendJob{
+			CampaignID: c.ID, Kind: string(store.JobScheduled),
+			BatchSize: BatchSizeForCampaign(c), RunAt: c.ScheduledAt, ScheduleVersion: c.ScheduleVersion,
+		})
+		return err
+	}
+	return nil
 }
 
 func (s *Service) EnqueueImmediateSend(ctx context.Context, campaignID string) (store.CampaignSendJob, error) {
@@ -527,7 +628,7 @@ func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign
 		if err != nil || len(targets) == 0 {
 			return 0, 0, err
 		}
-		return s.sendPoolBatch(ctx, campaign, targets, jobID, scope, sp, checkCanContinue, touchJobIfDue)
+		return s.sendPoolBatch(ctx, campaign, targets, jobID, len(batchTargetIDs) > 0, scope, sp, checkCanContinue, touchJobIfDue)
 	}
 
 	var (

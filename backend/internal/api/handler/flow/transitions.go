@@ -129,7 +129,7 @@ func validateTransition(ctx context.Context, t store.ScenarioTransition) error {
 	}
 	var cfg domainflow.ActionConfig
 	if t.ActionConfig != "" {
-		if err := json.Unmarshal([]byte(t.ActionConfig), &cfg); err != nil && (isNavAction(t.ActionType) || t.ActionType == string(domainflow.ActionPipeline)) {
+		if err := json.Unmarshal([]byte(t.ActionConfig), &cfg); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T(ctx, "flow.action_config_invalid"), err)
 		}
 	}

@@ -216,6 +216,8 @@ func (h *Handler) GeneratePageAIStream(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 
 		const chunkIdleTimeout = 90 * time.Second
+		const writeDeadlinePad = 30 * time.Second
+		_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
 		idleTimer := time.NewTimer(chunkIdleTimeout)
 		defer idleTimer.Stop()
 		for {
@@ -224,6 +226,7 @@ func (h *Handler) GeneratePageAIStream(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-idleTimer.C:
 				cancelStream()
+				_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
 				data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 				flusher.Flush()
@@ -239,7 +242,7 @@ func (h *Handler) GeneratePageAIStream(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				idleTimer.Reset(chunkIdleTimeout)
-				_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
+				_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
 				if chunk.Err != "" {
 					data, _ := json.Marshal(map[string]string{"error": chunk.Err})
 					_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
@@ -491,6 +494,10 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req d
 				v = 0
 			}
 			p.RequireToken = &v
+		} else if *p.RequireToken != 0 && *p.RequireToken != 1 {
+			v := 1
+			p.RequireToken = &v
+			addRepair(pick("修正页面 /"+p.Path+" 的非法 require_token 值为 1", "Clamped invalid require_token on page /"+p.Path+" to 1"))
 		}
 	}
 
@@ -539,27 +546,101 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req d
 			}
 			if isNavAction(tr.ActionType) {
 				var cfg map[string]any
-				if json.Unmarshal([]byte(tr.ActionConfig), &cfg) == nil {
-					targetRaw, _ := cfg["path"].(string)
-					target := resolvePath(targetRaw)
-					if target == "" {
-						if tr.ActionType == string(domainflow.ActionLanding) || tr.ActionType == string(domainflow.ActionEndFlow) {
-							target = sc.CompletionPath
-						} else if i+1 < len(sc.Pages) {
-							target = sc.Pages[i+1].Path
-						}
-						if target != "" {
-							addRepair(pick("修正页面 /"+p.Path+" 的流转目标为 /"+target, "Repaired transition target on /"+p.Path+" to /"+target))
-						}
+				if err := json.Unmarshal([]byte(tr.ActionConfig), &cfg); err != nil || cfg == nil {
+					addRepair(pick("移除畸形导航流转规则（页面 /"+p.Path+"）", "Removed malformed navigation transition on page /"+p.Path))
+					continue
+				}
+				targetRaw, _ := cfg["path"].(string)
+				target := resolvePath(targetRaw)
+				if target == "" {
+					if tr.ActionType == string(domainflow.ActionLanding) || tr.ActionType == string(domainflow.ActionEndFlow) {
+						target = sc.CompletionPath
+					} else if i+1 < len(sc.Pages) {
+						target = sc.Pages[i+1].Path
 					}
-					if target == "" {
+					if target != "" {
+						addRepair(pick("修正页面 /"+p.Path+" 的流转目标为 /"+target, "Repaired transition target on /"+p.Path+" to /"+target))
+					}
+				}
+				if target == "" {
+					continue
+				}
+				cfg["path"] = target
+				if b, err := json.Marshal(cfg); err == nil {
+					tr.ActionConfig = dto.JSONText(b)
+				}
+				adj[p.Path] = append(adj[p.Path], target)
+			} else if tr.ActionType == string(domainflow.ActionPipeline) {
+				var cfg map[string]any
+				if err := json.Unmarshal([]byte(tr.ActionConfig), &cfg); err != nil || cfg == nil {
+					addRepair(pick("移除畸形动作链规则（页面 /"+p.Path+"）", "Removed malformed pipeline transition on page /"+p.Path))
+					continue
+				}
+				rawSteps, ok := cfg["steps"].([]any)
+				if !ok || len(rawSteps) == 0 {
+					addRepair(pick("移除空动作链规则（页面 /"+p.Path+"）", "Removed empty pipeline transition on page /"+p.Path))
+					continue
+				}
+				validSteps := make([]any, 0, len(rawSteps))
+				modified := false
+				for _, item := range rawSteps {
+					st, ok := item.(map[string]any)
+					if !ok {
+						modified = true
 						continue
 					}
-					cfg["path"] = target
+					stType, _ := st["type"].(string)
+					if !domainflow.ValidPipelineStepType(stType) {
+						modified = true
+						continue
+					}
+					if stType == string(domainflow.ActionFeedback) || stType == string(domainflow.ActionAlert) {
+						hasFeedback = true
+					}
+					if isNavAction(stType) {
+						targetRaw, _ := st["path"].(string)
+						target := resolvePath(targetRaw)
+						if target == "" {
+							if stType == string(domainflow.ActionLanding) || stType == string(domainflow.ActionEndFlow) {
+								target = sc.CompletionPath
+							} else if i+1 < len(sc.Pages) {
+								target = sc.Pages[i+1].Path
+							} else if sc.CompletionPath != "" && sc.CompletionPath != p.Path {
+								target = sc.CompletionPath
+							}
+							if target != "" {
+								addRepair(pick("修正页面 /"+p.Path+" 动作链中的流转目标为 /"+target, "Repaired pipeline target on /"+p.Path+" to /"+target))
+							}
+						}
+						if target == "" {
+							if stType == string(domainflow.ActionNavigate) && sc.CompletionPath != "" {
+								st["type"] = string(domainflow.ActionEndFlow)
+								st["path"] = sc.CompletionPath
+								modified = true
+								addRepair(pick("将末页动作链中的 navigate 修正为 end_flow /"+sc.CompletionPath, "Converted last-page pipeline navigate to end_flow /"+sc.CompletionPath))
+							} else {
+								modified = true
+								continue
+							}
+						} else {
+							if target != targetRaw {
+								st["path"] = target
+								modified = true
+							}
+							adj[p.Path] = append(adj[p.Path], target)
+						}
+					}
+					validSteps = append(validSteps, st)
+				}
+				if len(validSteps) == 0 {
+					addRepair(pick("移除无有效步骤的动作链规则（页面 /"+p.Path+"）", "Removed pipeline transition with no valid steps on page /"+p.Path))
+					continue
+				}
+				if modified || len(validSteps) != len(rawSteps) {
+					cfg["steps"] = validSteps
 					if b, err := json.Marshal(cfg); err == nil {
 						tr.ActionConfig = dto.JSONText(b)
 					}
-					adj[p.Path] = append(adj[p.Path], target)
 				}
 			}
 			validTrs = append(validTrs, tr)
@@ -635,6 +716,11 @@ func evaluateTransferScenario(ctx context.Context, imp transferScenario) (dto.Sc
 		ThemeCSS:       imp.ThemeCSS,
 		AccessPolicy:   imp.AccessPolicy,
 		CompletionPath: imp.CompletionPath,
+	}
+	if imp.Config != nil {
+		sc.Config.ReentryPolicy = imp.Config.ReentryPolicy
+		sc.Config.DecisionHosts = append([]string(nil), imp.Config.DecisionHosts...)
+		sc.Config.Normalize()
 	}
 	pages := make([]store.ScenarioPage, len(imp.Pages))
 	var allTrans []store.ScenarioTransition

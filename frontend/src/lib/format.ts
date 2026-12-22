@@ -127,3 +127,14 @@ export function toDatetimeLocalValue(value: TimeLike): string {
   const p = getUtc8Parts(d);
   return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hours)}:${pad2(p.minutes)}`;
 }
+
+export function normalizeMailboxInput(raw: string): string {
+  const trimmed = raw.trim();
+  const lt = trimmed.lastIndexOf('<');
+  const gt = trimmed.lastIndexOf('>');
+  if (lt >= 0 && gt > lt) {
+    const inner = trimmed.slice(lt + 1, gt).trim();
+    if (inner) return inner.toLowerCase();
+  }
+  return trimmed.toLowerCase();
+}

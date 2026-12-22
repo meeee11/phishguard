@@ -6,21 +6,22 @@ import { listSites, listSmtpAccounts, listSmtpPools } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import type { ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { POOL_STRATEGY_KEY } from './campaignHelpers';
 
 export function useCampaignResources(open: boolean, templateMode: 'all' | 'active') {
   const { t } = useT();
   const orgQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: open });
-  const templatesQuery = useQuery({ queryKey: queryKeys.templates.picker(templateMode), queryFn: () => listEmailTemplates(1, 100, templateMode === 'active' ? { status: 'active' } : undefined), enabled: open });
-  const sitesQuery = useQuery({ queryKey: queryKeys.sites.picker, queryFn: () => listSites(1, 100), enabled: open });
-  const smtpQuery = useQuery({ queryKey: queryKeys.smtp.accountsPicker, queryFn: () => listSmtpAccounts(1, 100), enabled: open });
+  const templatesQuery = useQuery({ queryKey: queryKeys.templates.picker(templateMode), queryFn: () => fetchAllPages((page, pageSize) => listEmailTemplates(page, pageSize, templateMode === 'active' ? { status: 'active' } : undefined)), enabled: open });
+  const sitesQuery = useQuery({ queryKey: queryKeys.sites.picker, queryFn: () => fetchAllPages((page, pageSize) => listSites(page, pageSize)), enabled: open });
+  const smtpQuery = useQuery({ queryKey: queryKeys.smtp.accountsPicker, queryFn: () => fetchAllPages((page, pageSize) => listSmtpAccounts(page, pageSize)), enabled: open });
   const poolsQuery = useQuery({ queryKey: queryKeys.smtp.poolsPicker, queryFn: listSmtpPools, enabled: open });
 
   const orgOptions = useMemo<ComboboxOption[]>(() => (orgQuery.data?.units ?? []).map(u => ({ value: u.id, label: u.name_path || u.name, badge: t('campaign.wizard.memberCount', { count: u.member_count }) })), [orgQuery.data?.units, t]);
-  const templateOptions = useMemo<ComboboxOption[]>(() => (templatesQuery.data?.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject || undefined })), [templatesQuery.data?.data]);
-  const siteOptions = useMemo<ComboboxOption[]>(() => (sitesQuery.data?.data ?? []).map(s => ({ value: s.id, label: s.name, badge: t(s.status === 'running' ? 'sites.running' : 'sites.stopped'), description: s.public_url || `${s.bind_addr}:${s.port}` })), [sitesQuery.data?.data, t]);
-  const smtpOptions = useMemo<ComboboxOption[]>(() => (smtpQuery.data?.data ?? []).map(a => ({ value: a.id, label: a.name, description: a.from_address, badge: t(a.mode === 'direct_mx' ? 'smtp.mode.directMx' : 'smtp.mode.relay') })), [smtpQuery.data?.data, t]);
+  const templateOptions = useMemo<ComboboxOption[]>(() => (templatesQuery.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject || undefined })), [templatesQuery.data]);
+  const siteOptions = useMemo<ComboboxOption[]>(() => (sitesQuery.data ?? []).map(s => ({ value: s.id, label: s.name, badge: t(s.status === 'running' ? 'sites.running' : 'sites.stopped'), description: s.public_url || `${s.bind_addr}:${s.port}` })), [sitesQuery.data, t]);
+  const smtpOptions = useMemo<ComboboxOption[]>(() => (smtpQuery.data ?? []).map(a => ({ value: a.id, label: a.name, description: a.from_address, badge: t(a.mode === 'direct_mx' ? 'smtp.mode.directMx' : 'smtp.mode.relay') })), [smtpQuery.data, t]);
   const poolOptions = useMemo<ComboboxOption[]>(() => (poolsQuery.data ?? []).map(p => ({ value: p.id, label: p.name, description: t('campaign.wizard.poolDesc', { strategy: POOL_STRATEGY_KEY[p.strategy] ? t(POOL_STRATEGY_KEY[p.strategy]!) : p.strategy, count: p.members?.length ?? 0 }) })), [poolsQuery.data, t]);
 
-  return { orgOptions, templateOptions, siteOptions, smtpOptions, poolOptions, smtpAccounts: smtpQuery.data?.data ?? [], pools: poolsQuery.data ?? [], templates: templatesQuery.data?.data ?? [], sites: sitesQuery.data?.data ?? [] };
+  return { orgOptions, templateOptions, siteOptions, smtpOptions, poolOptions, smtpAccounts: smtpQuery.data ?? [], pools: poolsQuery.data ?? [], templates: templatesQuery.data ?? [], sites: sitesQuery.data ?? [] };
 }

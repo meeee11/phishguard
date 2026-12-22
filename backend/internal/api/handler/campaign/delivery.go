@@ -50,10 +50,7 @@ type linkStatusRow struct {
 }
 
 func decodeOptional(r *http.Request, dst any) error {
-	if r.Body == nil {
-		return nil
-	}
-	return crud.Decode(r, dst)
+	return crud.DecodeOptional(r, dst)
 }
 
 func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +90,9 @@ func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case outcome.SendErr != nil:
-		failMapped(w, r, outcome.SendErr, "resend failed", errMap{campaignservice.ErrNoHealthySender, apperr.ErrServiceUnavailable, "campaign.no_healthy_sender"})
+		failMapped(w, r, outcome.SendErr, "resend failed",
+			errMap{campaignservice.ErrNoHealthySender, apperr.ErrServiceUnavailable, "campaign.no_healthy_sender"},
+			errMap{campaignservice.ErrRoutedSenderUnavailable, apperr.ErrServiceUnavailable, "campaign.no_healthy_sender"})
 	case outcome.RecordErr != nil:
 		fail(w, r, errKey(apperr.ErrInternal, "campaign.resend_outcome_unrecorded"))
 	case outcome.Withdrawn:
@@ -109,6 +108,16 @@ func (h *Handler) RetryFailedTargets(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	if !ok {
 		return
+	}
+	if f, ferr := h.store.GetCampaignFunnel(r.Context(), cid); ferr == nil && f.Failed > 0 {
+		precheck, perr := h.svc.BuildPrecheck(r.Context(), cid)
+		if failLookup(w, r, perr, "campaign.not_found", "campaign.query_failed") {
+			return
+		}
+		if !precheck.Ready {
+			writePrecheckFailed(w, r, precheck)
+			return
+		}
 	}
 	count, job, err := h.svc.RetryFailedTargets(r.Context(), cid)
 	if failLookup(w, r, err, "campaign.not_found", "campaign.retry_failed", errMap{campaignservice.ErrCampaignEnded, apperr.ErrPrecondition, "campaign.finished_cannot_send"}) {

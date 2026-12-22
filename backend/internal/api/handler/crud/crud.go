@@ -87,6 +87,22 @@ func DecodeValid[T interface {
 	return req, true
 }
 
+func BatchItemErrorMessage(ctx context.Context, err error, rules ...ErrRule) string {
+	for _, rule := range rules {
+		if errors.Is(err, rule.Target) {
+			return rule.Make(msg.M(rule.Key, nil)).ClientMessage(ctx)
+		}
+	}
+	var ae *apperr.AppError
+	if errors.As(err, &ae) {
+		return ae.ClientMessage(ctx)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return i18n.RenderCtx(ctx, msg.M("error.not_found", nil))
+	}
+	return i18n.RenderCtx(ctx, msg.M("error.internal", nil))
+}
+
 func BatchIDs(w http.ResponseWriter, r *http.Request, max int, op func(context.Context, string) error, audit shared.AuditFn, action, resourceType string) {
 	req, ok := DecodeJSON[dto.BatchIDsRequest](w, r)
 	if !ok {
@@ -100,14 +116,7 @@ func BatchIDs(w http.ResponseWriter, r *http.Request, max int, op func(context.C
 	res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
 	for _, id := range ids {
 		if err := op(r.Context(), id); err != nil {
-			errMsg := i18n.RenderCtx(r.Context(), msg.M("error.internal", nil))
-			var ae *apperr.AppError
-			if errors.As(err, &ae) {
-				errMsg = ae.ClientMessage(r.Context())
-			} else if errors.Is(err, store.ErrNotFound) {
-				errMsg = i18n.RenderCtx(r.Context(), msg.M("error.not_found", nil))
-			}
-			res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: errMsg})
+			res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: BatchItemErrorMessage(r.Context(), err)})
 		} else {
 			res.Succeeded = append(res.Succeeded, id)
 		}
@@ -227,6 +236,28 @@ func MustMapped[T any](v T, err error, fallbackKey string, rules []ErrRule) T {
 }
 
 func Decode(r *http.Request, dst any) error {
+	body, err := readBodyBytes(r)
+	if err != nil {
+		return err
+	}
+	return decodeBodyBytes(body, dst)
+}
+
+func DecodeOptional(r *http.Request, dst any) error {
+	if r == nil || r.Body == nil {
+		return nil
+	}
+	body, err := readBodyBytes(r)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
+	return decodeBodyBytes(body, dst)
+}
+
+func readBodyBytes(r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		appErr := apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(err)
@@ -234,8 +265,12 @@ func Decode(r *http.Request, dst any) error {
 		if errors.As(err, &maxBytesErr) {
 			appErr.HTTP = http.StatusRequestEntityTooLarge
 		}
-		return appErr
+		return nil, appErr
 	}
+	return body, nil
+}
+
+func decodeBodyBytes(body []byte, dst any) error {
 	if path, found, syntaxErr := firstNullPathStreaming(body); syntaxErr != nil {
 		return apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(syntaxErr)
 	} else if found {

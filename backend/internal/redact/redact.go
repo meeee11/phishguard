@@ -18,11 +18,18 @@ var (
 
 	// SensitiveFieldTokens defines the canonical vocabulary for sensitive form
 	// and flow variable fields (never persisted into public $flow variables).
+	// Short ambiguous tokens live in SensitiveWordTokens and match whole
+	// delimited segments so normal fields like "shipping_address" or "opinion"
+	// are not false-positived.
 	SensitiveFieldTokens = []string{
 		"password", "passwd", "pwd", "passphrase", "passcode", "passkey", "secret",
-		"otp", "totp", "mfa", "pin", "cvv", "cvc", "ssn", "credential",
-		"private_key", "access_key", "session_id", "cookie", "token", "mima",
+		"totp", "credential", "private_key", "access_key", "session_id", "cookie",
+		"token", "mima",
 		"密码", "口令", "验证码", "动态码", "银行卡", "身份证", "密钥", "令牌",
+	}
+
+	SensitiveWordTokens = []string{
+		"otp", "mfa", "pin", "cvv", "cvc", "ssn",
 	}
 
 	// PasswordFieldTokens defines field tokens specifically representing passwords
@@ -73,6 +80,18 @@ func fieldNameSegments(name string) (string, []string) {
 	return s, out
 }
 
+func hasDelimitedWord(seg string, words []string) bool {
+	parts := strings.FieldsFunc(seg, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+	for _, p := range parts {
+		if slices.Contains(words, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsSensitiveField reports whether name (optionally namespaced like "$input.pwd")
 // denotes a sensitive credential or PII field (strict superset of IsPasswordField).
 func IsSensitiveField(name string) bool {
@@ -82,6 +101,9 @@ func IsSensitiveField(name string) bool {
 	_, segs := fieldNameSegments(name)
 	for _, seg := range segs {
 		if slices.ContainsFunc(SensitiveFieldTokens, func(tok string) bool { return strings.Contains(seg, tok) }) {
+			return true
+		}
+		if hasDelimitedWord(seg, SensitiveWordTokens) {
 			return true
 		}
 	}

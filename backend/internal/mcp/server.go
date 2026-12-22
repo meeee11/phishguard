@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"fishtool/internal/api/shared"
 	"fishtool/internal/doctime"
@@ -229,8 +230,13 @@ func (s *Server) ipRateLimited(ipKey string) bool {
 	w, ok := s.ipLimiter.Get(ipKey)
 	if !ok {
 		w = &ratelimit.FixedWindow{}
+		exceeded := w.Bump(now, rateWindow) > ipRateMax
 		s.ipLimiter.Put(ipKey, w)
-		s.ipLimiter.Evict(func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) }, nil)
+		s.ipLimiter.Evict(
+			func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) },
+			func(v *ratelimit.FixedWindow) bool { return !v.WindowExpired(now, rateWindow) && v.Count >= ipRateMax },
+		)
+		return exceeded
 	}
 	return w.Bump(now, rateWindow) > ipRateMax
 }
@@ -242,8 +248,13 @@ func (s *Server) rateLimited(tokenID string) bool {
 	w, ok := s.limiter.Get(tokenID)
 	if !ok {
 		w = &ratelimit.FixedWindow{}
+		exceeded := w.Bump(now, rateWindow) > rateMax
 		s.limiter.Put(tokenID, w)
-		s.limiter.Evict(func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) }, nil)
+		s.limiter.Evict(
+			func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) },
+			func(v *ratelimit.FixedWindow) bool { return !v.WindowExpired(now, rateWindow) && v.Count >= rateMax },
+		)
+		return exceeded
 	}
 	return w.Bump(now, rateWindow) > rateMax
 }
@@ -525,12 +536,26 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 	return rpcResponse{JSONRPC: jsonrpcVersion, ID: reqID, Result: result}
 }
 
+// canonicalFoldKey maps every rune to the smallest rune in its Unicode simple
+// case-folding equivalence class (matching strings.EqualFold / encoding/json).
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for cur := unicode.SimpleFold(r); cur != r; cur = unicode.SimpleFold(cur) {
+			if cur < minR {
+				minR = cur
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
 func bodyFieldFold(body map[string]any, name string) (any, bool) {
 	if body == nil {
 		return nil, false
-	}
-	if v, ok := body[name]; ok {
-		return v, true
 	}
 	keys := make([]string, 0, len(body))
 	for k := range body {
@@ -550,11 +575,11 @@ func detectDuplicateFoldedKey(v any) (string, bool) {
 	case map[string]any:
 		seen := make(map[string]string, len(cur))
 		for k, child := range cur {
-			low := strings.ToLower(k)
-			if prev, dup := seen[low]; dup && prev != k {
+			folded := canonicalFoldKey(k)
+			if prev, dup := seen[folded]; dup && prev != k {
 				return k, true
 			}
-			seen[low] = k
+			seen[folded] = k
 			if bad, found := detectDuplicateFoldedKey(child); found {
 				return bad, true
 			}

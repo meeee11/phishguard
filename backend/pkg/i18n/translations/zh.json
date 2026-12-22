@@ -105,6 +105,7 @@
   "campaign.update_failed": "更新活动失败",
   "drop.unknown_kind": "未知的原因类型: {kind}",
   "error.command_id_conflict": "command_id 已被不同的请求使用：一个命令 ID 只能对应一次意图",
+  "error.command_replay_unavailable": "该请求已执行完成，但响应体过大无法重放，请勿重复提交",
   "error.command_id_invalid": "command_id 过长或格式非法（上限 128 字符）",
   "error.command_in_progress": "同一命令仍在执行中，请稍候用相同 command_id 重试",
   "error.cross_origin": "已拒绝跨站请求",

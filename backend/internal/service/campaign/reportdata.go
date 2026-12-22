@@ -116,7 +116,7 @@ func assembleReportSubmissions(events []store.CampaignEvent, stats []store.Targe
 	byTarget := make(map[string]*acc, min(len(events), len(stats)))
 	for i := range events {
 		ev := &events[i]
-		if ev.TargetID == "" || ev.ScannerSuspected != 0 {
+		if ev.TargetID == "" || ev.ScannerSuspected != 0 || ev.InvalidTokenSuspected != 0 {
 			continue
 		}
 		a := byTarget[ev.TargetID]

@@ -17,6 +17,7 @@ import {
   Sheet, Switch, Textarea, useConfirm, type CodeEditorHandle,
 } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { TemplateBlueprintsModal, type EmailBlueprint } from './TemplateBlueprintsModal';
@@ -163,9 +164,9 @@ export function TemplateEditorSheet({
   const needsSampleQr = open && form.htmlBody.includes('{{.QRCode');
   const sampleQrDataUrl = useSampleQrDataUrl(needsSampleQr, debouncedQrText);
 
-  const attachmentsQuery = useQuery({ queryKey: queryKeys.attachments.picker, queryFn: () => listAttachments(1, 100), enabled: open });
-  const codeTemplatesQuery = useQuery({ queryKey: queryKeys.exetools.codeTemplateOptions('email-picker'), queryFn: () => listCodeTemplates(1, 100), enabled: open, staleTime: 2 * 60_000 });
-  const llmConfigsQuery = useQuery({ queryKey: queryKeys.llmConfigs.picker(), queryFn: () => listLlmConfigs(1, 50), enabled: open, staleTime: 2 * 60_000 });
+  const attachmentsQuery = useQuery({ queryKey: queryKeys.attachments.picker, queryFn: () => fetchAllPages((page, pageSize) => listAttachments(page, pageSize)), enabled: open });
+  const codeTemplatesQuery = useQuery({ queryKey: queryKeys.exetools.codeTemplateOptions('email-picker'), queryFn: () => fetchAllPages((page, pageSize) => listCodeTemplates(page, pageSize)), enabled: open, staleTime: 2 * 60_000 });
+  const llmConfigsQuery = useQuery({ queryKey: queryKeys.llmConfigs.picker(), queryFn: () => fetchAllPages((page, pageSize) => listLlmConfigs(page, pageSize)), enabled: open, staleTime: 2 * 60_000 });
 
   const customLinkVars = useMemo(() => buildLinkLabelVars(form.linkLabels), [form.linkLabels]);
   const previewSrcDoc = useMemo(
@@ -365,9 +366,9 @@ export function TemplateEditorSheet({
                 </Button>
               )}
             </div>
-            {(llmConfigsQuery.data?.data ?? []).length > 0 && (
+            {(llmConfigsQuery.data ?? []).length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <Select size="sm" value={ai.configId} onValueChange={configId => setAi(prev => ({ ...prev, configId }))} allowEmpty emptyLabel={t('llm.overrideConfigDefault')} className="w-44 bg-surface" options={(llmConfigsQuery.data?.data ?? []).map(cfg => ({ value: cfg.id, label: `${cfg.name} (${cfg.model})` }))} />
+                <Select size="sm" value={ai.configId} onValueChange={configId => setAi(prev => ({ ...prev, configId }))} allowEmpty emptyLabel={t('llm.overrideConfigDefault')} className="w-44 bg-surface" options={(llmConfigsQuery.data ?? []).map(cfg => ({ value: cfg.id, label: `${cfg.name} (${cfg.model})` }))} />
                 <Input value={ai.model} onChange={e => setAi(prev => ({ ...prev, model: e.target.value }))} placeholder={t('llm.overrideModelPlaceholder')} className="h-8 w-44 bg-surface font-mono text-xs" />
               </div>
             )}
@@ -469,10 +470,10 @@ export function TemplateEditorSheet({
               <Textarea rows={2} value={form.notes} hasError={Boolean(formErrs.errors.notes)} onChange={e => { patch({ notes: e.target.value }); formErrs.clearField('notes'); }} placeholder={t('templates.notesPlaceholder')} />
             </Field>
 
-            {(attachmentsQuery.data?.data ?? []).length > 0 && (
+            {(attachmentsQuery.data ?? []).length > 0 && (
               <Field label={t('templates.bindAttachments')}>
                 <div className="flex flex-wrap gap-2">
-                  {(attachmentsQuery.data?.data ?? []).map(att => {
+                  {(attachmentsQuery.data ?? []).map(att => {
                     const picked = attachmentIdSet.has(att.id);
                     return (
                       <button
@@ -492,8 +493,8 @@ export function TemplateEditorSheet({
             )}
 
             <Field label={t('templates.codeTemplateBinding')} hint={t('templates.codeTemplateHint')}>
-              {(codeTemplatesQuery.data?.data ?? []).length > 0 ? (
-                <Combobox value={form.codeTemplateId} onValueChange={codeTemplateId => patch({ codeTemplateId })} allowEmpty emptyLabel={t('templates.codeTemplateNone')} searchPlaceholder={t('templates.codeTemplateSearch')} options={(codeTemplatesQuery.data?.data ?? []).map(ct => ({ value: ct.id, label: ct.name, description: `${ct.server_ip}:${ct.server_port}` }))} />
+              {(codeTemplatesQuery.data ?? []).length > 0 ? (
+                <Combobox value={form.codeTemplateId} onValueChange={codeTemplateId => patch({ codeTemplateId })} allowEmpty emptyLabel={t('templates.codeTemplateNone')} searchPlaceholder={t('templates.codeTemplateSearch')} options={(codeTemplatesQuery.data ?? []).map(ct => ({ value: ct.id, label: ct.name, description: `${ct.server_ip}:${ct.server_port}` }))} />
               ) : (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                   {t('templates.codeTemplateEmpty')}

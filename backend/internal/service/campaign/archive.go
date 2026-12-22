@@ -211,6 +211,12 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 	if err != nil {
 		return ArchiveInfo{}, fmt.Errorf("list targets for archive: %w", err)
 	}
+	var canaryHashes []string
+	if lister, ok := s.store.(interface {
+		ListCanarySessionHashes(context.Context, string) ([]string, error)
+	}); ok {
+		canaryHashes, _ = lister.ListCanarySessionHashes(ctx, id)
+	}
 
 	var (
 		size       int64
@@ -263,9 +269,12 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 		}
 		break
 	}
-	// Evict target tokens from runtime caches AFTER DB archive commits so failed archives don't break live links.
+	// Evict target and canary tokens/sessions from runtime caches AFTER DB archive commits so failed archives don't break live links.
 	for start := 0; start < len(targets); start += 500 {
 		_, _ = s.RevokeTargetLinks(ctx, id, targetIDsOf(targets[start:min(start+500, len(targets))]))
+	}
+	if s.canaryClearHook != nil {
+		s.canaryClearHook(id, canaryHashes)
 	}
 
 	if s.evidenceDir != "" && len(payloadIDs) > 0 {
@@ -660,9 +669,28 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 		return store.Campaign{}, apperr.NewInternal("restore evidence", err)
 	}
 	var restoreErr error
-	if manifest.FormatVersion >= 2 && len(manifest.TableFiles) > 0 {
+	if manifest.FormatVersion >= 2 {
+		if len(manifest.TableFiles) == 0 {
+			_ = rc.Close()
+			cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+			return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
+		}
+		for _, tbl := range canonicalArchiveTableOrder {
+			if manifest.Counts[tbl] > 0 && strings.TrimSpace(manifest.TableFiles[tbl]) == "" {
+				_ = rc.Close()
+				cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+				return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
+			}
+		}
 		restoreErr = s.restoreArchiveTablesV2(ctx, id, &rc.Reader, manifest)
 	} else {
+		for _, tbl := range canonicalArchiveTableOrder {
+			if manifest.Counts[tbl] > 0 && manifest.Tables[tbl].Empty() {
+				_ = rc.Close()
+				cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+				return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
+			}
+		}
 		restoreErr = s.archiveRepo.RestoreCampaignData(ctx, id, manifest.Tables)
 	}
 	closeErr := rc.Close()
@@ -732,14 +760,32 @@ func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPa
 	return hdr.Columns, next, rc.Close, nil
 }
 
+var canonicalArchiveTableOrder = []string{
+	"campaign_targets", "campaign_tracking_tokens", "campaign_events", "campaign_events_archive",
+	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_audits", "beacon_victims", "drop_events",
+	"site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
+}
+
 func (s *Service) restoreArchiveTablesV2(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
 	order := manifest.TableOrder
 	if len(order) == 0 {
+		// Fall back to canonical parent-before-child FK table order, then any extra tables alphabetically.
 		order = make([]string, 0, len(manifest.TableFiles))
-		for tbl := range manifest.TableFiles {
-			order = append(order, tbl)
+		added := make(map[string]bool, len(manifest.TableFiles))
+		for _, tbl := range canonicalArchiveTableOrder {
+			if _, ok := manifest.TableFiles[tbl]; ok {
+				order = append(order, tbl)
+				added[tbl] = true
+			}
 		}
-		sort.Strings(order)
+		var extras []string
+		for tbl := range manifest.TableFiles {
+			if !added[tbl] {
+				extras = append(extras, tbl)
+			}
+		}
+		sort.Strings(extras)
+		order = append(order, extras...)
 	}
 	return s.archiveRepo.RestoreCampaignDataStream(ctx, id, func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error {
 		seen := make(map[string]bool, len(order))

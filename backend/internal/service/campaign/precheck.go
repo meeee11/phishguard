@@ -121,24 +121,36 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 		addK("status", "passed", t("precheck.status.passed"), false)
 	}
 
-	checkOneSMTP := func(key, label string, acc store.SMTPAccount, missing bool) {
+	checkOneSMTP := func(key, label string, acc store.SMTPAccount, missing, poolMember bool) bool {
 		switch {
 		case missing:
-			add(key, label, "failed", t("precheck.smtp.missing_account"), true)
+			add(key, label, "failed", t("precheck.smtp.missing_account"), !poolMember)
+			return false
 		case acc.Status != "active":
-			add(key, label, "failed", t("precheck.smtp.inactive"), true)
+			if poolMember {
+				add(key, label, "warning", t("precheck.smtp.inactive"), false)
+			} else {
+				add(key, label, "failed", t("precheck.smtp.inactive"), true)
+			}
+			return false
 		case strings.TrimSpace(acc.FromAddress) == "":
 			add(key, label, "failed", t("precheck.smtp.incomplete"), true)
+			return false
 		case acc.DKIMEnabled && (!mailer.ValidDKIMDomain(acc.DKIMDomain) || !mailer.ValidDKIMSelector(acc.DKIMSelector) || strings.TrimSpace(acc.DKIMPrivateKeyEnc) == ""):
 			add(key, label, "failed", "DKIM 配置不完整或无效（请检查域名、选择器与私钥）", true)
+			return false
 		case acc.Mode == "direct_mx":
 			add(key, label, "passed", tf(contract.PrecheckSMTPDirectMX, msg.Params{"from": acc.FromAddress, "ehlo": acc.EHLOName}), false)
+			return true
 		case acc.Host == "" || acc.Port <= 0:
 			add(key, label, "failed", t("precheck.smtp.incomplete"), true)
+			return false
 		case acc.Username != "" && acc.PasswordEncrypted != "" && acc.TLSMode != "tls" && acc.TLSMode != "starttls":
 			add(key, label, "failed", tf(contract.PrecheckSMTPTLSRequired, msg.Params{"mode": acc.TLSMode}), true)
+			return false
 		default:
 			add(key, label, "passed", fmt.Sprintf("%s:%d / %s", acc.Host, acc.Port, acc.FromAddress), false)
+			return true
 		}
 	}
 
@@ -155,23 +167,29 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 		case len(pool.Members) == 0:
 			addK("smtp", "failed", t("precheck.smtp_pool.empty"), true)
 		default:
+			activeValid := 0
 			for i, m := range pool.Members {
 				acc, aerr := st.GetSMTPAccount(ctx, m.SMTPAccountID)
 				name := acc.Name
 				if aerr != nil {
 					name = m.AccountName
 				}
-				checkOneSMTP(fmt.Sprintf("smtp_pool_member_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp_pool"), name), acc, aerr != nil)
-				if aerr == nil && acc.Mode == "direct_mx" {
+				if checkOneSMTP(fmt.Sprintf("smtp_pool_member_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp_pool"), name), acc, aerr != nil, true) {
+					activeValid++
+				}
+				if aerr == nil && acc.Status == "active" && acc.Mode == "direct_mx" {
 					directMX = append(directMX, dmCheck{fmt.Sprintf("smtp_pool_member_%d_direct_mx", i+1), acc})
 				}
+			}
+			if activeValid == 0 {
+				addK("smtp", "failed", t("precheck.smtp.inactive"), true)
 			}
 		}
 	} else if campaign.SMTPAccountID == "" {
 		addK("smtp", "failed", t("precheck.smtp.missing"), true)
 	} else {
 		acc, aerr := st.GetSMTPAccount(ctx, campaign.SMTPAccountID)
-		checkOneSMTP("smtp", t("precheck.label.smtp"), acc, aerr != nil)
+		checkOneSMTP("smtp", t("precheck.label.smtp"), acc, aerr != nil, false)
 		if aerr == nil && acc.Mode == "direct_mx" {
 			directMX = append(directMX, dmCheck{"smtp_direct_mx", acc})
 		}

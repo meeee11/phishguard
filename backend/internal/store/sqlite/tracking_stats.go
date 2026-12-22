@@ -78,7 +78,7 @@ func (s *Store) GetCampaignFunnel(ctx context.Context, campaignID string) (Campa
 		return CampaignFunnel{}, wrapErr("get funnel check flags", err)
 	}
 	evFrom, args := eventsSource("target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id = ? AND scanner_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
+		`campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
 	outerJoin := ``
 	if hasArchive || hasNonActive {
 		outerJoin, args = ` JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`, append(args, countedState)
@@ -131,7 +131,7 @@ func (s *Store) GetCampaignFunnels(ctx context.Context, campaignIDs []string) (m
 		return nil, wrapErr("batch funnel check active targets", err)
 	}
 	evFrom, evArgs := eventsSource("campaign_id, target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id IN (`+inPh+`) AND scanner_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, idArgs)
+		`campaign_id IN (`+inPh+`) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, idArgs)
 	outerJoin := ``
 	if hasArchive || hasNonActive {
 		outerJoin, evArgs = ` JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`, append(evArgs, countedState)
@@ -241,10 +241,10 @@ func (s *Store) GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error) 
 		if hasNonActive {
 			outerJoin, args = ` JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`, []any{countedState}
 		}
-		q = `WITH per_target AS (SELECT campaign_id, target_id, ` + funnelAggColsSQL + ` FROM campaign_events INDEXED BY idx_perf_ce_funnel WHERE scanner_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id) SELECT ` + funnelSumColsSQL + ` FROM per_target pt` + outerJoin
+		q = `WITH per_target AS (SELECT campaign_id, target_id, ` + funnelAggColsSQL + ` FROM campaign_events INDEXED BY idx_perf_ce_funnel WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id) SELECT ` + funnelSumColsSQL + ` FROM per_target pt` + outerJoin
 	} else {
-		q = `WITH live_pt AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM campaign_events INDEXED BY idx_perf_ce_funnel WHERE scanner_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id),
-			arch_pt AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM campaign_events_archive INDEXED BY idx_perf_cea_funnel WHERE scanner_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id),
+		q = `WITH live_pt AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM campaign_events INDEXED BY idx_perf_ce_funnel WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id),
+			arch_pt AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM campaign_events_archive INDEXED BY idx_perf_cea_funnel WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id),
 			per_target AS (SELECT target_id, MAX(opened) AS opened, MAX(clicked) AS clicked, MAX(qr) AS qr, MAX(interacted) AS interacted, MAX(downloaded) AS downloaded, MAX(submitted) AS submitted FROM (SELECT * FROM live_pt UNION ALL SELECT * FROM arch_pt) GROUP BY target_id)
 			SELECT ` + funnelSumColsSQL + ` FROM per_target pt JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`
 		args = []any{countedState}
@@ -280,7 +280,7 @@ func statsStageCond(campaignID string, stage StatsStage, hasArchive bool) (strin
 	}
 	in := `'` + strings.Join(events, `','`) + `'`
 	ex := func(table, a string) string {
-		return `EXISTS (SELECT 1 FROM ` + table + ` ` + a + ` WHERE ` + a + `.campaign_id = ? AND ` + a + `.target_id = campaign_targets.id AND ` + a + `.scanner_suspected = 0 AND ` + a + `.event_type IN (` + in + `))`
+		return `EXISTS (SELECT 1 FROM ` + table + ` ` + a + ` WHERE ` + a + `.campaign_id = ? AND ` + a + `.target_id = campaign_targets.id AND ` + a + `.scanner_suspected = 0 AND ` + a + `.invalid_token_suspected = 0 AND ` + a + `.event_type IN (` + in + `))`
 	}
 	if !hasArchive {
 		return ex("campaign_events", "ce"), []any{campaignID}, nil
@@ -339,10 +339,10 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search 
 		MAX(CASE WHEN event_type='file_downloaded' THEN created_at END),
 		MAX(CASE WHEN event_type='form_submitted' THEN created_at END)`
 
-	aggExec, pred, oneArgs := s.cached(), `campaign_id = ? AND scanner_suspected = 0 AND event_type IN `+statsEventTypesSQL, []any{campaignID}
+	aggExec, pred, oneArgs := s.cached(), `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+statsEventTypesSQL, []any{campaignID}
 	if len(targetIDs) <= chunkSize {
 		aggExec = exec
-		pred = `campaign_id = ? AND target_id IN (` + placeholders(len(targetIDs)) + `) AND scanner_suspected = 0 AND event_type IN ` + statsEventTypesSQL
+		pred = `campaign_id = ? AND target_id IN (` + placeholders(len(targetIDs)) + `) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + statsEventTypesSQL
 		oneArgs = append(oneArgs, toAnySlice(targetIDs)...)
 	}
 	from, args := eventsSource("target_id, event_type, metadata_json, created_at", "", "", pred, hasArchive, oneArgs)
@@ -503,7 +503,7 @@ func (s *Store) GetLabelClickCounts(ctx context.Context, campaignID string) (map
 		return nil, wrapErr("query label click counts", err)
 	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	const cond = `campaign_id = ? AND event_type IN ('link_clicked','qr_scanned') AND scanner_suspected = 0 AND token_id IS NOT NULL`
+	const cond = `campaign_id = ? AND event_type IN ('link_clicked','qr_scanned') AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND token_id IS NOT NULL`
 	q, args := `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM campaign_events ce JOIN campaign_targets ct ON ct.id = ce.target_id AND ct.status = ? JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE ce.`+cond+` AND tt.label != '' GROUP BY ce.target_id, tt.label`, []any{countedState, campaignID}
 	if hasArchive {
 		q = `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM (SELECT target_id, token_id FROM campaign_events WHERE ` + cond +
@@ -544,7 +544,7 @@ func (s *Store) GetCampaignLinkStats(ctx context.Context, campaignID string) ([]
 		return nil, wrapErr("campaign link stats check archive", err)
 	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	const cond = `campaign_id = ? AND scanner_suspected = 0 AND event_type IN ('page_link_clicked', 'file_downloaded')`
+	const cond = `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ('page_link_clicked', 'file_downloaded')`
 	q, args := `SELECT e.target_id, e.event_type, COALESCE(e.metadata_json, '{}'), e.created_at FROM campaign_events e JOIN campaign_targets ct ON ct.id = e.target_id WHERE e.`+cond+` AND ct.status = ?`, []any{campaignID, countedState}
 	if hasArchive {
 		q = `SELECT e.target_id, e.event_type, COALESCE(e.metadata_json, '{}'), e.created_at FROM (SELECT target_id, event_type, metadata_json, created_at FROM campaign_events WHERE ` + cond +

@@ -54,7 +54,7 @@ type UpdateEmailTemplateRequest struct {
 func (r UpdateEmailTemplateRequest) Validate(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
 	valOptName(v, r.Name, 0)
-	valOptOneOf(v, "status", r.Status, string(store.StatusDraft), "active", "archived", "")
+	valOptOneOf(v, "status", r.Status, string(store.StatusDraft), "active", "archived")
 	return v
 }
 

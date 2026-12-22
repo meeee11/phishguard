@@ -292,3 +292,35 @@ func TestStageDoesNotExecuteBinaryProbeDeferredToApply(t *testing.T) {
 		t.Fatalf("Apply probe calls = %d, want 2", probeCalls.Load())
 	}
 }
+
+func TestProductionServiceRunsVerifyBinaryHeader(t *testing.T) {
+	_, priv, pubB64 := genTestKeys(t)
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	exePath := filepath.Join(root, "fishtool-prod.bin")
+	if err := os.WriteFile(exePath, []byte("OLD-BINARY"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Production NewService (no setBinaryProbe override) MUST run verifyBinaryHeader during StagePackage.
+	svc := NewService(dataDir)
+	svc.setExecutablePath(exePath)
+	svc.setVersionFunc(func() version.Info {
+		return version.Info{Version: "v2.16.0", OS: runtime.GOOS, Arch: runtime.GOARCH, GoVersion: runtime.Version()}
+	})
+	svc.Configure(pubB64, "")
+
+	bogusBin := filepath.Join(t.TempDir(), "not-a-real-binary")
+	if err := os.WriteFile(bogusBin, []byte("NOT-ELF-OR-MZ-HEADER"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkgPath := filepath.Join(t.TempDir(), "bogus.pgupdate")
+	if _, err := PackPackage(bogusBin, Manifest{Version: "v2.20.0", OS: runtime.GOOS, Arch: runtime.GOARCH}, priv, pkgPath); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(pkgPath)
+	if _, err := svc.StagePackage(context.Background(), "bogus.pgupdate", bytes.NewReader(raw)); err == nil {
+		t.Fatal("expected StagePackage with default production probe to reject bogus binary header")
+	} else if !strings.Contains(err.Error(), "header") {
+		t.Fatalf("expected binary header error, got: %v", err)
+	}
+}

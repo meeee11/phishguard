@@ -13,6 +13,8 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, EmptyState, Field, Modal, SearchInput, Select, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { runBatchAction } from '@/lib/batch';
+import { fetchAllPages } from '@/lib/fetchAllPages';
+import { normalizeMailboxInput } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { ActiveBadge, AudienceTableSurface, IconBtn, ModalFooter, PersonIdentity, SelectionCsvBar } from './audienceShared';
 import {
@@ -74,7 +76,7 @@ export function PeopleTab({
     if (tag && tags && !tags.includes(tag)) { setTag(''); setPage(1); }
   }, [facetsQuery.data?.tags, tag, setPage]);
 
-  const rostersPickerQuery = useQuery({ queryKey: queryKeys.rosters.batchPicker, queryFn: () => listRosters(1, 100), enabled: batchRoster.open });
+  const rostersPickerQuery = useQuery({ queryKey: queryKeys.rosters.batchPicker, queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)), enabled: batchRoster.open });
   const rosterDetailQuery = useQuery({ queryKey: queryKeys.rosters.detail(batchRoster.rosterId), queryFn: () => getRoster(batchRoster.rosterId), enabled: batchRoster.open && Boolean(batchRoster.rosterId) });
 
   const editableVersions = useMemo(() => (rosterDetailQuery.data?.versions ?? []).filter(v => v.editable), [rosterDetailQuery.data?.versions]);
@@ -94,7 +96,7 @@ export function PeopleTab({
       if (addresses.length === 0) return { matches: [] as PersonResolveMatch[], unmatched: [] as string[] };
       const matches = (await resolvePeopleByAddresses(addresses)).matches ?? [];
       const matchedSet = new Set(matches.map(m => m.address.toLowerCase()));
-      return { matches, unmatched: addresses.filter(a => !matchedSet.has(a.toLowerCase())) };
+      return { matches, unmatched: addresses.filter(a => !matchedSet.has(normalizeMailboxInput(a))) };
     },
     onSuccess: setResolveResult,
   });
@@ -257,7 +259,7 @@ export function PeopleTab({
       >
         <div className="space-y-3">
           <Field label={t('campaign.wizard.selectRoster')}>
-            <Combobox value={batchRoster.rosterId} onValueChange={rosterId => setBatchRoster(s => ({ ...s, rosterId, vid: '' }))} searchPlaceholder={t('campaign.wizard.searchRoster')} options={toRosterOptions(rostersPickerQuery.data?.data ?? [], t)} />
+            <Combobox value={batchRoster.rosterId} onValueChange={rosterId => setBatchRoster(s => ({ ...s, rosterId, vid: '' }))} searchPlaceholder={t('campaign.wizard.searchRoster')} options={toRosterOptions(rostersPickerQuery.data ?? [], t)} />
           </Field>
           {batchRoster.rosterId && (
             <Field label={t('campaign.wizard.selectRosterVersion')}>

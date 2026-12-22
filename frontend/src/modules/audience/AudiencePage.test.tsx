@@ -48,7 +48,9 @@ describe('AudiencePage', () => {
     renderWithProviders(<AudiencePage defaultTab="org" />, { initialEntries: ['/targets?tab=org'] });
 
     expect(await screen.findByText('Engineering')).toBeInTheDocument();
-    await user.click(screen.getAllByTitle('移动节点')[1]!);
+    const moveBtns = screen.getAllByTitle('移动节点');
+    expect(moveBtns).toHaveLength(1);
+    await user.click(moveBtns[0]!);
     expect(await screen.findByText('移动组织节点')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '取消' }));
 

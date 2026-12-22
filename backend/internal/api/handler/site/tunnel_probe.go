@@ -144,9 +144,7 @@ func (h *Handler) TunnelStart(w http.ResponseWriter, r *http.Request) {
 			crud.Fail(apperr.NewPrecondition("site must be running before starting a Cloudflare Quick Tunnel"))
 		}
 		var opts cftunnel.StartOptions
-		if r.Body != nil && r.ContentLength != 0 {
-			opts = crud.MustDecode[cftunnel.StartOptions](r)
-		}
+		crud.Check(crud.DecodeOptional(r, &opts))
 		reqMode := cmp.Or(strings.ToLower(strings.TrimSpace(opts.Mode)), cftunnel.ModeQuick)
 		if opts.Mode == "" && (strings.TrimSpace(opts.TunnelToken) != "" || ss.Config.Ingress.TunnelMode == domainsite.IngressModeNamedTunnel) {
 			reqMode = cftunnel.ModeNamed
@@ -177,6 +175,7 @@ func (h *Handler) TunnelStart(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) TunnelStop(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	h.cancelAutoStartTunnel(id)
 	if h.tunnel == nil {
 		response.WriteJSON(w, http.StatusOK, cftunnel.SiteTunnelStatus{SiteID: id, State: cftunnel.StateStopped})
 		return
@@ -292,7 +291,7 @@ func (h *Handler) ProbeURL(w http.ResponseWriter, r *http.Request) {
 			a = a.Unmap()
 			resolved[i] = a
 			resp.ResolvedIPs = append(resp.ResolvedIPs, a.String())
-			if !safeweb.IsAllowedAddr(a, allowPrivate) {
+			if a.Zone() != "" || !safeweb.IsAllowedAddr(a, allowPrivate) {
 				reply(true, fmt.Sprintf("refused to probe restricted IP %s (metadata/link-local/private range)", a.String()), "public_url points to a restricted IP range under current connectivity policy.")
 				return
 			}

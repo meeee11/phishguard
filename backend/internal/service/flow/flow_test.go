@@ -37,8 +37,17 @@ func TestCompiledExpressionsAndHelpers(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if toInt(3.5) != 0 || toInt(float64(7)) != 7 || toInt(" 42 ") != 42 || toString(json.Number("99")) != "99" {
-		t.Fatal("toInt/toString edge check failed")
+	if _, ok := toInt(3.5); ok {
+		t.Fatal("expected fractional float to fail toInt")
+	}
+	if v, ok := toInt(float64(7)); !ok || v != 7 {
+		t.Fatalf("toInt(7.0) = (%d, %v), want (7, true)", v, ok)
+	}
+	if v, ok := toInt(" 42 "); !ok || v != 42 {
+		t.Fatalf("toInt(\" 42 \") = (%d, %v), want (42, true)", v, ok)
+	}
+	if toString(json.Number("99")) != "99" {
+		t.Fatal("toString(json.Number) edge check failed")
 	}
 	if h := TokenHash("abc"); len(h) != 64 || h != TokenHash("abc") {
 		t.Fatalf("unexpected TokenHash=%q", h)

@@ -8,6 +8,7 @@ import { createLlmConfig, deleteLlmConfig, fetchLlmModels, getLlmPolicySettings,
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, Input, Modal, ModalClose, Select, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useConfirmAction, useSavedFeedback, useSettingsMutation } from './settingsHooks';
 import { DeleteIconButton, DisclosurePanel, SettingsCard, TextField } from './settingsUi';
@@ -43,7 +44,7 @@ export function LlmSection() {
   const fieldErrs = useFieldErrors<'name' | 'provider' | 'api_base' | 'api_key' | 'model' | 'notes'>();
   const patchForm = (patch: Partial<LlmFormDraft>) => setForm(prev => ({ ...prev, ...patch }));
 
-  const listQuery = useQuery({ queryKey: queryKeys.llmConfigs.all, queryFn: () => listLlmConfigs(1, 50) });
+  const listQuery = useQuery({ queryKey: queryKeys.llmConfigs.all, queryFn: () => fetchAllPages((page, pageSize) => listLlmConfigs(page, pageSize)) });
   const policyQuery = useQuery({ queryKey: queryKeys.settings.llmPolicy, queryFn: getLlmPolicySettings });
 
   const policyMutation = useSettingsMutation({
@@ -124,7 +125,7 @@ export function LlmSection() {
     },
   });
 
-  const firstActiveId = (listQuery.data?.data ?? []).find(c => c.status === 'active')?.id ?? '';
+  const firstActiveId = (listQuery.data ?? []).find(c => c.status === 'active')?.id ?? '';
   const allowPrivateLlm = Boolean(policyQuery.data?.allow_private_endpoints);
   const hasAdvancedConfig = form.apiFormat !== 'openai' || form.status !== 'active' || Boolean(form.notes.trim());
 
@@ -152,7 +153,7 @@ export function LlmSection() {
         }
       >
         <DataTable
-          data={listQuery.data?.data ?? []} rowKey={c => c.id} loading={listQuery.isLoading} error={listQuery.error} onRetry={() => void listQuery.refetch()}
+          data={listQuery.data ?? []} rowKey={c => c.id} loading={listQuery.isLoading} error={listQuery.error} onRetry={() => void listQuery.refetch()}
           emptyState={<EmptyState icon={<Sparkles className="h-5 w-5" />} title={t('settings.llm.emptyTitle')} description={t('settings.llm.emptyDesc')} className="py-10" />}
           columns={[
             {

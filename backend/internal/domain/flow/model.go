@@ -635,7 +635,7 @@ func ValidatePipelineStep(step PipelineStep) error {
 		return fmt.Errorf("invalid feedback_mode: %q", step.FeedbackMode)
 	case st == "set_var" && (strings.TrimSpace(step.Key) == "" || strings.HasPrefix(strings.TrimSpace(step.Key), "__")):
 		return errors.New("set_var requires a non-empty key without __ prefix")
-	case st == "set_var" && IsSensitiveFieldName(step.Value):
+	case st == "set_var" && strings.HasPrefix(strings.TrimSpace(step.Value), "$") && IsSensitiveFieldName(step.Value):
 		return errors.New("set_var cannot copy sensitive input fields into flow variables")
 	case isPageTargetAction(st) && CanonicalPagePath(step.Path) == "" && strings.TrimSpace(step.TargetPageID) == "":
 		return fmt.Errorf("pipeline step %s requires path or target_page_id", st)
@@ -655,7 +655,7 @@ func ValidatePipelineStep(step PipelineStep) error {
 			return errors.New("decision_http extract exceeds maximum of 16 entries")
 		}
 		for outKey, srcRef := range step.FieldMap {
-			if IsSensitiveFieldName(outKey) || IsSensitiveFieldName(srcRef) {
+			if IsSensitiveFieldName(outKey) || (strings.HasPrefix(strings.TrimSpace(srcRef), "$") && IsSensitiveFieldName(srcRef)) {
 				return fmt.Errorf("decision_http forbids sensitive field mapping (%q -> %q)", outKey, srcRef)
 			}
 		}
@@ -681,8 +681,14 @@ func ExtractTransitionTargetRefs(actionType, rawConfig string) ([]TargetPageRef,
 	case isPageTargetAction(actionType):
 		addRef(actionType, cfg.TargetPageID, cfg.Path)
 	case actionType == string(ActionWebhook):
-		if fb := strings.TrimSpace(cfg.Fallback); strings.HasPrefix(fb, "/") {
-			refs = append(refs, TargetPageRef{actionType, strings.TrimSpace(cfg.TargetPageID), CanonicalPagePath(fb)})
+		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {
+			if ActionType(fb).Valid() && fb != string(ActionWebhook) && fb != string(ActionPipeline) {
+				if isPageTargetAction(fb) {
+					addRef(fb, cfg.TargetPageID, cfg.Path)
+				}
+			} else if p := CanonicalPagePath(fb); p != "" {
+				addRef(actionType, cfg.TargetPageID, p)
+			}
 		}
 	case actionType == string(ActionPipeline):
 		for _, step := range cfg.Steps {
@@ -699,8 +705,29 @@ func RewriteTransitionPageRefs(actionType, rawConfig, pageID, oldPath, newPath s
 	return editActionJSON(rawConfig, func(rawMap map[string]any) bool {
 		changed := false
 		if actionType == string(ActionWebhook) {
-			if fb, _ := rawMap["fallback"].(string); strings.HasPrefix(strings.TrimSpace(fb), "/") && oldCanon != "" && CanonicalPagePath(fb) == oldCanon {
-				rawMap["fallback"], changed = "/"+newCanon, true
+			fb, _ := rawMap["fallback"].(string)
+			fbTrim := strings.TrimSpace(fb)
+			if fbTrim == "" {
+				return false
+			}
+			if ActionType(fbTrim).Valid() && fbTrim != string(ActionWebhook) && fbTrim != string(ActionPipeline) {
+				if isPageTargetAction(fbTrim) {
+					idVal, _ := rawMap["target_page_id"].(string)
+					pathVal, _ := rawMap["path"].(string)
+					if ((pageID != "" && strings.TrimSpace(idVal) == pageID) || (oldCanon != "" && CanonicalPagePath(pathVal) == oldCanon)) && CanonicalPagePath(pathVal) != newCanon {
+						rawMap["path"], changed = newCanon, true
+					}
+				}
+				return changed
+			}
+			idVal, _ := rawMap["target_page_id"].(string)
+			if ((pageID != "" && strings.TrimSpace(idVal) == pageID) || (oldCanon != "" && CanonicalPagePath(fbTrim) == oldCanon)) && CanonicalPagePath(fbTrim) != newCanon {
+				if strings.HasPrefix(fbTrim, "/") {
+					rawMap["fallback"] = "/" + newCanon
+				} else {
+					rawMap["fallback"] = newCanon
+				}
+				changed = true
 			}
 			return changed
 		}
@@ -728,6 +755,12 @@ func RemapTransitionPageIDs(actionType, rawConfig string, oldToNewID, pathToID m
 				pathVal, _ := m["path"].(string)
 				if p := CanonicalPagePath(pathVal); p != "" {
 					newID = pathToID[p]
+				} else if actionType == string(ActionWebhook) {
+					if fb, _ := m["fallback"].(string); !ActionType(strings.TrimSpace(fb)).Valid() {
+						if p := CanonicalPagePath(fb); p != "" {
+							newID = pathToID[p]
+						}
+					}
 				}
 			}
 			if newID != "" && newID != oldID {
@@ -783,6 +816,10 @@ func editActionJSON(raw string, fn func(map[string]any) bool) (string, bool, err
 func visitPageTargetMaps(actionType string, rawMap map[string]any, fn func(map[string]any)) {
 	if isPageTargetAction(actionType) {
 		fn(rawMap)
+	} else if actionType == string(ActionWebhook) {
+		if fb, _ := rawMap["fallback"].(string); strings.TrimSpace(fb) != "" {
+			fn(rawMap)
+		}
 	} else if actionType == string(ActionPipeline) {
 		steps, _ := rawMap["steps"].([]any)
 		for _, item := range steps {

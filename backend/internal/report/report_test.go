@@ -328,3 +328,22 @@ func TestWrapLongURLGreedyBreak(t *testing.T) {
 		}
 	}
 }
+
+func TestPDFSyntheticBoldSetsStrokeColor(t *testing.T) {
+	doc := newPDFDoc()
+	page := doc.newPage(200, 100)
+	var outline Path
+	outline.MoveTo(0, 0)
+	outline.LineTo(1, 0)
+	outline.LineTo(1, 1)
+	outline.Close()
+
+	// Emit a dark red stroke first, then draw a white synthetic-bold glyph.
+	page.Stroke(outline, Color{R: 255, G: 0, B: 0}, 1)
+	page.DrawGlyph(GlyphKey{GID: 42, Weight: WeightSyntheticBold}, outline, 10, 20, 12, Color{R: 255, G: 255, B: 255})
+
+	stream := string(page.buf)
+	if !strings.Contains(stream, "q 1.0000 1.0000 1.0000 RG ") {
+		t.Fatalf("expected synthetic bold DrawGlyph to emit matching white stroke color RG inside q...Q, got stream:\n%s", stream)
+	}
+}

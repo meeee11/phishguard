@@ -38,6 +38,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	eng := flowengine.NewFlowEngine(st, nil)
 	t.Cleanup(eng.Close)
 	r := NewRunner(st, broker)
+	r.vhostBindAddr = "127.0.0.1"
 	r.SetFlowEngine(eng)
 	assets, certs := t.TempDir(), t.TempDir()
 	r.SetAssetsDir(assets)

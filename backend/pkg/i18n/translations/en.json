@@ -105,6 +105,7 @@
   "campaign.update_failed": "Failed to update the drill",
   "drop.unknown_kind": "Unknown drop kind: {kind}",
   "error.command_id_conflict": "This command_id was already used by a different request; one ID is one intent",
+  "error.command_replay_unavailable": "This command already completed, but its response body exceeded the replay cache limit",
   "error.command_id_invalid": "command_id is malformed or too long (128 chars max)",
   "error.command_in_progress": "The same command is still running; retry shortly with the same command_id",
   "error.cross_origin": "Cross-site request rejected",

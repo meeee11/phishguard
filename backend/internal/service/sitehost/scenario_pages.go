@@ -282,6 +282,34 @@ func (c *compiledSiteConfig) allowedFlowScenarios(primaryScenarioID string) (out
 	return out
 }
 
+func (c *compiledSiteConfig) mountPrefixForScenario(scenarioID, primaryScenarioID, refererRaw string) string {
+	if c == nil || scenarioID == "" || len(c.mounts) == 0 {
+		return ""
+	}
+	var candidates []string
+	for _, m := range c.mounts {
+		if m.kind == domainsite.MountKindScenario && m.scenarioID == scenarioID && m.pathPrefix != "" {
+			candidates = append(candidates, m.pathPrefix)
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	if refererRaw != "" {
+		if u, err := url.Parse(refererRaw); err == nil && u.Path != "" {
+			for _, p := range candidates {
+				if u.Path == p || strings.HasPrefix(u.Path, p+"/") {
+					return p
+				}
+			}
+		}
+	}
+	if primaryScenarioID != scenarioID {
+		return candidates[0]
+	}
+	return ""
+}
+
 func applyMountPrefix(mountPrefix, target string) string {
 	if mountPrefix == "" || target == "" || !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") ||
 		target == mountPrefix || strings.HasPrefix(target, mountPrefix+"/") {
@@ -984,24 +1012,59 @@ func (sc siteCtx) serveScenarioPage(w http.ResponseWriter, r *http.Request, scen
 }
 
 func (sc siteCtx) checkSpecialPageAccess(w http.ResponseWriter, r *http.Request, scenario store.Scenario, page store.ScenarioPage, rawToken, mountPrefix string) bool {
-	if scenario.AccessPolicy == "" || scenario.AccessPolicy == "open" {
+	policy := scenario.AccessPolicy
+	if policy == "" {
+		policy = "visited_or_current"
+	}
+	if policy != "current_only" && policy != "visited_or_current" {
 		return true
 	}
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
 	session, err := sc.sr.flowEngine.GetSession(bgCtx, rawToken)
-	if err != nil || session == nil || session.ScenarioID != scenario.ID {
-		return true
+	if err != nil {
+		switch {
+		case errors.Is(err, flowengine.ErrSessionInactive):
+			if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" {
+				if completion == strings.Trim(page.Path, "/") {
+					return true
+				}
+				sc.redirectWithToken(w, r, mountPrefix, "/"+completion, rawToken, true)
+				return false
+			}
+			http.Error(w, "session ended", http.StatusForbidden)
+			return false
+		case errors.Is(err, store.ErrNotFound):
+			entryPage, eerr := sc.sr.flowEngine.RuntimeFindEntryPage(bgCtx, scenario)
+			if eerr == nil && entryPage.ID == page.ID {
+				return true
+			}
+			if eerr == nil {
+				sc.redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), rawToken, true)
+				return false
+			}
+			http.Error(w, "access denied", http.StatusForbidden)
+			return false
+		default:
+			logutil.Errorf("sitehost: check special page session lookup page=%s: %v", page.Path, err)
+			http.Error(w, "session unavailable", http.StatusInternalServerError)
+			return false
+		}
+	}
+	if session == nil || session.ScenarioID != scenario.ID {
+		http.Error(w, "access denied", http.StatusForbidden)
+		return false
 	}
 	if session.CurrentPageID == page.ID {
 		return true
 	}
-	if scenario.AccessPolicy == "visited_or_current" {
-		want := "/" + strings.Trim(page.Path, "/")
+	if policy == "visited_or_current" {
+		trimmed := strings.Trim(page.Path, "/")
+		want := "/" + trimmed
 		var visited []map[string]any
 		if json.Unmarshal([]byte(session.VisitedPages), &visited) == nil {
 			for _, vp := range visited {
-				if p, _ := vp["path"].(string); p == want {
+				if p, _ := vp["path"].(string); p == want || p == trimmed {
 					return true
 				}
 			}
@@ -1011,7 +1074,12 @@ func (sc siteCtx) checkSpecialPageAccess(w http.ResponseWriter, r *http.Request,
 		sc.redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(cur.Path, "/"), rawToken, true)
 		return false
 	}
-	return true
+	if entryPage, eerr := sc.sr.flowEngine.RuntimeFindEntryPage(bgCtx, scenario); eerr == nil && entryPage.ID != page.ID {
+		sc.redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), rawToken, true)
+		return false
+	}
+	http.Error(w, "access denied", http.StatusForbidden)
+	return false
 }
 
 func (sc siteCtx) serveSpecialPage(w http.ResponseWriter, r *http.Request, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, start time.Time) bool {
@@ -1131,6 +1199,7 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	}
 	renderOpts := sc.cfg.renderOptions(mountPrefix)
 	renderOpts.Meta = sc.submitMeta(r)
+	renderOpts.Meta.MountPrefix = mountPrefix
 	renderOpts.RedactPasswords = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
 	renderOpts.RedactPasswordsResolved = true
 	renderOpts.CookieSession = cookieMode

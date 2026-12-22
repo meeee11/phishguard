@@ -258,9 +258,13 @@ func (sb *shardedBuckets) Get(composite string) (*ratelimit.FixedWindow, bool) {
 	return b, found
 }
 
+func isIPRule(rule string) bool {
+	return rule == RuleFormIP || rule == RuleC2IP || rule == RuleAnonVisitIP
+}
+
 func bucketKeyForRule(rule, key string) bucketKey {
-	if rule == RuleFormIP {
-		return bucketKey{rule: RuleFormIP, ip: parseIPFast(key).key}
+	if isIPRule(rule) {
+		return bucketKey{rule: rule, ip: parseIPFast(key).key}
 	}
 	return bucketKey{rule: rule, ip: ipKey{raw: key, kind: bucketKeyString}}
 }
@@ -522,11 +526,15 @@ func (g *Guard) EmailBlocked(email string) bool {
 }
 
 func (g *Guard) allowIP(rule string, r Rule, dropIdx int, ip string) bool {
-	if g.manualBlocked(ip) {
+	if ip == "" {
+		return true
+	}
+	pip := parseIPFast(ip)
+	if g.manualBlockedParsed(pip) {
 		g.drops[dropIdx].Add(1)
 		return false
 	}
-	allowed, _, _ := g.allowKey(rule, r, dropIdx, DimIP, ip)
+	allowed, _, _ := g.allowSharded(bucketKey{rule: rule, ip: pip.key}, rule, r, dropIdx, DimIP, "", &pip)
 	return allowed
 }
 
@@ -773,7 +781,11 @@ func (g *Guard) Unban(rule, key string) bool {
 	}
 	b.ClearBlock()
 	sh.mu.Unlock()
-	return g.mutate(func() bool { g.releaseEventsLocked(rule, key); return true })
+	eventKey := key
+	if isIPRule(rule) {
+		eventKey = parseIPFast(key).canonicalKey()
+	}
+	return g.mutate(func() bool { g.releaseEventsLocked(rule, eventKey); return true })
 }
 
 func (g *Guard) releaseEventsLocked(rule, key string) {

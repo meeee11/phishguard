@@ -49,7 +49,7 @@ func TestMigrateFreshIdempotentAndRefusals(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO user_sessions (id, user_id, token_hash, status, expires_at, created_at) VALUES ('s1', 'missing', 'h1', 'active', 1, 1)`); err == nil {
 		t.Fatal("expected FK violation to fail")
 	}
-	for _, idx := range []string{"idx_perf_ce_funnel", "idx_perf_persons_display", "idx_perf_mem_open_person", "idx_perf_pa_person_primary"} {
+	for _, idx := range []string{"idx_perf_ce_funnel", "idx_perf_persons_display", "idx_perf_mem_active_person", "idx_perf_mem_active_org", "idx_perf_pa_person_primary"} {
 		var n int
 		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&n))
 		if n != 1 {

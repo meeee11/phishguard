@@ -44,6 +44,7 @@ type (
 	mcpProvenanceContextKey struct{}
 	mcpPolicyContextKey     struct{}
 	trustLoopbackCFKey      struct{}
+	trustCFPeerKey          struct{}
 	sessionExpiryContextKey struct{}
 )
 
@@ -90,6 +91,16 @@ func MCPProvenanceFromContext(ctx context.Context) string {
 }
 func WithTrustLoopbackCF(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), trustLoopbackCFKey{}, true))
+}
+func WithTrustTunnelCF(r *http.Request, bindAddr string) *http.Request {
+	ctx := context.WithValue(r.Context(), trustLoopbackCFKey{}, true)
+	if addr, err := netip.ParseAddr(strings.TrimSpace(bindAddr)); err == nil {
+		addr = addr.Unmap()
+		if !addr.IsUnspecified() && !addr.IsLoopback() {
+			ctx = context.WithValue(ctx, trustCFPeerKey{}, addr)
+		}
+	}
+	return r.WithContext(ctx)
 }
 func WithSessionExpiry(ctx context.Context, exp time.Time) context.Context {
 	return context.WithValue(ctx, sessionExpiryContextKey{}, exp)
@@ -165,11 +176,31 @@ func IsTrustedProxyPeer(r *http.Request) bool {
 	return p.Contains(peer.Unmap())
 }
 
+func peerTrustedForTunnelCF(r *http.Request, peer netip.Addr) bool {
+	if r == nil {
+		return false
+	}
+	if ok, _ := r.Context().Value(trustLoopbackCFKey{}).(bool); !ok {
+		return false
+	}
+	if peer.IsLoopback() {
+		return true
+	}
+	extra, ok := r.Context().Value(trustCFPeerKey{}).(netip.Addr)
+	return ok && extra == peer
+}
+
 func ClientIP(r *http.Request) string {
 	if r != nil {
-		if ok, _ := r.Context().Value(trustLoopbackCFKey{}).(bool); ok {
-			if peer, err := netip.ParseAddr(PeerIP(r)); err == nil && peer.Unmap().IsLoopback() {
-				return loopbackTrusted.ClientIPWithCF(r.RemoteAddr, r.Header)
+		if peer, err := netip.ParseAddr(PeerIP(r)); err == nil {
+			peer = peer.Unmap()
+			if peerTrustedForTunnelCF(r, peer) {
+				if peer.IsLoopback() {
+					return loopbackTrusted.ClientIPWithCF(r.RemoteAddr, r.Header)
+				}
+				if pt, err := proxytrust.Parse(peer.String()); err == nil {
+					return pt.ClientIPWithCF(r.RemoteAddr, r.Header)
+				}
 			}
 		}
 	}
@@ -212,7 +243,7 @@ func RequestIsTLS(r *http.Request) bool {
 		return false
 	}
 	peer = peer.Unmap()
-	if ok, _ := r.Context().Value(trustLoopbackCFKey{}).(bool); ok && peer.IsLoopback() {
+	if peerTrustedForTunnelCF(r, peer) {
 		return true
 	}
 	if p := trustedProxies.Load(); p != nil && p.Contains(peer) {
@@ -382,8 +413,10 @@ func PageParams(r *http.Request) (page, pageSize int) {
 	} else if page > maxPage {
 		page = maxPage
 	}
-	if pageSize < 1 || pageSize > 100 {
+	if pageSize < 1 {
 		pageSize = 20
+	} else if pageSize > 100 {
+		pageSize = 100
 	}
 	return
 }

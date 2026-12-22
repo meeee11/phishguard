@@ -196,6 +196,12 @@ func (s *Store) RecordCampaignSendJobCounts(ctx context.Context, id string, sent
 	return wrapErr("record campaign send job counts", err)
 }
 
+func (s *Store) RequeueCampaignSendJob(ctx context.Context, id string, sent, failed int) error {
+	now := doctime.Now()
+	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_send_jobs SET status='pending', locked_at=NULL, sent_count=?, failed_count=?, updated_at=? WHERE id=? AND status='running'`, sent, failed, now, id)
+	return wrapErr("requeue campaign send job", err)
+}
+
 func (s *Store) CountPendingTargets(ctx context.Context, campaignID string) (int, error) {
 	n, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending'`, campaignID)
 	return n, wrapErr("count pending targets", err)
@@ -204,6 +210,21 @@ func (s *Store) CountPendingTargets(ctx context.Context, campaignID string) (int
 func (s *Store) ListSucceededBatchNumbers(ctx context.Context, campaignID string, version int) ([]int, error) {
 	nums, err := queryAll(ctx, s.reader(ctx), `SELECT batch_no FROM campaign_send_jobs WHERE campaign_id = ? AND schedule_version = ? AND kind = 'batch_schedule' AND status = 'succeeded' AND batch_no > 0 ORDER BY batch_no`, []any{campaignID, version}, scanInt)
 	return nums, wrapErr("list succeeded batch numbers", err)
+}
+
+func (s *Store) CarryForwardSucceededBatchJobs(ctx context.Context, campaignID string, fromVersion, toVersion int, batchNos []int) error {
+	if len(batchNos) == 0 || fromVersion == toVersion {
+		return nil
+	}
+	args := make([]any, 0, len(batchNos)+4)
+	args = append(args, toVersion, doctime.Now(), campaignID, fromVersion)
+	for _, n := range batchNos {
+		args = append(args, n)
+	}
+	_, err := s.executor(ctx).ExecContext(ctx,
+		`UPDATE campaign_send_jobs SET schedule_version = ?, updated_at = ? WHERE campaign_id = ? AND schedule_version = ? AND kind = 'batch_schedule' AND status = 'succeeded' AND batch_no IN (`+placeholders(len(batchNos))+`)`,
+		args...)
+	return wrapErr("carry forward succeeded batch jobs", err)
 }
 
 func (s *Store) ListInterruptedCampaignIDs(ctx context.Context) ([]string, error) {

@@ -135,7 +135,8 @@ export function BeaconPage() {
   const victims = victimsQuery.data?.data ?? [];
   const victimTotal = victimsQuery.data?.total ?? 0;
   const lastReportAt = counts.last_seen_at || victims[0]?.last_seen_at || null;
-  const firstRun = !listenerOptionsQuery.isLoading && !listenerOptionsQuery.isError && !victimsQuery.isLoading && !victimsQuery.isError && listenerTotal === 0 && victimTotal === 0;
+  const hasActiveFilters = Boolean(debouncedSearch) || activityFilter !== 'all' || Boolean(listenerFilter);
+  const firstRun = !hasActiveFilters && !listenerOptionsQuery.isLoading && !listenerOptionsQuery.isError && !summaryQuery.isLoading && !summaryQuery.isError && listenerTotal === 0 && allVictimsTotal === 0;
   const guardBlocked = guardQuery.data?.stats?.['c2_callback'] ?? 0;
   const liveTone = pollPaused ? 'neutral' : connected ? 'success' : anyRunning ? 'info' : 'neutral';
   const liveLabel = t(pollPaused ? 'beacon.live.paused' : connected ? 'beacon.live.live' : anyRunning ? 'beacon.live.polling' : 'beacon.live.idle');

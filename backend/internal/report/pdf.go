@@ -233,7 +233,11 @@ func (c *pdfCanvas) DrawGlyph(key GlyphKey, outline Path, x, y, size float64, co
 	c.fillOp(col)
 	name, obj := c.doc.glyphResource(key, outline)
 	c.used[name] = obj
-	c.buf = append(append(append(appendXY(append(appendFloat(append(appendFloat(append(c.buf, "q "...), size), " 0 0 "...), size), ' '), x, y), " cm /"...), name...), " Do Q\n"...)
+	c.buf = append(c.buf, "q "...)
+	if key.Weight == WeightSyntheticBold {
+		c.buf = append(appendRGB(c.buf, col), " RG "...)
+	}
+	c.buf = append(append(append(appendXY(append(appendFloat(append(appendFloat(c.buf, size), " 0 0 "...), size), ' '), x, y), " cm /"...), name...), " Do Q\n"...)
 }
 
 func (c *pdfCanvas) close() {

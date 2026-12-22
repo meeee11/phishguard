@@ -12,6 +12,7 @@ import {
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, Segmented, Select, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import {
   DEFAULT_KIT_ACCENT, KIT_ACCENT_SWATCHES, KIT_CATEGORIES, KIT_CHANNELS, KIT_DIFFICULTIES,
   kitCategoryLabelKey, kitChannelLabelKey, kitDifficultyLabelKey,
@@ -83,12 +84,12 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
 
   const emailsQuery = useQuery({
     queryKey: queryKeys.templates.picker('kits'),
-    queryFn: () => listEmailTemplates(1, 100),
+    queryFn: () => fetchAllPages((page, pageSize) => listEmailTemplates(page, pageSize)),
     enabled: open && (f.kind === 'bundle' || f.kind === 'email'),
   });
   const scenariosQuery = useQuery({
     queryKey: queryKeys.scenarios.picker('kits'),
-    queryFn: () => listScenarioCatalog(1, 100),
+    queryFn: () => fetchAllPages((page, pageSize) => listScenarioCatalog(page, pageSize)),
     enabled: open && (f.kind === 'bundle' || f.kind === 'scenario'),
   });
 
@@ -110,7 +111,11 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
         toast.error(t('kits.editor.scenarioJsonInvalid'));
         return;
       }
-      patch({ uploadedScenario: parsed, fromScenarioId: '', ...(!f.name.trim() && parsed.name ? { name: parsed.name } : {}) });
+      const normalized: ScenarioSnapshot = {
+        ...parsed,
+        pages: parsed.pages.map(p => ({ ...p, transitions: Array.isArray(p.transitions) ? p.transitions : [] })),
+      };
+      patch({ uploadedScenario: normalized, fromScenarioId: '', ...(!f.name.trim() && parsed.name ? { name: parsed.name } : {}) });
       toast.success(t('kits.editor.scenarioJsonLoaded', { count: parsed.pages.length }));
     } catch {
       toast.error(t('kits.editor.scenarioJsonInvalid'));
@@ -248,7 +253,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
             </div>
             {f.emailMode === 'existing' ? (
               <Field label={t('kits.editor.selectEmail')}>
-                <Combobox value={f.fromEmailId} onValueChange={fromEmailId => patch({ fromEmailId })} allowEmpty searchPlaceholder={t('kits.editor.searchEmail')} options={(emailsQuery.data?.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject }))} />
+                <Combobox value={f.fromEmailId} onValueChange={fromEmailId => patch({ fromEmailId })} allowEmpty searchPlaceholder={t('kits.editor.searchEmail')} options={(emailsQuery.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject }))} />
               </Field>
             ) : (
               <div className="space-y-3">
@@ -288,7 +293,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
                 onValueChange={fromScenarioId => patch({ fromScenarioId, ...(fromScenarioId ? { uploadedScenario: null } : {}) })}
                 allowEmpty
                 searchPlaceholder={t('kits.editor.searchScenario')}
-                options={(scenariosQuery.data?.data ?? []).map(sc => ({ value: sc.id, label: sc.name, badge: `${sc.page_count}p`, description: sc.description || sc.entry_path || undefined }))}
+                options={(scenariosQuery.data ?? []).map(sc => ({ value: sc.id, label: sc.name, badge: `${sc.page_count}p`, description: sc.description || sc.entry_path || undefined }))}
               />
             </Field>
           </div>

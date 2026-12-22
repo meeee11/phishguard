@@ -109,3 +109,23 @@ func TestOutboundPolicyPrivateAndMetadataBoundary(t *testing.T) {
 		t.Fatalf("AllowPrivate client must still block metadata IP, got %v", err)
 	}
 }
+
+func TestStrictHTTPSClientAndValidRedirectTargetHardening(t *testing.T) {
+	cli := NewStrictHTTPSClient(2 * time.Second)
+	if _, err := cli.Get("http://example.com/"); !errorsIs(err, ErrBlockedURL) {
+		t.Fatalf("NewStrictHTTPSClient must reject plain http:// on hop 0, got %v", err)
+	}
+	for _, bad := range []string{
+		"http://[fe80::1%25eth0]/",
+		"http://[::ffff:127.0.0.1]/",
+		"http://127.0.0.1/admin",
+		"http://169.254.169.254/latest",
+	} {
+		if ValidRedirectTarget(bad) {
+			t.Fatalf("ValidRedirectTarget(%q) = true, want false", bad)
+		}
+	}
+	if !ValidRedirectTarget("https://example.com/ok") {
+		t.Fatal("ValidRedirectTarget(https://example.com/ok) = false, want true")
+	}
+}

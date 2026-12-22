@@ -269,7 +269,7 @@ func (doc *document) findings() []report.Finding {
 	if units := doc.orgUnitsSorted(); len(units) > 1 {
 		denom := doc.deptDenom(units[0])
 		if wr := doc.rate(units[0].Clicked, denom); wr > clickRate && clickRate > 0 {
-			add("report.finding_dept_title", fmt.Sprintf(tr("report.finding_dept_body"), doc.orgLabel(units[0]), denom, units[0].Clicked, percent(wr), wr/clickRate), report.ToneDanger)
+			add("report.finding_dept_title", fmt.Sprintf(tr("report.finding_dept_body"), doc.orgLabel(units[0]), units[0].Clicked, denom, percent(wr), wr/clickRate), report.ToneDanger)
 		}
 	}
 	if f.QRScanned > 0 {
@@ -571,7 +571,7 @@ func (doc *document) appendixBlocks() []report.Block {
 	if d.MaxAppendixRows > 0 {
 		table.MaxRows = d.MaxAppendixRows
 		if len(sorted) > d.MaxAppendixRows {
-			table.Text = fmt.Sprintf(tr("report.appendix_more"), len(sorted)-d.MaxAppendixRows)
+			table.Text = fmt.Sprintf(tr("report.appendix_more"), d.MaxAppendixRows)
 		}
 	}
 	return []report.Block{table, report.Note(tr("report.appendix_note"))}

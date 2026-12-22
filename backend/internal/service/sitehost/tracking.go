@@ -946,7 +946,7 @@ func (sr *Runner) dropAndAlert(ctx context.Context, w http.ResponseWriter, r *ht
 	writeFlowAlert(w, r, alert)
 }
 
-func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string) {
+func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string, primaryScenarioID string) {
 	sr := sc.sr
 	flowCtx, cancel, session, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
 	if !ok {
@@ -1006,6 +1006,7 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 	}
 	susp := detectSuspiciousActivity(r)
 	meta := sc.submitMeta(r)
+	meta.MountPrefix = sc.cfg.mountPrefixForScenario(session.ScenarioID, primaryScenarioID, r.Referer())
 	meta.FormID = strings.TrimSpace(req.FormID)
 	meta.PasswordFields = req.PasswordFields
 	meta.ScannerSuspected = susp.ScannerSuspected
@@ -1077,7 +1078,7 @@ func writeFlowResult(w http.ResponseWriter, r *http.Request, result *flowengine.
 func writeFlowAlert(w http.ResponseWriter, r *http.Request, message msg.Key) {
 	writeFlowResult(w, r, &flowengine.TransitionResult{Action: "alert", Message: msg.M(message, nil)})
 }
-func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, prefix string) http.HandlerFunc {
+func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, primaryScenarioID, prefix string) http.HandlerFunc {
 	cookieMode := sc.cfg.isCookieSession()
 	return func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, prefix), "/", 3)
@@ -1088,7 +1089,7 @@ func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, prefix string) ht
 					http.Error(w, "forbidden", http.StatusForbidden)
 					return
 				}
-				sc.flowHandlerSubmit(w, r, cookieSessionToken(r), allowedScenarios)
+				sc.flowHandlerSubmit(w, r, cookieSessionToken(r), allowedScenarios, primaryScenarioID)
 			case len(parts) == 1 && parts[0] == "trigger" && r.Method == http.MethodGet:
 				if !allowCookieTriggerSameOrigin(r) {
 					http.Error(w, "forbidden", http.StatusForbidden)
@@ -1102,7 +1103,7 @@ func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, prefix string) ht
 		}
 		switch {
 		case len(parts) == 2 && parts[0] != "" && parts[1] == "submit" && r.Method == http.MethodPost:
-			sc.flowHandlerSubmit(w, r, parts[0], allowedScenarios)
+			sc.flowHandlerSubmit(w, r, parts[0], allowedScenarios, primaryScenarioID)
 		case len(parts) == 2 && parts[0] != "" && parts[1] == "trigger" && r.Method == http.MethodGet:
 			sc.flowHandlerTrigger(w, r, parts[0], allowedScenarios)
 		default:
@@ -1889,10 +1890,26 @@ func newCompressedBody(body []byte, compressible bool) compressedBody {
 	return cb
 }
 
+func mergeVaryAcceptEncoding(hdr http.Header) {
+	existing := hdr["Vary"]
+	if len(existing) == 0 {
+		hdr["Vary"] = varyAcceptEncHeader
+		return
+	}
+	for _, v := range existing {
+		for part := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), "Accept-Encoding") {
+				return
+			}
+		}
+	}
+	hdr.Add("Vary", "Accept-Encoding")
+}
+
 func (cb *compressedBody) write(w http.ResponseWriter, r *http.Request, status int) {
 	hdr, payload, cl := w.Header(), cb.body, cb.lenHdr
 	if len(cb.gzip) > 0 {
-		hdr["Vary"] = varyAcceptEncHeader
+		mergeVaryAcceptEncoding(hdr)
 		if acceptsGzip(r) {
 			hdr["Content-Encoding"] = gzipEncodingHeader
 			payload, cl = cb.gzip, cb.gzipLenHdr

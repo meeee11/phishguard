@@ -7,6 +7,8 @@ import { getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Checkbox, Combobox, Field, SearchInput, Segmented, Select, Skeleton, Textarea, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
+import { normalizeMailboxInput } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { parseEmailList, type PickedPerson, type TargetSource, type TargetSourceController } from './campaignHelpers';
 import { RowErrorsAlert } from './campaignUi';
@@ -36,7 +38,7 @@ function PeopleTargetPicker({ selected, onChange }: { selected: PickedPerson[]; 
         if (!existing.has(m.person_id)) existing.set(m.person_id, { id: m.person_id, label: m.display_name || m.address, email: m.address });
       }
       onChange(Array.from(existing.values()));
-      setSummary({ matched: matches.length, unmatched: addresses.filter(a => !matched.has(a.toLowerCase())).length });
+      setSummary({ matched: matches.length, unmatched: addresses.filter(a => !matched.has(normalizeMailboxInput(a))).length });
     },
     onError: err => toast.error(getErrorMessage(err)),
   });
@@ -109,7 +111,7 @@ export function TargetSourceSection({
 }) {
   const { t } = useT();
   const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: open && s.source === 'org' && !externalOrgOptions });
-  const rostersQuery = useQuery({ queryKey: queryKeys.rosters.picker, queryFn: () => listRosters(1, 100), enabled: open && s.source === 'roster' });
+  const rostersQuery = useQuery({ queryKey: queryKeys.rosters.picker, queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)), enabled: open && s.source === 'roster' });
   const rosterDetailQuery = useQuery({ queryKey: queryKeys.rosters.detail(s.rosterId), queryFn: () => getRoster(s.rosterId), enabled: open && s.source === 'roster' && Boolean(s.rosterId) });
 
   useEffect(() => {
@@ -163,7 +165,7 @@ export function TargetSourceSection({
               value={s.rosterId}
               onValueChange={v => { s.setRosterId(v); s.setRosterVerId(''); }}
               searchPlaceholder={t('campaign.wizard.searchRoster')}
-              options={(rostersQuery.data?.data ?? []).map(r => ({ value: r.id, label: r.name, description: t('campaign.wizard.rosterDesc', { latest: r.latest_version_no, count: r.version_count }) }))}
+              options={(rostersQuery.data ?? []).map(r => ({ value: r.id, label: r.name, description: t('campaign.wizard.rosterDesc', { latest: r.latest_version_no, count: r.version_count }) }))}
             />
           </Field>
           {s.rosterId && (
