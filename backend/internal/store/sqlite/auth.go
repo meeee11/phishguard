@@ -156,7 +156,12 @@ func buildAuditLogWhere(filter AuditLogFilter) (string, []any) {
 	var w whereBuilder
 	w.eq("action", strings.TrimSpace(filter.Action))
 	w.eq("resource_type", strings.TrimSpace(filter.ResourceType))
-	w.like(strings.TrimSpace(filter.Query), "action", "resource_type", "resource_id", "ip", "COALESCE(actor_user_id,'')", "COALESCE(metadata_json,'')")
+	w.like(
+		strings.TrimSpace(filter.Query),
+		"action", "resource_type", "resource_id", "ip", "COALESCE(actor_user_id,'')",
+		"COALESCE((SELECT username FROM users WHERE users.id = audit_logs.actor_user_id),'')",
+		"COALESCE(metadata_json,'')",
+	)
 	if t, _, ok := parseAuditLogBound(strings.TrimSpace(filter.From)); ok {
 		w.add(`created_at >= ?`, doctime.New(t))
 	}

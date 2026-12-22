@@ -137,7 +137,7 @@ var searchSynonyms = map[string][]string{
 	// Templates / kits / attachments
 	"template": {"kit", "email"}, "kit": {"template", "scenario"}, "模板": {"template", "kit"}, "套件": {"kit"},
 	"spam": {"deliverability", "spam_check"}, "垃圾邮件": {"spam", "spam_check"},
-	"attachment": {"pdf", "docx", "ics"}, "附件": {"attachment", "pdf", "docx", "ics"}, "日历": {"ics", "attachment"},
+	"attachment": {"file", "upload"}, "附件": {"attachment", "file"},
 	// SMTP / delivery / bounces
 	"smtp": {"sender", "mail", "email", "pool"}, "sender": {"smtp", "pool"}, "发信": {"smtp", "send", "test_send"}, "邮件": {"email", "template", "smtp"},
 	"邮箱": {"smtp", "email", "person"}, "发件": {"smtp", "sender"},

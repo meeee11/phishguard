@@ -18,7 +18,6 @@ import (
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
 	"fishtool/internal/secret"
-	"fishtool/internal/service/docgen"
 	"fishtool/internal/service/exebuild"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
@@ -109,9 +108,7 @@ type siteBaseCache struct {
 
 type attachmentCacheEntry struct {
 	storageName, sha256 string
-	kind, specJSON      string
 	data, encoded       []byte
-	compiled            *docgen.CompiledAttachment
 }
 
 type sendScope struct {
@@ -180,7 +177,7 @@ func (s *Service) newSendScope(ctx context.Context, campaign store.Campaign) *se
 		return nil
 	}
 	if len(tmpl.AttachmentIDs) > 0 {
-		if _, _, err := s.resolveTemplateAttachments(ctx, tmpl, scope); err != nil {
+		if _, err := s.resolveTemplateAttachments(ctx, tmpl, scope); err != nil {
 			return nil
 		}
 	}
@@ -281,58 +278,16 @@ func (s *Service) trackingTargetForSend(ctx context.Context, siteServiceID strin
 	return target
 }
 
-func (s *Service) resolveTemplateAttachments(ctx context.Context, tmpl store.EmailTemplate, scope *sendScope) ([]mailer.AttachmentData, []*docgen.CompiledAttachment, error) {
+func (s *Service) resolveTemplateAttachments(ctx context.Context, tmpl store.EmailTemplate, scope *sendScope) ([]mailer.AttachmentData, error) {
 	if len(tmpl.AttachmentIDs) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 	staticOut := make([]mailer.AttachmentData, 0, len(tmpl.AttachmentIDs))
-	var dynOut []*docgen.CompiledAttachment
 	for _, aid := range tmpl.AttachmentIDs {
 		att, err := s.store.GetAttachment(ctx, aid)
 		if err != nil {
-			return nil, nil, fmt.Errorf("读取邮件附件 %s 失败: %w", aid, err)
+			return nil, fmt.Errorf("读取邮件附件 %s 失败: %w", aid, err)
 		}
-		if att.IsDynamic() {
-			var compiled *docgen.CompiledAttachment
-			if scope != nil {
-				scope.mu.RLock()
-				if e, ok := scope.entries[aid]; ok && e.storageName == att.StorageName && e.sha256 == att.SHA256 &&
-					e.kind == att.Kind && e.specJSON == att.SpecJSON && e.compiled != nil {
-					compiled = e.compiled
-				}
-				scope.mu.RUnlock()
-			}
-			if compiled == nil {
-				var raw []byte
-				if att.NeedsDiskFile() {
-					if strings.TrimSpace(s.attachmentDir) == "" {
-						return nil, nil, fmt.Errorf("邮件模板配置了附件，但附件存储目录未配置")
-					}
-					path, err := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
-					if err != nil {
-						return nil, nil, fmt.Errorf("附件 %s 存储路径无效: %w", att.Name, err)
-					}
-					if raw, err = os.ReadFile(path); err != nil {
-						return nil, nil, fmt.Errorf("读取邮件附件文件 %s 失败: %w", att.Name, err)
-					}
-				}
-				compiled, err = docgen.Compile(att, raw)
-				if err != nil {
-					return nil, nil, fmt.Errorf("编译动态附件 %s 失败: %w", att.Name, err)
-				}
-				if scope != nil {
-					scope.mu.Lock()
-					scope.entries[aid] = &attachmentCacheEntry{
-						storageName: att.StorageName, sha256: att.SHA256,
-						kind: att.Kind, specJSON: att.SpecJSON, compiled: compiled,
-					}
-					scope.mu.Unlock()
-				}
-			}
-			dynOut = append(dynOut, compiled)
-			continue
-		}
-
 		var data, encoded []byte
 		if scope != nil {
 			scope.mu.RLock()
@@ -343,28 +298,28 @@ func (s *Service) resolveTemplateAttachments(ctx context.Context, tmpl store.Ema
 		}
 		if data == nil {
 			if strings.TrimSpace(s.attachmentDir) == "" {
-				return nil, nil, fmt.Errorf("邮件模板配置了附件，但附件存储目录未配置")
+				return nil, fmt.Errorf("邮件模板配置了附件，但附件存储目录未配置")
 			}
 			path, err := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
 			if err != nil {
-				return nil, nil, fmt.Errorf("附件 %s 存储路径无效: %w", att.Name, err)
+				return nil, fmt.Errorf("附件 %s 存储路径无效: %w", att.Name, err)
 			}
 			if data, err = os.ReadFile(path); err != nil {
-				return nil, nil, fmt.Errorf("读取邮件附件文件 %s 失败: %w", att.Name, err)
+				return nil, fmt.Errorf("读取邮件附件文件 %s 失败: %w", att.Name, err)
 			}
 			encoded = mailer.EncodeAttachmentBody(data)
 			if scope != nil {
 				scope.mu.Lock()
 				scope.entries[aid] = &attachmentCacheEntry{
 					storageName: att.StorageName, sha256: att.SHA256,
-					kind: att.Kind, specJSON: att.SpecJSON, data: data, encoded: encoded,
+					data: data, encoded: encoded,
 				}
 				scope.mu.Unlock()
 			}
 		}
 		staticOut = append(staticOut, mailer.AttachmentData{Name: att.Name, ContentType: att.ContentType, Data: data, EncodedBody: encoded})
 	}
-	return staticOut, dynOut, nil
+	return staticOut, nil
 }
 
 func (s *Service) findTrackingTarget(ctx context.Context, siteServiceID string) trackingTarget {
@@ -406,7 +361,7 @@ func (s *Service) createLabeledToken(ctx context.Context, campaignID, targetID, 
 	return saved.ID, raw, nil
 }
 
-func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID string, ct *compiledEmailTemplate, dynAtts []*docgen.CompiledAttachment, raws *tokenRaws) error {
+func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID string, ct *compiledEmailTemplate, raws *tokenRaws) error {
 	var missLabels []string
 	seenLabels := map[string]bool{}
 	addMissingLabel := func(label string) {
@@ -418,11 +373,6 @@ func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID st
 	}
 	for _, spec := range ct.linkSpecs {
 		addMissingLabel(spec.label)
-	}
-	for _, ca := range dynAtts {
-		if ca != nil && ca.Needs.NeedsClick {
-			addMissingLabel(dynamicAttachmentLabel(ca))
-		}
 	}
 	type qrReq struct{ label, suffix string }
 	var missQRs []qrReq
@@ -440,11 +390,6 @@ func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID st
 		}
 		for _, spec := range ct.qrSpecs {
 			addMissingQR(spec.label, spec.suffix)
-		}
-	}
-	for _, ca := range dynAtts {
-		if ca != nil && ca.Needs.NeedsQR {
-			addMissingQR(dynamicAttachmentLabel(ca), dynamicAttachmentQRSuffix(ca))
 		}
 	}
 	openTok, openRaw, clickTok, clickRaw := raws.openID, raws.open, raws.clickID, raws.click
@@ -493,18 +438,16 @@ func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID st
 
 type sendMaterial struct {
 	accountCache
-	tmpl               store.EmailTemplate
-	compiled           *compiledEmailTemplate
-	attachments        []mailer.AttachmentData
-	dynamicAttachments []*docgen.CompiledAttachment
-	target             trackingTarget
-	senderReason       string
+	tmpl         store.EmailTemplate
+	compiled     *compiledEmailTemplate
+	attachments  []mailer.AttachmentData
+	target       trackingTarget
+	senderReason string
 }
 
 type personalizedEmail struct {
-	subject, htmlBody, textBody, calendarBody string
+	subject, htmlBody, textBody               string
 	inlineImages                              []mailer.InlineImage
-	dynAttachments                            []mailer.AttachmentData
 	openTokenID, clickTokenID, clickTokenHash string
 }
 
@@ -614,7 +557,7 @@ func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign,
 		}
 		return nil, err
 	}
-	if mat.attachments, mat.dynamicAttachments, err = s.resolveTemplateAttachments(ctx, mat.tmpl, scope); err != nil {
+	if mat.attachments, err = s.resolveTemplateAttachments(ctx, mat.tmpl, scope); err != nil {
 		return nil, err
 	}
 	mat.target = s.trackingTargetForSend(ctx, campaign.SiteServiceID, scope)
@@ -632,20 +575,12 @@ func (s *Service) personalizeEmail(ctx context.Context, campaign store.Campaign,
 	if ct == nil {
 		ct = compileEmailTemplate(mat.tmpl)
 	}
-	if err := s.mintMissingTokens(ctx, campaign.ID, target.ID, ct, mat.dynamicAttachments, raws); err != nil {
+	if err := s.mintMissingTokens(ctx, campaign.ID, target.ID, ct, raws); err != nil {
 		return nil, err
 	}
-	p, err := renderEmailContent(campaign, mat.tmpl, ct, false, target.Email, target.DisplayName, mat.target, raws.open, raws.click, raws.label, func(_, suffix string) string { return raws.qr(suffix) })
+	p, err := renderEmailContent(campaign, mat.tmpl, ct, false, mat.account.FromAddress, target.Email, target.DisplayName, mat.target, raws.open, raws.click, raws.label, func(_, suffix string) string { return raws.qr(suffix) })
 	if err != nil {
 		return nil, err
-	}
-	if len(mat.dynamicAttachments) > 0 {
-		if p.dynAttachments, p.calendarBody, err = renderDynamicAttachments(
-			campaign, mat.accountCache, target.Email, target.DisplayName, target.ID, mat.target,
-			mat.dynamicAttachments, raws.click, raws.label, func(_, suffix string) string { return raws.qr(suffix) },
-		); err != nil {
-			return nil, err
-		}
 	}
 	p.openTokenID, p.clickTokenID, p.clickTokenHash = raws.openID, raws.clickID, secret.SHA256Hex(raws.click)
 	return p, nil
@@ -694,14 +629,13 @@ func (s *Service) deliverEmail(ctx context.Context, campaign store.Campaign, tar
 		}
 	}
 	attachments := mat.attachments
-	if len(p.dynAttachments) > 0 || len(extraAttachments) > 0 {
-		attachments = make([]mailer.AttachmentData, 0, len(mat.attachments)+len(p.dynAttachments)+len(extraAttachments))
+	if len(extraAttachments) > 0 {
+		attachments = make([]mailer.AttachmentData, 0, len(mat.attachments)+len(extraAttachments))
 		attachments = append(attachments, mat.attachments...)
-		attachments = append(attachments, p.dynAttachments...)
 		attachments = append(attachments, extraAttachments...)
 	}
 	sendErr := sendSMTPWire(ctx, mat.accountCache, target.Email, mailer.Message{
-		From: mat.fromAddr, To: target.Email, Subject: p.subject, HTMLBody: p.htmlBody, TextBody: p.textBody, CalendarBody: p.calendarBody,
+		From: mat.fromAddr, To: target.Email, Subject: p.subject, HTMLBody: p.htmlBody, TextBody: p.textBody,
 		Attachments: attachments, InlineImages: p.inlineImages, Headers: mat.mergedHeaders, DKIM: mat.dkim,
 	}, scope)
 	if sendErr != nil && hasBounces {
@@ -781,7 +715,7 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 	if err != nil {
 		return res, err
 	}
-	staticAtts, dynAtts, err := s.resolveTemplateAttachments(ctx, tmpl, nil)
+	attachments, err := s.resolveTemplateAttachments(ctx, tmpl, nil)
 	if err != nil {
 		return res, err
 	}
@@ -804,26 +738,12 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 		return previewTok("preview-qr-", "qr|"+campaign.ID+"|"+label+"|"+suffix)
 	}
 	rendered, err := renderEmailContent(
-		campaign, tmpl, ct, true, recipientEmail, displayName, target,
+		campaign, tmpl, ct, true, ac.account.FromAddress, recipientEmail, displayName, target,
 		previewTok("preview-open-", "open|"+campaign.ID+"|"+recipientEmail),
 		previewClickRaw, previewLabelFor, previewQRFor,
 	)
 	if err != nil {
 		return res, err
-	}
-	var dynRendered []mailer.AttachmentData
-	var calendarBody string
-	if len(dynAtts) > 0 {
-		if dynRendered, calendarBody, err = renderDynamicAttachments(
-			campaign, ac, recipientEmail, displayName, "preview-"+recipientEmail,
-			target, dynAtts, previewClickRaw, previewLabelFor, previewQRFor,
-		); err != nil {
-			return res, err
-		}
-	}
-	attachments := staticAtts
-	if len(dynRendered) > 0 {
-		attachments = append(append(make([]mailer.AttachmentData, 0, len(staticAtts)+len(dynRendered)), staticAtts...), dynRendered...)
 	}
 	res.AttachmentCount = len(attachments)
 	res.InlineQRCount, res.HeadersApplied = len(rendered.inlineImages), len(ac.mergedHeaders)
@@ -831,7 +751,7 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 	sendCtx, cancel := context.WithTimeout(ctx, previewSMTPTimeout)
 	defer cancel()
 	return res, sendSMTPWire(sendCtx, ac, recipientEmail, mailer.Message{
-		From: ac.fromAddr, To: recipientEmail, Subject: rendered.subject, HTMLBody: rendered.htmlBody, TextBody: rendered.textBody, CalendarBody: calendarBody,
+		From: ac.fromAddr, To: recipientEmail, Subject: rendered.subject, HTMLBody: rendered.htmlBody, TextBody: rendered.textBody,
 		Attachments: attachments, InlineImages: rendered.inlineImages, Headers: ac.mergedHeaders, DKIM: ac.dkim,
 	}, nil)
 }

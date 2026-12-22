@@ -247,7 +247,6 @@
   "person.query_failed": "Failed to load people",
   "person.resolve_limit": "Resolve at most {max} mailboxes at a time",
   "person.update_failed": "Failed to update the person",
-  "precheck.attachments.invalid_dynamic": "Dynamic attachment {name} is invalid: {reason}",
   "precheck.attachments.invalid_path": "Invalid storage path for attachment {name}",
   "precheck.attachments.is_dir": "Attachment {name} points to a directory",
   "precheck.attachments.missing": "Attachment {name} does not exist or was deleted",
@@ -594,18 +593,5 @@
   "smtp.probe_subject": "Email Delivery Verification",
   "smtp.probe_body": "Hello,\nThis is a delivery verification message {purpose}.\nConfiguration: {detail}\nIf you received this unexpectedly, please ignore and delete it.",
   "flow.graph_cond_suffix": " (cond)",
-  "flow.validate_page_prefix": "Page \"/{path}\": {message}",
-  "docgen.pdf_invalid_theme": "Invalid PDF theme (allowed: official_notice | it_guide | finance_check | security_alert)",
-  "docgen.pdf_title_required": "PDF document title is required",
-  "docgen.pdf_body_required": "PDF document body is required",
-  "docgen.ics_summary_required": "Meeting summary is required",
-  "docgen.ics_duration_range": "Meeting duration must be between 0 and 480 minutes",
-  "docgen.ics_reminder_range": "Reminder must be between 0 and 1440 minutes",
-  "docgen.ics_organizer_invalid": "Organizer email format is invalid",
-  "docgen.ics_start_time_invalid": "Invalid start_time format (expected RFC3339 or YYYY-MM-DD HH:MM)",
-  "attachment.dynamic_kind_invalid": "Dynamic attachment kind must be pdf_doc or ics_invite",
-  "attachment.cannot_change_kind": "Cannot convert a file-backed attachment into a virtual dynamic document",
-  "attachment.docx_requires_file": "Enabling docx_template requires an uploaded .docx file",
-  "attachment.docx_only": "Only .docx files can enable docx_template mode",
-  "attachment.virtual_cannot_static": "Cannot convert a virtual dynamic document into a static attachment"
+  "flow.validate_page_prefix": "Page \"/{path}\": {message}"
 }

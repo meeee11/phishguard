@@ -340,10 +340,8 @@ func registerTools() []Tool {
 	)
 	// Attachments
 	add("attachments",
-		epPage("attachments_list", "GET /api/attachments", "List email attachments including static files and dynamic tracked documents (pdf_doc, docx_template, ics_invite). Upload binary files via the web console.", ps("q", "Search over filename or kind.")),
-		ep("attachments_get", "GET /api/attachments/{attachment_id}", "Get one attachment's metadata and dynamic spec_json."),
-		epBody[dto.CreateDynamicAttachmentRequest]("attachments_create_dynamic", "POST /api/attachments/dynamic", "Create a dynamic per-target tracked PDF notice (pdf_doc) or RFC 5545 calendar invite (ics_invite) attachment ready to bind to email templates.", "Attachment filename, kind (pdf_doc|ics_invite), and spec.", fBodyReq),
-		epBody[dto.UpdateAttachmentRequest]("attachments_update", "PUT /api/attachments/{attachment_id}", "Update an attachment's name, dynamic spec, or toggle an uploaded .docx between static and docx_template mode.", "Fields to update.", 0),
+		epPage("attachments_list", "GET /api/attachments", "List uploaded email attachments and payload asset files. Upload binary files via the web console.", ps("q", "Search over filename, content type, or SHA-256.")),
+		ep("attachments_get", "GET /api/attachments/{attachment_id}", "Get one attachment's metadata."),
 		epD("attachments_delete", "DELETE /api/attachments/{attachment_id}", "Delete an attachment."),
 	)
 	// Organization units

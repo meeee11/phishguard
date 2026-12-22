@@ -5,13 +5,13 @@ import {
 import { ENDPOINTS } from './endpoints';
 import { streamAiSseChunks } from '@/lib/sseStream';
 import type {
-  Attachment, BatchResultResponse, CanvasNodePos, CreateDynamicAttachmentRequest,
-  CreateEmailTemplateRequest, DocxTemplateSpec, EmailTemplate, ICSInviteSpec, PDFDocSpec,
-  PaginatedResponse, PreviewAttachmentRequest, SandboxRequest, SandboxResult, Scenario,
+  Attachment, BatchResultResponse, CanvasNodePos,
+  CreateEmailTemplateRequest, EmailTemplate,
+  PaginatedResponse, SandboxRequest, SandboxResult, Scenario,
   ScenarioBlueprintsResponse, ScenarioDetailResponse, ScenarioImportResponse, ScenarioListItem,
   ScenarioPage, ScenarioPreviewResponse, ScenarioPublishStatusResponse, ScenarioSingleResponse,
   ScenarioStats, ScenarioTransition, ScenarioValidationIssue, ScenarioValidationResponse,
-  UpdateAttachmentRequest, UpdateEmailTemplateRequest,
+  UpdateEmailTemplateRequest,
 } from './generated';
 
 export interface SpamCheckIssue { code: string; severity: 'high' | 'medium' | 'low'; points: number; message: string; hint: string }
@@ -34,33 +34,15 @@ export const importEmailTemplates = apiWithBody<{ imported: EmailTemplate[]; cou
 export const fetchSampleQrBlob = (text?: string) =>
   apiRequest<Blob>('templatesQrPreview', { query: text ? { text } : undefined, responseType: 'blob' });
 
-export type { PDFDocSpec, ICSInviteSpec, DocxTemplateSpec };
-
-export function parseAttachmentSpec<T>(specJson?: string): T | null {
-  if (!specJson || !specJson.trim()) return null;
-  try {
-    return JSON.parse(specJson) as T;
-  } catch {
-    return null;
-  }
-}
-
 export const listAttachments = apiPaged<Attachment>('attachmentsList');
-export const uploadAttachment = (file: File, opts?: { kind?: 'static' | 'docx_template' }) => {
-  const fd = fileFormData(file);
-  if (opts?.kind) fd.append('kind', opts.kind);
-  return apiRequest<Attachment>('attachmentsUpload', { formData: fd });
-};
-export const createDynamicAttachment = apiWithBody<Attachment, CreateDynamicAttachmentRequest>('attachmentsCreateDynamic');
-export const updateAttachment = apiIdBody<Attachment, UpdateAttachmentRequest>('attachmentsUpdate');
+export const uploadAttachment = (file: File) =>
+  apiRequest<Attachment>('attachmentsUpload', { formData: fileFormData(file) });
 export const deleteAttachment = apiDelById('attachmentsDelete');
 export const batchDeleteAttachments = apiBatchIds<BatchResultResponse>('attachmentsBatchDelete');
 export const downloadAttachmentFile = (id: string, fallbackFilename = 'attachment') =>
   downloadEndpointFile('attachmentsDownload', { params: { id }, fallbackFilename });
 export const fetchAttachmentBlob = (id: string) =>
   apiDownloadBlob('attachmentsDownload', { params: { id } }).then(r => r.blob);
-export const previewAttachmentBlob = (id: string, body: PreviewAttachmentRequest = {}, download = false) =>
-  apiDownloadBlob('attachmentsPreview', { params: { id }, query: download ? { download: 1 } : undefined, body });
 
 export type ScenarioWithPages = ScenarioDetailResponse;
 export type ScenarioValidationResult = ScenarioValidationResponse;

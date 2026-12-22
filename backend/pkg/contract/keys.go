@@ -41,7 +41,6 @@ const (
 	PrecheckAttachmentInvalidPath    = msg.Key("precheck.attachments.invalid_path")
 	PrecheckAttachmentUnreadable     = msg.Key("precheck.attachments.unreadable")
 	PrecheckAttachmentIsDir          = msg.Key("precheck.attachments.is_dir")
-	PrecheckAttachmentInvalidDynamic = msg.Key("precheck.attachments.invalid_dynamic")
 	PrecheckAttachmentsPassed        = msg.Key("precheck.attachments.passed")
 	PrecheckExeFailed                = msg.Key("precheck.exe.failed")
 	PrecheckSMTPDirectMX             = msg.Key("precheck.smtp.direct_mx")

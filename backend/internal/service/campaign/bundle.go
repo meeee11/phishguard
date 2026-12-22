@@ -20,7 +20,6 @@ import (
 
 	"fishtool/internal/attachmentfile"
 	"fishtool/internal/doctime"
-	domainatt "fishtool/internal/domain/attachment"
 	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/secret"
@@ -105,8 +104,7 @@ type bundleEmailTemplate struct {
 type bundleAttachmentEntry struct {
 	Ref         string `json:"ref"`
 	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	SpecJSON    string `json:"spec_json,omitempty"`
+	Kind        string `json:"kind,omitempty"`
 	ContentType string `json:"content_type,omitempty"`
 	SizeBytes   int64  `json:"size_bytes"`
 	SHA256      string `json:"sha256,omitempty"`
@@ -236,34 +234,30 @@ func (s *Service) ExportCampaignBundle(ctx context.Context, campaignID string) (
 					continue
 				}
 				ref := fmt.Sprintf("att-%d", len(attEntries))
-				entry := bundleAttachmentEntry{
-					Ref: ref, Name: att.Name, Kind: att.EffectiveKind(),
-					SpecJSON: att.SpecJSON, ContentType: att.ContentType,
-					SizeBytes: att.SizeBytes, SHA256: att.SHA256,
+				if s.attachmentDir == "" || strings.TrimSpace(att.StorageName) == "" {
+					exportWarnings = append(exportWarnings, fmt.Sprintf("skipped attachment without file storage: %s", att.Name))
+					continue
 				}
-				if att.NeedsDiskFile() {
-					if s.attachmentDir == "" || strings.TrimSpace(att.StorageName) == "" {
-						exportWarnings = append(exportWarnings, fmt.Sprintf("skipped attachment without file storage: %s", att.Name))
-						continue
-					}
-					p, perr := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
-					if perr != nil {
-						exportWarnings = append(exportWarnings, fmt.Sprintf("skipped attachment with invalid storage path: %s", att.Name))
-						continue
-					}
-					raw, rerr := os.ReadFile(p)
-					if rerr != nil {
-						exportWarnings = append(exportWarnings, fmt.Sprintf("skipped unreadable attachment file: %s", att.Name))
-						continue
-					}
-					sum := sha256.Sum256(raw)
-					entry.SizeBytes = int64(len(raw))
-					entry.SHA256 = hex.EncodeToString(sum[:])
-					entry.FilePath = path.Join("attachments", ref, "payload.bin")
-					if err := writeEntry(entry.FilePath, raw); err != nil {
-						_ = zw.Close()
-						return "", nil, apperr.NewInternal("write bundle attachment", err)
-					}
+				p, perr := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
+				if perr != nil {
+					exportWarnings = append(exportWarnings, fmt.Sprintf("skipped attachment with invalid storage path: %s", att.Name))
+					continue
+				}
+				raw, rerr := os.ReadFile(p)
+				if rerr != nil {
+					exportWarnings = append(exportWarnings, fmt.Sprintf("skipped unreadable attachment file: %s", att.Name))
+					continue
+				}
+				sum := sha256.Sum256(raw)
+				entry := bundleAttachmentEntry{
+					Ref: ref, Name: att.Name, Kind: "static",
+					ContentType: att.ContentType,
+					SizeBytes:   int64(len(raw)), SHA256: hex.EncodeToString(sum[:]),
+					FilePath: path.Join("attachments", ref, "payload.bin"),
+				}
+				if err := writeEntry(entry.FilePath, raw); err != nil {
+					_ = zw.Close()
+					return "", nil, apperr.NewInternal("write bundle attachment", err)
 				}
 				attEntries = append(attEntries, entry)
 				attRefs = append(attRefs, ref)
@@ -590,19 +584,11 @@ func validateImportedBundleScenario(bsc *bundleScenario) (domainflow.ScenarioCon
 	return scCfg, nil
 }
 
-func detectImportedContentType(raw []byte, kind, fallback string) string {
+func detectImportedContentType(raw []byte, fallback string) string {
 	if len(raw) > 0 {
 		if detected := strings.TrimSpace(http.DetectContentType(raw)); detected != "" {
 			return detected
 		}
-	}
-	switch kind {
-	case domainatt.KindPDFDoc:
-		return "application/pdf"
-	case domainatt.KindICSInvite:
-		return "text/calendar; charset=utf-8"
-	case domainatt.KindDocxTemplate:
-		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	}
 	return fallback
 }
@@ -803,8 +789,8 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	usedPayloadPaths := make(map[string]bool, len(attEntries)+len(assetEntries))
 	attPayloads := make(map[string][]byte, len(attEntries))
 	for _, ae := range attEntries {
-		att := domainatt.Attachment{Kind: ae.Kind}
-		if !att.NeedsDiskFile() {
+		if strings.TrimSpace(ae.FilePath) == "" {
+			res.Warnings = append(res.Warnings, warnText("已跳过不含实体文件的旧版动态附件：%s", "skipped legacy dynamic attachment without file payload: %s", ae.Name))
 			continue
 		}
 		cleanPath, ok := safeBundleZipPath(ae.FilePath)
@@ -871,46 +857,41 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	}
 	stagedAtts := make([]stagedAttachment, 0, len(attEntries))
 	for _, ae := range attEntries {
-		kind := (domainatt.Attachment{Kind: ae.Kind}).EffectiveKind()
-		sa := stagedAttachment{
+		raw, has := attPayloads[ae.Ref]
+		if !has {
+			continue
+		}
+		if s.attachmentDir == "" {
+			res.Warnings = append(res.Warnings, warnText("附件存储目录未配置，已跳过：%s", "attachment storage unavailable: %s", ae.Name))
+			continue
+		}
+		if err := os.MkdirAll(s.attachmentDir, 0o700); err != nil {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewInternal("prepare attachment dir", err)
+		}
+		storageName, err := secret.Token(128)
+		if err != nil {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewInternal("generate attachment token", err)
+		}
+		dstPath, err := attachmentfile.StoragePath(s.attachmentDir, storageName)
+		if err != nil {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewInternal("attachment storage path", err)
+		}
+		if err := os.WriteFile(dstPath, raw, 0o600); err != nil {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewInternal("write imported attachment", err)
+		}
+		writtenFiles = append(writtenFiles, dstPath)
+		sum := sha256.Sum256(raw)
+		stagedAtts = append(stagedAtts, stagedAttachment{
 			entry:       ae,
-			contentType: detectImportedContentType(nil, kind, "application/octet-stream"),
-			size:        ae.SizeBytes,
-			sha:         ae.SHA256,
-		}
-		if kind == domainatt.KindStatic || kind == domainatt.KindDocxTemplate {
-			raw, has := attPayloads[ae.Ref]
-			if !has {
-				continue
-			}
-			if s.attachmentDir == "" {
-				res.Warnings = append(res.Warnings, warnText("附件存储目录未配置，已跳过：%s", "attachment storage unavailable: %s", ae.Name))
-				continue
-			}
-			if err := os.MkdirAll(s.attachmentDir, 0o700); err != nil {
-				cleanupFiles()
-				return BundleImportResult{}, apperr.NewInternal("prepare attachment dir", err)
-			}
-			storageName, err := secret.Token(128)
-			if err != nil {
-				cleanupFiles()
-				return BundleImportResult{}, apperr.NewInternal("generate attachment token", err)
-			}
-			dstPath, err := attachmentfile.StoragePath(s.attachmentDir, storageName)
-			if err != nil {
-				cleanupFiles()
-				return BundleImportResult{}, apperr.NewInternal("attachment storage path", err)
-			}
-			if err := os.WriteFile(dstPath, raw, 0o600); err != nil {
-				cleanupFiles()
-				return BundleImportResult{}, apperr.NewInternal("write imported attachment", err)
-			}
-			writtenFiles = append(writtenFiles, dstPath)
-			sum := sha256.Sum256(raw)
-			sa.storageName, sa.size, sa.sha = storageName, int64(len(raw)), hex.EncodeToString(sum[:])
-			sa.contentType = detectImportedContentType(raw, kind, "application/octet-stream")
-		}
-		stagedAtts = append(stagedAtts, sa)
+			storageName: storageName,
+			contentType: detectImportedContentType(raw, "application/octet-stream"),
+			size:        int64(len(raw)),
+			sha:         hex.EncodeToString(sum[:]),
+		})
 	}
 
 	type stagedSiteAsset struct {
@@ -947,7 +928,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		writtenFiles = append(writtenFiles, dstPath)
 		sum := sha256.Sum256(raw)
 		stagedAssets = append(stagedAssets, stagedSiteAsset{
-			entry: ae, storageName: storageName, contentType: detectImportedContentType(raw, "", "application/octet-stream"),
+			entry: ae, storageName: storageName, contentType: detectImportedContentType(raw, "application/octet-stream"),
 			size: int64(len(raw)), sha: hex.EncodeToString(sum[:]),
 		})
 	}
@@ -959,8 +940,6 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		for _, sa := range stagedAtts {
 			created, err := s.bundleRepo.CreateAttachment(tx, store.Attachment{
 				Name:        cmp.Or(strings.TrimSpace(sa.entry.Name), "attachment"),
-				Kind:        (domainatt.Attachment{Kind: sa.entry.Kind}).EffectiveKind(),
-				SpecJSON:    sa.entry.SpecJSON,
 				ContentType: sa.contentType,
 				StorageName: sa.storageName,
 				SizeBytes:   sa.size,
@@ -971,7 +950,7 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			}
 			attRefToID[sa.entry.Ref] = created.ID
 			res.CreatedAttachments = append(res.CreatedAttachments, BundleImportedItem{
-				ID: created.ID, Name: created.Name, Kind: created.EffectiveKind(),
+				ID: created.ID, Name: created.Name,
 			})
 		}
 

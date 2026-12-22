@@ -15,7 +15,6 @@ import (
 	"fishtool/internal/attachmentfile"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/domain/template"
-	"fishtool/internal/service/docgen"
 	"fishtool/internal/service/exebuild"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
@@ -227,25 +226,7 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 				addK("site_url", "warning", t("precheck.site_url.fallback"), false)
 			}
 		}
-		var dynNeedsClick, dynNeedsQR bool
-		if tmplLoaded && len(tmpl.AttachmentIDs) > 0 {
-			if ag, ok := st.(interface {
-				GetAttachment(context.Context, string) (store.Attachment, error)
-			}); ok {
-				for _, aid := range tmpl.AttachmentIDs {
-					if att, aerr := ag.GetAttachment(ctx, aid); aerr == nil && att.IsDynamic() {
-						needs := docgen.NeedsFromMetadata(att)
-						if needs.NeedsClick {
-							dynNeedsClick = true
-						}
-						if needs.NeedsQR {
-							dynNeedsQR = true
-						}
-					}
-				}
-			}
-		}
-		prefixes, hasQR := site.Config.EffectivePrefixes(), (tmplLoaded && strings.Contains(tmpl.HTMLBody, "{{.QRCode")) || dynNeedsQR
+		prefixes, hasQR := site.Config.EffectivePrefixes(), tmplLoaded && strings.Contains(tmpl.HTMLBody, "{{.QRCode")
 		if host := trackingHostOf(site); host != "" && !hostLooksPublic(host) {
 			if hasQR {
 				addK("qr_reachability", "warning", tf(contract.PrecheckQRPrivateHost, msg.Params{"host": host}), false)
@@ -270,7 +251,7 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 			addK("site_access_window", "warning", tf("precheck.site_access.window_expired", msg.Params{"until": time.UnixMilli(until).UTC().Format("2006-01-02 15:04:05 UTC")}), false)
 		}
 		if site.ScenarioID == "" {
-			if (tmplLoaded && templateContainsAny(tmpl, "{{.ClickToken", "{{.ClickURL", "{{.QRCode")) || dynNeedsClick || dynNeedsQR {
+			if tmplLoaded && templateContainsAny(tmpl, "{{.ClickToken", "{{.ClickURL", "{{.QRCode") {
 				addK("scenario", "failed", t("precheck.scenario.unlinked_blocking"), true)
 			} else {
 				addK("scenario", "warning", t("precheck.scenario.unlinked"), false)
@@ -363,13 +344,6 @@ func (s *Service) precheckTemplateAttachments(ctx context.Context, tmpl store.Em
 			fail(contract.PrecheckAttachmentMissing, id)
 			return
 		}
-		if !att.NeedsDiskFile() {
-			if _, err := docgen.Compile(att, nil); err != nil {
-				result.AddItem("attachments", lbl, "failed", tf(contract.PrecheckAttachmentInvalidDynamic, msg.Params{"name": att.Name, "reason": err.Error()}), true)
-				return
-			}
-			continue
-		}
 		if strings.TrimSpace(s.attachmentDir) == "" {
 			result.AddItem("attachments", lbl, "failed", t("precheck.attachments.no_dir"), true)
 			return
@@ -385,17 +359,6 @@ func (s *Service) precheckTemplateAttachments(ctx context.Context, tmpl store.Em
 		} else if info.IsDir() {
 			fail(contract.PrecheckAttachmentIsDir, att.Name)
 			return
-		}
-		if att.IsDynamic() {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				fail(contract.PrecheckAttachmentUnreadable, att.Name)
-				return
-			}
-			if _, err := docgen.Compile(att, raw); err != nil {
-				result.AddItem("attachments", lbl, "failed", tf(contract.PrecheckAttachmentInvalidDynamic, msg.Params{"name": att.Name, "reason": err.Error()}), true)
-				return
-			}
 		}
 	}
 	result.AddItem("attachments", lbl, "passed", tf(contract.PrecheckAttachmentsPassed, msg.Params{"count": len(tmpl.AttachmentIDs)}), false)

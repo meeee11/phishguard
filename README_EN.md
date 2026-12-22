@@ -139,7 +139,7 @@ cd frontend && npm install && npm run dev
 
 ## MCP and Agent Skill: AI-Assisted Operations
 
-PHISHGUARD ships with a built-in **MCP (Model Context Protocol) server** over Streamable HTTP + JSON-RPC 2.0 (supporting protocol revisions `2025-06-18` / `2025-03-26` / `2024-11-05`, `19 tool groups / 245 tools`, plus built-in Resources & Prompts). The console recommends **`?mode=compact` discovery mode** by default (exposing up to 6 high-signal entrypoints—`mcp_search_tools`, `mcp_invoke_tool`, `drill_overview`, `campaign_summary`, `campaign_debrief`, and `audience_prepare_roster`—with bilingual EN/ZH ranked search and smart schema elision, saving ~97% context tokens) alongside **`?groups=...` client group narrowing**. Paired with the bundled **Agent Skill**, external AI clients can safely prepare drills, compose multi-page scenarios, run prechecks, and generate auto-masked post-drill debriefs, backed by per-tool, per-group, and per-token MCP invocation statistics in the console.
+PHISHGUARD ships with a built-in **MCP (Model Context Protocol) server** over Streamable HTTP + JSON-RPC 2.0 (supporting protocol revisions `2025-06-18` / `2025-03-26` / `2024-11-05`, `19 tool groups / 243 tools`, plus built-in Resources & Prompts). The console recommends **`?mode=compact` discovery mode** by default (exposing up to 6 high-signal entrypoints—`mcp_search_tools`, `mcp_invoke_tool`, `drill_overview`, `campaign_summary`, `campaign_debrief`, and `audience_prepare_roster`—with bilingual EN/ZH ranked search and smart schema elision, saving ~97% context tokens) alongside **`?groups=...` client group narrowing**. Paired with the bundled **Agent Skill**, external AI clients can safely prepare drills, compose multi-page scenarios, run prechecks, and generate auto-masked post-drill debriefs, backed by per-tool, per-group, and per-token MCP invocation statistics in the console.
 
 ### Security Controls
 
@@ -179,7 +179,7 @@ PHISHGUARD strictly separates the **Management Plane** from the **Drill (Target)
 │ Management Plane (random path /manage-<random>, dedicated listener, TLS)    │
 │  ├── Web Console (React 19 / SOC War Room, live SSE, EN/ZH & Light/Dark)    │
 │  ├── Admin REST API + field-level Before→After audit + 4-channel alerts     │
-│  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 245 tools)      │
+│  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 243 tools)      │
 └──────────────────────────────────┬──────────────────────────────────────────┘
                                    │ SQLite (WAL writer + reader pool + migrations v1–v11 + master key + stamp)
 ┌──────────────────────────────────▼──────────────────────────────────────────┐
@@ -368,7 +368,6 @@ Large-scale drills require realistic pacing for sender reputation, SMTP quotas, 
 | **Inline QR code** | `/qr/<token>` (`{{.QRCode}}` / `{{.QRCodeURL}}`) | `qr_scanned` | Dynamically rendered PNG inline CID; attributed separately from link clicks |
 | **Multi-page & forms** | `/flow/<token>/*` · `/event/<token>` | `page_visited` / `form_submitted` / `page_left` | Bound to flow state machine and 8 configurable behavior categories (`focus`/`blur`/`input`/`heartbeat`/`page_leave`/`link_click`/`download`/`button_click`) |
 | **In-page links & downloads** | `/event/<token>` · `/assets/<name>?t=...&dl=1` | `page_link_clicked` / `file_downloaded` | 3-layer configurable tracking (blacklist/whitelist, per-element/CSS/URL rules, conversion goals); internal `?t=` propagation without leaking tokens to external URLs; authoritative server download attribution + alerts |
-| **Dynamic tracking docs** | Per-target generated PDF / `.docx` / `.ics` calendar invites | `link_clicked` / `qr_scanned` | Dynamically renders personalized CTA links, hyperlinks, and vector QR codes per recipient with live sample preview |
 | **Allowlisted site callbacks** | Explicit allowlist paths (e.g. `/cb/oauth`, `/cb/cors-*`) | `site_callback_captures` evidence table | Built for authorized CORS / CSRF / unvalidated `redirect_url` callback drills with body caps, auto-redaction, `?t=` target attribution, and unattributed capture |
 | **Non-email distribution** | Unique tracking URL + QR code | Shares the same attribution chain | Built for WeCom / DingTalk / Feishu / SMS drills with bulk generate, revoke, and export |
 | **Per-target EXE / Beacon** | Per-target download or bulk ZIP + C2 callback | Build audit + host info & screenshots | Precisely attributed to `(campaign, target)` via compile audit records |
@@ -534,8 +533,8 @@ location / {
 │   ├── cmd/genapitypes/       # Go wire types → TypeScript contract generator
 │   ├── internal/
 │   │   ├── api/               # Admin router, middleware, DTOs & resource handlers
-│   │   ├── mcp/               # Built-in MCP: JSON-RPC + 19 groups / 245 tools (compact mode, Resources/Prompts)
-│   │   ├── service/           # campaign / mailer / sitehost / flow / docgen / beacon /
+│   │   ├── mcp/               # Built-in MCP: JSON-RPC + 19 groups / 243 tools (compact mode, Resources/Prompts)
+│   │   ├── service/           # campaign / mailer / sitehost / flow / beacon /
 │   │   │                      #   exebuild / exetools / notification / events / llm
 │   │   ├── store/             # SQLite persistence (WAL reader pool + tx stmtCache + migrations v1–v11)
 │   │   ├── domain/            # Domain models and state invariants
@@ -574,7 +573,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | :--- | :--- |
 | [docs/README.md](docs/README.md) | Documentation index and recommended LLM reading order |
 | [docs/scheduling.md](docs/scheduling.md) | Delivery & scheduling semantics (waves, anti-duplicate locks, pause/resume, reschedule isolation, crash recovery) |
-| [docs/mcp.md](docs/mcp.md) | MCP endpoint, token scopes, call statistics, tool groups (19 groups / 245 tools), and error contracts |
+| [docs/mcp.md](docs/mcp.md) | MCP endpoint, token scopes, call statistics, tool groups (19 groups / 243 tools), and error contracts |
 | [docs/agent-setup.md](docs/agent-setup.md) | Executable playbook for AI agents bootstrapping an instance from scratch |
 | [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) | Standardized Agent Skill (7-step drill SOP and template/site/SMTP/MCP guardrails) |
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API conventions (RFC 9457 problem details, idempotency keys, optimistic locking) |

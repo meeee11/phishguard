@@ -14,7 +14,6 @@ import (
 	domaincampaign "fishtool/internal/domain/campaign"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/secret"
-	"fishtool/internal/service/docgen"
 	"fishtool/internal/service/events"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
@@ -165,7 +164,7 @@ func (s *Service) mintCanaryToken(ctx context.Context, campaignID, canaryTargetI
 	return saved.ID, raw, nil
 }
 
-func (s *Service) mintCanaryTokensForTemplate(ctx context.Context, campaignID, canaryTargetID string, ct *compiledEmailTemplate, dynAtts []*docgen.CompiledAttachment) (*tokenRaws, error) {
+func (s *Service) mintCanaryTokensForTemplate(ctx context.Context, campaignID, canaryTargetID string, ct *compiledEmailTemplate) (*tokenRaws, error) {
 	raws := &tokenRaws{labels: map[string]string{}, qrs: map[string]string{}}
 	var err error
 	err = s.runInTx(ctx, func(txCtx context.Context) error {
@@ -193,13 +192,6 @@ func (s *Service) mintCanaryTokensForTemplate(ctx context.Context, campaignID, c
 				return err
 			}
 		}
-		for _, ca := range dynAtts {
-			if ca != nil && ca.Needs.NeedsClick {
-				if err := mintLabel(dynamicAttachmentLabel(ca)); err != nil {
-					return err
-				}
-			}
-		}
 		seenQR := map[string]bool{}
 		mintQR := func(label, suffix string) error {
 			if seenQR[suffix] {
@@ -221,13 +213,6 @@ func (s *Service) mintCanaryTokensForTemplate(ctx context.Context, campaignID, c
 			}
 			for _, spec := range ct.qrSpecs {
 				if err := mintQR(spec.label, spec.suffix); err != nil {
-					return err
-				}
-			}
-		}
-		for _, ca := range dynAtts {
-			if ca != nil && ca.Needs.NeedsQR {
-				if err := mintQR(dynamicAttachmentLabel(ca), dynamicAttachmentQRSuffix(ca)); err != nil {
 					return err
 				}
 			}
@@ -379,7 +364,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 	if err != nil {
 		return res, err
 	}
-	staticAtts, dynAtts, err := s.resolveTemplateAttachments(ctx, tmpl, scope)
+	attachments, err := s.resolveTemplateAttachments(ctx, tmpl, scope)
 	if err != nil {
 		return res, err
 	}
@@ -431,7 +416,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 			return res, cerr
 		}
 
-		raws, merr := s.mintCanaryTokensForTemplate(ctx, c.ID, ctRow.ID, ct, dynAtts)
+		raws, merr := s.mintCanaryTokensForTemplate(ctx, c.ID, ctRow.ID, ct)
 		if merr != nil {
 			_ = s.canaryRepo.UpdateCanaryTargetSendResult(ctx, ctRow.ID, ac.account.ID, ac.account.Name, "failed", merr.Error(), doctime.Instant{})
 			res.Failed++
@@ -439,7 +424,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 		}
 
 		rendered, rerr := renderEmailContent(
-			c, tmpl, ct, false, rcpt.Email, rcpt.DisplayName, trackTarget,
+			c, tmpl, ct, false, ac.account.FromAddress, rcpt.Email, rcpt.DisplayName, trackTarget,
 			raws.open, raws.click, raws.label, func(_, suffix string) string { return raws.qr(suffix) },
 		)
 		if rerr != nil {
@@ -448,23 +433,6 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 			continue
 		}
 
-		var dynRendered []mailer.AttachmentData
-		var calendarBody string
-		if len(dynAtts) > 0 {
-			if dynRendered, calendarBody, err = renderDynamicAttachments(
-				c, ac, rcpt.Email, rcpt.DisplayName, ctRow.ID,
-				trackTarget, dynAtts, raws.click, raws.label, func(_, suffix string) string { return raws.qr(suffix) },
-			); err != nil {
-				_ = s.canaryRepo.UpdateCanaryTargetSendResult(ctx, ctRow.ID, ac.account.ID, ac.account.Name, "failed", err.Error(), doctime.Instant{})
-				res.Failed++
-				continue
-			}
-		}
-
-		attachments := staticAtts
-		if len(dynRendered) > 0 {
-			attachments = append(append(make([]mailer.AttachmentData, 0, len(staticAtts)+len(dynRendered)), staticAtts...), dynRendered...)
-		}
 		res.AttachmentCount = len(attachments)
 		res.InlineQRCount = len(rendered.inlineImages)
 
@@ -477,7 +445,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 		sendCtx, cancel := context.WithTimeout(ctx, canaryPerSMTPWindow)
 		sendErr := sendSMTPWire(sendCtx, ac, rcpt.Email, mailer.Message{
 			From: ac.fromAddr, To: rcpt.Email, Subject: rendered.subject,
-			HTMLBody: rendered.htmlBody, TextBody: rendered.textBody, CalendarBody: calendarBody,
+			HTMLBody: rendered.htmlBody, TextBody: rendered.textBody,
 			Attachments: attachments, InlineImages: rendered.inlineImages, Headers: headers, DKIM: ac.dkim,
 		}, scope)
 		cancel()

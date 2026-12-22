@@ -65,12 +65,11 @@ description: >-
    - 修改高级配置 `config`（自定义路由前缀、响应头、兜底页、CIDR/GeoIP/时间窗访问策略、额外子路径挂载、`ingress` 隧道策略）、`cf_tunnel_token`/`clear_cf_tunnel_token`（AES-256-GCM 加密持久化 Cloudflare 固定隧道 Token）、`public_url`、`name`、`scenario_id` 及 TLS 证书均支持**运行中零停机热更新**（仅更改监听绑定字段 `serving_mode`/`bind_addr`/`port`/`scheme`/`hostnames` 需要先 `sites_stop`；页面行为监控优先在各场景页面的 `track_behaviors` 中配置）。
    - 可调用 `sites_simulate` 在零副作用沙箱中演练访客 IP/路径/令牌的访问策略与路由命中，再用 `sites_probe_url` 做服务端自探活（自动适配自定义 `open` 前缀，校验 DNS/TCP/TLS 与站点指纹），并务必在**外部/客户端视角**验证 `sites_preview_link` 可达，排除云安全组或 EIP 回流盲区。
 
-### Step 4：邮件模板与动态追踪附件（详细变量表见 [templates-and-scenarios.md](./references/templates-and-scenarios.md)）
+### Step 4：邮件模板（详细变量表见 [templates-and-scenarios.md](./references/templates-and-scenarios.md)）
 1. **追踪链接固定写法**：优先使用 `{{.ClickURL}}`（自动适配站点的自定义 `click` 路由前缀）或 `{{.TrackingBaseURL}}/r/{{.ClickToken}}`（多链接写 `{{.ClickURL_标签名}}` 或 `{{.TrackingBaseURL}}/r/{{.ClickToken_标签名}}` 并在 `link_labels` 中用逗号声明该标签）。**严禁把 IP 或域名写死进邮件正文！**
-2. **动态追踪附件（可选）**：可通过 `attachments_create_dynamic` 直接创建逐目标渲染的追踪 PDF（`pdf_doc`）或日历邀请（`ics_invite`），并在模板 `attachment_ids` 中绑定（`.docx` 动态模板需在控制台上传后启用）。
-3. **禁止手写打开追踪像素**：**不要**在模板里插入 `{{.TrackingPixel}}`；只要演练启用 `track_pixel: 1`，发信引擎会在投递时自动注入打开像素。
-4. **严禁使用未定义变量**：后端保存时会严格校验占位符白名单，写错大小写（如 `{{display_name}}`、`{{.Link}}`、`{{link.主链接}}`）会直接返回 422 校验错误。
-5. **模板状态枚举**：仅限 `active` | `draft` | `archived`（绝不要传 `inactive`）。
+2. **禁止手写打开追踪像素**：**不要**在模板里插入 `{{.TrackingPixel}}`；只要演练启用 `track_pixel: 1`，发信引擎会在投递时自动注入打开像素。
+3. **严禁使用未定义变量**：后端保存时会严格校验占位符白名单，写错大小写（如 `{{display_name}}`、`{{.Link}}`、`{{link.主链接}}`）会直接返回 422 校验错误。
+4. **模板状态枚举**：仅限 `active` | `draft` | `archived`（绝不要传 `inactive`）。
 
 ### Step 5：发信通道（SMTP / 发信池）
 - 优先复用现有健康账号（`smtp_accounts_list`）或发信池（`smtp_pools_list`）。

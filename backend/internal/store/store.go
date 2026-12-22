@@ -205,7 +205,6 @@ type AttachmentStore interface {
 	SearchAttachments(ctx context.Context, search string, limit int) ([]Attachment, error)
 	GetAttachment(ctx context.Context, id string) (Attachment, error)
 	CreateAttachment(ctx context.Context, item Attachment) (Attachment, error)
-	UpdateAttachment(ctx context.Context, item Attachment) (Attachment, error)
 	DeleteAttachment(ctx context.Context, id string) error
 }
 

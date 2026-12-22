@@ -123,7 +123,7 @@ func randomHex(nBytes int) string {
 	return string(dst[:nBytes*2])
 }
 
-func messageIDDomain(from string) string {
+func AddressDomain(from string) string {
 	if addr, err := mail.ParseAddress(from); err == nil {
 		if _, dom, ok := strings.Cut(addr.Address, "@"); ok {
 			if clean := strings.TrimSpace(dom); clean != "" && !strings.ContainsAny(clean, "<>()[]\\,;:\" \t\r\n") {
@@ -131,7 +131,7 @@ func messageIDDomain(from string) string {
 			}
 		}
 	}
-	return "fishtool.local"
+	return "localhost.localdomain"
 }
 
 type AttachmentData struct {
@@ -145,18 +145,15 @@ type InlineImage struct {
 }
 
 type Message struct {
-	From, To, Subject, HTMLBody, TextBody, CalendarBody string
-	Attachments                                         []AttachmentData
-	InlineImages                                        []InlineImage
-	Headers                                             map[string]string
-	DKIM                                                *DKIMConfig
+	From, To, Subject, HTMLBody, TextBody string
+	Attachments                           []AttachmentData
+	InlineImages                          []InlineImage
+	Headers                               map[string]string
+	DKIM                                  *DKIMConfig
 }
 
 func (m Message) Size() int {
-	n := 528 + len(m.From) + len(m.To) + 3*(len(m.Subject)+len(m.TextBody)+len(m.HTMLBody)+len(m.CalendarBody)) + (len(m.TextBody)+len(m.HTMLBody)+len(m.CalendarBody))/64
-	if m.CalendarBody != "" {
-		n += 160
-	}
+	n := 528 + len(m.From) + len(m.To) + 3*(len(m.Subject)+len(m.TextBody)+len(m.HTMLBody)) + (len(m.TextBody)+len(m.HTMLBody))/64
 	for k, v := range m.Headers {
 		n += len(k) + len(v) + 4
 	}
@@ -228,7 +225,7 @@ func buildMIMEPlan(m Message) mimePlan {
 	headers = append(headers,
 		headerField{"MIME-Version", "1.0"},
 		headerField{"Date", now.Format(time.RFC1123Z)},
-		headerField{"Message-ID", "<" + randomHex(16) + "@" + messageIDDomain(m.From) + ">"},
+		headerField{"Message-ID", "<" + randomHex(16) + "@" + AddressDomain(m.From) + ">"},
 		headerField{"From", SanitizeHeader(m.From)},
 		headerField{"To", SanitizeHeader(m.To)},
 		headerField{"Subject", mime.QEncoding.Encode("utf-8", SanitizeHeader(m.Subject))},
@@ -339,11 +336,6 @@ func writeMIMEBodyPrefix(b *bytes.Buffer, m Message, plan mimePlan) {
 			writeQuotedPrintable(b, part[1])
 			b.WriteString("\r\n")
 		}
-	}
-	if m.CalendarBody != "" {
-		b.WriteString("--" + plan.altBoundary + "\r\nContent-Type: text/calendar; charset=\"UTF-8\"; method=REQUEST\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
-		writeQuotedPrintable(b, m.CalendarBody)
-		b.WriteString("\r\n")
 	}
 	b.WriteString("--" + plan.altBoundary + "--\r\n")
 	if plan.hasInline {

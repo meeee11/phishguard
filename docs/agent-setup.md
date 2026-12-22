@@ -135,7 +135,7 @@ templates_create { "body": { "name": "密码过期提醒", "subject": "【安全
   "html_body": "<p>{{.DisplayName}} 您好……</p>", "type": "credential" } }
 ```
 
-可用变量：`{{.DisplayName}}`、`{{.Email}}`、`{{.OrgName}}`、追踪链接 `{{.ClickURL}}`（或 `{{.TrackingBaseURL}}/r/{{.ClickToken}}`）与二维码 `{{.QRCode}}`。**打开像素不用手写**——由活动的追踪开关统一注入。如需附带逐目标动态追踪 PDF 或 `.ics` 日程邀请，可先调 `attachments_create_dynamic` 并在模板 `attachment_ids` 中引用。AI 起草（可选）：`llm_generate { "body": { "prompt": "..." } }`。
+可用变量：`{{.DisplayName}}`、`{{.Email}}`、`{{.OrgName}}`、追踪链接 `{{.ClickURL}}`（或 `{{.TrackingBaseURL}}/r/{{.ClickToken}}`）与二维码 `{{.QRCode}}`。**打开像素不用手写**——由活动的追踪开关统一注入。AI 起草（可选）：`llm_generate { "body": { "prompt": "..." } }`。
 
 ## 步骤 7 · 活动（串联；发送受开关控制）
 

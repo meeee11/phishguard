@@ -235,6 +235,27 @@ var incrementalMigrations = []schemaMigration{
 			return nil
 		},
 	},
+	{
+		Version: 14,
+		Name:    "cleanup_dynamic_attachments",
+		SQL: strings.Join([]string{
+			`DELETE FROM attachments WHERE kind IN ('pdf_doc', 'ics_invite') OR storage_name LIKE 'virtual-%';`,
+			`UPDATE attachments SET kind = 'static', spec_json = '' WHERE kind != 'static' OR spec_json != '';`,
+		}, "\n"),
+		ApplyTx: func(ctx context.Context, tx *sql.Tx) error {
+			ok, err := tableExists(ctx, tx, "attachments")
+			if err != nil || !ok {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE kind IN ('pdf_doc', 'ics_invite') OR storage_name LIKE 'virtual-%'`); err != nil {
+				return fmt.Errorf("migration v14 (delete virtual attachments): %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE attachments SET kind = 'static', spec_json = '' WHERE kind != 'static' OR spec_json != ''`); err != nil {
+				return fmt.Errorf("migration v14 (normalize attachments): %w", err)
+			}
+			return nil
+		},
+	},
 }
 
 func migrateV4WarmupAndBounces(ctx context.Context, tx *sql.Tx) error {

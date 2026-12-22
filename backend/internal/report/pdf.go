@@ -193,25 +193,13 @@ func (d *pdfDoc) finish(info PDFInfo, created string) []byte {
 	return d.w.render(d.catalog, d.info)
 }
 
-type pdfLinkAnnot struct {
-	rect Rect
-	uri  string
-}
-
 type pdfCanvas struct {
 	doc           *pdfDoc
 	buf           []byte
 	fill          Color
 	haveFill      bool
 	used          map[string]int
-	annots        []pdfLinkAnnot
 	width, height float64
-}
-
-func (c *pdfCanvas) AddLink(r Rect, uri string) {
-	if uri = strings.TrimSpace(uri); uri != "" && r.Width() > 0 && r.Height() > 0 {
-		c.annots = append(c.annots, pdfLinkAnnot{rect: r, uri: uri})
-	}
 }
 
 func (d *pdfDoc) newPage(w, h float64) *pdfCanvas {
@@ -269,42 +257,8 @@ func (c *pdfCanvas) close() {
 		}
 		ws(" >> >>")
 	}
-	if len(c.annots) > 0 {
-		ws(" /Annots [")
-		for _, a := range c.annots {
-			annotObj := c.doc.w.add(fmt.Sprintf(
-				"<< /Type /Annot /Subtype /Link /Rect [%s %s %s %s] /Border [0 0 0] /A << /Type /Action /S /URI /URI %s >> >>",
-				f(a.rect.Min.X), f(a.rect.Min.Y), f(a.rect.Max.X), f(a.rect.Max.Y), pdfASCIIString(a.uri),
-			))
-			ws(" ", strconv.Itoa(annotObj), " 0 R")
-		}
-		ws(" ]")
-	}
 	ws(" /Contents ", strconv.Itoa(c.doc.w.addStream("<<", c.buf)), " 0 R >>")
 	c.doc.pageObjs = append(c.doc.pageObjs, c.doc.w.add(page.String()))
-}
-
-func pdfASCIIString(s string) string {
-	const hexDigits = "0123456789ABCDEF"
-	var b strings.Builder
-	b.Grow(len(s) + 4)
-	b.WriteByte('(')
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '(' || c == ')' || c == '\\' {
-			b.WriteByte('\\')
-			b.WriteByte(c)
-		} else if c >= 0x20 && c <= 0x7e {
-			b.WriteByte(c)
-		} else if c >= 0x80 {
-			// Percent-encode non-ASCII UTF-8 bytes so PDF /URI links remain valid.
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&0x0f])
-		}
-	}
-	b.WriteByte(')')
-	return b.String()
 }
 
 func appendPath(dst []byte, p Path) []byte {

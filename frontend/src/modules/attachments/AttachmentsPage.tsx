@@ -3,14 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
-  Calendar, Copy, Download, Eye, FileArchive, FileCode2, FileImage, FileText, HardDrive,
-  Link2, Paperclip, Pencil, QrCode, ShieldCheck, Sparkles, Trash2, Upload, Wrench,
+  Copy, Download, Eye, FileArchive, FileImage, FileText, HardDrive,
+  Paperclip, ShieldCheck, Trash2, Upload, Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  batchDeleteAttachments, deleteAttachment, downloadAttachmentFile, listAttachments,
-  parseAttachmentSpec, uploadAttachment,
-  type DocxTemplateSpec, type ICSInviteSpec, type PDFDocSpec,
+  batchDeleteAttachments, deleteAttachment, downloadAttachmentFile, listAttachments, uploadAttachment,
 } from '@/api/content';
 import { getErrorMessage } from '@/api/client';
 import type { Attachment } from '@/api/generated';
@@ -26,18 +24,13 @@ import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { isDynamicAttachmentKind, isPdfAttachment, isVirtualAttachmentKind } from './dynamicAttachmentPresets';
 
 const AttachmentPreviewModal = lazy(() => import('./AttachmentPreviewModal').then(m => ({ default: m.AttachmentPreviewModal })));
-const DynamicAttachmentModal = lazy(() => import('./DynamicAttachmentModal').then(m => ({ default: m.DynamicAttachmentModal })));
 
 const MAX_BYTES = 25 * 1024 * 1024;
-type VisualKind = 'pdf_doc' | 'ics_invite' | 'docx_template' | 'image' | 'archive' | 'doc' | 'other';
+type VisualKind = 'image' | 'archive' | 'doc' | 'other';
 
 const VISUAL_META: Record<VisualKind, { tone: BadgeTone; cls: string; Icon: typeof FileText }> = {
-  pdf_doc: { tone: 'brand', cls: 'border-brand-border/70 bg-brand-soft text-brand-ink', Icon: FileText },
-  ics_invite: { tone: 'info', cls: 'border-info-border/70 bg-info-soft text-info-ink', Icon: Calendar },
-  docx_template: { tone: 'success', cls: 'border-success-border/70 bg-success-soft text-success-ink', Icon: FileCode2 },
   image: { tone: 'brand', cls: 'border-brand-border/70 bg-brand-soft text-brand-ink', Icon: FileImage },
   archive: { tone: 'warning', cls: 'border-warning-border/70 bg-warning-soft text-warning-ink', Icon: FileArchive },
   doc: { tone: 'info', cls: 'border-info-border/70 bg-info-soft text-info-ink', Icon: FileText },
@@ -45,21 +38,19 @@ const VISUAL_META: Record<VisualKind, { tone: BadgeTone; cls: string; Icon: type
 };
 
 const CAP_STRIP: ReadonlyArray<[typeof FileText, string, TranslationKey, TranslationKey]> = [
-  [Sparkles, 'border-brand-border/70 bg-brand-soft text-brand-ink', 'attachments.cap.mailTitle', 'attachments.cap.mailDesc'],
+  [Paperclip, 'border-brand-border/70 bg-brand-soft text-brand-ink', 'attachments.cap.mailTitle', 'attachments.cap.mailDesc'],
   [Wrench, 'border-info-border/70 bg-info-soft text-info-ink', 'attachments.cap.payloadTitle', 'attachments.cap.payloadDesc'],
   [ShieldCheck, 'border-success-border/70 bg-success-soft text-success-ink', 'attachments.cap.integrityTitle', 'attachments.cap.integrityDesc'],
 ];
 
 const isImageMime = (mime?: string) => Boolean(mime?.toLowerCase().startsWith('image/'));
-const isEditableItem = (a: Attachment) =>
-  isDynamicAttachmentKind(a.kind) || a.name.toLowerCase().endsWith('.docx');
-const isPreviewableItem = (a: Attachment) =>
-  isImageMime(a.content_type) || isPdfAttachment(a) || a.kind === 'ics_invite' || a.kind === 'docx_template';
+const isPdfAttachment = (a: Attachment) =>
+  (a.content_type ?? '').toLowerCase().includes('pdf') || a.name.toLowerCase().endsWith('.pdf');
+const isPreviewableItem = (a: Attachment) => isImageMime(a.content_type) || isPdfAttachment(a);
 
 const fileExt = (name: string) => (name.includes('.') ? (name.split('.').pop()?.trim() ?? '') : '');
 
 function classify(a: Attachment): VisualKind {
-  if (a.kind === 'pdf_doc' || a.kind === 'ics_invite' || a.kind === 'docx_template') return a.kind;
   const m = (a.content_type ?? '').toLowerCase();
   const ext = fileExt(a.name).toLowerCase();
   if (m.startsWith('image/') || /^(png|jpe?g|gif|webp|svg|ico)$/.test(ext)) return 'image';
@@ -83,9 +74,6 @@ export function AttachmentsPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
-
-  const [dynamicModalOpen, setDynamicModalOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<Attachment | null>(null);
   const [previewItem, setPreviewItem] = useState<Attachment | null>(null);
 
   const batchDelete = useBatchAction({
@@ -168,26 +156,13 @@ export function AttachmentsPage() {
     if (ok) await batchDelete.run(selectedIds);
   };
 
-  const openCreateDynamic = () => {
-    setEditingItem(null);
-    setDynamicModalOpen(true);
-  };
-
-  const openEditDynamic = (a: Attachment) => {
-    setEditingItem(a);
-    setDynamicModalOpen(true);
-  };
-
   const resolveTypeBadge = useCallback((a: Attachment): { label: string; tone: BadgeTone } => {
-    if (a.kind === 'pdf_doc') return { label: t('attachments.kind.pdf'), tone: 'brand' };
-    if (a.kind === 'ics_invite') return { label: t('attachments.kind.ics'), tone: 'info' };
-    if (a.kind === 'docx_template') return { label: t('attachments.kind.docx'), tone: 'success' };
     const ext = fileExt(a.name).toUpperCase();
     const safeExt = ext.length <= 6 && /^[A-Z0-9]+$/.test(ext) ? ext : '';
     const sub = (a.content_type ?? '').split('/')[1]?.split(';')[0]?.toUpperCase() ?? '';
     const fallback = sub.length <= 10 && /^[A-Z0-9.+-]+$/.test(sub) ? sub : 'FILE';
     return { label: safeExt || fallback, tone: VISUAL_META[classify(a)].tone };
-  }, [t]);
+  }, []);
 
   const columns = useMemo<ColumnDef<Attachment, unknown>[]>(
     () => [
@@ -196,9 +171,6 @@ export function AttachmentsPage() {
         header: t('attachments.col.name'),
         cell: ({ row: { original: a } }) => {
           const { cls, Icon } = VISUAL_META[classify(a)];
-          const pdfSpec = a.kind === 'pdf_doc' ? parseAttachmentSpec<PDFDocSpec>(a.spec_json) : null;
-          const icsSpec = a.kind === 'ics_invite' ? parseAttachmentSpec<ICSInviteSpec>(a.spec_json) : null;
-          const docxSpec = a.kind === 'docx_template' ? parseAttachmentSpec<DocxTemplateSpec>(a.spec_json) : null;
           return (
             <div className="flex max-w-md min-w-0 items-center gap-3">
               <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border', cls)} aria-hidden>
@@ -206,47 +178,8 @@ export function AttachmentsPage() {
               </span>
               <div className="min-w-0">
                 <div className="truncate font-medium text-ink" title={a.name}>{a.name}</div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
-                  {a.kind === 'pdf_doc' && (
-                    <>
-                      <span className="inline-flex items-center gap-0.5 text-brand-ink">
-                        <Link2 className="h-2.5 w-2.5" />
-                        {t('attachments.tag.clickLink')}
-                      </span>
-                      {pdfSpec?.include_qr && (
-                        <span className="inline-flex items-center gap-0.5 text-info-ink">
-                          <QrCode className="h-2.5 w-2.5" />
-                          {t('attachments.tag.qrCode')}
-                        </span>
-                      )}
-                    </>
-                  )}
-                  {a.kind === 'ics_invite' && (
-                    <span className="inline-flex items-center gap-0.5 truncate text-info-ink" title={icsSpec?.summary}>
-                      <Calendar className="h-2.5 w-2.5 shrink-0" />
-                      {t('attachments.tag.calendarCard')}
-                    </span>
-                  )}
-                  {a.kind === 'docx_template' && (
-                    <>
-                      {docxSpec?.has_click_link && (
-                        <span className="inline-flex items-center gap-0.5 text-brand-ink">
-                          <Link2 className="h-2.5 w-2.5" />
-                          {t('attachments.tag.clickLink')}
-                        </span>
-                      )}
-                      {docxSpec?.has_qr_slot && (
-                        <span className="inline-flex items-center gap-0.5 text-info-ink">
-                          <QrCode className="h-2.5 w-2.5" />
-                          {t('attachments.tag.qrSlot')}
-                        </span>
-                      )}
-                      {(docxSpec?.detected_vars?.length ?? 0) > 0 && (
-                        <span>{t('attachments.tag.varsCount', { count: docxSpec?.detected_vars?.length ?? 0 })}</span>
-                      )}
-                    </>
-                  )}
-                  {a.sha256 && (
+                {a.sha256 && (
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                     <button
                       type="button"
                       title={a.sha256}
@@ -256,8 +189,8 @@ export function AttachmentsPage() {
                       <span>SHA-256: {a.sha256.slice(0, 12)}…</span>
                       <Copy className="h-2.5 w-2.5 opacity-70" />
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </div>
           );
@@ -275,10 +208,9 @@ export function AttachmentsPage() {
         accessorKey: 'size_bytes',
         header: t('attachments.col.size'),
         meta: { align: 'right' },
-        cell: ({ row: { original: a } }) =>
-          isVirtualAttachmentKind(a.kind) && a.size_bytes === 0
-            ? <span className="text-xs text-ink-muted">{t('attachments.dynamicOnDemand')}</span>
-            : <span className="font-mono text-xs text-ink-secondary tnum">{formatBytes(a.size_bytes)}</span>,
+        cell: ({ row: { original: a } }) => (
+          <span className="font-mono text-xs text-ink-secondary tnum">{formatBytes(a.size_bytes)}</span>
+        ),
       },
       {
         accessorKey: 'created_at',
@@ -294,11 +226,6 @@ export function AttachmentsPage() {
             {isPreviewableItem(a) && (
               <Button size="iconSm" variant="ghost" title={t('common.preview')} aria-label={t('common.preview')} onClick={() => setPreviewItem(a)}>
                 <Eye className="h-3.5 w-3.5" />
-              </Button>
-            )}
-            {isEditableItem(a) && (
-              <Button size="iconSm" variant="ghost" title={t('common.edit')} aria-label={t('common.edit')} onClick={() => openEditDynamic(a)}>
-                <Pencil className="h-3.5 w-3.5" />
               </Button>
             )}
             <Button size="iconSm" variant="ghost" title={t('common.download')} aria-label={t('common.download')} onClick={() => handleDownload(a)}>
@@ -319,7 +246,6 @@ export function AttachmentsPage() {
   const total = listQuery.data?.total ?? 0;
   const isPristineEmpty = !listQuery.isLoading && !listQuery.error && total === 0 && !debouncedSearch.trim();
   const pageBytes = useMemo(() => items.reduce((acc, item) => acc + (item.size_bytes ?? 0), 0), [items]);
-  const dynamicCount = useMemo(() => items.filter(it => isDynamicAttachmentKind(it.kind)).length, [items]);
 
   return (
     <PageContainer>
@@ -335,16 +261,10 @@ export function AttachmentsPage() {
         description={t('attachments.subtitle')}
         actions={
           !isPristineEmpty ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="sm" loading={uploading} onClick={() => fileInputRef.current?.click()}>
-                <Upload className="h-3.5 w-3.5" />
-                {t('attachments.upload')}
-              </Button>
-              <Button variant="primary" size="sm" onClick={openCreateDynamic}>
-                <Sparkles className="h-3.5 w-3.5" />
-                {t('attachments.newDynamic')}
-              </Button>
-            </div>
+            <Button variant="primary" size="sm" loading={uploading} onClick={() => fileInputRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" />
+              {t('attachments.upload')}
+            </Button>
           ) : undefined
         }
       />
@@ -372,11 +292,7 @@ export function AttachmentsPage() {
                   {dragActive ? t('attachments.dropActiveDesc') : t('attachments.emptyDesc')}
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                  <Button variant="primary" size="md" onClick={e => { e.stopPropagation(); openCreateDynamic(); }}>
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {t('attachments.newDynamic')}
-                  </Button>
-                  <Button variant="secondary" size="md" loading={uploading} onClick={e => { e.stopPropagation(); fileInputRef.current?.click(); }}>
+                  <Button variant="primary" size="md" loading={uploading} onClick={e => { e.stopPropagation(); fileInputRef.current?.click(); }}>
                     <Upload className="h-3.5 w-3.5" />
                     {t('attachments.upload')}
                   </Button>
@@ -404,8 +320,8 @@ export function AttachmentsPage() {
           {total > 0 && (
             <div className="mb-5 grid gap-4 @xl/page:grid-cols-3">
               <StatCard label={t('attachments.stat.total')} value={formatNumber(total)} sub={t('attachments.stat.totalSub')} icon={<Paperclip className="h-4 w-4" />} tone="brand" />
-              <StatCard label={t('attachments.stat.dynamic')} value={formatNumber(dynamicCount)} sub={t('attachments.stat.dynamicSub')} icon={<Sparkles className="h-4 w-4" />} tone="info" />
-              <StatCard label={t('attachments.stat.pageSize')} value={formatBytes(pageBytes)} sub={t('attachments.stat.pageSizeSub', { count: items.length })} icon={<HardDrive className="h-4 w-4" />} tone="success" />
+              <StatCard label={t('attachments.stat.pageSize')} value={formatBytes(pageBytes)} sub={t('attachments.stat.pageSizeSub', { count: items.length })} icon={<HardDrive className="h-4 w-4" />} tone="info" />
+              <StatCard label={t('attachments.stat.policy')} value="25 MB" sub={t('attachments.stat.policySub')} icon={<ShieldCheck className="h-4 w-4" />} tone="success" />
             </div>
           )}
           <div className="relative" {...dragHandlers}>
@@ -462,23 +378,11 @@ export function AttachmentsPage() {
       )}
 
       <Suspense fallback={null}>
-        {dynamicModalOpen && (
-          <DynamicAttachmentModal
-            open={dynamicModalOpen}
-            editing={editingItem}
-            onOpenChange={setDynamicModalOpen}
-            onSaved={(saved, openPreview) => {
-              void qc.invalidateQueries({ queryKey: queryKeys.attachments.all });
-              if (openPreview) setPreviewItem(saved);
-            }}
-          />
-        )}
         {previewItem !== null && (
           <AttachmentPreviewModal
             item={previewItem}
-            typeBadgeLabel={resolveTypeBadge(previewItem).label}
             onClose={() => setPreviewItem(null)}
-            onDownloadStatic={handleDownload}
+            onDownload={handleDownload}
           />
         )}
       </Suspense>

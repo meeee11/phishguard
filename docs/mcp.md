@@ -86,7 +86,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 
 ---
 
-## 4. 工具组（19 个 / 245 个工具）
+## 4. 工具组（19 个 / 243 个工具）
 
 | 组 id | 覆盖 | 代表工具 |
 |---|---|---|
@@ -95,7 +95,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 | `smtp` | 发信账号、DNS 投递性诊断与发送池 | `smtp_accounts_create` `smtp_accounts_test` `smtp_accounts_dns_check` `smtp_pools_create` `smtp_pools_test` |
 | `templates` | 邮件模板 CRUD、克隆、导入/导出、垃圾评分检测，以及模板市场（Kits）管理与一键实例化 | `templates_list` `templates_create` `templates_clone` `templates_export` `templates_import` `templates_spam_check` `kits_list` `kits_instantiate` |
 | `scenarios` | 场景编排（AI 一键生成 / 蓝图 / 导入导出 / 页面与流转 / 沙箱推演 / 发布快照）与流程统计 | `scenarios_list` `scenarios_ai_generate` `scenarios_create_from_blueprint` `scenarios_sandbox_render` `scenarios_validate` `scenarios_publish` `scenario_pages_create` `scenario_transitions_create` |
-| `attachments` | 附件库元数据、追踪型动态文档（PDF / `.ics` 日程邀请）创建/更新、DOCX 模板切换与删除 | `attachments_list` `attachments_get` `attachments_create_dynamic` `attachments_update` `attachments_delete` |
+| `attachments` | 静态附件库元数据查询与删除（上传二进制文件请在 Web 控制台操作） | `attachments_list` `attachments_get` `attachments_delete` |
 | `org-units` | 组织树、任职记录查询/变更与部门风险趋势 | `org_units_list` `org_unit_members` `org_unit_risk_trend` |
 | `persons` | 人员目录、JSON 批量导入、任职指派、风险画像与历史表单记录 | `persons_list` `persons_import` `persons_memberships_assign` `persons_risk` `persons_submissions` |
 | `rosters` | 一键受众名单准备（`audience_prepare_roster`）、名单容器与版本管理 | `audience_prepare_roster` `rosters_create` `roster_version_publish` `roster_version_diff` |

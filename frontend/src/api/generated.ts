@@ -30,9 +30,6 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 export const PRECHECK_OWNERS = ["smtp", "templates", "sites", "targets", "schedule"] as const;
 export type PrecheckOwner = (typeof PRECHECK_OWNERS)[number];
 
-export const ATTACHMENT_KINDS = ["static", "docx_template", "pdf_doc", "ics_invite"] as const;
-export type AttachmentKind = (typeof ATTACHMENT_KINDS)[number];
-
 export const SMTP_POOL_STRATEGIES = ["round_robin", "failover", "weighted"] as const;
 export type SmtpPoolStrategy = (typeof SMTP_POOL_STRATEGIES)[number];
 
@@ -1144,66 +1141,10 @@ export interface UpdateEmailTemplateRequest {
 export interface Attachment {
   id: string;
   name: string;
-  kind: string;
-  spec_json?: string;
   content_type: string;
   size_bytes: number;
   sha256: string;
   created_at: MillisTime;
-}
-
-export interface PDFDocSpec {
-  theme: string;
-  header_org: string;
-  doc_no: string;
-  title: string;
-  subtitle: string;
-  greeting: string;
-  body: string;
-  button_label: string;
-  show_url_text: boolean;
-  include_qr: boolean;
-  qr_caption: string;
-  footer_note: string;
-  date_text: string;
-}
-
-export interface ICSInviteSpec {
-  summary: string;
-  description: string;
-  location: string;
-  organizer_name: string;
-  organizer_email: string;
-  start_time: string;
-  duration_min: number;
-  reminder_min: number;
-}
-
-export interface DocxTemplateSpec {
-  detected_vars?: string[];
-  has_click_link: boolean;
-  has_qr_slot: boolean;
-  qr_media_paths?: string[];
-}
-
-export interface CreateDynamicAttachmentRequest {
-  name: string;
-  kind: string;
-  spec: string;
-}
-
-export interface UpdateAttachmentRequest {
-  name?: string;
-  kind?: string;
-  spec?: string;
-}
-
-export interface PreviewAttachmentRequest {
-  email?: string;
-  display_name?: string;
-  org_name?: string;
-  click_url?: string;
-  qr_url?: string;
 }
 
 export interface CanvasNodePos {

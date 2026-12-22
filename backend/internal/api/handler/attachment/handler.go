@@ -1,8 +1,6 @@
 package attachment
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,18 +14,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 
-	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/attachmentfile"
-	domainatt "fishtool/internal/domain/attachment"
 	"fishtool/internal/logutil"
 	"fishtool/internal/secret"
-	"fishtool/internal/service/docgen"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
@@ -114,35 +108,11 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 			crud.CheckInt(readErr, "sniff failed")
 		}
 		contentType := http.DetectContentType(sniff[:n])
-		kind := strings.TrimSpace(r.FormValue("kind"))
-		if kind == "" && (r.FormValue("dynamic") == "1" || strings.EqualFold(r.FormValue("dynamic"), "true")) {
-			kind = domainatt.KindDocxTemplate
-		}
-		if kind == "" {
-			kind = domainatt.KindStatic
-		}
-		var specJSON string
-		if kind == domainatt.KindDocxTemplate {
-			crud.ReqVal(strings.HasSuffix(strings.ToLower(name), ".docx"), "attachment.invalid_upload")
-			_, err = temp.Seek(0, io.SeekStart)
-			crud.CheckInt(err, "seek failed")
-			rawBytes, err := io.ReadAll(io.LimitReader(temp, MaxAttachmentBytes+1))
-			crud.CheckInt(err, "read docx failed")
-			spec, err := docgen.InspectDocx(rawBytes)
-			if err != nil {
-				crud.Fail(apperr.NewValidation(err.Error()))
-			}
-			sb, _ := json.Marshal(spec)
-			specJSON = string(sb)
-			contentType = docgen.ContentTypeDocx
-		} else {
-			kind = domainatt.KindStatic
-		}
 		crud.CheckInt(temp.Close(), "temp close failed")
 		finalPath := filepath.Join(storageDir, id)
 		crud.CheckInt(os.Rename(tempPath, finalPath), "commit failed")
 		created, err := h.store.CreateAttachment(r.Context(), store.Attachment{
-			ID: id, Name: name, Kind: kind, SpecJSON: specJSON, ContentType: contentType, StorageName: id,
+			ID: id, Name: name, ContentType: contentType, StorageName: id,
 			SizeBytes: size, SHA256: hex.EncodeToString(hash.Sum(nil)),
 		})
 		if err != nil {
@@ -151,176 +121,6 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 		crud.Audit(h.audit, r, "attachment_uploaded", "attachment", created.ID, auditMetadata(created))
 		response.WriteJSON(w, http.StatusCreated, created)
-	})
-}
-
-func (h *Handler) CreateDynamic(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		if h.store == nil {
-			crud.Fail(apperr.NewServiceUnavailableKey(msg.M("error.not_configured", nil)))
-		}
-		req := crud.MustDecode[dto.CreateDynamicAttachmentRequest](r)
-		kind := strings.TrimSpace(req.Kind)
-		if kind != domainatt.KindPDFDoc && kind != domainatt.KindICSInvite {
-			crud.Fail(apperr.NewValidationKey(msg.M("attachment.dynamic_kind_invalid", nil)))
-		}
-		name := sanitizeFilename(req.Name)
-		if name == "" {
-			crud.Fail(apperr.NewValidationKey(msg.M("attachment.invalid_name", nil)))
-		}
-		if kind == domainatt.KindPDFDoc && !strings.HasSuffix(strings.ToLower(name), ".pdf") {
-			name += ".pdf"
-		}
-		if kind == domainatt.KindICSInvite && !strings.HasSuffix(strings.ToLower(name), ".ics") {
-			name += ".ics"
-		}
-		specStr := strings.TrimSpace(string(req.Spec))
-		id, err := secret.Token(128)
-		crud.CheckInt(err, "id failed")
-		item := store.Attachment{ID: id, Name: name, Kind: kind, SpecJSON: specStr}
-		ca, err := docgen.Compile(item, nil)
-		failDocgenValidation(err)
-		sample, err := ca.Render(docgen.SampleVars("", "", "", "", "", string(i18n.Lang(r.Context()))))
-		failDocgenValidation(err)
-		sum := sha256.Sum256(sample.Data)
-		item.ContentType = sample.ContentType
-		item.SizeBytes = int64(len(sample.Data))
-		item.SHA256 = hex.EncodeToString(sum[:])
-		created, err := h.store.CreateAttachment(r.Context(), item)
-		crud.CheckInt(err, "create dynamic attachment failed")
-		crud.Audit(h.audit, r, "attachment_created", "attachment", created.ID, auditMetadata(created))
-		response.WriteJSON(w, http.StatusCreated, created)
-	})
-}
-
-func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		id := r.PathValue("id")
-		item, err := h.store.GetAttachment(r.Context(), id)
-		item = crud.Lookup("attachment.not_found", "", item, err)
-		req := crud.MustDecode[dto.UpdateAttachmentRequest](r)
-		if req.Name != nil {
-			name := sanitizeFilename(*req.Name)
-			crud.ReqVal(name != "", "attachment.invalid_name")
-			item.Name = name
-		}
-		curKind := item.EffectiveKind()
-		nextKind := curKind
-		if req.Kind != nil && strings.TrimSpace(*req.Kind) != "" {
-			nextKind = strings.TrimSpace(*req.Kind)
-		}
-		switch nextKind {
-		case domainatt.KindPDFDoc, domainatt.KindICSInvite:
-			if curKind != nextKind {
-				crud.Fail(apperr.NewValidationKey(msg.M("attachment.cannot_change_kind", nil)))
-			}
-			if req.Spec != nil {
-				item.SpecJSON = strings.TrimSpace(string(*req.Spec))
-			}
-			ext := ".pdf"
-			if nextKind == domainatt.KindICSInvite {
-				ext = ".ics"
-			}
-			if !strings.HasSuffix(strings.ToLower(item.Name), ext) {
-				item.Name += ext
-			}
-			ca, err := docgen.Compile(item, nil)
-			failDocgenValidation(err)
-			sample, err := ca.Render(docgen.SampleVars("", "", "", "", "", string(i18n.Lang(r.Context()))))
-			failDocgenValidation(err)
-			sum := sha256.Sum256(sample.Data)
-			item.ContentType = sample.ContentType
-			item.SizeBytes = int64(len(sample.Data))
-			item.SHA256 = hex.EncodeToString(sum[:])
-
-		case domainatt.KindDocxTemplate:
-			if !item.NeedsDiskFile() || item.StorageName == "" {
-				crud.Fail(apperr.NewValidationKey(msg.M("attachment.docx_requires_file", nil)))
-			}
-			if !strings.HasSuffix(strings.ToLower(item.Name), ".docx") {
-				crud.Fail(apperr.NewValidationKey(msg.M("attachment.docx_only", nil)))
-			}
-			storedPath, err := attachmentfile.StoragePath(h.getStorageDir(), item.StorageName)
-			crud.CheckInt(err, "invalid path")
-			rawBytes, err := os.ReadFile(storedPath)
-			crud.CheckInt(err, "read docx failed")
-			spec, err := docgen.InspectDocx(rawBytes)
-			failDocgenValidation(err)
-			sb, _ := json.Marshal(spec)
-			item.Kind = domainatt.KindDocxTemplate
-			item.SpecJSON = string(sb)
-			item.ContentType = docgen.ContentTypeDocx
-
-		case domainatt.KindStatic:
-			if !item.NeedsDiskFile() || item.StorageName == "" {
-				crud.Fail(apperr.NewValidationKey(msg.M("attachment.virtual_cannot_static", nil)))
-			}
-			item.Kind = domainatt.KindStatic
-			item.SpecJSON = ""
-
-		default:
-			crud.Fail(apperr.NewValidationKey(msg.M("attachment.dynamic_kind_invalid", nil)))
-		}
-		updated, err := h.store.UpdateAttachment(r.Context(), item)
-		crud.CheckInt(err, "update attachment failed")
-		crud.Audit(h.audit, r, "attachment_updated", "attachment", updated.ID, auditMetadata(updated))
-		response.WriteJSON(w, http.StatusOK, updated)
-	})
-}
-
-func failDocgenValidation(err error) {
-	if err == nil {
-		return
-	}
-	var ae *apperr.AppError
-	if errors.As(err, &ae) {
-		crud.Fail(ae)
-	}
-	crud.Fail(apperr.NewValidation(err.Error()))
-}
-
-func (h *Handler) renderDynamicSample(item store.Attachment, vars docgen.RenderVars) docgen.RenderResult {
-	var fileBytes []byte
-	if item.NeedsDiskFile() {
-		storedPath, err := attachmentfile.StoragePath(h.getStorageDir(), item.StorageName)
-		crud.CheckInt(err, "invalid path")
-		fileBytes, err = os.ReadFile(storedPath)
-		if errors.Is(err, os.ErrNotExist) {
-			crud.Fail(apperr.NewNotFoundKey(msg.M("attachment.file_missing", nil)).WithCause(err))
-		}
-		crud.CheckInt(err, "read failed")
-	}
-	ca, err := docgen.Compile(item, fileBytes)
-	failDocgenValidation(err)
-	res, err := ca.Render(vars)
-	crud.CheckInt(err, "render dynamic attachment failed")
-	return res
-}
-
-func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		item, err := h.store.GetAttachment(r.Context(), r.PathValue("id"))
-		item = crud.Lookup("attachment.not_found", "", item, err)
-		var req dto.PreviewAttachmentRequest
-		if r.Body != nil && r.ContentLength != 0 {
-			crud.Check(crud.Decode(r, &req))
-		}
-		if !item.IsDynamic() {
-			h.serveDiskFile(w, r, item)
-			return
-		}
-		res := h.renderDynamicSample(item, docgen.SampleVars(req.Email, req.DisplayName, req.OrgName, req.ClickURL, req.QRURL, string(i18n.Lang(r.Context()))))
-		disp := "inline"
-		if r.URL.Query().Get("download") == "1" {
-			disp = response.AttachmentFilename(res.Filename)
-		}
-		for k, v := range map[string]string{
-			"Content-Type": res.ContentType, "Content-Disposition": disp,
-			"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-		} {
-			w.Header().Set(k, v)
-		}
-		http.ServeContent(w, r, res.Filename, cmp.Or(item.CreatedAt.Time, time.Now()), bytes.NewReader(res.Data))
 	})
 }
 
@@ -348,17 +148,6 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		item, err := h.store.GetAttachment(r.Context(), r.PathValue("id"))
 		item = crud.Lookup("attachment.not_found", "", item, err)
-		if !item.NeedsDiskFile() {
-			res := h.renderDynamicSample(item, docgen.SampleVars("", "", "", "", "", string(i18n.Lang(r.Context()))))
-			for k, v := range map[string]string{
-				"Content-Type": res.ContentType, "Content-Disposition": response.AttachmentFilename(res.Filename),
-				"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-			} {
-				w.Header().Set(k, v)
-			}
-			http.ServeContent(w, r, res.Filename, cmp.Or(item.CreatedAt.Time, time.Now()), bytes.NewReader(res.Data))
-			return
-		}
 		h.serveDiskFile(w, r, item)
 	})
 }
@@ -370,7 +159,7 @@ func (h *Handler) deleteFileAndRow(ctx context.Context, id string) (store.Attach
 	if err != nil {
 		return item, lookupErr(err), err
 	}
-	if !item.NeedsDiskFile() || item.StorageName == "" {
+	if item.StorageName == "" || strings.HasPrefix(item.StorageName, "virtual-") {
 		if err := h.store.DeleteAttachment(ctx, id); err != nil {
 			return item, lookupErr(err), err
 		}
@@ -528,7 +317,7 @@ func sanitizeFilename(name string) string {
 }
 
 func auditMetadata(item store.Attachment) string {
-	if data, err := json.Marshal(map[string]any{"name": item.Name, "kind": item.EffectiveKind(), "size_bytes": item.SizeBytes, "sha256": item.SHA256}); err == nil {
+	if data, err := json.Marshal(map[string]any{"name": item.Name, "size_bytes": item.SizeBytes, "sha256": item.SHA256}); err == nil {
 		return string(data)
 	}
 	return "{}"

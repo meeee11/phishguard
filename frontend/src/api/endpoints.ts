@@ -170,13 +170,10 @@ export const ENDPOINTS = {
 
   attachmentsList: { method: 'GET', path: '/attachments' },
   attachmentsUpload: { method: 'POST', path: '/attachments' },
-  attachmentsCreateDynamic: { method: 'POST', path: '/attachments/dynamic' },
   attachmentsBatchDelete: { method: 'POST', path: '/attachments/batch-delete' },
   attachmentsGet: { method: 'GET', path: '/attachments/{id}' },
-  attachmentsUpdate: { method: 'PUT', path: '/attachments/{id}' },
   attachmentsDelete: { method: 'DELETE', path: '/attachments/{id}' },
   attachmentsDownload: { method: 'GET', path: '/attachments/{id}/download' },
-  attachmentsPreview: { method: 'POST', path: '/attachments/{id}/preview' },
 
   // Scenarios & Flow
   scenariosList: { method: 'GET', path: '/scenarios' },

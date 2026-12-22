@@ -408,26 +408,6 @@ type GenerateCodeResponse struct {
 	Code string `json:"code"`
 }
 
-type CreateDynamicAttachmentRequest struct {
-	Name string   `json:"name" mcp:"desc=Output filename (e.g. 年度福利通知.pdf or 季度安全例会.ics)"`
-	Kind string   `json:"kind" mcp:"enum=pdf_doc|ics_invite;desc=Dynamic attachment type: pdf_doc (tracked PDF notice with clickable link & optional QR) or ics_invite (RFC 5545 calendar invite)"`
-	Spec JSONText `json:"spec" mcp:"json=object;desc=PDFDocSpec (theme, header_org, title, greeting, body, button_label, show_url_text, include_qr, qr_caption, footer_note) or ICSInviteSpec (summary, description, location, organizer_name, organizer_email, start_time, duration_min, reminder_min)"`
-}
-
-type UpdateAttachmentRequest struct {
-	Name *string   `json:"name,omitempty" mcp:"optional;desc=New filename"`
-	Kind *string   `json:"kind,omitempty" mcp:"optional;enum=static|docx_template|pdf_doc|ics_invite;desc=Switch static .docx <-> docx_template, or keep existing dynamic kind"`
-	Spec *JSONText `json:"spec,omitempty" mcp:"optional;json=object;desc=Updated PDFDocSpec or ICSInviteSpec object/JSON string"`
-}
-
-type PreviewAttachmentRequest struct {
-	Email       string `json:"email,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	OrgName     string `json:"org_name,omitempty"`
-	ClickURL    string `json:"click_url,omitempty"`
-	QRURL       string `json:"qr_url,omitempty"`
-}
-
 type CreateListenerRequest struct {
 	Name     string `json:"name" mcp:"desc=Listener display name"`
 	BindAddr string `json:"bind_addr" mcp:"optional;desc=Listen IP address (default 0.0.0.0)"`

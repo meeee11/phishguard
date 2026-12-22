@@ -10,7 +10,6 @@ import (
 	domainsite "fishtool/internal/domain/site"
 	domaintpl "fishtool/internal/domain/template"
 	"fishtool/internal/secret"
-	"fishtool/internal/service/docgen"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/pkg/qrcode"
@@ -61,12 +60,12 @@ func compileText(s string) compiledText {
 	return compiledText{raw: s, segments: segs, hasPlaceholders: true}
 }
 
-func (ct compiledText) renderWithSuffix(vars map[string]string, suffix string) string {
+func (ct compiledText) render(vars map[string]string) string {
 	if !ct.hasPlaceholders {
-		return ct.raw + suffix
+		return ct.raw
 	}
 	var b strings.Builder
-	b.Grow(len(ct.raw) + len(ct.raw)/4 + len(suffix))
+	b.Grow(len(ct.raw) + len(ct.raw)/4)
 	for _, seg := range ct.segments {
 		if seg.varKey == "" {
 			b.WriteString(seg.literal)
@@ -76,8 +75,57 @@ func (ct compiledText) renderWithSuffix(vars map[string]string, suffix string) s
 			b.WriteString("{{." + seg.varKey + "}}")
 		}
 	}
-	b.WriteString(suffix)
 	return b.String()
+}
+
+func lastIndexASCIIFold(s, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return len(s)
+	}
+	if n > len(s) {
+		return -1
+	}
+	firstLo := lowerNeedle[0]
+	firstHi := firstLo
+	if firstLo >= 'a' && firstLo <= 'z' {
+		firstHi = firstLo - ('a' - 'A')
+	}
+	for i := len(s) - n; i >= 0; i-- {
+		c := s[i]
+		if c != firstLo && c != firstHi {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+func insertBeforeHTMLBodyEnd(doc, snippet string) string {
+	if snippet == "" {
+		return doc
+	}
+	idx := lastIndexASCIIFold(doc, "</body>")
+	if idx == -1 {
+		idx = lastIndexASCIIFold(doc, "</html>")
+	}
+	if idx == -1 {
+		return doc + snippet
+	}
+	return doc[:idx] + snippet + doc[idx:]
 }
 
 type linkLabelSpec struct{ label, tokenKey, urlKey, suffix string }
@@ -115,17 +163,6 @@ func compileEmailTemplate(tmpl store.EmailTemplate) *compiledEmailTemplate {
 	return c
 }
 
-func dynamicAttachmentLabel(ca *docgen.CompiledAttachment) string {
-	if id := strings.TrimSpace(ca.Attachment.ID); id != "" {
-		return "att:" + id
-	}
-	return "att:" + ca.Attachment.Name
-}
-
-func dynamicAttachmentQRSuffix(ca *docgen.CompiledAttachment) string {
-	return "_att_" + ca.Attachment.ID
-}
-
 func mergeStringMap(dst *map[string]string, src map[string]string) {
 	if len(src) == 0 {
 		return
@@ -139,62 +176,9 @@ func mergeStringMap(dst *map[string]string, src map[string]string) {
 	}
 }
 
-func renderDynamicAttachments(
-	campaign store.Campaign, ac accountCache,
-	email, displayName, targetKey string, target trackingTarget,
-	dynAtts []*docgen.CompiledAttachment,
-	clickRaw string,
-	labelRawFor func(string) string,
-	qrRawFor func(label, suffix string) string,
-) ([]mailer.AttachmentData, string, error) {
-	if len(dynAtts) == 0 {
-		return nil, "", nil
-	}
-	out := make([]mailer.AttachmentData, 0, len(dynAtts))
-	var calendarBody string
-	for _, ca := range dynAtts {
-		if ca == nil {
-			continue
-		}
-		tok := clickRaw
-		if ca.Needs.NeedsClick {
-			if lt := labelRawFor(dynamicAttachmentLabel(ca)); lt != "" {
-				tok = lt
-			}
-		}
-		qrURL := ""
-		if ca.Needs.NeedsQR {
-			qrTok := qrRawFor(dynamicAttachmentLabel(ca), dynamicAttachmentQRSuffix(ca))
-			qrURL = qrURLForToken(target.base, target.prefixes, qrTok)
-		}
-		vars := docgen.RenderVars{
-			Email:           email,
-			DisplayName:     displayName,
-			OrgName:         campaign.OrgName,
-			CampaignName:    campaign.Name,
-			ClickURL:        clickURLForToken(target.base, target.prefixes, tok),
-			ClickToken:      tok,
-			TrackingBaseURL: target.base,
-			QRURL:           qrURL,
-			OrganizerName:   ac.account.FromName,
-			OrganizerEmail:  ac.account.FromAddress,
-			TargetKey:       targetKey,
-		}
-		rr, err := ca.Render(vars)
-		if err != nil {
-			return nil, "", fmt.Errorf("渲染动态附件 %s 失败: %w", ca.Attachment.Name, err)
-		}
-		out = append(out, mailer.AttachmentData{Name: rr.Filename, ContentType: rr.ContentType, Data: rr.Data})
-		if rr.CalendarBody != "" && calendarBody == "" {
-			calendarBody = rr.CalendarBody
-		}
-	}
-	return out, calendarBody, nil
-}
-
 func renderEmailContent(
 	campaign store.Campaign, tmpl store.EmailTemplate, ct *compiledEmailTemplate, useReplaceVars bool,
-	email, displayName string, target trackingTarget, openRaw, clickRaw string,
+	fromAddress, email, displayName string, target trackingTarget, openRaw, clickRaw string,
 	labelRawFor func(string) string, qrRawFor func(label, suffix string) string,
 ) (*personalizedEmail, error) {
 	p, mapCap := &personalizedEmail{}, 11+len(ct.linkSpecs)*2+len(ct.qrSpecs)*2
@@ -254,6 +238,7 @@ func renderEmailContent(
 	put("TrackingPixel", pixelVar, false, false)
 
 	if ct.hasAnyQR {
+		cidDomain := mailer.AddressDomain(fromAddress)
 		p.inlineImages = make([]mailer.InlineImage, 0, 1+len(ct.qrSpecs))
 		addQR := func(label, suffix string) error {
 			qrRaw := qrRawFor(label, suffix)
@@ -261,9 +246,9 @@ func renderEmailContent(
 			if err != nil {
 				return fmt.Errorf("生成二维码图片失败: %w", err)
 			}
-			cid := "qr-" + secret.SHA256Hex(qrRaw)[:16] + "@fishtool"
+			cid := "img-" + secret.SHA256Hex(qrRaw)[:16] + "@" + cidDomain
 			p.inlineImages = append(p.inlineImages, mailer.InlineImage{ContentID: cid, ContentType: "image/png", Name: "qr" + suffix + ".png", Data: png})
-			htmlVars["QRCode"+suffix] = fmt.Sprintf(`<img src="cid:%s" width="%d" height="%d" alt="二维码" />`, cid, qrDisplayPixels, qrDisplayPixels)
+			htmlVars["QRCode"+suffix] = fmt.Sprintf(`<img src="cid:%s" width="%d" height="%d" alt="" />`, cid, qrDisplayPixels, qrDisplayPixels)
 			htmlVars["QRCodeURL"+suffix] = "cid:" + cid
 			return nil
 		}
@@ -283,15 +268,20 @@ func renderEmailContent(
 	if tmpl.HTMLBody != "" && !ct.hasExplicitPixel && campaign.TrackPixel != 0 {
 		htmlSuffix = `<img src="` + html.EscapeString(openURL) + `" width="1" height="1" style="display:none" />`
 	}
+	var htmlBody string
 	if useReplaceVars {
 		p.subject = mailer.ReplaceVars(tmpl.Subject, cleanVars)
-		p.htmlBody = mailer.ReplaceVars(tmpl.HTMLBody, htmlVars) + htmlSuffix
+		htmlBody = mailer.ReplaceVars(tmpl.HTMLBody, htmlVars)
 		p.textBody = mailer.ReplaceVars(tmpl.TextBody, vars)
 	} else {
-		p.subject = ct.subject.renderWithSuffix(cleanVars, "")
-		p.htmlBody = ct.htmlBody.renderWithSuffix(htmlVars, htmlSuffix)
-		p.textBody = ct.textBody.renderWithSuffix(vars, "")
+		p.subject = ct.subject.render(cleanVars)
+		htmlBody = ct.htmlBody.render(htmlVars)
+		p.textBody = ct.textBody.render(vars)
 	}
+	if htmlSuffix != "" {
+		htmlBody = insertBeforeHTMLBodyEnd(htmlBody, htmlSuffix)
+	}
+	p.htmlBody = htmlBody
 	return p, nil
 }
 

@@ -474,11 +474,6 @@ export function TemplateEditorSheet({
                 <div className="flex flex-wrap gap-2">
                   {(attachmentsQuery.data?.data ?? []).map(att => {
                     const picked = attachmentIdSet.has(att.id);
-                    const dynTag =
-                      att.kind === 'pdf_doc' ? t('attachments.kind.pdfShort')
-                      : att.kind === 'ics_invite' ? t('attachments.kind.icsShort')
-                      : att.kind === 'docx_template' ? t('attachments.kind.docxShort')
-                      : null;
                     return (
                       <button
                         key={att.id}
@@ -489,11 +484,6 @@ export function TemplateEditorSheet({
                       >
                         {picked ? <Check className="h-3 w-3 shrink-0" aria-hidden /> : <Paperclip className="h-3 w-3 shrink-0 opacity-70" aria-hidden />}
                         <span>{att.name}</span>
-                        {dynTag && (
-                          <span className="rounded bg-surface-muted px-1 py-0.5 text-[10px] font-medium text-ink-muted">
-                            {dynTag}
-                          </span>
-                        )}
                       </button>
                     );
                   })}

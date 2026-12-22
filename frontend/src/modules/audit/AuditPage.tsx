@@ -303,15 +303,21 @@ export function AuditPage() {
                 </Button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <DatePicker value={fromDate} locale={locale} placeholder={t('audit.fromDate')} size="sm" className="w-full @sm/page:w-36" onChange={v => { setFromDate(v); setActivePreset(null); setAuditPage(1); }} />
+                <DatePicker
+                  value={fromDate} locale={locale} placeholder={t('audit.fromDate')} size="sm" className="w-full @sm/page:w-40"
+                  onChange={v => { setFromDate(v); if (v && toDate && v > toDate) setToDate(v); setActivePreset(null); setAuditPage(1); }}
+                />
                 <span className="hidden text-xs text-ink-muted @sm/page:inline">—</span>
-                <DatePicker value={toDate} locale={locale} placeholder={t('audit.toDate')} size="sm" className="w-full @sm/page:w-36" onChange={v => { setToDate(v); setActivePreset(null); setAuditPage(1); }} />
+                <DatePicker
+                  value={toDate} locale={locale} placeholder={t('audit.toDate')} size="sm" className="w-full @sm/page:w-40"
+                  onChange={v => { setToDate(v); if (v && fromDate && v < fromDate) setFromDate(v); setActivePreset(null); setAuditPage(1); }}
+                />
                 <div className="flex items-center gap-1">
                   {([[1, 'audit.preset1d'], [7, 'audit.preset7d'], [30, 'audit.preset30d']] as Array<[number, TranslationKey]>).map(([days, key]) => (
                     <button
                       key={days}
                       type="button"
-                      onClick={() => { const ts = Date.now(); setFromDate(formatDateInput(ts - days * 86_400_000)); setToDate(formatDateInput(ts)); setActivePreset(days); setAuditPage(1); }}
+                      onClick={() => { const ts = Date.now(); setFromDate(formatDateInput(ts - (days - 1) * 86_400_000)); setToDate(formatDateInput(ts)); setActivePreset(days); setAuditPage(1); }}
                       className={cn('h-8 rounded-lg border px-2.5 text-xs font-medium transition-colors', activePreset === days ? 'border-brand-border bg-brand-soft text-brand-ink' : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:bg-surface-hover hover:text-ink')}
                     >
                       {t(key)}

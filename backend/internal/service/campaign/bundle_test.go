@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"fishtool/internal/attachmentfile"
-	domainatt "fishtool/internal/domain/attachment"
 	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/secret"
@@ -45,7 +44,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	svc.SetAttachmentDir(attDir)
 	svc.SetSiteAssetsDir(assetDir)
 
-	// 1. Seed static + dynamic PDF attachments
+	// 1. Seed static attachment
 	staticRaw := []byte("confidential-policy-guide-v1")
 	staticSum := sha256.Sum256(staticRaw)
 	staticStorage, _ := secret.Token(128)
@@ -54,25 +53,18 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 		t.Fatalf("write static att: %v", err)
 	}
 	staticAtt, err := st.CreateAttachment(ctx, store.Attachment{
-		Name: "VPN_Guide.txt", Kind: domainatt.KindStatic, ContentType: "text/plain",
+		Name: "VPN_Guide.txt", ContentType: "text/plain",
 		StorageName: staticStorage, SizeBytes: int64(len(staticRaw)), SHA256: hex.EncodeToString(staticSum[:]),
 	})
 	if err != nil {
 		t.Fatalf("create static att: %v", err)
 	}
-	pdfAtt, err := st.CreateAttachment(ctx, store.Attachment{
-		Name: "IT_Notice.pdf", Kind: domainatt.KindPDFDoc,
-		SpecJSON: `{"theme":"it_guide","title":"SSO Upgrade","body":"Please verify."}`, ContentType: "application/pdf",
-	})
-	if err != nil {
-		t.Fatalf("create pdf att: %v", err)
-	}
 
-	// 2. Seed email template referencing both attachments
+	// 2. Seed email template referencing attachment
 	tpl, err := st.CreateEmailTemplate(ctx, store.EmailTemplate{
 		Name: "SSO Renewal Mail", Type: "html", Subject: "Action required: {{.DisplayName}}",
 		HTMLBody: `<a href="{{.ClickURL}}">Verify Now</a>`, TextBody: `Verify: {{.ClickURL}}`,
-		Status: "active", AttachmentIDs: []string{staticAtt.ID, pdfAtt.ID}, LinkLabels: "cta",
+		Status: "active", AttachmentIDs: []string{staticAtt.ID}, LinkLabels: "cta",
 	})
 	if err != nil {
 		t.Fatalf("create tpl: %v", err)
@@ -193,7 +185,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	if imported.CreatedCampaign == nil || imported.CreatedTemplate == nil || imported.CreatedScenario == nil || imported.CreatedSite == nil {
 		t.Fatalf("expected all 4 entities created, got %+v", imported)
 	}
-	if !imported.ScenarioPublished || len(imported.CreatedAttachments) != 2 || imported.ImportedSiteAssets != 1 {
+	if !imported.ScenarioPublished || len(imported.CreatedAttachments) != 1 || imported.ImportedSiteAssets != 1 {
 		t.Fatalf("unexpected import counts: %+v", imported)
 	}
 

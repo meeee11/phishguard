@@ -85,31 +85,21 @@ func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 		t.Fatal("DKIM domain/selector validation mismatch")
 	}
 
-	// Calendar invite: text/calendar; method=REQUEST inside multipart/alternative + .ics attachment + DKIM.
-	ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nSUMMARY:Security Sync\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	// AddressDomain extraction & neutral RFC fallback (no hardcoded project name).
+	if got := AddressDomain("notify@corp.example"); got != "corp.example" {
+		t.Fatalf("AddressDomain(bare) = %q, want corp.example", got)
+	}
+	if got := AddressDomain(`"IT Desk" <desk@mail.corp.example>`); got != "mail.corp.example" {
+		t.Fatalf("AddressDomain(named) = %q, want mail.corp.example", got)
+	}
+	if got := AddressDomain("invalid-address"); got != "localhost.localdomain" {
+		t.Fatalf("AddressDomain(invalid) = %q, want localhost.localdomain", got)
+	}
 	buf.Reset()
-	calMsg := Message{
-		From: "notice@example.com", To: "user@example.com", Subject: "Meeting Invite",
-		TextBody: "Please join.", HTMLBody: "<p>Please join.</p>", CalendarBody: ics,
-		Attachments: []AttachmentData{{Name: "invite.ics", ContentType: "text/calendar; charset=utf-8; method=REQUEST", Data: []byte(ics)}},
-		DKIM:        &DKIMConfig{Domain: "example.com", Selector: "s1", PrivateKeyPEM: pemStr},
+	if err := WriteMIMEMessage(&buf, Message{From: "invalid", To: "u@example.com", Subject: "Sub", TextBody: "Hi"}); err != nil {
+		t.Fatalf("WriteMIMEMessage fallback domain: %v", err)
 	}
-	if calMsg.Size() <= len(ics) {
-		t.Fatalf("unexpected Message.Size() = %d", calMsg.Size())
-	}
-	if err := WriteMIMEMessage(&buf, calMsg); err != nil {
-		t.Fatalf("WriteMIMEMessage calendar: %v", err)
-	}
-	calOut := buf.String()
-	for _, want := range []string{
-		`Content-Type: text/calendar; charset="UTF-8"; method=REQUEST`,
-		"BEGIN:VCALENDAR",
-		"method=REQUEST",
-		`filename=invite.ics`,
-		"DKIM-Signature:",
-	} {
-		if !strings.Contains(calOut, want) {
-			t.Fatalf("calendar MIME missing %q", want)
-		}
+	if out := buf.String(); strings.Contains(out, "fishtool") || !strings.Contains(out, "@localhost.localdomain>") {
+		t.Fatalf("unexpected Message-ID domain in MIME headers: %s", strings.Split(out, "\r\n\r\n")[0])
 	}
 }

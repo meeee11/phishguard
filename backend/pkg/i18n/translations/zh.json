@@ -247,7 +247,6 @@
   "person.query_failed": "查询人员失败",
   "person.resolve_limit": "一次最多解析 {max} 个邮箱",
   "person.update_failed": "更新人员失败",
-  "precheck.attachments.invalid_dynamic": "动态附件 {name} 配置或模板无效：{reason}",
   "precheck.attachments.invalid_path": "附件文件 {name} 存储路径无效",
   "precheck.attachments.is_dir": "附件文件 {name} 指向目录",
   "precheck.attachments.missing": "附件 {name} 不存在或已删除",
@@ -594,18 +593,5 @@
   "smtp.probe_subject": "邮箱投递验证",
   "smtp.probe_body": "您好：\n这是一封投递验证邮件，{purpose}。\n配置：{detail}\n如非预期收到，请忽略并删除。",
   "flow.graph_cond_suffix": " (条件)",
-  "flow.validate_page_prefix": "页面 \"/{path}\"：{message}",
-  "docgen.pdf_invalid_theme": "无效的 PDF 版式 theme（可选 official_notice | it_guide | finance_check | security_alert）",
-  "docgen.pdf_title_required": "PDF 文档标题不能为空",
-  "docgen.pdf_body_required": "PDF 文档正文不能为空",
-  "docgen.ics_summary_required": "会议标题不能为空",
-  "docgen.ics_duration_range": "会议时长须在 0-480 分钟之间",
-  "docgen.ics_reminder_range": "提醒时间须在 0-1440 分钟之间",
-  "docgen.ics_organizer_invalid": "组织者邮箱格式无效",
-  "docgen.ics_start_time_invalid": "开始时间格式无效（需 RFC3339 或 YYYY-MM-DD HH:MM）",
-  "attachment.dynamic_kind_invalid": "动态附件类型必须为 pdf_doc 或 ics_invite",
-  "attachment.cannot_change_kind": "无法将文件型附件直接转换为动态文档类型",
-  "attachment.docx_requires_file": "启用 DOCX 动态模板需要先上传 .docx 文件",
-  "attachment.docx_only": "仅 .docx 文件可启用 DOCX 动态模板模式",
-  "attachment.virtual_cannot_static": "虚拟动态文档无法转换为静态附件"
+  "flow.validate_page_prefix": "页面 \"/{path}\"：{message}"
 }

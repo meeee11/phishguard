@@ -87,13 +87,15 @@ function PickerTrigger({
         </button>
       </PopoverPrimitive.Trigger>
       {showClear && (
-        <button
-          type="button" title={clearLabel} aria-label={clearLabel}
-          onClick={e => { e.stopPropagation(); onClear(); }}
-          className="hit-target absolute right-2 rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
-        >
-          <X className="h-3 w-3" />
-        </button>
+        <div className="pointer-events-none absolute right-2 flex items-center">
+          <button
+            type="button" title={clearLabel} aria-label={clearLabel}
+            onClick={e => { e.stopPropagation(); onClear(); }}
+            className="hit-target pointer-events-auto rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
       )}
     </div>
   );

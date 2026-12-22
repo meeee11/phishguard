@@ -140,7 +140,7 @@ cd frontend && npm install && npm run dev
 
 ## MCP 与 Agent Skill：交给外部 AI 运维
 
-PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（完整兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 245 个工具`，内置 Resources 与 Prompts）。控制台默认推荐 **`?mode=compact` 精简发现模式**（`tools/list` 仅暴露 `mcp_search_tools`、`mcp_invoke_tool`、`drill_overview`、`campaign_summary`、`campaign_debrief`、`audience_prepare_roster` 最多 6 个高频入口，支持中英文同义词排序搜索与智能 Schema 裁剪，节省约 97% 上下文 Token）与 **`?groups=...` 客户端分组收窄**；配合仓库内置的 **Agent Skill**，外部 AI 客户端可以安全、规范地协助筹备演练、编排多页场景、执行预检与输出脱敏复盘；控制台同步提供按工具/分组/令牌维度的 MCP 调用次数与耗时统计。
+PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（完整兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 243 个工具`，内置 Resources 与 Prompts）。控制台默认推荐 **`?mode=compact` 精简发现模式**（`tools/list` 仅暴露 `mcp_search_tools`、`mcp_invoke_tool`、`drill_overview`、`campaign_summary`、`campaign_debrief`、`audience_prepare_roster` 最多 6 个高频入口，支持中英文同义词排序搜索与智能 Schema 裁剪，节省约 97% 上下文 Token）与 **`?groups=...` 客户端分组收窄**；配合仓库内置的 **Agent Skill**，外部 AI 客户端可以安全、规范地协助筹备演练、编排多页场景、执行预检与输出脱敏复盘；控制台同步提供按工具/分组/令牌维度的 MCP 调用次数与耗时统计。
 
 ### 安全设计
 - **默认关闭 & 按组裁剪**：在控制台「系统设置 → MCP」启用端点、按需勾选暴露工具组并签发 Bearer 令牌；未勾选的工具组不会出现在 `tools/list` 中，客户端通过 `?groups=` 也只能收窄而绝不可越权扩大。
@@ -177,7 +177,7 @@ PHISHGUARD 在运行时严格拆分**管理平面**与**演练（受害者）平
 │ 管理平面（随机路径 /manage-<random>，独立监听器，原生 TLS / 反代接入）      │
 │  ├── Web 控制台（React 19 / SOC 大屏，SSE 实时刷新，中英双语/双主题）     │
 │  ├── REST 管理 API + 字段级 Before→After 审计日志 + 告警通知（四通道）    │
-│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 245 工具，令牌隔离） │
+│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 243 工具，令牌隔离） │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ SQLite（WAL 单写并发读池 + 增量迁移 v1–v11 + 主密钥加密 + 印章校验）
 ┌───────────────────────────────▼─────────────────────────────────────────┐
@@ -367,7 +367,6 @@ sequenceDiagram
 | **内联二维码** | `/qr/<token>`（`{{.QRCode}}` / `{{.QRCodeURL}}`） | `qr_scanned` | 发信时动态生成 PNG 内联 CID；扫码独立归因于点击之外 |
 | **多页交互与表单** | `/flow/<token>/*` · `/event/<token>` | `page_visited` / `form_submitted` / `page_left` 等 | 关联会话状态机与 8 项分类行为开关（focus/blur/input/heartbeat/page_leave/link_click/download/button_click） |
 | **页内链接与文件下载** | `/event/<token>` · `/assets/<name>?t=...&dl=1` | `page_link_clicked` / `file_downloaded` | 支持黑/白名单与元素/CSS/URL 三层可配置追踪；站内链自动续传 `?t=`（外链不泄露）；下载权威归因并触发告警 |
-| **动态追踪附件** | 逐目标生成的 PDF / `.docx` / `.ics` 日程邀请 | `link_clicked` / `qr_scanned` | 发信时按目标实时渲染专属追踪按钮、超链接与矢量二维码，支持在线样本预览 |
 | **站点白名单回调捕获** | 显式白名单路径（如 `/cb/oauth`、`/cb/cors-*`） | `site_callback_captures` 独立留证 | 适配授权 CORS / CSRF / `redirect_url` 未校验回传演练，限体积自动脱敏，`?t=` 自动归人、无令牌独立入表 |
 | **非邮件分发链接** | 专属追踪 URL + 二维码 | 与邮件渠道共用同一归因链 | 面向企业微信 / 钉钉 / 飞书 / 短信分发，支持批量生成、撤销与导出 |
 | **专属 EXE 附件 / 信标** | 逐目标下载或批量 ZIP + C2 加密回连 | 构建审计 + 主机信息与截图 | 通过编译审计精确归因到具体 `(演练, 目标)` |
@@ -533,8 +532,8 @@ location / {
 │   ├── cmd/genapitypes/       # Go wire 类型 → TypeScript 契约生成器
 │   ├── internal/
 │   │   ├── api/               # 管理路由、中间件、DTO 与资源 handler
-│   │   ├── mcp/               # 内置 MCP：JSON-RPC + 19 组 / 245 工具（含 compact 发现、Resources/Prompts）
-│   │   ├── service/           # campaign / mailer / sitehost / flow / docgen / beacon /
+│   │   ├── mcp/               # 内置 MCP：JSON-RPC + 19 组 / 243 工具（含 compact 发现、Resources/Prompts）
+│   │   ├── service/           # campaign / mailer / sitehost / flow / beacon /
 │   │   │                      #   exebuild / exetools / notification / events / llm
 │   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 增量迁移 v1–v11）
 │   │   ├── domain/            # 领域模型与状态不变量
@@ -571,7 +570,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | :--- | :--- |
 | [docs/README.md](docs/README.md) | 文档总入口与外部大模型阅读顺序 |
 | [docs/scheduling.md](docs/scheduling.md) | 发送与调度语义（波次、防重复锁、暂停恢复、重排隔离、崩溃自愈） |
-| [docs/mcp.md](docs/mcp.md) | MCP 端点、令牌权限、调用统计、工具组（19 组 / 245 工具）与错误契约 |
+| [docs/mcp.md](docs/mcp.md) | MCP 端点、令牌权限、调用统计、工具组（19 组 / 243 工具）与错误契约 |
 | [docs/agent-setup.md](docs/agent-setup.md) | 外部 AI 从零配置实例的可执行剧本 |
 | [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) | 面向 AI 代理的标准化操作 Skill（7 步 SOP 与模板/站点/SMTP/MCP 防呆契约） |
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API 约定（RFC 9457 错误信封、幂等键、乐观锁并发） |
