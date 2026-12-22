@@ -25,6 +25,7 @@ import (
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domainflow "fishtool/internal/domain/flow"
+	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
 	"fishtool/internal/redact"
@@ -352,7 +353,12 @@ func (sr *Runner) handleTrackedRedirectWithConfig(w http.ResponseWriter, r *http
 	sr.recordFirstOrScannerEvent(r, tok, digest, eventType, suspicious)
 	redirectURL := "/"
 	if pageRaw, ok := sr.resolveRedirectPageToken(r.Context(), siteID, tok, suspicious.ScannerSuspected != 0); ok {
-		redirectURL = sr.resolveRedirectBasePath(r.Context(), siteID) + "?t=" + pageRaw
+		redirectURL = sr.resolveRedirectBasePath(r.Context(), siteID)
+		if cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie {
+			setPageSessionCookie(w, r, pageRaw)
+		} else {
+			redirectURL = entrySessionURL(redirectURL, cfg.entryURLParam(), pageRaw)
+		}
 	}
 	http.Redirect(w, r, redirectURL, http.StatusFound)
 }

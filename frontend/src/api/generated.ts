@@ -1553,6 +1553,7 @@ export interface SiteConfig {
   mounts?: SiteRouteMount[];
   ingress?: SiteIngressConfig;
   callback_capture?: SiteCallbackCaptureConfig;
+  entry_link?: { enabled?: boolean; session_mode?: string; url_param?: string; formats?: Record<string, string> };
 }
 
 export interface VhostPortsConfig {

@@ -137,7 +137,7 @@ func (s *Service) LinkURLs(ctx context.Context, campaignID string, targetIDs []s
 	if err != nil {
 		return out, nil
 	}
-	target := trackingTargetForSite(site)
+	target := s.trackingTargetWithEntry(ctx, site)
 	if target.base == "" {
 		return out, nil
 	}

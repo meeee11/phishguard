@@ -224,6 +224,7 @@ type Config struct {
 	Mounts          []RouteMount          `json:"mounts,omitempty"`
 	Ingress         IngressConfig         `json:"ingress,omitempty,omitzero"`
 	CallbackCapture CallbackCaptureConfig `json:"callback_capture,omitempty,omitzero"`
+	EntryLink       EntryLinkConfig       `json:"entry_link,omitempty,omitzero"`
 }
 
 type RoutePrefixes struct {
@@ -349,6 +350,7 @@ func (c *Config) Normalize() {
 	}
 	c.Ingress.TunnelMode, c.Ingress.ProxyMode, c.Ingress.TunnelProtocol = lowerTrim(c.Ingress.TunnelMode), lowerTrim(c.Ingress.ProxyMode), lowerTrim(c.Ingress.TunnelProtocol)
 	c.CallbackCapture.Normalize()
+	c.EntryLink.Normalize()
 }
 
 func (cb *CallbackCaptureConfig) Normalize() {
@@ -392,6 +394,9 @@ func normalizeCallbackPath(raw string) string {
 }
 
 func (c Config) IsDefault() bool {
+	if c.EntryLink.Enabled || len(c.EntryLink.Formats) > 0 || c.EntryLink.SessionMode != "" || c.EntryLink.URLParam != "" {
+		return false
+	}
 	if len(c.ResponseHeaders) > 0 || len(c.Mounts) > 0 || c.EffectivePrefixes() != defaultRoutePrefixes ||
 		c.CallbackCapture.Enabled || len(c.CallbackCapture.Rules) > 0 || len(c.CallbackCapture.RedactKeys) > 0 || c.CallbackCapture.MaxPerMinute != 0 {
 		return false
@@ -462,6 +467,12 @@ func (c Config) Validate() error {
 	cp.ResponseHeaders, cp.Mounts = slices.Clone(c.ResponseHeaders), slices.Clone(c.Mounts)
 	cp.CallbackCapture.Rules = slices.Clone(c.CallbackCapture.Rules)
 	cp.CallbackCapture.RedactKeys = slices.Clone(c.CallbackCapture.RedactKeys)
+	if len(c.EntryLink.Formats) > 0 {
+		cp.EntryLink.Formats = make(map[string]string, len(c.EntryLink.Formats))
+		for name, tpl := range c.EntryLink.Formats {
+			cp.EntryLink.Formats[name] = tpl
+		}
+	}
 	cp.Normalize()
 	if err := cp.ValidatePrefixes(); err != nil {
 		return err
@@ -490,6 +501,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := cp.validateCallbackCapture(); err != nil {
+		return err
+	}
+	if err := cp.validateEntryLink(); err != nil {
 		return err
 	}
 	switch in := cp.Ingress; {

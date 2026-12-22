@@ -132,6 +132,8 @@ type scriptCacheKey struct {
 	autoTimerSeconds                                                                 int
 	autoTimerSilent                                                                  bool
 	redactPasswords                                                                  bool
+	cookieSession                                                                    bool
+	tokenParam                                                                       string
 }
 
 func behaviorBitmask(behaviors domaintracking.Behaviors) uint16 {
@@ -149,7 +151,7 @@ func behaviorBitmask(behaviors domaintracking.Behaviors) uint16 {
 
 func cachedFlowJS(page store.ScenarioPage, opts scriptOptions) string {
 	norm := normalizeRenderOptions(RenderOptions{FlowPrefix: opts.FlowPrefix, EventPrefix: opts.EventPrefix, AssetsPrefix: opts.AssetsPrefix, MountPrefix: opts.MountPrefix})
-	key := scriptCacheKey{page.ID, page.PageType, page.ConfigJSON, norm.FlowPrefix, norm.EventPrefix, norm.AssetsPrefix, norm.MountPrefix, behaviorBitmask(opts.Behaviors), opts.AutoTimerSeconds, opts.AutoTimerSilent, opts.RedactPasswords}
+	key := scriptCacheKey{page.ID, page.PageType, page.ConfigJSON, norm.FlowPrefix, norm.EventPrefix, norm.AssetsPrefix, norm.MountPrefix, behaviorBitmask(opts.Behaviors), opts.AutoTimerSeconds, opts.AutoTimerSilent, opts.RedactPasswords, opts.CookieSession, opts.TokenParam}
 	flowScriptCacheMu.RLock()
 	js, ok := flowScriptCache[key]
 	flowScriptCacheMu.RUnlock()
@@ -185,6 +187,9 @@ type RenderOptions struct {
 	Meta                                               SubmitMeta
 	RedactPasswords                                    bool
 	RedactPasswordsResolved                            bool
+	PageToken                                          string
+	CookieSession                                      bool
+	TokenParam                                         string
 }
 
 func trimPrefixOrDefault(s, def string) string {
@@ -210,6 +215,9 @@ func normalizeRenderOptions(opts RenderOptions) RenderOptions {
 		Meta:                    opts.Meta,
 		RedactPasswords:         opts.RedactPasswords,
 		RedactPasswordsResolved: opts.RedactPasswordsResolved,
+		PageToken:               opts.PageToken,
+		CookieSession:           opts.CookieSession,
+		TokenParam:              opts.TokenParam,
 	}
 }
 
@@ -220,6 +228,9 @@ type scriptOptions struct {
 	AutoTimerSeconds                                   int
 	AutoTimerSilent                                    bool
 	RedactPasswords                                    bool
+	PageToken                                          string
+	CookieSession                                      bool
+	TokenParam                                         string
 }
 
 func insertBeforeBodyEnd(doc, snippet string, caseInsensitive bool) string {
@@ -287,16 +298,21 @@ func buildFlowJS(page store.ScenarioPage, delaySeconds int, delayMessage string,
 	hasInputTracking := behaviors[domaintracking.BehaviorFocus] || behaviors[domaintracking.BehaviorBlur] || behaviors[domaintracking.BehaviorInput]
 	redactPw := opts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
 	redactPwJS := strconv.FormatBool(redactPw)
+	tokenParam := opts.TokenParam
+	if tokenParam == "" {
+		tokenParam = "t"
+	}
+	cookieModeJS := strconv.FormatBool(opts.CookieSession)
 
 	var buf strings.Builder
-	buf.WriteString("<script>(function(){var _tk=new URLSearchParams(location.search).get('t');var _pid=" + jsStr(page.ID) + ";var _rpw=" + redactPwJS + ";")
+	buf.WriteString("<script>(function(){var _tp=" + jsStr(tokenParam) + ";var _ck=" + cookieModeJS + ";var _tk=window.__pgt||new URLSearchParams(location.search).get(_tp)||'';var _pid=" + jsStr(page.ID) + ";var _rpw=" + redactPwJS + ";")
 	buf.WriteString("var _pwRe=/password|passwd|pwd|passphrase|passcode|passkey|user[_-]?pass|login[_-]?pass|new[_-]?pass|old[_-]?pass|confirm[_-]?pass|repass|upass|pass[12]|login[_-]?pw|user[_-]?pw|upw|pin_?code|mima|密码|口令|(?:^|\\.)(pass|pw|pin)(?:$|\\.)/i;function _tagPw(){try{var ins=document.querySelectorAll('input[type=password]');for(var i=0;i<ins.length;i++){ins[i].dataset.pgPw='1';}}catch(_e){}}_tagPw();if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',_tagPw);}function _isPw(el){if(!el)return false;if(String(el.type||'').toLowerCase()==='password'||(el.dataset&&el.dataset.pgPw==='1'))return true;return _pwRe.test(String(el.name||''));}")
 	navPre := ""
 	if norm.MountPrefix != "" {
 		buf.WriteString("var _mpfx=" + jsStr(norm.MountPrefix) + ";function _mp(p){if(!p||p.charAt(0)!=='/'||p.indexOf('//')===0)return p;if(p===_mpfx||p.indexOf(_mpfx+'/')===0)return p;return _mpfx+p;}")
 		navPre = "url=_mp(url);"
 	}
-	buf.WriteString("function _nav(url){" + navPre + "if(!_tk)return url;try{var u=new URL(url,location.href);if(u.origin!==location.origin)return url;u.searchParams.set('t',_tk);return u.pathname+u.search+u.hash;}catch(_e){return url;}}")
+	buf.WriteString("function _nav(url){" + navPre + "if(_ck||!_tk)return url;try{var u=new URL(url,location.href);if(u.origin!==location.origin)return url;u.searchParams.set(_tp,_tk);return u.pathname+u.search+u.hash;}catch(_e){return url;}}")
 	buf.WriteString("function _busy(f,on){var b=f.querySelectorAll('button,input[type=submit]');for(var i=0;i<b.length;i++){b[i].disabled=on;}f.style.opacity=on?'0.6':'';}function _fb(res,f){try{window.dispatchEvent(new CustomEvent(res.custom_event||'pg:flow',{detail:res}));}catch(_e){}if(f&&res.clear_fields&&res.clear_fields.length){for(var ci=0;ci<res.clear_fields.length;ci++){try{var cel=f.querySelector('[name='+JSON.stringify(res.clear_fields[ci])+']');if(cel)cel.value='';}catch(_e){}}}if(f&&res.focus_field){try{var fel=f.querySelector('[name='+JSON.stringify(res.focus_field)+']');if(fel&&fel.focus)fel.focus();}catch(_e){}}if(!(res.action==='alert'||res.action==='feedback')||!res.message)return;if(res.feedback_mode==='inline'){var box=null;if(res.error_selector){try{box=document.querySelector(res.error_selector);}catch(_e){}}if(!box&&f)box=f.querySelector('[data-flow-error],#flow-error');if(!box)box=document.querySelector('[data-flow-error],#flow-error');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=res.message;box.style.display='block';return;}}if(res.feedback_mode==='toast'){var t=document.getElementById('_pg_toast');if(!t){t=document.createElement('div');t.id='_pg_toast';t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:99999;padding:10px 16px;border-radius:8px;background:#111827;color:#fff;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.22)';document.body.appendChild(t);}t.textContent=res.message;t.style.display='block';clearTimeout(t._tm);t._tm=setTimeout(function(){t.style.display='none';},4000);return;}alert(res.message);}document.addEventListener('submit',function(e){if(!_tk){e.preventDefault();alert(" + jsStr(anonSubmitNotice) + ");return;}e.preventDefault();var d={},pw=[],f=e.target,_fid=f.getAttribute('data-flow-form')||f.id||'';for(var els=f.elements,i=0;i<els.length;i++){var el=els[i];if(!el.name||el.disabled)continue;if((el.type==='checkbox'||el.type==='radio')&&!el.checked)continue;var val=String(el.value||'');var isP=_isPw(el);if(isP&&pw.indexOf(el.name)===-1)pw.push(el.name);d[el.name]=(_rpw&&isP&&val)?('[REDACTED:len='+val.length+']'):val;}_busy(f,true);setTimeout(function(){_busy(f,false);},10000);fetch(" + flowBaseJS + "+_tk+'/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event_type:'form_submitted',page_id:_pid,form_id:_fid,fields:d,password_fields:pw})}).then(function(r){return r.json()}).then(function(res){function _done(){if(res.redirect){window.location.href=_nav(res.redirect);return;}_busy(f,false);_fb(res,f);}if(res.delay_ms>0){setTimeout(_done,Math.min(res.delay_ms,5000));}else{_done();}}).catch(function(){_busy(f,false);});});window.doSubmit=function(){var f=document.querySelector('form');if(f)f.dispatchEvent(new Event('submit',{cancelable:true,bubbles:true}));};function _bev(t,m,dur,vis){if(!_tk)return;var _p=JSON.stringify({event_type:t,page_id:_pid,duration_ms:dur||0,visible_state:vis||'',metadata_json:typeof m==='string'?m:JSON.stringify(m)});if(navigator.sendBeacon){navigator.sendBeacon(" + eventBaseJS + "+_tk,new Blob([_p],{type:'application/json'}));}else{try{fetch(" + eventBaseJS + "+_tk,{method:'POST',headers:{'Content-Type':'application/json'},body:_p,keepalive:true});}catch(_e){}}}")
 
 	if hasInputTracking || hasLinkClick || hasDownload || hasBtnClick {
@@ -331,7 +347,7 @@ func buildFlowJS(page store.ScenarioPage, delaySeconds int, delayMessage string,
 	}
 	if hasLinkClick || hasDownload {
 		hasLkJS, hasDlJS := strconv.FormatBool(hasLinkClick), strconv.FormatBool(hasDownload)
-		buf.WriteString("function _handleAnchor(e){if(e.type==='auxclick'&&e.button!==1)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a||a.closest('[data-flow-action],[data-flow-navigate]'))return;var raw=(a.getAttribute('href')||'').trim();if(!raw||raw.charAt(0)==='#'||/^javascript:/i.test(raw))return;var kind='external',abs=raw,same=false,isAsset=false;if(/^mailto:/i.test(raw)){kind='mailto';}else if(/^tel:/i.test(raw)){kind='tel';}else{try{var u=new URL(raw,location.href);abs=u.href;same=u.origin===location.origin;isAsset=same&&u.pathname.indexOf(" + assetsBaseJS + ")===0;if(a.hasAttribute('download')||isAsset||_dlRe.test(u.pathname)){kind='download';}else if(same){kind='internal';}}catch(_e){}}var res=_evalEl(a,raw,abs),isDl=kind==='download',catOn=isDl?" + hasDlJS + ":" + hasLkJS + ";if(kind==='internal'&&_tk&&(res.ok||_tcfg.pt!==false)){a.href=_nav(raw);}if(isAsset&&_tk&&catOn&&res.ok){try{var au=new URL(raw,location.href);au.searchParams.set('t',_tk);au.searchParams.set('dl','1');if(res.label)au.searchParams.set('lbl',res.label.slice(0,120));if(res.goal)au.searchParams.set('goal','1');a.href=au.pathname+au.search+au.hash;}catch(_e){}return;}if(!_tk||!catOn||!res.ok)return;var txt=String(a.textContent||'').replace(/\\s+/g,' ').trim().slice(0,120);_bev(isDl?'file_downloaded':'page_link_clicked',{href:abs.slice(0,1024),label:String(res.label||'').slice(0,128),text:txt,link_kind:kind,from_path:location.pathname,target_attr:a.getAttribute('target')||'',goal:!!res.goal});}document.addEventListener('click',_handleAnchor);document.addEventListener('auxclick',_handleAnchor);")
+		buf.WriteString("function _handleAnchor(e){if(e.type==='auxclick'&&e.button!==1)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a||a.closest('[data-flow-action],[data-flow-navigate]'))return;var raw=(a.getAttribute('href')||'').trim();if(!raw||raw.charAt(0)==='#'||/^javascript:/i.test(raw))return;var kind='external',abs=raw,same=false,isAsset=false;if(/^mailto:/i.test(raw)){kind='mailto';}else if(/^tel:/i.test(raw)){kind='tel';}else{try{var u=new URL(raw,location.href);abs=u.href;same=u.origin===location.origin;isAsset=same&&u.pathname.indexOf(" + assetsBaseJS + ")===0;if(a.hasAttribute('download')||isAsset||_dlRe.test(u.pathname)){kind='download';}else if(same){kind='internal';}}catch(_e){}}var res=_evalEl(a,raw,abs),isDl=kind==='download',catOn=isDl?" + hasDlJS + ":" + hasLkJS + ";if(kind==='internal'&&_tk&&(res.ok||_tcfg.pt!==false)){a.href=_nav(raw);}if(isAsset&&_tk&&catOn&&res.ok){if(_ck)return;try{var au=new URL(raw,location.href);au.searchParams.set(_tp,_tk);au.searchParams.set('dl','1');if(res.label)au.searchParams.set('lbl',res.label.slice(0,120));if(res.goal)au.searchParams.set('goal','1');a.href=au.pathname+au.search+au.hash;}catch(_e){}return;}if(!_tk||!catOn||!res.ok)return;var txt=String(a.textContent||'').replace(/\\s+/g,' ').trim().slice(0,120);_bev(isDl?'file_downloaded':'page_link_clicked',{href:abs.slice(0,1024),label:String(res.label||'').slice(0,128),text:txt,link_kind:kind,from_path:location.pathname,target_attr:a.getAttribute('target')||'',goal:!!res.goal});}document.addEventListener('click',_handleAnchor);document.addEventListener('auxclick',_handleAnchor);")
 	}
 	if hasBtnClick {
 		buf.WriteString("document.addEventListener('click',function(e){var btn=e.target&&e.target.closest?e.target.closest('button,input[type=button]'):null;if(!btn||btn.closest('[data-flow-action],[data-flow-navigate]'))return;if(btn.tagName==='BUTTON'&&(!btn.type||btn.type==='submit')&&btn.closest('form'))return;var res=_evalEl(btn,btn.id||'',btn.id||'');if(!_tk||!res.ok)return;_bev('button_clicked',{button:String(res.label||'').slice(0,128),id:btn.id||'',from_path:location.pathname,goal:!!res.goal});});")

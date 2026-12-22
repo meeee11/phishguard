@@ -16,7 +16,7 @@ import (
 type CreateEmailTemplateRequest struct {
 	Name           string   `json:"name" mcp:"desc=Template name"`
 	Subject        string   `json:"subject" mcp:"desc=Email subject (supports {{.DisplayName}}, {{.Email}}, {{.OrgName}}, {{.CampaignName}})"`
-	HTMLBody       string   `json:"html_body" mcp:"optional;desc=HTML body; use {{.TrackingBaseURL}}/r/{{.ClickToken}} for links and {{.QRCode}} for QR (do not hand-write {{.TrackingPixel}})"`
+	HTMLBody       string   `json:"html_body" mcp:"optional;desc=HTML body; use {{.ClickURL}} (or {{.ClickURL:<Format>}} for a site-configured entry link format, or {{.TrackingBaseURL}}/r/{{.ClickToken}}) for links and {{.QRCode}} for QR (do not hand-write {{.TrackingPixel}})"`
 	TextBody       string   `json:"text_body" mcp:"optional;desc=Plain-text fallback body (at least one of html_body or text_body is required)"`
 	Notes          string   `json:"notes" mcp:"optional"`
 	Type           string   `json:"type" mcp:"optional"`

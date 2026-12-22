@@ -53,7 +53,8 @@ var (
 	precheckOwners = map[string]string{
 		"smtp": PrecheckOwnerSMTP, "smtp_direct_mx": PrecheckOwnerSMTP,
 		"email_template": PrecheckOwnerTemplates, "attachments": PrecheckOwnerTemplates, "site_prefix_mismatch": PrecheckOwnerTemplates,
-		"site": PrecheckOwnerSites, "site_url": PrecheckOwnerSites, "site_url_reachability": PrecheckOwnerSites,
+		"entry_link": PrecheckOwnerSites,
+		"site":       PrecheckOwnerSites, "site_url": PrecheckOwnerSites, "site_url_reachability": PrecheckOwnerSites,
 		"site_access_window": PrecheckOwnerSites, "site_geoip": PrecheckOwnerSites, "scenario": PrecheckOwnerSites,
 		"qr_reachability": PrecheckOwnerSites, "qr_payload": PrecheckOwnerSites, "tracking": PrecheckOwnerSites,
 		"targets": PrecheckOwnerTargets, "schedule": PrecheckOwnerSchedule,
@@ -245,6 +246,23 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 				add("site_prefix_mismatch", t("precheck.label.site_prefix"), "failed", tf("precheck.site_prefix.legacy_template_blocking", params), true)
 			} else {
 				add("site_prefix_mismatch", t("precheck.label.site_prefix"), "warning", tf("precheck.site_prefix.legacy_template_warning", params), false)
+			}
+		}
+		if tmplLoaded && site.Config.EntryLink.Enabled {
+			texts := []string{tmpl.Subject, tmpl.HTMLBody, tmpl.TextBody}
+			if names := template.ReferencedClickURLFormats(texts); len(names) > 0 {
+				missing := make([]string, 0, len(names))
+				for _, name := range names {
+					if _, ok := site.Config.EntryLink.Formats[name]; !ok {
+						missing = append(missing, name)
+					}
+				}
+				if len(missing) > 0 {
+					add("entry_link", t("precheck.label.entry_link"), "warning", tf("precheck.entry_link.format_missing", msg.Params{"formats": strings.Join(missing, ", ")}), false)
+				}
+			}
+			if templateContainsAny(tmpl, "/r/{{.ClickToken") {
+				add("entry_link", t("precheck.label.entry_link"), "warning", t("precheck.entry_link.legacy_template"), false)
 			}
 		}
 		if until := site.Config.AccessPolicy.ActiveUntil; until > 0 && util.Now().UnixMilli() > until {

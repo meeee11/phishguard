@@ -29,8 +29,7 @@ const (
 	qrModulePixels            = 8
 	qrDisplayPixels           = 160
 	siteBaseCacheTTL          = 5 * time.Second
-	qrTokenBits               = 128
-	qrTokenHexLen             = (qrTokenBits + 7) / 8 * 2
+	entryTokenChars           = 20
 	PreviewSendWindow         = 45 * time.Second
 	previewSMTPTimeout        = 30 * time.Second
 	ManualResendWindow        = 12*time.Minute + 30*time.Second
@@ -327,13 +326,13 @@ func (s *Service) findTrackingTarget(ctx context.Context, siteServiceID string) 
 		return trackingTarget{}
 	}
 	if ss, err := s.store.GetSiteService(ctx, siteServiceID); err == nil && s.siteRunner.IsRunning(ss.ID) {
-		return trackingTargetForSite(ss)
+		return s.trackingTargetWithEntry(ctx, ss)
 	}
 	return trackingTarget{}
 }
 
 func (s *Service) newToken(campaignID, targetID, tokenType, parentID, label string) (store.TrackingToken, string, error) {
-	raw, err := secret.Token(qrTokenBits)
+	raw, err := secret.Code(entryTokenChars)
 	if err != nil {
 		return store.TrackingToken{}, "", fmt.Errorf("生成跟踪令牌失败: %w", err)
 	}

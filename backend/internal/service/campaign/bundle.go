@@ -363,6 +363,7 @@ func (s *Service) ExportCampaignBundle(ctx context.Context, campaignID string) (
 				Fallback:        ss.Config.Fallback,
 				AccessPolicy:    ss.Config.AccessPolicy,
 				CallbackCapture: ss.Config.CallbackCapture,
+				EntryLink:       ss.Config.EntryLink,
 			}
 			for _, m := range ss.Config.Mounts {
 				// Keep portable non-scenario mounts (static_text / redirect); drop scenario ID bindings to foreign scenarios.

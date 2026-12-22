@@ -94,8 +94,9 @@ var builtinResources = []builtinResource{
 - {{.OrgName}} — campaign organization name
 - {{.CampaignName}} — campaign name
 - {{.ClickURL}} — primary tracked click URL (auto-adapts to site custom click prefix; preferred)
+- {{.ClickURL:<Format>}} — a named entry-link format configured on the site (e.g. {{.ClickURL:path}}); the site's "default" format is used by {{.ClickURL}}
 - {{.ClickURL_<Label>}} — labeled tracked click URL (must declare <Label> in comma-separated link_labels)
-- {{.TrackingBaseURL}} / {{.ClickToken}} / {{.ClickToken_<Label>}} — low-level components ({{.TrackingBaseURL}}/r/{{.ClickToken}})
+- {{.TrackingBaseURL}} / {{.ClickToken}} / {{.ClickToken_<Label>}} — low-level components; manual natural links such as {{.TrackingBaseURL}}/sso/login?state={{.ClickToken}} or {{.TrackingBaseURL}}/sso/{{.ClickToken}} also work when the site enables entry links
 - {{.QRCode}} — inline <img src="cid:..." /> tracked QR tag (HTML body only; scans record qr_scanned)
 - {{.QRCodeURL}} — raw cid:... URL for custom <img> styling
 - {{.QRCode_<Label>}} / {{.QRCodeURL_<Label>}} — labeled tracked QR codes (declare <Label> in link_labels)
@@ -103,7 +104,7 @@ var builtinResources = []builtinResource{
 
 ## Hard Rules
 1. NEVER hand-write {{.TrackingPixel}} — the mailer auto-injects the 1x1 open pixel when track_pixel=1.
-2. NEVER hardcode IP/host URLs in email bodies — always use {{.ClickURL}} or {{.TrackingBaseURL}}/r/{{.ClickToken}}.
+2. NEVER hardcode IP/host URLs in email bodies — always use {{.ClickURL}}, a named {{.ClickURL:<Format>}}, or a relative path built from {{.TrackingBaseURL}} and {{.ClickToken}}.
 3. NEVER invent undefined placeholders (e.g. {{.Name}}, {{display_name}}, {{.URL}}) — backend rejects with 422.
 4. Valid template status enum: active | draft | archived (never inactive).
 5. When using {{.QRCode}}, ensure the bound site's public_url is reachable by mobile devices (not 127.0.0.1) and len(public_url) + 36 <= 213 bytes.

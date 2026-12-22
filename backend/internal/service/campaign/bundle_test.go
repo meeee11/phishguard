@@ -114,6 +114,10 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 			RoutePrefixes:   domainsite.RoutePrefixes{Open: "px", Click: "go"},
 			CallbackCapture: domainsite.CallbackCaptureConfig{Enabled: true, Rules: []domainsite.CallbackCaptureRule{{Path: "/cb/oauth", Methods: []string{"GET"}}}},
 			Ingress:         domainsite.IngressConfig{TunnelMode: domainsite.IngressModeNamedTunnel, TunnelAutoStart: true},
+			EntryLink: domainsite.EntryLinkConfig{
+				Enabled: true, SessionMode: domainsite.EntryLinkSessionCookie, URLParam: "state",
+				Formats: map[string]string{"default": "{entry}?state={token}", "path": "/sso/{token}"},
+			},
 		},
 	})
 	if err != nil {
@@ -214,6 +218,10 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	}
 	if !newSite.Config.CallbackCapture.Enabled || len(newSite.Config.CallbackCapture.Rules) != 1 || newSite.FaviconAssetID == "" {
 		t.Fatalf("expected callback capture and favicon restored on imported site: %+v", newSite)
+	}
+	if !newSite.Config.EntryLink.Enabled || newSite.Config.EntryLink.Formats["default"] != "{entry}?state={token}" ||
+		newSite.Config.EntryLink.Formats["path"] != "/sso/{token}" || newSite.Config.EntryLink.SessionMode != domainsite.EntryLinkSessionCookie {
+		t.Fatalf("expected entry_link formats to survive bundle round-trip: %+v", newSite.Config.EntryLink)
 	}
 
 	// Verify imported scenario transitions remapped cleanly to new page IDs

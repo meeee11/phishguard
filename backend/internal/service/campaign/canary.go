@@ -145,7 +145,7 @@ func normalizeCanaryRecipients(in []CanaryRecipientInput) ([]CanaryRecipientInpu
 }
 
 func (s *Service) mintCanaryToken(ctx context.Context, campaignID, canaryTargetID, tokenType, parentID, label string) (string, string, error) {
-	raw, err := secret.Token(qrTokenBits)
+	raw, err := secret.Code(entryTokenChars)
 	if err != nil {
 		return "", "", fmt.Errorf("generate canary token: %w", err)
 	}
@@ -351,7 +351,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 	if err != nil {
 		return res, ErrCanarySiteMissing
 	}
-	trackTarget := trackingTargetForSite(site)
+	trackTarget := s.trackingTargetWithEntry(ctx, site)
 	if trackTarget.base == "" {
 		return res, ErrCanarySiteNotRunning
 	}

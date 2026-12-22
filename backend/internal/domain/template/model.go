@@ -33,8 +33,14 @@ var (
 		"ClickToken", "ClickURL", "TrackingPixel", "TrackingBaseURL", "QRCode", "QRCodeURL",
 	}
 	LabeledVarPrefixes = []string{"ClickToken_", "ClickURL_", "QRCode_", "QRCodeURL_"}
-	placeholderToken   = regexp.MustCompile(`\{\{\s*\.?\s*([A-Za-z0-9_.\-\x{4e00}-\x{9fff}]+)\s*\}\}`)
+	placeholderToken   = regexp.MustCompile(`\{\{\s*\.?\s*([A-Za-z0-9_.\-\x{4e00}-\x{9fff}:]+)\s*\}\}`)
 )
+
+// ClickURLFormatPrefix introduces named entry-link format variables such as
+// {{.ClickURL:path}}. The concrete format list lives in the site config, so
+// template-only validation accepts any non-empty suffix and precheck verifies
+// the referenced names against the linked site.
+const ClickURLFormatPrefix = "ClickURL:"
 
 func SplitLinkLabels(raw string) (out []string) {
 	for _, p := range strings.Split(raw, ",") {
@@ -87,7 +93,11 @@ func UnknownPlaceholders(linkLabels string, texts []string) []string {
 	var unknown []string
 	for _, text := range texts {
 		for _, m := range placeholderToken.FindAllStringSubmatch(text, -1) {
-			if name := m[1]; !known[name] {
+			name := m[1]
+			if strings.HasPrefix(name, ClickURLFormatPrefix) && len(name) > len(ClickURLFormatPrefix) {
+				continue
+			}
+			if !known[name] {
 				known[name] = true
 				unknown = append(unknown, name)
 			}
@@ -95,4 +105,23 @@ func UnknownPlaceholders(linkLabels string, texts []string) []string {
 	}
 	slices.Sort(unknown)
 	return unknown
+}
+
+// ReferencedClickURLFormats returns the distinct named formats referenced by
+// {{.ClickURL:<name>}} placeholders in the supplied template texts.
+func ReferencedClickURLFormats(texts []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, text := range texts {
+		for _, m := range placeholderToken.FindAllStringSubmatch(text, -1) {
+			name := strings.TrimPrefix(m[1], ClickURLFormatPrefix)
+			if name == m[1] || name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

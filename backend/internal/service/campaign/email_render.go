@@ -1,6 +1,7 @@
 package campaign
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"net"
@@ -218,12 +219,18 @@ func renderEmailContent(
 	put("CampaignName", campaign.Name, true, true)
 	put("OpenToken", openRaw, false, false)
 	put("ClickToken", clickRaw, false, false)
-	put("ClickURL", clickURLForToken(target.base, target.prefixes, clickRaw), true, true)
+	put("ClickURL", entryLinkURLForToken(target, clickRaw), true, true)
+	for name, tpl := range target.entryFormats {
+		if name == "" || tpl == "" {
+			continue
+		}
+		put("ClickURL:"+name, target.base+domainsite.RenderEntryLinkFormat(tpl, target.entryPath, clickRaw), true, true)
+	}
 	put("TrackingBaseURL", target.base, true, false)
 	for _, spec := range ct.linkSpecs {
 		lraw := labelRawFor(spec.label)
 		put(spec.tokenKey, lraw, false, false)
-		put(spec.urlKey, clickURLForToken(target.base, target.prefixes, lraw), true, true)
+		put(spec.urlKey, entryLinkURLForToken(target, lraw), true, true)
 	}
 
 	openURL, pixelVar := "", ""
@@ -300,8 +307,10 @@ func assignLinkVarKeys(labels []string) map[string]string {
 }
 
 type trackingTarget struct {
-	base     string
-	prefixes domainsite.RoutePrefixes
+	base         string
+	prefixes     domainsite.RoutePrefixes
+	entryPath    string
+	entryFormats map[string]string
 }
 
 func trackingBaseURL(site store.SiteService) string {
@@ -328,6 +337,55 @@ func trackingTargetForSite(site store.SiteService) trackingTarget {
 	return trackingTarget{base: trackingBaseURL(site), prefixes: site.Config.EffectivePrefixes()}
 }
 
+type entryLinkScenarioStore interface {
+	GetScenario(ctx context.Context, id string) (store.Scenario, error)
+	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
+}
+
+// trackingTargetWithEntry adds the site's configured entry-link formats to a
+// send-time tracking target. When entry links are disabled (or the scenario
+// entry page cannot be resolved) the legacy /{prefix}/{token} shape is kept.
+func (s *Service) trackingTargetWithEntry(ctx context.Context, site store.SiteService) trackingTarget {
+	target := trackingTargetForSite(site)
+	el := site.Config.EntryLink
+	if !el.Enabled || len(el.Formats) == 0 || strings.TrimSpace(site.ScenarioID) == "" {
+		return target
+	}
+	scStore, ok := s.store.(entryLinkScenarioStore)
+	if !ok {
+		return target
+	}
+	sc, err := scStore.GetScenario(ctx, site.ScenarioID)
+	if err != nil || strings.TrimSpace(sc.EntryPageID) == "" {
+		return target
+	}
+	page, err := scStore.GetScenarioPage(ctx, sc.EntryPageID)
+	if err != nil || strings.TrimSpace(page.Path) == "" {
+		return target
+	}
+	formats := make(map[string]string, len(el.Formats))
+	for name, tpl := range el.Formats {
+		if domainsite.ValidateEntryLinkFormat(tpl) == nil {
+			formats[name] = tpl
+		}
+	}
+	if len(formats) == 0 {
+		return target
+	}
+	target.entryPath = "/" + strings.Trim(page.Path, "/")
+	target.entryFormats = formats
+	return target
+}
+
+func entryLinkURLForToken(target trackingTarget, token string) string {
+	if target.entryPath != "" && len(target.entryFormats) > 0 {
+		if tpl := target.entryFormats["default"]; tpl != "" {
+			return target.base + domainsite.RenderEntryLinkFormat(tpl, target.entryPath, token)
+		}
+	}
+	return clickURLForToken(target.base, target.prefixes, token)
+}
+
 func tokenURL(base, prefix, fallback, token string) string {
 	return base + "/" + defaultString(prefix, fallback) + "/" + token
 }
@@ -341,5 +399,5 @@ func qrURLForToken(base string, p domainsite.RoutePrefixes, token string) string
 	return tokenURL(base, p.QR, domainsite.DefaultPrefixQR, token)
 }
 func qrPayloadBytes(base string, p domainsite.RoutePrefixes) int {
-	return len(qrURLForToken(base, p, "")) + qrTokenHexLen
+	return len(qrURLForToken(base, p, "")) + entryTokenChars
 }

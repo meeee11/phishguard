@@ -112,6 +112,12 @@ func compileSiteConfig(cfg domainsite.Config) *compiledSiteConfig {
 	cp.ResponseHeaders, cp.Mounts = slices.Clone(cfg.ResponseHeaders), slices.Clone(cfg.Mounts)
 	cp.CallbackCapture.Rules = slices.Clone(cfg.CallbackCapture.Rules)
 	cp.CallbackCapture.RedactKeys = slices.Clone(cfg.CallbackCapture.RedactKeys)
+	if len(cfg.EntryLink.Formats) > 0 {
+		cp.EntryLink.Formats = make(map[string]string, len(cfg.EntryLink.Formats))
+		for name, tpl := range cfg.EntryLink.Formats {
+			cp.EntryLink.Formats[name] = tpl
+		}
+	}
 	cp.Normalize()
 	if cp.IsDefault() {
 		return nil
@@ -686,8 +692,8 @@ func (sr *Runner) loadScenario(ctx context.Context, scenarioID string) (store.Sc
 	return sr.store.GetScenario(ctx, scenarioID)
 }
 
-func redirectWithToken(w http.ResponseWriter, r *http.Request, mountPrefix, target string, tracked bool) {
-	http.Redirect(w, r, withRequestAccessToken(r, applyMountPrefix(mountPrefix, target), tracked), http.StatusFound)
+func redirectWithToken(w http.ResponseWriter, r *http.Request, mountPrefix, target string, tracked bool, cfg *compiledSiteConfig) {
+	http.Redirect(w, r, withRequestAccessToken(r, applyMountPrefix(mountPrefix, target), tracked, cfg.entryURLParam()), http.StatusFound)
 }
 
 func (sr *Runner) serveFallbackAndLog(w http.ResponseWriter, r *http.Request, id string, cfg *compiledSiteConfig, start time.Time) {
@@ -740,6 +746,9 @@ func (sr *Runner) siteDispatchHandler(id, primaryScenarioID string, cfg *compile
 }
 
 func (sr *Runner) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, id, scenarioID, path, mountPrefix string, cfg *compiledSiteConfig, start time.Time) {
+	if sr.tryEntryLink(w, r, id, scenarioID, mountPrefix, cfg, start) {
+		return
+	}
 	if path == "" {
 		if !servePageMethod(w, r) {
 			return
@@ -747,7 +756,7 @@ func (sr *Runner) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, i
 		if scenario, serr := sr.loadScenario(r.Context(), scenarioID); serr == nil && sr.flowEngine != nil {
 			if entryPage, eerr := sr.flowEngine.RuntimeFindEntryPage(r.Context(), scenario); eerr == nil {
 				if tok, tracked, preview, allowed := sr.checkPageAccess(w, r, id, entryPage.RequireToken, cfg, start); allowed {
-					redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), tracked)
+					redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), tracked, cfg)
 					sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusFound, 0, start, nil)
 				}
 				return
@@ -850,7 +859,7 @@ func (sr *Runner) serveScenarioPageWithOpts(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	tok, tracked, preview, allowed := sr.checkPageAccess(w, r, id, page.RequireToken, cfg, start)
-	if !allowed || sr.serveSpecialPage(w, r, id, page, tok, tracked, preview, start) {
+	if !allowed || sr.serveSpecialPage(w, r, id, page, tok, tracked, preview, cfg, start) {
 		return
 	}
 	siteBehavRaw := sr.cachedSiteTrackBehaviors(r.Context(), id)
@@ -874,7 +883,7 @@ func (sr *Runner) serveScenarioPageWithOpts(w http.ResponseWriter, r *http.Reque
 	writeHTMLResp(w, r, content)
 }
 
-func (sr *Runner) serveSpecialPage(w http.ResponseWriter, r *http.Request, id string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, start time.Time) bool {
+func (sr *Runner) serveSpecialPage(w http.ResponseWriter, r *http.Request, id string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, cfg *compiledSiteConfig, start time.Time) bool {
 	if page.PageType != "redirect" && page.PageType != "external" && page.PageType != "proxy" {
 		return false
 	}
@@ -911,7 +920,7 @@ func (sr *Runner) serveSpecialPage(w http.ResponseWriter, r *http.Request, id st
 			sr.pageConfigError(w, r, id, page, tok, tracked, start, "proxy", "目标地址为空")
 			return true
 		}
-		rp, err := sr.proxyForURL(pcfg.TargetURL)
+		rp, err := sr.proxyForURL(pcfg.TargetURL, cfg.entryURLParam())
 		if err != nil {
 			logutil.Warnf("sitehost: proxy page %s target %q rejected: %v", page.Path, pcfg.TargetURL, err)
 			sr.pageConfigError(w, r, id, page, tok, tracked, start, "proxy", "目标地址不被允许")
@@ -936,7 +945,12 @@ func redactTokenForLog(raw string) string {
 }
 
 func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scenario store.Scenario, page store.ScenarioPage, tok store.TrackingToken, behaviors domaintracking.Behaviors, mountPrefix string, cfg *compiledSiteConfig) (string, bool) {
-	raw := fastQueryParam(r.URL.RawQuery, "t")
+	raw := pageSessionTokenFromRequest(r, cfg)
+	if cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie && raw != "" {
+		if c, err := r.Cookie(pageSessionCookieName); err != nil || c.Value == "" {
+			setPageSessionCookie(w, r, raw)
+		}
+	}
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
 	session, serr := sr.flowEngine.GetSession(bgCtx, raw)
@@ -944,7 +958,7 @@ func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 		switch {
 		case errors.Is(serr, flowengine.ErrSessionInactive):
 			if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" && completion != strings.Trim(page.Path, "/") {
-				redirectWithToken(w, r, mountPrefix, "/"+completion, true)
+				redirectWithToken(w, r, mountPrefix, "/"+completion, true, cfg)
 				return "", true
 			}
 		case errors.Is(serr, store.ErrNotFound):
@@ -962,7 +976,7 @@ func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 					_, _ = sr.store.UpdateFlowSession(bgCtx, newSess)
 					sr.flowEngine.Cache.Set(newSess.PageTokenHash, &newSess)
 					if page.ID != entryPage.ID {
-						redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), true)
+						redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), true, cfg)
 						return "", true
 					}
 				}
@@ -985,14 +999,17 @@ func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	renderOpts.Meta = requestSubmitMeta(r)
 	renderOpts.RedactPasswords = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
 	renderOpts.RedactPasswordsResolved = true
+	renderOpts.PageToken = raw
+	renderOpts.CookieSession = cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie
+	renderOpts.TokenParam = cfg.entryURLParam()
 	rendered, rerr := sr.flowEngine.RenderPage(bgCtx, i18n.RequestLang(r), session, page, behaviors, renderOpts)
 	if rerr != nil {
 		var accessErr *flowengine.AccessDeniedError
 		var redirectErr *flowengine.RedirectRequiredError
 		if errors.As(rerr, &accessErr) {
-			redirectWithToken(w, r, mountPrefix, accessErr.RedirectPath, true)
+			redirectWithToken(w, r, mountPrefix, accessErr.RedirectPath, true, cfg)
 		} else if errors.As(rerr, &redirectErr) {
-			redirectWithToken(w, r, mountPrefix, redirectErr.URL, true)
+			redirectWithToken(w, r, mountPrefix, redirectErr.URL, true, cfg)
 		} else {
 			logutil.Errorf("flow: render page=%s token=%s: %v", page.Path, redactTokenForLog(raw), rerr)
 			http.Error(w, "page unavailable", http.StatusInternalServerError)
@@ -1088,11 +1105,12 @@ func (sr *Runner) pageConfigError(w http.ResponseWriter, r *http.Request, siteID
 		html.EscapeString(page.Title), html.EscapeString(kind), html.EscapeString(reason))
 }
 
-func (sr *Runner) proxyForURL(rawURL string) (*httputil.ReverseProxy, error) {
+func (sr *Runner) proxyForURL(rawURL, entryParam string) (*httputil.ReverseProxy, error) {
 	key := strings.TrimSpace(rawURL)
 	if u, err := url.Parse(key); err == nil {
 		key = u.String()
 	}
+	key += "\x00" + entryParam
 	sr.proxyMu.Lock()
 	if rp, ok := sr.proxyCache[key]; ok {
 		sr.proxyMu.Unlock()
@@ -1105,7 +1123,7 @@ func (sr *Runner) proxyForURL(rawURL string) (*httputil.ReverseProxy, error) {
 	}
 	sr.proxyMu.Lock()
 	defer sr.proxyMu.Unlock()
-	if rp, ok := sr.proxyCache[target.String()]; ok {
+	if rp, ok := sr.proxyCache[target.String()+"\x00"+entryParam]; ok {
 		return rp, nil
 	}
 	rp := &httputil.ReverseProxy{
@@ -1113,9 +1131,12 @@ func (sr *Runner) proxyForURL(rawURL string) (*httputil.ReverseProxy, error) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = target.Host
-			if q := pr.Out.URL.Query(); q.Has("t") || q.Has("preview") {
+			if q := pr.Out.URL.Query(); q.Has("t") || q.Has("preview") || (entryParam != "" && q.Has(entryParam)) {
 				q.Del("t")
 				q.Del("preview")
+				if entryParam != "" {
+					q.Del(entryParam)
+				}
 				pr.Out.URL.RawQuery = q.Encode()
 			}
 			if ref := pr.Out.Header.Get("Referer"); ref != "" {
@@ -1194,7 +1215,11 @@ func sanitizeSetCookie(line string, victimTLS bool) string {
 }
 
 func (sr *Runner) pageTokenForRequest(r *http.Request, id string) (store.TrackingToken, bool) {
-	raw := fastQueryParam(r.URL.RawQuery, "t")
+	var cfg *compiledSiteConfig
+	if ent, ok := sr.cachedSiteMeta(r.Context(), id); ok {
+		cfg = ent.compiledCfg
+	}
+	raw := pageSessionTokenFromRequest(r, cfg)
 	if raw == "" {
 		return store.TrackingToken{}, false
 	}
@@ -1243,7 +1268,7 @@ func isProxyMethod(method string) bool {
 	return false
 }
 
-func withRequestAccessToken(r *http.Request, target string, tracked bool) string {
+func withRequestAccessToken(r *http.Request, target string, tracked bool, urlParam string) string {
 	if strings.Contains(target, "\\") || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
 		return target
 	}
@@ -1252,7 +1277,13 @@ func withRequestAccessToken(r *http.Request, target string, tracked bool) string
 		return target
 	}
 	param := pick(tracked, "t", "preview")
-	if raw := r.URL.Query().Get(param); raw != "" {
+	raw := r.URL.Query().Get(param)
+	if tracked && raw == "" && urlParam != "" && urlParam != "t" {
+		if v := r.URL.Query().Get(urlParam); v != "" {
+			raw, param = v, urlParam
+		}
+	}
+	if raw != "" {
 		q := u.Query()
 		q.Set(param, raw)
 		u.RawQuery = q.Encode()

@@ -57,9 +57,9 @@ func pageLoadChainFromCtx(ctx context.Context) []string {
 var (
 	ErrSessionInactive      = errors.New("flow session is not active")
 	errPageLoadCycleBlocked = errors.New("page_load cycle blocked")
-	unfilledVarMarker     = regexp.MustCompile(`\{\{\.[A-Za-z0-9_.]+\}\}`)
-	emptyTransitionBundle = &compiledTransitionBundle{}
-	osRules               = []uaRule{
+	unfilledVarMarker       = regexp.MustCompile(`\{\{\.[A-Za-z0-9_.]+\}\}`)
+	emptyTransitionBundle   = &compiledTransitionBundle{}
+	osRules                 = []uaRule{
 		{"ios", []string{"iphone", "ipad", "ipod"}}, {"android", []string{"android"}},
 		{"windows", []string{"windows"}}, {"macos", []string{"mac os x", "macintosh"}},
 		{"linux", []string{"linux"}},
@@ -906,6 +906,7 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
+			PageToken: renderOpts.PageToken, CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
 		})
 
 		if domaintracking.IsCanaryTargetID(session.TargetID) {
@@ -1069,7 +1070,14 @@ func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string
 }
 
 func finalizePageHTML(sc store.Scenario, page store.ScenarioPage, content string, opts scriptOptions) string {
-	return insertBeforeBodyEnd(assemblePageHTML(sc, page, content), cachedFlowJS(page, opts), true)
+	sdk := cachedFlowJS(page, opts)
+	if opts.PageToken != "" {
+		// Per-session bootstrap stays outside the cached SDK so the SDK cache key
+		// never contains a bearer token. The token is sourced by JS from here
+		// rather than from the address bar.
+		sdk = "<script>window.__pgt=" + jsStr(opts.PageToken) + ";</script>" + sdk
+	}
+	return insertBeforeBodyEnd(assemblePageHTML(sc, page, content), sdk, true)
 }
 
 func (e *FlowEngine) persistPageLoadChain(ctx context.Context, session *store.FlowSession, chain []string, op string) {

@@ -1,6 +1,7 @@
 package campaign
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -114,4 +115,87 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 			t.Fatalf("expected exactly 1 tracking pixel, got %d in %s", got, p.htmlBody)
 		}
 	})
+}
+
+func TestRenderEmailContentEntryLinkFormats(t *testing.T) {
+	target := trackingTarget{
+		base:      "https://portal.example.com",
+		prefixes:  (domainsite.Config{}).EffectivePrefixes(),
+		entryPath: "/sso/login",
+		entryFormats: map[string]string{
+			"default": "{entry}?state={token}",
+			"path":    "/sso/{token}",
+			"invite":  "/invite?code={token}&from=mail",
+		},
+	}
+	tmpl := store.EmailTemplate{
+		Subject:    "Notice",
+		HTMLBody:   `<a href="{{.ClickURL}}">a</a><a href="{{.ClickURL:path}}">b</a><a href="{{.ClickURL:invite}}">c</a><a href="{{.TrackingBaseURL}}/sso/manual?code={{.ClickToken}}">d</a><a href="{{.ClickURL_btn}}">e</a>`,
+		LinkLabels: "btn",
+	}
+	camp := store.Campaign{Name: "Q4", OrgName: "Acme"}
+	ct := compileEmailTemplate(tmpl)
+	p, err := renderEmailContent(camp, tmpl, ct, false, "notice@acme.example", "alice@acme.example", "Alice", target,
+		"openraw123", "K7mQ2xR9pL4vT8nW", func(string) string { return "BtnTok9xYz12345678" }, func(_, _ string) string { return "" })
+	if err != nil {
+		t.Fatalf("renderEmailContent: %v", err)
+	}
+	for _, want := range []string{
+		`href="https://portal.example.com/sso/login?state=K7mQ2xR9pL4vT8nW"`,
+		`href="https://portal.example.com/sso/K7mQ2xR9pL4vT8nW"`,
+		`href="https://portal.example.com/invite?code=K7mQ2xR9pL4vT8nW&amp;from=mail"`,
+		`href="https://portal.example.com/sso/manual?code=K7mQ2xR9pL4vT8nW"`,
+		`href="https://portal.example.com/sso/login?state=BtnTok9xYz12345678"`,
+	} {
+		if !strings.Contains(p.htmlBody, want) {
+			t.Errorf("rendered HTML missing %s\n%s", want, p.htmlBody)
+		}
+	}
+
+	// Without configured formats the legacy /r/{token} URL is unchanged.
+	legacy := target
+	legacy.entryPath, legacy.entryFormats = "", nil
+	p2, err := renderEmailContent(camp, tmpl, compileEmailTemplate(store.EmailTemplate{HTMLBody: `<a href="{{.ClickURL}}">x</a>`}), false, "", "u@acme.example", "U", legacy,
+		"o", "click1", func(string) string { return "" }, func(_, _ string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p2.htmlBody, `href="https://portal.example.com/r/click1"`) {
+		t.Fatalf("legacy ClickURL not preserved: %s", p2.htmlBody)
+	}
+}
+
+func TestTrackingTargetWithEntryResolvesScenarioEntryPage(t *testing.T) {
+	ctx := context.Background()
+	st := openCampaignTestStore(t)
+	sc, _ := st.CreateScenario(ctx, store.Scenario{Name: "flow", AccessPolicy: "open"})
+	pg, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
+		ScenarioID: sc.ID, Path: "sso/login", Title: "Login", PageType: "static", HTMLContent: "<p>x</p>",
+	})
+	sc.EntryPageID = pg.ID
+	_, _ = st.UpdateScenario(ctx, sc)
+	site, err := st.CreateSiteService(ctx, store.SiteService{
+		Name: "site", BindAddr: "127.0.0.1", Port: 18080, PublicURL: "https://portal.example.com", ScenarioID: sc.ID,
+		Config: domainsite.Config{EntryLink: domainsite.EntryLinkConfig{
+			Enabled: true, SessionMode: domainsite.EntryLinkSessionCookie, URLParam: "state",
+			Formats: map[string]string{"default": "{entry}?state={token}", "path": "/sso/{token}"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("create site: %v", err)
+	}
+	svc := New(st, fakeSiteRunner{runningID: site.ID}, nil, nil)
+	target := svc.trackingTargetWithEntry(ctx, site)
+	if target.entryPath != "/sso/login" || len(target.entryFormats) != 2 {
+		t.Fatalf("entry link target = path %q formats %v", target.entryPath, target.entryFormats)
+	}
+	// Disabling entry links must return to the legacy target shape.
+	site.Config.EntryLink = domainsite.EntryLinkConfig{}
+	updated, err := st.UpdateSiteService(ctx, site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tp := svc.trackingTargetWithEntry(ctx, updated); tp.entryPath != "" || len(tp.entryFormats) != 0 {
+		t.Fatalf("disabled entry link still produced entry target: %+v", tp)
+	}
 }
