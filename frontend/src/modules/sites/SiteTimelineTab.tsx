@@ -42,7 +42,7 @@ function summarizeTimelineMetadata(raw?: string): string {
 const timelineRowKey = (r: { created_at?: string | number | null; source?: string; event_type?: string; method?: string; status?: number; path?: string; ip?: string; email?: string; detail?: string; metadata_json?: string }) =>
   `${String(r.created_at ?? '')}|${r.source ?? ''}|${r.event_type ?? ''}|${r.method ?? ''}|${String(r.status ?? '')}|${r.path ?? ''}|${r.ip ?? ''}|${r.email ?? ''}|${r.detail ?? ''}|${r.metadata_json ?? ''}`;
 
-export function SiteTimelineTab({ siteId }: { siteId: string }) {
+export function SiteTimelineTab({ siteId, onTotalChange }: { siteId: string; onTotalChange?: (total: number) => void }) {
   const { t } = useT();
   const [logMode, setLogMode] = useState<'timeline' | 'raw'>('timeline');
   const [tlPage, setTlPage] = useState(1);
@@ -72,6 +72,11 @@ export function SiteTimelineTab({ siteId }: { siteId: string }) {
     queryFn: () => getSiteTimeline(siteId, { page: tlPage, pageSize: tlPageSize, target: tlTarget, event: tlEvent, excludeBehaviors }),
     enabled: Boolean(siteId) && logMode === 'timeline', placeholderData: prev => prev,
   });
+  useEffect(() => {
+    if (!tlTarget && !tlEvent && timelineQuery.data !== undefined) {
+      onTotalChange?.(timelineQuery.data.total);
+    }
+  }, [tlTarget, tlEvent, timelineQuery.data, onTotalChange]);
   const rawLogsQuery = useQuery({
     queryKey: queryKeys.sites.visitLogs(siteId, rawPage, rawPageSize, debouncedRawSearch, rawStatus, rawMethod),
     queryFn: () => listSiteVisitLogs(siteId, rawPage, rawPageSize, { q: debouncedRawSearch, status: rawStatus, method: rawMethod }),
@@ -185,7 +190,7 @@ export function SiteTimelineTab({ siteId }: { siteId: string }) {
               <>
                 <SearchInput value={rawSearch} onChange={v => { setRawSearch(v); setRawPage(1); }} placeholder={t('sites.searchPlaceholder')} className="w-48" />
                 <Select size="sm" ariaLabel={t('sites.visitLogs.statusAll')} value={rawStatus} onValueChange={v => { setRawStatus(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.statusAll')} className="w-32" options={['2xx', '3xx', '4xx', '5xx'].map(v => ({ value: v, label: v }))} />
-                <Select size="sm" ariaLabel={t('sites.visitLogs.methodAll')} value={rawMethod} onValueChange={v => { setRawMethod(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.methodAll')} className="w-28" options={['GET', 'POST', 'HEAD'].map(v => ({ value: v, label: v }))} />
+                <Select size="sm" ariaLabel={t('sites.visitLogs.methodAll')} value={rawMethod} onValueChange={v => { setRawMethod(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.methodAll')} className="w-28" options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(v => ({ value: v, label: v }))} />
               </>
             )}
           </div>

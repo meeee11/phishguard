@@ -21,6 +21,7 @@ import (
 	"fishtool/internal/logutil"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
@@ -85,6 +86,7 @@ func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
 	outcome, err := h.svc.ManualResend(r.Context(), cid, r.PathValue("targetId"))
 	if failLookup(w, r, err, "campaign.not_found", "campaign.query_failed",
 		errMap{campaignservice.ErrCampaignEnded, apperr.ErrPrecondition, "campaign.finished_cannot_resend"},
+		errMap{campaignservice.ErrTargetPending, apperr.ErrPrecondition, "campaign.target_pending_cannot_resend"},
 		errMap{campaignservice.ErrTargetBusy, apperr.ErrConflict, "campaign.target_busy"},
 		errMap{campaignservice.ErrTargetNotFound, apperr.ErrNotFound, "campaign.target_not_found"}) {
 		return
@@ -240,6 +242,8 @@ func (h *Handler) HandleArchiveDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.auditLog(r, "campaign_archive_downloaded", id, fmt.Sprintf(`{"archive_size":%d}`, size))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", response.AttachmentFilename(name))
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
@@ -324,34 +328,30 @@ func (h *Handler) LinkStatuses(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ExportLinks(w http.ResponseWriter, r *http.Request) {
 	withExport(w, r, func() {
 		cid, ctx, search := r.PathValue("id"), r.Context(), strings.TrimSpace(r.URL.Query().Get("q"))
-		// Fetch page 1 before writing CSV headers so initial DB errors still return HTTP 500,
-		// then stream remaining pages in O(1) memory.
-		firstBatch, total, err := h.store.GetTargetLinkStatuses(ctx, cid, search, 1, shared.ExportPageSize)
-		if failInt(w, r, "links export failed", err) {
-			return
-		}
 		headers := []string{i18n.T(ctx, "export.col_email"), i18n.T(ctx, "export.col_display_name"), i18n.T(ctx, "export.col_status"), "active_links", "revoked_links", i18n.T(ctx, "export.col_time"), "url"}
-		response.ExportCSV(w, fmt.Sprintf("distribution_links_%s.csv", time.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
-			emit := func(st []store.TargetLinkStatus) {
-				for _, row := range h.decorateLinkStatuses(ctx, cid, st, false) {
-					write(row.Email, row.DisplayName, row.SendStatus, strconv.Itoa(row.ActiveLinks), strconv.Itoa(row.RevokedLinks), response.CSVTime(row.LastTokenAt), row.URL)
-				}
-			}
-			emit(firstBatch)
-			fetched := len(firstBatch)
-			for page := 2; fetched < total && len(firstBatch) > 0; page++ {
-				batch, _, berr := h.store.GetTargetLinkStatuses(ctx, cid, search, page, shared.ExportPageSize)
-				if berr != nil {
-					return berr
-				}
-				if len(batch) == 0 {
-					break
-				}
-				emit(batch)
-				fetched += len(batch)
-			}
-			return nil
+		var (
+			exported  int
+			exportErr error
+		)
+		response.ExportCSV(w, fmt.Sprintf("distribution_links_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
+			exportErr = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
+				return shared.ForEachPage(
+					func(page int) ([]store.TargetLinkStatus, int, error) {
+						return h.store.GetTargetLinkStatuses(snapCtx, cid, search, page, shared.ExportPageSize)
+					},
+					func(batch []store.TargetLinkStatus) error {
+						for _, row := range h.decorateLinkStatuses(snapCtx, cid, batch, false) {
+							write(row.Email, row.DisplayName, row.SendStatus, strconv.Itoa(row.ActiveLinks), strconv.Itoa(row.RevokedLinks), response.CSVTime(row.LastTokenAt), row.URL)
+							exported++
+						}
+						return nil
+					})
+			})
+			return exportErr
 		})
+		if exportErr == nil {
+			h.auditLog(r, "campaign_links_exported", cid, fmt.Sprintf(`{"count":%d,"q":%q}`, exported, search))
+		}
 	})
 }
 
@@ -388,6 +388,8 @@ func (h *Handler) AttachmentDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	att := atts[0]
 	h.auditLog(r, "campaign_attachment_downloaded", cid, fmt.Sprintf(`{"target":%q,"email":%q,"payload_id":%q,"output":%q}`, tid, att.Email, att.PayloadID, att.Filename))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", cmp.Or(att.ContentType, "application/octet-stream"))
 	w.Header().Set("Content-Disposition", response.AttachmentFilename(att.Filename))
 	w.Header().Set("Content-Length", strconv.Itoa(len(att.Data)))
@@ -418,6 +420,8 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 		)
 		count, err := h.svc.StreamTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent, func(att campaignservice.TargetAttachment) error {
 			if !headersSent {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.Header().Set("Content-Type", "application/zip")
 				w.Header().Set("Content-Disposition", response.AttachmentFilename("campaign-attachments-"+cid+".zip"))
 				w.WriteHeader(http.StatusOK)
@@ -443,9 +447,6 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		})
-		if zw != nil {
-			_ = zw.Close()
-		}
 		if err != nil {
 			if !headersSent {
 				fail(w, r, err)
@@ -453,10 +454,22 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 			}
 			if !writeFailed {
 				logutil.Errorf("attachment export build failed mid-stream campaign=%s written=%d: %v", cid, count, err)
+				if zw != nil {
+					if sentinel, serr := zw.Create("_EXPORT_ERROR.txt"); serr == nil {
+						_, _ = io.WriteString(sentinel, fmt.Sprintf("Export aborted after %d attachment(s). This archive is INCOMPLETE; check server logs and retry.\n", count))
+					}
+					_ = zw.Close()
+				}
 			} else {
 				logutil.Errorf("attachment export zip write failed campaign=%s written=%d: %v", cid, count, err)
 			}
 			return
+		}
+		if zw != nil {
+			if cerr := zw.Close(); cerr != nil {
+				logutil.Errorf("attachment export close zip failed campaign=%s written=%d: %v", cid, count, cerr)
+				return
+			}
 		}
 		if req.MarkSent {
 			h.InvalidateWarRoom(cid)

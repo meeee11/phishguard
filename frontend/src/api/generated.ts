@@ -1545,6 +1545,13 @@ export interface SiteCallbackCaptureConfig {
   rules?: SiteCallbackCaptureRule[];
 }
 
+export interface SiteEntryLinkConfig {
+  enabled?: boolean;
+  session_mode?: string;
+  url_param?: string;
+  formats?: Record<string, string>;
+}
+
 export interface SiteConfig {
   route_prefixes?: SiteRoutePrefixes;
   response_headers?: SiteHeaderKV[];
@@ -1553,7 +1560,7 @@ export interface SiteConfig {
   mounts?: SiteRouteMount[];
   ingress?: SiteIngressConfig;
   callback_capture?: SiteCallbackCaptureConfig;
-  entry_link?: { enabled?: boolean; session_mode?: string; url_param?: string; formats?: Record<string, string> };
+  entry_link?: SiteEntryLinkConfig;
 }
 
 export interface VhostPortsConfig {
@@ -1780,6 +1787,9 @@ export interface SMTPAccountResponse {
   warmup_start_cap: number;
   warmup_daily_step: number;
   warmup_started_at: MillisTime;
+  min_interval_sec: number;
+  daily_cap: number;
+  hourly_cap: number;
   effective_daily_cap: number;
   sent_count: number;
   failed_count: number;
@@ -1814,6 +1824,9 @@ export interface CreateSMTPAccountRequest {
   warmup_enabled?: boolean;
   warmup_start_cap?: number;
   warmup_daily_step?: number;
+  min_interval_sec?: number;
+  daily_cap?: number;
+  hourly_cap?: number;
 }
 
 export interface UpdateSMTPAccountRequest {
@@ -1839,6 +1852,9 @@ export interface UpdateSMTPAccountRequest {
   warmup_start_cap?: number;
   warmup_daily_step?: number;
   reset_warmup?: boolean;
+  min_interval_sec?: number;
+  daily_cap?: number;
+  hourly_cap?: number;
 }
 
 export interface TestSMTPConnectionRequest {
@@ -1851,6 +1867,8 @@ export interface SmtpPoolMember {
   priority: number;
   weight: number;
   daily_cap: number;
+  hourly_cap: number;
+  min_interval_sec: number;
   account_name?: string;
   from_address?: string;
 }
@@ -1878,6 +1896,8 @@ export interface SmtpPoolMemberRequest {
   priority: number;
   weight: number;
   daily_cap: number;
+  hourly_cap: number;
+  min_interval_sec: number;
 }
 
 export interface SmtpPoolRouteRequest {

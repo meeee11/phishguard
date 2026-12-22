@@ -36,6 +36,7 @@
   "export.col_resource_id": "Resource ID",
   "export.col_resource_type": "Resource type",
   "export.col_runs": "Runs",
+  "export.col_scanner_suspected": "Scanner suspected",
   "export.col_status": "Status",
   "export.col_status_code": "Status code",
   "export.col_submission_details": "Submission details (time and submitted data)",

@@ -85,10 +85,10 @@ func (s *Store) ListCampaigns(ctx context.Context, search string, status string,
 	sortByTC := strings.Contains(orderBy, "tc.n")
 	tcExpr, tcJoin := `0`, ``
 	if sortByTC {
-		tcExpr, tcJoin = `COALESCE(tc.n, 0)`, ` LEFT JOIN (SELECT campaign_id, COUNT(*) AS n FROM campaign_targets WHERE status != 'removed' GROUP BY campaign_id) tc ON tc.campaign_id = c.id`
+		tcExpr, tcJoin = `COALESCE(tc.n, 0)`, ` LEFT JOIN (SELECT campaign_id, COUNT(*) AS n FROM campaign_targets WHERE status = 'active' GROUP BY campaign_id) tc ON tc.campaign_id = c.id`
 	}
 	list, total, err := listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaigns c`+where,
-		campaignSelectSQL(tcExpr, `''`, tcJoin)+where+` ORDER BY `+orderBy, w.args, page, pageSize, scanCampaign)
+		campaignSelectSQL(tcExpr, `c.archive_summary`, tcJoin)+where+` ORDER BY `+orderBy, w.args, page, pageSize, scanCampaign)
 	if err != nil {
 		return nil, 0, wrapErr("list campaigns", err)
 	}
@@ -103,13 +103,47 @@ func (s *Store) ListCampaigns(ctx context.Context, search string, status string,
 	return list, total, nil
 }
 
+// ListRecentCampaigns returns recent active (non-archived) campaigns with target counts
+// but without attaching funnel summaries, for callers (like Dashboard Summary) that
+// compute funnel metrics in a single combined batch.
+func (s *Store) ListRecentCampaigns(ctx context.Context, limit int) ([]Campaign, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	list, err := queryAllCached(ctx, s,
+		campaignSelectSQL(`0`, `''`, ``)+` WHERE c.archived_at = 0 ORDER BY c.created_at DESC, c.rowid DESC LIMIT ?`,
+		[]any{limit}, scanCampaign)
+	if err != nil {
+		return nil, wrapErr("list recent campaigns", err)
+	}
+	if err := s.attachCampaignTargetCounts(ctx, list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// SearchCampaigns performs a lightweight metadata search across both active and
+// archived campaigns without computing target-count or funnel aggregations.
+func (s *Store) SearchCampaigns(ctx context.Context, search string, limit int) ([]Campaign, error) {
+	var w whereBuilder
+	w.like(search, "c.name", "c.org_name")
+	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
+	list, err := queryAll(ctx, s.reader(ctx),
+		`SELECT c.id, c.name, c.org_name, c.status, c.archived_at FROM campaigns c`+w.sql()+` ORDER BY (c.archived_at > 0) ASC, c.created_at DESC, c.rowid DESC LIMIT ?`,
+		args, func(r rowScanner) (Campaign, error) {
+			var c Campaign
+			return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.Status, &c.ArchivedAt)
+		})
+	return list, wrapErr("search campaigns", err)
+}
+
 func (s *Store) attachCampaignTargetCounts(ctx context.Context, list []Campaign) error {
 	if len(list) == 0 {
 		return nil
 	}
 	idxByID, ids := campaignIndex(list)
 	return wrapErr("campaign target counts", forEachChunked(ctx, s.reader(ctx), ids, func(ph string) string {
-		return `SELECT campaign_id, COUNT(*) FROM campaign_targets INDEXED BY idx_campaign_targets_campaign_status WHERE campaign_id IN (` + ph + `) AND status IN ('active', 'excluded') GROUP BY campaign_id`
+		return `SELECT campaign_id, COUNT(*) FROM campaign_targets INDEXED BY idx_campaign_targets_campaign_status WHERE campaign_id IN (` + ph + `) AND status = 'active' GROUP BY campaign_id`
 	}, nil, func(r rowScanner) error {
 		var cid string
 		var n int
@@ -144,7 +178,7 @@ func (s *Store) attachCampaignFunnelSummaries(ctx context.Context, list []Campai
 
 func (s *Store) GetCampaign(ctx context.Context, id string) (Campaign, error) {
 	c, err := getOneCached(ctx, s,
-		campaignSelectSQL(`(SELECT COUNT(*) FROM campaign_targets ct WHERE ct.campaign_id = c.id AND ct.status != 'removed')`, `c.archive_summary`, ``)+` WHERE c.id = ?`,
+		campaignSelectSQL(`(SELECT COUNT(*) FROM campaign_targets ct WHERE ct.campaign_id = c.id AND ct.status = 'active')`, `c.archive_summary`, ``)+` WHERE c.id = ?`,
 		[]any{id}, scanCampaign)
 	return c, wrapErr("get campaign", err)
 }

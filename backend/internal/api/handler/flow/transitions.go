@@ -17,6 +17,7 @@ import (
 	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
+	"fishtool/pkg/safeweb"
 )
 
 func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +141,16 @@ func validateTransition(ctx context.Context, t store.ScenarioTransition) error {
 		}
 		if path == "" && strings.TrimSpace(cfg.TargetPageID) == "" {
 			return errors.New(tern(t.ActionType == string(domainflow.ActionNavigate), i18n.T(ctx, "flow.navigate_path_required"), i18n.RenderCtx(ctx, msg.M(contract.FlowActionCompletePathRequired, msg.Params{"action": t.ActionType}))))
+		}
+	case string(domainflow.ActionRedirect):
+		if strings.TrimSpace(cfg.URL) != "" && !safeweb.ValidRedirectTarget(cfg.URL) {
+			return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
+		}
+	case string(domainflow.ActionWebhook):
+		if strings.TrimSpace(cfg.URL) != "" {
+			if _, err := safeweb.ValidateURL(strings.TrimSpace(cfg.URL)); err != nil {
+				return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
+			}
 		}
 	case string(domainflow.ActionFeedback), string(domainflow.ActionAlert):
 		if !cfg.FeedbackMode.Valid() {

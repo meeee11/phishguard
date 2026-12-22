@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
@@ -15,6 +14,7 @@ import (
 	"fishtool/internal/api/shared"
 	"fishtool/internal/logutil"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
@@ -25,9 +25,11 @@ type SiteRunner interface{ Start(id string) error }
 type Handler struct {
 	store      store.Store
 	siteRunner SiteRunner
+	audit      shared.AuditFn
 }
 
 func New(st store.Store, sr SiteRunner) *Handler { return &Handler{store: st, siteRunner: sr} }
+func (h *Handler) SetAudit(a shared.AuditFn)     { h.audit = a }
 
 func filterFrom(r *http.Request) store.AuditLogFilter {
 	q := r.URL.Query()
@@ -63,7 +65,11 @@ func (h *Handler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	filter := filterFrom(r)
 	ctx := r.Context()
-	response.ExportCSV(w, fmt.Sprintf("audit_logs_%s.csv", time.Now().Format("20060102_150405")),
+	var (
+		exported  int
+		exportErr error
+	)
+	response.ExportCSV(w, fmt.Sprintf("audit_logs_%s.csv", util.Now().Format("20060102_150405")),
 		[]string{
 			i18n.T(ctx, "export.col_time"),
 			i18n.T(ctx, "export.col_actor"),
@@ -75,26 +81,36 @@ func (h *Handler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			i18n.T(ctx, "export.col_detail"),
 		},
 		func(write func(...string)) error {
-			err := shared.ForEachPage(
-				func(page int) ([]store.AuditLog, int, error) {
-					return h.store.ListAuditLogs(ctx, filter, page, shared.ExportPageSize)
-				},
-				func(logs []store.AuditLog) error {
-					for _, l := range logs {
-						actor := l.ActorUsername
-						if actor == "" {
-							actor = l.ActorUserID
+			emitted := false
+			exportErr = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
+				return shared.ForEachPage(
+					func(page int) ([]store.AuditLog, int, error) {
+						return h.store.ListAuditLogs(snapCtx, filter, page, shared.ExportPageSize)
+					},
+					func(logs []store.AuditLog) error {
+						for _, l := range logs {
+							actor := l.ActorUsername
+							if actor == "" {
+								actor = l.ActorUserID
+							}
+							write(response.CSVTime(l.CreatedAt), actor, l.Action, l.ResourceType, l.ResourceID, l.IP, l.UserAgent, l.MetadataJSON)
+							emitted = true
+							exported++
 						}
-						write(response.CSVTime(l.CreatedAt), actor, l.Action, l.ResourceType, l.ResourceID, l.IP, l.UserAgent, l.MetadataJSON)
-					}
-					return nil
-				})
-			if err != nil {
-				write(time.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", "", i18n.T(ctx, "export.truncated")+": "+err.Error())
-				return fmt.Errorf("audit export truncated at page fetch: %w", err)
+						return nil
+					})
+			})
+			if exportErr != nil {
+				if emitted {
+					write(util.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", "", i18n.T(ctx, "export.truncated"))
+				}
+				return fmt.Errorf("audit export truncated at page fetch: %w", exportErr)
 			}
 			return nil
 		})
+	if exportErr == nil {
+		crud.Audit(h.audit, r, "audit_logs_exported", "audit_log", "", fmt.Sprintf(`{"count":%d,"action":%q,"resource_type":%q}`, exported, filter.Action, filter.ResourceType))
+	}
 }
 
 func (h *Handler) CheckPort(w http.ResponseWriter, r *http.Request) {

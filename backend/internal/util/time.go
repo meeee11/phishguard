@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sync/atomic"
 	"time"
+
+	"fishtool/internal/doctime"
 )
 
 var (
@@ -11,11 +13,15 @@ var (
 	location atomic.Pointer[time.Location]
 )
 
-func init() { location.Store(ChinaLoc) }
+func init() {
+	location.Store(ChinaLoc)
+	doctime.SetLocation(ChinaLoc)
+}
 
 func SetTimeLocation(name string) error {
 	if name == "" {
 		location.Store(ChinaLoc)
+		doctime.SetLocation(ChinaLoc)
 		return nil
 	}
 	loc, err := time.LoadLocation(name)
@@ -23,6 +29,7 @@ func SetTimeLocation(name string) error {
 		return fmt.Errorf("load timezone %q: %w", name, err)
 	}
 	location.Store(loc)
+	doctime.SetLocation(loc)
 	return nil
 }
 

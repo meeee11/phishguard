@@ -32,6 +32,8 @@ func TestValidateEntryLinkFormat(t *testing.T) {
 		"{entry}?x={unknown}",
 		"{entry}?state={token",
 		"{entry}?state={token} ",
+		"{entry}?={token}",
+		"{entry}? ={token}",
 	}
 	for _, tpl := range invalid {
 		if err := ValidateEntryLinkFormat(tpl); err == nil {
@@ -43,6 +45,12 @@ func TestValidateEntryLinkFormat(t *testing.T) {
 	}
 	if got := RenderEntryLinkFormat("/sso/{token}", "/sso/login", "XyZ"); got != "/sso/XyZ" {
 		t.Fatalf("RenderEntryLinkFormat path = %q", got)
+	}
+	if got := RenderEntryLinkFormat("{entry}/confirm/{token}", "/", "XyZ"); got != "/confirm/XyZ" {
+		t.Fatalf("RenderEntryLinkFormat root subpath = %q, want /confirm/XyZ", got)
+	}
+	if got := RenderEntryLinkFormat("{entry}?state={token}", "/", "XyZ"); got != "/?state=XyZ" {
+		t.Fatalf("RenderEntryLinkFormat root query = %q, want /?state=XyZ", got)
 	}
 }
 

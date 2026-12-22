@@ -208,6 +208,11 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	settingsH.SetOnWebhooksChanged(notifSvc.InvalidateChannelCache)
 	settingsH.SetMaintenanceStore(st)
 	settingsH.SetBounceStore(st)
+	settingsH.SetDataDir(dataDir)
+	auditH := audit.New(st, siteRunner)
+	auditH.SetAudit(auditLogger.Write)
+	dropH := drop.New(st)
+	dropH.SetAudit(auditLogger.Write)
 	personH := personhdlr.New(st, auditLogger.Write)
 	personH.SetGeoIP(geoipSvc)
 
@@ -225,8 +230,8 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 			dashboardHandler: dashboard.New(st), eventsHandler: eventshdlr.New(broker),
 			smtpHandler: smtpH, templateHandler: template.New(st, auditLogger.Write),
 			kitHandler: kithdlr.New(st, auditLogger.Write), siteHandler: siteH, settingsHandler: settingsH,
-			notifHandler: notificationhdlr.New(st, broker), auditHandler: audit.New(st, siteRunner),
-			dropHandler: drop.New(st), searchHandler: searchhdlr.New(st),
+			notifHandler: notificationhdlr.New(st, broker), auditHandler: auditH,
+			dropHandler: dropH, searchHandler: searchhdlr.New(st),
 			attachmentHandler: attachmenthdlr.New(st, attachmentDir, auditLogger.Write),
 			personHandler:     personH, orgHandler: orghdlr.New(st, auditLogger.Write),
 			rosterHandler: rosterhdlr.New(st, auditLogger.Write), llmHandler: llm.New(st, secretSvc, auditLogger.Write),
@@ -543,6 +548,8 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 
 func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
+	sitePrefix := ap + "/api/site-services/"
+	beaconExportPrefix := ap + "/api/beacon/export-"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
 		if r.Method == http.MethodPost {
@@ -553,12 +560,24 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 				ap + "/api/exetools/generate-exe", ap + "/api/exetools/generate-code":
 				return true
 			}
+			if strings.HasPrefix(p, ap+"/api/smtp-pools/") && strings.HasSuffix(p, "/test") {
+				return true
+			}
+		}
+		if r.Method == http.MethodGet {
+			if strings.HasSuffix(p, "/export") || strings.HasPrefix(p, beaconExportPrefix) {
+				return true
+			}
+			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" &&
+				(strings.HasSuffix(p, "/timeline") || strings.HasSuffix(p, "/visit-logs")) {
+				return true
+			}
 		}
 		if !strings.HasPrefix(p, prefix) {
 			return false
 		}
-		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || p == ap+"/api/campaigns/bundle/import")) ||
-			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle")))
+		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/canary/send") || p == ap+"/api/campaigns/bundle/import")) ||
+			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report") || strings.HasSuffix(p, "/report.svg")))
 	}
 }
 
@@ -593,6 +612,7 @@ func (s *Server) SetDataDir(dir string) {
 		return
 	}
 	runIf(s.healthHandler != nil, func() { s.healthHandler.SetDataDir(dir) })
+	runIf(s.settingsHandler != nil, func() { s.settingsHandler.SetDataDir(dir) })
 	runIf(s.siteRunner != nil, func() {
 		s.siteRunner.SetCertDir(filepath.Join(dir, "certs"))
 		s.siteRunner.SetAssetsDir(filepath.Join(dir, "site_assets"))

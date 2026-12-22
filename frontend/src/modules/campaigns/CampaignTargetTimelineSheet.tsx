@@ -7,7 +7,7 @@ import { getScenario } from '@/api/content';
 import type { TargetStats } from '@/api/generated';
 import { getUaFilters } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, Pagination, Sheet, Skeleton, Switch, type BadgeTone } from '@/design-system';
+import { Badge, Button, EmptyState, Pagination, Sheet, Skeleton, Switch, useConfirm, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue, parseRedactedPasswordLen } from './sensitiveFields';
@@ -45,12 +45,15 @@ function parseMeta(raw: string | undefined, maskSensitive: boolean): { obj: Reco
 }
 
 const strMeta = (meta: Record<string, unknown> | null, key: string) => (typeof meta?.[key] === 'string' ? meta[key].trim() : '');
+const isInternalSessionVarKey = (k: string) =>
+  k === '__sc_total' || k === '_page_load_chain' || k.startsWith('__sc:') || k.startsWith('__v:');
 const ignore404 = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
   try { return await fn(); } catch (err) { if (err instanceof ApiError && err.status === 404) return fallback; throw err; }
 };
 
 export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { campaignId: string; target: TargetStats | null; onClose: () => void }) {
   const { t, locale } = useT();
+  const { confirm } = useConfirm();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [applyUaFilter, setApplyUaFilter] = useState(true);
@@ -89,6 +92,21 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
   const events = targetEventsQuery.data?.data ?? [];
   const flow = flowStatusQuery.data;
   const journey = flowJourneyQuery.data ?? [];
+  const publicFlowVars = useMemo(
+    () => Object.entries(flow?.variables ?? {}).filter(([k]) => !isInternalSessionVarKey(k)),
+    [flow?.variables],
+  );
+
+  const handleExportTargetEvents = async () => {
+    if (!target) return;
+    const ok = await confirm({
+      title: t('campaign.stats.sensitiveExportWarnTitle'),
+      description: t('campaign.stats.sensitiveExportWarnDesc'),
+      confirmLabel: t('campaign.detail.timeline.exportCsv'),
+      danger: true,
+    });
+    if (ok) runDownload(campaignDownloads.targetEventsCsv(campaignId, target.target_id, uaFilterParam));
+  };
 
   return (
     <Sheet
@@ -97,7 +115,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
       title={target?.email ?? ''}
       description={t('campaign.detail.timeline.desc')}
       width="lg"
-      footer={target && <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.targetEventsCsv(campaignId, target.target_id))}><Download className="h-3.5 w-3.5" />{t('campaign.detail.timeline.exportCsv')}</Button>}
+      footer={target && <Button size="sm" variant="secondary" onClick={() => void handleExportTargetEvents()}><Download className="h-3.5 w-3.5" />{t('campaign.detail.timeline.exportCsv')}</Button>}
     >
       <div className="space-y-4">
         {flow && (
@@ -114,11 +132,11 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
               <div><span className="text-ink-muted">{t('campaign.detail.flow.lastActive')}: </span><span className="font-mono text-ink tnum">{formatDateTime(flow.last_active_at, true)}</span></div>
               {flow.finished_at ? <div><span className="text-ink-muted">{t('campaign.detail.flow.finishedAt')}: </span><span className="font-mono text-ink tnum">{formatDateTime(flow.finished_at, true)}</span></div> : null}
             </div>
-            {flow.variables && Object.keys(flow.variables).length > 0 && (
+            {publicFlowVars.length > 0 && (
               <div className="mt-2.5 border-t border-border/60 pt-2">
                 <div className="mb-1 text-[11px] font-medium text-ink-muted">{t('campaign.detail.flow.variables')}</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(flow.variables).map(([k, v]) => {
+                  {publicFlowVars.map(([k, v]) => {
                     const redactedLen = parseRedactedPasswordLen(v);
                     const maskedVal = redactedLen !== null
                       ? t('campaign.privacy.redactedValue', { len: redactedLen })

@@ -24,4 +24,18 @@ func TestCodeBase62(t *testing.T) {
 	if _, err := Code(4); err == nil {
 		t.Fatal("Code(4) should fail")
 	}
+	if _, err := Code(129); err == nil {
+		t.Fatal("Code(129) should fail")
+	}
+	if long, err := Code(128); err != nil || len(long) != 128 {
+		t.Fatalf("Code(128) = (%d, %v)", len(long), err)
+	}
+}
+
+func BenchmarkCode20(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		if _, err := Code(20); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

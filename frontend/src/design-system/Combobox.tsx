@@ -14,6 +14,8 @@ export interface ComboboxProps {
   placeholder?: string; searchPlaceholder?: string; emptyText?: string; allowEmpty?: boolean;
   emptyLabel?: string; disabled?: boolean; hasError?: boolean; size?: 'sm' | 'md';
   className?: string; ariaLabel?: string;
+  onSearchChange?: (search: string) => void;
+  shouldFilter?: boolean;
 }
 
 const LARGE_OPTIONS_THRESHOLD = 120;
@@ -22,6 +24,7 @@ const MAX_VISIBLE_OPTIONS = 80;
 export function Combobox({
   value, onValueChange, options, placeholder, searchPlaceholder, emptyText,
   allowEmpty = false, emptyLabel, disabled = false, hasError, size = 'md', className, ariaLabel,
+  onSearchChange, shouldFilter = true,
 }: ComboboxProps) {
   const { t } = useT();
   const field = useFieldContext();
@@ -30,7 +33,11 @@ export function Combobox({
   const resolvedEmptyLabel = emptyLabel ?? t('common.all');
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const largeList = options.length > LARGE_OPTIONS_THRESHOLD;
+  const handleSearchChange = (next: string) => {
+    setSearch(next);
+    onSearchChange?.(next);
+  };
+  const largeList = shouldFilter && options.length > LARGE_OPTIONS_THRESHOLD;
 
   const selected = useMemo(() => options.find(opt => opt.value === value) ?? null, [options, value]);
   const indexedOptions = useMemo(() => {
@@ -54,7 +61,7 @@ export function Combobox({
   const chevron = <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform duration-150', open && 'rotate-180')} aria-hidden />;
 
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={next => { setOpen(next); if (!next) setSearch(''); }}>
+    <PopoverPrimitive.Root open={open} onOpenChange={next => { setOpen(next); if (!next) handleSearchChange(''); }}>
       <div className={cn('relative flex w-full items-center', className)}>
         <PopoverPrimitive.Trigger asChild>
           <button
@@ -88,12 +95,12 @@ export function Combobox({
       </div>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content align="start" sideOffset={4} collisionPadding={12} className="animate-pop-in z-[60] w-[var(--radix-popover-trigger-width)] min-w-[220px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border-strong bg-surface shadow-popover">
-          <Command label={ariaLabel ?? resolvedPlaceholder} shouldFilter={!largeList} className="flex flex-col">
+          <Command label={ariaLabel ?? resolvedPlaceholder} shouldFilter={shouldFilter && !largeList} className="flex flex-col">
             <div className="flex items-center gap-2 border-b border-border px-2.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
               <Command.Input
                 value={search}
-                onValueChange={setSearch}
+                onValueChange={handleSearchChange}
                 placeholder={searchPlaceholder ?? t('common.searchOptions')}
                 className="h-9 w-full bg-transparent text-xs text-ink placeholder:text-ink-placeholder focus:outline-none"
               />
@@ -103,7 +110,7 @@ export function Combobox({
               {allowEmpty && (!largeList || !search.trim() || resolvedEmptyLabel.toLowerCase().includes(search.trim().toLowerCase())) && (
                 <Command.Item
                   value={`__empty__ ${resolvedEmptyLabel}`}
-                  onSelect={() => { onValueChange(''); setSearch(''); setOpen(false); }}
+                  onSelect={() => { onValueChange(''); handleSearchChange(''); setOpen(false); }}
                   className="relative flex cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-ink-secondary outline-none select-none data-[selected=true]:bg-surface-hover data-[selected=true]:text-ink"
                 >
                   <span>{resolvedEmptyLabel}</span>
@@ -113,7 +120,7 @@ export function Combobox({
               {renderedOptions.map(({ opt, searchValue }) => (
                 <Command.Item
                   key={opt.value} value={searchValue} disabled={opt.disabled}
-                  onSelect={() => { if (!opt.disabled) { onValueChange(opt.value); setSearch(''); setOpen(false); } }}
+                  onSelect={() => { if (!opt.disabled) { onValueChange(opt.value); handleSearchChange(''); setOpen(false); } }}
                   className="relative flex cursor-pointer items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs text-ink outline-none select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-45 data-[selected=true]:bg-surface-hover"
                 >
                   <div className="min-w-0 flex-1">

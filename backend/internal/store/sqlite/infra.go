@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -165,6 +167,17 @@ func (s *Store) mainDBFilePath(ctx context.Context) string {
 	return ""
 }
 
+func sqliteBackupURI(dbFile string, params []string) string {
+	slashed := filepath.ToSlash(dbFile)
+	// Encode path segments safely as a SQLite file: URI so ?, #, and % in paths never break parsing.
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		// Windows drive letter (e.g. C:/path/db.sqlite -> file:/C:/path/db.sqlite)
+		slashed = "/" + slashed
+	}
+	u := &url.URL{Scheme: "file", Path: slashed}
+	return appendSQLiteParams(u.String(), params)
+}
+
 func (s *Store) BackupTo(ctx context.Context, destPath string) error {
 	if strings.TrimSpace(destPath) == "" || strings.ContainsRune(destPath, 0) {
 		return errors.New("backup database: invalid destination path")
@@ -173,7 +186,7 @@ func (s *Store) BackupTo(ctx context.Context, destPath string) error {
 	// never starve s.db's single-writer MaxOpenConns(1) pool during disk copy.
 	var err error
 	if dbFile := s.mainDBFilePath(ctx); dbFile != "" && dbFile != ":memory:" {
-		backupConn, openErr := sql.Open(SQLiteDriverName, appendSQLiteParams(dbFile, []string{"_pragma=busy_timeout(5000)"}))
+		backupConn, openErr := sql.Open(SQLiteDriverName, sqliteBackupURI(dbFile, []string{"_pragma=busy_timeout(30000)"}))
 		if openErr == nil {
 			backupConn.SetMaxOpenConns(1)
 			_, err = backupConn.ExecContext(ctx, `VACUUM INTO ?`, destPath)

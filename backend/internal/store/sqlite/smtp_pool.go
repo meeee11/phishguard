@@ -60,7 +60,7 @@ func writePoolChildren(ctx context.Context, exec sqlExecutor, poolID string, mem
 		} else if exists == 0 {
 			return ErrSmtpPoolMemberMissing
 		}
-		if err := execOp(ctx, exec, "insert pool member", `INSERT INTO smtp_pool_members (pool_id, smtp_account_id, priority, weight, daily_cap) VALUES (?, ?, ?, ?, ?)`, poolID, m.SMTPAccountID, m.Priority, defaultLimit(m.Weight, 1), m.DailyCap); err != nil {
+		if err := execOp(ctx, exec, "insert pool member", `INSERT INTO smtp_pool_members (pool_id, smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec) VALUES (?, ?, ?, ?, ?, ?, ?)`, poolID, m.SMTPAccountID, m.Priority, defaultLimit(m.Weight, 1), m.DailyCap, m.HourlyCap, m.MinIntervalSec); err != nil {
 			return err
 		}
 	}
@@ -68,6 +68,9 @@ func writePoolChildren(ctx context.Context, exec sqlExecutor, poolID string, mem
 	for _, r := range routes {
 		if r.OrgUnitID == "" || r.SMTPAccountID == "" || seenRoute[r.OrgUnitID] {
 			continue
+		}
+		if !seen[r.SMTPAccountID] {
+			return ErrSmtpPoolRouteMissing
 		}
 		seenRoute[r.OrgUnitID] = true
 		var acct, unit int
@@ -105,11 +108,11 @@ func (s *Store) loadPoolChildrenBatch(ctx context.Context, pools []SmtpPool) err
 	}
 	ph := placeholders(len(args))
 	if err := forEachRow(ctx, exec,
-		`SELECT m.pool_id, m.smtp_account_id, m.priority, m.weight, m.daily_cap, COALESCE(a.name, ''), COALESCE(a.from_address, '') FROM smtp_pool_members m LEFT JOIN smtp_accounts a ON a.id = m.smtp_account_id WHERE m.pool_id IN (`+ph+`) ORDER BY m.priority ASC, m.smtp_account_id ASC`,
+		`SELECT m.pool_id, m.smtp_account_id, m.priority, m.weight, m.daily_cap, m.hourly_cap, m.min_interval_sec, COALESCE(a.name, ''), COALESCE(a.from_address, '') FROM smtp_pool_members m LEFT JOIN smtp_accounts a ON a.id = m.smtp_account_id WHERE m.pool_id IN (`+ph+`) ORDER BY m.priority ASC, m.smtp_account_id ASC`,
 		args, func(r rowScanner) error {
 			var poolID string
 			var m SmtpPoolMember
-			if err := r.Scan(&poolID, &m.SMTPAccountID, &m.Priority, &m.Weight, &m.DailyCap, &m.AccountName, &m.FromAddress); err != nil {
+			if err := r.Scan(&poolID, &m.SMTPAccountID, &m.Priority, &m.Weight, &m.DailyCap, &m.HourlyCap, &m.MinIntervalSec, &m.AccountName, &m.FromAddress); err != nil {
 				return err
 			}
 			if p := byID[poolID]; p != nil {

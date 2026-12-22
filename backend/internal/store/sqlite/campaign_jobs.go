@@ -10,6 +10,7 @@ import (
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/secret"
+	"fishtool/internal/store"
 	"fishtool/internal/util"
 )
 
@@ -65,6 +66,21 @@ func (s *Store) ListCampaignSendJobs(ctx context.Context, campaignID string, pag
 	return list, total, wrapErr("list campaign send jobs", err)
 }
 
+func (s *Store) GetCampaignSendJobSummary(ctx context.Context, campaignID string) (store.CampaignSendJobSummary, error) {
+	var out store.CampaignSendJobSummary
+	err := s.cachedQueryRow(ctx, `SELECT
+		COUNT(*),
+		COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0),
+		MIN(CASE WHEN status = 'pending' AND run_at > 0 THEN run_at END),
+		MIN(CASE WHEN started_at > 0 THEN started_at END)
+		FROM campaign_send_jobs WHERE campaign_id = ?`, campaignID).
+		Scan(&out.Total, &out.Running, &out.Pending, &out.Succeeded, &out.Failed, &out.NextRunAt, &out.EarliestStartedAt)
+	return out, wrapErr("campaign send job summary", err)
+}
+
 func (s *Store) ListPendingCampaignSendJobs(ctx context.Context, campaignID string) ([]CampaignSendJob, error) {
 	jobs, err := queryAll(ctx, s.reader(ctx), campaignSendJobSelectSQL+` WHERE j.campaign_id = ? AND j.status = 'pending' ORDER BY j.run_at ASC, j.created_at ASC, j.id ASC`,
 		[]any{campaignID}, scanCampaignSendJob)
@@ -100,6 +116,15 @@ func (s *Store) listDueCampaignSendJobs(ctx context.Context, campaignID string, 
 func (s *Store) ListDueCampaignSendJobs(ctx context.Context, now doctime.Instant, limit int) ([]CampaignSendJob, error) {
 	jobs, err := s.listDueCampaignSendJobs(ctx, "", now, limit)
 	return jobs, wrapErr("list due campaign send jobs", err)
+}
+
+func (s *Store) ListDueCampaignIDs(ctx context.Context, now doctime.Instant, limit int) ([]string, error) {
+	ids, err := queryStrings(ctx, s.reader(ctx),
+		`SELECT j.campaign_id FROM campaign_send_jobs j JOIN campaigns c ON c.id = j.campaign_id
+		WHERE j.status='pending' AND j.run_at <= ? AND c.status IN `+campaignSendableStatuses+`
+		GROUP BY j.campaign_id ORDER BY MIN(j.run_at) ASC, j.campaign_id ASC LIMIT ?`,
+		dueBound(now), defaultLimit(limit, 50))
+	return ids, wrapErr("list due campaign ids", err)
 }
 
 func (s *Store) ListDueCampaignSendJobsForCampaign(ctx context.Context, campaignID string, now doctime.Instant, limit int) ([]CampaignSendJob, error) {
@@ -154,6 +179,21 @@ func (s *Store) FailCampaignSendJob(ctx context.Context, id, message string) err
 	now := doctime.Now()
 	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_send_jobs SET status='failed', locked_at=NULL, finished_at=?, last_error=?, updated_at=? WHERE id=? AND status IN ('pending','running')`, now, message, now, id)
 	return wrapErr("fail campaign send job", err)
+}
+
+func (s *Store) FailCampaignSendJobWithCounts(ctx context.Context, id, message string, sent, failed int) error {
+	now := doctime.Now()
+	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_send_jobs SET status='failed', locked_at=NULL, finished_at=?, sent_count=?, failed_count=?, last_error=?, updated_at=? WHERE id=? AND status IN ('pending','running')`, now, sent, failed, message, now, id)
+	return wrapErr("fail campaign send job", err)
+}
+
+func (s *Store) RecordCampaignSendJobCounts(ctx context.Context, id string, sent, failed int) error {
+	if sent == 0 && failed == 0 {
+		return nil
+	}
+	now := doctime.Now()
+	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_send_jobs SET sent_count=?, failed_count=?, updated_at=? WHERE id=?`, sent, failed, now, id)
+	return wrapErr("record campaign send job counts", err)
 }
 
 func (s *Store) CountPendingTargets(ctx context.Context, campaignID string) (int, error) {

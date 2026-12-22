@@ -76,7 +76,16 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 			wg                              sync.WaitGroup
 		)
 		wg.Add(6)
-		go func() { defer wg.Done(); recentAll, _, recErr = h.store.ListCampaigns(ctx, "", "", 1, 10) }()
+		go func() {
+			defer wg.Done()
+			if fast, ok := h.store.(interface {
+				ListRecentCampaigns(context.Context, int) ([]store.Campaign, error)
+			}); ok {
+				recentAll, recErr = fast.ListRecentCampaigns(ctx, 10)
+				return
+			}
+			recentAll, _, recErr = h.store.ListCampaigns(ctx, "", "", 1, 10)
+		}()
 		go func() { defer wg.Done(); siteSum, sErr = h.store.GetSiteDashboardSummary(ctx) }()
 		go func() { defer wg.Done(); latest, lErr = h.store.GetLatestActiveCampaign(ctx) }()
 		go func() { defer wg.Done(); bench, bErr = h.store.GetWorkspaceFunnel(ctx) }()

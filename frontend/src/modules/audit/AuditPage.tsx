@@ -29,11 +29,15 @@ type AuditTab = 'audit' | 'drops';
 const EMPTY_AUDIT: AuditLog[] = [];
 const EMPTY_DROPS: DropEvent[] = [];
 const rowId = (r: { id: string }) => r.id;
-const STANDARD_DROP_KINDS = ['email_block', 'duplicate_submit', 'scanner_suspected', 'invalid_token'] as const;
+const STANDARD_DROP_KINDS = [
+  'email_block', 'duplicate_submit', 'scanner_suspected', 'invalid_token',
+  'wrong_page_type', 'trigger_rejected', 'stale_page',
+] as const;
 const DROP_KIND_KEY: Record<string, TranslationKey> = {
   email_block: 'audit.drops.kind.emailBlocked', email_blocked: 'audit.drops.kind.emailBlocked',
   duplicate_submit: 'audit.drops.kind.duplicateSubmit', scanner_suspected: 'audit.drops.kind.scanner',
   scanner: 'audit.drops.kind.scanner', invalid_token: 'audit.drops.kind.invalidToken', rate_limited: 'audit.drops.kind.rateLimited',
+  wrong_page_type: 'audit.drops.kind.wrongPageType', trigger_rejected: 'audit.drops.kind.triggerRejected', stale_page: 'audit.drops.kind.stalePage',
 };
 
 function maskActorLabel(raw: string): string {
@@ -107,7 +111,7 @@ export function AuditPage() {
         void qc.invalidateQueries({ queryKey: queryKeys.dropEvents.all });
         return;
       }
-      if (events.some(e => e.type === 'audit.new')) void qc.invalidateQueries({ queryKey: queryKeys.auditLogs.listAll });
+      if (events.some(e => e.type === 'audit.new')) void qc.invalidateQueries({ queryKey: queryKeys.auditLogs.all });
       if (events.some(e => e.type === 'drop.new')) void qc.invalidateQueries({ queryKey: queryKeys.dropEvents.all });
     },
   });
@@ -330,7 +334,7 @@ export function AuditPage() {
           footer={<Pagination page={auditPage} pageSize={auditPageSize} total={auditQuery.data?.total ?? 0} onPageChange={setAuditPage} onPageSizeChange={setAuditPageSize} />}
         >
           <SelectionBar count={selectedAuditIds.length} onClear={() => setSelectedAuditIds([])}>
-            <Button size="xs" variant="secondary" onClick={() => exportSelected('audit_logs_selected.csv', selectedAuditIds, auditQuery.data?.data, [t('audit.col.time'), t('audit.col.actor'), 'IP', t('audit.col.action'), t('audit.col.resource'), t('audit.csv.resourceId'), t('audit.csv.metadata')], r => [formatDateTime(r.created_at, true), r.actor_username || r.actor_user_id || 'system', r.ip || '', getAuditActionLabel(r.action, r.resource_type, locale), getAuditResourceLabel(r.resource_type, locale), r.resource_id || '', r.metadata_json || ''])}>
+            <Button size="xs" variant="secondary" onClick={() => exportSelected('audit_logs_selected.csv', selectedAuditIds, auditQuery.data?.data, [t('audit.col.time'), t('audit.col.actor'), 'IP', t('audit.col.action'), t('audit.col.resource'), t('audit.csv.resourceId'), t('audit.csv.metadata')], r => { const rawActor = r.actor_username || r.actor_user_id || 'system'; return [formatDateTime(r.created_at, true), maskSensitive ? maskActorLabel(rawActor) : rawActor, maskSensitive ? (r.ip ? maskIpLabel(r.ip) : '') : (r.ip || ''), getAuditActionLabel(r.action, r.resource_type, locale), getAuditResourceLabel(r.resource_type, locale), r.resource_id || '', maskSensitive ? formatAuditMetadataSummary(r.metadata_json, locale, 2000, true) : (r.metadata_json || '')]; })}>
               <Download className="h-3 w-3" />{t('common.exportSelectedCsv')}
             </Button>
           </SelectionBar>

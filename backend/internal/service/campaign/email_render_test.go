@@ -24,7 +24,12 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 				HTMLBody: `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi {{.DisplayName}}</p>{{.QRCode}}</body></html>`,
 			}
 			ct := compileEmailTemplate(tmpl)
-			p, err := renderEmailContent(camp, tmpl, ct, useReplace, "notice@acme.example", "u@acme.example", "Alice", target, "openraw123", "clickraw123", func(string) string { return "" }, qrFor)
+			p, err := renderEmailContent(emailRenderInput{
+				campaign: camp, tmpl: tmpl, compiled: ct, useReplaceVars: useReplace,
+				fromAddress: "notice@acme.example", email: "u@acme.example", displayName: "Alice",
+				target: target, openRaw: "openraw123", clickRaw: "clickraw123",
+				labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
+			})
 			if err != nil {
 				t.Fatalf("renderEmailContent(useReplace=%v): %v", useReplace, err)
 			}
@@ -55,7 +60,11 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 			HTMLBody: "<HTML><BODY><p>Hi</p></BODY></HTML>\r\n",
 		}
 		ct := compileEmailTemplate(tmpl)
-		p, err := renderEmailContent(camp, tmpl, ct, false, "", "u@acme.example", "Bob", target, "openupper", "clickupper", func(string) string { return "" }, qrFor)
+		p, err := renderEmailContent(emailRenderInput{
+			campaign: camp, tmpl: tmpl, compiled: ct, email: "u@acme.example", displayName: "Bob",
+			target: target, openRaw: "openupper", clickRaw: "clickupper",
+			labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
+		})
 		if err != nil {
 			t.Fatalf("renderEmailContent: %v", err)
 		}
@@ -72,7 +81,11 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 			HTMLBody: "<html><p>Hi</p></html>",
 		}
 		ct := compileEmailTemplate(tmpl)
-		p, err := renderEmailContent(camp, tmpl, ct, false, "", "u@acme.example", "Bob", target, "openhtml", "clickhtml", func(string) string { return "" }, qrFor)
+		p, err := renderEmailContent(emailRenderInput{
+			campaign: camp, tmpl: tmpl, compiled: ct, email: "u@acme.example", displayName: "Bob",
+			target: target, openRaw: "openhtml", clickRaw: "clickhtml",
+			labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
+		})
 		if err != nil {
 			t.Fatalf("renderEmailContent: %v", err)
 		}
@@ -89,7 +102,12 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 			HTMLBody: `<div><p>Fragment</p>{{.QRCode}}</div>`,
 		}
 		ct := compileEmailTemplate(tmpl)
-		p, err := renderEmailContent(camp, tmpl, ct, false, "bad-from", "u@acme.example", "Bob", target, "openfrag", "clickfrag", func(string) string { return "" }, qrFor)
+		p, err := renderEmailContent(emailRenderInput{
+			campaign: camp, tmpl: tmpl, compiled: ct, fromAddress: "bad-from",
+			email: "u@acme.example", displayName: "Bob", target: target,
+			openRaw: "openfrag", clickRaw: "clickfrag",
+			labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
+		})
 		if err != nil {
 			t.Fatalf("renderEmailContent: %v", err)
 		}
@@ -107,7 +125,12 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 			HTMLBody: `<html><body><div>{{.TrackingPixel}}</div><p>End</p></body></html>`,
 		}
 		ct := compileEmailTemplate(tmpl)
-		p, err := renderEmailContent(camp, tmpl, ct, false, "a@acme.example", "u@acme.example", "Bob", target, "openexplicit", "clickexplicit", func(string) string { return "" }, qrFor)
+		p, err := renderEmailContent(emailRenderInput{
+			campaign: camp, tmpl: tmpl, compiled: ct, fromAddress: "a@acme.example",
+			email: "u@acme.example", displayName: "Bob", target: target,
+			openRaw: "openexplicit", clickRaw: "clickexplicit",
+			labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
+		})
 		if err != nil {
 			t.Fatalf("renderEmailContent: %v", err)
 		}
@@ -135,8 +158,12 @@ func TestRenderEmailContentEntryLinkFormats(t *testing.T) {
 	}
 	camp := store.Campaign{Name: "Q4", OrgName: "Acme"}
 	ct := compileEmailTemplate(tmpl)
-	p, err := renderEmailContent(camp, tmpl, ct, false, "notice@acme.example", "alice@acme.example", "Alice", target,
-		"openraw123", "K7mQ2xR9pL4vT8nW", func(string) string { return "BtnTok9xYz12345678" }, func(_, _ string) string { return "" })
+	p, err := renderEmailContent(emailRenderInput{
+		campaign: camp, tmpl: tmpl, compiled: ct, fromAddress: "notice@acme.example",
+		email: "alice@acme.example", displayName: "Alice", target: target,
+		openRaw: "openraw123", clickRaw: "K7mQ2xR9pL4vT8nW",
+		labelRawFor: func(string) string { return "BtnTok9xYz12345678" }, qrRawFor: func(_, _ string) string { return "" },
+	})
 	if err != nil {
 		t.Fatalf("renderEmailContent: %v", err)
 	}
@@ -155,8 +182,12 @@ func TestRenderEmailContentEntryLinkFormats(t *testing.T) {
 	// Without configured formats the legacy /r/{token} URL is unchanged.
 	legacy := target
 	legacy.entryPath, legacy.entryFormats = "", nil
-	p2, err := renderEmailContent(camp, tmpl, compileEmailTemplate(store.EmailTemplate{HTMLBody: `<a href="{{.ClickURL}}">x</a>`}), false, "", "u@acme.example", "U", legacy,
-		"o", "click1", func(string) string { return "" }, func(_, _ string) string { return "" })
+	p2, err := renderEmailContent(emailRenderInput{
+		campaign: camp, tmpl: tmpl, compiled: compileEmailTemplate(store.EmailTemplate{HTMLBody: `<a href="{{.ClickURL}}">x</a>`}),
+		email: "u@acme.example", displayName: "U", target: legacy,
+		openRaw: "o", clickRaw: "click1",
+		labelRawFor: func(string) string { return "" }, qrRawFor: func(_, _ string) string { return "" },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +220,59 @@ func TestTrackingTargetWithEntryResolvesScenarioEntryPage(t *testing.T) {
 	if target.entryPath != "/sso/login" || len(target.entryFormats) != 2 {
 		t.Fatalf("entry link target = path %q formats %v", target.entryPath, target.entryFormats)
 	}
-	// Disabling entry links must return to the legacy target shape.
+	// Without explicit EntryPageID, trackingTargetWithEntry falls back to first page (matching FlowEngine).
+	sc.EntryPageID = ""
+	_, _ = st.UpdateScenario(ctx, sc)
+	if tp := svc.trackingTargetWithEntry(ctx, site); tp.entryPath != "/sso/login" || len(tp.entryFormats) != 2 {
+		t.Fatalf("fallback first page target = path %q formats %v", tp.entryPath, tp.entryFormats)
+	}
+
+	// Published snapshot entry path takes precedence over draft edits.
+	_ = st.SaveScenarioPublishedSnapshot(ctx, sc.ID, store.ScenarioPublishedSnapshot{
+		Version:  1,
+		Scenario: store.Scenario{ID: sc.ID, Name: sc.Name, EntryPageID: "pub-p1"},
+		Pages:    []store.ScenarioPage{{ID: "pub-p1", ScenarioID: sc.ID, Path: "auth/v1", Title: "V1", PageType: "static"}},
+	})
+	if tp := svc.trackingTargetWithEntry(ctx, site); tp.entryPath != "/auth/v1" {
+		t.Fatalf("published snapshot entry path = %q, want /auth/v1", tp.entryPath)
+	}
+
+	// Distribution links & LinkURLs emit the configured entry link format.
+	acct, _ := st.CreateSMTPAccount(ctx, store.SMTPAccount{Name: "S", Host: "127.0.0.1", Port: 2525, FromAddress: "a@acme.example", TLSMode: "none", Mode: "relay", Status: "active"})
+	tmpl, _ := st.CreateEmailTemplate(ctx, store.EmailTemplate{Name: "T", Subject: "Hi", HTMLBody: `<a href="{{.ClickURL}}">go</a>`, Status: "active"})
+	camp, _ := st.CreateCampaign(ctx, store.Campaign{Name: "Dist", SMTPAccountID: acct.ID, EmailTemplateID: tmpl.ID, SiteServiceID: site.ID, Status: "running"})
+	_, _ = st.AddTargets(ctx, camp.ID, []string{"u1@acme.example"})
+	targets, _, _ := st.ListTargets(ctx, camp.ID, 1, 10)
+	svcDist := New(st, fakeSiteRunner{runningID: site.ID}, func(s, _ string) (string, error) { return s, nil }, nil)
+	svcDist.SetSecretCipher(func(s, _ string) (string, error) { return s, nil })
+	links, err := svcDist.GenerateDistributionLinks(ctx, camp.ID, []string{targets[0].ID}, false, false)
+	if err != nil || len(links) != 1 || !strings.HasPrefix(links[0].URL, "https://portal.example.com/auth/v1?state=") {
+		t.Fatalf("distribution link did not use entry_link format: %+v (%v)", links, err)
+	}
+	urls, err := svcDist.LinkURLs(ctx, camp.ID, []string{targets[0].ID})
+	if err != nil || urls[targets[0].ID] != links[0].URL {
+		t.Fatalf("LinkURLs = %v (%v), want %q", urls, err, links[0].URL)
+	}
+
+	// Precheck warns when entry_link is enabled without default format and template uses {{.ClickURL}}.
+	siteNoDefault := site
+	siteNoDefault.Config.EntryLink.Formats = map[string]string{"path": "/sso/{token}"}
+	_, _ = st.UpdateSiteService(ctx, siteNoDefault)
+	preNoDef, err := svcDist.BuildPrecheck(ctx, camp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundEntryWarn := false
+	for _, it := range preNoDef.Items {
+		if it.Key == "entry_link" && it.Status == "warning" {
+			foundEntryWarn = true
+		}
+	}
+	if !foundEntryWarn {
+		t.Fatalf("expected entry_link warning when default format is missing: %+v", preNoDef.Items)
+	}
+
+	// Disabling entry links must return to the legacy target shape, AND precheck must warn if template still uses {{.ClickURL:path}}.
 	site.Config.EntryLink = domainsite.EntryLinkConfig{}
 	updated, err := st.UpdateSiteService(ctx, site)
 	if err != nil {
@@ -197,5 +280,21 @@ func TestTrackingTargetWithEntryResolvesScenarioEntryPage(t *testing.T) {
 	}
 	if tp := svc.trackingTargetWithEntry(ctx, updated); tp.entryPath != "" || len(tp.entryFormats) != 0 {
 		t.Fatalf("disabled entry link still produced entry target: %+v", tp)
+	}
+	tmplNamed, _ := st.CreateEmailTemplate(ctx, store.EmailTemplate{Name: "TNamed", Subject: "Hi", HTMLBody: `<a href="{{.ClickURL:path}}">go</a>`, Status: "active"})
+	campNamed, _ := st.CreateCampaign(ctx, store.Campaign{Name: "Named", SMTPAccountID: acct.ID, EmailTemplateID: tmplNamed.ID, SiteServiceID: updated.ID})
+	_, _ = st.AddTargets(ctx, campNamed.ID, []string{"u2@acme.example"})
+	preDisabled, err := svcDist.BuildPrecheck(ctx, campNamed.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDisabledFail := false
+	for _, it := range preDisabled.Items {
+		if it.Key == "entry_link" && it.Status == "failed" && it.Blocking && strings.Contains(it.Message, "path") {
+			foundDisabledFail = true
+		}
+	}
+	if !foundDisabledFail {
+		t.Fatalf("expected blocking entry_link failure when disabled but {{.ClickURL:path}} referenced: %+v", preDisabled.Items)
 	}
 }

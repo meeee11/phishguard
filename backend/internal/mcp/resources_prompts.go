@@ -94,7 +94,7 @@ var builtinResources = []builtinResource{
 - {{.OrgName}} — campaign organization name
 - {{.CampaignName}} — campaign name
 - {{.ClickURL}} — primary tracked click URL (auto-adapts to site custom click prefix; preferred)
-- {{.ClickURL:<Format>}} — a named entry-link format configured on the site (e.g. {{.ClickURL:path}}); the site's "default" format is used by {{.ClickURL}}
+- {{.ClickURL:<Format>}} — a named entry-link format configured on the site (e.g. {{.ClickURL:path}}); the site's "default" format is used by {{.ClickURL}}. After the email first hop, in-site sessions strictly follow the site's entry_link.session_mode ("cookie": HttpOnly sid cookie only; "url": URL parameter/path token only)
 - {{.ClickURL_<Label>}} — labeled tracked click URL (must declare <Label> in comma-separated link_labels)
 - {{.TrackingBaseURL}} / {{.ClickToken}} / {{.ClickToken_<Label>}} — low-level components; manual natural links such as {{.TrackingBaseURL}}/sso/login?state={{.ClickToken}} or {{.TrackingBaseURL}}/sso/{{.ClickToken}} also work when the site enables entry links
 - {{.QRCode}} — inline <img src="cid:..." /> tracked QR tag (HTML body only; scans record qr_scanned)

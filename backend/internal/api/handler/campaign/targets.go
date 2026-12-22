@@ -3,6 +3,7 @@ package campaign
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -201,6 +202,7 @@ func (h *Handler) CompareCampaigns(w http.ResponseWriter, r *http.Request) {
 	if failCond(w, r, condKey{raw == "" || len(ids) == 0, "batch.ids_required"}) {
 		return
 	}
+	unassigned := i18n.T(r.Context(), "stats.unassigned")
 	items := make([]map[string]any, 0, len(ids))
 	for _, id := range ids {
 		c, err := h.store.GetCampaign(r.Context(), id)
@@ -211,10 +213,16 @@ func (h *Handler) CompareCampaigns(w http.ResponseWriter, r *http.Request) {
 		if failInt(w, r, "compare funnel failed", err) {
 			return
 		}
-		orgStats, _ := h.store.GetCampaignOrgUnitStats(r.Context(), id)
+		orgStats, err := h.store.GetCampaignOrgUnitStats(r.Context(), id)
+		if failInt(w, r, "compare org stats failed", err) {
+			return
+		}
+		for i := range orgStats {
+			orgStats[i].Company, orgStats[i].Department = cmp.Or(orgStats[i].Company, unassigned), cmp.Or(orgStats[i].Department, unassigned)
+		}
 		denom := tern(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
 		items = append(items, map[string]any{
-			"id": c.ID, "name": c.Name, "org_name": c.OrgName, "status": c.Status, "created_at": c.CreatedAt, "target_count": c.TargetCount,
+			"id": c.ID, "name": c.Name, "org_name": c.OrgName, "status": c.Status, "archived_at": c.ArchivedAt, "created_at": c.CreatedAt, "target_count": c.TargetCount,
 			"funnel": funnel, "open_rate": roundPct(funnel.Opened, denom), "click_rate": roundPct(funnel.Clicked, denom), "submit_rate": roundPct(funnel.Submitted, denom), "org_unit_stats": nonNil(orgStats),
 		})
 	}
@@ -263,6 +271,12 @@ func (h *Handler) JobTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 func curatedTargetIDsForJob(job store.CampaignSendJob, c store.Campaign, entries []store.BatchEntry) []string {
+	if raw := strings.TrimSpace(job.TargetIDsJSON); raw != "" {
+		var ids []string
+		if json.Unmarshal([]byte(raw), &ids) == nil && len(ids) > 0 {
+			return ids
+		}
+	}
 	if job.Kind == string(store.JobBatchSchedule) && job.ScheduleVersion == c.ScheduleVersion && job.BatchNo >= 1 && job.BatchNo <= len(entries) {
 		return entries[job.BatchNo-1].TargetIDs
 	}

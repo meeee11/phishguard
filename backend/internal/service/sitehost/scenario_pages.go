@@ -236,7 +236,8 @@ func (c *compiledSiteConfig) applyHeadersOnWrite(w http.ResponseWriter, isAssetR
 	for i := range c.headers {
 		h := &c.headers[i]
 		if (h.canonKey == "Content-Type" && len(hdr["Content-Type"]) > 0) ||
-			(h.canonKey == "Content-Security-Policy" && isAssetRoute && len(hdr["Content-Security-Policy"]) > 0) {
+			(h.canonKey == "Content-Security-Policy" && isAssetRoute && len(hdr["Content-Security-Policy"]) > 0) ||
+			(h.canonKey == "Cache-Control" && len(hdr["Cache-Control"]) > 0 && strings.Contains(strings.ToLower(hdr["Cache-Control"][0]), "no-store")) {
 			continue
 		}
 		hdr[h.canonKey] = h.values
@@ -460,7 +461,7 @@ func (sr *Runner) wrapPolicyAndHeaders(siteID string, cfg *compiledSiteConfig, n
 				default:
 					status, written = serveFallback(w, r, cfg)
 				}
-				sr.logUntrackedVisit(r, siteID, r.URL.Path, status, written, start)
+				sr.siteCtx(siteID, cfg).logUntrackedVisit(r, r.URL.Path, status, written, start)
 				return
 			}
 		}
@@ -507,7 +508,7 @@ func (sr *Runner) SimulateRequest(ctx context.Context, siteID string, req domain
 	cfg, p := compileSiteConfig(ss.Config), ss.Config.EffectivePrefixes()
 	openSlash, clickSlash, qrSlash, flowSlash, eventSlash, assetsSlash := "/"+p.Open+"/", "/"+p.Click+"/", "/"+p.QR+"/", "/"+p.Flow+"/", "/"+p.Event+"/", "/"+p.Assets+"/"
 	method := cmp.Or(strings.ToUpper(strings.TrimSpace(req.Method)), http.MethodGet)
-	path, _, _ := strings.Cut(strings.TrimSpace(req.Path), "?")
+	path, rawQuery, _ := strings.Cut(strings.TrimSpace(req.Path), "?")
 	if path = cmp.Or(path, "/"); path[0] != '/' {
 		path = "/" + path
 	}
@@ -563,12 +564,21 @@ func (sr *Runner) SimulateRequest(ctx context.Context, siteID string, req domain
 			res.TargetPath = path
 			return simFallback(res, cfg, "fallback", "token_required"), nil
 		}
-		res.RedirectURL = "/"
+		entryPath := "/"
 		if ep, ok := sr.findSimEntryPage(ctx, ss.ScenarioID); ok {
-			res.RedirectURL = "/" + strings.Trim(ep.Path, "/")
+			entryPath = "/" + strings.Trim(ep.Path, "/")
+		}
+		if cfg.isCookieSession() {
+			res.RedirectURL = entryPath
+		} else {
+			res.RedirectURL = entryPath + "?" + url.QueryEscape(cfg.entryURLParam()) + "={page_token}"
 		}
 		return done(act, path, http.StatusFound)
-	case strings.HasPrefix(path, eventSlash):
+	case path == strings.TrimSuffix(eventSlash, "/") || strings.HasPrefix(path, eventSlash):
+		isCookiePath := path == strings.TrimSuffix(eventSlash, "/") || path == eventSlash
+		if cfg.isCookieSession() != isCookiePath {
+			return done("tracking_event", path, http.StatusNotFound)
+		}
 		return done("tracking_event", path, pick(method == http.MethodPost, http.StatusNoContent, http.StatusMethodNotAllowed))
 	case strings.HasPrefix(path, assetsSlash):
 		if !isGetOrHead(method) {
@@ -584,6 +594,19 @@ func (sr *Runner) SimulateRequest(ctx context.Context, siteID string, req domain
 	case strings.HasPrefix(path, flowSlash):
 		if len(cfg.allowedFlowScenarios(ss.ScenarioID)) == 0 {
 			return done("flow", path, http.StatusNotFound)
+		}
+		parts := strings.SplitN(strings.TrimPrefix(path, flowSlash), "/", 3)
+		flowActionOK := func(action string) bool {
+			return (action == "submit" && method == http.MethodPost) || (action == "trigger" && method == http.MethodGet)
+		}
+		if cfg.isCookieSession() {
+			if !(len(parts) == 1 && flowActionOK(parts[0])) {
+				return done("flow", path, http.StatusNotFound)
+			}
+		} else {
+			if !(len(parts) == 2 && parts[0] != "" && flowActionOK(parts[1])) {
+				return done("flow", path, http.StatusNotFound)
+			}
 		}
 		if !req.HasToken {
 			res.Reason = "token_required"
@@ -615,11 +638,54 @@ func (sr *Runner) SimulateRequest(ctx context.Context, siteID string, req domain
 			}
 			return done("mount_redirect", m.pathPrefix, ghCode(m.statusCode))
 		case domainsite.MountKindScenario:
+			if isGetOrHead(method) && cfg != nil && cfg.raw.EntryLink.Enabled {
+				if ep, ok := sr.findSimEntryPage(ctx, m.scenarioID); ok {
+					entryPath := "/" + strings.Trim(ep.Path, "/")
+					if fmtName, matched := matchSimulatedEntryLink(cfg, entryPath, "/"+subPath, rawQuery); matched {
+						if req.HasToken {
+							res.MatchedRule = "entry_link:" + fmtName
+							cleanTarget := applyMountPrefix(m.pathPrefix, entryPath)
+							if cfg.isCookieSession() {
+								res.RedirectURL = cleanTarget
+							} else {
+								res.RedirectURL = cleanTarget + "?" + url.QueryEscape(cfg.entryURLParam()) + "={page_token}"
+							}
+							return done("tracking_click", path, http.StatusFound)
+						}
+						if ep.RequireToken != 0 {
+							res.MatchedRule = "entry_link:" + fmtName
+							res.TargetPath = path
+							return simFallback(res, cfg, "fallback", "token_required"), nil
+						}
+					}
+				}
+			}
 			return sr.simulateScenarioRoute(ctx, res, cfg, m.scenarioID, m.pathPrefix, subPath, method, req.HasToken), nil
 		}
 	}
 	if ss.ScenarioID == "" {
 		return simFallback(res, cfg, "fallback", "no_scenario"), nil
+	}
+	if isGetOrHead(method) && cfg != nil && cfg.raw.EntryLink.Enabled {
+		if ep, ok := sr.findSimEntryPage(ctx, ss.ScenarioID); ok {
+			entryPath := "/" + strings.Trim(ep.Path, "/")
+			if fmtName, matched := matchSimulatedEntryLink(cfg, entryPath, path, rawQuery); matched {
+				if req.HasToken {
+					res.MatchedRule = "entry_link:" + fmtName
+					if cfg.isCookieSession() {
+						res.RedirectURL = entryPath
+					} else {
+						res.RedirectURL = entryPath + "?" + url.QueryEscape(cfg.entryURLParam()) + "={page_token}"
+					}
+					return done("tracking_click", path, http.StatusFound)
+				}
+				if ep.RequireToken != 0 {
+					res.MatchedRule = "entry_link:" + fmtName
+					res.TargetPath = path
+					return simFallback(res, cfg, "fallback", "token_required"), nil
+				}
+			}
+		}
 	}
 	return sr.simulateScenarioRoute(ctx, res, cfg, ss.ScenarioID, "", strings.TrimPrefix(path, "/"), method, req.HasToken), nil
 }
@@ -692,29 +758,38 @@ func (sr *Runner) loadScenario(ctx context.Context, scenarioID string) (store.Sc
 	return sr.store.GetScenario(ctx, scenarioID)
 }
 
-func redirectWithToken(w http.ResponseWriter, r *http.Request, mountPrefix, target string, tracked bool, cfg *compiledSiteConfig) {
-	http.Redirect(w, r, withRequestAccessToken(r, applyMountPrefix(mountPrefix, target), tracked, cfg.entryURLParam()), http.StatusFound)
+func (sc siteCtx) redirectWithToken(w http.ResponseWriter, r *http.Request, mountPrefix, target, rawToken string, tracked bool) {
+	dest := applyMountPrefix(mountPrefix, target)
+	if tracked {
+		if !sc.cfg.isCookieSession() && rawToken != "" {
+			dest = appendSameOriginQueryParam(r, dest, sc.cfg.entryURLParam(), rawToken)
+		}
+	} else if prev := r.URL.Query().Get("preview"); prev != "" {
+		dest = appendSameOriginQueryParam(r, dest, "preview", prev)
+	}
+	http.Redirect(w, r, dest, http.StatusFound)
 }
 
-func (sr *Runner) serveFallbackAndLog(w http.ResponseWriter, r *http.Request, id string, cfg *compiledSiteConfig, start time.Time) {
-	status, written := serveFallback(w, r, cfg)
-	sr.logUntrackedVisit(r, id, r.URL.Path, status, written, start)
+func (sc siteCtx) serveFallbackAndLog(w http.ResponseWriter, r *http.Request, start time.Time) {
+	status, written := serveFallback(w, r, sc.cfg)
+	sc.logUntrackedVisit(r, r.URL.Path, status, written, start)
 }
 
-func (sr *Runner) siteDispatchHandler(id, primaryScenarioID string, cfg *compiledSiteConfig) http.HandlerFunc {
+func (sc siteCtx) siteDispatchHandler(primaryScenarioID string) http.HandlerFunc {
+	sr := sc.sr
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !sr.allowIP(limPageIP, shared.ClientIPKey(r)) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}
 		start := time.Now()
-		if cbRule, ok := cfg.matchCallback(r.URL.Path); ok {
-			sr.handleCallbackCapture(w, r, id, cfg, cbRule, start)
+		if cbRule, ok := sc.cfg.matchCallback(r.URL.Path); ok {
+			sc.handleCallbackCapture(w, r, cbRule, start)
 			return
 		}
 		scenarioID, subPath, mountPrefix := primaryScenarioID, strings.TrimPrefix(r.URL.Path, "/"), ""
-		if cfg != nil {
-			if m, sub, ok := cfg.matchMount(r.URL.Path); ok {
+		if sc.cfg != nil {
+			if m, sub, ok := sc.cfg.matchMount(r.URL.Path); ok {
 				if m.kind != domainsite.MountKindScenario {
 					if !servePageMethod(w, r) {
 						return
@@ -727,8 +802,8 @@ func (sr *Runner) siteDispatchHandler(id, primaryScenarioID string, cfg *compile
 					} else {
 						http.Redirect(w, r, m.redirectURL, m.statusCode)
 					}
-					if !sr.previewTokenForRequest(r, id) {
-						sr.logUntrackedVisit(r, id, r.URL.Path, status, written, start)
+					if !sr.previewTokenForRequest(r, sc.siteID) {
+						sc.logUntrackedVisit(r, r.URL.Path, status, written, start)
 					}
 					return
 				}
@@ -736,18 +811,21 @@ func (sr *Runner) siteDispatchHandler(id, primaryScenarioID string, cfg *compile
 			}
 			if scenarioID == "" || sr.flowEngine == nil {
 				if servePageMethod(w, r) {
-					sr.serveFallbackAndLog(w, r, id, cfg, start)
+					sc.serveFallbackAndLog(w, r, start)
 				}
 				return
 			}
 		}
-		sr.dispatchScenarioPath(w, r, id, scenarioID, subPath, mountPrefix, cfg, start)
+		sc.dispatchScenarioPath(w, r, scenarioID, subPath, mountPrefix, start)
 	}
 }
 
-func (sr *Runner) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, id, scenarioID, path, mountPrefix string, cfg *compiledSiteConfig, start time.Time) {
-	if sr.tryEntryLink(w, r, id, scenarioID, mountPrefix, cfg, start) {
-		return
+func (sc siteCtx) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, scenarioID, path, mountPrefix string, start time.Time) {
+	sr := sc.sr
+	if path == "" || r.URL.RawQuery != "" {
+		if sc.tryEntryLink(w, r, scenarioID, mountPrefix, start) {
+			return
+		}
 	}
 	if path == "" {
 		if !servePageMethod(w, r) {
@@ -755,14 +833,14 @@ func (sr *Runner) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, i
 		}
 		if scenario, serr := sr.loadScenario(r.Context(), scenarioID); serr == nil && sr.flowEngine != nil {
 			if entryPage, eerr := sr.flowEngine.RuntimeFindEntryPage(r.Context(), scenario); eerr == nil {
-				if tok, tracked, preview, allowed := sr.checkPageAccess(w, r, id, entryPage.RequireToken, cfg, start); allowed {
-					redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), tracked, cfg)
-					sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusFound, 0, start, nil)
+				if tok, raw, tracked, preview, allowed := sc.checkPageAccess(w, r, entryPage.RequireToken, start); allowed {
+					sc.redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), raw, tracked)
+					sc.recordPageVisit(r, tok, tracked, preview, http.StatusFound, 0, start, nil)
 				}
 				return
 			}
 		}
-		sr.serveFallbackAndLog(w, r, id, cfg, start)
+		sc.serveFallbackAndLog(w, r, start)
 		return
 	}
 	var page store.ScenarioPage
@@ -774,8 +852,11 @@ func (sr *Runner) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, i
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
+			if r.URL.RawQuery == "" && sc.tryEntryLink(w, r, scenarioID, mountPrefix, start) {
+				return
+			}
 			if servePageMethod(w, r) {
-				sr.serveFallbackAndLog(w, r, id, cfg, start)
+				sc.serveFallbackAndLog(w, r, start)
 			}
 			return
 		}
@@ -786,18 +867,19 @@ func (sr *Runner) dispatchScenarioPath(w http.ResponseWriter, r *http.Request, i
 	if !allowMethod(w, pick(page.PageType == "proxy", isProxyMethod(r.Method), isGetOrHead(r.Method))) {
 		return
 	}
-	sr.serveScenarioPageWithOpts(w, r, id, scenarioID, page, mountPrefix, cfg)
+	sc.serveScenarioPage(w, r, scenarioID, page, mountPrefix)
 }
 
-func (sr *Runner) checkPageAccess(w http.ResponseWriter, r *http.Request, id string, requireToken int, cfg *compiledSiteConfig, start time.Time) (store.TrackingToken, bool, bool, bool) {
-	tok, tracked := sr.pageTokenForRequest(r, id)
-	preview := sr.previewTokenForRequest(r, id)
+func (sc siteCtx) checkPageAccess(w http.ResponseWriter, r *http.Request, requireToken int, start time.Time) (store.TrackingToken, string, bool, bool, bool) {
+	sr := sc.sr
+	tok, raw, tracked := sc.pageTokenForRequest(r)
+	preview := sr.previewTokenForRequest(r, sc.siteID)
 	if (requireToken != 0 && !tracked && !preview) ||
-		(tracked && !preview && cfg != nil && cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
-		sr.serveFallbackAndLog(w, r, id, cfg, start)
-		return tok, tracked, preview, false
+		(tracked && !preview && sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
+		sc.serveFallbackAndLog(w, r, start)
+		return tok, raw, tracked, preview, false
 	}
-	return tok, tracked, preview, true
+	return tok, raw, tracked, preview, true
 }
 
 var htmlGzipPool = sync.Pool{
@@ -813,9 +895,14 @@ var htmlBufPool = sync.Pool{
 	},
 }
 
-func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string) {
+func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string, cookieMode ...bool) {
 	hdr := w.Header()
 	hdr["Referrer-Policy"], hdr["Content-Type"] = noReferrerHeader, htmlContentTypeHeader
+	hdr["Cache-Control"] = []string{"private, no-store, max-age=0"}
+	isCookie := len(cookieMode) > 0 && cookieMode[0]
+	if isCookie {
+		hdr["Vary"] = []string{"Cookie"}
+	}
 	if len(body) >= 1024 && r != nil && acceptsGzip(r) {
 		buf := htmlBufPool.Get().(*bytes.Buffer)
 		buf.Reset()
@@ -826,7 +913,11 @@ func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string) {
 		gz.Reset(io.Discard)
 		htmlGzipPool.Put(gz)
 		if werr == nil && cerr == nil && buf.Len() > 0 && buf.Len() < len(body) {
-			hdr["Vary"] = varyAcceptEncHeader
+			if isCookie {
+				hdr["Vary"] = []string{"Accept-Encoding, Cookie"}
+			} else {
+				hdr["Vary"] = varyAcceptEncHeader
+			}
 			hdr["Content-Encoding"] = gzipEncodingHeader
 			hdr["Content-Length"] = []string{strconv.Itoa(buf.Len())}
 			if r.Method != http.MethodHead {
@@ -851,39 +942,79 @@ func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
-func (sr *Runner) serveScenarioPageWithOpts(w http.ResponseWriter, r *http.Request, id, scenarioID string, page store.ScenarioPage, mountPrefix string, cfg *compiledSiteConfig) {
+func (sc siteCtx) serveScenarioPage(w http.ResponseWriter, r *http.Request, scenarioID string, page store.ScenarioPage, mountPrefix string) {
+	sr := sc.sr
 	start := time.Now()
 	scenario, serr := sr.loadScenario(r.Context(), scenarioID)
 	if serr != nil {
 		http.Error(w, "page unavailable", http.StatusInternalServerError)
 		return
 	}
-	tok, tracked, preview, allowed := sr.checkPageAccess(w, r, id, page.RequireToken, cfg, start)
-	if !allowed || sr.serveSpecialPage(w, r, id, page, tok, tracked, preview, cfg, start) {
+	tok, rawToken, tracked, preview, allowed := sc.checkPageAccess(w, r, page.RequireToken, start)
+	if !allowed {
 		return
 	}
-	siteBehavRaw := sr.cachedSiteTrackBehaviors(r.Context(), id)
+	if page.PageType == "redirect" || page.PageType == "external" || page.PageType == "proxy" {
+		if tracked && sr.flowEngine != nil && !sc.checkSpecialPageAccess(w, r, scenario, page, rawToken, mountPrefix) {
+			return
+		}
+		if sc.serveSpecialPage(w, r, page, tok, tracked, preview, start) {
+			return
+		}
+	}
+	siteBehavRaw := sr.cachedSiteTrackBehaviors(r.Context(), sc.siteID)
 	behaviors, berr := sr.resolveBehaviors(siteBehavRaw, page.TrackBehaviors)
 	if berr != nil {
-		logutil.Errorf("sitehost: track_behaviors invalid site=%s page=%s: %v", id, page.Path, berr)
+		logutil.Errorf("sitehost: track_behaviors invalid site=%s page=%s: %v", sc.siteID, page.Path, berr)
 		behaviors = domaintracking.Behaviors{}
 	}
 	var content string
 	if tracked && sr.flowEngine != nil {
 		var handled bool
-		if content, handled = sr.renderTrackedPage(w, r, scenario, page, tok, behaviors, mountPrefix, cfg); handled {
+		if content, handled = sc.renderTrackedPage(w, r, scenario, page, tok, rawToken, behaviors, mountPrefix); handled {
 			return
 		}
 	}
 	if content == "" {
-		sr.serveAnonymousPage(w, r, id, scenarioID, page, tok, tracked, preview, siteBehavRaw, behaviors, mountPrefix, cfg, start)
+		sc.serveAnonymousPage(w, r, scenarioID, page, tok, tracked, preview, siteBehavRaw, behaviors, mountPrefix, start)
 		return
 	}
-	sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusOK, len(content), start, nil)
-	writeHTMLResp(w, r, content)
+	sc.recordPageVisit(r, tok, tracked, preview, http.StatusOK, len(content), start, nil)
+	writeHTMLResp(w, r, content, sc.cfg.isCookieSession())
 }
 
-func (sr *Runner) serveSpecialPage(w http.ResponseWriter, r *http.Request, id string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, cfg *compiledSiteConfig, start time.Time) bool {
+func (sc siteCtx) checkSpecialPageAccess(w http.ResponseWriter, r *http.Request, scenario store.Scenario, page store.ScenarioPage, rawToken, mountPrefix string) bool {
+	if scenario.AccessPolicy == "" || scenario.AccessPolicy == "open" {
+		return true
+	}
+	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	session, err := sc.sr.flowEngine.GetSession(bgCtx, rawToken)
+	if err != nil || session == nil || session.ScenarioID != scenario.ID {
+		return true
+	}
+	if session.CurrentPageID == page.ID {
+		return true
+	}
+	if scenario.AccessPolicy == "visited_or_current" {
+		want := "/" + strings.Trim(page.Path, "/")
+		var visited []map[string]any
+		if json.Unmarshal([]byte(session.VisitedPages), &visited) == nil {
+			for _, vp := range visited {
+				if p, _ := vp["path"].(string); p == want {
+					return true
+				}
+			}
+		}
+	}
+	if cur, cerr := sc.sr.flowEngine.RuntimePageByID(bgCtx, session.ScenarioID, session.CurrentPageID); cerr == nil {
+		sc.redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(cur.Path, "/"), rawToken, true)
+		return false
+	}
+	return true
+}
+
+func (sc siteCtx) serveSpecialPage(w http.ResponseWriter, r *http.Request, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, start time.Time) bool {
 	if page.PageType != "redirect" && page.PageType != "external" && page.PageType != "proxy" {
 		return false
 	}
@@ -895,40 +1026,40 @@ func (sr *Runner) serveSpecialPage(w http.ResponseWriter, r *http.Request, id st
 	_ = json.Unmarshal([]byte(page.ConfigJSON), &pcfg)
 	switch page.PageType {
 	case "redirect":
+		if strings.TrimSpace(pcfg.URL) == "" {
+			return false
+		}
 		if !safeweb.ValidRedirectTarget(pcfg.URL) {
 			logutil.Warnf("sitehost: redirect page %s has blocked target %q", page.Path, pcfg.URL)
 			http.Error(w, "invalid redirect target", http.StatusBadRequest)
 			return true
 		}
-		if pcfg.URL == "" {
-			return false
-		}
-		sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusFound, 0, start, map[string]any{"redirect_to": pcfg.URL})
+		sc.recordPageVisit(r, tok, tracked, preview, http.StatusFound, 0, start, map[string]any{"redirect_to": pcfg.URL})
 		http.Redirect(w, r, pcfg.URL, http.StatusFound)
 	case "external":
 		if !safeweb.ValidRedirectTarget(pcfg.URL) {
 			logutil.Warnf("sitehost: external page %s has URL %q", page.Path, pcfg.URL)
-			sr.pageConfigError(w, r, id, page, tok, tracked, start, "external", "嵌入地址为空或不被允许")
+			sc.pageConfigError(w, r, page, tok, tracked, start, "external", "嵌入地址为空或不被允许")
 			return true
 		}
 		ext := fmt.Sprintf(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>%s</title></head><body style="margin:0"><iframe src="%s" sandbox="%s" style="width:100%%;height:100vh;border:none"></iframe></body></html>`,
 			html.EscapeString(page.Title), html.EscapeString(pcfg.URL), html.EscapeString(cmp.Or(pcfg.Sandbox, "allow-scripts allow-same-origin")))
-		sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusOK, len(ext), start, nil)
+		sc.recordPageVisit(r, tok, tracked, preview, http.StatusOK, len(ext), start, nil)
 		writeHTMLResp(w, r, ext)
 	case "proxy":
 		if pcfg.TargetURL == "" {
-			sr.pageConfigError(w, r, id, page, tok, tracked, start, "proxy", "目标地址为空")
+			sc.pageConfigError(w, r, page, tok, tracked, start, "proxy", "目标地址为空")
 			return true
 		}
-		rp, err := sr.proxyForURL(pcfg.TargetURL, cfg.entryURLParam())
+		rp, err := sc.sr.proxyForURL(pcfg.TargetURL, sc.cfg.entryURLParam(), sc.cfg.isCookieSession())
 		if err != nil {
 			logutil.Warnf("sitehost: proxy page %s target %q rejected: %v", page.Path, pcfg.TargetURL, err)
-			sr.pageConfigError(w, r, id, page, tok, tracked, start, "proxy", "目标地址不被允许")
+			sc.pageConfigError(w, r, page, tok, tracked, start, "proxy", "目标地址不被允许")
 			return true
 		}
 		rec := &statusRecorder{ResponseWriter: w}
 		rp.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), proxyVictimTLSKey{}, shared.RequestIsTLS(r))))
-		sr.recordPageVisit(r, id, tok, tracked, preview, cmp.Or(rec.code, http.StatusOK), rec.written, start, nil)
+		sc.recordPageVisit(r, tok, tracked, preview, cmp.Or(rec.code, http.StatusOK), rec.written, start, nil)
 	}
 	return true
 }
@@ -944,25 +1075,33 @@ func redactTokenForLog(raw string) string {
 	return "redacted"
 }
 
-func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scenario store.Scenario, page store.ScenarioPage, tok store.TrackingToken, behaviors domaintracking.Behaviors, mountPrefix string, cfg *compiledSiteConfig) (string, bool) {
-	raw := pageSessionTokenFromRequest(r, cfg)
-	if cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie && raw != "" {
-		if c, err := r.Cookie(pageSessionCookieName); err != nil || c.Value == "" {
-			setPageSessionCookie(w, r, raw)
-		}
-	}
+func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scenario store.Scenario, page store.ScenarioPage, tok store.TrackingToken, raw string, behaviors domaintracking.Behaviors, mountPrefix string) (string, bool) {
+	sr := sc.sr
+	cookieMode := sc.cfg.isCookieSession()
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
 	session, serr := sr.flowEngine.GetSession(bgCtx, raw)
+	completedRender := false
 	if serr != nil {
 		switch {
 		case errors.Is(serr, flowengine.ErrSessionInactive):
 			if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" && completion != strings.Trim(page.Path, "/") {
-				redirectWithToken(w, r, mountPrefix, "/"+completion, true, cfg)
+				sc.redirectWithToken(w, r, mountPrefix, "/"+completion, raw, true)
 				return "", true
 			}
+			// Completed session visiting CompletionPath / debrief page: render read-only with session vars & active telemetry.
+			if doneSess, derr := sr.flowEngine.CachedSessionByHash(bgCtx, flowengine.TokenHash(raw)); derr == nil &&
+				doneSess.Status == "completed" && doneSess.ScenarioID == scenario.ID {
+				session = &doneSess
+				completedRender = true
+			}
 		case errors.Is(serr, store.ErrNotFound):
-			if _, newSess, cerr := sr.flowEngine.CreateSessionWithToken(bgCtx, raw, scenario.ID, tok.CampaignID, tok.TargetID); cerr != nil {
+			entryPage, eerr := sr.flowEngine.RuntimeFindEntryPage(bgCtx, scenario)
+			initPageID := ""
+			if eerr == nil {
+				initPageID = entryPage.ID
+			}
+			if _, newSess, cerr := sr.flowEngine.CreateSessionWithToken(bgCtx, raw, scenario.ID, tok.CampaignID, tok.TargetID, initPageID); cerr != nil {
 				if existing, rerr := sr.flowEngine.GetSession(bgCtx, raw); rerr != nil {
 					logutil.Errorf("flow: create session token=%s: %v (re-read: %v)", redactTokenForLog(raw), cerr, rerr)
 					http.Error(w, "session unavailable", http.StatusInternalServerError)
@@ -971,14 +1110,9 @@ func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 					session = existing
 				}
 			} else {
-				if entryPage, eerr := sr.flowEngine.RuntimeFindEntryPage(bgCtx, scenario); eerr == nil {
-					newSess.CurrentPageID = entryPage.ID
-					_, _ = sr.store.UpdateFlowSession(bgCtx, newSess)
-					sr.flowEngine.Cache.Set(newSess.PageTokenHash, &newSess)
-					if page.ID != entryPage.ID {
-						redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), true, cfg)
-						return "", true
-					}
+				if eerr == nil && page.ID != entryPage.ID {
+					sc.redirectWithToken(w, r, mountPrefix, "/"+strings.Trim(entryPage.Path, "/"), raw, true)
+					return "", true
 				}
 				session = &newSess
 			}
@@ -995,21 +1129,29 @@ func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	if session == nil {
 		return "", false
 	}
-	renderOpts := cfg.renderOptions(mountPrefix)
-	renderOpts.Meta = requestSubmitMeta(r)
+	renderOpts := sc.cfg.renderOptions(mountPrefix)
+	renderOpts.Meta = sc.submitMeta(r)
 	renderOpts.RedactPasswords = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
 	renderOpts.RedactPasswordsResolved = true
-	renderOpts.PageToken = raw
-	renderOpts.CookieSession = cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie
-	renderOpts.TokenParam = cfg.entryURLParam()
+	renderOpts.CookieSession = cookieMode
+	renderOpts.TokenParam = sc.cfg.entryURLParam()
+	if completedRender {
+		rendered, rerr := sr.flowEngine.RenderCompletedPage(bgCtx, i18n.RequestLang(r), session, page, behaviors, renderOpts)
+		if rerr != nil {
+			logutil.Errorf("flow: render completed page=%s token=%s: %v", page.Path, redactTokenForLog(raw), rerr)
+			http.Error(w, "page unavailable", http.StatusInternalServerError)
+			return "", true
+		}
+		return rendered, false
+	}
 	rendered, rerr := sr.flowEngine.RenderPage(bgCtx, i18n.RequestLang(r), session, page, behaviors, renderOpts)
 	if rerr != nil {
 		var accessErr *flowengine.AccessDeniedError
 		var redirectErr *flowengine.RedirectRequiredError
 		if errors.As(rerr, &accessErr) {
-			redirectWithToken(w, r, mountPrefix, accessErr.RedirectPath, true, cfg)
+			sc.redirectWithToken(w, r, mountPrefix, accessErr.RedirectPath, raw, true)
 		} else if errors.As(rerr, &redirectErr) {
-			redirectWithToken(w, r, mountPrefix, redirectErr.URL, true, cfg)
+			sc.redirectWithToken(w, r, mountPrefix, redirectErr.URL, raw, true)
 		} else {
 			logutil.Errorf("flow: render page=%s token=%s: %v", page.Path, redactTokenForLog(raw), rerr)
 			http.Error(w, "page unavailable", http.StatusInternalServerError)
@@ -1019,8 +1161,11 @@ func (sr *Runner) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	return rendered, false
 }
 
-func (sr *Runner) serveAnonymousPage(w http.ResponseWriter, r *http.Request, id, scenarioID string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, siteBehavRaw string, behaviors domaintracking.Behaviors, mountPrefix string, cfg *compiledSiteConfig, start time.Time) {
-	renderOpts := cfg.renderOptions(mountPrefix)
+func (sc siteCtx) serveAnonymousPage(w http.ResponseWriter, r *http.Request, scenarioID string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, siteBehavRaw string, behaviors domaintracking.Behaviors, mountPrefix string, start time.Time) {
+	sr := sc.sr
+	renderOpts := sc.cfg.renderOptions(mountPrefix)
+	renderOpts.CookieSession = sc.cfg.isCookieSession()
+	renderOpts.TokenParam = sc.cfg.entryURLParam()
 	var content string
 	if sr.flowEngine != nil {
 		if anon, err := sr.flowEngine.RenderAnonymousPage(r.Context(), page, behaviors, renderOpts); err != nil {
@@ -1036,18 +1181,25 @@ func (sr *Runner) serveAnonymousPage(w http.ResponseWriter, r *http.Request, id,
 	}, content)
 	hdr := w.Header()
 	hdr["Referrer-Policy"], hdr["Content-Type"] = noReferrerHeader, htmlContentTypeHeader
-	if len(art.gzip) > 0 {
+	if sc.cfg.isCookieSession() {
+		hdr["Cache-Control"] = []string{"private, no-store, max-age=0"}
+		if len(art.gzip) > 0 {
+			hdr["Vary"] = []string{"Accept-Encoding, Cookie"}
+		} else {
+			hdr["Vary"] = []string{"Cookie"}
+		}
+	} else if len(art.gzip) > 0 {
 		hdr["Vary"] = varyAcceptEncHeader
 	}
 	if art.etag != "" {
 		hdr["Etag"] = art.etagHeader
 		if etagMatched(r, art.etag) {
-			sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusNotModified, 0, start, nil)
+			sc.recordPageVisit(r, tok, tracked, preview, http.StatusNotModified, 0, start, nil)
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
 	}
-	sr.recordPageVisit(r, id, tok, tracked, preview, http.StatusOK, len(art.body), start, nil)
+	sc.recordPageVisit(r, tok, tracked, preview, http.StatusOK, len(art.body), start, nil)
 	art.write(w, r, 0)
 }
 
@@ -1095,8 +1247,8 @@ func (hw *headerOverrideWriter) Write(b []byte) (int, error) {
 }
 func (hw *headerOverrideWriter) Unwrap() http.ResponseWriter { return hw.ResponseWriter }
 
-func (sr *Runner) pageConfigError(w http.ResponseWriter, r *http.Request, siteID string, page store.ScenarioPage, tok store.TrackingToken, tracked bool, start time.Time, kind, reason string) {
-	sr.recordPageVisit(r, siteID, tok, tracked, false, http.StatusBadGateway, 0, start, nil)
+func (sc siteCtx) pageConfigError(w http.ResponseWriter, r *http.Request, page store.ScenarioPage, tok store.TrackingToken, tracked bool, start time.Time, kind, reason string) {
+	sc.recordPageVisit(r, tok, tracked, false, http.StatusBadGateway, 0, start, nil)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusBadGateway)
 	fmt.Fprintf(w, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>%s</title></head>`+
@@ -1105,31 +1257,41 @@ func (sr *Runner) pageConfigError(w http.ResponseWriter, r *http.Request, siteID
 		html.EscapeString(page.Title), html.EscapeString(kind), html.EscapeString(reason))
 }
 
-func (sr *Runner) proxyForURL(rawURL, entryParam string) (*httputil.ReverseProxy, error) {
-	key := strings.TrimSpace(rawURL)
+func (sr *Runner) proxyForURL(rawURL, entryParam string, cookieMode bool) (*httputil.ReverseProxy, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	cacheSuffix := "\x00" + entryParam + "\x00" + pick(cookieMode, "1", "0")
+	key := trimmed
 	if u, err := url.Parse(key); err == nil {
 		key = u.String()
 	}
-	key += "\x00" + entryParam
+	key += cacheSuffix
 	sr.proxyMu.Lock()
 	if rp, ok := sr.proxyCache[key]; ok {
 		sr.proxyMu.Unlock()
 		return rp, nil
 	}
 	sr.proxyMu.Unlock()
-	target, err := safeweb.ValidateURL(rawURL)
+	target, err := safeweb.ValidateURL(trimmed)
 	if err != nil {
 		return nil, err
 	}
 	sr.proxyMu.Lock()
 	defer sr.proxyMu.Unlock()
-	if rp, ok := sr.proxyCache[target.String()+"\x00"+entryParam]; ok {
+	if rp, ok := sr.proxyCache[target.String()+cacheSuffix]; ok {
 		return rp, nil
 	}
+	if sr.proxyTransport == nil {
+		sr.proxyTransport = safeweb.NewProxyTransport()
+	}
+	targetPath := cmp.Or(target.Path, "/")
+	targetRawPath := target.RawPath
 	rp := &httputil.ReverseProxy{
-		Transport: safeweb.NewProxyTransport(),
+		Transport: sr.proxyTransport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
+			// Avoid double-joining the local scenario page path onto target.Path.
+			pr.Out.URL.Path = targetPath
+			pr.Out.URL.RawPath = targetRawPath
 			pr.Out.Host = target.Host
 			if q := pr.Out.URL.Query(); q.Has("t") || q.Has("preview") || (entryParam != "" && q.Has(entryParam)) {
 				q.Del("t")
@@ -1139,12 +1301,13 @@ func (sr *Runner) proxyForURL(rawURL, entryParam string) (*httputil.ReverseProxy
 				}
 				pr.Out.URL.RawQuery = q.Encode()
 			}
-			if ref := pr.Out.Header.Get("Referer"); ref != "" {
-				if scrubbed := scrubRequestRefererRaw(ref); scrubbed != "" {
-					pr.Out.Header.Set("Referer", scrubbed)
-				} else {
-					pr.Out.Header.Del("Referer")
-				}
+			if cookieMode {
+				stripRequestCookie(pr.Out, pageSessionCookieName)
+			}
+			// Never leak the phishing origin, path, or partial token to third-party upstreams.
+			pr.Out.Header.Del("Referer")
+			if pr.Out.Header.Get("Origin") != "" {
+				pr.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
 			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -1165,31 +1328,43 @@ func (sr *Runner) proxyForURL(rawURL, entryParam string) (*httputil.ReverseProxy
 			if parsed, perr := url.Parse(loc); perr == nil && parsed.IsAbs() && strings.EqualFold(parsed.Hostname(), target.Hostname()) {
 				parsed.Scheme, parsed.Host = "", ""
 				rewritten := parsed.String()
-				if strings.HasPrefix(rewritten, "//") || strings.HasPrefix(rewritten, "/\\") || strings.Contains(rewritten, "\\") {
+				if rewritten == "" {
+					rewritten = "/"
+				} else if strings.HasPrefix(rewritten, "//") || strings.HasPrefix(rewritten, "/\\") || strings.Contains(rewritten, "\\") {
 					rewritten = "/" + strings.TrimLeft(strings.ReplaceAll(rewritten, "\\", "/"), "/")
 				}
 				resp.Header.Set("Location", rewritten)
 			}
 		}
 		if raw := resp.Header.Values("Set-Cookie"); len(raw) > 0 {
-			for i, line := range raw {
-				raw[i] = sanitizeSetCookie(line, victimTLS)
+			filtered := make([]string, 0, len(raw))
+			for _, line := range raw {
+				if cookieMode && isSetCookieNamed(line, pageSessionCookieName) {
+					continue
+				}
+				filtered = append(filtered, sanitizeSetCookie(line, victimTLS))
 			}
-			resp.Header["Set-Cookie"] = raw
+			if len(filtered) > 0 {
+				resp.Header["Set-Cookie"] = filtered
+			} else {
+				resp.Header.Del("Set-Cookie")
+			}
 		}
 		return nil
 	}
 	if len(sr.proxyCache) >= proxyCacheCap {
-		for k, old := range sr.proxyCache {
-			if tr, ok := old.Transport.(*http.Transport); ok {
-				tr.CloseIdleConnections()
-			}
+		for k := range sr.proxyCache {
 			delete(sr.proxyCache, k)
 			break
 		}
 	}
-	sr.proxyCache[target.String()] = rp
+	sr.proxyCache[target.String()+cacheSuffix] = rp
 	return rp, nil
+}
+
+func isSetCookieNamed(line, name string) bool {
+	cookieName, _, ok := strings.Cut(line, "=")
+	return ok && strings.TrimSpace(cookieName) == name
 }
 
 func sanitizeSetCookie(line string, victimTLS bool) string {
@@ -1214,20 +1389,14 @@ func sanitizeSetCookie(line string, victimTLS bool) string {
 	return strings.Join(keep, ";")
 }
 
-func (sr *Runner) pageTokenForRequest(r *http.Request, id string) (store.TrackingToken, bool) {
-	var cfg *compiledSiteConfig
-	if ent, ok := sr.cachedSiteMeta(r.Context(), id); ok {
-		cfg = ent.compiledCfg
+func (sc siteCtx) pageTokenForRequest(r *http.Request) (store.TrackingToken, string, bool) {
+	for _, raw := range pageSessionTokenCandidates(r, sc.cfg) {
+		tok, _, ok := sc.sr.lookupTokenDigest(r, nil, raw)
+		if ok && tok.TargetID != "" && sc.sr.tokenAllowedForSite(r, nil, tok, "page", sc.siteID) {
+			return tok, raw, true
+		}
 	}
-	raw := pageSessionTokenFromRequest(r, cfg)
-	if raw == "" {
-		return store.TrackingToken{}, false
-	}
-	tok, _, ok := sr.lookupTokenDigest(r, nil, raw)
-	if !ok || tok.TargetID == "" || !sr.tokenAllowedForSite(r, nil, tok, "page", id) {
-		return store.TrackingToken{}, false
-	}
-	return tok, true
+	return store.TrackingToken{}, "", false
 }
 func (sr *Runner) previewTokenForRequest(r *http.Request, id string) bool {
 	raw := fastQueryParam(r.URL.RawQuery, "preview")
@@ -1241,8 +1410,8 @@ func fastQueryParam(rawQuery, key string) string {
 				return ""
 			}
 			if strings.IndexAny(val, "%+") >= 0 {
-				if vals, err := url.ParseQuery(rawQuery); err == nil {
-					return vals.Get(key)
+				if dec, err := url.QueryUnescape(val); err == nil {
+					return dec
 				}
 			}
 			return val
@@ -1268,26 +1437,23 @@ func isProxyMethod(method string) bool {
 	return false
 }
 
-func withRequestAccessToken(r *http.Request, target string, tracked bool, urlParam string) string {
-	if strings.Contains(target, "\\") || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
+func appendSameOriginQueryParam(r *http.Request, target, param, val string) string {
+	if param == "" || val == "" || strings.Contains(target, "\\") || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
 		return target
 	}
 	u, err := url.Parse(target)
-	if err != nil || ((u.IsAbs() || u.Host != "") && (!strings.EqualFold(u.Host, r.Host) || (u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https"))) {
+	if err != nil {
 		return target
 	}
-	param := pick(tracked, "t", "preview")
-	raw := r.URL.Query().Get(param)
-	if tracked && raw == "" && urlParam != "" && urlParam != "t" {
-		if v := r.URL.Query().Get(urlParam); v != "" {
-			raw, param = v, urlParam
+	if u.IsAbs() || u.Host != "" {
+		reqScheme := pick(shared.RequestIsTLS(r), "https", "http")
+		if !strings.EqualFold(u.Host, r.Host) || (u.Scheme != "" && !strings.EqualFold(u.Scheme, reqScheme)) {
+			return target
 		}
 	}
-	if raw != "" {
-		q := u.Query()
-		q.Set(param, raw)
-		u.RawQuery = q.Encode()
-	}
+	q := u.Query()
+	q.Set(param, val)
+	u.RawQuery = q.Encode()
 	return u.String()
 }
 
@@ -1297,7 +1463,8 @@ func (sr *Runner) SetAssetsDir(dir string) {
 	sr.mu.Unlock()
 }
 
-func (sr *Runner) siteAssetHandler(siteID, prefix string) http.HandlerFunc {
+func (sc siteCtx) siteAssetHandler(prefix string) http.HandlerFunc {
+	sr := sc.sr
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !servePageMethod(w, r) {
 			return
@@ -1315,17 +1482,17 @@ func (sr *Runner) siteAssetHandler(siteID, prefix string) http.HandlerFunc {
 		}
 		var asset store.SiteAsset
 		var err error
-		errBody, logTag := "favicon unavailable", "load site favicon "+siteID
+		errBody, logTag := "favicon unavailable", "load site favicon "+sc.siteID
 		if prefix != "" {
 			name := strings.TrimPrefix(r.URL.Path, prefix)
 			if name == "" || strings.Contains(name, "/") || !domainsite.ValidAssetName(name) {
 				http.NotFound(w, r)
 				return
 			}
-			errBody, logTag = "asset unavailable", "load site asset "+siteID+"/"+name
-			asset, err = sr.store.GetSiteAssetByName(r.Context(), siteID, name)
+			errBody, logTag = "asset unavailable", "load site asset "+sc.siteID+"/"+name
+			asset, err = sr.store.GetSiteAssetByName(r.Context(), sc.siteID, name)
 		} else {
-			asset, err = sr.store.SiteFaviconAsset(r.Context(), siteID)
+			asset, err = sr.store.SiteFaviconAsset(r.Context(), sc.siteID)
 		}
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
@@ -1336,54 +1503,67 @@ func (sr *Runner) siteAssetHandler(siteID, prefix string) http.HandlerFunc {
 			http.Error(w, errBody, http.StatusInternalServerError)
 			return
 		}
+		trackedDownload := false
 		if prefix != "" {
-			sr.maybeTrackAssetDownload(r, siteID, asset, time.Now())
+			trackedDownload = sc.maybeTrackAssetDownload(r, asset, time.Now())
 		}
-		sr.serveAssetFile(w, r, dir, asset)
+		sr.serveAssetFile(w, r, dir, asset, trackedDownload)
 	}
 }
 
-func (sr *Runner) maybeTrackAssetDownload(r *http.Request, siteID string, asset store.SiteAsset, started time.Time) {
+func (sc siteCtx) maybeTrackAssetDownload(r *http.Request, asset store.SiteAsset, started time.Time) bool {
+	sr := sc.sr
 	if r.Method != http.MethodGet {
-		return
+		return false
 	}
-	tok, tracked := sr.pageTokenForRequest(r, siteID)
+	tok, _, tracked := sc.pageTokenForRequest(r)
 	if !tracked {
-		return
+		return false
 	}
 	explicitDL := fastQueryParam(r.URL.RawQuery, "dl") == "1"
-	ct, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(asset.ContentType)), ";")
-	ct = strings.TrimSpace(ct)
-	passive := strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "font/") || ct == "text/css" || ct == "text/javascript" || ct == "application/javascript"
-	if !explicitDL && !(strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "document") && !passive) {
-		return
+	if sc.cfg.isCookieSession() {
+		if !explicitDL || !allowCookieSameOrigin(r) {
+			return false
+		}
+	} else {
+		ct, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(asset.ContentType)), ";")
+		ct = strings.TrimSpace(ct)
+		passive := strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "font/") || ct == "text/css" || ct == "text/javascript" || ct == "application/javascript"
+		if !explicitDL && !(strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "document") && !passive) {
+			return false
+		}
 	}
 	bgCtx := context.WithoutCancel(r.Context())
-	if ent, ok := sr.cachedSiteMeta(bgCtx, siteID); ok && ent.compiledCfg != nil &&
-		ent.compiledCfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID) {
-		return
+	if siteBehavRaw := sr.cachedSiteTrackBehaviors(bgCtx, sc.siteID); siteBehavRaw != "" {
+		if behaviors, err := sr.resolveBehaviors(siteBehavRaw, ""); err == nil && !behaviors[domaintracking.BehaviorDownload] {
+			return false
+		}
+	}
+	if sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID) {
+		return false
 	}
 	if !sr.allowTokRaw(limLinkDedupe, tok.ID+"|file_downloaded|"+r.URL.Path) {
-		return
+		return true
 	}
 	label := truncateUTF8(cmp.Or(strings.TrimSpace(r.URL.Query().Get("lbl")), asset.Name), 128)
 	fields := map[string]any{
 		"href": r.URL.Path, "label": label, "file_name": asset.Name, "link_kind": "download",
 		"size_bytes": asset.SizeBytes, "source": "server_asset", "goal": fastQueryParam(r.URL.RawQuery, "goal") == "1",
 	}
-	if ref := scrubRequestReferer(r); ref != "" {
+	if ref := sc.referer(r); ref != "" {
 		fields["from_path"] = ref
 	}
 	ip := shared.ClientIP(r)
 	if !tok.IsCanary {
 		if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-			sr.writeVisitLogRow(r, siteID, r.URL.Path, ip, target.Email, target.PersonID, true, http.StatusOK, int(asset.SizeBytes), started)
+			sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, target.Email, target.PersonID, sc.referer(r), true, http.StatusOK, int(asset.SizeBytes), started)
 		}
 	}
-	ev := newCampaignEvent(r, tok, string(domaintracking.EventFileDownloaded), ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
+	ev := sc.newCampaignEvent(r, tok, string(domaintracking.EventFileDownloaded), ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
 	if err := sr.recordCampaignEvent(bgCtx, ev); err != nil {
 		logutil.Errorf("WriteCampaignEvent(file_downloaded) campaign=%s target=%s: %v", tok.CampaignID, tok.TargetID, err)
 	}
+	return true
 }
 
 func etagMatched(r *http.Request, etag string) bool {
@@ -1391,24 +1571,29 @@ func etagMatched(r *http.Request, etag string) bool {
 	return etag != "" && inm != "" && (inm == "*" || strings.Contains(inm, etag))
 }
 
-func (sr *Runner) serveAssetFile(w http.ResponseWriter, r *http.Request, dir string, asset store.SiteAsset) {
+func (sr *Runner) serveAssetFile(w http.ResponseWriter, r *http.Request, dir string, asset store.SiteAsset, noCache ...bool) {
 	path, err := attachmentfile.StoragePath(dir, asset.StorageName)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	privateNoStore := (len(noCache) > 0 && noCache[0]) || fastQueryParam(r.URL.RawQuery, "dl") == "1"
 	etag := ""
 	if len(asset.SHA256) >= 16 {
 		etag = `"` + asset.SHA256[:16] + `"`
 	}
 	hdr := w.Header()
 	hdr["Content-Type"] = []string{asset.ContentType}
-	hdr["Cache-Control"] = []string{"public, max-age=600"}
+	if privateNoStore {
+		hdr["Cache-Control"] = []string{"private, no-store, max-age=0"}
+	} else {
+		hdr["Cache-Control"] = []string{"public, max-age=600"}
+	}
 	hdr["X-Content-Type-Options"] = []string{"nosniff"}
 	hdr["Content-Security-Policy"] = []string{"default-src 'none'; sandbox"}
 	if etag != "" {
 		hdr["Etag"] = []string{etag}
-		if etagMatched(r, etag) {
+		if !privateNoStore && etagMatched(r, etag) {
 			if isCompressibleContentType(asset.ContentType) && asset.SizeBytes >= 1024 {
 				hdr["Vary"] = varyAcceptEncHeader
 			}

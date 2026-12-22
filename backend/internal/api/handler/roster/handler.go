@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
 	"fishtool/pkg/msg"
@@ -283,12 +283,13 @@ func (h *Handler) ExportVersion(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		vid := r.PathValue("vid")
 		ver, members := mustRoster(h.store.GetRosterVersion(r.Context(), vid)), mustRoster(h.store.ListRosterMembers(r.Context(), vid))
-		response.ExportCSV(w, fmt.Sprintf("roster_v%d_%s.csv", ver.VersionNo, time.Now().Format("20060102_150405")),
+		response.ExportCSV(w, fmt.Sprintf("roster_v%d_%s.csv", ver.VersionNo, util.Now().Format("20060102_150405")),
 			[]string{"email", "name", "status"}, func(write func(...string)) error {
 				for _, m := range members {
 					write(m.Address, m.DisplayName, m.Status)
 				}
 				return nil
 			})
+		crud.Audit(h.audit, r, "roster_version_exported", "roster_version", vid, fmt.Sprintf(`{"version_no":%d,"count":%d}`, ver.VersionNo, len(members)))
 	})
 }

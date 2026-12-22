@@ -5,7 +5,7 @@ import { ChevronRight, Download } from 'lucide-react';
 import { campaignDownloads, getCampaignStats } from '@/api/campaigns';
 import type { TargetStats } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar } from '@/design-system';
+import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { downloadCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
@@ -19,6 +19,7 @@ const statsRowKey = (r: TargetStats) => r.target_id;
 
 export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId: string; onInspectTarget: (target: TargetStats) => void }) {
   const { t } = useT();
+  const { confirm } = useConfirm();
   const [rawStage, setStage] = useUrlSearchParam('stage');
   const stage = VALID_STAGES.has(rawStage) ? rawStage : '';
   const tbl = useCampaignTableState('campaign-stats', 20, stage);
@@ -130,7 +131,18 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.statsCsv(campaignId))}><Download className="h-3.5 w-3.5" />{t('campaign.detail.stats.exportStatsCsv')}</Button>
-            <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.eventsCsv(campaignId))}><Download className="h-3.5 w-3.5" />{t('campaign.detail.stats.exportEventsCsv')}</Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void confirm({
+                title: t('campaign.stats.sensitiveExportWarnTitle'),
+                description: t('campaign.stats.sensitiveExportWarnDesc'),
+                confirmLabel: t('campaign.detail.stats.exportEventsCsv'),
+                danger: true,
+              }).then(ok => { if (ok) runDownload(campaignDownloads.eventsCsv(campaignId)); })}
+            >
+              <Download className="h-3.5 w-3.5" />{t('campaign.detail.stats.exportEventsCsv')}
+            </Button>
           </div>
         </>
       }

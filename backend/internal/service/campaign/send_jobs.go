@@ -25,10 +25,33 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 		logutil.Errorf("scheduler: get job %s: %v", jobID, err)
 		return
 	}
-	failJob := func(msg, pauseReason string) {
-		_ = s.store.FailCampaignSendJob(ctx, job.ID, msg)
+	failJobWithCounts := func(msg, pauseReason string, sent, failed int) {
+		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancelPersist()
+		if fc, ok := s.store.(interface {
+			FailCampaignSendJobWithCounts(context.Context, string, string, int, int) error
+		}); ok {
+			_ = fc.FailCampaignSendJobWithCounts(persistCtx, job.ID, msg, sent, failed)
+		} else {
+			_ = s.store.FailCampaignSendJob(persistCtx, job.ID, msg)
+		}
 		if pauseReason != "" {
-			s.pauseCampaignIfStalled(ctx, job.CampaignID, pauseReason)
+			s.pauseCampaignIfStalled(persistCtx, job.CampaignID, pauseReason)
+		}
+	}
+	failJob := func(msg, pauseReason string) {
+		failJobWithCounts(msg, pauseReason, 0, 0)
+	}
+	recordCancelledCounts := func(sent, failed int) {
+		if sent == 0 && failed == 0 {
+			return
+		}
+		if rc, ok := s.store.(interface {
+			RecordCampaignSendJobCounts(context.Context, string, int, int) error
+		}); ok {
+			persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancelPersist()
+			_ = rc.RecordCampaignSendJobCounts(persistCtx, job.ID, sent, failed)
 		}
 	}
 	campaign, err := s.store.GetCampaign(ctx, job.CampaignID)
@@ -111,16 +134,19 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 
 	if err != nil {
 		if errors.Is(err, ErrSendStopped) {
-			if !s.SendJobWasCancelled(ctx, job.ID) {
-				failJob("campaign is not running", "")
+			if s.SendJobWasCancelled(context.WithoutCancel(ctx), job.ID) {
+				recordCancelledCounts(sent, failed)
+			} else {
+				failJobWithCounts("campaign is not running", "", sent, failed)
 			}
 			return
 		}
 		logutil.Errorf("scheduler: campaign %s job %s failed: %v", campaign.ID, job.ID, err)
-		failJob(err.Error(), "send failed: "+err.Error())
+		failJobWithCounts(err.Error(), "send failed: "+err.Error(), sent, failed)
 		return
 	}
-	if s.SendJobWasCancelled(ctx, job.ID) {
+	if s.SendJobWasCancelled(context.WithoutCancel(ctx), job.ID) {
+		recordCancelledCounts(sent, failed)
 		return
 	}
 	var createdFollowUp bool
@@ -146,8 +172,9 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 		}
 		if job.Kind != string(store.JobBatchSchedule) && strings.TrimSpace(job.TargetIDsJSON) == "" {
 			if _, err := s.store.CreateCampaignSendJob(txCtx, store.CampaignSendJob{
-				CampaignID: campaign.ID, Kind: string(store.JobInterval),
-				BatchSize: BatchSizeForCampaign(campaign), RunAt: NextIntervalRunAt(job, campaign),
+				CampaignID: current.ID, Kind: string(store.JobInterval),
+				BatchSize: BatchSizeForCampaign(current), RunAt: NextIntervalRunAt(job, current),
+				ScheduleVersion: current.ScheduleVersion,
 			}); err != nil {
 				return err
 			}
@@ -157,7 +184,7 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 	})
 	if txErr != nil {
 		if txErr.Error() == "campaign is not running" {
-			failJob("campaign is not running", "")
+			failJobWithCounts("campaign is not running", "", sent, failed)
 		} else {
 			logutil.Errorf("scheduler: complete/follow-up job %s: %v", job.ID, txErr)
 			s.pauseCampaignIfStalled(ctx, campaign.ID, "follow-up job creation failed: "+txErr.Error())
@@ -194,17 +221,25 @@ func NextIntervalRunAt(job store.CampaignSendJob, campaign store.Campaign) docti
 }
 
 func (s *Service) replaceCampaignSendJobs(ctx context.Context, c store.Campaign) error {
+	return s.replaceCampaignSendJobsSkipping(ctx, c, nil)
+}
+
+func (s *Service) replaceCampaignSendJobsSkipping(ctx context.Context, c store.Campaign, skipBatchNos map[int]bool) error {
 	if err := s.store.CancelPendingCampaignSendJobs(ctx, c.ID); err != nil {
 		return err
 	}
-	return s.ensureCampaignSendJobsMode(ctx, c, true, false)
+	return s.ensureCampaignSendJobsWithSkip(ctx, c, true, false, skipBatchNos)
 }
 
 func (s *Service) ensureCampaignSendJobs(ctx context.Context, c store.Campaign, replace bool) error {
-	return s.ensureCampaignSendJobsMode(ctx, c, replace, false)
+	return s.ensureCampaignSendJobsWithSkip(ctx, c, replace, false, nil)
 }
 
 func (s *Service) ensureCampaignSendJobsMode(ctx context.Context, c store.Campaign, replace, resume bool) error {
+	return s.ensureCampaignSendJobsWithSkip(ctx, c, replace, resume, nil)
+}
+
+func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Campaign, replace, resume bool, skipBatchNos map[int]bool) error {
 	switch c.Status {
 	case string(store.StatusDraft):
 		if replace {
@@ -230,6 +265,11 @@ func (s *Service) ensureCampaignSendJobsMode(ctx context.Context, c store.Campai
 			return err
 		}
 		succeeded := map[int]bool{}
+		for n, skip := range skipBatchNos {
+			if skip {
+				succeeded[n] = true
+			}
+		}
 		if resume {
 			nums, err := s.store.ListSucceededBatchNumbers(ctx, c.ID, c.ScheduleVersion)
 			if err != nil {
@@ -242,7 +282,7 @@ func (s *Service) ensureCampaignSendJobsMode(ctx context.Context, c store.Campai
 		now := util.Now()
 		for i, b := range batches {
 			batchNo := i + 1
-			if resume && succeeded[batchNo] {
+			if succeeded[batchNo] {
 				continue
 			}
 			var runAt doctime.Instant
@@ -291,7 +331,6 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 			return ErrCampaignEnded
 		}
 		var retryTargetIDs []string
-		preserveScheduled := false
 		if resetFailed {
 			if lister, ok := s.store.(interface {
 				ListFailedTargetIDs(context.Context, string) ([]string, error)
@@ -299,14 +338,6 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 				retryTargetIDs, err = lister.ListFailedTargetIDs(txCtx, campaignID)
 				if err != nil {
 					return err
-				}
-			}
-			if jobs, _, jerr := s.store.ListCampaignSendJobs(txCtx, c.ID, 1, 50); jerr == nil {
-				for _, j := range jobs {
-					if j.Status == string(store.JobPending) && (j.Kind == string(store.JobBatchSchedule) || j.Kind == string(store.JobScheduled)) {
-						preserveScheduled = true
-						break
-					}
 				}
 			}
 			if count, err = s.store.ResetFailedTargets(txCtx, campaignID); err != nil {
@@ -321,7 +352,9 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 				}
 			}
 		}
-		if preserveScheduled && len(retryTargetIDs) > 0 {
+		// Always scope retry jobs to the exact failed target IDs so retrying failed
+		// targets never destroys BatchSchedule/ScheduledAt waves or blasts future waves.
+		if resetFailed && len(retryTargetIDs) > 0 {
 			if c.Status != string(store.StatusRunning) {
 				if err := s.store.SetCampaignStatus(txCtx, c.ID, string(store.StatusRunning)); err != nil {
 					return err
@@ -329,11 +362,12 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 			}
 			rawIDs, _ := json.Marshal(retryTargetIDs)
 			job, err = s.store.CreateCampaignSendJob(txCtx, store.CampaignSendJob{
-				CampaignID:    c.ID,
-				Kind:          string(store.JobImmediate),
-				BatchSize:     len(retryTargetIDs),
-				TargetIDsJSON: string(rawIDs),
-				RunAt:         doctime.Now(),
+				CampaignID:      c.ID,
+				Kind:            string(store.JobImmediate),
+				BatchSize:       len(retryTargetIDs),
+				TargetIDsJSON:   string(rawIDs),
+				RunAt:           doctime.Now(),
+				ScheduleVersion: c.ScheduleVersion,
 			})
 			return err
 		}
@@ -413,20 +447,9 @@ func (s *Service) pauseCampaignIfStalled(ctx context.Context, campaignID, reason
 }
 
 func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign, batchSize int, jobID string, batchTargetIDs []string) (int, int, error) {
-	var targets []store.CampaignTarget
-	var err error
-	if len(batchTargetIDs) > 0 {
-		targets, err = s.store.ListTargetsByIDs(ctx, campaign.ID, batchTargetIDs)
-	} else {
-		if batchSize <= 0 {
-			batchSize = defaultSendBatchSize
-		}
-		targets, err = s.store.ListPendingTargets(ctx, campaign.ID, batchSize)
+	if batchSize <= 0 {
+		batchSize = defaultSendBatchSize
 	}
-	if err != nil || len(targets) == 0 {
-		return 0, 0, err
-	}
-
 	const statusCacheDuration, jobHeartbeatInterval = 2 * time.Second, 5 * time.Second
 	cancelInterval := batchCancelCheckInterval
 	var (
@@ -484,15 +507,60 @@ func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign
 	}
 	defer scope.close()
 
-	workers := s.batchWorkerCount(ctx, campaign, len(targets), scope)
+	if campaign.SMTPPoolID != "" {
+		sp, spErr := s.cachedSenderPool(ctx, campaign, scope)
+		if spErr != nil {
+			return 0, 0, spErr
+		}
+		if sp == nil || len(sp.pool.Members) == 0 {
+			return 0, 0, fmt.Errorf("%w: 发件池内暂无启用中的发件邮箱，批次已暂停", ErrNoHealthySender)
+		}
+		var (
+			targets []store.CampaignTarget
+			err     error
+		)
+		if len(batchTargetIDs) > 0 {
+			targets, err = s.store.ListTargetsByIDs(ctx, campaign.ID, batchTargetIDs)
+		} else {
+			targets, err = s.loadPoolBatchTargets(ctx, campaign, sp, batchSize, scope)
+		}
+		if err != nil || len(targets) == 0 {
+			return 0, 0, err
+		}
+		return s.sendPoolBatch(ctx, campaign, targets, jobID, scope, sp, checkCanContinue, touchJobIfDue)
+	}
+
+	var (
+		targets []store.CampaignTarget
+		err     error
+	)
+	if len(batchTargetIDs) > 0 {
+		targets, err = s.store.ListTargetsByIDs(ctx, campaign.ID, batchTargetIDs)
+	} else {
+		targets, err = s.store.ListPendingTargets(ctx, campaign.ID, batchSize)
+	}
+	if err != nil || len(targets) == 0 {
+		return 0, 0, err
+	}
+
+	workers := s.batchWorkerCount(campaign, len(targets), scope)
 	if workers <= 1 {
+		var standaloneAcct store.SMTPAccount
+		if campaign.SMTPAccountID != "" {
+			scope.mu.RLock()
+			if ac, ok := scope.accounts[campaign.SMTPAccountID]; ok {
+				standaloneAcct = ac.account
+			}
+			scope.mu.RUnlock()
+		}
 		attempted, sent, failed := 0, 0, 0
 		for _, t := range targets {
 			if err := checkCanContinue(ctx); err != nil {
 				return sent, failed, err
 			}
-			if campaign.SMTPPoolID == "" && attempted > 0 {
-				if err := s.waitPerEmailInterval(ctx, campaign, jobID); err != nil {
+			if attempted > 0 {
+				delay := effectiveAccountInterval(standaloneAcct, campaign)
+				if err := s.waitPerEmailIntervalDuration(ctx, campaign.ID, jobID, delay); err != nil {
 					return sent, failed, err
 				}
 				guardMu.Lock()
@@ -562,36 +630,19 @@ func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign
 	return int(sentTotal.Load()), int(failedTotal.Load()), firstErr
 }
 
-func (s *Service) batchWorkerCount(ctx context.Context, campaign store.Campaign, nTargets int, scope *sendScope) int {
+func (s *Service) batchWorkerCount(campaign store.Campaign, nTargets int, scope *sendScope) int {
 	if nTargets <= 1 {
 		return 1
 	}
 	_, maxDelay := PerEmailIntervalRange(campaign)
 	now := util.Now()
-	if campaign.SMTPPoolID == "" {
-		if maxDelay > 0 || scope == nil || campaign.SMTPAccountID == "" {
-			return 1
-		}
-		scope.mu.RLock()
-		ac, ok := scope.accounts[campaign.SMTPAccountID]
-		scope.mu.RUnlock()
-		if !ok || ac.account.EffectiveWarmupCap(now) > 0 {
-			return 1
-		}
-		return min(batchSendConcurrency, nTargets)
-	}
-	sp, err := s.cachedSenderPool(ctx, campaign, scope)
-	if err != nil || sp == nil {
+	if maxDelay > 0 || scope == nil || campaign.SMTPAccountID == "" {
 		return 1
 	}
-	for _, m := range sp.pool.Members {
-		if m.DailyCap > 0 {
-			if ok, rem := s.senderHealth.Available(m, now); !ok || rem < nTargets {
-				return 1
-			}
-		}
-	}
-	if maxDelay > 0 && len(sp.pool.Members) < 2 {
+	scope.mu.RLock()
+	ac, ok := scope.accounts[campaign.SMTPAccountID]
+	scope.mu.RUnlock()
+	if !ok || ac.account.MinIntervalSec > 0 || ac.account.EffectiveDailyCap(now) > 0 || ac.account.HourlyCap > 0 {
 		return 1
 	}
 	return min(batchSendConcurrency, nTargets)
@@ -604,7 +655,6 @@ func (s *Service) processBatchTarget(
 	if err := claimCtx.Err(); err != nil {
 		return 0, 0, err
 	}
-	noHealthy := fmt.Errorf("%w: 池内全部发件邮箱暂不可用（熔断或达每日上限），批次已暂停", ErrNoHealthySender)
 	release := func() { _ = s.store.ReleaseTargetClaim(context.WithoutCancel(sendCtx), t.ID, jobID) }
 
 	if claimed, claimErr := s.store.ClaimTargetSend(claimCtx, t.ID, jobID); claimErr != nil || !claimed {
@@ -612,29 +662,11 @@ func (s *Service) processBatchTarget(
 	}
 	touchJobIfDue(sendCtx)
 
-	if campaign.SMTPPoolID != "" {
-		accountID, _, rerr := s.resolveSenderForTarget(claimCtx, campaign, t, scope)
-		if errors.Is(rerr, ErrNoHealthySender) {
-			release()
-			return 0, 0, noHealthy
+	touchClaim := func() error {
+		if terr := s.store.TouchTargetClaim(context.WithoutCancel(sendCtx), t.ID, jobID); errors.Is(terr, store.ErrTargetClaimLost) {
+			return terr
 		}
-		if rerr != nil {
-			release()
-			return 0, 0, rerr
-		}
-		aerr := s.senderHealth.AcquireSlotWithTick(claimCtx, accountID, PerEmailIntervalForCampaign(campaign), func() error {
-			touchJobIfDue(sendCtx)
-			return s.EnsureSendCanContinue(claimCtx, campaign.ID, jobID)
-		})
-		if aerr != nil {
-			release()
-			return 0, 0, aerr
-		}
-		touchJobIfDue(sendCtx)
-		if cerr := s.EnsureSendCanContinue(claimCtx, campaign.ID, jobID); cerr != nil {
-			release()
-			return 0, 0, cerr
-		}
+		return nil
 	}
 
 	var (
@@ -643,10 +675,14 @@ func (s *Service) processBatchTarget(
 		reuse      *EmailSendResult
 	)
 	for attempt := 0; attempt < 2; attempt++ {
-		sendResult, err = s.sendOneEmail(sendCtx, campaign, t, scope, reuse)
+		// Once claimed, decouple the active SMTP delivery from pause/stop
+		// cancellation so an in-flight DATA stream is never severed mid-transmission.
+		deliverCtx, cancelDeliver := context.WithTimeout(context.WithoutCancel(sendCtx), 5*time.Minute)
+		sendResult, err = s.sendOneEmail(deliverCtx, campaign, t, scope, reuse)
+		cancelDeliver()
 		if errors.Is(err, ErrNoHealthySender) {
 			release()
-			return 0, 0, noHealthy
+			return 0, 0, err
 		}
 		var pre *mailer.PreDataError
 		if attempt > 0 || err == nil || errors.Is(err, ErrTargetRemoved) || !errors.As(err, &pre) {
@@ -656,15 +692,10 @@ func (s *Service) processBatchTarget(
 			release()
 			return 0, 0, serr
 		}
-		if campaign.SMTPPoolID != "" && scope != nil {
-			scope.mu.Lock()
-			delete(scope.senderByTarget, t.ID)
-			if sendResult.SMTPAccountID != "" {
-				scope.retryExcludeByTarget[t.ID] = sendResult.SMTPAccountID
-			}
-			scope.mu.Unlock()
+		if terr := touchClaim(); terr != nil {
+			release()
+			return 0, 0, nil
 		}
-		_ = s.store.TouchTargetClaim(sendCtx, t.ID, jobID)
 		prev := sendResult
 		reuse = &prev
 	}
@@ -678,6 +709,10 @@ func (s *Service) processBatchTarget(
 		return 0, 1, nil
 	}
 	if !recorded {
+		// Target was removed while delivery was in flight: revoke any newly minted tracking tokens.
+		if _, rerr := s.RevokeTargetLinks(persistCtx, campaign.ID, []string{t.ID}); rerr != nil {
+			logutil.Errorf("RevokeTargetLinks(withdrawn batch) campaign=%s target=%s: %v", campaign.ID, t.ID, rerr)
+		}
 		return 0, 0, nil
 	}
 	if outcome.Status == domaincampaign.SendSent {

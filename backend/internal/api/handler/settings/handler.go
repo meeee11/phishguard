@@ -70,6 +70,7 @@ type Handler struct {
 	verifyPassword                    func(r *http.Request, password string) (string, error)
 	vhostPorts                        VhostPortRunner
 	adminListenAddr                   string
+	dataDir                           string
 }
 
 func New(st store.Store, a shared.AuditFn) *Handler               { return &Handler{store: st, audit: a} }
@@ -87,6 +88,7 @@ func (h *Handler) SetRunRetention(fn func(context.Context) dto.RetentionRunResul
 	h.runRetention = fn
 }
 func (h *Handler) SetAdminListenAddr(addr string) { h.adminListenAddr = addr }
+func (h *Handler) SetDataDir(dir string)          { h.dataDir = strings.TrimSpace(dir) }
 func (h *Handler) SetVhostPorts(r VhostPortRunner, s store.Store) {
 	h.vhostPorts, h.sitePortStore = r, s
 }
@@ -1010,7 +1012,12 @@ func (h *Handler) HandleDBBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		tmpDir := crud.Must(os.MkdirTemp("", "fishtool-backup-*"))
+		stageBase := ""
+		if h.dataDir != "" {
+			stageBase = filepath.Join(h.dataDir, "backups")
+			crud.CheckInt(os.MkdirAll(stageBase, 0o700), "prepare backup directory")
+		}
+		tmpDir := crud.Must(os.MkdirTemp(stageBase, "fishtool-backup-*"))
 		defer os.RemoveAll(tmpDir)
 		tmpPath := filepath.Join(tmpDir, "snapshot.db")
 		crud.CheckInt(h.maintenance.BackupTo(r.Context(), tmpPath), "backup database")
@@ -1018,15 +1025,19 @@ func (h *Handler) HandleDBBackup(w http.ResponseWriter, r *http.Request) {
 		defer f.Close()
 		stat := crud.Must(f.Stat())
 		filename := fmt.Sprintf("fishtool-backup-%s.db", util.Now().Format("20060102-150405"))
-		crud.Audit(h.audit, r, "db_backup_downloaded", "database", "sqlite", fmt.Sprintf(`{"filename":%q,"bytes":%d}`, filename, stat.Size()))
 		for k, v := range map[string]string{
-			"Content-Type": "application/octet-stream", "Content-Disposition": fmt.Sprintf(`attachment; filename=%q`, filename),
+			"Content-Type": "application/octet-stream", "Content-Disposition": response.AttachmentFilename(filename),
 			"Content-Length": strconv.FormatInt(stat.Size(), 10), "Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
 		} {
 			w.Header().Set(k, v)
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.Copy(w, f)
+		written, copyErr := io.Copy(w, f)
+		if copyErr != nil {
+			logutil.Errorf("stream db backup %s failed after %d/%d bytes: %v", filename, written, stat.Size(), copyErr)
+		}
+		crud.Audit(h.audit, r, "db_backup_downloaded", "database", "sqlite", fmt.Sprintf(`{"filename":%q,"bytes":%d,"bytes_sent":%d,"complete":%v}`, filename, stat.Size(), written, copyErr == nil && written == stat.Size()))
 	})
 }
 func (h *Handler) HandleDBVacuum(w http.ResponseWriter, r *http.Request) {

@@ -40,10 +40,23 @@ type SMTPAccount struct {
 	WarmupStartCap    int               `json:"warmup_start_cap"`
 	WarmupDailyStep   int               `json:"warmup_daily_step"`
 	WarmupStartedAt   doctime.Instant   `json:"warmup_started_at"`
+	MinIntervalSec    int               `json:"min_interval_sec"`
+	DailyCap          int               `json:"daily_cap"`
+	HourlyCap         int               `json:"hourly_cap"`
 	SentCount         int64             `json:"sent_count"`
 	FailedCount       int64             `json:"failed_count"`
 	CreatedAt         doctime.Instant   `json:"created_at"`
 	UpdatedAt         doctime.Instant   `json:"updated_at"`
+}
+
+func MinPositiveCap(caps ...int) int {
+	best := 0
+	for _, c := range caps {
+		if c > 0 && (best <= 0 || c < best) {
+			best = c
+		}
+	}
+	return best
 }
 
 func (a SMTPAccount) EffectiveWarmupCap(now time.Time) int {
@@ -55,6 +68,10 @@ func (a SMTPAccount) EffectiveWarmupCap(now time.Time) int {
 		days = max(int(now.Sub(a.WarmupStartedAt.Time).Hours()/24), 0)
 	}
 	return a.WarmupStartCap + days*max(a.WarmupDailyStep, 0)
+}
+
+func (a SMTPAccount) EffectiveDailyCap(now time.Time) int {
+	return MinPositiveCap(a.DailyCap, a.EffectiveWarmupCap(now))
 }
 
 type EmailBounce struct {
@@ -86,12 +103,14 @@ type Pool struct {
 }
 
 type PoolMember struct {
-	SMTPAccountID string `json:"smtp_account_id"`
-	Priority      int    `json:"priority"`
-	Weight        int    `json:"weight"`
-	DailyCap      int    `json:"daily_cap"`
-	AccountName   string `json:"account_name,omitempty"`
-	FromAddress   string `json:"from_address,omitempty"`
+	SMTPAccountID  string `json:"smtp_account_id"`
+	Priority       int    `json:"priority"`
+	Weight         int    `json:"weight"`
+	DailyCap       int    `json:"daily_cap"`
+	HourlyCap      int    `json:"hourly_cap"`
+	MinIntervalSec int    `json:"min_interval_sec"`
+	AccountName    string `json:"account_name,omitempty"`
+	FromAddress    string `json:"from_address,omitempty"`
 }
 
 type PoolRoute struct {

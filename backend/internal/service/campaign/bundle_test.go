@@ -153,7 +153,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	}
 
 	// 6. Export .pgbundle
-	filename, zipBytes, err := svc.ExportCampaignBundle(ctx, camp.ID)
+	filename, zipBytes, err := svc.exportCampaignBundle(ctx, camp.ID)
 	if err != nil {
 		t.Fatalf("ExportCampaignBundle: %v", err)
 	}

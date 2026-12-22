@@ -104,9 +104,12 @@ export function CampaignCompareModal({ open, onOpenChange, campaignIds }: { open
                 {items.map(item => (
                   <tr key={item.id} className="hover:bg-surface-hover/50">
                     <td className="px-3 py-2.5">
-                      <Link to={`/campaigns/${item.id}`} onClick={() => onOpenChange(false)} className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline">
-                        <span className="max-w-[200px] truncate">{item.name}</span><ExternalLink className="h-3 w-3 shrink-0" />
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        <Link to={`/campaigns/${item.id}`} onClick={() => onOpenChange(false)} className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline">
+                          <span className="max-w-[200px] truncate">{item.name}</span><ExternalLink className="h-3 w-3 shrink-0" />
+                        </Link>
+                        {item.archived_at ? <Badge size="sm" tone="neutral">{t('campaign.status.archived')}</Badge> : null}
+                      </div>
                       {item.org_name && <div className="text-[11px] text-ink-muted">{item.org_name}</div>}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono text-ink-secondary tnum">{formatNumber(item.target_count)}</td>

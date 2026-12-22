@@ -54,17 +54,92 @@ func (c *EntryLinkConfig) Normalize() {
 }
 
 func (c EntryLinkConfig) EffectiveSessionMode() string {
-	if c.SessionMode == "" {
+	if !c.Enabled || c.SessionMode == "" {
 		return EntryLinkSessionURL
 	}
 	return c.SessionMode
 }
 
 func (c EntryLinkConfig) EffectiveURLParam() string {
-	if c.URLParam == "" {
+	if !c.Enabled || c.URLParam == "" {
 		return EntryLinkDefaultParam
 	}
 	return c.URLParam
+}
+
+// TokenQueryKeys returns all query parameter names that may carry a tracking
+// token for this entry-link configuration (effective url_param plus every
+// ?key={token} parameter present in configured Formats).
+func (c EntryLinkConfig) TokenQueryKeys() []string {
+	seen := make(map[string]bool, len(c.Formats)+2)
+	out := make([]string, 0, len(c.Formats)+2)
+	add := func(raw string) {
+		k := strings.TrimSpace(raw)
+		if k == "" {
+			return
+		}
+		lk := strings.ToLower(k)
+		if seen[lk] {
+			return
+		}
+		seen[lk] = true
+		out = append(out, k)
+	}
+	add(c.EffectiveURLParam())
+	if c.URLParam != "" {
+		add(c.URLParam)
+	}
+	for _, tpl := range c.Formats {
+		_, queryPart, ok := strings.Cut(tpl, "?")
+		if !ok || !strings.Contains(queryPart, "{token}") {
+			continue
+		}
+		for _, pair := range strings.Split(queryPart, "&") {
+			k, v, hasEq := strings.Cut(pair, "=")
+			if hasEq && strings.TrimSpace(v) == "{token}" {
+				add(k)
+			}
+		}
+	}
+	return out
+}
+
+// TokenPathPrefixes returns static leading path prefixes immediately preceding
+// a {token} path segment across configured Formats (for example "/sso/" for
+// "/sso/{token}"), so Referer/path scrubbers can redact those token segments.
+func (c EntryLinkConfig) TokenPathPrefixes() []string {
+	seen := make(map[string]bool, len(c.Formats))
+	out := make([]string, 0, len(c.Formats))
+	for _, tpl := range c.Formats {
+		pathPart, _, _ := strings.Cut(tpl, "?")
+		if !strings.Contains(pathPart, "{token}") {
+			continue
+		}
+		segs := strings.Split(strings.Trim(pathPart, "/"), "/")
+		prefix := make([]string, 0, len(segs))
+		hasDynamic := false
+		for _, seg := range segs {
+			if seg == "{token}" {
+				if len(prefix) > 0 && !hasDynamic {
+					p := "/" + strings.Join(prefix, "/") + "/"
+					lp := strings.ToLower(p)
+					if !seen[lp] {
+						seen[lp] = true
+						out = append(out, p)
+					}
+				}
+				break
+			}
+			if strings.Contains(seg, "{") {
+				hasDynamic = true
+				break
+			}
+			if seg != "" {
+				prefix = append(prefix, seg)
+			}
+		}
+	}
+	return out
 }
 
 var (
@@ -78,10 +153,13 @@ var (
 // fragments of a believable URL.
 func RenderEntryLinkFormat(template, entryPath, token string) string {
 	entry := "/" + strings.Trim(entryPath, "/")
-	if strings.Trim(entryPath, "/") == "" {
-		entry = "/"
+	var s string
+	if entry == "/" {
+		s = strings.ReplaceAll(template, "{entry}/", "/")
+		s = strings.ReplaceAll(s, "{entry}", "/")
+	} else {
+		s = strings.ReplaceAll(template, "{entry}", entry)
 	}
-	s := strings.ReplaceAll(template, "{entry}", entry)
 	return strings.ReplaceAll(s, "{token}", token)
 }
 
@@ -133,12 +211,12 @@ func ValidateEntryLinkFormat(tpl string) error {
 	if tokenInQuery {
 		found := false
 		for _, pair := range strings.Split(queryPart, "&") {
-			key, value, _ := strings.Cut(pair, "=")
+			key, value, hasEq := strings.Cut(pair, "=")
 			if strings.Contains(key, "{token}") {
 				return fmt.Errorf("{token} must be a whole query value")
 			}
 			if strings.Contains(value, "{token}") {
-				if value != "{token}" {
+				if !hasEq || strings.TrimSpace(key) == "" || value != "{token}" {
 					return fmt.Errorf("{token} must be a whole query value")
 				}
 				found = true
@@ -162,17 +240,19 @@ func ValidateEntryLinkFormat(tpl string) error {
 			return fmt.Errorf("{token} must be a whole path segment")
 		}
 	}
-	sample := RenderEntryLinkFormat(tpl, "/entry/page", "Ab3dE5fG7hIj9kLmN2pQ")
-	u, err := url.Parse(sample)
-	if err != nil || u.IsAbs() || u.Host != "" || u.Scheme != "" || !strings.HasPrefix(u.Path, "/") {
-		return fmt.Errorf("format template does not render to a valid relative URL")
-	}
-	if strings.Contains(u.Path, "//") {
-		return fmt.Errorf("format template path must not contain empty segments")
-	}
-	for _, seg := range strings.Split(u.Path, "/") {
-		if seg == "." || seg == ".." {
-			return fmt.Errorf("format template path must not contain '.' or '..'")
+	for _, sampleEntry := range []string{"/entry/page", "/"} {
+		sample := RenderEntryLinkFormat(tpl, sampleEntry, "Ab3dE5fG7hIj9kLmN2pQ")
+		u, err := url.Parse(sample)
+		if err != nil || u.IsAbs() || u.Host != "" || u.Scheme != "" || !strings.HasPrefix(u.Path, "/") {
+			return fmt.Errorf("format template does not render to a valid relative URL")
+		}
+		if strings.Contains(u.Path, "//") {
+			return fmt.Errorf("format template path must not contain empty segments")
+		}
+		for _, seg := range strings.Split(u.Path, "/") {
+			if seg == "." || seg == ".." {
+				return fmt.Errorf("format template path must not contain '.' or '..'")
+			}
 		}
 	}
 	return nil
@@ -223,13 +303,27 @@ func (c Config) validateEntryLinkPrefixCollision(tpl string) error {
 		return nil
 	}
 	trimmed := strings.Trim(sample, "/")
+	lowerTrimmed := strings.ToLower(trimmed)
+	collides := func(prefix string) bool {
+		p := strings.ToLower(strings.Trim(prefix, "/"))
+		return p != "" && (lowerTrimmed == p || strings.HasPrefix(lowerTrimmed, p+"/"))
+	}
 	for _, prefix := range c.ReservedPrefixes() {
-		p := strings.Trim(prefix, "/")
-		if p == "" {
-			continue
-		}
-		if strings.EqualFold(trimmed, p) || strings.HasPrefix(strings.ToLower(trimmed), strings.ToLower(p)+"/") {
+		if collides(prefix) {
 			return newConfigError("config.entry_link", "format path collides with reserved route prefix %q", prefix)
+		}
+	}
+	for _, m := range c.Mounts {
+		if collides(m.PathPrefix) {
+			return newConfigError("config.entry_link", "format path collides with mount prefix %q", m.PathPrefix)
+		}
+	}
+	if c.CallbackCapture.Enabled {
+		for _, r := range c.CallbackCapture.Rules {
+			rulePath := strings.TrimSuffix(strings.TrimSpace(r.Path), "*")
+			if collides(rulePath) {
+				return newConfigError("config.entry_link", "format path collides with callback rule %q", r.Path)
+			}
 		}
 	}
 	return nil

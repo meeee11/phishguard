@@ -76,7 +76,6 @@ type previewAccess struct {
 type siteMetaEntry struct {
 	scenarioID, trackBehaviors string
 	hasTrackBehaviors, hasMeta bool
-	compiledCfg                *compiledSiteConfig
 	expires                    time.Time
 }
 type vhostEntry struct {
@@ -118,6 +117,7 @@ type Runner struct {
 	redirectPageTokens                        redirectPageTokenCache
 	previewTokens                             map[string]previewAccess
 	proxyCache                                map[string]*httputil.ReverseProxy
+	proxyTransport                            *http.Transport
 	siteMeta                                  cowMap[string, siteMetaEntry]
 	assetCache                                assetBlobCache
 	renderCache                               cowMap[renderedRespKey, *renderedRespEntry]
@@ -219,6 +219,7 @@ func (sr *Runner) Close() {
 	}
 	sr.vhostLifecycleMu.Lock()
 	sr.vhostMu.Lock()
+	vhostIDs := slices.Collect(maps.Keys(sr.vhostSites))
 	httpSrv, tlsSrv := sr.vhostHTTPSrv, sr.vhostTLSSrv
 	sr.vhostHTTPSrv, sr.vhostTLSSrv = nil, nil
 	if sr.acmeActive != nil {
@@ -231,11 +232,16 @@ func (sr *Runner) Close() {
 	clear(sr.portCerts)
 	sr.vhostSnap.Store(nil)
 	sr.vhostMu.Unlock()
-	sr.proxyMu.Lock()
-	for _, rp := range sr.proxyCache {
-		if tr, ok := rp.Transport.(*http.Transport); ok {
-			tr.CloseIdleConnections()
+	if sr.store != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		for _, id := range vhostIDs {
+			_ = sr.store.SetSiteServiceStatus(stopCtx, id, "stopped")
 		}
+		stopCancel()
+	}
+	sr.proxyMu.Lock()
+	if sr.proxyTransport != nil {
+		sr.proxyTransport.CloseIdleConnections()
 	}
 	clear(sr.proxyCache)
 	sr.proxyMu.Unlock()
@@ -442,31 +448,36 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 		openSlash, clickSlash, qrSlash, eventSlash, assetsSlash, flowSlash, hideHealthz =
 			cfg.openSlash, cfg.clickSlash, cfg.qrSlash, cfg.eventSlash, cfg.assetsSlash, cfg.flowSlash, cfg.prefixes.HideHealthz
 	}
+	sc := sr.siteCtx(id, cfg)
 	mux := http.NewServeMux()
 	sr.mu.RLock()
 	hasAssetsDir := sr.assetsDir != ""
 	sr.mu.RUnlock()
 	if hasAssetsDir {
-		mux.HandleFunc(assetsSlash, sr.siteAssetHandler(id, assetsSlash))
+		mux.HandleFunc(assetsSlash, sc.siteAssetHandler(assetsSlash))
 	}
 	if allowed := cfg.allowedFlowScenarios(ss.ScenarioID); sr.flowEngine != nil && len(allowed) > 0 {
-		mux.HandleFunc(flowSlash, sr.flowRoutesHandlerWithConfig(id, allowed, flowSlash, cfg))
+		mux.HandleFunc(flowSlash, sc.flowRoutesHandler(allowed, flowSlash))
 	}
 	if (ss.ScenarioID != "" && sr.flowEngine != nil) ||
 		(cfg != nil && (len(cfg.mounts) > 0 || (cfg.callbacks.enabled && len(cfg.callbacks.rules) > 0) || cfg.fallback.mode != domainsite.FallbackModeNotFound || cfg.fallback.statusCode != http.StatusNotFound)) {
-		mux.HandleFunc("/", sr.siteDispatchHandler(id, ss.ScenarioID, cfg))
+		mux.HandleFunc("/", sc.siteDispatchHandler(ss.ScenarioID))
 	}
-	mux.HandleFunc("/favicon.ico", sr.siteAssetHandler(id, ""))
+	mux.HandleFunc("/favicon.ico", sc.siteAssetHandler(""))
 	mux.HandleFunc(openSlash, func(w http.ResponseWriter, r *http.Request) {
-		sr.handlePixelWithConfig(w, r, openSlash, "email_opened", id, cfg)
+		sc.handlePixel(w, r, openSlash, "email_opened")
 	})
 	mux.HandleFunc(clickSlash, func(w http.ResponseWriter, r *http.Request) {
-		sr.handleTrackedRedirectWithConfig(w, r, id, clickSlash, string(domaintracking.TokenClick), string(domaintracking.EventLinkClicked), cfg)
+		sc.handleTrackedRedirect(w, r, clickSlash, string(domaintracking.TokenClick), string(domaintracking.EventLinkClicked))
 	})
 	mux.HandleFunc(qrSlash, func(w http.ResponseWriter, r *http.Request) {
-		sr.handleTrackedRedirectWithConfig(w, r, id, qrSlash, string(domaintracking.TokenQR), string(domaintracking.EventQRScanned), cfg)
+		sc.handleTrackedRedirect(w, r, qrSlash, string(domaintracking.TokenQR), string(domaintracking.EventQRScanned))
 	})
-	mux.HandleFunc(eventSlash, func(w http.ResponseWriter, r *http.Request) { sr.handleEventWithConfig(w, r, id, eventSlash, cfg) })
+	eventHandler := func(w http.ResponseWriter, r *http.Request) { sc.handleEvent(w, r, eventSlash) }
+	mux.HandleFunc(eventSlash, eventHandler)
+	if eventExact := strings.TrimSuffix(eventSlash, "/"); eventExact != "" && eventExact != "/" {
+		mux.HandleFunc(eventExact, eventHandler)
+	}
 	if !hideHealthz {
 		mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 			if servePageMethod(w, r) {
@@ -607,9 +618,12 @@ func (sr *Runner) InvalidateTargetTokens(campaignID string, targetIDs []string) 
 	if sr.tokenCache == nil {
 		return 0
 	}
-	return sr.tokenCache.prune(func(_ [32]byte, tok store.TrackingToken) bool {
-		_, ok := wanted[tok.TargetID]
-		return tok.CampaignID == campaignID && ok
+	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
+		if ent.notFound {
+			return false
+		}
+		_, ok := wanted[ent.tok.TargetID]
+		return ent.tok.CampaignID == campaignID && ok
 	})
 }
 
@@ -623,8 +637,8 @@ func (sr *Runner) InvalidateCanaryTokens(campaignID string) int {
 	if sr.tokenCache == nil {
 		return 0
 	}
-	return sr.tokenCache.prune(func(_ [32]byte, tok store.TrackingToken) bool {
-		return tok.IsCanary && tok.CampaignID == campaignID
+	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
+		return !ent.notFound && ent.tok.IsCanary && ent.tok.CampaignID == campaignID
 	})
 }
 
@@ -950,7 +964,11 @@ func (sr *Runner) dispatchVhost(w http.ResponseWriter, r *http.Request, isTLS bo
 		http.NotFound(w, r)
 		return
 	}
-	if !isTLS && entry.scheme == string(domainsite.SchemeHTTPS) {
+	if sr.tunnelActiveFn != nil && sr.tunnelActiveFn(entry.siteID) {
+		r = shared.WithTrustLoopbackCF(r)
+	}
+	effectiveTLS := isTLS || shared.RequestIsTLS(r)
+	if !effectiveTLS && entry.scheme == string(domainsite.SchemeHTTPS) {
 		sr.vhostMu.RLock()
 		tlsPort := sr.vhostTLSPort
 		sr.vhostMu.RUnlock()
@@ -964,7 +982,11 @@ func (sr *Runner) dispatchVhost(w http.ResponseWriter, r *http.Request, isTLS bo
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
-		http.Redirect(w, r, target, http.StatusMovedPermanently)
+		code := http.StatusMovedPermanently
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			code = http.StatusPermanentRedirect
+		}
+		http.Redirect(w, r, target, code)
 		return
 	}
 	entry.handler.ServeHTTP(w, r)
@@ -1274,7 +1296,7 @@ func (sr *Runner) CertificateStatus(ss store.SiteService) []CertStatus {
 	for _, raw := range ss.Hostnames {
 		h := domainsite.NormalizeHostname(raw)
 		st := CertStatus{Hostname: h, Source: "self-signed"}
-		if !fillUploadedCertStatus(certDir, h, &st) && manager != nil {
+		if !(certDir != "" && fillUploadedCertStatus(certDir, h, &st)) && manager != nil {
 			st.Source = "acme"
 			if manager.Cache != nil {
 				if rawCert, err := manager.Cache.Get(context.Background(), h); err == nil {
@@ -1377,14 +1399,15 @@ func (c *ConflictChecker) CheckConflicts(ctx context.Context, candidate store.Si
 			wanted[domainsite.NormalizeHostname(h)] = struct{}{}
 		}
 		for _, ss := range list {
-			if ss.ID != excludeID && slices.ContainsFunc(ss.Hostnames, func(h string) bool { _, hit := wanted[strings.ToLower(h)]; return hit }) {
+			if ss.ID != excludeID && ss.ServingMode == string(domainsite.ServingModeDomain) &&
+				slices.ContainsFunc(ss.Hostnames, func(h string) bool { _, hit := wanted[domainsite.NormalizeHostname(h)]; return hit }) {
 				conflicts = append(conflicts, Conflict{Kind: ConflictHostname, Holder: ss.Name})
 			}
 		}
 		return conflicts, nil
 	}
 	for _, ss := range list {
-		if ss.ID != excludeID && ss.Port == candidate.Port && bindsOverlap(ss.BindAddr, candidate.BindAddr) {
+		if ss.ID != excludeID && ss.ServingMode != string(domainsite.ServingModeDomain) && ss.Port == candidate.Port && bindsOverlap(ss.BindAddr, candidate.BindAddr) {
 			conflicts = append(conflicts, Conflict{Kind: ConflictPort, Port: candidate.Port, Holder: ss.Name})
 		}
 	}

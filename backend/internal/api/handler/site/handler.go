@@ -156,7 +156,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	var total int
 	var err error
 	if st := strings.TrimSpace(q.Get("status")); st == "running" || st == "stopped" {
-		list, total, err = h.store.ListSiteServicesByRuntime(ctx, search, st, slices.Collect(maps.Keys(h.siteRunner.RunningSince())), page, pageSize)
+		var runningIDs []string
+		if h.siteRunner != nil {
+			runningIDs = slices.Collect(maps.Keys(h.siteRunner.RunningSince()))
+		}
+		list, total, err = h.store.ListSiteServicesByRuntime(ctx, search, st, runningIDs, page, pageSize)
 	} else {
 		list, total, err = h.store.ListSiteServices(ctx, search, page, pageSize)
 	}
@@ -172,7 +176,9 @@ func (h *Handler) HandleSitesStats(w http.ResponseWriter, r *http.Request) {
 	}
 	crud.Serve(w, r, func() {
 		stats := crud.Must(h.store.GetSiteStats(r.Context(), doctime.New(util.Now().AddDate(0, 0, -7))))
-		stats.Running = len(h.siteRunner.RunningSince())
+		if h.siteRunner != nil {
+			stats.Running = len(h.siteRunner.RunningSince())
+		}
 		response.WriteJSON(w, http.StatusOK, stats)
 	})
 }
@@ -216,12 +222,15 @@ func siteConfigAuditSummary(cfg domainsite.Config) map[string]any {
 		sum = hex.EncodeToString(h[:8])
 	}
 	return map[string]any{
-		"digest":           sum,
-		"mount_count":      len(cfg.Mounts),
-		"fallback_mode":    cfg.Fallback.Mode,
-		"callback_enabled": cfg.CallbackCapture.Enabled,
-		"callback_rules":   len(cfg.CallbackCapture.Rules),
-		"header_overrides": len(cfg.ResponseHeaders),
+		"digest":             sum,
+		"mount_count":        len(cfg.Mounts),
+		"fallback_mode":      cfg.Fallback.Mode,
+		"callback_enabled":   cfg.CallbackCapture.Enabled,
+		"callback_rules":     len(cfg.CallbackCapture.Rules),
+		"header_overrides":   len(cfg.ResponseHeaders),
+		"entry_link_enabled": cfg.EntryLink.Enabled,
+		"entry_link_mode":    cfg.EntryLink.EffectiveSessionMode(),
+		"entry_link_formats": len(cfg.EntryLink.Formats),
 	}
 }
 func siteAuditFields(ss store.SiteService) map[string]any {
@@ -296,7 +305,7 @@ func (h *Handler) deleteSiteCore(ctx context.Context, id string) error {
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		if ss, err := h.store.GetSiteService(r.Context(), id); err == nil && ss.Status == "running" {
+		if ss, err := h.store.GetSiteService(r.Context(), id); err == nil && (ss.Status == "running" || (h.siteRunner != nil && h.siteRunner.IsRunning(id))) {
 			crud.Fail(apperr.NewConflictKey(msg.M("site.running_cannot_delete", nil)))
 		}
 		if err := h.deleteSiteCore(r.Context(), id); err != nil {

@@ -68,7 +68,7 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format str
 			encoded, err := json.MarshalIndent(map[string]any{
 				"report_no": data.ReportNo, "generated_at": data.GeneratedAt, "generated_by": data.GeneratedBy, "data_cutoff": data.DataCutoff,
 				"campaign": data.Campaign, "template_name": data.TemplateName, "site_name": data.SiteName, "funnel": data.Funnel,
-				"org_units": data.OrgUnits, "link_stats": data.LinkStats, "daily": data.Daily, "extents": data.Extents,
+				"org_units": data.OrgUnits, "link_stats": data.LinkStats, "labels": data.Labels, "daily": data.Daily, "extents": data.Extents,
 				"drops": data.Drops, "previous": data.Previous, "submission_count": len(data.Submissions),
 			}, "", "  ")
 			if failInt(w, r, "json report failed", err) {
@@ -78,6 +78,7 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format str
 			if r.URL.Query().Get("download") != "0" {
 				attach(campaignreport.SafeFilename(data.Campaign.Name), "json")
 			}
+			h.auditLog(r, "campaign_report_exported", cid, fmt.Sprintf(`{"format":"json","bytes":%d}`, len(encoded)))
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(encoded)
 			return
@@ -108,6 +109,13 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format str
 			attach(result.Filename, spec.ext)
 		}
 		hdr.Set("X-Report-Pages", fmt.Sprintf("%d", result.Pages))
+		if spec.fmt != campaignreport.FormatSVG {
+			auditFmt := format
+			if !ok {
+				auditFmt = "pdf"
+			}
+			h.auditLog(r, "campaign_report_exported", cid, fmt.Sprintf(`{"format":%q,"pages":%d,"bytes":%d}`, auditFmt, result.Pages, len(result.Bytes)))
+		}
 		_, _ = w.Write(result.Bytes)
 	})
 }

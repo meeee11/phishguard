@@ -124,6 +124,45 @@ type PaginatedResponse[T any] struct {
 	PageSize int `json:"page_size"`
 }
 
+// CampaignSendJobSummary aggregates send job counts and schedule bounds across
+// all jobs of a campaign in SQL (avoiding page-size truncation).
+type CampaignSendJobSummary struct {
+	Total             int
+	Running           int
+	Pending           int
+	Succeeded         int
+	Failed            int
+	NextRunAt         doctime.Instant
+	EarliestStartedAt doctime.Instant
+}
+
+// WarRoomTargetTiming holds per-target earliest sent/click/submit instants
+// aggregated directly in SQL for exact median response times.
+type WarRoomTargetTiming struct {
+	SentAt      doctime.Instant
+	FirstClick  doctime.Instant
+	FirstSubmit doctime.Instant
+}
+
+// WarRoomIPStat holds non-scanner human hit counts aggregated by IP in SQL.
+type WarRoomIPStat struct {
+	IP      string
+	Hits    int
+	Clicks  int
+	Submits int
+}
+
+// WarRoomSQLAggregates holds exact campaign-wide War Room telemetry computed
+// directly in SQL without per-stage event caps.
+type WarRoomSQLAggregates struct {
+	TargetTimings   []WarRoomTargetTiming
+	PayloadExecuted int
+	ScannerInEvents int
+	NonOpenUAs      []string
+	OpenFallbackUAs []string
+	IPStats         []WarRoomIPStat
+}
+
 const (
 	StatusDraft            = domaincampaign.StatusDraft
 	StatusScheduled        = domaincampaign.StatusScheduled
@@ -287,7 +326,6 @@ type CampaignSendStore interface {
 	ReconcileClaimedTargets(ctx context.Context, message string) (int, error)
 	ReapAbandonedTargetClaims(ctx context.Context, minAge time.Duration, message string) (int, error)
 	WriteSendLog(ctx context.Context, log CampaignSendLog) error
-	ListSendLogs(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignSendLog, int, error)
 	ListSendLogsFiltered(ctx context.Context, campaignID, search, status string, page, pageSize int) ([]CampaignSendLog, int, error)
 	ListSendLogsInWindow(ctx context.Context, campaignID string, from, to doctime.Instant, action string, limit int) ([]CampaignSendLog, error)
 }
@@ -628,6 +666,10 @@ type OperationalStatsStore interface {
 
 type TxRunner interface {
 	RunInTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+type ReadTxRunner interface {
+	RunInReadTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 type Store interface {

@@ -10,6 +10,7 @@ import (
 
 	"fishtool/internal/doctime"
 	domainflow "fishtool/internal/domain/flow"
+	domainsite "fishtool/internal/domain/site"
 )
 
 type (
@@ -394,17 +395,69 @@ func resolvePageTitles(ctx context.Context, q sqlExecutor, campaignID string, pa
 	if len(paths) == 0 {
 		return titles
 	}
-	args := make([]any, 0, len(paths)+1)
+	var siteID, primaryScenarioID, cfgJSON string
+	if err := q.QueryRowContext(ctx, `SELECT ss.id, COALESCE(ss.scenario_id, ''), COALESCE(ss.config_json, '') FROM campaigns c JOIN site_services ss ON ss.id = c.site_service_id WHERE c.id = ?`, campaignID).Scan(&siteID, &primaryScenarioID, &cfgJSON); err != nil {
+		return titles
+	}
+	type scenarioRef struct {
+		id     string
+		prefix string
+	}
+	var refs []scenarioRef
+	if primaryScenarioID != "" {
+		refs = append(refs, scenarioRef{id: primaryScenarioID})
+	}
+	if cfg, err := decodeSiteConfig(siteID, cfgJSON); err == nil {
+		for _, m := range cfg.Mounts {
+			if m.Kind == domainsite.MountKindScenario && m.ScenarioID != "" {
+				refs = append(refs, scenarioRef{id: m.ScenarioID, prefix: strings.Trim(m.PathPrefix, "/")})
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return titles
+	}
+	scenarioIDs := make([]string, 0, len(refs))
+	seen := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if !seen[ref.id] {
+			seen[ref.id] = true
+			scenarioIDs = append(scenarioIDs, ref.id)
+		}
+	}
+	prefixesByScenario := make(map[string][]string, len(refs))
+	for _, ref := range refs {
+		prefixesByScenario[ref.id] = append(prefixesByScenario[ref.id], ref.prefix)
+	}
+	wanted := make(map[string]bool, len(paths))
 	for _, p := range paths {
-		args = append(args, strings.Trim(p, "/"))
+		wanted[strings.Trim(p, "/")] = true
 	}
 	_ = forEachRow(ctx, q,
-		fmt.Sprintf(`SELECT sp.path, COALESCE(sp.title, '') FROM campaigns c JOIN site_services ss ON ss.id = c.site_service_id JOIN scenario_pages sp ON sp.scenario_id = ss.scenario_id AND TRIM(sp.path, '/') IN (%s) WHERE c.id = ? LIMIT %d`, placeholders(len(paths)), len(paths)),
-		append(args, campaignID), func(r rowScanner) error {
-			var path, title string
-			if r.Scan(&path, &title) == nil {
-				norm := strings.Trim(path, "/")
-				titles[path], titles[norm], titles["/"+norm] = title, title, title
+		fmt.Sprintf(`SELECT scenario_id, path, COALESCE(title, '') FROM scenario_pages WHERE scenario_id IN (%s)`, placeholders(len(scenarioIDs))),
+		toAnySlice(scenarioIDs), func(r rowScanner) error {
+			var sid, path, title string
+			if r.Scan(&sid, &path, &title) != nil {
+				return nil
+			}
+			norm := strings.Trim(path, "/")
+			for _, pfx := range prefixesByScenario[sid] {
+				cand := norm
+				if pfx != "" {
+					if norm == "" {
+						cand = pfx
+					} else {
+						cand = pfx + "/" + norm
+					}
+				}
+				if wanted[cand] || wanted[norm] {
+					if _, ok := titles[cand]; !ok {
+						titles[cand], titles["/"+cand] = title, title
+					}
+					if pfx == "" {
+						titles[path] = title
+					}
+				}
 			}
 			return nil
 		})

@@ -196,8 +196,7 @@ func PerEmailIntervalForCampaign(c store.Campaign) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-func (s *Service) waitPerEmailInterval(ctx context.Context, c store.Campaign, jobID string) error {
-	delay := PerEmailIntervalForCampaign(c)
+func (s *Service) waitPerEmailIntervalDuration(ctx context.Context, campaignID, jobID string, delay time.Duration) error {
 	if delay <= 0 {
 		return nil
 	}
@@ -212,7 +211,7 @@ func (s *Service) waitPerEmailInterval(ctx context.Context, c store.Campaign, jo
 		if jobID != "" && rem > 0 && s.store != nil {
 			_ = s.store.TouchCampaignSendJob(ctx, jobID)
 		}
-		if err := s.EnsureSendCanContinue(ctx, c.ID, jobID); err != nil {
+		if err := s.EnsureSendCanContinue(ctx, campaignID, jobID); err != nil {
 			return err
 		}
 	}
@@ -341,21 +340,36 @@ func (s *Service) recordLoopRun(err error) {
 
 func (s *Service) processDueSendJobs(ctx context.Context) (dispatched int, err error) {
 	err = s.runRecovered("dispatch", func() error {
-		jobs, lerr := s.store.ListDueCampaignSendJobs(ctx, doctime.Now(), 50)
-		if lerr != nil {
-			logutil.Errorf("scheduler: list due send jobs: %v", lerr)
-			return lerr
-		}
-		seen := make(map[string]bool, len(jobs))
-		for _, job := range jobs {
-			if seen[job.CampaignID] {
-				continue
+		now := doctime.Now()
+		var campaignIDs []string
+		if idLister, ok := s.store.(interface {
+			ListDueCampaignIDs(context.Context, doctime.Instant, int) ([]string, error)
+		}); ok {
+			var lerr error
+			campaignIDs, lerr = idLister.ListDueCampaignIDs(ctx, now, 50)
+			if lerr != nil {
+				logutil.Errorf("scheduler: list due campaign ids: %v", lerr)
+				return lerr
 			}
-			seen[job.CampaignID] = true
+		} else {
+			jobs, lerr := s.store.ListDueCampaignSendJobs(ctx, now, 50)
+			if lerr != nil {
+				logutil.Errorf("scheduler: list due send jobs: %v", lerr)
+				return lerr
+			}
+			seen := make(map[string]bool, len(jobs))
+			for _, job := range jobs {
+				if !seen[job.CampaignID] {
+					seen[job.CampaignID] = true
+					campaignIDs = append(campaignIDs, job.CampaignID)
+				}
+			}
+		}
+		for _, cid := range campaignIDs {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if s.kickCampaignForJobs(ctx, job.CampaignID) {
+			if s.kickCampaignForJobs(ctx, cid) {
 				dispatched++
 			}
 		}

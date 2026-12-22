@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"fishtool/internal/doctime"
+	"fishtool/internal/redact"
 	"fishtool/internal/report"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 )
 
@@ -120,7 +122,8 @@ func (doc *document) compose() {
 	if d.Campaign.SendBatchSize > 0 && d.Campaign.SendIntervalSeconds > 0 {
 		delivery = fmt.Sprintf(tr("report.delivery_plan"), d.Campaign.SendBatchSize, humanDuration(time.Duration(d.Campaign.SendIntervalSeconds)*time.Second, tr))
 	}
-	vTone := thresholdTone(doc.rate(f.Submitted, f.Sent), 0.20, 0.05)
+	base := doc.rateBase()
+	vTone := thresholdTone(doc.rate(f.Submitted, base), 0.20, 0.05)
 	vLevel := map[report.Tone]string{report.ToneDanger: tr("report.verdict_high"), report.ToneWarning: tr("report.verdict_medium")}[vTone]
 	if vLevel == "" {
 		vLevel = tr("report.verdict_low")
@@ -149,7 +152,7 @@ func (doc *document) compose() {
 			{tr("report.fact_template"), orDash(d.TemplateName)}, {tr("report.fact_site"), orDash(d.SiteName)},
 		},
 		Meta: [][2]string{
-			{tr("report.meta_generated_at"), d.GeneratedAt.Format("2006-01-02 15:04")},
+			{tr("report.meta_generated_at"), d.GeneratedAt.In(util.Location()).Format("2006-01-02 15:04")},
 			{tr("report.meta_generated_by"), orDash(d.GeneratedBy)}, {tr("report.meta_cutoff"), orDash(d.DataCutoff)},
 		},
 		ReportNoLabel: tr("report.meta_report_no"), ReportNo: d.ReportNo,
@@ -169,7 +172,7 @@ func (doc *document) compose() {
 	}
 
 	addCh("report.summary_eyebrow", "report.summary_title",
-		report.Para(fmt.Sprintf(tr("report.summary_para"), f.TargetTotal, f.Sent, f.Opened, f.Clicked, f.Submitted, doc.ratePercent(f.Submitted, f.Sent))),
+		report.Para(fmt.Sprintf(tr("report.summary_para"), f.TargetTotal, f.Sent, f.Opened, f.Clicked, f.Submitted, doc.ratePercent(f.Submitted, base))),
 		doc.summaryMetrics(),
 	)
 	if fs := doc.findings(); len(fs) > 0 {
@@ -204,11 +207,12 @@ func (doc *document) coreMetrics(useDelta bool) []report.MetricItem {
 		}
 		return item
 	}
+	base := doc.rateBase()
 	return []report.MetricItem{
 		{Label: tr("report.metric_delivered"), Value: report.Thousands(f.Sent), Unit: unit, Hint: fmt.Sprintf(tr("report.metric_failed"), f.Failed), Tone: report.ToneNeutral},
-		mk("report.metric_opened", f.Opened, doc.rate(f.Opened, f.Sent), report.ToneAccent),
-		mk("report.metric_clicked", f.Clicked, doc.rate(f.Clicked, f.Sent), report.ToneWarning),
-		mk("report.metric_submitted", f.Submitted, doc.rate(f.Submitted, f.Sent), report.ToneDanger),
+		mk("report.metric_opened", f.Opened, doc.rate(f.Opened, base), report.ToneAccent),
+		mk("report.metric_clicked", f.Clicked, doc.rate(f.Clicked, base), report.ToneWarning),
+		mk("report.metric_submitted", f.Submitted, doc.rate(f.Submitted, base), report.ToneDanger),
 	}
 }
 
@@ -216,7 +220,7 @@ func (doc *document) summaryMetrics() report.Block {
 	f, tr, unit := doc.data.Funnel, doc.tr, doc.tr("report.unit_people")
 	items := doc.coreMetrics(false)
 	if f.Downloaded > 0 {
-		items = append(items, report.MetricItem{Label: tr("report.metric_downloaded"), Value: report.Thousands(f.Downloaded), Unit: unit, Hint: fmt.Sprintf(tr("report.metric_rate"), doc.ratePercent(f.Downloaded, f.Sent)), Tone: report.ToneDanger})
+		items = append(items, report.MetricItem{Label: tr("report.metric_downloaded"), Value: report.Thousands(f.Downloaded), Unit: unit, Hint: fmt.Sprintf(tr("report.metric_rate"), doc.ratePercent(f.Downloaded, doc.rateBase())), Tone: report.ToneDanger})
 	}
 	if f.QRScanned > 0 {
 		items = append(items, report.MetricItem{Label: tr("report.metric_qr"), Value: report.Thousands(f.QRScanned), Unit: unit, Hint: fmt.Sprintf(tr("report.metric_of_clicked"), doc.ratePercent(f.QRScanned, f.Clicked)), Tone: report.ToneRisk})
@@ -229,13 +233,14 @@ func (doc *document) comparisonBlock() *report.Block {
 	if c == nil {
 		return nil
 	}
+	base := doc.rateBase()
 	mk := func(k string, now, prev float64, tone report.Tone) report.Bar {
 		return report.Bar{Label: doc.tr(k), Value: now, Total: 1, Tone: tone, Display: delta(now, prev), Hint: fmt.Sprintf(doc.tr("report.compare_was"), percent(prev))}
 	}
 	b := report.Bars(
-		mk("report.stage_opened", doc.rate(f.Opened, f.Sent), c.OpenRate, report.ToneAccent),
-		mk("report.stage_clicked", doc.rate(f.Clicked, f.Sent), c.ClickRate, report.ToneWarning),
-		mk("report.stage_submitted", doc.rate(f.Submitted, f.Sent), c.SubmitRate, report.ToneDanger),
+		mk("report.stage_opened", doc.rate(f.Opened, base), c.OpenRate, report.ToneAccent),
+		mk("report.stage_clicked", doc.rate(f.Clicked, base), c.ClickRate, report.ToneWarning),
+		mk("report.stage_submitted", doc.rate(f.Submitted, base), c.SubmitRate, report.ToneDanger),
 	)
 	b.Text, b.Notes = fmt.Sprintf(doc.tr("report.compare_against"), c.Label), []string{doc.tr("report.compare_note")}
 	return &b
@@ -247,7 +252,8 @@ func (doc *document) findings() []report.Finding {
 	add := func(k, body string, tone report.Tone) {
 		out = append(out, report.Finding{Title: tr(k), Body: body, Tone: tone})
 	}
-	clickRate, submitRate := doc.rate(f.Clicked, f.Sent), doc.rate(f.Submitted, f.Sent)
+	base := doc.rateBase()
+	clickRate, submitRate := doc.rate(f.Clicked, base), doc.rate(f.Submitted, base)
 
 	if c := d.Previous; c != nil {
 		tone := report.ToneAccent
@@ -261,15 +267,16 @@ func (doc *document) findings() []report.Finding {
 		add("report.finding_rate_title", fmt.Sprintf(tr("report.finding_rate_body"), percent(clickRate), percent(submitRate), doc.ratePercent(f.Submitted, f.Clicked)), report.ToneWarning)
 	}
 	if units := doc.orgUnitsSorted(); len(units) > 1 {
-		if wr := doc.rate(units[0].Clicked, units[0].Targets); wr > clickRate && clickRate > 0 {
-			add("report.finding_dept_title", fmt.Sprintf(tr("report.finding_dept_body"), doc.orgLabel(units[0]), units[0].Targets, units[0].Clicked, percent(wr), wr/clickRate), report.ToneDanger)
+		denom := doc.deptDenom(units[0])
+		if wr := doc.rate(units[0].Clicked, denom); wr > clickRate && clickRate > 0 {
+			add("report.finding_dept_title", fmt.Sprintf(tr("report.finding_dept_body"), doc.orgLabel(units[0]), denom, units[0].Clicked, percent(wr), wr/clickRate), report.ToneDanger)
 		}
 	}
 	if f.QRScanned > 0 {
 		add("report.finding_qr_title", fmt.Sprintf(tr("report.finding_qr_body"), f.QRScanned, doc.ratePercent(f.QRScanned, f.TargetTotal)), report.ToneRisk)
 	}
 	if f.Downloaded > 0 {
-		add("report.finding_download_title", fmt.Sprintf(tr("report.finding_download_body"), f.Downloaded, doc.ratePercent(f.Downloaded, f.Sent)), report.ToneDanger)
+		add("report.finding_download_title", fmt.Sprintf(tr("report.finding_download_body"), f.Downloaded, doc.ratePercent(f.Downloaded, base)), report.ToneDanger)
 	}
 	if sent, sub := d.Extents["email_sent"], d.Extents["form_submitted"]; sent.First.Valid() && sub.First.Valid() {
 		if v := humanDuration(sub.First.Time.Sub(sent.First.Time), tr); v != "" {
@@ -287,7 +294,8 @@ func (doc *document) spreadChart() *report.Block {
 	if !firstI.Valid() {
 		return nil
 	}
-	start, end := firstI.Time.Local(), lastI.Time.Local()
+	loc := util.Location()
+	start, end := firstI.In(loc), lastI.In(loc)
 	start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, start.Location())
 	end = time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, end.Location())
 	var days []string
@@ -356,16 +364,17 @@ func (doc *document) departmentBlocks() []report.Block {
 	bars, rows := make([]report.Bar, len(units)), make([][]string, len(units))
 	worst := 0.0
 	if len(units) > 0 {
-		worst = doc.rate(units[0].Clicked, units[0].Targets)
+		worst = doc.rate(units[0].Clicked, doc.deptDenom(units[0]))
 	}
 	for i, u := range units {
-		r, lbl := doc.rate(u.Clicked, u.Targets), doc.orgLabel(u)
-		bar := report.Bar{Label: lbl, Value: float64(u.Clicked), Total: float64(u.Targets), Display: fraction(u.Clicked, u.Targets), Tone: thresholdTone(r, 0.30, 0.15), Mark: r > 0 && r == worst}
+		d := doc.deptDenom(u)
+		r, lbl := doc.rate(u.Clicked, d), doc.orgLabel(u)
+		bar := report.Bar{Label: lbl, Value: float64(u.Clicked), Total: float64(d), Display: fraction(u.Clicked, d), Tone: thresholdTone(r, 0.30, 0.15), Mark: r > 0 && r == worst}
 		if u.Submitted > 0 {
 			bar.Hint = fmt.Sprintf(tr("report.dept_hint_submitted"), u.Submitted)
 		}
 		bars[i] = bar
-		rows[i] = []string{lbl, strconv.Itoa(u.Targets), strconv.Itoa(u.Opened), strconv.Itoa(u.Clicked), strconv.Itoa(u.Submitted), doc.ratePercent(u.Clicked, u.Targets), doc.ratePercent(u.Submitted, u.Targets)}
+		rows[i] = []string{lbl, strconv.Itoa(u.Targets), strconv.Itoa(u.Opened), strconv.Itoa(u.Clicked), strconv.Itoa(u.Submitted), doc.ratePercent(u.Clicked, d), doc.ratePercent(u.Submitted, d)}
 	}
 	b := report.Bars(bars...)
 	if len(units) > 12 {
@@ -448,7 +457,9 @@ func (doc *document) channelSection() []report.Block {
 			{Title: tr("report.col_link_target"), Width: 0.54}, {Title: tr("report.col_link_kind"), Width: 0.16},
 			{Title: tr("report.col_people"), Width: 0.15, Align: report.AlignRight}, {Title: tr("report.col_link_clicks"), Width: 0.15, Align: report.AlignRight},
 		}, rows)
-		tbl.Text = tr("report.page_links_heading")
+		if heading := strings.TrimSpace(tr("report.page_links_heading")); heading != "" {
+			out = append(out, report.Para(heading))
+		}
 		out = append(out, tbl)
 	}
 	var tech [][]string
@@ -481,9 +492,9 @@ func (doc *document) credentialBlocks() []report.Block {
 	withPassword, fieldCounts := 0, map[string]int{}
 	for _, s := range d.Submissions {
 		has := false
-		for name := range s.Fields {
+		for name, val := range s.Fields {
 			fieldCounts[strings.ToLower(strings.TrimSpace(name))]++
-			has = has || looksLikeSecret(name)
+			has = has || isSecretField(name, val)
 		}
 		if has {
 			withPassword++
@@ -518,7 +529,7 @@ func (doc *document) recommendations() []report.Finding {
 		add("report.rec_reset_title", fmt.Sprintf(tr("report.rec_reset_body"), n), report.ToneDanger)
 	}
 	if units := doc.orgUnitsSorted(); len(units) > 0 {
-		if r := doc.rate(units[0].Clicked, units[0].Targets); r > doc.rate(f.Clicked, f.TargetTotal) {
+		if r := doc.rate(units[0].Clicked, doc.deptDenom(units[0])); r > doc.rate(f.Clicked, doc.rateBase()) {
 			add("report.rec_training_title", fmt.Sprintf(tr("report.rec_training_body"), doc.orgLabel(units[0]), percent(r)), report.ToneWarning)
 		}
 	}
@@ -542,8 +553,8 @@ func (doc *document) appendixBlocks() []report.Block {
 	rows := make([][]string, len(sorted))
 	for i, s := range sorted {
 		secretLabel, dept := tr("report.appendix_no_secret"), s.Department
-		for name := range s.Fields {
-			if looksLikeSecret(name) {
+		for name, val := range s.Fields {
+			if isSecretField(name, val) {
 				secretLabel = tr("report.appendix_has_secret")
 				break
 			}
@@ -585,7 +596,7 @@ func (doc *document) orgUnitsSorted() []store.OrgUnitStat {
 	if !doc.sortedUnitsCached {
 		out := append([]store.OrgUnitStat(nil), doc.data.OrgUnits...)
 		sort.SliceStable(out, func(i, j int) bool {
-			if ri, rj := doc.rate(out[i].Clicked, out[i].Targets), doc.rate(out[j].Clicked, out[j].Targets); ri != rj {
+			if ri, rj := doc.rate(out[i].Clicked, doc.deptDenom(out[i])), doc.rate(out[j].Clicked, doc.deptDenom(out[j])); ri != rj {
 				return ri > rj
 			}
 			return out[i].Targets > out[j].Targets
@@ -595,6 +606,13 @@ func (doc *document) orgUnitsSorted() []store.OrgUnitStat {
 	return doc.sortedUnits
 }
 
+func (doc *document) deptDenom(u store.OrgUnitStat) int {
+	if u.Sent > 0 {
+		return u.Sent
+	}
+	return u.Targets
+}
+
 func (doc *document) orgLabel(u store.OrgUnitStat) string {
 	for _, c := range []string{u.Path, u.Department, u.Company} {
 		if strings.TrimSpace(c) != "" {
@@ -602,6 +620,13 @@ func (doc *document) orgLabel(u store.OrgUnitStat) string {
 		}
 	}
 	return doc.tr("report.unassigned")
+}
+
+func (doc *document) rateBase() int {
+	if doc.data.Funnel.Sent > 0 {
+		return doc.data.Funnel.Sent
+	}
+	return doc.data.Funnel.TargetTotal
 }
 
 func (doc *document) rate(part, total int) float64 {
@@ -648,18 +673,11 @@ func topCounted(counts map[string]int, limit int) []countKV {
 	return out[:min(len(out), limit)]
 }
 
-func looksLikeSecret(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	switch lower {
-	case "pwd", "pass", "totp", "pin", "code", "mfa", "密钥":
+func isSecretField(name, val string) bool {
+	if redact.IsRedactedPlaceholder(val) || redact.IsSensitiveField(name) {
 		return true
 	}
-	for _, sub := range []string{"password", "passwd", "secret", "passcode", "token", "otp", "密码", "口令", "验证码", "动态码"} {
-		if strings.Contains(lower, sub) {
-			return true
-		}
-	}
-	return false
+	return strings.EqualFold(strings.TrimSpace(name), "code")
 }
 
 func humanDuration(d time.Duration, tr func(string) string) string {
@@ -706,7 +724,7 @@ func formatInstant(v doctime.Instant) string {
 	if !v.Valid() {
 		return ""
 	}
-	return v.Time.Local().Format("2006-01-02 15:04")
+	return v.In(util.Location()).Format("2006-01-02 15:04")
 }
 
 func formatStamp(s string) string {

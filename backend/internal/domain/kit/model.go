@@ -50,9 +50,16 @@ type ScenarioPageSnapshot struct {
 	HTMLContent    string                       `json:"html_content"`
 	ConfigJSON     string                       `json:"config_json"`
 	TrackBehaviors string                       `json:"track_behaviors,omitempty"`
-	RequireToken   int                          `json:"require_token"`
+	RequireToken   *int                         `json:"require_token,omitempty"`
 	SortOrder      int                          `json:"sort_order"`
 	Transitions    []ScenarioTransitionSnapshot `json:"transitions"`
+}
+
+func (p ScenarioPageSnapshot) EffectiveRequireToken() int {
+	if p.RequireToken == nil {
+		return 1
+	}
+	return *p.RequireToken
 }
 
 type ScenarioConfigSnapshot struct {

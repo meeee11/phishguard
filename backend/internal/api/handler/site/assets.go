@@ -126,6 +126,7 @@ func (h *Handler) UploadAsset(w http.ResponseWriter, r *http.Request) {
 		if n, _ := io.ReadFull(temp, sniff); n > 0 {
 			contentType = cmp.Or(http.DetectContentType(sniff[:n]), contentType)
 		}
+		contentType = refineAssetContentType(name, contentType)
 		crud.CheckInt(temp.Close(), "asset upload failed")
 		finalPath := crud.Must(attachmentfile.StoragePath(h.assetsDir, storageName))
 		crud.CheckInt(os.Rename(temp.Name(), finalPath), "asset upload failed")
@@ -152,6 +153,32 @@ func (h *Handler) DeleteAsset(w http.ResponseWriter, r *http.Request) {
 		crud.Audit(h.audit, r, "site_asset_delete", "site_asset", assetID, "")
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func refineAssetContentType(name, detected string) string {
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(detected)), ";")
+	base = strings.TrimSpace(base)
+	if base != "" && base != "text/plain" && base != "text/xml" && base != "application/xml" && base != "application/octet-stream" {
+		return detected
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		return "application/javascript; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".woff":
+		return "font/woff"
+	case ".woff2":
+		return "font/woff2"
+	case ".pdf":
+		return "application/pdf"
+	default:
+		return detected
+	}
 }
 
 func sanitizeAssetName(filename string) string {

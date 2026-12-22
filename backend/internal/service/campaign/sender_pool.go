@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand"
 	"strings"
 	"sync"
 	"time"
@@ -16,47 +15,83 @@ import (
 	"fishtool/internal/util"
 )
 
-var ErrNoHealthySender = errors.New("no healthy sender available in the pool")
+var (
+	ErrNoHealthySender         = errors.New("no healthy sender available in the pool")
+	ErrRoutedSenderUnavailable = errors.New("routed sender is unavailable")
+)
 
 const (
-	breakerThreshold          = 3
-	breakerCooldown           = 5 * time.Minute
-	senderReasonRoute         = "route"
-	senderReasonRouteFallback = "route_fallback"
-	senderReasonStrategy      = "strategy"
-	senderFallbackNote        = "（路由邮箱不可用，已由池策略代发）"
+	breakerThreshold     = 3
+	breakerCooldown      = 5 * time.Minute
+	senderReasonRoute    = "route"
+	senderReasonStrategy = "strategy"
 )
 
 type breakerEntry struct {
 	consecutive int64
 	blockedTill time.Time
 	sentToday   int
+	sentHour    int
+	inFlight    int
 	sentDay     string
+	sentHourKey string
 }
 
 type SenderHealth struct {
 	mu       sync.Mutex
 	entries  map[string]*breakerEntry
 	rr       map[string]int
+	swrr     map[string]map[string]int
 	lastSent map[string]time.Time
 }
 
 func NewSenderHealth() *SenderHealth {
-	return &SenderHealth{entries: map[string]*breakerEntry{}, rr: map[string]int{}, lastSent: map[string]time.Time{}}
+	return &SenderHealth{
+		entries:  map[string]*breakerEntry{},
+		rr:       map[string]int{},
+		swrr:     map[string]map[string]int{},
+		lastSent: map[string]time.Time{},
+	}
 }
 
-func (h *SenderHealth) AcquireSlotWithTick(ctx context.Context, accountID string, interval time.Duration, onTick func() error) error {
-	if interval <= 0 || accountID == "" {
-		return nil
+type slotLease struct {
+	health    *SenderHealth
+	accountID string
+	prev      time.Time
+	stamp     time.Time
+}
+
+// Release rolls back an unused slot stamp (e.g. when a queued target was already claimed or removed)
+// so the account does not wait a phantom interval on the next send.
+func (l slotLease) Release() {
+	if l.health == nil || l.accountID == "" || l.stamp.IsZero() {
+		return
 	}
-	const maxSleepChunk = 4 * time.Minute
+	l.health.mu.Lock()
+	if cur, ok := l.health.lastSent[l.accountID]; ok && cur.Equal(l.stamp) {
+		if l.prev.IsZero() {
+			delete(l.health.lastSent, l.accountID)
+		} else {
+			l.health.lastSent[l.accountID] = l.prev
+		}
+	}
+	l.health.mu.Unlock()
+}
+
+func (h *SenderHealth) acquireSlotLeaseWithTick(ctx context.Context, accountID string, interval time.Duration, onTick func() error) (slotLease, error) {
+	if h == nil || interval <= 0 || accountID == "" {
+		return slotLease{}, nil
+	}
+	const maxSleepChunk = 2 * time.Minute
 	for {
 		h.mu.Lock()
-		wait := time.Until(h.lastSent[accountID].Add(interval))
+		prev := h.lastSent[accountID]
+		wait := time.Until(prev.Add(interval))
 		if wait <= 0 {
-			h.lastSent[accountID] = time.Now()
+			stamp := time.Now()
+			h.lastSent[accountID] = stamp
 			h.mu.Unlock()
-			return nil
+			return slotLease{health: h, accountID: accountID, prev: prev, stamp: stamp}, nil
 		}
 		h.mu.Unlock()
 		chunk := wait
@@ -64,17 +99,17 @@ func (h *SenderHealth) AcquireSlotWithTick(ctx context.Context, accountID string
 			chunk = maxSleepChunk
 		}
 		if err := sleepCtx(ctx, chunk); err != nil {
-			return err
+			return slotLease{}, err
 		}
 		if onTick != nil {
 			if err := onTick(); err != nil {
-				return err
+				return slotLease{}, err
 			}
 		}
 	}
 }
 
-func (h *SenderHealth) entryForDay(accountID, day string) *breakerEntry {
+func (h *SenderHealth) entryForWindow(accountID, day, hourKey string) *breakerEntry {
 	e := h.entries[accountID]
 	if e == nil {
 		e = &breakerEntry{}
@@ -83,40 +118,116 @@ func (h *SenderHealth) entryForDay(accountID, day string) *breakerEntry {
 	if day != "" && e.sentDay != day {
 		e.sentDay, e.sentToday = day, 0
 	}
+	if hourKey != "" && e.sentHourKey != hourKey {
+		e.sentHourKey, e.sentHour = hourKey, 0
+	}
 	return e
 }
 
 func (h *SenderHealth) entry(accountID string, now time.Time) *breakerEntry {
-	return h.entryForDay(accountID, now.In(util.Location()).Format("2006-01-02"))
+	local := now.In(util.Location())
+	return h.entryForWindow(accountID, local.Format("2006-01-02"), local.Format("2006-01-02T15"))
 }
 
 func (h *SenderHealth) Available(m domainsmtp.PoolMember, now time.Time) (bool, int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := h.entry(m.SMTPAccountID, now)
-	if now.Before(e.blockedTill) || (m.DailyCap > 0 && e.sentToday >= m.DailyCap) {
+	usedDay := e.sentToday + e.inFlight
+	usedHour := e.sentHour + e.inFlight
+	if now.Before(e.blockedTill) {
 		return false, 0
 	}
-	if m.DailyCap > 0 {
-		return true, m.DailyCap - e.sentToday
+	if m.DailyCap > 0 && usedDay >= m.DailyCap {
+		return false, 0
 	}
-	return true, -1
+	if m.HourlyCap > 0 && usedHour >= m.HourlyCap {
+		return false, 0
+	}
+	rem := -1
+	if m.DailyCap > 0 {
+		rem = m.DailyCap - usedDay
+	}
+	if m.HourlyCap > 0 {
+		hRem := m.HourlyCap - usedHour
+		if rem < 0 || hRem < rem {
+			rem = hRem
+		}
+	}
+	return true, rem
+}
+
+// Reserve atomically checks circuit-breaker and daily/hourly/warmup cap availability and
+// reserves an in-flight slot so concurrent workers/campaigns cannot overshoot caps.
+func (h *SenderHealth) Reserve(m domainsmtp.PoolMember, now time.Time) bool {
+	if h == nil || m.SMTPAccountID == "" {
+		return true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entry(m.SMTPAccountID, now)
+	if now.Before(e.blockedTill) {
+		return false
+	}
+	if m.DailyCap > 0 && e.sentToday+e.inFlight >= m.DailyCap {
+		return false
+	}
+	if m.HourlyCap > 0 && e.sentHour+e.inFlight >= m.HourlyCap {
+		return false
+	}
+	e.inFlight++
+	return true
+}
+
+// CommitReservation finalizes a previously reserved slot as a successful send.
+func (h *SenderHealth) CommitReservation(accountID string) {
+	if h == nil || accountID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entry(accountID, util.Now())
+	if e.inFlight > 0 {
+		e.inFlight--
+	}
+	e.consecutive, e.blockedTill = 0, time.Time{}
+	e.sentToday++
+	e.sentHour++
+}
+
+// ReleaseReservation releases an unused or failed in-flight reservation without incrementing sent counters.
+func (h *SenderHealth) ReleaseReservation(accountID string) {
+	if h == nil || accountID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e := h.entries[accountID]; e != nil && e.inFlight > 0 {
+		e.inFlight--
+	}
 }
 
 func (h *SenderHealth) RecordSuccess(accountID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := h.entry(accountID, util.Now())
-	e.consecutive, e.blockedTill, e.sentToday = 0, time.Time{}, e.sentToday+1
+	e.consecutive, e.blockedTill = 0, time.Time{}
+	e.sentToday++
+	e.sentHour++
 }
 
-func (h *SenderHealth) RecordAccountFailure(accountID string, now time.Time) {
+// RecordAccountFailure increments consecutive pre-DATA failure count and trips the
+// circuit breaker after breakerThreshold consecutive failures.
+func (h *SenderHealth) RecordAccountFailure(accountID string, now time.Time) (tripped bool, consecutive int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := h.entry(accountID, now)
-	if e.consecutive++; e.consecutive >= breakerThreshold {
+	e.consecutive++
+	if e.consecutive >= breakerThreshold {
 		e.blockedTill, e.consecutive = now.Add(breakerCooldown), 0
+		return true, breakerThreshold
 	}
+	return false, e.consecutive
 }
 
 func (h *SenderHealth) Clear(accountID string) {
@@ -135,11 +246,67 @@ func (h *SenderHealth) WarmupDailyCounts(day string, counts map[string]int) {
 	defer h.mu.Unlock()
 	for id, count := range counts {
 		if id != "" && count > 0 {
-			if e := h.entryForDay(id, day); count > e.sentToday {
+			if e := h.entryForWindow(id, day, ""); count > e.sentToday {
 				e.sentToday = count
 			}
 		}
 	}
+}
+
+func (h *SenderHealth) WarmupHourlyCounts(hourKey string, counts map[string]int) {
+	if h == nil || hourKey == "" || len(counts) == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, count := range counts {
+		if id != "" && count > 0 {
+			if e := h.entryForWindow(id, "", hourKey); count > e.sentHour {
+				e.sentHour = count
+			}
+		}
+	}
+}
+
+// pickWeighted implements Nginx Smooth Weighted Round-Robin across the eligible members,
+// persisting per-campaign balance state across batches so cumulative counts match weights
+// without random drift or starvation.
+func (h *SenderHealth) pickWeighted(key string, eligible []domainsmtp.PoolMember) domainsmtp.PoolMember {
+	if len(eligible) == 1 || h == nil {
+		return eligible[0]
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	state := h.swrr[key]
+	if state == nil {
+		state = make(map[string]int, len(eligible))
+		h.swrr[key] = state
+	}
+	total := 0
+	bestIdx := 0
+	bestVal := 0
+	for i, m := range eligible {
+		w := max(m.Weight, 1)
+		total += w
+		cur := state[m.SMTPAccountID] + w
+		state[m.SMTPAccountID] = cur
+		if i == 0 || cur > bestVal {
+			bestIdx, bestVal = i, cur
+		}
+	}
+	state[eligible[bestIdx].SMTPAccountID] -= total
+	return eligible[bestIdx]
+}
+
+func (h *SenderHealth) nextRR(key string) int {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	cur := h.rr[key]
+	h.rr[key] = cur + 1
+	h.mu.Unlock()
+	return cur
 }
 
 type dailySendCounter interface {
@@ -165,14 +332,25 @@ func (s *Service) WarmupSenderDailyCaps(ctx context.Context) error {
 		s.senderHealth.WarmupDailyCounts(day, counts)
 		logutil.Infof("sender_pool: warmed up daily_cap counters for %d SMTP account(s) (%s)", len(counts), day)
 	}
+	startOfHour := time.Date(ln.Year(), ln.Month(), ln.Day(), ln.Hour(), 0, 0, 0, loc)
+	hourCounts, err := counter.CountSentTodayBySMTPAccount(ctx, doctime.New(startOfHour))
+	if err != nil {
+		return fmt.Errorf("warmup sender hourly caps: %w", err)
+	}
+	if len(hourCounts) > 0 {
+		hourKey := startOfHour.Format("2006-01-02T15")
+		s.senderHealth.WarmupHourlyCounts(hourKey, hourCounts)
+		logutil.Infof("sender_pool: warmed up hourly_cap counters for %d SMTP account(s) (%s)", len(hourCounts), hourKey)
+	}
 	return nil
 }
 
 type senderPool struct {
-	pool   store.SmtpPool
-	routes []routeEntry
-	health *SenderHealth
-	rrKey  string
+	pool         store.SmtpPool
+	routes       []routeEntry
+	accountNames map[string]string
+	health       *SenderHealth
+	rrKey        string
 }
 
 type routeEntry struct {
@@ -185,6 +363,20 @@ type SenderResolution struct {
 	Reason  string
 }
 
+func effectiveMemberInterval(m domainsmtp.PoolMember, campaign store.Campaign) time.Duration {
+	if m.MinIntervalSec > 0 {
+		return time.Duration(m.MinIntervalSec) * time.Second
+	}
+	return PerEmailIntervalForCampaign(campaign)
+}
+
+func effectiveAccountInterval(acct store.SMTPAccount, campaign store.Campaign) time.Duration {
+	if acct.MinIntervalSec > 0 {
+		return time.Duration(acct.MinIntervalSec) * time.Second
+	}
+	return PerEmailIntervalForCampaign(campaign)
+}
+
 func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (*senderPool, error) {
 	if campaign.SMTPPoolID == "" {
 		return nil, nil
@@ -193,20 +385,40 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 	if err != nil {
 		return nil, fmt.Errorf("load sender pool: %w", err)
 	}
-	sp, now := &senderPool{pool: pool, health: s.senderHealth, rrKey: campaign.ID}, util.Now()
+	sp, now := &senderPool{
+		pool:         pool,
+		accountNames: make(map[string]string, len(pool.Members)),
+		health:       s.senderHealth,
+		rrKey:        campaign.ID + ":" + pool.ID,
+	}, util.Now()
 	activeMembers := make([]store.SmtpPoolMember, 0, len(sp.pool.Members))
 	for _, m := range sp.pool.Members {
+		if m.AccountName != "" {
+			sp.accountNames[m.SMTPAccountID] = m.AccountName
+		}
 		acct, aerr := s.store.GetSMTPAccount(ctx, m.SMTPAccountID)
-		if aerr != nil || acct.Status != "active" {
+		if aerr != nil {
 			continue
 		}
-		if wcap := acct.EffectiveWarmupCap(now); wcap > 0 && (m.DailyCap <= 0 || wcap < m.DailyCap) {
-			m.DailyCap = wcap
+		if acct.Name != "" {
+			sp.accountNames[m.SMTPAccountID] = acct.Name
+			m.AccountName = acct.Name
+		}
+		if acct.Status != "active" {
+			continue
+		}
+		m.DailyCap = domainsmtp.MinPositiveCap(m.DailyCap, acct.DailyCap, acct.EffectiveWarmupCap(now))
+		m.HourlyCap = domainsmtp.MinPositiveCap(m.HourlyCap, acct.HourlyCap)
+		if m.MinIntervalSec <= 0 && acct.MinIntervalSec > 0 {
+			m.MinIntervalSec = acct.MinIntervalSec
 		}
 		activeMembers = append(activeMembers, m)
 	}
 	sp.pool.Members = activeMembers
 	for _, r := range pool.Routes {
+		if r.AccountName != "" && sp.accountNames[r.SMTPAccountID] == "" {
+			sp.accountNames[r.SMTPAccountID] = r.AccountName
+		}
 		if path, ok, err := s.store.UnitPathByID(ctx, r.OrgUnitID); err != nil {
 			return nil, err
 		} else if ok {
@@ -216,33 +428,59 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 	return sp, nil
 }
 
+func (sp *senderPool) accountLabel(accountID string) string {
+	if sp != nil {
+		if name := sp.accountNames[accountID]; name != "" {
+			return name
+		}
+	}
+	return accountID
+}
+
+func (sp *senderPool) memberByID(accountID string) (domainsmtp.PoolMember, bool) {
+	if sp == nil || accountID == "" {
+		return domainsmtp.PoolMember{}, false
+	}
+	for _, m := range sp.pool.Members {
+		if m.SMTPAccountID == accountID {
+			return m, true
+		}
+	}
+	return domainsmtp.PoolMember{}, false
+}
+
+func (sp *senderPool) matchRoute(targetUnitPath string) (string, bool) {
+	if sp == nil || targetUnitPath == "" || len(sp.routes) == 0 {
+		return "", false
+	}
+	best := -1
+	for i, r := range sp.routes {
+		if coversUnit(targetUnitPath, r.orgPath) && (best < 0 || r.accountIDPath > sp.routes[best].accountIDPath) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return "", false
+	}
+	return sp.routes[best].accountID, true
+}
+
 func (sp *senderPool) resolve(targetUnitPath string, now time.Time) (SenderResolution, error) {
 	return sp.resolveExcluding(targetUnitPath, now, "")
 }
 
+// resolveExcluding enforces strict org-unit routing: when a target matches a pool route,
+// it is ONLY delivered by that routed account and NEVER falls back to another pool member.
 func (sp *senderPool) resolveExcluding(targetUnitPath string, now time.Time, excludeAccountID string) (SenderResolution, error) {
-	routeFallback, routedID := false, ""
-	if targetUnitPath != "" && len(sp.routes) > 0 {
-		best := -1
-		for i, r := range sp.routes {
-			if coversUnit(targetUnitPath, r.orgPath) && (best < 0 || r.accountIDPath > sp.routes[best].accountIDPath) {
-				best = i
-			}
-		}
-		if best >= 0 {
-			routedID = sp.routes[best].accountID
-			if routedID != excludeAccountID {
-				for _, m := range sp.pool.Members {
-					if m.SMTPAccountID == routedID {
-						if ok, _ := sp.health.Available(m, now); ok {
-							return SenderResolution{Account: store.SMTPAccount{ID: routedID}, Reason: senderReasonRoute}, nil
-						}
-						break
-					}
+	if routedID, matched := sp.matchRoute(targetUnitPath); matched {
+		if routedID != excludeAccountID {
+			if m, ok := sp.memberByID(routedID); ok {
+				if av, _ := sp.health.Available(m, now); av {
+					return SenderResolution{Account: store.SMTPAccount{ID: routedID}, Reason: senderReasonRoute}, nil
 				}
 			}
-			routeFallback = true
 		}
+		return SenderResolution{}, fmt.Errorf("%w: %s", ErrRoutedSenderUnavailable, sp.accountLabel(routedID))
 	}
 
 	healthy := make([]domainsmtp.PoolMember, 0, len(sp.pool.Members))
@@ -269,34 +507,12 @@ func (sp *senderPool) resolveExcluding(targetUnitPath string, now time.Time, exc
 	switch sp.pool.Strategy {
 	case domainsmtp.PoolFailover:
 	case domainsmtp.PoolWeighted:
-		total := 0
-		for _, m := range healthy {
-			total += m.Weight
-		}
-		if total > 0 {
-			n := rand.Intn(total)
-			for _, m := range healthy {
-				if n -= m.Weight; n < 0 {
-					pick = m
-					break
-				}
-			}
-		}
+		pick = sp.health.pickWeighted(sp.rrKey, healthy)
 	default:
-		sp.health.mu.Lock()
-		cur := sp.health.rr[sp.rrKey]
-		sp.health.rr[sp.rrKey] = cur + 1
-		sp.health.mu.Unlock()
+		cur := sp.health.nextRR(sp.rrKey)
 		pick = healthy[cur%len(healthy)]
 	}
-	reason := senderReasonStrategy
-	if routeFallback {
-		reason = senderReasonRouteFallback
-		if pick.SMTPAccountID == routedID {
-			reason = senderReasonRoute
-		}
-	}
-	return SenderResolution{Account: store.SMTPAccount{ID: pick.SMTPAccountID}, Reason: reason}, nil
+	return SenderResolution{Account: store.SMTPAccount{ID: pick.SMTPAccountID}, Reason: senderReasonStrategy}, nil
 }
 
 func coversUnit(targetPath, routePath string) bool {
@@ -335,8 +551,28 @@ func (s *Service) cachedSenderPool(ctx context.Context, campaign store.Campaign,
 	return sp, nil
 }
 
-func (s *Service) resolveSenderForTarget(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope) (string, string, error) {
-	return s.resolveSenderForTargetExcluding(ctx, campaign, target, scope, "")
+func (s *Service) resolveUnitPath(ctx context.Context, orgUnitID string, scope *sendScope) string {
+	if orgUnitID == "" {
+		return ""
+	}
+	if scope != nil {
+		scope.mu.RLock()
+		unitPath, ok := scope.unitPaths[orgUnitID]
+		scope.mu.RUnlock()
+		if ok {
+			return unitPath
+		}
+	}
+	unitPath := ""
+	if p, exists, perr := s.store.UnitPathByID(ctx, orgUnitID); perr == nil && exists {
+		unitPath = p
+	}
+	if scope != nil {
+		scope.mu.Lock()
+		scope.unitPaths[orgUnitID] = unitPath
+		scope.mu.Unlock()
+	}
+	return unitPath
 }
 
 func (s *Service) resolveSenderForTargetExcluding(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope, excludeAccountID string) (string, string, error) {
@@ -346,26 +582,9 @@ func (s *Service) resolveSenderForTargetExcluding(ctx context.Context, campaign 
 	}
 	unitPath := ""
 	if target.OrgUnitID != "" && len(sp.routes) > 0 {
-		var ok bool
-		if scope != nil {
-			scope.mu.RLock()
-			unitPath, ok = scope.unitPaths[target.OrgUnitID]
-			scope.mu.RUnlock()
-		}
-		if !ok {
-			if p, exists, perr := s.store.UnitPathByID(ctx, target.OrgUnitID); perr == nil {
-				if exists {
-					unitPath = p
-				}
-				if scope != nil {
-					scope.mu.Lock()
-					scope.unitPaths[target.OrgUnitID] = unitPath
-					scope.mu.Unlock()
-				}
-			}
-		}
+		unitPath = s.resolveUnitPath(ctx, target.OrgUnitID, scope)
 	}
-	res, err := sp.resolveExcluding(unitPath, time.Now(), excludeAccountID)
+	res, err := sp.resolveExcluding(unitPath, util.Now(), excludeAccountID)
 	if err != nil {
 		return "", "", err
 	}

@@ -122,3 +122,25 @@ func RunInTx(ctx context.Context, db *sql.DB, fn func(ctx context.Context) error
 func (s *Store) RunInTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	return RunInTx(ctx, s.db, fn)
 }
+
+// RunInReadTx runs fn inside a read-only snapshot transaction (joining any ambient tx)
+// so multi-query dumps and paginated exports observe a single consistent point-in-time snapshot.
+func (s *Store) RunInReadTx(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+	if txFromContext(ctx) != nil {
+		return fn(ctx)
+	}
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("begin read transaction: %w", err)
+	}
+	ts := &txState{tx: tx}
+	defer func() {
+		ts.closeStmts()
+		_ = tx.Rollback()
+	}()
+	return fn(contextWithTxState(ctx, ts))
+}

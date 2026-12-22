@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fishtool/internal/util"
 )
 
 const (
@@ -506,7 +508,7 @@ func (w *docxWriter) writeTable(blk Block) {
 		}
 		w.ss(`</w:tr>`)
 	}
-	if capped && blk.Text != "" {
+	if (capped || blk.MaxRows == 0) && blk.Text != "" {
 		w.ss(trSplit)
 		w.openCell(docxContentW, hex6(pal.SurfaceAlt), "", `<w:gridSpan w:val="`+strconv.Itoa(len(blk.Cols))+`"/>`)
 		w.p(0, 0, 0, "", dRun{blk.Text, 15, false, hex6(pal.InkMuted), ""})
@@ -566,7 +568,7 @@ func (w *docxWriter) writeTimeline(blk Block) {
 	for idx, pt := range sortedTimeline(blk.Points) {
 		fill, toneHex := pick(idx%2 == 1, surf, "FFFFFF"), hex6(pal.timelineColor(pt.Tone))
 		w.ss(trSplit)
-		w.textCell(timeW, fill, "", pt.At.Local().Format("01-02 15:04"), 16, false, muted)
+		w.textCell(timeW, fill, "", pt.At.In(util.Location()).Format("01-02 15:04"), 16, false, muted)
 		w.openCell(labelW, fill, "center", "")
 		w.p(0, 0, 0, "", dRun{"●  ", 17, true, toneHex, ""}, dRun{pt.Label, 18, true, ink, ""})
 		w.ss(`</w:tc>`)

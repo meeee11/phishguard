@@ -42,8 +42,9 @@ export function SiteDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [previewLink, setPreviewLink] = useState<{ url: string; expiresAt?: string } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [timelineTotal, setTimelineTotal] = useState<number | undefined>(undefined);
 
-  useEffect(() => { setPreviewLink(null); setEditOpen(false); }, [id]);
+  useEffect(() => { setPreviewLink(null); setEditOpen(false); setTimelineTotal(undefined); }, [id]);
 
   const rawTab = searchParams.get('tab') ?? '';
   const normTab = rawTab === 'routing' ? 'routes' : rawTab;
@@ -180,7 +181,7 @@ export function SiteDetailPage() {
               <PageTabs
                 value={tab} onValueChange={setTab} className="mb-6"
                 items={[
-                  { value: 'timeline', label: t('sites.detail.tab.timeline'), count: site.requests },
+                  { value: 'timeline', label: t('sites.detail.tab.timeline'), count: timelineTotal ?? site.requests },
                   { value: 'routes', label: t('sites.detail.tab.routes') },
                   { value: 'policy', label: t('sites.detail.tab.policy'), count: countPolicyRules(site) },
                   { value: 'callbacks', label: t('sites.detail.tab.callbacks'), count: site.config?.callback_capture?.enabled ? (site.config.callback_capture.rules?.length || undefined) : undefined },
@@ -189,7 +190,7 @@ export function SiteDetailPage() {
                 ]}
               />
 
-              {tab === 'timeline' && <SiteTimelineTab siteId={id} />}
+              {tab === 'timeline' && <SiteTimelineTab siteId={id} onTotalChange={setTimelineTotal} />}
               <Suspense fallback={<Skeleton className="animate-delayed-reveal h-64 w-full rounded-xl" />}>
                 {tab === 'routes' && <SiteRoutesTab site={site} />}
                 {tab === 'policy' && <SitePolicyTab site={site} />}

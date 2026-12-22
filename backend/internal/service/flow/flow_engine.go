@@ -41,7 +41,7 @@ const (
 	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
 	pageLoadChainKey                                                       = "_page_load_chain"
 	cacheScenario, cachePublished, cacheTransitions, cacheEntryPage uint8  = 0, 1, 2, 3
-	ctxTrace, ctxNoWebhook, ctxPageLoadChain                        ctxKey = 0, 1, 2
+	ctxTrace, ctxNoWebhook, ctxPageLoadChain, ctxFlowReqMeta        ctxKey = 0, 1, 2, 3
 )
 
 type ctxKey uint8
@@ -149,6 +149,7 @@ func (r *TransitionResult) Render(lang i18n.Language) Rendering {
 type SubmitMeta struct {
 	IP, UserAgent, Referer, AcceptLanguage, FormID, ButtonAction, DeviceTypeOverride string
 	PasswordFields                                                                   []string
+	ScannerSuspected, InvalidTokenSuspected                                          int
 }
 
 type AccessDeniedError struct{ RedirectPath string }
@@ -516,10 +517,8 @@ func (e *FlowEngine) published(ctx context.Context, scenarioID string) *compiled
 		for _, p := range rawSnap.Pages {
 			c.pagesByID[p.ID], c.pagesByPath[canonicalClickPath(p.Path)] = p, p
 		}
-		if ep, ok := c.pagesByID[c.scenario.EntryPageID]; ok && c.scenario.EntryPageID != "" {
+		if ep, ok := domainflow.ResolveEntryPage(c.scenario, rawSnap.Pages); ok {
 			c.entryPage, c.hasEntry = ep, true
-		} else if len(rawSnap.Pages) > 0 {
-			c.entryPage, c.hasEntry = rawSnap.Pages[0], true
 		}
 		byPage := make(map[string][]store.ScenarioTransition, len(rawSnap.Pages))
 		for _, tr := range rawSnap.Transitions {
@@ -713,12 +712,17 @@ func (e *FlowEngine) FindEntryPage(ctx context.Context, sc store.Scenario) (stor
 	})
 }
 
-func (e *FlowEngine) CreateSessionWithToken(ctx context.Context, rawToken, scenarioID, campaignID, targetID string) (string, store.FlowSession, error) {
+func (e *FlowEngine) CreateSessionWithToken(ctx context.Context, rawToken, scenarioID, campaignID, targetID string, initialPageID ...string) (string, store.FlowSession, error) {
 	now := doctime.Now()
+	curPageID := ""
+	if len(initialPageID) > 0 {
+		curPageID = strings.TrimSpace(initialPageID[0])
+	}
 	// Leave ID empty so store generates an independent random ID; never persist raw bearer page tokens as primary keys.
 	session := store.FlowSession{
 		PageTokenHash: TokenHash(rawToken),
 		ScenarioID:    scenarioID, CampaignID: campaignID, TargetID: targetID,
+		CurrentPageID: curPageID,
 		VariablesJSON: "{}", VisitedPages: "[]", SubmittedPages: "[]",
 		StartedAt: now, LastActiveAt: now, Status: "active",
 	}
@@ -760,7 +764,7 @@ func (e *FlowEngine) SessionCompletedWithCompletionPath(ctx context.Context, pub
 	if e == nil || strings.TrimSpace(publicToken) == "" {
 		return false
 	}
-	fs, err := e.Store.GetFlowSessionByToken(ctx, TokenHash(publicToken))
+	fs, err := e.CachedSessionByHash(ctx, TokenHash(publicToken))
 	if err != nil || fs.Status != "completed" {
 		return false
 	}
@@ -883,35 +887,20 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 			return fmt.Errorf("access denied")
 		}
 		transBundle, tErr := e.runtimeTransitionBundle(ctx, session.ScenarioID, page.ID)
-		hasMarkers := strings.Contains(page.HTMLContent, "{{.")
+		hasMarkers := strings.Contains(page.HTMLContent, "{{.") || strings.Contains(sc.LayoutHTML, "{{.")
 		var targetAttrs, campaignAttrs map[string]string
-		if (hasMarkers && strings.Contains(page.HTMLContent, "{{.target.")) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depTarget != 0) {
+		if (hasMarkers && (strings.Contains(page.HTMLContent, "{{.target.") || strings.Contains(sc.LayoutHTML, "{{.target."))) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depTarget != 0) {
 			targetAttrs = e.loadTargetAttrs(ctx, session.CampaignID, session.TargetID)
 		}
-		if (hasMarkers && strings.Contains(page.HTMLContent, "{{.campaign.")) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depCampaign != 0) {
+		if (hasMarkers && (strings.Contains(page.HTMLContent, "{{.campaign.") || strings.Contains(sc.LayoutHTML, "{{.campaign."))) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depCampaign != 0) {
 			campaignAttrs = e.loadCampaignAttrs(ctx, session.CampaignID)
 		}
 
 		sessionVars := parseSessionVars(session.VariablesJSON)
-		rawContent := page.HTMLContent
-		if hasMarkers {
-			rawContent = substituteVars(rawContent, e.buildTemplateVarsFromMap(sessionVars, page, targetAttrs, campaignAttrs))
-		}
-		autoSec, autoSilent := autoTimerFromBundle(transBundle, tErr)
-		redactPw := renderOpts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
-		if !redactPw && !renderOpts.RedactPasswordsResolved {
-			redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
-		}
-		content = finalizePageHTML(sc, page, rawContent, scriptOptions{
-			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
-			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
-			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
-			PageToken: renderOpts.PageToken, CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
-		})
-
 		if domaintracking.IsCanaryTargetID(session.TargetID) {
 			ctx = context.WithValue(ctx, ctxNoWebhook, true)
 		}
+		ctx = context.WithValue(ctx, ctxFlowReqMeta, renderOpts.Meta)
 		chain := pageLoadChainFromVars(sessionVars)
 		curCanon := canonicalClickPath(page.Path)
 		if curCanon != "" && !slices.Contains(chain, curCanon) {
@@ -974,18 +963,89 @@ func (e *FlowEngine) RenderPage(ctx context.Context, lang i18n.Language, session
 					if hop != "" && !slices.Contains(chain, hop) {
 						chain = append(chain, hop)
 					}
-					e.persistPageLoadChain(ctx, session, chain, "persist")
+					if session.Status == "active" {
+						e.persistPageLoadChain(ctx, session, chain, "persist")
+					}
 					return &RedirectRequiredError{URL: result.Redirect}
 				}
+				// Re-read variables in case a non-redirecting page_load set_var mutated sessionVars.
+				sessionVars = parseSessionVars(session.VariablesJSON)
 				break
 			}
 		}
+
+		rawContent := page.HTMLContent
+		renderSc := sc
+		if hasMarkers {
+			tmplVars := e.buildTemplateVarsFromMap(sessionVars, page, targetAttrs, campaignAttrs)
+			if strings.Contains(rawContent, "{{.") {
+				rawContent = StripUnfilledMarkers(substituteVars(rawContent, tmplVars))
+			}
+			if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
+				renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
+			}
+		}
+		autoSec, autoSilent := autoTimerFromBundle(transBundle, tErr)
+		redactPw := renderOpts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
+		if !redactPw && !renderOpts.RedactPasswordsResolved {
+			redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
+		}
+		content = finalizePageHTML(renderSc, page, rawContent, scriptOptions{
+			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
+			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
+			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
+			CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+		})
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
 	return content, nil
+}
+
+// RenderCompletedPage renders a completion/debrief page for an already-completed
+// session in read-only mode so template variables ({{.var.*}}, {{.target.*}},
+// {{.campaign.*}}) and debrief telemetry remain active without mutating session state.
+func (e *FlowEngine) RenderCompletedPage(ctx context.Context, _ i18n.Language, session *store.FlowSession, page store.ScenarioPage, behaviors domaintracking.Behaviors, opts ...RenderOptions) (string, error) {
+	if session == nil {
+		return "", fmt.Errorf("invalid flow session")
+	}
+	renderOpts := normalizeRenderOptions(firstOrZero(opts))
+	sc, err := e.RuntimeScenario(ctx, session.ScenarioID)
+	if err != nil {
+		return "", fmt.Errorf("load scenario: %w", err)
+	}
+	hasMarkers := strings.Contains(page.HTMLContent, "{{.") || strings.Contains(sc.LayoutHTML, "{{.")
+	var targetAttrs, campaignAttrs map[string]string
+	if hasMarkers && (strings.Contains(page.HTMLContent, "{{.target.") || strings.Contains(sc.LayoutHTML, "{{.target.")) {
+		targetAttrs = e.loadTargetAttrs(ctx, session.CampaignID, session.TargetID)
+	}
+	if hasMarkers && (strings.Contains(page.HTMLContent, "{{.campaign.") || strings.Contains(sc.LayoutHTML, "{{.campaign.")) {
+		campaignAttrs = e.loadCampaignAttrs(ctx, session.CampaignID)
+	}
+	sessionVars := parseSessionVars(session.VariablesJSON)
+	rawContent := page.HTMLContent
+	renderSc := sc
+	if hasMarkers {
+		tmplVars := e.buildTemplateVarsFromMap(sessionVars, page, targetAttrs, campaignAttrs)
+		if strings.Contains(rawContent, "{{.") {
+			rawContent = StripUnfilledMarkers(substituteVars(rawContent, tmplVars))
+		}
+		if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
+			renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
+		}
+	}
+	redactPw := renderOpts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
+	if !redactPw && !renderOpts.RedactPasswordsResolved {
+		redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
+	}
+	return finalizePageHTML(renderSc, page, rawContent, scriptOptions{
+		Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
+		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix,
+		RedactPasswords: redactPw,
+		CookieSession:   renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+	}), nil
 }
 
 func pageLoadChainFromVars(vars map[string]string) []string {
@@ -1007,8 +1067,17 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 	}
 	bundle, bErr := e.runtimeTransitionBundle(ctx, page.ScenarioID, page.ID)
 	autoSec, autoSilent := autoTimerFromBundle(bundle, bErr)
-	key := anonRenderKey{page.ScenarioID, page.ID, behaviorBitmask(behaviors), renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.AssetsPrefix, renderOpts.MountPrefix}
-	src := anonRenderSrc{sc.LayoutHTML, sc.ThemeCSS, page.Title, page.PageType, page.HTMLContent, page.ConfigJSON}
+	key := anonRenderKey{
+		scenarioID: page.ScenarioID, pageID: page.ID, behaviorMask: behaviorBitmask(behaviors),
+		flowPrefix: renderOpts.FlowPrefix, eventPrefix: renderOpts.EventPrefix,
+		mountPrefix: renderOpts.MountPrefix, assetsPrefix: renderOpts.AssetsPrefix,
+		cookieSession: renderOpts.CookieSession, tokenParam: renderOpts.TokenParam,
+	}
+	src := anonRenderSrc{
+		layoutHTML: sc.LayoutHTML, themeCSS: sc.ThemeCSS, title: page.Title,
+		pageType: page.PageType, htmlContent: page.HTMLContent, configJSON: page.ConfigJSON,
+		autoSec: autoSec, autoSilent: autoSilent,
+	}
 	if snap := e.scenarioCache.snap.Load(); snap != nil {
 		if ent, ok := snap.anonRenders[key]; ok && ent.src == src {
 			return ent.rendered, nil
@@ -1025,6 +1094,7 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 		Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 		AutoTimerSilent: autoSilent, RedactPasswords: domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords,
+		CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
 	})
 	entry := anonRenderEntry{src, rendered}
 	e.updateScenarioCache(func(next *scenarioCacheSnap) {
@@ -1054,6 +1124,22 @@ func insertBeforeFirstHeadClose(doc, snippet string) string {
 	return doc
 }
 
+func substituteLayoutVars(layout string, vars map[string]string) string {
+	// Substitute template vars in LayoutHTML while preserving {{.content}} and {{.page.Title}} placeholders.
+	if !strings.Contains(layout, "{{.") {
+		return layout
+	}
+	const contentSentinel = "\x00PG_CONTENT\x00"
+	const titleSentinel = "\x00PG_TITLE\x00"
+	protected := strings.ReplaceAll(layout, "{{.content}}", contentSentinel)
+	protected = strings.ReplaceAll(protected, "{{.page.Title}}", titleSentinel)
+	protected = StripUnfilledMarkers(substituteVars(protected, vars))
+	protected = strings.ReplaceAll(protected, titleSentinel, "{{.page.Title}}")
+	return strings.ReplaceAll(protected, contentSentinel, "{{.content}}")
+}
+
+var styleCloseRe = regexp.MustCompile(`(?i)</style`)
+
 func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string) string {
 	if sc.LayoutHTML != "" {
 		// Replace {{.page.Title}} BEFORE injecting {{.content}} so user content isn't re-substituted.
@@ -1063,31 +1149,22 @@ func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string
 		content = EnsureDocumentShell(content, page.Title)
 	}
 	if sc.ThemeCSS != "" {
-		safeCSS := strings.ReplaceAll(sc.ThemeCSS, "</style", `<\/style`)
+		safeCSS := styleCloseRe.ReplaceAllString(sc.ThemeCSS, `<\/style`)
 		content = insertBeforeFirstHeadClose(content, "<style>"+safeCSS+"</style>")
 	}
 	return content
 }
 
 func finalizePageHTML(sc store.Scenario, page store.ScenarioPage, content string, opts scriptOptions) string {
-	sdk := cachedFlowJS(page, opts)
-	if opts.PageToken != "" {
-		// Per-session bootstrap stays outside the cached SDK so the SDK cache key
-		// never contains a bearer token. The token is sourced by JS from here
-		// rather than from the address bar.
-		sdk = "<script>window.__pgt=" + jsStr(opts.PageToken) + ";</script>" + sdk
-	}
-	return insertBeforeBodyEnd(assemblePageHTML(sc, page, content), sdk, true)
+	return insertBeforeBodyEnd(assemblePageHTML(sc, page, content), cachedFlowJS(page, opts), true)
 }
 
 func (e *FlowEngine) persistPageLoadChain(ctx context.Context, session *store.FlowSession, chain []string, op string) {
-	current, err := e.Store.GetFlowSessionByToken(ctx, session.PageTokenHash)
-	if err == nil {
-		current.SetVariable(pageLoadChainKey, strings.Join(chain, ","))
-		*session = current
-		err = e.persistSession(ctx, session)
+	if session == nil || session.Status != "active" {
+		return
 	}
-	if err != nil {
+	session.SetVariable(pageLoadChainKey, strings.Join(chain, ","))
+	if err := e.persistSession(ctx, session); err != nil {
 		logutil.Errorf("flow: %s page_load chain scenario=%s: %v", op, session.ScenarioID, err)
 	}
 }
@@ -1109,6 +1186,7 @@ func (e *FlowEngine) withActivePageAction(ctx context.Context, session *store.Fl
 }
 
 func (e *FlowEngine) loadAndEval(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, triggerType string, data map[string]string, reqMeta SubmitMeta) (*TransitionResult, error) {
+	ctx = context.WithValue(ctx, ctxFlowReqMeta, reqMeta)
 	sc, err := e.RuntimeScenario(ctx, session.ScenarioID)
 	if err != nil {
 		return nil, fmt.Errorf("load scenario: %w", err)
@@ -1159,17 +1237,15 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, lang i18n.Language, sess
 			pwHints = append(pwHints, CachedHTMLPasswordInputNames(page)...)
 			storedData, redactedFields = domainflow.RedactPasswordFields(cleanFormData, pwHints)
 		}
+		var fieldsToStore map[string]string
 		if !emailBlocked {
-			for k, v := range storedData {
-				session.SetVariable(k, v)
-			}
+			fieldsToStore = storedData
 		}
-		pageAttempt, _ := session.IncrementPageSubmitCount(page.ID)
+		pageAttempt, _ := session.ApplySubmitVars(fieldsToStore, page.ID, pageLoadChainKey)
 		if submitPolicy == domainflow.SubmitOnce {
 			session.MarkPageSubmitted(page.ID)
 		}
 		session.MarkPageLeft(util.Now().Format(time.RFC3339Nano), "submit")
-		session.SetVariable(pageLoadChainKey, "")
 		if err := e.persistSession(ctx, session); err != nil {
 			return nil, fmt.Errorf("persist submission state: %w", err)
 		}
@@ -1912,12 +1988,25 @@ func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.Fl
 	}
 	if err := e.writeEvent(ctx, session, store.CampaignEvent{
 		EventType: string(store.EventFormSubmitted), IP: reqMeta.IP, UserAgent: reqMeta.UserAgent,
-		Referer: reqMeta.Referer, PageID: page.ID, MetadataJSON: marshalJSONStr(meta),
+		Referer: reqMeta.Referer, PageID: page.ID,
+		ScannerSuspected: reqMeta.ScannerSuspected, InvalidTokenSuspected: reqMeta.InvalidTokenSuspected,
+		MetadataJSON: marshalJSONStr(meta),
 	}); err != nil {
 		logutil.Errorf("flow: write form_submitted event: campaign=%s target=%s err=%v", session.CampaignID, session.TargetID, err)
 	}
-	if fn := e.formSubmitNotifier; fn != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
-		fn(ctx, session.CampaignID, session.TargetID, formData)
+	if reqMeta.ScannerSuspected != 0 || reqMeta.InvalidTokenSuspected != 0 {
+		kind := store.DropInvalidToken
+		detail := "令牌上下文异常（疑似脚本或重放），已入库但未计入统计"
+		if reqMeta.ScannerSuspected != 0 {
+			kind = store.DropScanner
+			detail = "判定为扫描器/预取，已入库但未计入统计"
+		}
+		e.recordDrop(ctx, session, kind, "form", detail)
+	}
+	if reqMeta.ScannerSuspected == 0 {
+		if fn := e.formSubmitNotifier; fn != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
+			fn(ctx, session.CampaignID, session.TargetID, formData)
+		}
 	}
 }
 
@@ -1926,7 +2015,18 @@ func (e *FlowEngine) writeFlowEvent(ctx context.Context, session *store.FlowSess
 	if len(meta) > 0 {
 		metaJSON = marshalJSONStr(meta)
 	}
-	_ = e.writeEvent(ctx, session, store.CampaignEvent{EventType: eventType, MetadataJSON: metaJSON})
+	ev := store.CampaignEvent{EventType: eventType, MetadataJSON: metaJSON}
+	if session != nil {
+		ev.PageID = session.CurrentPageID
+	}
+	if reqMeta, ok := ctx.Value(ctxFlowReqMeta).(SubmitMeta); ok {
+		ev.IP = reqMeta.IP
+		ev.UserAgent = reqMeta.UserAgent
+		ev.Referer = reqMeta.Referer
+		ev.ScannerSuspected = reqMeta.ScannerSuspected
+		ev.InvalidTokenSuspected = reqMeta.InvalidTokenSuspected
+	}
+	_ = e.writeEvent(ctx, session, ev)
 }
 
 func (e *FlowEngine) fireWebhook(url string, session *store.FlowSession) {

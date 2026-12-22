@@ -36,15 +36,11 @@ var (
 	placeholderToken   = regexp.MustCompile(`\{\{\s*\.?\s*([A-Za-z0-9_.\-\x{4e00}-\x{9fff}:]+)\s*\}\}`)
 )
 
-// ClickURLFormatPrefix introduces named entry-link format variables such as
-// {{.ClickURL:path}}. The concrete format list lives in the site config, so
-// template-only validation accepts any non-empty suffix and precheck verifies
-// the referenced names against the linked site.
-const ClickURLFormatPrefix = "ClickURL:"
-
 func SplitLinkLabels(raw string) (out []string) {
+	seen := map[string]bool{}
 	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimSpace(p); p != "" {
+		if p = strings.TrimSpace(p); p != "" && !seen[p] {
+			seen[p] = true
 			out = append(out, p)
 		}
 	}
@@ -66,6 +62,9 @@ func SanitizeLinkLabel(label string) string {
 func AssignLinkVarKeys(labels []string) map[string]string {
 	out, used := make(map[string]string, len(labels)), make(map[string]bool, len(labels))
 	for _, label := range labels {
+		if _, exists := out[label]; exists {
+			continue
+		}
 		if s := SanitizeLinkLabel(label); s != "" {
 			varKey := "ClickToken_" + s
 			for n := 2; used[varKey]; n++ {
@@ -84,18 +83,22 @@ func UnknownPlaceholders(linkLabels string, texts []string) []string {
 	for _, v := range StaticVars {
 		known[v] = true
 	}
+	labeledClickURLs := make(map[string]bool, len(keyMap))
 	for _, tokenKey := range keyMap {
 		suffix := strings.TrimPrefix(tokenKey, "ClickToken_")
 		for _, p := range LabeledVarPrefixes {
 			known[p+suffix] = true
 		}
+		labeledClickURLs["ClickURL_"+suffix] = true
 	}
 	var unknown []string
 	for _, text := range texts {
 		for _, m := range placeholderToken.FindAllStringSubmatch(text, -1) {
 			name := m[1]
-			if strings.HasPrefix(name, ClickURLFormatPrefix) && len(name) > len(ClickURLFormatPrefix) {
-				continue
+			if base, fmtName, hasColon := strings.Cut(name, ":"); hasColon && fmtName != "" {
+				if base == "ClickURL" || labeledClickURLs[base] {
+					continue
+				}
 			}
 			if !known[name] {
 				known[name] = true
@@ -108,18 +111,21 @@ func UnknownPlaceholders(linkLabels string, texts []string) []string {
 }
 
 // ReferencedClickURLFormats returns the distinct named formats referenced by
-// {{.ClickURL:<name>}} placeholders in the supplied template texts.
+// {{.ClickURL:<name>}} or {{.ClickURL_<label>:<name>}} placeholders in texts.
 func ReferencedClickURLFormats(texts []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, text := range texts {
 		for _, m := range placeholderToken.FindAllStringSubmatch(text, -1) {
-			name := strings.TrimPrefix(m[1], ClickURLFormatPrefix)
-			if name == m[1] || name == "" || seen[name] {
+			base, fmtName, hasColon := strings.Cut(m[1], ":")
+			if !hasColon || fmtName == "" || seen[fmtName] {
 				continue
 			}
-			seen[name] = true
-			out = append(out, name)
+			if base != "ClickURL" && !strings.HasPrefix(base, "ClickURL_") {
+				continue
+			}
+			seen[fmtName] = true
+			out = append(out, fmtName)
 		}
 	}
 	slices.Sort(out)

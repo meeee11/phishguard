@@ -192,6 +192,13 @@ func (r CreatePersonRequest) Validate(ctx context.Context) *validator.Validator 
 	v.MaxLength("display_name", r.DisplayName, 120).MaxLength("notes", r.Notes, 480)
 	v.OneOf("status", r.Status, "active", "disabled", "").OneOf("address_kind", r.AddressKind, "work", "personal", "other", "")
 	v.MaxLength("org_unit_id", r.OrgUnitID, 128).MaxLength("org_path", r.OrgPath, 480).MaxLength("title", r.Title, 120)
+	if op := strings.TrimSpace(r.OrgPath); op != "" {
+		for _, seg := range strings.Split(strings.ReplaceAll(op, "\\", "/"), "/") {
+			if s := strings.TrimSpace(seg); s != "" {
+				v.MaxLength("org_path", s, 120)
+			}
+		}
+	}
 	v.MaxLength("tags", strings.Join(r.Tags, ","), 480).NoSeparatorInItem("tags", r.Tags)
 	if len(r.Addresses) == 0 && strings.TrimSpace(r.Email) == "" {
 		valErr(ctx, v, "addresses", "person.address_required")

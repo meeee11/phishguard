@@ -9,6 +9,7 @@ import (
 
 	"fishtool/internal/doctime"
 	"fishtool/internal/domain/tracking"
+	"fishtool/internal/logutil"
 	campaignreport "fishtool/internal/service/campaign/report"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
@@ -18,13 +19,16 @@ import (
 
 const maxReportTargets = 100_000
 
-func spawnOpt[T any](wg *sync.WaitGroup, dst *T, fn func() (T, error)) {
+func spawnOpt[T any](wg *sync.WaitGroup, campaignID, label string, dst *T, fn func() (T, error)) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if v, err := fn(); err == nil {
-			*dst = v
+		v, err := fn()
+		if err != nil {
+			logutil.Warnf("build report data (%s, campaign=%s): %v", label, campaignID, err)
+			return
 		}
+		*dst = v
 	}()
 }
 
@@ -66,13 +70,16 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 	spawn(func() { stats, _, statsErr = st.GetCampaignStats(ctx, campaignID, "", "", 0, 0) })
 	spawn(func() { subEvents, _, subErr = st.ListCampaignEventsByType(ctx, campaignID, "form_submitted", 0, 0) })
 	spawn(func() { prev = reportComparison(ctx, st, campaign) })
-	spawnOpt(&wg, &units, func() ([]store.OrgUnitStat, error) { return st.GetCampaignOrgUnitStats(ctx, campaignID) })
-	spawnOpt(&wg, &linkStats, func() ([]store.PageLinkStat, error) { return st.GetCampaignLinkStats(ctx, campaignID) })
-	spawnOpt(&wg, &labels, func() (map[string]map[string]int, error) { return st.GetLabelClickCounts(ctx, campaignID) })
-	spawnOpt(&wg, &extents, func() (map[string]store.EventExtent, error) { return st.CampaignEventExtents(ctx, campaignID) })
-	spawnOpt(&wg, &daily, func() ([]store.StageDayCount, error) { return st.CampaignFirstTouchByDay(ctx, campaignID) })
-	spawnOpt(&wg, &drops, func() (map[string]int, error) { return st.CountDropEventsByKind(ctx, campaignID) })
+	spawnOpt(&wg, campaignID, "org_units", &units, func() ([]store.OrgUnitStat, error) { return st.GetCampaignOrgUnitStats(ctx, campaignID) })
+	spawnOpt(&wg, campaignID, "link_stats", &linkStats, func() ([]store.PageLinkStat, error) { return st.GetCampaignLinkStats(ctx, campaignID) })
+	spawnOpt(&wg, campaignID, "labels", &labels, func() (map[string]map[string]int, error) { return st.GetLabelClickCounts(ctx, campaignID) })
+	spawnOpt(&wg, campaignID, "extents", &extents, func() (map[string]store.EventExtent, error) { return st.CampaignEventExtents(ctx, campaignID) })
+	spawnOpt(&wg, campaignID, "daily", &daily, func() ([]store.StageDayCount, error) { return st.CampaignFirstTouchByDay(ctx, campaignID) })
+	spawnOpt(&wg, campaignID, "drops", &drops, func() (map[string]int, error) { return st.CountDropEventsByKind(ctx, campaignID) })
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return campaignreport.Data{}, err
+	}
 	for _, check := range []struct {
 		name string
 		err  error
@@ -148,7 +155,7 @@ func reportComparison(ctx context.Context, st ReportStore, campaign store.Campai
 		if f, err := st.GetCampaignFunnel(ctx, prev.ID); err == nil {
 			label := prev.Name
 			if prev.CreatedAt.Valid() {
-				label = fmt.Sprintf("%s（%s）", prev.Name, prev.CreatedAt.Format("2006-01-02"))
+				label = fmt.Sprintf("%s（%s）", prev.Name, prev.CreatedAt.In(util.Location()).Format("2006-01-02"))
 			}
 			return rateComparison(label, f)
 		}
@@ -182,18 +189,19 @@ func latestStamp(extents map[string]store.EventExtent, fallback time.Time) strin
 		}
 	}
 	if !latest.Valid() {
-		return fallback.Format("2006-01-02 15:04")
+		return fallback.In(util.Location()).Format("2006-01-02 15:04")
 	}
 	return latest.In(util.Location()).Format("2006-01-02 15:04")
 }
 
 func reportNumber(c store.Campaign, now time.Time) string {
-	id, date := strings.ReplaceAll(c.ID, "-", ""), now.Format("20060102")
+	loc := util.Location()
+	id, date := strings.ReplaceAll(c.ID, "-", ""), now.In(loc).Format("20060102")
 	if len(id) > 8 {
 		id = id[:8]
 	}
 	if c.CreatedAt.Valid() {
-		date = c.CreatedAt.Format("20060102")
+		date = c.CreatedAt.In(loc).Format("20060102")
 	}
 	return fmt.Sprintf("PG-%s-%s", date, strings.ToUpper(id))
 }

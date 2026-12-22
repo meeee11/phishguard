@@ -1,11 +1,14 @@
 package mailer
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -60,13 +63,16 @@ func cappedDeadline(ctx context.Context, d time.Duration) time.Time {
 }
 
 func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*smtp.Client, net.Conn, error) {
+	dialCtx, dialCancel := context.WithDeadline(ctx, deadline)
+	defer dialCancel()
+
 	allowPrivate := s.relayHints && allowPrivateRelay.Load()
 	dialHost, dialPort, err := net.SplitHostPort(s.addr)
 	if err != nil {
 		dialHost = s.host
 		dialPort = strconv.Itoa(s.port)
 	}
-	addrs, err := safeweb.ResolveHost(ctx, dialHost, allowPrivate)
+	addrs, err := safeweb.ResolveHost(dialCtx, dialHost, allowPrivate)
 	if err != nil {
 		return nil, nil, &PreDataError{fmt.Errorf("目标地址被拒绝或解析失败: %w", err)}
 	}
@@ -74,8 +80,11 @@ func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*s
 	var conn net.Conn
 	var dialErr error
 	for _, a := range addrs {
-		conn, dialErr = dialer.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), dialPort))
+		conn, dialErr = dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(a.String(), dialPort))
 		if dialErr == nil {
+			break
+		}
+		if dialCtx.Err() != nil {
 			break
 		}
 	}
@@ -90,12 +99,17 @@ func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*s
 		return nil, nil, &PreDataError{fmt.Errorf("设置SMTP超时失败: %w", err)}
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
-	defer stop()
+	stopHandled := false
+	defer func() {
+		if !stopHandled {
+			stop()
+		}
+	}()
 
 	var client *smtp.Client
 	if s.implicitTLS {
 		tlsConn := tls.Client(conn, &tls.Config{ServerName: s.host, ClientSessionCache: s.tlsCache})
-		if err := tlsConn.HandshakeContext(ctx); err != nil {
+		if err := tlsConn.HandshakeContext(dialCtx); err != nil {
 			_ = conn.Close()
 			return nil, nil, &PreDataError{fmt.Errorf("TLS直连失败(端口%d通常为STARTTLS而非TLS): %w", s.port, err)}
 		}
@@ -134,27 +148,53 @@ func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*s
 			return fail("认证失败: %w", err)
 		}
 	}
+	stopHandled = true
+	if !stop() {
+		// Context already canceled; the AfterFunc goroutine may race with future conn reuse.
+		_ = client.Close()
+		return nil, nil, &PreDataError{cmp.Or(ctx.Err(), context.Canceled)}
+	}
 	return client, conn, nil
 }
 
 func sendOnOpenClient(client *smtp.Client, s smtpSession, recipients []string, msg Message) error {
-	if err := client.Mail(s.from); err != nil {
+	// Prepare MIME + DKIM signature BEFORE initiating SMTP DATA so signing/encoding errors
+	// never open a DATA transaction and can safely be retried as PreDataError.
+	prepared, err := prepareMIMEMessage(msg)
+	if err != nil {
+		return &PreDataError{err}
+	}
+	defer prepared.release()
+
+	from := BareEmailAddress(s.from)
+	if err := client.Mail(from); err != nil {
 		if s.relayHints {
 			return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", err)}
 		}
 		return &PreDataError{fmt.Errorf("MAIL FROM失败: %w", err)}
 	}
 	for _, recipient := range recipients {
-		if err := client.Rcpt(recipient); err != nil {
-			return &RecipientError{fmt.Errorf("RCPT TO <%s>失败: %w", recipient, err)}
+		rcpt := BareEmailAddress(recipient)
+		if err := client.Rcpt(rcpt); err != nil {
+			var tpErr *textproto.Error
+			if errors.As(err, &tpErr) && tpErr.Code >= 500 && tpErr.Code < 600 {
+				return &RecipientError{
+					Code:      tpErr.Code,
+					ServerMsg: tpErr.Msg,
+					Err:       fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, err),
+				}
+			}
+			return &PreDataError{fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, err)}
 		}
 	}
 	w, err := client.Data()
 	if err != nil {
 		return &PreDataError{fmt.Errorf("DATA命令失败: %w", err)}
 	}
-	if err := WriteMIMEMessage(w, msg); err != nil {
-		_ = w.Close()
+	if err := prepared.writeTo(w); err != nil {
+		// NEVER call w.Close() on write failure: net/smtp's DataCloser.Close() transmits
+		// "\r\n.\r\n", committing a blank or truncated email to the recipient. Let the
+		// caller abort the connection via client.Close() instead.
 		return fmt.Errorf("写入邮件内容失败: %w", err)
 	}
 	if err := w.Close(); err != nil {
@@ -335,7 +375,12 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 			_ = conn.SetDeadline(time.Now())
 		}
 	})
-	defer stop()
+	stopHandled := false
+	defer func() {
+		if !stopHandled {
+			stop()
+		}
+	}()
 
 	if reused {
 		if err := rc.client.Reset(); err != nil {
@@ -345,7 +390,8 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 	}
 	if err := sendOnOpenClient(rc.client, r.cfg, to, msg); err != nil {
 		if _, ok := err.(*RecipientError); ok {
-			if rc.client.Reset() != nil {
+			stopHandled = true
+			if !stop() || rc.client.Reset() != nil {
 				rc.close(false)
 				return nil, err
 			}
@@ -355,6 +401,13 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 		}
 		rc.close(false)
 		return nil, err
+	}
+	stopHandled = true
+	if !stop() {
+		// Context already canceled: the AfterFunc goroutine may fire SetDeadline(time.Now())
+		// asynchronously after releaseIdle. Never return this connection to the idle pool.
+		rc.close(false)
+		return nil, nil
 	}
 	rc.sentCount++
 	rc.lastUsed = time.Now()

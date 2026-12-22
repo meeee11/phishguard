@@ -61,7 +61,7 @@ func mustAsOf(r *http.Request) int64 {
 		crud.ReqVal(ms > 0, "org.as_of_invalid")
 		return ms
 	}
-	if t, err := time.Parse("2006-01-02", raw); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02", raw, util.Location()); err == nil {
 		ms := t.Add(24*time.Hour - time.Millisecond).UnixMilli()
 		crud.ReqVal(ms > 0, "org.as_of_invalid")
 		return ms

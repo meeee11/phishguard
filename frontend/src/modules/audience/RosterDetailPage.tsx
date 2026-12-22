@@ -76,6 +76,8 @@ export function RosterDetailPage() {
 
   const [newVer, setNewVer] = useState({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
   const [newVerPersonIds, setNewVerPersonIds] = useState<string[]>([]);
+  const newVerPersonIdsRef = useRef<string[]>([]);
+  useEffect(() => { newVerPersonIdsRef.current = newVerPersonIds; }, [newVerPersonIds]);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const [pickedPersonIds, setPickedPersonIds] = useState<string[]>([]);
   const [addressOverrides, setAddressOverrides] = useState<Record<string, string>>({});
@@ -145,14 +147,11 @@ export function RosterDetailPage() {
     try {
       const loaded = await loadIds();
       if (importSessionRef.current !== session) return;
-      let nextCount = 0;
-      setNewVerPersonIds(prev => {
-        const merged = Array.from(new Set([...prev, ...loaded]));
-        nextCount = merged.length;
-        return merged;
-      });
+      const merged = Array.from(new Set([...newVerPersonIdsRef.current, ...loaded]));
+      newVerPersonIdsRef.current = merged;
+      setNewVerPersonIds(merged);
       verErrs.clearField('person_ids');
-      toast.success(t('roster.detail.verMembersHint', { count: nextCount || loaded.length }));
+      toast.success(t('roster.detail.verMembersHint', { count: merged.length }));
     } catch (err) {
       if (importSessionRef.current === session) toast.error(getErrorMessage(err));
     } finally {

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, FileCode2, Globe, Info, Link2, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles } from 'lucide-react';
+import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles } from 'lucide-react';
 import type { SiteConfig, SiteFallbackConfig, SiteHeaderKV, SiteRouteMount, SiteRoutePrefixes, SiteService } from '@/api/generated';
 import { getSiteRoutes } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, Input, NumberInput, Segmented, Select, Switch, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { buildEntryLinkPatch, extractEntryLinkDraft, type EntryLinkDraft, validateEntryLinkDraft } from './entryLinkDraft';
+import { EntryLinkSection } from './EntryLinkSection';
 import { useScenarioOptions, useSiteConfigMutation, useUnsavedSiteGuard } from './siteShared';
 import { DashedNotice, DeleteIconBtn, SectionCard } from './siteUi';
 
@@ -19,7 +21,8 @@ const FORBIDDEN_HEADERS = new Set([
 const ROUTE_TYPE_KEY: Record<string, TranslationKey> = {
   scenario_page: 'sites.detail.routeType.scenarioPage', tracking: 'sites.detail.routeType.tracking',
   flow: 'sites.detail.routeType.flow', asset: 'sites.detail.routeType.asset',
-  system: 'sites.detail.routeType.system', mount: 'sites.detail.routeType.mount', fallback: 'sites.detail.routeType.fallback',
+  system: 'sites.detail.routeType.system', mount: 'sites.detail.routeType.mount',
+  fallback: 'sites.detail.routeType.fallback', callback: 'sites.detail.routeType.callback',
 };
 const PREFIX_FIELDS = [
   { field: 'click', labelKey: 'sites.config.prefixClick', placeholder: 'r' },
@@ -36,9 +39,6 @@ type FallbackMode = 'not_found' | 'redirect' | 'html';
 interface MountRow extends SiteRouteMount { _key: number }
 interface HeaderRow extends SiteHeaderKV { _key: number }
 interface FallbackDraft { mode: FallbackMode; redirect_url: string; status_code: string; html: string; after_campaign_end: boolean }
-type EntryLinkSessionMode = 'url' | 'cookie';
-interface EntryLinkFormatRow { _key: number; name: string; template: string }
-interface EntryLinkDraft { enabled: boolean; session_mode: EntryLinkSessionMode; url_param: string; formats: EntryLinkFormatRow[] }
 interface RoutesDraft { prefixes: PrefixDraft; mounts: MountRow[]; headers: HeaderRow[]; fallback: FallbackDraft; entryLink: EntryLinkDraft }
 
 const PREFIX_PRESETS: ReadonlyArray<{ id: string; labelKey: TranslationKey; values: Record<PrefixKey, string> }> = [
@@ -75,12 +75,7 @@ function extractDraft(cfg?: SiteConfig): RoutesDraft {
       redirect_url: f?.redirect_url ?? '', status_code: f?.status_code ? String(f.status_code) : '',
       html: f?.html ?? '', after_campaign_end: Boolean(f?.after_campaign_end),
     },
-    entryLink: {
-      enabled: Boolean(cfg?.entry_link?.enabled),
-      session_mode: cfg?.entry_link?.session_mode === 'cookie' ? 'cookie' : 'url',
-      url_param: cfg?.entry_link?.url_param || 't',
-      formats: Object.entries(cfg?.entry_link?.formats ?? {}).map(([name, template]) => ({ _key: nextKey(), name, template })),
-    },
+    entryLink: extractEntryLinkDraft(cfg?.entry_link),
   };
 }
 
@@ -122,24 +117,9 @@ function buildConfigPatch(d: RoutesDraft): Pick<SiteConfig, 'route_prefixes' | '
   }
   if (d.fallback.after_campaign_end) fallback.after_campaign_end = true;
 
-  let entry_link: SiteConfig['entry_link'];
-  if (d.entryLink.enabled) {
-    const formats: Record<string, string> = {};
-    for (const row of d.entryLink.formats) {
-      const name = row.name.trim();
-      const template = row.template.trim();
-      if (name && template) formats[name] = template;
-    }
-    entry_link = {
-      enabled: true,
-      session_mode: d.entryLink.session_mode,
-      url_param: d.entryLink.url_param.trim() || 't',
-      formats,
-    };
-  }
   // `undefined` is intentional: spreading it over the previous config clears a
   // formerly enabled entry_link, and JSON.stringify omits the key entirely.
-  return { route_prefixes, mounts, response_headers, fallback, entry_link };
+  return { route_prefixes, mounts, response_headers, fallback, entry_link: buildEntryLinkPatch(d.entryLink) };
 }
 
 export function SiteRoutesTab({ site }: { site: SiteService }) {
@@ -176,24 +156,25 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
 
   const { prefixes, mounts, headers, fallback } = draft;
   const forbiddenHeaderHit = useMemo(() => headers.find(h => FORBIDDEN_HEADERS.has(h.name.trim().toLowerCase()))?.name.trim() ?? '', [headers]);
+  const entryLinkValidation = useMemo(() => validateEntryLinkDraft(draft.entryLink), [draft.entryLink]);
+  const hasValidationError =
+    Boolean(forbiddenHeaderHit) ||
+    Boolean(entryLinkValidation.duplicateFormat) ||
+    entryLinkValidation.incompleteFormat;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (isDirty && !forbiddenHeaderHit && !saveMutation.isPending) saveMutation.mutate(currentPatch);
+        if (isDirty && !hasValidationError && !saveMutation.isPending) saveMutation.mutate(currentPatch);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, forbiddenHeaderHit, saveMutation, currentPatch]);
+  }, [isDirty, hasValidationError, saveMutation, currentPatch]);
   const setPrefixes = (fn: (p: PrefixDraft) => PrefixDraft) => setDraft(d => ({ ...d, prefixes: fn(d.prefixes) }));
   const setFallback = (fn: (f: FallbackDraft) => FallbackDraft) => setDraft(d => ({ ...d, fallback: fn(d.fallback) }));
   const setEntryLink = (fn: (el: EntryLinkDraft) => EntryLinkDraft) => setDraft(d => ({ ...d, entryLink: fn(d.entryLink) }));
-  const addEntryFormat = (name = '', template = '') => setEntryLink(el => ({ ...el, formats: [...el.formats, { _key: nextKey(), name, template }] }));
-  const updateEntryFormat = (key: number, patch: Partial<Omit<EntryLinkFormatRow, '_key'>>) =>
-    setEntryLink(el => ({ ...el, formats: el.formats.map(f => (f._key === key ? { ...f, ...patch } : f)) }));
-  const removeEntryFormat = (key: number) => setEntryLink(el => ({ ...el, formats: el.formats.filter(f => f._key !== key) }));
   const updateMount = (key: number, p: Partial<MountRow>) => setDraft(d => ({ ...d, mounts: d.mounts.map(m => (m._key === key ? { ...m, ...p } : m)) }));
   const removeMount = (key: number) => setDraft(d => ({ ...d, mounts: d.mounts.filter(m => m._key !== key) }));
   const updateHeader = (key: number, p: Partial<SiteHeaderKV>) => setDraft(d => ({ ...d, headers: d.headers.map(h => (h._key === key ? { ...h, ...p } : h)) }));
@@ -238,7 +219,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="ghost" onClick={() => setDraft(extractDraft(undefined))}>{t('sites.config.resetDefaults')}</Button>
           {isDirty && <Button size="sm" variant="secondary" onClick={() => setDraft(extractDraft(site.config))}><RotateCcw className="h-3.5 w-3.5" />{t('common.discard')}</Button>}
-          <Button size="sm" variant="primary" disabled={!isDirty || Boolean(forbiddenHeaderHit)} loading={saveMutation.isPending} onClick={() => saveMutation.mutate(currentPatch)}>
+          <Button size="sm" variant="primary" disabled={!isDirty || hasValidationError} loading={saveMutation.isPending} onClick={() => saveMutation.mutate(currentPatch)}>
             <Save className="h-3.5 w-3.5" />{t('sites.config.saveBtn')}
           </Button>
         </div>
@@ -261,7 +242,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
         }
       >
         <DataTable
-          data={routesQuery.data ?? []} rowKey={r => `${r.method}-${r.path}`}
+          data={routesQuery.data ?? []} rowKey={r => `${r.method}-${r.path}-${r.type}-${r.desc}`}
           loading={routesQuery.isLoading} fetching={routesQuery.isFetching} error={routesQuery.error} onRetry={() => void routesQuery.refetch()}
           emptyState={<EmptyState title={t('sites.detail.emptyRoutes')} className="py-10" />}
           columns={[
@@ -298,62 +279,11 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
         </div>
       </SectionCard>
 
-      <SectionCard
-        icon={<Link2 className="h-4 w-4 text-brand" />} title={t('sites.config.entryLinkTitle')} description={t('sites.config.entryLinkDesc')}
-        contentClassName="space-y-4"
-      >
-        <Switch
-          checked={draft.entryLink.enabled}
-          onCheckedChange={enabled => setEntryLink(el => ({ ...el, enabled }))}
-          label={t('sites.config.entryLinkEnable')}
-          className="text-xs text-ink-secondary"
-        />
-        {draft.entryLink.enabled && (
-          <>
-            <div className="flex flex-wrap items-end gap-4">
-              <Field label={t('sites.config.entryLinkSessionMode')}>
-                <Segmented<EntryLinkSessionMode>
-                  size="sm"
-                  value={draft.entryLink.session_mode}
-                  onChange={session_mode => setEntryLink(el => ({ ...el, session_mode }))}
-                  options={[
-                    { value: 'url', label: t('sites.config.entryLinkModeUrl') },
-                    { value: 'cookie', label: t('sites.config.entryLinkModeCookie') },
-                  ]}
-                />
-              </Field>
-              {draft.entryLink.session_mode === 'url' && (
-                <Field label={t('sites.config.entryLinkUrlParam')}>
-                  <Input
-                    value={draft.entryLink.url_param}
-                    onChange={e => setEntryLink(el => ({ ...el, url_param: e.target.value }))}
-                    placeholder="t"
-                    className="h-8 w-40 font-mono text-xs"
-                  />
-                </Field>
-              )}
-            </div>
-            <div className="space-y-2">
-              {draft.entryLink.formats.length === 0 && <DashedNotice className="py-3">{t('sites.config.entryLinkNoFormats')}</DashedNotice>}
-              {draft.entryLink.formats.map(row => (
-                <div key={row._key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)_auto] items-center gap-2">
-                  <Input value={row.name} onChange={e => updateEntryFormat(row._key, { name: e.target.value })} placeholder={t('sites.config.entryLinkNamePlaceholder')} className="h-8 font-mono text-xs" />
-                  <Input value={row.template} onChange={e => updateEntryFormat(row._key, { template: e.target.value })} placeholder={t('sites.config.entryLinkTemplatePlaceholder')} className="h-8 font-mono text-xs" />
-                  <DeleteIconBtn onClick={() => removeEntryFormat(row._key)} />
-                </div>
-              ))}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button size="xs" variant="secondary" onClick={() => addEntryFormat()}><Plus className="h-3 w-3" />{t('sites.config.entryLinkAddFormat')}</Button>
-                <Button size="xs" variant="soft" onClick={() => addEntryFormat('default', '{entry}?state={token}')}>{t('sites.config.entryLinkPresetState')}</Button>
-                <Button size="xs" variant="soft" onClick={() => addEntryFormat('path', '/sso/{token}')}>{t('sites.config.entryLinkPresetPath')}</Button>
-              </div>
-            </div>
-            <div className="flex items-start gap-2 rounded-lg border border-brand-border/60 bg-brand-soft/30 px-3 py-2 text-xs text-ink-secondary">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" /><span>{t('sites.config.entryLinkHint')}</span>
-            </div>
-          </>
-        )}
-      </SectionCard>
+      <EntryLinkSection
+        value={draft.entryLink}
+        validation={entryLinkValidation}
+        onChange={setEntryLink}
+      />
 
       <SectionCard
         icon={<Globe className="h-4 w-4 text-brand" />} title={t('sites.config.mountsTitle')}

@@ -112,7 +112,7 @@ func TestPasswordRedactionPageAndCampaignLevels(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: GET /login status=%d", name, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "password_fields:pw") || !strings.Contains(rec.Body.String(), "function _pVal(el)") {
+		if !strings.Contains(rec.Body.String(), `"rpw":true`) || !strings.Contains(rec.Body.String(), "password_fields: pwFields") || !strings.Contains(rec.Body.String(), "function safeFieldValue(el)") {
 			t.Fatalf("%s: rendered HTML missing password redaction script hooks", name)
 		}
 

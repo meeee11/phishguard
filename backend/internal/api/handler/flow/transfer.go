@@ -217,11 +217,20 @@ func (h *Handler) ExportScenario(w http.ResponseWriter, r *http.Request) {
 	}
 	exp := transferScenario{FormatVersion: "2.0", Name: sc.Name, Description: sc.Description, LayoutHTML: sc.LayoutHTML, ThemeCSS: sc.ThemeCSS, AccessPolicy: sc.AccessPolicy, CompletionPath: sc.CompletionPath, Pages: make([]transferPage, 0, len(pages))}
 	idToPath, transByPage := make(map[string]string, len(pages)), make(map[string][]transferTrans, len(pages))
-	for _, t := range allTrans {
-		transByPage[t.FromPageID] = append(transByPage[t.FromPageID], transferTrans{TriggerType: t.TriggerType, TriggerConfig: dto.JSONText(t.TriggerConfig), ConditionsJSON: dto.JSONText(t.ConditionsJSON), Priority: t.Priority, ActionType: t.ActionType, ActionConfig: dto.JSONText(t.ActionConfig)})
-	}
 	for _, p := range pages {
 		idToPath[p.ID] = domainflow.CanonicalPagePath(p.Path)
+	}
+	for _, t := range allTrans {
+		cfg := t.ActionConfig
+		for pid, ppath := range idToPath {
+			if rewritten, changed, rerr := domainflow.RewriteTransitionPageRefs(t.ActionType, cfg, pid, "", ppath); rerr == nil && changed {
+				cfg = rewritten
+			}
+		}
+		cfg = domainflow.StripTransitionPageIDs(t.ActionType, cfg)
+		transByPage[t.FromPageID] = append(transByPage[t.FromPageID], transferTrans{TriggerType: t.TriggerType, TriggerConfig: dto.JSONText(t.TriggerConfig), ConditionsJSON: dto.JSONText(t.ConditionsJSON), Priority: t.Priority, ActionType: t.ActionType, ActionConfig: dto.JSONText(cfg)})
+	}
+	for _, p := range pages {
 		if p.ID == sc.EntryPageID {
 			exp.EntryPagePath = p.Path
 		}
@@ -247,7 +256,7 @@ func validateImportScenario(ctx context.Context, imp *transferScenario) (domainf
 	if imp.FormatVersion != "" && imp.FormatVersion != "1.0" && imp.FormatVersion != "2.0" {
 		return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M("scenario.unsupported_version", msg.Params{"version": imp.FormatVersion}))
 	}
-	for _, ck := range []condKey{{strings.TrimSpace(imp.Name) == "", "scenario.name_required"}, {len(imp.Pages) == 0, "scenario.page_required"}, {imp.AccessPolicy != "" && !domainflow.AccessPolicy(imp.AccessPolicy).Valid(), "scenario.invalid_access_policy"}} {
+	for _, ck := range []condKey{{strings.TrimSpace(imp.Name) == "", "scenario.name_required"}, {len(imp.Pages) == 0, "scenario.page_required"}, {len(imp.Pages) > 400, "flow.page_limit"}, {imp.AccessPolicy != "" && !domainflow.AccessPolicy(imp.AccessPolicy).Valid(), "scenario.invalid_access_policy"}} {
 		if ck.bad {
 			return domainflow.ScenarioConfig{}, errKey(apperr.ErrValidation, ck.key)
 		}

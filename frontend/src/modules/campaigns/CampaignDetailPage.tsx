@@ -72,6 +72,7 @@ export function CampaignDetailPage() {
   };
 
   const [report, setReport] = useState({ open: false, mode: 'pdf' as 'pdf' | 'html', img: 'loading' as 'loading' | 'loaded' | 'error', zoom: 100, nonce: 0 });
+  const [htmlPreviewError, setHtmlPreviewError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [saveKitOpen, setSaveKitOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<TargetStats | null>(null);
@@ -79,10 +80,38 @@ export function CampaignDetailPage() {
 
   useEffect(() => {
     setReport({ open: false, mode: 'pdf', img: 'loading', zoom: 100, nonce: 0 });
+    setHtmlPreviewError('');
     setEditOpen(false);
     setSaveKitOpen(false);
     setInspectTarget(null);
   }, [id]);
+
+  useEffect(() => {
+    if (!report.open || report.mode !== 'html' || !id) {
+      setHtmlPreviewError('');
+      return;
+    }
+    const ctrl = new AbortController();
+    setHtmlPreviewError('');
+    void fetch(campaignUrls.reportHtmlPreview(id, report.nonce || undefined), { credentials: 'include', signal: ctrl.signal })
+      .then(async res => {
+        if (ctrl.signal.aborted) return;
+        const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+        if (!res.ok || !ct.includes('text/html')) {
+          const text = await res.text().catch(() => '');
+          let detail = '';
+          try {
+            const j = JSON.parse(text) as { detail?: string; message?: string; title?: string };
+            detail = j.detail || j.message || j.title || '';
+          } catch { /* ignore */ }
+          setHtmlPreviewError(detail || t('campaign.detail.report.previewLoadError'));
+        }
+      })
+      .catch(() => {
+        // Transport errors are handled by iframe onError; ignore abort/test-env fetch rejections.
+      });
+    return () => ctrl.abort();
+  }, [id, report.open, report.mode, report.nonce, t]);
 
   const campaignQuery = useQuery({ queryKey: queryKeys.campaigns.detail(id), queryFn: () => getCampaign(id), enabled: Boolean(id) });
   const isTerminalStatus = campaignQuery.data?.status === 'completed' || campaignQuery.data?.status === 'cancelled';
@@ -119,12 +148,12 @@ export function CampaignDetailPage() {
         void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(id), exact: true });
         void qc.invalidateQueries({ queryKey: queryKeys.campaigns.precheck(id) });
       }
-      if (p) for (const sub of ['funnel', 'jobs', 'logs', 'targets']) void qc.invalidateQueries({ queryKey: queryKeys.campaigns.sub(id, sub) });
-      if (a) for (const sub of ['funnel', 'stats', 'org-stats', 'link-stats', 'submissions', 'flow-funnel', 'flow-branches']) void qc.invalidateQueries({ queryKey: queryKeys.campaigns.sub(id, sub) });
+      if (p) for (const sub of ['funnel', 'jobs', 'logs', 'targets', 'links']) void qc.invalidateQueries({ queryKey: queryKeys.campaigns.sub(id, sub) });
+      if (a) for (const sub of ['funnel', 'stats', 'org-stats', 'link-stats', 'submissions', 'flow-funnel', 'flow-branches', 'target-events', 'target-flow-status', 'target-flow-journey']) void qc.invalidateQueries({ queryKey: queryKeys.campaigns.sub(id, sub) });
     },
   });
 
-  const lifecycleMutation = useCampaignAction((action: 'start' | 'pause' | 'complete' | 'cancel') => setCampaignLifecycle(id, action), { toastMsg: t('common.opSuccess'), invalidate: [queryKeys.campaigns.detail(id), queryKeys.campaigns.listAll, queryKeys.dashboard.all] });
+  const lifecycleMutation = useCampaignAction((action: 'start' | 'pause' | 'complete' | 'cancel') => setCampaignLifecycle(id, action), { toastMsg: t('common.opSuccess'), invalidate: [queryKeys.campaigns.detail(id), queryKeys.campaigns.listAll, queryKeys.campaigns.warRoomList, queryKeys.dashboard.all] });
   const cloneMutation = useCampaignAction(() => cloneCampaign(id), { toastMsg: t('common.created'), invalidate: [queryKeys.campaigns.all], onSuccess: c => void navigate(`/campaigns/${c.id}`) });
   const archiveMutation = useCampaignAction(() => archiveCampaign(id), { toastMsg: t('campaign.detail.archivedToast'), invalidate: [queryKeys.campaigns.all, queryKeys.dashboard.all] });
   const restoreMutation = useCampaignAction(() => restoreCampaign(id), { toastMsg: t('campaign.detail.restoredToast'), invalidate: [queryKeys.campaigns.all, queryKeys.dashboard.all] });
@@ -237,7 +266,13 @@ export function CampaignDetailPage() {
                       />
                     )}
                     {!isArchived && <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}><Pencil className="h-3.5 w-3.5" />{t('campaign.detail.editResources')}</Button>}
-                    <Button size="icon" variant="secondary" title={t('common.refresh')} aria-label={t('common.refresh')} loading={campaignQuery.isFetching} onClick={() => void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(id) })}>
+                    <Button
+                      size="icon" variant="secondary" title={t('common.refresh')} aria-label={t('common.refresh')} loading={campaignQuery.isFetching}
+                      onClick={() => {
+                        void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(id) });
+                        if (siteId) void qc.invalidateQueries({ queryKey: queryKeys.sites.detail(siteId) });
+                      }}
+                    >
                       {!campaignQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
                     </Button>
                     {primaryCta}
@@ -391,9 +426,26 @@ export function CampaignDetailPage() {
                 }
               >
                 {report.mode === 'html' ? (
-                  <div className="overflow-hidden rounded-xl border border-border bg-white shadow-xs">
-                    <iframe key={`html-${report.nonce}`} title={t('campaign.detail.report.title')} src={campaignUrls.reportHtmlPreview(id, report.nonce || undefined)} sandbox="allow-scripts allow-modals" className="h-[65vh] min-h-[420px] w-full border-0 group-data-[expanded=true]/modal:h-[calc(94vh-190px)]" />
-                  </div>
+                  htmlPreviewError ? (
+                    <div className="flex min-h-[360px] items-center justify-center rounded-xl border border-border bg-surface-muted/45 p-4">
+                      <div className="w-full max-w-md">
+                        <Alert tone="danger" title={t('campaign.detail.reportFailed')} action={<Button size="xs" variant="secondary" onClick={() => { setHtmlPreviewError(''); setReport(r => ({ ...r, nonce: r.nonce + 1 })); }}>{t('common.retry')}</Button>}>
+                          {htmlPreviewError}
+                        </Alert>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="overflow-hidden rounded-xl border border-border bg-white shadow-xs">
+                      <iframe
+                        key={`html-${report.nonce}`}
+                        title={t('campaign.detail.report.title')}
+                        src={campaignUrls.reportHtmlPreview(id, report.nonce || undefined)}
+                        sandbox="allow-scripts allow-modals"
+                        onError={() => setHtmlPreviewError(t('campaign.detail.report.previewLoadError'))}
+                        className="h-[65vh] min-h-[420px] w-full border-0 group-data-[expanded=true]/modal:h-[calc(94vh-190px)]"
+                      />
+                    </div>
+                  )
                 ) : (
                   <div className="flex max-h-[65vh] min-h-[360px] flex-col items-center overflow-auto overscroll-contain rounded-xl border border-border bg-surface-muted/45 p-4 group-data-[expanded=true]/modal:max-h-[calc(94vh-190px)]">
                     {report.img === 'loading' && <div className="my-auto flex items-center gap-2 py-8 text-xs text-ink-muted"><Spinner size={16} /><span>{t('common.loading')}</span></div>}

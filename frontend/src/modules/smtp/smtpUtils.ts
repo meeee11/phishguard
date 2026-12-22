@@ -26,7 +26,8 @@ export const domainFromEmail = (email: string): string => {
 
 export type AcctErrKey =
   | 'name' | 'from_address' | 'from_name' | 'host' | 'port' | 'username'
-  | 'password' | 'ehlo_name' | 'dkim_domain' | 'dkim_selector' | 'dkim_private_key' | 'custom_headers';
+  | 'password' | 'ehlo_name' | 'dkim_domain' | 'dkim_selector' | 'dkim_private_key' | 'custom_headers'
+  | 'min_interval_sec' | 'daily_cap' | 'hourly_cap';
 
 export function initAccountForm(editing: SMTPAccountResponse | null, clone: SMTPAccountResponse | null) {
   const s = editing ?? clone;
@@ -41,6 +42,9 @@ export function initAccountForm(editing: SMTPAccountResponse | null, clone: SMTP
     dkimPrivateKey: '', clearDkimKey: false,
     warmupEnabled: Boolean(s?.warmup_enabled), warmupStartCap: s?.warmup_start_cap || 20,
     warmupDailyStep: s?.warmup_daily_step || 20, resetWarmup: false,
+    minIntervalSec: s?.min_interval_sec ?? 0,
+    dailyCap: s?.daily_cap ?? 0,
+    hourlyCap: s?.hourly_cap ?? 0,
     headerRows: headersMapToRows(s?.custom_headers),
   };
 }
@@ -54,6 +58,9 @@ export function submitAccountForm(editing: SMTPAccountResponse | null, f: Accoun
   const mx = f.mode === 'direct_mx', port = parsePort(f.portInput) || 587, key = f.dkimPrivateKey.trim();
   const hdrs = rowsToHeadersMap(f.headerRows);
   const startCap = Math.max(1, Number(f.warmupStartCap) || 20), step = Math.max(0, Number(f.warmupDailyStep) || 0);
+  const minIntervalSec = Math.max(0, Number(f.minIntervalSec) || 0);
+  const dailyCap = Math.max(0, Number(f.dailyCap) || 0);
+  const hourlyCap = Math.max(0, Number(f.hourlyCap) || 0);
   const base = {
     name: f.name.trim(), mode: f.mode, tls_mode: mx ? 'starttls' : f.tlsMode,
     from_name: f.fromName.trim(), from_address: f.fromAddr.trim(), ehlo_name: f.ehlo.trim(), dkim_enabled: f.dkimEnabled,
@@ -68,6 +75,7 @@ export function submitAccountForm(editing: SMTPAccountResponse | null, f: Accoun
       custom_headers: hdrs, warmup_enabled: f.warmupEnabled,
       warmup_start_cap: f.warmupEnabled ? startCap : 0, warmup_daily_step: f.warmupEnabled ? step : 0,
       reset_warmup: f.resetWarmup || undefined,
+      min_interval_sec: minIntervalSec, daily_cap: dailyCap, hourly_cap: hourlyCap,
     });
   }
   return createSmtpAccount({
@@ -78,6 +86,7 @@ export function submitAccountForm(editing: SMTPAccountResponse | null, f: Accoun
     dkim_private_key: key || undefined, custom_headers: Object.keys(hdrs).length > 0 ? hdrs : undefined,
     warmup_enabled: f.warmupEnabled || undefined,
     warmup_start_cap: f.warmupEnabled ? startCap : undefined, warmup_daily_step: f.warmupEnabled ? step : undefined,
+    min_interval_sec: minIntervalSec || undefined, daily_cap: dailyCap || undefined, hourly_cap: hourlyCap || undefined,
   });
 }
 

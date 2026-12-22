@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	domaintpl "fishtool/internal/domain/template"
 	"fishtool/internal/secret"
@@ -16,7 +17,7 @@ import (
 	"fishtool/pkg/qrcode"
 )
 
-type tmplSegment struct{ literal, varKey string }
+type tmplSegment struct{ literal, rawToken, varKey string }
 
 type compiledText struct {
 	raw             string
@@ -25,31 +26,37 @@ type compiledText struct {
 }
 
 func compileText(s string) compiledText {
-	if !strings.Contains(s, "{{.") {
+	if !strings.Contains(s, "{{") {
 		return compiledText{raw: s}
 	}
 	var segs []tmplSegment
 	last, pos := 0, 0
 	for {
-		rel := strings.Index(s[pos:], "{{.")
+		rel := strings.Index(s[pos:], "{{")
 		if rel < 0 {
 			break
 		}
 		start := pos + rel
-		endRel := strings.Index(s[start+3:], "}}")
+		endRel := strings.Index(s[start+2:], "}}")
 		if endRel < 0 {
 			break
 		}
-		end := start + 3 + endRel
-		key := s[start+3 : end]
-		if inner := strings.Index(key, "{{."); inner >= 0 {
-			pos = start + 3 + inner
+		end := start + 2 + endRel
+		innerRaw := s[start+2 : end]
+		if inner := strings.Index(innerRaw, "{{"); inner >= 0 {
+			pos = start + 2 + inner
+			continue
+		}
+		key := strings.TrimSpace(innerRaw)
+		key = strings.TrimSpace(strings.TrimPrefix(key, "."))
+		if key == "" {
+			pos = end + 2
 			continue
 		}
 		if start > last {
 			segs = append(segs, tmplSegment{literal: s[last:start]})
 		}
-		segs = append(segs, tmplSegment{varKey: key})
+		segs = append(segs, tmplSegment{rawToken: s[start : end+2], varKey: key})
 		last, pos = end+2, end+2
 	}
 	if len(segs) == 0 {
@@ -72,11 +79,31 @@ func (ct compiledText) render(vars map[string]string) string {
 			b.WriteString(seg.literal)
 		} else if val, ok := vars[seg.varKey]; ok {
 			b.WriteString(val)
+		} else if seg.rawToken != "" {
+			b.WriteString(seg.rawToken)
 		} else {
 			b.WriteString("{{." + seg.varKey + "}}")
 		}
 	}
 	return b.String()
+}
+
+func (ct compiledText) hasVar(key string) bool {
+	for _, seg := range ct.segments {
+		if seg.varKey == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (ct compiledText) hasVarPrefix(prefix string) bool {
+	for _, seg := range ct.segments {
+		if strings.HasPrefix(seg.varKey, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func lastIndexASCIIFold(s, lowerNeedle string) int {
@@ -138,12 +165,16 @@ type compiledEmailTemplate struct {
 }
 
 func compileEmailTemplate(tmpl store.EmailTemplate) *compiledEmailTemplate {
+	subj, htmlT, textT := compileText(tmpl.Subject), compileText(tmpl.HTMLBody), compileText(tmpl.TextBody)
+	hasHTMLQR := htmlT.hasVarPrefix("QRCode")
+	hasAnyQR := hasHTMLQR || textT.hasVarPrefix("QRCode") || subj.hasVarPrefix("QRCode")
 	c := &compiledEmailTemplate{
-		subject: compileText(tmpl.Subject), htmlBody: compileText(tmpl.HTMLBody), textBody: compileText(tmpl.TextBody),
-		hasAnyQR: strings.Contains(tmpl.HTMLBody, "{{.QRCode"), hasExplicitPixel: strings.Contains(tmpl.HTMLBody, "{{.TrackingPixel}}"),
+		subject: subj, htmlBody: htmlT, textBody: textT,
+		hasAnyQR:         hasAnyQR,
+		hasExplicitPixel: htmlT.hasVar("TrackingPixel"),
 	}
 	if strings.TrimSpace(tmpl.LinkLabels) != "" {
-		labels := splitLinkLabels(tmpl.LinkLabels)
+		labels := domaintpl.SplitLinkLabels(tmpl.LinkLabels)
 		varKeys := assignLinkVarKeys(labels)
 		c.linkSpecs = make([]linkLabelSpec, 0, len(labels))
 		for _, label := range labels {
@@ -153,10 +184,13 @@ func compileEmailTemplate(tmpl store.EmailTemplate) *compiledEmailTemplate {
 			}
 		}
 	}
+	hasVarAny := func(k string) bool {
+		return htmlT.hasVar(k) || textT.hasVar(k) || subj.hasVar(k)
+	}
 	if c.hasAnyQR {
-		c.hasPlainQR = strings.Contains(tmpl.HTMLBody, "{{.QRCode}}") || strings.Contains(tmpl.HTMLBody, "{{.QRCodeURL}}")
+		c.hasPlainQR = hasVarAny("QRCode") || hasVarAny("QRCodeURL")
 		for _, spec := range c.linkSpecs {
-			if strings.Contains(tmpl.HTMLBody, "{{.QRCode"+spec.suffix+"}}") || strings.Contains(tmpl.HTMLBody, "{{.QRCodeURL"+spec.suffix+"}}") {
+			if hasVarAny("QRCode"+spec.suffix) || hasVarAny("QRCodeURL"+spec.suffix) {
 				c.qrSpecs = append(c.qrSpecs, spec)
 			}
 		}
@@ -177,12 +211,28 @@ func mergeStringMap(dst *map[string]string, src map[string]string) {
 	}
 }
 
-func renderEmailContent(
-	campaign store.Campaign, tmpl store.EmailTemplate, ct *compiledEmailTemplate, useReplaceVars bool,
-	fromAddress, email, displayName string, target trackingTarget, openRaw, clickRaw string,
-	labelRawFor func(string) string, qrRawFor func(label, suffix string) string,
-) (*personalizedEmail, error) {
-	p, mapCap := &personalizedEmail{}, 11+len(ct.linkSpecs)*2+len(ct.qrSpecs)*2
+type emailRenderInput struct {
+	campaign       store.Campaign
+	tmpl           store.EmailTemplate
+	compiled       *compiledEmailTemplate
+	useReplaceVars bool
+	fromAddress    string
+	email          string
+	displayName    string
+	target         trackingTarget
+	openRaw        string
+	clickRaw       string
+	labelRawFor    func(string) string
+	qrRawFor       func(label, suffix string) string
+}
+
+func renderEmailContent(in emailRenderInput) (*personalizedEmail, error) {
+	campaign, tmpl, ct := in.campaign, in.tmpl, in.compiled
+	if ct == nil {
+		ct = compileEmailTemplate(tmpl)
+	}
+	target := in.target
+	p, mapCap := &personalizedEmail{}, 11+len(target.entryFormats)+len(ct.linkSpecs)*2+len(ct.qrSpecs)*2
 	var vars, htmlVars, cleanVars map[string]string
 	if ct.textBody.hasPlaceholders {
 		vars = make(map[string]string, mapCap)
@@ -213,50 +263,77 @@ func renderEmailContent(
 		}
 	}
 
-	put("Email", email, true, true)
-	put("DisplayName", displayName, true, true)
+	put("Email", in.email, true, true)
+	put("DisplayName", in.displayName, true, true)
 	put("OrgName", campaign.OrgName, true, true)
 	put("CampaignName", campaign.Name, true, true)
-	put("OpenToken", openRaw, false, false)
-	put("ClickToken", clickRaw, false, false)
-	put("ClickURL", entryLinkURLForToken(target, clickRaw), true, true)
+	put("OpenToken", in.openRaw, false, false)
+	put("ClickToken", in.clickRaw, false, false)
+	put("ClickURL", entryLinkURLForToken(target, in.clickRaw), true, true)
 	for name, tpl := range target.entryFormats {
-		if name == "" || tpl == "" {
+		if name == "" || tpl == "" || (target.entryPath == "" && strings.Contains(tpl, "{entry}")) {
 			continue
 		}
-		put("ClickURL:"+name, target.base+domainsite.RenderEntryLinkFormat(tpl, target.entryPath, clickRaw), true, true)
+		put("ClickURL:"+name, target.base+domainsite.RenderEntryLinkFormat(tpl, target.entryPath, in.clickRaw), true, true)
 	}
 	put("TrackingBaseURL", target.base, true, false)
 	for _, spec := range ct.linkSpecs {
-		lraw := labelRawFor(spec.label)
+		lraw := in.labelRawFor(spec.label)
 		put(spec.tokenKey, lraw, false, false)
 		put(spec.urlKey, entryLinkURLForToken(target, lraw), true, true)
-	}
-
-	openURL, pixelVar := "", ""
-	if campaign.TrackPixel != 0 {
-		openURL = openURLForToken(target.base, target.prefixes, openRaw)
-		if ct.hasExplicitPixel {
-			pixelVar = `<img src="` + html.EscapeString(openURL) + `" width="1" height="1" />`
-		} else if vars != nil || cleanVars != nil {
-			pixelVar = `<img src="` + openURL + `" width="1" height="1" />`
+		for name, tpl := range target.entryFormats {
+			if name == "" || tpl == "" || (target.entryPath == "" && strings.Contains(tpl, "{entry}")) {
+				continue
+			}
+			put(spec.urlKey+":"+name, target.base+domainsite.RenderEntryLinkFormat(tpl, target.entryPath, lraw), true, true)
 		}
 	}
-	put("TrackingPixel", pixelVar, false, false)
+
+	openURL := ""
+	if campaign.TrackPixel != 0 {
+		openURL = openURLForToken(target.base, target.prefixes, in.openRaw)
+	}
+	if htmlVars != nil {
+		if openURL != "" && ct.hasExplicitPixel {
+			htmlVars["TrackingPixel"] = `<img src="` + html.EscapeString(openURL) + `" width="1" height="1" />`
+		} else {
+			htmlVars["TrackingPixel"] = ""
+		}
+	}
+	if vars != nil {
+		vars["TrackingPixel"] = ""
+	}
+	if cleanVars != nil {
+		cleanVars["TrackingPixel"] = ""
+	}
 
 	if ct.hasAnyQR {
-		cidDomain := mailer.AddressDomain(fromAddress)
-		p.inlineImages = make([]mailer.InlineImage, 0, 1+len(ct.qrSpecs))
+		cidDomain := mailer.AddressDomain(in.fromAddress)
+		needInline := ct.htmlBody.hasVarPrefix("QRCode")
+		if needInline {
+			p.inlineImages = make([]mailer.InlineImage, 0, 1+len(ct.qrSpecs))
+		}
 		addQR := func(label, suffix string) error {
-			qrRaw := qrRawFor(label, suffix)
-			png, err := qrcode.EncodePNG(qrURLForToken(target.base, target.prefixes, qrRaw), qrcode.LevelM, qrModulePixels)
-			if err != nil {
-				return fmt.Errorf("生成二维码图片失败: %w", err)
+			qrRaw := in.qrRawFor(label, suffix)
+			qrURL := qrURLForToken(target.base, target.prefixes, qrRaw)
+			if vars != nil {
+				vars["QRCode"+suffix] = qrURL
+				vars["QRCodeURL"+suffix] = qrURL
 			}
-			cid := "img-" + secret.SHA256Hex(qrRaw)[:16] + "@" + cidDomain
-			p.inlineImages = append(p.inlineImages, mailer.InlineImage{ContentID: cid, ContentType: "image/png", Name: "qr" + suffix + ".png", Data: png})
-			htmlVars["QRCode"+suffix] = fmt.Sprintf(`<img src="cid:%s" width="%d" height="%d" alt="" />`, cid, qrDisplayPixels, qrDisplayPixels)
-			htmlVars["QRCodeURL"+suffix] = "cid:" + cid
+			if cleanVars != nil {
+				cleanVars["QRCode"+suffix] = mailer.SanitizeHeader(qrURL)
+				cleanVars["QRCodeURL"+suffix] = mailer.SanitizeHeader(qrURL)
+			}
+			if needInline && (ct.htmlBody.hasVar("QRCode"+suffix) || ct.htmlBody.hasVar("QRCodeURL"+suffix)) {
+				png, err := qrcode.EncodePNG(qrURL, qrcode.LevelM, qrModulePixels)
+				if err != nil {
+					return fmt.Errorf("生成二维码图片失败: %w", err)
+				}
+				cid := "img-" + secret.SHA256Hex(qrRaw)[:16] + "@" + cidDomain
+				p.inlineImages = append(p.inlineImages, mailer.InlineImage{ContentID: cid, ContentType: "image/png", Name: "qr" + suffix + ".png", Data: png})
+				htmlVars["QRCode"+suffix] = fmt.Sprintf(`<img src="cid:%s" width="%d" height="%d" alt="" />`, cid, qrDisplayPixels, qrDisplayPixels)
+				htmlVars["QRCodeURL"+suffix] = "cid:" + cid
+			}
 			return nil
 		}
 		if ct.hasPlainQR {
@@ -276,7 +353,7 @@ func renderEmailContent(
 		htmlSuffix = `<img src="` + html.EscapeString(openURL) + `" width="1" height="1" style="display:none" />`
 	}
 	var htmlBody string
-	if useReplaceVars {
+	if in.useReplaceVars {
 		p.subject = mailer.ReplaceVars(tmpl.Subject, cleanVars)
 		htmlBody = mailer.ReplaceVars(tmpl.HTMLBody, htmlVars)
 		p.textBody = mailer.ReplaceVars(tmpl.TextBody, vars)
@@ -293,13 +370,7 @@ func renderEmailContent(
 }
 
 func splitLinkLabels(raw string) []string {
-	var out []string
-	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
+	return domaintpl.SplitLinkLabels(raw)
 }
 
 func assignLinkVarKeys(labels []string) map[string]string {
@@ -340,46 +411,79 @@ func trackingTargetForSite(site store.SiteService) trackingTarget {
 type entryLinkScenarioStore interface {
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
 	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
+	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
+}
+
+type entryLinkSnapshotStore interface {
+	GetScenarioPublishedSnapshot(ctx context.Context, scenarioID string) (store.ScenarioPublishedSnapshot, error)
+}
+
+func (s *Service) resolveScenarioEntryPath(ctx context.Context, scenarioID string) string {
+	if snapStore, ok := s.store.(entryLinkSnapshotStore); ok {
+		if snap, err := snapStore.GetScenarioPublishedSnapshot(ctx, scenarioID); err == nil {
+			if ep, found := domainflow.ResolveEntryPage(snap.Scenario, snap.Pages); found {
+				if p := domainflow.NormalizeEntryPath(ep.Path); p != "" {
+					return p
+				}
+			}
+		}
+	}
+	scStore, ok := s.store.(entryLinkScenarioStore)
+	if !ok {
+		return ""
+	}
+	sc, err := scStore.GetScenario(ctx, scenarioID)
+	if err != nil {
+		return ""
+	}
+	if eid := strings.TrimSpace(sc.EntryPageID); eid != "" {
+		if page, perr := scStore.GetScenarioPage(ctx, eid); perr == nil {
+			if p := domainflow.NormalizeEntryPath(page.Path); p != "" {
+				return p
+			}
+		}
+	}
+	if pages, _, lerr := scStore.ListScenarioPages(ctx, scenarioID); lerr == nil {
+		if ep, found := domainflow.ResolveEntryPage(sc, pages); found {
+			return domainflow.NormalizeEntryPath(ep.Path)
+		}
+	}
+	return ""
 }
 
 // trackingTargetWithEntry adds the site's configured entry-link formats to a
-// send-time tracking target. When entry links are disabled (or the scenario
-// entry page cannot be resolved) the legacy /{prefix}/{token} shape is kept.
+// send-time tracking target. Entry path resolution mirrors FlowEngine's
+// RuntimeFindEntryPage (published snapshot first, then explicit EntryPageID,
+// then first page). Formats that do not reference {entry} remain usable even
+// when no entry page path can be resolved.
 func (s *Service) trackingTargetWithEntry(ctx context.Context, site store.SiteService) trackingTarget {
 	target := trackingTargetForSite(site)
 	el := site.Config.EntryLink
 	if !el.Enabled || len(el.Formats) == 0 || strings.TrimSpace(site.ScenarioID) == "" {
 		return target
 	}
-	scStore, ok := s.store.(entryLinkScenarioStore)
-	if !ok {
-		return target
-	}
-	sc, err := scStore.GetScenario(ctx, site.ScenarioID)
-	if err != nil || strings.TrimSpace(sc.EntryPageID) == "" {
-		return target
-	}
-	page, err := scStore.GetScenarioPage(ctx, sc.EntryPageID)
-	if err != nil || strings.TrimSpace(page.Path) == "" {
-		return target
-	}
+	entryPath := s.resolveScenarioEntryPath(ctx, site.ScenarioID)
 	formats := make(map[string]string, len(el.Formats))
 	for name, tpl := range el.Formats {
-		if domainsite.ValidateEntryLinkFormat(tpl) == nil {
-			formats[name] = tpl
+		if domainsite.ValidateEntryLinkFormat(tpl) != nil {
+			continue
 		}
+		if entryPath == "" && strings.Contains(tpl, "{entry}") {
+			continue
+		}
+		formats[name] = tpl
 	}
 	if len(formats) == 0 {
 		return target
 	}
-	target.entryPath = "/" + strings.Trim(page.Path, "/")
+	target.entryPath = entryPath
 	target.entryFormats = formats
 	return target
 }
 
 func entryLinkURLForToken(target trackingTarget, token string) string {
-	if target.entryPath != "" && len(target.entryFormats) > 0 {
-		if tpl := target.entryFormats["default"]; tpl != "" {
+	if len(target.entryFormats) > 0 {
+		if tpl := target.entryFormats["default"]; tpl != "" && (target.entryPath != "" || !strings.Contains(tpl, "{entry}")) {
 			return target.base + domainsite.RenderEntryLinkFormat(tpl, target.entryPath, token)
 		}
 	}

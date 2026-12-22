@@ -102,6 +102,7 @@ export const queryKeys = {
     list: (...args: unknown[]) => ['people', ...args] as const,
     facets: (...args: unknown[]) => ['people', 'facets', ...args] as const,
     assignPicker: ['people', 'assign-picker'] as const,
+    assignPickerSearch: (q: string) => ['people', 'assign-picker', q] as const,
     targetPicker: (q: string) => ['people', 'target-picker', q] as const,
     picker: (...args: unknown[]) => ['people', 'picker', ...args] as const,
     detail: (id: string | undefined) => ['people', id, 'detail'] as const,

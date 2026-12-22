@@ -203,13 +203,14 @@ func (s *Store) ClearCanaryData(ctx context.Context, campaignID string) (int64, 
 	err := RunInTx(ctx, s.db, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
 		var err error
-		hashes, err = queryStrings(txCtx, exec, `SELECT page_token_hash FROM flow_sessions WHERE campaign_id = ? AND target_id LIKE ?`,
-			campaignID, domaintracking.CanaryTargetIDPrefix+"%")
+		canaryLike := escapeLike(domaintracking.CanaryTargetIDPrefix) + "%"
+		hashes, err = queryStrings(txCtx, exec, `SELECT page_token_hash FROM flow_sessions WHERE campaign_id = ? AND target_id LIKE ? ESCAPE '\'`,
+			campaignID, canaryLike)
 		if err != nil {
 			return fmt.Errorf("clear canary: list sessions: %w", err)
 		}
-		if _, err := exec.ExecContext(txCtx, `DELETE FROM flow_sessions WHERE campaign_id = ? AND target_id LIKE ?`,
-			campaignID, domaintracking.CanaryTargetIDPrefix+"%"); err != nil {
+		if _, err := exec.ExecContext(txCtx, `DELETE FROM flow_sessions WHERE campaign_id = ? AND target_id LIKE ? ESCAPE '\'`,
+			campaignID, canaryLike); err != nil {
 			return fmt.Errorf("clear canary: delete sessions: %w", err)
 		}
 		if _, err := exec.ExecContext(txCtx, `DELETE FROM campaign_canary_events WHERE campaign_id = ?`, campaignID); err != nil {

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"fishtool/internal/api/response"
+	"fishtool/internal/logutil"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/service/events"
 	"fishtool/internal/store"
@@ -17,22 +20,35 @@ import (
 )
 
 func (h *Handler) ExportBundle(w http.ResponseWriter, r *http.Request) {
-	_ = setDeadline(w, 10*time.Minute, false)
-	id := r.PathValue("id")
-	filename, data, err := h.svc.ExportCampaignBundle(r.Context(), id)
-	if failMapped(w, r, err, "export campaign bundle failed",
-		errMap{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"},
-		errMap{store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.already_archived"}) {
-		return
-	}
-	h.auditLog(r, "campaign_bundle_exported", id, fmt.Sprintf(`{"filename":%q,"bytes":%d}`, filename, len(data)))
-	hdr := w.Header()
-	hdr.Set("Cache-Control", "no-store")
-	hdr.Set("X-Content-Type-Options", "nosniff")
-	hdr.Set("Content-Type", "application/octet-stream")
-	hdr.Set("Content-Disposition", response.AttachmentFilename(filename))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	withExport(w, r, func() {
+		_ = setDeadline(w, 10*time.Minute, false)
+		id := r.PathValue("id")
+		filename, tmpPath, size, cleanup, err := h.svc.ExportCampaignBundleFile(r.Context(), id)
+		if failMapped(w, r, err, "export campaign bundle failed",
+			errMap{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"},
+			errMap{store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.already_archived"}) {
+			return
+		}
+		defer cleanup()
+		f, err := os.Open(tmpPath)
+		if failInt(w, r, "open exported bundle failed", err) {
+			return
+		}
+		defer f.Close()
+		hdr := w.Header()
+		hdr.Set("Cache-Control", "no-store")
+		hdr.Set("X-Content-Type-Options", "nosniff")
+		hdr.Set("Content-Type", "application/octet-stream")
+		hdr.Set("Content-Disposition", response.AttachmentFilename(filename))
+		hdr.Set("Content-Length", strconv.FormatInt(size, 10))
+		w.WriteHeader(http.StatusOK)
+		written, copyErr := io.Copy(w, f)
+		if copyErr != nil {
+			logutil.Errorf("stream campaign bundle %s failed after %d/%d bytes: %v", id, written, size, copyErr)
+			return
+		}
+		h.auditLog(r, "campaign_bundle_exported", id, fmt.Sprintf(`{"filename":%q,"bytes":%d}`, filename, written))
+	})
 }
 
 func parseBundleCreateCampaign(raw string) bool {

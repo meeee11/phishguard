@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fishtool/internal/doctime"
 	domainorg "fishtool/internal/domain/org"
@@ -396,6 +397,11 @@ func (s *Store) ResolveOrgPath(ctx context.Context, path string) (string, error)
 	if len(segments) == 0 {
 		return "", nil
 	}
+	for _, seg := range segments {
+		if utf8.RuneCountInString(seg) > 120 {
+			return "", fmt.Errorf("org path segment exceeds 120 characters: %q", seg)
+		}
+	}
 	var unitID string
 	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
 		parentID := ""
@@ -492,24 +498,23 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 		return nil, fmt.Errorf("org unit risk trend check archive: %w", err)
 	}
 
-	const trendEventTypesSQL = `('email_sent','email_opened','link_clicked','qr_scanned','page_visited','form_submitted')`
-	evFrom := `campaign_events WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND +event_type IN ` + trendEventTypesSQL
+	const trendEventTypesSQL = `('email_opened','link_clicked','qr_scanned','form_submitted')`
+	evFrom := `campaign_events WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL
 	if hasArchive {
-		evFrom = `(SELECT target_id, event_type FROM campaign_events WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND +event_type IN ` + trendEventTypesSQL +
-			` UNION ALL SELECT target_id, event_type FROM campaign_events_archive WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND +event_type IN ` + trendEventTypesSQL + `)`
+		evFrom = `(SELECT target_id, event_type FROM campaign_events WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL +
+			` UNION ALL SELECT target_id, event_type FROM campaign_events_archive WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL + `)`
 	}
 	query := `
 		WITH matched_targets AS (SELECT id, campaign_id, send_status FROM campaign_targets WHERE status = 'active' AND org_unit_id IN (` + placeholders(len(unitIDs)) + `)),
 		ev_agg AS (
 			SELECT target_id,
-				MAX(CASE WHEN event_type = 'email_sent' THEN 1 ELSE 0 END) AS sent,
-				MAX(CASE WHEN event_type IN ('email_opened','link_clicked','qr_scanned','page_visited','form_submitted') THEN 1 ELSE 0 END) AS opened,
-				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned','page_visited','form_submitted') THEN 1 ELSE 0 END) AS clicked,
+				MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
+				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END) AS clicked,
 				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
 			FROM ` + evFrom + ` GROUP BY target_id
 		)
 		SELECT c.id, c.name, c.created_at, COUNT(*) AS targets,
-			COALESCE(SUM(CASE WHEN t.send_status = 'sent' OR COALESCE(e.sent, 0) = 1 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(COALESCE(e.opened, 0)), 0),
 			COALESCE(SUM(COALESCE(e.clicked, 0)), 0),
 			COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
@@ -527,9 +532,9 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 			denom = pt.Targets
 		}
 		if denom > 0 {
-			pt.OpenRate = float64(pt.Opened) * 100 / float64(denom)
-			pt.ClickRate = float64(pt.Clicked) * 100 / float64(denom)
-			pt.SubmitRate = float64(pt.Submitted) * 100 / float64(denom)
+			pt.OpenRate = roundRatePct(pt.Opened, denom)
+			pt.ClickRate = roundRatePct(pt.Clicked, denom)
+			pt.SubmitRate = roundRatePct(pt.Submitted, denom)
 		}
 		return pt, nil
 	})

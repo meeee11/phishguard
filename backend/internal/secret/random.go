@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"math/big"
 )
 
 func Token(bits int) (string, error) {
@@ -46,26 +45,37 @@ func SHA256Hex(value string) string {
 	return string(dst[:])
 }
 
-const base62Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+const (
+	base62Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	// 62 * 4 = 248: largest multiple of 62 <= 256 so (b % 62) is exact-uniform.
+	base62UnbiasedCap = 248
+)
 
-// Code returns a fixed-length base62 string drawn uniformly from crypto/rand.
-// It is used for URL-visible click codes (20 chars ≈ 119 bits) where a shorter,
-// non-hex token looks less like an internal tracking identifier.
+// Code returns a fixed-length base62 string drawn uniformly from crypto/rand
+// using unbiased byte rejection sampling (zero big.Int heap allocations).
 func Code(chars int) (string, error) {
 	if chars < 8 || chars > 128 {
 		return "", errors.New("code length must be between 8 and 128")
 	}
-	limit := new(big.Int).Exp(big.NewInt(62), big.NewInt(int64(chars)), nil)
-	n, err := rand.Int(rand.Reader, limit)
-	if err != nil {
-		return "", err
+	var out [128]byte
+	var raw [160]byte
+	pos := 0
+	for pos < chars {
+		need := chars - pos
+		chunk := min(len(raw), max(need+need/4+4, 32))
+		if _, err := rand.Read(raw[:chunk]); err != nil {
+			return "", err
+		}
+		for _, b := range raw[:chunk] {
+			if b >= base62UnbiasedCap {
+				continue
+			}
+			out[pos] = base62Alphabet[b%62]
+			pos++
+			if pos == chars {
+				break
+			}
+		}
 	}
-	out := make([]byte, chars)
-	base := big.NewInt(62)
-	digit := new(big.Int)
-	for i := chars - 1; i >= 0; i-- {
-		n.QuoRem(n, base, digit)
-		out[i] = base62Alphabet[digit.Int64()]
-	}
-	return string(out), nil
+	return string(out[:chars]), nil
 }

@@ -496,8 +496,11 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 		return PersonRiskProfile{}, fmt.Errorf("person risk: %w", err)
 	}
 	if profile.ExcludedCampaigns, err = queryCount(ctx, s.cached(),
-		`SELECT COUNT(DISTINCT c.id) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND (t.status != 'active' OR c.status = 'draft')`,
-		personID); err != nil {
+		`SELECT COUNT(DISTINCT c.id) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id
+		WHERE t.person_id = ? AND (c.status = 'draft' OR c.archived_at > 0 OR (t.status != 'active' AND NOT EXISTS (
+			SELECT 1 FROM campaign_targets t2 WHERE t2.person_id = ? AND t2.campaign_id = c.id AND t2.status = 'active'
+		)))`,
+		personID, personID); err != nil {
 		return PersonRiskProfile{}, fmt.Errorf("person risk excluded: %w", err)
 	}
 	profile.TotalCampaigns = len(profile.Campaigns)
@@ -751,6 +754,8 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 
 		effectiveSource := defaultStr(source, domainorg.SourceImport)
 		knownPrimary := make(map[string]resolvedAddressInfo, len(rows))
+		createdIDs := make(map[string]bool, len(rows))
+		updatedIDs := make(map[string]bool, len(rows))
 		type reclaimPair struct{ addr, personID string }
 		var reclaims []reclaimPair
 		if hasOrphanTargets == 1 || hasOrphanVisits == 1 {
@@ -801,6 +806,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 						reclaims = append(reclaims, reclaimPair{a.Address, pid})
 					}
 				}
+				createdIDs[pid] = true
 				result.Created++
 				result.PersonIDs = append(result.PersonIDs, pid)
 				if row.OrgUnitID == "" {
@@ -836,8 +842,12 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				}
 			}
 			if created {
-				result.Created++
-			} else {
+				if !createdIDs[personID] {
+					createdIDs[personID] = true
+					result.Created++
+				}
+			} else if !createdIDs[personID] && !updatedIDs[personID] {
+				updatedIDs[personID] = true
 				result.Updated++
 			}
 			result.PersonIDs = append(result.PersonIDs, personID)
@@ -1028,8 +1038,8 @@ func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnit
 	switch {
 	case err == nil:
 		if _, err := exec.ExecContext(ctx,
-			`UPDATE memberships SET title = ?, tags = ?, source = ?, roster_version_id = ?, updated_at = ?, valid_from = MIN(valid_from, ?) WHERE id = ?`,
-			title, tags, source, rosterVersionID, now, now, currentID); err != nil {
+			`UPDATE memberships SET title = CASE WHEN ? = '' THEN title ELSE ? END, tags = CASE WHEN ? = '' THEN tags ELSE ? END, source = ?, roster_version_id = ?, updated_at = ?, valid_from = MIN(valid_from, ?) WHERE id = ?`,
+			title, title, tags, tags, source, rosterVersionID, now, now, currentID); err != nil {
 			return 0, fmt.Errorf("refresh imported membership: %w", err)
 		}
 	case errors.Is(err, sql.ErrNoRows):

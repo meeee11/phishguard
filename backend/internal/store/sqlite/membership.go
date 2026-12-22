@@ -188,15 +188,40 @@ func (s *Store) PromoteMembership(ctx context.Context, unitID, id string) (Membe
 	return s.GetMembership(ctx, id)
 }
 
+func resolveMembershipUnitPaths(ctx context.Context, exec sqlExecutor, list []Membership) error {
+	if len(list) == 0 {
+		return nil
+	}
+	names, _, err := unitNameAndPathLookup(ctx, exec)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		if list[i].UnitPath != "" {
+			if resolved := namePathFromIDs(names, list[i].UnitPath); resolved != "" {
+				list[i].UnitPath = resolved
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) ListPersonMemberships(ctx context.Context, personID string, includeEnded bool) ([]Membership, error) {
+	exec := s.reader(ctx)
 	q := `SELECT ` + membershipBaseCols + `, u.name, u.path FROM memberships m JOIN org_units u ON u.id = m.org_unit_id WHERE m.person_id = ?`
 	if !includeEnded {
 		q += ` AND ` + activeMembershipCond
 	}
 	q += ` ORDER BY m.valid_from DESC, m.id DESC`
-	list, err := queryAll(ctx, s.reader(ctx), q, []any{personID},
+	list, err := queryAll(ctx, exec, q, []any{personID},
 		func(r rowScanner) (Membership, error) { return scanMembership(r, true, false) })
-	return list, wrapErr("list person memberships", err)
+	if err != nil {
+		return nil, wrapErr("list person memberships", err)
+	}
+	if err := resolveMembershipUnitPaths(ctx, exec, list); err != nil {
+		return nil, wrapErr("list person memberships", err)
+	}
+	return list, nil
 }
 
 func (s *Store) ListUnitMembers(ctx context.Context, unitID string, includeDescendants bool, search string, asOf int64, page, pageSize int) ([]Person, int, error) {
@@ -238,5 +263,11 @@ func (s *Store) ListUnitMemberships(ctx context.Context, unitID string, includeD
 			joins+where+` ORDER BY p.display_name ASC, m.valid_from DESC, m.id ASC`,
 		wb.args, page, pageSize,
 		func(r rowScanner) (Membership, error) { return scanMembership(r, true, true) })
-	return list, total, wrapErr("list memberships", err)
+	if err != nil {
+		return nil, 0, wrapErr("list memberships", err)
+	}
+	if err := resolveMembershipUnitPaths(ctx, exec, list); err != nil {
+		return nil, 0, wrapErr("list memberships", err)
+	}
+	return list, total, nil
 }

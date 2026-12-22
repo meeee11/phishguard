@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -428,8 +429,20 @@ func (h *Handler) HandleExportVictims(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	crud.Serve(w, r, func() {
 		q := r.URL.Query()
-		search, listenerID, activity := q.Get("search"), q.Get("listener"), q.Get("activity")
-		victims, _, err := h.store.ListVictims(r.Context(), listenerID, search, activity, 0, 0)
+		search := q.Get("search")
+		listenerID := cmp.Or(strings.TrimSpace(q.Get("listener_id")), strings.TrimSpace(q.Get("listener")))
+		activity := normalizeVictimActivity(q.Get("activity"))
+		var victims []store.BeaconVictim
+		err := shared.RunInReadSnapshot(r.Context(), h.store, func(snapCtx context.Context) error {
+			return shared.ForEachPage(
+				func(page int) ([]store.BeaconVictim, int, error) {
+					return h.store.ListVictims(snapCtx, listenerID, search, activity, page, shared.ExportPageSize)
+				},
+				func(batch []store.BeaconVictim) error {
+					victims = append(victims, batch...)
+					return nil
+				})
+		})
 		crud.CheckInt(err, "list victims for export")
 		groups := map[string][]store.BeaconVictim{}
 		var order []string
@@ -455,23 +468,43 @@ func (h *Handler) HandleExportVictimsByTag(w http.ResponseWriter, r *http.Reques
 	crud.Serve(w, r, func() {
 		tag := strings.TrimSpace(r.URL.Query().Get("tag"))
 		crud.ReqVal(tag != "", "beacon.tag_required")
-		victims, _, err := h.store.ListVictimsByTag(r.Context(), tag, 0, 0)
+		var victims []store.BeaconVictim
+		err := shared.RunInReadSnapshot(r.Context(), h.store, func(snapCtx context.Context) error {
+			return shared.ForEachPage(
+				func(page int) ([]store.BeaconVictim, int, error) {
+					return h.store.ListVictimsByTag(snapCtx, tag, page, shared.ExportPageSize)
+				},
+				func(batch []store.BeaconVictim) error {
+					victims = append(victims, batch...)
+					return nil
+				})
+		})
 		crud.CheckInt(err, "list victims by tag for export")
 		h.writeVictimZip(w, r, fmt.Sprintf("victims_tag_%s_%s.zip", sanitizeFilename(tag), util.Now().Format("20060102_150405")),
 			victims, []string{tag}, map[string][]store.BeaconVictim{tag: victims}, fmt.Sprintf(`{"count":%d,"tag":%q}`, len(victims), tag))
 	})
 }
 
+func safeScreenshotExt(filename string) string {
+	switch ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename))); ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp":
+		return ext
+	default:
+		return ".jpg"
+	}
+}
+
 func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filename string, victims []store.BeaconVictim, order []string, groups map[string][]store.BeaconVictim, auditMeta string) {
 	crud.ReqNF(len(victims) > 0, "beacon.export_no_victims")
 	csvBuf, err := buildVictimCSV(victims)
 	crud.CheckInt(err, "build victim export CSV")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", response.AttachmentFilename(filename))
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	w.WriteHeader(http.StatusOK)
 	zw := zip.NewWriter(w)
-	defer zw.Close()
 	counters, dir := map[string]int{}, h.getEvidenceDir()
 	var manifest []zipManifestRow
 	var writeErr error
@@ -493,13 +526,40 @@ func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filenam
 		manifest = append(manifest, zipManifestRow{Path: name, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(n)})
 		return true
 	}
+	writeFileEntry := func(name, srcPath string) bool {
+		if writeErr != nil {
+			return false
+		}
+		f, oerr := os.Open(srcPath)
+		if oerr != nil {
+			return true
+		}
+		defer f.Close()
+		ew, zerr := zw.Create(name)
+		if zerr != nil {
+			writeErr = zerr
+			return false
+		}
+		hasher := sha256.New()
+		n, cerr := io.Copy(io.MultiWriter(ew, hasher), f)
+		if cerr != nil {
+			writeErr = cerr
+			return false
+		}
+		manifest = append(manifest, zipManifestRow{Path: name, SHA256: hex.EncodeToString(hasher.Sum(nil)), Bytes: n})
+		return true
+	}
 	for _, label := range order {
 		if writeErr != nil {
 			break
 		}
 		dirName := sanitizeFilename(label)
 		for _, v := range groups[label] {
-			if writeErr != nil || r.Context().Err() != nil {
+			if writeErr != nil {
+				break
+			}
+			if cerr := r.Context().Err(); cerr != nil {
+				writeErr = cerr
 				break
 			}
 			counters[dirName]++
@@ -515,35 +575,32 @@ func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filenam
 			}
 			if v.ScreenshotFile != "" {
 				if p, ok := evidenceFilePath(dir, v.PayloadID, v.ScreenshotFile); ok {
-					if data, rerr := os.ReadFile(p); rerr == nil {
-						ext := ".jpg"
-						if strings.HasSuffix(strings.ToLower(v.ScreenshotFile), ".png") {
-							ext = ".png"
-						}
-						if !writeEntry(fmt.Sprintf("%s/%03d_screenshot%s", dirName, seq, ext), data) {
-							break
-						}
+					ext := safeScreenshotExt(v.ScreenshotFile)
+					if !writeFileEntry(fmt.Sprintf("%s/%03d_screenshot%s", dirName, seq, ext), p) {
+						break
 					}
 				}
 			}
 		}
 	}
 	if writeErr == nil {
-		if ew, zerr := zw.Create("_summary.csv"); zerr == nil {
-			_, writeErr = ew.Write(csvBuf)
-		} else {
-			writeErr = zerr
-		}
+		writeEntry("_summary.csv", csvBuf)
 	}
 	if writeErr == nil && len(manifest) > 0 {
 		if data, merr := json.MarshalIndent(map[string]any{"format": 1, "entries": manifest}, "", "  "); merr == nil {
 			if ew, zerr := zw.Create("_manifest.json"); zerr == nil {
 				_, writeErr = ew.Write(data)
+			} else {
+				writeErr = zerr
 			}
 		}
 	}
 	if writeErr != nil {
 		logutil.Errorf("write victim zip %s: %v", filename, writeErr)
+		return
+	}
+	if cerr := zw.Close(); cerr != nil {
+		logutil.Errorf("close victim zip %s: %v", filename, cerr)
 		return
 	}
 	crud.Audit(h.audit, r, "export", "beacon_victim", "", auditMeta)

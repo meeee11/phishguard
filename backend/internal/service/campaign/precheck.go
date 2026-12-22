@@ -12,10 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"fishtool/internal/api/shared"
 	"fishtool/internal/attachmentfile"
 	domainsite "fishtool/internal/domain/site"
+	domainsmtp "fishtool/internal/domain/smtp"
 	"fishtool/internal/domain/template"
 	"fishtool/internal/service/exebuild"
+	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
 	"fishtool/pkg/contract"
@@ -51,8 +54,8 @@ var (
 	mxCacheMu      sync.RWMutex
 	mxCache        = map[string]mxCacheEntry{}
 	precheckOwners = map[string]string{
-		"smtp": PrecheckOwnerSMTP, "smtp_direct_mx": PrecheckOwnerSMTP,
-		"email_template": PrecheckOwnerTemplates, "attachments": PrecheckOwnerTemplates, "site_prefix_mismatch": PrecheckOwnerTemplates,
+		"smtp": PrecheckOwnerSMTP, "smtp_direct_mx": PrecheckOwnerSMTP, "smtp_health": PrecheckOwnerSMTP,
+		"email_template": PrecheckOwnerTemplates, "attachments": PrecheckOwnerTemplates, "code_attachment": PrecheckOwnerTemplates, "site_prefix_mismatch": PrecheckOwnerTemplates,
 		"entry_link": PrecheckOwnerSites,
 		"site":       PrecheckOwnerSites, "site_url": PrecheckOwnerSites, "site_url_reachability": PrecheckOwnerSites,
 		"site_access_window": PrecheckOwnerSites, "site_geoip": PrecheckOwnerSites, "scenario": PrecheckOwnerSites,
@@ -78,7 +81,11 @@ func (r *PrecheckResult) AddItem(key, label, status, message string, blocking bo
 	if status == "warning" {
 		r.Warnings++
 	}
-	r.Items = append(r.Items, PrecheckItem{Key: key, Label: label, Status: status, Message: message, Blocking: blocking, Owner: precheckOwners[key]})
+	owner := precheckOwners[key]
+	if owner == "" && strings.HasPrefix(key, "smtp_pool_member_") {
+		owner = PrecheckOwnerSMTP
+	}
+	r.Items = append(r.Items, PrecheckItem{Key: key, Label: label, Status: status, Message: message, Blocking: blocking, Owner: owner})
 }
 
 func (r *PrecheckResult) RefreshError(ctx context.Context) {
@@ -120,9 +127,13 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 			add(key, label, "failed", t("precheck.smtp.missing_account"), true)
 		case acc.Status != "active":
 			add(key, label, "failed", t("precheck.smtp.inactive"), true)
+		case strings.TrimSpace(acc.FromAddress) == "":
+			add(key, label, "failed", t("precheck.smtp.incomplete"), true)
+		case acc.DKIMEnabled && (!mailer.ValidDKIMDomain(acc.DKIMDomain) || !mailer.ValidDKIMSelector(acc.DKIMSelector) || strings.TrimSpace(acc.DKIMPrivateKeyEnc) == ""):
+			add(key, label, "failed", "DKIM 配置不完整或无效（请检查域名、选择器与私钥）", true)
 		case acc.Mode == "direct_mx":
 			add(key, label, "passed", tf(contract.PrecheckSMTPDirectMX, msg.Params{"from": acc.FromAddress, "ehlo": acc.EHLOName}), false)
-		case acc.Host == "" || acc.Port <= 0 || acc.FromAddress == "":
+		case acc.Host == "" || acc.Port <= 0:
 			add(key, label, "failed", t("precheck.smtp.incomplete"), true)
 		case acc.Username != "" && acc.PasswordEncrypted != "" && acc.TLSMode != "tls" && acc.TLSMode != "starttls":
 			add(key, label, "failed", tf(contract.PrecheckSMTPTLSRequired, msg.Params{"mode": acc.TLSMode}), true)
@@ -237,7 +248,7 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 		}
 		if hasQR {
 			if base := trackingBaseURL(site); base != "" && qrPayloadBytes(base, prefixes) > qrcode.MaxPayloadBytes(qrcode.LevelM) {
-				addK("qr_payload", "warning", tf(contract.PrecheckQRPayloadTooLong, msg.Params{"length": len(base)}), false)
+				addK("qr_payload", "failed", tf(contract.PrecheckQRPayloadTooLong, msg.Params{"length": len(base)}), true)
 			}
 		}
 		if tmplLoaded && prefixes.Click != domainsite.DefaultPrefixClick && templateContainsAny(tmpl, "/r/{{.ClickToken") {
@@ -248,21 +259,30 @@ func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusCheck
 				add("site_prefix_mismatch", t("precheck.label.site_prefix"), "warning", tf("precheck.site_prefix.legacy_template_warning", params), false)
 			}
 		}
-		if tmplLoaded && site.Config.EntryLink.Enabled {
+		if tmplLoaded {
 			texts := []string{tmpl.Subject, tmpl.HTMLBody, tmpl.TextBody}
-			if names := template.ReferencedClickURLFormats(texts); len(names) > 0 {
-				missing := make([]string, 0, len(names))
-				for _, name := range names {
-					if _, ok := site.Config.EntryLink.Formats[name]; !ok {
-						missing = append(missing, name)
+			refFormats := template.ReferencedClickURLFormats(texts)
+			if site.Config.EntryLink.Enabled {
+				if len(refFormats) > 0 {
+					missing := make([]string, 0, len(refFormats))
+					for _, name := range refFormats {
+						tpl, ok := site.Config.EntryLink.Formats[name]
+						if !ok || strings.TrimSpace(tpl) == "" || domainsite.ValidateEntryLinkFormat(tpl) != nil {
+							missing = append(missing, name)
+						}
+					}
+					if len(missing) > 0 {
+						add("entry_link", t("precheck.label.entry_link"), "failed", tf("precheck.entry_link.format_missing", msg.Params{"formats": strings.Join(missing, ", ")}), true)
 					}
 				}
-				if len(missing) > 0 {
-					add("entry_link", t("precheck.label.entry_link"), "warning", tf("precheck.entry_link.format_missing", msg.Params{"formats": strings.Join(missing, ", ")}), false)
+				if strings.TrimSpace(site.Config.EntryLink.Formats["default"]) == "" && templateContainsAny(tmpl, "{{.ClickURL}}", "{{.ClickURL_") {
+					add("entry_link", t("precheck.label.entry_link"), "warning", tf("precheck.entry_link.default_missing", msg.Params{"prefix": "/" + prefixes.Click + "/"}), false)
 				}
-			}
-			if templateContainsAny(tmpl, "/r/{{.ClickToken") {
-				add("entry_link", t("precheck.label.entry_link"), "warning", t("precheck.entry_link.legacy_template"), false)
+				if templateContainsAny(tmpl, "/r/{{.ClickToken") {
+					add("entry_link", t("precheck.label.entry_link"), "warning", t("precheck.entry_link.legacy_template"), false)
+				}
+			} else if len(refFormats) > 0 {
+				add("entry_link", t("precheck.label.entry_link"), "failed", tf("precheck.entry_link.disabled_but_referenced", msg.Params{"formats": strings.Join(refFormats, ", ")}), true)
 			}
 		}
 		if until := site.Config.AccessPolicy.ActiveUntil; until > 0 && util.Now().UnixMilli() > until {
@@ -321,6 +341,7 @@ func (s *Service) extendDeliveryPrecheck(ctx context.Context, campaignID string,
 			}
 		}
 	}
+	s.precheckSenderSecretsAndHealth(ctx, campaign, result, t)
 	if campaign.EmailTemplateID == "" {
 		return
 	}
@@ -328,6 +349,26 @@ func (s *Service) extendDeliveryPrecheck(ctx context.Context, campaignID string,
 	if err != nil {
 		result.AddItem("delivery_check", t("precheck.label.delivery"), "failed", t("precheck.delivery_unverified"), true)
 		return
+	}
+	// Verify referenced {{.ClickURL:<format>}} against resolved runtime entryFormats (e.g. {entry} requires a scenario entry page).
+	if campaign.SiteServiceID != "" {
+		if refFormats := template.ReferencedClickURLFormats([]string{tmpl.Subject, tmpl.HTMLBody, tmpl.TextBody}); len(refFormats) > 0 {
+			if site, serr := s.store.GetSiteService(ctx, campaign.SiteServiceID); serr == nil && site.Config.EntryLink.Enabled {
+				resolved := s.trackingTargetWithEntry(ctx, site)
+				var unresolvable []string
+				for _, name := range refFormats {
+					if _, defined := site.Config.EntryLink.Formats[name]; defined {
+						if _, usable := resolved.entryFormats[name]; !usable {
+							unresolvable = append(unresolvable, name)
+						}
+					}
+				}
+				if len(unresolvable) > 0 {
+					result.AddItem("entry_link", t("precheck.label.entry_link"), "failed",
+						fmt.Sprintf("入口链接格式 %s 依赖场景入口页，但关联场景暂无可用入口页", strings.Join(unresolvable, ", ")), true)
+				}
+			}
+		}
 	}
 	if len(tmpl.AttachmentIDs) > 0 {
 		s.precheckTemplateAttachments(ctx, tmpl, result, t, tf)
@@ -380,6 +421,68 @@ func (s *Service) precheckTemplateAttachments(ctx context.Context, tmpl store.Em
 		}
 	}
 	result.AddItem("attachments", lbl, "passed", tf(contract.PrecheckAttachmentsPassed, msg.Params{"count": len(tmpl.AttachmentIDs)}), false)
+}
+
+func (s *Service) precheckSenderSecretsAndHealth(ctx context.Context, campaign store.Campaign, result *PrecheckResult, t func(string) string) {
+	checkAccountSecrets := func(key, label string, acc store.SMTPAccount) {
+		if acc.Status != "active" {
+			return
+		}
+		if acc.Mode != domainsmtp.ModeDirectMX && acc.PasswordEncrypted != "" {
+			if _, err := s.decrypt(acc.PasswordEncrypted, shared.LabelSMTPPassword); err != nil {
+				result.AddItem(key, label, "failed", "SMTP 密码解密失败（主密钥可能已变更）", true)
+			}
+		}
+		if acc.DKIMEnabled && acc.DKIMPrivateKeyEnc != "" {
+			pemStr, err := s.decrypt(acc.DKIMPrivateKeyEnc, shared.LabelSMTPDKIMKey)
+			if err != nil {
+				result.AddItem(key, label, "failed", "DKIM 私钥解密失败", true)
+			} else if _, _, perr := mailer.ParseDKIMPrivateKey(pemStr); perr != nil {
+				result.AddItem(key, label, "failed", "DKIM 私钥格式无效："+perr.Error(), true)
+			}
+		}
+	}
+	now := util.Now()
+	if campaign.SMTPPoolID != "" {
+		pool, err := s.store.GetSmtpPool(ctx, campaign.SMTPPoolID)
+		if err != nil || len(pool.Members) == 0 {
+			return
+		}
+		healthyCount := 0
+		activeCount := 0
+		for i, m := range pool.Members {
+			acc, aerr := s.store.GetSMTPAccount(ctx, m.SMTPAccountID)
+			if aerr != nil || acc.Status != "active" {
+				continue
+			}
+			activeCount++
+			checkAccountSecrets(fmt.Sprintf("smtp_pool_member_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp_pool"), acc.Name), acc)
+			effCap := domainsmtp.MinPositiveCap(m.DailyCap, acc.DailyCap, acc.EffectiveWarmupCap(now))
+			effHourlyCap := domainsmtp.MinPositiveCap(m.HourlyCap, acc.HourlyCap)
+			if s.senderHealth == nil {
+				healthyCount++
+			} else if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: effCap, HourlyCap: effHourlyCap}, now); ok {
+				healthyCount++
+			}
+		}
+		if activeCount > 0 && healthyCount == 0 {
+			result.AddItem("smtp_health", t("precheck.label.smtp_pool"), "failed", "发件池内所有活跃账号当前均已熔断或达到发送上限，无法开始发信", true)
+		}
+		return
+	}
+	if campaign.SMTPAccountID != "" {
+		acc, err := s.store.GetSMTPAccount(ctx, campaign.SMTPAccountID)
+		if err != nil || acc.Status != "active" {
+			return
+		}
+		checkAccountSecrets("smtp", t("precheck.label.smtp"), acc)
+		if s.senderHealth != nil {
+			dcap := acc.EffectiveDailyCap(now)
+			if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dcap, HourlyCap: acc.HourlyCap}, now); !ok {
+				result.AddItem("smtp_health", t("precheck.label.smtp"), "failed", fmt.Sprintf("发件邮箱 %s 当前已熔断或达到发送上限", acc.Name), true)
+			}
+		}
+	}
 }
 
 type mxCacheEntry struct {

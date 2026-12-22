@@ -19,7 +19,7 @@ type (
 
 const (
 	dayRollupSelect = `SELECT created_date, SUM(CASE WHEN event_type='email_sent' THEN 1 ELSE 0 END), SUM(CASE WHEN event_type='email_opened' THEN 1 ELSE 0 END), SUM(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END), SUM(CASE WHEN event_type='form_submitted' THEN 1 ELSE 0 END)`
-	dayRollupWhere  = ` WHERE created_at >= ? AND event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted') AND scanner_suspected = 0`
+	dayRollupWhere  = ` WHERE created_at >= ? AND event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted') AND scanner_suspected = 0 AND invalid_token_suspected = 0`
 )
 
 func (s *Store) CountEventsByDay(ctx context.Context, since doctime.Instant) ([]EventDayCount, error) {
@@ -31,9 +31,39 @@ func (s *Store) CountEventsByDay(ctx context.Context, since doctime.Instant) ([]
 	if err != nil {
 		return nil, fmt.Errorf("count events by day: %w", err)
 	}
-	q, args := dayRollupSelect+` FROM campaign_events INDEXED BY idx_perf_ce_day_rollup`+dayRollupWhere+` GROUP BY created_date ORDER BY created_date`, []any{sinceMs}
+	hasNonActive, err := s.hasNonActiveTargets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("count events by day: %w", err)
+	}
+	countedState := string(domaincampaign.DrillCountedTargetState)
+	var q string
+	var args []any
 	if hasArchive {
-		q, args = dayRollupSelect+` FROM (SELECT created_date, event_type FROM campaign_events INDEXED BY idx_perf_ce_day_rollup`+dayRollupWhere+` UNION ALL SELECT created_date, event_type FROM campaign_events_archive INDEXED BY idx_perf_cea_day_rollup`+dayRollupWhere+`) GROUP BY created_date ORDER BY created_date`, []any{sinceMs, sinceMs}
+		q = `SELECT e.created_date,
+			SUM(CASE WHEN e.event_type='email_sent' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.event_type='email_opened' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.event_type='form_submitted' THEN 1 ELSE 0 END)
+			FROM (
+				SELECT target_id, created_date, event_type FROM campaign_events INDEXED BY idx_perf_ce_day_rollup` + dayRollupWhere + `
+				UNION ALL
+				SELECT target_id, created_date, event_type FROM campaign_events_archive INDEXED BY idx_perf_cea_day_rollup` + dayRollupWhere + `
+			) e JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+			GROUP BY e.created_date ORDER BY e.created_date`
+		args = []any{sinceMs, sinceMs, countedState}
+	} else if hasNonActive {
+		q = `SELECT e.created_date,
+			SUM(CASE WHEN e.event_type='email_sent' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.event_type='email_opened' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.event_type='form_submitted' THEN 1 ELSE 0 END)
+			FROM campaign_events e INDEXED BY idx_perf_ce_day_rollup
+			JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+			WHERE e.created_at >= ? AND e.event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
+			GROUP BY e.created_date ORDER BY e.created_date`
+		args = []any{countedState, sinceMs}
+	} else {
+		q, args = dayRollupSelect+` FROM campaign_events INDEXED BY idx_perf_ce_day_rollup`+dayRollupWhere+` GROUP BY created_date ORDER BY created_date`, []any{sinceMs}
 	}
 	out, err := queryAllCached(ctx, s, q, args, func(r rowScanner) (EventDayCount, error) {
 		var d EventDayCount
@@ -44,7 +74,7 @@ func (s *Store) CountEventsByDay(ctx context.Context, since doctime.Instant) ([]
 func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCampaignOverview, error) {
 	var ov DashboardCampaignOverview
 	var err error
-	if ov.TargetTotal, err = queryCount(ctx, s.cached(), `SELECT COUNT(*) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status != 'removed' AND c.archived_at = 0`); err != nil {
+	if ov.TargetTotal, err = queryCount(ctx, s.cached(), `SELECT COUNT(*) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status = ? AND c.archived_at = 0`, string(domaincampaign.DrillCountedTargetState)); err != nil {
 		return DashboardCampaignOverview{}, fmt.Errorf("count campaign targets: %w", err)
 	}
 	buckets := map[string]*int{
@@ -123,9 +153,9 @@ func (s *Store) ListRecentHitEvents(ctx context.Context, campaignIDs []string, p
 	for _, cid := range campaignIDs {
 		rows, err := queryAllCached(ctx, s, `SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, ''), COALESCE(t.display_name, ''), COALESCE(t.org_path_snapshot, ''), e.created_at
 			FROM campaign_events e
-			LEFT JOIN campaign_targets t ON t.id = e.target_id
-			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.event_type IN `+hitTypes+` AND (t.id IS NULL OR t.status != 'removed')
-			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{cid, perCampaign}, scanHit)
+			JOIN campaign_targets t ON t.id = e.target_id AND t.status = ?
+			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN `+hitTypes+`
+			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{string(domaincampaign.DrillCountedTargetState), cid, perCampaign}, scanHit)
 		if err != nil {
 			return nil, wrapErr("list recent hit events", err)
 		}

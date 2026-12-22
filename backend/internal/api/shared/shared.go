@@ -480,6 +480,16 @@ func ForEachPage[T any](fetch func(page int) ([]T, int, error), fn func([]T) err
 	}
 }
 
+// RunInReadSnapshot executes fn inside a read-only database snapshot transaction
+// when the store supports ReadTxRunner, preventing concurrent inserts/deletes
+// from duplicating, skipping, or truncating rows across multi-page exports.
+func RunInReadSnapshot(ctx context.Context, st any, fn func(ctx context.Context) error) error {
+	if rtx, ok := st.(store.ReadTxRunner); ok {
+		return rtx.RunInReadTx(ctx, fn)
+	}
+	return fn(ctx)
+}
+
 func (g *ExportGuard) BeginExport(w http.ResponseWriter, r *http.Request) (func(), bool) {
 	if !g.allow(ClientIPKey(r)) {
 		w.Header().Set("Retry-After", "60")

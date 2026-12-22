@@ -77,7 +77,7 @@ func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st, campaignID, otherID := archiveFixture(t)
 
-	dumps, err := st.DumpCampaignTables(ctx, campaignID)
+	dumps, err := st.dumpCampaignTables(ctx, campaignID)
 	mustOK(t, err)
 	wantRows := map[string]int{
 		"campaign_targets": 1, "campaign_tracking_tokens": 1, "campaign_events": 2,
@@ -154,7 +154,7 @@ func TestArchiveGuardsAndCellJSONRoundTrip(t *testing.T) {
 	}
 
 	// Refuses stale snapshot when a late event arrives after dump.
-	dumps, err := st.DumpCampaignTables(ctx, campaignID)
+	dumps, err := st.dumpCampaignTables(ctx, campaignID)
 	mustOK(t, err)
 	targets, _, err := st.ListTargets(ctx, campaignID, 0, 0)
 	mustOK(t, err)
@@ -162,7 +162,7 @@ func TestArchiveGuardsAndCellJSONRoundTrip(t *testing.T) {
 	if _, err := st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "x.zip", 1, "", expectedCounts(dumps)); !errors.Is(err, store.ErrCampaignArchiveChanged) {
 		t.Fatalf("stale snapshot = %v, want ErrCampaignArchiveChanged", err)
 	}
-	fresh, err := st.DumpCampaignTables(ctx, campaignID)
+	fresh, err := st.dumpCampaignTables(ctx, campaignID)
 	mustOK(t, err)
 	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "x.zip", 1, "", expectedCounts(fresh))
 	mustOK(t, err)
@@ -199,7 +199,7 @@ func TestArchiveRestoreRejectsCrossCampaignInjection(t *testing.T) {
 	ctx := context.Background()
 	st, campaignID, otherID := archiveFixture(t)
 
-	dumps, err := st.DumpCampaignTables(ctx, campaignID)
+	dumps, err := st.dumpCampaignTables(ctx, campaignID)
 	mustOK(t, err)
 	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "c.zip", 100, `{}`, expectedCounts(dumps))
 	mustOK(t, err)
@@ -239,10 +239,10 @@ func TestArchiveCanaryIsolationFunnelAndMutationGuards(t *testing.T) {
 	)
 	mustOK(t, err)
 
-	dumps, err := st.DumpCampaignTables(ctx, campaignID)
+	dumps, err := st.dumpCampaignTables(ctx, campaignID)
 	mustOK(t, err)
 	if len(dumps["flow_sessions"].Rows) != 1 {
-		t.Fatalf("DumpCampaignTables included canary flow_session: got %d rows, want 1", len(dumps["flow_sessions"].Rows))
+		t.Fatalf("dumpCampaignTables included canary flow_session: got %d rows, want 1", len(dumps["flow_sessions"].Rows))
 	}
 
 	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "c.zip", 256, `{}`, expectedCounts(dumps))

@@ -25,12 +25,12 @@ func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 
 	// Alternative + CRLF injection guard.
 	var buf bytes.Buffer
-	err := WriteMIMEMessage(&buf, Message{
+	err := writeMIMEMessage(&buf, Message{
 		From: "from@example.com\r\nBcc: evil@example.com", To: "to@example.com",
 		Subject: "Hi\r\nBcc: evil@example.com", TextBody: "Plain", HTMLBody: "<p>HTML</p>",
 	})
 	if err != nil {
-		t.Fatalf("WriteMIMEMessage alt: %v", err)
+		t.Fatalf("writeMIMEMessage alt: %v", err)
 	}
 	raw := buf.String()
 	hdrs := strings.Split(raw, "\r\n\r\n")[0]
@@ -52,7 +52,7 @@ func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 
 	attRaw := bytes.Repeat([]byte("hello-attachment-"), 10)
 	buf.Reset()
-	err = WriteMIMEMessage(&buf, Message{
+	err = writeMIMEMessage(&buf, Message{
 		From: "sender@example.com", To: "user@example.com", Subject: "Report",
 		TextBody: "body", HTMLBody: `<img src="cid:qr1">`,
 		InlineImages: []InlineImage{{ContentID: "qr1", Data: []byte("PNGDATA")}},
@@ -61,7 +61,7 @@ func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 		DKIM:         &DKIMConfig{Domain: "example.com", Selector: "s1", PrivateKeyPEM: pemStr},
 	})
 	if err != nil {
-		t.Fatalf("WriteMIMEMessage mixed+dkim: %v", err)
+		t.Fatalf("writeMIMEMessage mixed+dkim: %v", err)
 	}
 	signed := buf.String()
 	for _, want := range []string{"DKIM-Signature:", "a=ed25519-sha256", "multipart/mixed", "multipart/related", "Content-ID: <qr1>", "X-Drill-ID: d1", "doc.pdf"} {
@@ -96,8 +96,8 @@ func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 		t.Fatalf("AddressDomain(invalid) = %q, want localhost.localdomain", got)
 	}
 	buf.Reset()
-	if err := WriteMIMEMessage(&buf, Message{From: "invalid", To: "u@example.com", Subject: "Sub", TextBody: "Hi"}); err != nil {
-		t.Fatalf("WriteMIMEMessage fallback domain: %v", err)
+	if err := writeMIMEMessage(&buf, Message{From: "invalid", To: "u@example.com", Subject: "Sub", TextBody: "Hi"}); err != nil {
+		t.Fatalf("writeMIMEMessage fallback domain: %v", err)
 	}
 	if out := buf.String(); strings.Contains(out, "fishtool") || !strings.Contains(out, "@localhost.localdomain>") {
 		t.Fatalf("unexpected Message-ID domain in MIME headers: %s", strings.Split(out, "\r\n\r\n")[0])

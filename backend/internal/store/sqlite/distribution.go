@@ -66,11 +66,12 @@ func (s *Store) GetLatestActiveClickTokens(ctx context.Context, campaignID strin
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	now := doctime.Now()
 	var out []TrackingToken
 	err := chunkStrings(ids, 400, func(chunk []string) error {
 		return forEachRow(ctx, s.reader(ctx),
-			`SELECT target_id, secret_enc, expires_at FROM (SELECT t.target_id, COALESCE(t.secret_enc, '') AS secret_enc, t.expires_at, ROW_NUMBER() OVER (PARTITION BY t.target_id ORDER BY t.rowid DESC) AS rn FROM campaign_tracking_tokens t WHERE t.campaign_id = ? AND t.token_type = 'click' AND t.status = 'active' AND t.target_id IN (`+placeholders(len(chunk))+`)) WHERE rn = 1 ORDER BY target_id`,
-			append([]any{campaignID}, toAnySlice(chunk)...), func(r rowScanner) error {
+			`SELECT target_id, secret_enc, expires_at FROM (SELECT t.target_id, COALESCE(t.secret_enc, '') AS secret_enc, t.expires_at, ROW_NUMBER() OVER (PARTITION BY t.target_id ORDER BY t.rowid DESC) AS rn FROM campaign_tracking_tokens t WHERE t.campaign_id = ? AND t.token_type = 'click' AND t.status = 'active' AND t.label = '' AND t.secret_enc IS NOT NULL AND t.secret_enc != '' AND t.expires_at > ? AND t.target_id IN (`+placeholders(len(chunk))+`)) WHERE rn = 1 ORDER BY target_id`,
+			append([]any{campaignID, now}, toAnySlice(chunk)...), func(r rowScanner) error {
 				var t TrackingToken
 				if err := r.Scan(&t.TargetID, &t.SecretEnc, &t.ExpiresAt); err != nil {
 					return err
@@ -99,9 +100,10 @@ func (s *Store) GetTargetLinkStatuses(ctx context.Context, campaignID, search st
 	if paged {
 		targetPage, qArgs = targetPage+` LIMIT ? OFFSET ?`, append(qArgs, limit, offset)
 	}
+	now := doctime.Now()
 	out, err := queryAll(ctx, exec,
-		`WITH target_page AS (`+targetPage+`) SELECT tp.id, tp.address, tp.display_name, tp.send_status, COALESCE(SUM(CASE WHEN tt.token_type = 'click' AND tt.status = 'active' THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN tt.token_type = 'click' AND tt.status = 'revoked' THEN 1 ELSE 0 END), 0), MAX(tt.created_at) FROM target_page tp LEFT JOIN campaign_tracking_tokens tt ON tt.campaign_id = ? AND tt.target_id = tp.id GROUP BY tp.id, tp.address, tp.display_name, tp.send_status, tp.created_at, tp.target_rowid ORDER BY tp.created_at, tp.target_rowid`,
-		append(qArgs, campaignID), func(r rowScanner) (TargetLinkStatus, error) {
+		`WITH target_page AS (`+targetPage+`) SELECT tp.id, tp.address, tp.display_name, tp.send_status, COALESCE(SUM(CASE WHEN tt.token_type = 'click' AND tt.label = '' AND tt.status = 'active' AND tt.expires_at > ? THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN tt.token_type = 'click' AND tt.label = '' AND tt.status = 'revoked' THEN 1 ELSE 0 END), 0), MAX(CASE WHEN tt.token_type = 'click' AND tt.label = '' THEN tt.created_at END) FROM target_page tp LEFT JOIN campaign_tracking_tokens tt ON tt.campaign_id = ? AND tt.target_id = tp.id GROUP BY tp.id, tp.address, tp.display_name, tp.send_status, tp.created_at, tp.target_rowid ORDER BY tp.created_at, tp.target_rowid`,
+		append(qArgs, now, campaignID), func(r rowScanner) (TargetLinkStatus, error) {
 			var item TargetLinkStatus
 			return item, r.Scan(&item.TargetID, &item.Email, &item.DisplayName, &item.SendStatus, &item.ActiveLinks, &item.RevokedLinks, &item.LastTokenAt)
 		})

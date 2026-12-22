@@ -12,6 +12,7 @@ import (
 
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
+	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/secret"
 	"fishtool/internal/service/events"
@@ -256,15 +257,32 @@ func (s *Service) GetCanaryStatus(ctx context.Context, campaignID string) (Canar
 			out.SiteRunning = s.siteRunner != nil && s.siteRunner.IsRunning(site.ID)
 			out.TrackingBaseURL = trackingTargetForSite(site).base
 			out.HasCallbackRules = site.Config.CallbackCapture.Enabled && len(site.Config.CallbackCapture.Rules) > 0
-			if site.ScenarioID != "" {
-				if pl, ok := s.store.(canaryScenarioPagesCap); ok {
-					if pages, _, perr := pl.ListScenarioPages(ctx, site.ScenarioID); perr == nil {
+			if pl, ok := s.store.(canaryScenarioPagesCap); ok {
+				scenarioIDs := make([]string, 0, 1+len(site.Config.Mounts))
+				if site.ScenarioID != "" {
+					scenarioIDs = append(scenarioIDs, site.ScenarioID)
+				}
+				for _, m := range site.Config.Mounts {
+					if m.Kind == domainsite.MountKindScenario && m.ScenarioID != "" {
+						scenarioIDs = append(scenarioIDs, m.ScenarioID)
+					}
+				}
+				seen := map[string]bool{}
+				for _, sid := range scenarioIDs {
+					if seen[sid] {
+						continue
+					}
+					seen[sid] = true
+					if pages, _, perr := pl.ListScenarioPages(ctx, sid); perr == nil {
 						for _, p := range pages {
 							if p.PageType == "form" {
 								out.HasFormPages = true
 								break
 							}
 						}
+					}
+					if out.HasFormPages {
+						break
 					}
 				}
 			}
@@ -398,7 +416,18 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 		}
 		ac, aerr := s.getAccountCache(ctx, accountID, c.CustomHeaders, scope, true)
 		if aerr != nil {
-			return res, aerr
+			res.Failed++
+			ctRow, cerr := s.canaryRepo.CreateCanaryTarget(ctx, store.CanaryTarget{
+				CampaignID: c.ID, Email: rcpt.Email, DisplayName: rcpt.DisplayName,
+				SMTPAccountID: accountID, SendStatus: "failed", SendError: aerr.Error(),
+			})
+			if cerr == nil {
+				meta, _ := json.Marshal(map[string]any{"smtp_account_id": accountID, "error": aerr.Error()})
+				_, _ = s.canaryRepo.RecordCanaryEvent(ctx, store.CanaryEvent{
+					CampaignID: c.ID, CanaryTargetID: ctRow.ID, EventType: "email_failed", MetadataJSON: string(meta),
+				})
+			}
+			continue
 		}
 		if ac.dkim != nil {
 			res.DKIMSigned = true
@@ -423,10 +452,12 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 			continue
 		}
 
-		rendered, rerr := renderEmailContent(
-			c, tmpl, ct, false, ac.account.FromAddress, rcpt.Email, rcpt.DisplayName, trackTarget,
-			raws.open, raws.click, raws.label, func(_, suffix string) string { return raws.qr(suffix) },
-		)
+		rendered, rerr := renderEmailContent(emailRenderInput{
+			campaign: c, tmpl: tmpl, compiled: ct,
+			fromAddress: ac.account.FromAddress, email: rcpt.Email, displayName: rcpt.DisplayName,
+			target: trackTarget, openRaw: raws.open, clickRaw: raws.click,
+			labelRawFor: raws.label, qrRawFor: func(_, suffix string) string { return raws.qr(suffix) },
+		})
 		if rerr != nil {
 			_ = s.canaryRepo.UpdateCanaryTargetSendResult(ctx, ctRow.ID, ac.account.ID, ac.account.Name, "failed", rerr.Error(), doctime.Instant{})
 			res.Failed++

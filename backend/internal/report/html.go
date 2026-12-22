@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"fishtool/internal/util"
 )
 
 // Embed the same artwork as frontend/src/assets/phishguard-icon.svg for offline reports.
@@ -342,7 +344,7 @@ func writeHTMLTable(h *htmlBuf, blk Block) {
 		h.s(`</tr>`)
 	}
 	h.s(`</tbody></table>`)
-	if capped {
+	if (capped || blk.MaxRows == 0) && blk.Text != "" {
 		h.elIf(`<div class="table-cap">`, blk.Text, `</div>`)
 	}
 	h.s(`</div>`)
@@ -426,7 +428,7 @@ func writeHTMLTimeline(h *htmlBuf, blk Block, pal Palette) {
 	h.s(`<div class="timeline-card"><ul class="tl-list">`)
 	for _, pt := range sortedTimeline(blk.Points) {
 		col := pal.timelineColor(pt.Tone)
-		h.el(`<li class="tl-row"><div class="tl-time tnum">`, pt.At.Local().Format("01-02 15:04"), `</div>`)
+		h.el(`<li class="tl-row"><div class="tl-time tnum">`, pt.At.In(util.Location()).Format("01-02 15:04"), `</div>`)
 		h.f(`<div class="tl-axis"><span class="tl-dot" style="background:%s;color:%s"></span></div>`, hexColor(col), hexColor(col.Tint(0.60)))
 		h.el(`<div class="tl-label">`, pt.Label, `</div>`)
 		if pt.Value != "" {

@@ -92,28 +92,38 @@ func TestBuildFlowJSAndSandboxBridge(t *testing.T) {
 		t.Fatal("default and explicit /flow /event prefixes should emit identical JS")
 	}
 	for _, want := range []string{
-		"u.origin!==location.origin", "input_typed", "input_blurred", "value:String(el.value||'').slice(0,512)",
-		"clearTimeout(_typeTimers[k])", "window.doSubmit", "{cancelable:true,bubbles:true}", "_busy(f,on)",
-		"only_selected", "_exf(el)", "keepalive:true", "auxclick", "a.href=_nav(raw)",
+		"u.origin !== location.origin", "input_typed", "input_blurred", "window.doSubmit",
+		"{ cancelable: true, bubbles: true }", "setBusy(form, true)", `"m":"only_selected"`,
+		"isExcludedField(el)", "keepalive: true", "auxclick", "a.href = buildNavURL(raw)",
+		`"st":true`, `"tp":"t"`,
 	} {
 		if !strings.Contains(jsDefault, want) {
 			t.Errorf("buildFlowJS missing %q", want)
 		}
 	}
-	if idx := strings.Index(jsDefault, "'input_focused'"); idx < 0 || strings.Contains(jsDefault[idx:idx+90], "el.value") {
+	if strings.Contains(jsDefault, "window.__pgt") {
+		t.Fatal("buildFlowJS must not emit window.__pgt")
+	}
+	if idx := strings.Index(jsDefault, "'input_focused'"); idx < 0 || strings.Contains(jsDefault[idx:idx+110], "el.value") {
 		t.Fatal("input_focused must not capture el.value")
 	}
 	custom := buildFlowJS(page, 5, "", scriptOptions{
-		Behaviors:  domaintracking.Behaviors{domaintracking.BehaviorHeartbeat: false, domaintracking.BehaviorFocus: true},
-		FlowPrefix: "api/step", EventPrefix: "telemetry", MountPrefix: "/oa/", AutoTimerSeconds: 5,
+		Behaviors:     domaintracking.Behaviors{domaintracking.BehaviorHeartbeat: false, domaintracking.BehaviorFocus: true},
+		FlowPrefix:    "api/step",
+		EventPrefix:   "telemetry",
+		MountPrefix:   "/oa/",
+		AutoTimerSeconds: 5,
+		CookieSession: true,
+		TokenParam:    "state",
 	})
-	for _, want := range []string{"'/api/step/'", "'/telemetry/'", "var _mpfx='/oa';", "auto_timer"} {
+	for _, want := range []string{`"fb":"/api/step/"`, `"eb":"/telemetry/"`, `"mp":"/oa"`, `"ds":5`, `"bm":1`, `"ck":true`, `"tp":"state"`} {
 		if !strings.Contains(custom, want) {
-			t.Errorf("custom buildFlowJS missing %q", want)
+			t.Errorf("custom buildFlowJS missing %q in %s", want, custom)
 		}
 	}
-	if strings.Contains(custom, "page_heartbeat") {
-		t.Error("disabled heartbeat behavior must not be emitted")
+	anon := buildFlowJS(page, 0, "", scriptOptions{Anonymous: true, CookieSession: true})
+	if strings.Contains(anon, `"st":true`) {
+		t.Error("anonymous cookie page must not set st:true")
 	}
 	sbHTML := injectSandboxBridge("<html><body><a href='/x'>x</a></BODY></html>", page)
 	if !strings.Contains(sbHTML, "pg-sandbox-track") || strings.Index(sbHTML, "__pgSandboxBound") > strings.Index(strings.ToLower(sbHTML), "</body>") {

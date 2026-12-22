@@ -49,8 +49,14 @@ func (s *Store) ClaimManualResend(ctx context.Context, targetID, jobID string) (
 }
 
 func (s *Store) TouchTargetClaim(ctx context.Context, targetID, jobID string) error {
-	_, err := s.cachedExec(ctx, `UPDATE campaign_targets SET claim_at = ? WHERE id = ? AND send_status = 'claimed' AND claim_job_id = ?`, doctime.Now(), targetID, jobID)
-	return wrapErr("touch target claim", err)
+	n, err := execAffected(ctx, s.cached(), `UPDATE campaign_targets SET claim_at = ? WHERE id = ? AND send_status = 'claimed' AND claim_job_id = ?`, doctime.Now(), targetID, jobID)
+	if err != nil {
+		return wrapErr("touch target claim", err)
+	}
+	if n == 0 {
+		return store.ErrTargetClaimLost
+	}
+	return nil
 }
 
 func (s *Store) RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcome) (bool, error) {
@@ -63,11 +69,13 @@ func (s *Store) RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcom
 	action, now, recorded, claimLost := defaultStr(in.Action, "send"), doctime.Now(), false, false
 	err := RunInTx(ctx, s.db, func(txctx context.Context) error {
 		n, err := execAffected(txctx, s.executor(txctx), `UPDATE campaign_targets
-			SET send_status=?, send_error=CASE WHEN ?=? THEN '' ELSE ? END, claim_action='', claim_at=NULL, claim_job_id='',
+			SET send_status=CASE WHEN ?=? THEN ? WHEN first_sent_at IS NOT NULL THEN ? ELSE ? END,
+				send_error=CASE WHEN ?=? THEN '' ELSE ? END, claim_action='', claim_at=NULL, claim_job_id='',
 				first_sent_at=CASE WHEN ?=? THEN COALESCE(first_sent_at, ?) ELSE first_sent_at END,
 				last_sent_at=CASE WHEN ?=? THEN ? ELSE last_sent_at END, updated_at=?
 			WHERE id=? AND status='active' AND send_status=? AND claim_job_id=?`,
-			in.Status, in.Status, domaincampaign.SendSent, in.Message, in.Status, domaincampaign.SendSent, now,
+			in.Status, domaincampaign.SendSent, domaincampaign.SendSent, domaincampaign.SendSent, in.Status,
+			in.Status, domaincampaign.SendSent, in.Message, in.Status, domaincampaign.SendSent, now,
 			in.Status, domaincampaign.SendSent, now, now, in.TargetID, domaincampaign.SendClaimed, in.ClaimJobID)
 		if err != nil {
 			return wrapErr("record target outcome", err)
@@ -116,15 +124,15 @@ func (s *Store) ReleaseTargetClaim(ctx context.Context, targetID, jobID string) 
 }
 
 func (s *Store) ReconcileClaimedTargets(ctx context.Context, message string) (int, error) {
-	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_targets SET send_status=?, send_error=?, claim_action='', claim_at=NULL, claim_job_id='', updated_at=? WHERE send_status=? AND status='active'`,
-		domaincampaign.SendFailed, defaultStr(message, interruptedSendMessage), doctime.Now(), domaincampaign.SendClaimed)
+	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_targets SET send_status=CASE WHEN first_sent_at IS NOT NULL THEN ? ELSE ? END, send_error=?, claim_action='', claim_at=NULL, claim_job_id='', updated_at=? WHERE send_status=? AND status='active'`,
+		domaincampaign.SendSent, domaincampaign.SendFailed, defaultStr(message, interruptedSendMessage), doctime.Now(), domaincampaign.SendClaimed)
 	return int(n), wrapErr("reconcile claimed targets", err)
 }
 
 func (s *Store) ReapAbandonedTargetClaims(ctx context.Context, minAge time.Duration, message string) (int, error) {
 	now := util.Now()
-	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_targets SET send_status=?, send_error=?, claim_action='', claim_at=NULL, claim_job_id='', updated_at=? WHERE status='active' AND send_status=? AND (claim_at IS NULL OR claim_at <= ?)`,
-		domaincampaign.SendFailed, defaultStr(message, interruptedSendMessage), doctime.New(now), domaincampaign.SendClaimed, doctime.New(now.Add(-minAge)))
+	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_targets SET send_status=CASE WHEN first_sent_at IS NOT NULL THEN ? ELSE ? END, send_error=?, claim_action='', claim_at=NULL, claim_job_id='', updated_at=? WHERE status='active' AND send_status=? AND (claim_at IS NULL OR claim_at <= ?)`,
+		domaincampaign.SendSent, domaincampaign.SendFailed, defaultStr(message, interruptedSendMessage), doctime.New(now), domaincampaign.SendClaimed, doctime.New(now.Add(-minAge)))
 	return int(n), wrapErr("reap abandoned target claims", err)
 }
 
@@ -143,10 +151,6 @@ func (s *Store) WriteSendLog(ctx context.Context, log CampaignSendLog) error {
 	_, err = s.cachedExec(ctx, `INSERT INTO campaign_send_logs (id, campaign_id, target_id, email, smtp_account_id, action, status, message, open_token_id, click_token_id, click_token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		log.ID, log.CampaignID, log.TargetID, log.Email, log.SMTPAccountID, log.Action, log.Status, log.Message, log.OpenTokenID, log.ClickTokenID, log.ClickTokenHash, log.CreatedAt)
 	return wrapErr("write send log", err)
-}
-
-func (s *Store) ListSendLogs(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignSendLog, int, error) {
-	return s.ListSendLogsFiltered(ctx, campaignID, "", "", page, pageSize)
 }
 
 func (s *Store) ListSendLogsFiltered(ctx context.Context, campaignID, search, status string, page, pageSize int) ([]CampaignSendLog, int, error) {

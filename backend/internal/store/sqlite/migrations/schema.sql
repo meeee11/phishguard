@@ -595,6 +595,9 @@ CREATE TABLE "smtp_accounts" (
   warmup_start_cap INTEGER NOT NULL DEFAULT 0,
   warmup_daily_step INTEGER NOT NULL DEFAULT 0,
   warmup_started_at INTEGER,
+  min_interval_sec INTEGER NOT NULL DEFAULT 0,
+  daily_cap INTEGER NOT NULL DEFAULT 0,
+  hourly_cap INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER,
   updated_at INTEGER);
 CREATE TABLE "email_bounces" (
@@ -647,6 +650,8 @@ CREATE TABLE "smtp_pool_members" (
   -- daily_cap 0 = unlimited; otherwise this member carries at most cap sends
   -- per configured deployment day (defaults to UTC+8 / Asia/Shanghai).
   daily_cap INTEGER NOT NULL DEFAULT 0,
+  hourly_cap INTEGER NOT NULL DEFAULT 0,
+  min_interval_sec INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (pool_id, smtp_account_id),
   FOREIGN KEY (smtp_account_id) REFERENCES smtp_accounts(id) ON DELETE RESTRICT
 );
@@ -796,8 +801,7 @@ CREATE TABLE "site_callback_captures" (
   token_id TEXT NOT NULL DEFAULT '',
   target_email TEXT NOT NULL DEFAULT '',
   attributed INTEGER NOT NULL DEFAULT 0 CHECK (attributed IN (0, 1)),
-  created_at INTEGER NOT NULL,
-  FOREIGN KEY (site_service_id) REFERENCES site_services(id) ON DELETE CASCADE);
+  created_at INTEGER NOT NULL);
 CREATE INDEX idx_site_callback_captures_site_created
   ON site_callback_captures(site_service_id, created_at DESC);
 CREATE INDEX idx_site_callback_captures_campaign

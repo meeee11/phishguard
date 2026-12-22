@@ -256,6 +256,52 @@ var incrementalMigrations = []schemaMigration{
 			return nil
 		},
 	},
+	{
+		Version:          15,
+		Name:             "site_callback_captures_soft_site_ref",
+		SQL:              "rebuild site_callback_captures without hard site_service_id foreign key so archived campaigns remain restorable after site deletion",
+		NonTransactional: true,
+		ApplyDB:          migrateSiteCallbackCapturesSoftSiteRef,
+	},
+	{
+		Version: 16,
+		Name:    "smtp_account_and_pool_rate_caps",
+		SQL: strings.Join([]string{
+			`ALTER TABLE smtp_accounts ADD COLUMN min_interval_sec INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE smtp_accounts ADD COLUMN daily_cap INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE smtp_accounts ADD COLUMN hourly_cap INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE smtp_pool_members ADD COLUMN hourly_cap INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE smtp_pool_members ADD COLUMN min_interval_sec INTEGER NOT NULL DEFAULT 0;`,
+		}, "\n"),
+		ApplyTx: func(ctx context.Context, tx *sql.Tx) error {
+			if ok, err := tableExists(ctx, tx, "smtp_accounts"); err != nil {
+				return err
+			} else if ok {
+				for _, c := range [][3]string{
+					{"smtp_accounts", "min_interval_sec", "INTEGER NOT NULL DEFAULT 0"},
+					{"smtp_accounts", "daily_cap", "INTEGER NOT NULL DEFAULT 0"},
+					{"smtp_accounts", "hourly_cap", "INTEGER NOT NULL DEFAULT 0"},
+				} {
+					if err := addColumnIfMissing(ctx, tx, c[0], c[1], c[2]); err != nil {
+						return err
+					}
+				}
+			}
+			if ok, err := tableExists(ctx, tx, "smtp_pool_members"); err != nil {
+				return err
+			} else if ok {
+				for _, c := range [][3]string{
+					{"smtp_pool_members", "hourly_cap", "INTEGER NOT NULL DEFAULT 0"},
+					{"smtp_pool_members", "min_interval_sec", "INTEGER NOT NULL DEFAULT 0"},
+				} {
+					if err := addColumnIfMissing(ctx, tx, c[0], c[1], c[2]); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		},
+	},
 }
 
 func migrateV4WarmupAndBounces(ctx context.Context, tx *sql.Tx) error {
@@ -720,6 +766,39 @@ func migrateBeaconVictimsSoftListenerRef(ctx context.Context, db *sql.DB) error 
 		} {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return fmt.Errorf("rebuild beacon_victims: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func migrateSiteCallbackCapturesSoftSiteRef(ctx context.Context, db *sql.DB) error {
+	if ok, err := tableExists(ctx, db, "site_callback_captures"); err != nil || !ok {
+		return err
+	}
+	hasFK := false
+	if err := forEachRow(ctx, db, `PRAGMA foreign_key_list(site_callback_captures)`, nil, func(rowScanner) error {
+		hasFK = true
+		return nil
+	}); err != nil {
+		return fmt.Errorf("inspect site_callback_captures foreign keys: %w", err)
+	}
+	if !hasFK {
+		return nil
+	}
+	const cols = `id, site_service_id, rule_path, method, request_path, query_json, headers_json, body_preview, body_bytes, body_truncated, content_type, redacted_keys_json, source_ip, user_agent, referer, origin, campaign_id, target_id, token_id, target_email, attributed, created_at`
+	const createSQL = `CREATE TABLE "site_callback_captures_new" (id TEXT PRIMARY KEY, site_service_id TEXT NOT NULL, rule_path TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT 'GET', request_path TEXT NOT NULL DEFAULT '/', query_json TEXT NOT NULL DEFAULT '{}', headers_json TEXT NOT NULL DEFAULT '{}', body_preview TEXT NOT NULL DEFAULT '', body_bytes INTEGER NOT NULL DEFAULT 0, body_truncated INTEGER NOT NULL DEFAULT 0 CHECK (body_truncated IN (0, 1)), content_type TEXT NOT NULL DEFAULT '', redacted_keys_json TEXT NOT NULL DEFAULT '[]', source_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '', campaign_id TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '', token_id TEXT NOT NULL DEFAULT '', target_email TEXT NOT NULL DEFAULT '', attributed INTEGER NOT NULL DEFAULT 0 CHECK (attributed IN (0, 1)), created_at INTEGER NOT NULL)`
+	return withForeignKeysOff(ctx, db, "migration 015_site_callback_captures_soft_site_ref", func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			createSQL,
+			`INSERT INTO "site_callback_captures_new" (` + cols + `) SELECT ` + cols + ` FROM "site_callback_captures"`,
+			`DROP TABLE "site_callback_captures"`,
+			`ALTER TABLE "site_callback_captures_new" RENAME TO "site_callback_captures"`,
+			`CREATE INDEX idx_site_callback_captures_site_created ON site_callback_captures(site_service_id, created_at DESC)`,
+			`CREATE INDEX idx_site_callback_captures_campaign ON site_callback_captures(campaign_id, created_at DESC)`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("rebuild site_callback_captures: %w", err)
 			}
 		}
 		return nil

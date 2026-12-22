@@ -206,6 +206,32 @@ type ScenarioPublishedSnapshot struct {
 	Transitions []ScenarioTransition `json:"transitions"`
 }
 
+// ResolveEntryPage selects the canonical entry page for a scenario: explicit
+// EntryPageID match first, otherwise the first page in slice order.
+func ResolveEntryPage(sc Scenario, pages []ScenarioPage) (ScenarioPage, bool) {
+	if len(pages) == 0 {
+		return ScenarioPage{}, false
+	}
+	if eid := strings.TrimSpace(sc.EntryPageID); eid != "" {
+		for _, p := range pages {
+			if p.ID == eid {
+				return p, true
+			}
+		}
+	}
+	return pages[0], true
+}
+
+// NormalizeEntryPath turns a scenario page path into a canonical leading-slash
+// path, returning "" only when the input is blank.
+func NormalizeEntryPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	return "/" + strings.Trim(trimmed, "/")
+}
+
 type PageTrackingRule struct {
 	Kind  string `json:"kind"`
 	Match string `json:"match"`
@@ -315,6 +341,27 @@ func (fs *FlowSession) SetVariable(key, value string) {
 	marshalToString(&fs.VariablesJSON, data)
 }
 
+// ApplySubmitVars updates submitted fields, increments per-page and total submit
+// counters, and clears specified internal keys in a single JSON round-trip.
+func (fs *FlowSession) ApplySubmitVars(fields map[string]string, pageID string, clearKeys ...string) (int, int) {
+	data := fs.GetVariables()
+	for k, v := range fields {
+		data[k] = v
+	}
+	for _, k := range clearKeys {
+		if k != "" {
+			data[k] = ""
+		}
+	}
+	pageKey := sessionSubmitCountPrefix + pageID
+	pageCount := parseNonNegInt(data[pageKey]) + 1
+	totalCount := parseNonNegInt(data[sessionTotalSubmitsKey]) + 1
+	data[pageKey] = strconv.Itoa(pageCount)
+	data[sessionTotalSubmitsKey] = strconv.Itoa(totalCount)
+	marshalToString(&fs.VariablesJSON, data)
+	return pageCount, totalCount
+}
+
 func (fs *FlowSession) GetVariables() map[string]string {
 	if data := unmarshalJSON[map[string]string](fs.VariablesJSON); data != nil {
 		return data
@@ -346,14 +393,6 @@ func (fs *FlowSession) MarkPageSubmitted(pageID string) {
 	if s := unmarshalJSON[[]string](fs.SubmittedPages); !slices.Contains(s, pageID) {
 		marshalToString(&fs.SubmittedPages, append(s, pageID))
 	}
-}
-
-func (fs *FlowSession) IncrementPageSubmitCount(pageID string) (pageCount, totalCount int) {
-	vars := fs.GetVariables()
-	pageCount, totalCount = parseNonNegInt(vars[sessionSubmitCountPrefix+pageID])+1, parseNonNegInt(vars[sessionTotalSubmitsKey])+1
-	vars[sessionSubmitCountPrefix+pageID], vars[sessionTotalSubmitsKey] = strconv.Itoa(pageCount), strconv.Itoa(totalCount)
-	marshalToString(&fs.VariablesJSON, vars)
-	return pageCount, totalCount
 }
 
 func (fs *FlowSession) SetFlowVar(key, value string) {
@@ -693,6 +732,26 @@ func RemapTransitionPageIDs(actionType, rawConfig string, oldToNewID, pathToID m
 			}
 			if newID != "" && newID != oldID {
 				m["target_page_id"], changed = newID, true
+			}
+		})
+		return changed
+	})
+	if err != nil {
+		return rawConfig
+	}
+	return out
+}
+
+// StripTransitionPageIDs removes workspace-specific target_page_id fields from
+// exported transition configs so portable kits and scenario exports rely on
+// canonical page paths without leaking source UUIDs.
+func StripTransitionPageIDs(actionType, rawConfig string) string {
+	out, _, err := editActionJSON(rawConfig, func(rawMap map[string]any) bool {
+		changed := false
+		visitPageTargetMaps(actionType, rawMap, func(m map[string]any) {
+			if _, ok := m["target_page_id"]; ok {
+				delete(m, "target_page_id")
+				changed = true
 			}
 		})
 		return changed

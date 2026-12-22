@@ -91,6 +91,9 @@ func (s *Service) GenerateDistributionLinks(ctx context.Context, campaignID stri
 	if err != nil {
 		return nil, err
 	}
+	if campaign.Status == string(store.StatusCompleted) || campaign.Status == string(store.StatusCancelled) {
+		return nil, apperr.NewPreconditionKey(msg.M("campaign.finished_cannot_send", nil))
+	}
 	if campaign.SiteServiceID == "" {
 		return nil, apperr.NewValidationKey(msg.M("campaign.no_site_for_links", nil))
 	}
@@ -116,7 +119,7 @@ func (s *Service) GenerateDistributionLinks(ctx context.Context, campaignID stri
 	}
 	links := make([]DistributionLink, len(targets))
 	for i, t := range targets {
-		links[i] = DistributionLink{TargetID: t.ID, Email: t.Email, DisplayName: t.DisplayName, URL: clickURLForToken(target.base, target.prefixes, rawTokens[i])}
+		links[i] = DistributionLink{TargetID: t.ID, Email: t.Email, DisplayName: t.DisplayName, URL: entryLinkURLForToken(target, rawTokens[i])}
 	}
 	return links, nil
 }
@@ -149,7 +152,7 @@ func (s *Service) LinkURLs(ctx context.Context, campaignID string, targetIDs []s
 	for _, tok := range tokens {
 		if tok.SecretEnc != "" && tok.ExpiresAt.Valid() && tok.ExpiresAt.Time.After(now) {
 			if raw, err := s.decrypt(tok.SecretEnc, shared.LabelTrackingToken); err == nil && raw != "" {
-				out[tok.TargetID] = clickURLForToken(target.base, target.prefixes, raw)
+				out[tok.TargetID] = entryLinkURLForToken(target, raw)
 			}
 		}
 	}
@@ -179,6 +182,9 @@ func (s *Service) StreamTargetAttachments(ctx context.Context, campaignID string
 	campaign, err := s.loadCampaignForDist(ctx, campaignID)
 	if err != nil {
 		return 0, err
+	}
+	if campaign.Status == string(store.StatusCompleted) || campaign.Status == string(store.StatusCancelled) {
+		return 0, apperr.NewPreconditionKey(msg.M("campaign.finished_cannot_send", nil))
 	}
 	if s.exeBuildSvc == nil {
 		return 0, apperr.NewValidationKey(msg.M("campaign.exebuild_missing", nil))

@@ -1,27 +1,36 @@
 package drop
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
+	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
 
-type Handler struct{ store store.Store }
+type Handler struct {
+	store store.Store
+	audit shared.AuditFn
+}
 
-func New(st store.Store) *Handler { return &Handler{store: st} }
+func New(st store.Store) *Handler            { return &Handler{store: st} }
+func (h *Handler) SetAudit(a shared.AuditFn) { h.audit = a }
 
-var kinds = []string{store.DropEmailBlocked, store.DropDuplicateSubmit, store.DropScanner, store.DropInvalidToken}
+var kinds = []string{
+	store.DropEmailBlocked, store.DropDuplicateSubmit, store.DropScanner, store.DropInvalidToken,
+	store.DropWrongPageType, store.DropTriggerRejected, store.DropStalePage,
+}
 
 func parseFilter(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	q := r.URL.Query()
@@ -70,32 +79,37 @@ func (h *Handler) ExportDropEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	firstBatch, total, err := h.store.ListDropEvents(ctx, cid, kind, 1, shared.ExportPageSize)
-	if err != nil {
-		crud.Internal(w, r, "drop events export failed", err)
-		return
-	}
-	response.ExportCSV(w, fmt.Sprintf("drop_events_%s.csv", time.Now().Format("20060102_150405")),
+	var (
+		exported  int
+		exportErr error
+	)
+	response.ExportCSV(w, fmt.Sprintf("drop_events_%s.csv", util.Now().Format("20060102_150405")),
 		[]string{"created_at", "kind", "stored", "channel", "campaign_name", "email", "detail"},
 		func(write func(...string)) error {
-			emit := func(batch []store.DropEvent) {
-				for _, row := range batch {
-					write(response.CSVTime(row.CreatedAt), row.Kind, strconv.FormatBool(row.Stored), row.Channel, row.CampaignName, row.Email, row.Detail)
+			emitted := false
+			exportErr = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
+				return shared.ForEachPage(
+					func(page int) ([]store.DropEvent, int, error) {
+						return h.store.ListDropEvents(snapCtx, cid, kind, page, shared.ExportPageSize)
+					},
+					func(batch []store.DropEvent) error {
+						for _, row := range batch {
+							write(response.CSVTime(row.CreatedAt), row.Kind, strconv.FormatBool(row.Stored), row.Channel, row.CampaignName, row.Email, row.Detail)
+							emitted = true
+							exported++
+						}
+						return nil
+					})
+			})
+			if exportErr != nil {
+				if emitted {
+					write(util.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", i18n.T(ctx, "export.truncated"))
 				}
-			}
-			emit(firstBatch)
-			fetched := len(firstBatch)
-			for page := 2; fetched < total && len(firstBatch) > 0; page++ {
-				batch, _, berr := h.store.ListDropEvents(ctx, cid, kind, page, shared.ExportPageSize)
-				if berr != nil {
-					return berr
-				}
-				if len(batch) == 0 {
-					break
-				}
-				emit(batch)
-				fetched += len(batch)
+				return exportErr
 			}
 			return nil
 		})
+	if exportErr == nil {
+		crud.Audit(h.audit, r, "drop_events_exported", "drop_event", cid, fmt.Sprintf(`{"count":%d,"kind":%q}`, exported, kind))
+	}
 }

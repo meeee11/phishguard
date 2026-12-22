@@ -45,7 +45,7 @@ export function OverflowBadges({ items, max }: { items: Array<{ key: string; lab
 
 export function ListSection(p: {
   title: string; addLabel: string; addDisabled: boolean; onAdd: () => void; error?: string;
-  empty: boolean; emptyHint: string; emptyPad?: string; headers: ReactNode; bordered?: boolean; children: ReactNode;
+  empty: boolean; emptyHint: string; emptyPad?: string; headers: ReactNode; headerGridClassName?: string; hint?: ReactNode; bordered?: boolean; children: ReactNode;
 }) {
   return (
     <div className={p.bordered ? 'space-y-2 border-t border-border pt-3' : 'space-y-2'}>
@@ -55,12 +55,13 @@ export function ListSection(p: {
           <Plus className="h-3 w-3" />{p.addLabel}
         </Button>
       </div>
+      {p.hint && <p className="text-[11px] leading-relaxed text-ink-muted">{p.hint}</p>}
       {p.error && <p className="text-xs text-danger-ink" role="alert">{p.error}</p>}
       {p.empty ? (
         <div className={`rounded-lg border border-dashed border-border px-3 ${p.emptyPad ?? 'py-4'} text-center text-xs text-ink-muted`}>{p.emptyHint}</div>
       ) : (
         <>
-          <div className="hidden grid-cols-12 gap-2 px-0.5 text-[11px] font-medium text-ink-muted sm:grid">{p.headers}</div>
+          <div className={`hidden ${p.headerGridClassName ?? 'grid-cols-12'} gap-2 px-0.5 text-[11px] font-medium text-ink-muted sm:grid`}>{p.headers}</div>
           {p.children}
         </>
       )}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Flame, KeyRound, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { Check, Copy, Flame, Gauge, KeyRound, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import type { SMTPAccountResponse } from '@/api/generated';
@@ -232,6 +232,27 @@ export function SmtpAccountModal({
             <p className="text-[11px] text-ink-muted">{t('smtp.dkim.dnsAfterSaveHint')}</p>
           )}
         </ToggleSectionCard>
+
+        <div className="space-y-3 rounded-lg border border-border bg-surface-muted/30 p-3.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5">
+              <Gauge className="h-3.5 w-3.5 shrink-0 text-brand" />
+              <span className="text-xs font-semibold text-ink">{t('smtp.rateLimit.title')}</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-ink-muted">{t('smtp.rateLimit.desc')}</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label={t('smtp.rateLimit.minInterval')} hint={t('smtp.rateLimit.minIntervalHint')} error={acctErrs.errors.min_interval_sec}>
+              <NumberInput min={0} max={86400} fallback={0} value={form.minIntervalSec} onValueChange={minIntervalSec => patch({ minIntervalSec }, 'min_interval_sec')} className="font-mono" />
+            </Field>
+            <Field label={t('smtp.rateLimit.dailyCap')} hint={t('smtp.rateLimit.dailyCapHint')} error={acctErrs.errors.daily_cap}>
+              <NumberInput min={0} max={1000000} fallback={0} value={form.dailyCap} onValueChange={dailyCap => patch({ dailyCap }, 'daily_cap')} className="font-mono" />
+            </Field>
+            <Field label={t('smtp.rateLimit.hourlyCap')} hint={t('smtp.rateLimit.hourlyCapHint')} error={acctErrs.errors.hourly_cap}>
+              <NumberInput min={0} max={1000000} fallback={0} value={form.hourlyCap} onValueChange={hourlyCap => patch({ hourlyCap }, 'hourly_cap')} className="font-mono" />
+            </Field>
+          </div>
+        </div>
 
         <ToggleSectionCard
           icon={<Flame className="h-3.5 w-3.5 shrink-0 text-warning" />} title={t('smtp.warmup.title')} desc={t('smtp.warmup.desc')}

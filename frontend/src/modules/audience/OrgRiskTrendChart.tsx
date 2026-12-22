@@ -105,9 +105,12 @@ export function OrgRiskTrendChart({ orgUnitId }: { orgUnitId: string }) {
                 <div className="font-medium text-ink">{active.point.campaign_name}</div>
                 <div className="text-ink-muted">{formatDateTime(active.point.created_at)}</div>
                 <div className="mt-1 space-y-0.5 font-mono tnum">
-                  {SERIES.map(s => (
-                    <div key={s.yKey} className={s.ink}>{t(s.label)}: {active.point[s.rate].toFixed(1)}% ({active.point[s.count]}/{active.point.sent})</div>
-                  ))}
+                  {SERIES.map(s => {
+                    const denom = active.point.sent > 0 ? active.point.sent : active.point.targets;
+                    return (
+                      <div key={s.yKey} className={s.ink}>{t(s.label)}: {active.point[s.rate].toFixed(1)}% ({active.point[s.count]}/{denom})</div>
+                    );
+                  })}
                 </div>
               </div>
             )}

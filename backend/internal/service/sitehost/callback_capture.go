@@ -279,7 +279,8 @@ func applyCallbackCORS(w http.ResponseWriter, r *http.Request, rule *compiledCal
 	}
 }
 
-func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, siteID string, cfg *compiledSiteConfig, rule *compiledCallbackRule, start time.Time) {
+func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, rule *compiledCallbackRule, start time.Time) {
+	sr, siteID, cfg := sc.sr, sc.siteID, sc.cfg
 	applyCallbackCORS(w, r, rule)
 	if r.Method == http.MethodOptions && rule.corsAllowOrigin != "" {
 		hdr := w.Header()
@@ -315,15 +316,15 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	strictRedact := false
 	if rawToken != "" {
 		if tok, _, ok := sr.lookupTokenDigest(r, bgCtx, rawToken); ok && tok.CampaignID != "" && tok.TargetID != "" {
-			if tok.IsCanary {
-				isCanary, canaryTok = true, tok
-			}
-			strictRedact = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
-			// Prevent cross-site attribution spoofing and respect afterCampaignEnd fallback policy.
+			// Prevent cross-site attribution & canary spoofing and respect afterCampaignEnd fallback policy.
 			if sid, _, hasSite := sr.campaignSiteInfo(bgCtx, tok.CampaignID); hasSite && sid == siteID {
+				strictRedact = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
+				if tok.IsCanary {
+					isCanary, canaryTok = true, tok
+				}
 				if cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID) {
 					if !isCanary {
-						sr.serveFallbackAndLog(w, r, siteID, cfg, start)
+						sc.serveFallbackAndLog(w, r, start)
 						return
 					}
 				} else {
@@ -402,7 +403,11 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	safeReferer := redact.ScrubReferer(r.Referer(), redactOpts, redactedSet)
+	refOpts := cfg.refererRedactOptions(redactOpts)
+	refOpts.Strict = true
+	safeReferer := redact.ScrubReferer(r.Referer(), refOpts, redactedSet)
+	pathOpts := cfg.refererRedactOptions(redactOpts)
+	safePath := redact.ScrubPath(r.URL.Path, "path", pathOpts, redactedSet)
 
 	var redactedKeys []string
 	for k := range redactedSet {
@@ -415,7 +420,7 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 		cbMeta, _ := json.Marshal(map[string]any{
 			"rule_path":    rule.path,
 			"method":       r.Method,
-			"request_path": r.URL.Path,
+			"request_path": safePath,
 			"body_bytes":   bodyBytes,
 		})
 		sr.recordCanaryEvent(bgCtx, canaryTok, "callback_captured", clientIP, truncateUTF8(r.UserAgent(), 512), "", string(cbMeta))
@@ -424,7 +429,7 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 			SiteServiceID: siteID,
 			RulePath:      rule.path,
 			Method:        r.Method,
-			RequestPath:   r.URL.Path,
+			RequestPath:   safePath,
 			QueryJSON:     string(queryBytes),
 			HeadersJSON:   string(headersBytes),
 			BodyPreview:   bodyPreview,
@@ -444,7 +449,7 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 		}
 		if cs, ok := sr.store.(callbackCaptureStore); ok {
 			if _, err := cs.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
-				logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, r.URL.Path, err)
+				logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, safePath, err)
 			}
 		}
 	}
@@ -466,7 +471,7 @@ func (sr *Runner) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if !isCanary {
-		sr.writeVisitLogRowWithReferer(r, siteID, r.URL.Path, clientIP, targetEmail, personID, truncateUTF8(safeReferer, 1024), attributed, status, written, start)
+		sr.writeVisitLogRowWithReferer(r, siteID, safePath, clientIP, targetEmail, personID, truncateUTF8(safeReferer, 1024), attributed, status, written, start)
 		if sr.broker != nil {
 			sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
 			if attributed && campaignID != "" {

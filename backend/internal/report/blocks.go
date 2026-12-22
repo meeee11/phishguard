@@ -3,6 +3,8 @@ package report
 import (
 	"fmt"
 	"math"
+
+	"fishtool/internal/util"
 )
 
 type nullCanvas struct{}
@@ -295,8 +297,9 @@ func drawTable(p *Painter, pal Palette, b Block, x, w, top, avail float64) (floa
 		return top, &b
 	}
 	shown, capped := capSlice(b.Rows, b.MaxRows)
+	hasCapText := (capped || b.MaxRows == 0) && b.Text != ""
 	if p.isNull && math.IsInf(avail, 1) {
-		return y - tableHeaderH - float64(len(shown)+pick(capped && b.Text != "", 1, 0))*tableRowH - space3, nil
+		return y - tableHeaderH - float64(len(shown)+pick(hasCapText, 1, 0))*tableRowH - space3, nil
 	}
 	fracs, _ := colFractions(b.Cols)
 	offsets := make([]float64, len(b.Cols)+1)
@@ -341,7 +344,7 @@ func drawTable(p *Painter, pal Palette, b Block, x, w, top, avail float64) (floa
 		next.Rows, next.MaxRows = b.Rows[drawn:], max(b.MaxRows-drawn, 0)
 		return y - space2, &next
 	}
-	if capped && b.Text != "" {
+	if hasCapText {
 		foot := box(x, y-tableRowH, x+w, y)
 		fillRect(p.canvas, foot, pal.SurfaceAlt)
 		p.canvas.Stroke(rectPath(foot), pal.Border, hairline)
@@ -439,7 +442,7 @@ func drawTimeline(p *Painter, pal Palette, b Block, x, w, y float64) float64 {
 		if i > 0 {
 			hLine(p.canvas, railX+14, x+w-padX, cy+rowH*0.5, pal.BorderSoft, hairline)
 		}
-		p.TextRight(pt.At.Local().Format("01-02 15:04"), x+padX+timeW, cy-sizeCaption*0.30, sizeCaption, false, pal.InkMuted)
+		p.TextRight(pt.At.In(util.Location()).Format("01-02 15:04"), x+padX+timeW, cy-sizeCaption*0.30, sizeCaption, false, pal.InkMuted)
 		fillDot(p.canvas, railX, cy, 5.5, toneCol.Tint(0.84))
 		fillDot(p.canvas, railX, cy, 3.8, White)
 		fillDot(p.canvas, railX, cy, 2.7, toneCol)

@@ -215,12 +215,20 @@ func validatePage(ctx context.Context, page store.ScenarioPage) error {
 	if _, err := domaintracking.ParseTrackBehaviors(page.TrackBehaviors); err != nil {
 		return errors.New(i18n.T(ctx, "flow.track_behaviors_invalid"))
 	}
-	if page.PageType == "redirect" && page.ConfigJSON != "" {
+	if (page.PageType == "redirect" || page.PageType == "external" || page.PageType == "proxy") && page.ConfigJSON != "" {
 		var cfg struct {
-			URL string `json:"url"`
+			URL       string `json:"url"`
+			TargetURL string `json:"target_url"`
 		}
-		if json.Unmarshal([]byte(page.ConfigJSON), &cfg) == nil && cfg.URL != "" && !safeweb.ValidRedirectTarget(cfg.URL) {
-			return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
+		if json.Unmarshal([]byte(page.ConfigJSON), &cfg) == nil {
+			if (page.PageType == "redirect" || page.PageType == "external") && strings.TrimSpace(cfg.URL) != "" && !safeweb.ValidRedirectTarget(cfg.URL) {
+				return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
+			}
+			if page.PageType == "proxy" && strings.TrimSpace(cfg.TargetURL) != "" {
+				if _, err := safeweb.ValidateURL(strings.TrimSpace(cfg.TargetURL)); err != nil {
+					return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
+				}
+			}
 		}
 	}
 	return nil

@@ -19,6 +19,7 @@ import (
 	"fishtool/internal/domain/tracking"
 	"fishtool/internal/geoip"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
@@ -43,6 +44,7 @@ var (
 	csvColumnAliases = map[string][]string{
 		"email": {"email", "邮箱", "邮件", "mail"}, "display_name": {"name", "display_name", "姓名", "名字"},
 		"org_path": {"org_path", "path", "组织", "组织路径", "部门路径"}, "tags": {"tags", "标签"}, "status": {"status", "状态"},
+		"notes": {"notes", "note", "备注"}, "title": {"title", "职位", "头衔"},
 	}
 	personErrRules = []crud.ErrRule{
 		{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "person.not_found"},
@@ -191,7 +193,7 @@ func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
 		}
 		emailIdx := col("email")
 		crud.ReqVal(emailIdx >= 0, "person.import_missing_email_column")
-		nameIdx, pathIdx, tagsIdx, statusIdx := col("display_name"), col("org_path"), col("tags"), col("status")
+		nameIdx, pathIdx, tagsIdx, statusIdx, notesIdx, titleIdx := col("display_name"), col("org_path"), col("tags"), col("status"), col("notes"), col("title")
 		req := dto.ImportPeopleRequest{
 			RosterName: strings.TrimSpace(r.FormValue("roster_name")), RosterID: strings.TrimSpace(r.FormValue("roster_id")),
 			Note: strings.TrimSpace(r.FormValue("note")), PlacementMode: strings.TrimSpace(r.FormValue("placement_mode")),
@@ -209,9 +211,23 @@ func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
 				skipped = append(skipped, csvSkippedRow{Line: row.Line, Reason: i18n.T(r.Context(), "person.import_skip_no_email")})
 				continue
 			}
-			p := dto.CreatePersonRequest{Email: email, DisplayName: cell(nameIdx), OrgPath: cell(pathIdx), Status: cell(statusIdx)}
-			if tags := cell(tagsIdx); tags != "" {
-				p.Tags = strings.FieldsFunc(tags, func(ch rune) bool { return ch == ',' || ch == '，' || ch == ';' || ch == '；' })
+			p := dto.CreatePersonRequest{
+				Email: email, DisplayName: cell(nameIdx), OrgPath: cell(pathIdx),
+				Status: cell(statusIdx), Notes: cell(notesIdx), Title: cell(titleIdx),
+			}
+			if rawTags := cell(tagsIdx); rawTags != "" {
+				parts := strings.FieldsFunc(rawTags, func(ch rune) bool { return ch == ',' || ch == '，' || ch == ';' || ch == '；' })
+				seenTag := make(map[string]struct{}, len(parts))
+				cleaned := make([]string, 0, len(parts))
+				for _, t := range parts {
+					if t = strings.TrimSpace(t); t != "" {
+						if _, dup := seenTag[t]; !dup {
+							seenTag[t] = struct{}{}
+							cleaned = append(cleaned, t)
+						}
+					}
+				}
+				p.Tags = cleaned
 			}
 			if v := p.Validate(r.Context()); !v.Valid() {
 				rowErrs = append(rowErrs, csvRowError{Line: row.Line, Email: email, Message: dto.FirstValidationError(r.Context(), v.Errors())})
@@ -296,34 +312,31 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	crud.Serve(w, r, func() {
 		filter := personFilterFromQuery(r, false)
-		firstPage, total, err := h.store.ListPersons(r.Context(), filter, 1, shared.ExportPageSize)
-		crud.CheckInt(err, "people export failed")
-		response.ExportCSV(w, fmt.Sprintf("people_%s.csv", time.Now().Format("20060102_150405")),
+		var (
+			exported  int
+			exportErr error
+		)
+		response.ExportCSV(w, fmt.Sprintf("people_%s.csv", util.Now().Format("20060102_150405")),
 			[]string{"email", "name", "org_path", "tags", "status", "notes"},
 			func(write func(...string)) error {
-				writeBatch := func(batch []store.Person) {
-					for _, p := range batch {
-						write(p.PrimaryAddress, p.DisplayName, p.OrgPath, strings.Join(p.Tags, ","), p.Status, p.Notes)
-					}
-				}
-				writeBatch(firstPage)
-				if len(firstPage) == 0 || len(firstPage) >= total {
-					return nil
-				}
-				written := len(firstPage)
-				for page := 2; written < total; page++ {
-					batch, _, err := h.store.ListPersons(r.Context(), filter, page, shared.ExportPageSize)
-					if err != nil {
-						return err
-					}
-					if len(batch) == 0 {
-						break
-					}
-					writeBatch(batch)
-					written += len(batch)
-				}
-				return nil
+				exportErr = shared.RunInReadSnapshot(r.Context(), h.store, func(snapCtx context.Context) error {
+					return shared.ForEachPage(
+						func(page int) ([]store.Person, int, error) {
+							return h.store.ListPersons(snapCtx, filter, page, shared.ExportPageSize)
+						},
+						func(batch []store.Person) error {
+							for _, p := range batch {
+								write(p.PrimaryAddress, p.DisplayName, p.OrgPath, strings.Join(p.Tags, ","), p.Status, p.Notes)
+								exported++
+							}
+							return nil
+						})
+				})
+				return exportErr
 			})
+		if exportErr == nil {
+			crud.Audit(h.audit, r, "people_exported", "person", "", fmt.Sprintf(`{"count":%d,"q":%q,"org_unit_id":%q}`, exported, filter.Search, filter.OrgUnitID))
+		}
 	})
 }
 

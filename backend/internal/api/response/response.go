@@ -197,16 +197,25 @@ func AttachmentFilename(name string) string {
 }
 
 func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows func(write func(...string)) error) {
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", AttachmentFilename(filename))
+	hdr := w.Header()
+	hdr.Set("Cache-Control", "no-store")
+	hdr.Set("X-Content-Type-Options", "nosniff")
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	eb := getJSONBuf()
 	defer putJSONBuf(eb)
 	buf := &eb.buf
 	type csvWriteAbort struct{}
-	var writeErr error
+	var (
+		writeErr   error
+		flushedAny bool
+	)
 	flushBuf := func() {
 		if writeErr == nil && buf.Len() > 0 {
+			if !flushedAny {
+				hdr.Set("Content-Type", "text/csv; charset=utf-8")
+				hdr.Set("Content-Disposition", AttachmentFilename(filename))
+				flushedAny = true
+			}
 			if _, err := w.Write(buf.Bytes()); err != nil {
 				writeErr = err
 			}
@@ -251,6 +260,14 @@ func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows fu
 		flushCSV(headers...)
 		rowsErr = rows(flushCSV)
 	}()
+	if rowsErr != nil && !flushedAny && writeErr == nil {
+		logutil.Errorf("generate CSV export %s failed before first flush: %v", filename, rowsErr)
+		hdr.Del("Content-Disposition")
+		writeJSONWithCT(w, http.StatusInternalServerError,
+			NewEnvelope(w, http.StatusInternalServerError, apperr.ErrInternal, "error.internal", http.StatusText(http.StatusInternalServerError)),
+			ProblemContentType)
+		return
+	}
 	flushBuf()
 	if writeErr != nil {
 		logutil.Errorf("write CSV export %s: %v", filename, writeErr)

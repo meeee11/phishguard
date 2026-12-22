@@ -13,71 +13,71 @@
 
 ## Table of Contents
 
-- [What It Solves](#what-it-solves)
+- [Overview and Core Capabilities](#overview-and-core-capabilities)
 - [Screenshots](#screenshots)
 - [Deployment and Quick Start](#deployment-and-quick-start)
-- [MCP and Agent Skill: AI-Assisted Operations](#mcp-and-agent-skill-ai-assisted-operations)
-- [Architecture and Dual-Plane Isolation](#architecture-and-dual-plane-isolation)
-  - [End-to-End Target Interaction Flow](#end-to-end-target-interaction-flow)
-- [Core Drill Engineering Designs](#core-drill-engineering-designs)
-  - [1. Organizations, People, and Rosters: Decoupled Identity and Snapshot Freezing](#1-organizations-people-and-rosters-decoupled-identity-and-snapshot-freezing)
-  - [2. Lifecycle and Precheck: Separating Schedule Persistence from Arming](#2-lifecycle-and-precheck-separating-schedule-persistence-from-arming)
-  - [3. Delivery Engine: At-Most-Once Semantics, 4-Stage Pipeline, and Fail-Safe Pause](#3-delivery-engine-at-most-once-semantics-4-stage-pipeline-and-fail-safe-pause)
-  - [4. Batch Scheduling, Wave Inspection, and SMTP Pool Routing](#4-batch-scheduling-wave-inspection-and-smtp-pool-routing)
-  - [5. Tracking Attribution, Multi-Channel Distribution, and Anti-Scanner Noise Reduction](#5-tracking-attribution-multi-channel-distribution-and-anti-scanner-noise-reduction)
-  - [6. Multi-Page Interactive Scenario Engine, Sandbox Dry-Run, and Custom Form Capture](#6-multi-page-interactive-scenario-engine-sandbox-dry-run-and-custom-form-capture)
-  - [7. Two-Stage EXE Payload Builds and Beacon Callback Attribution](#7-two-stage-exe-payload-builds-and-beacon-callback-attribution)
-  - [8. Review Analytics, Tri-Format Reports, and Verifiable Cold Archives](#8-review-analytics-tri-format-reports-and-verifiable-cold-archives)
-  - [9. Live SOC War Room: Single-Viewport Command Cockpit and Signal-Pure Aggregation](#9-live-soc-war-room-single-viewport-command-cockpit-and-signal-pure-aggregation)
-- [Performance Architecture and Memory Governance](#performance-architecture-and-memory-governance)
-- [Security Baseline and Engineering Trade-offs](#security-baseline-and-engineering-trade-offs)
+- [Architecture and Interaction Flow](#architecture-and-interaction-flow)
+- [Core Engineering Designs](#core-engineering-designs)
+  - [1. Organizations, People, and Immutable Roster Snapshots](#1-organizations-people-and-immutable-roster-snapshots)
+  - [2. Precheck, Isolated Canary Testing, and At-Most-Once Delivery](#2-precheck-isolated-canary-testing-and-at-most-once-delivery)
+  - [3. Programmable Landing Sites, Entry Links, and Strict Session Isolation](#3-programmable-landing-sites-entry-links-and-strict-session-isolation)
+  - [4. Multi-Page Scenario Engine, Sandbox Autoplay, and Form Redaction](#4-multi-page-scenario-engine-sandbox-autoplay-and-form-redaction)
+  - [5. Live SOC War Room, Multi-Format Reports, and Verifiable Cold Archives](#5-live-soc-war-room-multi-format-reports-and-verifiable-cold-archives)
+  - [6. Two-Stage EXE Payload Builds and Encrypted Beacon Attribution](#6-two-stage-exe-payload-builds-and-encrypted-beacon-attribution)
+  - [7. Built-in MCP Server and Agent Skill](#7-built-in-mcp-server-and-agent-skill)
+  - [8. Signed Offline Upgrades and Performance/Memory Governance](#8-signed-offline-upgrades-and-performancememory-governance)
+- [Security Baseline](#security-baseline)
 - [CLI Flags, Reverse Proxy, and Maintenance](#cli-flags-reverse-proxy-and-maintenance)
-- [Tech Stack, Directory Layout, and Testing](#tech-stack-directory-layout-and-testing)
+- [Tech Stack, Project Layout, and Testing](#tech-stack-project-layout-and-testing)
 - [Documentation Index](#documentation-index)
 - [Compliance and Disclaimer](#compliance-and-disclaimer)
 - [License](#license)
 
 ---
 
-## What It Solves
+## Overview and Core Capabilities
 
-Running a serious enterprise phishing drill is far more complex than blasting a link to a mailing list. Operators immediately run into hard engineering problems in real-world environments:
+Running a serious enterprise security-awareness drill requires far more than sending a batch of emails. Teams immediately face hard engineering problems: **preventing duplicate sends, keeping historical reports intact across HR churn, filtering security-gateway prefetch noise, modeling realistic multi-step user journeys, and archiving redacted compliance evidence**.
 
-- **Duplicate email incidents**: Process restarts, transient network errors, or concurrent schedulers sending the same phishing email twice to the same employee immediately blow the drill's cover.
-- **Organizational churn corrupting historical reports**: When employees leave, transfer departments, or change email addresses, looking back at last quarter's drill report breaks departmental breakdowns.
-- **False clicks from security gateways**: Secure email gateways and IM link-preview bots prefetch links ahead of real users, inflating open and click rates with synthetic noise.
-- **Overly simplistic single-page lures**: Modern corporate authentication involves login + MFA / SMS verification / secondary confirmation; a static single-page clone cannot model realistic user flows.
-- **Operational scale and audit requirements**: After a drill concludes, security teams must deliver redacted executive reports, archive verifiable cold backups for compliance, and finely pace waves across departments.
+**PHISHGUARD (fishtool)** packages the complete drill lifecycle into a single pure-Go binary with an embedded precompressed React 19 console (`go:embed`) and pure-Go SQLite—zero external databases or runtime services required:
 
-**PHISHGUARD (fishtool)** packages the complete drill lifecycle—**Audience Governance → Templates & Multi-Page Scenarios → Prechecks & Batched Delivery → Landing Site Hosting & Anti-Noise Attribution → EXE/Beacon Integration → Live SOC War Room, Analytics, Multi-Format Reports & Cold Archiving**—into a single zero-dependency binary (frontend embedded via `go:embed`, backed by pure-Go SQLite).
+| Area | Capabilities |
+| :--- | :--- |
+| **Audience Governance** | Nested org tree, decoupled people & email addresses, time-bounded memberships, immutable versioned rosters with diffs, snapshot-on-enroll targets, cross-drill risk profiles |
+| **Templates & Multi-Page Scenarios** | React Flow visual state machine (6 page types, 4 triggers, nested boolean condition trees), zero-downtime snapshot hot-publish, in-memory sandbox with virtual-cursor autoplay, Template Hub with split live preview & gallery views |
+| **Programmable Landing Sites** | Dedicated-port HTTP/HTTPS + rebindable shared domain vhost, configurable entry-link formats, **strictly isolated Cookie / URL session transport**, custom prefixes/mounts/headers/fallback, allowlisted callback capture (CORS/CSRF/OAuth), CIDR/GeoIP/time-window access fence, policy simulator, Cloudflare Quick/Named Tunnels |
+| **Precheck, Canary & Delivery** | Draft schedule persistence decoupled from campaign arming, structured prechecks, **isolated pre-launch Canary test with real-time link telemetry**, at-most-once 4-stage pipeline, curated/pool batched waves, SMTP pool routing & connection reuse |
+| **War Room, Reports & Archives** | 1920×1080 120fps Live SOC War Room (heartbeat-flood-immune aggregation), native PDF / self-contained HTML / Word (`.docx`) / JSON reports (strictly redacting plaintext passwords), SHA-256 verifiable ZIP cold archiving & restore |
+| **Attachments & Beacons** | Static attachment library, MinGW reusable base + microsecond per-target slot-patched EXE builds, composable post-processing pipeline, multi-port self-signed TLS + RSA/AES-GCM replay-protected beacon attribution |
+| **AI Ops & Self-Update** | Built-in Streamable HTTP MCP server (19 tool groups / 240+ tools, `?mode=compact` discovery), companion Agent Skill, Ed25519-signed `.pgupdate` offline upgrades with automatic SQLite backup |
 
 ---
 
 ## Screenshots
 
-> Captured from a local `v2.16.0` demo instance running the embedded console (`frontend`) at `1440×900` desktop / `1920×1080` War Room, featuring light/dark modes, Cobalt Blue / Classic Indigo accent themes, three font-scale presets, and Chinese/English UI switching.
+> Captured from a local `v2.16.0` demo instance (`1440×900` desktop / `1920×1080` War Room), supporting light/dark themes, Cobalt Blue / Classic Indigo accents, three font scales, and Chinese/English UI switching.
 
-**Live SOC War Room (1920×1080 single-viewport command cockpit · 120fps GPU compositing · SSE live push · hotkeys `F` fullscreen / `P` privacy mask / `M` audio / `Space` motion / `R` refresh)**
+**Live SOC War Room (single-viewport HUD · 120fps GPU compositing · SSE live push · hotkeys `F` fullscreen / `P` privacy mask / `M` audio / `Space` motion / `R` refresh)**
 
 ![Live SOC War Room](docs/screenshots/14-war-room.png)
 
-| Console Dashboard | Campaign Detail (7 Task Tabs + Conversion Funnel) |
+| Console Dashboard | Campaign Detail (Task Tabs, Funnel & Canary Test) |
 |---|---|
 | ![Dashboard](docs/screenshots/02-dashboard.png) | ![Campaign Detail](docs/screenshots/04-campaign-detail.png) |
 
-| Multi-Page Scenario Editor & Snapshot Hot-Publish | Landing Site Hosting & Tunnels |
+| Multi-Page Scenario Editor & Hot-Publish | Landing Site Hosting, Entry Links & Tunnels |
 |---|---|
 | ![Scenario Editor](docs/screenshots/07-scenario-editor.png) | ![Landing Sites](docs/screenshots/08-sites.png) |
 
-| Dynamic Tracking Attachments (PDF / DOCX / ICS) | Allowlisted Site Callback Capture (CORS / CSRF / OAuth) |
+| Static Attachment Library | Allowlisted Site Callback Capture (CORS / CSRF / OAuth) |
 |---|---|
-| ![Dynamic Tracking Attachments](docs/screenshots/09-attachments.png) | ![Site Callback Capture](docs/screenshots/10-site-callbacks.png) |
+| ![Static Attachments](docs/screenshots/09-attachments.png) | ![Site Callback Capture](docs/screenshots/10-site-callbacks.png) |
 
-| Campaign Management | Distribution Links & QR Channels |
+| Campaign Management | Multi-Channel Distribution Links & QR Codes |
 |---|---|
 | ![Campaigns](docs/screenshots/03-campaigns.png) | ![Distribution Links](docs/screenshots/13-distribution-links.png) |
 
-| Organization Tree & Audience Governance | System Settings (Grouped Navigation & Runtime Overview) |
+| Organization Tree & Audience Governance | System Settings (Overview / Security / MCP / Updates) |
 |---|---|
 | ![Organization Tree](docs/screenshots/05-organization.png) | ![System Settings](docs/screenshots/12-settings.png) |
 
@@ -90,7 +90,7 @@ Running a serious enterprise phishing drill is far more complex than blasting a 
 Pure Go (no CGO required) with out-of-the-box cross-compilation for `linux/amd64`, `linux/arm64`, `linux/loong64`, and `windows/amd64`:
 
 ```bash
-# Linux / macOS (embeds frontend automatically; outputs to dist/)
+# Linux / macOS (builds and embeds frontend automatically; outputs to dist/)
 bash deploy/scripts/build.sh
 bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 
@@ -102,7 +102,7 @@ bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 ### Option 2: Docker / Docker Compose
 
 ```bash
-# Build and run (embeds frontend, includes MinGW for online EXE builds, default TZ=Asia/Shanghai)
+# Full image (embeds frontend + MinGW for online EXE compilation, default TZ=Asia/Shanghai)
 docker build -f deploy/Dockerfile -t fishtool .
 docker run -d -p 8080:8080 -v fishtool-data:/data fishtool
 
@@ -110,45 +110,180 @@ docker run -d -p 8080:8080 -v fishtool-data:/data fishtool
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-> If online EXE compilation is not needed, build with `--target runtime-slim` for a smaller container image.
+> Pass `--target runtime-slim` when online EXE compilation is not required.
 
 ### Option 3: Local Source Development
 
 ```bash
-# 1. Start the backend (initializes the DB on first run and prints the random admin path + initial credentials once)
+# 1. Start the backend (initializes SQLite and prints the random admin path & initial credentials once to stderr)
 cd backend && go run ./cmd/fishtool
 
-# 2. Start the frontend console (Vite :5174 automatically proxies /api to :8080)
+# 2. Start the frontend console (Vite :5174 proxies /api to :8080)
 cd frontend && npm install && npm run dev
 ```
 
-### Run Your First Drill in 10 Minutes
+### Run Your First Drill in 8 Steps
 
 | Step | Web Console Action | Equivalent MCP Tools |
 | :---: | :--- | :--- |
 | 0 | Sign in to `http://<host>:8080/manage-xxx/` using the startup banner credentials | Enable MCP and issue a Bearer token |
-| 1 | Audience → Build org tree → Import people via CSV and publish a roster version | `org_units_create` / `persons_import` / `roster_version_publish` |
-| 2 | SMTP → Create an SMTP account or sending pool → Run non-intrusive handshake check | `smtp_accounts_create` / `smtp_accounts_test` · `smtp_pools_test` (`validate_only: true`) |
-| 3 | Email Templates → Author a template containing `{{.TrackingBaseURL}}/r/{{.ClickToken}}` | `templates_create` |
-| 4 | Scenarios → Drag-and-drop multi-page flow → Sandbox dry-run → Validate graph | `scenarios_create` / `scenario_pages_create` / `scenarios_validate` |
-| 5 | Landing Sites → Bind scenario, set reachable `public_url` → Start site | `sites_create` / `sites_start` |
-| 6 | Campaigns → Create campaign, bind roster & schedule → Pass all prechecks → Start delivery | `campaigns_create` / `campaigns_precheck` / `campaigns_start` |
-| 7 | Campaign Detail → Inspect wave recipients, funnel, and forms → Preview & export PDF / HTML / Word reports | `campaign_summary` / `campaign_debrief` / `campaigns_report_json` |
+| 1 | **Audience**: Build org tree → Import people via CSV and publish a roster version | `audience_prepare_roster` (or `org_units_*` / `persons_import` / `roster_version_publish`) |
+| 2 | **SMTP**: Create an SMTP account or sending pool → Run non-intrusive handshake probe | `smtp_accounts_create` / `smtp_accounts_test` (`validate_only: true`) |
+| 3 | **Email Templates**: Author templates using `{{.ClickURL}}` (or named `{{.ClickURL:path}}`) | `templates_create` / `templates_spam_check` |
+| 4 | **Scenarios**: Compose multi-page flow → Run sandbox autoplay → Validate graph | `scenarios_create` / `scenario_pages_create` / `scenarios_validate` |
+| 5 | **Landing Sites**: Bind scenario, configure entry links & session mode (Cookie / URL) + `public_url` → Start | `sites_create` / `sites_start` / `sites_simulate` / `sites_probe_url` |
+| 6 | **Precheck & Canary**: Create campaign, bind roster/schedule → Pass prechecks → Send isolated Canary test to verify full chain | `campaigns_create` / `campaigns_precheck` / `campaigns_test_send` |
+| 7 | **Launch & Debrief**: Start delivery → Monitor War Room & waves → Export PDF / HTML / Word reports and cold-archive | `campaigns_start` / `campaign_summary` / `campaign_debrief` / `campaigns_archive` |
 
 ---
 
-## MCP and Agent Skill: AI-Assisted Operations
+## Architecture and Interaction Flow
 
-PHISHGUARD ships with a built-in **MCP (Model Context Protocol) server** over Streamable HTTP + JSON-RPC 2.0 (supporting protocol revisions `2025-06-18` / `2025-03-26` / `2024-11-05`, `19 tool groups / 243 tools`, plus built-in Resources & Prompts). The console recommends **`?mode=compact` discovery mode** by default (exposing up to 6 high-signal entrypoints—`mcp_search_tools`, `mcp_invoke_tool`, `drill_overview`, `campaign_summary`, `campaign_debrief`, and `audience_prepare_roster`—with bilingual EN/ZH ranked search and smart schema elision, saving ~97% context tokens) alongside **`?groups=...` client group narrowing**. Paired with the bundled **Agent Skill**, external AI clients can safely prepare drills, compose multi-page scenarios, run prechecks, and generate auto-masked post-drill debriefs, backed by per-tool, per-group, and per-token MCP invocation statistics in the console.
+PHISHGUARD strictly separates the **Management Plane** from the **Drill (Target) Plane** at runtime. Each plane runs on its own HTTP router and listener so target-side traffic can structurally never reach admin endpoints:
 
-### Security Controls
+```text
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ Management Plane (random /manage-<random>, dedicated listener, TLS / proxy)   │
+│  ├── Embedded Web Console (React 19 / SOC War Room, live SSE, EN/ZH)          │
+│  ├── Admin REST API + field-level Before→After audit + 4-channel alerts       │
+│  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 240+ tools)       │
+└────────────────────────────────────┬──────────────────────────────────────────┘
+                                     │ SQLite (WAL reader pool + migrations v1–v14 + master.key + stamp)
+┌────────────────────────────────────▼──────────────────────────────────────────┐
+│ Drill Engine (serial per-campaign workers + pipeline + sandbox + canary)      │
+│  ├── Scheduler (1 serial worker per campaign, global cap 8, versioned)        │
+│  ├── Delivery Pipeline (Load → Personalize → Build EXE → Deliver)             │
+│  └── SMTP Pool Routing (org routing / circuit breaker / UTC+8 daily cap)      │
+└────────────────────────────────────┬──────────────────────────────────────────┘
+                                     │ Port HTTP/HTTPS · Domain vhost · Cloudflare Tunnel · C2 TLS
+┌────────────────────────────────────▼──────────────────────────────────────────┐
+│ Drill Plane (isolated from Management Plane; zero-downtime live hot reload)   │
+│  ├── Email First Hop: /o/{tok} · /r/{tok} · /qr/{tok} · Custom entry formats  │
+│  ├── Strict In-Site Session: Cookie (HttpOnly sid + CSRF) OR URL param/path   │
+│  ├── Policy & Extensions: CIDR / GeoIP / Time-Window · Mounts · Callbacks     │
+│  └── Anti-Noise & C2: scanner/bot tagging · multi-port self-signed TLS frames │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
 
-- **Disabled by default & group-scoped exposure**: Enable the endpoint under **Settings → MCP**, selectively check which tool groups to expose, and issue Bearer tokens; unchecked groups are excluded from `tools/list`, and client `?groups=` filters can only narrow—never expand—exposure.
-- **Read-only tokens & separate sending master switch**: Issue strict read-only tokens when needed (mutating tools are hidden from `tools/list`). The global **Allow AI Sending (`allow_sending`)** switch is **off by default**—while off, AI clients can only create drafts, save schedules, run prechecks, and execute `smtp_accounts_test` / `smtp_pools_test` with `validate_only: true`; all live send and campaign-arming operations are rejected server-side.
-- **Anti-accidental deletion, idempotency & Origin verification**: Destructive tools (delete / archive / revoke) require an explicit `confirm: true`; all mutating calls support `command_id` idempotency keys; requests carrying an `Origin` header enforce same-host verification against DNS rebinding; binary in-context replies are capped at `256 KiB`; `settings_mcp`, `settings_llm_get`, and `settings_connectivity_get` are strictly read-only over MCP (host security boundaries, ACME, trusted proxies, vhost listener ports, and compiler paths are console-only) to prevent self-escalation or loosening private-network policies.
-- **Token-level audit attribution**: Every MCP invocation is recorded in the audit log as `admin via mcp:<token-name>`.
+### End-to-End Target Interaction Flow (Strict Cookie vs. URL Session Transport)
 
-### Client Configuration Example
+Email first-hop links (`click` / `qr` tokens) work with both natural entry formats (e.g., `{entry}?state={token}`, `/sso/{token}`) and classic `/r/{token}` / `/qr/{token}` in either mode. **Once exchanged for a `page` session, all in-site requests strictly follow the site's configured transport mode with zero cross-mode fallback:**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Target User
+    participant S as Drill Plane (Landing Site / C2)
+    participant F as Flow Engine & Storage (Flow / SQLite)
+    participant C as Management Console (SSE / 4-Channel Alerts)
+
+    Note over U,C: Stage 1: Email Open, First-Hop Click, or QR Scan
+    U->>S: Load open pixel · GET /o/{open_token} (auto-injected before </body>)
+    S->>F: SHA-256 cache/DB lookup + scanner detection, record email_opened
+    F-->>C: Push live SSE open counter update
+    S-->>U: 200 OK (1x1 transparent GIF; HEAD probes ignored)
+
+    U->>S: First-hop click (natural /{entry}?state={click}, /sso/{click}, or /r/{click} / /qr/{qr})
+    S->>F: IP rate limit + site ownership check + record link_clicked / qr_scanned, mint page_token
+    alt Site configured in Cookie session mode
+        S-->>U: 302 Found → /{entry_path} + Set-Cookie: sid={page_token}; HttpOnly; SameSite=Lax
+    else Site configured in URL session mode
+        S-->>U: 302 Found → /{entry_path}?{url_param}={page_token}
+    end
+
+    Note over U,C: Stage 2: Landing Page Render & Telemetry (Strict Mode Isolation)
+    U->>S: Visit page · Cookie: GET /{page} (with sid cookie) / URL: GET /{page}?{param}={tok}
+    S->>F: Validate page_token strictly for active mode + access_policy, create/resume FlowSession, write page_visited
+    F-->>S: Render HTML-escaped variables + embed standalone runtime.js & JSON config (zero inline tokens)
+    S-->>U: 200 OK (rendered page)
+
+    U->>S: Focus/input/10s heartbeat/link/download/leave · Cookie: POST /event (same-origin) / URL: POST /event/{tok}
+    S->>F: Dedicated IP & heartbeat rate limit + allowlisted event validation, write campaign_events
+    S-->>U: 204 No Content (silent uniform response; zero token oracle)
+
+    Note over U,C: Stage 3: Form Submit, State Transitions & Live Alerts
+    U->>S: Submit form · Cookie: POST /flow/submit (same-origin) / URL: POST /flow/{tok}/submit
+    S->>F: Rate limit + 500ms dedup + current-page check (stale tab -> drop_events) + optional password redaction + write form_submitted
+    F-->>C: Push SSE + in-app notification & Feishu/WeCom/DingTalk/Webhook alerts
+    F->>F: Evaluate boolean condition tree and advance FlowSession
+    S-->>U: 200 JSON action directive (navigate / alert / feedback / landing / redirect / end_flow)
+
+    opt Button Click or Auto-Timer Trigger
+        U->>S: Cookie: GET /flow/trigger (same-origin) / URL: GET /flow/{tok}/trigger
+        S->>F: Verify declared trigger & policy on current page, advance flow
+        S-->>U: 200 JSON next action directive
+    end
+
+    opt Attachment Drill: Execute Per-Target EXE Payload
+        U->>S: Encrypted callback · C2 dedicated self-signed TLS port (RSA + AES-GCM frames)
+        S->>F: session/seq anti-replay + persist host info & screenshots, attribute to (campaign, target)
+        F-->>C: Live host inventory and screenshot evidence in console
+    end
+```
+
+| Action | Cookie Mode Endpoint (`sid` Cookie Only) | URL Mode Endpoint (URL/Path Token Only) | Safeguards & Validation |
+| :--- | :--- | :--- | :--- |
+| **Email open** | `GET /o/{open_token}` | `GET /o/{open_token}` | `HEAD` probes ignored; returns `no-store` 1×1 GIF; scanner tagging |
+| **First-hop click / QR** | Natural formats (`/sso/{click}`, `{entry}?state={click}`) or `/r/{click}`, `/qr/{qr}` | Same (both modes accept all first-hop forms) | Invalid/cross-site tokens return `404`; `HEAD` does not consume token; mints isolated `page_token` |
+| **View landing page** | `GET /{page_path}` (reads `HttpOnly sid` cookie only) | `GET /{page_path}?{url_param}={tok}` (also `?t=`, ignores cookies) | Enforces `access_policy` & completion redirect; never inlines tokens in HTML |
+| **Page telemetry** | `POST /event` (or `/event/`, same-origin + `sid` cookie) | `POST /event/{tok}` | Cross-mode paths return `404`; cross-site requests silently dropped; 16 KiB body cap |
+| **Form submit** | `POST /flow/submit` (same-origin + `sid` cookie) | `POST /flow/{tok}/submit` | Cross-mode paths return `404`; cross-site `Origin`/`Sec-Fetch-Site` returns `403`; 500ms dedup & stale-page guard |
+| **Button / timer trigger** | `GET /flow/trigger` (same-origin + `sid` cookie) | `GET /flow/{tok}/trigger` | Validates HTML-declared `button_click` or configured `auto_timer` on current page |
+| **Asset download** | `GET /assets/{name}` (`sid` cookie + client event dedup) | `GET /assets/{name}?{param}={tok}&dl=1` | Shared 2-second client/server dedup key prevents double-counted downloads |
+
+> All built-in route prefixes (`/o`, `/r`, `/qr`, `/flow`, `/event`, `/assets`) are customizable per site.
+
+---
+
+## Core Engineering Designs
+
+### 1. Organizations, People, and Immutable Roster Snapshots
+
+- **Organization tree (`org_units`)**: Arbitrarily nested `Company → Departments` with subtree moves/renames; blocks deletion when child units or active memberships exist.
+- **Decoupled people & addresses (`persons` + `person_addresses`)**: One person may own multiple globally unique emails so address changes never fragment longitudinal risk profiles.
+- **Time-bounded memberships (`org_unit_memberships`)**: Tracks `[valid_from, valid_to)` intervals to accurately attribute historical drills to the department an employee belonged to at the time.
+- **Versioned rosters & snapshot-on-enroll (`roster_versions` → `campaign_targets`)**: Publishes immutable roster versions with diffs and freezes target name, email, and org path at enrollment so later HR changes never corrupt past reports.
+
+### 2. Precheck, Isolated Canary Testing, and At-Most-Once Delivery
+
+- **Schedule persistence ≠ arming**: Saving `scheduled_at` or `batch_schedule` in `draft` persists the plan without queuing jobs; campaigns arm only on explicit start after passing structured prechecks (blocking checks plus warnings for entry-link format mismatches, QR payload limits, private hosts, and direct-MX conflicts).
+- **Isolated pre-launch Canary test**: Send live test emails to up to 10 internal addresses using dedicated `campaign_canary_*` tables with real-time SSE feedback across delivery, open, click, QR scan, page visit, download, form submit, and callback capture—**without polluting production targets or metrics**.
+- **At-most-once 4-stage pipeline**: `Load → Personalize → Build EXE → Deliver`. Enforces job-level CAS + durable per-target locks; auto-retries once only on pre-wire `PreDataError` failures and never auto-retries after `DATA` hits the wire. Crashes, restarts, or faults pause the campaign automatically, leaving explicit **Retry Failed** as the sole re-entry path.
+- **Batched waves & SMTP pool routing**: Supports immediate auto-chaining, scheduled starts, and manual curated/pool wave schedules (see [docs/scheduling.md](docs/scheduling.md)) with live wave-recipient inspection; SMTP pools route via `Org-unit sender → Account health (circuit breaker / UTC+8 daily_cap / rate limit) → Pool strategy`, reuse relay TLS connections (50 msgs / 30s), and provide `validate_only` handshake probes, DNS checks (SPF/DKIM/DMARC/MX), and bounce suppression.
+
+### 3. Programmable Landing Sites, Entry Links, and Strict Session Isolation
+
+- **Configurable entry-link formats (`entry_link`)**: Author relative URL templates per site (e.g., `default: {entry}?state={token}`, `path: /sso/{token}`), rendered automatically by `{{.ClickURL}}` / `{{.ClickURL:<format>}}` and distribution links. Click tokens use unbiased rejection-sampled 20-char Base62 codes recognized by hash on first hop without requiring brittle server parsers.
+- **Strict Cookie vs. URL in-site session isolation**:
+  - **Cookie mode**: Exchanges the first-hop click token for an `HttpOnly; SameSite=Lax` (`Secure` over TLS) `sid` cookie and 302-redirects to a clean URL. In-site pages, assets, `POST /<flow>/submit`, `GET /<flow>/trigger`, and `POST /<event>` accept **only** the `sid` cookie with same-origin CSRF enforcement (`Sec-Fetch-Site`, `Origin`, `Referer`), rejecting path/query token forms; session tokens never appear in HTML or JS; `proxy` pages bidirectionally isolate `sid` cookies (stripping outbound `sid` and filtering upstream `Set-Cookie: sid=...`).
+  - **URL mode**: Accepts **only** configured URL parameters (`?<url_param>=` / `?t=`) and path-token endpoints, ignoring `sid` cookies and rejecting cookie-only paths.
+- **Full hosting & zero-downtime hot reload**: Dedicated-port HTTP/HTTPS, live-rebindable shared domain vhost ports, custom prefixes, multi-mount sub-paths, **allowlisted callback capture** (CORS policy, body caps, auto-redaction, `?t=` attribution), CIDR / offline GeoIP / time-window access fence, side-effect-free request simulator (`POST /api/site-services/{id}/simulate`), and integrated **Cloudflare Quick / Named Tunnels**—with atomic hot reload for config and TLS certificates.
+- **Anti-scanner noise reduction & hot/cold event tiering**: Aho-Corasick DFA flags mail security gateways, URL sandboxes, and IM link-preview bots, logging blocked/invalid hits to `drop_events`; events older than 90 days post-completion batch-migrate to `campaign_events_archive` with transparent `UNION` queries.
+
+### 4. Multi-Page Scenario Engine, Sandbox Autoplay, and Form Redaction
+
+- **Visual state-machine authoring**: React Flow graph editor supporting 6 page types (`form`, `static`, `redirect`, `delay`, `external`, `proxy`), 4 triggers (`form_submit`, `button_click`, `auto_timer`, `page_load`), nested boolean condition trees, 6 actions, `visited_or_current` / `current_only` / `open` access policies, and `completion_path` routing.
+- **Standalone embedded client runtime (`flow/runtime.js`)**: Authors write plain HTML forms and links without custom tracking scripts; the backend embeds `runtime.js` via `go:embed` driven by a serialized JSON config (verified by live Vitest/jsdom execution tests), paired with visual in-page tracking rule scanning in the editor.
+- **In-memory sandbox autoplay + snapshot hot-publish**: Static graph validation blocks broken edges; immutable snapshots (`scenario_published_snapshots`) allow zero-downtime hot-publishing; the in-memory sandbox supports **virtual-cursor autoplay** (under strict CSP SHA-256 hash), live tracking-rule inspection, and collapsible split live preview & gallery views across Templates, Scenarios, and Template Hub.
+- **Custom form capture & optional server-side password redaction**: Captures arbitrary field names with By-Target and By-Submission views, per-field reveal toggles, and optional campaign/page `redact_passwords` switches (off by default; when enabled, replaces passwords with `[REDACTED:len=N]` in both client and server before persistence).
+
+### 5. Live SOC War Room, Multi-Format Reports, and Verifiable Cold Archives
+
+- **Live SOC War Room**: 1920×1080 single-viewport HUD combining a 0–100 Orbital Threat Reactor, 6-stage kill-chain conduit, spline pulse waveform, department risk leaderboard, offline `ip2region` geo hotspots, and privacy-masked live threat feed; runs GPU-composited at 120fps with background-tab pause and heartbeat-flood-immune backend aggregation over 9 core signal events.
+- **Quad-format native reports**: Single-source generation of **PDF**, **standalone HTML** (previewable inline in a sandboxed console iframe), **Word (`.docx`, pure-Go OOXML)**, and **JSON** with charts, link/download hotspot rankings, and ATT&CK mappings—strictly hiding plaintext password fields.
+- **Verifiable cold archives**: One-click ZIP archive containing `manifest.json`, PDF report, per-table CSVs, evidence files, and per-file SHA-256 checksums, followed by heavy-table pruning and `VACUUM`; supports ZIP-bomb-hardened restore while keeping historical tracking tokens revoked.
+
+### 6. Two-Stage EXE Payload Builds and Encrypted Beacon Attribution
+
+- **High-speed two-stage builds**: Compiles a reusable MinGW base once per template and patches per-target slots in microseconds (falling back to full compile if slot markers are absent), paired with policy-controlled TCP connectivity probing.
+- **Composable post-processing & encrypted callbacks**: Supports anti-VM, encryption, PDF bundling, PE icon/resource/manifest patching, RLO, code signing, and ZIP packaging; multi-port self-signed TLS beacon listeners use **TLS + RSA-wrapped session keys + AES-GCM framing** with `session/seq` anti-replay, mapping every host and screenshot back to `(campaign, target)`.
+
+### 7. Built-in MCP Server and Agent Skill
+
+PHISHGUARD embeds a Streamable HTTP + JSON-RPC 2.0 **MCP server** (supporting `2025-06-18` / `2025-03-26` / `2024-11-05`, `19 tool groups / 240+ tools`, plus Resources & Prompts):
+
+- **Compact discovery & strict scoping**: `?mode=compact` exposes up to 6 high-signal entrypoints with bilingual EN/ZH ranked search and smart schema elision (~97% token reduction); `?groups=...` can only narrow server-enabled groups.
+- **Guardrails**: Disabled by default; supports read-only tokens; global `allow_sending` defaults to off (restricting AI to drafts, prechecks, and `validate_only` probes); destructive tools require `confirm: true`; mutating tools accept `command_id` idempotency keys; `Origin` header verification defends against DNS rebinding; host infrastructure boundaries (MCP toggle, private-network flags, ACME, trusted proxies, vhost ports, compiler paths) are console-only; audited as `admin via mcp:<token-name>`.
 
 ```jsonc
 {
@@ -162,310 +297,32 @@ PHISHGUARD ships with a built-in **MCP (Model Context Protocol) server** over St
 }
 ```
 
-### Companion AI Operations Resources
+Companion resources: [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) · [skills/README.md](skills/README.md) · [docs/agent-setup.md](docs/agent-setup.md) · [docs/mcp.md](docs/mcp.md)
 
-- **Ready-to-use Agent Skill**: [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) (7-step drill SOP, template variable allowlist, multi-page flow contract, landing site `bind_addr`/`public_url` decision matrix; see [skills/README.md](skills/README.md) for installation)
-- **Zero-to-ready AI setup playbook**: [docs/agent-setup.md](docs/agent-setup.md)
-- **MCP protocol & full tool reference**: [docs/mcp.md](docs/mcp.md)
+### 8. Signed Offline Upgrades and Performance/Memory Governance
 
----
+- **Signed offline upgrades (`.pgupdate`)**: Bundled `cmd/packupdate` generates Ed25519 signing keys, packages binaries, and verifies `.pgupdate` artifacts. Under **Settings → System Update**, the server verifies Ed25519 signatures, version/OS/arch compatibility, and binary SHA-256, creates an automatic consistent SQLite backup, performs an atomic binary swap, and hands off cleanly via `-wait-pid`.
+- **Full-stack performance & low-RSS architecture**:
 
-## Architecture and Dual-Plane Isolation
-
-PHISHGUARD strictly separates the **Management Plane** from the **Drill (Target) Plane** at runtime. Each plane runs on an independent HTTP router and network listener, structurally preventing any target-side request from reaching management endpoints:
-
-```text
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ Management Plane (random path /manage-<random>, dedicated listener, TLS)    │
-│  ├── Web Console (React 19 / SOC War Room, live SSE, EN/ZH & Light/Dark)    │
-│  ├── Admin REST API + field-level Before→After audit + 4-channel alerts     │
-│  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 243 tools)      │
-└──────────────────────────────────┬──────────────────────────────────────────┘
-                                   │ SQLite (WAL writer + reader pool + migrations v1–v11 + master key + stamp)
-┌──────────────────────────────────▼──────────────────────────────────────────┐
-│ Drill Engine (serial per-campaign scheduler + pipeline + sandbox + reports) │
-│  ├── Scheduler (1 serial worker per campaign, global cap 8, versioned)      │
-│  ├── Delivery Pipeline (Load → Personalize → Build EXE → Deliver)           │
-│  └── SMTP Pool Routing (org routing / circuit breaker / UTC+8 daily cap)    │
-└──────────────────────────────────┬──────────────────────────────────────────┘
-                                   │ Port HTTP/HTTPS · configurable vhost ports · Quick/Named Tunnel · C2 TLS
-┌──────────────────────────────────▼──────────────────────────────────────────┐
-│ Drill Plane (isolated from Management Plane; zero-downtime live hot reload) │
-│  ├── Custom Route Prefixes (defaults: /o · /r · /qr · /flow · /event · /assets)│
-│  ├── Policy & Decoy: CIDR / GeoIP / Time-Window fence · headers · mounts    │
-│  ├── Anti-Noise Guard: gateway/scanner/bot tagging · fallback · drop_events │
-│  └── Beacon Listeners: multi-port self-signed TLS + RSA/AES-GCM frames      │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-### End-to-End Target Interaction Flow
-
-The diagram and table below trace a target's complete journey from opening an email to completing a multi-page flow or running an EXE payload, showing every endpoint triggered and the platform's internal checks, state transitions, persistence, and alerting:
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as Target User
-    participant S as Drill Plane (Landing Site / C2)
-    participant F as Flow Engine & Storage (Flow / SQLite)
-    participant C as Management Console (SSE / 4-Channel Alerts)
-
-    Note over U,C: Stage 1: Email Open, Link Click, or QR Scan
-    U->>S: Load hidden pixel · GET /o/{open_token}
-    S->>F: SHA-256 cache/DB token lookup + scanner UA tagging, write email_opened
-    F-->>C: Push live SSE open count update
-    S-->>U: 200 OK (1x1 transparent GIF; HEAD probes ignored)
-
-    U->>S: Click link GET /r/{click_token} or scan GET /qr/{qr_token}
-    S->>F: IP rate limit + site ownership check (404 if invalid) + write link_clicked / qr_scanned
-    F-->>S: Mint or reuse session-scoped page_token (isolated from raw click token)
-    S-->>U: 302 Found → /{entry_path}?t={page_token}
-
-    Note over U,C: Stage 2: Landing Page Render & Micro-Interactions
-    U->>S: Visit page · GET /{page_path}?t={page_token}
-    S->>F: Verify page_token & access_policy, create/resume FlowSession, write page_visited
-    F-->>S: Render HTML-escaped target/flow variables + inject tracking & submit scripts
-    S-->>U: 200 OK (simulated page; redirects to completion_path if flow finished)
-
-    U->>S: Focus/input/10s heartbeat/leave · POST /event/{page_token}
-    S->>F: IP & heartbeat rate limit + allowlisted event check, write campaign_events
-    S-->>U: 204 No Content (uniform silent response; zero token oracle)
-
-    Note over U,C: Stage 3: Form Submission, Conditional Branching & Live Alerts
-    U->>S: Submit form · POST /flow/{page_token}/submit (page_id + fields)
-    S->>F: Rate limit + 500ms dedup + current-page check (stale tab -> drop_events) + write form_submitted
-    F-->>C: Push SSE + in-app notification & Feishu/WeCom/DingTalk/Webhook alerts
-    F->>F: Evaluate boolean condition tree and advance FlowSession state
-    S-->>U: 200 JSON action (navigate next page / alert retry / landing education / redirect)
-
-    opt Button Navigation or Auto-Timer Trigger
-        U->>S: GET /flow/{page_token}/trigger?type=button_click|auto_timer
-        S->>F: Verify session & trigger rules, advance state machine and record event
-        S-->>U: 200 JSON next action directive
-    end
-
-    opt Attachment Drill: Execute Per-Target EXE Payload
-        U->>S: Encrypted callback · C2 dedicated self-signed TLS port (RSA + AES-GCM frames)
-        S->>F: session/seq anti-replay + persist host info & screenshots, attribute to (campaign, target)
-        F-->>C: Live host inventory and screenshot evidence in console
-    end
-```
-
-| User Action | Triggered Endpoint | Platform Processing & Safeguards | Response |
-| :--- | :--- | :--- | :--- |
-| **Open email** | `GET /o/{open_token}` | Hash-indexed cache/DB token validation; scanner UA tagging; records `email_opened`; `HEAD` probes return directly without recording | `200` + 1×1 transparent GIF (`no-store`) |
-| **Click link / Scan QR** | `GET /r/{click_token}`<br>`GET /qr/{qr_token}` | IP rate limit; invalid or cross-site tokens return `404` (never leaking routes); `HEAD` prefetch does not consume tokens; records `link_clicked` (with label) / `qr_scanned`; mints or reuses `page_token` | `302 Found` → `/{entry_path}?t={page_token}` |
-| **View landing page** | `GET /{page_path}?t={page_token}` | Enforces `access_policy` (`visited_or_current` / `current_only` / `open`) and completed-flow redirect; forces HTML escaping on variables; injects runtime tracking & form-intercept script; records `page_visited` | `200` simulated HTML or `302` redirect |
-| **Page interaction / Heartbeat** | `POST /event/{page_token}` | Dedicated IP & heartbeat rate limits (never starving form submits); 16 KiB payload cap + allowlisted event validation; writes `campaign_events` | Uniform `204 No Content` (zero info leak) |
-| **Submit form** | `POST /flow/{page_token}/submit` | Rate limiting + 500ms replay dedup + `page_id == CurrentPageID` check (stale tabs rejected and logged to `drop_events`); disconnect-safe persistence; fires 4-channel alerts & SSE; evaluates conditional branches | `200 JSON` action (`navigate` / `alert` / `landing` / `end_flow` / `redirect` / `webhook`) |
-| **Button click / Auto timer** | `GET /flow/{page_token}/trigger` | Validates session token and current-page trigger (`button_click` / `auto_timer`); advances flow state machine | `200 JSON` next action directive |
-| **Run EXE payload** | C2 listener port (TLS) | RSA session-key unwrap + AES-GCM decryption + `session/seq` anti-replay; allowlisted evidence file extensions; attributes via build audit to `(campaign, target)` | Encrypted ACK frame; live host & screenshot capture |
-
----
-
-## Core Drill Engineering Designs
-
-The following nine core designs govern accuracy, safety, and controllability during enterprise drills.
-
-### 1. Organizations, People, and Rosters: Decoupled Identity and Snapshot Freezing
-
-Reliable drill evaluation requires clean separation of **people, email addresses, departments, and roster versions**, ensuring historical facts are never distorted by future HR changes:
-
-- **Organization tree (`org_units`)**: Supports arbitrary nesting (`Company → Multi-level Departments`) with subtree move/rename; blocks deletion whenever child units or active memberships exist to prevent orphan data.
-- **Decoupled people and addresses (`persons` + `person_addresses`)**: One person can hold multiple addresses (work/personal/other), each globally unique. When an employee changes email addresses, there is no need to recreate the person—cross-drill risk history remains continuous.
-- **Time-bounded memberships (`org_unit_memberships`)**: Departmental affiliation is modeled as timestamped intervals `[valid_from, valid_to)` rather than a single mutable column, accurately answering which department an employee belonged to during a drill three months ago.
-- **Versioned rosters (`rosters` → `roster_versions`)**: Rosters publish immutable versions (v1, v2, …) with added/removed diffs across versions; campaigns bind to a specific version for exact provenance in reports.
-- **Snapshot-on-enroll targets (`campaign_targets`)**: Whether imported from an org subtree, roster version, tag, or raw email list, target name, email, and org path are frozen at enrollment time so subsequent renames or transfers never rewrite historical statistics.
-- **Longitudinal person risk profiles**: Aggregates opens, clicks, form submissions, and beacon callbacks across all active drills to compute individual risk tiers; supports bilingual Chinese/English CSV bulk import (auto-creating missing `org_path` nodes and optionally publishing a roster version).
-
----
-
-### 2. Lifecycle and Precheck: Separating Schedule Persistence from Arming
-
-```text
-                start (precheck passed)
-   ┌─────────┐ ───────────────────────► ┌───────────┐  due time   ┌─────────┐
-   │  draft  │                          │ scheduled │ ──────────► │ running │
-   │         │ ─── immediate send ────► └───────────┘             │         │
-   └─────────┘                                                    └────┬────┘
-        │                                                          ▲   │ manual pause / fault circuit-break /
-        │ save scheduled_at / batch_schedule                       │   │ restart / batches exhausted with remaining
-        ▼                                                   resume │   ▼
-   stays draft (never implicitly armed)                           ┌─────────┐
-                                                                  │ paused  │
-                                                                  └────┬────┘
-                                                                       │ irreversible terminal states
-                                                           ┌───────────┴───────────┐
-                                                           ▼                       ▼
-                                                     ┌───────────┐           ┌───────────┐
-                                                     │ completed │           │ cancelled │
-                                                     └───────────┘           └───────────┘
-```
-
-- **Saving a schedule ≠ arming a campaign**: Configuring or editing `scheduled_at` or `batch_schedule` while in `draft` only persists the plan—it never enqueues send jobs automatically. A campaign arms only when explicitly started (`POST /api/campaigns/{id}/start`) after passing prechecks.
-- **Structured preflight checks (`precheck`)**: Server-side validation splits findings into **blockers (`blocking: true`)** and **non-blocking warnings (`warning`)**, each tagged with an `owner` pointing to the relevant screen:
-  - **Blockers**: Valid campaign state, per-member SMTP account & TLS completeness (including every pool member), email template existence, running landing site with valid `public_url`, scenario graph validation (no broken edges or missing entry page), pending target count, and batch schedule / duplicate target checks.
-  - **Warnings**: Reachability warnings when `public_url` uses private/loopback/link-local addresses for tracking links or `{{.QRCode}}`, QR payload capacity check (`len(public_url) + 4 + 32 ≤ 213` bytes), and direct-MX sender domain / recipient self-hosting conflict alerts.
-
----
-
-### 3. Delivery Engine: At-Most-Once Semantics, 4-Stage Pipeline, and Fail-Safe Pause
-
-In phishing drills, **delivery semantics are deliberately `at-most-once`, never `at-least-once`**: it is far safer to leave one target pending for operator review than to send duplicate phishing emails to the same employee.
-
-**Per-Target 4-Stage Pipeline**:
-
-```text
-[1. Load]        Batch-level preload & cache: SMTP accounts (decrypted once), template, static attachments, site URL
-      │
-[2. Personalize] Mint unique tokens per target (open / click / multi-label click / qr);
-      │          context-aware rendering in 3 variants (HTML-escaped / header CRLF-stripped / raw plaintext);
-      │          auto-inject open pixel and inline QR CID
-      │
-[3. Build]       Compile per-target EXE payload when the template binds a C++ payload template
-      │
-[4. Deliver]     Pre-send target re-check (not removed) → SMTP delivery → write final status & delivery log
-```
-
-**Anti-Duplicate & Self-Healing Safeguards**:
-
-- **Two-level atomic claiming + durable lock**: Only unlocked `pending` targets are eligible; jobs claim via CAS and hold durable per-target locks that are never released after a successful send. Targets removed mid-flight are caught by the pre-send re-check.
-- **Pre-wire vs. post-wire failure distinction**: Automatic retry (once with backoff) occurs **only** for `PreDataError` failures before message bytes hit the network (dial, TLS handshake, AUTH, envelope). Once `DATA` enters the wire (e.g., post-`DATA` timeout or DB error), **the engine never auto-retries**.
-- **Fail-safe pause instead of unattended blasting**: On crash, process restart, exhausted batches with remaining targets, or emptied queue after failures, campaigns automatically transition to `paused` and alert operators. Claimed-but-unknown targets are reconciled to `failed` on startup, and explicit **Retry Failed** (transactional status reset + re-enqueue) is the sole re-entry path.
-- **Honest delivery receipt semantics**: Successful send logs explicitly read **SMTP Accepted**—reflecting upstream SMTP acceptance without misleadingly claiming guaranteed inbox placement.
-
----
-
-### 4. Batch Scheduling, Wave Inspection, and SMTP Pool Routing
-
-Large-scale drills require realistic pacing for sender reputation, SMTP quotas, and mid-campaign abort windows (full specification in [docs/scheduling.md](docs/scheduling.md)):
-
-- **Three scheduling modes**:
-  1. **Immediate**: Auto-chains waves using `send_batch_size` + `send_interval_seconds`.
-  2. **Scheduled start (`scheduled_at`)**: Triggers wave 1 at the target timestamp, then auto-chains subsequent waves.
-  3. **Manual batch schedule (`batch_schedule`)**: Explicit per-wave timestamps supporting both **curated waves** (explicit `target_ids`, validated so no target appears in two waves) and **pool waves** (`batch_size`, claiming the earliest N pending targets by enrollment order).
-- **Three decoupled pacing layers**: Wave schedule controls *who goes when*; batch interval controls *gaps between auto-chained waves*; per-email interval (with random upper bound) staggers *individual emails inside a wave*. Each campaign runs on its own serial worker (global concurrency cap: 8), keeping concurrent campaigns non-blocking.
-- **Versioned reschedule isolation**: Updating schedules on armed/running campaigns cancels pending jobs, rebuilds waves, and increments the schedule version so recovery reconciliation never lets older waves suppress newer ones.
-- **Wave recipient inspector**: Clicking any wave in **Campaign Detail → Logs → Schedule Queue** (or calling MCP `campaigns_job_targets`) shows context-aware membership:
-  - Curated wave → explicit target list (`curated`);
-  - Pending pool wave → live FIFO preview of the next eligible targets (`pool_preview`);
-  - Running/finished wave → actual per-email delivery receipts and failure reasons (`executed_logs`).
-- **SMTP Pool routing & relay optimization**:
-  - Per-email account selection follows: **`Org-unit sender routing → Account health (consecutive-failure circuit breaker / UTC+8 midnight daily_cap / per-account rate limit) → Pool strategy (round-robin / failover / weighted random)`**. Fallback away from a routed org sender is explicitly annotated in send logs.
-  - Relay mode reuses SMTP/TLS connections within a batch per account (rotating every 50 messages or 30 seconds); Direct-MX mode resolves recipient MX records directly over port 25.
-  - Includes `validate_only` handshake probes (disconnecting right after EHLO/STARTTLS/AUTH without sending mail), DNS deliverability checks (SPF / DKIM / DMARC / MX), and hard-bounce suppression lists.
-
----
-
-### 5. Tracking Attribution, Multi-Channel Distribution, and Anti-Scanner Noise Reduction
-
-- **Unified multi-channel attribution**:
-
-| Channel | Path / Carrier | Event Recorded | Key Details |
-| :--- | :--- | :--- | :--- |
-| **Open pixel** | `/o/<token>` (1×1 transparent GIF) | `email_opened` | Automatically injected per campaign toggle; no manual template markup needed |
-| **Link click** | `/r/<token>` | `link_clicked` | Supports default click token plus `link_labels` for independent multi-CTA tracking |
-| **Inline QR code** | `/qr/<token>` (`{{.QRCode}}` / `{{.QRCodeURL}}`) | `qr_scanned` | Dynamically rendered PNG inline CID; attributed separately from link clicks |
-| **Multi-page & forms** | `/flow/<token>/*` · `/event/<token>` | `page_visited` / `form_submitted` / `page_left` | Bound to flow state machine and 8 configurable behavior categories (`focus`/`blur`/`input`/`heartbeat`/`page_leave`/`link_click`/`download`/`button_click`) |
-| **In-page links & downloads** | `/event/<token>` · `/assets/<name>?t=...&dl=1` | `page_link_clicked` / `file_downloaded` | 3-layer configurable tracking (blacklist/whitelist, per-element/CSS/URL rules, conversion goals); internal `?t=` propagation without leaking tokens to external URLs; authoritative server download attribution + alerts |
-| **Allowlisted site callbacks** | Explicit allowlist paths (e.g. `/cb/oauth`, `/cb/cors-*`) | `site_callback_captures` evidence table | Built for authorized CORS / CSRF / unvalidated `redirect_url` callback drills with body caps, auto-redaction, `?t=` target attribution, and unattributed capture |
-| **Non-email distribution** | Unique tracking URL + QR code | Shares the same attribution chain | Built for WeCom / DingTalk / Feishu / SMS drills with bulk generate, revoke, and export |
-| **Per-target EXE / Beacon** | Per-target download or bulk ZIP + C2 callback | Build audit + host info & screenshots | Precisely attributed to `(campaign, target)` via compile audit records |
-
-- **Programmable landing sites & zero-downtime hot reload**: Supports both dedicated-port **HTTP/HTTPS** and configurable shared domain-mode vhost ports (default `80/443`, live-rebindable to unprivileged ports such as `8080/8443`), custom route prefixes (automatically honored by `{{.ClickURL}}` / `{{.QRCodeURL}}` template variables), multi-mount sub-paths (secondary scenarios, static decoys like `/robots.txt`, redirects), **allowlisted callback capture rules** (with configurable CORS policies, body byte caps, automatic sensitive-key redaction, and `?t=` attribution), custom response headers & decoy fallback, CIDR / offline GeoIP / active time-window access policies with a side-effect-free simulator (`POST /api/site-services/{id}/simulate`), and integrated **Cloudflare Quick / Named Tunnels** configurable right in the Create/Edit Site dialog (with AES-256-GCM encrypted Connector Token persistence, `TUNNEL_TOKEN` env injection, and site lifecycle auto-start/stop)—with atomic hot reload for site config and TLS certificates while running.
-- **Hashed token storage & revocation**: Only SHA-256 hashes are persisted in SQLite while an in-memory cache absorbs >95% of hot-path reads; revoking or archiving invalidates tokens immediately.
-- **Anti-gateway & scanner noise reduction**: Built-in detection flags vulnerability scanners, URL sandboxes, secure email gateways (Mimecast / Proofpoint / Microsoft Defender / EOP, etc.), IM link preview bots (Slackbot / Discordbot / WhatsApp, etc.), and empty/abnormally short User-Agents, routing blocked or invalid hits to `drop_events` for audit review so gateway prefetching never inflates click rates.
-- **Hot/cold event tiering**: 90 days after a campaign completes, background batching moves `campaign_events` into `campaign_events_archive`; all analytics, timelines, and exports transparently `UNION` both tables to keep the hot table lean with zero UX impact.
-
----
-
-### 6. Multi-Page Interactive Scenario Engine, Sandbox Dry-Run, and Custom Form Capture
-
-Modern drills require authentic multi-step chains (e.g., *SSO Login → "Invalid password" re-prompt → SMS/OTP verification → Security education landing page*):
-
-- **Visual state-machine authoring**: React Flow directed-graph editor supporting **6 page types** (`form`, `static`, `redirect`, `delay`, `external`, `proxy`), **4 trigger types** (`form_submit`, `button_click`, `auto_timer`, `page_load`), **nested boolean condition trees** (`and / or / not`, regex, range, cross-field comparisons), and **6 actions** (`navigate`, `landing`, `end_flow`, `redirect`, `alert`, `webhook`).
-- **Session access policies (`access_policy`)**: Choose between `visited_or_current` (default; allows revisiting completed steps), `current_only` (strict lock-step), and `open` (free navigation), plus `completion_path` to route returning visitors directly to an awareness page after completion.
-- **Zero-boilerplate runtime injection & visual page tracking configurator**: Authors write standard HTML `<form>`, `<a>`, download links, and `name="..."` attributes (plus `data-flow-navigate="/path"` for button navigation) without custom JS. The page editor automatically scans links, downloads, buttons, and inputs so operators can pick blacklist/whitelist policies, toggle individual items, define CSS/URL rules, attach custom labels, and star conversion goals (or use inline `data-no-track` / `data-track-goal` attributes) while keeping HTML clean.
-- **Template Hub (`/kits`)**: Unified library managing built-in test fixtures alongside team-created complete bundles (email + scenario), standalone email templates, standalone multi-page scenarios, and starter page presets with one-click instantiation, campaign packaging, and JSON import/export.
-- **Dual-view custom form capture & optional server-side password redaction**: Accepts arbitrary field names without rigid schemas; automatically masks sensitive fields (passwords/OTP/secrets) with **per-field reveal toggles** inside the detail drawer; supports campaign- and page-level **Redact Passwords (`redact_passwords`)** switches (**default OFF** for new campaigns; when enabled for strict compliance, replaces password values with `[REDACTED]` server-side before persistence while preserving funnel counts and alerts); offers both **By Target** and **By Submission** views with per-page slicing.
-- **Snapshot hot-publish + in-memory sandbox dry-run**:
-  - Static graph validator flags missing entry points, dead ends, and invalid targets (blocking errors) as well as orphan pages and loops (warnings); published immutable snapshots (`scenario_published_snapshots`) allow live sites to hot-publish updates without interrupting active visitors.
-  - In-memory sandbox simulator tests target email interpolation, form submits, alert modals, conditional branches, timers, and **live link/download tracking rule verification** **without starting a landing site or writing production data**; paired with AI style-preset scenario generation, undo/redo (with 2 MiB history budget), and local draft recovery.
-
----
-
-### 7. Two-Stage EXE Payload Builds and Beacon Callback Attribution
-
-For authorized red-team and attachment drills evaluating endpoint execution risk:
-
-- **High-speed two-stage compilation (Payload Builder)**: Compiles a reusable base binary once per template via MinGW, then patches per-target slots in **microseconds** to produce unique EXE payloads per recipient—automatically falling back to full compilation if a custom template omits slot markers; includes a policy-controlled TCP connectivity probe (`POST /api/exetools/check-connectivity`).
-- **Composable post-processing pipeline**: Supports anti-VM checks, payload encryption, PDF bundling, PE icon/resource/manifest patching, RLO, code signing, and ZIP packaging, alongside a standard built-in C++ beacon template (compile-time derived key obfuscation of the callback library's strings, and stripped symbols).
-- **Encrypted beacon callbacks & attribution (Callback Manager)**: Multi-port self-signed TLS callback listeners with auto-recovery across restarts; payload-to-listener traffic uses **TLS + RSA-wrapped session keys + AES-GCM framing** with GCM-authenticated `session/seq` anti-replay and strict path/extension allowlists for evidence files. Every checking-in host and screenshot maps directly back to `(campaign, target)`.
-
----
-
-### 8. Review Analytics, Tri-Format Reports, and Verifiable Cold Archives
-
-- **Multi-dimensional analytics**: Per-campaign funnels (including standalone file-download conversion), in-page link & download hotspot rankings (`GET /api/campaigns/{id}/link-stats`), scenario branch conversions, and human-readable per-target timelines; cross-campaign comparisons (`/api/analytics/campaigns/compare`) and longitudinal org-unit risk trends (`/api/org-units/{id}/risk-trend`).
-- **Native multi-format reports**: Generates **PDF**, **standalone self-contained HTML** (previewable inline inside a sandboxed console iframe with interactive filters), **Word (`.docx`, zero-dependency native Go OOXML)**, and **JSON** from a single data source, complete with high-DPI charts, landing-page link/download hotspot tables, ATT&CK mappings (including `T1204.002`), and remediation advice—**strictly redacting plaintext password fields across all formats**.
-- **Verifiable cold archiving & restore**:
-  - Completed or cancelled campaigns archive in one click into a server-side & downloadable ZIP containing `manifest.json`, full PDF report, per-table CSVs, evidence files, and **per-file SHA-256 checksums**.
-  - Once verified, heavy online tables are pruned and SQLite runs `VACUUM` to reclaim disk space; archived campaigns no longer skew active person risk scores.
-  - Restores from either the server copy or an uploaded ZIP (with per-file and total size limits against ZIP bombs), keeping previously revoked tracking tokens revoked so historical links can never accidentally reactivate.
-
----
-
-### 9. Live SOC War Room: Single-Viewport Command Cockpit and Signal-Pure Aggregation
-
-Designed for SOC wallboards and conference-room projection during live exercises, PHISHGUARD includes a dedicated **1920×1080 single-viewport Live SOC War Room** that surfaces full-funnel drill telemetry without vertical scrolling:
-
-- **Tactical HUD cockpit layout**: Built with a 3-wing title header, HUD corner brackets, and isolated 1-second clocks decoupled from panel re-renders, topped by a 5-card KPI strip tracking delivery progress, open rate, click/QR rate, credential submit rate, and beacon callbacks.
-- **Full-funnel visual telemetry**:
-  - **Orbital Threat Reactor**: Computes a live 0–100 composite exposure risk index alongside risk tier and median time-to-click / time-to-submit;
-  - **6-Stage Kill-Chain Conduit**: Renders GPU-composited conversion bars across *Delivered → Opened → Clicked/QR → Downloaded → Submitted → Payload Executed*;
-  - **Monotone Spline Pulse Waveform**: Zero-dependency SVG area chart plotting smooth open, click, and submit activity curves;
-  - **Department Risk Leaderboard & GeoIP / Client Profile**: Ranks top exposed departments alongside offline `ip2region` geographic hotspots and OS/client donut breakdowns;
-  - **Live Masked Threat Feed**: Filterable by all/submit/click/open with projector privacy masking enabled by default (masking emails and IPs), subtle entry highlights, and an optional Web Audio dual-tone chime on new credential submissions;
-  - **Bottom Wave & Shield Dock**: Tracks active/pending/completed waves, next scheduled wave time, and live scanner-filtered, duplicate-blocked, and blocklist counters.
-- **120fps GPU compositing, hotkeys & SSE live push**: All HUD animations stay on GPU-composited properties (`scaleX` bars, zero-re-render DOM-ref `AnimatedNumber`, batched 6-pass Canvas particles, automatic background-tab pause for rAF/intervals/SSE); supports `F` (fullscreen), `P` (privacy mask toggle, default on), `M` (audio chime toggle), `Space` (pause/resume live motion), and `R` (manual refresh); driven by topic-scoped SSE invalidation with automatic polling fallback on disconnect.
-- **Heartbeat-flood-immune backend aggregation**: `GET /api/campaigns/{id}/war-room` executes per-stage high-signal queries across the 9 core event types (`email_sent`, `email_opened`, `link_clicked`, `qr_scanned`, `page_link_clicked`, `file_downloaded`, `form_submitted`, `flow_completed`, `payload_executed`) so high-frequency `page_heartbeat` / `input_*` telemetry can never crowd out conversion signals, excludes suspected scanners from first-submit metrics, and serves concurrent wallboards from a `singleflight` read cache.
-
----
-
-## Performance Architecture and Memory Governance
-
-To sustain multi-thousand-target drills, high-concurrency victim ingress, and 120fps live SOC wallboards inside a **single pure-Go binary with zero external dependencies**, PHISHGUARD enforces five full-stack performance and memory governance layers:
-
-- **SQLite Storage, TX Statement Cache & Lean RAM Budget**: Separated WAL reader pool (`max(4, min(8, NumCPU))`, 5-minute idle eviction, 16 MiB writer / 6 MiB reader page caches—keeping steady-state page cache RSS to **~40–64 MiB**), 512-entry global prepared statement cache plus **per-transaction `txState` statement caching** (compiling each batch SQL once), 7 additional hot-path composite indexes, single-pass CTE funnel queries, and 8 ms micro-batched async writes.
-- **Zero-Full-Heap GeoIP, Streaming Fonts & Soft Memory Limit**: Offline `ip2region` uses a **512 KiB VectorIndex + `file.ReadAt`** with pooled 64 KiB segment buffers (eliminating ~118 MiB heap pinning while supporting Windows-safe hot reload/removal); PDF fonts stream via `sfnt.ParseReaderAt`; EXE base cache enforces a `48 MiB` LRU byte cap; runtime sets `debug.SetMemoryLimit(512 MiB)` by default (respecting `GOMEMLIMIT` and configurable via `FISHTOOL_MEM_LIMIT`).
-- **Drill Plane & Victim Hot Paths**: Sharded low-contention Guard rate limiters, precompiled lock-free Flow expressions with session-hash and password-field caching, zero-copy ASCII script injection, pooled Gzip-4 HTML responses, ETag-before-disk asset serving, lock-free SiteHost vhost dispatch, and Aho-Corasick DFA scanner detection.
-- **Management API, Streaming Exports, SSE & Zero-Heap Precompressed SPA**: `singleflight` `ReadCache` with selective event invalidation; build-time concurrent `.br` (q11) + `.gz` (l9) precompression streamed directly from `embed.FS` `.rodata` via pooled 32 KiB buffers (`br > gzip > raw`, **0 MiB** Go heap overhead); O(1)-RAM paginated streaming CSV exports; 6-worker concurrent global search; and topic-indexed pre-framed SSE fan-out.
-- **120fps GPU Frontend & Slim Initial Bundle**: Vite 8 (Rolldown) chunk coalescing + lazy modals + decoupled login entry yield an **8-file initial preload (135.8 KB Brotli / 157.5 KB Gzip)** with zero `radix-*`, `cmdk`, `DataTable`, `CodeMirror`, or `xyflow` on first paint, and a **917.2 KB Brotli** total embedded bundle (**-22.4%** vs. prior Gzip); War Room runs GPU-composited with zero-re-render `AnimatedNumber` and pauses rAF/intervals/SSE while hidden; `useVirtualWindow` virtualizes large tables, org trees, roster diffs, and live feeds.
-
-| Layer | Key Optimization & Measured Result | Highlights / vs. Prior Baseline |
-| :--- | :--- | :--- |
-| **SQLite Storage & RAM** | `4–8` readers · `16/6 MiB` page cache · tx `stmtCache` | Steady-state page cache RSS **~40–64 MiB** (down from ~288–544 MiB); `GetPersonRiskProfile` **0.527 ms (56×)**, `GetCampaignFunnel` **2.93 ms (8.6×)** |
-| **GeoIP / Fonts / Process** | 512 KiB VectorIndex `ReadAt` · font `ReaderAt` · `GOMEMLIMIT=512MiB` | Eliminates ~118 MiB GeoIP + ~45 MiB font heap copies; 48 MiB EXE base cap |
-| **API, SSE & Search** | `WarRoomCold` **3.57 ms** / cache hit **39.6 ns** · `BrokerFanOut128` **5.38 µs** | 6-worker concurrent global search; O(1)-RAM streaming CSV exports |
-| **Embedded Assets** | 135 precompressed `.br`/`.gz` pairs streamed from `.rodata` | **917.2 KB Brotli** total (**-22.4%**); Go heap copy **4.73 MiB → 0 MiB** |
-| **Victim Ingress** | `GuardAllow` **20.5 ns** · `VhostDispatch` **48.7 ns** · `PixelOpen` **201 ns** | 8 ms batched async writer + ETag-before-disk + pooled Gzip-4 HTML |
-| **Reports & EXE Build** | `RenderPDF` **3.95 ms (24×)** · `RenderDOCX` **26.3 ms (30×)** · patch **45.3 µs** | `singleflight` cold compile dedup; per-target dynamic PDF/DOCX/ICS rendering |
-| **Frontend Bundle** | Initial preload: **8 files / 135.8 KB Brotli (157.5 KB Gzip)** | Zero `radix-*`/`cmdk`/`DataTable`/`CodeMirror`/`xyflow` on first load; build **~1.2 s** |
-| **Frontend 120fps UI** | GPU-composited War Room + zero-`setState` counters + hidden-tab pause | Site-wide `React.memo` `DataTable`; debounced editors + 2 MiB history cap + FNV-1a drafts |
-
----
-
-## Security Baseline and Engineering Trade-offs
-
-| Dimension | Implementation & Rationale |
+| Layer | Key Mechanisms |
 | :--- | :--- |
-| **Management plane hardening & legal notices** | Random admin path (`/manage-<random>`), single admin account (initial credentials printed once at startup), mandatory sign-in authorization checkbox with built-in bilingual *Disclaimer & Terms / Data & Privacy / AGPL-3.0* modal (accessible from Login, sidebar footer, and System Settings), dual IP + account login rate limits, CSP (inline script hash allowlist), `X-Frame-Options`, native TLS (auto-enabling `Secure` cookies and HSTS) |
-| **Outbound SSRF defense (`safeweb`)** | Webhooks, reverse proxies, and alert notifications share one dial-time validator: re-resolves DNS on dial and connects directly to the verified IP, blocking DNS rebinding as well as loopback, private ranges, `0.0.0.0/8`, CGNAT/cloud metadata `100.64.0.0/10`, `240.0.0.0/4`, NAT64, and IPv4-mapped IPv6 addresses (LLM endpoints and Payload Builder connectivity probes allow local/intranet targets by default for lab drills and can each be restricted to public-only in System Settings) |
-| **Secrets & master key** | SMTP passwords, LLM API keys, DKIM private keys, webhook secrets, and Cloudflare Named Tunnel Connector Tokens are sealed at rest with local `master.key` (AES-256-GCM); offline `fishtool rotate-master-key` atomically rotates and re-verifies all secrets |
-| **Reverse proxy trust boundary** | Forwarded headers are untrusted by default; `X-Forwarded-For` is honored only for CIDRs explicitly declared via `-trusted-proxies` or System Settings |
-| **Time & timezone model** | All persisted timestamps and scheduler `run_at` values are **UTC epoch milliseconds** (immune to DST and cross-timezone skew); UI display, schedule pickers, SMTP pool `daily_cap` midnight resets, calendar buckets, and report filenames default to **UTC+8 (`Asia/Shanghai`)** (configurable via `timezone` in `data/config.toml`) |
-| **Versioned SQLite migrations & stamp guard** | Canonical `schema.sql` baseline + versioned incremental migrations (`schema_migrations` v1 → v11) + `schema_stamp` integrity check, enabling automatic in-place upgrades from `v2.12.0+` verified by `TestBaselineSchemaMatchesFullMigrationPath` |
-| **Privacy redaction, retention & 4-channel alerts** | New campaigns default to `redact_passwords=0` and `auto_cleanup=false` (never silently deleting drill data; background tasks perform only non-destructive `PRAGMA optimize` / `incremental_vacuum` and expired session cleanup); optional server-side password redaction, CSV formula-injection sanitization, online DB snapshots, and **Feishu / WeCom / DingTalk / Generic Webhook** alerts |
+| **SQLite & migrations** | Separated WAL reader pool (`max(4, min(8, NumCPU))`, `16/6 MiB` page cache, ~40–64 MiB steady-state RSS), 512 global + per-tx `stmtCache`, versioned migrations `v1–v14` + `schema_stamp` guard, 8 ms micro-batched async writer |
+| **Zero-heap I/O & memory cap** | Offline `ip2region` via 512 KiB VectorIndex + `file.ReadAt` (eliminating ~118 MiB heap pinning); streaming `sfnt.ParseReaderAt` fonts; 48 MiB LRU EXE base cap; default `GOMEMLIMIT=512MiB` (`FISHTOOL_MEM_LIMIT`) |
+| **Ingress & management hot paths** | Sharded rate limiters, Aho-Corasick DFA scanner detection, positive+negative token cache, pooled Gzip-4 HTML, ETag-before-disk assets, `singleflight` War Room/Dashboard read cache, O(1)-RAM streaming CSV exports |
+| **Zero-heap precompressed SPA** | Vite 8 (Rolldown) chunking with build-time `.br`/`.gz` precompression streamed directly from `embed.FS` `.rodata` (0 MiB heap copy); GPU-composited War Room with hidden-tab pause & virtual scrolling |
+
+---
+
+## Security Baseline
+
+| Dimension | Implementation |
+| :--- | :--- |
+| **Management hardening & compliance** | Random `/manage-<random>` path, one-time initial credentials printed to stderr only, mandatory login authorization checkbox & built-in bilingual legal modals, dual IP + account login rate limits, strict CSP (SHA-256 script hashes), `X-Frame-Options`, native TLS (auto `Secure` cookies & HSTS) |
+| **In-site session & CSRF** | Zero inline tokens in HTML; Cookie mode enforces `HttpOnly; SameSite=Lax` + `Sec-Fetch-Site`/`Origin`/`Referer` same-origin checks and strict isolation from URL mode |
+| **Outbound SSRF defense (`safeweb`)** | Shared dial-time DNS re-resolution validator across webhooks, reverse proxies, and alerts—blocking DNS rebinding, loopback, private ranges, cloud metadata, CGNAT, NAT64, and IPv4-mapped IPv6 (LLM & payload connectivity probes allow intranet labs by default and can be toggled to public-only) |
+| **Secrets & master key** | SMTP passwords, LLM keys, DKIM private keys, webhook secrets, and Cloudflare Named Tunnel tokens encrypted at rest via `master.key` (AES-256-GCM); offline `fishtool rotate-master-key` rotates and re-verifies all secrets atomically |
+| **Proxy trust & time model** | Forwarded headers untrusted by default (`X-Forwarded-For` honored only for explicit `-trusted-proxies` / System Settings CIDRs); all stored timestamps and schedules are UTC epoch milliseconds; UI and daily quota resets default to `Asia/Shanghai` (`timezone` in `data/config.toml`) |
+| **Retention & auditing** | Auto-cleanup and password redaction default to off; CSV exports escape formula-injection prefixes; field-level audit logs capture site and drill configuration changes |
 
 ---
 
@@ -478,19 +335,24 @@ fishtool [-addr 0.0.0.0:8080] [-data-dir data] [-db-path ""] [-dev]
          [-log-level info] [-trusted-proxies ""] [-tls-cert ""] [-tls-key ""] [-version]
 fishtool version
 fishtool rotate-master-key --data-dir <data-dir>
+
+# Signed offline .pgupdate packaging & verification tool
+go run ./cmd/packupdate -gen-key
+go run ./cmd/packupdate -binary <fishtool-binary> -priv-key <private-key> -out fishtool.pgupdate
+go run ./cmd/packupdate -verify fishtool.pgupdate -pub-key <public-key>
 ```
 
-| Flag | Default | Description |
+| Flag / Env Var | Default | Description |
 | :--- | :--- | :--- |
 | `-addr` | `0.0.0.0:8080` | Management plane listen address |
-| `-data-dir` | `data` | Runtime data directory (DB, `master.key`, attachments, evidence, archives, certs, daily rotating logs) |
-| `-db-path` | `<data-dir>/fishtool.db` | Custom SQLite database file path |
-| `-dev` | `false` | Development mode (disables embedded frontend serving) |
+| `-data-dir` | `data` | Runtime data directory (DB, `master.key`, attachments, evidence, archives, certs, GeoIP, rotating logs) |
+| `-db-path` | `<data-dir>/fishtool.db` | Custom SQLite file path |
+| `-dev` | `false` | Development mode (disables embedded frontend) |
 | `-log-level` | `info` | Log level: `debug` / `info` / `warn` / `error` |
-| `-trusted-proxies` | empty | Trusted reverse proxy IP/CIDR list (also hot-updatable in System Settings, which takes precedence) |
-| `-tls-cert` / `-tls-key` | empty | Native TLS certificate and private key for the management plane (must be provided as a pair) |
+| `-trusted-proxies` | empty | Trusted reverse proxy IP/CIDR list (System Settings takes precedence when set) |
+| `-tls-cert` / `-tls-key` | empty | Management plane native TLS certificate and private key (must be paired) |
 | `-version` / `version` | `false` | Print version, commit, build time, and platform info, then exit |
-| `FISHTOOL_MEM_LIMIT` (env) | `512MiB` | Go runtime soft memory limit (respects `GOMEMLIMIT`; accepts `512MiB`, `1GiB`, or `off`) |
+| `FISHTOOL_MEM_LIMIT` | `512MiB` | Go runtime soft memory limit (respects `GOMEMLIMIT`; accepts `512MiB`, `1GiB`, or `off`) |
 
 ### Nginx Reverse Proxy Reference
 
@@ -503,26 +365,26 @@ location / {
 }
 ```
 
-### Admin Password Maintenance & Backups
+### Password Maintenance, Backups, and Upgrades
 
-- **Online password change**: After signing in, click **Change Password** at the bottom of the sidebar (`POST /api/auth/change-password`). Issues a fresh session and revokes all other browser sessions; MCP intentionally does not expose password changes.
-- **Offline / emergency password reset**: Zero-dependency Python 3 script (requires stopping the service by default and automatically backs up the DB):
+- **Online password change**: Sidebar footer → **Change Password** (`POST /api/auth/change-password`), revoking all other sessions; intentionally omitted from MCP.
+- **Offline emergency reset**: Zero-dependency Python 3 script (requires stopping the server by default and auto-backs up SQLite):
   ```bash
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --confirm-stopped
   # Online mode (existing cached sessions may remain valid for up to 30 seconds):
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **Backup & upgrade**: The `data/` directory holds `fishtool.db`, `master.key`, `config.toml`, `attachments/`, `evidence/`, `archives/`, `site_assets/`, `certs/`, `geoip/`, and `tools/`. Online consistent snapshots can be downloaded via **Settings → Runtime Overview** (`POST /api/settings/db/backup`); PHISHGUARD supports automatic versioned incremental migrations (v1 → v11) from `v2.12.0+`—always back up the entire directory before upgrading, see [docs/backup-restore.md](docs/backup-restore.md).
+- **Backups & upgrades**: `data/` contains `fishtool.db`, `master.key`, `config.toml`, `attachments/`, `evidence/`, `archives/`, `site_assets/`, `certs/`, `geoip/`, and `tools/`. Download consistent snapshots under **Settings → Runtime Overview** or apply signed `.pgupdate` packages under **Settings → System Update**; supports automatic `v1 → v14` incremental migrations from `v2.12.0+` (see [docs/backup-restore.md](docs/backup-restore.md)).
 
 ---
 
-## Tech Stack, Directory Layout, and Testing
+## Tech Stack, Project Layout, and Testing
 
 | Layer | Core Technologies |
 | :--- | :--- |
 | **Backend** | Go 1.25 · Standard library `net/http` · Pure-Go SQLite (`modernc.org/sqlite`) |
 | **Frontend (`frontend`)** | React 19 · TypeScript 6 · Vite 8 (Rolldown) · Tailwind CSS 4 · TanStack Query / Table · Radix UI · React Router 7 · React Flow · CodeMirror 6 · Zero-dependency SVG charts |
-| **Packaging & Versioning** | `go:embed` single binary · Multi-stage Dockerfile · Root `VERSION` single source of truth (`deploy/scripts/sync-version.mjs`) |
+| **Packaging & Contracts** | `go:embed` single binary · Root `VERSION` single source of truth · `cmd/genapitypes` Go-to-TypeScript contract generator |
 
 ```text
 ├── VERSION                    # Single source of truth for monorepo version
@@ -531,34 +393,34 @@ location / {
 ├── backend/
 │   ├── cmd/fishtool/          # Server CLI (including version / rotate-master-key)
 │   ├── cmd/genapitypes/       # Go wire types → TypeScript contract generator
+│   ├── cmd/packupdate/        # Ed25519-signed .pgupdate packager & verifier
 │   ├── internal/
 │   │   ├── api/               # Admin router, middleware, DTOs & resource handlers
-│   │   ├── mcp/               # Built-in MCP: JSON-RPC + 19 groups / 243 tools (compact mode, Resources/Prompts)
-│   │   ├── service/           # campaign / mailer / sitehost / flow / beacon /
-│   │   │                      #   exebuild / exetools / notification / events / llm
-│   │   ├── store/             # SQLite persistence (WAL reader pool + tx stmtCache + migrations v1–v11)
+│   │   ├── mcp/               # Built-in MCP (JSON-RPC, 19 groups / 240+ tools, compact discovery)
+│   │   ├── service/           # campaign / mailer / sitehost / flow (incl. embedded runtime.js) /
+│   │   │                      #   beacon / exebuild / exetools / notification / events / llm
+│   │   ├── store/             # SQLite layer (WAL reader pool + tx stmtCache + migrations v1–v14)
+│   │   ├── updater/           # Signed offline update verification, backup & atomic swap
 │   │   ├── domain/            # Domain models and state invariants
-│   │   ├── redact/ csvutil/   # Server-side password redaction & CSV formula sanitization
-│   │   ├── frontend/          # go:embed precompressed (.br/.gz) zero-heap frontend serving
-│   │   └── config/ crypto/ auth/ geoip/ report/ version/
-│   └── pkg/                   # i18n, validator, safeweb, apperr, qrcode…
-├── frontend/src/              # Embedded console (modules, design system, API contracts, i18n)
-├── skills/                    # AI client Agent Skills (phishguard-mcp-ops)
-├── deploy/                    # Dockerfile, compose, build/test/version-sync/password scripts
-├── docs/                      # Operations, scheduling, MCP, API & architecture docs
-└── dist/                      # Local build & distribution artifacts (gitignored)
+│   │   ├── frontend/          # go:embed precompressed (.br/.gz) zero-heap SPA serving
+│   │   └── astcheck/ auth/ config/ crypto/ csvutil/ geoip/ guard/ redact/ report/ secret/ version/
+│   └── pkg/                   # i18n, validator, safeweb, apperr, proxytrust, qrcode…
+├── frontend/src/              # Embedded console (modules, design system, generated contracts, i18n, Vitest)
+├── skills/                    # AI client Agent Skill (phishguard-mcp-ops)
+├── deploy/                    # Dockerfile, compose, build/test/password/version-sync scripts
+└── docs/                      # Operations, scheduling, MCP, API & architecture docs
 ```
 
 ### Running Tests
 
 ```bash
-# Full backend test suite (version lockstep, routes, contract freshness, scheduler/guard/sandbox/archive)
-cd backend && go test ./...
+# Full backend tests & static checks (version lockstep, routes, contract freshness, AST guards, scheduler/session/sandbox/archive)
+cd backend && go test ./... && go vet ./...
 
-# Frontend full guard suite (typecheck + ESLint + dead-exports + Vitest + production build)
+# Frontend full guard suite (typecheck + ESLint + dead-exports + Vitest incl. flow/runtime.js tests + build)
 cd frontend && npm run typecheck && npm run lint && npm run check:dead-exports && npm test && npm run build
 
-# Convenience scripts (Bash / PowerShell)
+# Convenience scripts
 bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 # Windows PowerShell: .\deploy\scripts\test.ps1 and .\deploy\scripts\test-frontend.ps1
 ```
@@ -573,9 +435,9 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | :--- | :--- |
 | [docs/README.md](docs/README.md) | Documentation index and recommended LLM reading order |
 | [docs/scheduling.md](docs/scheduling.md) | Delivery & scheduling semantics (waves, anti-duplicate locks, pause/resume, reschedule isolation, crash recovery) |
-| [docs/mcp.md](docs/mcp.md) | MCP endpoint, token scopes, call statistics, tool groups (19 groups / 243 tools), and error contracts |
+| [docs/mcp.md](docs/mcp.md) | MCP endpoint, token scopes, call statistics, tool groups, and error contracts |
 | [docs/agent-setup.md](docs/agent-setup.md) | Executable playbook for AI agents bootstrapping an instance from scratch |
-| [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) | Standardized Agent Skill (7-step drill SOP and template/site/SMTP/MCP guardrails) |
+| [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) | Standardized Agent Skill (7-step drill SOP and guardrails) |
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API conventions (RFC 9457 problem details, idempotency keys, optimistic locking) |
 | [docs/backup-restore.md](docs/backup-restore.md) | Backup, restore, migration, and cold-archive bundle specification |
 | [docs/architecture-i18n-and-time.md](docs/architecture-i18n-and-time.md) | Architecture conventions, bilingual i18n, default UTC+8 time model, and contract generation |

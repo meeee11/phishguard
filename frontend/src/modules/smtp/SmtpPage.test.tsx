@@ -21,11 +21,11 @@ const ACCT: SMTPAccountResponse = {
   from_address: 'security@corp.local', tls_mode: 'starttls', mode: 'relay', ehlo_name: '', status: 'active', is_default: true,
   last_test_at: 1700000000000, last_test_ok: true, dkim_enabled: true, dkim_domain: 'corp.local', dkim_selector: 'drill2026', dkim_key_set: true,
   dkim_dns_record: 'v=DKIM1; k=ed25519; p=AAAA1111', custom_headers: { 'X-PHISH-DRILL': 'old-token' }, warmup_enabled: false,
-  warmup_start_cap: 0, warmup_daily_step: 0, warmup_started_at: null, effective_daily_cap: 0, sent_count: 42, failed_count: 0, created_at: 1700000000000, updated_at: 1700000000000,
+  warmup_start_cap: 0, warmup_daily_step: 0, warmup_started_at: null, min_interval_sec: 0, daily_cap: 0, hourly_cap: 0, effective_daily_cap: 0, sent_count: 42, failed_count: 0, created_at: 1700000000000, updated_at: 1700000000000,
 };
 const POOL: SmtpPool = {
   id: 'pool-1', name: 'Primary Pool', strategy: 'round_robin', notes: '', routes: [], created_at: 1700000000000, updated_at: 1700000000000,
-  members: [{ smtp_account_id: 'acc-1', priority: 1, weight: 1, daily_cap: 100, account_name: 'Corporate Relay' }],
+  members: [{ smtp_account_id: 'acc-1', priority: 1, weight: 1, daily_cap: 100, hourly_cap: 0, min_interval_sec: 0, account_name: 'Corporate Relay' }],
 };
 
 describe('SmtpPage', () => {
@@ -55,8 +55,11 @@ describe('SmtpPage', () => {
     await user.click(screen.getByText('关闭'));
     await user.click(screen.getByRole('button', { name: '编辑' }));
     expect(await screen.findByTestId('dkim-dns-txt-value')).toHaveTextContent('v=DKIM1; k=ed25519; p=AAAA1111');
+    expect(screen.getByText('发信频控与单号上限')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(updateSmtpAccount).toHaveBeenCalledWith('acc-1', expect.objectContaining({ dkim_enabled: true })));
+    await waitFor(() => expect(updateSmtpAccount).toHaveBeenCalledWith('acc-1', expect.objectContaining({
+      dkim_enabled: true, min_interval_sec: 0, daily_cap: 0, hourly_cap: 0,
+    })));
   });
 
   it('creates an SMTP pool and runs pool batch test after recipient prompt', async () => {
@@ -66,8 +69,13 @@ describe('SmtpPage', () => {
     await user.click(screen.getByRole('button', { name: '新建发送池' }));
     await user.type(await screen.findByPlaceholderText('主发信轮询池'), 'Drill Pool');
     await user.click(screen.getByRole('button', { name: '添加成员' }));
+    expect(screen.getByText('发件池并发预估')).toBeInTheDocument();
+    expect(screen.getByText(/绝不跨账号代发/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(createSmtpPool).toHaveBeenCalledWith(expect.objectContaining({ name: 'Drill Pool' })));
+    await waitFor(() => expect(createSmtpPool).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Drill Pool',
+      members: [expect.objectContaining({ smtp_account_id: 'acc-1', daily_cap: 0, hourly_cap: 0, min_interval_sec: 0 })],
+    })));
     await user.click((await screen.findAllByRole('button', { name: '批量测试成员' }))[0]!);
     expect(testSmtpPool).not.toHaveBeenCalled();
     await user.type(await screen.findByPlaceholderText('ops@example.com'), 'probe@corp.local');

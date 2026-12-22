@@ -44,7 +44,7 @@ type rawScenarioPage struct {
 	HTMLBase       string                   `json:"html_base"`
 	ConfigJSON     string                   `json:"config_json"`
 	TrackBehaviors string                   `json:"track_behaviors,omitempty"`
-	RequireToken   int                      `json:"require_token"`
+	RequireToken   *int                     `json:"require_token,omitempty"`
 	SortOrder      int                      `json:"sort_order"`
 	Pos            domainflow.CanvasNodePos `json:"pos"`
 	Transitions    []rawScenarioTransition  `json:"transitions"`
@@ -271,10 +271,18 @@ func (lk loadedKit) materialize(locale string, resolveAccent bool) domainkit.Dri
 				trans[j] = snap
 			}
 			layout[strings.TrimPrefix(pg.Path, "/")] = pg.Pos
+			var reqTokPtr *int
+			if pg.RequireToken != nil {
+				v := *pg.RequireToken
+				reqTokPtr = &v
+			} else {
+				v := 1
+				reqTokPtr = &v
+			}
 			pages[i] = domainkit.ScenarioPageSnapshot{
 				Path: pg.Path, Title: pg.Title.pick(isEN), PageType: pg.PageType,
 				HTMLContent: maybeAccent(pickStr(isEN, ls.pagesZH[pg.HTMLBase], ls.pagesEN[pg.HTMLBase]), accent, resolveAccent),
-				ConfigJSON:  pg.ConfigJSON, TrackBehaviors: pg.TrackBehaviors, RequireToken: pg.RequireToken, SortOrder: pg.SortOrder, Transitions: trans,
+				ConfigJSON:  pg.ConfigJSON, TrackBehaviors: pg.TrackBehaviors, RequireToken: reqTokPtr, SortOrder: pg.SortOrder, Transitions: trans,
 			}
 		}
 		out.Scenario = &domainkit.ScenarioSnapshot{

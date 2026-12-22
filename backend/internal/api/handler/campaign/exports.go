@@ -10,16 +10,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/doctime"
+	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/geoip"
 	"fishtool/internal/store"
+	"fishtool/internal/store/sqlite"
 	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 )
@@ -37,35 +38,62 @@ func (h *Handler) SendLogs(w http.ResponseWriter, r *http.Request) {
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "campaign.send_logs_failed")
 }
 
-func streamPagedCSV[T any](w http.ResponseWriter, r *http.Request, filename, errLabel string, headers []string, fetch func(int) ([]T, int, error), emit func(T, func(...string)), truncRow func(error) []string) {
+func (h *Handler) streamPagedCSV(w http.ResponseWriter, r *http.Request, filename, errLabel string, headers []string, run func(snapCtx context.Context, write func(...string)) (int, error), truncRow func() []string, onSuccess func(count int)) {
 	withExport(w, r, func() {
+		var (
+			exported  int
+			exportErr error
+		)
 		response.ExportCSV(w, filename, headers, func(write func(...string)) error {
-			if err := shared.ForEachPage(fetch, func(batch []T) error {
-				for _, item := range batch {
-					emit(item, write)
+			var emitted bool
+			wrappedWrite := func(fields ...string) {
+				emitted = true
+				write(fields...)
+			}
+			exportErr = shared.RunInReadSnapshot(r.Context(), h.store, func(snapCtx context.Context) error {
+				var err error
+				exported, err = run(snapCtx, wrappedWrite)
+				return err
+			})
+			if exportErr != nil {
+				if emitted && truncRow != nil {
+					write(truncRow()...)
 				}
-				return nil
-			}); err != nil {
-				write(truncRow(err)...)
-				return fmt.Errorf("%s export truncated at page fetch: %w", errLabel, err)
+				return fmt.Errorf("%s export truncated at page fetch: %w", errLabel, exportErr)
 			}
 			return nil
 		})
+		if exportErr == nil && onSuccess != nil {
+			onSuccess(exported)
+		}
 	})
 }
 
 func (h *Handler) ExportSendLogs(w http.ResponseWriter, r *http.Request) {
-	cid, ctx := r.PathValue("id"), r.Context()
+	cid, ctx, q := r.PathValue("id"), r.Context(), r.URL.Query()
+	search, status := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("status"))
 	headers := translateCols(ctx, "export.col_time", "export.col_email", "export.col_action", "export.col_status", "export.col_message", "export.col_click_token_hash")
-	streamPagedCSV(w, r, fmt.Sprintf("send_logs_%s.csv", time.Now().Format("20060102_150405")), "send-logs", headers,
-		func(p int) ([]store.CampaignSendLog, int, error) {
-			return h.store.ListSendLogs(ctx, cid, p, shared.ExportPageSize)
+	h.streamPagedCSV(w, r, fmt.Sprintf("send_logs_%s.csv", util.Now().Format("20060102_150405")), "send-logs", headers,
+		func(snapCtx context.Context, write func(...string)) (int, error) {
+			count := 0
+			err := shared.ForEachPage(
+				func(p int) ([]store.CampaignSendLog, int, error) {
+					return h.store.ListSendLogsFiltered(snapCtx, cid, search, status, p, shared.ExportPageSize)
+				},
+				func(batch []store.CampaignSendLog) error {
+					for _, l := range batch {
+						write(response.CSVTime(l.CreatedAt), l.Email, l.Action, l.Status, l.Message, l.ClickTokenHash)
+						count++
+					}
+					return nil
+				})
+			return count, err
 		},
-		func(l store.CampaignSendLog, write func(...string)) {
-			write(response.CSVTime(l.CreatedAt), l.Email, l.Action, l.Status, l.Message, l.ClickTokenHash)
+		func() []string {
+			return []string{util.Now().Format("2006-01-02 15:04:05"), "", "", "", i18n.T(ctx, "export.truncated"), ""}
 		},
-		func(err error) []string {
-			return []string{time.Now().Format("2006-01-02 15:04:05"), "", "", "", i18n.T(ctx, "export.truncated"), err.Error()}
+		func(count int) {
+			h.auditLog(r, "campaign_send_logs_exported", cid, fmt.Sprintf(`{"count":%d,"q":%q,"status":%q}`, count, search, status))
 		},
 	)
 }
@@ -73,37 +101,76 @@ func (h *Handler) ExportSendLogs(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ExportStats(w http.ResponseWriter, r *http.Request) {
 	withExport(w, r, func() {
 		cid, ctx := r.PathValue("id"), r.Context()
-		list, _, err := h.store.GetCampaignStats(ctx, cid, "", "", 0, 0)
-		if failInt(w, r, "stats export failed", err) {
-			return
-		}
-		first, subLines := [4]map[string]string{{}, {}, {}, {}}, map[string][]string{}
+		var (
+			list     []store.TargetStats
+			first    = [4]map[string]string{{}, {}, {}, {}}
+			subLines = map[string][]string{}
+		)
 		setMin := func(idx int, tid, at string) {
+			if at == "" {
+				return
+			}
 			if old, ok := first[idx][tid]; !ok || at < old {
 				first[idx][tid] = at
 			}
 		}
-		if failInt(w, r, "submissions export failed", shared.ForEachPage(
-			func(p int) ([]store.CampaignEvent, int, error) {
-				return h.store.ListCampaignEvents(ctx, cid, p, shared.ExportPageSize)
-			},
-			func(events []store.CampaignEvent) error {
-				for _, e := range events {
-					if e.TargetID == "" || e.ScannerSuspected != 0 {
-						continue
-					}
-					at := response.CSVTime(e.CreatedAt)
-					if idx, ok := exportStatStage[e.EventType]; ok {
-						setMin(idx, e.TargetID, at)
-						if e.EventType == string(domaintracking.EventFileDownloaded) {
-							setMin(3, e.TargetID, at)
-						}
-					} else if e.EventType == string(domaintracking.EventFormSubmitted) {
-						subLines[e.TargetID] = append(subLines[e.TargetID], at+" "+formatSortedKV(domaintracking.FormFieldsFromMetadata(e.MetadataJSON)))
-					}
+		err := shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
+			var err error
+			list, _, err = h.store.GetCampaignStats(snapCtx, cid, "", "", 0, 0)
+			if err != nil {
+				return fmt.Errorf("stats: %w", err)
+			}
+			if fast, ok := h.store.(interface {
+				GetCampaignTargetFirstTouchTimes(context.Context, string) (map[string]sqlite.TargetFirstTouchTimes, error)
+			}); ok {
+				ftMap, ferr := fast.GetCampaignTargetFirstTouchTimes(snapCtx, cid)
+				if ferr != nil {
+					return fmt.Errorf("first touch times: %w", ferr)
 				}
-				return nil
-			})) {
+				for tid, ft := range ftMap {
+					setMin(0, tid, response.CSVTime(ft.OpenedAt))
+					setMin(1, tid, response.CSVTime(ft.ClickedAt))
+					setMin(2, tid, response.CSVTime(ft.InteractedAt))
+					setMin(3, tid, response.CSVTime(ft.DownloadedAt))
+				}
+				return shared.ForEachPage(
+					func(p int) ([]store.CampaignEvent, int, error) {
+						return h.store.ListCampaignEventsByType(snapCtx, cid, string(domaintracking.EventFormSubmitted), p, shared.ExportPageSize)
+					},
+					func(events []store.CampaignEvent) error {
+						for _, e := range events {
+							if e.TargetID == "" || e.ScannerSuspected != 0 {
+								continue
+							}
+							at := response.CSVTime(e.CreatedAt)
+							subLines[e.TargetID] = append(subLines[e.TargetID], at+" "+formatSortedKV(domaintracking.FormFieldsFromMetadata(e.MetadataJSON)))
+						}
+						return nil
+					})
+			}
+			return shared.ForEachPage(
+				func(p int) ([]store.CampaignEvent, int, error) {
+					return h.store.ListCampaignEvents(snapCtx, cid, p, shared.ExportPageSize)
+				},
+				func(events []store.CampaignEvent) error {
+					for _, e := range events {
+						if e.TargetID == "" || e.ScannerSuspected != 0 {
+							continue
+						}
+						at := response.CSVTime(e.CreatedAt)
+						if idx, ok := exportStatStage[e.EventType]; ok {
+							setMin(idx, e.TargetID, at)
+							if e.EventType == string(domaintracking.EventFileDownloaded) {
+								setMin(3, e.TargetID, at)
+							}
+						} else if e.EventType == string(domaintracking.EventFormSubmitted) {
+							subLines[e.TargetID] = append(subLines[e.TargetID], at+" "+formatSortedKV(domaintracking.FormFieldsFromMetadata(e.MetadataJSON)))
+						}
+					}
+					return nil
+				})
+		})
+		if failInt(w, r, "stats export failed", err) {
 			return
 		}
 		for _, lines := range subLines {
@@ -118,6 +185,7 @@ func (h *Handler) ExportStats(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		})
+		h.auditLog(r, "campaign_stats_exported", cid, fmt.Sprintf(`{"count":%d}`, len(list)))
 	})
 }
 
@@ -151,30 +219,53 @@ func eventPage(e store.CampaignEvent) string {
 }
 
 func (h *Handler) exportEvents(w http.ResponseWriter, r *http.Request, cid, tid string) {
-	ctx, ts := r.Context(), time.Now().Format("20060102_150405")
-	idents, _ := h.store.ListTargetIdentities(ctx, cid)
-	filename, errLabel := fmt.Sprintf("campaign_events_%s.csv", ts), "events"
-	fetch := func(p int) ([]store.CampaignEvent, int, error) {
-		return h.store.ListCampaignEvents(ctx, cid, p, shared.ExportPageSize)
+	ctx, ts := r.Context(), util.Now().Format("20060102_150405")
+	idents, err := h.store.ListTargetIdentities(ctx, cid)
+	if failInt(w, r, "list target identities failed", err) {
+		return
 	}
+	filename, errLabel := fmt.Sprintf("campaign_events_%s.csv", ts), "events"
 	if tid != "" {
 		id := idents[tid]
 		safe := strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(cmp.Or(id.DisplayName, id.Email, tid))
 		filename, errLabel = fmt.Sprintf("target_events_%s_%s.csv", safe, ts), "target events"
-		fetch = func(p int) ([]store.CampaignEvent, int, error) {
-			return h.store.ListTargetEvents(ctx, cid, tid, p, shared.ExportPageSize)
-		}
 	}
-	headers := translateCols(ctx, "export.col_time", "export.col_event", "export.col_name", "export.col_email", "export.col_company", "export.col_department", "export.col_ip", "export.col_user_agent", "export.col_page", "export.col_detail")
-	streamPagedCSV(w, r, filename, errLabel, headers, fetch,
-		func(e store.CampaignEvent, write func(...string)) {
-			id, k := idents[tern(tid != "", tid, e.TargetID)], "export.event_"+e.EventType
-			lbl := i18n.T(ctx, k)
-			det := tern(e.EventType == string(domaintracking.EventFormSubmitted), domaintracking.FormFieldsFromMetadata(e.MetadataJSON), domaintracking.MetadataWithoutHeaders(e.MetadataJSON))
-			write(response.CSVTime(e.CreatedAt), tern(lbl != k, lbl, e.EventType), id.DisplayName, id.Email, id.Company, id.Department, e.IP, e.UserAgent, eventPage(e), formatSortedKV(det))
+	yesStr, noStr := i18n.T(ctx, "export.yes"), i18n.T(ctx, "export.no")
+	var uaFilters []string
+	if ua := strings.TrimSpace(r.URL.Query().Get("ua_filter")); ua != "" {
+		uaFilters = strings.Split(ua, ",")
+	}
+	headers := translateCols(ctx, "export.col_time", "export.col_event", "export.col_scanner_suspected", "export.col_name", "export.col_email", "export.col_company", "export.col_department", "export.col_ip", "export.col_user_agent", "export.col_page", "export.col_detail")
+	h.streamPagedCSV(w, r, filename, errLabel, headers,
+		func(snapCtx context.Context, write func(...string)) (int, error) {
+			count := 0
+			err := shared.ForEachPage(
+				func(p int) ([]store.CampaignEvent, int, error) {
+					if tid != "" {
+						if len(uaFilters) > 0 {
+							return h.store.ListTargetEventsFiltered(snapCtx, cid, tid, p, shared.ExportPageSize, uaFilters)
+						}
+						return h.store.ListTargetEvents(snapCtx, cid, tid, p, shared.ExportPageSize)
+					}
+					return h.store.ListCampaignEvents(snapCtx, cid, p, shared.ExportPageSize)
+				},
+				func(batch []store.CampaignEvent) error {
+					for _, e := range batch {
+						id, k := idents[tern(tid != "", tid, e.TargetID)], "export.event_"+e.EventType
+						lbl := i18n.T(ctx, k)
+						det := tern(e.EventType == string(domaintracking.EventFormSubmitted), domaintracking.FormFieldsFromMetadata(e.MetadataJSON), domaintracking.MetadataWithoutHeaders(e.MetadataJSON))
+						write(response.CSVTime(e.CreatedAt), tern(lbl != k, lbl, e.EventType), tern(e.ScannerSuspected != 0, yesStr, noStr), id.DisplayName, id.Email, id.Company, id.Department, e.IP, e.UserAgent, eventPage(e), formatSortedKV(det))
+						count++
+					}
+					return nil
+				})
+			return count, err
 		},
-		func(err error) []string {
-			return []string{time.Now().Format("2006-01-02 15:04:05"), i18n.T(ctx, "export.truncated"), "", "", "", "", "", "", "", err.Error()}
+		func() []string {
+			return []string{util.Now().Format("2006-01-02 15:04:05"), i18n.T(ctx, "export.truncated"), "", "", "", "", "", "", "", "", ""}
+		},
+		func(count int) {
+			h.auditLog(r, "campaign_events_exported", cid, fmt.Sprintf(`{"count":%d,"target_id":%q}`, count, tid))
 		},
 	)
 }
@@ -216,23 +307,57 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 	}
 	byID, byPath := map[string]pageMeta{}, map[string]pageMeta{}
 	if camp, err := h.store.GetCampaign(ctx, cid); err == nil && camp.SiteServiceID != "" {
-		if site, err := h.store.GetSiteService(ctx, camp.SiteServiceID); err == nil && site.ScenarioID != "" {
-			var pages []store.ScenarioPage
-			if fast, ok := h.store.(interface {
-				ListScenarioPagesMeta(context.Context, string) ([]store.ScenarioPage, int, error)
-			}); ok {
-				pages, _, _ = fast.ListScenarioPagesMeta(ctx, site.ScenarioID)
-			} else {
-				pages, _, _ = h.store.ListScenarioPages(ctx, site.ScenarioID)
+		if site, err := h.store.GetSiteService(ctx, camp.SiteServiceID); err == nil {
+			type scenarioRef struct {
+				id     string
+				prefix string
 			}
-			for idx, p := range pages {
-				norm := normalizeFormPagePath(p.Path)
-				m := pageMeta{norm, strings.TrimSpace(p.Title), idx}
-				if p.ID != "" {
-					byID[p.ID] = m
+			var refs []scenarioRef
+			if site.ScenarioID != "" {
+				refs = append(refs, scenarioRef{id: site.ScenarioID})
+			}
+			for _, m := range site.Config.Mounts {
+				if m.Kind == domainsite.MountKindScenario && m.ScenarioID != "" {
+					refs = append(refs, scenarioRef{id: m.ScenarioID, prefix: strings.TrimRight(normalizeFormPagePath(m.PathPrefix), "/")})
 				}
-				if norm != "" {
-					byPath[norm] = m
+			}
+			orderIdx := 0
+			for _, ref := range refs {
+				var pages []store.ScenarioPage
+				if fast, ok := h.store.(interface {
+					ListScenarioPagesMeta(context.Context, string) ([]store.ScenarioPage, int, error)
+				}); ok {
+					pages, _, _ = fast.ListScenarioPagesMeta(ctx, ref.id)
+				} else {
+					pages, _, _ = h.store.ListScenarioPages(ctx, ref.id)
+				}
+				for _, p := range pages {
+					norm := normalizeFormPagePath(p.Path)
+					fullPath := norm
+					if ref.prefix != "" && ref.prefix != "/" {
+						if norm == "" || norm == "/" {
+							fullPath = ref.prefix
+						} else {
+							fullPath = ref.prefix + norm
+						}
+					}
+					m := pageMeta{fullPath, strings.TrimSpace(p.Title), orderIdx}
+					orderIdx++
+					if p.ID != "" {
+						if _, exists := byID[p.ID]; !exists {
+							byID[p.ID] = m
+						}
+					}
+					if fullPath != "" {
+						if _, exists := byPath[fullPath]; !exists {
+							byPath[fullPath] = m
+						}
+					}
+					if norm != "" && norm != fullPath {
+						if _, exists := byPath[norm]; !exists {
+							byPath[norm] = m
+						}
+					}
 				}
 			}
 		}
@@ -286,52 +411,57 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 		ipCache[ip] = loc
 		return loc
 	}
-	err = shared.ForEachPage(
-		func(page int) ([]store.CampaignEvent, int, error) {
-			return h.store.ListCampaignEventsByType(ctx, cid, string(domaintracking.EventFormSubmitted), page, shared.ExportPageSize)
-		},
-		func(events []store.CampaignEvent) error {
-			for _, ev := range events {
-				if ev.EventType != string(domaintracking.EventFormSubmitted) || ev.TargetID == "" || ev.ScannerSuspected != 0 {
-					continue
-				}
-				fields := domaintracking.FormFieldsFromMetadata(ev.MetadataJSON)
-				if len(fields) == 0 {
-					continue
-				}
-				pPath, pTitle, pOrder := resolvePage(ev)
-				if pPath != "" {
-					agg, ok := pageMap[pPath]
-					if !ok {
-						agg = &pageAgg{path: pPath, title: pTitle, order: pOrder, targets: map[string]bool{}, fields: map[string]bool{}}
-						pageMap[pPath] = agg
+	err = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
+		return shared.ForEachPage(
+			func(page int) ([]store.CampaignEvent, int, error) {
+				return h.store.ListCampaignEventsByType(snapCtx, cid, string(domaintracking.EventFormSubmitted), page, shared.ExportPageSize)
+			},
+			func(events []store.CampaignEvent) error {
+				for _, ev := range events {
+					if ev.EventType != string(domaintracking.EventFormSubmitted) || ev.TargetID == "" || ev.ScannerSuspected != 0 {
+						continue
 					}
-					agg.title, agg.count, agg.targets[ev.TargetID] = cmp.Or(agg.title, pTitle), agg.count+1, true
+					ident, activeTarget := identities[ev.TargetID]
+					if !activeTarget {
+						continue
+					}
+					fields := domaintracking.FormFieldsFromMetadata(ev.MetadataJSON)
+					if fields == nil {
+						fields = map[string]string{}
+					}
+					pPath, pTitle, pOrder := resolvePage(ev)
+					if pPath != "" {
+						agg, ok := pageMap[pPath]
+						if !ok {
+							agg = &pageAgg{path: pPath, title: pTitle, order: pOrder, targets: map[string]bool{}, fields: map[string]bool{}}
+							pageMap[pPath] = agg
+						}
+						agg.title, agg.count, agg.targets[ev.TargetID] = cmp.Or(agg.title, pTitle), agg.count+1, true
+						for k := range fields {
+							agg.fields[k] = true
+						}
+					}
+					if normFilter != "" && pPath != normFilter {
+						continue
+					}
 					for k := range fields {
-						agg.fields[k] = true
+						fieldSet[k] = true
 					}
+					loc, gk := lookupIP(ev.IP), tern(entryMode, ev.ID, ev.TargetID)
+					g, ok := groups[gk]
+					if !ok {
+						g = &formRow{FormSubmissionRow: dto.FormSubmissionRow{EventID: tern(entryMode, ev.ID, ""), TargetID: ev.TargetID, Email: ident.Email, DisplayName: ident.DisplayName, Fields: map[string]string{}}, pageSeen: map[string]bool{}}
+						groups[gk] = g
+					}
+					g.timedSteps = append(g.timedSteps, timedStep{
+						at:   ev.CreatedAt,
+						step: dto.FormSubmissionStep{EventID: ev.ID, PagePath: pPath, PageTitle: pTitle, SubmittedAt: response.CSVTime(ev.CreatedAt), IP: ev.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display, UserAgent: ev.UserAgent, Fields: fields},
+					})
 				}
-				if normFilter != "" && pPath != normFilter {
-					continue
-				}
-				for k := range fields {
-					fieldSet[k] = true
-				}
-				loc, gk := lookupIP(ev.IP), tern(entryMode, ev.ID, ev.TargetID)
-				g, ok := groups[gk]
-				if !ok {
-					ident := identities[ev.TargetID]
-					g = &formRow{FormSubmissionRow: dto.FormSubmissionRow{EventID: tern(entryMode, ev.ID, ""), TargetID: ev.TargetID, Email: ident.Email, DisplayName: ident.DisplayName, Fields: map[string]string{}}, pageSeen: map[string]bool{}}
-					groups[gk] = g
-				}
-				g.timedSteps = append(g.timedSteps, timedStep{
-					at:   ev.CreatedAt,
-					step: dto.FormSubmissionStep{EventID: ev.ID, PagePath: pPath, PageTitle: pTitle, SubmittedAt: response.CSVTime(ev.CreatedAt), IP: ev.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display, UserAgent: ev.UserAgent, Fields: fields},
-				})
-			}
-			return nil
-		},
-	)
+				return nil
+			},
+		)
+	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -470,7 +600,7 @@ func (h *Handler) ExportFormSubmissions(w http.ResponseWriter, r *http.Request) 
 			headers = append(headers, i18n.T(ctx, "export.col_page"))
 		}
 		headers = append(append(headers, translateCols(ctx, "export.col_time", "export.col_ip", "export.col_location", "export.col_user_agent")...), fieldKeys...)
-		response.ExportCSV(w, fmt.Sprintf("form_submissions_%s.csv", time.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
+		response.ExportCSV(w, fmt.Sprintf("form_submissions_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
 			for _, row := range rows {
 				cols := append(make([]string, 0, len(headers)), row.Email, row.DisplayName)
 				if includePageCol {
@@ -484,5 +614,6 @@ func (h *Handler) ExportFormSubmissions(w http.ResponseWriter, r *http.Request) 
 			}
 			return nil
 		})
+		h.auditLog(r, "campaign_submissions_exported", r.PathValue("id"), fmt.Sprintf(`{"count":%d,"mode":%q,"page_path":%q}`, len(rows), mode, pageFilter))
 	})
 }

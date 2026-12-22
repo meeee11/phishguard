@@ -325,7 +325,7 @@ export function CampaignStatsTab({ campaignId, funnel, onSelectStage }: { campai
               </div>
             }
           >
-            <DataTable data={departments} rowKey={d => `${d.org_unit_id ?? d.company}-${d.department}`} loading={orgStatsQuery.isLoading} error={orgStatsQuery.error} onRetry={() => void orgStatsQuery.refetch()} onRowClick={d => { if (d.org_unit_id) void navigate(`/org/${d.org_unit_id}`); }} emptyState={<EmptyState title={t('campaign.detail.dept.empty')} className="py-10" />} columns={deptColumns} />
+            <DataTable data={departments} rowKey={d => d.org_unit_id || d.path || `${d.company}-${d.department}`} loading={orgStatsQuery.isLoading} error={orgStatsQuery.error} onRetry={() => void orgStatsQuery.refetch()} onRowClick={d => { if (d.org_unit_id) void navigate(`/org/${d.org_unit_id}`); }} emptyState={<EmptyState title={t('campaign.detail.dept.empty')} className="py-10" />} columns={deptColumns} />
           </DataSurface>
         </div>
       </div>

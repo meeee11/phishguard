@@ -2,16 +2,32 @@ package sitehost
 
 import (
 	"context"
+	"maps"
+	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"fishtool/internal/api/shared"
 	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
+	"fishtool/internal/redact"
 	"fishtool/internal/store"
 )
+
+// siteCtx binds a Runner to a single site's ID and pre-compiled configuration,
+// avoiding repetitive (siteID, cfg) plumbing across per-site HTTP handlers.
+type siteCtx struct {
+	sr     *Runner
+	siteID string
+	cfg    *compiledSiteConfig
+}
+
+func (sr *Runner) siteCtx(siteID string, cfg *compiledSiteConfig) siteCtx {
+	return siteCtx{sr: sr, siteID: siteID, cfg: cfg}
+}
 
 const (
 	pageSessionCookieName   = "sid"
@@ -27,11 +43,40 @@ func (c *compiledSiteConfig) entrySessionMode() string {
 	return domainsite.EntryLinkSessionURL
 }
 
+func (c *compiledSiteConfig) isCookieSession() bool {
+	return c.entrySessionMode() == domainsite.EntryLinkSessionCookie
+}
+
 func (c *compiledSiteConfig) entryURLParam() string {
 	if c != nil {
 		return c.raw.EntryLink.EffectiveURLParam()
 	}
 	return domainsite.EntryLinkDefaultParam
+}
+
+func (c *compiledSiteConfig) entryTokenQueryKeys() []string {
+	if c != nil {
+		return c.raw.EntryLink.TokenQueryKeys()
+	}
+	return []string{domainsite.EntryLinkDefaultParam}
+}
+
+func (c *compiledSiteConfig) refererRedactOptions(base redact.Options) redact.Options {
+	out := base
+	exact := append([]string(nil), base.ExactKeys...)
+	exact = append(exact, "t", "preview")
+	prefixes := append([]string(nil), base.PathTokenPrefixes...)
+	prefixes = append(prefixes, "/c/", "/q/")
+	if c != nil {
+		exact = append(exact, c.raw.EntryLink.TokenQueryKeys()...)
+		prefixes = append(prefixes, c.openSlash, c.clickSlash, c.qrSlash, c.flowSlash)
+		prefixes = append(prefixes, c.raw.EntryLink.TokenPathPrefixes()...)
+	} else {
+		prefixes = append(prefixes, "/"+domainsite.DefaultPrefixOpen+"/", "/"+domainsite.DefaultPrefixClick+"/", "/"+domainsite.DefaultPrefixQR+"/", "/"+domainsite.DefaultPrefixFlow+"/")
+	}
+	out.ExactKeys = exact
+	out.PathTokenPrefixes = prefixes
+	return out
 }
 
 func setPageSessionCookie(w http.ResponseWriter, r *http.Request, pageRaw string) {
@@ -49,29 +94,133 @@ func setPageSessionCookie(w http.ResponseWriter, r *http.Request, pageRaw string
 	})
 }
 
+func cookieSessionToken(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	c, err := r.Cookie(pageSessionCookieName)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.Value)
+}
+
+func normalizeHostPort(scheme, hostport string) (string, string) {
+	hostport = strings.TrimSpace(hostport)
+	if hostport == "" {
+		return "", ""
+	}
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host, port = strings.Trim(hostport, "[]"), ""
+	}
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	return strings.ToLower(host), port
+}
+
+func sameRequestOrigin(r *http.Request, rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	reqScheme := "http"
+	if shared.RequestIsTLS(r) {
+		reqScheme = "https"
+	}
+	if !strings.EqualFold(u.Scheme, reqScheme) {
+		return false
+	}
+	uh, up := normalizeHostPort(u.Scheme, u.Host)
+	rh, rp := normalizeHostPort(reqScheme, r.Host)
+	return uh != "" && uh == rh && up == rp
+}
+
+// allowCookieSameOrigin enforces defense-in-depth same-origin checks on
+// cookie-authenticated flow and telemetry endpoints (POST /flow/submit,
+// GET /flow/trigger, POST /event, tracked asset downloads).
+func allowCookieSameOrigin(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+		if sfs != "same-origin" && sfs != "none" {
+			return false
+		}
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		return sameRequestOrigin(r, origin)
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		return sameRequestOrigin(r, ref)
+	}
+	return true
+}
+
+// allowCookieTriggerSameOrigin protects state-changing GET /flow/trigger in
+// Cookie mode: in addition to allowCookieSameOrigin, it fails closed when ALL
+// same-origin indicators (Sec-Fetch-Site, Origin, Referer, X-Requested-With)
+// are absent so cross-site top-level GET navigations with no-referrer cannot
+// fire flow transitions.
+func allowCookieTriggerSameOrigin(r *http.Request) bool {
+	if !allowCookieSameOrigin(r) {
+		return false
+	}
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs == "same-origin" {
+		return true
+	}
+	if strings.TrimSpace(r.Header.Get("Origin")) != "" || strings.TrimSpace(r.Header.Get("Referer")) != "" {
+		return true
+	}
+	return strings.TrimSpace(r.Header.Get("X-Requested-With")) != ""
+}
+
 func entrySessionURL(cleanTarget, param, pageRaw string) string {
 	return cleanTarget + "?" + url.QueryEscape(param) + "=" + url.QueryEscape(pageRaw)
 }
 
-// pageSessionTokenFromRequest resolves the page token from (in order) the
-// legacy ?t= parameter, the configured URL-mode parameter and the session
-// cookie. Callers still validate token type, status and site ownership.
-func pageSessionTokenFromRequest(r *http.Request, cfg *compiledSiteConfig) string {
+// pageSessionTokenCandidates returns distinct non-empty page-session token
+// candidates strictly for the site's active session transport mode:
+//   - Cookie mode: only the HttpOnly sid cookie (never URL query params).
+//   - URL mode: only URL query params (?t= and configured ?<urlParam>=), never cookies.
+func pageSessionTokenCandidates(r *http.Request, cfg *compiledSiteConfig) []string {
 	if r == nil || r.URL == nil {
-		return ""
+		return nil
 	}
-	if raw := fastQueryParam(r.URL.RawQuery, "t"); raw != "" {
-		return raw
+	if cfg.isCookieSession() {
+		if raw := cookieSessionToken(r); raw != "" {
+			return []string{raw}
+		}
+		return nil
 	}
-	if p := cfg.entryURLParam(); p != "" && p != "t" {
+	out := make([]string, 0, 2)
+	p := cfg.entryURLParam()
+	if p != "" {
 		if raw := fastQueryParam(r.URL.RawQuery, p); raw != "" {
-			return raw
+			out = append(out, raw)
 		}
 	}
-	if c, err := r.Cookie(pageSessionCookieName); err == nil && c.Value != "" {
-		return c.Value
+	if p != "t" {
+		if raw := fastQueryParam(r.URL.RawQuery, "t"); raw != "" && !slices.Contains(out, raw) {
+			out = append(out, raw)
+		}
 	}
-	return ""
+	return out
+}
+
+func stripRequestCookie(r *http.Request, name string) {
+	if r == nil || name == "" || len(r.Header["Cookie"]) == 0 {
+		return
+	}
+	cookies := r.Cookies()
+	r.Header.Del("Cookie")
+	for _, c := range cookies {
+		if c.Name != name {
+			r.AddCookie(c)
+		}
+	}
 }
 
 func linkTokenCandidate(raw string) bool {
@@ -112,12 +261,83 @@ func entryLinkCandidates(r *http.Request) []string {
 	for _, seg := range strings.Split(r.URL.Path, "/") {
 		add(seg)
 	}
-	for _, vals := range r.URL.Query() {
-		for _, v := range vals {
-			add(v)
+	if rq := r.URL.RawQuery; rq != "" {
+		for part := range strings.SplitSeq(rq, "&") {
+			_, val, ok := strings.Cut(part, "=")
+			if !ok || val == "" {
+				continue
+			}
+			if strings.IndexAny(val, "%+") >= 0 {
+				if dec, err := url.QueryUnescape(val); err == nil {
+					val = dec
+				} else {
+					continue
+				}
+			}
+			add(val)
 		}
 	}
 	return out
+}
+
+func matchSimulatedEntryLink(cfg *compiledSiteConfig, entryPath, reqPath, rawQuery string) (string, bool) {
+	if cfg == nil || !cfg.raw.EntryLink.Enabled || len(cfg.raw.EntryLink.Formats) == 0 || entryPath == "" {
+		return "", false
+	}
+	reqSegs := strings.Split(strings.Trim(reqPath, "/"), "/")
+	if strings.Trim(reqPath, "/") == "" {
+		reqSegs = nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.raw.EntryLink.Formats)) {
+		tpl := cfg.raw.EntryLink.Formats[name]
+		if tpl == "" {
+			continue
+		}
+		expanded := domainsite.RenderEntryLinkFormat(tpl, entryPath, "{token}")
+		tplPath, tplQuery, _ := strings.Cut(expanded, "?")
+		tplSegs := strings.Split(strings.Trim(tplPath, "/"), "/")
+		if strings.Trim(tplPath, "/") == "" {
+			tplSegs = nil
+		}
+		if len(tplSegs) != len(reqSegs) {
+			continue
+		}
+		pathOK := true
+		for i, seg := range tplSegs {
+			if seg == "{token}" {
+				if reqSegs[i] == "" {
+					pathOK = false
+					break
+				}
+				continue
+			}
+			if reqSegs[i] != seg {
+				pathOK = false
+				break
+			}
+		}
+		if !pathOK {
+			continue
+		}
+		if strings.Contains(tplQuery, "{token}") {
+			if rawQuery == "" {
+				continue
+			}
+			queryOK := false
+			for pair := range strings.SplitSeq(tplQuery, "&") {
+				k, v, hasEq := strings.Cut(pair, "=")
+				if hasEq && v == "{token}" && fastQueryParam(rawQuery, k) != "" {
+					queryOK = true
+					break
+				}
+			}
+			if !queryOK {
+				continue
+			}
+		}
+		return name, true
+	}
+	return "", false
 }
 
 // tryEntryLink recognises a natural entry link (a click token carried in any
@@ -126,28 +346,56 @@ func entryLinkCandidates(r *http.Request) []string {
 // It intentionally runs regardless of whether entry_link is currently enabled
 // or which format names are configured, so links already sent keep working
 // after the layout is changed or switched off.
-func (sr *Runner) tryEntryLink(w http.ResponseWriter, r *http.Request, siteID, scenarioID, mountPrefix string, cfg *compiledSiteConfig, start time.Time) bool {
+func (sc siteCtx) tryEntryLink(w http.ResponseWriter, r *http.Request, scenarioID, mountPrefix string, start time.Time) bool {
+	sr := sc.sr
 	if sr == nil || sr.flowEngine == nil || r == nil || r.URL == nil {
 		return false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if fastQueryParam(r.URL.RawQuery, "t") != "" || fastQueryParam(r.URL.RawQuery, "preview") != "" {
+	if fastQueryParam(r.URL.RawQuery, "preview") != "" {
 		return false
 	}
 	ctx := r.Context()
 	var (
-		tok    store.TrackingToken
-		digest [32]byte
-		found  bool
+		tok            store.TrackingToken
+		digest         [32]byte
+		found          bool
+		uncachedMisses int
 	)
+	const maxUncachedMissesPerReq = 4
 	for _, candidate := range entryLinkCandidates(r) {
-		t, d, ok := sr.lookupTokenDigest(r, ctx, candidate)
-		if !ok || t.TokenType != string(domaintracking.TokenClick) {
+		d := sha256Digest(candidate)
+		if cachedTok, notFound, hit := sr.tokenCache.getDigest(d); hit {
+			if notFound {
+				continue
+			}
+			if cachedTok.TokenType == string(domaintracking.TokenPage) && sr.tokenAllowedForSite(r, ctx, cachedTok, "page", sc.siteID) {
+				// Already carrying a valid page token (URL-mode in-site navigation); skip entry-link sniffing.
+				return false
+			}
+			if cachedTok.TokenType == string(domaintracking.TokenClick) && sr.tokenAllowedForSite(r, ctx, cachedTok, string(domaintracking.TokenClick), sc.siteID) {
+				tok, digest, found = cachedTok, d, true
+				break
+			}
 			continue
 		}
-		if !sr.tokenAllowedForSite(r, ctx, t, string(domaintracking.TokenClick), siteID) {
+		if uncachedMisses >= maxUncachedMissesPerReq {
+			break
+		}
+		t, d, ok := sr.lookupTokenDigest(r, ctx, candidate)
+		if !ok {
+			uncachedMisses++
+			continue
+		}
+		if t.TokenType == string(domaintracking.TokenPage) && sr.tokenAllowedForSite(r, ctx, t, "page", sc.siteID) {
+			return false
+		}
+		if t.TokenType != string(domaintracking.TokenClick) {
+			continue
+		}
+		if !sr.tokenAllowedForSite(r, ctx, t, string(domaintracking.TokenClick), sc.siteID) {
 			continue
 		}
 		tok, digest, found = t, d, true
@@ -164,27 +412,29 @@ func (sr *Runner) tryEntryLink(w http.ResponseWriter, r *http.Request, siteID, s
 	if err != nil {
 		return false
 	}
-	if cfg != nil && cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(ctx), tok.CampaignID) {
-		sr.serveFallbackAndLog(w, r, siteID, cfg, start)
+	if sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(ctx), tok.CampaignID) {
+		sc.serveFallbackAndLog(w, r, start)
 		return true
 	}
 	entryPath := "/" + strings.Trim(entryPage.Path, "/")
 	cleanTarget := applyMountPrefix(mountPrefix, entryPath)
+	w.Header()["Cache-Control"] = noStoreCacheHeader
 	if r.Method == http.MethodHead {
 		http.Redirect(w, r, cleanTarget, http.StatusFound)
 		return true
 	}
 	suspicious := detectSuspiciousActivity(r)
-	sr.recordFirstOrScannerEvent(r, tok, digest, string(domaintracking.EventLinkClicked), suspicious)
-	pageRaw, ok := sr.resolveRedirectPageToken(ctx, siteID, tok, suspicious.ScannerSuspected != 0)
+	sc.recordFirstOrScannerEvent(r, tok, digest, string(domaintracking.EventLinkClicked), suspicious)
+	isSuspect := suspicious.ScannerSuspected != 0 || suspicious.InvalidTokenSuspected != 0
+	pageRaw, ok := sr.resolveRedirectPageToken(ctx, sc.siteID, scenarioID, tok, isSuspect)
 	if !ok || pageRaw == "" {
 		return false
 	}
-	if cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie {
+	if sc.cfg.isCookieSession() {
 		setPageSessionCookie(w, r, pageRaw)
 		http.Redirect(w, r, cleanTarget, http.StatusFound)
 		return true
 	}
-	http.Redirect(w, r, entrySessionURL(cleanTarget, cfg.entryURLParam(), pageRaw), http.StatusFound)
+	http.Redirect(w, r, entrySessionURL(cleanTarget, sc.cfg.entryURLParam(), pageRaw), http.StatusFound)
 	return true
 }

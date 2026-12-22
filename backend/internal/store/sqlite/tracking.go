@@ -206,16 +206,16 @@ func (s *Store) listCampaignEvents(ctx context.Context, campaignID, eventType st
 		}
 		topK := limit + offset
 		q := `SELECT ` + campaignEventOuterColumns + ` FROM (
-			SELECT * FROM (` + campaignEventsReadBoth + liveWhere + ` ORDER BY created_at DESC, rowid DESC LIMIT ?)
+			SELECT * FROM (` + campaignEventsReadBoth + liveWhere + ` ORDER BY created_at DESC, rowid DESC, id DESC LIMIT ?)
 			UNION ALL
-			SELECT * FROM (SELECT ` + campaignEventListColumns + `, 0 AS _rowid FROM campaign_events_archive WHERE ` + archiveWhere + ` ORDER BY created_at DESC LIMIT ?)
-		) ORDER BY created_at DESC, _rowid DESC LIMIT ? OFFSET ?`
+			SELECT * FROM (SELECT ` + campaignEventListColumns + `, 0 AS _rowid FROM campaign_events_archive WHERE ` + archiveWhere + ` ORDER BY created_at DESC, id DESC LIMIT ?)
+		) ORDER BY created_at DESC, _rowid DESC, id DESC LIMIT ? OFFSET ?`
 		qArgs := append(append(append(append([]any{}, args...), topK), args...), topK, limit, offset)
 		out, err := queryAll(ctx, exec, q, qArgs, scanCampaignEvent)
 		return out, total, err
 	}
 	read := campaignEventsReadBoth + liveWhere + campaignEventsReadCloseThenArchive + archiveWhere
-	out, err := queryAll(ctx, exec, `SELECT `+campaignEventOuterColumns+` FROM (`+read+`) ORDER BY created_at DESC, _rowid DESC`, doubleArgs, scanCampaignEvent)
+	out, err := queryAll(ctx, exec, `SELECT `+campaignEventOuterColumns+` FROM (`+read+`) ORDER BY created_at DESC, _rowid DESC, id DESC`, doubleArgs, scanCampaignEvent)
 	return out, len(out), err
 }
 

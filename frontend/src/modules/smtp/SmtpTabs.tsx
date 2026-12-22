@@ -83,6 +83,9 @@ export function SmtpAccountsTab(p: {
                 {a.is_default && <Badge size="sm" tone="brand">{t('smtp.col.defaultBadge')}</Badge>}
                 {a.dkim_enabled && <Badge size="sm" tone="success">{t('smtp.col.dkimBadge')}</Badge>}
                 {a.warmup_enabled && a.effective_daily_cap > 0 && <Badge size="sm" tone="warning">{t('smtp.warmup.badge', { cap: a.effective_daily_cap })}</Badge>}
+                {!a.warmup_enabled && a.daily_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeDaily', { cap: a.daily_cap })}</Badge>}
+                {a.hourly_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeHourly', { cap: a.hourly_cap })}</Badge>}
+                {a.min_interval_sec > 0 && <Badge size="sm" tone="neutral">{t('smtp.rateLimit.badgeInterval', { sec: a.min_interval_sec })}</Badge>}
                 {headerCount > 0 && <Badge size="sm" tone="neutral">{t('smtp.col.headersBadge', { count: headerCount })}</Badge>}
               </div>
               <div className="font-mono text-xs text-ink-muted">{a.from_name ? `${a.from_name} <${a.from_address}>` : a.from_address}</div>
@@ -233,7 +236,13 @@ export function SmtpPoolsTab(p: {
       {
         accessorKey: 'members', header: t('smtp.col.members'), enableSorting: false,
         cell: ({ row: { original: x } }) => (
-          <OverflowBadges max={3} items={(x.members ?? []).map(m => ({ key: m.smtp_account_id, label: `${m.account_name || m.smtp_account_id}${m.daily_cap > 0 ? ` (${t('smtp.dailyCapSuffix', { cap: m.daily_cap })})` : ''}` }))} />
+          <OverflowBadges max={3} items={(x.members ?? []).map(m => {
+            const parts: string[] = [];
+            if (m.daily_cap > 0) parts.push(t('smtp.dailyCapSuffix', { cap: m.daily_cap }));
+            if (m.hourly_cap > 0) parts.push(t('smtp.hourlyCapSuffix', { cap: m.hourly_cap }));
+            if (m.min_interval_sec > 0) parts.push(t('smtp.intervalSuffix', { sec: m.min_interval_sec }));
+            return { key: m.smtp_account_id, label: `${m.account_name || m.smtp_account_id}${parts.length > 0 ? ` (${parts.join(' · ')})` : ''}` };
+          })} />
         ),
       },
       {

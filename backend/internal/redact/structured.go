@@ -14,16 +14,37 @@ import (
 var (
 	bearerRE   = regexp.MustCompile(`(?i)(Bearer\s+)([A-Za-z0-9._~+/=-]{6,})`)
 	jwtRE      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b`)
-	kvRE       = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.\-]{1,64})(\s*[=:]\s*)([^&\r\n;,"'<>]+)`)
+	kvRE       = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.\-]{1,64})(\s*[=:]\s*)([^&\r\n;,"'<>\[\]/]+)`)
 	jsonPairRE = regexp.MustCompile(`(?i)"([^"\\\r\n]{1,64})"\s*:\s*"((?:\\.|[^"\\\r\n])+)"`)
 	xmlTagRE   = regexp.MustCompile(`(?is)<([A-Za-z0-9_:-]{1,64})(?:\s[^>]*)?>([^<]+)</([A-Za-z0-9_:-]{1,64})>`)
 )
 
 // Options controls structured payload and inline secret redaction.
 type Options struct {
-	ExactKey  string   // Additional exact key to treat as sensitive (e.g. callback token param)
-	ExtraKeys []string // Operator-configured extra sensitive key names/substrings
-	Strict    bool     // When true, all secrets use Placeholder ("[REDACTED:len=N]") instead of MaskValue
+	ExactKey          string   // Additional exact key to treat as sensitive (e.g. callback token param)
+	ExactKeys         []string // Additional exact-only keys (e.g. entry-link query params like state/ref/id)
+	ExtraKeys         []string // Operator-configured extra sensitive key names/substrings
+	PathTokenPrefixes []string // Path prefixes whose immediately following segment is a token (e.g. "/sso/", "/c/")
+	Strict            bool     // When true, all secrets use Placeholder ("[REDACTED:len=N]") instead of MaskValue
+}
+
+func isSensitiveOptionKey(key string, opts Options) bool {
+	if IsCallbackSensitiveKey(key, opts.ExactKey, opts.ExtraKeys) {
+		return true
+	}
+	if len(opts.ExactKeys) == 0 {
+		return false
+	}
+	s := strings.ToLower(strings.TrimSpace(key))
+	if s == "" {
+		return false
+	}
+	for _, k := range opts.ExactKeys {
+		if s == strings.ToLower(strings.TrimSpace(k)) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScrubInline redacts Bearer tokens, JWTs, sensitive JSON string pairs, XML tags,
@@ -51,7 +72,7 @@ func ScrubInline(raw, scope string, opts Options, redactedSet map[string]bool) s
 	})
 	out = jsonPairRE.ReplaceAllStringFunc(out, func(m string) string {
 		parts := jsonPairRE.FindStringSubmatch(m)
-		if len(parts) == 3 && IsCallbackSensitiveKey(parts[1], opts.ExactKey, opts.ExtraKeys) {
+		if len(parts) == 3 && isSensitiveOptionKey(parts[1], opts) {
 			mark(scope + ":" + strings.ToLower(parts[1]))
 			return fmt.Sprintf("%q:%q", parts[1], MaskSecret(parts[1], parts[2], opts.Strict))
 		}
@@ -59,7 +80,7 @@ func ScrubInline(raw, scope string, opts Options, redactedSet map[string]bool) s
 	})
 	out = xmlTagRE.ReplaceAllStringFunc(out, func(m string) string {
 		parts := xmlTagRE.FindStringSubmatch(m)
-		if len(parts) == 4 && strings.EqualFold(parts[1], parts[3]) && IsCallbackSensitiveKey(parts[1], opts.ExactKey, opts.ExtraKeys) {
+		if len(parts) == 4 && strings.EqualFold(parts[1], parts[3]) && isSensitiveOptionKey(parts[1], opts) {
 			mark(scope + ":" + strings.ToLower(parts[1]))
 			return "<" + parts[1] + ">" + MaskSecret(parts[1], parts[2], opts.Strict) + "</" + parts[3] + ">"
 		}
@@ -67,7 +88,7 @@ func ScrubInline(raw, scope string, opts Options, redactedSet map[string]bool) s
 	})
 	out = kvRE.ReplaceAllStringFunc(out, func(m string) string {
 		parts := kvRE.FindStringSubmatch(m)
-		if len(parts) == 4 && IsCallbackSensitiveKey(parts[1], opts.ExactKey, opts.ExtraKeys) {
+		if len(parts) == 4 && isSensitiveOptionKey(parts[1], opts) {
 			mark(scope + ":" + strings.ToLower(parts[1]))
 			return parts[1] + parts[2] + MaskSecret(parts[1], parts[3], opts.Strict)
 		}
@@ -94,7 +115,7 @@ func ScrubReferer(raw string, opts Options, redactedSet map[string]bool) string 
 		}
 	}
 	if u.Path != "" {
-		u.Path = ScrubInline(u.Path, "referer", opts, redactedSet)
+		u.Path = ScrubPath(u.Path, "referer", opts, redactedSet)
 		u.RawPath = ""
 	}
 	if u.Fragment != "" {
@@ -105,7 +126,7 @@ func ScrubReferer(raw string, opts Options, redactedSet map[string]bool) string 
 		q, qerr := url.ParseQuery(u.RawQuery)
 		if qerr == nil {
 			for k, vals := range q {
-				sens := IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys)
+				sens := isSensitiveOptionKey(k, opts)
 				for i, v := range vals {
 					if v == "" {
 						continue
@@ -129,6 +150,88 @@ func ScrubReferer(raw string, opts Options, redactedSet map[string]bool) string 
 	return u.String()
 }
 
+// ScrubPath scrubs inline secrets (Bearer/JWT/KV pairs) and token path segments
+// (configured PathTokenPrefixes and high-entropy token segments) from a URL path.
+func ScrubPath(path, scope string, opts Options, redactedSet map[string]bool) string {
+	if path == "" || path == "/" {
+		return path
+	}
+	if scope == "" {
+		scope = "path"
+	}
+	return scrubPathTokens(ScrubInline(path, scope, opts, redactedSet), scope, opts, redactedSet)
+}
+
+func isTokenLikePathSeg(seg string) bool {
+	if len(seg) < 16 || len(seg) > 64 {
+		return false
+	}
+	hasAlpha, hasDigit := false, false
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			hasAlpha = true
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		default:
+			return false
+		}
+	}
+	return hasAlpha && hasDigit
+}
+
+func scrubPathTokens(path, scope string, opts Options, redactedSet map[string]bool) string {
+	if path == "" || path == "/" {
+		return path
+	}
+	segs := strings.Split(path, "/")
+	changed := false
+	markRedacted := func(idx int) {
+		seg := segs[idx]
+		if seg == "" || IsRedactedPlaceholder(seg) {
+			return
+		}
+		segs[idx] = MaskSecret("token", seg, opts.Strict)
+		changed = true
+		if redactedSet != nil {
+			redactedSet[scope+":path_token"] = true
+		}
+	}
+	if len(opts.PathTokenPrefixes) > 0 && len(segs) >= 3 && segs[0] == "" {
+		for _, rawPfx := range opts.PathTokenPrefixes {
+			trimmed := strings.Trim(strings.TrimSpace(rawPfx), "/")
+			if trimmed == "" {
+				continue
+			}
+			pfxSegs := strings.Split(trimmed, "/")
+			tokIdx := 1 + len(pfxSegs)
+			if tokIdx >= len(segs) {
+				continue
+			}
+			match := true
+			for j, ps := range pfxSegs {
+				if !strings.EqualFold(segs[1+j], ps) {
+					match = false
+					break
+				}
+			}
+			if match && segs[tokIdx] != "" {
+				markRedacted(tokIdx)
+			}
+		}
+	}
+	for i, seg := range segs {
+		if isTokenLikePathSeg(seg) {
+			markRedacted(i)
+		}
+	}
+	if !changed {
+		return path
+	}
+	return strings.Join(segs, "/")
+}
+
 func scrubLooseFormPairs(raw, scope string, opts Options, redactedSet map[string]bool) string {
 	parts := strings.Split(raw, "&")
 	for i, part := range parts {
@@ -141,7 +244,7 @@ func scrubLooseFormPairs(raw, scope string, opts Options, redactedSet map[string
 		if dk, err := url.QueryUnescape(k); err == nil {
 			decodedKey = dk
 		}
-		if IsCallbackSensitiveKey(decodedKey, opts.ExactKey, opts.ExtraKeys) {
+		if isSensitiveOptionKey(decodedKey, opts) {
 			decodedVal := v
 			if dv, err := url.QueryUnescape(v); err == nil {
 				decodedVal = dv

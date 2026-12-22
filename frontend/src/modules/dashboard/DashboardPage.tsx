@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { setCampaignLifecycle } from '@/api/campaigns';
+import { getErrorMessage } from '@/api/client';
 import { getDashboardReadiness, getDashboardSummary, getDashboardTimeseries } from '@/api/dashboard';
 import { startSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
@@ -77,7 +78,7 @@ export function DashboardPage() {
     void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
     void qc.invalidateQueries({ queryKey: extraKey });
   };
-  const onActionError = () => toast.error(t('common.opFailed'));
+  const onActionError = (err: unknown) => toast.error(getErrorMessage(err, t('common.opFailed')));
   const startSiteMutation = useMutation({ mutationFn: startSite, onSuccess: onActionDone(queryKeys.sites.all), onError: onActionError });
   const campaignQuickMutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'pause' | 'start' }) => setCampaignLifecycle(id, action),

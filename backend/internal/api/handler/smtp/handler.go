@@ -102,6 +102,7 @@ func smtpAuditSnap(a store.SMTPAccount) map[string]any {
 		"ehlo_name": a.EHLOName, "status": a.Status, "dkim_enabled": a.DKIMEnabled,
 		"dkim_domain": a.DKIMDomain, "dkim_selector": a.DKIMSelector,
 		"warmup_enabled": a.WarmupEnabled, "warmup_start_cap": a.WarmupStartCap, "warmup_daily_step": a.WarmupDailyStep,
+		"min_interval_sec": a.MinIntervalSec, "daily_cap": a.DailyCap, "hourly_cap": a.HourlyCap,
 	}
 }
 
@@ -129,7 +130,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			h.mustEncryptInto(&existing.PasswordEncrypted, *req.Password, shared.LabelSMTPPassword, "encrypt failed")
 		}
 		setOpt(&existing.FromName, req.FromName)
-		setOpt(&existing.FromAddress, req.FromAddress)
+		if req.FromAddress != nil {
+			existing.FromAddress = mailer.BareEmailAddress(*req.FromAddress)
+		}
 		setOpt(&existing.TLSMode, req.TLSMode)
 		setOpt(&existing.Mode, req.Mode)
 		setOpt(&existing.EHLOName, req.EHLOName)
@@ -159,6 +162,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		setOpt(&existing.WarmupStartCap, req.WarmupStartCap)
 		setOpt(&existing.WarmupDailyStep, req.WarmupDailyStep)
+		setOpt(&existing.MinIntervalSec, req.MinIntervalSec)
+		setOpt(&existing.DailyCap, req.DailyCap)
+		setOpt(&existing.HourlyCap, req.HourlyCap)
 		if req.ResetWarmup && existing.WarmupEnabled {
 			existing.WarmupStartedAt = doctime.Now()
 		}
@@ -201,6 +207,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			}
 			if existing.Port < 1 || existing.Port > 65535 {
 				fe["port"] = []string{i18n.RenderCtx(r.Context(), msg.M("validator.range", msg.Params{"min": 1, "max": 65535}))}
+			}
+			if strings.TrimSpace(existing.Username) != "" && existing.PasswordEncrypted != "" && existing.TLSMode != "tls" && existing.TLSMode != "starttls" {
+				fe["tls_mode"] = []string{i18n.RenderCtx(r.Context(), msg.M(contract.PrecheckSMTPTLSRequired, msg.Params{"mode": existing.TLSMode}))}
 			}
 			if len(fe) > 0 {
 				response.WriteValidationErrors(w, r, fe)
@@ -533,11 +542,27 @@ func checkDKIM(ctx context.Context, r *net.Resolver, account store.SMTPAccount, 
 		}
 		return dnsRec("fail", host, nil, detail)
 	}
-	dkim := filterTXTs(txts, func(s string) bool { return strings.Contains(s, "p=") })
+	dkim := filterTXTs(txts, hasNonEmptyDKIMPublicKey)
 	if len(dkim) == 0 {
+		if len(filterTXTs(txts, func(s string) bool { return strings.Contains(s, "p=") })) > 0 {
+			return dnsRec("fail", host, txts, "DKIM public key is revoked (empty p= tag)")
+		}
 		return dnsRec("fail", host, txts, "TXT record missing DKIM p= public key")
 	}
 	return dnsRec("pass", host, dkim, "DKIM public key published")
+}
+
+func hasNonEmptyDKIMPublicKey(rec string) bool {
+	for _, part := range strings.Split(rec, ";") {
+		part = strings.TrimSpace(part)
+		if len(part) >= 2 && (part[0] == 'p' || part[0] == 'P') {
+			rest := strings.TrimSpace(part[1:])
+			if strings.HasPrefix(rest, "=") && strings.TrimSpace(rest[1:]) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (h *Handler) TestPool(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +645,8 @@ func (h *Handler) TestPool(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) probeAccountDetailed(ctx context.Context, account store.SMTPAccount, toEmail, purpose string) (sendErr, internal error) {
+	toEmail = mailer.BareEmailAddress(toEmail)
+	fromAddr := mailer.BareEmailAddress(account.FromAddress)
 	directMX, password := account.Mode == "direct_mx", ""
 	if !directMX {
 		var err error
@@ -644,13 +671,13 @@ func (h *Handler) probeAccountDetailed(ctx context.Context, account store.SMTPAc
 		detail = i18n.RenderCtx(ctx, msg.M("smtp.probe_direct_mx", msg.Params{"name": account.Name}))
 	}
 	m := mailer.Message{
-		From: mailer.FormatAddress(account.FromName, account.FromAddress), To: toEmail, Subject: i18n.T(ctx, "smtp.probe_subject"),
+		From: mailer.FormatAddress(account.FromName, fromAddr), To: toEmail, Subject: i18n.T(ctx, "smtp.probe_subject"),
 		TextBody: i18n.RenderCtx(ctx, msg.M("smtp.probe_body", msg.Params{"purpose": purpose, "detail": detail})),
 		Headers:  account.CustomHeaders, DKIM: dkimCfg,
 	}
 	if directMX {
-		return mailer.SendDirectMX(ctx, account.EHLOName, account.FromAddress, []string{toEmail}, m), nil
+		return mailer.SendDirectMX(ctx, account.EHLOName, fromAddr, []string{toEmail}, m), nil
 	}
 	return mailer.SendSMTPContext(ctx, account.Host, account.Port, account.Username, password,
-		account.TLSMode, account.EHLOName, account.FromAddress, []string{toEmail}, m), nil
+		account.TLSMode, account.EHLOName, fromAddr, []string{toEmail}, m), nil
 }

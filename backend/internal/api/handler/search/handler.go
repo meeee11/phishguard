@@ -62,11 +62,37 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 
 	tasks := []func(context.Context) ([]Result, error){
 		func(c context.Context) ([]Result, error) {
-			xs, _, e := h.store.ListCampaigns(c, q, "", 1, limit)
-			return mapHits(xs, e, func(v store.Campaign) Result { return Result{"campaign", v.ID, v.Name, v.OrgName, v.Status} })
+			var (
+				xs []store.Campaign
+				e  error
+			)
+			if fast, ok := h.store.(interface {
+				SearchCampaigns(context.Context, string, int) ([]store.Campaign, error)
+			}); ok {
+				xs, e = fast.SearchCampaigns(c, q, limit)
+			} else {
+				xs, _, e = h.store.ListCampaigns(c, q, "", 1, limit)
+			}
+			return mapHits(xs, e, func(v store.Campaign) Result {
+				st := v.Status
+				if v.ArchivedAt.Valid() {
+					st = "archived"
+				}
+				return Result{"campaign", v.ID, v.Name, v.OrgName, st}
+			})
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, _, e := h.store.ListSiteServices(c, q, 1, limit)
+			var (
+				xs []store.SiteService
+				e  error
+			)
+			if fast, ok := h.store.(interface {
+				SearchSiteServices(context.Context, string, int) ([]store.SiteService, error)
+			}); ok {
+				xs, e = fast.SearchSiteServices(c, q, limit)
+			} else {
+				xs, _, e = h.store.ListSiteServices(c, q, 1, limit)
+			}
 			return mapHits(xs, e, func(ss store.SiteService) Result {
 				return Result{"site", ss.ID, ss.Name, pick(ss.PublicURL, fmt.Sprintf("%s:%d", ss.BindAddr, ss.Port)), ss.Status}
 			})

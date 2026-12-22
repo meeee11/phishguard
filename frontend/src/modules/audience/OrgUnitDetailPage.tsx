@@ -16,6 +16,7 @@ import {
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { ActiveBadge, AudienceTableSurface, ModalFooter, OrgPurgeDeleteModal, PersonIdentity, SelectionCsvBar } from './audienceShared';
 import {
@@ -41,12 +42,17 @@ export function OrgUnitDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assign, setAssign] = useState(INITIAL_ASSIGN);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const debouncedPickerSearch = useDebouncedValue(pickerSearch, 250);
+  const [selectedPersonOpt, setSelectedPersonOpt] = useState<{ value: string; label: string; description?: string } | null>(null);
   const assignErrs = useFieldErrors<'person_id' | 'org_unit_id'>();
 
   useEffect(() => {
     setEditOpen(false);
     setAssignOpen(false);
     setAssign(INITIAL_ASSIGN);
+    setPickerSearch('');
+    setSelectedPersonOpt(null);
     assignErrs.clearAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -64,7 +70,24 @@ export function OrgUnitDetailPage() {
     enabled: Boolean(id), placeholderData: prev => prev,
   });
 
-  const peoplePickerQuery = useQuery({ queryKey: queryKeys.people.assignPicker, queryFn: () => listPeople(1, 200), enabled: assignOpen });
+  const peoplePickerQuery = useQuery({
+    queryKey: queryKeys.people.assignPickerSearch(debouncedPickerSearch),
+    queryFn: () => listPeople(1, 50, { q: debouncedPickerSearch }),
+    enabled: assignOpen,
+    placeholderData: prev => prev,
+  });
+
+  const peoplePickerOptions = useMemo(() => {
+    const opts = (peoplePickerQuery.data?.data ?? []).map(p => ({
+      value: p.id,
+      label: p.display_name ? `${p.display_name} (${p.primary_address})` : p.primary_address,
+      description: p.org_path || undefined,
+    }));
+    if (selectedPersonOpt && assign.personId === selectedPersonOpt.value && !opts.some(o => o.value === selectedPersonOpt.value)) {
+      return [selectedPersonOpt, ...opts];
+    }
+    return opts;
+  }, [peoplePickerQuery.data?.data, selectedPersonOpt, assign.personId]);
 
   const assignMutation = useToastMutation({
     mutationFn: () => assignOrgUnitMembership(id, {
@@ -72,7 +95,7 @@ export function OrgUnitDetailPage() {
       valid_from: parseDateMs(assign.validFrom, false), valid_to: parseDateMs(assign.validTo, true), is_primary: assign.primary,
     }),
     successMessage: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
-    onSuccess: () => { assignErrs.clearAll(); setAssignOpen(false); setAssign(INITIAL_ASSIGN); },
+    onSuccess: () => { assignErrs.clearAll(); setAssignOpen(false); setAssign(INITIAL_ASSIGN); setPickerSearch(''); setSelectedPersonOpt(null); },
     onError: err => assignErrs.setFromError(err),
   });
   const endMutation = useToastMutation({
@@ -189,7 +212,7 @@ export function OrgUnitDetailPage() {
                 <>
                   <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}><Pencil className="h-3.5 w-3.5" />{t('common.edit')}</Button>
                   <Button size="sm" variant="dangerOutline" onClick={() => void orgDelete.requestDelete({ id, name: unit.name })}><Trash2 className="h-3.5 w-3.5" />{t('common.delete')}</Button>
-                  <Button size="sm" variant="primary" onClick={() => { assignErrs.clearAll(); setAssign(INITIAL_ASSIGN); setAssignOpen(true); }}><UserPlus className="h-3.5 w-3.5" />{t('orgUnit.assignBtn')}</Button>
+                  <Button size="sm" variant="primary" onClick={() => { assignErrs.clearAll(); setAssign(INITIAL_ASSIGN); setPickerSearch(''); setSelectedPersonOpt(null); setAssignOpen(true); }}><UserPlus className="h-3.5 w-3.5" />{t('orgUnit.assignBtn')}</Button>
                 </>
               }
             />
@@ -253,9 +276,16 @@ export function OrgUnitDetailPage() {
               <div className="space-y-4">
                 <Field label={t('orgUnit.assignPersonLabel')} required error={assignErrs.errors.person_id}>
                   <Combobox
-                    value={assign.personId} onValueChange={personId => { setAssign(s => ({ ...s, personId })); assignErrs.clearField('person_id'); }}
+                    value={assign.personId}
+                    onValueChange={personId => {
+                      setAssign(s => ({ ...s, personId }));
+                      setSelectedPersonOpt(peoplePickerOptions.find(o => o.value === personId) ?? null);
+                      assignErrs.clearField('person_id');
+                    }}
+                    onSearchChange={setPickerSearch}
+                    shouldFilter={false}
                     searchPlaceholder={t('orgUnit.assignPersonSearch')}
-                    options={(peoplePickerQuery.data?.data ?? []).map(p => ({ value: p.id, label: p.display_name ? `${p.display_name} (${p.primary_address})` : p.primary_address, description: p.org_path || undefined }))}
+                    options={peoplePickerOptions}
                   />
                 </Field>
                 <div className="grid gap-3 sm:grid-cols-2">

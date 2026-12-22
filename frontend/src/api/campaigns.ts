@@ -25,7 +25,7 @@ export type {
   SendCampaignResponse, StatusResponse,
 };
 export interface CampaignCompareItem {
-  id: string; name: string; org_name: string; status: string; created_at: MillisTime; target_count: number;
+  id: string; name: string; org_name: string; status: string; archived_at?: MillisTime | null; created_at: MillisTime; target_count: number;
   funnel: CampaignFunnel; open_rate: number; click_rate: number; submit_rate: number; org_unit_stats: OrgUnitStat[];
 }
 export interface CanaryTarget {
@@ -221,6 +221,10 @@ export const campaignDownloads = {
     }),
   linksCsv: (id: string, q = '') =>
     downloadEndpointFile('campaignsLinksExport', { params: { id }, query: { q }, fallbackFilename: `campaign-${id}-links.csv` }),
-  targetEventsCsv: (id: string, targetId: string) =>
-    downloadEndpointFile('campaignsTargetEventsExport', { params: { id, targetId }, fallbackFilename: `target-${targetId}-events.csv` }),
+  targetEventsCsv: (id: string, targetId: string, uaFilter = '') =>
+    downloadEndpointFile('campaignsTargetEventsExport', {
+      params: { id, targetId },
+      query: uaFilter ? { ua_filter: uaFilter } : undefined,
+      fallbackFilename: `target-${targetId}-events.csv`,
+    }),
 };

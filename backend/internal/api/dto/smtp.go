@@ -32,6 +32,9 @@ type CreateSMTPAccountRequest struct {
 	WarmupEnabled   bool              `json:"warmup_enabled,omitempty"`
 	WarmupStartCap  int               `json:"warmup_start_cap,omitempty"`
 	WarmupDailyStep int               `json:"warmup_daily_step,omitempty"`
+	MinIntervalSec  int               `json:"min_interval_sec,omitempty" mcp:"optional;desc=Per-account minimum interval between emails in seconds (0 = use campaign default)"`
+	DailyCap        int               `json:"daily_cap,omitempty" mcp:"optional;desc=Per-account daily send cap across all pools and campaigns (0 = unlimited)"`
+	HourlyCap       int               `json:"hourly_cap,omitempty" mcp:"optional;desc=Per-account hourly send cap across all pools and campaigns (0 = unlimited)"`
 }
 
 func (r CreateSMTPAccountRequest) Validate(ctx context.Context) *validator.Validator {
@@ -41,6 +44,9 @@ func (r CreateSMTPAccountRequest) Validate(ctx context.Context) *validator.Valid
 	v.OneOf("tls_mode", r.TLSMode, "tls", "starttls", "none").OneOf("mode", r.Mode, "relay", "direct_mx", "")
 	if r.Mode != "direct_mx" {
 		v.Required("host", r.Host).Range("port", r.Port, 1, 65535)
+		if strings.TrimSpace(r.Username) != "" && r.Password != "" && r.TLSMode != "tls" && r.TLSMode != "starttls" {
+			valErr(ctx, v, "tls_mode", "precheck.smtp.tls_required")
+		}
 	} else if r.Username != "" || r.Password != "" {
 		valErr(ctx, v, "username", "smtp.direct_mx_no_credentials")
 	}
@@ -50,6 +56,7 @@ func (r CreateSMTPAccountRequest) Validate(ctx context.Context) *validator.Valid
 	if r.WarmupEnabled {
 		v.Range("warmup_start_cap", r.WarmupStartCap, 1, 1000000).Range("warmup_daily_step", r.WarmupDailyStep, 0, 1000000)
 	}
+	v.Range("min_interval_sec", r.MinIntervalSec, 0, 86400).Range("daily_cap", r.DailyCap, 0, poolMemberValueMax).Range("hourly_cap", r.HourlyCap, 0, poolMemberValueMax)
 	return v
 }
 
@@ -63,12 +70,13 @@ func (r CreateSMTPAccountRequest) SMTPAccount() store.SMTPAccount {
 		warmupStarted = doctime.Now()
 	}
 	return store.SMTPAccount{
-		Name: r.Name, Host: r.Host, Port: r.Port, Username: r.Username, FromName: r.FromName, FromAddress: r.FromAddress,
+		Name: r.Name, Host: r.Host, Port: r.Port, Username: r.Username, FromName: r.FromName, FromAddress: mailer.BareEmailAddress(r.FromAddress),
 		TLSMode: r.TLSMode, Mode: mode, EHLOName: r.EHLOName, Status: r.Status, DKIMEnabled: r.DKIMEnabled,
 		DKIMDomain:    strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.DKIMDomain), ".")),
 		DKIMSelector:  strings.TrimSpace(r.DKIMSelector),
 		CustomHeaders: mailer.NormalizeCustomHeaders(r.CustomHeaders),
 		WarmupEnabled: r.WarmupEnabled, WarmupStartCap: r.WarmupStartCap, WarmupDailyStep: r.WarmupDailyStep, WarmupStartedAt: warmupStarted,
+		MinIntervalSec: r.MinIntervalSec, DailyCap: r.DailyCap, HourlyCap: r.HourlyCap,
 	}
 }
 
@@ -95,6 +103,9 @@ type UpdateSMTPAccountRequest struct {
 	WarmupStartCap   *int               `json:"warmup_start_cap,omitempty"`
 	WarmupDailyStep  *int               `json:"warmup_daily_step,omitempty"`
 	ResetWarmup      bool               `json:"reset_warmup,omitempty"`
+	MinIntervalSec   *int               `json:"min_interval_sec,omitempty"`
+	DailyCap         *int               `json:"daily_cap,omitempty"`
+	HourlyCap        *int               `json:"hourly_cap,omitempty"`
 }
 
 func derefStr(p *string) string {
@@ -121,6 +132,9 @@ func (r UpdateSMTPAccountRequest) Validate(ctx context.Context) *validator.Valid
 	if r.CustomHeaders != nil {
 		validateCustomHeaders(ctx, v, "custom_headers", *r.CustomHeaders)
 	}
+	valOptRange(v, "min_interval_sec", r.MinIntervalSec, 0, 86400)
+	valOptRange(v, "daily_cap", r.DailyCap, 0, poolMemberValueMax)
+	valOptRange(v, "hourly_cap", r.HourlyCap, 0, poolMemberValueMax)
 	return v
 }
 
@@ -208,6 +222,9 @@ type (
 		WarmupStartCap    int               `json:"warmup_start_cap"`
 		WarmupDailyStep   int               `json:"warmup_daily_step"`
 		WarmupStartedAt   doctime.Instant   `json:"warmup_started_at"`
+		MinIntervalSec    int               `json:"min_interval_sec"`
+		DailyCap          int               `json:"daily_cap"`
+		HourlyCap         int               `json:"hourly_cap"`
 		EffectiveDailyCap int               `json:"effective_daily_cap"`
 		SentCount         int64             `json:"sent_count"`
 		FailedCount       int64             `json:"failed_count"`
@@ -251,10 +268,12 @@ type (
 		Routes   []SmtpPoolRouteRequest  `json:"routes" mcp:"optional;desc=Optional per-org-unit sender overrides"`
 	}
 	SmtpPoolMemberRequest struct {
-		SMTPAccountID string `json:"smtp_account_id"`
-		Priority      int    `json:"priority" mcp:"optional"`
-		Weight        int    `json:"weight" mcp:"optional"`
-		DailyCap      int    `json:"daily_cap" mcp:"optional"`
+		SMTPAccountID  string `json:"smtp_account_id"`
+		Priority       int    `json:"priority" mcp:"optional"`
+		Weight         int    `json:"weight" mcp:"optional"`
+		DailyCap       int    `json:"daily_cap" mcp:"optional"`
+		HourlyCap      int    `json:"hourly_cap" mcp:"optional"`
+		MinIntervalSec int    `json:"min_interval_sec" mcp:"optional"`
 	}
 	SmtpPoolRouteRequest struct {
 		OrgUnitID     string `json:"org_unit_id"`
@@ -270,7 +289,8 @@ func SMTPAccountResponseFromStore(a store.SMTPAccount) SMTPAccountResponse {
 		DKIMDomain: a.DKIMDomain, DKIMSelector: a.DKIMSelector, DKIMKeySet: a.DKIMPrivateKeyEnc != "",
 		CustomHeaders: a.CustomHeaders, WarmupEnabled: a.WarmupEnabled, WarmupStartCap: a.WarmupStartCap,
 		WarmupDailyStep: a.WarmupDailyStep, WarmupStartedAt: a.WarmupStartedAt,
-		EffectiveDailyCap: a.EffectiveWarmupCap(time.Now()), SentCount: a.SentCount, FailedCount: a.FailedCount,
+		MinIntervalSec: a.MinIntervalSec, DailyCap: a.DailyCap, HourlyCap: a.HourlyCap,
+		EffectiveDailyCap: a.EffectiveDailyCap(time.Now()), SentCount: a.SentCount, FailedCount: a.FailedCount,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 }
@@ -279,7 +299,10 @@ func SMTPAccountResponsesFromStore(accounts []store.SMTPAccount) []SMTPAccountRe
 	return mapSlice(accounts, SMTPAccountResponseFromStore)
 }
 
-const poolMemberValueMax = 1_000_000
+const (
+	poolMemberValueMax       = 1_000_000
+	poolMemberMinIntervalMax = 86_400
+)
 
 func (r SmtpPoolRequest) Validate(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
@@ -291,10 +314,10 @@ func (r SmtpPoolRequest) Validate(ctx context.Context) *validator.Validator {
 	seen := map[string]bool{}
 	for _, m := range r.Members {
 		v.Required("members.smtp_account_id", m.SMTPAccountID)
-		if m.Weight < 0 || m.DailyCap < 0 || m.Priority < 0 {
+		if m.Weight < 0 || m.DailyCap < 0 || m.HourlyCap < 0 || m.MinIntervalSec < 0 || m.Priority < 0 {
 			valErr(ctx, v, "members", "smtp.pool_member_negative")
 		}
-		if m.Weight > poolMemberValueMax || m.DailyCap > poolMemberValueMax || m.Priority > poolMemberValueMax {
+		if m.Weight > poolMemberValueMax || m.DailyCap > poolMemberValueMax || m.HourlyCap > poolMemberValueMax || m.Priority > poolMemberValueMax || m.MinIntervalSec > poolMemberMinIntervalMax {
 			valErr(ctx, v, "members", "smtp.pool_member_huge")
 		}
 		if seen[m.SMTPAccountID] {
@@ -308,6 +331,9 @@ func (r SmtpPoolRequest) Validate(ctx context.Context) *validator.Validator {
 		if seenRoute[rt.OrgUnitID] {
 			valErr(ctx, v, "routes", "smtp.pool_route_duplicate")
 		}
+		if rt.SMTPAccountID != "" && !seen[rt.SMTPAccountID] {
+			valErr(ctx, v, "routes", "smtp.pool_route_missing")
+		}
 		seenRoute[rt.OrgUnitID] = true
 	}
 	return v
@@ -320,7 +346,10 @@ func (r SmtpPoolRequest) Pool() store.SmtpPool {
 	}
 	p := store.SmtpPool{Name: strings.TrimSpace(r.Name), Strategy: strategy, Notes: strings.TrimSpace(r.Notes)}
 	for _, m := range r.Members {
-		p.Members = append(p.Members, store.SmtpPoolMember{SMTPAccountID: strings.TrimSpace(m.SMTPAccountID), Priority: m.Priority, Weight: m.Weight, DailyCap: m.DailyCap})
+		p.Members = append(p.Members, store.SmtpPoolMember{
+			SMTPAccountID: strings.TrimSpace(m.SMTPAccountID), Priority: m.Priority, Weight: m.Weight,
+			DailyCap: m.DailyCap, HourlyCap: m.HourlyCap, MinIntervalSec: m.MinIntervalSec,
+		})
 	}
 	for _, rt := range r.Routes {
 		p.Routes = append(p.Routes, store.SmtpPoolRoute{OrgUnitID: strings.TrimSpace(rt.OrgUnitID), SMTPAccountID: strings.TrimSpace(rt.SMTPAccountID)})

@@ -4,6 +4,7 @@ package flow
 import (
 	"cmp"
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 
 	domainflow "fishtool/internal/domain/flow"
 	"fishtool/internal/logutil"
+	"fishtool/internal/redact"
 	"fishtool/internal/secret"
 	"fishtool/internal/store"
 )
@@ -150,12 +152,18 @@ func parseFloatStrict(s string) (float64, bool) {
 		return 0, false
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	return v, err == nil
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
 }
 
 func parseFloatAny(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0, false
+		}
 		return x, true
 	case int:
 		return float64(x), true
@@ -318,7 +326,13 @@ func compileRule(r expressionRule) (ruleFunc, varDepMask) {
 		return func(vl *varLookup) bool { return (strings.TrimSpace(vl.get(field)) == "") == want }, deps
 	case "length_eq", "length_gt", "length_gte", "length_lt", "length_lte":
 		want, pred := toInt(r.Value), cmpPreds[r.Op]
-		return func(vl *varLookup) bool { return pred(cmp.Compare(utf8.RuneCountInString(vl.get(field)), want)) }, deps
+		return func(vl *varLookup) bool {
+			val := vl.get(field)
+			if n, ok := redact.ParsePlaceholderLen(val); ok {
+				return pred(cmp.Compare(n, want))
+			}
+			return pred(cmp.Compare(utf8.RuneCountInString(val), want))
+		}, deps
 	case "gt", "gte", "lt", "lte":
 		if rv, ok := parseFloatAny(r.Value); ok {
 			pred := cmpPreds[r.Op]
@@ -503,10 +517,14 @@ type anonRenderKey struct {
 	scenarioID, pageID                                 string
 	behaviorMask                                       uint16
 	flowPrefix, eventPrefix, mountPrefix, assetsPrefix string
+	cookieSession                                      bool
+	tokenParam                                         string
 }
 
 type anonRenderSrc struct {
 	layoutHTML, themeCSS, title, pageType, htmlContent, configJSON string
+	autoSec                                                        int
+	autoSilent                                                     bool
 }
 
 type anonRenderEntry struct {

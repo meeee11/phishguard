@@ -1,0 +1,135 @@
+import { AlertTriangle, Info, Link2, Plus } from 'lucide-react';
+import { Alert, Button, Field, Input, Segmented, Switch } from '@/design-system';
+import { useT } from '@/i18n';
+import {
+  type EntryLinkDraft,
+  type EntryLinkFormatRow,
+  type EntryLinkSessionMode,
+  type EntryLinkValidation,
+  upsertEntryLinkFormat,
+} from './entryLinkDraft';
+import { DashedNotice, DeleteIconBtn, SectionCard } from './siteUi';
+
+interface EntryLinkSectionProps {
+  value: EntryLinkDraft;
+  validation: EntryLinkValidation;
+  onChange: (updater: (prev: EntryLinkDraft) => EntryLinkDraft) => void;
+}
+
+export function EntryLinkSection({ value, validation, onChange }: EntryLinkSectionProps) {
+  const { t } = useT();
+  const addFormat = (name = '', template = '') =>
+    onChange(el => upsertEntryLinkFormat(el, name, template));
+  const updateFormat = (key: number, patch: Partial<Omit<EntryLinkFormatRow, '_key'>>) =>
+    onChange(el => ({ ...el, formats: el.formats.map(f => (f._key === key ? { ...f, ...patch } : f)) }));
+  const removeFormat = (key: number) =>
+    onChange(el => ({ ...el, formats: el.formats.filter(f => f._key !== key) }));
+
+  return (
+    <SectionCard
+      icon={<Link2 className="h-4 w-4 text-brand" />}
+      title={t('sites.config.entryLinkTitle')}
+      description={t('sites.config.entryLinkDesc')}
+      contentClassName="space-y-4"
+    >
+      <Switch
+        checked={value.enabled}
+        onCheckedChange={enabled => onChange(el => ({ ...el, enabled }))}
+        label={t('sites.config.entryLinkEnable')}
+        className="text-xs text-ink-secondary"
+      />
+      {value.enabled && (
+        <>
+          <div className="flex flex-wrap items-end gap-4">
+            <Field label={t('sites.config.entryLinkSessionMode')}>
+              <Segmented<EntryLinkSessionMode>
+                size="sm"
+                value={value.session_mode}
+                onChange={session_mode => onChange(el => ({ ...el, session_mode }))}
+                options={[
+                  { value: 'url', label: t('sites.config.entryLinkModeUrl') },
+                  { value: 'cookie', label: t('sites.config.entryLinkModeCookie') },
+                ]}
+              />
+            </Field>
+            {value.session_mode === 'url' && (
+              <Field label={t('sites.config.entryLinkUrlParam')}>
+                <Input
+                  value={value.url_param}
+                  onChange={e => onChange(el => ({ ...el, url_param: e.target.value }))}
+                  placeholder="t"
+                  className="h-8 w-40 font-mono text-xs"
+                />
+              </Field>
+            )}
+          </div>
+          <div className="space-y-2">
+            {value.formats.length === 0 && (
+              <DashedNotice className="py-3">{t('sites.config.entryLinkNoFormats')}</DashedNotice>
+            )}
+            {value.formats.map(row => {
+              const name = row.name.trim();
+              const tpl = row.template.trim();
+              const isDup = Boolean(name) && value.formats.filter(r => r.name.trim() === name).length > 1;
+              const nameMissing = !name && Boolean(tpl);
+              const tplMissing = Boolean(name) && !tpl;
+              return (
+                <div key={row._key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)_auto] items-center gap-2">
+                  <Input
+                    value={row.name}
+                    hasError={isDup || nameMissing}
+                    aria-label={t('sites.config.entryLinkNamePlaceholder')}
+                    onChange={e => updateFormat(row._key, { name: e.target.value })}
+                    placeholder={t('sites.config.entryLinkNamePlaceholder')}
+                    className="h-8 font-mono text-xs"
+                  />
+                  <Input
+                    value={row.template}
+                    hasError={tplMissing}
+                    aria-label={t('sites.config.entryLinkTemplatePlaceholder')}
+                    onChange={e => updateFormat(row._key, { template: e.target.value })}
+                    placeholder={t('sites.config.entryLinkTemplatePlaceholder')}
+                    className="h-8 font-mono text-xs"
+                  />
+                  <DeleteIconBtn onClick={() => removeFormat(row._key)} />
+                </div>
+              );
+            })}
+            {validation.duplicateFormat && (
+              <Alert tone="danger">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {t('sites.config.entryLinkDupWarn', { name: validation.duplicateFormat })}
+                </span>
+              </Alert>
+            )}
+            {validation.incompleteFormat && (
+              <Alert tone="danger">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {t('sites.config.entryLinkIncompleteWarn')}
+                </span>
+              </Alert>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="xs" variant="secondary" onClick={() => addFormat()}>
+                <Plus className="h-3 w-3" />
+                {t('sites.config.entryLinkAddFormat')}
+              </Button>
+              <Button size="xs" variant="soft" onClick={() => addFormat('default', '{entry}?state={token}')}>
+                {t('sites.config.entryLinkPresetState')}
+              </Button>
+              <Button size="xs" variant="soft" onClick={() => addFormat('path', '/sso/{token}')}>
+                {t('sites.config.entryLinkPresetPath')}
+              </Button>
+            </div>
+          </div>
+          <div className="flex items-start gap-2 rounded-lg border border-brand-border/60 bg-brand-soft/30 px-3 py-2 text-xs text-ink-secondary">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+            <span>{t('sites.config.entryLinkHint')}</span>
+          </div>
+        </>
+      )}
+    </SectionCard>
+  );
+}

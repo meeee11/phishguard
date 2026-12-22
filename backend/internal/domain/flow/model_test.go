@@ -15,9 +15,8 @@ func TestFlowCoreInvariants(t *testing.T) {
 		t.Fatalf("rewrite/remap failed: out=%s changed=%v err=%v", out, changed, err)
 	}
 	fs := FlowSession{VariablesJSON: "{}"}
-	fs.SetVariable("email", "a@b.c")
 	fs.SetFlowVar("k", "v")
-	if p, tot := fs.IncrementPageSubmitCount("p1"); p != 1 || tot != 1 || fs.GetPublicVariables()["email"] != "a@b.c" || fs.GetFlowVars()["k"] != "v" {
+	if p, tot := fs.ApplySubmitVars(map[string]string{"email": "a@b.c"}, "p1"); p != 1 || tot != 1 || fs.GetPublicVariables()["email"] != "a@b.c" || fs.GetFlowVars()["k"] != "v" {
 		t.Fatalf("session state mismatch: %+v", fs)
 	}
 	for _, bp := range BuiltInBlueprints() {

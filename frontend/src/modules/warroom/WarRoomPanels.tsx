@@ -254,6 +254,15 @@ export const GeoHotspotsPanel = memo(function GeoHotspotsPanel({
   );
 });
 
+function maskFeedDetail(detail: string): string {
+  if (!detail) return '';
+  const qIdx = detail.indexOf('?');
+  if (qIdx >= 0) return `${detail.slice(0, qIdx)}?[…]`;
+  const hIdx = detail.indexOf('#');
+  if (hIdx >= 0) return `${detail.slice(0, hIdx)}#[…]`;
+  return detail;
+}
+
 const LiveEventFeedCard = memo(function LiveEventFeedCard({
   item, isFresh, privacyMasked, nowMs,
 }: { item: WarRoomFeedItem; isFresh: boolean; privacyMasked: boolean; nowMs: number }) {
@@ -261,6 +270,7 @@ const LiveEventFeedCard = memo(function LiveEventFeedCard({
   const st = getEventMeta(item.event_type);
   const Icon = st.icon;
   const ipText = privacyMasked ? item.ip_masked : item.ip;
+  const detailText = privacyMasked ? maskFeedDetail(item.detail ?? '') : (item.detail ?? '');
 
   return (
     <div className={cn('relative overflow-hidden rounded-md border px-3 py-2 transition-[border-color,background-color] duration-500', isFresh ? 'war-room-fresh border-sky-400/70 bg-sky-500/15' : st.critical ? 'border-rose-500/25 bg-slate-950/70 hover:border-rose-400/45' : 'border-sky-500/15 bg-slate-950/60 hover:border-sky-500/35')}>
@@ -277,7 +287,7 @@ const LiveEventFeedCard = memo(function LiveEventFeedCard({
             <span className="font-mono font-semibold text-slate-100">{privacyMasked ? item.target_masked : item.target_label}</span>
             {item.department && <span className="truncate text-[10.5px] text-slate-400">{item.department}</span>}
           </div>
-          {item.detail && <div className="mt-0.5 truncate font-mono text-[10.5px] text-amber-200/85" title={item.detail}>{item.detail}</div>}
+          {detailText && <div className="mt-0.5 truncate font-mono text-[10.5px] text-amber-200/85" title={detailText}>{detailText}</div>}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-slate-400">
             {item.location && <span className="text-sky-300/90">{item.location}</span>}
             {ipText && <span className="text-slate-500">{ipText}</span>}

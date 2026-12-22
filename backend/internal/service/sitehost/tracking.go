@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +26,6 @@ import (
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domainflow "fishtool/internal/domain/flow"
-	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
 	"fishtool/internal/redact"
@@ -144,7 +144,10 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 		return t.Status == "active" && t.ExpiresAt.Valid() && t.ExpiresAt.Time.After(util.Now())
 	}
 	digest := sha256Digest(raw)
-	if tok, ok := sr.tokenCache.getDigest(digest); ok {
+	if tok, notFound, ok := sr.tokenCache.getDigest(digest); ok {
+		if notFound {
+			return store.TrackingToken{}, digest, false
+		}
 		if active(tok) {
 			return tok, digest, true
 		}
@@ -170,8 +173,12 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 						sr.tokenCache.setDigest(digest, tok)
 						return tok, digest, true
 					}
+					return store.TrackingToken{}, digest, false
+				} else if !errors.Is(cerr, store.ErrNotFound) {
+					return store.TrackingToken{}, digest, false
 				}
 			}
+			sr.tokenCache.setNotFoundDigest(digest)
 		}
 		return store.TrackingToken{}, digest, false
 	}
@@ -248,7 +255,8 @@ func (sr *Runner) lookupTokenWithDigest(r *http.Request, prefix, tokenType, site
 	return tok, digest, true
 }
 
-func (sr *Runner) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingToken, digest [32]byte, eventType string, suspicious DetectScanResult) {
+func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingToken, digest [32]byte, eventType string, suspicious DetectScanResult) {
+	sr := sc.sr
 	if tok.IsCanary {
 		now := doctime.Now()
 		ctx := context.WithoutCancel(r.Context())
@@ -275,7 +283,7 @@ func (sr *Runner) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 	}
 	var shouldRecord bool
 	var ctx context.Context
-	if suspicious.ScannerSuspected != 0 {
+	if suspicious.ScannerSuspected != 0 || suspicious.InvalidTokenSuspected != 0 {
 		shouldRecord = sr.allowTokRaw(limScanner, eventType+":"+tok.ID)
 	} else if now := doctime.Now(); tok.FirstSeenAt.Valid() {
 		if !tok.LastSeenAt.Valid() || now.Time.Sub(tok.LastSeenAt.Time) >= time.Minute {
@@ -299,13 +307,14 @@ func (sr *Runner) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 	if ctx == nil {
 		ctx = context.WithoutCancel(r.Context())
 	}
-	ev := newCampaignEvent(r, tok, eventType, shared.ClientIP(r), suspicious, campaignEventMetadataJSON(r, "{}", nil))
+	ev := sc.newCampaignEvent(r, tok, eventType, shared.ClientIP(r), suspicious, campaignEventMetadataJSON(r, "{}", nil))
 	if err := sr.recordCampaignEvent(ctx, ev); err != nil {
 		logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", eventType, tok.CampaignID, tok.TargetID, err)
 	}
 }
 
-func (sr *Runner) handlePixelWithConfig(w http.ResponseWriter, r *http.Request, prefix, eventType, siteID string, cfg *compiledSiteConfig) {
+func (sc siteCtx) handlePixel(w http.ResponseWriter, r *http.Request, prefix, eventType string) {
+	sr := sc.sr
 	if !servePageMethod(w, r) {
 		return
 	}
@@ -320,14 +329,15 @@ func (sr *Runner) handlePixelWithConfig(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if tok, digest, ok := sr.lookupTokenWithDigest(r, prefix, string(domaintracking.TokenOpen), siteID); ok &&
-		!(cfg != nil && cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
-		sr.recordFirstOrScannerEvent(r, tok, digest, eventType, detectSuspiciousActivity(r))
+	if tok, digest, ok := sr.lookupTokenWithDigest(r, prefix, string(domaintracking.TokenOpen), sc.siteID); ok &&
+		!(sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
+		sc.recordFirstOrScannerEvent(r, tok, digest, eventType, detectSuspiciousActivity(r))
 	}
 	_, _ = w.Write(transparentGIF)
 }
 
-func (sr *Runner) handleTrackedRedirectWithConfig(w http.ResponseWriter, r *http.Request, siteID, prefix, tokenType, eventType string, cfg *compiledSiteConfig) {
+func (sc siteCtx) handleTrackedRedirect(w http.ResponseWriter, r *http.Request, prefix, tokenType, eventType string) {
+	sr := sc.sr
 	if !servePageMethod(w, r) {
 		return
 	}
@@ -336,41 +346,51 @@ func (sr *Runner) handleTrackedRedirectWithConfig(w http.ResponseWriter, r *http
 		return
 	}
 	start := time.Now()
-	tok, digest, ok := sr.lookupTokenWithDigest(r, prefix, tokenType, siteID)
-	if !ok || (cfg != nil && cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
-		if cfg != nil {
-			sr.serveFallbackAndLog(w, r, siteID, cfg, start)
+	tok, digest, ok := sr.lookupTokenWithDigest(r, prefix, tokenType, sc.siteID)
+	if !ok || (sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
+		if sc.cfg != nil {
+			sc.serveFallbackAndLog(w, r, start)
 		} else {
 			http.NotFound(w, r)
 		}
 		return
 	}
+	w.Header()["Cache-Control"] = noStoreCacheHeader
 	if r.Method == http.MethodHead {
-		http.Redirect(w, r, sr.resolveRedirectBasePath(context.WithoutCancel(r.Context()), siteID), http.StatusFound)
+		http.Redirect(w, r, sr.resolveRedirectBasePath(context.WithoutCancel(r.Context()), sc.siteID), http.StatusFound)
 		return
 	}
 	suspicious := detectSuspiciousActivity(r)
-	sr.recordFirstOrScannerEvent(r, tok, digest, eventType, suspicious)
+	sc.recordFirstOrScannerEvent(r, tok, digest, eventType, suspicious)
 	redirectURL := "/"
-	if pageRaw, ok := sr.resolveRedirectPageToken(r.Context(), siteID, tok, suspicious.ScannerSuspected != 0); ok {
-		redirectURL = sr.resolveRedirectBasePath(r.Context(), siteID)
-		if cfg.entrySessionMode() == domainsite.EntryLinkSessionCookie {
+	primaryScenarioID := ""
+	if ent, ok := sr.cachedSiteMeta(r.Context(), sc.siteID); ok {
+		primaryScenarioID = ent.scenarioID
+	}
+	isSuspect := suspicious.ScannerSuspected != 0 || suspicious.InvalidTokenSuspected != 0
+	if pageRaw, ok := sr.resolveRedirectPageToken(r.Context(), sc.siteID, primaryScenarioID, tok, isSuspect); ok {
+		redirectURL = sr.resolveRedirectBasePath(r.Context(), sc.siteID)
+		if sc.cfg.isCookieSession() {
 			setPageSessionCookie(w, r, pageRaw)
 		} else {
-			redirectURL = entrySessionURL(redirectURL, cfg.entryURLParam(), pageRaw)
+			redirectURL = entrySessionURL(redirectURL, sc.cfg.entryURLParam(), pageRaw)
 		}
 	}
 	http.Redirect(w, r, redirectURL, http.StatusFound)
 }
 
-func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID string, parent store.TrackingToken, isScanner bool) (string, bool) {
-	if !isScanner && sr.flowEngine != nil && siteID != "" {
-		if ent, ok := sr.cachedSiteMeta(reqCtx, siteID); ok && ent.scenarioID != "" &&
-			sr.flowEngine.ScenarioReentryPolicy(reqCtx, ent.scenarioID) == domainflow.ReentryAlwaysFresh {
-			sr.redirectPageTokens.clearPage(parent.ID, false)
+func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scenarioID string, parent store.TrackingToken, isScanner bool) (string, bool) {
+	if scenarioID == "" && siteID != "" {
+		if ent, ok := sr.cachedSiteMeta(reqCtx, siteID); ok {
+			scenarioID = ent.scenarioID
 		}
 	}
-	idx, key := redirectKey(parent.ID, isScanner)
+	if !isScanner && sr.flowEngine != nil && scenarioID != "" {
+		if sr.flowEngine.ScenarioReentryPolicy(reqCtx, scenarioID) == domainflow.ReentryAlwaysFresh {
+			sr.redirectPageTokens.clearPage(parent.ID, scenarioID, false)
+		}
+	}
+	idx, key := redirectKey(parent.ID, scenarioID, isScanner)
 	if st, ok := sr.redirectPageTokens.m.get(idx, key); ok {
 		now := time.Now()
 		if st.pageRaw != "" && now.Before(st.pageExp) {
@@ -381,7 +401,7 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID string
 				sr.flowEngine.SessionCompletedWithCompletionPath(context.WithoutCancel(reqCtx), st.pageRaw) {
 				return st.pageRaw, true
 			}
-			sr.redirectPageTokens.clearPage(parent.ID, false)
+			sr.redirectPageTokens.clearPage(parent.ID, scenarioID, false)
 		}
 		if !now.After(st.mintExp) && st.mintCount >= redirectMaxMintsPerWindow && st.lastPageRaw != "" {
 			return st.lastPageRaw, true
@@ -396,6 +416,7 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID string
 	if isScanner {
 		cacheTTL = min(cacheTTL, scannerPageTokenTTL)
 	}
+	pageDigest := sha256Digest(pageRaw)
 	if parent.IsCanary {
 		cs, ok := sr.store.(canaryTrackingStore)
 		if !ok {
@@ -408,13 +429,15 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID string
 		if isScanner {
 			ct.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
 		}
-		if pageTok, err := cs.CreateCanaryToken(context.WithoutCancel(reqCtx), ct); err != nil || pageTok.ID == "" {
+		pageTok, err := cs.CreateCanaryToken(context.WithoutCancel(reqCtx), ct)
+		if err != nil || pageTok.ID == "" {
 			if err != nil {
 				logutil.Errorf("CreateCanaryToken(page) parent=%s: %v", parent.ID, err)
 			}
 			return "", false
 		}
-		sr.redirectPageTokens.recordPageAndMint(parent.ID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
+		sr.tokenCache.setDigest(pageDigest, canaryToTrackingToken(pageTok))
+		sr.redirectPageTokens.recordPageAndMint(parent.ID, scenarioID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
 		return pageRaw, true
 	}
 	newTok := store.TrackingToken{
@@ -424,13 +447,15 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID string
 	if isScanner {
 		newTok.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
 	}
-	if pageTok, err := sr.store.CreateTrackingToken(context.WithoutCancel(reqCtx), newTok); err != nil || pageTok.ID == "" {
+	pageTok, err := sr.store.CreateTrackingToken(context.WithoutCancel(reqCtx), newTok)
+	if err != nil || pageTok.ID == "" {
 		if err != nil {
 			logutil.Errorf("CreateTrackingToken(page) parent=%s: %v", parent.ID, err)
 		}
 		return "", false
 	}
-	sr.redirectPageTokens.recordPageAndMint(parent.ID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
+	sr.tokenCache.setDigest(pageDigest, pageTok)
+	sr.redirectPageTokens.recordPageAndMint(parent.ID, scenarioID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
 	return pageRaw, true
 }
 
@@ -454,10 +479,10 @@ func (sr *Runner) updateSiteMeta(siteID string, fn func(siteMetaEntry, time.Time
 	})
 }
 
-func (sr *Runner) seedSiteMeta(ss store.SiteService, compiled *compiledSiteConfig) {
+func (sr *Runner) seedSiteMeta(ss store.SiteService, _ *compiledSiteConfig) {
 	if sr != nil && ss.ID != "" {
 		sr.updateSiteMeta(ss.ID, func(_ siteMetaEntry, now time.Time) siteMetaEntry {
-			return siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, compiled, now.Add(30 * time.Second)}
+			return siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, now.Add(30 * time.Second)}
 		})
 	}
 }
@@ -473,7 +498,7 @@ func (sr *Runner) cachedSiteMeta(ctx context.Context, siteID string) (siteMetaEn
 	if err != nil {
 		return siteMetaEntry{}, false
 	}
-	ent := siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, compileSiteConfig(ss.Config), time.Now().Add(30 * time.Second)}
+	ent := siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, time.Now().Add(30 * time.Second)}
 	sr.updateSiteMeta(siteID, func(_ siteMetaEntry, _ time.Time) siteMetaEntry { return ent })
 	return ent, true
 }
@@ -496,7 +521,15 @@ func (sr *Runner) cachedSiteTrackBehaviors(ctx context.Context, siteID string) s
 	return behaviors
 }
 
-func (sr *Runner) handleEventWithConfig(w http.ResponseWriter, r *http.Request, siteID, prefix string, cfg *compiledSiteConfig) {
+func (sc siteCtx) handleEvent(w http.ResponseWriter, r *http.Request, prefix string) {
+	sr := sc.sr
+	eventExact := strings.TrimSuffix(prefix, "/")
+	isCookiePath := r.URL.Path == eventExact || r.URL.Path == prefix
+	cookieMode := sc.cfg.isCookieSession()
+	if cookieMode != isCookiePath {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -505,8 +538,25 @@ func (sr *Runner) handleEventWithConfig(w http.ResponseWriter, r *http.Request, 
 	if !sr.allowIP(limEventIP, shared.ClientIPKey(r)) {
 		return
 	}
-	tok, digest, ok := sr.lookupTokenWithDigest(r, prefix, "page", siteID)
-	if !ok || (cfg != nil && cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
+	var (
+		tok    store.TrackingToken
+		digest [32]byte
+		ok     bool
+	)
+	if cookieMode {
+		if !allowCookieSameOrigin(r) {
+			return
+		}
+		if raw := cookieSessionToken(r); raw != "" {
+			tok, digest, ok = sr.lookupTokenDigest(r, nil, raw)
+			if ok && !sr.tokenAllowedForSite(r, nil, tok, "page", sc.siteID) {
+				ok = false
+			}
+		}
+	} else {
+		tok, digest, ok = sr.lookupTokenWithDigest(r, prefix, "page", sc.siteID)
+	}
+	if !ok || (sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(context.WithoutCancel(r.Context()), tok.CampaignID)) {
 		return
 	}
 	var req struct {
@@ -539,7 +589,16 @@ func (sr *Runner) handleEventWithConfig(w http.ResponseWriter, r *http.Request, 
 	rawMeta := req.MetadataJSON
 	if req.EventType == string(domaintracking.EventPageLinkClicked) || req.EventType == string(domaintracking.EventFileDownloaded) {
 		var dedupHref string
-		rawMeta, dedupHref = sanitizeLinkEventMetadata(rawMeta)
+		rawMeta, dedupHref = sanitizeLinkEventMetadata(rawMeta, sc.cfg.entryTokenQueryKeys()...)
+		if req.EventType == string(domaintracking.EventFileDownloaded) {
+			assetsSlash := "/assets/"
+			if sc.cfg != nil && sc.cfg.assetsSlash != "" {
+				assetsSlash = sc.cfg.assetsSlash
+			}
+			if u, err := url.Parse(dedupHref); err == nil && strings.HasPrefix(u.Path, assetsSlash) {
+				dedupHref = u.Path
+			}
+		}
 		if !sr.allowTokRaw(limLinkDedupe, tok.ID+"|"+req.EventType+"|"+dedupHref) {
 			return
 		}
@@ -560,7 +619,7 @@ func (sr *Runner) handleEventWithConfig(w http.ResponseWriter, r *http.Request, 
 			rawMeta = redactInputEventMetadata(rawMeta, pwNames)
 		}
 	}
-	ev := newCampaignEvent(r, tok, req.EventType, shared.ClientIP(r), detectSuspiciousActivity(r), campaignEventMetadataJSON(r, rawMeta, nil))
+	ev := sc.newCampaignEvent(r, tok, req.EventType, shared.ClientIP(r), detectSuspiciousActivity(r), campaignEventMetadataJSON(r, rawMeta, nil))
 	ev.PageID, ev.VisibleState, ev.DurationMs = strings.TrimSpace(req.PageID), req.VisibleState, max(req.DurationMs, 0)
 	if err := sr.recordCampaignEvent(context.WithoutCancel(r.Context()), ev); err != nil {
 		logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", req.EventType, tok.CampaignID, tok.TargetID, err)
@@ -661,7 +720,33 @@ func redactInputEventMetadata(raw string, htmlPasswordFields []string) string {
 	return raw
 }
 
-func sanitizeLinkEventMetadata(raw string) (string, string) {
+func stripHrefTokenParams(rawHref string, extraParams ...string) string {
+	if rawHref == "" || !strings.Contains(rawHref, "?") {
+		return rawHref
+	}
+	u, err := url.Parse(rawHref)
+	if err != nil || u.RawQuery == "" {
+		return rawHref
+	}
+	q := u.Query()
+	changed := false
+	keys := make([]string, 0, 2+len(extraParams))
+	keys = append(keys, "t", "preview")
+	keys = append(keys, extraParams...)
+	for _, k := range keys {
+		if k != "" && q.Has(k) {
+			q.Del(k)
+			changed = true
+		}
+	}
+	if !changed {
+		return rawHref
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func sanitizeLinkEventMetadata(raw string, extraTokenParam ...string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	var obj map[string]any
 	if trimmed == "" || trimmed == "{}" || json.Unmarshal([]byte(trimmed), &obj) != nil || obj == nil {
@@ -673,7 +758,11 @@ func sanitizeLinkEventMetadata(raw string) (string, string) {
 		n int
 	}{{"href", 1024}, {"label", 128}, {"text", 128}, {"link_kind", 32}, {"from_path", 256}, {"target_attr", 32}} {
 		if v, ok := obj[spec.k].(string); ok {
-			if v = strings.TrimSpace(v); len(v) > spec.n {
+			v = strings.TrimSpace(v)
+			if spec.k == "href" {
+				v = stripHrefTokenParams(v, extraTokenParam...)
+			}
+			if len(v) > spec.n {
 				for v = v[:spec.n]; len(v) > 0 && !utf8.ValidString(v); v = v[:len(v)-1] {
 				}
 			}
@@ -775,31 +864,51 @@ func writeJSONQuoted(buf *bytes.Buffer, s string) {
 
 // ── Flow submit & trigger HTTP handlers ─────────────────────────────────────
 
-var defaultRefererRedactOpts = redact.Options{ExtraKeys: []string{"t", "preview"}}
+var defaultRefererRedactOpts = redact.Options{
+	ExactKeys:         []string{"t", "preview"},
+	PathTokenPrefixes: []string{"/o/", "/r/", "/qr/", "/flow/", "/c/", "/q/"},
+	Strict:            true,
+}
 
-func scrubRequestRefererRaw(raw string) string {
+func scrubRequestRefererRawWithOpts(raw string, opts redact.Options) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
-	return truncateUTF8(redact.ScrubReferer(raw, defaultRefererRedactOpts, nil), 1024)
+	return truncateUTF8(redact.ScrubReferer(raw, opts, nil), 1024)
 }
 
-func scrubRequestReferer(r *http.Request) string {
+func scrubRequestRefererRawWithParam(raw, extraParam string) string {
+	opts := defaultRefererRedactOpts
+	if extraParam != "" && extraParam != "t" && extraParam != "preview" {
+		opts.ExactKeys = []string{"t", "preview", extraParam}
+	}
+	return scrubRequestRefererRawWithOpts(raw, opts)
+}
+
+func scrubRequestRefererWithParam(r *http.Request, extraParam string) string {
 	if r == nil {
 		return ""
 	}
-	return scrubRequestRefererRaw(r.Referer())
+	return scrubRequestRefererRawWithParam(r.Referer(), extraParam)
 }
 
-func requestSubmitMeta(r *http.Request) flowengine.SubmitMeta {
+func (sc siteCtx) referer(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	return scrubRequestRefererRawWithOpts(r.Referer(), sc.cfg.refererRedactOptions(redact.Options{Strict: true}))
+}
+
+func (sc siteCtx) submitMeta(r *http.Request) flowengine.SubmitMeta {
 	return flowengine.SubmitMeta{
 		IP: shared.ClientIP(r), UserAgent: r.UserAgent(),
-		Referer: scrubRequestReferer(r), AcceptLanguage: r.Header.Get("Accept-Language"),
+		Referer: sc.referer(r), AcceptLanguage: r.Header.Get("Accept-Language"),
 	}
 }
 
-func (sr *Runner) prepareFlowRequest(w http.ResponseWriter, r *http.Request, rawToken, siteID string, allowedScenarios []string, cfg *compiledSiteConfig) (context.Context, context.CancelFunc, *store.FlowSession, bool) {
+func (sc siteCtx) prepareFlowRequest(w http.ResponseWriter, r *http.Request, rawToken string, allowedScenarios []string) (context.Context, context.CancelFunc, *store.FlowSession, bool) {
+	sr := sc.sr
 	fail := func(msg string, code int) (context.Context, context.CancelFunc, *store.FlowSession, bool) {
 		http.Error(w, msg, code)
 		return nil, nil, nil, false
@@ -815,8 +924,8 @@ func (sr *Runner) prepareFlowRequest(w http.ResponseWriter, r *http.Request, raw
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), flowWriteTimeout)
 	tok, digest, ok := sr.lookupTokenDigest(nil, ctx, rawToken)
-	if !ok || tok.TargetID == "" || !sr.tokenAllowedForSite(nil, ctx, tok, "page", siteID) ||
-		(cfg != nil && cfg.fallback.afterCampaignEnd && sr.campaignEnded(ctx, tok.CampaignID)) {
+	if !ok || tok.TargetID == "" || !sr.tokenAllowedForSite(nil, ctx, tok, "page", sc.siteID) ||
+		(sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(ctx, tok.CampaignID)) {
 		cancel()
 		return fail("session not found", http.StatusNotFound)
 	}
@@ -837,8 +946,9 @@ func (sr *Runner) dropAndAlert(ctx context.Context, w http.ResponseWriter, r *ht
 	writeFlowAlert(w, r, alert)
 }
 
-func (sr *Runner) flowHandlerSubmitWithConfig(w http.ResponseWriter, r *http.Request, token, siteID string, allowedScenarios []string, cfg *compiledSiteConfig) {
-	flowCtx, cancel, session, ok := sr.prepareFlowRequest(w, r, token, siteID, allowedScenarios, cfg)
+func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string) {
+	sr := sc.sr
+	flowCtx, cancel, session, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
 	if !ok {
 		return
 	}
@@ -894,9 +1004,12 @@ func (sr *Runner) flowHandlerSubmitWithConfig(w http.ResponseWriter, r *http.Req
 		sr.dropAndAlert(flowCtx, w, r, session, store.DropStalePage, "form", "提交的页面不属于本会话的场景", contract.FlowAlertPageExpired)
 		return
 	}
-	meta := requestSubmitMeta(r)
+	susp := detectSuspiciousActivity(r)
+	meta := sc.submitMeta(r)
 	meta.FormID = strings.TrimSpace(req.FormID)
 	meta.PasswordFields = req.PasswordFields
+	meta.ScannerSuspected = susp.ScannerSuspected
+	meta.InvalidTokenSuspected = susp.InvalidTokenSuspected
 	result, err := sr.flowEngine.ProcessSubmit(flowCtx, i18n.RequestLang(r), session, page, req.Fields, meta)
 	if err != nil {
 		logutil.Errorf("flow: submit page=%s: %v", page.ID, err)
@@ -906,8 +1019,9 @@ func (sr *Runner) flowHandlerSubmitWithConfig(w http.ResponseWriter, r *http.Req
 	writeFlowResult(w, r, result)
 }
 
-func (sr *Runner) flowHandlerTriggerWithConfig(w http.ResponseWriter, r *http.Request, token, siteID string, allowedScenarios []string, cfg *compiledSiteConfig) {
-	flowCtx, cancel, session, ok := sr.prepareFlowRequest(w, r, token, siteID, allowedScenarios, cfg)
+func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string) {
+	sr := sc.sr
+	flowCtx, cancel, session, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
 	if !ok {
 		return
 	}
@@ -939,7 +1053,7 @@ func (sr *Runner) flowHandlerTriggerWithConfig(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	meta := requestSubmitMeta(r)
+	meta := sc.submitMeta(r)
 	meta.ButtonAction = data["action"]
 	result, err := sr.flowEngine.ProcessTrigger(flowCtx, i18n.RequestLang(r), session, page, triggerType, data, meta)
 	if err != nil {
@@ -957,19 +1071,41 @@ func (sr *Runner) recordFlowDrop(ctx context.Context, session *store.FlowSession
 }
 func writeFlowResult(w http.ResponseWriter, r *http.Request, result *flowengine.TransitionResult) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header()["Cache-Control"] = noStoreCacheHeader
 	_ = json.NewEncoder(w).Encode(result.Render(i18n.RequestLang(r)))
 }
 func writeFlowAlert(w http.ResponseWriter, r *http.Request, message msg.Key) {
 	writeFlowResult(w, r, &flowengine.TransitionResult{Action: "alert", Message: msg.M(message, nil)})
 }
-func (sr *Runner) flowRoutesHandlerWithConfig(siteID string, allowedScenarios []string, prefix string, cfg *compiledSiteConfig) http.HandlerFunc {
+func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, prefix string) http.HandlerFunc {
+	cookieMode := sc.cfg.isCookieSession()
 	return func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, prefix), "/", 3)
-		if len(parts) >= 2 && parts[1] == "submit" && r.Method == http.MethodPost {
-			sr.flowHandlerSubmitWithConfig(w, r, parts[0], siteID, allowedScenarios, cfg)
-		} else if len(parts) >= 2 && parts[1] == "trigger" && r.Method == http.MethodGet {
-			sr.flowHandlerTriggerWithConfig(w, r, parts[0], siteID, allowedScenarios, cfg)
-		} else {
+		if cookieMode {
+			switch {
+			case len(parts) == 1 && parts[0] == "submit" && r.Method == http.MethodPost:
+				if !allowCookieSameOrigin(r) {
+					http.Error(w, "forbidden", http.StatusForbidden)
+					return
+				}
+				sc.flowHandlerSubmit(w, r, cookieSessionToken(r), allowedScenarios)
+			case len(parts) == 1 && parts[0] == "trigger" && r.Method == http.MethodGet:
+				if !allowCookieTriggerSameOrigin(r) {
+					http.Error(w, "forbidden", http.StatusForbidden)
+					return
+				}
+				sc.flowHandlerTrigger(w, r, cookieSessionToken(r), allowedScenarios)
+			default:
+				http.NotFound(w, r)
+			}
+			return
+		}
+		switch {
+		case len(parts) == 2 && parts[0] != "" && parts[1] == "submit" && r.Method == http.MethodPost:
+			sc.flowHandlerSubmit(w, r, parts[0], allowedScenarios)
+		case len(parts) == 2 && parts[0] != "" && parts[1] == "trigger" && r.Method == http.MethodGet:
+			sc.flowHandlerTrigger(w, r, parts[0], allowedScenarios)
+		default:
 			http.NotFound(w, r)
 		}
 	}
@@ -977,15 +1113,16 @@ func (sr *Runner) flowRoutesHandlerWithConfig(siteID string, allowedScenarios []
 
 // ── Visit logging, SSE notifications & async telemetry writer ───────────────
 
-func newCampaignEvent(r *http.Request, tok store.TrackingToken, eventType, ip string, susp DetectScanResult, meta string) store.CampaignEvent {
+func (sc siteCtx) newCampaignEvent(r *http.Request, tok store.TrackingToken, eventType, ip string, susp DetectScanResult, meta string) store.CampaignEvent {
 	return store.CampaignEvent{
 		CampaignID: tok.CampaignID, TargetID: tok.TargetID, TokenID: tok.ID,
-		EventType: eventType, IP: ip, UserAgent: r.UserAgent(), Referer: scrubRequestReferer(r),
+		EventType: eventType, IP: ip, UserAgent: r.UserAgent(), Referer: sc.referer(r),
 		ScannerSuspected: susp.ScannerSuspected, InvalidTokenSuspected: susp.InvalidTokenSuspected, MetadataJSON: meta,
 	}
 }
 
-func (sr *Runner) recordPageVisit(r *http.Request, id string, tok store.TrackingToken, tracked, preview bool, status, bytes int, started time.Time, extra map[string]any) {
+func (sc siteCtx) recordPageVisit(r *http.Request, tok store.TrackingToken, tracked, preview bool, status, bytes int, started time.Time, extra map[string]any) {
+	sr := sc.sr
 	if tracked {
 		ip, bgCtx := shared.ClientIP(r), context.WithoutCancel(r.Context())
 		if tok.IsCanary {
@@ -1001,32 +1138,29 @@ func (sr *Runner) recordPageVisit(r *http.Request, id string, tok store.Tracking
 		if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
 			email, personID = target.Email, target.PersonID
 		}
-		sr.writeVisitLogRow(r, id, r.URL.Path, ip, email, personID, true, status, bytes, started)
+		sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, sc.referer(r), true, status, bytes, started)
 		sr.ensureAsyncWriter().enqueue(asyncWriteItem{kind: asyncWriteMarkTokenSeen, tokenID: tok.ID})
 		fields := map[string]any{"path": r.URL.Path}
 		maps.Copy(fields, extra)
-		ev := newCampaignEvent(r, tok, "page_visited", ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
+		ev := sc.newCampaignEvent(r, tok, "page_visited", ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
 		if err := sr.recordCampaignEvent(bgCtx, ev); err != nil {
 			logutil.Errorf("WriteCampaignEvent(page_visited) campaign=%s target=%s: %v", tok.CampaignID, tok.TargetID, err)
 		}
 	} else if !preview {
-		sr.logUntrackedVisit(r, id, r.URL.Path, status, bytes, started)
+		sc.logUntrackedVisit(r, r.URL.Path, status, bytes, started)
 	}
 }
 
-func (sr *Runner) logUntrackedVisit(r *http.Request, id, path string, status, bytes int, started time.Time) {
+func (sc siteCtx) logUntrackedVisit(r *http.Request, path string, status, bytes int, started time.Time) {
+	sr := sc.sr
 	clientIP := shared.ClientIP(r)
 	ipKey := clientIP
 	if strings.IndexByte(clientIP, ':') >= 0 {
 		ipKey = shared.IPKey(clientIP)
 	}
 	if sr.ingress.AllowAnonVisitLog(ipKey) {
-		sr.writeVisitLogRow(r, id, path, clientIP, "", "", false, status, bytes, started)
+		sr.writeVisitLogRowWithReferer(r, sc.siteID, path, clientIP, "", "", sc.referer(r), false, status, bytes, started)
 	}
-}
-
-func (sr *Runner) writeVisitLogRow(r *http.Request, id, path, ip, targetEmail, targetPersonID string, tracked bool, status, bytes int, started time.Time) {
-	sr.writeVisitLogRowWithReferer(r, id, path, ip, targetEmail, targetPersonID, scrubRequestReferer(r), tracked, status, bytes, started)
 }
 
 func (sr *Runner) writeVisitLogRowWithReferer(r *http.Request, id, path, ip, targetEmail, targetPersonID, referer string, tracked bool, status, bytes int, started time.Time) {
@@ -1396,20 +1530,25 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 			clear(visitSites)
 			clear(campTopics)
 			exclusions = exclusions[:0]
-			_ = runBatch(ctx)
+			fbCtx, fbCancel := context.WithTimeout(context.Background(), asyncWriteTxTimeout)
+			_ = runBatch(fbCtx)
+			fbCancel()
 		}
 	} else {
 		_ = runBatch(ctx)
 	}
+	clear(batch)
+	pubCtx, pubCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer pubCancel()
 	for siteID := range visitSites {
 		sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
 		sr.broker.Publish(events.Event{Topic: events.TopicDashboard, Type: events.TypeSiteVisit, SiteID: siteID})
 	}
 	for campID := range campTopics {
-		sr.PublishCampaignActivity(ctx, campID)
+		sr.PublishCampaignActivity(pubCtx, campID)
 	}
 	for i := range exclusions {
-		sr.recordExclusion(ctx, exclusions[i])
+		sr.recordExclusion(pubCtx, exclusions[i])
 	}
 }
 
@@ -1610,8 +1749,15 @@ func (s *shardedTTL[K, V]) prune(match func(K, V) bool) int {
 	return removed
 }
 
+const tokenNotFoundTTL = 15 * time.Second
+
+type tokenCacheEntry struct {
+	tok      store.TrackingToken
+	notFound bool
+}
+
 type tokenCache struct {
-	shardedTTL[[32]byte, store.TrackingToken]
+	shardedTTL[[32]byte, tokenCacheEntry]
 	ttl      time.Duration
 	stopCh   chan struct{}
 	stopWg   sync.WaitGroup
@@ -1636,17 +1782,32 @@ func newTokenCache(ttl, cleanupInterval time.Duration) *tokenCache {
 	}()
 	return c
 }
-func (c *tokenCache) getDigest(d [32]byte) (store.TrackingToken, bool) {
+func (c *tokenCache) getDigest(d [32]byte) (store.TrackingToken, bool, bool) {
 	if c == nil {
-		return store.TrackingToken{}, false
+		return store.TrackingToken{}, false, false
 	}
-	return c.get(uint32(d[0]), d)
+	ent, ok := c.get(uint32(d[0]), d)
+	if !ok {
+		return store.TrackingToken{}, false, false
+	}
+	return ent.tok, ent.notFound, true
 }
 func (c *tokenCache) setDigest(d [32]byte, tok store.TrackingToken) {
 	if c != nil {
 		const perShard = (100_000 + cacheShards - 1) / cacheShards
-		c.mutate(uint32(d[0]), d, perShard, perShard/10, func(_ ttlVal[store.TrackingToken], _ bool, now time.Time) ttlVal[store.TrackingToken] {
-			return ttlVal[store.TrackingToken]{tok, now.Add(c.ttl)}
+		c.mutate(uint32(d[0]), d, perShard, perShard/10, func(_ ttlVal[tokenCacheEntry], _ bool, now time.Time) ttlVal[tokenCacheEntry] {
+			return ttlVal[tokenCacheEntry]{tokenCacheEntry{tok: tok}, now.Add(c.ttl)}
+		})
+	}
+}
+func (c *tokenCache) setNotFoundDigest(d [32]byte) {
+	if c != nil {
+		const perShard = (100_000 + cacheShards - 1) / cacheShards
+		c.mutate(uint32(d[0]), d, perShard, perShard/10, func(cur ttlVal[tokenCacheEntry], exists bool, now time.Time) ttlVal[tokenCacheEntry] {
+			if exists && !cur.val.notFound && now.Before(cur.expiresAt) {
+				return cur
+			}
+			return ttlVal[tokenCacheEntry]{tokenCacheEntry{notFound: true}, now.Add(tokenNotFoundTTL)}
 		})
 	}
 }
@@ -1659,6 +1820,7 @@ type campaignSiteEntry struct {
 }
 type redirectPageTokenKey struct {
 	parentTokenID string
+	scenarioID    string
 	scanner       bool
 }
 type redirectState struct {
@@ -1670,15 +1832,18 @@ type redirectPageTokenCache struct {
 	m shardedTTL[redirectPageTokenKey, redirectState]
 }
 
-func redirectKey(parentTokenID string, scanner bool) (uint32, redirectPageTokenKey) {
+func redirectKey(parentTokenID, scenarioID string, scanner bool) (uint32, redirectPageTokenKey) {
 	h := fnv32a(parentTokenID)
+	if scenarioID != "" {
+		h = (h ^ fnv32a(scenarioID)) * 16777619
+	}
 	if scanner {
 		h = (h ^ 0x5a) * 16777619
 	}
-	return h ^ (h >> 6), redirectPageTokenKey{parentTokenID, scanner}
+	return h ^ (h >> 6), redirectPageTokenKey{parentTokenID, scenarioID, scanner}
 }
-func (c *redirectPageTokenCache) clearPage(parentTokenID string, scanner bool) {
-	idx, key := redirectKey(parentTokenID, scanner)
+func (c *redirectPageTokenCache) clearPage(parentTokenID, scenarioID string, scanner bool) {
+	idx, key := redirectKey(parentTokenID, scenarioID, scanner)
 	sh := &c.m.shards[idx&(cacheShards-1)]
 	sh.mu.Lock()
 	if cur, ok := sh.items[key]; ok {
@@ -1687,8 +1852,8 @@ func (c *redirectPageTokenCache) clearPage(parentTokenID string, scanner bool) {
 	}
 	sh.mu.Unlock()
 }
-func (c *redirectPageTokenCache) recordPageAndMint(parentTokenID string, scanner bool, campaignID, targetID, pageRaw string, ttl time.Duration) {
-	idx, key := redirectKey(parentTokenID, scanner)
+func (c *redirectPageTokenCache) recordPageAndMint(parentTokenID, scenarioID string, scanner bool, campaignID, targetID, pageRaw string, ttl time.Duration) {
+	idx, key := redirectKey(parentTokenID, scenarioID, scanner)
 	c.m.mutate(idx, key, (8192+cacheShards-1)/cacheShards, 1, func(cur ttlVal[redirectState], ok bool, now time.Time) ttlVal[redirectState] {
 		st := cur.val
 		if !ok || now.After(st.mintExp) {

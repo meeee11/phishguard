@@ -141,8 +141,21 @@ func TestSiteAssetsRoutesAndProbeURLSmoke(t *testing.T) {
 	if r := callSite(h.Favicon, http.MethodPut, "/api/sites/"+okSite.ID+"/favicon", okSite.ID, `{"asset_name":"logo.png"}`); r.Code != 200 || !strings.Contains(r.Body.String(), asset.ID) {
 		t.Fatalf("favicon put = %d %s", r.Code, r.Body.String())
 	}
-	if r := callSite(h.Routes, http.MethodGet, "/api/sites/"+okSite.ID+"/routes", okSite.ID, ""); r.Code != 200 || !strings.Contains(r.Body.String(), "logo.png") {
+	if r := callSite(h.Routes, http.MethodGet, "/api/sites/"+okSite.ID+"/routes", okSite.ID, ""); r.Code != 200 || !strings.Contains(r.Body.String(), "logo.png") || !strings.Contains(r.Body.String(), "/event/{token}") {
 		t.Fatalf("routes = %d %s", r.Code, r.Body.String())
+	}
+	cookieSite, _ := st.CreateSiteService(context.Background(), store.SiteService{
+		Name: "CookieOnly", ServingMode: "port", BindAddr: "127.0.0.1", Port: 18092, Scheme: "http",
+		Config: domainsite.Config{
+			EntryLink: domainsite.EntryLinkConfig{
+				Enabled: true, SessionMode: domainsite.EntryLinkSessionCookie,
+				Formats: map[string]string{"default": "/sso/{token}"},
+			},
+		},
+	})
+	if r := callSite(h.Routes, http.MethodGet, "/api/sites/"+cookieSite.ID+"/routes", cookieSite.ID, ""); r.Code != 200 ||
+		!strings.Contains(r.Body.String(), `"/event"`) || strings.Contains(r.Body.String(), "/event/{token}") {
+		t.Fatalf("cookie-mode routes should expose only /event without /{token}: %d %s", r.Code, r.Body.String())
 	}
 	if entries, _ := os.ReadDir(h.assetsDir); len(entries) != 1 {
 		t.Fatalf("expected 1 asset file on disk, got %d", len(entries))

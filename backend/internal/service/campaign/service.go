@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -78,9 +79,10 @@ type ArchiveRepository interface {
 	GetCampaignArchive(ctx context.Context, id string) (store.CampaignArchive, error)
 	CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]string, error)
 	FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []string) ([]string, error)
-	DumpCampaignTables(ctx context.Context, id string) (map[string]store.TableDump, error)
+	StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next store.ArchiveRowIter) error) error
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
 	RestoreCampaignData(ctx context.Context, id string, tables map[string]store.TableDump) error
+	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error
 	Vacuum(ctx context.Context) error
 }
 
@@ -230,11 +232,32 @@ func (s *Service) CreateCampaign(ctx context.Context, c store.Campaign) (store.C
 	return created, err
 }
 
+func sameBatchEntry(a, b store.BatchEntry) bool {
+	return a.ScheduledAt == b.ScheduledAt && a.BatchSize == b.BatchSize && slices.Equal(a.TargetIDs, b.TargetIDs)
+}
+
 func (s *Service) UpdateCampaign(ctx context.Context, c store.Campaign, replaceJobs bool) (store.Campaign, error) {
 	var updated store.Campaign
 	err := s.runInTx(ctx, func(txCtx context.Context) error {
 		syncCampaignScheduleStatus(&c)
+		var skipBatchNos map[int]bool
 		if replaceJobs {
+			before, berr := s.store.GetCampaign(txCtx, c.ID)
+			if berr == nil && before.BatchSchedule != "" && c.BatchSchedule != "" {
+				if prevSucceeded, serr := s.store.ListSucceededBatchNumbers(txCtx, c.ID, before.ScheduleVersion); serr == nil && len(prevSucceeded) > 0 {
+					oldEntries, oerr := store.ParseBatchSchedule(before.BatchSchedule)
+					newEntries, nerr := store.ParseBatchSchedule(c.BatchSchedule)
+					if oerr == nil && nerr == nil {
+						skipBatchNos = make(map[int]bool, len(prevSucceeded))
+						for _, batchNo := range prevSucceeded {
+							idx := batchNo - 1
+							if idx >= 0 && idx < len(oldEntries) && idx < len(newEntries) && sameBatchEntry(oldEntries[idx], newEntries[idx]) {
+								skipBatchNos[batchNo] = true
+							}
+						}
+					}
+				}
+			}
 			v, err := s.store.BumpCampaignScheduleVersion(txCtx, c.ID)
 			if err != nil {
 				return err
@@ -246,12 +269,18 @@ func (s *Service) UpdateCampaign(ctx context.Context, c store.Campaign, replaceJ
 			return err
 		}
 		if replaceJobs {
-			return s.replaceCampaignSendJobs(txCtx, updated)
+			return s.replaceCampaignSendJobsSkipping(txCtx, updated, skipBatchNos)
 		}
 		return nil
 	})
-	if err == nil && s.campaignSiteInvalidated != nil {
-		s.campaignSiteInvalidated(updated.ID)
+	if err == nil {
+		if replaceJobs {
+			s.cancelCampaignWorker(updated.ID)
+			s.WakeScheduler()
+		}
+		if s.campaignSiteInvalidated != nil {
+			s.campaignSiteInvalidated(updated.ID)
+		}
 	}
 	return updated, err
 }

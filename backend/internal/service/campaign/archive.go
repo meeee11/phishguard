@@ -2,6 +2,7 @@ package campaign
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -19,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"fishtool/internal/csvutil"
 	"fishtool/internal/doctime"
@@ -33,12 +36,12 @@ import (
 )
 
 const (
-	archiveFormatVersion    = 1
+	archiveFormatVersion    = 2
 	maxArchiveManifestBytes = 32 << 20
 	maxArchiveEntryBytes    = 512 << 20
 	maxArchiveTotalBytes    = 4 << 30
 	maxArchiveEntries       = 20_000
-	archiveReadme           = "PHISHGUARD campaign archive\nContents: manifest.json, campaign.json, report.pdf (or report-error.txt), exports/*.csv, files/evidence/.\nRestore from the archived campaign screen using the server copy or by uploading this ZIP.\n"
+	archiveReadme           = "PHISHGUARD campaign archive\nContents: manifest.json, campaign.json, report.pdf (or report-error.txt), tables/*.ndjson, exports/*.csv, files/evidence/.\nRestore from the archived campaign screen using the server copy or by uploading this ZIP.\n"
 )
 
 func validArchivePayloadID(s string) bool {
@@ -54,8 +57,25 @@ func validArchivePayloadID(s string) bool {
 	return true
 }
 
+// validArchiveEvidenceCategory allows safe single-segment directory names including
+// non-ASCII categories such as "截图" alongside "evidence", "letters", and "screenshots".
+func validArchiveEvidenceCategory(s string) bool {
+	if s == "" || len(s) > 128 || s == "." || s == ".." || !utf8.ValidString(s) {
+		return false
+	}
+	if strings.ContainsAny(s, `/\:`) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func safeEvidencePayloadDir(evidenceDir, catName, pid string) (string, bool) {
-	if !validArchivePayloadID(catName) || !validArchivePayloadID(pid) {
+	if !validArchiveEvidenceCategory(catName) || !validArchivePayloadID(pid) {
 		return "", false
 	}
 	catDir := filepath.Clean(filepath.Join(evidenceDir, catName))
@@ -119,7 +139,13 @@ type archiveManifest struct {
 	ReportIncluded bool                       `json:"report_included"`
 	ReportError    string                     `json:"report_error,omitempty"`
 	Files          []archiveManifestFile      `json:"files"`
-	Tables         map[string]store.TableDump `json:"tables"`
+	TableOrder     []string                   `json:"table_order,omitempty"`
+	TableFiles     map[string]string          `json:"table_files,omitempty"`
+	Tables         map[string]store.TableDump `json:"tables,omitempty"`
+}
+
+type archiveTableHeader struct {
+	Columns []string `json:"columns"`
 }
 
 type archiveManifestFile struct {
@@ -192,29 +218,26 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 		payloadIDs []string
 	)
 	for attempt := 1; ; attempt++ {
-		dumps, err := s.archiveRepo.DumpCampaignTables(ctx, id)
+		var expected map[string]int
+		runSnapshot := func(fn func(context.Context) error) error {
+			if rtx, ok := s.archiveRepo.(store.ReadTxRunner); ok {
+				return rtx.RunInReadTx(ctx, fn)
+			}
+			return fn(ctx)
+		}
+		err := runSnapshot(func(rctx context.Context) error {
+			var serr error
+			if payloadIDs, serr = s.archiveRepo.CampaignEvidencePayloadIDs(rctx, id); serr != nil {
+				return serr
+			}
+			var funnelSnap *store.CampaignFunnel
+			if f, ferr := s.archiveRepo.GetCampaignFunnel(rctx, id); ferr == nil {
+				funnelSnap = &f
+			}
+			size, counts, expected, serr = s.writeArchiveStreaming(rctx, finalPath, campaign, at, reportBytes, reportErr, payloadIDs, funnelSnap)
+			return serr
+		})
 		if err != nil {
-			return ArchiveInfo{}, err
-		}
-		if payloadIDs, err = s.archiveRepo.CampaignEvidencePayloadIDs(ctx, id); err != nil {
-			return ArchiveInfo{}, err
-		}
-		counts = map[string]int{"payloads": len(payloadIDs), "tables": len(dumps)}
-		expected := make(map[string]int, len(dumps))
-		for table, dump := range dumps {
-			counts[table], expected[table] = len(dump.Rows), len(dump.Rows)
-		}
-		if reportBytes != nil {
-			counts["report"] = 1
-		}
-		manifest := archiveManifest{
-			FormatVersion: archiveFormatVersion, AppVersion: version.Version, ArchivedAt: at.UnixMilli(),
-			CampaignID: id, CampaignStatus: campaign.Status, Counts: counts, ReportIncluded: reportBytes != nil, Tables: dumps,
-		}
-		if reportErr != nil {
-			manifest.ReportError = reportErr.Error()
-		}
-		if size, err = s.writeArchive(finalPath, campaign, manifest, reportBytes, payloadIDs); err != nil {
 			_ = os.Remove(finalPath)
 			return ArchiveInfo{}, err
 		}
@@ -281,18 +304,18 @@ func (s *Service) buildArchiveReport(ctx context.Context, id, actor string) ([]b
 	return result.Bytes, err
 }
 
-func (s *Service) writeArchive(path string, campaign store.Campaign, manifest archiveManifest, reportBytes []byte, payloadIDs []string) (int64, error) {
-	tmp := path + ".tmp"
+func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, campaign store.Campaign, at doctime.Instant, reportBytes []byte, reportErr error, payloadIDs []string, funnelSnap *store.CampaignFunnel) (int64, map[string]int, map[string]int, error) {
+	tmp := dstPath + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return 0, apperr.NewInternal("create archive", err)
+		return 0, nil, nil, apperr.NewInternal("create archive", err)
 	}
 	zw := zip.NewWriter(f)
-	fail := func(step string, err error) (int64, error) {
+	fail := func(step string, err error) (int64, map[string]int, map[string]int, error) {
 		_ = zw.Close()
 		_ = f.Close()
 		_ = os.Remove(tmp)
-		return 0, apperr.NewInternal(step, err)
+		return 0, nil, nil, apperr.NewInternal(step, err)
 	}
 
 	var files []archiveManifestFile
@@ -322,25 +345,60 @@ func (s *Service) writeArchive(path string, campaign store.Campaign, manifest ar
 			err = writeFile("report.pdf", reportBytes)
 		} else {
 			note := "The PDF report was not generated for this archive.\n"
-			if manifest.ReportError != "" {
-				note += "Reason: " + manifest.ReportError + "\n"
+			if reportErr != nil {
+				note += "Reason: " + reportErr.Error() + "\n"
 			}
 			err = writeFile("report-error.txt", []byte(note+"Restore the drill and export the report from the console.\n"))
 		}
 	}
+
+	expected := map[string]int{}
+	tableOrder := make([]string, 0, 16)
+	tableFiles := map[string]string{}
 	if err == nil {
-		tableNames := make([]string, 0, len(manifest.Tables))
-		for table := range manifest.Tables {
-			tableNames = append(tableNames, table)
-		}
-		sort.Strings(tableNames)
-		for _, table := range tableNames {
-			if dump := manifest.Tables[table]; !dump.Empty() {
-				if err = writeStream("exports/"+table+".csv", func(w io.Writer) error { return writeDumpCSV(w, dump) }); err != nil {
-					break
+		// Pass 1: stream every campaign table as NDJSON directly into tables/<table>.ndjson.
+		err = s.archiveRepo.StreamCampaignTables(ctx, campaign.ID, func(table string, columns []string, next store.ArchiveRowIter) error {
+			entryPath := "tables/" + table + ".ndjson"
+			rowCount := 0
+			if werr := writeStream(entryPath, func(w io.Writer) error {
+				bw := bufio.NewWriterSize(w, 64<<10)
+				enc := json.NewEncoder(bw)
+				if err := enc.Encode(archiveTableHeader{Columns: columns}); err != nil {
+					return err
 				}
+				for {
+					row, ok, rerr := next()
+					if rerr != nil {
+						return rerr
+					}
+					if !ok {
+						break
+					}
+					if err := enc.Encode(row); err != nil {
+						return err
+					}
+					rowCount++
+				}
+				return bw.Flush()
+			}); werr != nil {
+				return werr
 			}
-		}
+			expected[table] = rowCount
+			tableOrder = append(tableOrder, table)
+			tableFiles[table] = entryPath
+			return nil
+		})
+	}
+	if err == nil {
+		// Pass 2 (same read-tx snapshot): stream human-readable CSV exports for non-empty tables.
+		err = s.archiveRepo.StreamCampaignTables(ctx, campaign.ID, func(table string, columns []string, next store.ArchiveRowIter) error {
+			if expected[table] == 0 {
+				return nil
+			}
+			return writeStream("exports/"+table+".csv", func(w io.Writer) error {
+				return writeDumpCSVStream(w, table, columns, next)
+			})
+		})
 	}
 	if err == nil {
 		err = s.writeEvidenceFiles(payloadIDs, writeStream)
@@ -348,8 +406,33 @@ func (s *Service) writeArchive(path string, campaign store.Campaign, manifest ar
 	if err == nil {
 		err = writeFile("README.txt", []byte(archiveReadme))
 	}
+
+	counts := map[string]int{"payloads": len(payloadIDs), "tables": len(expected)}
+	for table, n := range expected {
+		counts[table] = n
+	}
+	if funnelSnap != nil {
+		counts["funnel_target_total"] = funnelSnap.TargetTotal
+		counts["funnel_sent"] = funnelSnap.Sent
+		counts["funnel_opened"] = funnelSnap.Opened
+		counts["funnel_clicked"] = funnelSnap.Clicked
+		counts["funnel_qr_scanned"] = funnelSnap.QRScanned
+		counts["funnel_interacted"] = funnelSnap.Interacted
+		counts["funnel_downloaded"] = funnelSnap.Downloaded
+		counts["funnel_submitted"] = funnelSnap.Submitted
+	}
+	if reportBytes != nil {
+		counts["report"] = 1
+	}
+	manifest := archiveManifest{
+		FormatVersion: archiveFormatVersion, AppVersion: version.Version, ArchivedAt: at.UnixMilli(),
+		CampaignID: campaign.ID, CampaignStatus: campaign.Status, Counts: counts,
+		ReportIncluded: reportBytes != nil, Files: files, TableOrder: tableOrder, TableFiles: tableFiles,
+	}
+	if reportErr != nil {
+		manifest.ReportError = reportErr.Error()
+	}
 	if err == nil {
-		manifest.Files = files
 		if w, cerr := zw.Create("manifest.json"); cerr != nil {
 			err = cerr
 		} else {
@@ -362,15 +445,15 @@ func (s *Service) writeArchive(path string, campaign store.Campaign, manifest ar
 	if err := zw.Close(); err != nil {
 		return fail("close archive", err)
 	}
-	if err := firstErr(f.Close(), os.Rename(tmp, path)); err != nil {
+	if err := firstErr(f.Close(), os.Rename(tmp, dstPath)); err != nil {
 		_ = os.Remove(tmp)
-		return 0, apperr.NewInternal("finalize archive", err)
+		return 0, nil, nil, apperr.NewInternal("finalize archive", err)
 	}
-	info, err := os.Stat(path)
+	info, err := os.Stat(dstPath)
 	if err != nil {
-		return 0, apperr.NewInternal("stat archive", err)
+		return 0, nil, nil, apperr.NewInternal("stat archive", err)
 	}
-	return info.Size(), nil
+	return info.Size(), counts, expected, nil
 }
 
 func (s *Service) writeEvidenceFiles(payloadIDs []string, writeStream func(string, func(io.Writer) error) error) error {
@@ -481,7 +564,7 @@ func readArchiveManifest(reader *zip.Reader, campaignID string) (archiveManifest
 		if decErr != nil {
 			return archiveManifest{}, fmt.Errorf("parse manifest: %w", decErr)
 		}
-		if m.FormatVersion != archiveFormatVersion {
+		if m.FormatVersion != 1 && m.FormatVersion != archiveFormatVersion {
 			return archiveManifest{}, fmt.Errorf("unsupported archive format %d", m.FormatVersion)
 		}
 		if m.CampaignID != campaignID {
@@ -566,19 +649,29 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 	if err != nil {
 		return store.Campaign{}, err
 	}
-	allowedPayloads := allowedEvidencePayloads(manifest, id)
+	allowedPayloads, err := allowedEvidencePayloads(&rc.Reader, manifest, id)
+	if err != nil {
+		_ = rc.Close()
+		return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_invalid", nil)).WithCause(err)
+	}
 	createdEvidence, err := s.extractEvidence(&rc.Reader, manifest, allowedPayloads)
 	if err != nil {
 		_ = rc.Close()
 		return store.Campaign{}, apperr.NewInternal("restore evidence", err)
 	}
-	if err := rc.Close(); err != nil {
-		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
-		return store.Campaign{}, apperr.NewInternal("close archive", err)
+	var restoreErr error
+	if manifest.FormatVersion >= 2 && len(manifest.TableFiles) > 0 {
+		restoreErr = s.restoreArchiveTablesV2(ctx, id, &rc.Reader, manifest)
+	} else {
+		restoreErr = s.archiveRepo.RestoreCampaignData(ctx, id, manifest.Tables)
 	}
-	if err := s.archiveRepo.RestoreCampaignData(ctx, id, manifest.Tables); err != nil {
+	closeErr := rc.Close()
+	if restoreErr != nil {
 		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
-		return store.Campaign{}, err
+		return store.Campaign{}, restoreErr
+	}
+	if closeErr != nil {
+		return store.Campaign{}, apperr.NewInternal("close archive", closeErr)
 	}
 	_ = os.Remove(path)
 	if serverPath != "" && serverPath != path {
@@ -587,52 +680,186 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 	return s.archiveRepo.GetCampaign(ctx, id)
 }
 
-func allowedEvidencePayloads(manifest archiveManifest, campaignID string) map[string]bool {
+func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPath string) ([]string, store.ArchiveRowIter, func() error, error) {
+	var wantSize int64 = -1
+	for _, mf := range manifest.Files {
+		if mf.Path == entryPath {
+			wantSize = mf.Size
+			break
+		}
+	}
+	if wantSize < 0 {
+		return nil, nil, nil, fmt.Errorf("archive table %s is not listed in manifest.files", entryPath)
+	}
+	var target *zip.File
+	for _, f := range reader.File {
+		if f.Name == entryPath {
+			target = f
+			break
+		}
+	}
+	if target == nil {
+		return nil, nil, nil, fmt.Errorf("archive missing table entry %s", entryPath)
+	}
+	rc, err := target.Open()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	limited := &io.LimitedReader{R: rc, N: wantSize + 1}
+	dec := json.NewDecoder(bufio.NewReaderSize(limited, 64<<10))
+	var hdr archiveTableHeader
+	if err := dec.Decode(&hdr); err != nil {
+		_ = rc.Close()
+		return nil, nil, nil, fmt.Errorf("decode header %s: %w", entryPath, err)
+	}
+	next := func() ([]store.ArchiveCell, bool, error) {
+		var row []store.ArchiveCell
+		err := dec.Decode(&row)
+		if errors.Is(err, io.EOF) {
+			if limited.N == 0 {
+				return nil, false, fmt.Errorf("table %s exceeded declared size %d", entryPath, wantSize)
+			}
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if limited.N == 0 {
+			return nil, false, fmt.Errorf("table %s exceeded declared size %d", entryPath, wantSize)
+		}
+		return row, true, nil
+	}
+	return hdr.Columns, next, rc.Close, nil
+}
+
+func (s *Service) restoreArchiveTablesV2(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
+	order := manifest.TableOrder
+	if len(order) == 0 {
+		order = make([]string, 0, len(manifest.TableFiles))
+		for tbl := range manifest.TableFiles {
+			order = append(order, tbl)
+		}
+		sort.Strings(order)
+	}
+	return s.archiveRepo.RestoreCampaignDataStream(ctx, id, func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error {
+		seen := make(map[string]bool, len(order))
+		for _, table := range order {
+			if seen[table] {
+				continue
+			}
+			seen[table] = true
+			entryPath, ok := manifest.TableFiles[table]
+			if !ok || entryPath == "" {
+				continue
+			}
+			cols, next, closeFn, err := openNDJSONTableStream(reader, manifest, entryPath)
+			if err != nil {
+				return err
+			}
+			rerr := restore(table, cols, next)
+			cerr := closeFn()
+			if rerr != nil {
+				return rerr
+			}
+			if cerr != nil {
+				return cerr
+			}
+		}
+		return nil
+	})
+}
+
+func allowedEvidencePayloads(reader *zip.Reader, manifest archiveManifest, campaignID string) (map[string]bool, error) {
 	allowed := map[string]bool{}
+	collect := func(columns []string, next store.ArchiveRowIter) error {
+		pidIdx, cidIdx := -1, -1
+		for i, col := range columns {
+			switch col {
+			case "payload_id":
+				pidIdx = i
+			case "campaign_id":
+				cidIdx = i
+			}
+		}
+		if pidIdx < 0 || cidIdx < 0 {
+			return nil
+		}
+		for {
+			row, ok, err := next()
+			if err != nil {
+				return err
+			}
+			if !ok {
+				break
+			}
+			if len(row) <= pidIdx || len(row) <= cidIdx {
+				continue
+			}
+			if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID && row[pidIdx].Kind == 's' && validArchivePayloadID(row[pidIdx].S) {
+				allowed[row[pidIdx].S] = true
+			}
+		}
+		return nil
+	}
+	if manifest.FormatVersion >= 2 && len(manifest.TableFiles) > 0 {
+		entryPath, ok := manifest.TableFiles["build_audits"]
+		if !ok || entryPath == "" {
+			return allowed, nil
+		}
+		cols, next, closeFn, err := openNDJSONTableStream(reader, manifest, entryPath)
+		if err != nil {
+			return nil, err
+		}
+		err = collect(cols, next)
+		return allowed, firstErr(err, closeFn())
+	}
 	dump, ok := manifest.Tables["build_audits"]
 	if !ok || dump.Empty() {
-		return allowed
+		return allowed, nil
 	}
-	pidIdx, cidIdx := -1, -1
-	for i, col := range dump.Columns {
-		switch col {
-		case "payload_id":
-			pidIdx = i
-		case "campaign_id":
-			cidIdx = i
+	idx := 0
+	err := collect(dump.Columns, func() ([]store.ArchiveCell, bool, error) {
+		if idx >= len(dump.Rows) {
+			return nil, false, nil
 		}
+		r := dump.Rows[idx]
+		idx++
+		return r, true, nil
+	})
+	return allowed, err
+}
+
+func fileSHA256Hex(filePath string) (string, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return "", err
 	}
-	if pidIdx < 0 || cidIdx < 0 {
-		return allowed
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
 	}
-	for _, row := range dump.Rows {
-		if len(row) <= pidIdx || len(row) <= cidIdx {
-			continue
-		}
-		if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID && row[pidIdx].Kind == 's' && validArchivePayloadID(row[pidIdx].S) {
-			allowed[row[pidIdx].S] = true
-		}
-	}
-	return allowed
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool) ([]string, error) {
 	if s.evidenceDir == "" {
 		return nil, nil
 	}
-	sizeByPath := make(map[string]int64, len(manifest.Files))
+	manifestByPath := make(map[string]archiveManifestFile, len(manifest.Files))
 	for _, f := range manifest.Files {
-		sizeByPath[f.Path] = f.Size
+		manifestByPath[f.Path] = f
 	}
 	cleanRoot := filepath.Clean(s.evidenceDir)
 	rootPrefix := cleanRoot + string(os.PathSeparator)
 	var created []string
 	rollback := func(err error) ([]string, error) { cleanupExtractedEvidence(cleanRoot, created); return nil, err }
 	for _, f := range reader.File {
-		wantSize, listed := sizeByPath[f.Name]
+		mf, listed := manifestByPath[f.Name]
 		if !listed || !strings.HasPrefix(f.Name, "files/evidence/") {
 			continue
 		}
+		wantSize := mf.Size
 		if f.FileInfo().IsDir() || f.Mode()&os.ModeSymlink != 0 {
 			return rollback(fmt.Errorf("archive evidence entry %s is not a regular file", f.Name))
 		}
@@ -640,9 +867,9 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 		if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
 			return rollback(fmt.Errorf("archive path escapes evidence root: %s", f.Name))
 		}
-		// Expect <category>/<payload_id>/<filename> and enforce payload_id belongs to this campaign.
+		// Expect <category>/<payload_id>/<filename> and enforce category validity + payload_id belongs to this campaign.
 		parts := strings.Split(rel, "/")
-		if len(parts) < 3 || !allowedPayloads[parts[1]] {
+		if len(parts) < 3 || !validArchiveEvidenceCategory(parts[0]) || !allowedPayloads[parts[1]] {
 			return rollback(fmt.Errorf("archive evidence entry %s does not belong to restored campaign payloads", f.Name))
 		}
 		target := filepath.Join(cleanRoot, filepath.FromSlash(rel))
@@ -651,6 +878,15 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return rollback(err)
+		}
+		if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
+			// Skip pre-existing identical evidence files (e.g., payload shared with another active campaign)
+			// without failing on EEXIST and without tracking them in created so rollback leaves them intact.
+			if mf.SHA256 != "" {
+				if existingHash, herr := fileSHA256Hex(target); herr == nil && strings.EqualFold(existingHash, mf.SHA256) {
+					continue
+				}
+			}
 		}
 		dst, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -712,23 +948,49 @@ func (s *Service) ArchiveFileForDelete(ctx context.Context, id string) string {
 	return ""
 }
 
-func writeDumpCSV(dst io.Writer, dump store.TableDump) error {
-	w := csv.NewWriter(dst)
-	if err := w.Write(dump.Columns); err != nil {
+func writeDumpCSVStream(dst io.Writer, table string, columns []string, next store.ArchiveRowIter) error {
+	// Prepend UTF-8 BOM so Excel opens CJK cells cleanly without mojibake.
+	if _, err := dst.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
 		return err
 	}
-	for _, row := range dump.Rows {
-		rec := make([]string, len(row))
-		for i, c := range row {
+	keepIdx := make([]int, 0, len(columns))
+	outCols := make([]string, 0, len(columns))
+	for i, col := range columns {
+		// Omit raw encrypted token ciphertext from human-readable CSV export (still preserved in tables/*.ndjson for restore).
+		if table == "campaign_tracking_tokens" && col == "secret_enc" {
+			continue
+		}
+		keepIdx = append(keepIdx, i)
+		outCols = append(outCols, col)
+	}
+	w := csv.NewWriter(dst)
+	if err := w.Write(outCols); err != nil {
+		return err
+	}
+	rec := make([]string, len(keepIdx))
+	for {
+		row, ok, err := next()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		for j, colIdx := range keepIdx {
+			rec[j] = ""
+			if colIdx >= len(row) {
+				continue
+			}
+			c := row[colIdx]
 			switch c.Kind {
 			case 's':
-				rec[i] = csvutil.SanitizeSpreadsheetCell(c.S)
+				rec[j] = csvutil.SanitizeSpreadsheetCell(c.S)
 			case 'i':
-				rec[i] = strconv.FormatInt(c.I, 10)
+				rec[j] = strconv.FormatInt(c.I, 10)
 			case 'f':
-				rec[i] = strconv.FormatFloat(c.F, 'g', -1, 64)
+				rec[j] = strconv.FormatFloat(c.F, 'g', -1, 64)
 			case 'b':
-				rec[i] = base64.StdEncoding.EncodeToString(c.B)
+				rec[j] = base64.StdEncoding.EncodeToString(c.B)
 			}
 		}
 		if err := w.Write(rec); err != nil {

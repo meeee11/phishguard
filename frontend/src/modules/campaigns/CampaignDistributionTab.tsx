@@ -52,7 +52,7 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
   });
   const attachStatusQuery = useQuery({ queryKey: queryKeys.campaigns.attachmentStatus(campaignId), queryFn: () => getAttachmentDistStatus(campaignId), enabled: Boolean(campaignId) });
 
-  const linksInv = [queryKeys.campaigns.sub(campaignId, 'links'), queryKeys.campaigns.funnel(campaignId), queryKeys.campaigns.sub(campaignId, 'targets')] as const;
+  const linksInv = [queryKeys.campaigns.sub(campaignId, 'links'), queryKeys.campaigns.funnel(campaignId), queryKeys.campaigns.sub(campaignId, 'targets'), queryKeys.campaigns.sub(campaignId, 'stats')] as const;
   const generateAll = useCampaignAction(() => generateTargetLinks(campaignId, { targets: [], all: true, mark_sent: markSent }), { toastMsg: r => t('campaign.detail.generatedLinksToast', { count: r.links.length }), invalidate: linksInv });
   const generateSelected = useCampaignAction((targets: string[]) => generateTargetLinks(campaignId, { targets, all: false, mark_sent: markSent }), { toastMsg: r => t('campaign.detail.generatedLinksToast', { count: r.links.length }), invalidate: linksInv, onSuccess: () => tbl.setSelectedIds([]) });
   const revokeMutation = useCampaignAction((targets: string[]) => revokeTargetLinks(campaignId, targets), { toastMsg: r => t('campaign.detail.revokedLinksToast', { count: r.revoked }), invalidate: linksInv, onSuccess: () => tbl.setSelectedIds([]) });

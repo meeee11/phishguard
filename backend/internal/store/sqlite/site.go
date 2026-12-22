@@ -63,6 +63,21 @@ func (s *Store) ListSiteServices(ctx context.Context, search string, page, pageS
 	w.like(search, "name")
 	return s.listSiteServices(ctx, &w, page, pageSize)
 }
+
+// SearchSiteServices performs a lightweight metadata search over site services
+// without running visit-log or form-submission usage aggregations.
+func (s *Store) SearchSiteServices(ctx context.Context, search string, limit int) ([]SiteService, error) {
+	var w whereBuilder
+	w.like(search, "name", "public_url")
+	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
+	list, err := queryAll(ctx, s.reader(ctx),
+		`SELECT id, name, bind_addr, port, public_url, status FROM site_services`+w.sql()+` ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+		args, func(r rowScanner) (SiteService, error) {
+			var ss SiteService
+			return ss, r.Scan(&ss.ID, &ss.Name, &ss.BindAddr, &ss.Port, &ss.PublicURL, &ss.Status)
+		})
+	return list, wrapErr("search site services", err)
+}
 func (s *Store) ListSiteServicesByRuntime(ctx context.Context, search, runtimeStatus string, runningIDs []string, page, pageSize int) ([]SiteService, int, error) {
 	var w whereBuilder
 	w.like(search, "name")
@@ -103,7 +118,7 @@ func (s *Store) GetSiteDashboardSummary(ctx context.Context) (SiteDashboardSumma
 		return SiteDashboardSummary{}, fmt.Errorf("site dashboard summary: recent: %w", err)
 	}
 	combined := append(append(make([]SiteService, 0, len(recent)+len(running)), recent...), running...)
-	if err := s.fillSiteUsageStats(ctx, combined); err != nil {
+	if err := s.hydrateSiteServices(ctx, combined); err != nil {
 		return SiteDashboardSummary{}, err
 	}
 	copy(recent, combined[:len(recent)])
@@ -416,7 +431,11 @@ func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter,
 func (s *Store) GetSiteTimelineTargets(ctx context.Context, siteID, eventFilter string) ([]string, error) {
 	eventFilter = strings.TrimSpace(eventFilter)
 	eventWhere, eventArgs := ` WHERE c.site_service_id = ? AND t.status = 'active' AND e.event_type IN `+siteTimelineIncludedSQL(ctx), []any{siteID}
-	wantVisit, wantEvent := eventFilter == "" || eventFilter == SiteTimelineFilterVisit, eventFilter != SiteTimelineFilterVisit
+	wantVisit := eventFilter == "" || eventFilter == SiteTimelineFilterVisit
+	wantEvent := eventFilter != SiteTimelineFilterVisit && (eventFilter == "" || !isSiteTimelineEventExcluded(ctx, eventFilter))
+	if !wantVisit && !wantEvent {
+		return []string{}, nil
+	}
 	if eventFilter != "" && eventFilter != SiteTimelineFilterVisit {
 		eventWhere, eventArgs = ` WHERE c.site_service_id = ? AND t.status = 'active' AND e.event_type = ?`, []any{siteID, eventFilter}
 	}
@@ -454,12 +473,13 @@ func (s *Store) GetSiteStats(ctx context.Context, weekCutoff doctime.Instant) (d
 	}
 	const head = `SELECT (SELECT COUNT(*) FROM site_services), (SELECT COUNT(*) FROM site_services WHERE status = 'running'), (SELECT COUNT(*) FROM site_visit_logs), (SELECT COUNT(*) FROM site_visit_logs WHERE created_at >= ?), COALESCE(sub.total_subs, 0), COALESCE(sub.week_subs, 0) FROM (SELECT COUNT(*) AS total_subs, SUM(CASE WHEN e.created_at >= ? THEN 1 ELSE 0 END) AS week_subs FROM `
 	const activeExists = `EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = e.target_id AND t.campaign_id = e.campaign_id AND t.status = ?)`
+	const siteBoundJoin = ` JOIN campaigns c ON c.id = e.campaign_id AND c.site_service_id != ''`
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	q, args := head+`campaign_events e WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0) sub`, []any{cutoffMs, cutoffMs}
+	q, args := head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0) sub`, []any{cutoffMs, cutoffMs}
 	if hasArchive {
-		q, args = head+`(SELECT target_id, campaign_id, created_at FROM campaign_events WHERE event_type = 'form_submitted' AND scanner_suspected = 0 UNION ALL SELECT target_id, campaign_id, created_at FROM campaign_events_archive WHERE event_type = 'form_submitted' AND scanner_suspected = 0) e WHERE `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
+		q, args = head+`(SELECT target_id, campaign_id, created_at FROM campaign_events WHERE event_type = 'form_submitted' AND scanner_suspected = 0 UNION ALL SELECT target_id, campaign_id, created_at FROM campaign_events_archive WHERE event_type = 'form_submitted' AND scanner_suspected = 0) e`+siteBoundJoin+` WHERE `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
 	} else if hasNonActive {
-		q, args = head+`campaign_events e WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
+		q, args = head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
 	}
 	var st domainsite.Stats
 	err = s.cachedQueryRow(ctx, q, args...).Scan(&st.Total, &st.Running, &st.Requests, &st.RequestsWeek, &st.Submissions, &st.SubmissionsWeek)
@@ -597,6 +617,7 @@ func (s *Store) DeleteSiteService(ctx context.Context, id string) error {
 			{"delete site hostnames", `DELETE FROM site_hostnames WHERE site_id = ?`},
 			{"delete site assets", `DELETE FROM site_assets WHERE site_id = ?`},
 			{"delete site visit logs", `DELETE FROM site_visit_logs WHERE site_service_id = ?`},
+			{"delete site callback captures", `DELETE FROM site_callback_captures WHERE site_service_id = ?`},
 			{"unbind campaigns from site", `UPDATE campaigns SET site_service_id = '' WHERE site_service_id = ?`},
 		} {
 			if err := execOp(ctx, exec, step[0], step[1], id); err != nil {
@@ -626,7 +647,7 @@ func (s *Store) ListVisitLogs(ctx context.Context, siteServiceID string, page, p
 	var w whereBuilder
 	w.add(`site_service_id = ?`, siteServiceID)
 	w.like(f.Query, "path", "ip", "target_email", "user_agent", "host")
-	w.eq("UPPER(method)", f.Method)
+	w.eq("UPPER(method)", strings.ToUpper(strings.TrimSpace(f.Method)))
 	if f.Status > 0 {
 		if f.Status <= 5 {
 			w.add(`status >= ? AND status < ?`, f.Status*100, (f.Status+1)*100)

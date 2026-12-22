@@ -343,6 +343,6 @@ func (h *Handler) HandleFlowStatus(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, errKey(apperr.ErrNotFound, "flow.session_not_found"))
 			return
 		}
-		response.WriteJSON(w, http.StatusOK, dto.FlowSessionStatusResponse{Status: session.Status, CurrentPage: session.CurrentPageID, ScenarioID: session.ScenarioID, Variables: session.GetVariables(), StartedAt: session.StartedAt, LastActiveAt: session.LastActiveAt, FinishedAt: session.FinishedAt})
+		response.WriteJSON(w, http.StatusOK, dto.FlowSessionStatusResponse{Status: session.Status, CurrentPage: session.CurrentPageID, ScenarioID: session.ScenarioID, Variables: session.GetPublicVariables(), StartedAt: session.StartedAt, LastActiveAt: session.LastActiveAt, FinishedAt: session.FinishedAt})
 	}
 }

@@ -189,8 +189,8 @@ func TestSenderPoolStrategiesBreakerAndRouting(t *testing.T) {
 	if ok, _ := h.Available(mem("a", 1, 1, 2), now.Add(time.Minute)); ok {
 		t.Fatal("breaker should be open")
 	}
-	if r, err := sp.resolve("/acme/eng/", now.Add(time.Minute)); err != nil || r.Account.ID != "b" || r.Reason != senderReasonRouteFallback {
-		t.Fatalf("route fallback = %+v (%v)", r, err)
+	if _, err := sp.resolve("/acme/eng/", now.Add(time.Minute)); !errors.Is(err, ErrRoutedSenderUnavailable) {
+		t.Fatalf("strict route isolation on tripped account = %v, want ErrRoutedSenderUnavailable", err)
 	}
 	h.Clear("a")
 	h.WarmupDailyCounts(now.Format("2006-01-02"), map[string]int{"a": 2})
@@ -331,7 +331,7 @@ func TestConcurrentBatchStopAndDeliveryPipeline(t *testing.T) {
 	}
 
 	// Warmup serial guard + scheduler start/stop/restart lifecycle.
-	if got := svc.batchWorkerCount(ctx, camp, 20, emptySendScope()); got != 1 {
+	if got := svc.batchWorkerCount(camp, 20, emptySendScope()); got != 1 {
 		t.Fatalf("fallback scope workers = %d, want 1", got)
 	}
 	sch := NewScheduler(svc)

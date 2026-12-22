@@ -1,6 +1,6 @@
 # PHISHGUARD（fishtool）
 
-**自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Phishing Drill & Security Awareness Platform
+**自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Enterprise Phishing Drill & Security Awareness Platform
 
 `v2.16.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
 
@@ -8,31 +8,27 @@
 
 > ⚠️ **授权使用声明 / AUTHORIZED USE ONLY**
 > 本项目仅限**已获得明确书面授权的**企业安全意识培训、内部钓鱼演练与授权红队评估使用，严禁用于任何未授权攻击或凭据窃取。使用者须自行承担全部合规与法律责任。
-> **For AUTHORIZED enterprise security training, internal phishing drills, and penetration testing ONLY. Unauthorized use is strictly prohibited.**
+> **For AUTHORIZED enterprise security training, internal phishing drills, and authorized red-team assessments ONLY. Unauthorized use is strictly prohibited.**
 
 ---
 
 ## 目录
 
-- [它解决什么问题](#它解决什么问题)
+- [平台定位与核心能力](#平台定位与核心能力)
 - [界面预览](#界面预览)
-- [部署与快速上手](#部署与快速上手)
-- [MCP 与 Agent Skill：交给外部 AI 运维](#mcp-与-agent-skill交给外部-ai-运维)
-- [整体架构与双平面隔离](#整体架构与双平面隔离)
-  - [用户访问与平台响应全链路](#用户访问与平台响应全链路)
-- [演练的关键设计](#演练的关键设计)
-  - [1. 组织、人员与名单：身份解耦与快照冻结](#1-组织人员与名单身份解耦与快照冻结)
-  - [2. 生命周期与发前预检：排程保存与启动上膛分离](#2-生命周期与发前预检排程保存与启动上膛分离)
-  - [3. 投递引擎：At-Most-Once、四阶段流水线与故障即暂停](#3-投递引擎at-most-once四阶段流水线与故障即暂停)
-  - [4. 分批排程、波次检视与发送池路由](#4-分批排程波次检视与发送池路由)
-  - [5. 追踪归因、多渠道分发与抗扫描降噪](#5-追踪归因多渠道分发与抗扫描降噪)
-  - [6. 多页交互场景引擎、沙箱预演与自定义表单采集](#6-多页交互场景引擎沙箱预演与自定义表单采集)
-  - [7. EXE 载荷两阶段构建与信标回连归因](#7-exe-载荷两阶段构建与信标回连归因)
-  - [8. 评估复盘、三格式报告与可验证冷存储归档](#8-评估复盘三格式报告与可验证冷存储归档)
-  - [9. SOC 实时作战指挥大屏：单屏态势指挥舱与抗噪声聚合](#9-soc-实时作战指挥大屏单屏态势指挥舱与抗噪声聚合)
-- [性能架构与内存治理](#性能架构与内存治理)
-- [安全基线与工程取舍](#安全基线与工程取舍)
-- [命令行参数、反向代理与运维维护](#命令行参数反向代理与运维维护)
+- [快速部署与首次演练](#快速部署与首次演练)
+- [系统架构与交互链路](#系统架构与交互链路)
+- [核心工程设计](#核心工程设计)
+  - [1. 组织、人员与不可变名单快照](#1-组织人员与不可变名单快照)
+  - [2. 发前预检、隔离金丝雀测试与 At-Most-Once 投递](#2-发前预检隔离金丝雀测试与-at-most-once-投递)
+  - [3. 可编程落地站点、入口链接格式与严格会话隔离](#3-可编程落地站点入口链接格式与严格会话隔离)
+  - [4. 多页交互场景引擎、沙箱自动预演与表单脱敏](#4-多页交互场景引擎沙箱自动预演与表单脱敏)
+  - [5. SOC 实时作战指挥大屏、多格式报告与冷归档](#5-soc-实时作战指挥大屏多格式报告与冷归档)
+  - [6. EXE 载荷两阶段构建与加密信标归因](#6-exe-载荷两阶段构建与加密信标归因)
+  - [7. 内置 MCP 服务与 Agent Skill](#7-内置-mcp-服务与-agent-skill)
+  - [8. 签名离线升级与性能内存治理](#8-签名离线升级与性能内存治理)
+- [安全基线](#安全基线)
+- [命令行、反向代理与运维维护](#命令行反向代理与运维维护)
 - [技术栈、目录结构与测试](#技术栈目录结构与测试)
 - [文档索引](#文档索引)
 - [合规与免责声明 / Compliance & Disclaimer](#合规与免责声明--compliance--disclaimer)
@@ -40,58 +36,62 @@
 
 ---
 
-## 它解决什么问题
+## 平台定位与核心能力
 
-一次严肃的企业钓鱼演练远不只是“群发一封带链接的邮件”。在真实环境中，操作员会立刻遇到一连串工程难题：
+真实的企业安全意识演练不仅要“发出一批邮件”，还要系统性解决**防重复发信、人事变动不污染历史报表、安全网关预扫降噪、多步骤交互流程还原、合规脱敏归档**等工程难题。
 
-- **重复发信事故**：进程重启、网络抖动或并发调度导致同一个员工收到两封一模一样的钓鱼邮件，演练当场暴露；
-- **组织变动污染历史**：员工离职、调岗或换邮箱后，回看上季度演练报告时部门统计全部错位；
-- **安全网关假点击**：邮件安全网关和 IM 链接预览机器人提前抓取链接，把打开率/点击率彻底冲真为假；
-- **单页模板过于简陋**：现代企业认证普遍包含登录 + MFA / 短信核验 / 二次确认，单页静态站点无法模拟真实链路；
-- **演练规模与审计压力**：演练结束后需要给管理层输出脱敏报告、按合规要求归档冷存数据，并在跨部门演练中精准控制每批节奏。
+**PHISHGUARD（fishtool）** 将完整的演练闭环打包为单个纯 Go 二进制（通过 `go:embed` 内嵌预压缩 React 19 控制台，底层采用纯 Go SQLite，零外部数据库或中间件依赖）：
 
-**PHISHGUARD（fishtool）** 把整个演练闭环——**受众治理 → 模板与多页场景编排 → 预检与分批投递 → 落地托管与抗噪归因 → EXE/信标联动 → SOC 实时指挥大屏、统计分析、多格式报告与冷归档**——全部装进一个零外部依赖的单文件二进制中（前端通过 `go:embed` 内嵌，数据库为纯 Go SQLite）。
+| 模块 | 核心能力 |
+| :--- | :--- |
+| **受众治理** | 多级组织树、人员/邮箱解耦、带时间窗的部门归属、不可变版本化名单与 Diff、入池快照冻结、跨演练个人风险画像 |
+| **模板与多页场景** | 可视化 React Flow 状态机（6 类页面 / 4 类触发器 / 布尔表达式树）、快照零停机热发布、纯内存沙箱 + 虚拟光标自动预演、模板中心与分屏实时预览 |
+| **可编程落地站点** | 独立端口 HTTP/HTTPS + 可配共享域名虚拟主机、可自定义入口链接格式、**严格隔离的 Cookie / URL 会话传输**、自定义前缀/子路径挂载/响应头/兜底、白名单回调捕获（CORS/CSRF/OAuth）、CIDR/GeoIP/时间窗围栏、策略仿真器、Cloudflare Quick/Named Tunnel |
+| **预检、金丝雀与投递** | 排程保存与启动上膛分离、结构化发前预检、**隔离式金丝雀测试（Canary）实时链路验收**、At-Most-Once 四阶段投递、点名/池子双模式分批波次、SMTP 发送池路由与中继连接复用 |
+| **态势、报告与归档** | 1920×1080 120fps SOC 实时作战指挥大屏（抗心跳洪水聚合）、PDF / 自包含 HTML / Word (`.docx`) / JSON 四格式原生报告（严格隐藏明文口令）、SHA-256 可验证冷存储 ZIP 归档与恢复 |
+| **附件与信标联动** | 静态附件库、MinGW 基座 + 微秒级逐目标槽位补丁 EXE 构建、可组合后处理管线、多端口自签 TLS + RSA/AES-GCM 防重放回连归因 |
+| **AI 自动化与运维** | 内置 Streamable HTTP MCP 服务端（19 工具组 / 240+ 工具、`?mode=compact` 精简发现）、配套 Agent Skill、Ed25519 签名 `.pgupdate` 离线原地升级 |
 
 ---
 
 ## 界面预览
 
-> 截图取自本地演示实例（`v2.16.0` 嵌入式管理控制台 `frontend`，标准桌面 `1440×900` / 作战大屏 `1920×1080`，支持浅色 / 深色双模式、深钴蓝 / 经典靛紫双主题色、三档字号缩放与中英文切换）。
+> 截图取自本地 `v2.16.0` 演示实例（标准桌面 `1440×900` / 作战大屏 `1920×1080`，支持浅色/深色主题、深钴蓝/经典靛紫配色、三档字号与中英双语切换）。
 
-**SOC 实时作战指挥大屏（1920×1080 单屏态势指挥舱 · 120fps GPU 合成 · SSE 实时驱动 · 快捷键 `F` 全屏 / `P` 脱敏 / `M` 音效 / `Space` 动效 / `R` 刷新）**
+**SOC 实时作战指挥大屏（单屏零滚动 HUD · 120fps GPU 合成 · SSE 实时推送 · 快捷键 `F` 全屏 / `P` 脱敏 / `M` 音效 / `Space` 动效 / `R` 刷新）**
 
 ![SOC 实时作战指挥大屏](docs/screenshots/14-war-room.png)
 
-| 控制台总览 | 演练详情（7 任务标签 + 转化漏斗） |
+| 控制台总览 | 演练详情（任务标签 + 漏斗 + 金丝雀验收） |
 |---|---|
 | ![控制台](docs/screenshots/02-dashboard.png) | ![演练详情](docs/screenshots/04-campaign-detail.png) |
 
-| 多页场景编排与快照热发布 | 落地站点托管与公网隧道 |
+| 多页场景编排与快照热发布 | 落地站点托管、入口链接与公网隧道 |
 |---|---|
 | ![场景编辑器](docs/screenshots/07-scenario-editor.png) | ![站点管理](docs/screenshots/08-sites.png) |
 
-| 动态追踪附件（PDF / DOCX / ICS） | 站点白名单回调捕获（CORS / CSRF / OAuth） |
+| 静态附件库 | 站点白名单回调捕获（CORS / CSRF / OAuth） |
 |---|---|
-| ![动态追踪附件](docs/screenshots/09-attachments.png) | ![站点回调捕获](docs/screenshots/10-site-callbacks.png) |
+| ![静态附件库](docs/screenshots/09-attachments.png) | ![站点回调捕获](docs/screenshots/10-site-callbacks.png) |
 
-| 演练活动管理 | 分发链接与二维码通道 |
+| 演练活动管理 | 多渠道分发链接与二维码 |
 |---|---|
 | ![演练活动](docs/screenshots/03-campaigns.png) | ![分发链接](docs/screenshots/13-distribution-links.png) |
 
-| 组织树与受众治理 | 系统设置（分组导航与运行概览） |
+| 组织树与受众治理 | 系统设置（运行概览 / 安全 / MCP / 离线更新） |
 |---|---|
 | ![组织架构](docs/screenshots/05-organization.png) | ![系统设置](docs/screenshots/12-settings.png) |
 
 ---
 
-## 部署与快速上手
+## 快速部署与首次演练
 
 ### 方式一：单文件生产构建（推荐）
 
-纯 Go（免 CGO）支持开箱交叉编译：`linux/amd64`、`linux/arm64`、`linux/loong64`、`windows/amd64`。
+纯 Go（免 CGO），支持交叉编译 `linux/amd64`、`linux/arm64`、`linux/loong64`、`windows/amd64`：
 
 ```bash
-# Linux / macOS（自动构建并嵌入控制台 frontend，产物输出至 dist/）
+# Linux / macOS（自动构建并内嵌 frontend，产物输出至 dist/）
 bash deploy/scripts/build.sh
 bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 
@@ -103,7 +103,7 @@ bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 ### 方式二：Docker / Docker Compose
 
 ```bash
-# 构建并运行（自动嵌入 frontend，内置 MinGW 支持在线编译 EXE，默认 TZ=Asia/Shanghai）
+# 完整镜像（含 MinGW，支持在线构建 EXE，默认 TZ=Asia/Shanghai）
 docker build -f deploy/Dockerfile -t fishtool .
 docker run -d -p 8080:8080 -v fishtool-data:/data fishtool
 
@@ -111,44 +111,181 @@ docker run -d -p 8080:8080 -v fishtool-data:/data fishtool
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-> 不需要在线编译 EXE 时，构建镜像可传 `--target runtime-slim` 获取精简镜像。
+> 若无需在线编译 EXE，可追加 `--target runtime-slim` 构建精简镜像。
 
 ### 方式三：本地源码开发
 
 ```bash
-# 1. 启动后端（首次运行自动建库并在横幅打印随机管理路径与初始管理员凭据，仅显示一次）
+# 1. 启动后端（首次运行自动建库并在 stderr 打印随机管理路径与初始凭据，仅显示一次）
 cd backend && go run ./cmd/fishtool
 
 # 2. 启动前端控制台（Vite :5174 自动代理 /api 至 :8080）
 cd frontend && npm install && npm run dev
 ```
 
-### 10 分钟跑通首次演练
+### 首次演练 8 步闭环
 
 | 步骤 | Web 控制台操作 | 等效 MCP 工具 |
 | :---: | :--- | :--- |
 | 0 | 用启动横幅账号登录 `http://<host>:8080/manage-xxx/` | 启用 MCP 并签发 Bearer 令牌 |
-| 1 | 组织与受众 → 建组织树 → CSV 导入人员并发布名单版本 | `org_units_create` / `persons_import` / `roster_version_publish` |
-| 2 | 发信配置 → 新建 SMTP 账号或发送池 → 无损握手探测 | `smtp_accounts_create` / `smtp_accounts_test` · `smtp_pools_test`（`validate_only: true`） |
-| 3 | 邮件模板 → 编写含 `{{.TrackingBaseURL}}/r/{{.ClickToken}}` 的模板 | `templates_create` |
-| 4 | 场景编排 → 拖拽建多页流程 → 沙箱预演 → 执行校验 | `scenarios_create` / `scenario_pages_create` / `scenarios_validate` |
-| 5 | 落地站点 → 绑定场景、填写可达 `public_url` → 启动站点 | `sites_create` / `sites_start` |
-| 6 | 演练活动 → 新建并绑定名单与排程 → 预检全绿 → 启动投递 | `campaigns_create` / `campaigns_precheck` / `campaigns_start` |
-| 7 | 演练详情 → 查看波次名单、漏斗与表单 → 预览并导出 PDF / HTML / Word 报告 | `campaign_summary` / `campaign_debrief` / `campaigns_report_json` |
+| 1 | **受众管理**：建组织树 → CSV 导入人员并发布名单版本 | `audience_prepare_roster`（或分步 `org_units_*` / `persons_import` / `roster_version_publish`） |
+| 2 | **发信配置**：新建 SMTP 账号或发送池 → 执行无损握手探活 | `smtp_accounts_create` / `smtp_accounts_test`（`validate_only: true`） |
+| 3 | **邮件模板**：使用 `{{.ClickURL}}`（或命名格式 `{{.ClickURL:path}}`）编写邮件 | `templates_create` / `templates_spam_check` |
+| 4 | **场景编排**：拖拽构建多页流程 → 沙箱自动预演 → 静态校验 | `scenarios_create` / `scenario_pages_create` / `scenarios_validate` |
+| 5 | **落地站点**：绑定场景、配置入口链接与会话模式（Cookie / URL）与 `public_url` → 启动 | `sites_create` / `sites_start` / `sites_simulate` / `sites_probe_url` |
+| 6 | **预检与金丝雀验收**：新建演练并绑定名单/排程 → 预检全绿 → 向内部测试箱发金丝雀（Canary）实测全链路 | `campaigns_create` / `campaigns_precheck` / `campaigns_test_send` |
+| 7 | **正式投递与复盘**：启动演练 → SOC 大屏 / 波次检视实时盯盘 → 导出 PDF / HTML / Word 报告并冷归档 | `campaigns_start` / `campaign_summary` / `campaign_debrief` / `campaigns_archive` |
 
 ---
 
-## MCP 与 Agent Skill：交给外部 AI 运维
+## 系统架构与交互链路
 
-PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（完整兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 243 个工具`，内置 Resources 与 Prompts）。控制台默认推荐 **`?mode=compact` 精简发现模式**（`tools/list` 仅暴露 `mcp_search_tools`、`mcp_invoke_tool`、`drill_overview`、`campaign_summary`、`campaign_debrief`、`audience_prepare_roster` 最多 6 个高频入口，支持中英文同义词排序搜索与智能 Schema 裁剪，节省约 97% 上下文 Token）与 **`?groups=...` 客户端分组收窄**；配合仓库内置的 **Agent Skill**，外部 AI 客户端可以安全、规范地协助筹备演练、编排多页场景、执行预检与输出脱敏复盘；控制台同步提供按工具/分组/令牌维度的 MCP 调用次数与耗时统计。
+PHISHGUARD 在运行时严格拆分**管理平面**与**演练（受害者）平面**，两者拥有独立的 HTTP 路由器与网络监听器，受害者流量在结构上无法触达任何管理接口：
 
-### 安全设计
-- **默认关闭 & 按组裁剪**：在控制台「系统设置 → MCP」启用端点、按需勾选暴露工具组并签发 Bearer 令牌；未勾选的工具组不会出现在 `tools/list` 中，客户端通过 `?groups=` 也只能收窄而绝不可越权扩大。
-- **只读令牌与发信总闸分离**：支持签发严格只读令牌（`tools/list` 自动隐藏所有写工具）；全局开关「允许 AI 发送（`allow_sending`）」**默认关闭**——关闭期间 AI 只能创建草稿、保存排程计划、执行预检以及调用 `smtp_accounts_test` / `smtp_pools_test` 的 `validate_only: true` 无损探活，所有真实发信与上膛调用均被服务端拒绝。
-- **防误删、幂等与同源保护**：所有删除/归档/撤销类工具强制显式传入 `confirm: true`；所有写操作支持 `command_id` 幂等重试；请求携带 `Origin` 头时执行同源 Host 校验防御 DNS Rebinding；二进制上下文回传上限 `256 KiB`；`settings_mcp`、`settings_llm_get` 与 `settings_connectivity_get` 在 MCP 侧严格只读（宿主安全边界、ACME、反代信任段、虚拟主机端口与编译器路径均仅限控制台运维修改），杜绝 AI 自我扩权或放宽内网访问边界。
-- **令牌级审计归因**：每一次 MCP 调用都在审计日志记为 `admin via mcp:<令牌名>`。
+```text
+┌───────────────────────────────────────────────────────────────────────────┐
+│ 管理平面（随机路径 /manage-<random>，独立监听器，支持原生 TLS / 反代）       │
+│  ├── 嵌入式 Web 控制台（React 19 / SOC 大屏，SSE 实时刷新，中英双语）        │
+│  ├── 管理 REST API + 字段级 Before→After 审计 + 四通道告警 + 离线签名升级    │
+│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 240+ 工具，令牌隔离）  │
+└──────────────────────────────────┬────────────────────────────────────────┘
+                                   │ SQLite（WAL 单写并发读池 + 迁移 v1–v14 + master.key 加密 + 印章校验）
+┌──────────────────────────────────▼────────────────────────────────────────┐
+│ 演练引擎（每活动串行 Worker + 四阶段流水线 + 沙箱 + 金丝雀 + 报告/冷归档）    │
+│  ├── 排程调度器（独立串行 Worker，全局上限 8，版本隔离）                     │
+│  ├── 发送流水线（Load → Personalize → Build EXE → Deliver）                 │
+│  └── 发送池路由（组织发件身份 / 失败熔断 / UTC+8 日配额 / 中继连接复用）     │
+└──────────────────────────────────┬────────────────────────────────────────┘
+                                   │ 独立端口 HTTP/HTTPS · 共享域名 vhost · Cloudflare Tunnel · C2 TLS
+┌──────────────────────────────────▼────────────────────────────────────────┐
+│ 演练平面（与管理面完全隔离，配置与 TLS 证书支持零停机原子热更新）             │
+│  ├── 邮件首跳入口：/o/{tok} · /r/{tok} · /qr/{tok} · 自定义自然入口链接格式   │
+│  ├── 站内严格隔离会话：Cookie 模式（HttpOnly sid + 同源 CSRF）或 URL 参数模式 │
+│  ├── 访问策略与扩展：CIDR / 离线 GeoIP / 时间窗 · 子路径挂载 · 白名单回调捕获  │
+│  └── 抗噪与回连：安全网关/预览机器人打标分流 · C2 多端口自签 TLS 加密帧       │
+└───────────────────────────────────────────────────────────────────────────┘
+```
 
-### 客户端接入示例
+### 访客交互全链路（支持严格 Cookie 模式与 URL 模式）
+
+邮件首跳（`click` / `qr` 令牌）在两种模式下均兼容自然格式（如 `{entry}?state={token}`、`/sso/{token}`）与经典 `/r/{token}`、`/qr/{token}`；**首跳换发 `page` 会话后，站内所有页面与交互严格遵循站点所选会话模式，互不混用**：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 受演练用户
+    participant S as 演练平面（落地站点 / C2）
+    participant F as 流程引擎与存储（Flow / SQLite）
+    participant C as 管理台（SSE / 四通道告警）
+
+    Note over U,C: 阶段 1：邮件打开、首跳点击或扫码
+    U->>S: 加载打开像素 · GET /o/{open_token}（自动注入于 </body> 前）
+    S->>F: SHA-256 查缓存/库 + 扫描器识别，写入 email_opened
+    F-->>C: SSE 实时刷新打开计数
+    S-->>U: 200 OK（1×1 透明 GIF，HEAD 探针不计事件）
+
+    U->>S: 首跳点击（自然格式如 /{entry}?state={click}、/sso/{click} 或 /r/{click} / /qr/{qr}）
+    S->>F: IP 限流 + 站点归属校验 + 写入 link_clicked / qr_scanned，铸造会话级 page_token
+    alt 站点为 Cookie 会话模式
+        S-->>U: 302 Found → /{entry_path} + Set-Cookie: sid={page_token}; HttpOnly; SameSite=Lax
+    else 站点为 URL 会话模式
+        S-->>U: 302 Found → /{entry_path}?{url_param}={page_token}
+    end
+
+    Note over U,C: 阶段 2：落地页渲染与页内遥测（Cookie / URL 严格隔离）
+    U->>S: 访问落地页 · Cookie 模式 GET /{page}（带 sid） / URL 模式 GET /{page}?{param}={tok}
+    S->>F: 仅按当前模式校验 page_token 与 access_policy，创建/恢复 FlowSession，写入 page_visited
+    F-->>S: 变量 HTML 转义回填 + 嵌入独立 runtime.js 与 JSON 配置（绝不向 HTML 泄露会话令牌）
+    S-->>U: 200 OK（渲染仿真页）
+
+    U->>S: 聚焦/输入/10s 心跳/链接点击/下载/离开 · Cookie: POST /event（同源校验） / URL: POST /event/{tok}
+    S->>F: 独立 IP & 心跳限流 + 事件白名单校验，写入 campaign_events
+    S-->>U: 204 No Content（静默响应，不暴露令牌状态）
+
+    Note over U,C: 阶段 3：表单提交、状态流转与实时告警
+    U->>S: 提交表单 · Cookie: POST /flow/submit（同源校验） / URL: POST /flow/{tok}/submit
+    S->>F: 限流与 500ms 去重 + 校验当前页（过期页记 drop_events）+ 可选密码脱敏 + 写入 form_submitted
+    F-->>C: 推送 SSE + 触发站内通知与飞书/企微/钉钉/Webhook 告警
+    F->>F: 求值布尔条件表达式树并推进 FlowSession
+    S-->>U: 200 JSON 动作指令（navigate / alert / feedback / landing / redirect / end_flow）
+
+    opt 按钮触发或定时流转
+        U->>S: Cookie: GET /flow/trigger（同源校验） / URL: GET /flow/{tok}/trigger
+        S->>F: 校验当前页声明的触发器与策略，推进流程
+        S-->>U: 200 JSON 下一步指令
+    end
+
+    opt 附件演练：执行逐目标 EXE 载荷
+        U->>S: 加密回连 · C2 独立自签 TLS 端口（RSA + AES-GCM 帧）
+        S->>F: session/seq 防重放 + 落库主机信息与截图，经编译审计归因到 (演练, 目标)
+        F-->>C: 管理台实时展示受控主机与截图证据
+    end
+```
+
+| 动作 | Cookie 模式端点（站内仅认 `sid` Cookie） | URL 模式端点（站内仅认 URL/路径令牌） | 关键防呆与安全机制 |
+| :--- | :--- | :--- | :--- |
+| **打开邮件** | `GET /o/{open_token}` | `GET /o/{open_token}` | `HEAD` 探针不计事件；返回 `no-store` 1×1 GIF；扫描器打标 |
+| **首跳点击 / 扫码** | 自然格式（如 `/sso/{click}`、`{entry}?state={click}`）或 `/r/{click}`、`/qr/{qr}` | 同左（两种模式均支持全部首跳形式） | 无效或跨站令牌返回 `404`；`HEAD` 不消耗令牌；签发独立 `page_token` |
+| **访问落地页** | `GET /{page_path}`（仅校验 `HttpOnly sid` Cookie） | `GET /{page_path}?{url_param}={tok}`（支持 `?t=`，不读 Cookie） | 校验 `access_policy` 与完结页跳转；HTML 源码绝不内联令牌 |
+| **页内微交互** | `POST /event`（含 `/event/`，校验同源 + `sid` Cookie） | `POST /event/{tok}` | 跨模式路径直接 `404`；跨站请求静默丢弃；独立限流 + 16 KiB 上限 |
+| **表单提交** | `POST /flow/submit`（校验同源 + `sid` Cookie） | `POST /flow/{tok}/submit` | 跨模式路径 `404`；跨站 `Origin`/`Sec-Fetch-Site` 返回 `403`；500ms 去重 + 过期页拦截 |
+| **按钮 / 定时触发** | `GET /flow/trigger`（校验同源 + `sid` Cookie） | `GET /flow/{tok}/trigger` | 仅放行页面 HTML 已声明的 `button_click` 或配置好的 `auto_timer` |
+| **静态资源下载** | `GET /assets/{name}`（带 `sid` Cookie + 前端事件去重） | `GET /assets/{name}?{param}={tok}&dl=1` | 客户端/服务端 2 秒窗口共享去重键，避免下载事件双计 |
+
+> 上述内置前缀（`/o`、`/r`、`/qr`、`/flow`、`/event`、`/assets`）均可在站点「路由与入口配置」中自定义。
+
+---
+
+## 核心工程设计
+
+### 1. 组织、人员与不可变名单快照
+
+- **组织树（`org_units`）**：支持「公司 → 多级部门」任意嵌套与整棵子树迁移；存在子部门或生效成员时禁止删除。
+- **人员与邮箱解耦（`persons` + `person_addresses`）**：一人可关联多条全局唯一邮箱，更换邮箱无需重建档案，跨演练风险轨迹持续关联。
+- **时间窗归属（`org_unit_memberships`）**：部门归属按 `[valid_from, valid_to)` 记录，准确还原任意历史演练时点员工所在部门。
+- **版本化名单与入池冻结（`roster_versions` → `campaign_targets`）**：名单每次发布生成不可变版本并支持版本 Diff；目标入池瞬间即冻结姓名、邮箱与组织路径快照，杜绝后续人事变更污染历史统计。
+
+### 2. 发前预检、隔离金丝雀测试与 At-Most-Once 投递
+
+- **排程保存 ≠ 启动上膛**：草稿期保存 `scheduled_at` 或手动分批 `batch_schedule` 不会隐式入队，必须通过结构化预检（区分阻塞项与非阻塞提醒，含入口链接模板格式校验、QR 容量校验、直连 MX 域冲突提示）并显式启动后才上膛。
+- **隔离式金丝雀测试（Canary）**：正式开跑前可向最多 10 个内部测试邮箱发送真实追踪链接与二维码，独立写入 `campaign_canary_*` 表并通过 SSE 实时展示送达、打开、点击、扫码、访问、下载、提交与回调状态——**零污染正式演练受众与统计**。
+- **At-Most-Once 四阶段流水线**：`Load → Personalize → Build EXE → Deliver`。采用任务级 CAS + 目标级持久锁；仅对邮件正文入网前的 `PreDataError` 自动重试一次，`DATA` 进入网络后绝不自动重发；异常或进程重启一律自动 `paused` 并告警，仅由操作员确认后通过「重发失败」显式回池。
+- **分批排程与发送池路由**：支持立即续批、定时启动与点名/池子双语义手动波次（详见 [docs/scheduling.md](docs/scheduling.md)）；波次收件人可按阶段实时检视；SMTP 发送池按「组织路由 → 健康熔断 / UTC+8 日配额 / 单账号限速 → 轮询/故障转移/加权」选路，中继模式单连接复用 50 封或 30 秒自动轮换，配套提供 `validate_only` 纯握手探活、SPF/DKIM/DMARC/MX 体检与硬退信抑制表。
+
+### 3. 可编程落地站点、入口链接格式与严格会话隔离
+
+- **可自定义入口链接格式（`entry_link`）**：在站点配置中定义多套相对 URL 模板（如 `default: {entry}?state={token}`、`path: /sso/{token}`），邮件模板通过 `{{.ClickURL}}` / `{{.ClickURL:<格式名>}}` 自动渲染，分发链接同步适配；入口令牌使用无偏拒绝采样的 Base62 短码（20 字符），服务端按哈希识别首跳且对已发出的历史格式天然兼容。
+- **站内会话严格隔离（Cookie vs URL）**：
+  - **Cookie 模式**：首跳校验后写入 `HttpOnly; SameSite=Lax`（HTTPS 下自动 `Secure`）的 `sid` Cookie 并 302 至干净地址；站内页面、资源、`POST /<flow>/submit`、`GET /<flow>/trigger` 与 `POST /<event>` **仅认 `sid` Cookie** 并强制同源 CSRF 防护（校验 `Sec-Fetch-Site`、`Origin`、`Referer`），拒绝任何 URL/路径传 token 请求；HTML/JS 中完全不出现会话令牌；反代（`proxy`）页面自动双向隔离 `sid` Cookie，防止泄露给上游或被上游 `Set-Cookie` 覆盖。
+  - **URL 模式**：站内仅认配置的 URL 参数（`?<url_param>=` / `?t=`）与路径令牌路由，不读 `sid` Cookie，拒绝无 token 的 Cookie 端点。
+- **完整站点托管能力**：支持独立端口 HTTP/HTTPS、可在线重绑端口的共享域名虚拟主机、自定义前缀、子路径挂载（副场景 / 静态文本 / 重定向）、**显式白名单回调捕获**（CORS 策略 / 请求体限长 / 敏感键自动脱敏 / `?t=` 自动归人）、CIDR / 离线 GeoIP / 时间窗访问围栏、无副作用请求仿真器（`POST /api/site-services/{id}/simulate`）以及一站式 **Cloudflare Quick / Named Tunnel**；站点配置与 TLS 证书支持运行中零停机热更新。
+- **抗扫描降噪与事件分层**：内置邮件安全网关、URL 沙箱与 IM 链接预览机器人特征识别（Aho-Corasick DFA），异常或被拦流量记入 `drop_events`；演练结束 90 天后自动分批归档历史事件至 `campaign_events_archive` 并透明 `UNION` 查询。
+
+### 4. 多页交互场景引擎、沙箱自动预演与表单脱敏
+
+- **可视化状态机编排**：基于 React Flow 编排 6 类页面（`form` / `static` / `redirect` / `delay` / `external` / `proxy`）、4 类触发器（`form_submit` / `button_click` / `auto_timer` / `page_load`）、嵌套布尔条件树与 6 类动作；支持 `visited_or_current` / `current_only` / `open` 三档访问策略与完结页重定向。
+- **独立嵌入客户端运行时（`flow/runtime.js`）**：页面作者只需编写标准 HTML 表单与链接，无需手写追踪代码；服务端通过 `go:embed` 注入结构化 `runtime.js` + JSON 配置（并配套 Vitest/jsdom 行为测试），页面编辑器内置可视化追踪项扫描与规则配置。
+- **纯内存沙箱自动预演 + 快照热发布**：静态图校验拦断链/入口缺失；支持不可变发布快照（`scenario_published_snapshots`）零中断热更新在线站点；纯内存沙箱支持**虚拟光标自动步进预演**（受严格 CSP SHA-256 哈希保护）、规则命中实时诊断，模板/场景/模板中心均支持可折叠分屏实时预览与画廊视图。
+- **自定义表单与可选密码不落盘**：不限字段名，支持按目标与按提交记录双视图；敏感字段默认掩码并支持逐字段显隐；提供演练级/页面级 `redact_passwords` 开关（默认关闭，开启后在客户端与服务端双重替换为 `[REDACTED:len=N]` 后落盘）。
+
+### 5. SOC 实时作战指挥大屏、多格式报告与冷归档
+
+- **SOC 实时作战大屏（Live War Room）**：1920×1080 单视口零滚动 HUD，整合 0–100 综合暴露风险反应堆、六阶段杀伤链漏斗、平滑脉冲曲线、部门风险榜、离线 `ip2region` 地域热点与默认开启投影掩码的实时战况流；采用 GPU 合成与后台自动休眠，后端按 9 类高信号事件分阶段聚合，彻底免疫高频心跳/输入微交互淹没核心指标。
+- **四格式原生报告**：同一数据源生成 **PDF**、**独立自包含 HTML**（支持控制台内联沙箱预览）、**Word（`.docx`，纯 Go OOXML）**与 **JSON**，含图表、页内链接/下载热点与 ATT&CK 映射，所有格式均严格隐藏明文口令。
+- **可验证冷存储归档**：已结束演练一键打包为含 `manifest.json`、PDF 报告、逐表 CSV、证据文件与逐文件 SHA-256 校验和的 ZIP 归档包，校验通过后剪枝重表并执行 `VACUUM`；支持防 ZIP 炸弹校验恢复，恢复后历史追踪令牌保持撤销态。
+
+### 6. EXE 载荷两阶段构建与加密信标归因
+
+- **两阶段高速构建**：首次使用 MinGW 编译模板基座二进制，后续对每个目标微秒级写入专属槽位补丁（不满足槽位契约自动回退完整编译）；内置可控私网策略的 TCP 连通测试。
+- **可组合后处理与加密回连**：支持反虚拟机、载荷加密、PDF 捆绑、PE 图标/资源/Manifest 修改、RLO、代码签名与 ZIP 打包；多端口自签 TLS 监听器采用 **TLS + RSA 会话密钥封装 + AES-GCM 加密帧** 与 `session/seq` 防重放，回连主机与截图经构建审计精准归因至 `(演练, 目标)`。
+
+### 7. 内置 MCP 服务与 Agent Skill
+
+PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 240+ 个工具`，含 Resources 与 Prompts）：
+
+- **精简发现与权限隔离**：默认推荐 `?mode=compact`（`tools/list` 仅暴露最多 6 个高频入口，支持中英同义词检索与 Schema 裁剪，节省约 97% 上下文 Token），配合 `?groups=...` 仅能收窄暴露范围。
+- **安全护栏**：默认关闭；支持严格只读令牌；全局 `allow_sending` 默认关闭（关闭时仅允许筹备草稿、预检与 `validate_only` 探活）；破坏性操作强制 `confirm: true`；写操作支持 `command_id` 幂等；带 `Origin` 头时执行同源校验防 DNS Rebinding；宿主基础设施边界（MCP 开关、内网策略、ACME、反代信任段、虚拟主机端口、编译器路径）在 MCP 侧严格只读；审计日志记为 `admin via mcp:<令牌名>`。
+
 ```jsonc
 {
   "mcpServers": {
@@ -161,314 +298,36 @@ PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context
 }
 ```
 
-### AI 运维资料配套
-- **开箱即用 Agent Skill**：[skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md)（7 步标准演练 SOP、变量白名单、多页场景流转契约、落地站点 `bind_addr`/`public_url` 决策矩阵；安装方式见 [skills/README.md](skills/README.md)）
-- **从零配置可执行剧本**：[docs/agent-setup.md](docs/agent-setup.md)
-- **MCP 协议与全量工具参考**：[docs/mcp.md](docs/mcp.md)
+配套资源：[skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) · [skills/README.md](skills/README.md) · [docs/agent-setup.md](docs/agent-setup.md) · [docs/mcp.md](docs/mcp.md)
 
----
+### 8. 签名离线升级与性能内存治理
 
-## 整体架构与双平面隔离
+- **签名离线原地升级（`.pgupdate`）**：提供配套签名打包工具 `cmd/packupdate`（生成 Ed25519 密钥对、打包与验签）；控制台「系统设置 → 系统更新」支持上传或拉取 `.pgupdate` 更新包，服务端校验 Ed25519 签名、版本/架构兼容性与二进制 SHA-256，升级前自动执行一致性 SQLite 备份，并以原子替换 + `-wait-pid` 优雅拉起新进程。
+- **全栈性能与低内存预算**：
 
-PHISHGUARD 在运行时严格拆分**管理平面**与**演练（受害者）平面**，两者拥有独立的 HTTP 路由器与网络监听器，受害者侧在结构上不可能触达任何管理接口：
-
-```text
-┌─────────────────────────────────────────────────────────────────────────┐
-│ 管理平面（随机路径 /manage-<random>，独立监听器，原生 TLS / 反代接入）      │
-│  ├── Web 控制台（React 19 / SOC 大屏，SSE 实时刷新，中英双语/双主题）     │
-│  ├── REST 管理 API + 字段级 Before→After 审计日志 + 告警通知（四通道）    │
-│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 243 工具，令牌隔离） │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │ SQLite（WAL 单写并发读池 + 增量迁移 v1–v11 + 主密钥加密 + 印章校验）
-┌───────────────────────────────▼─────────────────────────────────────────┐
-│ 演练引擎（后台串行调度 + 发送流水线 + 沙箱 + 报告/归档）                  │
-│  ├── 排程调度器（每活动独立串行 Worker，全局上限 8，版本隔离）            │
-│  ├── 发送流水线（Load → Personalize → Build EXE → Deliver）              │
-│  └── 发送池健康与路由（组织路由 / 熔断 / UTC+8 日配额 / 中继连接复用）    │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │ 独立端口 HTTP/HTTPS · 可配虚拟主机端口 · Quick/Named Tunnel · C2 TLS
-┌───────────────────────────────▼─────────────────────────────────────────┐
-│ 演练平面（与管理面完全隔离，面向受演练目标，支持配置/证书零停机热更新）    │
-│  ├── 追踪入口：可自定义前缀（默认 /o · /r · /qr · /flow · /event · /assets）│
-│  ├── 访问策略与伪装：CIDR / 离线 GeoIP / 时间窗围栏 · 自定义响应头与子路径挂载│
-│  ├── 抗噪防护：安全网关/扫描器/预览机器人识别 · 兜底伪装 · drop_events 分流│
-│  └── 信标监听：多端口自签 TLS + RSA/AES-GCM 加密帧回连                    │
-└─────────────────────────────────────────────────────────────────────────┘
-```
-
-### 用户访问与平台响应全链路
-
-下面以一个受演练目标从“收到邮件”到“完成交互 / 载荷回连”的完整轨迹，说明**用户每一步触发的端点**以及**平台内部的校验、状态推进、落库与告警动作**：
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as 受演练用户
-    participant S as 演练平面（落地站点 / C2）
-    participant F as 流程引擎与存储（Flow / SQLite）
-    participant C as 管理台（SSE / 四通道告警）
-
-    Note over U,C: 阶段 1：打开邮件、点击链接或扫码
-    U->>S: 打开邮件加载隐藏像素 · GET /o/{open_token}
-    S->>F: SHA-256 查缓存/库校验令牌 + 扫描器 UA 识别，写入 email_opened
-    F-->>C: SSE 实时刷新打开计数
-    S-->>U: 200 OK（1×1 透明 GIF，HEAD 探针不计事件）
-
-    U->>S: 点击链接 GET /r/{click_token} 或扫码 GET /qr/{qr_token}
-    S->>F: IP 限流 + 校验站点归属（无效直接 404）+ 写入 link_clicked / qr_scanned
-    F-->>S: 铸造或复用会话级 page_token（与原始点击令牌隔离）
-    S-->>U: 302 Found → /{entry_path}?t={page_token}
-
-    Note over U,C: 阶段 2：落地页渲染与页面微交互
-    U->>S: 访问页面 · GET /{page_path}?t={page_token}
-    S->>F: 校验 page_token 与 access_policy，创建/恢复 FlowSession，写入 page_visited
-    F-->>S: 按 target/flow 转义回填变量 + 自动注入追踪与表单拦截脚本
-    S-->>U: 200 OK（渲染仿真页；流程已完成则按 completion_path 重定向）
-
-    U->>S: 聚焦/输入/10s 心跳/离开 · POST /event/{page_token}
-    S->>F: IP 与心跳限流 + 白名单事件校验，写入 campaign_events
-    S-->>U: 204 No Content（统一静默响应，不暴露令牌状态）
-
-    Note over U,C: 阶段 3：表单提交、条件分支与实时告警
-    U->>S: 提交表单 · POST /flow/{page_token}/submit（page_id + fields）
-    S->>F: 限流与 500ms 去重 + 校验当前页（旧标签页记入 drop_events）+ 写入 form_submitted
-    F-->>C: 推送 SSE + 触发站内通知与飞书/企微/钉钉/Webhook 告警
-    F->>F: 求值布尔条件表达式树并推进 FlowSession 状态
-    S-->>U: 200 JSON 动作指令（navigate 下一页 / alert 弹窗重填 / landing 宣教页 / redirect）
-
-    opt 按钮跳转或延时自动流转
-        U->>S: GET /flow/{page_token}/trigger?type=button_click|auto_timer
-        S->>F: 校验会话与触发器规则，推进步骤并记录流转事件
-        S-->>U: 200 JSON 下一步动作指令
-    end
-
-    opt 附件演练：执行逐目标专属 EXE 载荷
-        U->>S: 加密回连 · C2 独立自签 TLS 端口（RSA + AES-GCM 帧）
-        S->>F: session/seq 防重放 + 落库主机信息与截图，经编译审计归因到（演练, 目标）
-        F-->>C: 管理台实时展示受控主机与截图证据
-    end
-```
-
-| 用户动作 | 触发端点 | 平台核心处理与防呆机制 | 返回结果 |
-| :--- | :--- | :--- | :--- |
-| **打开邮件** | `GET /o/{open_token}` | 哈希查缓存校验令牌；扫描器 UA 打标；写入 `email_opened`；`HEAD` 探针直接放行不记事件 | `200` + 1×1 透明 GIF（`no-store`） |
-| **点击链接 / 扫码** | `GET /r/{click_token}`<br>`GET /qr/{qr_token}` | IP 限流；无效或跨站令牌直接 `404`（不暴露入口结构）；`HEAD` 预检不消耗令牌；写入 `link_clicked`（含标签）/ `qr_scanned`；铸造/复用 `page_token` | `302 Found` → `/{entry_path}?t={page_token}` |
-| **浏览落地页** | `GET /{page_path}?t={page_token}` | 校验 `access_policy`（`visited_or_current` / `current_only` / `open`）与完成态跳转；变量强制 HTML 转义；自动注入前端追踪与提交拦截脚本；写入 `page_visited` | `200` 仿真 HTML 或 `302` 重定向 |
-| **页内交互 / 心跳** | `POST /event/{page_token}` | 独立 IP 与心跳限流（不挤占提交配额）；16 KiB 上限 + 白名单事件校验；写入 `campaign_events` | 统一 `204 No Content`（零信息泄漏） |
-| **提交表单** | `POST /flow/{page_token}/submit` | IP 限流 + 500ms 防重放 + 校验 `page_id == CurrentPageID`（过期标签页拒收并记 `drop_events`）；脱离断连保护持久化提交字段；触发四通道告警与 SSE；求值条件分支 | `200 JSON` 动作指令（`navigate` / `alert` / `landing` / `end_flow` / `redirect` / `webhook`） |
-| **点击按钮 / 定时** | `GET /flow/{page_token}/trigger` | 校验会话令牌与当前页触发器（`button_click` / `auto_timer`）；推进状态机 | `200 JSON` 下一步动作指令 |
-| **运行 EXE 载荷** | C2 监听端口（TLS） | RSA 解包会话密钥 + AES-GCM 解密 + `session/seq` 防重放；扩展名白名单校验证据文件；通过编译审计回溯 `(演练, 目标)` | 加密确认帧；管理台实时入库主机与截图 |
-
----
-
-## 演练的关键设计
-
-以下 9 项核心设计决定了 PHISHGUARD 在真实企业演练中的准确性、安全性与可控性。
-
-### 1. 组织、人员与名单：身份解耦与快照冻结
-
-演练评估的核心前提是**人、邮箱、部门、名单版本四者职责清晰，且历史事实不可被后续人事变动篡改**：
-
-- **组织树（`org_units`）**：支持「公司 → 多级部门」任意嵌套与整棵子树移动/重命名；当节点下存在子部门或生效成员时禁止删除，防止孤儿数据。
-- **人员与邮箱解耦（`persons` + `person_addresses`）**：一人可拥有多条邮箱（工作/个人/其他），邮箱全局唯一。员工更换邮箱时不需要新建人员，历史跨演练风险画像保持连续。
-- **带时间窗的部门归属（`org_unit_memberships`）**：归属不是人员表上的单个文本列，而是带生效区间 `[valid_from, valid_to)` 的独立记录。员工调岗后系统能准确回答“三个月前那次演练时他在财务部还是研发部”。
-- **名单版本化（`rosters` → `roster_versions`）**：名单容器自身不直接存人，每次发布生成不可变版本（v1、v2…）并支持版本间增删 Diff；演练绑定具体版本后，报告可精确溯源“本次演练使用了哪一版名单”。
-- **目标入池即快照冻结（`campaign_targets`）**：无论通过组织子树、名单版本、标签还是邮箱导入演练，目标加入活动瞬间即冻结当时的姓名、邮箱与组织路径快照。此后改部门名或调岗不会回写污染历史演练统计。
-- **人员长期风险画像**：跨所有在线演练聚合单人的打开、点击、表单提交与回连记录，自动计算风险分级；支持中英文表头 CSV 批量导入（`org_path` 缺失节点自动建树，并可顺手生成名单版本）。
-
----
-
-### 2. 生命周期与发前预检：排程保存与启动上膛分离
-
-```text
-                start（通过预检）
-   ┌─────────┐ ─────────────────► ┌───────────┐  到点触发   ┌─────────┐
-   │  draft  │                    │ scheduled │ ──────────► │ running │
-   │（草稿）  │ ─── 立即发送 ─────► └───────────┘             │（运行中）│
-   └─────────┘                                              └────┬────┘
-        │                                                    ▲   │ 人工暂停 / 异常熔断 /
-        │ 保存 scheduled_at / batch_schedule                 │   │ 进程重启 / 批次耗尽仍有余量
-        ▼                                               恢复 │   ▼
-   仍保持 draft（绝不隐式上膛）                              ┌─────────┐
-                                                            │ paused  │
-                                                            │（已暂停）│
-                                                            └────┬────┘
-                                                                 │ 不可逆终态
-                                                     ┌───────────┴───────────┐
-                                                     ▼                       ▼
-                                               ┌───────────┐           ┌───────────┐
-                                               │ completed │           │ cancelled │
-                                               └───────────┘           └───────────┘
-```
-
-- **保存排程 ≠ 启动上膛**：在 `draft` 状态下配置或编辑 `scheduled_at`（定时启动）或 `batch_schedule`（手动批次表）只会持久化计划，状态始终保持 `draft`，不会自动入队发信任务。只有显式执行「启动」（`POST /api/campaigns/{id}/start`）并通过全量预检后，活动才真正上膛。
-- **结构化发前预检（Precheck）**：启动前服务端逐项核查并区分「阻塞项（`blocking: true`）」与「非阻塞提醒（`warning`）」，每项自带 `owner` 指向修复页面：
-  - **阻塞项**：活动状态合法性、SMTP 账号或发送池**逐成员**配置与 TLS 完整性、邮件模板存在性、落地站点运行态与有效 `public_url`、绑定场景校验结果（无断链/入口缺失）、待发目标数、批次排程与重复点名校验；
-  - **非阻塞提醒**：普通追踪链接或 `{{.QRCode}}` 二维码使用私网/回环/链路本地 `public_url` 时的可达性警告、二维码容量上限校验（`len(public_url) + 4 + 32 ≤ 213` 字节）、直连 MX 发件域配置与收件方自托管冲突告警。
-
----
-
-### 3. 投递引擎：At-Most-Once、四阶段流水线与故障即暂停
-
-在安全演练场景中，**投递语义刻意设计为 `at-most-once`（至多一次），而不是 `at-least-once`**：宁可因为异常漏发一人等待人工确认，也绝不向同一目标发送两封重复钓鱼邮件。
-
-**逐目标四阶段流水线**：
-
-```text
-[1. Load]        批次级预加载与缓存：SMTP 账号（解密一次）、模板、固定附件、站点基址
-      │
-[2. Personalize] 逐目标铸造唯一令牌（open / click / 多标签 click / qr），
-      │          变量替换按上下文分三份（HTML 转义 / 邮件头去 CRLF / 纯文本原文），
-      │          自动注入打开像素与内联二维码 CID
-      │
-[3. Build]       若模板绑定 C++ 代码模板，为该目标生成专属 EXE 载荷
-      │
-[4. Deliver]     发前二次复检目标未被移除 → SMTP 投递 → 写入唯一结果与发送日志
-```
-
-**防重复投递与异常自愈机制**：
-
-- **两级原子认领 + 持久锁**：待发池仅捞取 `pending` 且无锁目标；任务级通过 CAS 认领，目标级持持久锁，投递成功后锁永不释放；中途移除的目标在发前二次复检阶段立刻拦截。
-- **区分“入网前”与“入网后”失败**：仅当错误发生在邮件正文尚未进入网络前（连接、TLS 握手、认证、信封阶段 `PreDataError`），系统才会自动退避重试一次；一旦正文已进入网络（如 `DATA` 后超时或写库异常），**绝不自动重试**。
-- **故障即暂停，绝不无人值守盲发**：服务崩溃、重启、批次跑完但仍有未覆盖目标、或失败导致队列清空时，活动一律自动转入 `paused` 并推送告警。已认领但结果未知的目标在重启对账时标记为 `failed`，由操作员确认后通过「重发失败」（重置状态与重新入队在同一事务完成）作为唯一回池路径。
-- **清晰区分发信回执语义**：发信日志成功态明确标注为「**SMTP 已接收（SMTP Accepted）**」，客观反映“上游 SMTP 已受理”，不误导为“必然进入收件箱”。
-
----
-
-### 4. 分批排程、波次检视与发送池路由
-
-大规模演练必须模拟自然发信节奏，兼顾反垃圾信誉、SMTP 配额与中途止损窗口（完整规则见 [docs/scheduling.md](docs/scheduling.md)）：
-
-- **三种排程模式**：
-  1. **立即发送**：按 `send_batch_size` + `send_interval_seconds` 自动连续续批；
-  2. **定时启动（`scheduled_at`）**：到点首批触发，后续自动续批；
-  3. **手动分批排程（`batch_schedule`）**：逐波次排定发送时刻，支持两种波次语义——**点名式**（显式指定 `target_ids`，校验保证一人不跨批重复）与**池子式**（指定 `batch_size`，到点按入库顺序抓取最早 N 个待发目标）。
-- **三层节奏解耦**：波次表管“哪批几点发谁”、批间隔管“自动续批的波次间隔”、每封间隔（含随机上限）管“同一波次内相邻两封邮件的随机错峰”。每个活动拥有独立串行 Worker（全局上限 8），多演练并行互不阻塞。
-- **重排版本隔离**：修改已启动/已预约活动的排程时，旧任务全部作废、按新表重建并递增排程版本，恢复对账仅在同一版本内执行，旧波次的成功记录不会误压制新波次。
-- **波次收件人检视**：在控制台「演练详情 → 发送日志 → 排程任务队列」（或 MCP `campaigns_job_targets`）点击任意波次，可按波次状态直接查看：
-  - 点名波次 → 显式绑定的目标清单（`curated`）；
-  - 未点名待发波次 → 按入库顺序实时推演的待发池预演名单（`pool_preview`）；
-  - 执行中/已完成波次 → 该波次实际触发的逐封投递回执与失败原因（`executed_logs`）。
-- **发送池（SMTP Pool）与中继优化**：
-  - 逐封按 **`组织单元发件身份路由 → 账号健康度（连续失败熔断 / 按 UTC+8 零点重置的 daily_cap / 单账号限速）→ 池策略（轮询 / 故障转移 / 加权随机）`** 选择账号；路由指定账号不可用而触发池策略代发时，发信日志明确标注身份降级原因。
-  - 中继模式在单批次内按账号复用 SMTP/TLS 连接（单连接满 50 封或 30 秒自动轮换），降低频繁握手开销；直连 MX 模式自行解析收件域 MX 直投 25 端口。
-  - 配套提供 `validate_only` 纯握手探活（EHLO/STARTTLS/AUTH 后立即断开，不发真实邮件）、SMTP DNS 投递体检（SPF / DKIM / DMARC / MX）与退信抑制列表。
-
----
-
-### 5. 追踪归因、多渠道分发与抗扫描降噪
-
-- **全渠道统一归因**：
-
-| 归因渠道 | 路径 / 载体 | 触发事件 | 关键细节 |
-| :--- | :--- | :--- | :--- |
-| **打开像素** | `/o/<token>`（1×1 透明 GIF） | `email_opened` | 由发信引擎按演练开关自动注入，模板无需手写 |
-| **链接点击** | `/r/<token>` | `link_clicked` | 支持默认点击令牌 + `link_labels` 多按钮独立令牌分流统计 |
-| **内联二维码** | `/qr/<token>`（`{{.QRCode}}` / `{{.QRCodeURL}}`） | `qr_scanned` | 发信时动态生成 PNG 内联 CID；扫码独立归因于点击之外 |
-| **多页交互与表单** | `/flow/<token>/*` · `/event/<token>` | `page_visited` / `form_submitted` / `page_left` 等 | 关联会话状态机与 8 项分类行为开关（focus/blur/input/heartbeat/page_leave/link_click/download/button_click） |
-| **页内链接与文件下载** | `/event/<token>` · `/assets/<name>?t=...&dl=1` | `page_link_clicked` / `file_downloaded` | 支持黑/白名单与元素/CSS/URL 三层可配置追踪；站内链自动续传 `?t=`（外链不泄露）；下载权威归因并触发告警 |
-| **站点白名单回调捕获** | 显式白名单路径（如 `/cb/oauth`、`/cb/cors-*`） | `site_callback_captures` 独立留证 | 适配授权 CORS / CSRF / `redirect_url` 未校验回传演练，限体积自动脱敏，`?t=` 自动归人、无令牌独立入表 |
-| **非邮件分发链接** | 专属追踪 URL + 二维码 | 与邮件渠道共用同一归因链 | 面向企业微信 / 钉钉 / 飞书 / 短信分发，支持批量生成、撤销与导出 |
-| **专属 EXE 附件 / 信标** | 逐目标下载或批量 ZIP + C2 加密回连 | 构建审计 + 主机信息与截图 | 通过编译审计精确归因到具体 `(演练, 目标)` |
-
-- **可编程落地站点与零停机热更新**：支持独立端口 **HTTP/HTTPS** 与可配端口的共享域名虚拟主机（默认 `80/443`，可在线重绑 `8080/8443` 等非特权端口），内置自定义路由前缀（邮件模板 `{{.ClickURL}}` / `{{.QRCodeURL}}` 自动联动）、子路径多挂载（副场景 / `/robots.txt` 静态伪装 / 重定向）、**显式白名单路径回调捕获**（支持 CORS 策略、请求体截断、敏感键自动脱敏与 `?t=` 自动归人）、自定义响应头与兜底伪装、CIDR / 离线 GeoIP / 活动时间窗访问围栏与零副作用策略仿真器（`POST /api/site-services/{id}/simulate`），以及可在新建/编辑站点时一站式配置的 **Cloudflare Quick / Named Tunnel**（支持 AES-256-GCM 加密持久化 Connector Token、`TUNNEL_TOKEN` 环境变量安全注入与随站点启停自动联动）；配置与 TLS 证书支持运行中原子热更新，无需停站。
-- **令牌存储与撤销**：数据库仅保存令牌的 SHA-256 哈希，热路径由内存缓存承接（消减 >95% 读库）；每次命中校验状态与过期时间，撤销或归档后立即失效。
-- **抗邮件安全网关与扫描器降噪**：追踪入口内置可疑请求识别，覆盖主流漏洞扫描器、URL 沙箱、邮件安全网关（Mimecast / Proofpoint / Microsoft Defender / EOP 等）、IM 链接预览机器人（Slackbot / Discordbot / WhatsApp 等）以及空/极短异常 UA，对异常流量打标并将无效/被拦事件记录至 `drop_events` 供审计排查，防止安全网关预扫刷爆点击率。
-- **事件冷热分层**：演练结束 90 天后，后台分批将 `campaign_events` 搬运至旁表 `campaign_events_archive`，所有统计、时间线与导出查询自动对两表做透明 `UNION`，保持热表轻量的同时查询体验无差异。
-
----
-
-### 6. 多页交互场景引擎、沙箱预演与自定义表单采集
-
-现代企业安全意识演练需要还原真实的多步交互链路（例如「SSO 账号密码页 → 提示口令有误二次核验 → 短信/OTP 验证码页 → 安全宣教落地页」）：
-
-- **可视化状态机编排**：基于 React Flow 编排多页有向图，支持 **6 类页面**（`form`、`static`、`redirect`、`delay`、`external`、`proxy`）、**4 类触发器**（`form_submit`、`button_click`、`auto_timer`、`page_load`）、**嵌套布尔条件表达式树**（`and / or / not`、正则匹配、区间、跨字段比较）与 **6 类动作**（`navigate`、`landing`、`end_flow`、`redirect`、`alert`、`webhook`）。
-- **会话访问策略（`access_policy`）**：支持 `visited_or_current`（允许回看已访问页，默认）、`current_only`（严格锁步禁止回退跳跃）与 `open`（自由访问），并支持配置 `completion_path` 指定访客完成流程后重访时的落地宣教页。
-- **零侵入运行时脚本注入与可视化追踪配置**：页面作者只需编写标准 HTML `<form>`、`<a>`、下载链接与 `name="..."` 属性（按钮跳转用 `data-flow-navigate="/path"`），无需手写任何追踪 JS；页面编辑器内置可视化「网页跟踪项与细粒度规则」扫描面板，支持黑/白名单、按元素/CSS 选择器/URL 逐项开关、自定义统计标签与星标转化目标（同步支持 `data-no-track` / `data-track-goal` 内联属性），运行时自动注入拦截、站内 `?t=` 续传与 `/assets/` 下载归因，模板变量回填默认强制 HTML 转义。
-- **模板中心（Template Hub `/kits`）**：内置测试样板与团队自定义资产库，统一管理整套方案（邮件 + 场景）、独立邮件模板、独立场景流程与单页样板，支持一键实例化、从演练打包与 JSON 导入导出。
-- **多页自定义表单双视图与可选密码不落盘**：不限定字段名称，支持采集任意自定义表单项；针对口令/OTP/密钥类敏感字段自动打码，抽屉内支持**逐字段独立显隐**；提供活动级与页面级「服务端密码脱敏不落盘（`redact_passwords`）」开关（**新建演练默认关闭**，合规严格场景可显式开启，服务端落盘前即替换为 `[REDACTED]`）；提供「按目标汇总」与「按提交记录」双视图及多页表单切片筛选。
-- **发布快照热更新 + 纯内存沙箱预演**：
-  - 静态图校验自动检测入口缺失、死端、无效目标页（阻塞错误）与孤儿页、纯闭环（告警）；支持发布不可变场景快照（`scenario_published_snapshots`），允许运行中站点无缝热发布新版本而不中断在线访客；
-  - 内置纯内存沙箱仿真引擎，**无需启动落地站点、不写入任何生产数据**即可模拟目标邮箱变量插值、表单提交、弹窗提示、条件分支、计时器跳转，并实时探测所点击链接/下载/按钮是否命中追踪规则；支持风格预设驱动的 AI 一键生成；画布与页面编辑器均支持撤销/重做（带 2 MiB 内存上限）与本地草稿自动防丢。
-
----
-
-### 7. EXE 载荷两阶段构建与信标回连归因
-
-针对需要评估终端执行风险的授权红队/附件演练：
-
-- **两阶段高速构建（载荷构建工作台）**：模板首次构建时使用 MinGW 编译一次通用基座二进制，后续对演练内每个目标仅需**微秒级写入专属槽位补丁**即可产出每人唯一的 EXE 载荷；若自定义模板不满足槽位契约则自动回退完整编译，兼顾性能与灵活性；内置可控私网策略的 TCP 连通测试（`POST /api/exetools/check-connectivity`）。
-- **可组合后处理管线**：支持反虚拟机检测、载荷加密、PDF 捆绑、PE 图标/资源/Manifest 修改、RLO、代码签名与 ZIP 打包；内置标准 C++ Beacon 模板（回连库内字符串编译期派生密钥加密、剥离符号表）。
-- **加密信标回连与归因（反连管理）**：反连监听器支持多端口自签 TLS 与服务重启自动恢复；载荷与监听器之间使用 **TLS + RSA 包裹会话密钥 + AES-GCM 帧加密**，并通过 GCM 明文内 `session/seq` 水位防重放，证据文件强制路径语法校验与扩展名白名单；每一台回连受控端及截图均通过构建审计精准关联回 `(演练, 目标)`。
-
----
-
-### 8. 评估复盘、三格式报告与可验证冷存储归档
-
-- **多维分析视角**：单次演练漏斗（含独立文件下载转化）、页内链接与下载热点榜（`GET /api/campaigns/{id}/link-stats`）、场景分支转化与逐目标可读时间线；多演练横向对比（`/api/analytics/campaigns/compare`）与组织单元纵向风险趋势（`/api/org-units/{id}/risk-trend`）。
-- **四格式原生演练报告**：同一数据源原生生成 **PDF**、**独立自包含 HTML**（支持控制台沙箱 iframe 内联预览与交互筛选）、**Word（`.docx`，纯 Go 零依赖原生 OOXML）**与 **JSON**，内置高分矢量/PNG 图表、落地页链接/下载热点表、ATT&CK（含 `T1204.002`）映射与处置建议，**所有报告格式严格隐藏明文口令字段**。
-- **冷存储归档与可验证恢复**：
-  - 已完成/已取消的演练可一键归档为服务器端与可下载的 ZIP 归档包，内含 `manifest.json`、完整 PDF 报告、逐表 CSV 与证据文件，并记录**逐文件 SHA-256 校验和**；
-  - 归档校验通过后自动剪枝在线重表并执行 SQLite `VACUUM` 释放空间；归档后的历史数据不再参与在线人员风险画像重算；
-  - 支持从服务端副本或重新上传 ZIP 恢复演练（解压内置单文件与总量上限防 ZIP 炸弹）；恢复后原有追踪链接继续保持已撤销状态，防止历史链接被意外激活。
-
----
-
-### 9. SOC 实时作战指挥大屏：单屏态势指挥舱与抗噪声聚合
-
-面向安全运营中心（SOC）演练大屏与会议室实时投影，PHISHGUARD 内置独立路由的 **1920×1080 单屏态势指挥舱（Live SOC War Room）**，在零滚动单视口内聚合全链路演练实况：
-
-- **战术 HUD 单屏布局**：采用三翼标题栏、HUD 边角框与独立隔离的 1 秒战术时钟，将高频时钟重绘与主面板解耦；顶部五列核心 KPI 横条直显投递进度、打开率、点击/扫码率、凭据提交率与载荷回连中招数。
-- **全景战术可视化矩阵**：
-  - **轨道式综合暴露风险反应堆（Orbital Threat Reactor）**：综合计算 0–100 风险评分、风险态势等级与中位响应 / 中位失陷时长；
-  - **六阶段杀伤链漏斗（6-Stage Kill-Chain Conduit）**：以 GPU 合成导流条串联「已投递 → 打开邮件 → 点击/扫码 → 下载文件 → 提交凭据 → 载荷执行」与逐段转化率；
-  - **单调样条实时态势脉冲图（Monotone Spline Pulse Waveform）**：零依赖 SVG 平滑呈现打开、点击、提交三条近时脉冲曲线；
-  - **部门暴露风险榜 & GeoIP / 终端画像**：实时展示 Top 部门点击/提交占比、离线 `ip2region` 地域热点与操作系统/客户端环形分布；
-  - **实时战况动态（Live Masked Threat Feed）**：支持按全部/提交/点击/打开过滤，默认启用投影脱敏掩码邮箱与 IP，新凭据提交触发入场高亮与可选 Web Audio 双音提示；
-  - **底部波次与防噪护盾条（Wave & Shield Dock）**：实时汇总投递中/待发/已完成波次、下一波次时间以及扫描过滤、重复拦截与黑名单计数。
-- **120fps GPU 合成、快捷键与 SSE 实时驱动**：全屏动效严格走 GPU 合成通道（`scaleX` 进度条、零重渲染 DOM ref `AnimatedNumber`、批量 Canvas 粒子绘制、切后台自动暂停 rAF/定时器/SSE）；支持 `F`（全屏）、`P`（隐私脱敏开关，默认开启防投影泄密）、`M`（音效开关）、`Space`（动态效果暂停/恢复）、`R`（立即刷新）；由主题级 SSE 推送驱动增量刷新（断线自动降级轮询），消除双路重复轮询开销。
-- **抗心跳洪水（Heartbeat-Flood-Immune）后端聚合**：`GET /api/campaigns/{id}/war-room` 按 9 类高信号事件（`email_sent` / `email_opened` / `link_clicked` / `qr_scanned` / `page_link_clicked` / `file_downloaded` / `form_submitted` / `flow_completed` / `payload_executed`）分阶段独立查询聚合，彻底避免高频 `page_heartbeat` / `input_*` 微交互冲掉核心转化信号，并在首次提交等指标中剔除疑似扫描器流量；热并发通过 `singleflight` 读缓存直接命中。
-
----
-
-## 性能架构与内存治理
-
-为支撑万级受众分批演练、高并发受害者落地访问与 120fps 实时作战大屏刷新，PHISHGUARD 在保持**单文件纯 Go 二进制与零外部依赖**的前提下，对全栈五个核心层面实施了系统性性能与内存治理：
-
-- **SQLite 存储、事务语句缓存与低 RSS 预算**：WAL 读写连接分离（Reader 上限 `max(4, min(8, NumCPU))`、5 分钟空闲回收、Writer 16 MiB / Reader 6 MiB 页缓存，稳态页缓存 RSS 压低至 **~40–64 MiB**）；全局 512 条预编译语句缓存叠加**事务级 `txState` 语句缓存**（异步批写入同 SQL 每批只编译一次）；运行时增量索引与 7 项热路径组合索引；单遍 CTE 漏斗聚合与 8 ms 微批异步写入。
-- **零整库堆加载的 GeoIP、字体与软内存护栏**：`ip2region` 离线库采用 **512 KiB VectorIndex + `file.ReadAt`**（64 KiB 池化段缓冲，彻底消除约 118 MiB 整库堆占用并支持 Windows 安全热替换/删除）；PDF 报告字体改用 `sfnt.ParseReaderAt` 流式读取；EXE 基座缓存设 `48 MiB` LRU 字节硬顶；服务端默认启用 `debug.SetMemoryLimit(512 MiB)`（遵循 `GOMEMLIMIT`，支持 `FISHTOOL_MEM_LIMIT` 覆盖）。
-- **演练平面与受害者热路径**：分片低争用 Guard 限流器、预编译无锁 Flow 表达式与会话/密码字段缓存、零拷贝 ASCII 脚本注入与池化 Gzip-4 落地页响应、静态资源先判 ETag 再读盘、SiteHost 虚拟主机分发以及 Aho-Corasick DFA 扫描器特征匹配。
-- **管理 API、流式导出、SSE 与零堆拷贝预压缩 SPA**：War Room / Dashboard 启用带事件失效的 `singleflight` 读缓存；构建期并发预生成 `.br`（q11）与 `.gz`（l9），服务端直接从 `embed.FS` `.rodata` 池化流式直出（优先 `br > gzip > raw`，额外 Go 堆占用 **0 MiB**）；大表 CSV 导出改为 O(1) 内存按页流式写出；全局搜索 6 路并发查询；按主题索引并预装帧的 SSE 广播器。
-- **前端 120fps GPU 合成、流畅交互与极简首屏**：基于 Vite 8（Rolldown）分包合并与按需懒加载，登录首屏剥离 Radix / `cmdk` / 图标包等重型依赖，**首屏仅预加载 8 个文件（135.8 KB Brotli / 157.5 KB Gzip）**，总内嵌传输体积降至 **917.2 KB Brotli**（141 文件，较 Gzip 基线 **-22.4%**）；作战大屏全量采用 GPU 合成与零重渲染 `AnimatedNumber`，切后台自动暂停 rAF/定时器/SSE；自研 `useVirtualWindow` 覆盖大表格、组织树、名单 Diff 与实时战况流。
-
-| 层面 | 核心优化与实测指标 | 关键特征 / 对比改善 |
-| :--- | :--- | :--- |
-| **SQLite 存储与内存** | Reader 池 `4–8` + 页缓存 `16/6 MiB` + 事务级 `stmtCache` | 稳态页缓存 RSS 由 ~288–544 MiB 降至 **~40–64 MiB**；`GetPersonRiskProfile` **0.527 ms (56×)**、`GetCampaignFunnel` **2.93 ms (8.6×)** |
-| **GeoIP / 字体 / 进程内存** | GeoIP 512 KiB VectorIndex `ReadAt` · 字体 `ReaderAt` · `GOMEMLIMIT=512MiB` | 消除 ~118 MiB GeoIP + ~45 MiB 字体常驻堆；EXE 基座缓存 48 MiB 硬顶 |
-| **API & SSE & 搜索** | `WarRoomCold` **3.57 ms** / 缓存命中 **39.6 ns** · `BrokerFanOut128` **5.38 µs** | 6 路并发全局搜索；O(1) 内存分页流式 CSV 导出 |
-| **内嵌前端资产** | 构建期预压 135 对 `.br`/`.gz`，`.rodata` 池化流式直出 | 总传输 **917.2 KB Brotli**（**-22.4%**）；服务端额外堆副本 **4.73 MiB → 0 MiB** |
-| **受害者热路径** | `GuardAllow` **20.5 ns** · `VhostDispatch` **48.7 ns** · `PixelOpen` **201 ns** | 8 ms 微批异步写库 + ETag 前置短路 + 落地页池化 Gzip-4 |
-| **报告与 EXE 构建** | `RenderPDF` **3.95 ms (24×)** · `RenderDOCX` **26.3 ms (30×)** · EXE 补丁 **45.3 µs** | 并发冷启 `singleflight` 去重；动态 PDF/DOCX/ICS 附件逐目标毫秒级生成 |
-| **前端打包与首屏** | 首屏预加载 **8 文件 / 135.8 KB Brotli（157.5 KB Gzip）** | 首屏零 `radix-*` / `cmdk` / `DataTable` / `CodeMirror` / `xyflow`；生产构建 **~1.2 s** |
-| **前端 120fps 渲染** | 作战大屏全 GPU 合成 + 零 `setState` 数字滚动 + 后台休眠 | `DataTable` 全站 `React.memo` 生效；编辑器防抖 + 2 MiB 撤销栈预算 + 双指纹草稿 |
-
----
-
-## 安全基线与工程取舍
-
-| 维度 | 实现与取舍 |
+| 层面 | 核心机制 |
 | :--- | :--- |
-| **管理面防护与合规声明** | 随机管理路径（`/manage-<random>`）、单管理员凭据（首次启动横幅仅打印一次）、登录强制授权勾选与内置双语《免责声明与使用条款》《数据与隐私说明》《AGPL-3.0 开源许可》弹窗（登录页/侧栏/系统设置随时可查）、IP + 账号双档登录限流、CSP（内联脚本哈希白名单）、`X-Frame-Options`、原生 TLS（自动启用 `Secure` Cookie 与 HSTS） |
-| **出站安全（`safeweb`）** | Webhook / 反向代理 / 告警通知共享同一出站校验：拨号时重解析 DNS 并直连目标 IP，阻断 DNS Rebinding 与环回、私网、`0.0.0.0/8`、CGNAT/云元数据 `100.64.0.0/10`、`240.0.0.0/4`、NAT64 及 IPv4-mapped IPv6 等非公网地址（LLM 端点与载荷构建连通探测默认允许本地/内网地址以适配靶场演练，均可在系统设置中一键切回仅公网） |
-| **凭据与主密钥** | SMTP 密码、LLM Key、DKIM 私钥、Webhook 签名密钥与 Cloudflare 固定隧道 Token 均经本地 `master.key`（AES-256-GCM）加密落库；提供离线 `fishtool rotate-master-key` 命令原子轮换主密钥并全量验签 |
-| **反代信任边界** | 默认不信任任何转发头，仅在通过 `-trusted-proxies` 或系统设置显式声明可信代理网段后采信 `X-Forwarded-For` |
-| **时间与时区模型** | 底层所有时间戳与调度 `run_at` 统一为 **UTC 毫秒整数**（免疫夏令时与跨时区比较偏差）；前端展示、排程选择器、发送池 `daily_cap` 跨日归零、日历分桶、报告与导出文件名默认统一为 **UTC+8（`Asia/Shanghai`）**（可在 `data/config.toml` 配置 `timezone`） |
-| **数据库增量迁移与印章校验** | 基于 `schema.sql` 权威基线 + `schema_migrations` 版本化增量迁移（v1 → v11）+ `schema_stamp` 完整性校验；支持从 `v2.12.0+` 备份后自动原地平滑升级，并由 `TestBaselineSchemaMatchesFullMigrationPath` 守卫结构严格一致 |
-| **隐私脱敏、数据留存与四通道告警** | 新建演练默认关闭密码不落盘与自动清理（`redact_passwords=0`、`auto_cleanup=false`），可按合规需求显式开启服务端密码脱敏不落盘；后台默认仅执行无损 `PRAGMA optimize` / `incremental_vacuum` 与过期登录会话清理，绝不静默删业务数据；支持站内通知与 **飞书 / 企业微信 / 钉钉 / 通用 Webhook** 四通道推送、在线快照下载与全量 CSV 公式注入转义 |
+| **SQLite 与迁移** | WAL 读写分离连接池（Reader 上限 `max(4, min(8, NumCPU))`，页缓存 `16/6 MiB` 稳态 ~40–64 MiB）、512 条全局 + 事务级 `stmtCache`、版本化增量迁移 `v1–v14` 与 `schema_stamp` 守卫、8 ms 微批异步写入 |
+| **零堆冗余与内存护栏** | 离线 `ip2region` 采用 512 KiB VectorIndex + `file.ReadAt`（消除 ~118 MiB 堆驻留）；PDF 字体流式 `ReaderAt`；EXE 基座缓存 48 MiB LRU 硬顶；默认 `GOMEMLIMIT=512MiB`（可通过 `FISHTOOL_MEM_LIMIT` 调整） |
+| **演练与管理热路径** | 分片低争用限流器、Aho-Corasick DFA 扫描器匹配、令牌正负双缓存、池化 Gzip-4 响应、静态资源 ETag 前置短路、War Room / Dashboard `singleflight` 读缓存、O(1) 内存流式 CSV 导出 |
+| **零堆拷贝预压缩前端** | Vite 8（Rolldown）按需拆包，构建期预压 `.br`/`.gz` 直接从 `embed.FS` `.rodata` 流式直出（0 MiB 额外堆副本）；作战大屏全 GPU 合成 + 后台休眠 + 虚拟滚动 |
 
 ---
 
-## 命令行参数、反向代理与运维维护
+## 安全基线
+
+| 维度 | 实现说明 |
+| :--- | :--- |
+| **管理面防护与合规** | 随机管理路径（`/manage-<random>`）、首次启动凭据仅打印一次至 stderr、登录强制授权勾选与双语法律声明弹窗、IP + 账号双档限流、严格 CSP（脚本 SHA-256 哈希白名单）、`X-Frame-Options`、原生 TLS（自动启用 `Secure` Cookie 与 HSTS） |
+| **站内会话与 CSRF** | 彻底消除 HTML 内联令牌；Cookie 模式采用 `HttpOnly; SameSite=Lax` Cookie + `Sec-Fetch-Site`/`Origin`/`Referer` 同源防护，与 URL 模式严格隔离 |
+| **出站 SSRF 防护（`safeweb`）** | Webhook / 反向代理 / 通知通道共享拨号时 DNS 重解析直连校验，阻断 DNS Rebinding 及环回/私网/云元数据/CGNAT/NAT64/IPv4-mapped IPv6（LLM 与载荷连通测试默认允许靶场内网，支持一键收紧为仅公网） |
+| **主密钥与敏感凭据** | SMTP 密码、LLM Key、DKIM 私钥、Webhook 密钥与 Cloudflare 固定隧道 Token 均以本地 `master.key`（AES-256-GCM）加密存储；提供离线 `fishtool rotate-master-key` 原子轮换 |
+| **反代信任与时间模型** | 默认不信任转发头，仅对 `-trusted-proxies` 或系统设置中显式声明的可信网段采信 `X-Forwarded-For`；底层持久化与调度统一为 UTC 毫秒整数，展示与日配额重置默认 `Asia/Shanghai`（可在 `data/config.toml` 配置 `timezone`） |
+| **数据留存与审计** | 默认不开启自动删库与密码脱敏；全量 CSV 导出自动防公式注入；站点配置与业务变更记录字段级审计日志 |
+
+---
+
+## 命令行、反向代理与运维维护
 
 ### 命令行入口
 
@@ -477,19 +336,24 @@ fishtool [-addr 0.0.0.0:8080] [-data-dir data] [-db-path ""] [-dev]
          [-log-level info] [-trusted-proxies ""] [-tls-cert ""] [-tls-key ""] [-version]
 fishtool version
 fishtool rotate-master-key --data-dir <数据目录>
+
+# 离线签名更新包打包/验签工具（开发/发布侧）
+go run ./cmd/packupdate -gen-key
+go run ./cmd/packupdate -binary <fishtool二进制> -priv-key <私钥> -out fishtool.pgupdate
+go run ./cmd/packupdate -verify fishtool.pgupdate -pub-key <公钥>
 ```
 
-| 参数 | 默认值 | 说明 |
+| 参数 / 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `-addr` | `0.0.0.0:8080` | 管理面监听地址 |
-| `-data-dir` | `data` | 运行时数据目录（含库、主密钥、附件、证据、归档、证书与按日滚动日志） |
-| `-db-path` | `<data-dir>/fishtool.db` | 指定 SQLite 文件路径 |
+| `-data-dir` | `data` | 运行时数据目录（库、主密钥、附件、证据、归档、证书、GeoIP、按日滚动日志） |
+| `-db-path` | `<data-dir>/fishtool.db` | 自定义 SQLite 数据库路径 |
 | `-dev` | `false` | 开发模式（不托管内嵌前端） |
 | `-log-level` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
-| `-trusted-proxies` | 空 | 可信反向代理 IP/CIDR 列表（亦可在系统设置热更新，优先于启动参数） |
-| `-tls-cert` / `-tls-key` | 空 | 管理面原生 TLS 证书与私钥（须成对提供） |
-| `-version` / `version` | `false` | 输出版本号、Commit、构建时间与平台信息后退出 |
-| `FISHTOOL_MEM_LIMIT`（环境变量） | `512MiB` | Go 运行时软内存上限（遵循 `GOMEMLIMIT`，支持 `512MiB` / `1GiB` / `off`） |
+| `-trusted-proxies` | 空 | 可信反向代理 IP/CIDR 列表（系统设置热更新优先于启动参数） |
+| `-tls-cert` / `-tls-key` | 空 | 管理面原生 TLS 证书与私钥（成对提供） |
+| `-version` / `version` | `false` | 打印版本、Commit、构建时间与平台信息后退出 |
+| `FISHTOOL_MEM_LIMIT` | `512MiB` | Go 运行时软内存上限（遵循 `GOMEMLIMIT`，支持 `512MiB` / `1GiB` / `off`） |
 
 ### Nginx 反向代理参考
 
@@ -502,16 +366,16 @@ location / {
 }
 ```
 
-### 管理员密码维护与备份升级
+### 密码维护、备份与升级
 
-- **在线修改密码**：管理员登录后在侧栏底部点击「修改登录密码」（`POST /api/auth/change-password`），修改后自动签发新会话并吊销其他浏览器会话；MCP 不暴露改密能力。
-- **服务器离线/应急改密**：使用无外部依赖的 Python 3 脚本（默认要求停服并自动备份数据库）：
+- **在线改密**：侧栏底部「修改登录密码」（`POST /api/auth/change-password`），成功后自动吊销其他会话；MCP 不暴露改密接口。
+- **离线应急改密**：无外部依赖的 Python 3 脚本（默认要求停服并自动备份数据库）：
   ```bash
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --confirm-stopped
-  # 如需在线模式改密（旧会话缓存存在至多 30 秒窗口）：
+  # 在线改密模式（旧会话缓存存在至多 30 秒窗口）：
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **备份与升级**：数据目录 `data/` 包含 `fishtool.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。在线快照通过控制台「系统设置 → 运行概览」（`POST /api/settings/db/backup`）安全导出；支持从 `v2.12.0+` 自动执行版本化增量迁移（v1 → v11），升级前建议先整目录备份，详见 [docs/backup-restore.md](docs/backup-restore.md)。
+- **备份与升级**：数据目录 `data/` 包含 `fishtool.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；支持从 `v2.12.0+` 自动执行 `v1 → v14` 增量迁移，详见 [docs/backup-restore.md](docs/backup-restore.md)。
 
 ---
 
@@ -521,43 +385,43 @@ location / {
 | :--- | :--- |
 | **后端** | Go 1.25 · 标准库 `net/http` · 纯 Go SQLite（`modernc.org/sqlite`） |
 | **前端（`frontend`）** | React 19 · TypeScript 6 · Vite 8（Rolldown） · Tailwind CSS 4 · TanStack Query / Table · Radix UI · React Router 7 · React Flow · CodeMirror 6 · 零依赖 SVG 图表 |
-| **交付与版本管理** | 前端 `go:embed` 单二进制 · 多阶段 Dockerfile · 根目录 `VERSION` 单一真源（`deploy/scripts/sync-version.mjs`） |
+| **构建与契约** | 前端 `go:embed` 单二进制 · `VERSION` 单一版本真源 · `cmd/genapitypes` 自动生成前后端 TypeScript 契约 |
 
 ```text
 ├── VERSION                    # 全仓版本号唯一真源
 ├── LICENSE                    # GNU AGPL-3.0 开源协议
-├── SECURITY.md                # 安全漏洞反馈与合法授权边界
+├── SECURITY.md                # 安全漏洞反馈与授权使用边界
 ├── backend/
-│   ├── cmd/fishtool/          # 服务入口（含 version / rotate-master-key）
+│   ├── cmd/fishtool/          # 主服务 CLI（含 version / rotate-master-key）
 │   ├── cmd/genapitypes/       # Go wire 类型 → TypeScript 契约生成器
+│   ├── cmd/packupdate/        # Ed25519 签名 .pgupdate 离线更新打包/验签工具
 │   ├── internal/
 │   │   ├── api/               # 管理路由、中间件、DTO 与资源 handler
-│   │   ├── mcp/               # 内置 MCP：JSON-RPC + 19 组 / 243 工具（含 compact 发现、Resources/Prompts）
-│   │   ├── service/           # campaign / mailer / sitehost / flow / beacon /
-│   │   │                      #   exebuild / exetools / notification / events / llm
-│   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 增量迁移 v1–v11）
+│   │   ├── mcp/               # 内置 MCP（JSON-RPC、19 组 / 240+ 工具、compact 发现）
+│   │   ├── service/           # campaign / mailer / sitehost / flow (含嵌入 runtime.js) /
+│   │   │                      #   beacon / exebuild / exetools / notification / events / llm
+│   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 迁移 v1–v14）
+│   │   ├── updater/           # 签名离线更新校验、备份与原子替换
 │   │   ├── domain/            # 领域模型与状态不变量
-│   │   ├── redact/ csvutil/   # 服务端敏感字段脱敏与 CSV 公式注入转义
-│   │   ├── frontend/          # go:embed 预压缩（.br/.gz）前端零堆直出目录
-│   │   └── config/ crypto/ auth/ geoip/ report/ version/
-│   └── pkg/                   # i18n、validator、safeweb、apperr、qrcode…
-├── frontend/src/              # 嵌入式管理控制台（模块、设计系统、API 契约、i18n）
-├── skills/                    # 面向 AI 客户端的 Agent Skills（phishguard-mcp-ops）
-├── deploy/                    # Dockerfile、compose、构建/测试/版本同步/改密脚本
-├── docs/                      # 运维、调度、MCP、API 与架构文档
-└── dist/                      # 本地构建与分发目录（gitignore）
+│   │   ├── frontend/          # go:embed 预压缩（.br/.gz）零堆直出前端
+│   │   └── astcheck/ auth/ config/ crypto/ csvutil/ geoip/ guard/ redact/ report/ secret/ version/
+│   └── pkg/                   # i18n、validator、safeweb、apperr、proxytrust、qrcode…
+├── frontend/src/              # 嵌入式管理控制台（模块、设计系统、生成契约、i18n、Vitest 测试）
+├── skills/                    # AI 客户端 Agent Skill（phishguard-mcp-ops）
+├── deploy/                    # Dockerfile、docker-compose、构建/测试/改密/版本同步脚本
+└── docs/                      # 运维、调度、MCP、API 与架构文档
 ```
 
 ### 运行测试
 
 ```bash
-# 后端全量测试（含版本一致、路由表、契约新鲜度、调度/抗噪/沙箱/归档单测）
-cd backend && go test ./...
+# 后端全量测试与静态检查（含版本一致、路由、契约新鲜度、AST 守卫、调度/会话/沙箱/归档单测）
+cd backend && go test ./... && go vet ./...
 
-# 前端全套守卫（类型检查 + ESLint + 死导出检测 + Vitest + 构建）
+# 前端全套守卫（类型检查 + ESLint + 死导出检测 + Vitest 含 flow/runtime.js 行为测试 + 构建）
 cd frontend && npm run typecheck && npm run lint && npm run check:dead-exports && npm test && npm run build
 
-# 一键脚本（Bash / PowerShell）
+# 一键脚本
 bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 # Windows PowerShell：.\deploy\scripts\test.ps1 与 .\deploy\scripts\test-frontend.ps1
 ```
@@ -568,11 +432,11 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 
 | 文档 | 内容 |
 | :--- | :--- |
-| [docs/README.md](docs/README.md) | 文档总入口与外部大模型阅读顺序 |
+| [docs/README.md](docs/README.md) | 文档总入口与外部 AI 推荐阅读顺序 |
 | [docs/scheduling.md](docs/scheduling.md) | 发送与调度语义（波次、防重复锁、暂停恢复、重排隔离、崩溃自愈） |
-| [docs/mcp.md](docs/mcp.md) | MCP 端点、令牌权限、调用统计、工具组（19 组 / 243 工具）与错误契约 |
+| [docs/mcp.md](docs/mcp.md) | MCP 端点、令牌权限、调用统计、工具组与错误契约 |
 | [docs/agent-setup.md](docs/agent-setup.md) | 外部 AI 从零配置实例的可执行剧本 |
-| [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) | 面向 AI 代理的标准化操作 Skill（7 步 SOP 与模板/站点/SMTP/MCP 防呆契约） |
+| [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-ops/SKILL.md) | AI 代理标准化操作 Skill（7 步 SOP 与全套防呆契约） |
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API 约定（RFC 9457 错误信封、幂等键、乐观锁并发） |
 | [docs/backup-restore.md](docs/backup-restore.md) | 备份、恢复、迁移与冷存储归档包规范 |
 | [docs/architecture-i18n-and-time.md](docs/architecture-i18n-and-time.md) | 架构约定、双语 i18n、默认 UTC+8 时间模型与契约生成 |

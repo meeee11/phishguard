@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,6 +15,21 @@ const (
 	DateLayout     = "2006-01-02"
 	maxEpochMillis = int64(253402300799999) // 9999-12-31T23:59:59.999Z
 )
+
+var dateLocation atomic.Pointer[time.Location]
+
+// SetLocation configures the calendar timezone used by Instant.Date() so
+// stored YYYY-MM-DD buckets match the application's configured timezone even
+// when the host OS runs in UTC.
+func SetLocation(loc *time.Location) { dateLocation.Store(loc) }
+
+// Location returns the configured calendar timezone, falling back to time.Local.
+func Location() *time.Location {
+	if loc := dateLocation.Load(); loc != nil {
+		return loc
+	}
+	return time.Local
+}
 
 type Instant struct{ time.Time }
 
@@ -40,7 +56,7 @@ func (i Instant) Date() string {
 	if !i.Valid() {
 		return ""
 	}
-	return i.Format(DateLayout)
+	return i.In(Location()).Format(DateLayout)
 }
 
 func (i Instant) SQLiteDate() string {

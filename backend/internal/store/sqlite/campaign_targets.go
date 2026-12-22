@@ -82,6 +82,43 @@ func (s *Store) ListPendingTargets(ctx context.Context, campaignID string, limit
 	return list, wrapErr("list pending targets", err)
 }
 
+func (s *Store) ListPendingOrgUnitIDs(ctx context.Context, campaignID string) ([]string, error) {
+	out, err := queryStrings(ctx, s.reader(ctx),
+		`SELECT DISTINCT org_unit_id FROM campaign_targets WHERE campaign_id = ? AND status = 'active' AND send_status = 'pending' ORDER BY org_unit_id ASC`,
+		campaignID)
+	return out, wrapErr("list pending org unit ids", err)
+}
+
+func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit int) ([]CampaignTarget, error) {
+	if limit <= 0 || len(orgUnitIDs) == 0 {
+		return []CampaignTarget{}, nil
+	}
+	if len(orgUnitIDs) <= addTargetsBatchSize {
+		args := make([]any, 0, len(orgUnitIDs)+2)
+		args = append(args, campaignID)
+		args = append(args, toAnySlice(orgUnitIDs)...)
+		args = append(args, limit)
+		list, err := queryAll(ctx, s.reader(ctx),
+			`SELECT `+campaignTargetColumns+` FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending' AND t.org_unit_id IN (`+placeholders(len(orgUnitIDs))+`) ORDER BY t.created_at, t.rowid LIMIT ?`,
+			args, scanCampaignTarget)
+		return list, wrapErr("list pending targets by org units", err)
+	}
+	var out []CampaignTarget
+	err := chunkStrings(orgUnitIDs, addTargetsBatchSize, func(batch []string) error {
+		rem := limit - len(out)
+		if rem <= 0 {
+			return nil
+		}
+		part, err := s.ListPendingTargetsByOrgUnits(ctx, campaignID, batch, rem)
+		if err != nil {
+			return err
+		}
+		out = append(out, part...)
+		return nil
+	})
+	return out, err
+}
+
 func (s *Store) ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]CampaignTarget, error) {
 	if len(ids) == 0 {
 		return []CampaignTarget{}, nil
@@ -559,7 +596,9 @@ func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) 
 			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(COALESCE(e.opened, 0)), 0), COALESCE(SUM(COALESCE(e.clicked, 0)), 0), COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
 		FROM campaign_targets t LEFT JOIN per_target e ON e.target_id = t.id
-		WHERE t.campaign_id = ? AND t.status = ? GROUP BY t.org_unit_id ORDER BY COUNT(*) DESC, t.org_unit_id ASC`
+		WHERE t.campaign_id = ? AND t.status = ?
+		GROUP BY CASE WHEN t.org_unit_id != '' THEN 'id:' || t.org_unit_id ELSE 'path:' || t.org_path_snapshot END
+		ORDER BY COUNT(*) DESC, t.org_unit_id ASC, MAX(t.org_path_snapshot) ASC`
 
 	out, snaps, needOrg := []OrgUnitStat{}, []string{}, false
 	if err := forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {

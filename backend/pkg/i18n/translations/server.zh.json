@@ -36,6 +36,7 @@
   "export.col_resource_id": "资源 ID",
   "export.col_resource_type": "资源类型",
   "export.col_runs": "运行次数",
+  "export.col_scanner_suspected": "疑似扫描器",
   "export.col_status": "状态",
   "export.col_status_code": "状态码",
   "export.col_submission_details": "提交的具体数据（提交时间和提交信息）",

@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,32 +17,56 @@ import (
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
+	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 	"fishtool/pkg/validator"
 )
 
-func exportPagedCSV[T any](w http.ResponseWriter, r *http.Request, filename string, cols []string, fetch func(int) ([]T, int, error), emit func(T, func(...string)), markerPrefix, errWrap string) {
+func exportPagedCSV[T any](w http.ResponseWriter, r *http.Request, st any, filename string, cols []string, fetch func(snapCtx context.Context, page int) ([]T, int, error), emit func(T, func(...string)), truncMsg, errWrap string, onSuccess func(count int)) {
 	done, ok := shared.BeginExport(w, r)
 	if !ok {
 		return
 	}
 	defer done()
+	var (
+		exported  int
+		exportErr error
+	)
 	response.ExportCSV(w, filename, cols, func(write func(...string)) error {
-		if err := shared.ForEachPage(fetch, func(items []T) error {
-			for _, it := range items {
-				emit(it, write)
+		emitted := false
+		exportErr = shared.RunInReadSnapshot(r.Context(), st, func(snapCtx context.Context) error {
+			return shared.ForEachPage(
+				func(p int) ([]T, int, error) { return fetch(snapCtx, p) },
+				func(items []T) error {
+					for _, it := range items {
+						emit(it, write)
+						emitted = true
+						exported++
+					}
+					return nil
+				})
+		})
+		if exportErr != nil {
+			if emitted {
+				row := make([]string, len(cols))
+				if len(row) > 0 {
+					row[0] = util.Now().Format("2006-01-02 15:04:05")
+					row[len(row)-1] = truncMsg
+				}
+				write(row...)
 			}
-			return nil
-		}); err != nil {
-			write(time.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", "", "", "", "", "", "", markerPrefix+err.Error())
-			return fmt.Errorf("%s: %w", errWrap, err)
+			return fmt.Errorf("%s: %w", errWrap, exportErr)
 		}
 		return nil
 	})
+	if exportErr == nil && onSuccess != nil {
+		onSuccess(exported)
+	}
 }
 
 func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
@@ -58,9 +84,10 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	target, event := q.Get("target"), q.Get("event")
 	if q.Get("export") == "1" {
+		excludeBehaviors := shared.BoolParam(r, "exclude_behaviors", false)
 		anonLbl, victimLbl := i18n.T(ctx, "export.identity_anonymous"), i18n.T(ctx, "export.identity_victim")
 		pageVisitLbl := i18n.T(ctx, "export.event_page_visited")
-		exportPagedCSV(w, r, "site_timeline_"+response.TruncateRunes(id, 8)+".csv",
+		exportPagedCSV(w, r, h.store, "site_timeline_"+response.TruncateRunes(id, 8)+".csv",
 			[]string{
 				i18n.T(ctx, "export.col_time"), i18n.T(ctx, "export.col_identity"), i18n.T(ctx, "export.col_event"),
 				i18n.T(ctx, "export.col_path"), i18n.T(ctx, "export.col_target_email"), i18n.T(ctx, "export.col_ip"),
@@ -68,8 +95,8 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 				i18n.T(ctx, "export.col_status"), i18n.T(ctx, "export.col_duration_ms"), i18n.T(ctx, "export.col_bytes"),
 				i18n.T(ctx, "export.col_metadata"),
 			},
-			func(p int) ([]domainsite.TimelineItem, int, error) {
-				return h.store.GetSiteTimeline(ctx, id, target, event, p, shared.ExportPageSize)
+			func(snapCtx context.Context, p int) ([]domainsite.TimelineItem, int, error) {
+				return h.store.GetSiteTimeline(store.WithExcludeBehaviors(snapCtx, excludeBehaviors), id, target, event, p, shared.ExportPageSize)
 			},
 			func(it domainsite.TimelineItem, write func(...string)) {
 				identity, eventName, method, status, tookMs, size := anonLbl, pageVisitLbl, "", "", "", ""
@@ -87,7 +114,10 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 					method, status, tookMs, size = it.Method, strconv.Itoa(it.Status), strconv.FormatInt(it.DurationMs, 10), strconv.Itoa(it.Bytes)
 				}
 				write(response.CSVTime(it.CreatedAt), identity, eventName, it.Path, it.Email, it.IP, it.UserAgent, it.Referer, method, status, tookMs, size, it.MetadataJSON)
-			}, i18n.T(ctx, "export.truncated")+": ", "timeline export truncated at page fetch")
+			}, i18n.T(ctx, "export.truncated"), "timeline export truncated at page fetch",
+			func(count int) {
+				crud.Audit(h.audit, r, "site_timeline_exported", "site_service", id, fmt.Sprintf(`{"count":%d,"target":%q,"event":%q}`, count, target, event))
+			})
 		return
 	}
 	page, pageSize := shared.PageParams(r)
@@ -102,9 +132,10 @@ func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
 	} else if n, err := strconv.Atoi(s); err == nil && n >= 100 && n <= 599 {
 		statusCode = n
 	}
-	ctx := store.WithVisitLogFilter(r.Context(), store.VisitLogFilter{Query: q.Get("q"), Method: q.Get("method"), Status: statusCode})
+	filter := store.VisitLogFilter{Query: q.Get("q"), Method: strings.ToUpper(strings.TrimSpace(q.Get("method"))), Status: statusCode}
+	ctx := store.WithVisitLogFilter(r.Context(), filter)
 	if q.Get("export") == "1" {
-		exportPagedCSV(w, r, "site_visit_logs_"+response.TruncateRunes(id, 8)+".csv",
+		exportPagedCSV(w, r, h.store, "site_visit_logs_"+response.TruncateRunes(id, 8)+".csv",
 			[]string{
 				i18n.T(ctx, "export.col_time"), i18n.T(ctx, "export.col_method"), i18n.T(ctx, "export.col_path"),
 				i18n.T(ctx, "export.col_status_code"), i18n.T(ctx, "export.col_duration_ms"), i18n.T(ctx, "export.col_bytes"),
@@ -112,14 +143,17 @@ func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
 				i18n.T(ctx, "export.col_target_email"), i18n.T(ctx, "export.col_tracked"), i18n.T(ctx, "export.col_user_agent"),
 				i18n.T(ctx, "export.col_referer"),
 			},
-			func(p int) ([]store.SiteVisitLog, int, error) {
-				return h.store.ListVisitLogs(ctx, id, p, shared.ExportPageSize)
+			func(snapCtx context.Context, p int) ([]store.SiteVisitLog, int, error) {
+				return h.store.ListVisitLogs(store.WithVisitLogFilter(snapCtx, filter), id, p, shared.ExportPageSize)
 			},
 			func(l store.SiteVisitLog, write func(...string)) {
 				write(response.CSVTime(l.CreatedAt), l.Method, l.Path, strconv.Itoa(l.Status),
 					strconv.FormatInt(l.DurationMs, 10), strconv.Itoa(l.Bytes), l.IP, l.XFF, l.Host, l.TargetEmail,
 					map[bool]string{false: "0", true: "1"}[l.Tracked], l.UserAgent, l.Referer)
-			}, i18n.T(ctx, "export.truncated")+": ", "visit logs export truncated")
+			}, i18n.T(ctx, "export.truncated"), "visit logs export truncated",
+			func(count int) {
+				crud.Audit(h.audit, r, "site_visit_logs_exported", "site_service", id, fmt.Sprintf(`{"count":%d,"q":%q,"method":%q,"status":%d}`, count, filter.Query, filter.Method, filter.Status))
+			})
 		return
 	}
 	page, pageSize := shared.PageParams(r)
@@ -183,13 +217,20 @@ func (h *Handler) Routes(w http.ResponseWriter, r *http.Request) {
 		if !pfx.HideHealthz {
 			add("/healthz", "GET", tr("site.route_healthz", nil), "system")
 		}
+		cookieSession := ss.Config.EntryLink.EffectiveSessionMode() == domainsite.EntryLinkSessionCookie
 		for _, t := range [][3]string{
 			{pfx.Open, "GET", "site.route_open_pixel"}, {pfx.Click, "GET", "site.route_link_click"},
-			{pfx.QR, "GET", "site.route_qr"}, {pfx.Event, "POST", "site.route_behavior"},
+			{pfx.QR, "GET", "site.route_qr"},
 		} {
 			add("/"+t[0]+"/{token}", t[1], tr(msg.Key(t[2]), nil), "tracking")
 		}
+		if cookieSession {
+			add("/"+pfx.Event, "POST", tr("site.route_behavior", nil), "tracking")
+		} else {
+			add("/"+pfx.Event+"/{token}", "POST", tr("site.route_behavior", nil), "tracking")
+		}
 		hasScenario := false
+		primaryEntryPath := ""
 		listPages := h.store.ListScenarioPages
 		if fast, ok := h.store.(interface {
 			ListScenarioPagesMeta(context.Context, string) ([]store.ScenarioPage, int, error)
@@ -201,11 +242,34 @@ func (h *Handler) Routes(w http.ResponseWriter, r *http.Request) {
 			for _, p := range pages {
 				add(base+"/"+strings.TrimPrefix(p.Path, "/"), "GET", p.Title, typ)
 			}
+			if err == nil && base == "" && len(pages) > 0 && primaryEntryPath == "" {
+				var sc store.Scenario
+				if s, serr := h.store.GetScenario(ctx, scenarioID); serr == nil {
+					sc = s
+				}
+				if ep, ok := domainflow.ResolveEntryPage(sc, pages); ok {
+					primaryEntryPath = domainflow.NormalizeEntryPath(ep.Path)
+				}
+			}
 			return err == nil
 		}
 		if ss.ScenarioID != "" && addPages(ss.ScenarioID, "", "scenario_page") {
 			hasScenario = true
 			add("/", "GET", tr("site.route_entry_redirect", nil), "scenario_page")
+		}
+		if ss.Config.EntryLink.Enabled && len(ss.Config.EntryLink.Formats) > 0 {
+			mode := ss.Config.EntryLink.EffectiveSessionMode()
+			for _, name := range slices.Sorted(maps.Keys(ss.Config.EntryLink.Formats)) {
+				tpl := ss.Config.EntryLink.Formats[name]
+				if tpl == "" {
+					continue
+				}
+				displayPath := tpl
+				if primaryEntryPath != "" {
+					displayPath = domainsite.RenderEntryLinkFormat(tpl, primaryEntryPath, "{token}")
+				}
+				add(displayPath, "GET", tr("site.route_entry_link", msg.Params{"name": name, "mode": mode}), "tracking")
+			}
 		}
 		for _, m := range ss.Config.Mounts {
 			prefix := strings.TrimRight(strings.TrimSpace(m.PathPrefix), "/")
@@ -229,8 +293,13 @@ func (h *Handler) Routes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if hasScenario {
-			add("/"+pfx.Flow+"/{token}/submit", "POST", tr("site.route_flow_submit", nil), "flow")
-			add("/"+pfx.Flow+"/{token}/trigger", "GET", tr("site.route_flow_trigger", nil), "flow")
+			if cookieSession {
+				add("/"+pfx.Flow+"/submit", "POST", tr("site.route_flow_submit", nil), "flow")
+				add("/"+pfx.Flow+"/trigger", "GET", tr("site.route_flow_trigger", nil), "flow")
+			} else {
+				add("/"+pfx.Flow+"/{token}/submit", "POST", tr("site.route_flow_submit", nil), "flow")
+				add("/"+pfx.Flow+"/{token}/trigger", "GET", tr("site.route_flow_trigger", nil), "flow")
+			}
 		}
 		if ss.Config.CallbackCapture.Enabled {
 			for _, cb := range ss.Config.CallbackCapture.Rules {
