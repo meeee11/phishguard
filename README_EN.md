@@ -2,7 +2,7 @@
 
 **Self-hosted Enterprise Phishing Drill & Security Awareness Platform**
 
-`v2.16.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
+`v2.17.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
 
 [简体中文](README.md) | **English**
 
@@ -148,7 +148,7 @@ PHISHGUARD strictly separates the **Management Plane** from the **Drill (Target)
 │  ├── Admin REST API + field-level Before→After audit + 4-channel alerts       │
 │  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 240+ tools)       │
 └────────────────────────────────────┬──────────────────────────────────────────┘
-                                     │ SQLite (WAL reader pool + migrations v1–v14 + master.key + stamp)
+                                     │ SQLite (WAL reader pool + unified schema.sql + master.key + stamp)
 ┌────────────────────────────────────▼──────────────────────────────────────────┐
 │ Drill Engine (serial per-campaign workers + pipeline + sandbox + canary)      │
 │  ├── Scheduler (1 serial worker per campaign, global cap 8, versioned)        │
@@ -181,12 +181,12 @@ sequenceDiagram
     U->>S: Load open pixel · GET /o/{open_token} (auto-injected before </body>)
     S->>F: SHA-256 cache/DB lookup + scanner detection, record email_opened
     F-->>C: Push live SSE open counter update
-    S-->>U: 200 OK (1x1 transparent GIF; HEAD probes ignored)
+    S-->>U: 200 OK (1x1 transparent GIF, HEAD probes ignored)
 
     U->>S: First-hop click (natural /{entry}?state={click}, /sso/{click}, or /r/{click} / /qr/{qr})
     S->>F: IP rate limit + site ownership check + record link_clicked / qr_scanned, mint page_token
     alt Site configured in Cookie session mode
-        S-->>U: 302 Found → /{entry_path} + Set-Cookie: sid={page_token}; HttpOnly; SameSite=Lax
+        S-->>U: 302 Found → /{entry_path} + Set-Cookie sid={page_token} (HttpOnly, SameSite=Lax)
     else Site configured in URL session mode
         S-->>U: 302 Found → /{entry_path}?{url_param}={page_token}
     end
@@ -199,11 +199,11 @@ sequenceDiagram
 
     U->>S: Focus/input/10s heartbeat/link/download/leave · Cookie: POST /event (same-origin) / URL: POST /event/{tok}
     S->>F: Dedicated IP & heartbeat rate limit + allowlisted event validation, write campaign_events
-    S-->>U: 204 No Content (silent uniform response; zero token oracle)
+    S-->>U: 204 No Content (silent uniform response, zero token oracle)
 
     Note over U,C: Stage 3: Form Submit, State Transitions & Live Alerts
     U->>S: Submit form · Cookie: POST /flow/submit (same-origin) / URL: POST /flow/{tok}/submit
-    S->>F: Rate limit + 500ms dedup + current-page check (stale tab -> drop_events) + optional password redaction + write form_submitted
+    S->>F: Rate limit + 500ms dedup + current-page check (stale tab → drop_events) + optional password redaction + write form_submitted
     F-->>C: Push SSE + in-app notification & Feishu/WeCom/DingTalk/Webhook alerts
     F->>F: Evaluate boolean condition tree and advance FlowSession
     S-->>U: 200 JSON action directive (navigate / alert / feedback / landing / redirect / end_flow)
@@ -306,7 +306,7 @@ Companion resources: [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-
 
 | Layer | Key Mechanisms |
 | :--- | :--- |
-| **SQLite & migrations** | Separated WAL reader pool (`max(4, min(8, NumCPU))`, `16/6 MiB` page cache, ~40–64 MiB steady-state RSS), 512 global + per-tx `stmtCache`, versioned migrations `v1–v14` + `schema_stamp` guard, 8 ms micro-batched async writer |
+| **SQLite & storage** | Separated WAL reader pool (`max(4, min(8, NumCPU))`, `16/6 MiB` page cache, ~40–64 MiB steady-state RSS), 512 global + per-tx `stmtCache`, unified `schema.sql` + `schema_stamp` guard, 8 ms micro-batched async writer |
 | **Zero-heap I/O & memory cap** | Offline `ip2region` via 512 KiB VectorIndex + `file.ReadAt` (eliminating ~118 MiB heap pinning); streaming `sfnt.ParseReaderAt` fonts; 48 MiB LRU EXE base cap; default `GOMEMLIMIT=512MiB` (`FISHTOOL_MEM_LIMIT`) |
 | **Ingress & management hot paths** | Sharded rate limiters, Aho-Corasick DFA scanner detection, positive+negative token cache, pooled Gzip-4 HTML, ETag-before-disk assets, `singleflight` War Room/Dashboard read cache, O(1)-RAM streaming CSV exports |
 | **Zero-heap precompressed SPA** | Vite 8 (Rolldown) chunking with build-time `.br`/`.gz` precompression streamed directly from `embed.FS` `.rodata` (0 MiB heap copy); GPU-composited War Room with hidden-tab pause & virtual scrolling |

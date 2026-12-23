@@ -10,7 +10,7 @@ import (
 
 // Build-time variables synced from root VERSION via deploy/scripts/sync-version.mjs.
 var (
-	Version   = "v2.16.0"
+	Version   = "v2.17.0"
 	Commit    = ""
 	BuildTime = ""
 	Dirty     = ""

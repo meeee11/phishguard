@@ -2,7 +2,7 @@
 
 **自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Enterprise Phishing Drill & Security Awareness Platform
 
-`v2.16.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
+`v2.17.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
 
 **简体中文** | [English](README_EN.md)
 
@@ -149,7 +149,7 @@ PHISHGUARD 在运行时严格拆分**管理平面**与**演练（受害者）平
 │  ├── 管理 REST API + 字段级 Before→After 审计 + 四通道告警 + 离线签名升级    │
 │  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 240+ 工具，令牌隔离）  │
 └──────────────────────────────────┬────────────────────────────────────────┘
-                                   │ SQLite（WAL 单写并发读池 + 迁移 v1–v14 + master.key 加密 + 印章校验）
+                                   │ SQLite（WAL 单写并发读池 + 统一 schema.sql + master.key 加密 + 印章校验）
 ┌──────────────────────────────────▼────────────────────────────────────────┐
 │ 演练引擎（每活动串行 Worker + 四阶段流水线 + 沙箱 + 金丝雀 + 报告/冷归档）    │
 │  ├── 排程调度器（独立串行 Worker，全局上限 8，版本隔离）                     │
@@ -187,7 +187,7 @@ sequenceDiagram
     U->>S: 首跳点击（自然格式如 /{entry}?state={click}、/sso/{click} 或 /r/{click} / /qr/{qr}）
     S->>F: IP 限流 + 站点归属校验 + 写入 link_clicked / qr_scanned，铸造会话级 page_token
     alt 站点为 Cookie 会话模式
-        S-->>U: 302 Found → /{entry_path} + Set-Cookie: sid={page_token}; HttpOnly; SameSite=Lax
+        S-->>U: 302 Found → /{entry_path} + Set-Cookie sid={page_token} (HttpOnly, SameSite=Lax)
     else 站点为 URL 会话模式
         S-->>U: 302 Found → /{entry_path}?{url_param}={page_token}
     end
@@ -307,7 +307,7 @@ PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context
 
 | 层面 | 核心机制 |
 | :--- | :--- |
-| **SQLite 与迁移** | WAL 读写分离连接池（Reader 上限 `max(4, min(8, NumCPU))`，页缓存 `16/6 MiB` 稳态 ~40–64 MiB）、512 条全局 + 事务级 `stmtCache`、版本化增量迁移 `v1–v14` 与 `schema_stamp` 守卫、8 ms 微批异步写入 |
+| **SQLite 与存储** | WAL 读写分离连接池（Reader 上限 `max(4, min(8, NumCPU))`，页缓存 `16/6 MiB` 稳态 ~40–64 MiB）、512 条全局 + 事务级 `stmtCache`、统一 `schema.sql` 与 `schema_stamp` 守卫、8 ms 微批异步写入 |
 | **零堆冗余与内存护栏** | 离线 `ip2region` 采用 512 KiB VectorIndex + `file.ReadAt`（消除 ~118 MiB 堆驻留）；PDF 字体流式 `ReaderAt`；EXE 基座缓存 48 MiB LRU 硬顶；默认 `GOMEMLIMIT=512MiB`（可通过 `FISHTOOL_MEM_LIMIT` 调整） |
 | **演练与管理热路径** | 分片低争用限流器、Aho-Corasick DFA 扫描器匹配、令牌正负双缓存、池化 Gzip-4 响应、静态资源 ETag 前置短路、War Room / Dashboard `singleflight` 读缓存、O(1) 内存流式 CSV 导出 |
 | **零堆拷贝预压缩前端** | Vite 8（Rolldown）按需拆包，构建期预压 `.br`/`.gz` 直接从 `embed.FS` `.rodata` 流式直出（0 MiB 额外堆副本）；作战大屏全 GPU 合成 + 后台休眠 + 虚拟滚动 |
