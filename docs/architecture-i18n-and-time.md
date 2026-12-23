@@ -111,14 +111,13 @@ type Message struct {
 
 新增 wire 类型需要显式加入对应 Registry。
 
-## 4. 数据库结构与增量迁移
+## 4. 数据库结构与完整性印章
 
-数据库由单一权威定义 `backend/internal/store/sqlite/migrations/schema.sql` 与追加式增量迁移列表（`backend/internal/store/sqlite/migrate.go`）共同维护：
+数据库由单一权威定义 `backend/internal/store/sqlite/migrations/schema.sql` 维护：
 
-- 空库在一个事务中执行完整 `schema.sql`、记录当前全部迁移版本至 `schema_migrations`、写入内容 SHA-256 印章至 `schema_stamp` 并校验外键；
-- 存量库（`v2.12.0+`）启动时核对 `schema_migrations` / 已知历史基线印章，自动按序执行未应用的增量迁移（当前 `v1 → v11`）并更新印章与运行时性能索引（`perf_indexes`）；
-- 检测到未知或损坏的结构印章时拒绝启动，保护数据一致性；
-- `TestBaselineSchemaMatchesFullMigrationPath` 持续守卫「从基线逐版迁移」与「全新 `schema.sql` 建库」得到完全等价的表结构与索引。
+- 空库在一个事务中执行完整 `schema.sql`、写入内容 SHA-256 印章至 `schema_stamp` 并校验外键；
+- 每次启动核对 `schema_stamp` 完整性印章；检测到未知、过旧或损坏的库结构时拒绝启动，保护数据一致性；
+- `schema_test.go` 持续守卫 `schema.sql` 外键、索引与模型字段定义一致。
 
 ## 5. 核心不变量
 

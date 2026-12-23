@@ -2,7 +2,7 @@
 
 **Self-hosted Enterprise Phishing Drill & Security Awareness Platform**
 
-`v2.17.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
+`v2.18.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
 
 [简体中文](README.md) | **English**
 
@@ -85,7 +85,24 @@ Running a serious enterprise security-awareness drill requires far more than sen
 
 ## Deployment and Quick Start
 
-### Option 1: Single-Binary Production Build (Recommended)
+### Option 1: Download Pre-Built GitHub Release Bundle (Recommended)
+
+Download the archive for your platform from [GitHub Releases](https://github.com/meeee11/fishtool/releases) (`.zip` for Windows, `.tar.gz` for Linux `amd64`/`arm64`). Every bundle includes the single-file binary, `START-HERE.txt`, full bilingual docs (`README` & `docs/`), the MCP Agent Skill (`skills/`), and the offline password-reset script:
+
+```bash
+# Linux (amd64 / arm64)
+tar xzf fishtool-v2.18.0-linux-amd64.tar.gz
+cd fishtool-v2.18.0-linux-amd64
+./fishtool
+
+# Windows PowerShell (or double-click fishtool.exe inside the extracted folder)
+Expand-Archive fishtool-v2.18.0-windows-amd64.zip -DestinationPath .
+.\fishtool-v2.18.0-windows-amd64\fishtool.exe
+```
+
+> On first launch, PHISHGUARD initializes `data/` and prints the random admin path (`/manage-xxxx/`) and one-time initial credentials in the startup banner. On Windows, press Enter to hide the console window while keeping the server running in the background.
+
+### Option 2: Build Single Binary from Source
 
 Pure Go (no CGO required) with out-of-the-box cross-compilation for `linux/amd64`, `linux/arm64`, `linux/loong64`, and `windows/amd64`:
 
@@ -99,7 +116,7 @@ bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 .\deploy\scripts\build.ps1 -TargetOS linux -TargetArch amd64
 ```
 
-### Option 2: Docker / Docker Compose
+### Option 3: Docker / Docker Compose
 
 ```bash
 # Full image (embeds frontend + MinGW for online EXE compilation, default TZ=Asia/Shanghai)
@@ -112,7 +129,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 > Pass `--target runtime-slim` when online EXE compilation is not required.
 
-### Option 3: Local Source Development
+### Option 4: Local Source Development
 
 ```bash
 # 1. Start the backend (initializes SQLite and prints the random admin path & initial credentials once to stderr)
@@ -194,11 +211,11 @@ sequenceDiagram
     Note over U,C: Stage 2: Landing Page Render & Telemetry (Strict Mode Isolation)
     U->>S: Visit page · Cookie: GET /{page} (with sid cookie) / URL: GET /{page}?{param}={tok}
     S->>F: Validate page_token strictly for active mode + access_policy, create/resume FlowSession, write page_visited
-    F-->>S: Render HTML-escaped variables + embed standalone runtime.js & JSON config (zero inline tokens)
+    F-->>S: Render HTML-escaped variables + external /assets/_rt.<hash>.js & JSON config (zero inline tokens)
     S-->>U: 200 OK (rendered page)
 
-    U->>S: Focus/input/10s heartbeat/link/download/leave · Cookie: POST /event (same-origin) / URL: POST /event/{tok}
-    S->>F: Dedicated IP & heartbeat rate limit + allowlisted event validation, write campaign_events
+    U->>S: Blur inputs/links/downloads/60s visible summary & pagehide dwell · Cookie: POST /event (same-origin) / URL: POST /event/{tok}
+    S->>F: Dedicated IP rate limit + allowlisted event validation, materialize dwell_ms & core events in SQLite
     S-->>U: 204 No Content (silent uniform response, zero token oracle)
 
     Note over U,C: Stage 3: Form Submit, State Transitions & Live Alerts
@@ -263,7 +280,7 @@ sequenceDiagram
 ### 4. Multi-Page Scenario Engine, Sandbox Autoplay, and Form Redaction
 
 - **Visual state-machine authoring**: React Flow graph editor supporting 6 page types (`form`, `static`, `redirect`, `delay`, `external`, `proxy`), 4 triggers (`form_submit`, `button_click`, `auto_timer`, `page_load`), nested boolean condition trees, 6 actions, `visited_or_current` / `current_only` / `open` access policies, and `completion_path` routing.
-- **Standalone embedded client runtime (`flow/runtime.js`)**: Authors write plain HTML forms and links without custom tracking scripts; the backend embeds `runtime.js` via `go:embed` driven by a serialized JSON config (verified by live Vitest/jsdom execution tests), paired with visual in-page tracking rule scanning in the editor.
+- **External content-addressed client runtime (`/assets/_rt.<hash>.js`)**: Authors write plain HTML forms and links without custom tracking scripts; the backend serves `runtime.js` as a cacheable immutable asset and injects only a compact JSON config (verified by live Vitest/jsdom execution tests). Telemetry pauses while the tab is hidden and folds active dwell time (`dwell_ms`, surfaced in target records and CSV exports) on pagehide, submit, or 60s intervals, paired with visual in-page tracking rule scanning in the editor.
 - **In-memory sandbox autoplay + snapshot hot-publish**: Static graph validation blocks broken edges; immutable snapshots (`scenario_published_snapshots`) allow zero-downtime hot-publishing; the in-memory sandbox supports **virtual-cursor autoplay** (under strict CSP SHA-256 hash), live tracking-rule inspection, and collapsible split live preview & gallery views across Templates, Scenarios, and Template Hub.
 - **Custom form capture & optional server-side password redaction**: Captures arbitrary field names with By-Target and By-Submission views, per-field reveal toggles, and optional campaign/page `redact_passwords` switches (off by default; when enabled, replaces passwords with `[REDACTED:len=N]` in both client and server before persistence).
 
@@ -374,7 +391,7 @@ location / {
   # Online mode (existing cached sessions may remain valid for up to 30 seconds):
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **Backups & upgrades**: `data/` contains `fishtool.db`, `master.key`, `config.toml`, `attachments/`, `evidence/`, `archives/`, `site_assets/`, `certs/`, `geoip/`, and `tools/`. Download consistent snapshots under **Settings → Runtime Overview** or apply signed `.pgupdate` packages under **Settings → System Update**; supports automatic `v1 → v14` incremental migrations from `v2.12.0+` (see [docs/backup-restore.md](docs/backup-restore.md)).
+- **Backups & upgrades**: `data/` contains `fishtool.db`, `master.key`, `config.toml`, `attachments/`, `evidence/`, `archives/`, `site_assets/`, `certs/`, `geoip/`, and `tools/`. Download consistent snapshots under **Settings → Runtime Overview** or apply signed `.pgupdate` packages under **Settings → System Update**; the database is initialized from a single unified `schema.sql` guarded by `schema_stamp` integrity verification (see [docs/backup-restore.md](docs/backup-restore.md)).
 
 ---
 
@@ -399,7 +416,7 @@ location / {
 │   │   ├── mcp/               # Built-in MCP (JSON-RPC, 19 groups / 240+ tools, compact discovery)
 │   │   ├── service/           # campaign / mailer / sitehost / flow (incl. embedded runtime.js) /
 │   │   │                      #   beacon / exebuild / exetools / notification / events / llm
-│   │   ├── store/             # SQLite layer (WAL reader pool + tx stmtCache + migrations v1–v14)
+│   │   ├── store/             # SQLite layer (WAL reader pool + tx stmtCache + unified schema.sql & stamp guard)
 │   │   ├── updater/           # Signed offline update verification, backup & atomic swap
 │   │   ├── domain/            # Domain models and state invariants
 │   │   ├── frontend/          # go:embed precompressed (.br/.gz) zero-heap SPA serving

@@ -2,6 +2,24 @@
 
 本文件记录面向使用者的显著变更。内部重构与测试调整不逐一列出。
 
+## v2.18.0（2026-12-23）
+
+### 端到端性能重构（S0–S3）与页面停留时长统计
+- **演练目标统计物化与停留时长（`dwell_ms`）展示**：漏斗计数与页面停留时长直接物化至 `campaign_targets`；活动记录表、目标时间线抽屉及统计 CSV 导出均新增多语言**停留时长**展示，支持勾选导出与全量导出。
+- **受害者热路径与 `runtime.js` 瘦身**：`flow/runtime.js` 全面改为外置内容寻址资产 `/assets/_rt.<hash>.js`（长效缓存）+ 精简 JSON 配置初始化；页面不可见时自动暂停心跳，并在隐藏/离开/提交或每 60 秒汇总上报累计 `active_ms` 与去重字段集合（保留含值 `input_blurred` 遥测），显著降低高频事件写放大。
+- **SQLite、发信与推送优化**：优化 SQLite 写批与热点索引、收敛 `Dashboard` 冗余全库聚合查询、`mailer` 统一会话发信循环并改用 `Singleflight` 消除重复 MX 查询、SSE 推送批合并与大列表虚拟滚动优化。
+
+### 启动控制台体验重构与全栈代码精简（净删 1,858 行）
+- **控制台启动横幅与 Windows 交互体验**：重设计启动横幅布局，自动过滤虚拟网卡地址（WSL/Hyper-V/Docker/VPN 保留真实局域网 IP），优化 Windows 终端编码与回车隐藏后台运行体验。
+- **全栈冗余与旧兼容清理**：
+  - 彻底移除站级遗留 `site_services.track_behaviors`、`overlayArchivedFunnel`、僵尸软删除（`scenarios`/`scenario_transitions` 改为硬删）及 7 个只写不读的 Schema 列；
+  - 消除 6 个冗余/零调用 HTTP 端点、`s.mux` 重复注册的 ~180 条路由、33 个冗余 Store 子接口及 MCP 影子 DTO；
+  - 清理前端废弃 `/org` 别名路由、旧 `page_type`、本地画布坐标覆盖及多余工具副本，统一提取共享图表曲线/脱敏/存储 Hook。
+- **5 处隐蔽缺陷修复**：修复匿名页渲染缓存键跨站碰撞、`Accept-Encoding: gzip;q=0` 误下发压缩（统一 `q=` 权重解析并同步支持 `Accept-Language`）、报告超限错误占位符乱码、MCP 提示词旧版 `pipeline` 示例、以及明暗主题切换时色块边框失配。
+
+### 发布包体验升级
+- **GitHub Release 完整开箱发布包**：各平台发布包（`.zip` / `.tar.gz`）除单文件二进制外，现随包内置 `START-HERE.txt`、`README.md` / `README_EN.md`、`CHANGELOG.md`、`LICENSE`、`SECURITY.md`、完整 `docs/` 手册、`skills/phishguard-mcp-ops/` Agent Skill 与离线应急改密脚本 `scripts/change-admin-password.py`，下载解压即可上手。
+
 ## v2.17.0（2026-12-23）
 
 ### 发信调度独立并发、入口链接与严格会话传输

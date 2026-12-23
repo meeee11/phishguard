@@ -2,7 +2,7 @@
 
 **自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Enterprise Phishing Drill & Security Awareness Platform
 
-`v2.17.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
+`v2.18.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
 
 **简体中文** | [English](README_EN.md)
 
@@ -86,7 +86,24 @@
 
 ## 快速部署与首次演练
 
-### 方式一：单文件生产构建（推荐）
+### 方式一：下载 GitHub Release 开箱即用包（推荐）
+
+前往 [GitHub Releases](https://github.com/meeee11/fishtool/releases) 下载对应平台压缩包（Windows 为 `.zip`，Linux `amd64`/`arm64` 为 `.tar.gz`），包内已自带单文件二进制、`START-HERE.txt`、完整中英文文档（`README` / `docs/`）、MCP Agent Skill（`skills/`）与离线改密脚本，解压即可运行：
+
+```bash
+# Linux（amd64 / arm64）
+tar xzf fishtool-v2.18.0-linux-amd64.tar.gz
+cd fishtool-v2.18.0-linux-amd64
+./fishtool
+
+# Windows PowerShell（或直接双击解压目录中的 fishtool.exe）
+Expand-Archive fishtool-v2.18.0-windows-amd64.zip -DestinationPath .
+.\fishtool-v2.18.0-windows-amd64\fishtool.exe
+```
+
+> 首次启动会自动初始化 `data/` 目录，并在终端横幅打印随机管理路径（`/manage-xxxx/`）与一次性管理员账号密码；Windows 下按回车可隐藏终端窗口继续后台运行。
+
+### 方式二：源码单文件生产构建
 
 纯 Go（免 CGO），支持交叉编译 `linux/amd64`、`linux/arm64`、`linux/loong64`、`windows/amd64`：
 
@@ -100,7 +117,7 @@ bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 .\deploy\scripts\build.ps1 -TargetOS linux -TargetArch amd64
 ```
 
-### 方式二：Docker / Docker Compose
+### 方式三：Docker / Docker Compose
 
 ```bash
 # 完整镜像（含 MinGW，支持在线构建 EXE，默认 TZ=Asia/Shanghai）
@@ -113,7 +130,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 > 若无需在线编译 EXE，可追加 `--target runtime-slim` 构建精简镜像。
 
-### 方式三：本地源码开发
+### 方式四：本地源码开发
 
 ```bash
 # 1. 启动后端（首次运行自动建库并在 stderr 打印随机管理路径与初始凭据，仅显示一次）
@@ -195,11 +212,11 @@ sequenceDiagram
     Note over U,C: 阶段 2：落地页渲染与页内遥测（Cookie / URL 严格隔离）
     U->>S: 访问落地页 · Cookie 模式 GET /{page}（带 sid） / URL 模式 GET /{page}?{param}={tok}
     S->>F: 仅按当前模式校验 page_token 与 access_policy，创建/恢复 FlowSession，写入 page_visited
-    F-->>S: 变量 HTML 转义回填 + 嵌入独立 runtime.js 与 JSON 配置（绝不向 HTML 泄露会话令牌）
+    F-->>S: 变量 HTML 转义回填 + 引用外置 /assets/_rt.<hash>.js 与 JSON 配置（绝不向 HTML 泄露会话令牌）
     S-->>U: 200 OK（渲染仿真页）
 
-    U->>S: 聚焦/输入/10s 心跳/链接点击/下载/离开 · Cookie: POST /event（同源校验） / URL: POST /event/{tok}
-    S->>F: 独立 IP & 心跳限流 + 事件白名单校验，写入 campaign_events
+    U->>S: 失焦输入/链接点击/下载/60s 可见汇总与离开停留时长 · Cookie: POST /event（同源校验） / URL: POST /event/{tok}
+    S->>F: 独立 IP 限流 + 事件白名单校验，物化停留时长 dwell_ms 与核心事件至 SQLite
     S-->>U: 204 No Content（静默响应，不暴露令牌状态）
 
     Note over U,C: 阶段 3：表单提交、状态流转与实时告警
@@ -264,7 +281,7 @@ sequenceDiagram
 ### 4. 多页交互场景引擎、沙箱自动预演与表单脱敏
 
 - **可视化状态机编排**：基于 React Flow 编排 6 类页面（`form` / `static` / `redirect` / `delay` / `external` / `proxy`）、4 类触发器（`form_submit` / `button_click` / `auto_timer` / `page_load`）、嵌套布尔条件树与 6 类动作；支持 `visited_or_current` / `current_only` / `open` 三档访问策略与完结页重定向。
-- **独立嵌入客户端运行时（`flow/runtime.js`）**：页面作者只需编写标准 HTML 表单与链接，无需手写追踪代码；服务端通过 `go:embed` 注入结构化 `runtime.js` + JSON 配置（并配套 Vitest/jsdom 行为测试），页面编辑器内置可视化追踪项扫描与规则配置。
+- **外置内容寻址客户端运行时（`/assets/_rt.<hash>.js`）**：页面作者只需编写标准 HTML 表单与链接，无需手写追踪代码；服务端将 `runtime.js` 作为可长效缓存的独立静态资产挂载，页面仅注入轻量 JSON 配置与外链脚本（配套 Vitest/jsdom 行为测试），页面不可见时自动暂停心跳并在离开/提交/每 60 秒汇总上报停留时长（`dwell_ms`，在活动记录与 CSV 中直接展示），页面编辑器内置可视化追踪项扫描与规则配置。
 - **纯内存沙箱自动预演 + 快照热发布**：静态图校验拦断链/入口缺失；支持不可变发布快照（`scenario_published_snapshots`）零中断热更新在线站点；纯内存沙箱支持**虚拟光标自动步进预演**（受严格 CSP SHA-256 哈希保护）、规则命中实时诊断，模板/场景/模板中心均支持可折叠分屏实时预览与画廊视图。
 - **自定义表单与可选密码不落盘**：不限字段名，支持按目标与按提交记录双视图；敏感字段默认掩码并支持逐字段显隐；提供演练级/页面级 `redact_passwords` 开关（默认关闭，开启后在客户端与服务端双重替换为 `[REDACTED:len=N]` 后落盘）。
 
@@ -375,7 +392,7 @@ location / {
   # 在线改密模式（旧会话缓存存在至多 30 秒窗口）：
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **备份与升级**：数据目录 `data/` 包含 `fishtool.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；支持从 `v2.12.0+` 自动执行 `v1 → v14` 增量迁移，详见 [docs/backup-restore.md](docs/backup-restore.md)。
+- **备份与升级**：数据目录 `data/` 包含 `fishtool.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；数据库采用统一 `schema.sql` 与 `schema_stamp` 完整性印章守卫，详见 [docs/backup-restore.md](docs/backup-restore.md)。
 
 ---
 
@@ -400,7 +417,7 @@ location / {
 │   │   ├── mcp/               # 内置 MCP（JSON-RPC、19 组 / 240+ 工具、compact 发现）
 │   │   ├── service/           # campaign / mailer / sitehost / flow (含嵌入 runtime.js) /
 │   │   │                      #   beacon / exebuild / exetools / notification / events / llm
-│   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 迁移 v1–v14）
+│   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 统一 schema.sql & 印章校验）
 │   │   ├── updater/           # 签名离线更新校验、备份与原子替换
 │   │   ├── domain/            # 领域模型与状态不变量
 │   │   ├── frontend/          # go:embed 预压缩（.br/.gz）零堆直出前端

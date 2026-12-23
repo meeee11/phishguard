@@ -126,7 +126,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 1. **删除必须 `confirm: true`**：所有删除类工具在 schema 里带一个必填布尔 `confirm`，缺省或 `false` 直接拒答（`isError`，不会触达 API）。
 2. **只发已授权的名单，发送能力由服务端开关控制**：`campaigns_start` 前必须 `campaigns_precheck` 通过，并核对 `campaigns_targets_list` 与授权名单一致。草稿状态下通过 `campaigns_create` 或 `campaigns_update` 保存 `scheduled_at` / `batch_schedule` 仅保存计划（状态保持 `draft`，不会自动入队发信），必须显式调用 `campaigns_start` 才会上膛。发送本身受「系统设置 → MCP → 允许 AI 发送」约束，默认关闭：关闭时 `campaigns_start`、`campaigns_test_send`、`campaigns_resend`、`campaigns_retry_failed`、真发信模式的 `smtp_accounts_test` / `smtp_pools_test`（传 `validate_only: true` 可无损探活），以及对已激活（`scheduled`/`running`）活动改排程或尝试直接设 `status: scheduled|running` 一律被拒。开启后 agent 可全自动发送——开启即代表你作出了授权决定。
 3. **ID 只能来自工具输出**：所有 `*_id` 参数都是不透明字符串，来源于上一步 list / get 的响应。不要猜测、不要拼接、不要复用其它实例的 ID。
-4. **禁止绕过工具直改数据库**：`schema_migrations` / `schema_stamp` 完整性守卫与主密钥加密不变量会因直改而破坏，导致平台运行时状态脱钩。
+4. **禁止绕过工具直改数据库**：`schema_stamp` 完整性守卫与主密钥加密不变量会因直改而破坏，导致平台运行时状态脱钩。
 
 ---
 

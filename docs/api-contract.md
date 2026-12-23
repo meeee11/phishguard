@@ -53,7 +53,7 @@ command_id。浏览器超时不证明命令未执行，客户端不得自动用�
 | 业务命令 | 返回类型化结果（导入计数、precheck 项、版本对象），不只返回"操作成功" |
 | 后台任务 | 202 + 任务身份/状态快照；202 只承诺"已接纳"（如 `POST /api/campaigns/{id}/send`、`POST /api/settings/geoip/download`） |
 | 无返回内容 | 204，无正文 |
-| 文件/流 | 保留各自协议（CSV 带 BOM 与 Content-Disposition、演练报告 `GET /api/campaigns/{id}/report?format=pdf\|html\|docx` 及 `&inline=1` 沙箱预览、SQLite 快照备份、SSE 事件流），不包进 JSON |
+| 文件/流 | 保留各自协议（CSV 带 BOM 与 Content-Disposition、演练报告 `GET /api/campaigns/{id}/report?format=pdf\|html\|docx\|json\|svg` 及 `&inline=1` 沙箱预览、SQLite 快照备份、SSE 事件流），不包进 JSON |
 
 ## 3. 错误响应（RFC 9457 Problem Details）
 
