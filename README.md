@@ -464,6 +464,15 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 
 ---
 
+## 贡献者 / Contributors
+
+感谢所有为 PHISHGUARD 做出贡献的开发者（完整统计见 [GitHub Contributors](https://github.com/meeee11/fishtool/graphs/contributors)）：
+
+- [@meeee11](https://github.com/meeee11)
+- [@liuzx012](https://github.com/liuzx012)
+
+---
+
 ## 许可证 / License
 
 Copyright © 2026 `meeee11`.

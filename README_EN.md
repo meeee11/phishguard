@@ -463,6 +463,15 @@ To report security vulnerabilities, please refer to [SECURITY.md](SECURITY.md).
 
 ---
 
+## Contributors
+
+Thanks to all developers contributing to PHISHGUARD (see [GitHub Contributors](https://github.com/meeee11/fishtool/graphs/contributors)):
+
+- [@meeee11](https://github.com/meeee11)
+- [@liuzx012](https://github.com/liuzx012)
+
+---
+
 ## License
 
 Copyright © 2026 `meeee11`.
