@@ -58,6 +58,33 @@ export function Spinner({ size = 20, className }: { size?: number; className?: s
   return <Loader2 size={size} className={cn('animate-spin text-brand', className)} aria-hidden />;
 }
 
+export interface LoadErrorAlertProps {
+  error?: unknown;
+  title?: ReactNode;
+  message?: ReactNode;
+  onRetry?: () => void;
+  className?: string;
+}
+
+export function LoadErrorAlert({ error, title, message, onRetry, className }: LoadErrorAlertProps) {
+  const { t } = useT();
+  const body = message ?? (error !== undefined ? getErrorMessage(error, t('common.loadFailed')) : undefined);
+  return (
+    <Alert
+      tone="danger"
+      className={className}
+      title={title ?? (body ? t('common.loadFailed') : undefined)}
+      action={onRetry && (
+        <Button size="xs" variant="secondary" onClick={onRetry}>
+          <RefreshCw className="h-3.5 w-3.5" />{t('common.retry')}
+        </Button>
+      )}
+    >
+      {body ?? t('common.loadFailed')}
+    </Alert>
+  );
+}
+
 /** Omit raw server errors and potentially sensitive request details. */
 export function LoadNotice({ label, stale, onRetry, className }: {
   label: string; stale?: boolean; onRetry: () => void; className?: string;

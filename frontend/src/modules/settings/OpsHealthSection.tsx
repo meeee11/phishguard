@@ -4,13 +4,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, Cpu, Database, Folder, HardDrive, Layers, RefreshCw, Server } from 'lucide-react';
 import { getHealthDetail, getMetricsText, getOperationsStatus, type OperationsStatus } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Card, CardFooter, QueryBoundary, Skeleton, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, Card, CardFooter, DisclosurePanel, QueryBoundary, Skeleton, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
+import { useCopyFeedback } from '@/lib/clipboard';
 import { formatBytes, formatDateTime, formatDurationSeconds, formatNumber, formatShortTime } from '@/lib/format';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
 import { OpsMaintenanceCard } from './OpsMaintenanceCard';
-import { useCopyFeedback } from './settingsHooks';
-import { CopyButton, DisclosurePanel, MetricTile, QueryBody, SettingsCard } from './settingsUi';
+import { CopyButton, MetricTile, QueryBody, SettingsCard } from './settingsUi';
 
 const HEALTH_CHECK_LABELS: Record<string, [string, string]> = {
   database: ['数据库 (SQLite)', 'Database (SQLite)'], sqlite: ['数据库 (SQLite)', 'Database (SQLite)'],

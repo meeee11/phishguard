@@ -32,7 +32,6 @@ const MaxAttachmentBytes int64 = 25 << 20
 
 type Handler struct {
 	store      store.Store
-	dirMu      sync.RWMutex
 	storageDir string
 	audit      shared.AuditFn
 	fileMu     sync.RWMutex
@@ -42,13 +41,6 @@ func New(st store.Store, storageDir string, audit shared.AuditFn) *Handler {
 	h := &Handler{store: st, storageDir: storageDir, audit: audit}
 	h.sweepTombstones(storageDir)
 	return h
-}
-
-func (h *Handler) SetStorageDir(dir string) {
-	h.dirMu.Lock()
-	h.storageDir = dir
-	h.dirMu.Unlock()
-	h.sweepTombstones(dir)
 }
 
 func (h *Handler) sweepTombstones(dir string) {
@@ -66,8 +58,6 @@ func (h *Handler) sweepTombstones(dir string) {
 	}
 }
 func (h *Handler) getStorageDir() string {
-	h.dirMu.RLock()
-	defer h.dirMu.RUnlock()
 	return h.storageDir
 }
 
@@ -272,26 +262,12 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string) ([]st
 			refs = append(refs, label)
 		}
 	}
-	if fast, ok := h.store.(interface {
-		ListEmailTemplateNamesByAttachment(context.Context, string) ([]string, error)
-	}); ok {
-		names, err := fast.ListEmailTemplateNamesByAttachment(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		for _, name := range names {
-			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_email_template", msg.Params{"name": name})))
-		}
-	} else {
-		emailTemplates, _, err := h.store.ListEmailTemplates(ctx, "", "", "", 0, 0)
-		if err != nil {
-			return nil, err
-		}
-		for _, tmpl := range emailTemplates {
-			if slices.Contains(tmpl.AttachmentIDs, id) {
-				add(i18n.RenderCtx(ctx, msg.M("attachment.ref_email_template", msg.Params{"name": tmpl.Name})))
-			}
-		}
+	names, err := h.store.ListEmailTemplateNamesByAttachment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		add(i18n.RenderCtx(ctx, msg.M("attachment.ref_email_template", msg.Params{"name": name})))
 	}
 	codeTemplates, _, err := h.store.ListCodeTemplates(ctx, 0, 0)
 	if err != nil {

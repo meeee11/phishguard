@@ -1,15 +1,13 @@
 import { apiBatchIds, apiById, apiCall, apiDelById, apiIdBody, apiPaged, apiRequest, apiVoid, apiWithBody, downloadEndpointFile, endpointUrl } from './client';
 import type {
-  BeaconVictimActivityCounts, CreateListenerRequest, ListenerResponse, PaginatedResponse,
-  UpdateListenerRequest, VictimResponse, VictimTagGroup,
+  BeaconVictimActivityCounts, CreateListenerRequest, DeletedCountResponse, ListenerResponse,
+  PaginatedResponse, StatusResponse, UpdateListenerRequest, VictimResponse, VictimTagGroup,
 } from './generated';
 
 export type { BeaconVictimActivityCounts, CreateListenerRequest, ListenerResponse, UpdateListenerRequest, VictimResponse, VictimTagGroup };
 export type VictimActivity = 'active' | 'offline' | 'history';
-export type VictimActivitySummary = BeaconVictimActivityCounts;
 export interface VictimShot { filename: string; captured_at: string; size_bytes: number }
 export interface VictimScreenshotsResponse { payload_id: string; data: VictimShot[]; total: number }
-export interface BulkDeleteResponse { deleted: number }
 
 const LISTENER_CTRL_TIMEOUT_MS = 75_000;
 
@@ -27,9 +25,9 @@ export const listVictims = (
   query: { page, page_size: pageSize, listener_id: listenerId, search, activity, sort_by: sortBy, sort_dir: sortDir },
 });
 export const getVictimActivitySummary = (listenerId = '', search = '') =>
-  apiRequest<VictimActivitySummary>('beaconVictimsActivitySummary', { query: { listener_id: listenerId, search } });
+  apiRequest<BeaconVictimActivityCounts>('beaconVictimsActivitySummary', { query: { listener_id: listenerId, search } });
 export const deleteVictim = apiDelById('beaconVictimDelete');
-export const deleteVictimsBatch = apiBatchIds<BulkDeleteResponse>('beaconVictimsBulkDelete');
+export const deleteVictimsBatch = apiBatchIds<DeletedCountResponse>('beaconVictimsBulkDelete');
 export const deleteAllVictims = apiVoid('beaconVictimsDeleteAll');
 export const getListenerHostCounts = apiCall<Record<string, number>>('beaconListenerHostCounts');
 export const listVictimTagGroups = (page = 1, pageSize = 20, search = '', activity: VictimActivity | '' = '') =>
@@ -38,7 +36,7 @@ export const listVictimsByTag = (tag: string, page = 1, pageSize = 20) =>
   apiRequest<PaginatedResponse<VictimResponse>>('beaconVictimsByTag', { query: { tag, page, page_size: pageSize } });
 export const listVictimScreenshots = apiById<VictimScreenshotsResponse>('beaconVictimScreenshots');
 export const revokeBeaconPayload = (payloadId: string) =>
-  apiRequest<{ status: string }>('beaconPayloadRevoke', { params: { payloadId } });
+  apiRequest<StatusResponse>('beaconPayloadRevoke', { params: { payloadId } });
 export const downloadVictimsZip = (search = '', listenerId = '', activity: VictimActivity | '' = '') =>
   downloadEndpointFile('beaconExportVictims', { query: { search, listener: listenerId, activity }, fallbackFilename: 'beacon-victims.zip' });
 export const downloadVictimsByTagZip = (tag: string) =>

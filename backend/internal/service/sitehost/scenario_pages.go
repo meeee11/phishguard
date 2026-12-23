@@ -33,7 +33,6 @@ import (
 	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
 	"fishtool/pkg/safeweb"
 )
 
@@ -655,6 +654,31 @@ func (sr *Runner) SimulateRequest(ctx context.Context, siteID string, req domain
 		}
 		return done("callback_capture", cbRule.path, cbRule.responseStatus)
 	}
+	simulateScenarioMount := func(scenarioID, mountPrefix, subPath, matchPath string) (domainsite.SimulateResult, error) {
+		if isGetOrHead(method) && cfg != nil && cfg.raw.EntryLink.Enabled {
+			if ep, ok := sr.findSimEntryPage(ctx, scenarioID); ok {
+				entryPath := "/" + strings.Trim(ep.Path, "/")
+				if fmtName, matched := matchSimulatedEntryLink(cfg, entryPath, matchPath, rawQuery); matched {
+					if req.HasToken {
+						res.MatchedRule = "entry_link:" + fmtName
+						cleanTarget := applyMountPrefix(mountPrefix, entryPath)
+						if cfg.isCookieSession() {
+							res.RedirectURL = cleanTarget
+						} else {
+							res.RedirectURL = cleanTarget + "?" + url.QueryEscape(cfg.entryURLParam()) + "={page_token}"
+						}
+						return done("tracking_click", path, http.StatusFound)
+					}
+					if ep.RequireToken != 0 {
+						res.MatchedRule = "entry_link:" + fmtName
+						res.TargetPath = path
+						return simFallback(res, cfg, "fallback", "token_required"), nil
+					}
+				}
+			}
+		}
+		return sr.simulateScenarioRoute(ctx, res, cfg, scenarioID, mountPrefix, subPath, method, req.HasToken), nil
+	}
 	if m, subPath, ok := cfg.matchMount(path); ok {
 		res.MatchedRule = "mount:" + m.pathPrefix
 		switch m.kind {
@@ -666,56 +690,13 @@ func (sr *Runner) SimulateRequest(ctx context.Context, siteID string, req domain
 			}
 			return done("mount_redirect", m.pathPrefix, ghCode(m.statusCode))
 		case domainsite.MountKindScenario:
-			if isGetOrHead(method) && cfg != nil && cfg.raw.EntryLink.Enabled {
-				if ep, ok := sr.findSimEntryPage(ctx, m.scenarioID); ok {
-					entryPath := "/" + strings.Trim(ep.Path, "/")
-					if fmtName, matched := matchSimulatedEntryLink(cfg, entryPath, "/"+subPath, rawQuery); matched {
-						if req.HasToken {
-							res.MatchedRule = "entry_link:" + fmtName
-							cleanTarget := applyMountPrefix(m.pathPrefix, entryPath)
-							if cfg.isCookieSession() {
-								res.RedirectURL = cleanTarget
-							} else {
-								res.RedirectURL = cleanTarget + "?" + url.QueryEscape(cfg.entryURLParam()) + "={page_token}"
-							}
-							return done("tracking_click", path, http.StatusFound)
-						}
-						if ep.RequireToken != 0 {
-							res.MatchedRule = "entry_link:" + fmtName
-							res.TargetPath = path
-							return simFallback(res, cfg, "fallback", "token_required"), nil
-						}
-					}
-				}
-			}
-			return sr.simulateScenarioRoute(ctx, res, cfg, m.scenarioID, m.pathPrefix, subPath, method, req.HasToken), nil
+			return simulateScenarioMount(m.scenarioID, m.pathPrefix, subPath, "/"+subPath)
 		}
 	}
 	if ss.ScenarioID == "" {
 		return simFallback(res, cfg, "fallback", "no_scenario"), nil
 	}
-	if isGetOrHead(method) && cfg != nil && cfg.raw.EntryLink.Enabled {
-		if ep, ok := sr.findSimEntryPage(ctx, ss.ScenarioID); ok {
-			entryPath := "/" + strings.Trim(ep.Path, "/")
-			if fmtName, matched := matchSimulatedEntryLink(cfg, entryPath, path, rawQuery); matched {
-				if req.HasToken {
-					res.MatchedRule = "entry_link:" + fmtName
-					if cfg.isCookieSession() {
-						res.RedirectURL = entryPath
-					} else {
-						res.RedirectURL = entryPath + "?" + url.QueryEscape(cfg.entryURLParam()) + "={page_token}"
-					}
-					return done("tracking_click", path, http.StatusFound)
-				}
-				if ep.RequireToken != 0 {
-					res.MatchedRule = "entry_link:" + fmtName
-					res.TargetPath = path
-					return simFallback(res, cfg, "fallback", "token_required"), nil
-				}
-			}
-		}
-	}
-	return sr.simulateScenarioRoute(ctx, res, cfg, ss.ScenarioID, "", strings.TrimPrefix(path, "/"), method, req.HasToken), nil
+	return simulateScenarioMount(ss.ScenarioID, "", strings.TrimPrefix(path, "/"), path)
 }
 
 func (sr *Runner) simulateScenarioRoute(ctx context.Context, res domainsite.SimulateResult, cfg *compiledSiteConfig, scenarioID, mountPrefix, subPath, method string, hasToken bool) domainsite.SimulateResult {
@@ -1205,7 +1186,7 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	renderOpts.CookieSession = cookieMode
 	renderOpts.TokenParam = sc.cfg.entryURLParam()
 	if completedRender {
-		rendered, rerr := sr.flowEngine.RenderCompletedPage(bgCtx, i18n.RequestLang(r), session, page, behaviors, renderOpts)
+		rendered, rerr := sr.flowEngine.RenderCompletedPage(bgCtx, session, page, behaviors, renderOpts)
 		if rerr != nil {
 			logutil.Errorf("flow: render completed page=%s token=%s: %v", page.Path, redactTokenForLog(raw), rerr)
 			http.Error(w, "page unavailable", http.StatusInternalServerError)
@@ -1213,7 +1194,7 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 		}
 		return rendered, false
 	}
-	rendered, rerr := sr.flowEngine.RenderPage(bgCtx, i18n.RequestLang(r), session, page, behaviors, renderOpts)
+	rendered, rerr := sr.flowEngine.RenderPage(bgCtx, session, page, behaviors, renderOpts)
 	if rerr != nil {
 		var accessErr *flowengine.AccessDeniedError
 		var redirectErr *flowengine.RedirectRequiredError

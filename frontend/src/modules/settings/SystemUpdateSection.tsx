@@ -12,12 +12,13 @@ import {
   type SystemUpdateApplyResult, type SystemUpdateOnlineCheck, type SystemUpdateStatus,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, Field, Input } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, DisclosurePanel, Field, Input } from '@/design-system';
 import { useT } from '@/i18n';
+import { useCopyFeedback } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
-import { useCopyFeedback, useSavedFeedback } from './settingsHooks';
-import { CopyButton, DisclosurePanel, MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
+import { useSavedFeedback } from './settingsHooks';
+import { CopyButton, MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
 
 const RESTART_POLL_INTERVAL_MS = 1500;
 const RESTART_TIMEOUT_SEC = 60;
@@ -447,7 +448,6 @@ export function SystemUpdateSection() {
 
                 <div className="grid gap-1.5 rounded-lg border border-border/80 bg-surface px-3 py-2 font-mono text-[11px] text-ink-secondary">
                   <div className="break-all">SHA-256: {staged.manifest.binary_sha256}</div>
-                  {staged.probe_output && <div className="break-all text-ink-muted">Probe: {staged.probe_output}</div>}
                   {staged.preflight.disk_available_bytes > 0 && (
                     <div className="font-sans text-ink-muted">
                       {t('settings.update.diskAvail', { size: formatBytes(staged.preflight.disk_available_bytes) })}

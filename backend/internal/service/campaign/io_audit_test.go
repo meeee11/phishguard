@@ -115,8 +115,8 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 			var m archiveManifest
 			_ = json.NewDecoder(rc).Decode(&m)
 			_ = rc.Close()
-			if m.FormatVersion != 2 || len(m.Tables) != 0 || len(m.TableFiles) == 0 {
-				t.Fatalf("expected v2 streaming manifest without embedded tables, got v=%d tables=%d table_files=%d", m.FormatVersion, len(m.Tables), len(m.TableFiles))
+			if m.FormatVersion != 2 || len(m.TableFiles) == 0 {
+				t.Fatalf("expected v2 streaming manifest, got v=%d table_files=%d", m.FormatVersion, len(m.TableFiles))
 			}
 		}
 	}

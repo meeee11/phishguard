@@ -1,5 +1,6 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useDebouncedValue } from './useDebouncedValue';
 
 let pendingBatch: { baseSearch: string; draft: URLSearchParams } | null = null;
 
@@ -42,4 +43,39 @@ export function useUrlPageParam(key = 'page'): readonly [number, (next: number) 
     });
   }, [key, searchParams, setSearchParams]);
   return [page, setPage] as const;
+}
+
+export function useDebouncedUrlSearch(
+  key = 'q',
+  delayMs = 280,
+): readonly [string, (next: string) => void, string, (next: string) => void] {
+  const [urlValue, setUrlValue] = useUrlSearchParam(key, '');
+  const [inputValue, setInputValue] = useState(urlValue);
+  const debouncedValue = useDebouncedValue(inputValue, delayMs);
+  const lastCommittedRef = useRef(urlValue);
+  const prevDebouncedRef = useRef(debouncedValue);
+
+  useEffect(() => {
+    if (urlValue !== lastCommittedRef.current) {
+      lastCommittedRef.current = urlValue;
+      setInputValue(urlValue);
+    }
+  }, [urlValue]);
+
+  useEffect(() => {
+    if (debouncedValue === prevDebouncedRef.current) return;
+    prevDebouncedRef.current = debouncedValue;
+    if (debouncedValue !== lastCommittedRef.current) {
+      lastCommittedRef.current = debouncedValue;
+      setUrlValue(debouncedValue);
+    }
+  }, [debouncedValue, setUrlValue]);
+
+  const commitValue = useCallback((next: string) => {
+    lastCommittedRef.current = next;
+    setInputValue(next);
+    setUrlValue(next);
+  }, [setUrlValue]);
+
+  return [inputValue, setInputValue, debouncedValue, commitValue] as const;
 }

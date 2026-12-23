@@ -147,20 +147,15 @@ var (
 		"middleware.Unwrap (internal/api/middleware/logger.go)":         "http.ResponseController hook: the stdlib unwraps it",
 		"shared.Unwrap (internal/api/shared/commandid.go)":              "http.ResponseController hook: handlers wrapped by commandRecorder unwrap it for SetWriteDeadline/Flush",
 		"sitehost.Unwrap (internal/service/sitehost/scenario_pages.go)": "http.ResponseController hook: the reverse proxy is served through statusRecorder and discovers Flush by unwrapping it",
-		"campaign.Unwrap (internal/api/handler/campaign/report.go)":     "error-chain hook: errors.As walks it when the campaign lookup fails",
 		"report.GlyphCount (internal/report/pdf.go)":                    "test seam: asserts one outline per glyph is shared across sizes and colours",
 		"store.UnmarshalJSON (internal/store/archive.go)":               "encoding/json hook on ArchiveCell: json.Unmarshal calls it by interface; the only by-name mention is another package's test of the same method name, so the name-based sweep sees it as test-only",
 		"dto.UnmarshalJSON (internal/api/dto/jsontext.go)":              "encoding/json hook on JSONText: json.Unmarshal calls it through json.Unmarshaler so JSON-string fields also accept native JSON objects/arrays",
 		"logutil.Default (internal/logutil/logutil.go)":                 "test seam: a capturing logger has to be restored, and SetDefault without a getter would leave every later test in the process writing into the capture",
 		"mcp.Tools (internal/mcp/server.go)":                            "test seam: the registry guard test walks the full tool list; production consumers go through tools/list, which must not become a second registry",
 
-		// doctime.Instant is a codec, so these four are reached by interface
-		// rather than by name. They exist so no call site hand-writes a date
-		// conversion — which is exactly what the timestamp migration removes.
+		// doctime.Instant is a codec, so UnmarshalJSON is reached by interface
+		// rather than by name.
 		"doctime.UnmarshalJSON (internal/doctime/instant.go)": "encoding/json hook: Unmarshal calls it through the json.Unmarshaler interface",
-		"doctime.MarshalText (internal/doctime/instant.go)":   "encoding.TextMarshaler hook: map keys and text-shaped encoders call it by interface",
-		"doctime.UnmarshalText (internal/doctime/instant.go)": "encoding.TextUnmarshaler hook: the inverse of MarshalText",
-		"doctime.SQLiteDate (internal/doctime/instant.go)":    "audit seam: the UTC reference date, so a store or a test can tell which offset a row was written under",
 	}
 )
 

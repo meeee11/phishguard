@@ -14,15 +14,18 @@ import {
   DataSurface, DataTable, EmptyState, Modal, Pagination, SearchInput, SelectionBar, Spinner, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { downloadCsv } from '@/lib/csv';
-import { copyWithToast, runBlobDownload, runDownload, useCampaignAction, useCampaignTableState } from './campaignHelpers';
+import { copyWithToast } from '@/lib/clipboard';
+import { exportSelectedCsv } from '@/lib/csv';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useTableState } from '@/lib/useTableState';
+import { runBlobDownload, runDownload } from './campaignHelpers';
 import { CopyIconButton, TargetCell } from './campaignUi';
 
 export function CampaignDistributionTab({ campaignId }: { campaignId: string }) {
   const { t } = useT();
   const navigate = useNavigate();
   const { confirm } = useConfirm();
-  const tbl = useCampaignTableState('campaign-links', 20);
+  const tbl = useTableState('campaign-links', 20);
   const [markSent, setMarkSent] = useState(false);
   const [exportingZip, setExportingZip] = useState<'all' | 'selected' | null>(null);
   const [qrTarget, setQrTarget] = useState<{ email: string; url: string } | null>(null);
@@ -53,18 +56,15 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
   const attachStatusQuery = useQuery({ queryKey: queryKeys.campaigns.attachmentStatus(campaignId), queryFn: () => getAttachmentDistStatus(campaignId), enabled: Boolean(campaignId) });
 
   const linksInv = [queryKeys.campaigns.sub(campaignId, 'links'), queryKeys.campaigns.funnel(campaignId), queryKeys.campaigns.sub(campaignId, 'targets'), queryKeys.campaigns.sub(campaignId, 'stats')] as const;
-  const generateAll = useCampaignAction(() => generateTargetLinks(campaignId, { targets: [], all: true, mark_sent: markSent }), { toastMsg: r => t('campaign.detail.generatedLinksToast', { count: r.links.length }), invalidate: linksInv });
-  const generateSelected = useCampaignAction((targets: string[]) => generateTargetLinks(campaignId, { targets, all: false, mark_sent: markSent }), { toastMsg: r => t('campaign.detail.generatedLinksToast', { count: r.links.length }), invalidate: linksInv, onSuccess: () => tbl.setSelectedIds([]) });
-  const revokeMutation = useCampaignAction((targets: string[]) => revokeTargetLinks(campaignId, targets), { toastMsg: r => t('campaign.detail.revokedLinksToast', { count: r.revoked }), invalidate: linksInv, onSuccess: () => tbl.setSelectedIds([]) });
+  const generateAll = useAppMutation({ mutationFn: () => generateTargetLinks(campaignId, { targets: [], all: true, mark_sent: markSent }), successToast: r => t('campaign.detail.generatedLinksToast', { count: r.links.length }), errorFallback: t('common.opFailed'), invalidate: linksInv });
+  const generateSelected = useAppMutation({ mutationFn: (targets: string[]) => generateTargetLinks(campaignId, { targets, all: false, mark_sent: markSent }), successToast: r => t('campaign.detail.generatedLinksToast', { count: r.links.length }), errorFallback: t('common.opFailed'), invalidate: linksInv, onSuccess: () => tbl.setSelectedIds([]) });
+  const revokeMutation = useAppMutation({ mutationFn: (targets: string[]) => revokeTargetLinks(campaignId, targets), successToast: r => t('campaign.detail.revokedLinksToast', { count: r.revoked }), errorFallback: t('common.opFailed'), invalidate: linksInv, onSuccess: () => tbl.setSelectedIds([]) });
 
   const handleExportSelectedCsv = () => {
-    const idSet = new Set(tbl.selectedIds);
-    const picked = (linksQuery.data?.data ?? []).filter(r => idSet.has(r.target_id));
-    if (!picked.length) return;
-    downloadCsv(
-      `campaign_${campaignId}_links_selected.csv`,
+    exportSelectedCsv(
+      tbl.selectedIds, linksQuery.data?.data ?? [], r => r.target_id, `campaign_${campaignId}_links_selected.csv`,
       [t('campaign.detail.dist.col.target'), t('campaign.detail.dist.col.latestUrl'), t('campaign.dist.col.activeLinks'), t('campaign.dist.col.revokedLinks')],
-      picked.map(r => [r.email, r.url || '', r.active_links, r.revoked_links]),
+      r => [r.email, r.url || '', r.active_links, r.revoked_links],
     );
   };
 
@@ -125,7 +125,7 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
       <DataSurface
         toolbar={
           <>
-            <SearchInput value={tbl.search} onChange={tbl.onSearchChange} placeholder={t('campaign.detail.dist.searchPlaceholder')} className="w-full sm:w-56" />
+            <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.dist.searchPlaceholder')} className="w-full sm:w-56" />
             <div className="flex flex-wrap items-center gap-2.5">
               <Checkbox checked={markSent} onCheckedChange={setMarkSent} label={t('campaign.detail.dist.markSent')} />
               <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.linksCsv(campaignId, tbl.search))}><Download className="h-3.5 w-3.5" />{t('campaign.detail.dist.exportLinksCsv')}</Button>
@@ -194,7 +194,7 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={() => setQrTarget(null)}>{t('common.close')}</Button>
-            {qrTarget && <Button variant="secondary" size="sm" onClick={() => copyWithToast(qrTarget.url, t)}><Copy className="h-3.5 w-3.5" />{t('common.copy')}</Button>}
+            {qrTarget && <Button variant="secondary" size="sm" onClick={() => void copyWithToast(qrTarget.url, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3.5 w-3.5" />{t('common.copy')}</Button>}
             <Button variant="primary" size="sm" disabled={!qrState.blob} onClick={() => { if (qrState.blob && qrTarget) triggerBlobDownload(qrState.blob, `qr-${qrTarget.email.replace(/[^a-zA-Z0-9._-]+/g, '_')}.png`); }}>
               <Download className="h-3.5 w-3.5" />{t('campaign.detail.dist.downloadQrPng')}
             </Button>

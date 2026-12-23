@@ -41,7 +41,7 @@ func TestStoreCompositionHasNoOverlap(t *testing.T) {
 		{"CodeTemplateStore", (*CodeTemplateStore)(nil)}, {"PostProcessProfileStore", (*PostProcessProfileStore)(nil)}, {"BuildAuditStore", (*BuildAuditStore)(nil)},
 		{"ScenarioStore", (*ScenarioStore)(nil)}, {"FlowSessionStore", (*FlowSessionStore)(nil)}, {"FlowStatsStore", (*FlowStatsStore)(nil)},
 		{"OperationalStatsStore", (*OperationalStatsStore)(nil)}, {"MaintenanceStore", (*MaintenanceStore)(nil)}, {"BounceStore", (*BounceStore)(nil)},
-		{"DrillKitStore", (*DrillKitStore)(nil)}, {"Pingable", (*Pingable)(nil)}, {"TxRunner", (*TxRunner)(nil)},
+		{"DrillKitStore", (*DrillKitStore)(nil)}, {"Pingable", (*Pingable)(nil)}, {"TxRunner", (*TxRunner)(nil)}, {"ReadTxRunner", (*ReadTxRunner)(nil)},
 	}
 	seen := map[string]string{}
 	for _, agg := range aggregates {

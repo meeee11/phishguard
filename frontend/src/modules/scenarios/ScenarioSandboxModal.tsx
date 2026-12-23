@@ -226,10 +226,10 @@ export function ScenarioSandboxModal({
 
       if (forceRemount) setFrameNonce(n => n + 1);
       setResult(res);
-      const isFeedback = (res.action_type === 'feedback' || res.action_type === 'alert')
+      const isFeedback = res.action_type === 'feedback'
         && Boolean(res.action_message || res.clear_fields?.length || res.focus_field);
       if (isFeedback) {
-        const fb: PendingFeedback = { message: res.action_message ?? '', feedbackMode: res.feedback_mode || (res.action_type === 'alert' ? 'alert' : 'inline'), errorSelector: res.error_selector, clearFields: res.clear_fields, focusField: res.focus_field };
+        const fb: PendingFeedback = { message: res.action_message ?? '', feedbackMode: res.feedback_mode || 'inline', errorSelector: res.error_selector, clearFields: res.clear_fields, focusField: res.focus_field };
         pendingFeedbackRef.current = fb;
         if (!frameWillReload) postFeedback(fb);
       } else pendingFeedbackRef.current = null;
@@ -377,7 +377,6 @@ export function ScenarioSandboxModal({
   const actionBanner = useMemo<{ tone: AlertTone; text: string } | null>(() => {
     if (!result) return null;
     switch (result.action_type) {
-      case 'alert': return result.action_message ? { tone: 'warning', text: t('scenarios.sandbox.alert', { msg: result.action_message }) } : null;
       case 'feedback': return result.action_message ? { tone: 'warning', text: t('scenarios.sandbox.feedback', { mode: result.feedback_mode || 'inline', msg: result.action_message }) } : null;
       case 'none':
         return result.transition_count === 0

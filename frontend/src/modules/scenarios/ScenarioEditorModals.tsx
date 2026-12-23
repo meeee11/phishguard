@@ -12,10 +12,11 @@ import {
   type Scenario, type ScenarioPage,
 } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Checkbox, EmptyState, Field, Input, Modal, NumberInput, Select, Textarea, useConfirm } from '@/design-system';
+import { Badge, Button, Checkbox, DisclosurePanel, EmptyState, Field, Input, Modal, ModalFooter, NumberInput, Select, Textarea, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { ConditionBuilder } from './ConditionBuilder';
 import {
@@ -26,7 +27,7 @@ import {
   type PipelineStepDraft, type TransitionDraft,
 } from './scenarioFlowUtils';
 import {
-  CollapsibleSection, ModalFooter, PageDelayFields, PageRouteTargetFields, PageSubmitPolicyFields, ViewportSegmented,
+  PageDelayFields, PageRouteTargetFields, PageSubmitPolicyFields, ViewportSegmented,
 } from './scenarioUi';
 
 export function AddPageModal({
@@ -151,7 +152,7 @@ export function AddPageModal({
       dirty={Boolean(form.title.trim()) && !createMutation.isPending}
       onOpenChange={onOpenChange}
       title={t('scenarios.editor.addPageTitle')}
-      footer={<ModalFooter onCancel={() => onOpenChange(false)} onConfirm={() => createMutation.mutate()} confirmLabel={t('common.create')} confirmDisabled={!form.title.trim() || !form.path.trim()} confirmLoading={createMutation.isPending} />}
+      footer={<ModalFooter onConfirm={() => createMutation.mutate()} confirmLabel={t('common.create')} confirmDisabled={!form.title.trim() || !form.path.trim()} confirmLoading={createMutation.isPending} />}
     >
       <div className="space-y-4">
         {presets.length > 0 && (
@@ -265,7 +266,7 @@ export function TransitionEditorModal({
       return m ? `${m.title} (${m.path})` : draft.target_path;
     }
     if (draft.action_type === 'redirect' || draft.action_type === 'webhook') return draft.url.trim() || '—';
-    if (draft.action_type === 'alert' || draft.action_type === 'feedback') return draft.message.trim().slice(0, 32) || labelOf(t, ACTION_KEY, draft.action_type);
+    if (draft.action_type === 'feedback') return draft.message.trim().slice(0, 32) || labelOf(t, ACTION_KEY, draft.action_type);
     if (draft.action_type === 'pipeline') return `${labelOf(t, ACTION_KEY, 'pipeline')} (${draft.pipeline_steps.length})`;
     return labelOf(t, ACTION_KEY, draft.action_type);
   }, [draft, pages, t]);
@@ -278,18 +279,7 @@ export function TransitionEditorModal({
   ];
 
   const isDraftDirty = Boolean(draft && initialDraftSig && JSON.stringify(draft) !== initialDraftSig);
-
-  useEffect(() => {
-    if (!draft || !isDraftDirty || saveMutation.isPending) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft, isDraftDirty, saveMutation]);
+  useSaveShortcut(Boolean(draft && isDraftDirty && !saveMutation.isPending), () => saveMutation.mutate());
 
   return (
     <Modal
@@ -308,7 +298,7 @@ export function TransitionEditorModal({
                 </Button>
               )}
             </div>
-            <div className="flex items-center gap-2"><ModalFooter onCancel={onClose} onConfirm={() => saveMutation.mutate()} confirmLoading={saveMutation.isPending} /></div>
+            <div className="flex items-center gap-2"><ModalFooter onConfirm={() => saveMutation.mutate()} confirmLabel={t('common.save')} confirmLoading={saveMutation.isPending} /></div>
           </div>
         )
       }
@@ -357,7 +347,7 @@ export function TransitionEditorModal({
                 <Input value={draft.url} hasError={Boolean(errs.errors.action_config)} onChange={e => patchDraft({ url: e.target.value }, 'action_config')} placeholder={draft.action_type === 'webhook' ? 'https://hooks.example.com/events' : 'https://example.com'} className="font-mono" />
               </Field>
             )}
-            {(draft.action_type === 'alert' || draft.action_type === 'feedback') && (
+            {draft.action_type === 'feedback' && (
               <Field label={t('scenarios.editor.alertMsgLabel')} error={errs.errors.action_config}>
                 <Textarea rows={2} value={draft.message} hasError={Boolean(errs.errors.action_config)} onChange={e => patchDraft({ message: e.target.value }, 'action_config')} placeholder={t('scenarios.editor.alertMsgPlaceholder')} />
               </Field>
@@ -418,18 +408,18 @@ export function TransitionEditorModal({
             )}
           </div>
 
-          <CollapsibleSection open={conditionsOpen} onToggle={() => setConditionsOpen(v => !v)} icon={<GitBranch className="h-4 w-4 shrink-0 text-brand" aria-hidden />} title={t('scenarios.trans.conditionsTitle')} badge={hasConditions ? <Badge size="sm" tone="brand">{t('scenarios.trans.conditionsActiveBadge')}</Badge> : undefined} hint={detected.fields.length ? t('scenarios.editor.detectedFieldsHint', { fields: detected.fields.join(', ') }) : t('scenarios.trans.conditionsHint')}>
+          <DisclosurePanel open={conditionsOpen} onOpenChange={setConditionsOpen} icon={<GitBranch className="h-4 w-4 shrink-0 text-brand" aria-hidden />} title={t('scenarios.trans.conditionsTitle')} badge={hasConditions ? <Badge size="sm" tone="brand">{t('scenarios.trans.conditionsActiveBadge')}</Badge> : undefined} summary={detected.fields.length ? t('scenarios.editor.detectedFieldsHint', { fields: detected.fields.join(', ') }) : t('scenarios.trans.conditionsHint')} bodyClassName="space-y-3.5 bg-surface p-4">
             <Field error={errs.errors.conditions_json}>
               <ConditionBuilder json={draft.conditions_json || '{}'} detectedFields={detected.fields} onChange={conditions_json => patchDraft({ conditions_json }, 'conditions_json')} />
             </Field>
-          </CollapsibleSection>
+          </DisclosurePanel>
 
-          <CollapsibleSection open={advancedOpen} onToggle={() => setAdvancedOpen(v => !v)} icon={<SlidersHorizontal className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />} title={t('scenarios.trans.advancedTitle')} badge={advancedCount > 0 ? <Badge size="sm" tone="info">{t('scenarios.trans.advancedCountBadge', { count: advancedCount })}</Badge> : undefined} hint={t('scenarios.trans.advancedHint')}>
+          <DisclosurePanel open={advancedOpen} onOpenChange={setAdvancedOpen} icon={<SlidersHorizontal className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />} title={t('scenarios.trans.advancedTitle')} badge={advancedCount > 0 ? <Badge size="sm" tone="info">{t('scenarios.trans.advancedCountBadge', { count: advancedCount })}</Badge> : undefined} summary={t('scenarios.trans.advancedHint')} bodyClassName="space-y-3.5 bg-surface p-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t('scenarios.editor.priorityLabel')} hint={t('scenarios.editor.priorityHint')} error={errs.errors.priority}>
                 <NumberInput fallback={0} value={draft.priority} hasError={Boolean(errs.errors.priority)} onValueChange={priority => patchDraft({ priority }, 'priority')} />
               </Field>
-              {(isPageTargetAction(draft.action_type) || draft.action_type === 'redirect' || draft.action_type === 'alert' || draft.action_type === 'feedback') && (
+              {(isPageTargetAction(draft.action_type) || draft.action_type === 'redirect' || draft.action_type === 'feedback') && (
                 <Field label={t('scenarios.feedback.delayMs')}>
                   <NumberInput min={0} max={5000} fallback={0} value={draft.delay_ms} onValueChange={delay_ms => patchDraft({ delay_ms })} />
                 </Field>
@@ -451,10 +441,10 @@ export function TransitionEditorModal({
                 <Select value={draft.fallback} onValueChange={v => patchDraft({ fallback: v })} allowEmpty emptyLabel={t('scenarios.webhook.noFallback')} options={targetPageOptions} />
               </Field>
             )}
-            {(draft.action_type === 'alert' || draft.action_type === 'feedback') && (
+            {draft.action_type === 'feedback' && (
               <div className="space-y-3 border-t border-border/70 pt-3">
                 <Field label={t('scenarios.feedback.modeLabel')}>
-                  <Select value={draft.feedback_mode || (draft.action_type === 'feedback' ? 'inline' : 'alert')} onValueChange={v => patchDraft({ feedback_mode: v })} options={selectOpts(t, SCENARIO_FEEDBACK_MODES, FEEDBACK_MODE_KEY)} />
+                  <Select value={draft.feedback_mode || 'inline'} onValueChange={v => patchDraft({ feedback_mode: v })} options={selectOpts(t, SCENARIO_FEEDBACK_MODES, FEEDBACK_MODE_KEY)} />
                 </Field>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {feedbackExtraFields.map(([key, label, placeholder]) => (
@@ -465,7 +455,7 @@ export function TransitionEditorModal({
                 </div>
               </div>
             )}
-          </CollapsibleSection>
+          </DisclosurePanel>
         </div>
       )}
     </Modal>
@@ -492,7 +482,7 @@ export function ScenarioPreviewModal({
   const previewDoc = useMemo(() => (activePage ? composeScenarioPreviewHtml(scenario, activePage, true) : ''), [scenario, activePage]);
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={t('scenarios.editor.previewTitle')} description={t('scenarios.editor.previewDesc', { entry: entryPath })} size="2xl" expandable footer={<ModalFooter closeOnly onCancel={() => onOpenChange(false)} />}>
+    <Modal open={open} onOpenChange={onOpenChange} title={t('scenarios.editor.previewTitle')} description={t('scenarios.editor.previewDesc', { entry: entryPath })} size="2xl" expandable footer={<ModalFooter closeOnly />}>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Select size="sm" className="w-64" value={activePage?.id ?? ''} onValueChange={onActivePageIdChange} options={pageOptions} />

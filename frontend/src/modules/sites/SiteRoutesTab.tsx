@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles } from 'lucide-react';
+import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles, X } from 'lucide-react';
 import type { SiteConfig, SiteFallbackConfig, SiteHeaderKV, SiteRouteMount, SiteRoutePrefixes, SiteService } from '@/api/generated';
 import { getSiteRoutes } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, Input, NumberInput, Segmented, Select, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, IconButton, Input, NumberInput, SectionCard, Segmented, Select, Switch, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { buildEntryLinkPatch, extractEntryLinkDraft, type EntryLinkDraft, validateEntryLinkDraft } from './entryLinkDraft';
 import { EntryLinkSection } from './EntryLinkSection';
-import { useScenarioOptions, useSiteConfigMutation, useUnsavedSiteGuard } from './siteShared';
-import { DashedNotice, DeleteIconBtn, SectionCard } from './siteUi';
+import { useScenarioOptions, useSiteConfigMutation } from './siteShared';
+import { DashedNotice } from './siteUi';
 
 const MAX_HEADERS = 32;
 const MAX_MOUNTS = 32;
@@ -152,7 +154,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
     queryKeys.sites.routes(siteId),
     updated => setDraft(extractDraft(updated.config)),
   );
-  useUnsavedSiteGuard(isDirty && !saveMutation.isPending);
+  useUnsavedTabGuard(isDirty && !saveMutation.isPending);
 
   const { prefixes, mounts, headers, fallback } = draft;
   const forbiddenHeaderHit = useMemo(() => headers.find(h => FORBIDDEN_HEADERS.has(h.name.trim().toLowerCase()))?.name.trim() ?? '', [headers]);
@@ -161,17 +163,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
     Boolean(forbiddenHeaderHit) ||
     Boolean(entryLinkValidation.duplicateFormat) ||
     entryLinkValidation.incompleteFormat;
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (isDirty && !hasValidationError && !saveMutation.isPending) saveMutation.mutate(currentPatch);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, hasValidationError, saveMutation, currentPatch]);
+  useSaveShortcut(Boolean(isDirty && !hasValidationError && !saveMutation.isPending), () => saveMutation.mutate(currentPatch), { ignoreInDialog: true });
   const setPrefixes = (fn: (p: PrefixDraft) => PrefixDraft) => setDraft(d => ({ ...d, prefixes: fn(d.prefixes) }));
   const setFallback = (fn: (f: FallbackDraft) => FallbackDraft) => setDraft(d => ({ ...d, fallback: fn(d.fallback) }));
   const setEntryLink = (fn: (el: EntryLinkDraft) => EntryLinkDraft) => setDraft(d => ({ ...d, entryLink: fn(d.entryLink) }));
@@ -306,7 +298,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
                   <Field label={t('sites.config.mountKind')} className="sm:col-span-6">
                     <Select size="sm" value={m.kind || 'static_text'} onValueChange={kind => updateMount(m._key, { kind, status_code: kind === 'redirect' ? 302 : kind === 'static_text' ? 200 : undefined })} options={[{ value: 'scenario', label: t('sites.config.mountKindScenario') }, { value: 'static_text', label: t('sites.config.mountKindStatic') }, { value: 'redirect', label: t('sites.config.mountKindRedirect') }]} />
                   </Field>
-                  <div className="flex justify-end sm:col-span-1"><DeleteIconBtn onClick={() => removeMount(m._key)} /></div>
+                  <div className="flex justify-end sm:col-span-1"><IconButton label={t('common.delete')} onClick={() => removeMount(m._key)}><X className="h-3.5 w-3.5 text-ink-muted" /></IconButton></div>
                 </div>
                 {m.kind === 'scenario' && (
                   <Field label={t('sites.config.mountScenario')}>
@@ -353,7 +345,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
               <div key={row._key} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2">
                 <Input value={row.name} hasError={FORBIDDEN_HEADERS.has(row.name.trim().toLowerCase())} aria-label={t('sites.config.headersNamePlaceholder')} placeholder={t('sites.config.headersNamePlaceholder')} onChange={e => updateHeader(row._key, { name: e.target.value })} className="h-8 font-mono text-xs" />
                 <Input value={row.value} aria-label={t('sites.config.headersValuePlaceholder')} placeholder={t('sites.config.headersValuePlaceholder')} onChange={e => updateHeader(row._key, { value: e.target.value })} className="h-8 font-mono text-xs" />
-                <DeleteIconBtn onClick={() => removeHeader(row._key)} />
+                <IconButton label={t('common.delete')} onClick={() => removeHeader(row._key)}><X className="h-3.5 w-3.5 text-ink-muted" /></IconButton>
               </div>
             ))}
           </div>

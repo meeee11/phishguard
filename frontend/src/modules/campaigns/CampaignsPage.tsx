@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
@@ -17,20 +17,21 @@ import type { Campaign, PaginatedResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { prefetchRoute } from '@/app/routeLoaders';
 import {
-  ActionMenu, Badge, Button, Checkbox, DataSurface, DataTable, EmptyState, PageContainer, PageHeader,
+  ActionMenu, Badge, Button, Checkbox, DataSurface, DataTable, EmptyState, LoadErrorAlert, PageContainer, PageHeader,
   Pagination, SearchInput, Segmented, SelectionBar, Skeleton, StatCard, Tooltip, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatBytes, formatDateTime, formatNumber, formatPercent } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useLocalStorageState } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
-import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
-import { confirmArchiveAction, confirmDeleteWithImpact, confirmStartCampaign, pctInt, runBlobDownload, useCampaignAction } from './campaignHelpers';
-import { CampaignStatusBadge, LoadErrorAlert, MonoTimeCell, StackedBar } from './campaignUi';
+import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
+import { confirmArchiveAction, confirmDeleteWithImpact, confirmStartCampaign, pctInt, runBlobDownload } from './campaignHelpers';
+import { CampaignStatusBadge, MonoTimeCell, StackedBar } from './campaignUi';
 import { campaignStatusKey } from './statusMeta';
 
 const CampaignBundleImportModal = lazy(() => import('./CampaignBundleImportModal').then(m => ({ default: m.CampaignBundleImportModal })));
@@ -44,7 +45,8 @@ const VIEW_STORAGE_KEY = 'fishtool:v3:campaigns-view';
 const VALID_STATUSES = new Set(['draft', 'scheduled', 'running', 'paused', 'completed', 'cancelled', 'archived']);
 const NEXT_STATUS_MAP = { start: 'running', pause: 'paused', complete: 'completed', cancel: 'cancelled' } as const;
 const ACCENT_MAP: Record<string, string> = { running: 'bg-success', scheduled: 'bg-warning', paused: 'bg-warning', completed: 'bg-brand', cancelled: 'bg-danger/70' };
-const readInitialView = (): ViewMode => { try { const s = window.localStorage.getItem(VIEW_STORAGE_KEY); return s === 'cards' || s === 'table' ? s : 'table'; } catch { return 'table'; } };
+const parseViewMode = (s: string | null): ViewMode => (s === 'cards' || s === 'table' ? s : 'table');
+const identityStr = (v: ViewMode) => v;
 
 export function CampaignsPage() {
   const { t } = useT();
@@ -55,34 +57,16 @@ export function CampaignsPage() {
 
   const [page, setPage] = useUrlPageParam('page');
   const [pageSize, setPageSize] = usePageSize('campaigns', 20);
-  const [urlQ, setUrlQ] = useUrlSearchParam('q');
+  const [searchInput, setSearchInput, debouncedSearch] = useDebouncedUrlSearch('q', 280);
   const [rawStatus, setRawStatus] = useUrlSearchParam('status');
   const status = (VALID_STATUSES.has(rawStatus) ? rawStatus : '') as StatusFilter;
-  const [viewMode, setViewMode] = useState<ViewMode>(readInitialView);
-  const [searchInput, setSearchInput] = useState(urlQ);
-  const debouncedSearch = useDebouncedValue(searchInput, 280);
+  const [viewMode, handleViewChange] = useLocalStorageState<ViewMode>(VIEW_STORAGE_KEY, parseViewMode, identityStr);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(searchParams.get('new') === '1');
   const [bundleImportOpen, setBundleImportOpen] = useState(searchParams.get('importBundle') === '1');
 
-  const lastCommittedQRef = useRef(urlQ);
-  const prevDebouncedQRef = useRef(debouncedSearch);
-  useEffect(() => {
-    if (urlQ !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = urlQ;
-      setSearchInput(urlQ);
-    }
-  }, [urlQ]);
-  useEffect(() => {
-    if (debouncedSearch === prevDebouncedQRef.current) return;
-    prevDebouncedQRef.current = debouncedSearch;
-    if (debouncedSearch !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = debouncedSearch;
-      setUrlQ(debouncedSearch);
-    }
-  }, [debouncedSearch, setUrlQ]);
   useEffect(() => {
     const wantsNew = searchParams.get('new') === '1';
     const wantsImport = searchParams.get('importBundle') === '1';
@@ -99,8 +83,6 @@ export function CampaignsPage() {
   const sortBy = sorting[0]?.id ?? '';
   const sortDir: 'asc' | 'desc' | '' = sorting[0] ? (sorting[0].desc ? 'desc' : 'asc') : '';
   useEffect(() => { setSelectedIds(prev => (prev.length === 0 ? prev : [])); }, [page, pageSize, debouncedSearch, status, sortBy, sortDir]);
-
-  const handleViewChange = (next: ViewMode) => { setViewMode(next); try { window.localStorage.setItem(VIEW_STORAGE_KEY, next); } catch { /* ignore */ } };
 
   const summaryQuery = useQuery({ queryKey: queryKeys.dashboard.summary, queryFn: getDashboardSummary });
   const listQuery = useQuery({
@@ -136,10 +118,10 @@ export function CampaignsPage() {
   });
 
   const invBoth = [queryKeys.campaigns.all, queryKeys.dashboard.all] as const;
-  const cloneMutation = useCampaignAction((id: string) => cloneCampaign(id), { toastMsg: t('common.created'), invalidate: [queryKeys.campaigns.all], onSuccess: c => void navigate(`/campaigns/${c.id}`) });
-  const deleteMutation = useCampaignAction((id: string) => deleteCampaign(id), { toastMsg: t('common.deleted'), invalidate: invBoth });
-  const archiveMutation = useCampaignAction((id: string) => archiveCampaign(id), { toastMsg: t('campaign.detail.archivedToast'), invalidate: invBoth });
-  const restoreMutation = useCampaignAction((id: string) => restoreCampaign(id), { toastMsg: t('campaign.detail.restoredToast'), invalidate: invBoth });
+  const cloneMutation = useAppMutation({ mutationFn: (id: string) => cloneCampaign(id), successToast: t('common.created'), errorFallback: t('common.opFailed'), invalidate: [queryKeys.campaigns.all], onSuccess: c => void navigate(`/campaigns/${c.id}`) });
+  const deleteMutation = useAppMutation({ mutationFn: (id: string) => deleteCampaign(id), successToast: t('common.deleted'), errorFallback: t('common.opFailed'), invalidate: invBoth });
+  const archiveMutation = useAppMutation({ mutationFn: (id: string) => archiveCampaign(id), successToast: t('campaign.detail.archivedToast'), errorFallback: t('common.opFailed'), invalidate: invBoth });
+  const restoreMutation = useAppMutation({ mutationFn: (id: string) => restoreCampaign(id), successToast: t('campaign.detail.restoredToast'), errorFallback: t('common.opFailed'), invalidate: invBoth });
   const batchDelete = useBatchAction({
     execute: batchDeleteCampaigns,
     onDone: () => { setSelectedIds([]); void qc.invalidateQueries({ queryKey: queryKeys.campaigns.all }); void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all }); },
@@ -260,20 +242,17 @@ export function CampaignsPage() {
   };
 
   const handleExportSelected = () => {
-    const idSet = new Set(selectedIds);
-    const picked = rows.filter(r => idSet.has(r.id));
-    if (!picked.length) return;
-    downloadCsv(
-      'campaigns_selected.csv',
+    exportSelectedCsv(
+      selectedIds, rows, r => r.id, 'campaigns_selected.csv',
       [t('campaign.col.name'), t('campaign.col.status'), t('campaign.col.targets'), t('campaign.detail.funnel.sent'), t('campaign.detail.funnel.opened'), t('campaign.detail.funnel.clicked'), t('campaign.detail.funnel.submitted'), t('common.createdAt')],
-      picked.map(r => [r.name, t(campaignStatusKey(r.archived_at ? 'archived' : r.status)), r.target_count ?? 0, r.sent_count ?? 0, r.opened_count ?? 0, r.clicked_count ?? 0, r.submitted_count ?? 0, formatDateTime(r.created_at)]),
+      r => [r.name, t(campaignStatusKey(r.archived_at ? 'archived' : r.status)), r.target_count ?? 0, r.sent_count ?? 0, r.opened_count ?? 0, r.clicked_count ?? 0, r.submitted_count ?? 0, formatDateTime(r.created_at)],
     );
   };
 
   const summary = summaryQuery.data;
   const hasFilter = Boolean(searchInput.trim() || status);
   const filteredEmpty = hasFilter && !listQuery.isLoading && rows.length === 0;
-  const resetFilters = () => { setSearchInput(''); setUrlQ(''); setRawStatus(''); };
+  const resetFilters = () => { setSearchInput(''); setRawStatus(''); };
 
   const statusPills = useMemo(() => {
     const sc = summary?.status_counts;

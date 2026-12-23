@@ -19,9 +19,4 @@ func TestFlowCoreInvariants(t *testing.T) {
 	if p, tot := fs.ApplySubmitVars(map[string]string{"email": "a@b.c"}, "p1"); p != 1 || tot != 1 || fs.GetPublicVariables()["email"] != "a@b.c" || fs.GetFlowVars()["k"] != "v" {
 		t.Fatalf("session state mismatch: %+v", fs)
 	}
-	for _, bp := range BuiltInBlueprints() {
-		if _, ok := GetBlueprint(bp.Summary.ID); !ok || len(bp.Pages) == 0 {
-			t.Fatalf("invalid blueprint: %+v", bp.Summary)
-		}
-	}
 }

@@ -343,29 +343,10 @@ func (s *Service) recordLoopRun(err error) {
 func (s *Service) processDueSendJobs(ctx context.Context) (dispatched int, err error) {
 	err = s.runRecovered("dispatch", func() error {
 		now := doctime.Now()
-		var campaignIDs []string
-		if idLister, ok := s.store.(interface {
-			ListDueCampaignIDs(context.Context, doctime.Instant, int) ([]string, error)
-		}); ok {
-			var lerr error
-			campaignIDs, lerr = idLister.ListDueCampaignIDs(ctx, now, 50)
-			if lerr != nil {
-				logutil.Errorf("scheduler: list due campaign ids: %v", lerr)
-				return lerr
-			}
-		} else {
-			jobs, lerr := s.store.ListDueCampaignSendJobs(ctx, now, 50)
-			if lerr != nil {
-				logutil.Errorf("scheduler: list due send jobs: %v", lerr)
-				return lerr
-			}
-			seen := make(map[string]bool, len(jobs))
-			for _, job := range jobs {
-				if !seen[job.CampaignID] {
-					seen[job.CampaignID] = true
-					campaignIDs = append(campaignIDs, job.CampaignID)
-				}
-			}
+		campaignIDs, lerr := s.store.ListDueCampaignIDs(ctx, now, 50)
+		if lerr != nil {
+			logutil.Errorf("scheduler: list due campaign ids: %v", lerr)
+			return lerr
 		}
 		for _, cid := range campaignIDs {
 			if ctx.Err() != nil {

@@ -4,12 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import { BarChart3, Download, ExternalLink } from 'lucide-react';
 import { compareCampaigns, type CampaignCompareItem } from '@/api/campaigns';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, Modal, Skeleton } from '@/design-system';
+import { Badge, Button, EmptyState, LoadErrorAlert, Modal, Skeleton } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { downloadCsv } from '@/lib/csv';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { fmtRate } from './campaignHelpers';
-import { LoadErrorAlert } from './campaignUi';
 import { campaignStatusKey, campaignStatusTone } from './statusMeta';
 
 const RATE_SERIES: ReadonlyArray<readonly [TranslationKey, 'open_rate' | 'click_rate' | 'submit_rate', string]> = [

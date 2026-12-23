@@ -218,7 +218,7 @@ export function DashboardPage() {
       >
         {summary => {
           const runningCount = summary.status_counts?.running ?? 0;
-          const recentSites = summary.recent_sites ?? summary.running_sites ?? [];
+          const recentSites = summary.recent_sites ?? [];
           const recentCampaigns = summary.recent_campaigns ?? [];
 
           return (

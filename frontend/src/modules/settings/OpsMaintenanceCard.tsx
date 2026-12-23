@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, DatabaseBackup, Download, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { triggerBlobDownload } from '@/api/client';
 import type { RetentionPolicy } from '@/api/generated';
 import { downloadDbBackup, getRetentionPolicy, runRetentionNow, updateRetentionPolicy, vacuumDatabase } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
@@ -8,24 +9,27 @@ import { Alert, Button, CardContent, CardFooter, Field, Input } from '@/design-s
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes } from '@/lib/format';
-import { triggerBlobDownload, useConfirmAction, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
+import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
 import { SaveActions, SettingsCard, SettingsChangeBar, SwitchBox } from './settingsUi';
 import { LegalNoticeCard } from './LegalNoticeCard';
 
-type RetentionDaysKey = 'audit_log_days' | 'visit_log_days' | 'event_archive_days' | 'notification_days';
+type RetentionDaysKey = 'audit_log_days' | 'visit_log_days' | 'notification_days';
 type RetentionInputDraft = Record<RetentionDaysKey, string> & { auto_cleanup: boolean };
 
 const RETENTION_FIELDS: ReadonlyArray<readonly [RetentionDaysKey, TranslationKey, number, number]> = [
   ['audit_log_days', 'settings.ops.retentionAuditDays', 7, 3650],
   ['visit_log_days', 'settings.ops.retentionVisitDays', 7, 3650],
-  ['event_archive_days', 'settings.ops.retentionEventArchiveDays', 7, 3650],
   ['notification_days', 'settings.ops.retentionNotifDays', 1, 365],
 ];
 
 const policyToInputs = (p: RetentionPolicy): RetentionInputDraft => ({
   auto_cleanup: Boolean(p.auto_cleanup),
   audit_log_days: String(p.audit_log_days), visit_log_days: String(p.visit_log_days),
-  event_archive_days: String(p.event_archive_days), notification_days: String(p.notification_days),
+  notification_days: String(p.notification_days),
 });
 const validDays = (raw: string, min: number, max: number) => /^\d+$/.test(raw) && Number(raw) >= min && Number(raw) <= max;
 const inputsToPolicy = (d: RetentionInputDraft): RetentionPolicy | null =>
@@ -33,7 +37,7 @@ const inputsToPolicy = (d: RetentionInputDraft): RetentionPolicy | null =>
     ? {
         auto_cleanup: d.auto_cleanup,
         audit_log_days: Number(d.audit_log_days), visit_log_days: Number(d.visit_log_days),
-        event_archive_days: Number(d.event_archive_days), notification_days: Number(d.notification_days),
+        notification_days: Number(d.notification_days),
       }
     : null;
 const retentionSig = (d: RetentionInputDraft) => {
@@ -43,11 +47,11 @@ const retentionSig = (d: RetentionInputDraft) => {
 
 function DatabaseMaintenanceCard() {
   const { t } = useT();
-  const backupMutation = useSettingsMutation({
+  const backupMutation = useAppMutation({
     mutationFn: async () => { const res = await downloadDbBackup(); triggerBlobDownload(res.blob, res.filename); },
     successToast: t('settings.ops.dbBackupDone'),
   });
-  const vacuumMutation = useSettingsMutation({
+  const vacuumMutation = useAppMutation({
     mutationFn: vacuumDatabase, invalidate: [queryKeys.ops.all],
     successToast: res => t('settings.ops.dbVacuumDone', { reclaimed: formatBytes(Math.max(0, res.reclaimed_bytes)), before: formatBytes(res.allocated_bytes_before), after: formatBytes(res.allocated_bytes_after) }),
   });
@@ -78,22 +82,22 @@ function RetentionCard() {
   const { draft: inputs, setDraft: setInputs, savedDraft, dirty, syncFrom, reset } = useSyncedDraft(retentionQuery.data, policyToInputs, retentionSig);
   const effectiveDraft = inputs ? inputsToPolicy(inputs) : null;
 
-  const saveRetentionMutation = useSettingsMutation({
+  const saveRetentionMutation = useAppMutation({
     mutationFn: (policy: RetentionPolicy) => updateRetentionPolicy(policy), invalidate: [queryKeys.settings.retention],
     successToast: t('settings.ops.retentionSaved'),
     onSuccess: saved => { qc.setQueryData(queryKeys.settings.retention, saved); syncFrom(saved); savedFeedback.markSaved(); },
   });
-  const runRetentionMutation = useSettingsMutation({
+  const runRetentionMutation = useAppMutation({
     mutationFn: runRetentionNow, invalidate: [queryKeys.ops.all],
-    successToast: res => t('settings.ops.retentionRunDone', { audit: res.audit_logs_deleted, visit: res.visit_logs_deleted, notif: res.notifications_deleted, archived: res.events_archived }),
+    successToast: res => t('settings.ops.retentionRunDone', { audit: res.audit_logs_deleted, visit: res.visit_logs_deleted, notif: res.notifications_deleted }),
   });
 
   const policyUnavailable = !retentionQuery.isSuccess || retentionQuery.isFetching || !inputs;
   const busy = saveRetentionMutation.isPending || runRetentionMutation.isPending;
   const canSave = Boolean(dirty && effectiveDraft && !busy && !policyUnavailable);
 
-  useSettingsUnsavedGuard(dirty);
-  useFormSaveShortcut(canSave, () => { if (effectiveDraft) saveRetentionMutation.mutate(effectiveDraft); });
+  useUnsavedTabGuard(dirty);
+  useSaveShortcut(canSave, () => { if (effectiveDraft) saveRetentionMutation.mutate(effectiveDraft); }, { ignoreInDialog: true });
 
   const changes = useMemo(() => {
     if (!inputs || !savedDraft) return [];

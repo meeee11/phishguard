@@ -4,14 +4,14 @@ import { Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { importPeopleCsv, listRosters, type ImportPeopleCsvResponse } from '@/api/audience';
 import { ApiError, triggerBlobDownload } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Button, Combobox, Field, Input, Modal, Segmented, Select } from '@/design-system';
+import { Alert, Button, Combobox, Field, IconButton, Input, Modal, ModalFooter, Segmented, Select } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { generateUUID } from '@/lib/uuid';
-import { IconBtn, ModalFooter } from './audienceShared';
-import { toRosterOptions, useToastMutation } from './audienceUtils';
+import { toRosterOptions } from './audienceUtils';
 
 const INITIAL_CSV = {
   rosterMode: 'none' as 'none' | 'new' | 'existing',
@@ -50,17 +50,17 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
   useEffect(() => { if (open) { setCsvFile(null); setCommandId(''); setForm(INITIAL_CSV); setResult(null); setRowErrors([]); } }, [open]);
 
   const csvRostersQuery = useQuery({
-    queryKey: queryKeys.rosters.csvPicker,
+    queryKey: queryKeys.rosters.picker,
     queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)),
     enabled: open && form.rosterMode === 'existing',
   });
-  const csvImportMutation = useToastMutation({
+  const csvImportMutation = useAppMutation({
     mutationFn: () => importPeopleCsv(csvFile!, {
       rosterName: form.rosterMode === 'new' ? form.rosterName.trim() || undefined : undefined,
       rosterId: form.rosterMode === 'existing' ? form.rosterId || undefined : undefined,
       note: form.note.trim() || undefined, placementMode: form.placementMode, commandId: commandId || undefined,
     }),
-    successMessage: res => t('audience.csv.importedToast', { created: res.created, updated: res.updated }),
+    successToast: res => t('audience.csv.importedToast', { created: res.created, updated: res.updated }),
     invalidate: [queryKeys.people.all, queryKeys.orgUnits.all, queryKeys.rosters.all],
     onSuccess: res => { setResult(res); setRowErrors([]); setCommandId(generateUUID()); },
     onError: err => {
@@ -97,7 +97,7 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
                   <div className="font-mono text-xs text-ink-muted tnum">{formatBytes(csvFile.size)}</div>
                 </div>
               </div>
-              <IconBtn label={t('common.delete')} onClick={() => selectFile(null)}><X className="h-4 w-4" /></IconBtn>
+              <IconButton label={t('common.delete')} onClick={() => selectFile(null)}><X className="h-4 w-4" /></IconButton>
             </div>
           ) : (
             <button

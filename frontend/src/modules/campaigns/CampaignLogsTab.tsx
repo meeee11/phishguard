@@ -5,13 +5,14 @@ import { ChevronRight, Download, Users } from 'lucide-react';
 import { campaignDownloads, getCampaignJobTargets, listCampaignJobs, listCampaignSendLogs } from '@/api/campaigns';
 import type { CampaignJobTargetItem, CampaignSendJob, CampaignSendLog } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, Sheet, Skeleton, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, DataSurface, DataTable, EmptyState, LoadErrorAlert, Pagination, SearchInput, Segmented, Sheet, Skeleton, type BadgeTone } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { usePageSize } from '@/lib/usePageSize';
+import { useTableState } from '@/lib/useTableState';
 import { useVirtualWindow } from '@/lib/useVirtualWindow';
-import { runDownload, useCampaignTableState } from './campaignHelpers';
-import { LoadErrorAlert, MonoTimeCell } from './campaignUi';
+import { runDownload } from './campaignHelpers';
+import { MonoTimeCell } from './campaignUi';
 
 const EMPTY_LOGS: CampaignSendLog[] = [];
 const EMPTY_JOBS: CampaignSendJob[] = [];
@@ -48,7 +49,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const [jobsPage, setJobsPage] = useState(1);
   const [jobsPageSize, setJobsPageSize] = usePageSize('campaign-jobs', 10);
   const [logsStatus, setLogsStatus] = useState('');
-  const logsTbl = useCampaignTableState('campaign-logs', 20, logsStatus);
+  const logsTbl = useTableState('campaign-logs', 20, { resetKey: logsStatus });
   const [inspectJob, setInspectJob] = useState<CampaignSendJob | null>(null);
   const [drawerSearch, setDrawerSearch] = useState('');
 
@@ -128,7 +129,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs font-semibold text-ink">{t('campaign.delivery.logsTitle')}</span>
-              <SearchInput value={logsTbl.search} onChange={logsTbl.onSearchChange} placeholder={t('campaign.delivery.logsSearchPlaceholder')} className="w-full sm:w-56" />
+              <SearchInput value={logsTbl.search} onChange={logsTbl.setSearchReset} placeholder={t('campaign.delivery.logsSearchPlaceholder')} className="w-full sm:w-56" />
               <Segmented<string> size="sm" value={logsStatus} onChange={v => { setLogsStatus(v); logsTbl.setPage(1); }} options={[{ value: '', label: t('common.all') }, { value: 'sent', label: t('campaign.logStatus.sent') }, { value: 'failed', label: t('campaign.logStatus.failed') }]} />
             </div>
             <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.logsCsv(campaignId))}><Download className="h-3.5 w-3.5" />{t('campaign.delivery.logsExport')}</Button>

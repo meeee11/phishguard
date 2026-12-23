@@ -7,15 +7,16 @@ import { getErrorMessage } from '@/api/client';
 import type { PaginatedResponse, SMTPAccountResponse, SmtpPool } from '@/api/generated';
 import { batchDeleteSmtpAccounts, clearSmtpDefault, deleteSmtpAccount, deleteSmtpPool, listSmtpAccounts, setSmtpDefault } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
+import { Badge, Button, DataSurface, DataTable, EmptyState, IconButton, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
+import { useConfirmDelete } from '@/lib/useConfirmAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { IconBtn, OverflowBadges } from './smtpUi';
-import { POOL_STRATEGY_KEY, useConfirmDelete } from './smtpUtils';
+import { OverflowBadges } from './smtpUi';
+import { POOL_STRATEGY_KEY } from './smtpUtils';
 
 export function SmtpAccountsTab(p: {
   initialQuery: string | null; onCreate: () => void; onEdit: (a: SMTPAccountResponse) => void;
@@ -131,11 +132,11 @@ export function SmtpAccountsTab(p: {
         cell: ({ row: { original: a } }) => (
           <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
             <Button size="xs" variant="secondary" onClick={() => onTest(a)}><Send className="h-3 w-3" />{t('smtp.action.test')}</Button>
-            <IconBtn label={t('smtp.dns.action')} onClick={() => onCheckDns(a)} icon={<Globe className="h-3.5 w-3.5 text-ink-muted" />} />
-            <IconBtn label={t('smtp.clone')} onClick={() => onClone(a)} icon={<Copy className="h-3.5 w-3.5 text-ink-muted" />} />
-            <IconBtn label={t(a.is_default ? 'smtp.action.unsetDefault' : 'smtp.setDefault')} onClick={() => defaultMutation.mutate(a)} icon={<Star className={a.is_default ? 'h-3.5 w-3.5 fill-brand text-brand' : 'h-3.5 w-3.5 text-ink-muted'} />} />
-            <IconBtn label={t('common.edit')} onClick={() => onEdit(a)} icon={<Pencil className="h-3.5 w-3.5" />} />
-            <IconBtn label={t('common.delete')} onClick={() => void confirmDelete(t('smtp.deleteAccountConfirm', { name: a.name }), () => deleteSmtpAccount(a.id), ['smtp'])} icon={<Trash2 className="h-3.5 w-3.5 text-danger" />} />
+            <IconButton label={t('smtp.dns.action')} onClick={() => onCheckDns(a)}><Globe className="h-3.5 w-3.5 text-ink-muted" /></IconButton>
+            <IconButton label={t('smtp.clone')} onClick={() => onClone(a)}><Copy className="h-3.5 w-3.5 text-ink-muted" /></IconButton>
+            <IconButton label={t(a.is_default ? 'smtp.action.unsetDefault' : 'smtp.setDefault')} onClick={() => defaultMutation.mutate(a)}><Star className={a.is_default ? 'h-3.5 w-3.5 fill-brand text-brand' : 'h-3.5 w-3.5 text-ink-muted'} /></IconButton>
+            <IconButton label={t('common.edit')} onClick={() => onEdit(a)}><Pencil className="h-3.5 w-3.5" /></IconButton>
+            <IconButton label={t('common.delete')} onClick={() => void confirmDelete({ description: t('smtp.deleteAccountConfirm', { name: a.name }), run: () => deleteSmtpAccount(a.id), invalidate: [queryKeys.smtp.all] })}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconButton>
           </div>
         ),
       },
@@ -144,16 +145,11 @@ export function SmtpAccountsTab(p: {
     [t, onTest, onCheckDns, onClone, onEdit],
   );
 
-  const exportSelected = () => {
-    const idSet = new Set(selectedIds);
-    const picked = (accountsQuery.data?.data ?? []).filter(a => idSet.has(a.id));
-    if (picked.length === 0) return;
-    downloadCsv(
-      'smtp_accounts_selected.csv',
-      [t('common.name'), t('smtp.csv.mode'), t('smtp.csv.host'), t('smtp.csv.port'), t('smtp.csv.fromAddress'), t('smtp.csv.lastTestStatus')],
-      picked.map(a => [a.name, a.mode === 'direct_mx' ? t('smtp.mode.directMx') : t('smtp.mode.relay'), a.host || '', a.port || '', a.from_address, a.last_test_at ? t(a.last_test_ok ? 'smtp.health.passed' : 'smtp.health.failShort') : '']),
-    );
-  };
+  const exportSelected = () => exportSelectedCsv(
+    selectedIds, accountsQuery.data?.data ?? [], a => a.id, 'smtp_accounts_selected.csv',
+    [t('common.name'), t('smtp.csv.mode'), t('smtp.csv.host'), t('smtp.csv.port'), t('smtp.csv.fromAddress'), t('smtp.csv.lastTestStatus')],
+    a => [a.name, a.mode === 'direct_mx' ? t('smtp.mode.directMx') : t('smtp.mode.relay'), a.host || '', a.port || '', a.from_address, a.last_test_at ? t(a.last_test_ok ? 'smtp.health.passed' : 'smtp.health.failShort') : ''],
+  );
 
   const runBatchDelete = () => {
     void (async () => {
@@ -260,8 +256,8 @@ export function SmtpPoolsTab(p: {
         cell: ({ row: { original: x } }) => (
           <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
             <Button size="xs" variant="secondary" disabled={(x.members?.length ?? 0) === 0} onClick={() => onProbePool(x)}><Activity className="h-3 w-3" />{t('smtp.poolTest.action')}</Button>
-            <IconBtn label={t('common.edit')} onClick={() => onEdit(x)} icon={<Pencil className="h-3.5 w-3.5" />} />
-            <IconBtn label={t('common.delete')} onClick={() => void confirmDelete(t('smtp.deletePoolConfirm', { name: x.name }), () => deleteSmtpPool(x.id), ['smtp', 'pools'])} icon={<Trash2 className="h-3.5 w-3.5 text-danger" />} />
+            <IconButton label={t('common.edit')} onClick={() => onEdit(x)}><Pencil className="h-3.5 w-3.5" /></IconButton>
+            <IconButton label={t('common.delete')} onClick={() => void confirmDelete({ description: t('smtp.deletePoolConfirm', { name: x.name }), run: () => deleteSmtpPool(x.id), invalidate: [queryKeys.smtp.pools] })}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconButton>
           </div>
         ),
       },

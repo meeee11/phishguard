@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -67,23 +66,10 @@ func (s *Store) ListScenarios(ctx context.Context, search string, page, pageSize
 	var w whereBuilder
 	w.add(`status!='deleted'`)
 	w.like(search, "name")
-	where, exec := w.sql(), s.reader(ctx)
-	total, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM scenarios`+where, w.args...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("count scenarios: %w", err)
-	}
-	limit, offset, paged := pageLimitOffset(page, pageSize)
-	q := `SELECT ` + scenarioCols + ` FROM scenarios` + where + ` ORDER BY created_at DESC, rowid DESC`
-	qArgs := append([]any{}, w.args...)
-	if paged {
-		q += ` LIMIT ? OFFSET ?`
-		qArgs = append(qArgs, limit, offset)
-	}
-	list, err := queryAll(ctx, exec, q, qArgs, scanScenario)
-	if err != nil {
-		return nil, 0, fmt.Errorf("list scenarios: %w", err)
-	}
-	return list, total, nil
+	where := w.sql()
+	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM scenarios`+where,
+		`SELECT `+scenarioCols+` FROM scenarios`+where+` ORDER BY created_at DESC, rowid DESC`,
+		w.args, page, pageSize, scanScenario)
 }
 func (s *Store) GetScenario(ctx context.Context, id string) (Scenario, error) {
 	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioCols+` FROM scenarios WHERE id=? AND status!='deleted'`, []any{id}, scanScenario)
@@ -112,44 +98,63 @@ func (s *Store) UpdateScenario(ctx context.Context, sc Scenario) (Scenario, erro
 	return execMustRet(ctx, s.executor(ctx), sc, "update scenario", `UPDATE scenarios SET name=?, description=?, layout_html=?, theme_css=?, entry_page_id=?, access_policy=?, completion_path=?, status=?, config_json=?, updated_at=? WHERE id=? AND status!='deleted'`,
 		sc.Name, sc.Description, sc.LayoutHTML, sc.ThemeCSS, sc.EntryPageID, sc.AccessPolicy, sc.CompletionPath, sc.Status, cfgJSON, sc.UpdatedAt, sc.ID)
 }
+func siteIDsUsingScenario(ctx context.Context, exec sqlExecutor, id string) ([]string, error) {
+	return queryStrings(ctx, exec, `SELECT DISTINCT site_id FROM site_scenario_bindings WHERE scenario_id = ?`, id)
+}
 func (s *Store) CountSitesUsingScenario(ctx context.Context, id string) (int, error) {
-	exec := s.reader(ctx)
-	seen, err := querySet(ctx, exec, `SELECT id FROM site_services WHERE scenario_id = ?`, id)
-	if err != nil {
-		return 0, err
-	}
-	err = forEachRow(ctx, exec, `SELECT id, config_json FROM site_services WHERE config_json LIKE ? ESCAPE '\'`,
-		[]any{"%" + escapeLike(id) + "%"}, func(r rowScanner) error {
-			var siteID, raw string
-			if err := r.Scan(&siteID, &raw); err != nil {
-				return err
-			}
-			if _, ok := seen[siteID]; ok {
-				return nil
-			}
-			var cfg struct {
-				Mounts []struct {
-					Kind       string `json:"kind"`
-					ScenarioID string `json:"scenario_id"`
-				} `json:"mounts"`
-			}
-			if json.Unmarshal([]byte(raw), &cfg) == nil {
-				for _, m := range cfg.Mounts {
-					if m.Kind == "scenario" && m.ScenarioID == id {
-						seen[siteID] = struct{}{}
-						break
-					}
-				}
-			}
-			return nil
-		})
-	return len(seen), err
+	return queryCount(ctx, s.reader(ctx), `SELECT COUNT(DISTINCT site_id) FROM site_scenario_bindings WHERE scenario_id = ?`, id)
 }
 func (s *Store) DeleteScenario(ctx context.Context, id string) error {
 	now := doctime.Now()
 	return RunInTx(ctx, s.db, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
 		if err := execOp(txCtx, exec, "clear scenario site references", `UPDATE site_services SET scenario_id='', updated_at=? WHERE scenario_id=?`, now, id); err != nil {
+			return err
+		}
+		type mountUpdate struct {
+			siteID string
+			rawCfg string
+		}
+		var mountUpdates []mountUpdate
+		if err := forEachRow(txCtx, exec,
+			`SELECT ss.id, ss.config_json FROM site_services ss WHERE ss.id IN (SELECT DISTINCT site_id FROM site_scenario_bindings WHERE scenario_id = ? AND path_prefix != '')`,
+			[]any{id}, func(r rowScanner) error {
+				var siteID, raw string
+				if err := r.Scan(&siteID, &raw); err != nil {
+					return err
+				}
+				cfg, derr := decodeSiteConfig(siteID, raw)
+				if derr != nil || len(cfg.Mounts) == 0 {
+					return nil
+				}
+				filtered := cfg.Mounts[:0]
+				changed := false
+				for _, m := range cfg.Mounts {
+					if m.Kind == domainsite.MountKindScenario && m.ScenarioID == id {
+						changed = true
+						continue
+					}
+					filtered = append(filtered, m)
+				}
+				if !changed {
+					return nil
+				}
+				cfg.Mounts = filtered
+				encoded, eerr := encodeSiteConfig(cfg)
+				if eerr != nil {
+					return eerr
+				}
+				mountUpdates = append(mountUpdates, mountUpdate{siteID: siteID, rawCfg: encoded})
+				return nil
+			}); err != nil {
+			return fmt.Errorf("clear scenario mount references: %w", err)
+		}
+		for _, u := range mountUpdates {
+			if err := execOp(txCtx, exec, "clear scenario mount reference", `UPDATE site_services SET config_json=?, updated_at=? WHERE id=?`, u.rawCfg, now, u.siteID); err != nil {
+				return err
+			}
+		}
+		if err := execOp(txCtx, exec, "clear scenario bindings", `DELETE FROM site_scenario_bindings WHERE scenario_id = ?`, id); err != nil {
 			return err
 		}
 		if err := execMustAffect(txCtx, exec, `UPDATE scenarios SET status='deleted', config_json='{}', updated_at=? WHERE id=? AND status!='deleted'`, now, id); err != nil {
@@ -159,24 +164,24 @@ func (s *Store) DeleteScenario(ctx context.Context, id string) error {
 	})
 }
 func (s *Store) ListScenarioPages(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error) {
-	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE scenario_id=? AND status!='deleted' ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{scenarioID}, scanScenarioPage)
+	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE scenario_id=? ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{scenarioID}, scanScenarioPage)
 	return list, len(list), wrapErr("list scenario pages", err)
 }
 func (s *Store) ListScenarioPagesMeta(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error) {
-	list, err := queryAllCached(ctx, s, `SELECT `+scenarioPageMetaCols+` FROM scenario_pages WHERE scenario_id=? AND status!='deleted' ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{scenarioID}, scanScenarioPageMeta)
+	list, err := queryAllCached(ctx, s, `SELECT `+scenarioPageMetaCols+` FROM scenario_pages WHERE scenario_id=? ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{scenarioID}, scanScenarioPageMeta)
 	return list, len(list), wrapErr("list scenario pages meta", err)
 }
 func (s *Store) GetScenarioPage(ctx context.Context, id string) (ScenarioPage, error) {
-	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE id=? AND status!='deleted'`, []any{id}, scanScenarioPage)
+	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE id=?`, []any{id}, scanScenarioPage)
 }
 func (s *Store) GetScenarioPageByPath(ctx context.Context, scenarioID, path string) (ScenarioPage, error) {
-	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE scenario_id=? AND path=? AND status!='deleted'`, []any{scenarioID, strings.Trim(strings.TrimSpace(path), "/")}, scanScenarioPage)
+	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE scenario_id=? AND path=?`, []any{scenarioID, strings.Trim(strings.TrimSpace(path), "/")}, scanScenarioPage)
 }
 func (s *Store) DeleteScenarioPage(ctx context.Context, id string) error {
 	now := doctime.Now()
 	return RunInTx(ctx, s.db, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
-		if err := wrapErr("delete scenario page", execMustAffect(txCtx, exec, `DELETE FROM scenario_pages WHERE id=? AND status!='deleted'`, id)); err != nil {
+		if err := wrapErr("delete scenario page", execMustAffect(txCtx, exec, `DELETE FROM scenario_pages WHERE id=?`, id)); err != nil {
 			return err
 		}
 		_, err := exec.ExecContext(txCtx, `UPDATE scenarios SET entry_page_id='', updated_at=? WHERE entry_page_id=?`, now, id)
@@ -194,7 +199,7 @@ func (s *Store) CreateScenarioPage(ctx context.Context, p ScenarioPage) (Scenari
 }
 func (s *Store) UpdateScenarioPage(ctx context.Context, p ScenarioPage) (ScenarioPage, error) {
 	p.UpdatedAt = doctime.Now()
-	return execMustRet(ctx, s.executor(ctx), p, "update scenario page", `UPDATE scenario_pages SET path=?, title=?, page_type=?, html_content=?, config_json=?, track_behaviors=?, require_token=?, sort_order=?, status=?, updated_at=? WHERE id=? AND status!='deleted'`,
+	return execMustRet(ctx, s.executor(ctx), p, "update scenario page", `UPDATE scenario_pages SET path=?, title=?, page_type=?, html_content=?, config_json=?, track_behaviors=?, require_token=?, sort_order=?, status=?, updated_at=? WHERE id=?`,
 		p.Path, p.Title, p.PageType, p.HTMLContent, p.ConfigJSON, p.TrackBehaviors, p.RequireToken, p.SortOrder, p.Status, p.UpdatedAt, p.ID)
 }
 func (s *Store) UpdateScenarioPagesOrder(ctx context.Context, scenarioID string, ids []string) error {
@@ -215,7 +220,7 @@ func (s *Store) UpdateScenarioPagesOrder(ctx context.Context, scenarioID string,
 		seen[id] = struct{}{}
 	}
 	return RunInTx(ctx, s.db, func(txCtx context.Context) error {
-		active, err := querySet(txCtx, s.reader(txCtx), `SELECT id FROM scenario_pages WHERE scenario_id=? AND status!='deleted'`, scenarioID)
+		active, err := querySet(txCtx, s.reader(txCtx), `SELECT id FROM scenario_pages WHERE scenario_id=?`, scenarioID)
 		if err != nil {
 			return fmt.Errorf("reorder scenario pages list: %w", err)
 		}
@@ -235,7 +240,7 @@ func (s *Store) UpdateScenarioPagesOrder(ctx context.Context, scenarioID string,
 			caseParts[i], args = `WHEN ? THEN ?`, append(args, id, i)
 		}
 		n, err := execAffected(txCtx, s.executor(txCtx),
-			`UPDATE scenario_pages SET sort_order = CASE id `+strings.Join(caseParts, " ")+` END, updated_at = ? WHERE scenario_id = ? AND status!='deleted' AND id IN (`+placeholders(len(ids))+`)`,
+			`UPDATE scenario_pages SET sort_order = CASE id `+strings.Join(caseParts, " ")+` END, updated_at = ? WHERE scenario_id = ? AND id IN (`+placeholders(len(ids))+`)`,
 			append(append(args, doctime.Now(), scenarioID), toAnySlice(ids)...)...)
 		if err != nil {
 			return fmt.Errorf("reorder scenario pages: %w", err)
@@ -305,10 +310,6 @@ func (s *Store) FinishFlowSession(ctx context.Context, id, status string) error 
 	now := doctime.Now()
 	return wrapErr("finish flow session", execMustAffect(ctx, s.executor(ctx), `UPDATE flow_sessions SET status=?, finished_at=?, last_active_at=? WHERE id=? AND status='active'`, status, now, now, id))
 }
-func (s *Store) ListExpiredSessions(ctx context.Context, before doctime.Instant, limit int) ([]FlowSession, error) {
-	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+flowSessionCols+` FROM flow_sessions WHERE status='active' AND last_active_at < ? LIMIT ?`, []any{before, limit}, scanFlowSession)
-	return list, wrapErr("list expired sessions", err)
-}
 func (s *Store) BatchExpireFlowSessions(ctx context.Context, before doctime.Instant, limit int) ([]string, error) {
 	limit, now := defaultLimit(limit, 200), doctime.Now()
 	var hashes []string
@@ -333,14 +334,9 @@ func (s *Store) BatchExpireFlowSessions(ctx context.Context, before doctime.Inst
 	})
 	return hashes, err
 }
-func (s *Store) queryFlowJourney(ctx context.Context, col, val, op string, includeArchive bool) ([]domainflow.FlowJourneyEvent, int, error) {
+func (s *Store) queryFlowJourney(ctx context.Context, col, val, op string) ([]domainflow.FlowJourneyEvent, int, error) {
 	const cols = `created_at, event_type, ip, user_agent, metadata_json`
-	q, args := `SELECT `+cols+` FROM campaign_events WHERE `+col+` = ? ORDER BY created_at ASC`, []any{val}
-	if includeArchive {
-		q = `SELECT ` + cols + ` FROM (SELECT ` + cols + ` FROM campaign_events WHERE ` + col + ` = ? UNION ALL SELECT ` + cols + ` FROM campaign_events_archive WHERE ` + col + ` = ?) ORDER BY created_at ASC`
-		args = []any{val, val}
-	}
-	events, err := queryAllCached(ctx, s, q, args, scanJourneyEvent)
+	events, err := queryAllCached(ctx, s, `SELECT `+cols+` FROM campaign_events WHERE `+col+` = ? ORDER BY created_at ASC`, []any{val}, scanJourneyEvent)
 	return events, len(events), wrapErr(op, err)
 }
 func (s *Store) GetFlowJourney(ctx context.Context, tokenHash string) ([]domainflow.FlowJourneyEvent, int, error) {
@@ -351,29 +347,20 @@ func (s *Store) GetFlowJourney(ctx context.Context, tokenHash string) ([]domainf
 	if err != nil {
 		return nil, 0, fmt.Errorf("flow journey token lookup: %w", err)
 	}
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return nil, 0, fmt.Errorf("flow journey check archive: %w", err)
-	}
-	return s.queryFlowJourney(ctx, "token_id", tokenID, "flow journey", hasArchive)
+	return s.queryFlowJourney(ctx, "token_id", tokenID, "flow journey")
 }
 func (s *Store) GetFlowJourneyByTarget(ctx context.Context, targetID string) ([]domainflow.FlowJourneyEvent, int, error) {
-	return s.queryFlowJourney(ctx, "target_id", targetID, "flow journey by target", true)
+	return s.queryFlowJourney(ctx, "target_id", targetID, "flow journey by target")
 }
 func (s *Store) GetPageFunnel(ctx context.Context, campaignID string) ([]domainflow.PageFunnelRow, error) {
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, fmt.Errorf("page funnel check archive: %w", err)
-	}
-	const aggHead = `SELECT COALESCE(json_extract(e.metadata_json, '$.path'), '') AS page_path, COUNT(DISTINCT CASE WHEN e.event_type='page_visited' THEN e.target_id END) AS visits, COUNT(DISTINCT CASE WHEN e.event_type='form_submitted' THEN e.target_id END) AS submissions FROM `
-	const activeJoin = ` JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'`
-	const aggTail = ` GROUP BY page_path HAVING visits > 0 ORDER BY MIN(CASE WHEN e.event_type='page_visited' THEN e.created_at END) ASC`
-	q, args := aggHead+`campaign_events e`+activeJoin+` WHERE e.campaign_id = ? AND e.event_type IN ('page_visited','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0`+aggTail, []any{campaignID}
-	if hasArchive {
-		q = aggHead + `(SELECT target_id, event_type, metadata_json, created_at FROM campaign_events WHERE campaign_id = ? AND event_type IN ('page_visited','form_submitted') AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT target_id, event_type, metadata_json, created_at FROM campaign_events_archive WHERE campaign_id = ? AND event_type IN ('page_visited','form_submitted') AND scanner_suspected = 0 AND invalid_token_suspected = 0) e` + activeJoin + aggTail
-		args = []any{campaignID, campaignID}
-	}
-	funnel, err := queryAllCached(ctx, s, q, args, func(r rowScanner) (domainflow.PageFunnelRow, error) {
+	const q = `SELECT COALESCE(json_extract(e.metadata_json, '$.path'), '') AS page_path,
+		COUNT(DISTINCT CASE WHEN e.event_type='page_visited' THEN e.target_id END) AS visits,
+		COUNT(DISTINCT CASE WHEN e.event_type='form_submitted' THEN e.target_id END) AS submissions
+		FROM campaign_events e
+		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
+		WHERE e.campaign_id = ? AND e.event_type IN ('page_visited','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
+		GROUP BY page_path HAVING visits > 0 ORDER BY MIN(CASE WHEN e.event_type='page_visited' THEN e.created_at END) ASC`
+	funnel, err := queryAllCached(ctx, s, q, []any{campaignID}, func(r rowScanner) (domainflow.PageFunnelRow, error) {
 		var row domainflow.PageFunnelRow
 		return row, r.Scan(&row.PagePath, &row.Visits, &row.Submissions)
 	})
@@ -464,18 +451,18 @@ func resolvePageTitles(ctx context.Context, q sqlExecutor, campaignID string, pa
 	return titles
 }
 func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([]domainflow.BranchRow, error) {
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, fmt.Errorf("branch distribution check archive: %w", err)
-	}
-	const cteTail = `), submits AS (SELECT id, target_id, json_extract(metadata_json, '$.path') AS submit_path, created_at FROM all_events WHERE event_type = 'form_submitted'), page_visits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS visit_path, created_at FROM all_events WHERE event_type = 'page_visited') SELECT COALESCE((SELECT s.submit_path FROM submits s WHERE s.target_id = pv.target_id AND s.created_at < pv.created_at ORDER BY s.created_at DESC, s.id DESC LIMIT 1), '(entry)') AS from_page, COALESCE(pv.visit_path, '') AS to_page, COUNT(DISTINCT pv.target_id) AS count FROM page_visits pv GROUP BY from_page, to_page ORDER BY count DESC`
-	const evFilter = ` e JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active' WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('form_submitted', 'page_visited')`
-	q, args := `WITH all_events AS (SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at FROM campaign_events`+evFilter+cteTail, []any{campaignID}
-	if hasArchive {
-		q = `WITH all_events AS (SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at FROM campaign_events` + evFilter + ` UNION ALL SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at FROM campaign_events_archive` + evFilter + cteTail
-		args = []any{campaignID, campaignID}
-	}
-	branches, err := queryAllCached(ctx, s, q, args, func(r rowScanner) (domainflow.BranchRow, error) {
+	const q = `WITH all_events AS (
+			SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at
+			FROM campaign_events e
+			JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
+			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('form_submitted', 'page_visited')
+		),
+		submits AS (SELECT id, target_id, json_extract(metadata_json, '$.path') AS submit_path, created_at FROM all_events WHERE event_type = 'form_submitted'),
+		page_visits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS visit_path, created_at FROM all_events WHERE event_type = 'page_visited')
+		SELECT COALESCE((SELECT s.submit_path FROM submits s WHERE s.target_id = pv.target_id AND s.created_at < pv.created_at ORDER BY s.created_at DESC, s.id DESC LIMIT 1), '(entry)') AS from_page,
+			COALESCE(pv.visit_path, '') AS to_page, COUNT(DISTINCT pv.target_id) AS count
+		FROM page_visits pv GROUP BY from_page, to_page ORDER BY count DESC`
+	branches, err := queryAllCached(ctx, s, q, []any{campaignID}, func(r rowScanner) (domainflow.BranchRow, error) {
 		var from, to string
 		var count int
 		err := r.Scan(&from, &to, &count)

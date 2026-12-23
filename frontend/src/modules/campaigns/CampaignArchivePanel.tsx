@@ -2,10 +2,12 @@ import { useMemo, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, Download, FileCheck2, Upload } from 'lucide-react';
 import { downloadCampaignArchiveZip, restoreCampaign } from '@/api/campaigns';
 import type { Campaign } from '@/api/generated';
+import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, useConfirm } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
-import { confirmArchiveAction, runBlobDownload, useCampaignAction } from './campaignHelpers';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { confirmArchiveAction, runBlobDownload } from './campaignHelpers';
 
 const ARCHIVE_COUNT_DEFS: ReadonlyArray<readonly [TranslationKey, (s: Record<string, number>) => number]> = [
   ['campaign.archive.count.targets', s => s.campaign_targets ?? 0],
@@ -37,11 +39,13 @@ export function CampaignArchivePanel({ campaign }: { campaign: Campaign }) {
   const summary = useMemo(() => parseArchiveSummary(campaign.archive_summary), [campaign.archive_summary]);
   const contentRows = useMemo(() => ARCHIVE_COUNT_DEFS.map(([labelKey, pick]) => ({ labelKey, count: pick(summary) })).filter(r => r.count > 0), [summary]);
   const hasReport = (summary.report ?? 0) > 0;
-  const inv = [['campaigns'], ['dashboard']] as const;
+  const inv = [queryKeys.campaigns.all, queryKeys.dashboard.all] as const;
 
-  const restoreServer = useCampaignAction(() => restoreCampaign(campaign.id), { toastMsg: t('campaign.detail.restoredToast'), invalidate: inv });
-  const restoreUpload = useCampaignAction((file: File) => restoreCampaign(campaign.id, file), {
-    toastMsg: t('campaign.detail.restoredToast'), invalidate: inv, onSettled: () => { if (fileRef.current) fileRef.current.value = ''; },
+  const restoreServer = useAppMutation({ mutationFn: () => restoreCampaign(campaign.id), successToast: t('campaign.detail.restoredToast'), errorFallback: t('common.opFailed'), invalidate: inv });
+  const restoreUpload = useAppMutation({
+    mutationFn: (file: File) => restoreCampaign(campaign.id, file),
+    successToast: t('campaign.detail.restoredToast'), errorFallback: t('common.opFailed'), invalidate: inv,
+    onSettled: () => { if (fileRef.current) fileRef.current.value = ''; },
   });
   const busy = restoreServer.isPending || restoreUpload.isPending;
 

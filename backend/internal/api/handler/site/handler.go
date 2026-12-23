@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -170,10 +169,6 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "service query failed")
 }
 func (h *Handler) HandleSitesStats(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		response.WriteMethodNotAllowed(w, r)
-		return
-	}
 	crud.Serve(w, r, func() {
 		stats := crud.Must(h.store.GetSiteStats(r.Context(), doctime.New(util.Now().AddDate(0, 0, -7))))
 		if h.siteRunner != nil {
@@ -378,13 +373,13 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 		crud.ReqVal(action == "start" || action == "stop" || action == "delete", "batch.invalid_action")
 		ids := shared.NormalizeBatchIDs(req.IDs, shared.MaxBatchSize)
 		crud.ReqVal(len(ids) > 0, "batch.ids_required")
-		res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
-		for _, id := range ids {
+		rules := []crud.ErrRule{{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "site.not_found"}}
+		crud.RunBatchIDs(w, r, ids, func(ctx context.Context, id string) error {
 			var err error
 			switch action {
 			case "start":
 				var ss store.SiteService
-				if ss, err = h.store.GetSiteService(r.Context(), id); err == nil {
+				if ss, err = h.store.GetSiteService(ctx, id); err == nil {
 					if err = h.siteRunner.Start(id); err == nil {
 						h.maybeAutoStartTunnel(ss)
 					}
@@ -396,30 +391,17 @@ func (h *Handler) BatchAction(w http.ResponseWriter, r *http.Request) {
 				}
 				err = h.siteRunner.Stop(id)
 			case "delete":
-				if ss, gerr := h.store.GetSiteService(r.Context(), id); gerr == nil && (ss.Status == "running" || (h.siteRunner != nil && h.siteRunner.IsRunning(id))) {
+				if ss, gerr := h.store.GetSiteService(ctx, id); gerr == nil && (ss.Status == "running" || (h.siteRunner != nil && h.siteRunner.IsRunning(id))) {
 					err = apperr.NewConflictKey(msg.M("site.running_cannot_delete", nil))
 				} else {
-					err = h.deleteSiteCore(r.Context(), id)
+					err = h.deleteSiteCore(ctx, id)
 				}
 			}
-			if err != nil {
-				errMsg := i18n.RenderCtx(r.Context(), msg.M("error.internal", nil))
-				var ae *apperr.AppError
-				if errors.As(err, &ae) {
-					errMsg = ae.ClientMessage(r.Context())
-				} else if errors.Is(err, store.ErrNotFound) {
-					errMsg = i18n.RenderCtx(r.Context(), msg.M("site.not_found", nil))
-				}
-				res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: errMsg})
-				continue
+			if err == nil {
+				h.publishStatus(id)
 			}
-			h.publishStatus(id)
-			res.Succeeded = append(res.Succeeded, id)
-		}
-		if len(res.Succeeded) > 0 {
-			crud.Audit(h.audit, r, "site_services_batch_"+action, "site_service", "", fmt.Sprintf(`{"count":%d,"failed":%d}`, len(res.Succeeded), len(res.Failed)))
-		}
-		response.WriteJSON(w, http.StatusOK, res)
+			return err
+		}, rules, h.audit, "site_services_batch_"+action, "site_service")
 	})
 }
 

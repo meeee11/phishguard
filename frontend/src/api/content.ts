@@ -5,13 +5,13 @@ import {
 import { ENDPOINTS } from './endpoints';
 import { streamAiSseChunks } from '@/lib/sseStream';
 import type {
-  Attachment, BatchResultResponse, CanvasNodePos,
+  ActionOKResponse, Attachment, BatchResultResponse, CanvasNodePos,
   CreateEmailTemplateRequest, EmailTemplate,
   PaginatedResponse, SandboxRequest, SandboxResult, Scenario,
   ScenarioBlueprintsResponse, ScenarioDetailResponse, ScenarioImportResponse, ScenarioListItem,
-  ScenarioPage, ScenarioPreviewResponse, ScenarioPublishStatusResponse, ScenarioSingleResponse,
-  ScenarioStats, ScenarioTransition, ScenarioValidationIssue, ScenarioValidationResponse,
-  UpdateEmailTemplateRequest,
+  ScenarioPage, ScenarioPagesOrderResponse, ScenarioPreviewResponse, ScenarioPublishStatusResponse,
+  ScenarioSingleResponse, ScenarioStats, ScenarioTransition, ScenarioValidationIssue,
+  ScenarioValidationResponse, UpdateEmailTemplateRequest,
 } from './generated';
 
 export interface SpamCheckIssue { code: string; severity: 'high' | 'medium' | 'low'; points: number; message: string; hint: string }
@@ -31,13 +31,8 @@ export const spamCheckEmailTemplate = apiWithBody<SpamCheckResponse, { subject: 
 export const cloneEmailTemplate = apiById<EmailTemplate>('templatesClone');
 export const exportEmailTemplate = apiById<Record<string, unknown>>('templatesExport');
 export const importEmailTemplates = async (body: Record<string, unknown>): Promise<{ imported: EmailTemplate[]; count: number }> => {
-  const res = await apiRequest<EmailTemplate | { imported?: number; count?: number; items?: EmailTemplate[] }>('templatesImport', { body });
-  if (res && typeof res === 'object' && 'items' in res && Array.isArray(res.items)) {
-    const count = typeof res.count === 'number' ? res.count : typeof res.imported === 'number' ? res.imported : res.items.length;
-    return { imported: res.items, count };
-  }
-  const single = res as EmailTemplate;
-  return { imported: single?.id ? [single] : [], count: single?.id ? 1 : 0 };
+  const res = await apiRequest<{ count: number; items: EmailTemplate[] }>('templatesImport', { body });
+  return { imported: res.items ?? [], count: res.count ?? 0 };
 };
 export const fetchSampleQrBlob = (text?: string) =>
   apiRequest<Blob>('templatesQrPreview', { query: text ? { text } : undefined, responseType: 'blob' });
@@ -65,26 +60,26 @@ export const createScenario = apiWithBody<Scenario, Partial<Scenario>>('scenario
 export const updateScenario = apiIdBody<Scenario, Partial<Scenario>>('scenariosUpdate');
 export const deleteScenario = apiDelById('scenariosDelete');
 export const batchDeleteScenarios = apiBatchIds<BatchResultResponse>('scenariosBatchDelete');
-export const duplicateScenario = apiById<{ scenario: Scenario }>('scenariosDuplicate');
+export const duplicateScenario = apiById<ScenarioSingleResponse>('scenariosDuplicate');
 export const validateScenario = apiById<ScenarioValidationResult>('scenariosValidate');
 export const previewScenario = apiById<ScenarioPreviewResponse>('scenariosPreview');
 export const renderScenarioSandbox = (id: string, body: SandboxRequest = {}) =>
   apiRequest<SandboxResult>('scenariosSandboxRender', { params: { id }, body });
 export const exportScenario = apiById<Record<string, unknown>>('scenariosExport');
-export const importScenario = apiWithBody<{ scenario: Scenario; pages: number }, Record<string, unknown>>('scenariosImport');
+export const importScenario = apiWithBody<ScenarioImportResponse, Record<string, unknown>>('scenariosImport');
 export const listScenarioBlueprints = apiCall<ScenarioBlueprintsResponse>('scenariosBlueprints');
 export const createScenarioFromBlueprint = (blueprint_id: string, name?: string) =>
   apiRequest<Scenario>('scenariosCreateFromBlueprint', { body: name?.trim() ? { blueprint_id, name: name.trim() } : { blueprint_id } });
 export const publishScenario = apiById<ScenarioPublishStatusResponse>('scenariosPublish');
 export const updateScenarioLayout = (id: string, canvas_layout: Record<string, CanvasNodePos>) =>
-  apiRequest<{ ok: boolean }>('scenariosLayoutUpdate', { params: { id }, body: { canvas_layout } });
+  apiRequest<ActionOKResponse>('scenariosLayoutUpdate', { params: { id }, body: { canvas_layout } });
 export const createScenarioPage = apiIdBody<ScenarioPage, Partial<ScenarioPage>>('scenarioPagesCreate');
 export const updateScenarioPage = (id: string, pid: string, body: Partial<ScenarioPage>) =>
   apiRequest<ScenarioPage>('scenarioPageUpdate', { params: { id, pid }, body });
 export const deleteScenarioPage = (id: string, pid: string) =>
   apiRequest<void>('scenarioPageDelete', { params: { id, pid }, responseType: 'void' });
 export const reorderScenarioPages = (id: string, pageIds: string[]) =>
-  apiRequest<{ page_ids: string[] }>('scenarioPagesReorder', { params: { id }, body: { page_ids: pageIds } });
+  apiRequest<ScenarioPagesOrderResponse>('scenarioPagesReorder', { params: { id }, body: { page_ids: pageIds } });
 export const createScenarioTransition = (id: string, pid: string, body: Partial<ScenarioTransition>) =>
   apiRequest<ScenarioTransition>('scenarioTransitionsCreate', { params: { id, pid }, body });
 export const updateScenarioTransition = (id: string, pid: string, tid: string, body: Partial<ScenarioTransition>) =>

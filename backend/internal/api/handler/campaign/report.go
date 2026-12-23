@@ -33,13 +33,7 @@ var reportFormatSpec = map[string]reportSpec{
 	"svg":  {campaignreport.FormatSVG, "image/svg+xml; charset=utf-8", ""},
 	"html": {campaignreport.FormatHTML, "text/html; charset=utf-8", "html"},
 	"docx": {campaignreport.FormatDOCX, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"},
-	"word": {campaignreport.FormatDOCX, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"},
 }
-
-type reportLookupError struct{ err error }
-
-func (e *reportLookupError) Error() string { return e.err.Error() }
-func (e *reportLookupError) Unwrap() error { return e.err }
 
 func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format string) {
 	withExport(w, r, func() {
@@ -49,11 +43,7 @@ func (h *Handler) serveReport(w http.ResponseWriter, r *http.Request, format str
 		}
 		data, err := campaignservice.BuildReportData(r.Context(), h.store, cid, actorName(r.Context()))
 		if errors.Is(err, store.ErrNotFound) {
-			err = &reportLookupError{err: err}
-		}
-		var lookup *reportLookupError
-		if errors.As(err, &lookup) {
-			crud.WriteLookupError(w, r, lookup.err, "campaign.not_found", "campaign.query_failed")
+			crud.WriteLookupError(w, r, err, "campaign.not_found", "campaign.query_failed")
 			return
 		}
 		if failMapped(w, r, err, "report failed") {

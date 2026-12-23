@@ -3,6 +3,7 @@ package updater
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -120,7 +121,6 @@ type StagedSummary struct {
 	VersionRelation string        `json:"version_relation"` // upgrade | same | downgrade
 	SignatureValid  bool          `json:"signature_valid"`
 	ChecksumValid   bool          `json:"checksum_valid"`
-	ProbeOutput     string        `json:"probe_output"`
 	Preflight       PreflightInfo `json:"preflight"`
 }
 
@@ -610,7 +610,7 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		_ = os.Remove(stagedBinPath)
 		return StagedSummary{}, err
 	}
-	if probeFn == nil || isDefaultBinaryProbe(s) {
+	if probeFn == nil {
 		if err := verifyBinaryHeader(stagedBinPath, manifest.OS); err != nil {
 			_ = os.Remove(stagedBinPath)
 			return StagedSummary{}, err
@@ -640,7 +640,6 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		VersionRelation: rel,
 		SignatureValid:  true,
 		ChecksumValid:   true,
-		ProbeOutput:     "",
 		Preflight:       preflight,
 	}
 
@@ -1166,16 +1165,6 @@ func extractAndVerifyBinary(zf *zip.File, destPath string, wantSize int64, wantS
 	return nil
 }
 
-func isDefaultBinaryProbe(s *Service) bool {
-	if s == nil {
-		return true
-	}
-	s.mu.Lock()
-	custom := s.binaryProbe != nil
-	s.mu.Unlock()
-	return !custom
-}
-
 func verifyBinaryHeader(binPath, targetOS string) error {
 	f, err := os.Open(binPath)
 	if err != nil {
@@ -1256,13 +1245,13 @@ func CompareSemver(aRaw, bRaw string) (int, error) {
 		return 0, err
 	}
 	if a.major != b.major {
-		return cmpInt(a.major, b.major), nil
+		return cmp.Compare(a.major, b.major), nil
 	}
 	if a.minor != b.minor {
-		return cmpInt(a.minor, b.minor), nil
+		return cmp.Compare(a.minor, b.minor), nil
 	}
 	if a.patch != b.patch {
-		return cmpInt(a.patch, b.patch), nil
+		return cmp.Compare(a.patch, b.patch), nil
 	}
 	switch {
 	case a.pre == b.pre:
@@ -1274,16 +1263,6 @@ func CompareSemver(aRaw, bRaw string) (int, error) {
 	default:
 		return strings.Compare(a.pre, b.pre), nil
 	}
-}
-
-func cmpInt(a, b int) int {
-	if a < b {
-		return -1
-	}
-	if a > b {
-		return 1
-	}
-	return 0
 }
 
 func versionRelation(cur, target string) string {

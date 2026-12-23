@@ -3,7 +3,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Trash2 } from 'lucide-react';
 import type { VictimActivity } from '@/api/beacon';
 import type { VictimResponse } from '@/api/generated';
-import { ActionMenu, Alert, Badge, Button, Checkbox, DataTable, Skeleton } from '@/design-system';
+import { ActionMenu, Badge, Button, Checkbox, DataTable, Skeleton } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
 import {
@@ -36,16 +36,6 @@ export function NicList({ nics, labeled }: { nics: NicSegment[]; labeled?: boole
       ))}
     </div>
   );
-}
-
-export function LoadError({ onRetry, className }: { onRetry?: () => void; className?: string }) {
-  const { t } = useT();
-  const alert = (
-    <Alert tone="danger" action={onRetry ? <Button variant="secondary" size="xs" onClick={onRetry}>{t('common.retry')}</Button> : undefined}>
-      {t('beacon.loadFailed')}
-    </Alert>
-  );
-  return className ? <div className={className}>{alert}</div> : alert;
 }
 
 export function SkeletonList({ count, className, itemClassName }: { count: number; className: string; itemClassName: string }) {

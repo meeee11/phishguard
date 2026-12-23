@@ -32,12 +32,12 @@ const (
 	PageDelay, PageExternal, PageProxy                                     PageType         = "delay", "external", "proxy"
 	TriggerFormSubmit, TriggerButtonClick                                  TriggerType      = "form_submit", "button_click"
 	TriggerAutoTimer, TriggerPageLoad                                      TriggerType      = "auto_timer", "page_load"
-	ActionNavigate, ActionRedirect, ActionLanding, ActionAlert             ActionType       = "navigate", "redirect", "landing", "alert"
+	ActionNavigate, ActionRedirect, ActionLanding                          ActionType       = "navigate", "redirect", "landing"
 	ActionFeedback, ActionWebhook, ActionEndFlow, ActionPipeline           ActionType       = "feedback", "webhook", "end_flow", "pipeline"
 	AccessVisitedOrCurrent, AccessCurrentOnly, AccessOpen                  AccessPolicy     = "visited_or_current", "current_only", "open"
 	ReentryDefault, ReentryReuseSession                                    ReentryPolicy    = "", "reuse_session"
 	ReentryNewSessionOnComplete, ReentryAlwaysFresh                        ReentryPolicy    = "new_session_on_completed", "always_fresh"
-	PublishModeLive, PublishModeSnapshot                                   PublishMode      = "live", "snapshot"
+	PublishModeSnapshot                                                    PublishMode      = "snapshot"
 	SubmitOnce, SubmitAllowRetry, SubmitUnlimited                          SubmitPolicy     = "once", "allow_retry", "unlimited"
 	FeedbackAlert, FeedbackInline, FeedbackToast                           FeedbackMode     = "alert", "inline", "toast"
 	PageTrackingAllExcept, PageTrackingOnlySelected                        PageTrackingMode = "all_except", "only_selected"
@@ -60,7 +60,7 @@ func (t TriggerType) Valid() bool {
 	return slices.Contains([]TriggerType{TriggerFormSubmit, TriggerButtonClick, TriggerAutoTimer, TriggerPageLoad}, t)
 }
 func (t ActionType) Valid() bool {
-	return slices.Contains([]ActionType{ActionNavigate, ActionRedirect, ActionLanding, ActionAlert, ActionFeedback, ActionWebhook, ActionEndFlow, ActionPipeline}, t)
+	return slices.Contains([]ActionType{ActionNavigate, ActionRedirect, ActionLanding, ActionFeedback, ActionWebhook, ActionEndFlow, ActionPipeline}, t)
 }
 func (p AccessPolicy) Valid() bool {
 	return slices.Contains([]AccessPolicy{AccessVisitedOrCurrent, AccessCurrentOnly, AccessOpen}, p)
@@ -69,7 +69,7 @@ func (p ReentryPolicy) Valid() bool {
 	return slices.Contains([]ReentryPolicy{ReentryDefault, ReentryReuseSession, ReentryNewSessionOnComplete, ReentryAlwaysFresh}, p)
 }
 func (m PublishMode) Valid() bool {
-	return slices.Contains([]PublishMode{"", PublishModeLive, PublishModeSnapshot}, m)
+	return slices.Contains([]PublishMode{"", PublishModeSnapshot}, m)
 }
 func (p SubmitPolicy) Valid() bool {
 	return slices.Contains([]SubmitPolicy{"", SubmitOnce, SubmitAllowRetry, SubmitUnlimited}, p)
@@ -187,6 +187,17 @@ type CanvasNodePos struct {
 	Y int `json:"y"`
 }
 
+type ScenarioBlueprintSummary struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	NameEN      string   `json:"name_en"`
+	Description string   `json:"description"`
+	DescEN      string   `json:"description_en"`
+	Category    string   `json:"category"`
+	PageCount   int      `json:"page_count"`
+	Highlights  []string `json:"highlights"`
+}
+
 type ScenarioConfig struct {
 	ReentryPolicy    ReentryPolicy            `json:"reentry_policy,omitempty"`
 	CanvasLayout     map[string]CanvasNodePos `json:"canvas_layout,omitempty"`
@@ -200,7 +211,6 @@ type ScenarioConfig struct {
 type ScenarioPublishedSnapshot struct {
 	Version     int                  `json:"version"`
 	PublishedAt string               `json:"published_at"`
-	PublishedBy string               `json:"published_by,omitempty"`
 	Scenario    Scenario             `json:"scenario"`
 	Pages       []ScenarioPage       `json:"pages"`
 	Transitions []ScenarioTransition `json:"transitions"`
@@ -446,9 +456,8 @@ func (c *ScenarioConfig) Normalize() {
 	if c == nil {
 		return
 	}
-	if c.ReentryPolicy, c.PublishMode = ReentryPolicy(strings.TrimSpace(string(c.ReentryPolicy))), PublishMode(strings.TrimSpace(string(c.PublishMode))); c.PublishMode == PublishModeLive {
-		c.PublishMode = ""
-	}
+	c.ReentryPolicy = ReentryPolicy(strings.TrimSpace(string(c.ReentryPolicy)))
+	c.PublishMode = PublishMode(strings.TrimSpace(string(c.PublishMode)))
 	if len(c.DecisionHosts) > 0 {
 		c.DecisionHosts = dedupeStrings(c.DecisionHosts, normalizeDecisionHost, nil)
 	}
@@ -471,7 +480,7 @@ func normalizeDecisionHost(raw string) string {
 }
 
 func (c ScenarioConfig) IsDefault() bool {
-	return c.ReentryPolicy == "" && len(c.CanvasLayout) == 0 && len(c.DecisionHosts) == 0 && (c.PublishMode == "" || c.PublishMode == PublishModeLive) && c.PublishedVersion == 0 && c.PublishedAt == "" && !c.DraftDirty
+	return c.ReentryPolicy == "" && len(c.CanvasLayout) == 0 && len(c.DecisionHosts) == 0 && c.PublishMode == "" && c.PublishedVersion == 0 && c.PublishedAt == "" && !c.DraftDirty
 }
 
 func (c ScenarioConfig) Validate() error {
@@ -593,14 +602,6 @@ func ParseTriggerConfig(raw string) TriggerConfig {
 	return cfg
 }
 
-func IsSensitiveFieldName(name string) bool { return redact.IsSensitiveField(name) }
-
-func IsPasswordFieldName(name string) bool { return redact.IsPasswordField(name) }
-
-func ExtractHTMLPasswordInputNames(htmlContent string) []string {
-	return redact.ExtractHTMLPasswordInputNames(htmlContent)
-}
-
 func IsReservedSubmitFieldKey(k string) bool {
 	if IsInternalSessionVarKey(k) || strings.HasPrefix(k, "__") {
 		return true
@@ -612,14 +613,8 @@ func IsReservedSubmitFieldKey(k string) bool {
 	return false
 }
 
-func RedactPasswordPlaceholder(raw string) string { return redact.Placeholder(raw) }
-
-func RedactPasswordFields(fields map[string]string, clientHintFields []string) (map[string]string, []string) {
-	return redact.RedactPasswordFields(fields, clientHintFields)
-}
-
 func ValidPipelineStepType(t string) bool {
-	return slices.Contains([]string{"set_var", "webhook", "decision_http", string(ActionNavigate), string(ActionFeedback), string(ActionAlert), string(ActionRedirect), string(ActionLanding), string(ActionEndFlow)}, strings.TrimSpace(t))
+	return slices.Contains([]string{"set_var", "webhook", "decision_http", string(ActionNavigate), string(ActionFeedback), string(ActionRedirect), string(ActionLanding), string(ActionEndFlow)}, strings.TrimSpace(t))
 }
 
 func ValidatePipelineStep(step PipelineStep) error {
@@ -635,7 +630,7 @@ func ValidatePipelineStep(step PipelineStep) error {
 		return fmt.Errorf("invalid feedback_mode: %q", step.FeedbackMode)
 	case st == "set_var" && (strings.TrimSpace(step.Key) == "" || strings.HasPrefix(strings.TrimSpace(step.Key), "__")):
 		return errors.New("set_var requires a non-empty key without __ prefix")
-	case st == "set_var" && strings.HasPrefix(strings.TrimSpace(step.Value), "$") && IsSensitiveFieldName(step.Value):
+	case st == "set_var" && strings.HasPrefix(strings.TrimSpace(step.Value), "$") && redact.IsSensitiveField(step.Value):
 		return errors.New("set_var cannot copy sensitive input fields into flow variables")
 	case isPageTargetAction(st) && CanonicalPagePath(step.Path) == "" && strings.TrimSpace(step.TargetPageID) == "":
 		return fmt.Errorf("pipeline step %s requires path or target_page_id", st)
@@ -655,7 +650,7 @@ func ValidatePipelineStep(step PipelineStep) error {
 			return errors.New("decision_http extract exceeds maximum of 16 entries")
 		}
 		for outKey, srcRef := range step.FieldMap {
-			if IsSensitiveFieldName(outKey) || (strings.HasPrefix(strings.TrimSpace(srcRef), "$") && IsSensitiveFieldName(srcRef)) {
+			if redact.IsSensitiveField(outKey) || (strings.HasPrefix(strings.TrimSpace(srcRef), "$") && redact.IsSensitiveField(srcRef)) {
 				return fmt.Errorf("decision_http forbids sensitive field mapping (%q -> %q)", outKey, srcRef)
 			}
 		}

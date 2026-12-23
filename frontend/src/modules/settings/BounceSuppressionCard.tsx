@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { MailX, Plus } from 'lucide-react';
+import { MailX, Plus, Trash2 } from 'lucide-react';
 import { addEmailBounce, listEmailBounces, removeEmailBounce } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, Pagination, SearchInput } from '@/design-system';
+import { Badge, Button, EmptyState, IconButton, Pagination, SearchInput } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useConfirmAction, useSettingsMutation } from './settingsHooks';
-import { DeleteIconButton, QueryBody, SettingsCard, TextField } from './settingsUi';
+import { QueryBody, SettingsCard, TextField } from './settingsUi';
 
 export function BounceSuppressionCard() {
   const { t } = useT();
@@ -26,14 +27,14 @@ export function BounceSuppressionCard() {
     placeholderData: prev => prev,
   });
 
-  const addMutation = useSettingsMutation({
+  const addMutation = useAppMutation({
     mutationFn: () => addEmailBounce(email.trim(), reason.trim()),
     invalidate: [queryKeys.settings.bouncesAll],
     successToast: t('common.created'),
     onSuccess: () => { setEmail(''); setReason(''); },
   });
 
-  const removeMutation = useSettingsMutation({
+  const removeMutation = useAppMutation({
     mutationFn: (addr: string) => removeEmailBounce(addr),
     invalidate: [queryKeys.settings.bouncesAll],
     successToast: t('common.deleted'),
@@ -74,10 +75,12 @@ export function BounceSuppressionCard() {
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="font-mono text-[11px] text-ink-muted tnum">{formatDateTime(b.last_bounced_at || b.created_at)}</span>
-                    <DeleteIconButton
-                      title={t('common.delete')}
+                    <IconButton
+                      label={t('common.delete')}
                       onClick={() => askConfirm({ title: t('common.confirmDeleteTitle'), description: t('settings.sec.bouncesRemoveConfirm', { email: b.email }), confirmLabel: t('common.delete'), danger: true }, () => removeMutation.mutate(b.email))}
-                    />
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-danger" />
+                    </IconButton>
                   </div>
                 </div>
               ))}

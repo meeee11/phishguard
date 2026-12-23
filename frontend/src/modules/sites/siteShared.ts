@@ -8,18 +8,13 @@ import { deleteSite, getSiteDeletionImpact, updateSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import type { ConfirmOptions } from '@/design-system';
 import { useT, type I18nContextValue, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
 import { safeHttpUrl } from '@/lib/format';
-import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
+import { runConfirmedDelete } from '@/lib/useConfirmAction';
 
 export type SiteT = I18nContextValue['t'];
 export type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
 
 export const toastErr = (err: unknown) => { toast.error(getErrorMessage(err)); };
-
-export function copyWithToast(text: string, t: SiteT, okKey: TranslationKey = 'common.copied') {
-  void copyToClipboard(text).then(ok => (ok ? toast.success(t(okKey)) : toast.error(t('common.copyFailed'))));
-}
 
 export function formatSiteAddr(site: SiteService, withScheme = false): string {
   if (withScheme) {
@@ -50,29 +45,13 @@ export function confirmStartSite(site: SiteService, confirm: ConfirmFn, t: SiteT
   });
 }
 
-export async function confirmAndDelete(opts: {
-  confirm: ConfirmFn; qc: QueryClient; t: SiteT; title?: string; description: string;
-  queryKey: readonly unknown[]; run: () => Promise<unknown>; onDeleted?: () => void;
-}) {
-  const ok = await opts.confirm({ title: opts.title ?? opts.t('common.confirmDeleteTitle'), description: opts.description, confirmLabel: opts.t('common.delete'), danger: true });
-  if (!ok) return;
-  try {
-    await opts.run();
-    toast.success(opts.t('common.deleted'));
-    void opts.qc.invalidateQueries({ queryKey: opts.queryKey });
-    opts.onDeleted?.();
-  } catch (err) {
-    toastErr(err);
-  }
-}
-
 export async function confirmAndDeleteSite(site: SiteService, confirm: ConfirmFn, qc: QueryClient, t: SiteT, onDeleted?: () => void) {
   let description = t('sites.deleteConfirm', { name: site.name });
   try {
     const imp = await getSiteDeletionImpact(site.id);
     description = t('sites.deleteImpact', { logs: imp.visit_logs, assets: imp.assets, campaigns: imp.campaigns_bound });
   } catch { /* fallback */ }
-  await confirmAndDelete({ confirm, qc, t, description, queryKey: queryKeys.sites.all, run: () => deleteSite(site.id), onDeleted });
+  await runConfirmedDelete(confirm, qc, t, { description, invalidate: [queryKeys.sites.all], run: () => deleteSite(site.id), onDeleted });
 }
 
 export const formatClientIp = (ip?: string, xff?: string) => ({
@@ -91,11 +70,6 @@ export function useScenarioOptions(enabled = true, withDesc = true) {
     () => (q.data?.data ?? []).map(sc => ({ value: sc.id, label: sc.name, ...(withDesc ? { description: sc.description || undefined } : {}) })),
     [q.data, withDesc],
   );
-}
-
-export function useUnsavedSiteGuard(dirty: boolean) {
-  const { t } = useT();
-  useUnsavedChangesGuard({ dirty, blockSearchChange: true, title: t('common.unsavedCloseTitle'), description: t('common.unsavedCloseDesc'), confirmLabel: t('common.discardChanges') });
 }
 
 export function useSiteConfigMutation(

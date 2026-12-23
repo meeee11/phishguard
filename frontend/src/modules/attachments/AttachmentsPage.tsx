@@ -18,12 +18,13 @@ import {
   SearchInput, SelectionBar, StatCard, useConfirm, type BadgeTone,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
+import { isPdfAttachment } from './attachmentUtils';
 
 const AttachmentPreviewModal = lazy(() => import('./AttachmentPreviewModal').then(m => ({ default: m.AttachmentPreviewModal })));
 
@@ -44,8 +45,6 @@ const CAP_STRIP: ReadonlyArray<[typeof FileText, string, TranslationKey, Transla
 ];
 
 const isImageMime = (mime?: string) => Boolean(mime?.toLowerCase().startsWith('image/'));
-const isPdfAttachment = (a: Attachment) =>
-  (a.content_type ?? '').toLowerCase().includes('pdf') || a.name.toLowerCase().endsWith('.pdf');
 const isPreviewableItem = (a: Attachment) => isImageMime(a.content_type) || isPdfAttachment(a);
 
 const fileExt = (name: string) => (name.includes('.') ? (name.split('.').pop()?.trim() ?? '') : '');
@@ -183,7 +182,7 @@ export function AttachmentsPage() {
                     <button
                       type="button"
                       title={a.sha256}
-                      onClick={() => void copyToClipboard(a.sha256).then(ok => (ok ? toast.success(t('common.copied')) : toast.error(t('common.copyFailed'))))}
+                      onClick={() => void copyWithToast(a.sha256, t('common.copied'), t('common.copyFailed'))}
                       className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted transition-colors hover:text-brand-ink"
                     >
                       <span>SHA-256: {a.sha256.slice(0, 12)}…</span>

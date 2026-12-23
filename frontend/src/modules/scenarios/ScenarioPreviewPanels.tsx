@@ -9,19 +9,11 @@ import { queryKeys } from '@/api/queryKeys';
 import { ActionMenu, Badge, Button, Checkbox, Skeleton } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { formatDateTime } from '@/lib/format';
+import { formatShortDate } from '@/lib/format';
 import { composeKitScenarioPagePreview } from '@/modules/kits/kitMeta';
 import { ScaledPreviewCanvas } from '@/modules/templates/ScaledPreviewCanvas';
 import { TemplatePreviewFrame } from '@/modules/templates/TemplatePreviewFrame';
 import { STATUS_KEY, labelOf, statusTone } from './scenarioFlowUtils';
-
-function shortDate(ts?: number | string | null): string {
-  const full = formatDateTime(ts);
-  if (full.length >= 10 && (full[4] === '/' || full[4] === '-') && (full[7] === '/' || full[7] === '-')) {
-    return `${full.slice(5, 7)}.${full.slice(8, 10)}`;
-  }
-  return full;
-}
 
 function pickEntryPage(pages: ScenarioPage[], entryPageId?: string): ScenarioPage | null {
   if (pages.length === 0) return null;
@@ -87,7 +79,7 @@ export function ScenarioSidePreview({
   }, [activePage, detail?.scenario.theme_css, detail?.scenario.layout_html, scenario.theme_css, scenario.layout_html]);
 
   const cfg = scenario.config;
-  const hasSnap = cfg?.publish_mode === 'snapshot' && (cfg.published_version ?? 0) > 0;
+  const pubVer = cfg?.published_version ?? 0;
 
   return (
     <aside
@@ -101,7 +93,7 @@ export function ScenarioSidePreview({
             <span className="truncate text-sm font-semibold text-ink">
               {t('scenarios.livePreviewActive', { name: scenario.name })}
             </span>
-            {hasSnap && <Badge size="sm" tone="info">v{cfg.published_version}</Badge>}
+            {pubVer > 0 && <Badge size="sm" tone="info">v{pubVer}</Badge>}
           </div>
           <div className="mt-0.5 flex items-center gap-2 text-xs text-ink-muted">
             <span className="truncate">
@@ -275,7 +267,7 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
   }, [entryPage, detailQuery.data?.scenario.theme_css, detailQuery.data?.scenario.layout_html, item.theme_css, item.layout_html]);
 
   const cfg = item.config;
-  const hasSnap = cfg?.publish_mode === 'snapshot' && (cfg.published_version ?? 0) > 0;
+  const pubVer = cfg?.published_version ?? 0;
 
   return (
     <article
@@ -313,9 +305,9 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
           <Badge size="sm" tone={statusTone(item.status)} dot className="bg-surface/92 shadow-xs backdrop-blur-xs">
             {labelOf(t, STATUS_KEY, item.status)}
           </Badge>
-          {hasSnap && (
+          {pubVer > 0 && (
             <Badge size="sm" tone="info" className="bg-surface/92 shadow-xs backdrop-blur-xs">
-              v{cfg.published_version}
+              v{pubVer}
             </Badge>
           )}
         </div>
@@ -373,7 +365,7 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
             {item.description || '—'}
           </span>
           <span className="shrink-0 font-mono text-[11px] whitespace-nowrap tnum">
-            {t('scenarios.updatedShort', { date: shortDate(item.updated_at) })}
+            {t('scenarios.updatedShort', { date: formatShortDate(item.updated_at) })}
           </span>
         </div>
       </div>

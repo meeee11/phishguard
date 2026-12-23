@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"fishtool/internal/redact"
 )
 
 func callJSON(ctx context.Context, call InternalCaller, method, path string, q url.Values, body any, expectedRoute string) (any, int, string) {
@@ -303,36 +305,8 @@ func runCampaignSummary(ctx context.Context, call InternalCaller, args Args) cal
 	return callText(string(b), false, out)
 }
 
-var benignCodeKeys = map[string]bool{
-	"country_code": true, "area_code": true, "zip_code": true, "postal_code": true,
-	"org_code": true, "dept_code": true, "department_code": true, "employee_code": true,
-	"staff_code": true, "user_code": true, "company_code": true, "region_code": true,
-}
-
 func isSensitiveFieldName(key string) bool {
-	k := strings.ToLower(strings.TrimSpace(key))
-	if k == "" || benignCodeKeys[k] {
-		return false
-	}
-	for _, sub := range []string{
-		"password", "passwd", "pwd", "passcode", "secret", "token",
-		"otp", "totp", "mfa", "cvv", "cvc", "credential",
-		"private_key", "api_key", "access_key", "auth_code", "verify_code", "sms_code",
-		"密码", "口令", "验证码", "密钥",
-	} {
-		if strings.Contains(k, sub) {
-			return true
-		}
-	}
-	if k == "pass" || k == "pin" || k == "code" || k == "auth" || k == "key" {
-		return true
-	}
-	for _, suffix := range []string{"_pass", "_pin", "_code", "_secret", "_key"} {
-		if strings.HasSuffix(k, suffix) {
-			return true
-		}
-	}
-	return false
+	return redact.IsSensitiveField(key)
 }
 
 func maskFieldValue(raw any) any {
@@ -465,7 +439,6 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 	if !ok || len(rawPeople) == 0 {
 		return callText("bad arguments: people must be a non-empty array of person objects", true, nil)
 	}
-	// Normalize convenience aliases (e.g. "name" -> "display_name") before delegating to /api/persons/import.
 	people := make([]any, 0, len(rawPeople))
 	for _, item := range rawPeople {
 		switch v := item.(type) {
@@ -473,18 +446,6 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 			if email := strings.TrimSpace(v); email != "" {
 				people = append(people, map[string]any{"email": email})
 			}
-		case map[string]any:
-			cp := make(map[string]any, len(v))
-			for k, val := range v {
-				cp[k] = val
-			}
-			if _, hasDN := cp["display_name"]; !hasDN {
-				if name, ok := cp["name"].(string); ok && strings.TrimSpace(name) != "" {
-					cp["display_name"] = strings.TrimSpace(name)
-					delete(cp, "name")
-				}
-			}
-			people = append(people, cp)
 		default:
 			people = append(people, item)
 		}
@@ -530,7 +491,6 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 	out := map[string]any{
 		"roster_id":         impMap["roster_id"],
 		"roster_version_id": versionID,
-		"version_id":        versionID,
 		"version_no":        impMap["version_no"],
 		"created":           impMap["created"],
 		"updated":           impMap["updated"],

@@ -16,7 +16,6 @@ import (
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
-	"fishtool/internal/doctime"
 	"fishtool/internal/logutil"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
@@ -106,12 +105,6 @@ func smtpAuditSnap(a store.SMTPAccount) map[string]any {
 	}
 }
 
-func setOpt[T any](dst, src *T) {
-	if src != nil {
-		*dst = *src
-	}
-}
-
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		existing, err := h.store.GetSMTPAccount(r.Context(), r.PathValue("id"))
@@ -122,51 +115,12 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		crud.MustValid(req.Validate(r.Context()))
 		before := existing
-		setOpt(&existing.Name, req.Name)
-		setOpt(&existing.Host, req.Host)
-		setOpt(&existing.Port, req.Port)
-		setOpt(&existing.Username, req.Username)
+		req.ApplyTo(&existing)
 		if req.Password != nil {
 			h.mustEncryptInto(&existing.PasswordEncrypted, *req.Password, shared.LabelSMTPPassword, "encrypt failed")
 		}
-		setOpt(&existing.FromName, req.FromName)
-		if req.FromAddress != nil {
-			existing.FromAddress = mailer.BareEmailAddress(*req.FromAddress)
-		}
-		setOpt(&existing.TLSMode, req.TLSMode)
-		setOpt(&existing.Mode, req.Mode)
-		setOpt(&existing.EHLOName, req.EHLOName)
-		setOpt(&existing.Status, req.Status)
-		setOpt(&existing.DKIMEnabled, req.DKIMEnabled)
-		if req.DKIMDomain != nil {
-			existing.DKIMDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*req.DKIMDomain), "."))
-		}
-		if req.DKIMSelector != nil {
-			existing.DKIMSelector = strings.TrimSpace(*req.DKIMSelector)
-		}
-		if req.ClearDKIMKey {
-			existing.DKIMPrivateKeyEnc = ""
-		}
 		if req.DKIMPrivateKey != nil {
 			h.mustEncryptInto(&existing.DKIMPrivateKeyEnc, strings.TrimSpace(*req.DKIMPrivateKey), shared.LabelSMTPDKIMKey, "encrypt dkim key failed")
-		}
-		if req.CustomHeaders != nil {
-			existing.CustomHeaders = mailer.NormalizeCustomHeaders(*req.CustomHeaders)
-		}
-		if req.WarmupEnabled != nil {
-			was := existing.WarmupEnabled
-			existing.WarmupEnabled = *req.WarmupEnabled
-			if existing.WarmupEnabled && (!was || !existing.WarmupStartedAt.Valid()) {
-				existing.WarmupStartedAt = doctime.Now()
-			}
-		}
-		setOpt(&existing.WarmupStartCap, req.WarmupStartCap)
-		setOpt(&existing.WarmupDailyStep, req.WarmupDailyStep)
-		setOpt(&existing.MinIntervalSec, req.MinIntervalSec)
-		setOpt(&existing.DailyCap, req.DailyCap)
-		setOpt(&existing.HourlyCap, req.HourlyCap)
-		if req.ResetWarmup && existing.WarmupEnabled {
-			existing.WarmupStartedAt = doctime.Now()
 		}
 		if existing.WarmupEnabled {
 			if existing.WarmupStartCap < 1 || existing.WarmupStartCap > 1000000 {
@@ -228,21 +182,30 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) deleteOne(ctx context.Context, id string) error {
+	err := h.store.DeleteSMTPAccount(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return apperr.NewNotFoundKey(msg.M("smtp.not_found", nil))
+	case errors.Is(err, store.ErrSMTPAccountInUse):
+		count, _ := h.store.CountCampaignsUsingSMTPAccount(ctx, id)
+		return apperr.NewConflictKey(msg.M(contract.SMTPInUseCampaigns, msg.Params{"count": count}))
+	case errors.Is(err, store.ErrSmtpPoolInUse):
+		return apperr.NewConflictKey(msg.M("smtp.pool_member_in_use", nil))
+	default:
+		return err
+	}
+}
+
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		if err := h.store.DeleteSMTPAccount(r.Context(), id); err != nil {
-			switch {
-			case errors.Is(err, store.ErrNotFound):
-				crud.Fail(apperr.NewNotFoundKey(msg.M("smtp.not_found", nil)))
-			case errors.Is(err, store.ErrSMTPAccountInUse):
-				count, _ := h.store.CountCampaignsUsingSMTPAccount(r.Context(), id)
-				crud.Fail(apperr.NewConflictKey(msg.M(contract.SMTPInUseCampaigns, msg.Params{"count": count})))
-			case errors.Is(err, store.ErrSmtpPoolInUse):
-				crud.Fail(apperr.NewConflictKey(msg.M("smtp.pool_member_in_use", nil)))
-			default:
-				crud.CheckInt(err, "delete failed")
+		if err := h.deleteOne(r.Context(), id); err != nil {
+			var ae *apperr.AppError
+			if errors.As(err, &ae) {
+				crud.Fail(ae)
 			}
+			crud.CheckInt(err, "delete failed")
 		}
 		crud.Audit(h.audit, r, "smtp_account_deleted", "smtp_account", id, "{}")
 		w.WriteHeader(http.StatusNoContent)
@@ -250,27 +213,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
-	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		err := h.store.DeleteSMTPAccount(ctx, id)
-		switch {
-		case errors.Is(err, store.ErrSMTPAccountInUse):
-			count, _ := h.store.CountCampaignsUsingSMTPAccount(ctx, id)
-			return apperr.NewConflictKey(msg.M(contract.SMTPInUseCampaigns, msg.Params{"count": count}))
-		case errors.Is(err, store.ErrSmtpPoolInUse):
-			return apperr.NewConflictKey(msg.M("smtp.pool_member_in_use", nil))
-		default:
-			return err
-		}
-	}, h.audit, "smtp_accounts_batch_deleted", "smtp_account")
+	crud.BatchIDs(w, r, shared.MaxBatchSize, h.deleteOne, h.audit, "smtp_accounts_batch_deleted", "smtp_account")
 }
 
 func (h *Handler) HandleAccountsStats(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
-			stats, err := h.store.GetSMTPStats(r.Context(), time.Now().Format("2006-01"))
-			crud.CheckInt(err, "stats failed")
-			response.WriteJSON(w, http.StatusOK, stats)
-		},
+	crud.Serve(w, r, func() {
+		stats, err := h.store.GetSMTPStats(r.Context(), time.Now().Format("2006-01"))
+		crud.CheckInt(err, "stats failed")
+		response.WriteJSON(w, http.StatusOK, stats)
 	})
 }
 
@@ -303,43 +253,62 @@ type testResult struct {
 	TLSVersion string `json:"tls_version,omitempty"`
 }
 
+func (h *Handler) testSingleAccount(ctx, i18nCtx context.Context, acct store.SMTPAccount, req dto.TestSMTPConnectionRequest, purposeKey string) (testResult, error) {
+	started := time.Now()
+	if req.ValidateOnly {
+		if acct.Mode == "direct_mx" {
+			return testResult{
+				Success: false, Mode: "validate_only", DurationMs: time.Since(started).Milliseconds(),
+				Message: i18n.RenderCtx(i18nCtx, msg.M("smtp.test_validate_direct_mx", nil)),
+			}, apperr.NewValidationKey(msg.M("smtp.test_validate_direct_mx", nil))
+		}
+		password, err := h.secret.Decrypt(acct.PasswordEncrypted, shared.LabelSMTPPassword)
+		if err != nil {
+			return testResult{Success: false, Mode: "validate_only", DurationMs: time.Since(started).Milliseconds(), Message: err.Error()}, apperr.NewInternal("decrypt failed", err)
+		}
+		probe, probeErr := mailer.ProbeSMTPContext(ctx, acct.Host, acct.Port, acct.Username, password, acct.TLSMode, acct.EHLOName)
+		h.recordTestOutcome(ctx, acct.ID, probeErr == nil)
+		res := testResult{Success: probeErr == nil, Mode: "validate_only", DurationMs: probe.DurationMs, TLSActive: probe.TLSActive, TLSVersion: probe.TLSVersion}
+		if probeErr != nil {
+			res.Message = i18n.RenderCtx(i18nCtx, msg.M("smtp.test_failed", msg.Params{"error": probeErr.Error()}))
+		} else {
+			res.Message = i18n.RenderCtx(i18nCtx, msg.M("smtp.test_validated", msg.Params{"ms": probe.DurationMs}))
+		}
+		return res, nil
+	}
+	sendErr, internal := h.probeAccountDetailed(ctx, acct, req.TestEmail, i18n.T(i18nCtx, purposeKey))
+	if internal != nil {
+		return testResult{Success: false, Mode: "send", DurationMs: time.Since(started).Milliseconds(), Message: i18n.RenderCtx(i18nCtx, msg.M("smtp.test_failed", msg.Params{"error": internal.Error()}))}, internal
+	}
+	h.recordTestOutcome(ctx, acct.ID, sendErr == nil)
+	res := testResult{Success: sendErr == nil, Mode: "send", DurationMs: time.Since(started).Milliseconds()}
+	if sendErr != nil {
+		res.Message = i18n.RenderCtx(i18nCtx, msg.M("smtp.test_failed", msg.Params{"error": sendErr.Error()}))
+	} else {
+		res.Message = i18n.RenderCtx(i18nCtx, msg.M("smtp.test_sent", msg.Params{"email": req.TestEmail}))
+	}
+	return res, nil
+}
+
 func (h *Handler) TestConnection(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
 		req := crud.MustDecodeValid[dto.TestSMTPConnectionRequest](r)
 		acct, err := h.store.GetSMTPAccount(r.Context(), id)
 		acct = crud.Lookup("smtp.not_found", "smtp.query_failed", acct, err)
-		if req.ValidateOnly {
-			crud.ReqVal(acct.Mode != "direct_mx", "smtp.test_validate_direct_mx")
-			password, err := h.secret.Decrypt(acct.PasswordEncrypted, shared.LabelSMTPPassword)
-			crud.CheckInt(err, "decrypt failed")
-			probe, probeErr := mailer.ProbeSMTPContext(r.Context(), acct.Host, acct.Port, acct.Username, password, acct.TLSMode, acct.EHLOName)
-			h.recordTestOutcome(r.Context(), id, probeErr == nil)
-			res := testResult{Success: probeErr == nil, Mode: "validate_only", DurationMs: probe.DurationMs, TLSActive: probe.TLSActive, TLSVersion: probe.TLSVersion}
-			if probeErr != nil {
-				res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_failed", msg.Params{"error": probeErr.Error()}))
-			} else {
-				meta, _ := json.Marshal(map[string]any{"validate_only": true, "duration_ms": probe.DurationMs})
-				crud.Audit(h.audit, r, "smtp_test_validate", "smtp_account", id, string(meta))
-				res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_validated", msg.Params{"ms": probe.DurationMs}))
-			}
-			response.WriteJSON(w, http.StatusOK, res)
-			return
-		}
-		if shared.MCPDisallowSending(r.Context()) {
+		if !req.ValidateOnly && shared.MCPDisallowSending(r.Context()) {
 			crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot send SMTP test email"))
 		}
-		started := time.Now()
-		sendErr, internal := h.probeAccountDetailed(r.Context(), acct, req.TestEmail, i18n.T(r.Context(), "smtp.probe_purpose_account"))
-		crud.Check(internal)
-		h.recordTestOutcome(r.Context(), id, sendErr == nil)
-		res := testResult{Success: sendErr == nil, Mode: "send", DurationMs: time.Since(started).Milliseconds()}
-		if sendErr != nil {
-			res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_failed", msg.Params{"error": sendErr.Error()}))
-		} else {
-			meta, _ := json.Marshal(map[string]string{"test_email": req.TestEmail})
-			crud.Audit(h.audit, r, "smtp_test_send", "smtp_account", id, string(meta))
-			res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_sent", msg.Params{"email": req.TestEmail}))
+		res, fatal := h.testSingleAccount(r.Context(), r.Context(), acct, req, "smtp.probe_purpose_account")
+		crud.Check(fatal)
+		if res.Success {
+			if req.ValidateOnly {
+				meta, _ := json.Marshal(map[string]any{"validate_only": true, "duration_ms": res.DurationMs})
+				crud.Audit(h.audit, r, "smtp_test_validate", "smtp_account", id, string(meta))
+			} else {
+				meta, _ := json.Marshal(map[string]string{"test_email": req.TestEmail})
+				crud.Audit(h.audit, r, "smtp_test_send", "smtp_account", id, string(meta))
+			}
 		}
 		response.WriteJSON(w, http.StatusOK, res)
 	})
@@ -591,43 +560,14 @@ func (h *Handler) TestPool(w http.ResponseWriter, r *http.Request) {
 					results[i] = dto.SMTPPoolTestMemberResult{SMTPAccountID: accountID, Message: aerr.Error(), LatencyMs: time.Since(started).Milliseconds()}
 					return
 				}
-				if req.ValidateOnly {
-					if account.Mode == "direct_mx" {
-						results[i] = dto.SMTPPoolTestMemberResult{
-							SMTPAccountID: account.ID, Name: account.Name, Success: false,
-							Message:   i18n.RenderCtx(r.Context(), msg.M("smtp.test_validate_direct_mx", nil)),
-							LatencyMs: time.Since(started).Milliseconds(),
-						}
-						return
-					}
-					password, derr := h.secret.Decrypt(account.PasswordEncrypted, shared.LabelSMTPPassword)
-					if derr != nil {
-						results[i] = dto.SMTPPoolTestMemberResult{SMTPAccountID: account.ID, Name: account.Name, Message: derr.Error(), LatencyMs: time.Since(started).Milliseconds()}
-						return
-					}
-					probe, probeErr := mailer.ProbeSMTPContext(ctx, account.Host, account.Port, account.Username, password, account.TLSMode, account.EHLOName)
-					h.recordTestOutcome(ctx, account.ID, probeErr == nil)
-					res := dto.SMTPPoolTestMemberResult{SMTPAccountID: account.ID, Name: account.Name, Success: probeErr == nil, LatencyMs: probe.DurationMs}
-					if probeErr != nil {
-						res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_failed", msg.Params{"error": probeErr.Error()}))
-					} else {
-						res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_validated", msg.Params{"ms": probe.DurationMs}))
-					}
-					results[i] = res
-					return
+				res, fatal := h.testSingleAccount(ctx, r.Context(), account, req, "smtp.probe_purpose_pool")
+				if fatal != nil && !req.ValidateOnly {
+					h.recordTestOutcome(ctx, account.ID, false)
 				}
-				sendErr, internal := h.probeAccountDetailed(ctx, account, req.TestEmail, i18n.T(r.Context(), "smtp.probe_purpose_pool"))
-				if internal != nil {
-					sendErr = internal
+				results[i] = dto.SMTPPoolTestMemberResult{
+					SMTPAccountID: account.ID, Name: account.Name, Success: res.Success,
+					Message: res.Message, LatencyMs: res.DurationMs,
 				}
-				h.recordTestOutcome(ctx, account.ID, sendErr == nil)
-				res := dto.SMTPPoolTestMemberResult{SMTPAccountID: account.ID, Name: account.Name, Success: sendErr == nil, LatencyMs: time.Since(started).Milliseconds()}
-				if sendErr != nil {
-					res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_failed", msg.Params{"error": sendErr.Error()}))
-				} else {
-					res.Message = i18n.RenderCtx(r.Context(), msg.M("smtp.test_sent", msg.Params{"email": req.TestEmail}))
-				}
-				results[i] = res
 			}(idx, member.SMTPAccountID)
 		}
 		wg.Wait()

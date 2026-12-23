@@ -504,17 +504,7 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 		unitIDs = []string{unitID}
 	}
 
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("org unit risk trend check archive: %w", err)
-	}
-
 	const trendEventTypesSQL = `('email_opened','link_clicked','qr_scanned','form_submitted')`
-	evFrom := `campaign_events WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL
-	if hasArchive {
-		evFrom = `(SELECT target_id, event_type FROM campaign_events WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL +
-			` UNION ALL SELECT target_id, event_type FROM campaign_events_archive WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL + `)`
-	}
 	query := `
 		WITH matched_targets AS (SELECT id, campaign_id, send_status FROM campaign_targets WHERE status = 'active' AND org_unit_id IN (` + placeholders(len(unitIDs)) + `)),
 		ev_agg AS (
@@ -522,7 +512,9 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 				MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
 				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END) AS clicked,
 				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-			FROM ` + evFrom + ` GROUP BY target_id
+			FROM campaign_events
+			WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL + `
+			GROUP BY target_id
 		)
 		SELECT c.id, c.name, c.created_at, COUNT(*) AS targets,
 			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),

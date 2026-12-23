@@ -101,8 +101,7 @@ func (s *Store) checkListenerPortFree(ctx context.Context, port int, excludeID s
 		{`SELECT COUNT(*) FROM site_services WHERE serving_mode = 'port' AND port = ?`, "check listener port against sites", "a site service", []any{port}},
 	}
 	vhostHTTP, vhostTLS := 80, 443
-	var rawVhost string
-	if err := s.executor(ctx).QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = 'site_vhost_ports'`).Scan(&rawVhost); err == nil {
+	if rawVhost, found, err := s.GetSystemSetting(ctx, "site_vhost_ports"); err == nil && found && rawVhost != "" {
 		var vp struct {
 			HTTPPort int `json:"http_port"`
 			TLSPort  int `json:"tls_port"`

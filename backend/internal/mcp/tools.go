@@ -68,7 +68,7 @@ type (
 		TriggerConfig  dto.JSONText `json:"trigger_config" mcp:"optional;json=object;desc=Trigger configuration (object or JSON string)"`
 		ConditionsJSON dto.JSONText `json:"conditions_json" mcp:"optional;json=object;desc=Conditional expression (object or JSON string); empty = unconditional"`
 		Priority       int          `json:"priority" mcp:"optional;desc=Higher number runs first (e.g. 20 before 10)"`
-		ActionType     string       `json:"action_type" mcp:"enum=navigate|redirect|landing|alert|feedback|webhook|end_flow|pipeline;desc=Action performed when triggered"`
+		ActionType     string       `json:"action_type" mcp:"enum=navigate|redirect|landing|feedback|webhook|end_flow|pipeline;desc=Action performed when triggered"`
 		ActionConfig   dto.JSONText `json:"action_config" mcp:"optional;json=object;desc=Action configuration (object or JSON string), e.g. {\"path\":\"/step-2\"} or {\"steps\":[...]}"`
 	}
 	scenarioTransitionPatchBody struct {
@@ -76,7 +76,7 @@ type (
 		TriggerConfig  *dto.JSONText `json:"trigger_config,omitempty" mcp:"json=object;desc=Trigger configuration (object or JSON string)"`
 		ConditionsJSON *dto.JSONText `json:"conditions_json,omitempty" mcp:"json=object;desc=Conditional expression (object or JSON string)"`
 		Priority       *int          `json:"priority,omitempty" mcp:"desc=Higher number runs first"`
-		ActionType     *string       `json:"action_type,omitempty" mcp:"enum=navigate|redirect|landing|alert|feedback|webhook|end_flow|pipeline"`
+		ActionType     *string       `json:"action_type,omitempty" mcp:"enum=navigate|redirect|landing|feedback|webhook|end_flow|pipeline"`
 		ActionConfig   *dto.JSONText `json:"action_config,omitempty" mcp:"json=object;desc=Action configuration (object or JSON string)"`
 	}
 	scenarioImportConfigBody struct {
@@ -304,7 +304,7 @@ func registerTools() []Tool {
 		epD("scenarios_delete", "DELETE /api/scenarios/{scenario_id}", "Delete a scenario (refused while sites/campaigns use it)."),
 		ep("scenarios_duplicate", "POST /api/scenarios/{scenario_id}/duplicate", "Duplicate a scenario."),
 		ep("scenarios_export", "GET /api/scenarios/{scenario_id}/export", "Export a scenario as portable JSON (feed it to scenarios_import to copy across instances)."),
-		epBodyAlias[scenarioImportBody]("scenarios_import", "POST /api/scenarios/import", "Atomically import a complete scenario document (format_version, name, entry_page_path, pages[] with nested transitions[]).", "Scenario document matching scenarios_export.", fBodyReq, "scenario"),
+		epBody[scenarioImportBody]("scenarios_import", "POST /api/scenarios/import", "Atomically import a complete scenario document (format_version, name, entry_page_path, pages[] with nested transitions[]).", "Scenario document matching scenarios_export.", fBodyReq),
 		epBody[sandboxRenderBody]("scenarios_sandbox_render", "POST /api/scenarios/{scenario_id}/sandbox/render", "Dry-run render a scenario page and simulate triggers/transitions/pipelines in an isolated sandbox without writing telemetry.", "Optional page selector, session state, trigger_type, and form_data.", fReadSafe),
 		ep("scenarios_validate", "GET /api/scenarios/{scenario_id}/validate", "Validate a scenario's graph (dangling transitions, missing entry/completion targets, trigger rules). Errors must be fixed before a site serves it."),
 		ep("scenarios_flow_graph", "GET /api/scenarios/{scenario_id}/flow-graph", "The scenario's graph (nodes/edges) for visualization or analysis."),
@@ -336,7 +336,7 @@ func registerTools() []Tool {
 		ep("kits_clone", "POST /api/kits/{kit_id}/clone", "Clone any built-in or custom kit into a new editable custom kit.", ps("name", "Optional name for the cloned custom kit."), ps("locale", "Locale when cloning a built-in kit (zh-CN|en-US).")),
 		ep("kits_instantiate", "POST /api/kits/{kit_id}/instantiate", "Atomically instantiate a kit into working email_template and/or scenario records ready for drills.", pb("create_email", "Whether to create an email template (defaults to kit.has_email)."), pb("create_scenario", "Whether to create a scenario (defaults to kit.has_scenario)."), pKeep("name_prefix", "Optional name prefix for created assets."), pKeep("email_name", "Optional explicit email template name."), pKeep("scenario_name", "Optional explicit scenario name."), pKeep("accent_color", "Optional hex accent color (#RRGGBB)."), pKeep("locale", "Locale when instantiating a built-in kit (zh-CN|en-US).")),
 		ep("kits_export", "GET /api/kits/{kit_id}/export", "Export any built-in or custom kit as a portable JSON document.", ps("locale", "Locale when exporting a built-in kit.")),
-		epBodyAlias[dto.DrillKitExportDocument]("kits_import", "POST /api/kits/import", "Import a portable kit JSON document as a new custom Template Hub item.", "Portable kit document matching kits_export.", fBodyReq, "kit"),
+		epBody[dto.DrillKitExportDocument]("kits_import", "POST /api/kits/import", "Import a portable kit JSON document as a new custom Template Hub item.", "Portable kit document matching kits_export.", fBodyReq),
 	)
 	// Attachments
 	add("attachments",
@@ -411,19 +411,19 @@ func registerTools() []Tool {
 		ep("mcp_tool_stats", "GET /api/mcp/stats", "Read aggregated MCP tool invocation counts (overall summary, per-tool call/success/error counts and avg latency, per-group and per-token totals).", ps("group", "Optional tool group filter."), ps("token_id", "Optional MCP token ID filter."), ps("q", "Optional search substring over tool name or group.")),
 		ep("settings_geoip_status", "GET /api/settings/geoip", "Read offline GeoIP database installation, download status, and configured intranet CIDR zones."),
 		ep("settings_geoip_lookup", "GET /api/settings/geoip/lookup", "Resolve an IP address using custom intranet CIDR zones and the installed offline GeoIP database.", rs("ip", "IPv4 or IPv6 address to look up.")),
-		epBodyAlias[geoipZonesSettingsBody]("settings_geoip_zones_set", "PUT /api/settings/geoip/zones", "Replace custom intranet/egress CIDR-to-location label mappings (longest-prefix match wins).", "Intranet CIDR zones configuration.", fBodyReq, "value"),
+		epBody[geoipZonesSettingsBody]("settings_geoip_zones_set", "PUT /api/settings/geoip/zones", "Replace custom intranet/egress CIDR-to-location label mappings (longest-prefix match wins).", "Intranet CIDR zones configuration.", fBodyReq),
 		ep("settings_llm_get", "GET /api/settings/llm", "Read the LLM private-endpoint policy (allow_private_endpoints; operator-only to change in System Settings)."),
 		ep("settings_connectivity_get", "GET /api/settings/connectivity", "Read the connectivity policy (allow_private_targets for internal/loopback probe and webhook targets; operator-only to change in System Settings)."),
 		ep("settings_notification_get", "GET /api/settings/notification", "Read notification behaviour (credential_alert_once)."),
-		epBodyAlias[notificationSettingsBody]("settings_notification_set", "PUT /api/settings/notification", "Replace notification behaviour settings.", "Notification settings.", fBodyReq, "value"),
+		epBody[notificationSettingsBody]("settings_notification_set", "PUT /api/settings/notification", "Replace notification behaviour settings.", "Notification settings.", fBodyReq),
 		ep("settings_webhooks_get", "GET /api/settings/webhooks", "Read multi-channel notification webhooks (feishu, wecom, dingtalk, custom webhook)."),
-		epBodyAlias[dto.UpdateNotificationWebhooksRequest]("settings_webhooks_set", "PUT /api/settings/webhooks", "Replace multi-channel notification webhooks. Read current config via settings_webhooks_get first; omit secret to keep existing stored secret.", "Multi-channel webhook settings.", fBodyReq, "value"),
+		epBody[dto.UpdateNotificationWebhooksRequest]("settings_webhooks_set", "PUT /api/settings/webhooks", "Replace multi-channel notification webhooks. Read current config via settings_webhooks_get first; omit secret to keep existing stored secret.", "Multi-channel webhook settings.", fBodyReq),
 		epBody[dto.WebhookTestRequest]("settings_webhooks_test", "POST /api/settings/webhooks/test", "Send a test notification through one configured (or unsaved) webhook channel (feishu, wecom, dingtalk, webhook).", "Channel and optional unsaved url/secret override.", fBodyReq),
-		ep("settings_retention_get", "GET /api/settings/retention", "Read data retention windows in days (audit_log_days, visit_log_days, event_archive_days, notification_days)."),
-		epBodyAlias[dto.RetentionPolicy]("settings_retention_set", "PUT /api/settings/retention", "Replace data retention windows in days.", "Retention policy settings.", fBodyReq, "value"),
+		ep("settings_retention_get", "GET /api/settings/retention", "Read data retention windows in days (audit_log_days, visit_log_days, notification_days)."),
+		epBody[dto.RetentionPolicy]("settings_retention_set", "PUT /api/settings/retention", "Replace data retention windows in days.", "Retention policy settings.", fBodyReq),
 		epD("settings_retention_run", "POST /api/settings/retention/run", "Execute the configured data retention purge immediately (deletes expired logs/notifications/sessions per policy)."),
 		ep("settings_ua_filters_get", "GET /api/settings/ua-filters", "Read visitor-side User-Agent filter rules."),
-		epBodyAlias[uaFiltersSettingsBody]("settings_ua_filters_set", "PUT /api/settings/ua-filters", "Replace visitor-side User-Agent filter rules (read current rules first).", "Full UA filter rule list.", fBodyReq, "value"),
+		epBody[uaFiltersSettingsBody]("settings_ua_filters_set", "PUT /api/settings/ua-filters", "Replace visitor-side User-Agent filter rules (read current rules first).", "Full UA filter rule list.", fBodyReq),
 		ep("settings_blocked_emails_get", "GET /api/settings/blocked-emails", "Read the email blocklist (silently drops submissions and callbacks from listed addresses; does not skip sends)."),
 		ep("settings_blocked_emails_add", "POST /api/settings/blocked-emails", "Add one email address to the submission/callback blocklist.", rs("email", "Email address to block."), ps("note", "Optional reason or note.")),
 		epFn("settings_blocked_emails_remove", "DELETE /api/settings/blocked-emails", "Remove one email address from the blocklist.", fConfirm,
@@ -434,7 +434,7 @@ func registerTools() []Tool {
 		ep("settings_bounces_add", "POST /api/settings/bounces", "Add an email address to the hard-bounce suppression list.", rs("email", "Email address to suppress."), ps("reason", "Optional suppression reason (defaults to manual suppression).")),
 		epD("settings_bounces_remove", "DELETE /api/settings/bounces", "Remove an email address from the bounce suppression list so future drills can send to it again.", rs("email", "Email address to unsuppress.")),
 		ep("settings_access_guard_get", "GET /api/settings/access-guard", "Read access-guard configuration, active rate-limit events, drop stats, and manual_bans list."),
-		epBodyAlias[guard.Config]("settings_access_guard_set", "PUT /api/settings/access-guard", "Replace the access-guard rate-limit configuration (read current config via settings_access_guard_get first).", "Access-guard configuration object.", fBodyReq, "value"),
+		epBody[guard.Config]("settings_access_guard_set", "PUT /api/settings/access-guard", "Replace the access-guard rate-limit configuration (read current config via settings_access_guard_get first).", "Access-guard configuration object.", fBodyReq),
 		ep("settings_access_guard_ban_add", "POST /api/settings/access-guard/bans", "Add a manual IP ban in access-guard (1 to 720 hours; default 24).", rs("ip", "IPv4 or IPv6 address to ban."), ps("note", "Optional reason."), pi("hours", "Ban duration in hours (1-720, default 24).")),
 		epFn("settings_access_guard_ban_remove", "DELETE /api/settings/access-guard/bans", "Remove a manual IP ban listed in settings_access_guard_get.manual_bans.", fConfirm,
 			func(a Args) (Request, error) {

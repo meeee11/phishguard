@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -13,7 +12,7 @@ import (
 	"time"
 
 	"fishtool/internal/api/dto"
-	"fishtool/internal/api/response"
+	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/doctime"
 	domaindashboard "fishtool/internal/domain/dashboard"
@@ -36,34 +35,8 @@ func (h *Handler) InvalidateCache() {
 		h.cache.InvalidateAll()
 	}
 }
-func (h *Handler) serveCached(w http.ResponseWriter, r *http.Request, key, encErr string, build func(context.Context) (any, error)) {
-	data, err := h.cache.GetOrCompute(key, "", func() ([]byte, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
-		defer cancel()
-		v, err := build(ctx)
-		if err != nil {
-			return nil, err
-		}
-		b, err := json.Marshal(v)
-		if err != nil {
-			return nil, apperr.NewInternal(encErr, err)
-		}
-		return b, nil
-	})
-	if err != nil {
-		response.WriteAppError(w, r, err)
-		return
-	}
-	response.WriteRawJSON(w, http.StatusOK, data)
-}
-func nonNil[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
-}
 func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
-	h.serveCached(w, r, "summary", "encode summary failed", func(ctx context.Context) (any, error) {
+	h.cache.ServeJSON(w, r, "summary", "", "encode summary failed", func(ctx context.Context) (any, error) {
 		var (
 			ov                              store.DashboardCampaignOverview
 			recentAll                       []store.Campaign
@@ -76,41 +49,24 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 			wg                              sync.WaitGroup
 		)
 		wg.Add(6)
-		go func() {
-			defer wg.Done()
-			if fast, ok := h.store.(interface {
-				ListRecentCampaigns(context.Context, int) ([]store.Campaign, error)
-			}); ok {
-				recentAll, recErr = fast.ListRecentCampaigns(ctx, 10)
-				return
-			}
-			recentAll, _, recErr = h.store.ListCampaigns(ctx, "", "", 1, 10)
-		}()
+		go func() { defer wg.Done(); recentAll, recErr = h.store.ListRecentCampaigns(ctx, 10) }()
 		go func() { defer wg.Done(); siteSum, sErr = h.store.GetSiteDashboardSummary(ctx) }()
 		go func() { defer wg.Done(); latest, lErr = h.store.GetLatestActiveCampaign(ctx) }()
 		go func() { defer wg.Done(); bench, bErr = h.store.GetWorkspaceFunnel(ctx) }()
 		go func() {
 			defer wg.Done()
-			if ls, ok := h.store.(interface {
-				ListLiveCampaigns(context.Context, int) ([]store.Campaign, error)
-			}); ok {
-				if rows, err := ls.ListLiveCampaigns(ctx, 3); err != nil {
-					logutil.Warnf("dashboard: list live campaigns: %v", err)
-				} else {
-					liveRaw = rows
-				}
+			if rows, err := h.store.ListLiveCampaigns(ctx, 3); err != nil {
+				logutil.Warnf("dashboard: list live campaigns: %v", err)
+			} else {
+				liveRaw = rows
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if rs, ok := h.store.(interface {
-				GetTopRiskOrgUnits(context.Context, int, int) ([]domaindashboard.RiskOrgUnit, error)
-			}); ok {
-				if rows, err := rs.GetTopRiskOrgUnits(ctx, 12, 3); err != nil {
-					logutil.Warnf("dashboard: top risk org units: %v", err)
-				} else {
-					topRisk = rows
-				}
+			if rows, err := h.store.GetTopRiskOrgUnits(ctx, 12, 3); err != nil {
+				logutil.Warnf("dashboard: top risk org units: %v", err)
+			} else {
+				topRisk = rows
 			}
 		}()
 		ov, ovErr = h.store.GetDashboardCampaignOverview(ctx)
@@ -155,14 +111,10 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 				liveIDs[i] = c.ID
 			}
 			var hitsByCampaign map[string][]domaindashboard.LiveHitEvent
-			if hs, ok := h.store.(interface {
-				ListRecentHitEvents(context.Context, []string, int) (map[string][]domaindashboard.LiveHitEvent, error)
-			}); ok {
-				if rows, herr := hs.ListRecentHitEvents(ctx, liveIDs, 3); herr != nil {
-					logutil.Warnf("dashboard: recent hit events: %v", herr)
-				} else {
-					hitsByCampaign = rows
-				}
+			if rows, herr := h.store.ListRecentHitEvents(ctx, liveIDs, 3); herr != nil {
+				logutil.Warnf("dashboard: recent hit events: %v", herr)
+			} else {
+				hitsByCampaign = rows
 			}
 			for _, c := range liveRaw {
 				hits := hitsByCampaign[c.ID]
@@ -214,60 +166,42 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 				string(store.StatusRunning): ov.RunningCount, string(store.StatusPaused): ov.PausedCount,
 				string(store.StatusCompleted): ov.CompletedCount, string(store.StatusCancelled): ov.CancelledCount,
 			},
-			RecentCampaigns: nonNil(recent), RunningSites: nonNil(siteSum.Running), RecentFunnels: rf,
+			RecentCampaigns: crud.NonNil(recent), RunningSites: crud.NonNil(siteSum.Running), RecentFunnels: rf,
 			RecentSites: recentSites, ActiveCampaign: active, ActiveFunnel: af, BenchmarkFunnel: bench,
-			LiveCampaigns: nonNil(liveCampaigns), TopRiskOrgUnits: nonNil(topRisk), RecentCampaignTrend: nonNil(trend),
+			LiveCampaigns: crud.NonNil(liveCampaigns), TopRiskOrgUnits: crud.NonNil(topRisk), RecentCampaignTrend: crud.NonNil(trend),
 		}, nil
 	})
 }
 func (h *Handler) loadFunnels(ctx context.Context, active *store.Campaign, recent []store.Campaign) (af store.CampaignFunnel, rf map[string]store.CampaignFunnel, err error) {
 	rf = make(map[string]store.CampaignFunnel, len(recent))
-	if bs, ok := h.store.(interface {
-		GetCampaignFunnels(context.Context, []string) (map[string]store.CampaignFunnel, error)
-	}); ok {
-		ids := make([]string, 0, len(recent)+1)
-		seen := make(map[string]struct{}, len(recent)+1)
-		if active != nil && active.ID != "" {
-			ids = append(ids, active.ID)
-			seen[active.ID] = struct{}{}
+	ids := make([]string, 0, len(recent)+1)
+	seen := make(map[string]struct{}, len(recent)+1)
+	if active != nil && active.ID != "" {
+		ids = append(ids, active.ID)
+		seen[active.ID] = struct{}{}
+	}
+	for _, c := range recent {
+		if _, dup := seen[c.ID]; !dup {
+			ids = append(ids, c.ID)
+			seen[c.ID] = struct{}{}
 		}
-		for _, c := range recent {
-			if _, dup := seen[c.ID]; !dup {
-				ids = append(ids, c.ID)
-				seen[c.ID] = struct{}{}
-			}
+	}
+	if len(ids) == 0 {
+		return af, rf, nil
+	}
+	batched, berr := h.store.GetCampaignFunnels(ctx, ids)
+	if berr != nil {
+		if active != nil {
+			return af, nil, apperr.NewInternal("campaign funnel failed", berr)
 		}
-		if len(ids) == 0 {
-			return af, rf, nil
-		}
-		if batched, berr := bs.GetCampaignFunnels(ctx, ids); berr != nil {
-			if active != nil {
-				return af, nil, apperr.NewInternal("campaign funnel failed", berr)
-			}
-			logutil.Warnf("dashboard: batch recent funnels: %v", berr)
-		} else {
-			if active != nil {
-				af = batched[active.ID]
-			}
-			for _, c := range recent {
-				rf[c.ID] = batched[c.ID]
-			}
-		}
+		logutil.Warnf("dashboard: batch recent funnels: %v", berr)
 		return af, rf, nil
 	}
 	if active != nil {
-		if af, err = h.store.GetCampaignFunnel(ctx, active.ID); err != nil {
-			return af, nil, apperr.NewInternal("campaign funnel failed", err)
-		}
+		af = batched[active.ID]
 	}
 	for _, c := range recent {
-		if active != nil && c.ID == active.ID {
-			rf[c.ID] = af
-		} else if f, ferr := h.store.GetCampaignFunnel(ctx, c.ID); ferr != nil {
-			logutil.Warnf("dashboard: recent funnel %s: %v", c.ID, ferr)
-		} else {
-			rf[c.ID] = f
-		}
+		rf[c.ID] = batched[c.ID]
 	}
 	return af, rf, nil
 }
@@ -287,7 +221,7 @@ func (h *Handler) TimeSeries(w http.ResponseWriter, r *http.Request) {
 	y, m, d := now.Date()
 	var buf [20]byte
 	key := string(strconv.AppendInt(append(strconv.AppendInt(append(buf[:0], "ts:"...), int64(days), 10), ':'), int64(y*10000+int(m)*100+d), 10))
-	h.serveCached(w, r, key, "encode trend failed", func(ctx context.Context) (any, error) {
+	h.cache.ServeJSON(w, r, key, "", "encode trend failed", func(ctx context.Context) (any, error) {
 		since := doctime.New(time.Date(y, m, d, 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(days - 1)))
 		counts, err := h.store.CountEventsByDay(ctx, since)
 		if err != nil {
@@ -307,28 +241,10 @@ func (h *Handler) TimeSeries(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (h *Handler) Readiness(w http.ResponseWriter, r *http.Request) {
-	h.serveCached(w, r, "readiness", "encode readiness failed", func(ctx context.Context) (any, error) {
-		var snap store.ReadinessSnapshot
-		if fast, ok := h.store.(interface {
-			GetReadinessSnapshot(context.Context) (store.ReadinessSnapshot, error)
-		}); ok {
-			var err error
-			if snap, err = fast.GetReadinessSnapshot(ctx); err != nil {
-				return nil, apperr.NewInternal("summary failed", err)
-			}
-		} else {
-			stats, e1 := h.store.GetOperationalStats(ctx)
-			_, pTotal, e2 := h.store.ListPersons(ctx, store.PersonFilter{}, 1, 1)
-			units, e3 := h.store.ListUnits(ctx)
-			if err := errors.Join(e1, e2, e3); err != nil {
-				return nil, apperr.NewInternal("summary failed", err)
-			}
-			e := stats.Entities
-			snap = store.ReadinessSnapshot{
-				Campaigns: e.Campaigns, HasOrgUnits: len(units) > 0, HasPersons: pTotal > 0,
-				HasSMTP: e.SMTPAccounts > 0, HasTemplates: e.EmailTemplates > 0, HasScenarios: e.Scenarios > 0,
-				HasSites: e.SiteServices > 0, HasRunningSite: e.RunningSites > 0,
-			}
+	h.cache.ServeJSON(w, r, "readiness", "", "encode readiness failed", func(ctx context.Context) (any, error) {
+		snap, err := h.store.GetReadinessSnapshot(ctx)
+		if err != nil {
+			return nil, apperr.NewInternal("summary failed", err)
 		}
 		type step struct {
 			Key  string `json:"key"`

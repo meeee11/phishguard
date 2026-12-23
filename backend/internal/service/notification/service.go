@@ -32,7 +32,6 @@ const (
 	ChannelWeCom            = "wecom"
 	ChannelDingTalk         = "dingtalk"
 	ChannelWebhook          = "webhook"
-	FeishuSettingKey        = "feishu_webhook"
 	WebhooksSettingKey      = "notification_webhooks"
 	webhookTimeout          = 5 * time.Second
 	shutdownDrainTimeout    = 5 * time.Second
@@ -54,18 +53,12 @@ type StoredWebhookChannel struct {
 	Enabled   bool   `json:"enabled"`
 	URL       string `json:"url"`
 	SecretEnc string `json:"secret_enc,omitempty"`
-	Secret    string `json:"secret,omitempty"`
 }
 type StoredNotificationWebhooks struct {
 	Feishu   StoredWebhookChannel `json:"feishu"`
 	WeCom    StoredWebhookChannel `json:"wecom"`
 	DingTalk StoredWebhookChannel `json:"dingtalk"`
 	Webhook  StoredWebhookChannel `json:"webhook"`
-}
-type StoredFeishuSetting struct {
-	URL       string `json:"url"`
-	SecretEnc string `json:"secret_enc,omitempty"`
-	Secret    string `json:"secret,omitempty"`
 }
 type Notifier interface {
 	Notify(ctx context.Context, in Input)
@@ -248,10 +241,10 @@ func (s *Service) Notify(ctx context.Context, in Input) {
 	}
 }
 
-func (s *Service) decryptSecret(channel, secretEnc, legacyPlain string) (string, bool) {
+func (s *Service) decryptSecret(channel, secretEnc string) (string, bool) {
 	enc := strings.TrimSpace(secretEnc)
 	if enc == "" {
-		return strings.TrimSpace(legacyPlain), true
+		return "", true
 	}
 	s.decryptMu.RLock()
 	fn := s.decryptFn
@@ -275,37 +268,27 @@ func (s *Service) activeWebhooksChecked(ctx context.Context) ([]webhookTarget, b
 		return nil, false
 	}
 	out := make([]webhookTarget, 0)
-	addTarget := func(ch, rawURL, secEnc, legacyPlain string) {
-		if u := strings.TrimSpace(rawURL); u != "" {
-			if sec, decOK := s.decryptSecret(ch, secEnc, legacyPlain); decOK {
-				out = append(out, webhookTarget{ch, u, sec})
-			}
-		}
+	if !ok {
+		return out, true
 	}
-	if ok {
-		var probe map[string]json.RawMessage
-		if json.Unmarshal([]byte(raw), &probe) == nil {
-			hasAny := false
-			for _, ch := range []string{ChannelFeishu, ChannelWeCom, ChannelDingTalk, ChannelWebhook} {
-				rawCh, exists := probe[ch]
-				if !exists {
-					continue
-				}
-				hasAny = true
-				var c StoredWebhookChannel
-				if json.Unmarshal(rawCh, &c) == nil && c.Enabled {
-					addTarget(ch, c.URL, c.SecretEnc, c.Secret)
-				}
-			}
-			if hasAny {
-				return out, true
-			}
-		}
+	var cfg StoredNotificationWebhooks
+	if json.Unmarshal([]byte(raw), &cfg) != nil {
+		return out, true
 	}
-	if raw, ok, err := s.store.GetSystemSetting(ctx, FeishuSettingKey); err == nil && ok {
-		var f StoredFeishuSetting
-		if json.Unmarshal([]byte(raw), &f) == nil {
-			addTarget(ChannelFeishu, f.URL, f.SecretEnc, f.Secret)
+	for _, it := range []struct {
+		name string
+		ch   StoredWebhookChannel
+	}{
+		{ChannelFeishu, cfg.Feishu}, {ChannelWeCom, cfg.WeCom},
+		{ChannelDingTalk, cfg.DingTalk}, {ChannelWebhook, cfg.Webhook},
+	} {
+		if !it.ch.Enabled {
+			continue
+		}
+		if u := strings.TrimSpace(it.ch.URL); u != "" {
+			if sec, decOK := s.decryptSecret(it.name, it.ch.SecretEnc); decOK {
+				out = append(out, webhookTarget{it.name, u, sec})
+			}
 		}
 	}
 	return out, true

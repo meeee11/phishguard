@@ -136,6 +136,7 @@ func SandboxBridgeCSPSource() string {
 type sandboxMemStore struct {
 	FlowStore
 	scenario               store.Scenario
+	pages                  []store.ScenarioPage
 	pagesByID, pagesByPath map[string]store.ScenarioPage
 	transitions            map[string][]store.ScenarioTransition
 	session                store.FlowSession
@@ -150,8 +151,26 @@ func (m *sandboxMemStore) GetScenario(_ context.Context, id string) (store.Scena
 	}
 	return m.scenario, nil
 }
+func (m *sandboxMemStore) GetScenarioPublishedSnapshot(context.Context, string) (domainflow.ScenarioPublishedSnapshot, error) {
+	return domainflow.ScenarioPublishedSnapshot{}, store.ErrNotFound
+}
+func (m *sandboxMemStore) BatchExpireFlowSessions(context.Context, doctime.Instant, int) ([]string, error) {
+	return nil, nil
+}
+func (m *sandboxMemStore) GetCanaryTarget(context.Context, string, string) (store.CanaryTarget, error) {
+	return store.CanaryTarget{}, store.ErrNotFound
+}
+func (m *sandboxMemStore) GetCanaryTokenByHash(context.Context, string) (store.CanaryToken, error) {
+	return store.CanaryToken{}, store.ErrNotFound
+}
+func (m *sandboxMemStore) RecordCanaryEvent(_ context.Context, e store.CanaryEvent) (store.CanaryEvent, error) {
+	return e, nil
+}
 func (m *sandboxMemStore) GetScenarioPage(_ context.Context, id string) (store.ScenarioPage, error) {
 	return pageOrNotFound(m.pagesByID, id)
+}
+func (m *sandboxMemStore) ListScenarioPages(context.Context, string) ([]store.ScenarioPage, int, error) {
+	return m.pages, len(m.pages), nil
 }
 func (m *sandboxMemStore) GetScenarioPageByPath(_ context.Context, _, path string) (store.ScenarioPage, error) {
 	return pageOrNotFound(m.pagesByPath, canonicalClickPath(path))
@@ -201,11 +220,7 @@ var ErrNoPublishedSnapshot = errors.New("scenario has no published snapshot")
 
 func (e *FlowEngine) loadSandboxScenario(ctx context.Context, scenarioID string, usePublished bool) (store.Scenario, []store.ScenarioPage, map[string][]store.ScenarioTransition, error) {
 	if usePublished {
-		sr, ok := e.Store.(snapshotReader)
-		if !ok {
-			return store.Scenario{}, nil, nil, ErrNoPublishedSnapshot
-		}
-		snap, err := sr.GetScenarioPublishedSnapshot(ctx, scenarioID)
+		snap, err := e.Store.GetScenarioPublishedSnapshot(ctx, scenarioID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return store.Scenario{}, nil, nil, ErrNoPublishedSnapshot
@@ -285,7 +300,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 	}
 	now := doctime.Now()
 	mem := &sandboxMemStore{
-		scenario: sc, pagesByID: pageByID, pagesByPath: pageByPath, transitions: allTr,
+		scenario: sc, pages: pages, pagesByID: pageByID, pagesByPath: pageByPath, transitions: allTr,
 		session: store.FlowSession{
 			ID: "sandbox-session", PageTokenHash: TokenHash("sandbox-token"), ScenarioID: sc.ID,
 			CampaignID: "sandbox-campaign", TargetID: "sandbox-target", CurrentPageID: curPage.ID,
@@ -329,11 +344,11 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		var trErr error
 		switch trigger {
 		case string(domainflow.TriggerFormSubmit):
-			trRes, trErr = simEngine.ProcessSubmit(simCtx, i18n.ZH, &sess, curPage, req.FormData, meta)
+			trRes, trErr = simEngine.ProcessSubmit(simCtx, &sess, curPage, req.FormData, meta)
 		case string(domainflow.TriggerButtonClick):
-			trRes, trErr = simEngine.ProcessTrigger(simCtx, i18n.ZH, &sess, curPage, trigger, map[string]string{"path": req.ClickPath, "action": req.ButtonAction}, meta)
+			trRes, trErr = simEngine.ProcessTrigger(simCtx, &sess, curPage, trigger, map[string]string{"path": req.ClickPath, "action": req.ButtonAction}, meta)
 		case string(domainflow.TriggerAutoTimer):
-			trRes, trErr = simEngine.ProcessTrigger(simCtx, i18n.ZH, &sess, curPage, trigger, nil, meta)
+			trRes, trErr = simEngine.ProcessTrigger(simCtx, &sess, curPage, trigger, nil, meta)
 		}
 		if trErr != nil {
 			result.ActionType, result.ActionMessage = "page_not_found", trErr.Error()
@@ -345,7 +360,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 			case trRes.MatchedTransitionID == "" && len(mem.drops) == 0:
 				result.ActionType, result.ActionMessage = "none", ""
 			case trRes.MatchedTransitionID == "":
-				result.ActionType, result.ActionMessage = "alert", rendered.Message
+				result.ActionType, result.FeedbackMode, result.ActionMessage = string(domainflow.ActionFeedback), string(domainflow.FeedbackAlert), rendered.Message
 			default:
 				result.ActionType, result.ActionMessage = defaultStr(trRes.MatchedActionType, rendered.Action), rendered.Message
 			}
@@ -357,7 +372,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 
 	if shouldRender {
 		for hop := 0; hop < 6 && sess.Status == "active"; hop++ {
-			_, rerr := simEngine.RenderPage(simCtx, i18n.ZH, &sess, curPage, nil, RenderOptions{Meta: meta})
+			_, rerr := simEngine.RenderPage(simCtx, &sess, curPage, nil, RenderOptions{Meta: meta})
 			var redir *RedirectRequiredError
 			if rerr == nil || !errors.As(rerr, &redir) {
 				break
@@ -453,11 +468,11 @@ func extractConditionFieldHints(raw string, dst map[string]string) {
 		val, _ := node["value"].(string)
 		val = strings.TrimSpace(val)
 		switch strings.ToLower(strings.TrimSpace(op)) {
-		case "eq", "equals", "==", "contains":
+		case "eq", "contains":
 			if val != "" {
 				dst[field] = val
 			}
-		case "regex", "matches":
+		case "regex":
 			switch {
 			case strings.Contains(val, "{6}"):
 				dst[field] = "654321"
@@ -512,7 +527,7 @@ func buildSandboxAutoplayHint(page store.ScenarioPage, transitions []store.Scena
 				formID = strings.TrimSpace(tc.FormID)
 			}
 			// Prefer condition hints from advancing transitions over retry feedback rules.
-			if tr.ActionType != string(domainflow.ActionFeedback) && tr.ActionType != string(domainflow.ActionAlert) {
+			if tr.ActionType != string(domainflow.ActionFeedback) {
 				extractConditionFieldHints(tr.ConditionsJSON, hints)
 			}
 		}
@@ -570,7 +585,7 @@ func injectSandboxBridge(doc string, page store.ScenarioPage) string {
 	stateJSON := jsJSON(struct {
 		Behaviors domaintracking.Behaviors `json:"b"`
 		Config    runtimeTrackConfig       `json:"c"`
-	}{Behaviors: behaviors, Config: buildRuntimeTrackConfig(page)})
-	cfgTag := `<script id="__pg_sb_cfg" type="application/json">` + strings.ReplaceAll(stateJSON, "</", `<\/`) + `</script>`
+	}{Behaviors: behaviors, Config: buildRuntimeTrackConfig(domainflow.ParsePageConfig(page.ConfigJSON))})
+	cfgTag := `<script id="__pg_sb_cfg" type="application/json">` + stateJSON + `</script>`
 	return insertBeforeBodyEnd(doc, cfgTag+`<script>`+sandboxBridgeScriptBody+`</script>`, true)
 }

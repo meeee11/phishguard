@@ -3,13 +3,10 @@ package campaign
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"fishtool/internal/api/shared"
@@ -25,6 +22,7 @@ import (
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 	"fishtool/pkg/qrcode"
+	"fishtool/pkg/safeweb"
 )
 
 type PrecheckItem struct {
@@ -43,16 +41,12 @@ const (
 	PrecheckOwnerTargets         = "targets"
 	PrecheckOwnerSchedule        = "schedule"
 	exeAttachmentPrecheckTimeout = 30 * time.Second
-	mxCacheTTL                   = 30 * time.Minute
-	mxCacheMaxEntries            = 2048
 	mxLookupTimeout              = 3 * time.Second
 	mxLookupBudget               = 12 * time.Second
 )
 
 var (
-	lookupMXHosts  = defaultLookupMXHosts
-	mxCacheMu      sync.RWMutex
-	mxCache        = map[string]mxCacheEntry{}
+	lookupMXHosts  = mailer.LookupMXHosts
 	precheckOwners = map[string]string{
 		"smtp": PrecheckOwnerSMTP, "smtp_direct_mx": PrecheckOwnerSMTP, "smtp_health": PrecheckOwnerSMTP,
 		"email_template": PrecheckOwnerTemplates, "attachments": PrecheckOwnerTemplates, "code_attachment": PrecheckOwnerTemplates, "site_prefix_mismatch": PrecheckOwnerTemplates,
@@ -503,46 +497,8 @@ func (s *Service) precheckSenderSecretsAndHealth(ctx context.Context, campaign s
 	}
 }
 
-type mxCacheEntry struct {
-	hosts []string
-	at    time.Time
-}
-
-func defaultLookupMXHosts(ctx context.Context, domain string) ([]string, error) {
-	now := time.Now()
-	mxCacheMu.RLock()
-	if entry, ok := mxCache[domain]; ok && now.Sub(entry.at) < mxCacheTTL {
-		mxCacheMu.RUnlock()
-		return entry.hosts, nil
-	}
-	mxCacheMu.RUnlock()
-	records, err := net.DefaultResolver.LookupMX(ctx, domain)
-	if err != nil || len(records) == 0 {
-		return nil, err
-	}
-	sort.Slice(records, func(i, j int) bool { return records[i].Pref < records[j].Pref })
-	hosts := make([]string, len(records))
-	for i, r := range records {
-		hosts[i] = strings.TrimSuffix(strings.ToLower(r.Host), ".")
-	}
-	mxCacheMu.Lock()
-	if len(mxCache) >= mxCacheMaxEntries {
-		for k, v := range mxCache {
-			if now.Sub(v.at) >= mxCacheTTL {
-				delete(mxCache, k)
-			}
-		}
-		if len(mxCache) >= mxCacheMaxEntries {
-			clear(mxCache)
-		}
-	}
-	mxCache[domain] = mxCacheEntry{hosts, now}
-	mxCacheMu.Unlock()
-	return hosts, nil
-}
-
 func precheckDirectMX(ctx context.Context, key string, account store.SMTPAccount, domains []string, add func(string, string, string, string, bool)) {
-	fromDomain := domainOfAddress(account.FromAddress)
+	fromDomain := mailer.AddressDomain(account.FromAddress)
 	if fromDomain == "" || len(domains) == 0 {
 		return
 	}
@@ -590,17 +546,6 @@ func precheckDirectMX(ctx context.Context, key string, account store.SMTPAccount
 	}
 }
 
-func domainOfAddress(address string) string {
-	trimmed := strings.TrimSpace(address)
-	if parsed, err := mail.ParseAddress(trimmed); err == nil && parsed.Address != "" {
-		trimmed = parsed.Address
-	}
-	if at := strings.LastIndex(trimmed, "@"); at >= 0 && at+1 < len(trimmed) {
-		return strings.ToLower(strings.TrimSpace(trimmed[at+1:]))
-	}
-	return ""
-}
-
 func templateContainsAny(tmpl store.EmailTemplate, needles ...string) bool {
 	for _, n := range needles {
 		if strings.Contains(tmpl.Subject, n) || strings.Contains(tmpl.HTMLBody, n) || strings.Contains(tmpl.TextBody, n) {
@@ -635,8 +580,8 @@ func hostLooksPublic(host string) bool {
 	if host == "" {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return safeweb.IsAllowedAddr(addr, false)
 	}
 	if !strings.Contains(host, ".") {
 		return false

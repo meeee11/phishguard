@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/api/dto"
 	attachmenthdlr "fishtool/internal/api/handler/attachment"
 	"fishtool/internal/api/handler/audit"
 	"fishtool/internal/api/handler/auth"
@@ -134,6 +133,7 @@ type Server struct {
 	chain, internalMux   http.Handler
 	closeCtx             context.Context
 	cancel               context.CancelFunc
+	dataDir              string
 	attachmentDir, evDir string
 	serverHandlers
 	serverServices
@@ -145,13 +145,6 @@ func (s *Server) WakeScheduler() {
 	}
 }
 
-func (s *Server) SchedWake() <-chan struct{} {
-	if s.campaign == nil {
-		return nil
-	}
-	return s.campaign.SchedWake()
-}
-
 func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, dataDir string) *Server {
 	ap := strings.TrimRight(adminPath, "/")
 	if strings.TrimSpace(dataDir) == "" {
@@ -160,8 +153,8 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	secretSvc, broker := shared.NewSecretService(masterKey), eventservice.New()
 	auditLogger := shared.NewAuditLogger(st)
 	auditLogger.SetBroker(broker)
-	if hook, ok := st.(interface{ SetOnDropEvent(func()) }); ok {
-		hook.SetOnDropEvent(func() {
+	if st != nil {
+		st.SetOnDropEvent(func() {
 			broker.Publish(eventservice.Event{Topic: eventservice.TopicAudit, Type: eventservice.TypeDropNew})
 		})
 	}
@@ -206,8 +199,6 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	settingsH.SetSecretService(secretSvc)
 	settingsH.SetGeoIP(geoipSvc)
 	settingsH.SetOnWebhooksChanged(notifSvc.InvalidateChannelCache)
-	settingsH.SetMaintenanceStore(st)
-	settingsH.SetBounceStore(st)
 	settingsH.SetDataDir(dataDir)
 	auditH := audit.New(st, siteRunner)
 	auditH.SetAudit(auditLogger.Write)
@@ -219,7 +210,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	s := &Server{
 		mux: http.NewServeMux(), publicAPIMux: http.NewServeMux(), authedAPIMux: http.NewServeMux(),
 		adminPath: ap, store: st, masterKey: masterKey,
-		closeCtx: closeCtx, cancel: cancel, attachmentDir: attachmentDir, evDir: evidenceDir,
+		closeCtx: closeCtx, cancel: cancel, dataDir: dataDir, attachmentDir: attachmentDir, evDir: evidenceDir,
 		serverServices: serverServices{
 			siteRunner: siteRunner, siteConflicts: siteConflicts, broker: broker,
 			secretSvc: secretSvc, auditLogger: auditLogger,
@@ -283,8 +274,8 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write, evidenceDir)
 	s.beaconHandler.SetBroker(s.broker)
 	s.exeToolsHandler = exetoolshdlr.NewWithOptions(exeToolsSvc, exetoolshdlr.Options{
-		BeaconStore: st, EXEGenerator: exeGen, TemplateStore: st, LLMStore: st, Secret: s.secretSvc,
-		Audit: s.auditLogger.Write, AttachmentStore: st, AttachmentDir: attachmentDir, ProfileStore: st, BuildAuditStore: st,
+		Store: st, EXEGenerator: exeGen, Secret: s.secretSvc,
+		Audit: s.auditLogger.Write, AttachmentDir: attachmentDir,
 	})
 
 	buildSvc := exebuild.New(exeGen)
@@ -369,10 +360,6 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		}
 	})
 	s.healthHandler = health.New(st, func() campaignservice.SchedulerStats { return s.scheduler.Stats() }, dataDir)
-	s.healthHandler.SetRuntimeProbes(
-		func(id string) (bool, error) { return s.siteRunner.IsRunning(id), nil },
-		func(id string) (bool, error) { return s.beaconService.IsRunning(id), nil },
-	)
 	s.healthHandler.SetRuntimeCounters(s.siteRunner.RunningCount, s.beaconService.RunningCount)
 	s.healthHandler.SetCertSummary(s.siteRunner.CertSummary)
 	s.healthHandler.SetExtraMetrics(func() string {
@@ -383,18 +370,8 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		}
 		return sb.String()
 	})
-	s.settingsHandler.SetApplyRetention(func(p dto.RetentionPolicy) {
-		s.authHandler.SetRetentionPolicy(auth.RetentionPolicy{
-			AutoCleanup: p.AutoCleanup, AuditLogDays: p.AuditLogDays, VisitLogDays: p.VisitLogDays, EventArchiveDays: p.EventArchiveDays, NotificationDays: p.NotificationDays,
-		})
-	})
-	s.settingsHandler.SetRunRetention(func(ctx context.Context) dto.RetentionRunResult {
-		res := s.authHandler.RunRetentionNow(ctx)
-		return dto.RetentionRunResult{
-			SessionsDeleted: res.SessionsDeleted, NotificationsDeleted: res.NotificationsDeleted,
-			AuditLogsDeleted: res.AuditLogsDeleted, VisitLogsDeleted: res.VisitLogsDeleted, EventsArchived: res.EventsArchived,
-		}
-	})
+	s.settingsHandler.SetApplyRetention(s.authHandler.SetRetentionPolicy)
+	s.settingsHandler.SetRunRetention(s.authHandler.RunRetentionNow)
 	s.updaterSvc = updater.NewService(dataDir)
 	s.updaterSvc.SetRuntimeProbe(func(ctx context.Context) (int, int, int) {
 		runningCampaigns := 0
@@ -493,7 +470,7 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	if loadSettingJSON(st, ctx, "acme", &acme) && acme.Enabled {
 		s.siteRunner.ConfigureACME(true, acme.Email)
 	}
-	s.settingsHandler.SetVhostPorts(s.siteRunner, st)
+	s.settingsHandler.SetVhostPorts(s.siteRunner)
 	var vp domainsite.VhostPortsConfig
 	if loadSettingJSON(st, ctx, settings.VhostPortsSettingKey, &vp) &&
 		vp.HTTPPort >= 1 && vp.HTTPPort <= 65535 && vp.TLSPort >= 1 && vp.TLSPort <= 65535 && vp.HTTPPort != vp.TLSPort {
@@ -507,21 +484,11 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 		s.siteRunner.SetCredentialAlertOnce(*notif.CredentialAlertOnce)
 	}
 	s.settingsHandler.SetApplyConnectivity(mailer.SetAllowPrivateRelay)
-	var conn struct {
-		AllowPrivateTargets *bool `json:"allow_private_targets"`
-	}
-	if loadSettingJSON(st, ctx, "connectivity", &conn) && conn.AllowPrivateTargets != nil {
-		mailer.SetAllowPrivateRelay(*conn.AllowPrivateTargets)
-	} else {
-		mailer.SetAllowPrivateRelay(true)
-	}
+	mailer.SetAllowPrivateRelay(shared.ReadBoolSetting(ctx, st, "connectivity", "allow_private_targets", true))
 	s.settingsHandler.SetApplyMinGW(s.exeGen.Configure)
 	s.exeGen.Configure(settings.ReadMinGW(ctx, st))
 	if st != nil {
-		rp := settings.ReadRetentionPolicy(ctx, st)
-		s.authHandler.SetRetentionPolicy(auth.RetentionPolicy{
-			AutoCleanup: rp.AutoCleanup, AuditLogDays: rp.AuditLogDays, VisitLogDays: rp.VisitLogDays, EventArchiveDays: rp.EventArchiveDays, NotificationDays: rp.NotificationDays,
-		})
+		s.authHandler.SetRetentionPolicy(settings.ReadRetentionPolicy(ctx, st))
 		if postprocess.FireAndForgetTemplate != nil {
 			if err := st.EnsureDefaultTemplate(ctx, postprocess.FireAndForgetTemplate().Source); err != nil {
 				logutil.Warnf("seed default code template: %v", err)
@@ -551,6 +518,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
 	sitePrefix := ap + "/api/site-services/"
 	beaconExportPrefix := ap + "/api/beacon/export-"
+	beaconVictimsExportPrefix := ap + "/api/beacon-victims/export-"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
 		if r.Method == http.MethodPost {
@@ -566,11 +534,10 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			}
 		}
 		if r.Method == http.MethodGet {
-			if strings.HasSuffix(p, "/export") || strings.HasPrefix(p, beaconExportPrefix) {
+			if strings.HasSuffix(p, "/export") || strings.HasPrefix(p, beaconExportPrefix) || strings.HasPrefix(p, beaconVictimsExportPrefix) {
 				return true
 			}
-			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" &&
-				(strings.HasSuffix(p, "/timeline") || strings.HasSuffix(p, "/visit-logs")) {
+			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" && strings.HasSuffix(p, "/timeline") {
 				return true
 			}
 			if strings.HasPrefix(p, ap+"/api/site-visit-logs/") && r.URL.Query().Get("export") == "1" {
@@ -581,7 +548,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			return false
 		}
 		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/canary/send") || p == ap+"/api/campaigns/bundle/import")) ||
-			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report") || strings.HasSuffix(p, "/report.svg")))
+			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report") || strings.HasSuffix(p, "/report.svg")))
 	}
 }
 
@@ -611,30 +578,17 @@ func (s *Server) SetListenAddr(addr string) {
 	}
 }
 
-func (s *Server) SetDataDir(dir string) {
-	if s == nil || strings.TrimSpace(dir) == "" {
+func (s *Server) InitBeaconKeys() {
+	if s == nil || strings.TrimSpace(s.dataDir) == "" {
 		return
 	}
-	runIf(s.healthHandler != nil, func() { s.healthHandler.SetDataDir(dir) })
-	runIf(s.settingsHandler != nil, func() { s.settingsHandler.SetDataDir(dir) })
-	runIf(s.siteRunner != nil, func() {
-		s.siteRunner.SetCertDir(filepath.Join(dir, "certs"))
-		s.siteRunner.SetAssetsDir(filepath.Join(dir, "site_assets"))
-	})
-	runIf(s.siteHandler != nil, func() { s.siteHandler.SetAssetsDir(filepath.Join(dir, "site_assets")) })
-	runIf(s.geoipSvc != nil, func() { s.geoipSvc.SetDir(filepath.Join(dir, "geoip")) })
-	runIf(s.updaterSvc != nil, func() { s.updaterSvc.SetDataDir(dir) })
-	runIf(s.cfTunnel != nil, func() { s.cfTunnel.SetDir(filepath.Join(dir, "tools")) })
-	s.SetAttachmentDir(filepath.Join(dir, "attachments"))
-	s.SetEvidenceDir(filepath.Join(dir, "evidence"))
-
 	s.mu.RLock()
 	wired := s.beaconKeyWired
 	s.mu.RUnlock()
 	if wired {
 		return
 	}
-	priv, err := crypto.EnsureBeaconKeyPair(dir)
+	priv, err := crypto.EnsureBeaconKeyPair(s.dataDir)
 	if err != nil {
 		logutil.Warnf("beacon: key pair unavailable: %v (callback encryption disabled)", err)
 		return
@@ -647,49 +601,22 @@ func (s *Server) SetDataDir(dir string) {
 	}
 	s.beaconKeyWired = true
 	s.mu.Unlock()
-	runIf(s.exeBuildSvc != nil, func() { s.exeBuildSvc.SetBeaconPublicKey(nHex, eHex) })
-	runIf(s.exeGen != nil, func() { s.exeGen.SetBeaconPublicKey(nHex, eHex) })
-	runIf(s.beaconService != nil, func() {
+	if s.exeBuildSvc != nil {
+		s.exeBuildSvc.SetBeaconPublicKey(nHex, eHex)
+	}
+	if s.exeGen != nil {
+		s.exeGen.SetBeaconPublicKey(nHex, eHex)
+	}
+	if s.beaconService != nil {
 		s.beaconService.SetDecryptionKey(priv)
-		if cert, err := crypto.EnsureBeaconTLSCert(dir); err != nil {
+		if cert, err := crypto.EnsureBeaconTLSCert(s.dataDir); err != nil {
 			logutil.Warnf("beacon: TLS certificate unavailable: %v (listeners will use an ephemeral one)", err)
 		} else {
 			s.beaconService.SetTLSCertificate(cert)
-			logutil.Infof("beacon: HTTPS listener certificate ready (%s)", filepath.Join(dir, "beacon_tls.pem"))
+			logutil.Infof("beacon: HTTPS listener certificate ready (%s)", filepath.Join(s.dataDir, "beacon_tls.pem"))
 		}
-	})
-	logutil.Infof("beacon: callback encryption ready (key pair at %s)", filepath.Join(dir, "beacon_rsa.pem"))
-}
-
-func runIf(ok bool, fn func()) {
-	if ok {
-		fn()
 	}
-}
-
-func (s *Server) SetAttachmentDir(dir string) {
-	if s == nil || strings.TrimSpace(dir) == "" {
-		return
-	}
-	s.mu.Lock()
-	s.attachmentDir = dir
-	s.mu.Unlock()
-	runIf(s.healthHandler != nil, func() { s.healthHandler.SetAttachmentDir(dir) })
-	runIf(s.attachmentHandler != nil, func() { s.attachmentHandler.SetStorageDir(dir) })
-	runIf(s.exeToolsHandler != nil, func() { s.exeToolsHandler.SetAttachmentStore(s.store, dir) })
-	runIf(s.campaign != nil, func() { s.campaign.SetAttachmentDir(dir) })
-}
-
-func (s *Server) SetEvidenceDir(dir string) {
-	if s == nil || strings.TrimSpace(dir) == "" {
-		return
-	}
-	s.mu.Lock()
-	s.evDir = dir
-	s.mu.Unlock()
-	runIf(s.healthHandler != nil, func() { s.healthHandler.SetScreenshotDir(dir) })
-	runIf(s.beaconService != nil, func() { s.beaconService.SetEvidenceDir(dir) })
-	runIf(s.beaconHandler != nil, func() { s.beaconHandler.SetEvidenceDir(dir) })
+	logutil.Infof("beacon: callback encryption ready (key pair at %s)", filepath.Join(s.dataDir, "beacon_rsa.pem"))
 }
 
 func (s *Server) RestoreBeaconListeners(ctx context.Context) error {

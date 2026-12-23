@@ -39,7 +39,7 @@ const notices = [1, 2, 3].map(i => ({
   level: 'info',
   created_at: 1700000000000 + i,
 }));
-const saved = { auto_cleanup: false, audit_log_days: 120, visit_log_days: 90, event_archive_days: 40, notification_days: 15 };
+const saved = { auto_cleanup: false, audit_log_days: 120, visit_log_days: 90, notification_days: 15 };
 const empty = { data: [], total: 0, page: 1, page_size: 20 };
 const button = (name: string) => screen.getByRole('button', { name });
 const auditField = () => screen.findByRole('spinbutton', { name: '审计日志保留（天）' });
@@ -118,7 +118,7 @@ describe('Data retention safeguards', () => {
   it('prevents cleanup when the user is looking at unsaved values', async () => {
     renderWithProviders(<OpsMaintenanceCard />);
     await auditField();
-    expect(screen.getAllByRole('spinbutton')).toHaveLength(4);
+    expect(screen.getAllByRole('spinbutton')).toHaveLength(3);
     expect(screen.queryAllByRole('spinbutton', { name: '' })).toHaveLength(0);
     const field = screen.getByRole('spinbutton', { name: '站内通知保留（天）' });
     fireEvent.change(field, { target: { value: '366' } });

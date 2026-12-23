@@ -62,6 +62,7 @@ var (
 		"content-length": true, "content-encoding": true, "host": true, "set-cookie": true, "location": true,
 	}
 	staticReservedPrefixSegments = map[string]bool{"favicon.ico": true, "healthz": true, ".well-known": true}
+	DefaultVictimRoutePrefixes   = []string{DefaultPrefixAssets, DefaultPrefixEvent, "favicon.ico", DefaultPrefixFlow, "healthz", DefaultPrefixOpen, DefaultPrefixQR, DefaultPrefixClick}
 )
 
 type SiteService struct {
@@ -88,6 +89,21 @@ type SiteService struct {
 	StartedAt        string          `json:"started_at,omitempty"`
 	CreatedAt        doctime.Instant `json:"created_at"`
 	UpdatedAt        doctime.Instant `json:"updated_at"`
+}
+
+func (s SiteService) AllScenarioIDs() []string {
+	ids := make([]string, 0, 1+len(s.Config.Mounts))
+	if id := strings.TrimSpace(s.ScenarioID); id != "" {
+		ids = append(ids, id)
+	}
+	for _, m := range s.Config.Mounts {
+		if m.Kind == MountKindScenario {
+			if id := strings.TrimSpace(m.ScenarioID); id != "" && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
 }
 
 type Stats struct {
@@ -311,9 +327,25 @@ type ConfigError struct{ Field, Message string }
 func (e *ConfigError) Error() string { return e.Message }
 
 func NormalizeHostname(raw string) string {
+	n := len(raw)
+	if n == 0 {
+		return ""
+	}
+	if raw[0] > ' ' && raw[n-1] > ' ' && raw[n-1] != '.' {
+		clean := true
+		for i := 0; i < n && clean; i++ {
+			c := raw[i]
+			clean = c != ':' && c < 0x80 && !(c >= 'A' && c <= 'Z')
+		}
+		if clean {
+			return raw
+		}
+	}
 	host := strings.TrimSpace(raw)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+	if strings.IndexByte(host, ':') >= 0 {
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
 	}
 	return strings.ToLower(strings.TrimSuffix(host, "."))
 }

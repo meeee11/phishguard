@@ -1,10 +1,9 @@
 import { Copy, Plus, Save, Trash2, Webhook } from 'lucide-react';
-import { toast } from 'sonner';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, Switch,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import type { RuleDraft } from './siteCallbackUtils';
 
@@ -117,7 +116,7 @@ export function SiteCallbackRulesCard({
                         variant="ghost"
                         title={t('common.copy')}
                         aria-label={t('common.copy')}
-                        onClick={() => void copyToClipboard(sampleUrl).then(ok => (ok ? toast.success(t('common.copied')) : toast.error(t('common.copyFailed'))))}
+                        onClick={() => void copyWithToast(sampleUrl, t('common.copied'), t('common.copyFailed'))}
                       >
                         <Copy className="h-3 w-3" />
                       </Button>

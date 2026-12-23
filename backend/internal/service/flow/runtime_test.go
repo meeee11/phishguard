@@ -78,7 +78,7 @@ func TestRuntimeSubmitDedupRetryWebhookAndRender(t *testing.T) {
 	// Concurrent submit dedup + tracking token linking.
 	sc, _ := st.CreateScenario(ctx, store.Scenario{Name: "dedup", AccessPolicy: "open"})
 	pForm, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{ScenarioID: sc.ID, Path: "form", Title: "Form", PageType: "form"})
-	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc.ID, FromPageID: pForm.ID, TriggerType: "form_submit", ConditionsJSON: `{}`, ActionType: "alert", ActionConfig: `{"message":"ok"}`})
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc.ID, FromPageID: pForm.ID, TriggerType: "form_submit", ConditionsJSON: `{}`, ActionType: "feedback", ActionConfig: `{"message":"ok","feedback_mode":"alert"}`})
 	camp, tgt := addCampaignTarget(t, st, "user@example.test")
 	tok, _ := st.CreateTrackingToken(ctx, store.TrackingToken{CampaignID: camp.ID, TargetID: tgt.ID, TokenHash: TokenHash("j-tok"), TokenType: "page"})
 	sess := startSessionAt(t, eng, "j-tok", sc.ID, pForm.ID, camp.ID, tgt.ID)
@@ -89,7 +89,7 @@ func TestRuntimeSubmitDedupRetryWebhookAndRender(t *testing.T) {
 		wg.Add(1)
 		go func(fs *store.FlowSession) {
 			defer wg.Done()
-			r, err := eng.ProcessSubmit(ctx, i18n.ZH, fs, pForm, map[string]string{"email": "user@example.test"})
+			r, err := eng.ProcessSubmit(ctx, fs, pForm, map[string]string{"email": "user@example.test"})
 			if err != nil {
 				t.Errorf("submit err: %v", err)
 			}
@@ -120,16 +120,16 @@ func TestRuntimeSubmitDedupRetryWebhookAndRender(t *testing.T) {
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc2.ID, FromPageID: p1.ID, TriggerType: "form_submit", TriggerConfig: `{"form_id":"f1"}`, ConditionsJSON: `{}`, Priority: 10, ActionType: "webhook", ActionConfig: `{"url":"` + srv.URL + `","fallback":"/done"}`})
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc2.ID, FromPageID: p2.ID, TriggerType: "auto_timer", ConditionsJSON: `{}`, ActionType: "end_flow"})
 	rs := startSessionAt(t, eng, "retry-tok", sc2.ID, p1.ID, "", "")
-	if r1, err := eng.ProcessSubmit(ctx, i18n.ZH, &rs, p1, map[string]string{"code": "<b>1</b>"}, SubmitMeta{FormID: "f1"}); err != nil || r1.Render(i18n.ZH).FeedbackMode != "inline" || rs.HasSubmittedPage(p1.ID) {
+	if r1, err := eng.ProcessSubmit(ctx, &rs, p1, map[string]string{"code": "<b>1</b>"}, SubmitMeta{FormID: "f1"}); err != nil || r1.Render(i18n.ZH).FeedbackMode != "inline" || rs.HasSubmittedPage(p1.ID) {
 		t.Fatalf("attempt 1 failed: res=%+v err=%v", r1, err)
 	}
-	if r2, err := eng.ProcessSubmit(ctx, i18n.ZH, &rs, p1, map[string]string{"code": "<script>x</script>"}, SubmitMeta{FormID: "f1"}); err != nil || r2.Redirect != "/done" || !rs.HasSubmittedPage(p1.ID) {
+	if r2, err := eng.ProcessSubmit(ctx, &rs, p1, map[string]string{"code": "<script>x</script>"}, SubmitMeta{FormID: "f1"}); err != nil || r2.Redirect != "/done" || !rs.HasSubmittedPage(p1.ID) {
 		t.Fatalf("attempt 2 failed: res=%+v err=%v", r2, err)
 	}
-	if htmlOut, err := eng.RenderPage(ctx, i18n.ZH, &rs, p2, nil); err != nil || !strings.Contains(htmlOut, "&lt;script&gt;x&lt;/script&gt;") {
+	if htmlOut, err := eng.RenderPage(ctx, &rs, p2, nil); err != nil || !strings.Contains(htmlOut, "&lt;script&gt;x&lt;/script&gt;") {
 		t.Fatalf("RenderPage escaping failed: err=%v html=%s", err, htmlOut)
 	}
-	_, err := eng.ProcessTrigger(ctx, i18n.ZH, &rs, p2, "auto_timer", nil)
+	_, err := eng.ProcessTrigger(ctx, &rs, p2, "auto_timer", nil)
 	noErr(t, err)
 	if _, err := eng.GetSession(ctx, "retry-tok"); !errors.Is(err, ErrSessionInactive) {
 		t.Fatalf("want ErrSessionInactive, got %v", err)
@@ -140,7 +140,7 @@ func TestRuntimeSubmitDedupRetryWebhookAndRender(t *testing.T) {
 		t.Fatal("webhook was not delivered")
 	}
 	var nilRes *TransitionResult
-	alertRes := &TransitionResult{Action: "alert", Message: msg.M(contract.FlowAlertDuplicateSubmit, nil)}
+	alertRes := &TransitionResult{Action: "feedback", FeedbackMode: "alert", Message: msg.M(contract.FlowAlertDuplicateSubmit, nil)}
 	if nilRes.Render(i18n.EN).Message != "" || alertRes.Render(i18n.ZH).Message == alertRes.Render(i18n.EN).Message || alertRes.Render(i18n.EN).Message == "" {
 		t.Fatal("TransitionResult.Render check failed")
 	}
@@ -177,13 +177,13 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc.ID, FromPageID: p1.ID, TriggerType: "form_submit", ActionType: "pipeline", ActionConfig: string(pipeBytes)})
 
 	ps := startSessionAt(t, eng, "pipe-tok", sc.ID, p1.ID, "", "")
-	if res, err := eng.ProcessSubmit(ctx, i18n.ZH, &ps, p1, map[string]string{"code": "NO"}); err != nil || res.Render(i18n.ZH).Message != "bad" || ps.GetFlowVars()["stage"] != "checked" {
+	if res, err := eng.ProcessSubmit(ctx, &ps, p1, map[string]string{"code": "NO"}); err != nil || res.Render(i18n.ZH).Message != "bad" || ps.GetFlowVars()["stage"] != "checked" {
 		t.Fatalf("pipeline branch 1 failed: res=%+v err=%v vars=%v", res, err, ps.GetFlowVars())
 	}
-	if res, err := eng.ProcessSubmit(ctx, i18n.ZH, &ps, p1, map[string]string{"code": "OK"}); err != nil || res.Redirect != "/vip" {
+	if res, err := eng.ProcessSubmit(ctx, &ps, p1, map[string]string{"code": "OK"}); err != nil || res.Redirect != "/vip" {
 		t.Fatalf("pipeline branch 2 failed: res=%+v err=%v", res, err)
 	}
-	if out, err := eng.RenderPage(ctx, i18n.ZH, &ps, pVip, nil); err != nil || !strings.Contains(out, "<p>checked</p>") {
+	if out, err := eng.RenderPage(ctx, &ps, pVip, nil); err != nil || !strings.Contains(out, "<p>checked</p>") {
 		t.Fatalf("pipeline var render failed: err=%v out=%s", err, out)
 	}
 
@@ -211,13 +211,13 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	}
 	ms := startSessionAt(t, eng, "mob-tok", scSnap.ID, pA.ID, "", "")
 	var redir *RedirectRequiredError
-	if _, err := eng.RenderPage(ctx, i18n.ZH, &ms, pA, nil, RenderOptions{Meta: SubmitMeta{UserAgent: "iPhone Mobile"}}); !errors.As(err, &redir) || redir.URL != "/mob" {
+	if _, err := eng.RenderPage(ctx, &ms, pA, nil, RenderOptions{Meta: SubmitMeta{UserAgent: "iPhone Mobile"}}); !errors.As(err, &redir) || redir.URL != "/mob" {
 		t.Fatalf("expected mobile redirect /mob, got %v", err)
 	}
 	if ok, decl, err := eng.ButtonClickAllowedFor(ctx, scSnap.ID, pMob.ID, "ack", ""); err != nil || !ok || !decl {
 		t.Fatalf("ButtonClickAllowedFor = (%v,%v,%v)", ok, decl, err)
 	}
-	if res, err := eng.ProcessTrigger(ctx, i18n.ZH, &ms, pMob, "button_click", map[string]string{"action": "ack"}); err != nil || res.Redirect != "/a" {
+	if res, err := eng.ProcessTrigger(ctx, &ms, pMob, "button_click", map[string]string{"action": "ack"}); err != nil || res.Redirect != "/a" {
 		t.Fatalf("button_click ack failed: res=%+v err=%v", res, err)
 	}
 
@@ -229,11 +229,11 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: scLoop.ID, FromPageID: pL2.ID, TriggerType: "page_load", ActionType: "navigate", ActionConfig: `{"path":"l1"}`})
 	cLoop, tLoop := addCampaignTarget(t, st, "loop@example.test")
 	ls := startSessionAt(t, eng, "loop-tok", scLoop.ID, pL1.ID, cLoop.ID, tLoop.ID)
-	if _, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL1, nil); !errors.As(err, &redir) || redir.URL != "/l2" {
+	if _, err := eng.RenderPage(ctx, &ls, pL1, nil); !errors.As(err, &redir) || redir.URL != "/l2" {
 		t.Fatalf("L1->L2 expected redirect to /l2, got %v", err)
 	}
 	// L2->L1 immediately closes the L1->L2->L1 cycle and breaks without bouncing back to L1.
-	if html, err := eng.RenderPage(ctx, i18n.ZH, &ls, pL2, nil); err != nil || html == "" {
+	if html, err := eng.RenderPage(ctx, &ls, pL2, nil); err != nil || html == "" {
 		t.Fatalf("cycle break on L2->L1 failed: err=%v", err)
 	}
 	if kinds, _ := st.CountDropEventsByKind(ctx, cLoop.ID); kinds[store.DropTriggerRejected] == 0 {
@@ -254,10 +254,10 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	})
 	cPL, tPL := addCampaignTarget(t, st, "pipeloop@example.test")
 	pls := startSessionAt(t, eng, "pipe-loop-tok", scPipeLoop.ID, pPL1.ID, cPL.ID, tPL.ID)
-	if _, err := eng.RenderPage(ctx, i18n.ZH, &pls, pPL1, nil); !errors.As(err, &redir) || redir.URL != "/pl2" {
+	if _, err := eng.RenderPage(ctx, &pls, pPL1, nil); !errors.As(err, &redir) || redir.URL != "/pl2" {
 		t.Fatalf("PL1->PL2 pipeline expected redirect to /pl2, got %v", err)
 	}
-	if html, err := eng.RenderPage(ctx, i18n.ZH, &pls, pPL2, nil); err != nil || html == "" {
+	if html, err := eng.RenderPage(ctx, &pls, pPL2, nil); err != nil || html == "" {
 		t.Fatalf("pipeline cycle break on PL2->PL1 failed: err=%v", err)
 	}
 	if kinds, _ := st.CountDropEventsByKind(ctx, cPL.ID); kinds[store.DropTriggerRejected] == 0 {
@@ -268,13 +268,13 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	cBlk, tBlk := addCampaignTarget(t, st, "junk@example.test")
 	scBlk, _ := st.CreateScenario(ctx, store.Scenario{Name: "blk", AccessPolicy: "open"})
 	pBlk, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{ScenarioID: scBlk.ID, Path: "f", Title: "F", PageType: "form"})
-	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: scBlk.ID, FromPageID: pBlk.ID, TriggerType: "form_submit", ActionType: "alert", ActionConfig: `{"message":"ok"}`})
+	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: scBlk.ID, FromPageID: pBlk.ID, TriggerType: "form_submit", ActionType: "feedback", ActionConfig: `{"message":"ok","feedback_mode":"alert"}`})
 	alerts := 0
 	eng.SetFormSubmitNotifier(func(context.Context, string, string, map[string]string) { alerts++ })
 	blocked := true
 	eng.SetEmailBlocker(func(email string) bool { return blocked && email == "junk@example.test" })
 	bs1 := startSessionAt(t, eng, "blk-1", scBlk.ID, pBlk.ID, cBlk.ID, tBlk.ID)
-	if res, err := eng.ProcessSubmit(ctx, i18n.ZH, &bs1, pBlk, map[string]string{"u": "1"}); err != nil || res == nil || alerts != 0 {
+	if res, err := eng.ProcessSubmit(ctx, &bs1, pBlk, map[string]string{"u": "1"}); err != nil || res == nil || alerts != 0 {
 		t.Fatalf("blocked submit failed: res=%+v err=%v alerts=%d", res, err, alerts)
 	}
 	if _, total, _ := st.ListCampaignEvents(ctx, cBlk.ID, 1, 10); total != 0 {
@@ -282,7 +282,7 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	}
 	blocked = false
 	bs2 := startSessionAt(t, eng, "blk-2", scBlk.ID, pBlk.ID, cBlk.ID, tBlk.ID)
-	if _, err := eng.ProcessSubmit(ctx, i18n.ZH, &bs2, pBlk, map[string]string{"u": "2"}); err != nil || alerts != 1 {
+	if _, err := eng.ProcessSubmit(ctx, &bs2, pBlk, map[string]string{"u": "2"}); err != nil || alerts != 1 {
 		t.Fatalf("unblocked submit failed: err=%v alerts=%d", err, alerts)
 	}
 	if _, total, _ := st.ListCampaignEvents(ctx, cBlk.ID, 1, 10); total != 1 {
@@ -349,7 +349,7 @@ func TestFlowSecurityReservedKeysAndPasswordRedaction(t *testing.T) {
 
 	// Attacker tries to inject reserved internal variable keys (__sc:, __v:, _page_submit_count)
 	// and submits nested/Chinese password fields.
-	_, err := eng.ProcessSubmit(ctx, i18n.ZH, &sess, p, map[string]string{
+	_, err := eng.ProcessSubmit(ctx, &sess, p, map[string]string{
 		"__sc:" + p.ID:       "99",
 		"__v:is_admin":       "true",
 		"_page_submit_count": "99",
@@ -554,7 +554,7 @@ func TestConditionToStringScalarTypesAndPageLoadCyclePreservesState(t *testing.T
 	noErr(t, err)
 
 	// Step 1: Visit /a -> redirects to /b and persists chain [p1.ID].
-	_, err = eng.RenderPage(ctx, i18n.ZH, &sess, p1, domaintracking.Behaviors{})
+	_, err = eng.RenderPage(ctx, &sess, p1, domaintracking.Behaviors{})
 	var redir *RedirectRequiredError
 	if !errors.As(err, &redir) || !strings.Contains(redir.URL, "/b") {
 		t.Fatalf("expected redirect from /a to /b, got %v", err)
@@ -566,7 +566,7 @@ func TestConditionToStringScalarTypesAndPageLoadCyclePreservesState(t *testing.T
 	}
 
 	// Step 2: Visit /b -> cycle back to /a must be blocked BEFORE mutating session.CurrentPageID back to p1!
-	html, err := eng.RenderPage(ctx, i18n.ZH, &sessAfterA, p2, domaintracking.Behaviors{})
+	html, err := eng.RenderPage(ctx, &sessAfterA, p2, domaintracking.Behaviors{})
 	noErr(t, err)
 	if !strings.Contains(html, "<h1>B</h1>") {
 		t.Fatalf("expected /b HTML to render on cycle break, got %q", html)

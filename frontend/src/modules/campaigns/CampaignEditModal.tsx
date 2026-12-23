@@ -5,19 +5,19 @@ import { updateCampaign } from '@/api/campaigns';
 import { getErrorMessage } from '@/api/client';
 import type { Campaign } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, Input, Modal, Switch, Textarea, useConfirm } from '@/design-system';
+import { Badge, Button, Field, Input, Modal, ModalClose, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { CustomHeadersEditor } from '@/modules/smtp/CustomHeadersEditor';
 import { headersMapToRows, rowsToHeadersMap, type CustomHeaderRow } from '@/modules/smtp/customHeaders';
-import { confirmDiscard, type SenderKind } from './campaignHelpers';
+import type { SenderKind } from './campaignHelpers';
 import { ResourceComboField, SenderPickerBox } from './campaignUi';
 import { useCampaignResources } from './useCampaignResources';
 
 export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: Campaign | null; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const { confirm } = useConfirm();
   const hydratedIdRef = useRef<string | null>(null);
   const fieldErrs = useFieldErrors<
     'name' | 'notes' | 'email_template_id' | 'site_service_id' | 'smtp_account_id' | 'smtp_pool_id' | 'org_unit_id' | 'custom_headers'
@@ -73,19 +73,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
       JSON.stringify(rowsToHeadersMap(headerRows)) !== JSON.stringify(campaign.custom_headers ?? {})
     ),
   );
-  const handleCancel = () => (isDirty && !saveMutation.isPending ? confirmDiscard(confirm, t, () => onOpenChange(false)) : onOpenChange(false));
-
-  useEffect(() => {
-    if (!open || !isDirty || !form.name.trim() || !campaign || saveMutation.isPending) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, isDirty, form.name, campaign, saveMutation]);
+  useSaveShortcut(Boolean(open && isDirty && form.name.trim() && campaign && !saveMutation.isPending), () => saveMutation.mutate());
 
   return (
     <Modal
@@ -99,7 +87,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
         <div className="flex w-full items-center justify-between gap-2">
           <div>{isDirty && <Badge size="sm" tone="warning">{t('common.unsavedChanges')}</Badge>}</div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={handleCancel}>{t('common.cancel')}</Button>
+            <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
             <Button variant="primary" size="sm" disabled={!form.name.trim() || !campaign} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>{t('common.save')}</Button>
           </div>
         </div>

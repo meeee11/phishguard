@@ -15,7 +15,6 @@ import (
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/csvutil"
-	"fishtool/internal/doctime"
 	"fishtool/internal/domain/tracking"
 	"fishtool/internal/geoip"
 	"fishtool/internal/store"
@@ -271,7 +270,7 @@ func (h *Handler) importOneByOne(txc context.Context, req dto.ImportPeopleReques
 	for _, p := range req.People {
 		orgUnitID := strings.TrimSpace(p.OrgUnitID)
 		if orgUnitID == "" {
-			if path := p.ResolvedOrgPath(); path != "" {
+			if path := strings.TrimSpace(p.OrgPath); path != "" {
 				if cached, ok := pathCache[path]; ok {
 					orgUnitID = cached
 				} else {
@@ -321,50 +320,28 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
-	done, ok := shared.BeginExport(w, r)
-	if !ok {
-		return
-	}
-	defer done()
 	crud.Serve(w, r, func() {
 		filter := personFilterFromQuery(r, false)
-		var (
-			exported  int
-			exportErr error
-		)
-		response.ExportCSV(w, fmt.Sprintf("people_%s.csv", util.Now().Format("20060102_150405")),
+		crud.ExportPagedCSV(w, r, h.store, fmt.Sprintf("people_%s.csv", util.Now().Format("20060102_150405")),
 			[]string{"email", "name", "org_path", "tags", "status", "notes"},
-			func(write func(...string)) error {
-				exportErr = shared.RunInReadSnapshot(r.Context(), h.store, func(snapCtx context.Context) error {
-					return shared.ForEachPage(
-						func(page int) ([]store.Person, int, error) {
-							return h.store.ListPersons(snapCtx, filter, page, shared.ExportPageSize)
-						},
-						func(batch []store.Person) error {
-							for _, p := range batch {
-								write(p.PrimaryAddress, p.DisplayName, p.OrgPath, strings.Join(p.Tags, ","), p.Status, p.Notes)
-								exported++
-							}
-							return nil
-						})
-				})
-				return exportErr
+			"",
+			func(snapCtx context.Context, page int) ([]store.Person, int, error) {
+				return h.store.ListPersons(snapCtx, filter, page, shared.ExportPageSize)
+			},
+			func(_ context.Context, batch []store.Person, write func(...string)) int {
+				for _, p := range batch {
+					write(p.PrimaryAddress, p.DisplayName, p.OrgPath, strings.Join(p.Tags, ","), p.Status, p.Notes)
+				}
+				return len(batch)
+			},
+			func(exported int) {
+				crud.Audit(h.audit, r, "people_exported", "person", "", fmt.Sprintf(`{"count":%d,"q":%q,"org_unit_id":%q}`, exported, filter.Search, filter.OrgUnitID))
 			})
-		if exportErr == nil {
-			crud.Audit(h.audit, r, "people_exported", "person", "", fmt.Sprintf(`{"count":%d,"q":%q,"org_unit_id":%q}`, exported, filter.Search, filter.OrgUnitID))
-		}
 	})
 }
 
 func (h *Handler) mustCheckOrgRef(r *http.Request, orgUnitID string) {
-	if orgUnitID != "" {
-		if _, err := h.store.GetUnit(r.Context(), orgUnitID); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				crud.Fail(apperr.NewNotFoundKey(msg.M("org.not_found", nil)))
-			}
-			checkPerson(err, "person.query_failed")
-		}
-	}
+	crud.MustCheckOrgUnit(r.Context(), h.store, orgUnitID, "person.query_failed", personErrRules)
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -382,7 +359,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 				return cerr
 			}
 			if orgUnitID == "" {
-				if path := req.ResolvedOrgPath(); path != "" {
+				if path := strings.TrimSpace(req.OrgPath); path != "" {
 					resolved, rerr := h.store.ResolveOrgPath(txCtx, path)
 					if rerr != nil {
 						return rerr
@@ -466,19 +443,8 @@ func (h *Handler) AssignMembership(w http.ResponseWriter, r *http.Request) {
 		crud.MustValid(req.Validate(r.Context()))
 		mustPerson(h.store.GetPerson(r.Context(), id))
 		h.mustCheckOrgRef(r, req.OrgUnitID)
-		m := store.Membership{
-			PersonID: id, OrgUnitID: req.OrgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual", IsPrimary: req.IsPrimary,
-		}
-		if req.ValidFrom != nil {
-			vf, ok := doctime.FromMillis(*req.ValidFrom)
-			crud.ReqVal(ok, "org.membership_window_invalid")
-			m.ValidFrom = vf
-		}
-		if req.ValidTo != nil {
-			vt, ok := doctime.FromMillis(*req.ValidTo)
-			crud.ReqVal(ok, "org.membership_window_invalid")
-			m.ValidTo = vt
-		}
+		m, ok := req.ToMembership(id, req.OrgUnitID)
+		crud.ReqVal(ok, "org.membership_window_invalid")
 		created, err := h.store.AssignMembership(r.Context(), m)
 		checkPerson(err, "person.place_failed")
 		crud.Audit(h.audit, r, "membership_assigned", "person", id, fmt.Sprintf(`{"org_unit":%q}`, req.OrgUnitID))

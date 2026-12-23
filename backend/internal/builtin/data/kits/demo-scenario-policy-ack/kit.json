@@ -1,0 +1,25 @@
+{
+  "id": "demo-scenario-policy-ack",
+  "order": 85,
+  "name": {
+    "zh": "制度签收与安全核验演练流",
+    "en": "Policy Acknowledgment & Awareness Flow"
+  },
+  "description": {
+    "zh": "模拟企业年度安全制度签收：公告查阅 → 员工信息签收确认（含首错重试）→ 安全意识复盘页。",
+    "en": "Simulates an internal policy sign-off flow: bulletin review -> employee confirmation with retry -> awareness debrief."
+  },
+  "category": "policy",
+  "channel": "link",
+  "difficulty": "easy",
+  "accent_color": "#4f46e5",
+  "tags": ["demo", "standalone", "policy", "retry"],
+  "highlights": ["button_click", "allow_retry", "awareness"],
+  "has_email": false,
+  "has_scenario": true,
+  "blueprint": {
+    "id": "policy_ack_awareness_drill",
+    "category": "policy",
+    "order": 40
+  }
+}

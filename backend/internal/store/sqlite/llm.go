@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -14,23 +13,10 @@ type LLMConfig = domainllm.LLMConfig
 
 const llmConfigCols = `id, name, provider, api_base, api_key_encrypted, api_format, models, model, status, notes, created_at, updated_at`
 
-func llmModelsToJSON(models []string) string {
-	if len(models) > 0 {
-		if b, err := json.Marshal(models); err == nil {
-			return string(b)
-		}
-	}
-	return "[]"
-}
-func llmModelsFromJSON(raw string) []string {
-	var out []string
-	if raw == "" || json.Unmarshal([]byte(raw), &out) != nil {
-		return nil
-	}
-	return out
-}
 func normalizeLLMConfig(c *LLMConfig) {
-	c.Models = llmModelsFromJSON(llmModelsToJSON(c.Models))
+	if c.Models != nil {
+		c.Models = append([]string(nil), c.Models...)
+	}
 	if c.Model == "" && len(c.Models) > 0 {
 		c.Model = c.Models[0]
 	}
@@ -44,7 +30,7 @@ func scanLLMConfig(r rowScanner) (LLMConfig, error) {
 	if err := r.Scan(&c.ID, &c.Name, &c.Provider, &c.APIBase, &c.APIKeyEncrypted, &c.APIFormat, &modelsJSON, &c.Model, &c.Status, &c.Notes, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return LLMConfig{}, err
 	}
-	c.Models = llmModelsFromJSON(modelsJSON)
+	c.Models = decodeJSONSlice(modelsJSON)
 	normalizeLLMConfig(&c)
 	return c, nil
 }
@@ -65,13 +51,13 @@ func (s *Store) CreateLLMConfig(ctx context.Context, c LLMConfig) (LLMConfig, er
 	c.Status, c.Provider, c.APIBase, c.Model = defaultStr(c.Status, "active"), defaultStr(c.Provider, "deepseek"), defaultStr(c.APIBase, "https://api.deepseek.com"), defaultStr(c.Model, "deepseek-chat")
 	normalizeLLMConfig(&c)
 	return execRet(ctx, s.executor(ctx), c, "create llm config", `INSERT INTO llm_configs (`+llmConfigCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, c.Provider, c.APIBase, c.APIKeyEncrypted, c.APIFormat, llmModelsToJSON(c.Models), c.Model, c.Status, c.Notes, c.CreatedAt, c.UpdatedAt)
+		c.ID, c.Name, c.Provider, c.APIBase, c.APIKeyEncrypted, c.APIFormat, encodeJSONSlice(c.Models), c.Model, c.Status, c.Notes, c.CreatedAt, c.UpdatedAt)
 }
 func (s *Store) UpdateLLMConfig(ctx context.Context, c LLMConfig) (LLMConfig, error) {
 	c.UpdatedAt = doctime.Now()
 	normalizeLLMConfig(&c)
 	return execMustRet(ctx, s.executor(ctx), c, "update llm config", `UPDATE llm_configs SET name=?, provider=?, api_base=?, api_key_encrypted=?, api_format=?, models=?, model=?, status=?, notes=?, updated_at=? WHERE id=?`,
-		c.Name, c.Provider, c.APIBase, c.APIKeyEncrypted, c.APIFormat, llmModelsToJSON(c.Models), c.Model, c.Status, c.Notes, c.UpdatedAt, c.ID)
+		c.Name, c.Provider, c.APIBase, c.APIKeyEncrypted, c.APIFormat, encodeJSONSlice(c.Models), c.Model, c.Status, c.Notes, c.UpdatedAt, c.ID)
 }
 func (s *Store) DeleteLLMConfig(ctx context.Context, id string) error {
 	return wrapErr("delete llm config", deleteByID(ctx, s.executor(ctx), "llm_configs", id))

@@ -309,21 +309,13 @@ func (h *SenderHealth) nextRR(key string) int {
 	return cur
 }
 
-type dailySendCounter interface {
-	CountSentTodayBySMTPAccount(ctx context.Context, since doctime.Instant) (map[string]int, error)
-}
-
 func (s *Service) WarmupSenderDailyCaps(ctx context.Context) error {
 	if s == nil || s.senderHealth == nil || s.store == nil {
 		return nil
 	}
-	counter, ok := s.store.(dailySendCounter)
-	if !ok {
-		return nil
-	}
 	loc, ln := util.Location(), util.Now().In(util.Location())
 	startOfDay := time.Date(ln.Year(), ln.Month(), ln.Day(), 0, 0, 0, 0, loc)
-	counts, err := counter.CountSentTodayBySMTPAccount(ctx, doctime.New(startOfDay))
+	counts, err := s.store.CountSentTodayBySMTPAccount(ctx, doctime.New(startOfDay))
 	if err != nil {
 		return fmt.Errorf("warmup sender daily caps: %w", err)
 	}
@@ -333,7 +325,7 @@ func (s *Service) WarmupSenderDailyCaps(ctx context.Context) error {
 		logutil.Infof("sender_pool: warmed up daily_cap counters for %d SMTP account(s) (%s)", len(counts), day)
 	}
 	startOfHour := time.Date(ln.Year(), ln.Month(), ln.Day(), ln.Hour(), 0, 0, 0, loc)
-	hourCounts, err := counter.CountSentTodayBySMTPAccount(ctx, doctime.New(startOfHour))
+	hourCounts, err := s.store.CountSentTodayBySMTPAccount(ctx, doctime.New(startOfHour))
 	if err != nil {
 		return fmt.Errorf("warmup sender hourly caps: %w", err)
 	}
@@ -370,16 +362,39 @@ func effectiveMemberInterval(m domainsmtp.PoolMember, campaign store.Campaign) t
 	return PerEmailIntervalForCampaign(campaign)
 }
 
-func effectiveAccountInterval(acct store.SMTPAccount, campaign store.Campaign) time.Duration {
-	if acct.MinIntervalSec > 0 {
-		return time.Duration(acct.MinIntervalSec) * time.Second
-	}
-	return PerEmailIntervalForCampaign(campaign)
-}
-
 func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (*senderPool, error) {
 	if campaign.SMTPPoolID == "" {
-		return nil, nil
+		acctID := strings.TrimSpace(campaign.SMTPAccountID)
+		if acctID == "" {
+			return nil, nil
+		}
+		acct, err := s.store.GetSMTPAccount(ctx, acctID)
+		if err != nil {
+			return nil, fmt.Errorf("获取SMTP配置失败: %w", err)
+		}
+		if acct.Status != "active" {
+			return nil, fmt.Errorf("发件邮箱 %s 已禁用，无法发信", acct.Name)
+		}
+		now := util.Now()
+		member := store.SmtpPoolMember{
+			SMTPAccountID:  acct.ID,
+			AccountName:    acct.Name,
+			Weight:         1,
+			DailyCap:       acct.EffectiveDailyCap(now),
+			HourlyCap:      acct.HourlyCap,
+			MinIntervalSec: acct.MinIntervalSec,
+		}
+		return &senderPool{
+			pool: store.SmtpPool{
+				ID:       "__single:" + acct.ID,
+				Name:     acct.Name,
+				Strategy: domainsmtp.PoolRoundRobin,
+				Members:  []store.SmtpPoolMember{member},
+			},
+			accountNames: map[string]string{acct.ID: acct.Name},
+			health:       s.senderHealth,
+			rrKey:        campaign.ID + ":single:" + acct.ID,
+		}, nil
 	}
 	pool, err := s.store.GetSmtpPool(ctx, campaign.SMTPPoolID)
 	if err != nil {
@@ -426,6 +441,24 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 		}
 	}
 	return sp, nil
+}
+
+// resolvePreviewSenderAccount picks an active SMTP account for preview/test/canary sends.
+func (s *Service) resolvePreviewSenderAccount(ctx context.Context, campaign store.Campaign, preloaded *senderPool) (string, error) {
+	sp := preloaded
+	if sp == nil {
+		var err error
+		if sp, err = s.loadSenderPool(ctx, campaign); err != nil {
+			return "", err
+		}
+	}
+	if sp == nil || len(sp.pool.Members) == 0 {
+		return "", ErrPreviewSenderMissing
+	}
+	if picked, rerr := sp.resolve("", time.Now()); rerr == nil {
+		return picked.Account.ID, nil
+	}
+	return sp.pool.Members[0].SMTPAccountID, nil
 }
 
 func (sp *senderPool) accountLabel(accountID string) string {
@@ -527,12 +560,16 @@ func (s *Service) ClearSenderBreaker(accountID string) {
 }
 
 func (s *Service) cachedSenderPool(ctx context.Context, campaign store.Campaign, scope *sendScope) (*senderPool, error) {
-	if campaign.SMTPPoolID == "" {
-		return nil, nil
+	poolKey := campaign.SMTPPoolID
+	if poolKey == "" {
+		if campaign.SMTPAccountID == "" {
+			return nil, nil
+		}
+		poolKey = "single:" + campaign.SMTPAccountID
 	}
 	if scope != nil {
 		scope.mu.RLock()
-		sp, same := scope.senderPool, scope.senderPool != nil && scope.senderPoolID == campaign.SMTPPoolID
+		sp, same := scope.senderPool, scope.senderPool != nil && scope.senderPoolID == poolKey
 		scope.mu.RUnlock()
 		if same {
 			return sp, nil
@@ -544,10 +581,10 @@ func (s *Service) cachedSenderPool(ctx context.Context, campaign store.Campaign,
 	}
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
-	if scope.senderPool != nil && scope.senderPoolID == campaign.SMTPPoolID {
+	if scope.senderPool != nil && scope.senderPoolID == poolKey {
 		return scope.senderPool, nil
 	}
-	scope.senderPool, scope.senderPoolID = sp, campaign.SMTPPoolID
+	scope.senderPool, scope.senderPoolID = sp, poolKey
 	return sp, nil
 }
 

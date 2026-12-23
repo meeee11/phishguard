@@ -28,7 +28,6 @@ import (
 	"fishtool/pkg/msg"
 )
 
-type RunningProbe func(id string) (bool, error)
 type storageUsage struct{ dataBytes, attachmentBytes, screenshotBytes int64 }
 
 const cacheTTL = 30 * time.Second
@@ -40,7 +39,6 @@ type Handler struct {
 	startedAt                       time.Time
 	mu                              sync.RWMutex
 	dataDir, attachmentDir, shotDir string
-	siteProbe, listenerProbe        RunningProbe
 	siteCountFn, listenerCountFn    func() int
 	extraMetricsFn                  func() string
 	storageCacheMu, certCacheMu     sync.Mutex
@@ -71,11 +69,6 @@ func (h *Handler) locked(fn func()) {
 		h.mu.Unlock()
 	}
 }
-func (h *Handler) setDir(dst *string, dir string) {
-	if strings.TrimSpace(dir) != "" {
-		h.locked(func() { *dst = dir })
-	}
-}
 func (h *Handler) SetCertSummary(fn func() ([]domainsite.CertStatus, int, bool)) {
 	if h != nil {
 		h.certSummary = fn
@@ -85,27 +78,6 @@ func (h *Handler) SetRuntimeCounters(s, l func() int) {
 	h.locked(func() { h.siteCountFn, h.listenerCountFn = s, l })
 }
 func (h *Handler) SetExtraMetrics(fn func() string) { h.locked(func() { h.extraMetricsFn = fn }) }
-func (h *Handler) SetRuntimeProbes(s, l RunningProbe) {
-	h.locked(func() { h.siteProbe, h.listenerProbe = s, l })
-}
-func (h *Handler) SetAttachmentDir(dir string) { h.setDir(&h.attachmentDir, dir) }
-func (h *Handler) SetScreenshotDir(dir string) { h.setDir(&h.shotDir, dir) }
-func (h *Handler) SetDataDir(dir string) {
-	if strings.TrimSpace(dir) != "" {
-		h.locked(func() {
-			prev := h.dataDir
-			h.dataDir = dir
-			for _, p := range []struct {
-				dst *string
-				sub string
-			}{{&h.attachmentDir, "attachments"}, {&h.shotDir, "evidence"}} {
-				if *p.dst == "" || *p.dst == filepath.Join(prev, p.sub) {
-					*p.dst = filepath.Join(dir, p.sub)
-				}
-			}
-		})
-	}
-}
 func (h *Handler) Healthz(w http.ResponseWriter, _ *http.Request) {
 	response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: "ok"})
 }
@@ -265,52 +237,22 @@ func (h *Handler) cachedStorageUsage(ctx context.Context, dataDir, attachDir, sh
 }
 func (h *Handler) runningCount(ctx context.Context, sites bool) (int, int, error) {
 	h.mu.RLock()
-	cf, probe := h.listenerCountFn, h.listenerProbe
+	cf := h.listenerCountFn
 	if sites {
-		cf, probe = h.siteCountFn, h.siteProbe
+		cf = h.siteCountFn
 	}
 	h.mu.RUnlock()
-	if cf != nil {
-		stats, err := h.store.GetOperationalStats(ctx)
-		if err != nil {
-			return 0, 0, err
-		}
-		if sites {
-			return cf(), stats.Entities.SiteServices, nil
-		}
-		return cf(), stats.Entities.BeaconListeners, nil
+	if cf == nil {
+		return 0, 0, fmt.Errorf("runtime counter is not configured")
 	}
-	if probe == nil {
-		return 0, 0, fmt.Errorf("runtime probe is not configured")
-	}
-	var ids []string
-	var total int
-	var err error
-	if sites {
-		var rows []store.SiteService
-		rows, total, err = h.store.ListSiteServices(ctx, "", 0, 0)
-		for _, r := range rows {
-			ids = append(ids, r.ID)
-		}
-	} else {
-		var rows []store.BeaconListener
-		rows, total, err = h.store.ListListeners(ctx, "", 0, 0)
-		for _, r := range rows {
-			ids = append(ids, r.ID)
-		}
-	}
+	stats, err := h.store.GetOperationalStats(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	running := 0
-	for _, id := range ids {
-		if active, perr := probe(id); perr != nil {
-			return 0, total, perr
-		} else if active {
-			running++
-		}
+	if sites {
+		return cf(), stats.Entities.SiteServices, nil
 	}
-	return running, total, nil
+	return cf(), stats.Entities.BeaconListeners, nil
 }
 func collectStorageUsage(ctx context.Context, dataDir, attachDir, shotDir string) (storageUsage, error) {
 	var usage storageUsage

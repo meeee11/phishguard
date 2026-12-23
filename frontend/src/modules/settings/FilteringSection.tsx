@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, FlaskConical, Plus, ShieldAlert, XCircle } from 'lucide-react';
+import { CheckCircle2, FlaskConical, Plus, ShieldAlert, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { addBlockedEmail, getUaFilters, listBlockedEmails, removeBlockedEmail, updateUaFilters, type UAFilterRule } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, Input, Skeleton, Switch } from '@/design-system';
+import { Badge, Button, DisclosurePanel, EmptyState, IconButton, Input, Skeleton, Switch } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { BounceSuppressionCard } from './BounceSuppressionCard';
-import { useConfirmAction, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
-import { DeleteIconButton, DisclosurePanel, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SettingsSummaryStrip, TextField } from './settingsUi';
+import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
+import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SettingsSummaryStrip, TextField } from './settingsUi';
 
 const extractUaRules = (d: { rules?: UAFilterRule[] }): UAFilterRule[] => d.rules ?? [];
 
@@ -32,24 +36,24 @@ export function FilteringSection() {
   const [newUaPattern, setNewUaPattern] = useState('');
   const [uaTestSample, setUaTestSample] = useState('');
 
-  useSettingsUnsavedGuard(uaDirty);
+  useUnsavedTabGuard(uaDirty);
 
-  const addEmailMutation = useSettingsMutation({
+  const addEmailMutation = useAppMutation({
     mutationFn: () => addBlockedEmail(newEmail.trim(), newEmailNote.trim()),
     invalidate: [queryKeys.settings.blockedEmails], fieldErrors: emailErrs, successToast: t('settings.sec.emailAddedToast'),
     onSuccess: () => { setNewEmail(''); setNewEmailNote(''); },
   });
-  const removeEmailMutation = useSettingsMutation({
+  const removeEmailMutation = useAppMutation({
     mutationFn: (email: string) => removeBlockedEmail(email),
     invalidate: [queryKeys.settings.blockedEmails], successToast: t('settings.sec.emailRemovedToast'),
   });
-  const saveUaMutation = useSettingsMutation({
+  const saveUaMutation = useAppMutation({
     mutationFn: (rules: UAFilterRule[]) => updateUaFilters(rules),
     invalidate: [queryKeys.settings.uaFilters], successToast: t('settings.sec.uaSavedToast'),
     onSuccess: (_res, rules) => { syncUa({ rules }); uaSavedFeedback.markSaved(); },
   });
 
-  useFormSaveShortcut(Boolean(uaDirty && !uaQuery.isLoading && !uaQuery.isError && !saveUaMutation.isPending), () => saveUaMutation.mutate(uaRules));
+  useSaveShortcut(Boolean(uaDirty && !uaQuery.isLoading && !uaQuery.isError && !saveUaMutation.isPending), () => saveUaMutation.mutate(uaRules), { ignoreInDialog: true });
 
   const savedUaMap = useMemo(() => new Map((uaSaved ?? []).map(r => [r.id, r])), [uaSaved]);
   const uaChanges = useMemo(() => {
@@ -126,10 +130,12 @@ export function FilteringSection() {
                     <span className="font-mono font-medium text-ink">{item.email}</span>
                     {item.note && <span className="ml-2 text-ink-muted">{item.note}</span>}
                   </div>
-                  <DeleteIconButton
-                    title={t('common.delete')}
+                  <IconButton
+                    label={t('common.delete')}
                     onClick={() => askConfirm({ title: t('common.confirmDeleteTitle'), description: t('settings.sec.removeEmailConfirm', { email: item.email }), confirmLabel: t('common.delete'), danger: true }, () => removeEmailMutation.mutate(item.email))}
-                  />
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  </IconButton>
                 </div>
               ))}
             </div>
@@ -188,7 +194,7 @@ export function FilteringSection() {
                     <Input value={r.pattern} aria-label={t('settings.sec.rulePattern')} onChange={e => patchRule(idx, { pattern: e.target.value })} className="h-8 min-w-0 flex-1 font-mono text-xs" />
                     {isNew && <Badge size="sm" tone="brand">{t('settings.ux.addedTag')}</Badge>}
                     {isEdited && <Badge size="sm" tone="warning">{t('settings.ux.modifiedTag')}</Badge>}
-                    <DeleteIconButton title={t('common.delete')} onClick={() => setUaDraft(list => (list ?? []).filter((_, i) => i !== idx))} />
+                    <IconButton label={t('common.delete')} onClick={() => setUaDraft(list => (list ?? []).filter((_, i) => i !== idx))}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconButton>
                   </div>
                 );
               })}

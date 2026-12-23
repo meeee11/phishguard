@@ -1,0 +1,25 @@
+{
+  "id": "demo-scenario-staged-otp",
+  "order": 90,
+  "name": {
+    "zh": "分步核验 + 等待过渡 + 宣教复盘流",
+    "en": "Staged Code Check + Delay + Awareness"
+  },
+  "description": {
+    "zh": "四段式演练测试样板：首步表单（含首错重试）→ 6 位演练测试码 → 延迟过渡页 → 安全宣教完成页。",
+    "en": "Four-stage neutral drill fixture: form with inline retry -> 6-digit demo test code -> timed delay transition -> awareness debrief."
+  },
+  "category": "multi_step",
+  "channel": "link",
+  "difficulty": "medium",
+  "accent_color": "#059669",
+  "tags": ["demo", "standalone", "multi-step", "delay"],
+  "highlights": ["allow_retry", "otp_step", "delay_timer"],
+  "has_email": false,
+  "has_scenario": true,
+  "blueprint": {
+    "id": "staged_otp_delay_drill",
+    "category": "multi_step",
+    "order": 50
+  }
+}

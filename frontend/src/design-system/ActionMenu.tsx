@@ -15,7 +15,7 @@ export interface ActionMenuProps {
 
 export function ActionMenu({ items, trigger, ariaLabel, align = 'end' }: ActionMenuProps) {
   const { t } = useT();
-  const resolvedLabel = ariaLabel ?? t('common.moreActions');
+  const resolvedLabel = ariaLabel ?? t('common.more');
   return (
     <DropdownPrimitive.Root>
       <DropdownPrimitive.Trigger asChild>

@@ -12,13 +12,6 @@ import (
 	domainsite "fishtool/internal/domain/site"
 )
 
-const (
-	// SiteCFTunnelTokenKeyPrefix is retained only so cmd/fishtool rotate-master-key
-	// can still re-encrypt any unmigrated pre-v11 rows in system_settings.
-	SiteCFTunnelTokenKeyPrefix = "site_cf_tunnel_token:"
-	upsertSystemSettingSQL     = `INSERT INTO system_settings (key, value_json, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
-)
-
 func execOp(ctx context.Context, exec sqlExecutor, op, q string, args ...any) error {
 	_, err := exec.ExecContext(ctx, q, args...)
 	return wrapErr(op, err)
@@ -81,28 +74,46 @@ func uniqueNonEmpty(in []string) []string {
 	}
 	return out
 }
-func encodeSiteConfig(cfg domainsite.Config) (string, error) {
-	cfg.Normalize()
+type normalizableConfig interface {
+	IsDefault() bool
+}
+
+func encodeEntityConfig[T normalizableConfig, PT interface {
+	*T
+	Normalize()
+}](cfg T, label string) (string, error) {
+	PT(&cfg).Normalize()
 	if cfg.IsDefault() {
 		return "{}", nil
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
-		return "", fmt.Errorf("marshal site config: %w", err)
+		return "", fmt.Errorf("marshal %s: %w", label, err)
 	}
 	return string(raw), nil
 }
-func decodeSiteConfig(siteID, raw string) (domainsite.Config, error) {
+
+func decodeEntityConfig[T any, PT interface {
+	*T
+	Normalize()
+}](id, raw, label string) (T, error) {
+	var cfg T
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || trimmed == "{}" {
-		return domainsite.Config{}, nil
+		return cfg, nil
 	}
-	var cfg domainsite.Config
 	if err := json.Unmarshal([]byte(trimmed), &cfg); err != nil {
-		return domainsite.Config{}, fmt.Errorf("decode site config %s: %w", siteID, err)
+		return cfg, fmt.Errorf("decode %s %s: %w", label, id, err)
 	}
-	cfg.Normalize()
+	PT(&cfg).Normalize()
 	return cfg, nil
+}
+
+func encodeSiteConfig(cfg domainsite.Config) (string, error) {
+	return encodeEntityConfig[domainsite.Config, *domainsite.Config](cfg, "site config")
+}
+func decodeSiteConfig(siteID, raw string) (domainsite.Config, error) {
+	return decodeEntityConfig[domainsite.Config, *domainsite.Config](siteID, raw, "site config")
 }
 func (s *Store) SetSiteCFTunnelToken(ctx context.Context, siteID, encryptedToken string) error {
 	enc := strings.TrimSpace(encryptedToken)

@@ -11,10 +11,10 @@ import (
 )
 
 func TestCompiledExpressionsAndHelpers(t *testing.T) {
-	vars := &varLookup{flat: map[string]string{
-		"$input.email": "alice@corp.test", "$input.confirm": "alice@corp.test", "$input.name": "你好世界",
-		"$input.age": "25", "$input.role": "admin", "$input.empty": "   ", "$input.date": "2026-06-15", "$input.bad_date": "not-a-date",
-	}}
+	vars := &varLookup{maps: [8]map[string]string{nsInput: {
+		"email": "alice@corp.test", "confirm": "alice@corp.test", "name": "你好世界",
+		"age": "25", "role": "admin", "empty": "   ", "date": "2026-06-15", "bad_date": "not-a-date",
+	}}}
 	for _, tc := range []struct {
 		name, raw string
 		want      bool

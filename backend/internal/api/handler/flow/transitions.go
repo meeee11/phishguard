@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -12,12 +11,12 @@ import (
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	domainflow "fishtool/internal/domain/flow"
+	flowservice "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
-	"fishtool/pkg/safeweb"
 )
 
 func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
@@ -54,8 +53,8 @@ func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) prepareTransition(ctx context.Context, sid string, t *store.ScenarioTransition, checkStatus bool) error {
-	if err := validateTransition(ctx, *t); err != nil {
-		return apperr.NewValidation(err.Error())
+	if aerr := flowservice.ValidateScenarioTransition(*t); aerr != nil {
+		return aerr
 	}
 	if checkStatus && (t.Status == "" || t.Status == "deleted") {
 		return errKey(apperr.ErrValidation, "transition.invalid_status")
@@ -116,60 +115,6 @@ func (h *Handler) TransitionByID(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-}
-
-func validateTransition(ctx context.Context, t store.ScenarioTransition) error {
-	if err := firstCondErr(ctx, condKey{!domainflow.TriggerType(t.TriggerType).Valid(), "flow.trigger_type_invalid"}, condKey{!domainflow.ActionType(t.ActionType).Valid(), "flow.action_type_invalid"}); err != nil {
-		return err
-	}
-	for _, f := range [3][2]string{{"trigger_config", t.TriggerConfig}, {"conditions_json", t.ConditionsJSON}, {"action_config", t.ActionConfig}} {
-		if f[1] != "" && !json.Valid([]byte(f[1])) {
-			return errors.New(i18n.RenderCtx(ctx, msg.M(contract.FlowFieldJSONInvalid, msg.Params{"field": f[0]})))
-		}
-	}
-	var cfg domainflow.ActionConfig
-	if t.ActionConfig != "" {
-		if err := json.Unmarshal([]byte(t.ActionConfig), &cfg); err != nil {
-			return fmt.Errorf("%s: %w", i18n.T(ctx, "flow.action_config_invalid"), err)
-		}
-	}
-	switch t.ActionType {
-	case string(domainflow.ActionNavigate), string(domainflow.ActionLanding), string(domainflow.ActionEndFlow):
-		path, err := domainflow.NavigateActionPath(t.ActionConfig)
-		if err != nil {
-			return fmt.Errorf("%s: %w", i18n.T(ctx, "flow.action_config_invalid"), err)
-		}
-		if path == "" && strings.TrimSpace(cfg.TargetPageID) == "" {
-			return errors.New(tern(t.ActionType == string(domainflow.ActionNavigate), i18n.T(ctx, "flow.navigate_path_required"), i18n.RenderCtx(ctx, msg.M(contract.FlowActionCompletePathRequired, msg.Params{"action": t.ActionType}))))
-		}
-	case string(domainflow.ActionRedirect):
-		if strings.TrimSpace(cfg.URL) != "" && !safeweb.ValidRedirectTarget(cfg.URL) {
-			return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
-		}
-	case string(domainflow.ActionWebhook):
-		if strings.TrimSpace(cfg.URL) != "" {
-			if _, err := safeweb.ValidateURL(strings.TrimSpace(cfg.URL)); err != nil {
-				return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
-			}
-		}
-	case string(domainflow.ActionFeedback), string(domainflow.ActionAlert):
-		if !cfg.FeedbackMode.Valid() {
-			return fmt.Errorf("invalid feedback_mode: %q", cfg.FeedbackMode)
-		}
-		if cfg.DelayMs < 0 || cfg.DelayMs > domainflow.MaxFeedbackDelayMs {
-			return fmt.Errorf("delay_ms must be between 0 and %d", domainflow.MaxFeedbackDelayMs)
-		}
-	case string(domainflow.ActionPipeline):
-		if len(cfg.Steps) == 0 || len(cfg.Steps) > domainflow.MaxPipelineSteps {
-			return tern(len(cfg.Steps) == 0, errors.New("pipeline requires at least one step"), fmt.Errorf("pipeline exceeds maximum of %d steps", domainflow.MaxPipelineSteps))
-		}
-		for _, step := range cfg.Steps {
-			if err := domainflow.ValidatePipelineStep(step); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 func (h *Handler) transitionInPage(ctx context.Context, sid, pid, tid string) (store.ScenarioTransition, error) {

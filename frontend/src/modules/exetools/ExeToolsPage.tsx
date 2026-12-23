@@ -74,7 +74,7 @@ export function ExeToolsPage() {
             {mingwQuery.isLoading ? (
               <Badge size="sm" tone="neutral">{t('exetools.mingwChecking')}</Badge>
             ) : (
-              <button type="button" onClick={() => void navigate('/settings?tab=mingw')} title={mingwOk ? (mingwQuery.data?.compiler ?? '') : undefined} className="cursor-pointer rounded-md transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40">
+              <button type="button" onClick={() => void navigate('/settings?tab=toolchain')} title={mingwOk ? (mingwQuery.data?.compiler ?? '') : undefined} className="cursor-pointer rounded-md transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40">
                 <Badge size="sm" tone={mingwOk ? 'success' : 'danger'} dot>{mingwOk ? t('exetools.mingwReady') : t('exetools.mingwNone')}</Badge>
               </button>
             )}

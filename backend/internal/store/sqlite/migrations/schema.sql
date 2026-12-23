@@ -3,8 +3,6 @@
 CREATE TABLE "attachments" (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'static',
-  spec_json TEXT NOT NULL DEFAULT '',
   content_type TEXT NOT NULL,
   storage_name TEXT NOT NULL UNIQUE,
   size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
@@ -76,11 +74,9 @@ CREATE TABLE "campaign_events" (
   target_id TEXT NOT NULL,
   token_id TEXT,
   event_type TEXT NOT NULL CHECK (event_type IN (
-    'email_queued',
     'email_sent',
     'email_failed',
     'email_opened',
-    'link_scanned',
     'link_clicked',
     'qr_scanned',
     'page_visited',
@@ -95,8 +91,7 @@ CREATE TABLE "campaign_events" (
     'form_submitted',
     'education_opened',
     'flow_completed',
-    'payload_executed',
-    'reported_by_user'
+    'payload_executed'
   )),
   ip TEXT,
   user_agent TEXT,
@@ -106,51 +101,6 @@ CREATE TABLE "campaign_events" (
   duration_ms INTEGER,
   metadata_json TEXT NOT NULL DEFAULT '{}',
   scanner_suspected INTEGER NOT NULL DEFAULT 0 CHECK (scanner_suspected IN (0, 1)),
-  forward_suspected INTEGER NOT NULL DEFAULT 0 CHECK (forward_suspected IN (0, 1)),
-  invalid_token_suspected INTEGER NOT NULL DEFAULT 0 CHECK (invalid_token_suspected IN (0, 1)),
-  created_at INTEGER NOT NULL,
-  created_date TEXT NOT NULL DEFAULT '',
-  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
-  FOREIGN KEY (target_id) REFERENCES campaign_targets(id) ON DELETE CASCADE,
-  FOREIGN KEY (token_id) REFERENCES campaign_tracking_tokens(id) ON DELETE CASCADE
-);
-CREATE TABLE campaign_events_archive (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL,
-  target_id TEXT NOT NULL,
-  token_id TEXT,
-  event_type TEXT NOT NULL CHECK (event_type IN (
-    'email_queued',
-    'email_sent',
-    'email_failed',
-    'email_opened',
-    'link_scanned',
-    'link_clicked',
-    'qr_scanned',
-    'page_visited',
-    'page_heartbeat',
-    'input_focused',
-    'input_blurred',
-    'page_left',
-    'input_typed',
-    'button_clicked',
-    'page_link_clicked',
-    'file_downloaded',
-    'form_submitted',
-    'education_opened',
-    'flow_completed',
-    'payload_executed',
-    'reported_by_user'
-  )),
-  ip TEXT,
-  user_agent TEXT,
-  referer TEXT,
-  page_id TEXT,
-  visible_state TEXT CHECK (visible_state IS NULL OR visible_state IN ('visible', 'hidden')),
-  duration_ms INTEGER,
-  metadata_json TEXT NOT NULL DEFAULT '{}',
-  scanner_suspected INTEGER NOT NULL DEFAULT 0 CHECK (scanner_suspected IN (0, 1)),
-  forward_suspected INTEGER NOT NULL DEFAULT 0 CHECK (forward_suspected IN (0, 1)),
   invalid_token_suspected INTEGER NOT NULL DEFAULT 0 CHECK (invalid_token_suspected IN (0, 1)),
   created_at INTEGER NOT NULL,
   created_date TEXT NOT NULL DEFAULT '',
@@ -204,7 +154,7 @@ CREATE TABLE "campaign_targets" (
   display_name TEXT,
   org_path_snapshot TEXT NOT NULL DEFAULT '',
   tags TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL CHECK (status IN ('active', 'excluded', 'removed')),
+  status TEXT NOT NULL CHECK (status IN ('active', 'removed')),
   send_status TEXT NOT NULL DEFAULT 'pending'
     CHECK (send_status IN ('pending', 'claimed', 'sent', 'failed')),
   send_error TEXT NOT NULL DEFAULT '',
@@ -538,8 +488,6 @@ CREATE TABLE "site_services" (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   port INTEGER NOT NULL,
-  web_template_id TEXT,
-  landing_page_id TEXT,
   status TEXT NOT NULL CHECK (status IN ('running', 'stopped')),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -552,6 +500,14 @@ CREATE TABLE "site_services" (
   favicon_asset_id TEXT NOT NULL DEFAULT '',
   config_json TEXT NOT NULL DEFAULT '{}',
   cf_tunnel_token_enc TEXT NOT NULL DEFAULT '');
+CREATE TABLE "site_scenario_bindings" (
+  site_id TEXT NOT NULL REFERENCES site_services(id) ON DELETE CASCADE,
+  path_prefix TEXT NOT NULL DEFAULT '',
+  scenario_id TEXT NOT NULL,
+  PRIMARY KEY (site_id, path_prefix)
+);
+CREATE INDEX idx_site_scenario_bindings_scenario
+  ON site_scenario_bindings(scenario_id, site_id);
 CREATE TABLE "site_visit_logs" (
   id TEXT PRIMARY KEY,
   site_service_id TEXT NOT NULL,
@@ -667,39 +623,25 @@ CREATE TABLE "users" (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
-  must_change_credentials INTEGER NOT NULL DEFAULT 1 CHECK (must_change_credentials IN (0, 1)),
   status TEXT NOT NULL CHECK (status IN ('active', 'disabled', 'locked')),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
 CREATE INDEX idx_attachments_created_at
   ON attachments(created_at DESC, id DESC);
-CREATE INDEX idx_audit_logs_action ON audit_logs(action);
 CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at);
 CREATE INDEX idx_beacon_listeners_status
   ON beacon_listeners(status);
 CREATE INDEX idx_beacon_victims_campaign ON beacon_victims(campaign_id);
 CREATE INDEX idx_beacon_victims_listener ON beacon_victims(listener_id, last_seen_at);
-CREATE INDEX idx_beacon_victims_mac ON beacon_victims(mac_address);
 CREATE INDEX idx_beacon_victims_target ON beacon_victims(target_id);
 CREATE INDEX idx_build_audits_campaign ON build_audits(campaign_id);
 CREATE INDEX idx_build_audits_created ON build_audits(created_at);
 CREATE INDEX idx_build_audits_payload
     ON build_audits(payload_id, result, created_at);
 CREATE INDEX idx_build_audits_template ON build_audits(code_template_id);
-CREATE INDEX idx_campaign_events_archive_campaign
-  ON campaign_events_archive(campaign_id, created_at);
-CREATE INDEX idx_campaign_events_archive_target
-  ON campaign_events_archive(target_id, campaign_id, created_at);
-CREATE INDEX idx_campaign_events_archive_type
-  ON campaign_events_archive(campaign_id, event_type, created_at);
--- No single-column idx_campaign_events_campaign(campaign_id): fully covered as
--- the prefix of idx_campaign_events_campaign_created below. campaign_events is
--- the highest-write table in the system; every redundant index is paid on each
--- INSERT. Same for target_id (covered by ..._target_created).
 CREATE INDEX idx_campaign_events_campaign_created ON campaign_events(campaign_id, created_at DESC);
 CREATE INDEX idx_campaign_events_campaign_target_created ON campaign_events(campaign_id, target_id, created_at);
 CREATE INDEX idx_campaign_events_campaign_type_created ON campaign_events(campaign_id, event_type, created_at);
-CREATE INDEX idx_campaign_events_created_type ON campaign_events(created_at, event_type);
 CREATE INDEX idx_campaign_events_target_created ON campaign_events(target_id, created_at);
 CREATE INDEX idx_campaign_send_jobs_campaign
   ON campaign_send_jobs(campaign_id, status, run_at);
@@ -708,20 +650,13 @@ CREATE INDEX idx_campaign_send_jobs_campaign_run_created
 CREATE INDEX idx_campaign_send_jobs_due
   ON campaign_send_jobs(status, run_at);
 CREATE INDEX idx_campaign_events_token ON campaign_events(token_id);
-CREATE INDEX idx_campaign_events_archive_token ON campaign_events_archive(token_id);
-CREATE INDEX idx_campaign_events_archive_created_type
-  ON campaign_events_archive(created_at, event_type);
 CREATE INDEX idx_campaign_send_jobs_version
     ON campaign_send_jobs(campaign_id, schedule_version, kind, status);
 CREATE INDEX idx_campaign_send_logs_campaign
 ON campaign_send_logs(campaign_id, created_at);
 CREATE INDEX idx_campaign_send_logs_target
 ON campaign_send_logs(target_id);
-CREATE INDEX idx_campaign_send_logs_smtp_day
-ON campaign_send_logs(smtp_account_id, status, created_at);
 CREATE INDEX idx_campaign_targets_campaign_created ON campaign_targets(campaign_id, created_at);
--- No idx_campaign_targets_campaign_send_status(campaign_id, send_status, status):
--- fully covered as the prefix of idx_campaign_targets_pending_created below.
 CREATE INDEX idx_campaign_targets_campaign_status ON campaign_targets(campaign_id, status);
 CREATE INDEX idx_campaign_targets_status_send ON campaign_targets(status, send_status);
 CREATE INDEX idx_campaign_targets_claimed
@@ -729,19 +664,14 @@ ON campaign_targets(claim_at) WHERE send_status = 'claimed';
 CREATE INDEX idx_campaign_targets_pending_created ON campaign_targets(campaign_id, send_status, status, created_at, id);
 CREATE INDEX idx_campaign_targets_person ON campaign_targets(person_id);
 CREATE INDEX idx_campaign_targets_roster_version ON campaign_targets(roster_version_id);
-CREATE INDEX idx_campaign_tracking_tokens_campaign_created
-  ON campaign_tracking_tokens(campaign_id, created_at);
 CREATE INDEX idx_campaign_tracking_tokens_campaign_target
   ON campaign_tracking_tokens(campaign_id, target_id);
 CREATE INDEX idx_campaign_tracking_tokens_parent
   ON campaign_tracking_tokens(parent_token_id);
-CREATE INDEX idx_campaign_tracking_tokens_type_status
-  ON campaign_tracking_tokens(token_type, status);
 CREATE INDEX idx_campaigns_created_at ON campaigns(created_at DESC);
 CREATE INDEX idx_campaigns_archived_at ON campaigns(archived_at);
 CREATE INDEX idx_campaigns_org_unit ON campaigns(org_unit_id);
 CREATE INDEX idx_campaigns_site_service ON campaigns(site_service_id);
-CREATE INDEX idx_campaigns_status_scheduled ON campaigns(status, scheduled_at);
 CREATE INDEX idx_drop_events_campaign ON drop_events(campaign_id, created_at DESC);
 CREATE INDEX idx_drop_events_created ON drop_events(created_at DESC);
 CREATE INDEX idx_email_bounces_last_bounced ON email_bounces(last_bounced_at DESC);
@@ -773,12 +703,6 @@ CREATE TABLE "mcp_tool_call_stats" (
   total_duration_ms INTEGER NOT NULL DEFAULT 0,
   last_called_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (tool_name, token_id));
-CREATE INDEX idx_mcp_tool_call_stats_group
-  ON mcp_tool_call_stats(tool_group);
-CREATE INDEX idx_mcp_tool_call_stats_token
-  ON mcp_tool_call_stats(token_id);
-CREATE INDEX idx_mcp_tool_call_stats_last
-  ON mcp_tool_call_stats(last_called_at DESC);
 CREATE TABLE "site_callback_captures" (
   id TEXT PRIMARY KEY,
   site_service_id TEXT NOT NULL,
@@ -815,24 +739,15 @@ CREATE INDEX idx_flow_sessions_campaign ON flow_sessions(campaign_id);
 CREATE INDEX idx_flow_sessions_target_active ON flow_sessions(target_id, last_active_at);
 CREATE INDEX idx_llm_configs_created_at ON llm_configs(created_at DESC);
 CREATE INDEX idx_mcp_tokens_created_at ON mcp_tokens(created_at DESC);
-CREATE INDEX idx_memberships_org_unit ON memberships(org_unit_id);
-CREATE INDEX idx_memberships_person ON memberships(person_id);
-CREATE INDEX idx_memberships_roster_version ON memberships(roster_version_id);
 CREATE INDEX idx_notifications_created ON notifications(created_at DESC, id DESC);
-CREATE INDEX idx_notifications_unread ON notifications(read, created_at DESC);
-CREATE INDEX idx_org_units_parent ON org_units(parent_id);
 CREATE INDEX idx_org_units_path ON org_units(path);
-CREATE INDEX idx_person_addresses_person ON person_addresses(person_id);
 CREATE INDEX idx_roster_members_person ON roster_members(person_id);
 CREATE INDEX idx_rosters_org_unit ON rosters(org_unit_id);
-CREATE INDEX idx_scenarios_name ON scenarios(name);
 CREATE INDEX idx_scenarios_status ON scenarios(status);
-CREATE INDEX idx_site_assets_site ON site_assets(site_id);
 CREATE INDEX idx_site_hostnames_site ON site_hostnames(site_id);
 CREATE INDEX idx_site_services_created_at
   ON site_services(created_at DESC);
 CREATE INDEX idx_site_visit_logs_created ON site_visit_logs(created_at);
-CREATE INDEX idx_site_visit_logs_created_date ON site_visit_logs(created_date);
 CREATE INDEX idx_site_visit_logs_person
     ON site_visit_logs(person_id);
 CREATE INDEX idx_site_visit_logs_site ON site_visit_logs(site_service_id, created_at);
@@ -918,3 +833,75 @@ CREATE INDEX idx_campaign_canary_events_campaign_created
   ON campaign_canary_events(campaign_id, created_at DESC);
 CREATE INDEX idx_campaign_canary_events_target
   ON campaign_canary_events(canary_target_id, created_at DESC);
+CREATE INDEX idx_perf_ce_funnel
+  ON campaign_events(campaign_id, target_id, event_type, created_date)
+  WHERE scanner_suspected = 0 AND event_type IN ('email_opened','link_clicked','qr_scanned','input_focused','input_blurred','input_typed','button_clicked','page_link_clicked','file_downloaded','form_submitted');
+CREATE INDEX idx_perf_ce_day_rollup
+  ON campaign_events(created_at, event_type, created_date)
+  WHERE scanner_suspected = 0 AND event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted');
+CREATE INDEX idx_perf_ct_org_status_camp
+  ON campaign_targets(org_unit_id, status, campaign_id, send_status, id);
+CREATE INDEX idx_perf_ct_orphan_addr
+  ON campaign_targets(lower(trim(address))) WHERE person_id = '';
+CREATE INDEX idx_perf_persons_display
+  ON persons(display_name, id);
+CREATE INDEX idx_perf_svl_orphan_email
+  ON site_visit_logs(lower(trim(target_email))) WHERE person_id = '' AND target_email != '';
+CREATE INDEX idx_perf_mem_active_org
+  ON memberships(org_unit_id, valid_from, valid_to, person_id);
+CREATE INDEX idx_perf_mem_active_person
+  ON memberships(person_id, is_primary DESC, valid_from ASC, id ASC, valid_to, org_unit_id, tags);
+CREATE INDEX idx_perf_pa_person_primary
+  ON person_addresses(person_id, is_primary DESC, created_at ASC, id ASC, address);
+CREATE INDEX idx_perf_csl_smtp_action_status
+  ON campaign_send_logs(smtp_account_id, action, status);
+CREATE INDEX idx_perf_campaigns_smtp_account
+  ON campaigns(smtp_account_id);
+CREATE INDEX idx_perf_campaigns_email_template
+  ON campaigns(email_template_id);
+CREATE INDEX idx_perf_ce_form_sub
+  ON campaign_events(campaign_id, created_at, target_id)
+  WHERE event_type = 'form_submitted' AND scanner_suspected = 0;
+CREATE INDEX idx_beacon_victims_last_seen
+  ON beacon_victims(last_seen_at DESC, id DESC);
+CREATE INDEX idx_beacon_victims_payload
+  ON beacon_victims(payload_id) WHERE payload_id != '';
+CREATE INDEX idx_scenario_transitions_scenario
+  ON scenario_transitions(scenario_id);
+CREATE INDEX idx_perf_csl_status_created
+  ON campaign_send_logs(status, created_at);
+CREATE INDEX idx_perf_campaigns_smtp_pool
+  ON campaigns(smtp_pool_id);
+CREATE INDEX idx_perf_audit_logs_action_created
+  ON audit_logs(action, created_at DESC);
+CREATE INDEX idx_perf_audit_logs_res_created
+  ON audit_logs(resource_type, created_at DESC);
+CREATE INDEX idx_perf_scc_site_attr_created
+  ON site_callback_captures(site_service_id, attributed, created_at DESC);
+CREATE INDEX idx_perf_ce_form_sub_created
+  ON campaign_events(created_at)
+  WHERE event_type = 'form_submitted' AND scanner_suspected = 0;
+CREATE INDEX idx_perf_st_from_page_priority
+  ON scenario_transitions(from_page_id, priority ASC);
+CREATE INDEX idx_perf_site_services_updated
+  ON site_services(updated_at DESC);
+CREATE INDEX idx_perf_scenarios_updated
+  ON scenarios(updated_at DESC);
+CREATE INDEX idx_perf_campaigns_status_created
+  ON campaigns(status, created_at DESC);
+CREATE INDEX idx_perf_notif_type_created
+  ON notifications(type, created_at DESC);
+CREATE INDEX idx_perf_notif_read_created_level
+  ON notifications(read, created_at DESC, level);
+CREATE INDEX idx_perf_svl_site_target_email
+  ON site_visit_logs(site_service_id, target_email);
+CREATE INDEX idx_perf_ce_recent_hits
+  ON campaign_events(campaign_id, created_at DESC)
+  WHERE scanner_suspected = 0 AND event_type IN ('form_submitted','file_downloaded','payload_executed','link_clicked','qr_scanned','email_opened');
+CREATE INDEX idx_perf_ce_page_flow
+  ON campaign_events(campaign_id, event_type, target_id, created_at)
+  WHERE scanner_suspected = 0 AND event_type IN ('page_visited','form_submitted');
+CREATE INDEX idx_perf_user_sessions_revoked
+  ON user_sessions(revoked_at) WHERE status = 'revoked' AND revoked_at IS NOT NULL;
+CREATE INDEX idx_perf_eta_attachment
+  ON email_template_attachments(attachment_id);

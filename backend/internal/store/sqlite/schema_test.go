@@ -206,24 +206,28 @@ func TestMigrateV10ArchiveFKCleanupAndStoreFixes(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)
 
-	// 1. Fresh DB must NOT have redundant campaign_events indexes and archive must only have campaign_id FK.
-	for _, dropped := range []string{"idx_campaign_events_created_date", "idx_campaign_events_type"} {
+	// 1. Fresh DB must NOT have redundant campaign_events indexes or retired campaign_events_archive table.
+	for _, dropped := range []string{"idx_campaign_events_created_date", "idx_campaign_events_type", "idx_campaign_events_created_type", "idx_audit_logs_action", "idx_perf_user_sessions_expires"} {
 		var n int
 		mustOK(t, st.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, dropped).Scan(&n))
 		if n != 0 {
 			t.Fatalf("redundant index %s still exists", dropped)
 		}
 	}
-	var archiveDDL string
-	mustOK(t, st.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign_events_archive'`).Scan(&archiveDDL))
-	if strings.Contains(archiveDDL, "REFERENCES campaign_targets") || strings.Contains(archiveDDL, "REFERENCES campaign_tracking_tokens") {
-		t.Fatalf("campaign_events_archive has unintended target/token FK: %s", archiveDDL)
+	var archTbl int
+	mustOK(t, st.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='campaign_events_archive'`).Scan(&archTbl))
+	if archTbl != 0 {
+		t.Fatal("retired table campaign_events_archive still exists on fresh DB")
+	}
+	var evDDL string
+	mustOK(t, st.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign_events'`).Scan(&evDDL))
+	if strings.Contains(evDDL, "REFERENCES campaign_targets") || strings.Contains(evDDL, "REFERENCES campaign_tracking_tokens") {
+		t.Fatalf("campaign_events has unintended target/token FK: %s", evDDL)
 	}
 
-	// 2. Simulate broken v7->v9 DB with target FK on archive table + redundant indexes, then run v10 migration.
+	// 2. Simulate pre-v17 DB with campaign_events_archive + target FK + redundant indexes, then run v10..v17 migration.
 	_, err := st.db.Exec(`
 		PRAGMA foreign_keys=OFF;
-		DROP TABLE campaign_events_archive;
 		CREATE TABLE campaign_events_archive (id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, target_id TEXT NOT NULL, token_id TEXT, event_type TEXT NOT NULL, ip TEXT, user_agent TEXT, referer TEXT, page_id TEXT, visible_state TEXT, duration_ms INTEGER, metadata_json TEXT NOT NULL DEFAULT '{}', scanner_suspected INTEGER NOT NULL DEFAULT 0, forward_suspected INTEGER NOT NULL DEFAULT 0, invalid_token_suspected INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, created_date TEXT NOT NULL DEFAULT '', FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE, FOREIGN KEY (target_id) REFERENCES campaign_targets(id) ON DELETE CASCADE);
 		CREATE INDEX idx_campaign_events_created_date ON campaign_events(created_date);
 		CREATE INDEX idx_campaign_events_type ON campaign_events(event_type);
@@ -232,9 +236,9 @@ func TestMigrateV10ArchiveFKCleanupAndStoreFixes(t *testing.T) {
 	`)
 	mustOK(t, err)
 	mustOK(t, Migrate(ctx, st.db))
-	mustOK(t, st.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='campaign_events_archive'`).Scan(&archiveDDL))
-	if strings.Contains(archiveDDL, "REFERENCES campaign_targets") {
-		t.Fatalf("v10 did not strip target FK from campaign_events_archive: %s", archiveDDL)
+	mustOK(t, st.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='campaign_events_archive'`).Scan(&archTbl))
+	if archTbl != 0 {
+		t.Fatal("v17 did not merge and drop campaign_events_archive")
 	}
 
 	// 3. ListScenarios & ListScenarioItems with pageSize=0 must return all rows (not LIMIT 0).
@@ -258,7 +262,7 @@ func TestMigrateV10ArchiveFKCleanupAndStoreFixes(t *testing.T) {
 	mustOK(t, err)
 	tgts, _, err := st.ListTargets(ctx, camp.ID, 1, 10)
 	mustOK(t, err)
-	mustOK(t, st.WriteSendLog(ctx, CampaignSendLog{
+	mustOK(t, st.writeSendLog(ctx, CampaignSendLog{
 		CampaignID: camp.ID, TargetID: tgts[0].ID, Email: "u@test.com",
 		SMTPAccountID: acct.ID, Action: "send", Status: "sent",
 	}))
@@ -482,10 +486,14 @@ func TestBaselineSchemaMatchesFullMigrationPath(t *testing.T) {
 	if raw, ok, err := st.GetSystemSetting(ctx, "retention_policy"); err != nil || !ok || !strings.Contains(raw, "180") {
 		t.Fatalf("unrelated system_settings key disturbed: ok=%v raw=%q err=%v", ok, raw, err)
 	}
-	var archCount int
-	mustOK(t, upgradedDB.QueryRow(`SELECT COUNT(*) FROM campaign_events_archive WHERE id = 'ev-arch-1'`).Scan(&archCount))
+	var archCount, archTableCount int
+	mustOK(t, upgradedDB.QueryRow(`SELECT COUNT(*) FROM campaign_events WHERE id = 'ev-arch-1'`).Scan(&archCount))
 	if archCount != 1 {
-		t.Fatalf("historical archive row lost during upgrade, count=%d", archCount)
+		t.Fatalf("historical archive row lost during v17 merge into campaign_events, count=%d", archCount)
+	}
+	mustOK(t, upgradedDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='campaign_events_archive'`).Scan(&archTableCount))
+	if archTableCount != 0 {
+		t.Fatalf("retired campaign_events_archive table still exists after v17 upgrade")
 	}
 	// Orphan site asset pruned and surviving asset cascade-deletes with site.
 	var assetCount int

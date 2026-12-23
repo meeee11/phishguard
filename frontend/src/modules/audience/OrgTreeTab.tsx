@@ -6,16 +6,19 @@ import {
 } from 'lucide-react';
 import { createOrgUnit, moveOrgUnit, updateOrgUnit } from '@/api/audience';
 import type { OrgUnitResponse } from '@/api/generated';
+import { queryKeys } from '@/api/queryKeys';
 import {
   Badge, Button, Combobox, DataSurface, DatePicker, EmptyState,
-  Field, Input, Modal, SearchInput, Textarea,
+  Field, IconButton, Input, Modal, ModalFooter, SearchInput, Textarea,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useVirtualWindow } from '@/lib/useVirtualWindow';
-import { IconBtn, ModalFooter, OrgPurgeDeleteModal, UnitKindBadge } from './audienceShared';
-import { toOrgOptions, useOrgUnitDelete, useToastMutation } from './audienceUtils';
+import { OrgPurgeDeleteModal, UnitKindBadge } from './audienceShared';
+import { toOrgOptions, useOrgUnitDelete } from './audienceUtils';
 
 interface OrgTreeRowProps {
   unit: OrgUnitResponse; hasChildren: boolean; isCollapsed: boolean; isSearching: boolean;
@@ -67,10 +70,10 @@ const OrgTreeRow = memo(function OrgTreeRow({
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <span className="mr-2 text-xs text-ink-muted tnum">{t('campaign.wizard.memberCount', { count: unit.member_count })}</span>
-        <IconBtn label={t('audience.org.addChild')} onClick={() => onCreateUnit(unit)}><Plus className="h-3.5 w-3.5" /></IconBtn>
-        {!isCompany && <IconBtn label={t('audience.org.moveAction')} onClick={() => onMoveUnit(unit)}><FolderInput className="h-3.5 w-3.5" /></IconBtn>}
-        <IconBtn label={t('common.edit')} onClick={() => onEditUnit(unit)}><Pencil className="h-3.5 w-3.5" /></IconBtn>
-        <IconBtn label={t('common.delete')} onClick={() => onDeleteUnit(unit)}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconBtn>
+        <IconButton label={t('audience.org.addChild')} onClick={() => onCreateUnit(unit)}><Plus className="h-3.5 w-3.5" /></IconButton>
+        {!isCompany && <IconButton label={t('audience.org.moveAction')} onClick={() => onMoveUnit(unit)}><FolderInput className="h-3.5 w-3.5" /></IconButton>}
+        <IconButton label={t('common.edit')} onClick={() => onEditUnit(unit)}><Pencil className="h-3.5 w-3.5" /></IconButton>
+        <IconButton label={t('common.delete')} onClick={() => onDeleteUnit(unit)}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconButton>
       </div>
     </div>
   );
@@ -233,13 +236,13 @@ export function OrgUnitFormModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingUnit?.id, initialParentId]);
 
-  const saveUnitMutation = useToastMutation({
+  const saveUnitMutation = useAppMutation({
     mutationFn: () =>
       editingUnit
         ? updateOrgUnit(editingUnit.id, { name: name.trim(), notes: notes.trim() })
         : createOrgUnit({ name: name.trim(), parent_id: parentId, kind, code: '', industry: '', notes: notes.trim() }),
-    successMessage: t('common.saved'),
-    invalidate: [['org-units'], ['people'], ['rosters']],
+    successToast: t('common.saved'),
+    invalidate: [queryKeys.orgUnits.all, queryKeys.people.all, queryKeys.rosters.all],
     onSuccess: () => { unitErrs.clearAll(); onOpenChange(false); },
     onError: err => unitErrs.setFromError(err),
   });
@@ -253,18 +256,9 @@ export function OrgUnitFormModal({
     ? name !== editingUnit.name || notes !== (editingUnit.notes ?? '')
     : Boolean(name.trim() || parentId !== initialParentId || notes.trim());
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (name.trim() && !saveUnitMutation.isPending) saveUnitMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, name, saveUnitMutation]);
+  useSaveShortcut(open, () => {
+    if (name.trim() && !saveUnitMutation.isPending) saveUnitMutation.mutate();
+  });
 
   return (
     <Modal
@@ -314,10 +308,10 @@ export function MoveOrgUnitModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [movingUnit]);
 
-  const moveUnitMutation = useToastMutation({
+  const moveUnitMutation = useAppMutation({
     mutationFn: () => moveOrgUnit(movingUnit!.id, targetParentId),
-    successMessage: t('audience.org.movedToast'),
-    invalidate: [['org-units'], ['people']],
+    successToast: t('audience.org.movedToast'),
+    invalidate: [queryKeys.orgUnits.all, queryKeys.people.all],
     onSuccess: () => { moveErrs.clearAll(); onClose(); },
     onError: err => moveErrs.setFromError(err),
   });

@@ -1,13 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload, type ApiRowError } from '@/api/client';
 import type { useConfirm } from '@/design-system';
-import { useT, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
-import { toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
-import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { usePageSize } from '@/lib/usePageSize';
+import type { useT } from '@/i18n';
+import { splitTokenList, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
 
 export type TFunc = ReturnType<typeof useT>['t'];
 export type ConfirmFn = ReturnType<typeof useConfirm>['confirm'];
@@ -17,19 +13,11 @@ export interface PickedPerson { id: string; label: string; email: string }
 export interface BatchWaveRow { _key?: string; time: string; targetIds: string[]; batchSize: number }
 interface CampaignImpact { targets: number; targets_with_credentials: number; events: number; send_logs: number }
 
-export const POOL_STRATEGY_KEY: Record<string, TranslationKey> = {
-  round_robin: 'smtp.strategy.roundRobin', failover: 'smtp.strategy.failover', weighted: 'smtp.strategy.weighted',
-};
-
 export const pctInt = (num: number, den: number): number => (den > 0 ? Math.min(100, Math.round((num / den) * 100)) : 0);
 export const fmtRate = (rate: number): string => (Number.isFinite(rate) ? `${rate.toFixed(1)}%` : '0.0%');
 
 export const parseEmailList = (raw: string, lowercase = false): string[] =>
-  Array.from(new Set(raw.split(/[\n,;]+/).map(s => (lowercase ? s.trim().toLowerCase() : s.trim())).filter(Boolean)));
-
-export function copyWithToast(val: string, t: TFunc): void {
-  void copyToClipboard(val).then(ok => { if (ok) toast.success(t('common.copied')); else toast.error(t('common.copyFailed')); });
-}
+  Array.from(new Set(splitTokenList(raw).map(s => (lowercase ? s.toLowerCase() : s))));
 
 export const runDownload = (p: Promise<void>): void => { void p.catch(err => toast.error(getErrorMessage(err))); };
 
@@ -48,11 +36,6 @@ export async function runBlobDownload(
     toast.error(getErrorMessage(err, opts?.errorMsg), tid ? { id: tid } : undefined);
     return false;
   }
-}
-
-export function confirmDiscard(confirm: ConfirmFn, t: TFunc, onDiscard: () => void): void {
-  void confirm({ title: t('common.unsavedCloseTitle'), description: t('common.unsavedCloseDesc'), confirmLabel: t('common.discard'), danger: true })
-    .then(ok => { if (ok) onDiscard(); });
 }
 
 export const confirmStartCampaign = (name: string, status: string, confirm: ConfirmFn, t: TFunc) =>
@@ -81,35 +64,6 @@ export async function confirmDeleteWithImpact(
     description = t('campaign.deleteImpact', { name, targets: imp.targets, credentials: imp.targets_with_credentials, events: imp.events, logs: imp.send_logs });
   } catch { /* fallback */ }
   return confirm({ title: t('common.confirmDeleteTitle'), description, confirmLabel: t('common.delete'), danger: true });
-}
-
-export function useCampaignAction<TVars = void, TRes = unknown>(
-  mutationFn: (vars: TVars) => Promise<TRes>,
-  opts: { toastMsg?: string | ((res: TRes) => string); invalidate?: readonly (readonly unknown[])[]; onSuccess?: (res: TRes) => void; onSettled?: () => void },
-) {
-  const { t } = useT();
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn,
-    onSuccess: res => {
-      if (opts.toastMsg) toast.success(typeof opts.toastMsg === 'function' ? opts.toastMsg(res) : opts.toastMsg);
-      opts.onSuccess?.(res);
-      for (const queryKey of opts.invalidate ?? []) void qc.invalidateQueries({ queryKey });
-    },
-    onError: err => toast.error(getErrorMessage(err, t('common.opFailed'))),
-    onSettled: opts.onSettled,
-  });
-}
-
-export function useCampaignTableState(storageKey: string, defaultSize: number, resetKey?: string) {
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = usePageSize(storageKey, defaultSize);
-  const [search, setSearch] = useState('');
-  const debouncedSearch = useDebouncedValue(search, 280);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  useEffect(() => { setSelectedIds([]); }, [page, pageSize, debouncedSearch, resetKey]);
-  const onSearchChange = (v: string) => { setSearch(v); setPage(1); };
-  return { page, setPage, pageSize, setPageSize, search, setSearch, onSearchChange, debouncedSearch, selectedIds, setSelectedIds };
 }
 
 export function useTargetSourceState(lowercaseCount = false) {
@@ -180,7 +134,7 @@ const CANARY_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const CANARY_NAMED_EMAIL_RE = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/;
 
 export function parseCanaryRecipients(raw: string): { recipients: { email: string; display_name?: string }[]; invalid: string[] } {
-  const tokens = raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean);
+  const tokens = splitTokenList(raw);
   const seen = new Set<string>();
   const recipients: { email: string; display_name?: string }[] = [];
   const invalid: string[] = [];

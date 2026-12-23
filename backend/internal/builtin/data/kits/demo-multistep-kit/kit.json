@@ -16,5 +16,10 @@
   "tags": ["demo", "multi-step", "pipeline"],
   "highlights": ["cross_neq", "pipeline", "set_var"],
   "has_email": true,
-  "has_scenario": true
+  "has_scenario": true,
+  "blueprint": {
+    "id": "multi_step_pipeline_drill",
+    "category": "multi_step",
+    "order": 20
+  }
 }

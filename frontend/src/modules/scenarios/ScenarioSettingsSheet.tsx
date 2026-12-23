@@ -5,11 +5,12 @@ import { getErrorMessage } from '@/api/client';
 import { updateScenario } from '@/api/content';
 import { SCENARIO_ACCESS_POLICIES, SCENARIO_REENTRY_POLICIES, type Scenario, type ScenarioPage, type ScenarioReentryPolicy } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, CodeEditor, Field, Input, Segmented, Select, Sheet, Textarea } from '@/design-system';
+import { Alert, Badge, CodeEditor, Field, Input, ModalFooter, Segmented, Select, Sheet, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
+import { splitTokenList } from '@/lib/format';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { ACCESS_POLICY_KEY, REENTRY_POLICY_KEY, STATUS_KEY, selectOpts } from './scenarioFlowUtils';
-import { ModalFooter } from './scenarioUi';
 
 const EMPTY_FORM = {
   name: '', desc: '', status: 'draft', entryPageId: '', policy: 'visited_or_current',
@@ -57,7 +58,7 @@ export function ScenarioSettingsSheet({
         config: {
           ...scenario.config,
           reentry_policy: form.reentryPolicy ? (form.reentryPolicy as ScenarioReentryPolicy) : undefined,
-          decision_hosts: form.decisionHostsText.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+          decision_hosts: splitTokenList(form.decisionHostsText, /\r?\n/),
         },
       }),
     onSuccess: () => {
@@ -68,25 +69,7 @@ export function ScenarioSettingsSheet({
   });
 
   const isDirty = useMemo(() => Boolean(open && initialSig && JSON.stringify(form) !== initialSig), [open, initialSig, form]);
-  const saveActionRef = useRef({ canRun: false, mutate: saveMutation.mutate });
-  useEffect(() => {
-    saveActionRef.current = {
-      canRun: Boolean(isDirty && form.name.trim() && !lockedByRunningSite && !saveMutation.isPending),
-      mutate: saveMutation.mutate,
-    };
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && saveActionRef.current.canRun) {
-        e.preventDefault();
-        saveActionRef.current.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  useSaveShortcut(Boolean(open && isDirty && form.name.trim() && !lockedByRunningSite && !saveMutation.isPending), () => saveMutation.mutate());
 
   return (
     <Sheet
@@ -101,7 +84,7 @@ export function ScenarioSettingsSheet({
         <div className="flex w-full items-center justify-between gap-2">
           <div>{isDirty && <Badge size="sm" tone="warning">{t('common.unsavedChanges')}</Badge>}</div>
           <div className="flex items-center gap-2">
-            <ModalFooter onCancel={() => onOpenChange(false)} onConfirm={() => saveMutation.mutate()} confirmDisabled={!form.name.trim() || lockedByRunningSite} confirmLoading={saveMutation.isPending} />
+            <ModalFooter onConfirm={() => saveMutation.mutate()} confirmLabel={t('common.save')} confirmDisabled={!form.name.trim() || lockedByRunningSite} confirmLoading={saveMutation.isPending} />
           </div>
         </div>
       }

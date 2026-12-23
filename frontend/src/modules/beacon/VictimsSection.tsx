@@ -4,15 +4,16 @@ import { Camera, ChevronRight, Download, LayoutGrid, ListTree, Monitor, MonitorP
 import { deleteAllVictims, deleteVictimsBatch, downloadVictimsByTagZip, listVictimTagGroups } from '@/api/beacon';
 import type { VictimResponse, VictimTagGroup } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { ActionMenu, Badge, Button, Checkbox, DataSurface, EmptyState, Pagination, SearchInput, Segmented, Select, SelectionBar, useConfirm } from '@/design-system';
+import { ActionMenu, Badge, Button, Checkbox, DataSurface, EmptyState, LoadErrorAlert, Pagination, SearchInput, Segmented, Select, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import {
   ACTIVITY_DOT, ACTIVITY_KEYS, ACTIVITY_LABEL_KEYS, detectVM, gradeLastSeen, parseInternalIps, parseIp,
-  runDownload, useBeaconMutation, victimActivity, type VictimActivityFilter, type VictimSort, type VictimView,
+  runDownload, victimActivity, type VictimActivityFilter, type VictimSort, type VictimView,
 } from './beaconUtils';
-import { ActivityBadge, LoadError, MetricCell, NicList, SkeletonList, VictimTable, VmBadge } from './BeaconShared';
+import { ActivityBadge, MetricCell, NicList, SkeletonList, VictimTable, VmBadge } from './BeaconShared';
 
 export function VictimsSection({
   victims, total, victimsLoading, victimsError, onRetryVictims,
@@ -49,12 +50,19 @@ export function VictimsSection({
     placeholderData: prev => prev,
   });
 
-  const bulkDeleteMutation = useBeaconMutation((ids: string[]) => deleteVictimsBatch(ids), {
-    successMsg: res => t('beacon.bulkDeleteSuccess', { count: res.deleted }),
-    errorMsg: t('beacon.bulkDeleteFailed'),
+  const bulkDeleteMutation = useAppMutation({
+    mutationFn: (ids: string[]) => deleteVictimsBatch(ids),
+    successToast: res => t('beacon.bulkDeleteSuccess', { count: res.deleted }),
+    errorFallback: t('beacon.bulkDeleteFailed'),
+    invalidate: [queryKeys.beacon.all],
     onSuccess: () => setSelectedIds(new Set()),
   });
-  const clearAllMutation = useBeaconMutation(deleteAllVictims, { successMsg: t('beacon.clearSuccess'), errorMsg: t('beacon.clearFailed') });
+  const clearAllMutation = useAppMutation({
+    mutationFn: deleteAllVictims,
+    successToast: t('beacon.clearSuccess'),
+    errorFallback: t('beacon.clearFailed'),
+    invalidate: [queryKeys.beacon.all],
+  });
 
   const handleToggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -76,12 +84,10 @@ export function VictimsSection({
     }
   };
   const handleExportSelectedCsv = () => {
-    const picked = victims.filter(v => selectedIds.has(v.id));
-    if (picked.length === 0) return;
-    downloadCsv(
-      'beacon_victims_selected.csv',
+    exportSelectedCsv(
+      selectedIds, victims, v => v.id, 'beacon_victims_selected.csv',
       [t('beacon.hostsHostname'), t('beacon.hostsUsername'), t('beacon.hostsListener'), t('beacon.hostsSystem'), t('beacon.hostsPublicIp'), t('beacon.hostsSourceIp'), t('beacon.hostsLastSeen')],
-      picked.map(v => [v.hostname || '', v.username || '', listenerNameById[v.listener_id] ?? v.listener_id, v.os_version || '', v.public_ip || '', v.socket_source_ip || '', formatDateTime(v.last_seen_at, true)]),
+      v => [v.hostname || '', v.username || '', listenerNameById[v.listener_id] ?? v.listener_id, v.os_version || '', v.public_ip || '', v.socket_source_ip || '', formatDateTime(v.last_seen_at, true)],
     );
   };
 
@@ -157,7 +163,7 @@ export function VictimsSection({
         }
       >
         {error && !isLoading ? (
-          <LoadError className="p-4" onRetry={() => void (view === 'groups' ? tagGroupsQuery.refetch() : onRetryVictims())} />
+          <div className="p-4"><LoadErrorAlert message={t('beacon.loadFailed')} onRetry={() => void (view === 'groups' ? tagGroupsQuery.refetch() : onRetryVictims())} /></div>
         ) : view === 'groups' ? (
           <div className="bg-surface-muted/20 p-4"><GroupsGrid groups={groups} isLoading={isLoading} anyFilterActive={anyFilterActive} onClearFilters={onClearFilters} onOpenDetail={onOpenGroupDetail} /></div>
         ) : isLoading ? (

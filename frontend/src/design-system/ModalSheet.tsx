@@ -125,7 +125,7 @@ function DialogShell({
               )}
               {dismissible && (
                 <DialogPrimitive.Close asChild>
-                  <Button variant="ghost" size="iconSm" title={t('a11y.close')} aria-label={t('a11y.close')}><X className="h-4 w-4" /></Button>
+                  <Button variant="ghost" size="iconSm" title={t('common.close')} aria-label={t('common.close')}><X className="h-4 w-4" /></Button>
                 </DialogPrimitive.Close>
               )}
             </div>
@@ -165,4 +165,43 @@ export function Sheet({ width = 'lg', ...props }: SheetProps) {
       )}
     />
   );
+}
+
+export interface ModalFooterProps {
+  onCancel?: () => void;
+  cancelLabel?: string;
+  onConfirm?: () => void;
+  confirmLabel?: string;
+  confirmVariant?: 'primary' | 'danger';
+  confirmDisabled?: boolean;
+  confirmLoading?: boolean;
+  confirmIcon?: ReactNode;
+  closeOnly?: boolean;
+  left?: ReactNode;
+}
+
+export function ModalFooter({
+  onCancel, cancelLabel, onConfirm, confirmLabel, confirmVariant = 'primary',
+  confirmDisabled, confirmLoading, confirmIcon, closeOnly, left,
+}: ModalFooterProps) {
+  const { t } = useT();
+  if (closeOnly) {
+    const btn = <Button variant="primary" size="sm" onClick={onCancel}>{cancelLabel ?? t('common.close')}</Button>;
+    return onCancel ? btn : <ModalClose asChild>{btn}</ModalClose>;
+  }
+  const cancelText = cancelLabel ?? t('common.cancel');
+  const cancelBtn = onCancel
+    ? <Button variant="secondary" size="sm" onClick={onCancel}>{cancelText}</Button>
+    : <ModalClose asChild><Button variant="secondary" size="sm">{cancelText}</Button></ModalClose>;
+  const right = (
+    <>
+      {cancelBtn}
+      {onConfirm && (
+        <Button variant={confirmVariant} size="sm" disabled={confirmDisabled} loading={confirmLoading} onClick={onConfirm}>
+          {confirmIcon}{confirmLabel ?? t('common.confirm')}
+        </Button>
+      )}
+    </>
+  );
+  return left ? <div className="flex w-full items-center justify-between gap-2">{left}<div className="flex items-center gap-2">{right}</div></div> : right;
 }

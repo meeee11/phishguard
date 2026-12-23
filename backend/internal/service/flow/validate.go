@@ -124,7 +124,7 @@ func ValidateScenarioGraph(sc store.Scenario, pages []store.ScenarioPage, allTra
 			}
 		}
 		if p, ok := pageByID[t.FromPageID]; ok {
-			if t.TriggerType == string(domainflow.TriggerFormSubmit) && p.PageType == string(domainflow.PageForm) && (t.ActionType == string(domainflow.ActionAlert) || t.ActionType == string(domainflow.ActionFeedback)) && domainflow.ParsePageConfig(p.ConfigJSON).EffectiveSubmitPolicy() == domainflow.SubmitOnce {
+			if t.TriggerType == string(domainflow.TriggerFormSubmit) && p.PageType == string(domainflow.PageForm) && t.ActionType == string(domainflow.ActionFeedback) && domainflow.ParsePageConfig(p.ConfigJSON).EffectiveSubmitPolicy() == domainflow.SubmitOnce {
 				add(false, "retry_feedback_on_once_page",
 					pick("页面 \""+p.Path+"\" 配置了提示反馈规则，但提交策略仍为单次提交（建议改为允许重试）", "Page \""+p.Path+"\" has an inline feedback rule, but its submit policy is still once (recommend switching to allow_retry)"),
 					map[string]string{"path": p.Path})

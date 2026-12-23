@@ -1,15 +1,16 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, FileImage, Link2, Star, Upload } from 'lucide-react';
+import { Copy, FileImage, Link2, Star, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { clearSiteFavicon, deleteSiteAsset, listSiteAssets, setSiteFavicon, uploadSiteAsset } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, DataSurface, DataTable, EmptyState, useConfirm } from '@/design-system';
+import { Badge, Button, DataSurface, DataTable, EmptyState, IconButton } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { formatBytes, formatDateTime } from '@/lib/format';
-import { confirmAndDelete, copyWithToast, toastErr } from './siteShared';
-import { DeleteIconBtn } from './siteUi';
+import { useConfirmDelete } from '@/lib/useConfirmAction';
+import { toastErr } from './siteShared';
 
 const MAX_SITE_ASSET_BYTES = 10 * 1024 * 1024;
 
@@ -20,7 +21,7 @@ export function SiteAssetsTab({ siteId, faviconAssetId, publicUrl, assetsPrefix 
   const cleanBase = publicUrl?.replace(/\/+$/, '') ?? '';
   const { t } = useT();
   const qc = useQueryClient();
-  const { confirm } = useConfirm();
+  const confirmDelete = useConfirmDelete();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -92,12 +93,14 @@ export function SiteAssetsTab({ siteId, faviconAssetId, publicUrl, assetsPrefix 
                 const relPath = `/${cleanPrefix}/${a.name}`;
                 return (
                   <div className="flex items-center justify-end gap-1">
-                    <Button size="xs" variant="ghost" title={relPath} onClick={() => copyWithToast(relPath, t)}><Copy className="h-3 w-3" />{t('sites.detail.copyPath')}</Button>
-                    {cleanBase && <Button size="iconSm" variant="ghost" title={t('sites.detail.copyFullUrl')} aria-label={t('sites.detail.copyFullUrl')} onClick={() => copyWithToast(`${cleanBase}${relPath}`, t)}><Link2 className="h-3.5 w-3.5" /></Button>}
+                    <Button size="xs" variant="ghost" title={relPath} onClick={() => void copyWithToast(relPath, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3 w-3" />{t('sites.detail.copyPath')}</Button>
+                    {cleanBase && <Button size="iconSm" variant="ghost" title={t('sites.detail.copyFullUrl')} aria-label={t('sites.detail.copyFullUrl')} onClick={() => void copyWithToast(`${cleanBase}${relPath}`, t('common.copied'), t('common.copyFailed'))}><Link2 className="h-3.5 w-3.5" /></Button>}
                     <Button size="xs" variant="ghost" onClick={() => setFaviconMutation.mutate(isFav ? '' : a.name)}>
                       <Star className={isFav ? 'h-3.5 w-3.5 fill-brand text-brand' : 'h-3.5 w-3.5 text-ink-muted'} />{t(isFav ? 'sites.detail.clearFavicon' : 'sites.detail.setFavicon')}
                     </Button>
-                    <DeleteIconBtn danger onClick={() => void confirmAndDelete({ confirm, qc, t, description: t('sites.detail.deleteAssetConfirm', { name: a.name }), queryKey: queryKeys.sites.assets(siteId), run: () => deleteSiteAsset(siteId, a.id) })} />
+                    <IconButton label={t('common.delete')} onClick={() => void confirmDelete({ description: t('sites.detail.deleteAssetConfirm', { name: a.name }), invalidate: [queryKeys.sites.assets(siteId)], run: () => deleteSiteAsset(siteId, a.id) })}>
+                      <Trash2 className="h-3.5 w-3.5 text-danger" />
+                    </IconButton>
                   </div>
                 );
               },

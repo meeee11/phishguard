@@ -172,16 +172,6 @@ func deleteByID(ctx context.Context, exec sqlExecutor, table, id string) error {
 	return execMustAffect(ctx, exec, "DELETE FROM "+table+" WHERE id = ?", id)
 }
 
-func deleteByIDs(ctx context.Context, exec sqlExecutor, table, col string, ids []string) (int64, error) {
-	var total int64
-	err := chunkStrings(ids, defaultChunkSize, func(batch []string) error {
-		n, err := execAffected(ctx, exec, "DELETE FROM "+table+" WHERE "+col+" IN ("+placeholders(len(batch))+")", toAnySlice(batch)...)
-		total += n
-		return err
-	})
-	return total, err
-}
-
 func chunkStrings(ids []string, size int, fn func([]string) error) error {
 	if size <= 0 {
 		size = defaultChunkSize

@@ -4,16 +4,15 @@ import { toast } from 'sonner';
 import { addCampaignTargets } from '@/api/campaigns';
 import { ApiError, getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
-import { Button, Modal, useConfirm } from '@/design-system';
+import { Button, Modal, ModalClose } from '@/design-system';
 import { useT } from '@/i18n';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { confirmDiscard, useTargetSourceState } from './campaignHelpers';
+import { useTargetSourceState } from './campaignHelpers';
 import { TargetSourceSection } from './TargetSourceSection';
 
 export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const { confirm } = useConfirm();
   const addErrs = useFieldErrors<'addresses' | 'org_unit_id' | 'roster_version_id'>();
   const ts = useTargetSourceState();
 
@@ -48,8 +47,6 @@ export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { ca
     },
   });
 
-  const closeClean = () => { resetForm(); onOpenChange(false); };
-  const handleCancel = () => (ts.isDirty && !addTargetsMutation.isPending ? confirmDiscard(confirm, t, closeClean) : closeClean());
   const submitDisabled =
     (ts.source === 'emails' && ts.parsedEmails.length === 0) ||
     (ts.source === 'org' && !ts.orgUnitId) ||
@@ -65,7 +62,7 @@ export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { ca
       description={t('campaign.detail.addModal.desc')}
       footer={
         <>
-          <Button variant="secondary" size="sm" onClick={handleCancel}>{t('common.cancel')}</Button>
+          <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
           <Button variant="primary" size="sm" loading={addTargetsMutation.isPending} disabled={submitDisabled} onClick={() => addTargetsMutation.mutate()}>
             {t('common.add')}
           </Button>

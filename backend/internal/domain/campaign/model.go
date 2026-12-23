@@ -235,17 +235,6 @@ func NormalizeBatchSchedule(raw string) (string, error) {
 	return string(body), nil
 }
 
-func NormalizeScheduleTime(raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", nil
-	}
-	t, err := ParseScheduleTime(raw)
-	if err != nil {
-		return "", err
-	}
-	return FormatJobTime(t), nil
-}
-
 func ParseScheduleTime(raw string) (time.Time, error) {
 	if raw = strings.TrimSpace(raw); raw == "" {
 		return time.Time{}, fmt.Errorf("scheduled time is empty")

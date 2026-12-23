@@ -9,27 +9,15 @@ import (
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
+	"fishtool/internal/builtin"
 	domainflow "fishtool/internal/domain/flow"
+	domainkit "fishtool/internal/domain/kit"
+	flowservice "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
-
-type seedPage struct {
-	oldID       string
-	page        store.ScenarioPage
-	isEntry     bool
-	transitions []store.ScenarioTransition
-}
-
-type scenarioSeed struct {
-	scenario                    store.Scenario
-	pages                       []seedPage
-	layoutByOldID, layoutByPath map[string]domainflow.CanvasNodePos
-	forceUpdate                 bool
-}
 
 type transferScenarioConfig struct {
 	ReentryPolicy domainflow.ReentryPolicy            `json:"reentry_policy,omitempty"`
@@ -83,59 +71,42 @@ func (p transferPage) toStorePage(sid, status string) store.ScenarioPage {
 	return store.ScenarioPage{ScenarioID: sid, Path: domainflow.CanonicalPagePath(p.Path), Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: string(p.ConfigJSON), TrackBehaviors: string(p.TrackBehaviors), RequireToken: reqTok, SortOrder: p.SortOrder, Status: status}
 }
 
-func (h *Handler) createScenarioTx(ctx context.Context, seed scenarioSeed) (store.Scenario, error) {
+func (imp transferScenario) toKitSnapshot() domainkit.ScenarioSnapshot {
+	snap := domainkit.ScenarioSnapshot{
+		FormatVersion: imp.FormatVersion, Name: imp.Name, Description: imp.Description,
+		LayoutHTML: imp.LayoutHTML, ThemeCSS: imp.ThemeCSS, EntryPagePath: imp.EntryPagePath,
+		AccessPolicy: imp.AccessPolicy, CompletionPath: imp.CompletionPath,
+		Pages: make([]domainkit.ScenarioPageSnapshot, len(imp.Pages)),
+	}
+	if imp.Config != nil {
+		snap.Config = &domainkit.ScenarioConfigSnapshot{
+			ReentryPolicy: imp.Config.ReentryPolicy,
+			DecisionHosts: append([]string(nil), imp.Config.DecisionHosts...),
+			CanvasLayout:  imp.Config.CanvasLayout,
+		}
+	}
+	for i, p := range imp.Pages {
+		trs := make([]domainkit.ScenarioTransitionSnapshot, len(p.Transitions))
+		for j, t := range p.Transitions {
+			trs[j] = domainkit.ScenarioTransitionSnapshot{
+				TriggerType: t.TriggerType, TriggerConfig: string(t.TriggerConfig), ConditionsJSON: string(t.ConditionsJSON),
+				Priority: t.Priority, ActionType: t.ActionType, ActionConfig: string(t.ActionConfig),
+			}
+		}
+		snap.Pages[i] = domainkit.ScenarioPageSnapshot{
+			Path: domainflow.CanonicalPagePath(p.Path), Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent,
+			ConfigJSON: string(p.ConfigJSON), TrackBehaviors: string(p.TrackBehaviors), RequireToken: p.RequireToken, SortOrder: p.SortOrder, Transitions: trs,
+		}
+	}
+	return snap
+}
+
+func (h *Handler) instantiateScenario(ctx context.Context, snap domainkit.ScenarioSnapshot, opts flowservice.InstantiateOptions) (store.Scenario, error) {
 	var created store.Scenario
 	err := h.store.RunInTx(ctx, func(tx context.Context) error {
 		var err error
-		if created, err = h.store.CreateScenario(tx, seed.scenario); err != nil {
-			return fmt.Errorf("create scenario: %w", err)
-		}
-		oldToNew, pathToNew, newIDs := make(map[string]string, len(seed.pages)), make(map[string]string, len(seed.pages)), make([]string, len(seed.pages))
-		for i, sp := range seed.pages {
-			p := sp.page
-			p.ScenarioID = created.ID
-			np, err := h.store.CreateScenarioPage(tx, p)
-			if err != nil {
-				return fmt.Errorf("create page %s: %w", p.Path, err)
-			}
-			newIDs[i], pathToNew[domainflow.CanonicalPagePath(p.Path)] = np.ID, np.ID
-			if sp.oldID != "" {
-				oldToNew[sp.oldID] = np.ID
-			}
-			if sp.isEntry {
-				created.EntryPageID = np.ID
-			}
-		}
-		for _, pair := range []struct {
-			src    map[string]domainflow.CanvasNodePos
-			lookup map[string]string
-			canon  bool
-		}{{seed.layoutByOldID, oldToNew, false}, {seed.layoutByPath, pathToNew, true}} {
-			if len(pair.src) > 0 {
-				out := make(map[string]domainflow.CanvasNodePos, len(pair.src))
-				for k, pos := range pair.src {
-					if nid, ok := pair.lookup[tern(pair.canon, domainflow.CanonicalPagePath(k), k)]; ok {
-						out[nid] = pos
-					}
-				}
-				created.Config.CanvasLayout = out
-			}
-		}
-		remapOld := tern(len(oldToNew) > 0, oldToNew, nil)
-		for i, sp := range seed.pages {
-			for _, tr := range sp.transitions {
-				tr.ScenarioID, tr.FromPageID, tr.ActionConfig = created.ID, newIDs[i], domainflow.RemapTransitionPageIDs(tr.ActionType, tr.ActionConfig, remapOld, pathToNew)
-				if _, err := h.store.CreateScenarioTransition(tx, tr); err != nil {
-					return fmt.Errorf("create transition for %s: %w", sp.page.Path, err)
-				}
-			}
-		}
-		if seed.forceUpdate || created.EntryPageID != "" || len(created.Config.CanvasLayout) > 0 {
-			if created, err = h.store.UpdateScenario(tx, created); err != nil {
-				return fmt.Errorf("set entry page: %w", err)
-			}
-		}
-		return nil
+		created, err = flowservice.InstantiateScenarioTx(tx, h.store, snap, opts)
+		return err
 	})
 	return created, err
 }
@@ -145,7 +116,7 @@ func (h *Handler) DuplicateScenario(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	byPage, pageSet := make(map[string][]store.ScenarioTransition, len(pages)), make(map[string]bool, len(pages))
+	byPage, pageSet := make(map[string][]domainkit.ScenarioTransitionSnapshot, len(pages)), make(map[string]bool, len(pages))
 	for _, p := range pages {
 		pageSet[p.ID] = true
 	}
@@ -154,15 +125,25 @@ func (h *Handler) DuplicateScenario(w http.ResponseWriter, r *http.Request) {
 			failInt(w, r, "clone failed", fmt.Errorf("transition %s references a missing source page", t.ID))
 			return
 		}
-		byPage[t.FromPageID] = append(byPage[t.FromPageID], store.ScenarioTransition{TriggerType: t.TriggerType, TriggerConfig: t.TriggerConfig, ConditionsJSON: t.ConditionsJSON, Priority: t.Priority, ActionType: t.ActionType, ActionConfig: t.ActionConfig})
+		byPage[t.FromPageID] = append(byPage[t.FromPageID], domainkit.ScenarioTransitionSnapshot{TriggerType: t.TriggerType, TriggerConfig: t.TriggerConfig, ConditionsJSON: t.ConditionsJSON, Priority: t.Priority, ActionType: t.ActionType, ActionConfig: t.ActionConfig})
 	}
-	seedPages := make([]seedPage, len(pages))
+	snap := domainkit.ScenarioSnapshot{
+		Name: orig.Name + " (副本)", Description: orig.Description, LayoutHTML: orig.LayoutHTML, ThemeCSS: orig.ThemeCSS,
+		AccessPolicy: orig.AccessPolicy, CompletionPath: orig.CompletionPath,
+		Config: &domainkit.ScenarioConfigSnapshot{ReentryPolicy: orig.Config.ReentryPolicy, DecisionHosts: append([]string(nil), orig.Config.DecisionHosts...)},
+		Pages:  make([]domainkit.ScenarioPageSnapshot, len(pages)),
+	}
+	oldIDs := make([]string, len(pages))
 	for i, p := range pages {
-		seedPages[i] = seedPage{oldID: p.ID, isEntry: p.ID == orig.EntryPageID, transitions: byPage[p.ID], page: store.ScenarioPage{Path: p.Path, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON, TrackBehaviors: p.TrackBehaviors, RequireToken: p.RequireToken, SortOrder: p.SortOrder}}
+		oldIDs[i] = p.ID
+		if p.ID == orig.EntryPageID {
+			snap.EntryPagePath = p.Path
+		}
+		reqTok := p.RequireToken
+		snap.Pages[i] = domainkit.ScenarioPageSnapshot{Path: p.Path, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON, TrackBehaviors: p.TrackBehaviors, RequireToken: &reqTok, SortOrder: p.SortOrder, Transitions: byPage[p.ID]}
 	}
-	if newSc, err := h.createScenarioTx(r.Context(), scenarioSeed{
-		scenario: store.Scenario{Name: orig.Name + " (副本)", Description: orig.Description, LayoutHTML: orig.LayoutHTML, ThemeCSS: orig.ThemeCSS, AccessPolicy: orig.AccessPolicy, CompletionPath: orig.CompletionPath, Config: domainflow.ScenarioConfig{ReentryPolicy: orig.Config.ReentryPolicy, DecisionHosts: append([]string(nil), orig.Config.DecisionHosts...)}},
-		pages:    seedPages, layoutByOldID: orig.Config.CanvasLayout,
+	if newSc, err := h.instantiateScenario(r.Context(), snap, flowservice.InstantiateOptions{
+		OldPageIDs: oldIDs, LayoutByOldID: orig.Config.CanvasLayout,
 	}); !failInt(w, r, "clone failed", err) {
 		h.auditLog(r, "scenario_duplicated", newSc.ID, auditMetaName(newSc.Name))
 		response.WriteJSON(w, http.StatusCreated, dto.ScenarioSingleResponse{Scenario: newSc})
@@ -170,12 +151,7 @@ func (h *Handler) DuplicateScenario(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListBlueprints(w http.ResponseWriter, r *http.Request) {
-	bps := domainflow.BuiltInBlueprints()
-	out := make([]domainflow.ScenarioBlueprintSummary, len(bps))
-	for i, bp := range bps {
-		out[i] = bp.Summary
-	}
-	response.WriteJSON(w, http.StatusOK, dto.ScenarioBlueprintsResponse{Blueprints: out})
+	response.WriteJSON(w, http.StatusOK, dto.ScenarioBlueprintsResponse{Blueprints: builtin.ListScenarioBlueprints()})
 }
 
 func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
@@ -184,26 +160,15 @@ func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lang := i18n.Lang(r.Context())
-	bp, found := domainflow.GetBlueprint(strings.TrimSpace(req.BlueprintID), string(lang))
-	if failCond(w, r, condKey{!found, "scenario.blueprint_not_found"}) {
+	kit, summary, found := builtin.GetScenarioBlueprint(strings.TrimSpace(req.BlueprintID), string(lang))
+	if failCond(w, r, condKey{!found || kit.Scenario == nil, "scenario.blueprint_not_found"}) {
 		return
 	}
-	entryPath, layoutByPath, seedPages := domainflow.CanonicalPagePath(bp.EntryPagePath), make(map[string]domainflow.CanvasNodePos, len(bp.Pages)), make([]seedPage, len(bp.Pages))
-	for i, p := range bp.Pages {
-		cp := domainflow.CanonicalPagePath(p.Path)
-		layoutByPath[cp] = p.Pos
-		trs := make([]store.ScenarioTransition, len(p.Transitions))
-		for j, tr := range p.Transitions {
-			trs[j] = store.ScenarioTransition{TriggerType: tr.TriggerType, TriggerConfig: tr.TriggerConfig, ConditionsJSON: tr.ConditionsJSON, Priority: tr.Priority, ActionType: tr.ActionType, ActionConfig: tr.ActionConfig, Status: "active"}
-		}
-		seedPages[i] = seedPage{isEntry: cp == entryPath, transitions: trs, page: store.ScenarioPage{Path: cp, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON, RequireToken: p.RequireToken, SortOrder: p.SortOrder, Status: "active"}}
-	}
 	name := strings.TrimSpace(req.Name)
-	defaultName := tern(lang == i18n.EN && bp.Summary.NameEN != "", bp.Summary.NameEN, bp.Summary.Name)
-	defaultDesc := tern(lang == i18n.EN && bp.Summary.DescEN != "", bp.Summary.DescEN, bp.Summary.Description)
-	if createdSc, err := h.createScenarioTx(r.Context(), scenarioSeed{
-		scenario: store.Scenario{Name: tern(name != "", name, defaultName), Description: defaultDesc, LayoutHTML: bp.LayoutHTML, ThemeCSS: bp.ThemeCSS, AccessPolicy: string(bp.AccessPolicy), CompletionPath: bp.CompletionPath, Status: "active", Config: domainflow.ScenarioConfig{ReentryPolicy: bp.ReentryPolicy}},
-		pages:    seedPages, layoutByPath: layoutByPath, forceUpdate: true,
+	defaultName := tern(lang == i18n.EN && summary.NameEN != "", summary.NameEN, summary.Name)
+	defaultDesc := tern(lang == i18n.EN && summary.DescEN != "", summary.DescEN, summary.Description)
+	if createdSc, err := h.instantiateScenario(r.Context(), *kit.Scenario, flowservice.InstantiateOptions{
+		NameOverride: tern(name != "", name, defaultName), FallbackDescription: defaultDesc, ForceUpdate: true,
 	}); !failInt(w, r, "create from blueprint failed", err) {
 		h.auditLog(r, "scenario_created", createdSc.ID, auditMetaName(createdSc.Name))
 		response.WriteJSON(w, http.StatusCreated, createdSc)
@@ -211,105 +176,26 @@ func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ExportScenario(w http.ResponseWriter, r *http.Request) {
-	sc, pages, allTrans, ok := h.loadGraph(w, r, r.PathValue("id"))
-	if !ok {
+	snap, _, err := flowservice.CaptureScenarioSnapshot(r.Context(), h.store, r.PathValue("id"))
+	if err != nil {
+		crud.WriteLookupError(w, r, err, "scenario.not_found", "scenario.query_failed")
 		return
 	}
-	exp := transferScenario{FormatVersion: "2.0", Name: sc.Name, Description: sc.Description, LayoutHTML: sc.LayoutHTML, ThemeCSS: sc.ThemeCSS, AccessPolicy: sc.AccessPolicy, CompletionPath: sc.CompletionPath, Pages: make([]transferPage, 0, len(pages))}
-	idToPath, transByPage := make(map[string]string, len(pages)), make(map[string][]transferTrans, len(pages))
-	for _, p := range pages {
-		idToPath[p.ID] = domainflow.CanonicalPagePath(p.Path)
-	}
-	for _, t := range allTrans {
-		cfg := t.ActionConfig
-		for pid, ppath := range idToPath {
-			if rewritten, changed, rerr := domainflow.RewriteTransitionPageRefs(t.ActionType, cfg, pid, "", ppath); rerr == nil && changed {
-				cfg = rewritten
-			}
-		}
-		cfg = domainflow.StripTransitionPageIDs(t.ActionType, cfg)
-		transByPage[t.FromPageID] = append(transByPage[t.FromPageID], transferTrans{TriggerType: t.TriggerType, TriggerConfig: dto.JSONText(t.TriggerConfig), ConditionsJSON: dto.JSONText(t.ConditionsJSON), Priority: t.Priority, ActionType: t.ActionType, ActionConfig: dto.JSONText(cfg)})
-	}
-	for _, p := range pages {
-		if p.ID == sc.EntryPageID {
-			exp.EntryPagePath = p.Path
-		}
-		reqTok := p.RequireToken
-		exp.Pages = append(exp.Pages, transferPage{Path: p.Path, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: dto.JSONText(p.ConfigJSON), TrackBehaviors: dto.JSONText(p.TrackBehaviors), RequireToken: &reqTok, SortOrder: p.SortOrder, Transitions: nonNil(transByPage[p.ID])})
-	}
-	if !sc.Config.IsDefault() {
-		cfgOut := &transferScenarioConfig{ReentryPolicy: sc.Config.ReentryPolicy, DecisionHosts: append([]string(nil), sc.Config.DecisionHosts...)}
-		if len(sc.Config.CanvasLayout) > 0 {
-			cfgOut.CanvasLayout = make(map[string]domainflow.CanvasNodePos, len(sc.Config.CanvasLayout))
-			for pid, pos := range sc.Config.CanvasLayout {
-				if ppath, ok := idToPath[pid]; ok {
-					cfgOut.CanvasLayout[ppath] = pos
-				}
-			}
-		}
-		exp.Config = cfgOut
-	}
-	response.WriteJSON(w, http.StatusOK, exp)
+	response.WriteJSON(w, http.StatusOK, snap)
 }
 
-func validateImportScenario(ctx context.Context, imp *transferScenario) (domainflow.ScenarioConfig, error) {
-	if imp.FormatVersion != "" && imp.FormatVersion != "1.0" && imp.FormatVersion != "2.0" {
-		return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M("scenario.unsupported_version", msg.Params{"version": imp.FormatVersion}))
+func validateImportScenario(_ context.Context, imp *transferScenario) (domainkit.ScenarioSnapshot, error) {
+	if imp.FormatVersion != "" && imp.FormatVersion != "2.0" {
+		return domainkit.ScenarioSnapshot{}, apperr.NewValidationKey(msg.M("scenario.unsupported_version", msg.Params{"version": imp.FormatVersion}))
 	}
-	for _, ck := range []condKey{{strings.TrimSpace(imp.Name) == "", "scenario.name_required"}, {len(imp.Pages) == 0, "scenario.page_required"}, {len(imp.Pages) > 400, "flow.page_limit"}, {imp.AccessPolicy != "" && !domainflow.AccessPolicy(imp.AccessPolicy).Valid(), "scenario.invalid_access_policy"}} {
-		if ck.bad {
-			return domainflow.ScenarioConfig{}, errKey(apperr.ErrValidation, ck.key)
-		}
+	if strings.TrimSpace(imp.Name) == "" {
+		return domainkit.ScenarioSnapshot{}, errKey(apperr.ErrValidation, "scenario.name_required")
 	}
-	seenPaths := make(map[string]bool, len(imp.Pages))
-	for i := range imp.Pages {
-		imp.Pages[i].Path = domainflow.CanonicalPagePath(imp.Pages[i].Path)
-		p := imp.Pages[i]
-		if err := validatePage(ctx, p.toStorePage("", "")); err != nil {
-			return domainflow.ScenarioConfig{}, apperr.NewValidation(err.Error())
-		}
-		if seenPaths[p.Path] {
-			return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M("scenario.duplicate_paths", msg.Params{"path": p.Path}))
-		}
-		seenPaths[p.Path] = true
-		for _, t := range p.Transitions {
-			if err := validateTransition(ctx, t.toStoreTrans("", "", "")); err != nil {
-				return domainflow.ScenarioConfig{}, apperr.NewValidation(err.Error())
-			}
-		}
+	snap := imp.toKitSnapshot()
+	if _, aerr := flowservice.ValidateScenarioSnapshot(&snap, 400, 0, 0, false); aerr != nil {
+		return domainkit.ScenarioSnapshot{}, aerr
 	}
-	for _, p := range imp.Pages {
-		for _, t := range p.Transitions {
-			refs, err := domainflow.ExtractTransitionTargetRefs(t.ActionType, string(t.ActionConfig))
-			if err != nil {
-				return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M("flow.action_config_invalid", nil))
-			}
-			for _, ref := range refs {
-				if ref.Path != "" && !seenPaths[ref.Path] {
-					return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.Path}))
-				}
-				if ref.Path == "" && ref.TargetPageID != "" {
-					return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.TargetPageID}))
-				}
-			}
-		}
-	}
-	imp.CompletionPath, imp.EntryPagePath = domainflow.CanonicalPagePath(imp.CompletionPath), domainflow.CanonicalPagePath(imp.EntryPagePath)
-	if imp.CompletionPath != "" && !seenPaths[imp.CompletionPath] {
-		return domainflow.ScenarioConfig{}, apperr.NewValidationKey(msg.M("scenario.completion_missing", msg.Params{"path": imp.CompletionPath}))
-	}
-	if imp.EntryPagePath != "" && !seenPaths[imp.EntryPagePath] {
-		return domainflow.ScenarioConfig{}, errKey(apperr.ErrValidation, "scenario.entry_missing")
-	}
-	var baseCfg domainflow.ScenarioConfig
-	if imp.Config != nil {
-		baseCfg.ReentryPolicy, baseCfg.DecisionHosts = imp.Config.ReentryPolicy, imp.Config.DecisionHosts
-		baseCfg.Normalize()
-		if err := baseCfg.Validate(); err != nil {
-			return domainflow.ScenarioConfig{}, apperr.NewValidation(err.Error())
-		}
-	}
-	return baseCfg, nil
+	return snap, nil
 }
 
 func (h *Handler) HandleScenarioImport(w http.ResponseWriter, r *http.Request) {
@@ -317,27 +203,12 @@ func (h *Handler) HandleScenarioImport(w http.ResponseWriter, r *http.Request) {
 	if fail(w, r, crud.Decode(r, &imp)) {
 		return
 	}
-	baseCfg, err := validateImportScenario(r.Context(), &imp)
+	snap, err := validateImportScenario(r.Context(), &imp)
 	if fail(w, r, err) {
 		return
 	}
-	var layoutByPath map[string]domainflow.CanvasNodePos
-	if imp.Config != nil {
-		layoutByPath = imp.Config.CanvasLayout
-	}
-	seedPages := make([]seedPage, len(imp.Pages))
-	for i, p := range imp.Pages {
-		trs := make([]store.ScenarioTransition, len(p.Transitions))
-		for j, t := range p.Transitions {
-			trs[j] = t.toStoreTrans("", "", "")
-		}
-		seedPages[i] = seedPage{isEntry: p.Path == imp.EntryPagePath, transitions: trs, page: p.toStorePage("", "")}
-	}
-	if sc, err := h.createScenarioTx(r.Context(), scenarioSeed{
-		scenario: store.Scenario{Name: imp.Name, Description: imp.Description, LayoutHTML: imp.LayoutHTML, ThemeCSS: imp.ThemeCSS, AccessPolicy: imp.AccessPolicy, CompletionPath: imp.CompletionPath, Config: baseCfg},
-		pages:    seedPages, layoutByPath: layoutByPath,
-	}); !failInt(w, r, "import failed", err) {
+	if sc, err := h.instantiateScenario(r.Context(), snap, flowservice.InstantiateOptions{}); !failInt(w, r, "import failed", err) {
 		h.auditLog(r, "scenario_imported", sc.ID, auditMetaName(sc.Name))
-		response.WriteJSON(w, http.StatusCreated, dto.ScenarioImportResponse{Scenario: sc, Pages: len(imp.Pages)})
+		response.WriteJSON(w, http.StatusCreated, dto.ScenarioImportResponse{Scenario: sc, Pages: len(snap.Pages)})
 	}
 }

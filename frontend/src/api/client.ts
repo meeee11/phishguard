@@ -13,8 +13,8 @@ export type QueryParams = Record<string, string | number | boolean | string[] | 
 export interface ApiRowError { line: number; email?: string; message: string }
 export interface ErrorEnvelope {
   type?: string; title?: string; status?: number; detail?: string; request_id?: string;
-  code?: string; key?: string; params?: Record<string, string | number>; message?: string;
-  fields?: Record<string, string[]>; error?: string; ready?: boolean; blockers?: number;
+  code?: string; key?: string; params?: Record<string, string | number>;
+  fields?: Record<string, string[]>; ready?: boolean; blockers?: number;
   warnings?: number; items?: PrecheckItem[]; rows?: ApiRowError[];
 }
 
@@ -89,8 +89,6 @@ export function resolveErrorMessage(status: number, body: ErrorEnvelope): string
     if (localized) return localized;
   }
   if (body.detail) return body.detail;
-  if (body.message) return body.message;
-  if (body.error) return body.error;
   const en = getApiLocale() === 'en-US';
   if (status === 401) return en ? 'Authentication required' : '请先登录';
   if (status === 403) return en ? 'Forbidden' : '无权限执行此操作';
@@ -208,7 +206,7 @@ export function apiDownloadBlob(
   return withEndpointFetch(endpointKey, options, 5 * 60_000, true, async res => {
     const blob = await res.blob();
     const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), options.fallbackFilename ?? 'download.bin');
-    const warning = res.headers.get('X-Warning') ?? res.headers.get('X-Process-Warning') ?? undefined;
+    const warning = res.headers.get('X-Process-Warning') ?? undefined;
     return warning ? { blob, filename, warning } : { blob, filename };
   });
 }

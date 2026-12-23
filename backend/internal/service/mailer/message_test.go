@@ -7,15 +7,21 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
 
-func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
-	// Variable substitution: no re-interpretation, no auto-escaping.
-	if got := ReplaceVars("{{.A}} {{.B}} {{.Missing}}", map[string]string{"A": "{{.B}}", "B": "<b>&</b>"}); got != "{{.B}} <b>&</b> {{.Missing}}" {
-		t.Fatalf("ReplaceVars = %q", got)
+func writeMIMEMessage(w io.Writer, m Message) error {
+	p, err := prepareMIMEMessage(m)
+	if err != nil {
+		return err
 	}
+	defer p.release()
+	return p.writeTo(w)
+}
+
+func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 	if got := SanitizeHeader("a\r\nb\nc"); strings.ContainsAny(got, "\r\n") {
 		t.Fatalf("SanitizeHeader left CRLF: %q", got)
 	}

@@ -5,14 +5,14 @@ import { createPerson, getPerson, updatePerson } from '@/api/audience';
 import { getErrorMessage } from '@/api/client';
 import type { AddressRequest, OrgUnitResponse, PersonResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, Field, Input, Modal, Select, Spinner, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Combobox, Field, IconButton, Input, Modal, ModalFooter, Select, Spinner, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { splitTokenList } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { IconBtn, ModalFooter } from './audienceShared';
-import {
-  normalizeAddressKind, splitList, toOrgOptions, useToastMutation, type EditableAddressRow,
-} from './audienceUtils';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { normalizeAddressKind, toOrgOptions, type EditableAddressRow } from './audienceUtils';
 
 function AddressList({
   rows, showPrimary, placeholder, onUpdate, onSetPrimary, onRemove, onAdd,
@@ -39,7 +39,7 @@ function AddressList({
               {row.is_primary ? t('audience.risk.primaryBadge') : t('audience.people.setPrimaryShort')}
             </Button>
           )}
-          <IconBtn label={t('common.delete')} disabled={showPrimary && rows.length <= 1} onClick={() => onRemove(idx)}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconBtn>
+          <IconButton label={t('common.delete')} disabled={showPrimary && rows.length <= 1} onClick={() => onRemove(idx)}><Trash2 className="h-3.5 w-3.5 text-danger" /></IconButton>
         </div>
       ))}
       <Button size="xs" variant="secondary" onClick={onAdd}><Plus className="h-3 w-3" />{t('audience.people.addAddress')}</Button>
@@ -117,7 +117,7 @@ export function PersonFormModal({
     return cleaned;
   })();
 
-  const savePersonMutation = useToastMutation({
+  const savePersonMutation = useAppMutation({
     mutationFn: () => {
       if (editingPerson) {
         return updatePerson(editingPerson.id, {
@@ -132,10 +132,10 @@ export function PersonFormModal({
       return createPerson({
         display_name: form.name.trim(), status: 'active', notes: form.notes.trim(),
         addresses: extra.length > 0 ? [{ address: primaryAddr, kind: 'work', is_primary: true }, ...extra] : [],
-        email: primaryAddr, org_unit_id: form.orgUnitId, org_path: '', title: '', tags: splitList(form.tagsText, /[,，\s]+/),
+        email: primaryAddr, org_unit_id: form.orgUnitId, org_path: '', title: '', tags: splitTokenList(form.tagsText, /[,，\s]+/),
       });
     },
-    successMessage: t('common.saved'),
+    successToast: t('common.saved'),
     invalidate: [queryKeys.people.all, queryKeys.orgUnits.all],
     onSuccess: () => { personErrs.clearAll(); onOpenChange(false); },
     onError: err => personErrs.setFromError(err),
@@ -146,17 +146,9 @@ export function PersonFormModal({
     ? form.name !== (editingPerson.display_name ?? '') || form.notes !== (editingPerson.notes ?? '') || form.status !== (editingPerson.status === 'disabled' ? 'disabled' : 'active') || JSON.stringify(addresses) !== initialAddressesSig
     : Boolean(form.name.trim() || form.email.trim() || form.orgUnitId || form.tagsText.trim() || form.notes.trim() || addresses.some(a => a.address.trim()));
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (canSave && !savePersonMutation.isPending) savePersonMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, canSave, savePersonMutation]);
+  useSaveShortcut(open, () => {
+    if (canSave && !savePersonMutation.isPending) savePersonMutation.mutate();
+  });
 
   const onEnterSubmit = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && canSave && !savePersonMutation.isPending) {

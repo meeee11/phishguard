@@ -111,7 +111,6 @@ type bundleEmailTemplate struct {
 type bundleAttachmentEntry struct {
 	Ref         string `json:"ref"`
 	Name        string `json:"name"`
-	Kind        string `json:"kind,omitempty"`
 	ContentType string `json:"content_type,omitempty"`
 	SizeBytes   int64  `json:"size_bytes"`
 	SHA256      string `json:"sha256,omitempty"`
@@ -198,19 +197,6 @@ type BundleImportResult struct {
 	CreatedAttachments []BundleImportedItem `json:"created_attachments"`
 	ImportedSiteAssets int                  `json:"imported_site_assets"`
 	Warnings           []string             `json:"warnings"`
-}
-
-func (s *Service) exportCampaignBundle(ctx context.Context, campaignID string) (string, []byte, error) {
-	filename, tmpPath, _, cleanup, err := s.ExportCampaignBundleFile(ctx, campaignID)
-	if err != nil {
-		return "", nil, err
-	}
-	defer cleanup()
-	raw, err := os.ReadFile(tmpPath)
-	if err != nil {
-		return "", nil, apperr.NewInternal("read exported bundle", err)
-	}
-	return filename, raw, nil
 }
 
 // ExportCampaignBundleFile streams attachments and site assets from disk directly
@@ -317,7 +303,7 @@ func (s *Service) ExportCampaignBundleFile(ctx context.Context, campaignID strin
 					return abort(apperr.NewInternal("write bundle attachment", werr))
 				}
 				entry := bundleAttachmentEntry{
-					Ref: ref, Name: att.Name, Kind: "static",
+					Ref: ref, Name: att.Name,
 					ContentType: att.ContentType,
 					SizeBytes:   sz, SHA256: shaHex,
 					FilePath: entryPath,
@@ -576,7 +562,7 @@ func bundleReservedPagePath(canonPath string) bool {
 		return true
 	}
 	first, _, _ := strings.Cut(strings.ToLower(canonPath), "/")
-	return slices.Contains([]string{"assets", "event", "favicon.ico", "flow", "healthz", "o", "qr", "r", ".well-known"}, first)
+	return first == ".well-known" || slices.ContainsFunc(domainsite.DefaultVictimRoutePrefixes, func(p string) bool { return strings.EqualFold(p, first) })
 }
 
 func sanitizeBundleAttachmentName(raw string) string {
@@ -696,7 +682,7 @@ func validateImportedBundleScenario(bsc *bundleScenario) (domainflow.ScenarioCon
 						return scCfg, apperr.NewValidation("invalid imported transition webhook url")
 					}
 				}
-				if tr.ActionType == string(domainflow.ActionFeedback) || tr.ActionType == string(domainflow.ActionAlert) {
+				if tr.ActionType == string(domainflow.ActionFeedback) {
 					if !ac.FeedbackMode.Valid() {
 						return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported feedback_mode: %q", ac.FeedbackMode))
 					}

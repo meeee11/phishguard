@@ -11,15 +11,17 @@ import { apiDownloadBlob, getErrorMessage, triggerBlobDownload } from '@/api/cli
 import type { ListenerResponse, VictimResponse, VictimTagGroup } from '@/api/generated';
 import { checkPortAvailable, listNetworkInterfaces } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Button, EmptyState, Field, Input, Modal, ModalClose, Pagination, Sheet, useConfirm } from '@/design-system';
+import { Alert, Button, EmptyState, Field, Input, LoadErrorAlert, Modal, ModalClose, Pagination, Sheet, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import {
-  copyText, detectVM, formatVictimRawJson, formatVmReasons, gradeLastSeen,
-  parseInternalIps, parseIp, runDownload, useBeaconMutation, victimActivity,
+  detectVM, formatVictimRawJson, formatVmReasons, gradeLastSeen,
+  parseInternalIps, parseIp, runDownload, victimActivity,
 } from './beaconUtils';
-import { ActivityBadge, LoadError, MetricCell, NicList, SkeletonList, VictimTable, VmBadge } from './BeaconShared';
+import { ActivityBadge, MetricCell, NicList, SkeletonList, VictimTable, VmBadge } from './BeaconShared';
 
 export function ListenerFormModal({
   open, editing, onClose, onSaved,
@@ -224,7 +226,7 @@ export function TagGroupModal({
           </div>
           <Button size="xs" variant="ghost" loading={victimsQuery.isFetching} onClick={() => void victimsQuery.refetch()}><RefreshCw className="h-3 w-3" />{t('common.refresh')}</Button>
         </div>
-        {victimsQuery.isError ? <LoadError onRetry={() => void victimsQuery.refetch()} />
+        {victimsQuery.isError ? <LoadErrorAlert message={t('beacon.loadFailed')} onRetry={() => void victimsQuery.refetch()} />
           : victimsQuery.isLoading ? <SkeletonList count={4} className="animate-delayed-reveal space-y-2" itemClassName="h-14 rounded-lg" />
           : (victimsQuery.data?.data ?? []).length === 0 ? <EmptyState title={t('beacon.group.emptyDetail')} />
           : (
@@ -258,9 +260,10 @@ export function VictimDetailSheet({
 
   const open = victim !== null;
   const shotsQuery = useQuery({ queryKey: queryKeys.beacon.victimScreenshots(victim?.id), queryFn: () => listVictimScreenshots(victim!.id), enabled: open && tab === 'shots' });
-  const revokeMutation = useBeaconMutation((id: string) => revokeBeaconPayload(id), {
-    successMsg: t('beacon.revoke.done'), errorMsg: t('beacon.revoke.failed'),
-    invalidateKey: queryKeys.exetools.buildAuditsAll, onSuccess: (_res, id) => onPayloadRevoked(id),
+  const revokeMutation = useAppMutation({
+    mutationFn: (id: string) => revokeBeaconPayload(id),
+    successToast: t('beacon.revoke.done'), errorFallback: t('beacon.revoke.failed'),
+    invalidate: [queryKeys.exetools.buildAuditsAll], onSuccess: (_res, id) => onPayloadRevoked(id),
   });
 
   if (!victim) return null;
@@ -300,7 +303,7 @@ export function VictimDetailSheet({
       description={t('beacon.hostsSub', { host: victim.hostname || '—', user: victim.username || '—' })}
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => void copyText(summaryText, t('beacon.drawer.copied'))}><Copy className="h-3.5 w-3.5" />{t('beacon.drawer.copyInfo')}</Button>
+          <Button variant="secondary" size="sm" onClick={() => void copyWithToast(summaryText, t('common.copied'))}><Copy className="h-3.5 w-3.5" />{t('beacon.drawer.copyInfo')}</Button>
           <div className="ml-auto flex items-center gap-2">
             {victim.campaign_id && (
               <Button variant="secondary" size="sm" onClick={() => { onClose(); void navigate(`/campaigns/${victim.campaign_id}`); }}>
@@ -358,7 +361,7 @@ export function VictimDetailSheet({
       {tab === 'shots' && (
         <div role="tabpanel" className="mt-4">
           {shotsQuery.isLoading ? <div className="animate-delayed-reveal flex h-40 items-center justify-center text-xs text-ink-muted">{t('common.loading')}</div>
-            : shotsQuery.isError ? <LoadError onRetry={() => void shotsQuery.refetch()} />
+            : shotsQuery.isError ? <LoadErrorAlert message={t('beacon.loadFailed')} onRetry={() => void shotsQuery.refetch()} />
             : (shotsQuery.data?.data ?? []).length === 0 ? <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-border text-xs text-ink-muted">{t('beacon.drawer.noShots')}</div>
             : (
               <>
@@ -384,7 +387,7 @@ export function VictimDetailSheet({
               <pre className={`${h} overflow-auto overscroll-contain rounded-md bg-surface-muted p-2 font-mono text-[11px] text-ink-secondary`}>{text}</pre>
             </div>
           ))}
-          <Button variant="secondary" size="sm" onClick={() => void copyText(formatVictimRawJson(victim, listenerName), t('beacon.drawer.copied'))}>
+          <Button variant="secondary" size="sm" onClick={() => void copyWithToast(formatVictimRawJson(victim, listenerName), t('common.copied'))}>
             <Copy className="h-3.5 w-3.5" />{t('beacon.drawer.copyRaw')}
           </Button>
         </div>

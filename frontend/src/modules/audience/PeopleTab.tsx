@@ -10,17 +10,18 @@ import {
 import { getErrorMessage } from '@/api/client';
 import type { OrgUnitResponse, PersonResolveMatch, PersonResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, EmptyState, Field, Modal, SearchInput, Select, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Combobox, EmptyState, Field, IconButton, Modal, ModalFooter, SearchInput, Select, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { runBatchAction } from '@/lib/batch';
+import { exportSelectedCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { normalizeMailboxInput } from '@/lib/format';
+import { normalizeMailboxInput, splitTokenList } from '@/lib/format';
+import { invalidateQueryKeys, useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { ActiveBadge, AudienceTableSurface, IconBtn, ModalFooter, PersonIdentity, SelectionCsvBar } from './audienceShared';
-import {
-  exportSelectedCsv, invalidateKeys, runToastAction, splitList, toOrgOptions,
-  toRosterOptions, toVersionOptions, useConfirmRun, useTableState, useToastMutation,
-} from './audienceUtils';
+import { useConfirmAction, useConfirmDelete } from '@/lib/useConfirmAction';
+import { useTableState } from '@/lib/useTableState';
+import { ActiveBadge, AudienceTableSurface, PersonIdentity, SelectionCsvBar } from './audienceShared';
+import { toOrgOptions, toRosterOptions, toVersionOptions } from './audienceUtils';
 
 const EMPTY_PEOPLE: PersonResponse[] = [];
 const personRowKey = (p: PersonResponse) => p.id;
@@ -34,7 +35,8 @@ export function PeopleTab({
 }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const confirmRun = useConfirmRun();
+  const confirmRun = useConfirmAction();
+  const confirmDelete = useConfirmDelete();
 
   const [orgId, setOrgId] = useState('');
   const [tag, setTag] = useState('');
@@ -43,7 +45,7 @@ export function PeopleTab({
   const [sorting, setSorting] = useState<SortingState>([]);
   const sortBy = sorting[0]?.id ?? '';
   const sortDir: 'asc' | 'desc' | undefined = sorting[0] ? (sorting[0].desc ? 'desc' : 'asc') : undefined;
-  const tbl = useTableState('audience-people', 20, initialQuery ?? '', `${orgId}-${tag}-${status}-${unplaced}-${sortBy}-${sortDir ?? ''}`);
+  const tbl = useTableState('audience-people', 20, { initialSearch: initialQuery ?? '', resetKey: `${orgId}-${tag}-${status}-${unplaced}-${sortBy}-${sortDir ?? ''}` });
 
   const [batchRoster, setBatchRoster] = useState({ open: false, rosterId: '', vid: '' });
   const [batchOrg, setBatchOrg] = useState({ open: false, orgId: '', primary: true, pending: false });
@@ -76,7 +78,7 @@ export function PeopleTab({
     if (tag && tags && !tags.includes(tag)) { setTag(''); setPage(1); }
   }, [facetsQuery.data?.tags, tag, setPage]);
 
-  const rostersPickerQuery = useQuery({ queryKey: queryKeys.rosters.batchPicker, queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)), enabled: batchRoster.open });
+  const rostersPickerQuery = useQuery({ queryKey: queryKeys.rosters.picker, queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)), enabled: batchRoster.open });
   const rosterDetailQuery = useQuery({ queryKey: queryKeys.rosters.detail(batchRoster.rosterId), queryFn: () => getRoster(batchRoster.rosterId), enabled: batchRoster.open && Boolean(batchRoster.rosterId) });
 
   const editableVersions = useMemo(() => (rosterDetailQuery.data?.versions ?? []).filter(v => v.editable), [rosterDetailQuery.data?.versions]);
@@ -84,15 +86,15 @@ export function PeopleTab({
     if (batchRoster.rosterId && !batchRoster.vid && editableVersions.length > 0) setBatchRoster(s => ({ ...s, vid: editableVersions[0]!.id }));
   }, [batchRoster.rosterId, batchRoster.vid, editableVersions]);
 
-  const batchAddRosterMutation = useToastMutation({
+  const batchAddRosterMutation = useAppMutation({
     mutationFn: () => addRosterVersionMembers(batchRoster.vid, tbl.selectedIds),
-    successMessage: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: [['rosters']],
+    successToast: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: [queryKeys.rosters.all],
     onSuccess: () => { setBatchRoster({ open: false, rosterId: '', vid: '' }); tbl.setSelectedIds([]); },
   });
 
-  const resolveMutation = useToastMutation({
+  const resolveMutation = useAppMutation({
     mutationFn: async () => {
-      const addresses = Array.from(new Set(splitList(resolveInput, /[\n,;]+/)));
+      const addresses = Array.from(new Set(splitTokenList(resolveInput)));
       if (addresses.length === 0) return { matches: [] as PersonResolveMatch[], unmatched: [] as string[] };
       const matches = (await resolvePeopleByAddresses(addresses)).matches ?? [];
       const matchedSet = new Set(matches.map(m => m.address.toLowerCase()));
@@ -103,7 +105,7 @@ export function PeopleTab({
 
   const batchDelete = useBatchAction({
     execute: ids => batchDeletePeople(ids),
-    onDone: () => { tbl.setSelectedIds([]); invalidateKeys(qc, ['people'], ['org-units']); },
+    onDone: () => { tbl.setSelectedIds([]); invalidateQueryKeys(qc, queryKeys.people.all, queryKeys.orgUnits.all); },
   });
 
   const handleBatchAssignOrg = async () => {
@@ -117,7 +119,7 @@ export function PeopleTab({
       else toast.info(t('common.batchPartialDetail', { succeeded: res.succeeded, failed: res.failed, reason: getErrorMessage(res.firstError) }));
       setBatchOrg({ open: false, orgId: '', primary: true, pending: false });
       tbl.setSelectedIds([]);
-      invalidateKeys(qc, ['people'], ['org-units']);
+      invalidateQueryKeys(qc, queryKeys.people.all, queryKeys.orgUnits.all);
     } finally { setBatchOrg(s => ({ ...s, pending: false })); }
   };
 
@@ -156,22 +158,23 @@ export function PeopleTab({
         id: 'actions', header: t('common.actions'), enableSorting: false,
         cell: ({ row }) => (
           <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
-            <IconBtn label={t('audience.people.risk')} onClick={() => onInspectRisk(row.original)}><ShieldAlert className="h-3.5 w-3.5 text-risk" /></IconBtn>
-            <IconBtn label={t('common.edit')} onClick={() => onEditPerson(row.original)}><Pencil className="h-3.5 w-3.5" /></IconBtn>
-            <IconBtn
+            <IconButton label={t('audience.people.risk')} onClick={() => onInspectRisk(row.original)}><ShieldAlert className="h-3.5 w-3.5 text-risk" /></IconButton>
+            <IconButton label={t('common.edit')} onClick={() => onEditPerson(row.original)}><Pencil className="h-3.5 w-3.5" /></IconButton>
+            <IconButton
               label={t('common.delete')}
-              onClick={() => confirmRun(
-                { title: t('common.confirmDeleteTitle'), description: t('audience.people.deleteConfirm', { name: row.original.display_name || row.original.primary_address }), danger: true },
-                () => runToastAction(() => deletePerson(row.original.id), t('common.deleted'), () => invalidateKeys(qc, ['people'], ['org-units'])),
-              )}
+              onClick={() => void confirmDelete({
+                description: t('audience.people.deleteConfirm', { name: row.original.display_name || row.original.primary_address }),
+                run: () => deletePerson(row.original.id),
+                invalidate: [queryKeys.people.all, queryKeys.orgUnits.all],
+              })}
             >
               <Trash2 className="h-3.5 w-3.5 text-danger" />
-            </IconBtn>
+            </IconButton>
           </div>
         ),
       },
     ],
-    [confirmRun, onEditPerson, onInspectRisk, qc, t],
+    [confirmDelete, onEditPerson, onInspectRisk, t],
   );
 
   const hasFilter = Boolean(tbl.search.trim() || orgId || tag || status || unplaced);

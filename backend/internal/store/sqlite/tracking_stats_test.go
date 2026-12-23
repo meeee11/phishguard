@@ -4,9 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
-	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domaintracking "fishtool/internal/domain/tracking"
 )
@@ -88,23 +86,8 @@ func TestTrackingFunnelScannerStatsStageAndEvents(t *testing.T) {
 		}
 	}
 
-	// ArchiveEndedCampaignEvents tiers completed campaign events while funnel/list UNION reads keep working.
-	mustOK(t, st.SetCampaignStatus(ctx, camp.ID, string(domaincampaign.StatusCompleted)))
-	pastEnd := doctime.New(time.Now().Add(-48 * time.Hour))
-	_, err = st.db.Exec(`UPDATE campaigns SET ends_at = ?, updated_at = ? WHERE id = ?`, pastEnd, pastEnd, camp.ID)
-	mustOK(t, err)
-	moved, err := st.ArchiveEndedCampaignEvents(ctx, doctime.New(time.Now().Add(-24*time.Hour)))
-	mustOK(t, err)
-	if moved != 5 {
-		t.Fatalf("ArchiveEndedCampaignEvents moved = %d, want 5", moved)
-	}
-	funnelAfter, err := st.GetCampaignFunnel(ctx, camp.ID)
-	mustOK(t, err)
-	if funnelAfter != funnel {
-		t.Fatalf("funnel after event tiering %+v != before %+v", funnelAfter, funnel)
-	}
 	if _, tot, err := st.ListCampaignEvents(ctx, camp.ID, 1, 20); err != nil || tot != 5 {
-		t.Fatalf("ListCampaignEvents after tiering total = %d, err=%v", tot, err)
+		t.Fatalf("ListCampaignEvents total = %d, err=%v", tot, err)
 	}
 }
 

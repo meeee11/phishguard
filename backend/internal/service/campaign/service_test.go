@@ -330,9 +330,9 @@ func TestConcurrentBatchStopAndDeliveryPipeline(t *testing.T) {
 		t.Fatalf("ManualResend = (%+v, %v)", mr, err)
 	}
 
-	// Warmup serial guard + scheduler start/stop/restart lifecycle.
-	if got := svc.batchWorkerCount(camp, 20, emptySendScope()); got != 1 {
-		t.Fatalf("fallback scope workers = %d, want 1", got)
+	// Single-account virtual pool reflects effective cap + scheduler start/stop/restart lifecycle.
+	if sp, err := svc.loadSenderPool(ctx, camp); err != nil || sp == nil || len(sp.pool.Members) != 1 {
+		t.Fatalf("loadSenderPool(single) = (%+v, %v)", sp, err)
 	}
 	sch := NewScheduler(svc)
 	sch.Start()

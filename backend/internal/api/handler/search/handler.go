@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -36,15 +37,6 @@ func mapHits[T any](items []T, err error, fn func(T) Result) ([]Result, error) {
 	return out, nil
 }
 
-func pick(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
@@ -62,17 +54,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 
 	tasks := []func(context.Context) ([]Result, error){
 		func(c context.Context) ([]Result, error) {
-			var (
-				xs []store.Campaign
-				e  error
-			)
-			if fast, ok := h.store.(interface {
-				SearchCampaigns(context.Context, string, int) ([]store.Campaign, error)
-			}); ok {
-				xs, e = fast.SearchCampaigns(c, q, limit)
-			} else {
-				xs, _, e = h.store.ListCampaigns(c, q, "", 1, limit)
-			}
+			xs, e := h.store.SearchCampaigns(c, q, limit)
 			return mapHits(xs, e, func(v store.Campaign) Result {
 				st := v.Status
 				if v.ArchivedAt.Valid() {
@@ -82,19 +64,9 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			})
 		},
 		func(c context.Context) ([]Result, error) {
-			var (
-				xs []store.SiteService
-				e  error
-			)
-			if fast, ok := h.store.(interface {
-				SearchSiteServices(context.Context, string, int) ([]store.SiteService, error)
-			}); ok {
-				xs, e = fast.SearchSiteServices(c, q, limit)
-			} else {
-				xs, _, e = h.store.ListSiteServices(c, q, 1, limit)
-			}
+			xs, e := h.store.SearchSiteServices(c, q, limit)
 			return mapHits(xs, e, func(ss store.SiteService) Result {
-				return Result{"site", ss.ID, ss.Name, pick(ss.PublicURL, fmt.Sprintf("%s:%d", ss.BindAddr, ss.Port)), ss.Status}
+				return Result{"site", ss.ID, ss.Name, cmp.Or(ss.PublicURL, fmt.Sprintf("%s:%d", ss.BindAddr, ss.Port)), ss.Status}
 			})
 		},
 		func(c context.Context) ([]Result, error) {
@@ -146,13 +118,13 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		func(c context.Context) ([]Result, error) {
 			xs, e := h.store.SearchOrgUnits(c, q, limit)
 			return mapHits(xs, e, func(u store.OrgUnit) Result {
-				return Result{"org_unit", u.ID, u.Name, pick(u.NamePath, u.Kind), u.Kind}
+				return Result{"org_unit", u.ID, u.Name, cmp.Or(u.NamePath, u.Kind), u.Kind}
 			})
 		},
 		func(c context.Context) ([]Result, error) {
 			xs, _, e := h.store.ListVictims(c, "", q, "", 1, limit)
 			return mapHits(xs, e, func(v store.BeaconVictim) Result {
-				return Result{"victim", v.ID, pick(v.Hostname, v.Username, v.PublicIP), strings.Trim(strings.TrimSpace(v.Username+" · "+v.PublicIP), "· "), ""}
+				return Result{"victim", v.ID, cmp.Or(v.Hostname, v.Username, v.PublicIP), strings.Trim(strings.TrimSpace(v.Username+" · "+v.PublicIP), "· "), ""}
 			})
 		},
 		func(c context.Context) ([]Result, error) {

@@ -6,11 +6,13 @@ import type { SiteAccessPolicy, SiteConfig, SiteService, SiteSimulateResponse } 
 import { simulateSiteRequest } from '@/api/infra';
 import { getGeoipStatus } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, DateTimePicker, Field, Input, Segmented, Select, Switch } from '@/design-system';
+import { Alert, Badge, Button, DateTimePicker, Field, Input, SectionCard, Segmented, Select, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
-import { httpStatusTone, toastErr, useSiteConfigMutation, useUnsavedSiteGuard } from './siteShared';
-import { DashedNotice, SectionCard } from './siteUi';
+import { splitTokenList, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
+import { httpStatusTone, toastErr, useSiteConfigMutation } from './siteShared';
+import { DashedNotice } from './siteUi';
 
 type DeniedAction = 'fallback' | 'not_found' | 'redirect';
 type ListKey = 'allow_cidrs' | 'deny_cidrs' | 'allow_regions' | 'deny_regions';
@@ -59,7 +61,7 @@ function TagListEditor({ label, hint, placeholder, addLabel, values, mono = fals
 }) {
   const [draft, setDraft] = useState('');
   const commit = (raw: string) => {
-    const incoming = raw.split(/[\n,;，；]+/).map(s => s.trim()).filter(Boolean);
+    const incoming = splitTokenList(raw, /[\n,;，；]+/);
     if (!incoming.length) return;
     onChange(Array.from(new Set([...values, ...incoming])));
     setDraft('');
@@ -139,19 +141,8 @@ export function SitePolicyTab({ site }: { site: SiteService }) {
     undefined,
     updated => setDraft(extractPolicyDraft(updated.config)),
   );
-  useUnsavedSiteGuard(isDirty && !saveMutation.isPending);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (isDirty && !timeWindowInvalid && !saveMutation.isPending) saveMutation.mutate({ access_policy: currentPolicy });
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, timeWindowInvalid, saveMutation, currentPolicy]);
+  useUnsavedTabGuard(isDirty && !saveMutation.isPending);
+  useSaveShortcut(Boolean(isDirty && !timeWindowInvalid && !saveMutation.isPending), () => saveMutation.mutate({ access_policy: currentPolicy }), { ignoreInDialog: true });
 
   const simulateMutation = useMutation({
     mutationFn: () => simulateSiteRequest(siteId, { ip: sim.ip.trim(), path: sim.path.trim() || '/', method: sim.method, user_agent: sim.ua.trim() || undefined, has_token: sim.hasToken }),

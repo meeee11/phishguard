@@ -56,7 +56,6 @@ const stagedSample: SystemUpdateStaged = {
   version_relation: 'upgrade',
   signature_valid: true,
   checksum_valid: true,
-  probe_output: 'fishtool v2.17.0 (windows/amd64)',
   preflight: {
     running_campaigns: 1,
     running_sites: 2,

@@ -12,7 +12,6 @@ import (
 	domainflow "fishtool/internal/domain/flow"
 	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
 )
 
 func openAuditRound2FlowEnv(t *testing.T) (*FlowEngine, *sqlite.Store) {
@@ -163,21 +162,21 @@ func TestSandboxHintsAndSubmitUnlimitedLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Feedback submit must NOT lock page, allowing repeated submissions.
-	resFB, err := eng.ProcessSubmit(ctx, i18n.ZH, &sess, p1, map[string]string{"go": "0"})
+	resFB, err := eng.ProcessSubmit(ctx, &sess, p1, map[string]string{"go": "0"})
 	if err != nil || resFB.Action != "feedback" || sess.HasSubmittedPage(p1.ID) {
 		t.Fatalf("feedback submit should leave SubmitUnlimited unlocked, got res=%+v locked=%v err=%v", resFB, sess.HasSubmittedPage(p1.ID), err)
 	}
 	// Navigate submit sets LockPage=true -> marks submitted.
-	resNav, err := eng.ProcessSubmit(ctx, i18n.ZH, &sess, p1, map[string]string{"go": "1"})
+	resNav, err := eng.ProcessSubmit(ctx, &sess, p1, map[string]string{"go": "1"})
 	if err != nil || resNav.Redirect != "/p2" || !sess.HasSubmittedPage(p1.ID) {
 		t.Fatalf("navigate submit should lock page, got res=%+v locked=%v err=%v", resNav, sess.HasSubmittedPage(p1.ID), err)
 	}
 	// Returning to p1 and resubmitting MUST now be blocked!
 	sess.CurrentPageID = p1.ID
 	_ = eng.persistSession(ctx, &sess)
-	resBlocked, err := eng.ProcessSubmit(ctx, i18n.ZH, &sess, p1, map[string]string{"go": "0"})
-	if err != nil || resBlocked.Action != "alert" {
-		t.Fatalf("expected locked SubmitUnlimited page to reject resubmit with alert, got res=%+v err=%v", resBlocked, err)
+	resBlocked, err := eng.ProcessSubmit(ctx, &sess, p1, map[string]string{"go": "0"})
+	if err != nil || resBlocked.Action != "feedback" {
+		t.Fatalf("expected locked SubmitUnlimited page to reject resubmit with feedback, got res=%+v err=%v", resBlocked, err)
 	}
 	_ = p2
 }

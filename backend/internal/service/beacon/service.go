@@ -220,15 +220,6 @@ func (s *Service) targetEmailBlocked(ctx context.Context, audit store.BuildAudit
 	return blocked
 }
 
-func (s *Service) SetEvidenceDir(dir string) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.evidenceDir = dir
-	s.mu.Unlock()
-}
-
 func (s *Service) evidenceDirPath() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

@@ -12,13 +12,13 @@ import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { formatDurationSeconds, formatNumber } from '@/lib/format';
+import { formatDurationSeconds, formatNumber, formatUtc8Clock } from '@/lib/format';
 import { campaignTopic, useLiveInvalidation } from '@/lib/sse';
 import { campaignStatusKey } from '@/modules/campaigns/statusMeta';
 import { WarRoomAmbientField, type WarRoomPosture } from './WarRoomAmbientField';
 import { ConversionFunnelViz, DeviceDonutRing, KpiSparkline, PulseAreaChart, RiskGaugeArc, type FunnelStage, type RadarBlip } from './WarRoomCharts';
 import { DepartmentLeaderboard, GeoHotspotsPanel, LiveEventFeed, LiveTelemetryTicker, WavePipelineStrip } from './WarRoomPanels';
-import { DEFAULT_STATUS_PILL, PULSE_SERIES_LEGEND, STATUS_PILL_CLASSES, formatUtc8Clock, getEventMeta, playTacticalChime, startVisibleInterval } from './warRoomMeta';
+import { DEFAULT_STATUS_PILL, PULSE_SERIES_LEGEND, STATUS_PILL_CLASSES, getEventMeta, playTacticalChime, startVisibleInterval } from './warRoomMeta';
 import './warroom.css';
 
 const MAX_SEEN_FEED_IDS = 500;

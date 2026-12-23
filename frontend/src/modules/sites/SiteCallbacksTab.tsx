@@ -15,10 +15,12 @@ import {
   StatCard, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import { formatDateTime, formatNumber, splitTokenList } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { resolveSiteUrl, useUnsavedSiteGuard } from './siteShared';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
+import { resolveSiteUrl } from './siteShared';
 import { SiteCallbackInspectSheet } from './SiteCallbackInspectSheet';
 import { SiteCallbackRulesCard } from './SiteCallbackRulesCard';
 import { draftToRule, ruleToDraft, type RuleDraft } from './siteCallbackUtils';
@@ -26,7 +28,7 @@ import { draftToRule, ruleToDraft, type RuleDraft } from './siteCallbackUtils';
 function buildPayload(
   en: boolean, maxPm: string, redactRaw: string, ruleDrafts: RuleDraft[],
 ): SiteCallbackCaptureConfig {
-  const redactKeys = redactRaw.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+  const redactKeys = splitTokenList(redactRaw);
   return {
     enabled: en,
     max_per_minute: Math.min(1200, Math.max(1, parseInt(maxPm, 10) || 120)),
@@ -118,20 +120,8 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
     onError: err => toast.error(getErrorMessage(err)),
   });
 
-  useUnsavedSiteGuard(isDirty && !saveConfigMutation.isPending);
-
-  useEffect(() => {
-    if (!isDirty || saveConfigMutation.isPending) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveConfigMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, saveConfigMutation]);
+  useUnsavedTabGuard(isDirty && !saveConfigMutation.isPending);
+  useSaveShortcut(Boolean(isDirty && !saveConfigMutation.isPending), () => saveConfigMutation.mutate(), { ignoreInDialog: true });
 
   const deleteOneMutation = useMutation({
     mutationFn: (cid: string) => deleteSiteCallback(site.id, cid),

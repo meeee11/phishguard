@@ -81,13 +81,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			err   error
 		)
 		if asOf > 0 {
-			if lister, ok := h.store.(interface {
-				ListUnitsAt(context.Context, int64) ([]store.OrgUnit, error)
-			}); ok {
-				units, err = lister.ListUnitsAt(r.Context(), asOf)
-			} else {
-				units, err = h.store.ListUnits(r.Context())
-			}
+			units, err = h.store.ListUnitsAt(r.Context(), asOf)
 		} else {
 			units, err = h.store.ListUnits(r.Context())
 		}
@@ -99,14 +93,6 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			payload.Stats = &stats
 		}
 		response.WriteJSON(w, http.StatusOK, payload)
-	})
-}
-
-func (h *Handler) HandleUnitStats(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		stats, err := h.store.GetOrgStats(r.Context(), util.Now().Format("2006-01"), mustAsOf(r))
-		crud.CheckInt(err, "stats failed")
-		response.WriteJSON(w, http.StatusOK, stats)
 	})
 }
 
@@ -210,17 +196,8 @@ func (h *Handler) AssignMembership(w http.ResponseWriter, r *http.Request) {
 			}
 			checkOrg(err, "person.query_failed")
 		}
-		m := store.Membership{PersonID: req.PersonID, OrgUnitID: orgUnitID, Title: req.Title, Tags: strings.Join(req.Tags, ","), Source: "manual", IsPrimary: req.IsPrimary}
-		if req.ValidFrom != nil {
-			vf, ok := doctime.FromMillis(*req.ValidFrom)
-			crud.ReqVal(ok, "org.membership_window_invalid")
-			m.ValidFrom = vf
-		}
-		if req.ValidTo != nil {
-			vt, ok := doctime.FromMillis(*req.ValidTo)
-			crud.ReqVal(ok, "org.membership_window_invalid")
-			m.ValidTo = vt
-		}
+		m, ok := req.ToMembership(req.PersonID, orgUnitID)
+		crud.ReqVal(ok, "org.membership_window_invalid")
 		created, err := h.store.AssignMembership(r.Context(), m)
 		checkOrg(err, "org.assign_failed")
 		crud.Audit(h.audit, r, "membership_assigned", "org_unit", orgUnitID, fmt.Sprintf(`{"person":%q,"membership":%q}`, req.PersonID, created.ID))

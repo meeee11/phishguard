@@ -13,6 +13,7 @@ import (
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/doctime"
+	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/geoip"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/store"
@@ -105,10 +106,10 @@ func TestCampaignCRUDTargetsAndResumeGuard(t *testing.T) {
 	}
 
 	// Paused resume guard.
-	noPend := PrecheckResult{Items: []PrecheckItem{{Key: "targets", Blocking: true}}, NoPendingTargets: true}
+	noPend := campaignservice.PrecheckResult{Items: []campaignservice.PrecheckItem{{Key: "targets", Blocking: true}}, NoPendingTargets: true}
 	if !canResumePausedActivityWithoutPending(store.Campaign{Status: "paused"}, noPend) ||
 		canResumePausedActivityWithoutPending(store.Campaign{Status: "running"}, noPend) ||
-		canResumePausedActivityWithoutPending(store.Campaign{Status: "paused"}, PrecheckResult{Items: []PrecheckItem{{Key: "targets", Blocking: true}, {Key: "site", Blocking: true}}, NoPendingTargets: true}) {
+		canResumePausedActivityWithoutPending(store.Campaign{Status: "paused"}, campaignservice.PrecheckResult{Items: []campaignservice.PrecheckItem{{Key: "targets", Blocking: true}, {Key: "site", Blocking: true}}, NoPendingTargets: true}) {
 		t.Fatal("canResumePausedActivityWithoutPending mismatch")
 	}
 
@@ -156,7 +157,7 @@ func TestWarRoomFormSubmissionsArchiveAndExportSmoke(t *testing.T) {
 	if wr.Code != http.StatusOK || strings.Contains(wr.Body.String(), "TopSecret123!") {
 		t.Fatalf("WarRoom = %d (leaked secret=%v)", wr.Code, strings.Contains(wr.Body.String(), "TopSecret123!"))
 	}
-	var wrResp dto.CampaignWarRoomResponse
+	var wrResp domaincampaign.CampaignWarRoomResponse
 	_ = json.Unmarshal(wr.Body.Bytes(), &wrResp)
 	if wrResp.Funnel.Submitted != 1 || len(wrResp.LiveFeed) == 0 || wrResp.LiveFeed[0].IPMasked != "10.0.*.*" {
 		t.Fatalf("unexpected war room: funnel=%+v feed=%+v", wrResp.Funnel, wrResp.LiveFeed)
@@ -256,7 +257,7 @@ func TestCampaignAutoResolvesOrgNameAndWarRoomIntranetZones(t *testing.T) {
 	if wrRec.Code != http.StatusOK {
 		t.Fatalf("WarRoom = %d (%s)", wrRec.Code, wrRec.Body.String())
 	}
-	var wr dto.CampaignWarRoomResponse
+	var wr domaincampaign.CampaignWarRoomResponse
 	_ = json.Unmarshal(wrRec.Body.Bytes(), &wr)
 	if wr.IntranetZoneCount != 1 {
 		t.Fatalf("IntranetZoneCount = %d, want 1", wr.IntranetZoneCount)

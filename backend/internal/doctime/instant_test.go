@@ -8,16 +8,8 @@ import (
 
 func TestInstantCodecsAndDates(t *testing.T) {
 	ts := New(time.Date(2026, 3, 2, 17, 37, 4, 512000000, time.FixedZone("CST", 8*3600)))
-	if ts.SQLiteDate() != "2026-03-02" || ts.Date() != "2026-03-02" {
-		t.Fatalf("unexpected dates: sqlite=%q local=%q", ts.SQLiteDate(), ts.Date())
-	}
-	txt, err := ts.MarshalText()
-	if err != nil {
-		t.Fatalf("MarshalText: %v", err)
-	}
-	var got Instant
-	if err := got.UnmarshalText(txt); err != nil || !got.Equal(ts) {
-		t.Fatalf("UnmarshalText(%q): got=%v err=%v", txt, got, err)
+	if ts.Date() != "2026-03-02" {
+		t.Fatalf("unexpected date: %q", ts.Date())
 	}
 	raw, err := json.Marshal(ts)
 	if err != nil {

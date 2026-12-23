@@ -246,13 +246,9 @@ func compileFieldRef(field string) (fieldRef, varDepMask) {
 type varLookup struct {
 	maps          [8]map[string]string
 	currentPageID string
-	flat          map[string]string
 }
 
 func (vl *varLookup) get(ref fieldRef) string {
-	if vl.flat != nil {
-		return vl.flat[ref.full]
-	}
 	if ref.ns == nsRaw {
 		if v, ok := vl.maps[nsInput][ref.key]; ok {
 			return v

@@ -73,6 +73,9 @@ type warRoomRepository interface {
 	ReportStore
 	ListTargetIdentities(ctx context.Context, campaignID string) (map[string]store.TargetIdentity, error)
 	ListCampaignSendJobs(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignSendJob, int, error)
+	GetCampaignSendJobSummary(ctx context.Context, campaignID string) (store.CampaignSendJobSummary, error)
+	GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (store.WarRoomSQLAggregates, error)
+	ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]store.CampaignEvent, error)
 }
 
 // BuildWarRoom aggregates real-time campaign telemetry (funnel, risk metrics,
@@ -100,9 +103,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		identities  map[string]store.TargetIdentity
 		jobsRes     jobsSnap
 		jobSummary  store.CampaignSendJobSummary
-		hasJobSum   bool
 		sqlAgg      store.WarRoomSQLAggregates
-		hasSQLAgg   bool
 		dayCounts   []store.StageDayCount
 		dropCounts  map[string]int
 		extents     map[string]store.EventExtent
@@ -114,48 +115,20 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	runWarRoomQuery(&wg, sem, cid, "CampaignFirstTouchByDay", &dayCounts, nil, func() ([]store.StageDayCount, error) { return repo.CampaignFirstTouchByDay(ctx, cid) })
 	runWarRoomQuery(&wg, sem, cid, "CountDropEventsByKind", &dropCounts, map[string]int{}, func() (map[string]int, error) { return repo.CountDropEventsByKind(ctx, cid) })
 	runWarRoomQuery(&wg, sem, cid, "CampaignEventExtents", &extents, map[string]store.EventExtent{}, func() (map[string]store.EventExtent, error) { return repo.CampaignEventExtents(ctx, cid) })
-	jobSumRepo, canJobSum := repo.(interface {
-		GetCampaignSendJobSummary(ctx context.Context, campaignID string) (store.CampaignSendJobSummary, error)
+	runWarRoomQuery(&wg, sem, cid, "GetCampaignSendJobSummary", &jobSummary, store.CampaignSendJobSummary{}, func() (store.CampaignSendJobSummary, error) {
+		return repo.GetCampaignSendJobSummary(ctx, cid)
 	})
-	if canJobSum {
-		runWarRoomQuery(&wg, sem, cid, "GetCampaignSendJobSummary", &jobSummary, store.CampaignSendJobSummary{}, func() (store.CampaignSendJobSummary, error) {
-			sum, err := jobSumRepo.GetCampaignSendJobSummary(ctx, cid)
-			if err == nil {
-				hasJobSum = true
-			}
-			return sum, err
-		})
-	}
-	jobPageSize := 50
-	if canJobSum {
-		jobPageSize = 8
-	}
 	runWarRoomQuery(&wg, sem, cid, "ListCampaignSendJobs", &jobsRes, jobsSnap{}, func() (jobsSnap, error) {
-		l, n, e := repo.ListCampaignSendJobs(ctx, cid, 1, jobPageSize)
+		l, n, e := repo.ListCampaignSendJobs(ctx, cid, 1, 8)
 		return jobsSnap{l, n}, e
 	})
-	if aggRepo, ok := repo.(interface {
-		GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (store.WarRoomSQLAggregates, error)
-	}); ok {
-		runWarRoomQuery(&wg, sem, cid, "GetCampaignWarRoomAggregates", &sqlAgg, store.WarRoomSQLAggregates{}, func() (store.WarRoomSQLAggregates, error) {
-			agg, err := aggRepo.GetCampaignWarRoomAggregates(ctx, cid)
-			if err == nil {
-				hasSQLAgg = true
-			}
-			return agg, err
-		})
-	}
-	fastRecent, hasFastRecent := repo.(interface {
-		ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]store.CampaignEvent, error)
+	runWarRoomQuery(&wg, sem, cid, "GetCampaignWarRoomAggregates", &sqlAgg, store.WarRoomSQLAggregates{}, func() (store.WarRoomSQLAggregates, error) {
+		return repo.GetCampaignWarRoomAggregates(ctx, cid)
 	})
 	for idx, evType := range warRoomSignalTypes {
 		i, et := idx, evType
-		runWarRoomQuery(&wg, sem, cid, "ListCampaignEventsByType("+et+")", &batches[i], nil, func() ([]store.CampaignEvent, error) {
-			if hasFastRecent {
-				return fastRecent.ListRecentCampaignEventsByType(ctx, cid, et, warRoomStageCap)
-			}
-			b, _, e := repo.ListCampaignEventsByType(ctx, cid, et, 1, warRoomStageCap)
-			return b, e
+		runWarRoomQuery(&wg, sem, cid, "ListRecentCampaignEventsByType("+et+")", &batches[i], nil, func() ([]store.CampaignEvent, error) {
+			return repo.ListRecentCampaignEventsByType(ctx, cid, et, warRoomStageCap)
 		})
 	}
 	funnel, funnelErr := repo.GetCampaignFunnel(ctx, cid)
@@ -168,7 +141,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		return cmp.Or(b.CreatedAt.Time.Compare(a.CreatedAt.Time), cmp.Compare(b.ID, a.ID))
 	})
 	isEN, loc, now, startedAt := i18n.Lang(ctx) == i18n.EN, util.Location(), util.Now(), extents[string(domaintracking.EventEmailSent)].First
-	if hasJobSum && jobSummary.EarliestStartedAt.Valid() && (!startedAt.Valid() || jobSummary.EarliestStartedAt.Before(startedAt)) {
+	if jobSummary.EarliestStartedAt.Valid() && (!startedAt.Valid() || jobSummary.EarliestStartedAt.Before(startedAt)) {
 		startedAt = jobSummary.EarliestStartedAt
 	}
 	for _, j := range jobsRes.list {
@@ -181,10 +154,9 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	}
 	denom := warRoomTern(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
 	openRate, clickRate, downloadRate, submitRate, qrRate := wrPct1(funnel.Opened, denom), wrPct1(funnel.Clicked, denom), wrPct1(funnel.Downloaded, denom), wrPct1(funnel.Submitted, denom), wrPct1(funnel.QRScanned, denom)
-	firstSent, firstClick, firstSubmit := make(map[string]time.Time, max(funnel.Sent, len(identities))), make(map[string]time.Time, max(funnel.Clicked, 16)), make(map[string]time.Time, max(funnel.Submitted, 16))
-	payloadTargets, osCounts, osSeen, geoAgg := map[string]bool{}, make(map[string]int, 8), make(map[string]bool, max(funnel.Clicked, 16)), make(map[string]*domaincampaign.WarRoomGeoRegion, 16)
+	osCounts, geoAgg := make(map[string]int, 8), make(map[string]*domaincampaign.WarRoomGeoRegion, 16)
 	type uaPair struct{ os, browser string }
-	uaCache, geoCache, scannerInEvents := make(map[string]uaPair, 32), make(map[string]geoip.Location, 64), 0
+	uaCache, geoCache := make(map[string]uaPair, 32), make(map[string]geoip.Location, 64)
 	parseUA := func(raw string) uaPair { o, b := parseWarRoomUA(raw); return uaPair{o, b} }
 	lookupGeo := func(ip string) geoip.Location {
 		if s.geoIP == nil {
@@ -192,130 +164,59 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		}
 		return s.geoIP.Lookup(ip)
 	}
-	setEarliest := func(m map[string]time.Time, tid string, ts time.Time) {
-		if prev, ok := m[tid]; !ok || ts.Before(prev) {
-			m[tid] = ts
-		}
-	}
 	liveFeed := make([]domaincampaign.WarRoomFeedItem, 0, warRoomFeedCap)
 	for i := range events {
 		ev := &events[i]
-		if ev.InvalidTokenSuspected != 0 {
+		if ev.InvalidTokenSuspected != 0 || ev.EventType == string(domaintracking.EventEmailSent) {
 			continue
 		}
-		if !hasSQLAgg {
-			if ev.ScannerSuspected == 1 {
-				scannerInEvents++
-			}
-			if ev.CreatedAt.Valid() {
-				ts := ev.CreatedAt.Time
-				switch {
-				case ev.EventType == string(domaintracking.EventEmailSent):
-					setEarliest(firstSent, ev.TargetID, ts)
-				case ev.ScannerSuspected == 0 && (ev.EventType == string(domaintracking.EventLinkClicked) || ev.EventType == string(domaintracking.EventQRScanned)):
-					setEarliest(firstClick, ev.TargetID, ts)
-				case ev.ScannerSuspected == 0 && ev.EventType == string(domaintracking.EventFormSubmitted):
-					setEarliest(firstSubmit, ev.TargetID, ts)
-				}
-			}
-			if ev.ScannerSuspected == 0 && ev.EventType == string(domaintracking.EventPayloadExecuted) && ev.TargetID != "" {
-				payloadTargets[ev.TargetID] = true
-			}
-		}
-		if ev.EventType == string(domaintracking.EventEmailSent) {
-			continue
-		}
-		needFeed, nonOpenHuman := len(liveFeed) < warRoomFeedCap, !hasSQLAgg && ev.ScannerSuspected == 0 && ev.EventType != string(domaintracking.EventEmailOpened)
-		countOS, ua, locationLabel := nonOpenHuman && ev.UserAgent != "" && ev.TargetID != "" && !osSeen[ev.TargetID], uaPair{}, ""
-		if countOS || needFeed {
-			ua = memoGet(uaCache, ev.UserAgent, parseUA)
-		}
-		if countOS {
-			osSeen[ev.TargetID], osCounts[ua.os] = true, osCounts[ua.os]+1
-		}
-		if ev.IP != "" && (needFeed || nonOpenHuman) {
+		ua := memoGet(uaCache, ev.UserAgent, parseUA)
+		locationLabel := ""
+		if ev.IP != "" {
 			gl := memoGet(geoCache, ev.IP, lookupGeo)
-			if needFeed {
-				locationLabel = formatCompactGeo(gl.Country, gl.Province, gl.City, gl.District, gl.Zone, gl.Display, gl.Private, isEN)
-			}
-			if nonOpenHuman {
-				rk, rl := classifyGeoBucket(gl.Country, gl.Province, gl.City, gl.Zone, gl.Display, gl.Private, isEN)
-				agg, ok := geoAgg[rk]
-				if !ok {
-					agg = &domaincampaign.WarRoomGeoRegion{Region: rl, Country: gl.Country, Province: gl.Province, City: gl.City, IsPrivate: gl.Private, IsZone: gl.Zone != ""}
-					geoAgg[rk] = agg
-				}
-				agg.Hits++
-				if ev.EventType == string(domaintracking.EventLinkClicked) || ev.EventType == string(domaintracking.EventQRScanned) {
-					agg.Clicks++
-				} else if ev.EventType == string(domaintracking.EventFormSubmitted) {
-					agg.Submits++
-				}
-			}
+			locationLabel = formatCompactGeo(gl.Country, gl.Province, gl.City, gl.District, gl.Zone, gl.Display, gl.Private, isEN)
 		}
-		if needFeed {
-			ident := identities[ev.TargetID]
-			liveFeed = append(liveFeed, domaincampaign.WarRoomFeedItem{
-				ID: ev.ID, EventType: ev.EventType, Detail: extractFeedDetail(ev.EventType, ev.MetadataJSON),
-				TargetMasked: maskTargetIdentity(ident.DisplayName, ident.Email, ev.TargetID),
-				TargetLabel:  cmp.Or(strings.TrimSpace(ident.DisplayName), strings.TrimSpace(ident.Email), wrShortID(ev.TargetID)),
-				Department:   cmp.Or(strings.TrimSpace(ident.Department), strings.TrimSpace(ident.Company)),
-				IPMasked:     maskIPAddress(ev.IP), IP: ev.IP, Location: locationLabel, OS: ua.os, Browser: ua.browser, ScannerSuspected: ev.ScannerSuspected == 1, CreatedAt: ev.CreatedAt,
-			})
-		}
-		if hasSQLAgg && len(liveFeed) >= warRoomFeedCap {
+		ident := identities[ev.TargetID]
+		liveFeed = append(liveFeed, domaincampaign.WarRoomFeedItem{
+			ID: ev.ID, EventType: ev.EventType, Detail: extractFeedDetail(ev.EventType, ev.MetadataJSON),
+			TargetMasked: maskTargetIdentity(ident.DisplayName, ident.Email, ev.TargetID),
+			TargetLabel:  cmp.Or(strings.TrimSpace(ident.DisplayName), strings.TrimSpace(ident.Email), wrShortID(ev.TargetID)),
+			Department:   cmp.Or(strings.TrimSpace(ident.Department), strings.TrimSpace(ident.Company)),
+			IPMasked:     maskIPAddress(ev.IP), IP: ev.IP, Location: locationLabel, OS: ua.os, Browser: ua.browser, ScannerSuspected: ev.ScannerSuspected == 1, CreatedAt: ev.CreatedAt,
+		})
+		if len(liveFeed) >= warRoomFeedCap {
 			break
 		}
 	}
-	payloadExecuted := len(payloadTargets)
-	var medianClickSec, medianSubmitSec int
-	if hasSQLAgg {
-		payloadExecuted = sqlAgg.PayloadExecuted
-		scannerInEvents = sqlAgg.ScannerInEvents
-		medianClickSec, medianSubmitSec = medianTimingDeltas(sqlAgg.TargetTimings)
-		uaList := sqlAgg.NonOpenUAs
-		if len(uaList) == 0 {
-			uaList = sqlAgg.OpenFallbackUAs
+	payloadExecuted := sqlAgg.PayloadExecuted
+	scannerInEvents := sqlAgg.ScannerInEvents
+	medianClickSec, medianSubmitSec := medianTimingDeltas(sqlAgg.TargetTimings)
+	uaList := sqlAgg.NonOpenUAs
+	if len(uaList) == 0 {
+		uaList = sqlAgg.OpenFallbackUAs
+	}
+	for _, rawUA := range uaList {
+		os := memoGet(uaCache, rawUA, parseUA).os
+		osCounts[os]++
+	}
+	for _, ipRow := range sqlAgg.IPStats {
+		gl := memoGet(geoCache, ipRow.IP, lookupGeo)
+		rk, rl := classifyGeoBucket(gl.Country, gl.Province, gl.City, gl.Zone, gl.Display, gl.Private, isEN)
+		agg, ok := geoAgg[rk]
+		if !ok {
+			agg = &domaincampaign.WarRoomGeoRegion{Region: rl, Country: gl.Country, Province: gl.Province, City: gl.City, IsPrivate: gl.Private, IsZone: gl.Zone != ""}
+			geoAgg[rk] = agg
 		}
-		for _, rawUA := range uaList {
-			os := memoGet(uaCache, rawUA, parseUA).os
-			osCounts[os]++
-		}
-		for _, ipRow := range sqlAgg.IPStats {
-			gl := memoGet(geoCache, ipRow.IP, lookupGeo)
-			rk, rl := classifyGeoBucket(gl.Country, gl.Province, gl.City, gl.Zone, gl.Display, gl.Private, isEN)
-			agg, ok := geoAgg[rk]
-			if !ok {
-				agg = &domaincampaign.WarRoomGeoRegion{Region: rl, Country: gl.Country, Province: gl.Province, City: gl.City, IsPrivate: gl.Private, IsZone: gl.Zone != ""}
-				geoAgg[rk] = agg
-			}
-			agg.Hits += ipRow.Hits
-			agg.Clicks += ipRow.Clicks
-			agg.Submits += ipRow.Submits
-		}
-	} else {
-		if len(osCounts) == 0 {
-			for i := range events {
-				if ev := &events[i]; ev.ScannerSuspected == 0 && ev.InvalidTokenSuspected == 0 && ev.EventType == string(domaintracking.EventEmailOpened) && ev.UserAgent != "" && ev.TargetID != "" && !osSeen[ev.TargetID] {
-					os := memoGet(uaCache, ev.UserAgent, parseUA).os
-					osSeen[ev.TargetID], osCounts[os] = true, osCounts[os]+1
-				}
-			}
-		}
-		medianClickSec = medianPositiveDeltaSeconds(firstSent, firstClick)
-		medianSubmitSec = medianPositiveDeltaSeconds(firstSent, firstSubmit)
+		agg.Hits += ipRow.Hits
+		agg.Clicks += ipRow.Clicks
+		agg.Submits += ipRow.Submits
 	}
 	tlMode, timeline := buildWarRoomTimeline(events, dayCounts, now, loc)
 	var geoStatus geoip.Status
 	if s.geoIP != nil {
 		geoStatus = s.geoIP.Status()
 	}
-	var waves domaincampaign.WarRoomWaves
-	if hasJobSum {
-		waves = buildWarRoomWavesFromSummary(jobSummary, jobsRes.list)
-	} else {
-		waves = buildWarRoomWaves(jobsRes.list, jobsRes.total)
-	}
+	waves := buildWarRoomWavesFromSummary(jobSummary, jobsRes.list)
 	return domaincampaign.CampaignWarRoomResponse{
 		Campaign: domaincampaign.WarRoomCampaignMeta{
 			ID: c.ID, Name: c.Name, OrgName: c.OrgName, Status: c.Status,
@@ -400,29 +301,6 @@ func buildWarRoomWavesFromSummary(sum store.CampaignSendJobSummary, recent []sto
 			break
 		}
 		w.RecentJobs = append(w.RecentJobs, domaincampaign.WarRoomWaveJob{ID: j.ID, BatchNo: j.BatchNo, Kind: j.Kind, Status: j.Status, SentCount: j.SentCount, FailedCount: j.FailedCount, RunAt: j.RunAt})
-	}
-	return w
-}
-
-func buildWarRoomWaves(jobs []store.CampaignSendJob, totalJobs int) domaincampaign.WarRoomWaves {
-	w := domaincampaign.WarRoomWaves{TotalJobs: totalJobs, RecentJobs: make([]domaincampaign.WarRoomWaveJob, 0, min(len(jobs), 8))}
-	for _, j := range jobs {
-		switch j.Status {
-		case string(domaincampaign.JobRunning):
-			w.RunningJobs++
-		case string(domaincampaign.JobPending):
-			w.PendingJobs++
-			if j.RunAt.Valid() && (!w.NextRunAt.Valid() || j.RunAt.Before(w.NextRunAt)) {
-				w.NextRunAt = j.RunAt
-			}
-		case string(domaincampaign.JobSucceeded):
-			w.SucceededJobs++
-		case string(domaincampaign.JobFailed):
-			w.FailedJobs++
-		}
-		if len(w.RecentJobs) < 8 {
-			w.RecentJobs = append(w.RecentJobs, domaincampaign.WarRoomWaveJob{ID: j.ID, BatchNo: j.BatchNo, Kind: j.Kind, Status: j.Status, SentCount: j.SentCount, FailedCount: j.FailedCount, RunAt: j.RunAt})
-		}
 	}
 	return w
 }
@@ -531,18 +409,6 @@ func medianTimingDeltas(rows []store.WarRoomTargetTiming) (int, int) {
 	return medianIntSlice(clickDeltas), medianIntSlice(submitDeltas)
 }
 
-func medianPositiveDeltaSeconds(sentMap, actionMap map[string]time.Time) int {
-	deltas := make([]int, 0, len(actionMap))
-	for tid, actAt := range actionMap {
-		if sentAt, ok := sentMap[tid]; ok {
-			if sec := int(actAt.Sub(sentAt).Seconds()); sec >= 0 {
-				deltas = append(deltas, sec)
-			}
-		}
-	}
-	return medianIntSlice(deltas)
-}
-
 var warRoomDetailRedactOpts = redact.Options{
 	ExactKeys:         []string{"t", "preview", "state", "ref"},
 	PathTokenPrefixes: []string{"/o/", "/r/", "/qr/", "/flow/", "/c/", "/q/", "/sso/"},
@@ -604,31 +470,12 @@ func maskIPAddress(raw string) string {
 	return "*:*"
 }
 
-type uaRule struct {
-	label  string
-	tokens []string
-}
-
-var (
-	uaOSRules      = []uaRule{{"iOS", []string{"iphone", "ipad", "cpu os"}}, {"Android", []string{"android"}}, {"Windows", []string{"windows"}}, {"macOS", []string{"mac os x", "macintosh"}}, {"Linux", []string{"linux"}}}
-	uaBrowserRules = []uaRule{{"WeCom", []string{"wxwork"}}, {"WeChat", []string{"micromessenger"}}, {"DingTalk", []string{"dingtalk"}}, {"Feishu", []string{"lark", "feishu"}}, {"Edge", []string{"edg/", "edge/"}}, {"Firefox", []string{"firefox/"}}, {"Chrome", []string{"chrome/", "crios/"}}, {"Safari", []string{"safari/"}}, {"Outlook", []string{"outlook", "msoffice"}}}
-)
-
-func matchUARule(ua string, rules []uaRule, fallback string) string {
-	for _, r := range rules {
-		if slices.ContainsFunc(r.tokens, func(tok string) bool { return strings.Contains(ua, tok) }) {
-			return r.label
-		}
-	}
-	return fallback
-}
-
 func parseWarRoomUA(raw string) (string, string) {
 	ua := strings.ToLower(strings.TrimSpace(raw))
 	if ua == "" {
 		return "Unknown", "Unknown"
 	}
-	return matchUARule(ua, uaOSRules, "Other"), matchUARule(ua, uaBrowserRules, "Browser")
+	return util.MatchUARule(ua, util.UAOSRules, "Other"), util.MatchUARule(ua, util.UAExtendedBrowserRules, "Browser")
 }
 
 func formatCompactGeo(country, province, city, district, zone, display string, isPrivate, isEN bool) string {

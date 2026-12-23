@@ -1,42 +1,11 @@
 import type { ReactNode } from 'react';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import { Download } from 'lucide-react';
-import { Alert, Badge, Button, Checkbox, DataSurface, DataTable, Modal, ModalClose, Pagination, SelectionBar } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, DataSurface, DataTable, Modal, ModalFooter, Pagination, SelectionBar } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import type { PurgeTarget, TableState } from './audienceUtils';
-
-export function IconBtn({
-  label, onClick, disabled, size = 'iconSm', variant = 'ghost', children,
-}: { label: string; onClick: () => void; disabled?: boolean; size?: 'iconSm' | 'icon'; variant?: 'ghost' | 'dangerOutline'; children: ReactNode }) {
-  return <Button size={size} variant={variant} disabled={disabled} onClick={onClick} title={label} aria-label={label}>{children}</Button>;
-}
-
-export function ModalFooter({
-  onCancel, cancelLabel, confirmLabel, confirmVariant = 'primary',
-  confirmDisabled, confirmLoading, confirmIcon, onConfirm, left,
-}: {
-  onCancel?: () => void; cancelLabel?: string; confirmLabel?: string;
-  confirmVariant?: 'primary' | 'danger'; confirmDisabled?: boolean;
-  confirmLoading?: boolean; confirmIcon?: ReactNode; onConfirm?: () => void; left?: ReactNode;
-}) {
-  const { t } = useT();
-  const cancelText = cancelLabel ?? t('common.cancel');
-  const cancelBtn = onCancel
-    ? <Button variant="secondary" size="sm" onClick={onCancel}>{cancelText}</Button>
-    : <ModalClose asChild><Button variant="secondary" size="sm">{cancelText}</Button></ModalClose>;
-  const right = (
-    <>
-      {cancelBtn}
-      {onConfirm && (
-        <Button variant={confirmVariant} size="sm" disabled={confirmDisabled} loading={confirmLoading} onClick={onConfirm}>
-          {confirmIcon}{confirmLabel ?? t('common.confirm')}
-        </Button>
-      )}
-    </>
-  );
-  return left ? <div className="flex w-full items-center justify-between gap-2">{left}<div className="flex items-center gap-2">{right}</div></div> : right;
-}
+import type { TableState } from '@/lib/useTableState';
+import type { PurgeTarget } from './audienceUtils';
 
 export function OrgPurgeDeleteModal({
   target, onClose, checked, onCheckedChange, purging, onConfirm,

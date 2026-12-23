@@ -16,13 +16,12 @@ import type { Campaign, MillisTime } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle,
-  Checkbox, Field, Skeleton, Textarea, useConfirm,
+  Checkbox, Field, LoadErrorAlert, Skeleton, Textarea, useConfirm,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatShortTime } from '@/lib/format';
 import { parseCanaryRecipients } from './campaignHelpers';
-import { LoadErrorAlert } from './campaignUi';
 
 const MAX_CANARY_RECIPIENTS = 10;
 

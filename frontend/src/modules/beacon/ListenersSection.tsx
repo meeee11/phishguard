@@ -4,11 +4,12 @@ import { Clock3, Copy, Layers, Pencil, Play, Radio, Square, Trash2 } from 'lucid
 import { deleteListener, getListenerHostCounts, listListeners, startListener, stopListener } from '@/api/beacon';
 import type { ListenerResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { ActionMenu, Badge, Button, EmptyState, Pagination, SearchInput, useConfirm } from '@/design-system';
+import { ActionMenu, Badge, Button, EmptyState, LoadErrorAlert, Pagination, SearchInput, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { copyText, useBeaconMutation } from './beaconUtils';
-import { LoadError, SkeletonList } from './BeaconShared';
+import { SkeletonList } from './BeaconShared';
 
 export function ListenersSection({
   activeListenerId, allVictimsTotal, listenerTotal, onEdit, onSelectListener,
@@ -44,16 +45,17 @@ export function ListenersSection({
   });
   const hostCountsQuery = useQuery({ queryKey: queryKeys.beacon.listenerHostCounts, queryFn: getListenerHostCounts });
 
-  const toggleMutation = useBeaconMutation(
-    (l: ListenerResponse) => (l.status === 'running' ? stopListener(l.id) : startListener(l.id)),
-    {
-      successMsg: (_res, l) => t(l.status === 'running' ? 'beacon.listenerStopSuccess' : 'beacon.listenerStartSuccess'),
-      errorMsg: t('beacon.listenerOpFailed'),
-    },
-  );
-  const deleteMutation = useBeaconMutation((id: string) => deleteListener(id), {
-    successMsg: t('beacon.listenerDeleteSuccess'),
-    errorMsg: t('beacon.listenerDeleteFailed'),
+  const toggleMutation = useAppMutation({
+    mutationFn: (l: ListenerResponse) => (l.status === 'running' ? stopListener(l.id) : startListener(l.id)),
+    successToast: (_res, l) => t(l.status === 'running' ? 'beacon.listenerStopSuccess' : 'beacon.listenerStartSuccess'),
+    errorFallback: t('beacon.listenerOpFailed'),
+    invalidate: [queryKeys.beacon.all],
+  });
+  const deleteMutation = useAppMutation({
+    mutationFn: (id: string) => deleteListener(id),
+    successToast: t('beacon.listenerDeleteSuccess'),
+    errorFallback: t('beacon.listenerDeleteFailed'),
+    invalidate: [queryKeys.beacon.all],
   });
 
   const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
@@ -81,7 +83,7 @@ export function ListenersSection({
 
   const copyAll = () => {
     if (listeners.length === 0) return;
-    void copyText(listeners.map(l => `${l.bind_addr}:${l.port}`).join('\n'), t('beacon.listenerCopiedAll', { count: listeners.length }), t('common.copyFailed'));
+    void copyWithToast(listeners.map(l => `${l.bind_addr}:${l.port}`).join('\n'), t('beacon.listenerCopiedAll', { count: listeners.length }), t('common.copyFailed'));
   };
 
   return (
@@ -118,7 +120,7 @@ export function ListenersSection({
 
       <div className="flex-1 overflow-y-auto overscroll-contain p-2 @4xl/page:max-h-[680px]">
         {listenersQuery.isError && !listenersQuery.isLoading ? (
-          <LoadError className="p-1" onRetry={() => void listenersQuery.refetch()} />
+          <div className="p-1"><LoadErrorAlert message={t('beacon.loadFailed')} onRetry={() => void listenersQuery.refetch()} /></div>
         ) : listenersQuery.isLoading ? (
           <SkeletonList count={3} className="animate-delayed-reveal space-y-2 p-1" itemClassName="h-[104px] rounded-lg" />
         ) : runningFirst.length === 0 ? (
@@ -153,7 +155,7 @@ export function ListenersSection({
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
                     <div className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/80 bg-surface-muted/65 py-0.5 pr-1 pl-2">
                       <code className="truncate font-mono text-[11px] text-ink-secondary">{l.bind_addr}:{l.port}</code>
-                      <button type="button" aria-label={t('beacon.listenerCopyAddrBtn')} title={t('beacon.listenerCopyAddrBtn')} onClick={() => void copyText(`${l.bind_addr}:${l.port}`, t('beacon.listenerCopied'), t('common.copyFailed'))} className="hit-target rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink">
+                      <button type="button" aria-label={t('beacon.listenerCopyAddrBtn')} title={t('beacon.listenerCopyAddrBtn')} onClick={() => void copyWithToast(`${l.bind_addr}:${l.port}`, t('beacon.listenerCopied'), t('common.copyFailed'))} className="hit-target rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink">
                         <Copy className="h-3 w-3" />
                       </button>
                     </div>

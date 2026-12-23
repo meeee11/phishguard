@@ -205,7 +205,7 @@ func TestAssetsFaviconAndFlowGuards(t *testing.T) {
 	h.ServeHTTP(wt, httptest.NewRequest(http.MethodGet, "http://site.test/flow/"+pageRaw+"/trigger?type=button_click&path=evil", nil))
 	var trigResp map[string]any
 	_ = json.Unmarshal(wt.Body.Bytes(), &trigResp)
-	if wt.Code != 200 || trigResp["action"] != "alert" {
+	if wt.Code != 200 || trigResp["action"] != "feedback" {
 		t.Fatalf("undeclared trigger = %d %+v", wt.Code, trigResp)
 	}
 
@@ -215,7 +215,7 @@ func TestAssetsFaviconAndFlowGuards(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "http://site.test/flow/"+pageRaw+"/submit", strings.NewReader(body)))
 		return w
 	}
-	if ws := submit(`{"page_id":"` + donePg.ID + `","fields":{"user":"a"}}`); ws.Code != 200 || !strings.Contains(ws.Body.String(), `"alert"`) {
+	if ws := submit(`{"page_id":"` + donePg.ID + `","fields":{"user":"a"}}`); ws.Code != 200 || !strings.Contains(ws.Body.String(), `"feedback"`) {
 		t.Fatalf("stale page submit = %d %s", ws.Code, ws.Body.String())
 	}
 	subCamp, unCamp := env.broker.SubscribeLive(events.CampaignTopic(camp.ID))

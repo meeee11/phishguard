@@ -18,11 +18,6 @@ import (
 	"fishtool/internal/util"
 )
 
-type orgFilteredPendingStore interface {
-	ListPendingOrgUnitIDs(ctx context.Context, campaignID string) ([]string, error)
-	ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit int) ([]store.CampaignTarget, error)
-}
-
 type queuedTarget struct {
 	target    store.CampaignTarget
 	isRouted  bool
@@ -56,11 +51,7 @@ func (s *Service) loadPoolBatchTargets(
 	if sp == nil || len(sp.routes) == 0 {
 		return s.store.ListPendingTargets(ctx, campaign.ID, batchSize)
 	}
-	st, ok := s.store.(orgFilteredPendingStore)
-	if !ok {
-		return s.store.ListPendingTargets(ctx, campaign.ID, batchSize)
-	}
-	orgUnitIDs, err := st.ListPendingOrgUnitIDs(ctx, campaign.ID)
+	orgUnitIDs, err := s.store.ListPendingOrgUnitIDs(ctx, campaign.ID)
 	if err != nil || len(orgUnitIDs) == 0 {
 		return nil, err
 	}
@@ -126,7 +117,7 @@ func (s *Service) loadPoolBatchTargets(
 	slices.Sort(keys)
 
 	if len(keys) == 1 {
-		return st.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[keys[0]], batchSize)
+		return s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[keys[0]], batchSize)
 	}
 
 	// Balanced 2-pass fetch across sendable buckets so all healthy routed accounts
@@ -145,7 +136,7 @@ func (s *Service) loadPoolBatchTargets(
 		if want <= 0 {
 			continue
 		}
-		rows, lerr := st.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], want)
+		rows, lerr := s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], want)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -175,7 +166,7 @@ func (s *Service) loadPoolBatchTargets(
 			}
 			curLen := len(fetched[k])
 			add := min(step, batchSize-total)
-			rows, lerr := st.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], curLen+add)
+			rows, lerr := s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], curLen+add)
 			if lerr != nil {
 				return nil, lerr
 			}
@@ -246,11 +237,12 @@ func partitionUnrouted(
 }
 
 type acctPipeline struct {
-	member   domainsmtp.PoolMember
-	priority int
-	routed   []queuedTarget
-	assigned []queuedTarget
-	alive    bool
+	member        domainsmtp.PoolMember
+	priority      int
+	routed        []queuedTarget
+	assigned      []queuedTarget
+	alive         bool
+	activeWorkers int
 }
 
 type poolBatchCoord struct {
@@ -423,21 +415,20 @@ func (c *poolBatchCoord) popNext(p *acctPipeline, ctx context.Context) (qt queue
 		return sqt, nil, false
 	}
 	if c.remaining == 0 {
-		p.alive = false
-		c.broadcastLocked()
 		return queuedTarget{}, nil, true
 	}
 	if c.inProgress > 0 || c.anyAlivePeerHasWorkLocked(p) {
 		return queuedTarget{}, c.wakeCh, false
 	}
-	p.alive = false
-	c.broadcastLocked()
 	return queuedTarget{}, nil, true
 }
 
 func (c *poolBatchCoord) markWorkerExited(p *acctPipeline) {
 	c.mu.Lock()
-	if p.alive {
+	if p.activeWorkers > 0 {
+		p.activeWorkers--
+	}
+	if p.activeWorkers <= 0 && p.alive {
 		p.alive = false
 		c.broadcastLocked()
 	}
@@ -636,12 +627,20 @@ func (s *Service) sendPoolBatch(
 	var sentTotal, failedTotal atomic.Int64
 	var wg sync.WaitGroup
 	for _, p := range coord.pipelines {
-		wg.Add(1)
-		go func(pipe *acctPipeline) {
-			defer wg.Done()
-			defer coord.markWorkerExited(pipe)
-			s.runAccountPipeline(batchCtx, ctx, cancelBatch, campaign, jobID, scope, sp, coord, pipe, checkCanContinue, touchJobIfDue, &sentTotal, &failedTotal)
-		}(p)
+		workers := 1
+		if len(coord.pipelines) == 1 && len(p.assigned) > 1 &&
+			effectiveMemberInterval(p.member, campaign) == 0 && p.member.DailyCap <= 0 && p.member.HourlyCap <= 0 {
+			workers = min(batchSendConcurrency, len(p.assigned))
+		}
+		p.activeWorkers = workers
+		for range workers {
+			wg.Add(1)
+			go func(pipe *acctPipeline) {
+				defer wg.Done()
+				defer coord.markWorkerExited(pipe)
+				s.runAccountPipeline(batchCtx, ctx, cancelBatch, campaign, jobID, scope, sp, coord, pipe, checkCanContinue, touchJobIfDue, &sentTotal, &failedTotal)
+			}(p)
+		}
 	}
 	wg.Wait()
 

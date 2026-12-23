@@ -260,20 +260,18 @@ func scrubLooseFormPairs(raw, scope string, opts Options, redactedSet map[string
 	return strings.Join(parts, "&")
 }
 
-// RedactQueryValues redacts sensitive query parameters and scrubs inline secrets
-// inside non-sensitive values, returning a JSON-ready map.
-func RedactQueryValues(query url.Values, opts Options, redactedSet map[string]bool) map[string]any {
-	out := make(map[string]any, len(query))
-	for k, vals := range query {
-		sens := IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys)
+func redactURLValues(values url.Values, scope, keyPrefix string, opts Options, redactedSet map[string]bool) map[string]any {
+	out := make(map[string]any, len(values))
+	for k, vals := range values {
+		sens := isSensitiveOptionKey(k, opts)
 		maskFn := func(v string) string {
 			if sens && v != "" {
 				if redactedSet != nil {
-					redactedSet[k] = true
+					redactedSet[keyPrefix+k] = true
 				}
 				return MaskSecret(k, v, opts.Strict)
 			}
-			return ScrubInline(v, "query", opts, redactedSet)
+			return ScrubInline(v, scope, opts, redactedSet)
 		}
 		if len(vals) == 1 {
 			out[k] = maskFn(vals[0])
@@ -288,6 +286,12 @@ func RedactQueryValues(query url.Values, opts Options, redactedSet map[string]bo
 	return out
 }
 
+// RedactQueryValues redacts sensitive query parameters and scrubs inline secrets
+// inside non-sensitive values, returning a JSON-ready map.
+func RedactQueryValues(query url.Values, opts Options, redactedSet map[string]bool) map[string]any {
+	return redactURLValues(query, "query", "", opts, redactedSet)
+}
+
 // RedactJSONValue recursively walks parsed JSON objects, arrays, and string leaves
 // to redact sensitive keys and inline secrets.
 func RedactJSONValue(v any, opts Options, redactedSet map[string]bool) any {
@@ -295,7 +299,7 @@ func RedactJSONValue(v any, opts Options, redactedSet map[string]bool) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, val := range x {
-			if IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys) {
+			if isSensitiveOptionKey(k, opts) {
 				switch sv := val.(type) {
 				case string:
 					if sv != "" {
@@ -349,28 +353,7 @@ func RedactBody(raw, contentType string, opts Options, redactedSet map[string]bo
 	}
 	if strings.Contains(ct, "application/x-www-form-urlencoded") {
 		if vals, err := url.ParseQuery(trimmed); err == nil && len(vals) > 0 {
-			out := make(map[string]any, len(vals))
-			for k, list := range vals {
-				sens := IsCallbackSensitiveKey(k, opts.ExactKey, opts.ExtraKeys)
-				maskFn := func(v string) string {
-					if sens && v != "" {
-						if redactedSet != nil {
-							redactedSet["body:"+k] = true
-						}
-						return MaskSecret(k, v, opts.Strict)
-					}
-					return ScrubInline(v, "body", opts, redactedSet)
-				}
-				if len(list) == 1 {
-					out[k] = maskFn(list[0])
-				} else {
-					arr := make([]string, len(list))
-					for i, v := range list {
-						arr[i] = maskFn(v)
-					}
-					out[k] = arr
-				}
-			}
+			out := redactURLValues(vals, "body", "body:", opts, redactedSet)
 			if b, err := json.Marshal(out); err == nil {
 				return string(b)
 			}
@@ -398,7 +381,7 @@ func RedactBody(raw, contentType string, opts Options, redactedSet map[string]bo
 					continue
 				}
 				v := string(valBytes)
-				if IsCallbackSensitiveKey(name, opts.ExactKey, opts.ExtraKeys) && v != "" {
+				if isSensitiveOptionKey(name, opts) && v != "" {
 					if redactedSet != nil {
 						redactedSet["body:"+name] = true
 					}

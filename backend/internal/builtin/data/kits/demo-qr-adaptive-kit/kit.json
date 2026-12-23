@@ -16,5 +16,10 @@
   "tags": ["demo", "qr", "device-routing"],
   "highlights": ["QRCode", "page_load", "auto_timer"],
   "has_email": true,
-  "has_scenario": true
+  "has_scenario": true,
+  "blueprint": {
+    "id": "adaptive_device_dept_routing",
+    "category": "routing",
+    "order": 30
+  }
 }

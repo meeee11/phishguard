@@ -20,9 +20,6 @@ const (
 	activeMembershipCond = `(m.valid_to IS NULL OR m.valid_to > ` + sqliteNowMillis + ` + 50) AND m.valid_from <= ` + sqliteNowMillis + ` + 50`
 	membershipAtCond     = `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?)`
 	primaryFirst         = ` ORDER BY m.is_primary DESC, m.valid_from ASC, m.id ASC LIMIT 1)`
-	primaryOrgUnitIDSQL  = `(SELECT m.org_unit_id FROM memberships m WHERE m.person_id = p.id AND ` + activeMembershipCond + primaryFirst
-	primaryTagsSQL       = `(SELECT m.tags FROM memberships m WHERE m.person_id = p.id AND ` + activeMembershipCond + primaryFirst
-	primaryOrgPathSQL    = `(SELECT u.path FROM memberships m JOIN org_units u ON u.id = m.org_unit_id WHERE m.person_id = p.id AND ` + activeMembershipCond + primaryFirst
 	membershipBaseCols   = `m.id, m.person_id, m.org_unit_id, m.title, m.tags, m.source, m.roster_version_id, m.valid_from, m.valid_to, m.is_primary, m.created_at, m.updated_at`
 )
 

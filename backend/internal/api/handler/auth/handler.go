@@ -49,20 +49,6 @@ const (
 )
 
 type (
-	RetentionPolicy struct {
-		AutoCleanup      bool `json:"auto_cleanup"`
-		AuditLogDays     int  `json:"audit_log_days"`
-		VisitLogDays     int  `json:"visit_log_days"`
-		EventArchiveDays int  `json:"event_archive_days"`
-		NotificationDays int  `json:"notification_days"`
-	}
-	RetentionRunResult struct {
-		SessionsDeleted      int64 `json:"sessions_deleted"`
-		NotificationsDeleted int64 `json:"notifications_deleted"`
-		AuditLogsDeleted     int64 `json:"audit_logs_deleted"`
-		VisitLogsDeleted     int64 `json:"visit_logs_deleted"`
-		EventsArchived       int64 `json:"events_archived"`
-	}
 	Handler struct {
 		store            store.Store
 		adminPath        string
@@ -70,15 +56,11 @@ type (
 		sessions         *sessionCache
 		verifySlots      chan struct{}
 		retentionMu      sync.RWMutex
-		retention        RetentionPolicy
+		retention        dto.RetentionPolicy
 		cleanupWG        sync.WaitGroup
 		onSessionRevoked func(userID, rawToken string)
 	}
 )
-
-func DefaultRetentionPolicy() RetentionPolicy {
-	return RetentionPolicy{AutoCleanup: false, AuditLogDays: 365, VisitLogDays: 180, EventArchiveDays: 90, NotificationDays: 30}
-}
 
 func New(st store.Store, adminPath string) *Handler {
 	return &Handler{
@@ -93,7 +75,7 @@ func (h *Handler) SetOnSessionRevoked(fn func(userID, rawToken string)) {
 	}
 }
 
-func (h *Handler) SetRetentionPolicy(p RetentionPolicy) {
+func (h *Handler) SetRetentionPolicy(p dto.RetentionPolicy) {
 	if h != nil {
 		h.retentionMu.Lock()
 		h.retention = p
@@ -101,20 +83,14 @@ func (h *Handler) SetRetentionPolicy(p RetentionPolicy) {
 	}
 }
 
-func (h *Handler) RetentionPolicy() RetentionPolicy {
-	def := DefaultRetentionPolicy()
+func (h *Handler) RetentionPolicy() dto.RetentionPolicy {
 	if h == nil {
-		return def
+		return dto.DefaultRetentionPolicy()
 	}
 	h.retentionMu.RLock()
 	p := h.retention
 	h.retentionMu.RUnlock()
-	for _, kv := range [4][2]*int{{&p.AuditLogDays, &def.AuditLogDays}, {&p.VisitLogDays, &def.VisitLogDays}, {&p.EventArchiveDays, &def.EventArchiveDays}, {&p.NotificationDays, &def.NotificationDays}} {
-		if *kv[0] <= 0 {
-			*kv[0] = *kv[1]
-		}
-	}
-	return p
+	return p.WithDefaults()
 }
 
 func (h *Handler) WaitCleanup() {
@@ -535,19 +511,15 @@ func (h *Handler) StartSessionCleanupLoop(ctx context.Context) {
 // RunBackgroundMaintenanceTick cleans expired/revoked login auth sessions unconditionally,
 // runs non-destructive SQLite planner/WAL maintenance, and only runs retention pruning/archiving
 // of operational data when AutoCleanup is explicitly enabled.
-func (h *Handler) RunBackgroundMaintenanceTick(ctx context.Context) RetentionRunResult {
+func (h *Handler) RunBackgroundMaintenanceTick(ctx context.Context) dto.RetentionRunResult {
 	if h.RetentionPolicy().AutoCleanup {
 		return h.RunRetentionNow(ctx)
 	}
-	res := RetentionRunResult{
+	res := dto.RetentionRunResult{
 		SessionsDeleted: h.drainBatched(ctx, h.store.DeleteStaleSessions, doctime.New(doctime.Now().Add(-sessionCleanupGrace))),
 	}
-	if vs, ok := h.store.(interface {
-		IncrementalVacuum(context.Context, int) error
-	}); ok {
-		if err := vs.IncrementalVacuum(ctx, 200); err != nil {
-			logutil.Warnf("sqlite periodic maintenance: %v", err)
-		}
+	if err := h.store.IncrementalVacuum(ctx, 200); err != nil {
+		logutil.Warnf("sqlite periodic maintenance: %v", err)
 	}
 	return res
 }
@@ -567,27 +539,17 @@ func (h *Handler) drainBatched(ctx context.Context, fn func(context.Context, doc
 	return total
 }
 
-func (h *Handler) RunRetentionNow(ctx context.Context) RetentionRunResult {
+func (h *Handler) RunRetentionNow(ctx context.Context) dto.RetentionRunResult {
 	pol, now := h.RetentionPolicy(), doctime.Now()
 	daysAgo := func(d int) doctime.Instant { return doctime.New(now.Add(-time.Duration(d) * 24 * time.Hour)) }
-	res := RetentionRunResult{
+	res := dto.RetentionRunResult{
 		SessionsDeleted:      h.drainBatched(ctx, h.store.DeleteStaleSessions, doctime.New(now.Add(-sessionCleanupGrace))),
 		NotificationsDeleted: h.drainBatched(ctx, h.store.PruneStaleNotifications, daysAgo(pol.NotificationDays)),
 		AuditLogsDeleted:     h.drainBatched(ctx, h.store.PruneAuditLogs, daysAgo(pol.AuditLogDays)),
 		VisitLogsDeleted:     h.drainBatched(ctx, h.store.PruneSiteVisitLogs, daysAgo(pol.VisitLogDays)),
 	}
-	if n, err := h.store.ArchiveEndedCampaignEvents(ctx, daysAgo(pol.EventArchiveDays)); err != nil {
-		logutil.Warnf("archive ended campaign events: %v", err)
-	} else if n > 0 {
-		res.EventsArchived = n
-		logutil.Infof("archived %d ended-campaign event(s) into campaign_events_archive", n)
-	}
-	if vs, ok := h.store.(interface {
-		IncrementalVacuum(context.Context, int) error
-	}); ok {
-		if err := vs.IncrementalVacuum(ctx, 500); err != nil {
-			logutil.Warnf("sqlite incremental vacuum: %v", err)
-		}
+	if err := h.store.IncrementalVacuum(ctx, 500); err != nil {
+		logutil.Warnf("sqlite incremental vacuum: %v", err)
 	}
 	return res
 }
@@ -657,10 +619,6 @@ func (c *sessionCache) ensureCap(now time.Time, limit int64) {
 			c.dropAll()
 		}
 	}
-}
-
-func (c *sessionCache) put(token string, user store.User, sessionExpr time.Time) {
-	c.putIfEpoch(token, user, sessionExpr, c.revokeEpoch.Load())
 }
 
 func (c *sessionCache) putIfEpoch(token string, user store.User, sessionExpr time.Time, expectedEpoch uint64) {

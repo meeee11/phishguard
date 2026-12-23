@@ -1,0 +1,68 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "education",
+  "reentry_policy": "reuse_session",
+  "entry_page_path": "bulletin",
+  "pages": [
+    {
+      "path": "bulletin",
+      "title": { "zh": "制度更新公告", "en": "Policy Update Bulletin" },
+      "page_type": "static",
+      "html_base": "bulletin",
+      "config_json": "{}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 60, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "button_click",
+          "trigger_config": "{\"action\":\"review\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "navigate",
+          "action_config": "{\"path\":\"ack\"}"
+        }
+      ]
+    },
+    {
+      "path": "ack",
+      "title": { "zh": "员工签收确认", "en": "Employee Sign-Off" },
+      "page_type": "form",
+      "html_base": "ack",
+      "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+      "require_token": 1,
+      "sort_order": 1,
+      "pos": { "x": 440, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{\"form_id\":\"ack-form\"}",
+          "conditions_json": "{\"logic\":\"and\",\"rules\":[{\"field\":\"$flow.page_submit_count\",\"op\":\"eq\",\"value\":\"1\"}]}",
+          "priority": 20,
+          "action_type": "feedback",
+          "action_config": "{\"message\":\"签收确认码校验未通过，请核对后重新输入。\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"clear_fields\":[\"confirm_code\"],\"focus_field\":\"confirm_code\",\"delay_ms\":400}",
+          "action_config_en": "{\"message\":\"Confirmation code verification failed. Please check and re-enter.\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"clear_fields\":[\"confirm_code\"],\"focus_field\":\"confirm_code\",\"delay_ms\":400}"
+        },
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{\"form_id\":\"ack-form\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"education\"}"
+        }
+      ]
+    },
+    {
+      "path": "education",
+      "title": { "zh": "安全意识复盘页", "en": "Security Awareness Debrief" },
+      "page_type": "static",
+      "html_base": "education",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 2,
+      "pos": { "x": 820, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

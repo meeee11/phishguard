@@ -56,9 +56,6 @@ func LoadOrCreate(dataDir string) (Config, error) {
 		if cfg.Timezone == "" {
 			cfg.Timezone = defaultTimezone
 		}
-		if err := ensureKnobs(cfgPath, string(data), cfg); err != nil {
-			return Config{}, fmt.Errorf("append config knobs: %w", err)
-		}
 		return cfg, nil
 	}
 	if !os.IsNotExist(err) {
@@ -104,20 +101,6 @@ func effectiveGuardBuckets(cfg Config) int {
 		return cfg.GuardMaxBuckets
 	}
 	return guard.DefaultMaxBuckets
-}
-
-func ensureKnobs(cfgPath, raw string, cfg Config) error {
-	if strings.Contains(raw, "guard_max_buckets") {
-		return nil
-	}
-	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = fmt.Fprintf(f, "\n# 访问防护限流表容量上限（留空或非数字时用默认值 %d）\nguard_max_buckets = \"%d\"\n",
-		guard.DefaultMaxBuckets, effectiveGuardBuckets(cfg))
-	return err
 }
 
 func writeTOML(path string, cfg Config) error {

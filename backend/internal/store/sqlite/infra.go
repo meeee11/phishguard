@@ -152,19 +152,11 @@ func ensureSQLiteReaderPragmas(dsn string) string {
 }
 
 func (s *Store) mainDBFilePath(ctx context.Context) string {
-	rows, err := s.reader(ctx).QueryContext(ctx, `PRAGMA database_list`)
+	file, err := mainDatabaseFilePath(ctx, s.reader(ctx))
 	if err != nil {
 		return ""
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var seq int
-		var name, file string
-		if rows.Scan(&seq, &name, &file) == nil && name == "main" {
-			return strings.TrimSpace(file)
-		}
-	}
-	return ""
+	return file
 }
 
 func sqliteBackupURI(dbFile string, params []string) string {

@@ -53,19 +53,6 @@ export const PULSE_SERIES_LEGEND = [
   { key: 'submit', labelKey: 'warRoom.pulseLegendSubmit', dot: 'bg-rose-400' },
 ] as const;
 
-const UTC8_FMT = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-});
-
-export function formatUtc8Clock(date: Date) {
-  const m = Object.fromEntries(UTC8_FMT.formatToParts(date).map(p => [p.type, p.value]));
-  return {
-    dateStr: `${m.year ?? '0000'}-${m.month ?? '00'}-${m.day ?? '00'}`,
-    timeStr: `${m.hour ?? '00'}:${m.minute ?? '00'}:${m.second ?? '00'}`,
-  };
-}
-
 let sharedAudioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {

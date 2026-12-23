@@ -48,13 +48,13 @@ export type ScenarioPageType = (typeof SCENARIO_PAGE_TYPES)[number];
 export const SCENARIO_TRIGGER_TYPES = ["form_submit", "button_click", "auto_timer", "page_load"] as const;
 export type ScenarioTriggerType = (typeof SCENARIO_TRIGGER_TYPES)[number];
 
-export const SCENARIO_ACTION_TYPES = ["navigate", "redirect", "landing", "alert", "feedback", "webhook", "end_flow", "pipeline"] as const;
+export const SCENARIO_ACTION_TYPES = ["navigate", "redirect", "landing", "feedback", "webhook", "end_flow", "pipeline"] as const;
 export type ScenarioActionType = (typeof SCENARIO_ACTION_TYPES)[number];
 
 export const SCENARIO_REENTRY_POLICIES = ["reuse_session", "new_session_on_completed", "always_fresh"] as const;
 export type ScenarioReentryPolicy = (typeof SCENARIO_REENTRY_POLICIES)[number];
 
-export const SCENARIO_PUBLISH_MODES = ["live", "snapshot"] as const;
+export const SCENARIO_PUBLISH_MODES = ["snapshot"] as const;
 export type ScenarioPublishMode = (typeof SCENARIO_PUBLISH_MODES)[number];
 
 export const SCENARIO_SUBMIT_POLICIES = ["once", "allow_retry", "unlimited"] as const;
@@ -113,7 +113,6 @@ export interface DeletedCountResponse {
 
 export interface BatchIDsRequest {
   ids: string[];
-  person_ids?: string[];
 }
 
 export interface BatchActionRequest {
@@ -135,7 +134,6 @@ export interface RetentionPolicy {
   auto_cleanup: boolean;
   audit_log_days: number;
   visit_log_days: number;
-  event_archive_days: number;
   notification_days: number;
 }
 
@@ -144,7 +142,6 @@ export interface RetentionRunResult {
   notifications_deleted: number;
   audit_logs_deleted: number;
   visit_logs_deleted: number;
-  events_archived: number;
 }
 
 export interface DBVacuumResponse {
@@ -2075,11 +2072,6 @@ export interface GenerateCodeResponse {
   code: string;
 }
 
-export interface GenerateEXERequest {
-  listener_id: string;
-  include_pdf: boolean;
-}
-
 export interface PostProcessProfile {
   id: string;
   name: string;
@@ -2202,17 +2194,6 @@ export interface NotificationStats {
 
 export interface UnreadCountResponse {
   count: number;
-}
-
-export interface FeishuSettingsResponse {
-  url: string;
-  secret_set: boolean;
-}
-
-export interface UpdateFeishuSettingsRequest {
-  url: string;
-  secret: string;
-  clear_secret?: boolean;
 }
 
 export interface WebhookChannelView {

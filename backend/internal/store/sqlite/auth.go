@@ -55,7 +55,7 @@ func (s *Store) EnsureAdmin(ctx context.Context) (username, password string, err
 	}
 	username, now := "admin-"+uTok[:12], doctime.Now()
 	if err := execOp(ctx, s.executor(ctx), "create admin",
-		`INSERT INTO users (id, username, password_hash, must_change_credentials, status, created_at, updated_at) VALUES (?, ?, ?, 0, 'active', ?, ?)`,
+		`INSERT INTO users (id, username, password_hash, status, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?)`,
 		userID, username, hash, now, now); err != nil {
 		return "", "", err
 	}

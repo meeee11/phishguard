@@ -29,7 +29,7 @@ func openTestStore(t *testing.T) *sqlite.Store {
 
 func TestHandleCheckConnectivityPolicyAndSSRF(t *testing.T) {
 	st := openTestStore(t)
-	h := NewWithOptions(nil, Options{LLMStore: st})
+	h := NewWithOptions(nil, Options{Store: st})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -80,7 +80,7 @@ func TestCodeTemplateProfileAndStepsSmoke(t *testing.T) {
 	st := openTestStore(t)
 	buildSvc := exebuild.New(nil)
 	zip.RegisterInto(buildSvc)
-	h := NewWithOptions(nil, Options{TemplateStore: st, ProfileStore: st})
+	h := NewWithOptions(nil, Options{Store: st})
 	h.SetBuildService(buildSvc)
 
 	rec := httptest.NewRecorder()

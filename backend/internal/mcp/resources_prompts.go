@@ -126,7 +126,7 @@ var builtinResources = []builtinResource{
 - page_type: form | static | redirect | delay | external | proxy
 - track_behaviors (JSON array or string): subset of focus, blur, input, heartbeat, page_leave, link_click, download, button_click
 - trigger_type: form_submit | button_click | auto_timer | page_load
-- action_type: navigate | redirect | landing | alert | feedback | webhook | end_flow | pipeline
+- action_type: navigate | redirect | landing | feedback | webhook | end_flow | pipeline
 
 ## Critical Rules
 1. **Priority order**: HIGHER integer runs FIRST (e.g. conditional retry rule priority=20, unconditional fallback priority=10).
@@ -137,7 +137,7 @@ var builtinResources = []builtinResource{
 6. **Common action_config shapes**:
    - navigate / landing / end_flow: {"path": "/next-page"}
    - redirect: {"url": "https://example.com"}
-   - feedback / alert: {"message": "Invalid credentials, please try again", "feedback_mode": "inline"}
+   - feedback: {"message": "Invalid credentials, please try again", "feedback_mode": "inline"}
    - pipeline: {"steps": [{"action_type": "feedback", "action_config": {...}}, {"action_type": "navigate", "action_config": {"path": "/mfa"}}]}
 7. **Common conditions_json shapes**:
    - {"logic": "and", "rules": [{"field": "$flow.page_submit_count", "op": "eq", "value": "1"}]}

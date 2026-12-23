@@ -27,11 +27,11 @@ const (
 
 var (
 	SiteTimelineEventExclusions = []string{"page_visited", "page_heartbeat", "page_left", "input_focused", "input_blurred"}
-	allCampaignEventTypes       = []string{
-		"email_queued", "email_sent", "email_failed", "email_opened", "link_scanned", "link_clicked", "qr_scanned",
+	allCampaignEventTypes = []string{
+		"email_sent", "email_failed", "email_opened", "link_clicked", "qr_scanned",
 		"page_visited", "page_heartbeat", "input_focused", "input_blurred", "page_left", "input_typed",
 		"button_clicked", "page_link_clicked", "file_downloaded", "form_submitted", "education_opened",
-		"flow_completed", "payload_executed", "reported_by_user",
+		"flow_completed", "payload_executed",
 	}
 )
 
@@ -95,7 +95,16 @@ func (s *Store) ListSiteServicesByRuntime(ctx context.Context, search, runtimeSt
 	return s.listSiteServices(ctx, &w, page, pageSize)
 }
 func (s *Store) listSiteServices(ctx context.Context, w *whereBuilder, page, pageSize int) ([]SiteService, int, error) {
-	w.eq("scenario_id", store.ScenarioFilterFromContext(ctx))
+	if sid := store.ScenarioFilterFromContext(ctx); sid != "" {
+		ids, err := siteIDsUsingScenario(ctx, s.reader(ctx), sid)
+		if err != nil {
+			return nil, 0, fmt.Errorf("filter sites by scenario: %w", err)
+		}
+		if len(ids) == 0 {
+			return []SiteService{}, 0, nil
+		}
+		w.in("id", ids)
+	}
 	where := w.sql()
 	orderBy := resolveOrderBy(ctx, map[string]string{"name": "name", "port": "port", "status": "status", "created_at": "created_at", "updated_at": "updated_at"}, "rowid", "created_at DESC, rowid DESC")
 	list, total, err := listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM site_services`+where, `SELECT `+siteServiceColumns+` FROM site_services`+where+` ORDER BY `+orderBy, w.args, page, pageSize, scanSiteService)
@@ -154,30 +163,13 @@ func (s *Store) fillSiteUsageStats(ctx context.Context, sites []SiteService) err
 	if err != nil {
 		return fmt.Errorf("site request stats: %w", err)
 	}
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return fmt.Errorf("site submission stats check archive: %w", err)
-	}
-	hasNonActive, err := s.hasNonActiveTargets(ctx)
-	if err != nil {
-		return fmt.Errorf("site submission stats check active: %w", err)
-	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	subArm := func(tbl string, withActive bool) string {
-		q := `SELECT c.site_service_id, COUNT(*) AS cnt FROM campaigns c JOIN ` + tbl + ` e ON e.campaign_id = c.id WHERE c.site_service_id IN (` + ph + `) AND c.site_service_id != '' AND e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0`
-		if withActive {
-			q += ` AND EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = e.target_id AND t.campaign_id = e.campaign_id AND t.status = ?)`
-		}
-		return q + ` GROUP BY c.site_service_id`
-	}
-	subQuery, subArgs := subArm("campaign_events", hasNonActive), ids
-	if hasArchive {
-		subQuery = `SELECT site_service_id, SUM(cnt) FROM (` + subArm("campaign_events", true) + ` UNION ALL ` + subArm("campaign_events_archive", true) + `) GROUP BY site_service_id`
-		subArgs = append(append(append(append(make([]any, 0, (len(ids)+1)*2), ids...), countedState), ids...), countedState)
-	} else if hasNonActive {
-		subArgs = append(append([]any{}, ids...), countedState)
-	}
-	submissions, err := s.groupCountBy(ctx, subQuery, subArgs...)
+	subQuery := `SELECT c.site_service_id, COUNT(*) AS cnt FROM campaigns c
+		JOIN campaign_events e ON e.campaign_id = c.id
+		JOIN campaign_targets t ON t.id = e.target_id AND t.status = ?
+		WHERE c.site_service_id IN (` + ph + `) AND c.site_service_id != '' AND e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
+		GROUP BY c.site_service_id`
+	submissions, err := s.groupCountBy(ctx, subQuery, append([]any{countedState}, ids...)...)
 	if err != nil {
 		return fmt.Errorf("site submission stats: %w", err)
 	}
@@ -221,7 +213,6 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 		return []domainsite.TimelineItem{}, 0, nil
 	}
 	var siteCampaignIDs []string
-	var hasArchive, hasNonActive bool
 	if includeEvents {
 		var err error
 		if siteCampaignIDs, err = s.listSiteCampaignIDs(ctx, siteID); err != nil {
@@ -230,13 +221,6 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 		if len(siteCampaignIDs) == 0 {
 			if includeEvents = false; !includeVisits {
 				return []domainsite.TimelineItem{}, 0, nil
-			}
-		} else {
-			if hasArchive, err = s.hasArchiveEventsForCampaigns(ctx, siteCampaignIDs); err != nil {
-				return nil, 0, fmt.Errorf("site timeline check archive: %w", err)
-			}
-			if hasNonActive, err = s.hasNonActiveTargets(ctx); err != nil {
-				return nil, 0, fmt.Errorf("site timeline check active: %w", err)
 			}
 		}
 	}
@@ -266,15 +250,7 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 			countParts, countArgs = append(countParts, `(SELECT COUNT(*) FROM site_visit_logs vl`+visitWhere+`)`), append(countArgs, visitArgs...)
 		}
 		if includeEvents {
-			if target == "" && !hasNonActive {
-				countParts = append(countParts, `(SELECT COUNT(*) FROM campaign_events e WHERE e.campaign_id IN (`+placeholders(len(siteCampaignIDs))+`)`+evTypeSQL+`)`)
-				countArgs = append(append(countArgs, toAnySlice(siteCampaignIDs)...), evTypeArgs...)
-			} else {
-				countParts, countArgs = append(countParts, `(SELECT COUNT(*) FROM campaign_events e JOIN campaign_targets t ON t.id = e.target_id`+eventWhere+`)`), append(countArgs, eventArgs...)
-			}
-			if hasArchive {
-				countParts, countArgs = append(countParts, `(SELECT COUNT(*) FROM campaign_events_archive e JOIN campaign_targets t ON t.id = e.target_id`+eventWhere+`)`), append(countArgs, eventArgs...)
-			}
+			countParts, countArgs = append(countParts, `(SELECT COUNT(*) FROM campaign_events e JOIN campaign_targets t ON t.id = e.target_id`+eventWhere+`)`), append(countArgs, eventArgs...)
 		}
 		var err error
 		if total, err = queryCount(ctx, exec, `SELECT `+strings.Join(countParts, ` + `), countArgs...); err != nil {
@@ -286,12 +262,10 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 	}
 	topK := limit + offset
 	if paged && target == "" && topK > 0 && topK <= 1000 && len(siteCampaignIDs) <= 20 {
-		return s.streamSiteTimelinePage(ctx, siteID, eventFilter, included, siteCampaignIDs, includeVisits, includeEvents, hasArchive, hasNonActive, offset, limit, topK, total)
+		return s.streamSiteTimelinePage(ctx, siteID, eventFilter, included, siteCampaignIDs, includeVisits, includeEvents, offset, limit, topK, total)
 	}
 	visitSelect := `SELECT vl.id AS row_id, vl.created_at, 'visit' AS src, '' AS event_type, vl.path, vl.target_email AS email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff, '' AS metadata_json FROM site_visit_logs vl` + visitWhere
-	eventSelectFor := func(tbl string) string {
-		return `SELECT e.id AS row_id, e.created_at, 'event' AS src, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), '') AS path, COALESCE(t.address, '') AS email, COALESCE(e.ip, '') AS ip, COALESCE(e.user_agent, '') AS user_agent, COALESCE(e.referer, '') AS referer, 1 AS tracked, '' AS method, 0 AS status, 0 AS duration_ms, 0 AS bytes, '' AS host, '' AS xff, COALESCE(e.metadata_json, '') AS metadata_json FROM ` + tbl + ` e JOIN campaign_targets t ON t.id = e.target_id` + eventWhere
-	}
+	eventSelect := `SELECT e.id AS row_id, e.created_at, 'event' AS src, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), '') AS path, COALESCE(t.address, '') AS email, COALESCE(e.ip, '') AS ip, COALESCE(e.user_agent, '') AS user_agent, COALESCE(e.referer, '') AS referer, 1 AS tracked, '' AS method, 0 AS status, 0 AS duration_ms, 0 AS bytes, '' AS host, '' AS xff, COALESCE(e.metadata_json, '') AS metadata_json FROM campaign_events e JOIN campaign_targets t ON t.id = e.target_id` + eventWhere
 	const outerCols = `SELECT created_at, src, event_type, path, email, ip, user_agent, referer, tracked, method, status, duration_ms, bytes, host, xff, metadata_json FROM (`
 	var rows *sql.Rows
 	var err error
@@ -311,10 +285,7 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 			addArm(visitSelect, `vl.created_at DESC, vl.id`, visitArgs)
 		}
 		if includeEvents {
-			addArm(eventSelectFor("campaign_events"), `e.created_at DESC, e.id`, eventArgs)
-			if hasArchive {
-				addArm(eventSelectFor("campaign_events_archive"), `e.created_at DESC, e.id`, eventArgs)
-			}
+			addArm(eventSelect, `e.created_at DESC, e.id`, eventArgs)
 		}
 		q := outerCols + strings.Join(arms, ` UNION ALL `) + `) ORDER BY created_at DESC, row_id DESC`
 		if paged {
@@ -335,7 +306,7 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 	}
 	return items, total, nil
 }
-func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter, included string, siteCampaignIDs []string, includeVisits, includeEvents, hasArchive, hasNonActive bool, offset, limit, topK, total int) ([]domainsite.TimelineItem, int, error) {
+func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter, included string, siteCampaignIDs []string, includeVisits, includeEvents bool, offset, limit, topK, total int) ([]domainsite.TimelineItem, int, error) {
 	type timelineRow struct {
 		rowID string
 		tsMs  int64
@@ -376,39 +347,25 @@ func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter,
 		}
 	}
 	if includeEvents {
-		streamEventTable := func(table, createdIdx, typeIdx string, requireActive bool) error {
-			activeJoin, idx, pred := `JOIN campaign_targets t ON t.id = e.target_id`, createdIdx, `WHERE e.campaign_id = ? AND +e.event_type IN `+included
-			if requireActive {
-				activeJoin += ` AND t.status = 'active'`
-			}
+		idx, pred := `idx_campaign_events_campaign_created`, `WHERE e.campaign_id = ? AND +e.event_type IN `+included
+		if eventFilter != "" {
+			idx, pred = `idx_campaign_events_campaign_type_created`, `WHERE e.campaign_id = ? AND e.event_type = ?`
+		}
+		q := `SELECT e.id, e.created_at, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), ''), COALESCE(t.address, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.referer, ''), COALESCE(e.metadata_json, '') FROM campaign_events e INDEXED BY ` + idx + ` JOIN campaign_targets t ON t.id = e.target_id AND t.status = 'active' ` + pred + ` ORDER BY e.created_at DESC`
+		for _, cid := range siteCampaignIDs {
+			args := []any{cid}
 			if eventFilter != "" {
-				idx, pred = typeIdx, `WHERE e.campaign_id = ? AND e.event_type = ?`
+				args = append(args, eventFilter)
 			}
-			q := `SELECT e.id, e.created_at, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), ''), COALESCE(t.address, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.referer, ''), COALESCE(e.metadata_json, '') FROM ` + table + ` e INDEXED BY ` + idx + ` ` + activeJoin + ` ` + pred + ` ORDER BY e.created_at DESC`
-			for _, cid := range siteCampaignIDs {
-				args := []any{cid}
-				if eventFilter != "" {
-					args = append(args, eventFilter)
-				}
-				eRows, qerr := s.cachedQuery(ctx, q, args...)
-				if err := streamInto(eRows, qerr, func(r *sql.Rows) (timelineRow, error) {
-					var tr timelineRow
-					tr.item.Source, tr.item.Tracked = "event", true
-					err := r.Scan(&tr.rowID, &tr.item.CreatedAt, &tr.item.EventType, &tr.item.Path, &tr.item.Email, &tr.item.IP, &tr.item.UserAgent, &tr.item.Referer, &tr.item.MetadataJSON)
-					tr.tsMs, _ = tr.item.CreatedAt.Encode()
-					return tr, err
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		if err := streamEventTable("campaign_events", "idx_campaign_events_campaign_created", "idx_campaign_events_campaign_type_created", hasNonActive); err != nil {
-			return nil, 0, fmt.Errorf("site timeline events: %w", err)
-		}
-		if hasArchive {
-			if err := streamEventTable("campaign_events_archive", "idx_campaign_events_archive_campaign", "idx_campaign_events_archive_type", true); err != nil {
-				return nil, 0, fmt.Errorf("site timeline archive events: %w", err)
+			eRows, qerr := s.cachedQuery(ctx, q, args...)
+			if err := streamInto(eRows, qerr, func(r *sql.Rows) (timelineRow, error) {
+				var tr timelineRow
+				tr.item.Source, tr.item.Tracked = "event", true
+				err := r.Scan(&tr.rowID, &tr.item.CreatedAt, &tr.item.EventType, &tr.item.Path, &tr.item.Email, &tr.item.IP, &tr.item.UserAgent, &tr.item.Referer, &tr.item.MetadataJSON)
+				tr.tsMs, _ = tr.item.CreatedAt.Encode()
+				return tr, err
+			}); err != nil {
+				return nil, 0, fmt.Errorf("site timeline events: %w", err)
 			}
 		}
 	}
@@ -445,15 +402,8 @@ func (s *Store) GetSiteTimelineTargets(ctx context.Context, siteID, eventFilter 
 		arms, args = append(arms, `SELECT target_email AS email FROM site_visit_logs WHERE site_service_id = ? AND target_email != ''`), append(args, siteID)
 	}
 	if wantEvent {
-		evArm := func(tbl string) string {
-			return `SELECT t.address AS email FROM ` + tbl + ` e JOIN campaigns c ON c.id = e.campaign_id JOIN campaign_targets t ON t.id = e.target_id` + eventWhere
-		}
-		arms, args = append(arms, evArm("campaign_events")), append(args, eventArgs...)
-		if hasArchive, err := s.hasAnyArchiveEvents(ctx); err != nil {
-			return nil, fmt.Errorf("site timeline targets check archive: %w", err)
-		} else if hasArchive {
-			arms, args = append(arms, evArm("campaign_events_archive")), append(args, eventArgs...)
-		}
+		arms = append(arms, `SELECT t.address AS email FROM campaign_events e JOIN campaigns c ON c.id = e.campaign_id JOIN campaign_targets t ON t.id = e.target_id`+eventWhere)
+		args = append(args, eventArgs...)
 	}
 	out, err := queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT email FROM (`+strings.Join(arms, ` UNION `)+`) ORDER BY email`, args...)
 	return out, wrapErr("site timeline targets", err)
@@ -463,26 +413,16 @@ func (s *Store) GetSiteStats(ctx context.Context, weekCutoff doctime.Instant) (d
 	if !ok {
 		return domainsite.Stats{}, fmt.Errorf("site stats: cutoff %v is not a representable instant", weekCutoff)
 	}
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return domainsite.Stats{}, fmt.Errorf("site stats check archive: %w", err)
-	}
-	hasNonActive, err := s.hasNonActiveTargets(ctx)
-	if err != nil {
-		return domainsite.Stats{}, fmt.Errorf("site stats check active: %w", err)
-	}
-	const head = `SELECT (SELECT COUNT(*) FROM site_services), (SELECT COUNT(*) FROM site_services WHERE status = 'running'), (SELECT COUNT(*) FROM site_visit_logs), (SELECT COUNT(*) FROM site_visit_logs WHERE created_at >= ?), COALESCE(sub.total_subs, 0), COALESCE(sub.week_subs, 0) FROM (SELECT COUNT(*) AS total_subs, SUM(CASE WHEN e.created_at >= ? THEN 1 ELSE 0 END) AS week_subs FROM `
-	const activeExists = `EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = e.target_id AND t.campaign_id = e.campaign_id AND t.status = ?)`
-	const siteBoundJoin = ` JOIN campaigns c ON c.id = e.campaign_id AND c.site_service_id != ''`
-	countedState := string(domaincampaign.DrillCountedTargetState)
-	q, args := head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0) sub`, []any{cutoffMs, cutoffMs}
-	if hasArchive {
-		q, args = head+`(SELECT target_id, campaign_id, created_at FROM campaign_events WHERE event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT target_id, campaign_id, created_at FROM campaign_events_archive WHERE event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0) e`+siteBoundJoin+` WHERE `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
-	} else if hasNonActive {
-		q, args = head+`campaign_events e`+siteBoundJoin+` WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND `+activeExists+`) sub`, []any{cutoffMs, cutoffMs, countedState}
-	}
+	const q = `SELECT (SELECT COUNT(*) FROM site_services), (SELECT COUNT(*) FROM site_services WHERE status = 'running'), (SELECT COUNT(*) FROM site_visit_logs), (SELECT COUNT(*) FROM site_visit_logs WHERE created_at >= ?), COALESCE(sub.total_subs, 0), COALESCE(sub.week_subs, 0)
+		FROM (
+			SELECT COUNT(*) AS total_subs, SUM(CASE WHEN e.created_at >= ? THEN 1 ELSE 0 END) AS week_subs
+			FROM campaign_events e
+			JOIN campaigns c ON c.id = e.campaign_id AND c.site_service_id != ''
+			JOIN campaign_targets t ON t.id = e.target_id AND t.status = ?
+			WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
+		) sub`
 	var st domainsite.Stats
-	err = s.cachedQueryRow(ctx, q, args...).Scan(&st.Total, &st.Running, &st.Requests, &st.RequestsWeek, &st.Submissions, &st.SubmissionsWeek)
+	err := s.cachedQueryRow(ctx, q, cutoffMs, cutoffMs, string(domaincampaign.DrillCountedTargetState)).Scan(&st.Total, &st.Running, &st.Requests, &st.RequestsWeek, &st.Submissions, &st.SubmissionsWeek)
 	return st, wrapErr("site stats", err)
 }
 func (s *Store) attachHostnames(ctx context.Context, sites []SiteService) error {
@@ -571,6 +511,9 @@ func (s *Store) CreateSiteService(ctx context.Context, ss SiteService) (SiteServ
 			ss.ID, ss.Name, ss.BindAddr, ss.Port, ss.ServingMode, ss.Scheme, ss.ScenarioID, ss.TrackBehaviors, ss.PublicURL, ss.FaviconAssetID, ss.Status, cfgJSON, ss.CreatedAt, ss.UpdatedAt); err != nil {
 			return err
 		}
+		if err := syncSiteScenarioBindingsTx(ctx, exec, ss.ID, ss.ScenarioID, ss.Config); err != nil {
+			return err
+		}
 		return saveSiteHostnames(ctx, exec, ss, now)
 	})
 	if err != nil {
@@ -594,6 +537,9 @@ func (s *Store) UpdateSiteService(ctx context.Context, ss SiteService) (SiteServ
 			return wrapErr("update site service", err)
 		}
 		if err := execOp(ctx, exec, "clear site hostnames", `DELETE FROM site_hostnames WHERE site_id = ?`, ss.ID); err != nil {
+			return err
+		}
+		if err := syncSiteScenarioBindingsTx(ctx, exec, ss.ID, ss.ScenarioID, ss.Config); err != nil {
 			return err
 		}
 		return saveSiteHostnames(ctx, exec, ss, now)

@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Copy, Eye, EyeOff, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { toast } from 'sonner';
 import {
   assignPersonMembership, endOrgUnitMembership, getPersonRisk, listPersonMemberships,
   listPersonRosters, listPersonSubmissions, promoteOrgUnitMembership,
@@ -10,16 +9,17 @@ import {
 import type { OrgUnitResponse, PersonResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, Combobox, EmptyState, Field, Pagination, QueryBoundary, Segmented, Sheet, Switch,
+  Badge, Button, Combobox, EmptyState, Field, IconButton, Pagination, QueryBoundary, Segmented, Sheet, Switch,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatNumber } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { isSensitiveFormField, parseRedactedPasswordLen } from '@/modules/campaigns/sensitiveFields';
 import { SubmissionClientMeta } from '@/modules/campaigns/SubmissionClientMeta';
-import { IconBtn } from './audienceShared';
-import { toOrgOptions, useConfirmRun, useToastMutation } from './audienceUtils';
+import { toOrgOptions } from './audienceUtils';
 
 const RISK_REASON_KEYS = {
   submitted_credentials: 'audience.risk.reason.submitted_credentials',
@@ -47,7 +47,7 @@ export function PersonRiskSheet({
 }: { person: PersonResponse | null; onClose: () => void; orderedUnits: OrgUnitResponse[] }) {
   const { t } = useT();
   const navigate = useNavigate();
-  const confirmRun = useConfirmRun();
+  const confirmRun = useConfirmAction();
   const [assignUnitId, setAssignUnitId] = useState('');
   const [assignUnitPrimary, setAssignUnitPrimary] = useState(true);
   const [activeTab, setActiveTab] = useState<'overview' | 'submissions'>('overview');
@@ -65,18 +65,18 @@ export function PersonRiskSheet({
   const personRostersQuery = useQuery({ queryKey: queryKeys.people.rosters(person?.id), queryFn: () => listPersonRosters(person!.id), enabled: Boolean(person) });
   const personMembershipsQuery = useQuery({ queryKey: queryKeys.people.memberships(person?.id), queryFn: () => listPersonMemberships(person!.id, true), enabled: Boolean(person) });
 
-  const membershipInvalidate = [['people', person?.id, 'memberships'], queryKeys.people.all, queryKeys.orgUnits.all] as const;
-  const assignPersonUnitMutation = useToastMutation({
+  const membershipInvalidate = [queryKeys.people.membershipsAll(person?.id), queryKeys.people.all, queryKeys.orgUnits.all] as const;
+  const assignPersonUnitMutation = useAppMutation({
     mutationFn: () => assignPersonMembership(person!.id, { org_unit_id: assignUnitId, title: '', tags: [], is_primary: assignUnitPrimary }),
-    successMessage: t('audience.risk.assignedToast'), invalidate: membershipInvalidate, onSuccess: () => setAssignUnitId(''),
+    successToast: t('audience.risk.assignedToast'), invalidate: membershipInvalidate, onSuccess: () => setAssignUnitId(''),
   });
-  const promoteMembershipMutation = useToastMutation({
+  const promoteMembershipMutation = useAppMutation({
     mutationFn: ({ unitId, membershipId }: { unitId: string; membershipId: string }) => promoteOrgUnitMembership(unitId, membershipId),
-    successMessage: t('orgUnit.promotedToast'), invalidate: membershipInvalidate,
+    successToast: t('orgUnit.promotedToast'), invalidate: membershipInvalidate,
   });
-  const endMembershipMutation = useToastMutation({
+  const endMembershipMutation = useAppMutation({
     mutationFn: ({ unitId, membershipId }: { unitId: string; membershipId: string }) => endOrgUnitMembership(unitId, membershipId),
-    successMessage: t('orgUnit.endedToast'), invalidate: membershipInvalidate,
+    successToast: t('orgUnit.endedToast'), invalidate: membershipInvalidate,
   });
 
   const toggleSubFieldReveal = (cellKey: string) =>
@@ -189,14 +189,14 @@ export function PersonRiskSheet({
                                       {redactedLen === null && (
                                         <div className="flex shrink-0 items-center gap-0.5">
                                           {v && sensitive && maskSensitive && (
-                                            <IconBtn label={revealed ? t('campaign.detail.forms.maskOne') : t('campaign.detail.forms.revealOne')} onClick={() => toggleSubFieldReveal(cellKey)}>
+                                            <IconButton label={revealed ? t('campaign.detail.forms.maskOne') : t('campaign.detail.forms.revealOne')} onClick={() => toggleSubFieldReveal(cellKey)}>
                                               {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                                            </IconBtn>
+                                            </IconButton>
                                           )}
                                           {v && revealed && (
-                                            <IconBtn label={t('common.copy')} onClick={() => { void copyToClipboard(v).then(ok => ok ? toast.success(t('common.copied')) : toast.error(t('common.copyFailed'))); }}>
+                                            <IconButton label={t('common.copy')} onClick={() => void copyWithToast(v, t('common.copied'), t('common.copyFailed'))}>
                                               <Copy className="h-3.5 w-3.5" />
-                                            </IconBtn>
+                                            </IconButton>
                                           )}
                                         </div>
                                       )}

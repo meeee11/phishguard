@@ -6,19 +6,23 @@ import {
   updateConnectivityPolicySettings, updateTrustedProxies, updateVhostPorts,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Field, Skeleton, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Field, LoadErrorAlert, Skeleton, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
+import { splitTokenList } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { GeoipCard } from './GeoipCard';
-import { useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
-import { LoadErrorAlert, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
+import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
+import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 interface VhostDraft { http: string; tls: string; }
 const toProxySpec = (d: { spec?: string }) => d.spec ?? '';
 const trimSig = (s: string) => s.trim();
 const toVhostDraft = (d: { http_port?: number; tls_port?: number }): VhostDraft => ({ http: String(d.http_port || 80), tls: String(d.tls_port || 443) });
 const vhostSig = (d: VhostDraft) => `${Number.parseInt(d.http, 10) || 0}:${Number.parseInt(d.tls, 10) || 0}`;
-const countProxyEntries = (spec: string) => spec.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).length;
+const countProxyEntries = (spec: string) => splitTokenList(spec, /[\n,;]+/).length;
 
 export function NetworkGeoipSection() {
   const { t } = useT();
@@ -48,31 +52,32 @@ export function NetworkGeoipSection() {
 
   const [geoipDirty, setGeoipDirty] = useState(false);
 
-  useSettingsUnsavedGuard(proxy.dirty || vhost.dirty || geoipDirty);
+  useUnsavedTabGuard(proxy.dirty || vhost.dirty || geoipDirty);
 
-  const saveProxyMutation = useSettingsMutation({
+  const saveProxyMutation = useAppMutation({
     mutationFn: () => updateTrustedProxies(proxiesSpec.trim()),
     invalidate: [queryKeys.settings.trustedProxies], fieldErrors: proxyErrs,
     successToast: t('settings.sec.proxySavedToast'),
     onSuccess: () => { proxy.syncFrom({ spec: proxiesSpec.trim() }); proxySaved.markSaved(); },
   });
 
-  const saveVhostMutation = useSettingsMutation({
+  const saveVhostMutation = useAppMutation({
     mutationFn: () => updateVhostPorts({ http_port: httpPort, tls_port: tlsPort }),
     invalidate: [queryKeys.settings.vhostPorts], fieldErrors: vhostErrs,
     successToast: t('settings.network.vhostSavedToast'),
     onSuccess: saved => { vhost.syncFrom(saved); vhostSaved.markSaved(); },
   });
 
-  useFormSaveShortcut(
+  useSaveShortcut(
     (canSaveVhost && !saveVhostMutation.isPending) || (canSaveProxy && !saveProxyMutation.isPending),
     () => {
       if (canSaveVhost && !saveVhostMutation.isPending) saveVhostMutation.mutate();
       if (canSaveProxy && !saveProxyMutation.isPending) saveProxyMutation.mutate();
     },
+    { ignoreInDialog: true },
   );
 
-  const connectivityMutation = useSettingsMutation<
+  const connectivityMutation = useAppMutation<
     { allow_private_targets: boolean }, boolean, { previous: { allow_private_targets: boolean } | undefined }
   >({
     mutationFn: allow => updateConnectivityPolicySettings(allow),

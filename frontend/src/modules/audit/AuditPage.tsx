@@ -15,7 +15,7 @@ import {
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDateInput, formatDateTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
@@ -155,11 +155,8 @@ export function AuditPage() {
     }
   };
 
-  const exportSelected = <T extends { id: string }>(file: string, ids: string[], list: T[] | undefined, cols: string[], mapRow: (r: T) => string[]) => {
-    const idSet = new Set(ids);
-    const picked = (list ?? []).filter(r => idSet.has(r.id));
-    if (picked.length) downloadCsv(file, cols, picked.map(mapRow));
-  };
+  const exportSelected = <T extends { id: string }>(file: string, ids: string[], list: T[] | undefined, cols: string[], mapRow: (r: T) => string[]) =>
+    exportSelectedCsv(ids, list ?? [], rowId, file, cols, mapRow);
 
   const timeCol = useMemo(() => ({
     accessorKey: 'created_at',

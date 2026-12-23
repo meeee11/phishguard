@@ -1,11 +1,9 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { VictimActivity } from '@/api/beacon';
 import { getErrorMessage } from '@/api/client';
 import type { VictimResponse } from '@/api/generated';
 import type { I18nContextValue } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
-import { toDate } from '@/lib/format';
+import { splitTokenList, toDate } from '@/lib/format';
 
 export type VictimActivityFilter = VictimActivity | 'all';
 export type VictimView = 'cards' | 'table' | 'groups';
@@ -46,7 +44,7 @@ export function parseInternalIps(raw: string | null | undefined): NicSegment[] {
   return raw.split('|').map(p => p.trim()).filter(Boolean).map(part => {
     const m = part.match(/^\[([^\]]+)\]\s*(.*)$/);
     return m
-      ? { mac: m[1]!.trim(), ips: m[2] ? m[2].split(/[,，]/).map(ip => ip.trim()).filter(Boolean) : [] }
+      ? { mac: m[1]!.trim(), ips: m[2] ? splitTokenList(m[2], /[,，]/) : [] }
       : { mac: part, ips: [] };
   });
 }
@@ -92,11 +90,6 @@ export const formatVmReasons = (reasons: VmReason[], t: I18nContextValue['t']): 
     )
     .join('；');
 
-export async function copyText(text: string, okMsg: string, failMsg?: string): Promise<void> {
-  if (await copyToClipboard(text)) toast.success(okMsg);
-  else if (failMsg) toast.error(failMsg);
-}
-
 export async function runDownload(fn: () => Promise<void>, fallbackErr: string, setBusy: (busy: boolean) => void): Promise<void> {
   setBusy(true);
   try { await fn(); } catch (err) { toast.error(getErrorMessage(err, fallbackErr)); } finally { setBusy(false); }
@@ -108,25 +101,4 @@ export function formatVictimRawJson(victim: VictimResponse, listenerName: string
     try { extra = JSON.parse(extra); } catch { /* keep raw */ }
   }
   return JSON.stringify({ ...victim, extra_data: extra, listener: listenerName }, null, 2);
-}
-
-export function useBeaconMutation<TData, TVars = void>(
-  mutationFn: (vars: TVars) => Promise<TData>,
-  opts: {
-    successMsg: string | ((res: TData, vars: TVars) => string);
-    errorMsg: string;
-    invalidateKey?: readonly unknown[];
-    onSuccess?: (res: TData, vars: TVars) => void;
-  },
-) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn,
-    onSuccess: (res, vars) => {
-      toast.success(typeof opts.successMsg === 'function' ? opts.successMsg(res, vars) : opts.successMsg);
-      opts.onSuccess?.(res, vars);
-      void qc.invalidateQueries({ queryKey: opts.invalidateKey ?? ['beacon'] });
-    },
-    onError: err => toast.error(getErrorMessage(err, opts.errorMsg)),
-  });
 }

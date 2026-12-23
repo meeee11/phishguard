@@ -49,6 +49,7 @@ const (
 )
 
 type RunnerStore interface {
+	store.TxRunner
 	GetSiteService(ctx context.Context, id string) (store.SiteService, error)
 	SiteTrackBehaviors(ctx context.Context, id string) (string, error)
 	UpdateSiteService(ctx context.Context, ss store.SiteService) (store.SiteService, error)
@@ -56,6 +57,7 @@ type RunnerStore interface {
 	ResetRunningSiteStatuses(ctx context.Context) (int, error)
 	GetSiteAssetByName(ctx context.Context, siteID, name string) (store.SiteAsset, error)
 	SiteFaviconAsset(ctx context.Context, siteID string) (store.SiteAsset, error)
+	CreateSiteCallbackCapture(ctx context.Context, item store.SiteCallbackCapture) (store.SiteCallbackCapture, error)
 	GetCampaign(ctx context.Context, id string) (store.Campaign, error)
 	GetTarget(ctx context.Context, campaignID, targetID string) (store.CampaignTarget, error)
 	WriteCampaignEvent(ctx context.Context, e store.CampaignEvent) error
@@ -64,6 +66,11 @@ type RunnerStore interface {
 	CreateTrackingToken(ctx context.Context, t store.TrackingToken) (store.TrackingToken, error)
 	GetTrackingTokenByHash(ctx context.Context, hash string) (store.TrackingToken, error)
 	MarkTokenSeen(ctx context.Context, id string) (first bool, err error)
+	GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error)
+	CreateCanaryToken(ctx context.Context, t store.CanaryToken) (store.CanaryToken, error)
+	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
+	RecordCanaryEvent(ctx context.Context, e store.CanaryEvent) (store.CanaryEvent, error)
+	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (store.CanaryTarget, error)
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
 	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
 	GetScenarioPageByPath(ctx context.Context, scenarioID, path string) (store.ScenarioPage, error)
@@ -85,18 +92,12 @@ type vhostEntry struct {
 	uploadedCert   *atomic.Pointer[tls.Certificate]
 }
 
-type siteOpLock struct {
-	mu   sync.Mutex
-	refs int
-}
-
 type Runner struct {
 	mu, vhostMu, liveMu                       sync.RWMutex
 	startedMu, limiterMu, submittedNotifiedMu sync.Mutex
 	previewMu, proxyMu, vhostLifecycleMu      sync.Mutex
 	closed                                    atomic.Bool
-	siteOpMu                                  sync.Mutex
-	siteOpLocks                               map[string]*siteOpLock
+	siteOpLocks                               util.KeyedLock
 	callbackRateMu                            sync.Mutex
 	callbackRates                             map[string]callbackRateWindow
 	lastCallbackPrune                         time.Time
@@ -260,27 +261,7 @@ func (sr *Runner) Close() {
 }
 
 func (sr *Runner) lockSiteOp(id string) func() {
-	sr.siteOpMu.Lock()
-	if sr.siteOpLocks == nil {
-		sr.siteOpLocks = make(map[string]*siteOpLock, 16)
-	}
-	l := sr.siteOpLocks[id]
-	if l == nil {
-		l = &siteOpLock{}
-		sr.siteOpLocks[id] = l
-	}
-	l.refs++
-	sr.siteOpMu.Unlock()
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
-		sr.siteOpMu.Lock()
-		l.refs--
-		if l.refs == 0 && sr.siteOpLocks[id] == l {
-			delete(sr.siteOpLocks, id)
-		}
-		sr.siteOpMu.Unlock()
-	}
+	return sr.siteOpLocks.Lock(id)
 }
 
 func (sr *Runner) Start(id string) error {
@@ -442,8 +423,6 @@ func (sr *Runner) buildSiteHandler(id string, ss store.SiteService) http.Handler
 		inner.ServeHTTP(w, r)
 	})
 }
-
-var VictimRoutePrefixes = []string{"assets", "event", "favicon.ico", "flow", "healthz", "o", "qr", "r"}
 
 func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compiledSiteConfig) *http.ServeMux {
 	openSlash, clickSlash, qrSlash, eventSlash, assetsSlash, flowSlash, hideHealthz := "/o/", "/r/", "/qr/", "/event/", "/assets/", "/flow/", false
@@ -965,7 +944,7 @@ func (sr *Runner) vhostHTTPHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sr *Runner) dispatchVhost(w http.ResponseWriter, r *http.Request, isTLS bool) {
-	hostname := normalizeVhostHost(r.Host)
+	hostname := domainsite.NormalizeHostname(r.Host)
 	entry, ok := sr.lookupVhostEntry(hostname)
 	if !ok {
 		http.NotFound(w, r)
@@ -1011,30 +990,6 @@ func (sr *Runner) ensureVhostFallback() (tls.Certificate, bool) {
 		sr.vhostFallback, sr.vhostFallbackMinted = cert, true
 	}
 	return sr.vhostFallback, sr.vhostFallback.Certificate != nil
-}
-
-func normalizeVhostHost(host string) string {
-	n := len(host)
-	if n == 0 {
-		return ""
-	}
-	if host[0] > ' ' && host[n-1] > ' ' && host[n-1] != '.' {
-		clean := true
-		for i := 0; i < n && clean; i++ {
-			c := host[i]
-			clean = c != ':' && c < 0x80 && !(c >= 'A' && c <= 'Z')
-		}
-		if clean {
-			return host
-		}
-	}
-	host = strings.TrimSpace(host)
-	if strings.IndexByte(host, ':') >= 0 {
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-	}
-	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
 func uploadedCertPath(certDir, key string) string { return filepath.Join(certDir, key+".pem") }

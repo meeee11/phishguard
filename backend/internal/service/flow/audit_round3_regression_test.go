@@ -10,7 +10,6 @@ import (
 	domainflow "fishtool/internal/domain/flow"
 	"fishtool/internal/redact"
 	"fishtool/internal/store"
-	"fishtool/pkg/i18n"
 )
 
 // R3-06: emailBlocked must suppress writeEvent, decision_http, ProcessTrigger, and RenderPage page_load.
@@ -47,7 +46,7 @@ func TestEmailBlockedSuppressesEventsAndDecisionHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.ProcessTrigger(ctx, i18n.EN, &sess, p1, string(domainflow.TriggerButtonClick), map[string]string{}); err != nil {
+	if _, err := eng.ProcessTrigger(ctx, &sess, p1, string(domainflow.TriggerButtonClick), map[string]string{}); err != nil {
 		t.Fatalf("ProcessTrigger: %v", err)
 	}
 	if validateCalled != 0 {

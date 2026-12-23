@@ -9,7 +9,9 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, Segmented, Switch } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { splitTokenList } from '@/lib/format';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { toastErr, useScenarioOptions } from './siteShared';
 import { ProtocolSegmented, SecretTokenInput } from './siteUi';
 
@@ -81,7 +83,7 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      const hostnames = form.hostnamesText.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+      const hostnames = splitTokenList(form.hostnamesText);
       const prevIngress = editing?.config?.ingress;
       const nextIngress: SiteIngressConfig = {
         ...(prevIngress ?? {}),
@@ -121,22 +123,7 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
     ? JSON.stringify({ ...form, portInput: String(port), cfTunnelToken: form.cfTunnelToken.trim() }) !== editingInitialSig
     : Boolean(form.name.trim() || form.hostnamesText.trim() || form.publicUrl.trim() || form.scenarioId || form.tunnelMode !== 'direct' || form.cfTunnelToken.trim())), [editing, form, port, editingInitialSig]);
   const canSave = Boolean(form.name.trim()) && (form.servingMode !== 'port' || (port >= 1 && port <= 65535));
-  const saveActionRef = useRef({ canRun: false, mutate: saveMutation.mutate });
-  useEffect(() => {
-    saveActionRef.current = { canRun: Boolean(canSave && !saveMutation.isPending), mutate: saveMutation.mutate };
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (saveActionRef.current.canRun) saveActionRef.current.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  useSaveShortcut(Boolean(open && canSave && !saveMutation.isPending), () => saveMutation.mutate());
 
   const hasSavedToken = Boolean(editing?.has_cf_tunnel_token);
   const ifaceIps = useMemo(() => Array.from(new Set(['0.0.0.0', ...(netIfacesQuery.data ?? []).flatMap(ni => ni.ips ?? [])])).slice(0, 7), [netIfacesQuery.data]);

@@ -35,11 +35,11 @@ import (
 )
 
 type Options struct {
-	BeaconStore, TemplateStore, LLMStore, AttachmentStore, ProfileStore, BuildAuditStore store.Store
-	EXEGenerator                                                                         *beaconservice.EXEGenerator
-	Secret                                                                               *shared.SecretService
-	Audit                                                                                shared.AuditFn
-	AttachmentDir                                                                        string
+	Store         store.Store
+	EXEGenerator  *beaconservice.EXEGenerator
+	Secret        *shared.SecretService
+	Audit         shared.AuditFn
+	AttachmentDir string
 }
 type Handler struct {
 	Options
@@ -51,9 +51,6 @@ func NewWithOptions(svc *exetoolsservice.Service, opts Options) *Handler {
 	return &Handler{Options: opts, service: svc}
 }
 func (h *Handler) SetBuildService(svc *exebuild.Service) { h.buildSvc = svc }
-func (h *Handler) SetAttachmentStore(s store.Store, dir string) {
-	h.AttachmentStore, h.AttachmentDir = s, dir
-}
 
 const exeMIME = "application/x-msdownload"
 
@@ -272,8 +269,8 @@ func formValuePresent(r *http.Request, key string) (string, bool) {
 	return pick(r.PostForm)
 }
 func (h *Handler) readBoolSetting(ctx context.Context, key, field string) bool {
-	if h.LLMStore != nil {
-		if raw, ok, err := h.LLMStore.GetSystemSetting(ctx, key); err == nil && ok {
+	if h.Store != nil {
+		if raw, ok, err := h.Store.GetSystemSetting(ctx, key); err == nil && ok {
 			var m map[string]*bool
 			if json.Unmarshal([]byte(raw), &m) == nil && m[field] != nil {
 				return *m[field]
@@ -342,17 +339,17 @@ func mustNormalizeProfileCfg(raw string) string {
 }
 func (h *Handler) HandlePostProcessProfiles(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		crud.ReqInt(h.ProfileStore != nil, "profile store not configured")
+		crud.ReqInt(h.Store != nil, "profile store not configured")
 		switch r.Method {
 		case http.MethodGet:
 			page, pageSize := shared.PageParams(r)
-			items, total, err := h.ProfileStore.ListProfiles(r.Context(), r.URL.Query().Get("template"), page, pageSize)
+			items, total, err := h.Store.ListProfiles(r.Context(), r.URL.Query().Get("template"), page, pageSize)
 			crud.WriteListResponse(w, r, items, total, page, pageSize, err, "list profiles")
 		case http.MethodPost:
 			p := crud.MustDecode[store.PostProcessProfile](r)
 			crud.ReqVal(strings.TrimSpace(p.Name) != "", "exetools.profile_name_required")
 			p.Config, p.Template = mustNormalizeProfileCfg(p.Config), cmp.Or(strings.TrimSpace(p.Template), exebuild.TemplateFireAndForget)
-			created := crud.Must(h.ProfileStore.CreateProfile(r.Context(), p))
+			created := crud.Must(h.Store.CreateProfile(r.Context(), p))
 			crud.Audit(h.Audit, r, "create", "post_process_profile", created.ID, auditMeta(created.Name))
 			response.WriteJSON(w, http.StatusCreated, created)
 		default:
@@ -362,10 +359,10 @@ func (h *Handler) HandlePostProcessProfiles(w http.ResponseWriter, r *http.Reque
 }
 func (h *Handler) HandlePostProcessProfileByID(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		crud.ReqInt(h.ProfileStore != nil, "profile store not configured")
+		crud.ReqInt(h.Store != nil, "profile store not configured")
 		id := r.PathValue("id")
 		get := func() store.PostProcessProfile {
-			v, err := h.ProfileStore.GetProfile(r.Context(), id)
+			v, err := h.Store.GetProfile(r.Context(), id)
 			return crud.Lookup("exetools.profile_not_found", "exetools.profile_query_failed", v, err)
 		}
 		switch r.Method {
@@ -377,11 +374,11 @@ func (h *Handler) HandlePostProcessProfileByID(w http.ResponseWriter, r *http.Re
 			if p.Config != "" {
 				existing.Config = mustNormalizeProfileCfg(p.Config)
 			}
-			updated := crud.Must(h.ProfileStore.UpdateProfile(r.Context(), existing))
+			updated := crud.Must(h.Store.UpdateProfile(r.Context(), existing))
 			crud.Audit(h.Audit, r, "update", "post_process_profile", id, auditMeta(updated.Name))
 			response.WriteJSON(w, http.StatusOK, updated)
 		case http.MethodDelete:
-			crud.CheckInt(h.ProfileStore.DeleteProfile(r.Context(), id), "delete profile")
+			crud.CheckInt(h.Store.DeleteProfile(r.Context(), id), "delete profile")
 			crud.Audit(h.Audit, r, "delete", "post_process_profile", id, "")
 			response.WriteJSON(w, http.StatusNoContent, nil)
 		default:
@@ -391,28 +388,28 @@ func (h *Handler) HandlePostProcessProfileByID(w http.ResponseWriter, r *http.Re
 }
 func (h *Handler) ListCodeTemplates(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
-	templates, total, err := h.TemplateStore.ListCodeTemplates(store.WithSearchFilter(r.Context(), r.URL.Query().Get("q")), page, pageSize)
+	templates, total, err := h.Store.ListCodeTemplates(store.WithSearchFilter(r.Context(), r.URL.Query().Get("q")), page, pageSize)
 	crud.WriteListResponse(w, r, dto.CodeTemplateSummariesFromStore(templates), total, page, pageSize, err, "list code templates")
 }
 func (h *Handler) CreateCodeTemplate(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		t := crud.Must(h.TemplateStore.CreateCodeTemplate(r.Context(), crud.MustDecodeValid[dto.CreateCodeTemplateRequest](r).CodeTemplate()))
+		t := crud.Must(h.Store.CreateCodeTemplate(r.Context(), crud.MustDecodeValid[dto.CreateCodeTemplateRequest](r).CodeTemplate()))
 		crud.Audit(h.Audit, r, "create", "code_template", t.ID, auditMeta(t.Name))
 		response.WriteJSON(w, http.StatusCreated, dto.CodeTemplateResponseFromStore(t))
 	})
 }
 func (h *Handler) GetCodeTemplate(w http.ResponseWriter, r *http.Request) {
-	if t, ok := crud.GetByID(w, r, r.PathValue("id"), h.TemplateStore.GetCodeTemplate, "exetools.template_not_found", "exetools.template_query_failed"); ok {
+	if t, ok := crud.GetByID(w, r, r.PathValue("id"), h.Store.GetCodeTemplate, "exetools.template_not_found", "exetools.template_query_failed"); ok {
 		response.WriteJSON(w, http.StatusOK, dto.CodeTemplateResponseFromStore(t))
 	}
 }
 func (h *Handler) UpdateCodeTemplate(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.UpdateCodeTemplateRequest](r)
-		v, err := h.TemplateStore.GetCodeTemplate(r.Context(), r.PathValue("id"))
+		v, err := h.Store.GetCodeTemplate(r.Context(), r.PathValue("id"))
 		t := crud.Lookup("exetools.template_not_found", "exetools.template_query_failed", v, err)
 		req.ApplyTo(&t)
-		t = crud.Must(h.TemplateStore.UpdateCodeTemplate(r.Context(), t))
+		t = crud.Must(h.Store.UpdateCodeTemplate(r.Context(), t))
 		crud.Audit(h.Audit, r, "update", "code_template", t.ID, auditMeta(t.Name))
 		response.WriteJSON(w, http.StatusOK, dto.CodeTemplateResponseFromStore(t))
 	})
@@ -420,19 +417,19 @@ func (h *Handler) UpdateCodeTemplate(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) DeleteCodeTemplate(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		crud.CheckInt(h.TemplateStore.DeleteCodeTemplate(r.Context(), id), "delete code template")
+		crud.CheckInt(h.Store.DeleteCodeTemplate(r.Context(), id), "delete code template")
 		crud.Audit(h.Audit, r, "delete", "code_template", id, "")
 		response.WriteJSON(w, http.StatusNoContent, nil)
 	})
 }
 func (h *Handler) HandleBuildAudits(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		crud.ReqInt(h.BuildAuditStore != nil, "build audit store not configured")
+		crud.ReqInt(h.Store != nil, "build audit store not configured")
 		page, pageSize := shared.PageParams(r)
 		q := r.URL.Query()
 		res := q.Get("result")
 		crud.ReqVal(res == "" || res == "success" || res == "failure", "exetools.invalid_result_filter")
-		items, total, err := h.BuildAuditStore.ListBuildAudits(r.Context(), q.Get("code_template_id"), res, strings.TrimSpace(q.Get("q")), page, pageSize)
+		items, total, err := h.Store.ListBuildAudits(r.Context(), q.Get("code_template_id"), res, strings.TrimSpace(q.Get("q")), page, pageSize)
 		crud.WriteListResponse(w, r, items, total, page, pageSize, err, "history failed")
 	})
 }
@@ -470,7 +467,7 @@ func findForbiddenCapabilities(code string) []string {
 func (h *Handler) HandleGenerateCode(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.GenerateCodeRequest](r)
-		configs, _, err := h.LLMStore.ListLLMConfigs(r.Context(), "", 0, 0)
+		configs, _, err := h.Store.ListLLMConfigs(r.Context(), "", 0, 0)
 		if err != nil || len(configs) == 0 {
 			crud.Fail(apperr.NewPreconditionKey(msg.M("llm.none_configured", nil)))
 		}

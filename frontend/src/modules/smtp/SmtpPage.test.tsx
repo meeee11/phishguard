@@ -10,7 +10,10 @@ vi.mock('@/api/infra', () => ({
   deleteSmtpAccount: vi.fn(), batchDeleteSmtpAccounts: vi.fn(), testSmtpAccount: vi.fn(), checkSmtpAccountDns: vi.fn(),
   listSmtpPools: vi.fn(), createSmtpPool: vi.fn(), updateSmtpPool: vi.fn(), deleteSmtpPool: vi.fn(), testSmtpPool: vi.fn(), setSmtpDefault: vi.fn(), clearSmtpDefault: vi.fn(),
 }));
-vi.mock('@/lib/clipboard', () => ({ copyToClipboard: vi.fn().mockResolvedValue(true) }));
+vi.mock('@/lib/clipboard', () => ({
+  copyWithToast: vi.fn().mockResolvedValue(true),
+  useCopyFeedback: () => ({ copiedKey: null, setCopiedKey: vi.fn(), copy: vi.fn().mockResolvedValue(undefined) }),
+}));
 vi.mock('@/api/audience', () => ({ listOrgUnits: vi.fn() }));
 
 import { listOrgUnits } from '@/api/audience';

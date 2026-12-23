@@ -1,19 +1,24 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BarChart3, KeyRound, Plus, RefreshCw, RotateCcw, ScrollText, Terminal } from 'lucide-react';
+import { BarChart3, KeyRound, Plus, RefreshCw, RotateCcw, ScrollText, Terminal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { MCP_GROUPS, type MCPGroup, type MCPGroupInfo } from '@/api/generated';
 import { createMcpToken, getMcpSettings, getMcpStats, listMcpGroups, listMcpTokens, resetMcpStats, revokeMcpToken, updateMcpSettings } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, CardContent, Checkbox, DataTable, EmptyState, Modal, SearchInput, Select, Skeleton, type SelectOption } from '@/design-system';
+import { Alert, Badge, Button, CardContent, Checkbox, DataTable, DisclosurePanel, EmptyState, IconButton, LoadErrorAlert, Modal, SearchInput, Select, Skeleton, type SelectOption } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { getAdminPath } from '@/lib/adminPath';
+import { useCopyFeedback } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { useConfirmAction, useCopyFeedback, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
-import { CopyButton, DeleteIconButton, DisclosurePanel, LoadErrorAlert, MetricTile, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
+import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
+import { CopyButton, MetricTile, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
 
 const TOOL_CONTEXT_WARN_THRESHOLD = 80;
 const MONITOR_PRESET: readonly string[] = ['dashboard', 'search', 'campaigns', 'drops', 'ops', 'audit'];
@@ -57,7 +62,7 @@ export function McpSection() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const tokenErrs = useFieldErrors<'name'>();
 
-  useSettingsUnsavedGuard(mcp.dirty);
+  useUnsavedTabGuard(mcp.dirty);
 
   const availableGroups = useMemo(() => groupsQuery.data?.groups ?? [...MCP_GROUPS], [groupsQuery.data]);
   const groupDetailMap = useMemo(() => new Map<string, MCPGroupInfo>((groupsQuery.data?.details ?? []).map(d => [d.id, d])), [groupsQuery.data]);
@@ -83,12 +88,12 @@ export function McpSection() {
   const endpoint = useMemo(() => (compactSnippet ? `${baseEndpoint}?mode=compact` : baseEndpoint), [baseEndpoint, compactSnippet]);
   const placeholderSnippet = useMemo(() => buildClientSnippet(endpoint, t('settings.int.mcpTokenPlaceholder')), [endpoint, t]);
 
-  const saveMutation = useSettingsMutation({
+  const saveMutation = useAppMutation({
     mutationFn: () => updateMcpSettings({ enabled, allow_sending: allowSending, groups }),
     invalidate: [queryKeys.settings.mcp], successToast: t('settings.int.mcpSavedToast'),
     onSuccess: saved => { mcp.syncFrom(saved); mcpSaved.markSaved(); },
   });
-  useFormSaveShortcut(Boolean(mcp.dirty && mcpQuery.data && !mcpQuery.isError && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(mcp.dirty && mcpQuery.data && !mcpQuery.isError && !saveMutation.isPending), () => saveMutation.mutate(), { ignoreInDialog: true });
 
   const savedGroupSet = useMemo(() => new Set(mcp.savedDraft?.groups ?? []), [mcp.savedDraft]);
   const mcpChanges = useMemo(() => {
@@ -106,12 +111,12 @@ export function McpSection() {
     if (added > 0 || removed > 0) list.push(t('settings.ux.mcpToolsDiff', { added, removed }));
     return list;
   }, [mcp.dirty, mcp.draft, mcp.savedDraft, savedGroupSet, t]);
-  const createTokenMutation = useSettingsMutation({
+  const createTokenMutation = useAppMutation({
     mutationFn: () => createMcpToken({ name: tokenName.trim(), read_only: tokenReadOnly }),
     invalidate: [queryKeys.mcp.tokens], fieldErrors: tokenErrs, successToast: t('settings.int.mcpTokenCreatedToast'),
     onSuccess: res => { setCreateModalOpen(false); setTokenName(''); setTokenReadOnly(true); setFreshToken(res.token); },
   });
-  const resetStatsMutation = useSettingsMutation({
+  const resetStatsMutation = useAppMutation({
     mutationFn: () => resetMcpStats(), invalidate: [queryKeys.mcp.stats], successToast: t('settings.int.mcpStatsResetToast'),
     onSuccess: () => { setStatsGroupFilter(''); setStatsSearch(''); },
   });
@@ -348,7 +353,11 @@ export function McpSection() {
                     <Button size="iconSm" variant="ghost" title={t('settings.int.viewTokenAudit')} aria-label={t('settings.int.viewTokenAudit')} onClick={() => void navigate(`/audit?q=${encodeURIComponent(`mcp:${row.original.name}#${row.original.id.slice(0, 8)}`)}`)}>
                       <ScrollText className="h-3.5 w-3.5 text-ink-muted" />
                     </Button>
-                    {!row.original.revoked_at && <DeleteIconButton title={t('settings.int.revokeTitle')} loading={revokingId === row.original.id} disabled={revokingId !== null} onClick={() => handleRevoke(row.original.id, row.original.name)} />}
+                    {!row.original.revoked_at && (
+                      <IconButton label={t('settings.int.revokeTitle')} loading={revokingId === row.original.id} disabled={revokingId !== null} onClick={() => handleRevoke(row.original.id, row.original.name)}>
+                        <Trash2 className="h-3.5 w-3.5 text-danger" />
+                      </IconButton>
+                    )}
                   </div>
                 ),
               },

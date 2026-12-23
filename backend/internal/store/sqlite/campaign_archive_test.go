@@ -65,7 +65,12 @@ func testTableCount(t *testing.T, st *Store, table, campaignID string) int {
 	return n
 }
 
-func expectedCounts(dumps map[string]store.TableDump) map[string]int {
+type testTableDump struct {
+	Columns []string
+	Rows    [][]store.ArchiveCell
+}
+
+func expectedCounts(dumps map[string]testTableDump) map[string]int {
 	out := make(map[string]int, len(dumps))
 	for k, v := range dumps {
 		out[k] = len(v.Rows)
@@ -73,11 +78,53 @@ func expectedCounts(dumps map[string]store.TableDump) map[string]int {
 	return out
 }
 
+func dumpCampaignTablesForTest(ctx context.Context, st *Store, id string) (map[string]testTableDump, error) {
+	out := make(map[string]testTableDump, len(campaignArchiveTables))
+	err := st.StreamCampaignTables(ctx, id, func(table string, columns []string, next store.ArchiveRowIter) error {
+		dump := testTableDump{Columns: append([]string(nil), columns...), Rows: [][]store.ArchiveCell{}}
+		for {
+			row, ok, err := next()
+			if err != nil {
+				return err
+			}
+			if !ok {
+				break
+			}
+			dump.Rows = append(dump.Rows, row)
+		}
+		out[table] = dump
+		return nil
+	})
+	return out, err
+}
+
+func restoreCampaignDataForTest(ctx context.Context, st *Store, id string, tables map[string]testTableDump) error {
+	return st.RestoreCampaignDataStream(ctx, id, func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error {
+		for _, table := range campaignArchiveTables {
+			if dump, ok := tables[table]; ok && len(dump.Rows) > 0 {
+				idx := 0
+				next := func() ([]store.ArchiveCell, bool, error) {
+					if idx >= len(dump.Rows) {
+						return nil, false, nil
+					}
+					row := dump.Rows[idx]
+					idx++
+					return row, true, nil
+				}
+				if err := restore(table, dump.Columns, next); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
 func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st, campaignID, otherID := archiveFixture(t)
 
-	dumps, err := st.dumpCampaignTables(ctx, campaignID)
+	dumps, err := dumpCampaignTablesForTest(ctx, st, campaignID)
 	mustOK(t, err)
 	wantRows := map[string]int{
 		"campaign_targets": 1, "campaign_tracking_tokens": 1, "campaign_events": 2,
@@ -88,7 +135,7 @@ func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 			t.Fatalf("%s dumped %d, want %d", tbl, got, want)
 		}
 	}
-	if err := st.RestoreCampaignData(ctx, campaignID, dumps); !errors.Is(err, store.ErrCampaignNotArchived) {
+	if err := restoreCampaignDataForTest(ctx, st, campaignID, dumps); !errors.Is(err, store.ErrCampaignNotArchived) {
 		t.Fatalf("restore before archive = %v", err)
 	}
 
@@ -128,7 +175,7 @@ func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 	}
 
 	// Restore brings every row back atomically and clears stamp.
-	mustOK(t, st.RestoreCampaignData(ctx, campaignID, dumps))
+	mustOK(t, restoreCampaignDataForTest(ctx, st, campaignID, dumps))
 	for tbl, want := range wantRows {
 		if got := testTableCount(t, st, tbl, campaignID); got != want {
 			t.Fatalf("%s restored %d, want %d", tbl, got, want)
@@ -154,7 +201,7 @@ func TestArchiveGuardsAndCellJSONRoundTrip(t *testing.T) {
 	}
 
 	// Refuses stale snapshot when a late event arrives after dump.
-	dumps, err := st.dumpCampaignTables(ctx, campaignID)
+	dumps, err := dumpCampaignTablesForTest(ctx, st, campaignID)
 	mustOK(t, err)
 	targets, _, err := st.ListTargets(ctx, campaignID, 0, 0)
 	mustOK(t, err)
@@ -162,7 +209,7 @@ func TestArchiveGuardsAndCellJSONRoundTrip(t *testing.T) {
 	if _, err := st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "x.zip", 1, "", expectedCounts(dumps)); !errors.Is(err, store.ErrCampaignArchiveChanged) {
 		t.Fatalf("stale snapshot = %v, want ErrCampaignArchiveChanged", err)
 	}
-	fresh, err := st.dumpCampaignTables(ctx, campaignID)
+	fresh, err := dumpCampaignTablesForTest(ctx, st, campaignID)
 	mustOK(t, err)
 	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "x.zip", 1, "", expectedCounts(fresh))
 	mustOK(t, err)
@@ -174,7 +221,7 @@ func TestArchiveGuardsAndCellJSONRoundTrip(t *testing.T) {
 		bad.Rows[i] = append(bad.Rows[i], store.NullCell())
 	}
 	fresh["campaign_send_logs"] = bad
-	if err := st.RestoreCampaignData(ctx, campaignID, fresh); err == nil {
+	if err := restoreCampaignDataForTest(ctx, st, campaignID, fresh); err == nil {
 		t.Fatal("restore accepted unknown column")
 	}
 	if arch, err := st.GetCampaignArchive(ctx, campaignID); err != nil || !arch.ArchivedAt.Valid() {
@@ -199,7 +246,7 @@ func TestArchiveRestoreRejectsCrossCampaignInjection(t *testing.T) {
 	ctx := context.Background()
 	st, campaignID, otherID := archiveFixture(t)
 
-	dumps, err := st.dumpCampaignTables(ctx, campaignID)
+	dumps, err := dumpCampaignTablesForTest(ctx, st, campaignID)
 	mustOK(t, err)
 	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "c.zip", 100, `{}`, expectedCounts(dumps))
 	mustOK(t, err)
@@ -219,7 +266,7 @@ func TestArchiveRestoreRejectsCrossCampaignInjection(t *testing.T) {
 	logs.Rows[0][cidCol] = store.StringCell(otherID)
 	dumps["campaign_send_logs"] = logs
 
-	if err := st.RestoreCampaignData(ctx, campaignID, dumps); err == nil {
+	if err := restoreCampaignDataForTest(ctx, st, campaignID, dumps); err == nil {
 		t.Fatal("RestoreCampaignData accepted a row carrying another campaign's campaign_id")
 	}
 	if arch, err := st.GetCampaignArchive(ctx, campaignID); err != nil || !arch.ArchivedAt.Valid() {
@@ -239,7 +286,7 @@ func TestArchiveCanaryIsolationFunnelAndMutationGuards(t *testing.T) {
 	)
 	mustOK(t, err)
 
-	dumps, err := st.dumpCampaignTables(ctx, campaignID)
+	dumps, err := dumpCampaignTablesForTest(ctx, st, campaignID)
 	mustOK(t, err)
 	if len(dumps["flow_sessions"].Rows) != 1 {
 		t.Fatalf("dumpCampaignTables included canary flow_session: got %d rows, want 1", len(dumps["flow_sessions"].Rows))
@@ -270,5 +317,5 @@ func TestArchiveCanaryIsolationFunnelAndMutationGuards(t *testing.T) {
 	}
 
 	// Restore succeeds even when the canary flow_session row was kept or absent.
-	mustOK(t, st.RestoreCampaignData(ctx, campaignID, dumps))
+	mustOK(t, restoreCampaignDataForTest(ctx, st, campaignID, dumps))
 }

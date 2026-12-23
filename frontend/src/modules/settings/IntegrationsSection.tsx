@@ -9,8 +9,11 @@ import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Field, Input, Skeleton, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
+import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
 import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 type WebhookChannelKey = 'feishu' | 'wecom' | 'dingtalk' | 'webhook';
@@ -43,7 +46,7 @@ const webhooksSig = (d: WebhooksDraft) => JSON.stringify(buildUpdatePayload(d));
 const channelChanged = (cur: ChannelDraft, prev: ChannelDraft | undefined) =>
   Boolean(prev && (cur.enabled !== prev.enabled || cur.url.trim() !== prev.url.trim() || cur.secret.trim() !== '' || cur.clearSecret !== prev.clearSecret));
 
-export function NotificationsFeishuSection() {
+export function NotificationsWebhooksSection() {
   const { t } = useT();
   const notifSaved = useSavedFeedback();
   const webhooksSaved = useSavedFeedback();
@@ -58,7 +61,7 @@ export function NotificationsFeishuSection() {
   const [testingChannel, setTestingChannel] = useState<WebhookChannelKey | null>(null);
   const [expandedOverrides, setExpandedOverrides] = useState<Partial<Record<WebhookChannelKey, boolean>>>({});
 
-  useSettingsUnsavedGuard(webhooks.dirty);
+  useUnsavedTabGuard(webhooks.dirty);
 
   const updateChannel = (key: WebhookChannelKey, patch: Partial<ChannelDraft>) =>
     webhooks.setDraft(prev => {
@@ -66,18 +69,18 @@ export function NotificationsFeishuSection() {
       return { ...base, [key]: { ...base[key], ...patch } };
     });
 
-  const saveNotifMutation = useSettingsMutation({
+  const saveNotifMutation = useAppMutation({
     mutationFn: (v: boolean) => updateNotificationSettings(v),
     invalidate: [queryKeys.settings.notification], successToast: t('settings.int.notifSavedToast'),
     onSuccess: () => { setCredOnceOverride(null); notifSaved.markSaved(); },
     onError: () => setCredOnceOverride(null),
   });
-  const saveWebhooksMutation = useSettingsMutation({
+  const saveWebhooksMutation = useAppMutation({
     mutationFn: () => updateNotificationWebhooks(buildUpdatePayload(draft)),
     invalidate: [queryKeys.settings.webhooks], successToast: t('settings.int.webhooksSavedToast'),
     onSuccess: res => { webhooks.syncFrom(res); webhooksSaved.markSaved(); },
   });
-  const testChannelMutation = useSettingsMutation({
+  const testChannelMutation = useAppMutation({
     mutationFn: (key: WebhookChannelKey) => {
       setTestingChannel(key);
       const item = draft[key], supportsSecret = key !== 'wecom', trimmedSecret = item.secret.trim();
@@ -88,7 +91,7 @@ export function NotificationsFeishuSection() {
   });
 
   const canSaveWebhooks = Boolean(webhooks.dirty && webhooksQuery.data && !webhooksQuery.isLoading && !webhooksQuery.isError);
-  useFormSaveShortcut(canSaveWebhooks && !saveWebhooksMutation.isPending, () => saveWebhooksMutation.mutate());
+  useSaveShortcut(canSaveWebhooks && !saveWebhooksMutation.isPending, () => saveWebhooksMutation.mutate(), { ignoreInDialog: true });
 
   const webhookChanges = useMemo(() => {
     if (!webhooks.dirty || !webhooks.savedDraft) return [];
@@ -261,7 +264,7 @@ function AcmeCard({
     return () => onDirtyChange?.(false);
   }, [acme.dirty, onDirtyChange]);
 
-  const saveMutation = useSettingsMutation({
+  const saveMutation = useAppMutation({
     mutationFn: () => updateAcmeSettings({ enabled, email: email.trim() }),
     invalidate: [queryKeys.settings.acme], fieldErrors: acmeErrs, successToast: t('settings.int.acmeSavedToast'),
     onSuccess: saved => { acme.syncFrom(saved); savedFeedback.markSaved(); },
@@ -345,7 +348,7 @@ function MingwCard({
     return () => onDirtyChange?.(false);
   }, [mingw.dirty, onDirtyChange]);
 
-  const saveMutation = useSettingsMutation({
+  const saveMutation = useAppMutation({
     mutationFn: () => updateMingwSettings({ x64: x64.trim(), x86: x86.trim() }),
     invalidate: [queryKeys.settings.mingw, queryKeys.exetools.mingw], fieldErrors: mingwErrs, successToast: t('settings.int.mingwSavedToast'),
     onSuccess: saved => { mingw.syncFrom(saved); savedFeedback.markSaved(); },
@@ -407,11 +410,11 @@ export function ToolchainSection() {
   const [mingwSaveable, setMingwSaveable] = useState(false);
   const onAcmeSaveAction = useCallback((fn: (() => void) | null) => { acmeSaveRef.current = fn; setAcmeSaveable(Boolean(fn)); }, []);
   const onMingwSaveAction = useCallback((fn: (() => void) | null) => { mingwSaveRef.current = fn; setMingwSaveable(Boolean(fn)); }, []);
-  useSettingsUnsavedGuard(acmeDirty || mingwDirty);
-  useFormSaveShortcut(acmeSaveable || mingwSaveable, () => {
+  useUnsavedTabGuard(acmeDirty || mingwDirty);
+  useSaveShortcut(acmeSaveable || mingwSaveable, () => {
     acmeSaveRef.current?.();
     mingwSaveRef.current?.();
-  });
+  }, { ignoreInDialog: true });
   return (
     <div className="grid items-start gap-6 xl:grid-cols-2">
       <AcmeCard onDirtyChange={setAcmeDirty} onSaveActionChange={onAcmeSaveAction} />

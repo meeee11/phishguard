@@ -138,6 +138,47 @@ func (r UpdateSMTPAccountRequest) Validate(ctx context.Context) *validator.Valid
 	return v
 }
 
+func (r UpdateSMTPAccountRequest) ApplyTo(dst *store.SMTPAccount) {
+	setPtr(&dst.Name, r.Name)
+	setPtr(&dst.Host, r.Host)
+	setPtr(&dst.Port, r.Port)
+	setPtr(&dst.Username, r.Username)
+	setPtr(&dst.FromName, r.FromName)
+	if r.FromAddress != nil {
+		dst.FromAddress = mailer.BareEmailAddress(*r.FromAddress)
+	}
+	setPtr(&dst.TLSMode, r.TLSMode)
+	setPtr(&dst.Mode, r.Mode)
+	setPtr(&dst.EHLOName, r.EHLOName)
+	setPtr(&dst.Status, r.Status)
+	setPtr(&dst.DKIMEnabled, r.DKIMEnabled)
+	if r.DKIMDomain != nil {
+		dst.DKIMDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*r.DKIMDomain), "."))
+	}
+	setTrim(&dst.DKIMSelector, r.DKIMSelector)
+	if r.ClearDKIMKey {
+		dst.DKIMPrivateKeyEnc = ""
+	}
+	if r.CustomHeaders != nil {
+		dst.CustomHeaders = mailer.NormalizeCustomHeaders(*r.CustomHeaders)
+	}
+	if r.WarmupEnabled != nil {
+		was := dst.WarmupEnabled
+		dst.WarmupEnabled = *r.WarmupEnabled
+		if dst.WarmupEnabled && (!was || !dst.WarmupStartedAt.Valid()) {
+			dst.WarmupStartedAt = doctime.Now()
+		}
+	}
+	setPtr(&dst.WarmupStartCap, r.WarmupStartCap)
+	setPtr(&dst.WarmupDailyStep, r.WarmupDailyStep)
+	setPtr(&dst.MinIntervalSec, r.MinIntervalSec)
+	setPtr(&dst.DailyCap, r.DailyCap)
+	setPtr(&dst.HourlyCap, r.HourlyCap)
+	if r.ResetWarmup && dst.WarmupEnabled {
+		dst.WarmupStartedAt = doctime.Now()
+	}
+}
+
 func validateDKIMFields(ctx context.Context, v *validator.Validator, enabled bool, domain, selector, privateKey string, requireWhenEnabled bool) {
 	d, sel, key := strings.TrimSpace(domain), strings.TrimSpace(selector), strings.TrimSpace(privateKey)
 	if d != "" && !mailer.ValidDKIMDomain(d) {

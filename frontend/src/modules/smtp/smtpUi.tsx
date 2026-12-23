@@ -2,14 +2,6 @@ import type { ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { Alert, Badge, Button, Skeleton, Switch } from '@/design-system';
 
-export function IconBtn(p: { label: string; onClick: () => void; icon: ReactNode; disabled?: boolean; size?: 'icon' | 'iconSm'; className?: string }) {
-  return (
-    <Button type="button" size={p.size ?? 'iconSm'} variant="ghost" disabled={p.disabled} className={p.className} title={p.label} aria-label={p.label} onClick={p.onClick}>
-      {p.icon}
-    </Button>
-  );
-}
-
 export function ToggleSectionCard(p: {
   icon: ReactNode; title: string; desc: string; badges?: ReactNode;
   checked: boolean; onCheckedChange: (next: boolean) => void; switchLabel: string; expanded: boolean; children: ReactNode;

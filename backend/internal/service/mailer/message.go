@@ -55,49 +55,6 @@ func putMIMEBuf(b *bytes.Buffer) {
 	}
 }
 
-func ReplaceVars(s string, vars map[string]string) string {
-	if len(vars) == 0 || !strings.Contains(s, "{{") {
-		return s
-	}
-	var b strings.Builder
-	last, pos := 0, 0
-	for {
-		rel := strings.Index(s[pos:], "{{")
-		if rel < 0 {
-			break
-		}
-		start := pos + rel
-		endRel := strings.Index(s[start+2:], "}}")
-		if endRel < 0 {
-			break
-		}
-		end := start + 2 + endRel
-		innerRaw := s[start+2 : end]
-		if nested := strings.Index(innerRaw, "{{"); nested >= 0 {
-			pos = start + 2 + nested
-			continue
-		}
-		key := strings.TrimSpace(innerRaw)
-		key = strings.TrimSpace(strings.TrimPrefix(key, "."))
-		val, ok := vars[key]
-		if !ok {
-			pos = end + 2
-			continue
-		}
-		if b.Cap() == 0 {
-			b.Grow(len(s) + len(s)/4)
-		}
-		b.WriteString(s[last:start])
-		b.WriteString(val)
-		last, pos = end+2, end+2
-	}
-	if last == 0 {
-		return s
-	}
-	b.WriteString(s[last:])
-	return b.String()
-}
-
 // BareEmailAddress extracts the bare addr-spec from an RFC 5322 address string
 // (e.g. `"Alice <a@example.com>"` -> `"a@example.com"`), falling back to the
 // trimmed input if parsing fails.
@@ -388,15 +345,6 @@ func prepareMIMEMessage(m Message) (*preparedMIME, error) {
 	return p, nil
 }
 
-func writeMIMEMessage(w io.Writer, m Message) error {
-	p, err := prepareMIMEMessage(m)
-	if err != nil {
-		return err
-	}
-	defer p.release()
-	return p.writeTo(w)
-}
-
 func writeMIMEBodyPrefix(b *bytes.Buffer, m Message, plan mimePlan) {
 	if !plan.hasMixed && !plan.hasInline && !plan.hasAlt {
 		if plan.singleBody != "" {
@@ -521,9 +469,7 @@ func SendSMTPContext(ctx context.Context, host string, port int, username, passw
 func SendDirectMX(ctx context.Context, heloName, fromAddress string, to []string, msg Message) error {
 	fromAddress = BareEmailAddress(fromAddress)
 	if heloName == "" {
-		if at := strings.LastIndex(fromAddress, "@"); at >= 0 && at+1 < len(fromAddress) {
-			heloName = fromAddress[at+1:]
-		}
+		heloName = AddressDomain(fromAddress)
 	}
 	heloName = defaultHelo(heloName)
 
@@ -531,11 +477,11 @@ func SendDirectMX(ctx context.Context, heloName, fromAddress string, to []string
 	var safeRetryErrs []error
 	for _, recipient := range to {
 		recipient = BareEmailAddress(recipient)
-		domain := recipient
-		if at := strings.LastIndex(recipient, "@"); at >= 0 && at+1 < len(recipient) {
-			domain = recipient[at+1:]
+		domain := AddressDomain(recipient)
+		if domain == "" {
+			domain = recipient
 		}
-		hosts, err := mxHosts(ctx, domain)
+		hosts, err := LookupMXHosts(ctx, domain)
 		if err != nil {
 			if errors.Is(err, errPermanentRecipientDomain) {
 				return &RecipientError{
@@ -620,7 +566,7 @@ var (
 	mxInflightMap = map[string]*mxInflight{}
 )
 
-func mxHosts(ctx context.Context, domain string) ([]string, error) {
+func LookupMXHosts(ctx context.Context, domain string) ([]string, error) {
 	key := strings.ToLower(strings.TrimSpace(domain))
 	mxCacheMu.RLock()
 	if ent, ok := mxCache[key]; ok && time.Now().Before(ent.expires) {
@@ -672,7 +618,7 @@ func mxHosts(ctx context.Context, domain string) ([]string, error) {
 			return nil, call.err
 		}
 		for _, r := range records {
-			if h := strings.TrimSuffix(strings.TrimSpace(r.Host), "."); h != "" {
+			if h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.Host), ".")); h != "" {
 				hosts = append(hosts, h)
 			}
 		}

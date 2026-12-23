@@ -8,6 +8,7 @@ import (
 
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
+	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
 	"fishtool/internal/store"
 )
@@ -45,14 +46,14 @@ func TestCampaignDeliveryStateMachine(t *testing.T) {
 	// Wrong claim_job_id is rejected with ErrTargetClaimLost; matching claim records outcome atomically.
 	_, err = st.RecordTargetOutcome(ctx, CampaignTargetOutcome{
 		CampaignID: camp.ID, TargetID: target.ID, Email: target.Email,
-		Action: "send", ClaimJobID: "wrong-job", Status: domaincampaign.SendSent, EventType: string(store.EventEmailSent),
+		Action: "send", ClaimJobID: "wrong-job", Status: domaincampaign.SendSent, EventType: string(domaintracking.EventEmailSent),
 	})
 	if !errors.Is(err, store.ErrTargetClaimLost) {
 		t.Fatalf("mismatched job outcome err = %v, want ErrTargetClaimLost", err)
 	}
 	recorded, err := st.RecordTargetOutcome(ctx, CampaignTargetOutcome{
 		CampaignID: camp.ID, TargetID: target.ID, Email: target.Email,
-		Action: "send", ClaimJobID: "job-1", Status: domaincampaign.SendSent, EventType: string(store.EventEmailSent),
+		Action: "send", ClaimJobID: "job-1", Status: domaincampaign.SendSent, EventType: string(domaintracking.EventEmailSent),
 	})
 	mustOK(t, err)
 	if !recorded {
@@ -72,7 +73,7 @@ func TestCampaignDeliveryStateMachine(t *testing.T) {
 	}
 	recorded, err = st.RecordTargetOutcome(ctx, CampaignTargetOutcome{
 		CampaignID: camp.ID, TargetID: target.ID, Email: target.Email,
-		Action: "resend", ClaimJobID: "resend-1", Status: domaincampaign.SendSent, EventType: string(store.EventEmailSent),
+		Action: "resend", ClaimJobID: "resend-1", Status: domaincampaign.SendSent, EventType: string(domaintracking.EventEmailSent),
 	})
 	mustOK(t, err)
 	if !recorded {
@@ -124,7 +125,7 @@ func TestCampaignDeliveryStateMachine(t *testing.T) {
 		t.Fatalf("ResetFailedTargets = %d, want 1", resetN)
 	}
 	_, err = st.CreateTrackingToken(ctx, TrackingToken{
-		CampaignID: camp.ID, TargetID: bob.ID, TokenHash: "hash-bob", TokenType: string(store.TokenClick),
+		CampaignID: camp.ID, TargetID: bob.ID, TokenHash: "hash-bob", TokenType: string(domaintracking.TokenClick),
 		ExpiresAt: doctime.New(time.Now().Add(time.Hour)),
 	})
 	mustOK(t, err)
@@ -159,7 +160,7 @@ func TestCampaignJobsLifecycleAndTerminalGuards(t *testing.T) {
 	j2, err := st.CreateCampaignSendJob(ctx, CampaignSendJob{CampaignID: camp.ID, Kind: string(store.JobBatchSchedule), BatchNo: 2, BatchSize: 3, ScheduleVersion: 1, RunAt: future})
 	mustOK(t, err)
 
-	due, err := st.ListDueCampaignSendJobs(ctx, doctime.Now(), 10)
+	due, err := st.ListDueCampaignSendJobsForCampaign(ctx, camp.ID, doctime.Now(), 10)
 	mustOK(t, err)
 	if len(due) != 1 || due[0].ID != j1.ID {
 		t.Fatalf("due = %+v, want %s", due, j1.ID)

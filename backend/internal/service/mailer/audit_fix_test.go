@@ -127,10 +127,3 @@ func TestSinglePartMIMESkipsAlternativeWrapper(t *testing.T) {
 		t.Fatalf("expected single-part text/html headers, got:\n%s", hdrs)
 	}
 }
-
-func TestReplaceVarsWhitespaceAndDotless(t *testing.T) {
-	got := ReplaceVars("{{ .ClickURL }} {{ClickURL}} {{.Missing}}", map[string]string{"ClickURL": "https://x.test"})
-	if got != "https://x.test https://x.test {{.Missing}}" {
-		t.Fatalf("ReplaceVars = %q", got)
-	}
-}

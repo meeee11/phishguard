@@ -33,7 +33,6 @@ const (
 
 	maxEvents         = 200
 	DefaultMaxBuckets = 4096
-	defaultMaxBuckets = DefaultMaxBuckets
 	bucketIdleTTL     = time.Hour
 	bucketShards      = 64
 
@@ -238,24 +237,11 @@ type shardedBuckets struct {
 
 func newShardedBuckets(capacity int) *shardedBuckets {
 	if capacity <= 0 {
-		capacity = defaultMaxBuckets
+		capacity = DefaultMaxBuckets
 	}
 	sb := &shardedBuckets{}
 	sb.cap.Store(int64(capacity))
 	return sb
-}
-
-func (sb *shardedBuckets) Get(composite string) (*ratelimit.FixedWindow, bool) {
-	rule, key, ok := strings.Cut(composite, "|")
-	if sb == nil || !ok {
-		return nil, false
-	}
-	bk := bucketKeyForRule(rule, key)
-	sh := &sb.shards[bk.shardIndex()]
-	sh.mu.Lock()
-	b, found := sh.entries[bk]
-	sh.mu.Unlock()
-	return b, found
 }
 
 func isIPRule(rule string) bool {
@@ -342,7 +328,7 @@ func New() *Guard {
 	cfg := DefaultConfig()
 	g := &Guard{cfg: cfg, manual: map[string]ManualBan{}, blockedEmails: map[string]BlockedEmail{}}
 	g.cfgSnap.Store(&cfg)
-	g.buckets.Store(newShardedBuckets(defaultMaxBuckets))
+	g.buckets.Store(newShardedBuckets(DefaultMaxBuckets))
 	return g
 }
 
@@ -403,13 +389,6 @@ func (g *Guard) SetMaxBuckets(n int) {
 	g.buckets.Store(newShardedBuckets(n))
 }
 
-func (g *Guard) bucketCap() int {
-	if sb := g.buckets.Load(); sb != nil && sb.cap.Load() > 0 {
-		return int(sb.cap.Load())
-	}
-	return defaultMaxBuckets
-}
-
 func (g *Guard) ensureBuckets() *shardedBuckets {
 	if sb := g.buckets.Load(); sb != nil {
 		return sb
@@ -419,7 +398,7 @@ func (g *Guard) ensureBuckets() *shardedBuckets {
 	if sb := g.buckets.Load(); sb != nil {
 		return sb
 	}
-	sb := newShardedBuckets(defaultMaxBuckets)
+	sb := newShardedBuckets(DefaultMaxBuckets)
 	g.buckets.Store(sb)
 	return sb
 }
@@ -640,10 +619,6 @@ func (g *Guard) allowSharded(bk bucketKey, rule string, r Rule, dropIdx int, dim
 		return false, true, hits
 	}
 	return true, false, hits
-}
-
-func (g *Guard) manualBlocked(ip string) bool {
-	return g.manualSnap.Load() != nil && g.manualBlockedParsed(parseIPFast(ip))
 }
 
 func (g *Guard) manualBlockedParsed(p parsedIP) bool {

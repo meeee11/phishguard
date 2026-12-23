@@ -13,9 +13,10 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, EmptyState, Field, Input, Pagination, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDate } from '@/lib/format';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { StepChainEditor } from './StepChainEditor';
 import { DirtyBadge, SelectorRibbon } from './exetoolsUi';
-import { parseSteps, stepLabel, useConfirmDiscard, useCtrlSave, useStepMetas } from './exetoolsUtils';
+import { parseSteps, stepLabel, useConfirmDiscard, useStepMetas } from './exetoolsUtils';
 
 interface ProfileEditorState {
   profile: PostProcessProfile | null; isNew: boolean; name: string; steps: StepConfig[]; stepsDirty: boolean;
@@ -61,13 +62,13 @@ export function PostProcessProfilesTab({ onDirtyChange }: { onDirtyChange: (dirt
     onError: err => toast.error(getErrorMessage(err, t('exetools.pp.saveFailed'))),
   });
 
-  useCtrlSave(Boolean(ed.profile || ed.isNew), () => { if (ed.name.trim() && !saveMutation.isPending) saveMutation.mutate(); });
+  useSaveShortcut(Boolean(ed.profile || ed.isNew), () => { if (ed.name.trim() && !saveMutation.isPending) saveMutation.mutate(); }, { ignoreInDialog: true });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteProfile(id),
     onSuccess: (_res, id) => {
       toast.success(t('exetools.pp.deleted'));
-      qc.setQueriesData<PaginatedResponse<PostProcessProfile>>({ queryKey: ['exetools', 'profiles'] }, old =>
+      qc.setQueriesData<PaginatedResponse<PostProcessProfile>>({ queryKey: queryKeys.exetools.profilesAll }, old =>
         old && Array.isArray(old.data) ? { ...old, data: old.data.filter(item => item.id !== id), total: Math.max(0, (old.total ?? old.data.length) - 1) } : old,
       );
       if (ed.profile?.id === id) { autoPickedRef.current = false; setEd(EMPTY_EDITOR); }

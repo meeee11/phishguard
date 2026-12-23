@@ -14,16 +14,15 @@ import { parseEndOfDayMs, sortOrgUnitsHierarchy } from './audienceUtils';
 const loadOrgTreeTab = () => import('./OrgTreeTab');
 const loadPeopleTab = () => import('./PeopleTab');
 const loadRostersTab = () => import('./RostersTab');
-const loadPersonModals = () => import('./PersonModals');
 const lazyMod = <P,>(load: () => Promise<ComponentType<P>>) => lazy(() => load().then(c => ({ default: c })));
 
 const OrgTreeTab = lazyMod(() => loadOrgTreeTab().then(m => m.OrgTreeTab));
 const OrgUnitFormModal = lazyMod(() => loadOrgTreeTab().then(m => m.OrgUnitFormModal));
 const MoveOrgUnitModal = lazyMod(() => loadOrgTreeTab().then(m => m.MoveOrgUnitModal));
 const PeopleTab = lazyMod(() => loadPeopleTab().then(m => m.PeopleTab));
-const PersonFormModal = lazyMod(() => loadPersonModals().then(m => m.PersonFormModal));
-const CsvImportModal = lazyMod(() => loadPersonModals().then(m => m.CsvImportModal));
-const PersonRiskSheet = lazyMod(() => loadPersonModals().then(m => m.PersonRiskSheet));
+const PersonFormModal = lazyMod(() => import('./PersonFormModal').then(m => m.PersonFormModal));
+const CsvImportModal = lazyMod(() => import('./CsvImportModal').then(m => m.CsvImportModal));
+const PersonRiskSheet = lazyMod(() => import('./PersonRiskSheet').then(m => m.PersonRiskSheet));
 const RostersTab = lazyMod(() => loadRostersTab().then(m => m.RostersTab));
 const RosterFormModal = lazyMod(() => loadRostersTab().then(m => m.RosterFormModal));
 

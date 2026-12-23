@@ -17,55 +17,22 @@ type (
 	EventDayCount             = domaindashboard.EventDayCount
 )
 
-const (
-	dayRollupSelect = `SELECT created_date, SUM(CASE WHEN event_type='email_sent' THEN 1 ELSE 0 END), SUM(CASE WHEN event_type='email_opened' THEN 1 ELSE 0 END), SUM(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END), SUM(CASE WHEN event_type='form_submitted' THEN 1 ELSE 0 END)`
-	dayRollupWhere  = ` WHERE created_at >= ? AND event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted') AND scanner_suspected = 0 AND invalid_token_suspected = 0`
-)
-
 func (s *Store) CountEventsByDay(ctx context.Context, since doctime.Instant) ([]EventDayCount, error) {
 	sinceMs, ok := since.Encode()
 	if !ok {
 		return nil, fmt.Errorf("count events by day: since %v is not a representable instant", since)
 	}
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("count events by day: %w", err)
-	}
-	hasNonActive, err := s.hasNonActiveTargets(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("count events by day: %w", err)
-	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	var q string
-	var args []any
-	if hasArchive {
-		q = `SELECT e.created_date,
-			SUM(CASE WHEN e.event_type='email_sent' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.event_type='email_opened' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.event_type='form_submitted' THEN 1 ELSE 0 END)
-			FROM (
-				SELECT target_id, created_date, event_type FROM campaign_events INDEXED BY idx_perf_ce_day_rollup` + dayRollupWhere + `
-				UNION ALL
-				SELECT target_id, created_date, event_type FROM campaign_events_archive INDEXED BY idx_perf_cea_day_rollup` + dayRollupWhere + `
-			) e JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
-			GROUP BY e.created_date ORDER BY e.created_date`
-		args = []any{sinceMs, sinceMs, countedState}
-	} else if hasNonActive {
-		q = `SELECT e.created_date,
-			SUM(CASE WHEN e.event_type='email_sent' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.event_type='email_opened' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.event_type='form_submitted' THEN 1 ELSE 0 END)
-			FROM campaign_events e INDEXED BY idx_perf_ce_day_rollup
-			JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
-			WHERE e.created_at >= ? AND e.event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
-			GROUP BY e.created_date ORDER BY e.created_date`
-		args = []any{countedState, sinceMs}
-	} else {
-		q, args = dayRollupSelect+` FROM campaign_events INDEXED BY idx_perf_ce_day_rollup`+dayRollupWhere+` GROUP BY created_date ORDER BY created_date`, []any{sinceMs}
-	}
-	out, err := queryAllCached(ctx, s, q, args, func(r rowScanner) (EventDayCount, error) {
+	const q = `SELECT e.created_date,
+		SUM(CASE WHEN e.event_type='email_sent' THEN 1 ELSE 0 END),
+		SUM(CASE WHEN e.event_type='email_opened' THEN 1 ELSE 0 END),
+		SUM(CASE WHEN e.event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END),
+		SUM(CASE WHEN e.event_type='form_submitted' THEN 1 ELSE 0 END)
+		FROM campaign_events e INDEXED BY idx_perf_ce_day_rollup
+		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+		WHERE e.created_at >= ? AND e.event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
+		GROUP BY e.created_date ORDER BY e.created_date`
+	out, err := queryAllCached(ctx, s, q, []any{countedState, sinceMs}, func(r rowScanner) (EventDayCount, error) {
 		var d EventDayCount
 		return d, r.Scan(&d.Date, &d.Sent, &d.Opened, &d.Clicked, &d.Submitted)
 	})
@@ -193,21 +160,18 @@ func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, top
 	if len(campaignIDs) == 0 {
 		return []domaindashboard.RiskOrgUnit{}, nil
 	}
-	hasArchive, err := s.hasArchiveEventsForCampaigns(ctx, campaignIDs)
-	if err != nil {
-		return nil, wrapErr("top risk org units archive check", err)
-	}
 	ph := placeholders(len(campaignIDs))
 	cArgs := toAnySlice(campaignIDs)
-	evFrom, args := eventsSource("campaign_id, target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id IN (`+ph+`) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, cArgs)
+	args := make([]any, 0, len(cArgs)*2+1)
+	args = append(args, cArgs...)
 	args = append(args, cArgs...)
 	args = append(args, string(domaincampaign.DrillCountedTargetState))
 	q := `WITH per_target AS (
 			SELECT campaign_id, target_id,
 				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END) AS clicked,
 				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-			FROM ` + evFrom + `
+			FROM campaign_events INDEXED BY idx_perf_ce_funnel
+			WHERE campaign_id IN (` + ph + `) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
 			GROUP BY campaign_id, target_id
 		)
 		SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(DISTINCT t.campaign_id),
@@ -216,8 +180,8 @@ func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, top
 			COALESCE(SUM(COALESCE(e.submitted, 0)), 0) AS submitted_cnt
 		FROM campaign_targets t
 		LEFT JOIN per_target e ON e.campaign_id = t.campaign_id AND e.target_id = t.id
-		WHERE t.campaign_id IN (` + ph + `) AND t.status = ? AND (t.org_unit_id != '' OR t.org_path_snapshot != '')
-		GROUP BY CASE WHEN t.org_unit_id != '' THEN 'id:' || t.org_unit_id ELSE 'path:' || t.org_path_snapshot END
+		WHERE t.campaign_id IN (` + ph + `) AND t.status = ? AND t.org_unit_id != ''
+		GROUP BY t.org_unit_id
 		HAVING sent_cnt > 0`
 
 	var (

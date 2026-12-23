@@ -49,10 +49,6 @@ type linkStatusRow struct {
 	URL string `json:"url,omitempty"`
 }
 
-func decodeOptional(r *http.Request, dst any) error {
-	return crud.DecodeOptional(r, dst)
-}
-
 func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
 	shared.RunCommanded(w, r, "campaign.send", func(w http.ResponseWriter, r *http.Request) {
 		cid, ok := h.mutableID(w, r)
@@ -251,11 +247,7 @@ func (h *Handler) HandleArchiveDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.auditLog(r, "campaign_archive_downloaded", id, fmt.Sprintf(`{"archive_size":%d}`, size))
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", response.AttachmentFilename(name))
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	response.WriteDownloadHeaders(w, "application/zip", name, size)
 	http.ServeFile(w, r, path)
 }
 
@@ -292,7 +284,7 @@ func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(
 func (h *Handler) DistributionLinks(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	var req distSelectionReq
-	if !ok || fail(w, r, decodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0 && !req.All, "campaign.distribution_selection_required"}) {
+	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0 && !req.All, "campaign.distribution_selection_required"}) {
 		return
 	}
 	links, err := h.svc.GenerateDistributionLinks(r.Context(), cid, req.Targets, req.All, req.MarkSent)
@@ -335,39 +327,28 @@ func (h *Handler) LinkStatuses(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ExportLinks(w http.ResponseWriter, r *http.Request) {
-	withExport(w, r, func() {
-		cid, ctx, search := r.PathValue("id"), r.Context(), strings.TrimSpace(r.URL.Query().Get("q"))
-		headers := []string{i18n.T(ctx, "export.col_email"), i18n.T(ctx, "export.col_display_name"), i18n.T(ctx, "export.col_status"), "active_links", "revoked_links", i18n.T(ctx, "export.col_time"), "url"}
-		var (
-			exported  int
-			exportErr error
-		)
-		response.ExportCSV(w, fmt.Sprintf("distribution_links_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
-			exportErr = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
-				return shared.ForEachPage(
-					func(page int) ([]store.TargetLinkStatus, int, error) {
-						return h.store.GetTargetLinkStatuses(snapCtx, cid, search, page, shared.ExportPageSize)
-					},
-					func(batch []store.TargetLinkStatus) error {
-						for _, row := range h.decorateLinkStatuses(snapCtx, cid, batch, false) {
-							write(row.Email, row.DisplayName, row.SendStatus, strconv.Itoa(row.ActiveLinks), strconv.Itoa(row.RevokedLinks), response.CSVTime(row.LastTokenAt), row.URL)
-							exported++
-						}
-						return nil
-					})
-			})
-			return exportErr
-		})
-		if exportErr == nil {
+	cid, ctx, search := r.PathValue("id"), r.Context(), strings.TrimSpace(r.URL.Query().Get("q"))
+	headers := []string{i18n.T(ctx, "export.col_email"), i18n.T(ctx, "export.col_display_name"), i18n.T(ctx, "export.col_status"), "active_links", "revoked_links", i18n.T(ctx, "export.col_time"), "url"}
+	crud.ExportPagedCSV(w, r, h.store, fmt.Sprintf("distribution_links_%s.csv", util.Now().Format("20060102_150405")), headers, "",
+		func(snapCtx context.Context, page int) ([]store.TargetLinkStatus, int, error) {
+			return h.store.GetTargetLinkStatuses(snapCtx, cid, search, page, shared.ExportPageSize)
+		},
+		func(snapCtx context.Context, batch []store.TargetLinkStatus, write func(...string)) int {
+			rows := h.decorateLinkStatuses(snapCtx, cid, batch, false)
+			for _, row := range rows {
+				write(row.Email, row.DisplayName, row.SendStatus, strconv.Itoa(row.ActiveLinks), strconv.Itoa(row.RevokedLinks), response.CSVTime(row.LastTokenAt), row.URL)
+			}
+			return len(rows)
+		},
+		func(exported int) {
 			h.auditLog(r, "campaign_links_exported", cid, fmt.Sprintf(`{"count":%d,"q":%q}`, exported, search))
-		}
-	})
+		})
 }
 
 func (h *Handler) RevokeLinks(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	var req distSelectionReq
-	if !ok || fail(w, r, decodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0, "campaign.link_revoke_selection"}) {
+	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0, "campaign.link_revoke_selection"}) {
 		return
 	}
 	if revoked, err := h.svc.RevokeTargetLinks(r.Context(), cid, req.Targets); !failInt(w, r, "link revoke failed", err) {
@@ -397,11 +378,7 @@ func (h *Handler) AttachmentDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	att := atts[0]
 	h.auditLog(r, "campaign_attachment_downloaded", cid, fmt.Sprintf(`{"target":%q,"email":%q,"payload_id":%q,"output":%q}`, tid, att.Email, att.PayloadID, att.Filename))
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Type", cmp.Or(att.ContentType, "application/octet-stream"))
-	w.Header().Set("Content-Disposition", response.AttachmentFilename(att.Filename))
-	w.Header().Set("Content-Length", strconv.Itoa(len(att.Data)))
+	response.WriteDownloadHeaders(w, att.ContentType, att.Filename, int64(len(att.Data)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(att.Data); err != nil {
 		logutil.Errorf("write attachment download %s: %v", att.Filename, err)
@@ -411,7 +388,7 @@ func (h *Handler) AttachmentDownload(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	var req distSelectionReq
-	if !ok || fail(w, r, decodeOptional(r, &req)) {
+	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) {
 		return
 	}
 	withExport(w, r, func() {
@@ -429,10 +406,7 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 		)
 		count, err := h.svc.StreamTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent, func(att campaignservice.TargetAttachment) error {
 			if !headersSent {
-				w.Header().Set("Cache-Control", "no-store")
-				w.Header().Set("X-Content-Type-Options", "nosniff")
-				w.Header().Set("Content-Type", "application/zip")
-				w.Header().Set("Content-Disposition", response.AttachmentFilename("campaign-attachments-"+cid+".zip"))
+				response.WriteDownloadHeaders(w, "application/zip", "campaign-attachments-"+cid+".zip", -1)
 				w.WriteHeader(http.StatusOK)
 				zw = zip.NewWriter(w)
 				headersSent = true

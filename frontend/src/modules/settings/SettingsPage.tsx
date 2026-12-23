@@ -12,7 +12,7 @@ const SystemUpdateSection = lazy(() => import('./SystemUpdateSection').then(m =>
 const SecuritySection = lazy(() => import('./SecuritySection').then(m => ({ default: m.SecuritySection })));
 const FilteringSection = lazy(() => import('./FilteringSection').then(m => ({ default: m.FilteringSection })));
 const NetworkGeoipSection = lazy(() => import('./NetworkGeoipSection').then(m => ({ default: m.NetworkGeoipSection })));
-const NotificationsFeishuSection = lazy(() => import('./IntegrationsSection').then(m => ({ default: m.NotificationsFeishuSection })));
+const NotificationsWebhooksSection = lazy(() => import('./IntegrationsSection').then(m => ({ default: m.NotificationsWebhooksSection })));
 const LlmSection = lazy(() => import('./LlmSection').then(m => ({ default: m.LlmSection })));
 const McpSection = lazy(() => import('./McpSection').then(m => ({ default: m.McpSection })));
 
@@ -39,11 +39,9 @@ const SECTION_GROUPS: ReadonlyArray<{ id: string; labelKey: TranslationKey; item
 ];
 
 const ALL_SECTIONS = SECTION_GROUPS.flatMap(g => g.items);
-const LEGACY_TAB_ALIASES: Record<string, SectionId> = { acme: 'toolchain', mingw: 'toolchain' };
 
 function resolveSection(rawTab: string | null): SectionTuple {
-  const normalized = rawTab ? (LEGACY_TAB_ALIASES[rawTab] ?? rawTab) : 'ops';
-  return ALL_SECTIONS.find(([id]) => id === normalized) ?? ALL_SECTIONS[0]!;
+  return ALL_SECTIONS.find(([id]) => id === (rawTab ?? 'ops')) ?? ALL_SECTIONS[0]!;
 }
 
 export function SettingsPage() {
@@ -126,7 +124,7 @@ export function SettingsPage() {
             {active === 'security' && <SecuritySection />}
             {active === 'filtering' && <FilteringSection />}
             {active === 'network' && <NetworkGeoipSection />}
-            {active === 'notifications' && <NotificationsFeishuSection />}
+            {active === 'notifications' && <NotificationsWebhooksSection />}
             {active === 'llm' && <LlmSection />}
             {active === 'mcp' && <McpSection />}
           </Suspense>

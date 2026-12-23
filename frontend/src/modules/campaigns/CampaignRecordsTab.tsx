@@ -7,10 +7,11 @@ import type { TargetStats } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
+import { useTableState } from '@/lib/useTableState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
-import { runDownload, useCampaignTableState } from './campaignHelpers';
+import { runDownload } from './campaignHelpers';
 import { MonoTimeCell, TargetCell } from './campaignUi';
 
 const VALID_STAGES = new Set(['sent', 'opened', 'clicked', 'page_linked', 'downloaded', 'interacted', 'submitted']);
@@ -22,7 +23,7 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
   const { confirm } = useConfirm();
   const [rawStage, setStage] = useUrlSearchParam('stage');
   const stage = VALID_STAGES.has(rawStage) ? rawStage : '';
-  const tbl = useCampaignTableState('campaign-stats', 20, stage);
+  const tbl = useTableState('campaign-stats', 20, { resetKey: stage });
 
   const statsQuery = useQuery({
     queryKey: queryKeys.campaigns.stats(campaignId, tbl.page, tbl.pageSize, tbl.debouncedSearch, stage),
@@ -32,13 +33,10 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
   });
 
   const handleExportSelected = () => {
-    const idSet = new Set(tbl.selectedIds);
-    const picked = (statsQuery.data?.data ?? []).filter(r => idSet.has(r.target_id));
-    if (!picked.length) return;
-    downloadCsv(
-      `campaign_${campaignId}_stats_selected.csv`,
+    exportSelectedCsv(
+      tbl.selectedIds, statsQuery.data?.data ?? [], r => r.target_id, `campaign_${campaignId}_stats_selected.csv`,
       [t('campaign.detail.stats.col.target'), t('audience.people.nameLabel'), t('audience.people.col.org'), t('campaign.detail.stats.col.opened'), t('campaign.detail.stats.col.clicked'), t('campaign.records.col.pageLinks'), t('campaign.records.col.downloads'), t('campaign.detail.stats.col.submitted'), t('campaign.detail.stats.col.submittedAt')],
-      picked.map(r => [r.email, r.display_name || '', r.department || '', r.email_opened, r.link_clicked, r.page_link_clicked, r.file_downloaded, r.form_submitted, formatDateTime(r.submitted_at, true)]),
+      r => [r.email, r.display_name || '', r.department || '', r.email_opened, r.link_clicked, r.page_link_clicked, r.file_downloaded, r.form_submitted, formatDateTime(r.submitted_at, true)],
     );
   };
 
@@ -118,7 +116,7 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
       toolbar={
         <>
           <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2.5 sm:w-auto">
-            <SearchInput value={tbl.search} onChange={tbl.onSearchChange} placeholder={t('campaign.detail.stats.searchPlaceholder')} className="w-full sm:w-56" />
+            <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.stats.searchPlaceholder')} className="w-full sm:w-56" />
             <Segmented<string>
               size="sm" value={stage} onChange={v => { setStage(v); tbl.setPage(1); }}
               options={[

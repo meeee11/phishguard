@@ -16,5 +16,10 @@
   "tags": ["demo", "retry", "inline-feedback"],
   "highlights": ["allow_retry", "page_submit_count", "inline_feedback"],
   "has_email": true,
-  "has_scenario": true
+  "has_scenario": true,
+  "blueprint": {
+    "id": "first_error_retry_check",
+    "category": "retry",
+    "order": 10
+  }
 }

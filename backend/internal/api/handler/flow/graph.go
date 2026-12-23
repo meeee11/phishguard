@@ -22,13 +22,7 @@ import (
 )
 
 func (h *Handler) runningSitesForScenario(ctx context.Context, sid string) ([]string, error) {
-	lister, ok := h.store.(interface {
-		ListSiteServices(context.Context, string, int, int) ([]store.SiteService, int, error)
-	})
-	if !ok {
-		return nil, nil
-	}
-	sites, _, err := lister.ListSiteServices(ctx, "", 0, 0)
+	sites, _, err := h.store.ListSiteServices(ctx, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -48,11 +42,7 @@ func (h *Handler) runningSitesForScenario(ctx context.Context, sid string) ([]st
 }
 
 func (h *Handler) canEditWhileRunning(ctx context.Context, sid string) bool {
-	sc, err := h.store.GetScenario(ctx, sid)
-	if err != nil || sc.Config.PublishMode != domainflow.PublishModeSnapshot {
-		return false
-	}
-	_, err = h.store.GetScenarioPublishedSnapshot(ctx, sid)
+	_, err := h.store.GetScenarioPublishedSnapshot(ctx, sid)
 	return err == nil
 }
 
@@ -123,15 +113,7 @@ func (h *Handler) FlowGraph(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var pages []store.ScenarioPage
-	var err error
-	if fast, ok := h.store.(interface {
-		ListScenarioPagesMeta(context.Context, string) ([]store.ScenarioPage, int, error)
-	}); ok {
-		pages, _, err = fast.ListScenarioPagesMeta(r.Context(), id)
-	} else {
-		pages, _, err = h.store.ListScenarioPages(r.Context(), id)
-	}
+	pages, _, err := h.store.ListScenarioPagesMeta(r.Context(), id)
 	if failInt(w, r, "list failed", err) {
 		return
 	}
@@ -151,7 +133,7 @@ func (h *Handler) FlowGraph(w http.ResponseWriter, r *http.Request) {
 		pathToID[domainflow.CanonicalPagePath(p.Path)], pageIDs[p.ID] = p.ID, true
 	}
 	for _, t := range allTrans {
-		if !pageIDs[t.FromPageID] || t.ActionType == string(domainflow.ActionAlert) || t.ActionType == string(domainflow.ActionFeedback) || t.ActionType == string(domainflow.ActionRedirect) {
+		if !pageIDs[t.FromPageID] || t.ActionType == string(domainflow.ActionFeedback) || t.ActionType == string(domainflow.ActionRedirect) {
 			continue
 		}
 		condSum := t.TriggerType + tern(t.ConditionsJSON != "" && t.ConditionsJSON != "{}", i18n.T(r.Context(), "flow.graph_cond_suffix"), "")
@@ -171,7 +153,7 @@ func (h *Handler) buildPublishStatus(ctx context.Context, sc store.Scenario) (dt
 	if err != nil {
 		return dto.ScenarioPublishStatusResponse{}, err
 	}
-	return dto.ScenarioPublishStatusResponse{ScenarioID: sc.ID, PublishMode: tern(sc.Config.PublishMode != "", string(sc.Config.PublishMode), string(domainflow.PublishModeLive)), PublishedVersion: sc.Config.PublishedVersion, PublishedAt: sc.Config.PublishedAt, DraftDirty: sc.Config.DraftDirty, BoundRunningSites: running, EditableWhileRunning: len(running) == 0 || h.canEditWhileRunning(ctx, sc.ID)}, nil
+	return dto.ScenarioPublishStatusResponse{ScenarioID: sc.ID, PublishMode: string(domainflow.PublishModeSnapshot), PublishedVersion: sc.Config.PublishedVersion, PublishedAt: sc.Config.PublishedAt, DraftDirty: sc.Config.DraftDirty, BoundRunningSites: running, EditableWhileRunning: len(running) == 0 || h.canEditWhileRunning(ctx, sc.ID)}, nil
 }
 
 func (h *Handler) GetPublishStatus(w http.ResponseWriter, r *http.Request) {

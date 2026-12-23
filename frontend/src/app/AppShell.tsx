@@ -66,8 +66,8 @@ const NAV_SECTIONS: NavSection[] = [
     { to: '/exetools', labelKey: 'nav.exetools', icon: <Wrench className="h-4 w-4" /> },
   ] },
   { id: 'system', labelKey: 'nav.group.system', items: [
-    { to: '/audit', labelKey: 'nav.audit', icon: <ShieldAlert className="h-4 w-4" />, matchPrefixes: ['/audit', '/drop-events'] },
-    { to: '/settings', labelKey: 'nav.settings', icon: <Settings className="h-4 w-4" />, matchPrefixes: ['/settings', '/llm'] },
+    { to: '/audit', labelKey: 'nav.audit', icon: <ShieldAlert className="h-4 w-4" /> },
+    { to: '/settings', labelKey: 'nav.settings', icon: <Settings className="h-4 w-4" /> },
   ] },
 ];
 

@@ -103,21 +103,6 @@ func (s *Store) CancelPendingCampaignSendJobs(ctx context.Context, campaignID st
 	return wrapErr("cancel pending campaign send jobs", err)
 }
 
-func (s *Store) listDueCampaignSendJobs(ctx context.Context, campaignID string, now doctime.Instant, limit int) ([]CampaignSendJob, error) {
-	cond, args := `j.status='pending' AND j.run_at <= ? AND c.status IN `+campaignSendableStatuses, []any{dueBound(now)}
-	if campaignID != "" {
-		cond, args = cond+` AND j.campaign_id = ?`, append(args, campaignID)
-	}
-	return queryAll(ctx, s.reader(ctx),
-		campaignSendJobSelectSQL+` JOIN campaigns c ON c.id = j.campaign_id WHERE `+cond+` ORDER BY j.run_at, j.created_at, j.id LIMIT ?`,
-		append(args, defaultLimit(limit, 10)), scanCampaignSendJob)
-}
-
-func (s *Store) ListDueCampaignSendJobs(ctx context.Context, now doctime.Instant, limit int) ([]CampaignSendJob, error) {
-	jobs, err := s.listDueCampaignSendJobs(ctx, "", now, limit)
-	return jobs, wrapErr("list due campaign send jobs", err)
-}
-
 func (s *Store) ListDueCampaignIDs(ctx context.Context, now doctime.Instant, limit int) ([]string, error) {
 	ids, err := queryStrings(ctx, s.reader(ctx),
 		`SELECT j.campaign_id FROM campaign_send_jobs j JOIN campaigns c ON c.id = j.campaign_id
@@ -128,7 +113,9 @@ func (s *Store) ListDueCampaignIDs(ctx context.Context, now doctime.Instant, lim
 }
 
 func (s *Store) ListDueCampaignSendJobsForCampaign(ctx context.Context, campaignID string, now doctime.Instant, limit int) ([]CampaignSendJob, error) {
-	jobs, err := s.listDueCampaignSendJobs(ctx, campaignID, now, limit)
+	jobs, err := queryAll(ctx, s.reader(ctx),
+		campaignSendJobSelectSQL+` JOIN campaigns c ON c.id = j.campaign_id WHERE j.status='pending' AND j.run_at <= ? AND c.status IN `+campaignSendableStatuses+` AND j.campaign_id = ? ORDER BY j.run_at, j.created_at, j.id LIMIT ?`,
+		[]any{dueBound(now), campaignID, defaultLimit(limit, 10)}, scanCampaignSendJob)
 	return jobs, wrapErr("list due campaign send jobs for campaign", err)
 }
 

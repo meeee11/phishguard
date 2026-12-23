@@ -1,8 +1,7 @@
 import { Plus, Shield, X } from 'lucide-react';
-import { Badge, Button, Input } from '@/design-system';
+import { Badge, Button, IconButton, Input } from '@/design-system';
 import { useT } from '@/i18n';
 import { nextHeaderRowKey, type CustomHeaderRow } from './customHeaders';
-import { IconBtn } from './smtpUi';
 
 const MAX_CUSTOM_HEADERS = 16;
 const PRESET_HEADER = 'X-PHISH-DRILL';
@@ -61,7 +60,7 @@ export function CustomHeadersEditor({ rows, onChange, error, description, disabl
                   />
                 );
               })}
-              <IconBtn label={t('headers.removeRow')} disabled={disabled} onClick={() => onChange(rows.filter(r => r._key !== row._key))} icon={<X className="h-3.5 w-3.5 text-ink-muted" />} />
+              <IconButton label={t('headers.removeRow')} disabled={disabled} onClick={() => onChange(rows.filter(r => r._key !== row._key))}><X className="h-3.5 w-3.5 text-ink-muted" /></IconButton>
             </div>
           ))}
         </div>

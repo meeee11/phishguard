@@ -2,7 +2,7 @@ import { useState, type JSX } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button, Select } from '@/design-system';
 import { useT } from '@/i18n';
-import { splitCsv } from './scenarioFlowUtils';
+import { splitTokenList } from '@/lib/format';
 
 interface ExprRule {
   field?: string; op?: string; value?: string | number | string[]; field_b?: string;
@@ -50,7 +50,7 @@ function CsvListInput({ value, onCommit, placeholder, className }: {
       onChange={e => {
         const next = e.target.value;
         setDraft(next);
-        onCommit(splitCsv(next));
+        onCommit(splitTokenList(next, /[,，]/));
       }}
       onBlur={() => setDraft(null)}
       placeholder={placeholder}

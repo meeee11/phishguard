@@ -12,11 +12,12 @@ import {
   Alert, Badge, Button, DataSurface, DataTable, EmptyState, Modal, Pagination, SearchInput, Segmented, Select, useConfirm,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { copyWithToast, stepLabel, useStepMetas } from './exetoolsUtils';
+import { stepLabel, useStepMetas } from './exetoolsUtils';
 
 type EnrichedBuildAudit = BuildAudit & { code_template_name?: string; campaign_name?: string };
 const DASH = <span className="text-xs text-ink-muted">—</span>;
@@ -120,7 +121,7 @@ export function BuildHistoryTab() {
         if (res !== 'success') return <span className="font-mono text-xs text-ink-muted">{shortId(pid)}</span>;
         return (
           <div className="flex items-center gap-1">
-            <button type="button" title={pid} className="font-mono text-xs text-ink-secondary transition-colors hover:text-brand-ink" onClick={() => copyWithToast(pid, t('common.copied'))}>{shortId(pid)}</button>
+            <button type="button" title={pid} className="font-mono text-xs text-ink-secondary transition-colors hover:text-brand-ink" onClick={() => void copyWithToast(pid, t('common.copied'))}>{shortId(pid)}</button>
             <Button variant="ghost" size="xs" aria-label={t('beacon.revoke.action')} title={t('beacon.revoke.hint')} loading={revokeMutation.isPending && revokeMutation.variables === pid} onClick={() => void handleRevoke(pid)}>
               <ShieldBan className="h-3.5 w-3.5" />
             </Button>
@@ -175,7 +176,7 @@ export function BuildHistoryTab() {
         open={errorDetail !== null} onOpenChange={next => (next ? undefined : setErrorDetail(null))} title={errorDetail?.title ?? ''} size="lg"
         footer={
           <>
-            <Button variant="secondary" size="sm" onClick={() => errorDetail && copyWithToast(errorDetail.message, t('common.copied'))}><Copy className="h-3.5 w-3.5" />{t('exetools.tpl.copyLog')}</Button>
+            <Button variant="secondary" size="sm" onClick={() => { if (errorDetail) void copyWithToast(errorDetail.message, t('common.copied')); }}><Copy className="h-3.5 w-3.5" />{t('exetools.tpl.copyLog')}</Button>
             <Button variant="secondary" size="sm" onClick={() => setErrorDetail(null)}>{t('common.close')}</Button>
           </>
         }

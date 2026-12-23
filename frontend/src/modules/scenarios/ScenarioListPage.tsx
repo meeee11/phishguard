@@ -7,7 +7,7 @@ import {
   Package, PackagePlus, PanelRightOpen, Play, Plus, Sparkles, Trash2, Upload, Workflow,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getErrorMessage, triggerBlobDownload } from '@/api/client';
+import { getErrorMessage } from '@/api/client';
 import {
   batchDeleteScenarios, createScenario, createScenarioFromBlueprint, deleteScenario, duplicateScenario,
   exportScenario, getScenarioStats, importScenario, listScenarioBlueprints, listScenarioCatalog,
@@ -16,21 +16,21 @@ import { SCENARIO_ACCESS_POLICIES, type ScenarioListItem } from '@/api/generated
 import { queryKeys } from '@/api/queryKeys';
 import { prefetchRoute } from '@/app/routeLoaders';
 import {
-  ActionMenu, Alert, Badge, Button, DataSurface, DataTable, EmptyState, Field, Input, Modal, PageContainer,
+  ActionMenu, Alert, Badge, Button, DataSurface, DataTable, EmptyState, Field, Input, Modal, ModalFooter, PageContainer,
   PageHeader, Pagination, SearchInput, Segmented, Select, SelectionBar, Skeleton, StatCard, Textarea, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime, formatNumber } from '@/lib/format';
+import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useLocalStorageState } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
-import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
+import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone } from './scenarioFlowUtils';
 import { ScenarioGalleryGrid, ScenarioSidePreview } from './ScenarioPreviewPanels';
-import { ModalFooter } from './scenarioUi';
 
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 const ScenarioAiGenerateModal = lazy(() => import('./ScenarioAiGenerateModal').then(m => ({ default: m.ScenarioAiGenerateModal })));
@@ -39,22 +39,10 @@ const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m 
 type ScenarioViewMode = 'split' | 'gallery';
 const VIEW_STORAGE_KEY = 'phishguard.scenarios.view';
 const PREVIEW_OPEN_STORAGE_KEY = 'phishguard.scenarios.previewOpen';
-
-function readInitialViewMode(): ScenarioViewMode {
-  try {
-    return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'gallery' ? 'gallery' : 'split';
-  } catch {
-    return 'split';
-  }
-}
-
-function readInitialPreviewOpen(): boolean {
-  try {
-    return window.localStorage.getItem(PREVIEW_OPEN_STORAGE_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
+const parseViewMode = (raw: string | null): ScenarioViewMode => (raw === 'gallery' ? 'gallery' : 'split');
+const serializeViewMode = (v: ScenarioViewMode) => v;
+const parsePreviewOpen = (raw: string | null) => raw !== '0';
+const serializePreviewOpen = (v: boolean) => (v ? '1' : '0');
 
 export function ScenarioListPage() {
   const { t, dynamicT, locale } = useT();
@@ -66,26 +54,14 @@ export function ScenarioListPage() {
 
   const [page, setPage] = useUrlPageParam();
   const [pageSize, setPageSize] = usePageSize('scenarios', 20);
-  const [urlQ, setUrlQ] = useUrlSearchParam('q', '');
-  const [search, setSearch] = useState(urlQ);
-  const debouncedSearch = useDebouncedValue(search, 250);
+  const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
   const [status, setStatus] = useUrlSearchParam('status', '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [viewMode, setViewModeState] = useState<ScenarioViewMode>(readInitialViewMode);
-  const [previewOpen, setPreviewOpenState] = useState<boolean>(readInitialPreviewOpen);
+  const [viewMode, setViewMode] = useLocalStorageState<ScenarioViewMode>(VIEW_STORAGE_KEY, parseViewMode, serializeViewMode);
+  const [previewOpen, setPreviewOpen] = useLocalStorageState<boolean>(PREVIEW_OPEN_STORAGE_KEY, parsePreviewOpen, serializePreviewOpen);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [createOpen, setCreateOpen] = useState(false);
-
-  const setViewMode = (mode: ScenarioViewMode) => {
-    setViewModeState(mode);
-    try { window.localStorage.setItem(VIEW_STORAGE_KEY, mode); } catch { /* ignore */ }
-  };
-
-  const setPreviewOpen = (open: boolean) => {
-    setPreviewOpenState(open);
-    try { window.localStorage.setItem(PREVIEW_OPEN_STORAGE_KEY, open ? '1' : '0'); } catch { /* ignore */ }
-  };
   const [form, setForm] = useState({ name: '', description: '', accessPolicy: 'visited_or_current' });
   const [blueprintOpen, setBlueprintOpen] = useState(false);
   const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
@@ -99,28 +75,12 @@ export function ScenarioListPage() {
     onDone: () => { setSelectedIds([]); void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all }); },
   });
 
-  const lastCommittedQRef = useRef(urlQ);
-  const prevDebouncedQRef = useRef(debouncedSearch);
-  useEffect(() => {
-    if (urlQ !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = urlQ;
-      setSearch(urlQ);
-    }
-  }, [urlQ]);
-  useEffect(() => {
-    if (debouncedSearch === prevDebouncedQRef.current) return;
-    prevDebouncedQRef.current = debouncedSearch;
-    if (debouncedSearch !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = debouncedSearch;
-      setUrlQ(debouncedSearch);
-    }
-  }, [debouncedSearch, setUrlQ]);
   useEffect(() => { setSelectedIds([]); }, [page, pageSize, debouncedSearch, status]);
 
   const openCreateModal = () => { createErrs.clearAll(); setForm({ name: '', description: '', accessPolicy: 'visited_or_current' }); setCreateOpen(true); };
   const openBlueprintModal = () => { setBlueprintName(''); setBlueprintOpen(true); };
   const hasFilters = Boolean(search.trim() || status);
-  const resetFilters = () => { setSearch(''); setUrlQ(''); setStatus(''); };
+  const resetFilters = () => { commitSearch(''); setStatus(''); };
 
   const statsQuery = useQuery({ queryKey: queryKeys.scenarios.stats, queryFn: getScenarioStats });
   const catalogQuery = useQuery({
@@ -149,7 +109,7 @@ export function ScenarioListPage() {
     onError: err => toast.error(getErrorMessage(err)),
   });
   const importMutation = useMutation({
-    mutationFn: async (file: File) => importScenario(JSON.parse(await file.text()) as Record<string, unknown>),
+    mutationFn: async (file: File) => importScenario(await readJsonFile(file)),
     onSuccess: res => afterCreate(res.scenario.id, t('scenarios.importedToast', { name: res.scenario.name, pages: res.pages })),
     onError: err => toast.error(getErrorMessage(err, t('scenarios.importFailed'))),
   });
@@ -158,7 +118,7 @@ export function ScenarioListPage() {
     try {
       const data = await exportScenario(id);
       const safe = scenarioName.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_') || id;
-      triggerBlobDownload(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `scenario-${safe}.json`);
+      downloadJsonFile(data, `scenario-${safe}.json`);
       toast.success(t('scenarios.exportedToast'));
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
@@ -203,12 +163,12 @@ export function ScenarioListPage() {
       accessorKey: 'status', header: t('scenarios.col.status'),
       cell: ({ row }) => {
         const cfg = row.original.config;
-        const hasSnap = cfg?.publish_mode === 'snapshot' && (cfg.published_version ?? 0) > 0;
+        const pubVer = cfg?.published_version ?? 0;
         return (
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge size="sm" tone={statusTone(row.original.status)} dot>{labelOf(t, STATUS_KEY, row.original.status)}</Badge>
-            {hasSnap && <Badge size="sm" tone="info">v{cfg.published_version}</Badge>}
-            {hasSnap && cfg.draft_dirty && <Badge size="sm" tone="warning">{t('scenarios.publish.dirtyShort')}</Badge>}
+            {pubVer > 0 && <Badge size="sm" tone="info">v{pubVer}</Badge>}
+            {pubVer > 0 && cfg?.draft_dirty && <Badge size="sm" tone="warning">{t('scenarios.publish.dirtyShort')}</Badge>}
           </div>
         );
       },
@@ -322,11 +282,11 @@ export function ScenarioListPage() {
           footer={<Pagination page={page} pageSize={pageSize} total={catalogQuery.data?.total ?? 0} onPageChange={setPage} onPageSizeChange={setPageSize} />}
         >
           <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
-            <Button size="xs" variant="secondary" onClick={() => {
-              const idSet = new Set(selectedIds);
-              const picked = catalogRows.filter(s => idSet.has(s.id));
-              if (picked.length) downloadCsv('scenarios_selected.csv', [t('common.name'), t('common.status'), t('common.description'), t('common.updatedAt')], picked.map(s => [s.name, labelOf(t, STATUS_KEY, s.status), s.description || '', formatDateTime(s.updated_at)]));
-            }}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
+            <Button size="xs" variant="secondary" onClick={() => exportSelectedCsv(
+              selectedIds, catalogRows, s => s.id, 'scenarios_selected.csv',
+              [t('common.name'), t('common.status'), t('common.description'), t('common.updatedAt')],
+              s => [s.name, labelOf(t, STATUS_KEY, s.status), s.description || '', formatDateTime(s.updated_at)],
+            )}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
             <Button size="xs" variant="dangerOutline" loading={batchDelete.pending} onClick={() => void confirm({ title: t('common.batchDeleteConfirmTitle', { count: selectedIds.length }), description: t('common.batchDeleteConfirmDesc'), confirmLabel: t('common.delete'), danger: true }).then(ok => { if (ok) void batchDelete.run(selectedIds); })}><Trash2 className="h-3 w-3" />{t('common.batchDelete')}</Button>
           </SelectionBar>
 
@@ -406,7 +366,7 @@ export function ScenarioListPage() {
         onOpenChange={setCreateOpen}
         title={t('scenarios.createModal.title')}
         description={t('scenarios.createModal.desc')}
-        footer={<ModalFooter onCancel={() => setCreateOpen(false)} onConfirm={() => createMutation.mutate()} confirmLabel={t('common.create')} confirmDisabled={!form.name.trim()} confirmLoading={createMutation.isPending} />}
+        footer={<ModalFooter onConfirm={() => createMutation.mutate()} confirmLabel={t('common.create')} confirmDisabled={!form.name.trim()} confirmLoading={createMutation.isPending} />}
       >
         <div className="space-y-4">
           <Field label={t('scenarios.col.name')} required error={createErrs.errors.name}>
@@ -427,7 +387,7 @@ export function ScenarioListPage() {
         </div>
       </Modal>
 
-      <Modal open={blueprintOpen} onOpenChange={setBlueprintOpen} title={t('scenarios.blueprints.title')} description={t('scenarios.blueprints.desc')} size="lg" footer={<ModalFooter onCancel={() => setBlueprintOpen(false)} onConfirm={() => createFromBlueprintMutation.mutate()} confirmLabel={t('scenarios.blueprints.createBtn')} confirmIcon={<LayoutTemplate className="h-3.5 w-3.5" />} confirmDisabled={!selectedBlueprintId} confirmLoading={createFromBlueprintMutation.isPending} />}>
+      <Modal open={blueprintOpen} onOpenChange={setBlueprintOpen} title={t('scenarios.blueprints.title')} description={t('scenarios.blueprints.desc')} size="lg" footer={<ModalFooter onConfirm={() => createFromBlueprintMutation.mutate()} confirmLabel={t('scenarios.blueprints.createBtn')} confirmIcon={<LayoutTemplate className="h-3.5 w-3.5" />} confirmDisabled={!selectedBlueprintId} confirmLoading={createFromBlueprintMutation.isPending} />}>
         <div className="space-y-4">
           {blueprintsQuery.isLoading ? (
             <div className="space-y-2.5">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
@@ -501,7 +461,7 @@ export function ScenarioListPage() {
             onOpenChange={open => { if (!open) setSandboxTarget(null); }}
             scenarioId={sandboxTarget.id}
             scenarioName={sandboxTarget.name}
-            hasPublishedSnapshot={sandboxTarget.config?.publish_mode === 'snapshot' && (sandboxTarget.config.published_version ?? 0) > 0}
+            hasPublishedSnapshot={(sandboxTarget.config?.published_version ?? 0) > 0}
           />
         </Suspense>
       )}

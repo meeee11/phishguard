@@ -1,23 +1,9 @@
-import { useId, useState, type ReactNode } from 'react';
-import { AlertCircle, Check, ChevronDown, Copy, RefreshCw, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { getErrorMessage } from '@/api/client';
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, Skeleton, Switch, type BadgeTone, type InputProps } from '@/design-system';
+import type { ReactNode } from 'react';
+import { AlertCircle, Check, Copy, RotateCcw, Save } from 'lucide-react';
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, LoadErrorAlert, Skeleton, Switch, type BadgeTone, type InputProps } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-
-function formatShortClock(ts: number): string {
-  const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-export function LoadErrorAlert({ error, onRetry, title }: { error: unknown; onRetry: () => void; title?: string }) {
-  const { t } = useT();
-  return (
-    <Alert tone="danger" title={title ?? t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={onRetry}><RefreshCw className="h-3.5 w-3.5" />{t('common.retry')}</Button>}>
-      {getErrorMessage(error)}
-    </Alert>
-  );
-}
+import { formatClockHM } from '@/lib/format';
 
 export function QueryBody({ isLoading, isError, error, onRetry, errorTitle, skeleton, children }: {
   isLoading: boolean; isError: boolean; error: unknown; onRetry: () => void; errorTitle?: string; skeleton?: ReactNode; children: ReactNode;
@@ -40,7 +26,7 @@ export function SettingsCard({ title, description, icon, badges, dirty, dirtyLab
       : justSaved
         ? <Badge size="sm" tone="success"><Check className="h-3 w-3" />{t('settings.ux.justSaved')}</Badge>
         : savedAt
-          ? <Badge size="sm" tone="success"><Check className="h-3 w-3" />{t('settings.ux.savedAt', { time: formatShortClock(savedAt) })}</Badge>
+          ? <Badge size="sm" tone="success"><Check className="h-3 w-3" />{t('settings.ux.savedAt', { time: formatClockHM(savedAt) })}</Badge>
           : instant
             ? <Badge size="sm" tone="neutral">{t('settings.ux.instantSave')}</Badge>
             : null;
@@ -131,49 +117,6 @@ export function SettingsChangeBar({ dirty, changes, hasError, statusText, action
   );
 }
 
-export function DisclosurePanel({
-  title, summary, icon, badge, headerAction, defaultOpen = false, open: controlledOpen, onOpenChange, className, bodyClassName, children,
-}: {
-  title: ReactNode; summary?: ReactNode; icon?: ReactNode; badge?: ReactNode; headerAction?: ReactNode;
-  defaultOpen?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
-  className?: string; bodyClassName?: string; children: ReactNode;
-}) {
-  const [innerOpen, setInnerOpen] = useState(defaultOpen);
-  const open = controlledOpen ?? innerOpen;
-  const toggle = () => {
-    const next = !open;
-    if (controlledOpen === undefined) setInnerOpen(next);
-    onOpenChange?.(next);
-  };
-  const panelId = useId();
-
-  return (
-    <div className={cn('overflow-hidden rounded-xl border border-border bg-surface-muted/20', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={toggle}
-          className="group flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 rounded-md"
-        >
-          {icon && <span className="shrink-0 text-ink-muted group-hover:text-brand transition-colors" aria-hidden>{icon}</span>}
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-ink">{title}</span>
-              {badge}
-            </span>
-            {summary && <span className="mt-0.5 block text-[11px] text-ink-muted">{summary}</span>}
-          </span>
-          <ChevronDown className={cn('h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-180')} aria-hidden />
-        </button>
-        {headerAction && <div className="shrink-0">{headerAction}</div>}
-      </div>
-      {open && <div id={panelId} className={cn('border-t border-border/70 bg-surface/65 p-3.5', bodyClassName)}>{children}</div>}
-    </div>
-  );
-}
-
 const DOT_TONES: Record<BadgeTone, string> = {
   neutral: 'bg-ink-muted/50',
   brand: 'bg-brand',
@@ -230,14 +173,6 @@ export function CopyButton({ copied, label, variant = 'secondary', size = 'xs', 
   return (
     <Button size={size} variant={variant} onClick={onClick}>
       {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}{label}
-    </Button>
-  );
-}
-
-export function DeleteIconButton({ title, loading, disabled, onClick }: { title: string; loading?: boolean; disabled?: boolean; onClick: () => void }) {
-  return (
-    <Button size="iconSm" variant="ghost" title={title} aria-label={title} loading={loading} disabled={disabled} onClick={onClick}>
-      <Trash2 className="h-3.5 w-3.5 text-danger" />
     </Button>
   );
 }

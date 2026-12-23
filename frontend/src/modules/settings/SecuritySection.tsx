@@ -4,14 +4,18 @@ import { Activity, Plus, ShieldBan, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import { addAccessGuardBan, getAccessGuard, removeAccessGuardBan, unbanAccessGuard, updateAccessGuard, type AccessGuardConfig, type GuardRule } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, CardContent, EmptyState, Field, NumberInput, Skeleton, Switch } from '@/design-system';
+import { Badge, Button, CardContent, DisclosurePanel, EmptyState, Field, LoadErrorAlert, NumberInput, Skeleton, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { useConfirmAction, useFormSaveShortcut, useSavedFeedback, useSettingsMutation, useSettingsUnsavedGuard, useSyncedDraft } from './settingsHooks';
-import { DisclosurePanel, LoadErrorAlert, MetricTile, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
+import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
+import { MetricTile, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 type RuleKey = 'formTarget' | 'formIp' | 'c2Ip' | 'c2Payload' | 'anon';
 const DEFAULT_FORM_TARGET: GuardRule = { enabled: true, max: 10, window_sec: 600, block_sec: 3600 };
@@ -86,21 +90,21 @@ export function SecuritySection() {
   const [banHours, setBanHours] = useState(24);
   const banErrs = useFieldErrors<'ip' | 'hours' | 'note'>();
 
-  useSettingsUnsavedGuard(guardDirty);
+  useUnsavedTabGuard(guardDirty);
 
   const guardKey = [queryKeys.settings.accessGuard];
-  const saveGuardMutation = useSettingsMutation({
+  const saveGuardMutation = useAppMutation({
     mutationFn: () => updateAccessGuard(guardCfg!), invalidate: guardKey, successToast: t('settings.sec.guardSavedToast'),
     onSuccess: saved => { syncFrom(saved); savedFeedback.markSaved(); },
   });
-  useFormSaveShortcut(Boolean(guardDirty && guardCfg && !saveGuardMutation.isPending), () => saveGuardMutation.mutate());
+  useSaveShortcut(Boolean(guardDirty && guardCfg && !saveGuardMutation.isPending), () => saveGuardMutation.mutate(), { ignoreInDialog: true });
 
-  const addBanMutation = useSettingsMutation({
+  const addBanMutation = useAppMutation({
     mutationFn: () => addAccessGuardBan(banIp.trim(), banNote.trim(), Number(banHours) || 24),
     invalidate: guardKey, fieldErrors: banErrs, successToast: t('settings.sec.banAddedToast'), onSuccess: () => { setBanIp(''); setBanNote(''); },
   });
-  const removeBanMutation = useSettingsMutation({ mutationFn: (ip: string) => removeAccessGuardBan(ip), invalidate: guardKey, successToast: t('settings.sec.banRemovedToast') });
-  const unbanEventMutation = useSettingsMutation({ mutationFn: (ev: { rule: string; key: string }) => unbanAccessGuard(ev.rule, ev.key), invalidate: guardKey, successToast: t('settings.sec.unbannedToast') });
+  const removeBanMutation = useAppMutation({ mutationFn: (ip: string) => removeAccessGuardBan(ip), invalidate: guardKey, successToast: t('settings.sec.banRemovedToast') });
+  const unbanEventMutation = useAppMutation({ mutationFn: (ev: { rule: string; key: string }) => unbanAccessGuard(ev.rule, ev.key), invalidate: guardKey, successToast: t('settings.sec.unbannedToast') });
 
   const updateRule = (target: RuleKey, patch: Partial<GuardRule>) => {
     setGuardCfg(c => {

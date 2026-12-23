@@ -21,14 +21,10 @@ func instantMS(t doctime.Instant) int64 {
 func scanMCPToken(rows rowScanner) (MCPToken, error) {
 	var t MCPToken
 	var readOnly int
-	var createdMS, lastUsedMS, revokedMS int64
-	if err := rows.Scan(&t.ID, &t.Name, &t.TokenHash, &readOnly, &createdMS, &lastUsedMS, &revokedMS); err != nil {
+	if err := rows.Scan(&t.ID, &t.Name, &t.TokenHash, &readOnly, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
 		return MCPToken{}, err
 	}
 	t.ReadOnly = readOnly != 0
-	t.CreatedAt, _ = doctime.FromMillis(createdMS)
-	t.LastUsedAt, _ = doctime.FromMillis(lastUsedMS)
-	t.RevokedAt, _ = doctime.FromMillis(revokedMS)
 	return t, nil
 }
 func (s *Store) ListMCPTokens(ctx context.Context) ([]MCPToken, error) {

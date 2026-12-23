@@ -45,3 +45,15 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     </button>
   );
 });
+
+export interface IconButtonProps extends Omit<ButtonProps, 'size' | 'aria-label'> {
+  label: string;
+  size?: 'iconSm' | 'icon';
+}
+
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { label, title, variant = 'ghost', size = 'iconSm', ...props },
+  ref,
+) {
+  return <Button ref={ref} variant={variant} size={size} title={title ?? label} aria-label={label} {...props} />;
+});

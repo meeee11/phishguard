@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Flame, Gauge, KeyRound, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,8 +8,9 @@ import { getSmtpAccount } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Field, Input, Modal, ModalClose, NumberInput, Segmented, Select, Skeleton, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast, useCopyFeedback } from '@/lib/clipboard';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { CustomHeadersEditor } from './CustomHeadersEditor';
 import { ToggleSectionCard } from './smtpUi';
 import { accountFormSig, domainFromEmail, initAccountForm, parsePort, submitAccountForm, type AccountForm, type AcctErrKey } from './smtpUtils';
@@ -26,8 +27,7 @@ export function SmtpAccountModal({
   const acctErrs = useFieldErrors<AcctErrKey>();
   const [form, setForm] = useState<AccountForm>(() => initAccountForm(null, null));
   const [initialSig, setInitialSig] = useState('');
-  const [copiedField, setCopiedField] = useState<'host' | 'txt' | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
+  const { copiedKey: copiedField, setCopiedKey: setCopiedField, copy } = useCopyFeedback();
 
   const detailQuery = useQuery({
     queryKey: queryKeys.smtp.account(editingAccount?.id),
@@ -35,12 +35,10 @@ export function SmtpAccountModal({
     enabled: open && Boolean(editingAccount?.id),
   });
 
-  useEffect(() => () => { if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current); }, []);
   useEffect(() => {
     if (!open) return;
     const next = initAccountForm(editingAccount, cloneSource);
     setForm(next); setInitialSig(accountFormSig(next)); setCopiedField(null);
-    if (copyTimerRef.current !== null) { window.clearTimeout(copyTimerRef.current); copyTimerRef.current = null; }
     acctErrs.clearAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingAccount, cloneSource]);
@@ -61,15 +59,6 @@ export function SmtpAccountModal({
     patch({ tlsMode, portInput });
   };
 
-  const handleCopy = async (text: string, field: 'host' | 'txt') => {
-    if (!text) return;
-    if (!(await copyToClipboard(text))) { toast.error(t('common.copyFailed')); return; }
-    toast.success(t('common.copied'));
-    setCopiedField(field);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedField(c => (c === field ? null : c)), 1800);
-  };
-
   const saveMutation = useMutation({
     mutationFn: () => submitAccountForm(editingAccount, form),
     onSuccess: saved => {
@@ -78,7 +67,7 @@ export function SmtpAccountModal({
         const record = saved.dkim_dns_record;
         toast.success(t('smtp.dkim.savedWithDnsToast'), {
           duration: 10_000,
-          action: { label: t('smtp.dkim.copyTxtShort'), onClick: () => { void copyToClipboard(record).then(ok => (ok ? toast.success(t('common.copied')) : toast.error(t('common.copyFailed')))); } },
+          action: { label: t('smtp.dkim.copyTxtShort'), onClick: () => { void copyWithToast(record, t('common.copied'), t('common.copyFailed')); } },
         });
       } else toast.success(t('common.saved'));
       onOpenChange(false);
@@ -107,25 +96,14 @@ export function SmtpAccountModal({
   );
 
   const copyBtn = (kind: 'host' | 'txt', text: string, label: string, variant: 'secondary' | 'ghost') => (
-    <Button type="button" size="xs" variant={variant} onClick={() => { void handleCopy(text, kind); }}>
+    <Button type="button" size="xs" variant={variant} onClick={() => { if (text) void copy(text, t('common.copied'), kind); }}>
       {copiedField === kind ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}{label}
     </Button>
   );
 
   const isDirty = open && initialSig !== '' && accountFormSig(form) !== initialSig;
   const canSave = Boolean(form.name.trim() && form.fromAddr.trim());
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (canSave && !saveMutation.isPending) saveMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, canSave, saveMutation]);
+  useSaveShortcut(Boolean(open && canSave && !saveMutation.isPending), () => saveMutation.mutate());
 
   return (
     <Modal

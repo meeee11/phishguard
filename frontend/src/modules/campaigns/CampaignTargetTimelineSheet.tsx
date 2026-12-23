@@ -7,12 +7,11 @@ import { getScenario } from '@/api/content';
 import type { TargetStats } from '@/api/generated';
 import { getUaFilters } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, Pagination, Sheet, Skeleton, Switch, useConfirm, type BadgeTone } from '@/design-system';
+import { Badge, Button, EmptyState, LoadErrorAlert, Pagination, Sheet, Skeleton, Switch, useConfirm, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue, parseRedactedPasswordLen } from './sensitiveFields';
 import { runDownload } from './campaignHelpers';
-import { LoadErrorAlert } from './campaignUi';
 
 const EVENT_LABELS: Record<string, [string, string, BadgeTone]> = {
   email_queued: ['邮件入队', 'Email Queued', 'neutral'], email_sent: ['邮件发送', 'Email Sent', 'success'],
@@ -78,7 +77,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
   });
   const flowJourneyQuery = useQuery({
     queryKey: queryKeys.campaigns.targetFlowJourney(campaignId, target?.target_id),
-    queryFn: () => ignore404(() => getFlowJourneyByTarget(campaignId, target!.target_id), []),
+    queryFn: () => ignore404(() => getFlowJourneyByTarget(target!.target_id), null),
     enabled: Boolean(campaignId && target), retry: false,
   });
   const scenarioId = flowStatusQuery.data?.scenario_id ?? '';
@@ -91,7 +90,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
   const resolvePageName = (pageId?: string) => (pageId ? (pageLabelMap.get(pageId) ?? pageId) : '—');
   const events = targetEventsQuery.data?.data ?? [];
   const flow = flowStatusQuery.data;
-  const journey = flowJourneyQuery.data ?? [];
+  const journey = flowJourneyQuery.data?.data ?? [];
   const publicFlowVars = useMemo(
     () => Object.entries(flow?.variables ?? {}).filter(([k]) => !isInternalSessionVarKey(k)),
     [flow?.variables],

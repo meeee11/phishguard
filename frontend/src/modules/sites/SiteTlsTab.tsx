@@ -1,15 +1,15 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Shield, Upload } from 'lucide-react';
+import { Shield, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SiteService } from '@/api/generated';
 import { deleteSiteCertificate, getSiteCertificates, uploadSiteCertificate } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, DataSurface, DataTable, EmptyState, Field, Input, Modal, ModalClose, Textarea, useConfirm } from '@/design-system';
+import { Alert, Badge, Button, DataSurface, DataTable, EmptyState, Field, IconButton, Input, Modal, ModalClose, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { useConfirmDelete } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { confirmAndDelete, toastErr } from './siteShared';
-import { DeleteIconBtn } from './siteUi';
+import { toastErr } from './siteShared';
 
 const CERT_SOURCE_KEY: Record<string, TranslationKey> = {
   uploaded: 'sites.detail.certSourceUploaded', 'self-signed': 'sites.detail.certSourceSelfSigned',
@@ -39,7 +39,7 @@ export function SiteTlsTab({ site }: { site: SiteService }) {
   const isRunning = site.status === 'running';
   const { t } = useT();
   const qc = useQueryClient();
-  const { confirm } = useConfirm();
+  const confirmDelete = useConfirmDelete();
   const certErrs = useFieldErrors<'hostname' | 'certificate' | 'private_key'>();
 
   const [certModalOpen, setCertModalOpen] = useState(false);
@@ -108,10 +108,15 @@ export function SiteTlsTab({ site }: { site: SiteService }) {
               id: 'actions', header: t('common.actions'), enableSorting: false,
               cell: ({ row: { original: c } }) => c.source === 'uploaded' ? (
                 <div className="flex justify-end">
-                  <DeleteIconBtn danger onClick={() => {
-                    const targetHost = c.hostname || (isPortHttps ? 'port' : '');
-                    void confirmAndDelete({ confirm, qc, t, title: t('sites.detail.deleteCertTitle'), description: t('sites.detail.deleteCertConfirm', { host: hostLabel(targetHost) }), queryKey: queryKeys.sites.certs(siteId), run: () => deleteSiteCertificate(siteId, targetHost) });
-                  }} />
+                  <IconButton
+                    label={t('common.delete')}
+                    onClick={() => {
+                      const targetHost = c.hostname || (isPortHttps ? 'port' : '');
+                      void confirmDelete({ title: t('sites.detail.deleteCertTitle'), description: t('sites.detail.deleteCertConfirm', { host: hostLabel(targetHost) }), invalidate: [queryKeys.sites.certs(siteId)], run: () => deleteSiteCertificate(siteId, targetHost) });
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  </IconButton>
                 </div>
               ) : <span className="text-xs text-ink-muted">—</span>,
             },

@@ -104,13 +104,6 @@ func (c *ArchiveCell) UnmarshalJSON(raw []byte) error {
 	return fmt.Errorf("archive cell: unknown tag %q", tag)
 }
 
-type TableDump struct {
-	Columns []string        `json:"columns"`
-	Rows    [][]ArchiveCell `json:"rows"`
-}
-
-func (d TableDump) Empty() bool { return len(d.Rows) == 0 }
-
 type ArchiveRowIter func() (row []ArchiveCell, ok bool, err error)
 
 type CampaignArchiveStore interface {
@@ -119,7 +112,6 @@ type CampaignArchiveStore interface {
 	FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []string) ([]string, error)
 	StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next ArchiveRowIter) error) error
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
-	RestoreCampaignData(ctx context.Context, id string, tables map[string]TableDump) error
 	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next ArchiveRowIter) error) error) error
 	Vacuum(ctx context.Context) error
 }

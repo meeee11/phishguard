@@ -1,38 +1,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, Monitor, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
+import { Monitor, Redo2, Smartphone, Tablet, Undo2 } from 'lucide-react';
 import { SCENARIO_SUBMIT_POLICIES, type ScenarioPage } from '@/api/generated';
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, ModalClose, Segmented, Select, Switch, Tooltip } from '@/design-system';
+import { Alert, Badge, Button, Field, Input, Segmented, Select, Switch, Tooltip } from '@/design-system';
 import { useT } from '@/i18n';
-import { cn } from '@/lib/cn';
 import { PAGE_TYPE_KEY, SUBMIT_POLICY_KEY, labelOf, parseJsonObj, posInt, selectOpts } from './scenarioFlowUtils';
-
-export function ModalFooter(p: {
-  onCancel?: () => void; onConfirm?: () => void; confirmLabel?: string; confirmIcon?: ReactNode;
-  confirmDisabled?: boolean; confirmLoading?: boolean; closeOnly?: boolean;
-}) {
-  const { t } = useT();
-  if (p.closeOnly) return <ModalClose asChild><Button variant="primary" size="sm">{t('common.close')}</Button></ModalClose>;
-  return (
-    <>
-      <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
-      <Button variant="primary" size="sm" disabled={p.confirmDisabled} loading={p.confirmLoading} onClick={p.onConfirm}>
-        {p.confirmIcon}{p.confirmLabel ?? t('common.save')}
-      </Button>
-    </>
-  );
-}
-
-export function SectionCard({ title, description, className, contentClassName, children }: {
-  title: string; description: string; className?: string; contentClassName?: string; children: ReactNode;
-}) {
-  return (
-    <Card className={className}>
-      <CardHeader><div><CardTitle>{title}</CardTitle><CardDescription>{description}</CardDescription></div></CardHeader>
-      <CardContent className={contentClassName}>{children}</CardContent>
-    </Card>
-  );
-}
 
 export function UndoRedoButtons({ disabled, canUndo, canRedo, onUndo, onRedo }: {
   disabled?: boolean; canUndo: boolean; canRedo: boolean; onUndo: () => void; onRedo: () => void;
@@ -178,25 +150,5 @@ export function BoundRunningAlert({ sites, extraNames = [], action }: { sites: R
         {extraNames.map(n => <span key={n} className="font-medium text-ink">{n}</span>)}
       </div>
     </Alert>
-  );
-}
-
-export function CollapsibleSection({ open, onToggle, icon, title, badge, hint, children }: {
-  open: boolean; onToggle: () => void; icon: ReactNode; title: string; badge?: ReactNode; hint: string; children: ReactNode;
-}) {
-  return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface-muted/20">
-      <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover/50">
-        <div className="flex min-w-0 items-center gap-2.5">
-          {icon}
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2"><span className="text-xs font-semibold text-ink">{title}</span>{badge}</div>
-            <p className="mt-0.5 text-[11px] text-ink-muted">{hint}</p>
-          </div>
-        </div>
-        <ChevronDown className={cn('h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150', open && 'rotate-180')} aria-hidden />
-      </button>
-      {open && <div className="space-y-3.5 border-t border-border bg-surface p-4">{children}</div>}
-    </div>
   );
 }

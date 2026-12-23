@@ -1,4 +1,5 @@
 import type { SiteCallbackCaptureRule } from '@/api/infra';
+import { splitTokenList } from '@/lib/format';
 
 export interface RuleDraft {
   path: string;
@@ -29,7 +30,7 @@ export function ruleToDraft(r: SiteCallbackCaptureRule): RuleDraft {
 }
 
 export function draftToRule(d: RuleDraft): SiteCallbackCaptureRule {
-  const hdrs = d.capture_headers.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+  const hdrs = splitTokenList(d.capture_headers);
   const maxBody = Math.min(16384, Math.max(0, parseInt(d.max_body_bytes, 10) || 4096));
   const status = parseInt(d.response_status, 10) || 0;
   return {

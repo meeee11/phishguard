@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -92,35 +91,10 @@ type countingWriter struct {
 	n int64
 }
 
-type archiveOpLockEntry struct {
-	mu   sync.Mutex
-	refs int
-}
-
-var (
-	archiveOpMu    sync.Mutex
-	archiveOpLocks = map[string]*archiveOpLockEntry{}
-)
+var archiveOpLocks util.KeyedLock
 
 func lockCampaignArchiveOp(id string) func() {
-	archiveOpMu.Lock()
-	entry := archiveOpLocks[id]
-	if entry == nil {
-		entry = &archiveOpLockEntry{}
-		archiveOpLocks[id] = entry
-	}
-	entry.refs++
-	archiveOpMu.Unlock()
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		archiveOpMu.Lock()
-		entry.refs--
-		if entry.refs <= 0 && archiveOpLocks[id] == entry {
-			delete(archiveOpLocks, id)
-		}
-		archiveOpMu.Unlock()
-	}
+	return archiveOpLocks.Lock(id)
 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
@@ -138,10 +112,9 @@ type archiveManifest struct {
 	Counts         map[string]int             `json:"counts"`
 	ReportIncluded bool                       `json:"report_included"`
 	ReportError    string                     `json:"report_error,omitempty"`
-	Files          []archiveManifestFile      `json:"files"`
-	TableOrder     []string                   `json:"table_order,omitempty"`
-	TableFiles     map[string]string          `json:"table_files,omitempty"`
-	Tables         map[string]store.TableDump `json:"tables,omitempty"`
+	Files          []archiveManifestFile `json:"files"`
+	TableOrder     []string              `json:"table_order,omitempty"`
+	TableFiles     map[string]string     `json:"table_files,omitempty"`
 }
 
 type archiveTableHeader struct {
@@ -211,12 +184,7 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 	if err != nil {
 		return ArchiveInfo{}, fmt.Errorf("list targets for archive: %w", err)
 	}
-	var canaryHashes []string
-	if lister, ok := s.store.(interface {
-		ListCanarySessionHashes(context.Context, string) ([]string, error)
-	}); ok {
-		canaryHashes, _ = lister.ListCanarySessionHashes(ctx, id)
-	}
+	canaryHashes, _ := s.store.ListCanarySessionHashes(ctx, id)
 
 	var (
 		size       int64
@@ -225,13 +193,7 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 	)
 	for attempt := 1; ; attempt++ {
 		var expected map[string]int
-		runSnapshot := func(fn func(context.Context) error) error {
-			if rtx, ok := s.archiveRepo.(store.ReadTxRunner); ok {
-				return rtx.RunInReadTx(ctx, fn)
-			}
-			return fn(ctx)
-		}
-		err := runSnapshot(func(rctx context.Context) error {
+		err := s.archiveRepo.RunInReadTx(ctx, func(rctx context.Context) error {
 			var serr error
 			if payloadIDs, serr = s.archiveRepo.CampaignEvidencePayloadIDs(rctx, id); serr != nil {
 				return serr
@@ -573,7 +535,7 @@ func readArchiveManifest(reader *zip.Reader, campaignID string) (archiveManifest
 		if decErr != nil {
 			return archiveManifest{}, fmt.Errorf("parse manifest: %w", decErr)
 		}
-		if m.FormatVersion != 1 && m.FormatVersion != archiveFormatVersion {
+		if m.FormatVersion != archiveFormatVersion {
 			return archiveManifest{}, fmt.Errorf("unsupported archive format %d", m.FormatVersion)
 		}
 		if m.CampaignID != campaignID {
@@ -668,31 +630,19 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 		_ = rc.Close()
 		return store.Campaign{}, apperr.NewInternal("restore evidence", err)
 	}
-	var restoreErr error
-	if manifest.FormatVersion >= 2 {
-		if len(manifest.TableFiles) == 0 {
+	if len(manifest.TableFiles) == 0 {
+		_ = rc.Close()
+		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+		return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
+	}
+	for _, tbl := range canonicalArchiveTableOrder {
+		if manifest.Counts[tbl] > 0 && strings.TrimSpace(manifest.TableFiles[tbl]) == "" {
 			_ = rc.Close()
 			cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
 			return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
 		}
-		for _, tbl := range canonicalArchiveTableOrder {
-			if manifest.Counts[tbl] > 0 && strings.TrimSpace(manifest.TableFiles[tbl]) == "" {
-				_ = rc.Close()
-				cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
-				return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
-			}
-		}
-		restoreErr = s.restoreArchiveTablesV2(ctx, id, &rc.Reader, manifest)
-	} else {
-		for _, tbl := range canonicalArchiveTableOrder {
-			if manifest.Counts[tbl] > 0 && manifest.Tables[tbl].Empty() {
-				_ = rc.Close()
-				cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
-				return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
-			}
-		}
-		restoreErr = s.archiveRepo.RestoreCampaignData(ctx, id, manifest.Tables)
 	}
+	restoreErr := s.restoreArchiveTablesV2(ctx, id, &rc.Reader, manifest)
 	closeErr := rc.Close()
 	if restoreErr != nil {
 		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
@@ -761,7 +711,7 @@ func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPa
 }
 
 var canonicalArchiveTableOrder = []string{
-	"campaign_targets", "campaign_tracking_tokens", "campaign_events", "campaign_events_archive",
+	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
 	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_audits", "beacon_victims", "drop_events",
 	"site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 }
@@ -847,32 +797,16 @@ func allowedEvidencePayloads(reader *zip.Reader, manifest archiveManifest, campa
 		}
 		return nil
 	}
-	if manifest.FormatVersion >= 2 && len(manifest.TableFiles) > 0 {
-		entryPath, ok := manifest.TableFiles["build_audits"]
-		if !ok || entryPath == "" {
-			return allowed, nil
-		}
-		cols, next, closeFn, err := openNDJSONTableStream(reader, manifest, entryPath)
-		if err != nil {
-			return nil, err
-		}
-		err = collect(cols, next)
-		return allowed, firstErr(err, closeFn())
-	}
-	dump, ok := manifest.Tables["build_audits"]
-	if !ok || dump.Empty() {
+	entryPath, ok := manifest.TableFiles["build_audits"]
+	if !ok || entryPath == "" {
 		return allowed, nil
 	}
-	idx := 0
-	err := collect(dump.Columns, func() ([]store.ArchiveCell, bool, error) {
-		if idx >= len(dump.Rows) {
-			return nil, false, nil
-		}
-		r := dump.Rows[idx]
-		idx++
-		return r, true, nil
-	})
-	return allowed, err
+	cols, next, closeFn, err := openNDJSONTableStream(reader, manifest, entryPath)
+	if err != nil {
+		return nil, err
+	}
+	err = collect(cols, next)
+	return allowed, firstErr(err, closeFn())
 }
 
 func fileSHA256Hex(filePath string) (string, error) {

@@ -10,11 +10,12 @@ import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { runBatchAction } from '@/lib/batch';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatPercent } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useTableState } from '@/lib/useTableState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { CampaignAddTargetsModal } from './CampaignAddTargetsModal';
-import { useCampaignAction, useCampaignTableState } from './campaignHelpers';
 import { TargetCell } from './campaignUi';
 import { sendStatusKey, sendStatusTone } from './statusMeta';
 
@@ -33,7 +34,7 @@ export function CampaignTargetsTab({
   const canInspectTarget = Boolean(onInspectTarget) && !isArchived;
 
   const [status, setStatus] = useUrlSearchParam('ts');
-  const tbl = useCampaignTableState('campaign-targets', 20, status);
+  const tbl = useTableState('campaign-targets', 20, { resetKey: status });
   const [batchResending, setBatchResending] = useState(false);
   const [addTargetsOpen, setAddTargetsOpen] = useState(false);
 
@@ -45,10 +46,12 @@ export function CampaignTargetsTab({
   });
 
   const inv = [queryKeys.campaigns.detail(campaignId)] as const;
-  const resendMutation = useCampaignAction((targetId: string) => resendTargetEmail(campaignId, targetId), { toastMsg: t('campaign.detail.resentToast'), invalidate: inv });
-  const removeTargetMutation = useCampaignAction((targetId: string) => removeCampaignTarget(campaignId, targetId), { toastMsg: t('common.deleted'), invalidate: inv });
-  const batchRemoveMutation = useCampaignAction((ids: string[]) => batchRemoveCampaignTargets(campaignId, ids), {
-    toastMsg: res => t('campaign.detail.removedTargetsToast', { count: res.removed }), invalidate: inv, onSuccess: () => tbl.setSelectedIds([]),
+  const resendMutation = useAppMutation({ mutationFn: (targetId: string) => resendTargetEmail(campaignId, targetId), successToast: t('campaign.detail.resentToast'), errorFallback: t('common.opFailed'), invalidate: inv });
+  const removeTargetMutation = useAppMutation({ mutationFn: (targetId: string) => removeCampaignTarget(campaignId, targetId), successToast: t('common.deleted'), errorFallback: t('common.opFailed'), invalidate: inv });
+  const batchRemoveMutation = useAppMutation({
+    mutationFn: (ids: string[]) => batchRemoveCampaignTargets(campaignId, ids),
+    successToast: res => t('campaign.detail.removedTargetsToast', { count: res.removed }), errorFallback: t('common.opFailed'),
+    invalidate: inv, onSuccess: () => tbl.setSelectedIds([]),
   });
 
   const { mutate: resendMutate } = resendMutation;
@@ -57,13 +60,10 @@ export function CampaignTargetsTab({
   const pendingRemoveTargetId = removeTargetMutation.isPending ? removeTargetMutation.variables : undefined;
 
   const handleExportSelected = () => {
-    const idSet = new Set(tbl.selectedIds);
-    const picked = (targetsQuery.data?.data ?? []).filter(r => idSet.has(r.id));
-    if (!picked.length) return;
-    downloadCsv(
-      `campaign_${campaignId}_targets_selected.csv`,
+    exportSelectedCsv(
+      tbl.selectedIds, targetsQuery.data?.data ?? [], r => r.id, `campaign_${campaignId}_targets_selected.csv`,
       [t('campaign.detail.targets.col.email'), t('audience.people.nameLabel'), t('audience.people.col.org'), t('campaign.detail.targets.col.sendStatus'), t('campaign.detail.targets.col.error')],
-      picked.map(r => [r.email, r.display_name || '', r.org_path_snapshot || '', t(sendStatusKey(r.send_status)), r.send_error || '']),
+      r => [r.email, r.display_name || '', r.org_path_snapshot || '', t(sendStatusKey(r.send_status)), r.send_error || ''],
     );
   };
 
@@ -156,7 +156,7 @@ export function CampaignTargetsTab({
         toolbar={
           <>
             <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto">
-              <SearchInput value={tbl.search} onChange={tbl.onSearchChange} placeholder={t('campaign.detail.targets.searchPlaceholder')} className="w-full sm:w-56" />
+              <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.targets.searchPlaceholder')} className="w-full sm:w-56" />
               <Segmented<string>
                 size="sm" value={status} onChange={v => { setStatus(v); tbl.setPage(1); }}
                 options={[

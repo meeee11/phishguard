@@ -20,12 +20,12 @@ const (
 
 var (
 	campaignArchiveTables = []string{
-		"campaign_targets", "campaign_tracking_tokens", "campaign_events", "campaign_events_archive",
+		"campaign_targets", "campaign_tracking_tokens", "campaign_events",
 		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_audits", "beacon_victims", "drop_events",
 		"site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 	}
 	campaignPruneTables = []string{
-		"campaign_events", "campaign_events_archive", "campaign_send_logs", "campaign_send_jobs",
+		"campaign_events", "campaign_send_logs", "campaign_send_jobs",
 		"flow_sessions", "build_audits", "beacon_victims", "drop_events", "campaign_tracking_tokens",
 		"site_callback_captures", "campaign_canary_events", "campaign_canary_tokens", "campaign_canary_targets",
 	}
@@ -48,10 +48,7 @@ func (s *Store) GetCampaignArchive(ctx context.Context, id string) (store.Campai
 	a, err := getOne(ctx, s.reader(ctx), `SELECT archived_at, archive_file, archive_size, archive_summary FROM campaigns WHERE id = ?`, []any{id},
 		func(r rowScanner) (store.CampaignArchive, error) {
 			var a store.CampaignArchive
-			var archivedMS int64
-			err := r.Scan(&archivedMS, &a.File, &a.Size, &a.Summary)
-			a.ArchivedAt, _ = doctime.FromMillis(archivedMS)
-			return a, err
+			return a, r.Scan(&a.ArchivedAt, &a.File, &a.Size, &a.Summary)
 		})
 	return a, wrapErr("get campaign archive", err)
 }
@@ -106,30 +103,6 @@ func archiveTableFilter(table string) string {
 	return `campaign_id = ?`
 }
 
-func (s *Store) dumpCampaignTables(ctx context.Context, id string) (map[string]store.TableDump, error) {
-	out := make(map[string]store.TableDump, len(campaignArchiveTables))
-	err := s.RunInReadTx(ctx, func(rctx context.Context) error {
-		exec := s.reader(rctx)
-		for _, table := range campaignArchiveTables {
-			rows, err := exec.QueryContext(rctx, `SELECT * FROM `+table+` WHERE `+archiveTableFilter(table)+` ORDER BY rowid`, id)
-			if err != nil {
-				return fmt.Errorf("dump %s: %w", table, err)
-			}
-			dump, err := scanTableDump(rows)
-			rows.Close()
-			if err != nil {
-				return fmt.Errorf("dump %s: %w", table, err)
-			}
-			out[table] = dump
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (s *Store) StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next store.ArchiveRowIter) error) error {
 	return s.RunInReadTx(ctx, func(rctx context.Context) error {
 		exec := s.reader(rctx)
@@ -172,29 +145,6 @@ func (s *Store) StreamCampaignTables(ctx context.Context, id string, fn func(tab
 		}
 		return nil
 	})
-}
-
-func scanTableDump(rows *sql.Rows) (store.TableDump, error) {
-	columns, err := rows.Columns()
-	if err != nil {
-		return store.TableDump{}, err
-	}
-	dump := store.TableDump{Columns: columns, Rows: [][]store.ArchiveCell{}}
-	for rows.Next() {
-		values, targets := make([]any, len(columns)), make([]any, len(columns))
-		for i := range values {
-			targets[i] = &values[i]
-		}
-		if err := rows.Scan(targets...); err != nil {
-			return store.TableDump{}, err
-		}
-		cells := make([]store.ArchiveCell, len(values))
-		for i, v := range values {
-			cells[i] = archiveCellFromScan(v)
-		}
-		dump.Rows = append(dump.Rows, cells)
-	}
-	return dump, rows.Err()
 }
 
 func archiveCellFromScan(v any) store.ArchiveCell {
@@ -267,28 +217,6 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 	return deleted, nil
 }
 
-func (s *Store) RestoreCampaignData(ctx context.Context, id string, tables map[string]store.TableDump) error {
-	return s.RestoreCampaignDataStream(ctx, id, func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error {
-		for _, table := range campaignArchiveTables {
-			if dump, ok := tables[table]; ok && !dump.Empty() {
-				idx := 0
-				next := func() ([]store.ArchiveCell, bool, error) {
-					if idx >= len(dump.Rows) {
-						return nil, false, nil
-					}
-					row := dump.Rows[idx]
-					idx++
-					return row, true, nil
-				}
-				if err := restore(table, dump.Columns, next); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-}
-
 func (s *Store) RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
@@ -312,6 +240,11 @@ func (s *Store) RestoreCampaignDataStream(ctx context.Context, id string, fn fun
 }
 
 func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCampaignID string, columns []string, next store.ArchiveRowIter) error {
+	// Remap retired pre-v17 campaign_events_archive entries from historical ZIP archives
+	// into the unified campaign_events table so old backups remain restorable.
+	if table == "campaign_events_archive" {
+		table = "campaign_events"
+	}
 	if !slices.Contains(campaignArchiveTables, table) {
 		return fmt.Errorf("restore: table %q is not campaign-owned", table)
 	}
@@ -331,10 +264,15 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 	if len(columns) == 0 {
 		return fmt.Errorf("restore %s: manifest has no columns", table)
 	}
-	quoted := make([]string, len(columns))
-	campaignColIdx, targetColIdx, payloadColIdx := -1, -1, -1
+	quoted := make([]string, 0, len(columns))
+	keepIdx := make([]int, 0, len(columns))
+	campaignColIdx, targetColIdx, payloadColIdx, eventTypeColIdx := -1, -1, -1, -1
 	for i, col := range columns {
 		if !allowed[col] {
+			// Ignore dropped legacy columns from pre-v17 archives.
+			if table == "campaign_events" && col == "forward_suspected" {
+				continue
+			}
 			return fmt.Errorf("restore %s: unknown column %q", table, col)
 		}
 		if col == "campaign_id" {
@@ -343,24 +281,28 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if col == "target_id" {
 			targetColIdx = i
 		}
+		if col == "event_type" && table == "campaign_events" {
+			eventTypeColIdx = i
+		}
 		if col == "payload_id" && (table == "build_audits" || table == "beacon_victims") {
 			payloadColIdx = i
 		}
-		quoted[i] = `"` + col + `"`
+		quoted = append(quoted, `"`+col+`"`)
+		keepIdx = append(keepIdx, i)
 	}
 	if campaignColIdx < 0 {
 		return fmt.Errorf("restore %s: manifest missing required campaign_id column", table)
 	}
 	verb := "INSERT INTO "
-	if table == "campaign_targets" {
+	if table == "campaign_targets" || table == "campaign_events" {
 		verb = "INSERT OR IGNORE INTO "
 	}
-	stmt, err := exec.PrepareContext(ctx, verb+table+` (`+strings.Join(quoted, ",")+`) VALUES (`+placeholders(len(columns))+`)`)
+	stmt, err := exec.PrepareContext(ctx, verb+table+` (`+strings.Join(quoted, ",")+`) VALUES (`+placeholders(len(quoted))+`)`)
 	if err != nil {
 		return fmt.Errorf("prepare restore %s: %w", table, err)
 	}
 	defer stmt.Close()
-	args := make([]any, len(columns))
+	args := make([]any, len(keepIdx))
 	for {
 		row, ok, err := next()
 		if err != nil {
@@ -382,8 +324,14 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if table == "flow_sessions" && targetColIdx >= 0 && row[targetColIdx].Kind == 's' && strings.HasPrefix(row[targetColIdx].S, "canary_") {
 			continue
 		}
-		for i, cell := range row {
-			args[i] = cell.Value()
+		if eventTypeColIdx >= 0 && row[eventTypeColIdx].Kind == 's' {
+			switch row[eventTypeColIdx].S {
+			case "email_queued", "link_scanned", "reported_by_user":
+				continue
+			}
+		}
+		for outIdx, srcIdx := range keepIdx {
+			args[outIdx] = row[srcIdx].Value()
 		}
 		if _, err := stmt.ExecContext(ctx, args...); err != nil {
 			return fmt.Errorf("restore %s: %w", table, err)

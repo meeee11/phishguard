@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -75,6 +76,9 @@ func runRotateMasterKey(args []string) int {
 		return failUnchanged("打开数据库失败: %v", err)
 	}
 	defer db.Close()
+	if err := sqlite.Migrate(context.Background(), db); err != nil {
+		return failUnchanged("数据库迁移失败: %v", err)
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return failUnchanged("开启事务失败: %v", err)
@@ -97,15 +101,6 @@ func runRotateMasterKey(args []string) int {
 	}
 	rotated += n
 	fmt.Printf("  %-36s %d 项已重加密\n", "system_settings.webhook_secrets", n)
-
-	n, err = rotateRowsTx(tx, `SELECT key, value_json FROM system_settings WHERE key LIKE ? AND value_json <> ''`,
-		[]any{sqlite.SiteCFTunnelTokenKeyPrefix + "%"}, `UPDATE system_settings SET value_json = ? WHERE key = ?`,
-		oldSvc, newSvc, shared.LabelSiteCFTunnelToken, "site_cf_tunnel", true)
-	if err != nil {
-		return failUnchanged("轮换 system_settings Cloudflare 隧道 Token 失败: %v", err)
-	}
-	rotated += n
-	fmt.Printf("  %-36s %d 项已重加密\n", "system_settings.cf_tunnel_tokens", n)
 
 	newKeyTmp, err := stageMasterKeyFiles(*dataDir, newToken)
 	if err != nil {
@@ -180,24 +175,20 @@ func rotateRowsTx(tx *sql.Tx, selectSQL string, args []any, updateSQL string, ol
 	return len(updates), nil
 }
 
-func rotateOneWebhookSecret(oldSvc, newSvc *shared.SecretService, secretEnc, legacyPlain *string, ctxName string) (bool, error) {
-	var plain string
-	var err error
-	switch {
-	case strings.TrimSpace(*secretEnc) != "":
-		if plain, err = oldSvc.Decrypt(strings.TrimSpace(*secretEnc), shared.LabelNotificationWebhook); err != nil {
-			return false, fmt.Errorf("decrypt %s: %w", ctxName, err)
-		}
-	case strings.TrimSpace(*legacyPlain) != "":
-		plain = strings.TrimSpace(*legacyPlain)
-	default:
+func rotateOneWebhookSecret(oldSvc, newSvc *shared.SecretService, secretEnc *string, ctxName string) (bool, error) {
+	enc := strings.TrimSpace(*secretEnc)
+	if enc == "" {
 		return false, nil
+	}
+	plain, err := oldSvc.Decrypt(enc, shared.LabelNotificationWebhook)
+	if err != nil {
+		return false, fmt.Errorf("decrypt %s: %w", ctxName, err)
 	}
 	reEnc, err := sealAndVerify(newSvc, plain, shared.LabelNotificationWebhook, ctxName)
 	if err != nil {
 		return false, err
 	}
-	*secretEnc, *legacyPlain = reEnc, ""
+	*secretEnc = reEnc
 	return true, nil
 }
 
@@ -229,7 +220,7 @@ func rotateSettingJSON(tx *sql.Tx, key string, dst any, apply func() (int, error
 
 func rotateNotificationWebhooksTx(tx *sql.Tx, oldSvc, newSvc *shared.SecretService) (int, error) {
 	var multi notification.StoredNotificationWebhooks
-	n1, err := rotateSettingJSON(tx, notification.WebhooksSettingKey, &multi, func() (int, error) {
+	return rotateSettingJSON(tx, notification.WebhooksSettingKey, &multi, func() (int, error) {
 		count := 0
 		for _, it := range []struct {
 			name string
@@ -238,7 +229,7 @@ func rotateNotificationWebhooksTx(tx *sql.Tx, oldSvc, newSvc *shared.SecretServi
 			{notification.ChannelFeishu, &multi.Feishu}, {notification.ChannelWeCom, &multi.WeCom},
 			{notification.ChannelDingTalk, &multi.DingTalk}, {notification.ChannelWebhook, &multi.Webhook},
 		} {
-			ok, err := rotateOneWebhookSecret(oldSvc, newSvc, &it.ch.SecretEnc, &it.ch.Secret, "notification_webhooks."+it.name)
+			ok, err := rotateOneWebhookSecret(oldSvc, newSvc, &it.ch.SecretEnc, "notification_webhooks."+it.name)
 			if err != nil {
 				return 0, err
 			}
@@ -248,18 +239,6 @@ func rotateNotificationWebhooksTx(tx *sql.Tx, oldSvc, newSvc *shared.SecretServi
 		}
 		return count, nil
 	})
-	if err != nil {
-		return 0, err
-	}
-	var feishu notification.StoredFeishuSetting
-	n2, err := rotateSettingJSON(tx, notification.FeishuSettingKey, &feishu, func() (int, error) {
-		ok, err := rotateOneWebhookSecret(oldSvc, newSvc, &feishu.SecretEnc, &feishu.Secret, notification.FeishuSettingKey)
-		if err != nil || !ok {
-			return 0, err
-		}
-		return 1, nil
-	})
-	return n1 + n2, err
 }
 
 func stageMasterKeyFiles(dataDir, newToken string) (string, error) {

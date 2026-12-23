@@ -461,22 +461,15 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 	}
 	profile.PrimaryAddress = addr
 
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return PersonRiskProfile{}, fmt.Errorf("person risk check archive: %w", err)
-	}
 	const ptCTE = `WITH pt AS (SELECT t.id, t.campaign_id, t.first_sent_at, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at = 0)`
-	const aggCols = `SELECT pt.campaign_id, pt.campaign_name, pt.campaign_status, MIN(pt.first_sent_at),
+	const q = ptCTE + ` SELECT pt.campaign_id, pt.campaign_name, pt.campaign_status, MIN(pt.first_sent_at),
 		COALESCE(SUM(CASE WHEN e.event_type = 'email_opened' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN e.event_type = 'form_submitted' THEN 1 ELSE 0 END), 0),
 		MAX(e.created_at),
-		MAX(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned', 'form_submitted') THEN e.created_at END)`
-	q := ptCTE + ` ` + aggCols + ` FROM pt LEFT JOIN campaign_events e ON e.target_id = pt.id AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
-	if hasArchive {
-		q = ptCTE + `, pe AS (SELECT target_id, event_type, created_at FROM campaign_events WHERE target_id IN (SELECT id FROM pt) AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT target_id, event_type, created_at FROM campaign_events_archive WHERE target_id IN (SELECT id FROM pt) AND scanner_suspected = 0 AND invalid_token_suspected = 0) ` +
-			aggCols + ` FROM pt LEFT JOIN pe e ON e.target_id = pt.id GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
-	}
+		MAX(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned', 'form_submitted') THEN e.created_at END)
+		FROM pt LEFT JOIN campaign_events e ON e.target_id = pt.id AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
+		GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
 	if err := forEachRow(ctx, s.cached(), q, []any{personID}, func(r rowScanner) error {
 		var rec PersonCampaignRisk
 		var anyAt, compAt doctime.Instant
@@ -512,19 +505,10 @@ func (s *Store) ListPersonFormSubmissions(ctx context.Context, personID string, 
 	if _, err := getOne(ctx, s.cached(), `SELECT 1 FROM persons WHERE id = ?`, []any{personID}, scanInt); err != nil {
 		return nil, 0, wrapErr("person submissions lookup", err)
 	}
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return nil, 0, fmt.Errorf("person submissions check archive: %w", err)
-	}
 	const ptCTE = `WITH pt AS (SELECT t.id, t.address, c.id AS campaign_id, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft')`
 	const subCols = `SELECT e.id, pt.campaign_id, pt.campaign_name, pt.campaign_status, pt.id, COALESCE(pt.address, ''), COALESCE(e.page_id, ''), COALESCE(sp.path, ''), COALESCE(sp.title, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.metadata_json, '{}'), e.created_at`
 	countSQL := ptCTE + ` SELECT COUNT(*) FROM pt JOIN campaign_events e ON e.target_id = pt.id WHERE +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0`
 	dataSQL := ptCTE + ` ` + subCols + ` FROM pt JOIN campaign_events e ON e.target_id = pt.id AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 LEFT JOIN scenario_pages sp ON sp.id = e.page_id ORDER BY e.created_at DESC, e.id DESC`
-	if hasArchive {
-		countSQL = ptCTE + ` SELECT (SELECT COUNT(*) FROM campaign_events e WHERE e.target_id IN (SELECT id FROM pt) AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0) + (SELECT COUNT(*) FROM campaign_events_archive e WHERE e.target_id IN (SELECT id FROM pt) AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0)`
-		dataSQL = ptCTE + `, pe AS (SELECT id, target_id, page_id, ip, user_agent, metadata_json, created_at FROM campaign_events WHERE target_id IN (SELECT id FROM pt) AND +event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0 UNION ALL SELECT id, target_id, page_id, ip, user_agent, metadata_json, created_at FROM campaign_events_archive WHERE target_id IN (SELECT id FROM pt) AND +event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0) ` +
-			subCols + ` FROM pe e JOIN pt ON pt.id = e.target_id LEFT JOIN scenario_pages sp ON sp.id = e.page_id ORDER BY e.created_at DESC, e.id DESC`
-	}
 	out, total, err := listPage(ctx, s.cached(), countSQL, dataSQL, []any{personID}, page, pageSize, func(r rowScanner) (PersonFormSubmission, error) {
 		var item PersonFormSubmission
 		return item, r.Scan(&item.EventID, &item.CampaignID, &item.CampaignName, &item.CampaignStatus,

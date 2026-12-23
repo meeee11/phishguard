@@ -4,7 +4,7 @@ import type { EmailTemplate } from '@/api/generated';
 import { ActionMenu, Badge, Button, Checkbox, Switch } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { formatDateTime } from '@/lib/format';
+import { formatShortDate } from '@/lib/format';
 import { ScaledPreviewCanvas } from './ScaledPreviewCanvas';
 import { renderTemplatePreviewHtml, substituteTemplatePreviewText } from './templatePreviewUtils';
 
@@ -22,14 +22,6 @@ interface TemplateGalleryCardProps {
   onSaveKit: (tpl: EmailTemplate) => void;
   onExportJson: (tpl: EmailTemplate) => void;
   onDelete: (tpl: EmailTemplate) => void;
-}
-
-function shortDate(ts?: number | string | null): string {
-  const full = formatDateTime(ts);
-  if (full.length >= 10 && (full[4] === '/' || full[4] === '-') && (full[7] === '/' || full[7] === '-')) {
-    return `${full.slice(5, 7)}.${full.slice(8, 10)}`;
-  }
-  return full;
 }
 
 const TemplateGalleryCard = memo(function TemplateGalleryCard({
@@ -183,7 +175,7 @@ const TemplateGalleryCard = memo(function TemplateGalleryCard({
                 <Paperclip className="size-3" aria-hidden />{attachCount}
               </span>
             )}
-            <span>{t('templates.updatedShort', { date: shortDate(tpl.updated_at) })}</span>
+            <span>{t('templates.updatedShort', { date: formatShortDate(tpl.updated_at) })}</span>
           </span>
         </div>
       </div>

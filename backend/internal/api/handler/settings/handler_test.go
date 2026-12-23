@@ -84,7 +84,7 @@ func TestSettingsConnectivityAndCoreCRUD(t *testing.T) {
 	if r := doReq(h.HandleMCP, http.MethodPut, "/api/settings/mcp", `{"enabled":true,"groups":["unknown_group"]}`); r.Code != 422 {
 		t.Fatalf("mcp unknown group = %d, want 422", r.Code)
 	}
-	if r := doReq(h.HandleRetention, http.MethodPut, "/api/settings/retention", `{"audit_log_days":1,"visit_log_days":180,"event_archive_days":90,"notification_days":30}`); r.Code != 422 {
+	if r := doReq(h.HandleRetention, http.MethodPut, "/api/settings/retention", `{"audit_log_days":1,"visit_log_days":180,"notification_days":30}`); r.Code != 422 {
 		t.Fatalf("retention range = %d, want 422", r.Code)
 	}
 	if pol := ReadRetentionPolicy(context.Background(), st); pol.AutoCleanup || pol.AuditLogDays != 365 || pol.NotificationDays != 30 {
@@ -129,7 +129,7 @@ func TestSettingsAccessGuardAndVhostPorts(t *testing.T) {
 	h := New(st, nil)
 	h.SetAccessGuard(g)
 	h.SetAdminListenAddr("127.0.0.1:9000")
-	h.SetVhostPorts(runner, st)
+	h.SetVhostPorts(runner)
 	if r := doReq(h.HandleAccessGuardBans, http.MethodPost, "/api/settings/access-guard/bans", `{"ip":"203.0.113.9","note":"abuse","hours":12}`); r.Code != 200 || len(g.ManualBans()) != 1 {
 		t.Fatalf("manual ban = %d bans=%d", r.Code, len(g.ManualBans()))
 	}

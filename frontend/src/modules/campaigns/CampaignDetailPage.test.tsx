@@ -108,7 +108,7 @@ describe('CampaignDetailPage', () => {
     await user.type(screen.getByRole('textbox'), 'alice@example.com\nbob@example.com\nalice@example.com');
     expect(screen.getByText('已识别 2 个去重邮箱')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '取消' }));
-    await user.click(await screen.findByRole('button', { name: '放弃修改' }));
+    await user.click(await screen.findByRole('button', { name: '放弃更改' }));
 
     await user.click(screen.getByRole('button', { name: '报告与导出' }));
     await user.click(await screen.findByRole('menuitem', { name: '预览报告' }));

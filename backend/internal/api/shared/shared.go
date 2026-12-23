@@ -49,11 +49,8 @@ type (
 )
 
 type MCPPolicy struct {
-	Active          bool
-	AllowSending    bool
-	ReadOnly        bool
-	AllowedGroups   []string
-	ExpectedPattern string
+	Active       bool
+	AllowSending bool
 }
 
 func WithActor(ctx context.Context, user store.User) context.Context {
@@ -255,8 +252,6 @@ func RequestIsTLS(r *http.Request) bool {
 // ── Audit & Diff ───────────────────────────────────────────────────────
 
 type auditStore interface {
-	GetActiveSessionByToken(ctx context.Context, token string) (store.Session, error)
-	GetUserByID(ctx context.Context, id string) (store.User, error)
 	WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
 }
 
@@ -293,17 +288,6 @@ func (a *AuditLogger) Write(r *http.Request, action, resourceType, resourceID, m
 
 func (a *AuditLogger) currentUserID(r *http.Request) string {
 	if user, ok := ActorFromContext(r.Context()); ok {
-		return user.ID
-	}
-	cookie, err := r.Cookie("fishtool_session")
-	if err != nil || cookie.Value == "" {
-		return ""
-	}
-	session, err := a.store.GetActiveSessionByToken(r.Context(), cookie.Value)
-	if err != nil {
-		return ""
-	}
-	if user, err := a.store.GetUserByID(r.Context(), session.UserID); err == nil && user.Status == "active" {
 		return user.ID
 	}
 	return ""
@@ -421,8 +405,8 @@ func PageParams(r *http.Request) (page, pageSize int) {
 	return
 }
 
-func BoolParam(r *http.Request, key string, fallback bool) bool {
-	switch strings.TrimSpace(strings.ToLower(r.URL.Query().Get(key))) {
+func ParseBool(raw string, fallback bool) bool {
+	switch strings.TrimSpace(strings.ToLower(raw)) {
 	case "1", "true", "yes", "on":
 		return true
 	case "0", "false", "no", "off":
@@ -430,6 +414,25 @@ func BoolParam(r *http.Request, key string, fallback bool) bool {
 	default:
 		return fallback
 	}
+}
+
+func BoolParam(r *http.Request, key string, fallback bool) bool {
+	return ParseBool(r.URL.Query().Get(key), fallback)
+}
+
+func ReadBoolSetting(ctx context.Context, st store.Store, key, field string, fallback bool) bool {
+	if st == nil {
+		return fallback
+	}
+	raw, ok, err := st.GetSystemSetting(ctx, key)
+	if err != nil || !ok {
+		return fallback
+	}
+	var m map[string]*bool
+	if json.Unmarshal([]byte(raw), &m) == nil && m[field] != nil {
+		return *m[field]
+	}
+	return fallback
 }
 
 type (
@@ -513,12 +516,12 @@ func ForEachPage[T any](fetch func(page int) ([]T, int, error), fn func([]T) err
 	}
 }
 
-// RunInReadSnapshot executes fn inside a read-only database snapshot transaction
-// when the store supports ReadTxRunner, preventing concurrent inserts/deletes
-// from duplicating, skipping, or truncating rows across multi-page exports.
-func RunInReadSnapshot(ctx context.Context, st any, fn func(ctx context.Context) error) error {
-	if rtx, ok := st.(store.ReadTxRunner); ok {
-		return rtx.RunInReadTx(ctx, fn)
+// RunInReadSnapshot executes fn inside a read-only database snapshot transaction,
+// preventing concurrent inserts/deletes from duplicating, skipping, or truncating
+// rows across multi-page exports.
+func RunInReadSnapshot(ctx context.Context, st store.ReadTxRunner, fn func(ctx context.Context) error) error {
+	if st != nil {
+		return st.RunInReadTx(ctx, fn)
 	}
 	return fn(ctx)
 }

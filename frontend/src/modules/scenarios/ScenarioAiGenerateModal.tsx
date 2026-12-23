@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import {
   ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, ShieldCheck, Sparkles, Wand2, Workflow,
 } from 'lucide-react';
@@ -9,13 +9,12 @@ import {
   generateScenarioAi, importScenario, type GeneratedScenarioTransfer, type ScenarioAIGeneratedResponse,
   type ScenarioAiStylePreset,
 } from '@/api/content';
-import { listLlmConfigs } from '@/api/system';
-import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Field, Input, Modal, ModalClose, Segmented, Select, Switch, Textarea,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
 import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { ACTION_KEY, PAGE_TYPE_KEY, TRIGGER_KEY, composeScenarioPreviewHtml, labelOf } from './scenarioFlowUtils';
 import { AiStylePresetPicker } from './AiStylePresetPicker';
@@ -60,11 +59,7 @@ export function ScenarioAiGenerateModal({
     setLanguage(locale.startsWith('en') ? 'en-US' : 'zh-CN');
   }, [open, locale]);
 
-  const llmConfigsQuery = useQuery({
-    queryKey: queryKeys.llmConfigs.picker('scenario-ai'),
-    queryFn: () => listLlmConfigs(1, 50),
-    enabled: open,
-  });
+  const { options: llmConfigOptions } = useLlmConfigOptions(open);
 
   const generateMutation = useMutation({
     mutationFn: () => generateScenarioAi({
@@ -247,7 +242,7 @@ export function ScenarioAiGenerateModal({
             <Switch checked={includeAwareness} onCheckedChange={setIncludeAwareness} label={<span className="text-xs font-medium text-ink">{t('scenarios.aiModal.includeAwareness')}</span>} />
           </div>
 
-          {(llmConfigsQuery.data?.data ?? []).length > 0 && (
+          {llmConfigOptions.length > 0 && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t('llm.overrideConfigDefault')}>
                 <Select
@@ -255,7 +250,7 @@ export function ScenarioAiGenerateModal({
                   onValueChange={setConfigId}
                   allowEmpty
                   emptyLabel={t('llm.overrideConfigDefault')}
-                  options={(llmConfigsQuery.data?.data ?? []).map(cfg => ({ value: cfg.id, label: `${cfg.name} (${cfg.model})` }))}
+                  options={llmConfigOptions}
                 />
               </Field>
               <Field label={t('llm.overrideModelPlaceholder')}>

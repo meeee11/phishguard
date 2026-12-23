@@ -5,12 +5,13 @@ import { toast } from 'sonner';
 import type { GeoIPIntranetZone, GeoIPLocation } from '@/api/generated';
 import { getGeoipStatus, lookupGeoip, removeGeoipDatabase, startGeoipDownload, updateGeoipIntranetZones, uploadGeoipDatabase } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Input, Skeleton, Switch, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, DisclosurePanel, Input, Skeleton, Switch, type BadgeTone } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime } from '@/lib/format';
-import { useConfirmAction, useSettingsMutation } from './settingsHooks';
-import { QueryBody, DisclosurePanel, SettingsCard } from './settingsUi';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
+import { QueryBody, SettingsCard } from './settingsUi';
 
 const SAMPLE_ZONES_ZH: GeoIPIntranetZone[] = [
   { cidr: '10.20.14.0/24', label: '北京总部 · 研发办公网' },
@@ -56,21 +57,21 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
     wasDownloadingRef.current = status.downloading;
   }, [status, t]);
 
-  const downloadMutation = useSettingsMutation({
+  const downloadMutation = useAppMutation({
     mutationFn: () => startGeoipDownload(selectedPreset, includeIpv6),
     onSuccess: next => { qc.setQueryData(queryKeys.settings.geoip, next); wasDownloadingRef.current = true; toast.info(t('settings.sec.geoipDownloadStarted')); },
   });
-  const uploadMutation = useSettingsMutation({
+  const uploadMutation = useAppMutation({
     mutationFn: (file: File) => uploadGeoipDatabase(file),
     onSuccess: res => qc.setQueryData(queryKeys.settings.geoip, res.status),
     successToast: res => t('settings.sec.geoipUploadSuccess', { ver: res.file.ip_version, size: formatBytes(res.file.file_size ?? 0) }),
   });
-  const removeMutation = useSettingsMutation({
+  const removeMutation = useAppMutation({
     mutationFn: () => removeGeoipDatabase('all'),
     onSuccess: next => { qc.setQueryData(queryKeys.settings.geoip, next); setLookupResult(null); },
     successToast: t('settings.sec.geoipRemovedToast'),
   });
-  const saveZonesMutation = useSettingsMutation({
+  const saveZonesMutation = useAppMutation({
     mutationFn: (zones: GeoIPIntranetZone[]) => updateGeoipIntranetZones(zones),
     onSuccess: res => {
       qc.setQueryData(queryKeys.settings.geoip, res.status);
@@ -84,7 +85,7 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
     onDirtyChange?.(effectiveDirty);
     return () => { onDirtyChange?.(false); };
   }, [effectiveDirty, onDirtyChange]);
-  const lookupMutation = useSettingsMutation({ mutationFn: (ip: string) => lookupGeoip(ip), onSuccess: setLookupResult });
+  const lookupMutation = useAppMutation({ mutationFn: (ip: string) => lookupGeoip(ip), onSuccess: setLookupResult });
 
   const activePresetMeta = status?.presets.find(p => p.id === selectedPreset) ?? status?.presets[0];
   const downloadPct = status?.downloading && status.total_bytes && status.total_bytes > 0 ? Math.min(100, Math.round(((status.downloaded_bytes ?? 0) / status.total_bytes) * 100)) : null;

@@ -11,10 +11,10 @@ import type {
   ActionOKResponse, AuditFacetsResponse, AuditLog, BatchResultResponse, CreateLLMConfigRequest,
   CreateMCPTokenRequest, DBVacuumResponse, DeletedCountResponse, DropEvent, EmailBounce,
   FetchLLMModelsRequest, GeoIPDBFileInfo, GeoIPIntranetZone, GeoIPLocation, GeoIPStatus, LLMConfigResponse,
-  LLMModelsResponse, MCPGroupsResponse, MCPTokenCreatedResponse, MCPTokenResponse, MillisTime,
-  Notification, NotificationStats, NotificationWebhooksResponse, PaginatedResponse, RetentionPolicy,
-  RetentionRunResult, TestLLMRequest, UnreadCountResponse, UpdateLLMConfigRequest,
-  UpdateNotificationWebhooksRequest, VhostPortsConfig, WebhookTestRequest,
+  LLMGenerateResponse, LLMModelsResponse, MCPGroupsResponse, MCPRevokeResponse, MCPTokenCreatedResponse,
+  MCPTokenResponse, MillisTime, Notification, NotificationStats, NotificationWebhooksResponse,
+  PaginatedResponse, RetentionPolicy, RetentionRunResult, TestLLMRequest, UnreadCountResponse,
+  UpdateLLMConfigRequest, UpdateNotificationWebhooksRequest, VhostPortsConfig, WebhookTestRequest,
 } from './generated';
 
 export const listNotifications = (page = 1, pageSize = 20, unreadOnly = false, types: string[] = []) =>
@@ -32,14 +32,13 @@ export const batchNotificationAction = (action: 'read' | 'delete', ids: string[]
   apiRequest<BatchResultResponse>('notificationsBatchAction', { body: { action, ids } });
 
 export interface AuditFilter { q?: string; action?: string; resource_type?: string; from?: string; to?: string; sort_by?: string; sort_dir?: 'asc' | 'desc' }
-export type AuditFacets = AuditFacetsResponse;
 export type { ActionOKResponse, LLMModelsResponse, MCPGroupsResponse };
 export interface DropEventsPage extends PaginatedResponse<DropEvent> { counts: Record<string, number> }
 
 export const listAuditLogs = (page = 1, pageSize = 20, filter: AuditFilter = {}) =>
   apiRequest<PaginatedResponse<AuditLog>>('auditLogsList', { query: { page, page_size: pageSize, ...filter } });
 export const getAuditLogFacets = (filter: AuditFilter = {}) =>
-  apiRequest<AuditFacets>('auditLogsFacets', { query: { ...filter } });
+  apiRequest<AuditFacetsResponse>('auditLogsFacets', { query: { ...filter } });
 export const downloadAuditLogsCsv = (filter: AuditFilter = {}) =>
   downloadEndpointFile('auditLogsExport', { query: { ...filter }, fallbackFilename: 'audit_logs.csv' });
 export const listDropEvents = (page = 1, pageSize = 20, campaignId = '', kind = '') =>
@@ -53,7 +52,7 @@ export const updateLlmConfig = apiIdBody<LLMConfigResponse, Partial<UpdateLLMCon
 export const deleteLlmConfig = apiDelById('llmConfigsDelete');
 export const testLlmConfig = apiById<{ success: boolean; message: string }>('llmConfigsTest');
 export const testLlmUnsaved = apiWithBody<{ success: boolean; message: string }, TestLLMRequest>('llmTestBody');
-export const fetchLlmModels = apiWithBody<{ models: string[] }, FetchLLMModelsRequest>('llmConfigsModelsPost');
+export const fetchLlmModels = apiWithBody<LLMModelsResponse, FetchLLMModelsRequest>('llmConfigsModelsPost');
 
 export interface LlmGenerateOverrides {
   config_id?: string;
@@ -71,7 +70,7 @@ const llmBody = (prompt: string, overrides?: LlmGenerateOverrides) => ({
   temperature: overrides?.temperature,
 });
 export const generateLlmContent = (prompt: string, overrides?: LlmGenerateOverrides) =>
-  apiRequest<{ content: string }>('llmGenerate', { body: llmBody(prompt, overrides), timeoutMs: 120_000 });
+  apiRequest<LLMGenerateResponse>('llmGenerate', { body: llmBody(prompt, overrides), timeoutMs: 120_000 });
 
 export async function* generateLlmContentStream(
   prompt: string, signal?: AbortSignal, overrides?: LlmGenerateOverrides,
@@ -157,15 +156,15 @@ export const updateUaFilters = (rules: UAFilterRule[]) => apiRequest<{ rules: UA
 export const getAccessGuard = apiCall<AccessGuardStatus>('settingsAccessGuardGet');
 export const updateAccessGuard = apiWithBody<AccessGuardConfig, AccessGuardConfig>('settingsAccessGuardPut');
 export const addAccessGuardBan = (ip: string, note: string, hours: number) =>
-  apiRequest<{ ok: boolean }>('settingsAccessGuardBanAdd', { body: { ip, note, hours } });
-export const removeAccessGuardBan = (ip: string) => apiRequest<{ ok: boolean }>('settingsAccessGuardBanRemove', { body: { ip } });
-export const unbanAccessGuard = (rule: string, key: string) => apiRequest<{ ok: boolean }>('settingsAccessGuardUnban', { body: { rule, key } });
+  apiRequest<ActionOKResponse>('settingsAccessGuardBanAdd', { body: { ip, note, hours } });
+export const removeAccessGuardBan = (ip: string) => apiRequest<ActionOKResponse>('settingsAccessGuardBanRemove', { body: { ip } });
+export const unbanAccessGuard = (rule: string, key: string) => apiRequest<ActionOKResponse>('settingsAccessGuardUnban', { body: { rule, key } });
 export const listBlockedEmails = apiCall<BlockedEmailsResponse>('settingsBlockedEmailsGet');
 export const addBlockedEmail = (email: string, note: string) => apiRequest<BlockedEmailsResponse>('settingsBlockedEmailsAdd', { body: { email, note } });
 export const removeBlockedEmail = (email: string) => apiRequest<BlockedEmailsResponse>('settingsBlockedEmailsRemove', { body: { email } });
 export const listEmailBounces = apiPaged<EmailBounce>('settingsBouncesGet');
 export const addEmailBounce = (email: string, reason = '') => apiRequest<EmailBounce>('settingsBouncesAdd', { body: { email, reason } });
-export const removeEmailBounce = (email: string) => apiRequest<void>('settingsBouncesRemove', { body: { email }, responseType: 'void' });
+export const removeEmailBounce = (email: string) => apiRequest<void>('settingsBouncesRemove', { query: { email }, responseType: 'void' });
 export const getRetentionPolicy = apiCall<RetentionPolicy>('settingsRetentionGet');
 export const updateRetentionPolicy = apiWithBody<RetentionPolicy, RetentionPolicy>('settingsRetentionPut');
 export const runRetentionNow = apiCall<RetentionRunResult>('settingsRetentionRun', { timeoutMs: 5 * 60_000 });
@@ -201,7 +200,7 @@ export const getMcpStats = (filter?: MCPStatsFilter) =>
 export const resetMcpStats = apiCall<{ reset: boolean }>('mcpStatsReset');
 export const listMcpTokens = apiCall<PaginatedResponse<MCPTokenResponse>>('mcpTokensList');
 export const createMcpToken = apiWithBody<MCPTokenCreatedResponse, CreateMCPTokenRequest>('mcpTokensCreate');
-export const revokeMcpToken = apiById<{ revoked: boolean }>('mcpTokenRevoke');
+export const revokeMcpToken = apiById<MCPRevokeResponse>('mcpTokenRevoke');
 
 export const getGeoipStatus = apiCall<GeoIPStatus>('settingsGeoipGet');
 export const updateGeoipIntranetZones = (zones: GeoIPIntranetZone[]) =>
@@ -246,7 +245,6 @@ export interface SystemUpdateStaged {
   version_relation: 'upgrade' | 'same' | 'downgrade';
   signature_valid: boolean;
   checksum_valid: boolean;
-  probe_output: string;
   preflight: SystemUpdatePreflight;
 }
 

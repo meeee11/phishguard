@@ -11,7 +11,21 @@ const mockApi = vi.hoisted(() => ({
 const mockCopy = vi.hoisted(() => vi.fn<(text: string) => Promise<boolean>>());
 const mockToast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('@/api/system', () => mockApi);
-vi.mock('@/lib/clipboard', () => ({ copyToClipboard: mockCopy }));
+vi.mock('@/lib/clipboard', () => ({
+  copyWithToast: async (text: string, okMsg: string) => {
+    const ok = await mockCopy(text);
+    if (ok) mockToast.success(okMsg);
+    return ok;
+  },
+  useCopyFeedback: () => ({
+    copiedKey: null as string | null,
+    setCopiedKey: vi.fn(),
+    copy: async (text: string, okMsg: string) => {
+      const ok = await mockCopy(text);
+      if (ok) mockToast.success(okMsg);
+    },
+  }),
+}));
 vi.mock('sonner', () => ({ toast: mockToast }));
 
 describe('McpSection smoke', () => {

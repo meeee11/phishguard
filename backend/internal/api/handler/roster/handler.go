@@ -48,14 +48,7 @@ func checkRoster(err error, fallbackKey string) {
 func mustRoster[T any](v T, err error) T { checkRoster(err, "roster.query_failed"); return v }
 
 func (h *Handler) checkOrgUnit(r *http.Request, orgUnitID string) {
-	if orgUnitID != "" {
-		if _, err := h.store.GetUnit(r.Context(), orgUnitID); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				crud.Fail(apperr.NewNotFoundKey(msg.M("org.not_found", nil)))
-			}
-			checkRoster(err, "roster.query_failed")
-		}
-	}
+	crud.MustCheckOrgUnit(r.Context(), h.store, orgUnitID, "roster.query_failed", rosterErrRules)
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
@@ -250,28 +243,19 @@ func (h *Handler) ListVersionMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) BatchRemoveMembers(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		vid := r.PathValue("vid")
-		req := crud.MustDecode[dto.BatchIDsRequest](r)
-		rawIDs := req.IDs
-		if len(rawIDs) == 0 {
-			rawIDs = req.PersonIDs
-		}
-		ids := shared.NormalizeBatchIDs(rawIDs, shared.MaxBatchSize)
-		crud.ReqVal(len(ids) > 0, "batch.ids_required")
-		res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
-		for _, pid := range ids {
-			if err := h.store.RemoveRosterMember(r.Context(), vid, pid); err != nil {
-				res.Failed = append(res.Failed, dto.BatchItemError{ID: pid, Error: crud.BatchItemErrorMessage(r.Context(), err, rosterErrRules...)})
-			} else {
-				res.Succeeded = append(res.Succeeded, pid)
-			}
-		}
-		if len(res.Succeeded) > 0 {
-			crud.Audit(h.audit, r, "roster_members_batch_removed", "roster_version", vid, fmt.Sprintf(`{"count":%d,"failed":%d}`, len(res.Succeeded), len(res.Failed)))
-		}
-		response.WriteJSON(w, http.StatusOK, res)
-	})
+	vid := r.PathValue("vid")
+	req, ok := crud.DecodeJSON[dto.BatchIDsRequest](w, r)
+	if !ok {
+		return
+	}
+	ids := shared.NormalizeBatchIDs(req.IDs, shared.MaxBatchSize)
+	if len(ids) == 0 {
+		response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("batch.ids_required", nil)))
+		return
+	}
+	crud.RunBatchIDs(w, r, ids, func(ctx context.Context, pid string) error {
+		return h.store.RemoveRosterMember(ctx, vid, pid)
+	}, rosterErrRules, h.audit, "roster_members_batch_removed", "roster_version")
 }
 
 func (h *Handler) ExportVersion(w http.ResponseWriter, r *http.Request) {

@@ -13,6 +13,9 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, Segmented, Select, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
+import { splitTokenList } from '@/lib/format';
+import { readJsonFile } from '@/lib/jsonFile';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import {
   DEFAULT_KIT_ACCENT, KIT_ACCENT_SWATCHES, KIT_CATEGORIES, KIT_CHANNELS, KIT_DIFFICULTIES,
   kitCategoryLabelKey, kitChannelLabelKey, kitDifficultyLabelKey,
@@ -106,7 +109,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
 
   const handleUploadScenarioJson = async (file: File) => {
     try {
-      const parsed = JSON.parse(await file.text()) as ScenarioSnapshot;
+      const parsed = await readJsonFile<ScenarioSnapshot>(file);
       if (!parsed || !Array.isArray(parsed.pages) || !parsed.pages.length) {
         toast.error(t('kits.editor.scenarioJsonInvalid'));
         return;
@@ -127,7 +130,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
       const base = {
         name: f.name.trim(), description: f.description.trim(), category: f.category,
         channel: f.channel, difficulty: f.difficulty, accent_color: f.accentColor,
-        tags: f.tagsText.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+        tags: splitTokenList(f.tagsText, /[,，]/),
       };
       const wantEmail = f.kind === 'bundle' || f.kind === 'email';
       const wantScenario = f.kind === 'bundle' || f.kind === 'scenario';
@@ -174,22 +177,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
   const hasScenarioContent = Boolean(f.fromCampaignId) || (showScenario && (Boolean(f.fromScenarioId) || Boolean(f.uploadedScenario) || Boolean(editing?.has_scenario)));
   const canSubmit = Boolean(f.name.trim()) && (Boolean(f.fromCampaignId) || (f.kind === 'bundle' ? hasEmailContent && hasScenarioContent : f.kind === 'email' ? hasEmailContent : hasScenarioContent));
   const isDirty = useMemo(() => Boolean(open && initialSig && JSON.stringify(f) !== initialSig), [open, initialSig, f]);
-  const saveActionRef = useRef({ canRun: false, mutate: saveMutation.mutate });
-  useEffect(() => {
-    saveActionRef.current = { canRun: Boolean(canSubmit && !saveMutation.isPending), mutate: saveMutation.mutate };
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && saveActionRef.current.canRun) {
-        e.preventDefault();
-        saveActionRef.current.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  useSaveShortcut(Boolean(open && canSubmit && !saveMutation.isPending), () => saveMutation.mutate());
 
   return (
     <Modal

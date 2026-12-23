@@ -1,10 +1,16 @@
 package shared
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"fishtool/internal/api/response"
+	"fishtool/pkg/apperr"
 )
 
 var errReadCachePanicked = errors.New("cached computation panicked")
@@ -108,6 +114,27 @@ func (c *ReadCache) GetOrCompute(key, scope string, compute func() ([]byte, erro
 	c.mu.Unlock()
 	call.wg.Done()
 	return data, err
+}
+
+func (c *ReadCache) ServeJSON(w http.ResponseWriter, r *http.Request, key, scope, encErr string, build func(context.Context) (any, error)) {
+	data, err := c.GetOrCompute(key, scope, func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+		defer cancel()
+		v, err := build(ctx)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return nil, apperr.NewInternal(encErr, err)
+		}
+		return encoded, nil
+	})
+	if err != nil {
+		response.WriteAppError(w, r, err)
+		return
+	}
+	response.WriteRawJSON(w, http.StatusOK, data)
 }
 
 func (c *ReadCache) storeLocked(key, scope string, data []byte, epoch uint64) {

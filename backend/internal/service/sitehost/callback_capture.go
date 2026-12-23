@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/textproto"
@@ -22,10 +23,6 @@ import (
 	"fishtool/internal/store"
 	"fishtool/pkg/safeweb"
 )
-
-type callbackCaptureStore interface {
-	CreateSiteCallbackCapture(ctx context.Context, item store.SiteCallbackCapture) (store.SiteCallbackCapture, error)
-}
 
 type callbackRateWindow struct {
 	windowStart time.Time
@@ -377,7 +374,7 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 		rawBody, readErr := io.ReadAll(limited)
 		if readErr != nil {
 			var maxErr *http.MaxBytesError
-			if !strings.Contains(readErr.Error(), "request body too large") && !isMaxBytesErr(readErr, &maxErr) {
+			if !strings.Contains(readErr.Error(), "request body too large") && !errors.As(readErr, &maxErr) {
 				http.Error(w, "failed to read request body", http.StatusBadRequest)
 				return
 			}
@@ -447,10 +444,8 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 			TargetEmail:   targetEmail,
 			Attributed:    attributed,
 		}
-		if cs, ok := sr.store.(callbackCaptureStore); ok {
-			if _, err := cs.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
-				logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, safePath, err)
-			}
+		if _, err := sr.store.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
+			logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, safePath, err)
 		}
 	}
 
@@ -479,17 +474,6 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 	}
-}
-
-func isMaxBytesErr(err error, target **http.MaxBytesError) bool {
-	if err == nil {
-		return false
-	}
-	if mbe, ok := err.(*http.MaxBytesError); ok {
-		*target = mbe
-		return true
-	}
-	return false
 }
 
 func truncateUTF8(s string, maxBytes int) string {

@@ -14,7 +14,7 @@ import {
   downloadCampaignReportPdf, getCampaign, getCampaignDeletionImpact, getCampaignFunnel,
   getCampaignPrecheck, restoreCampaign, setCampaignLifecycle,
 } from '@/api/campaigns';
-import { getErrorMessage } from '@/api/client';
+import { getErrorMessage, parseErrorEnvelope, resolveErrorMessage } from '@/api/client';
 import type { TargetStats } from '@/api/generated';
 import { getSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
@@ -27,7 +27,8 @@ import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatPercent } from '@/lib/format';
 import { campaignTopic, siteTopic, useLiveInvalidation } from '@/lib/sse';
-import { confirmArchiveAction, confirmDeleteWithImpact, confirmStartCampaign, runBlobDownload, useCampaignAction } from './campaignHelpers';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { confirmArchiveAction, confirmDeleteWithImpact, confirmStartCampaign, runBlobDownload } from './campaignHelpers';
 import { CampaignPipelineTopology } from './CampaignPipelineTopology';
 import { CampaignStatusBadge } from './campaignUi';
 
@@ -98,13 +99,9 @@ export function CampaignDetailPage() {
         if (ctrl.signal.aborted) return;
         const ct = (res.headers.get('content-type') ?? '').toLowerCase();
         if (!res.ok || !ct.includes('text/html')) {
-          const text = await res.text().catch(() => '');
-          let detail = '';
-          try {
-            const j = JSON.parse(text) as { detail?: string; message?: string; title?: string };
-            detail = j.detail || j.message || j.title || '';
-          } catch { /* ignore */ }
-          setHtmlPreviewError(detail || t('campaign.detail.report.previewLoadError'));
+          const envelope = await parseErrorEnvelope(res);
+          const hasMessage = Boolean(envelope.key || envelope.detail);
+          setHtmlPreviewError(hasMessage ? resolveErrorMessage(res.status, envelope) : (envelope.title || t('campaign.detail.report.previewLoadError')));
         }
       })
       .catch(() => {
@@ -153,10 +150,26 @@ export function CampaignDetailPage() {
     },
   });
 
-  const lifecycleMutation = useCampaignAction((action: 'start' | 'pause' | 'complete' | 'cancel') => setCampaignLifecycle(id, action), { toastMsg: t('common.opSuccess'), invalidate: [queryKeys.campaigns.detail(id), queryKeys.campaigns.listAll, queryKeys.campaigns.warRoomList, queryKeys.dashboard.all] });
-  const cloneMutation = useCampaignAction(() => cloneCampaign(id), { toastMsg: t('common.created'), invalidate: [queryKeys.campaigns.all], onSuccess: c => void navigate(`/campaigns/${c.id}`) });
-  const archiveMutation = useCampaignAction(() => archiveCampaign(id), { toastMsg: t('campaign.detail.archivedToast'), invalidate: [queryKeys.campaigns.all, queryKeys.dashboard.all] });
-  const restoreMutation = useCampaignAction(() => restoreCampaign(id), { toastMsg: t('campaign.detail.restoredToast'), invalidate: [queryKeys.campaigns.all, queryKeys.dashboard.all] });
+  const lifecycleMutation = useAppMutation({
+    mutationFn: (action: 'start' | 'pause' | 'complete' | 'cancel') => setCampaignLifecycle(id, action),
+    successToast: t('common.opSuccess'), errorFallback: t('common.opFailed'),
+    invalidate: [queryKeys.campaigns.detail(id), queryKeys.campaigns.listAll, queryKeys.campaigns.warRoomList, queryKeys.dashboard.all],
+  });
+  const cloneMutation = useAppMutation({
+    mutationFn: () => cloneCampaign(id),
+    successToast: t('common.created'), errorFallback: t('common.opFailed'),
+    invalidate: [queryKeys.campaigns.all], onSuccess: c => void navigate(`/campaigns/${c.id}`),
+  });
+  const archiveMutation = useAppMutation({
+    mutationFn: () => archiveCampaign(id),
+    successToast: t('campaign.detail.archivedToast'), errorFallback: t('common.opFailed'),
+    invalidate: [queryKeys.campaigns.all, queryKeys.dashboard.all],
+  });
+  const restoreMutation = useAppMutation({
+    mutationFn: () => restoreCampaign(id),
+    successToast: t('campaign.detail.restoredToast'), errorFallback: t('common.opFailed'),
+    invalidate: [queryKeys.campaigns.all, queryKeys.dashboard.all],
+  });
 
   const downloadReport = (kind: ReportKind) => {
     void runBlobDownload(() => REPORT_FNS[kind](id), {

@@ -10,16 +10,19 @@ import { getErrorMessage } from '@/api/client';
 import { createEmailTemplate, listAttachments, updateEmailTemplate } from '@/api/content';
 import { listCodeTemplates } from '@/api/exetools';
 import type { EmailTemplate } from '@/api/generated';
-import { generateLlmContentStream, listLlmConfigs } from '@/api/system';
+import { generateLlmContentStream } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, CodeEditor, Combobox, Field, Input, Modal, Segmented, Select,
-  Sheet, Switch, Textarea, useConfirm, type CodeEditorHandle,
+  Badge, Button, CodeEditor, Combobox, Field, Input, Modal, ModalClose, Segmented, Select,
+  Sheet, Switch, Textarea, type CodeEditorHandle,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
+import { splitTokenList } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { TemplateBlueprintsModal, type EmailBlueprint } from './TemplateBlueprintsModal';
 import { TemplateGuideModal } from './TemplateGuideModal';
 import { TemplateSpamPanel } from './TemplateSpamPanel';
@@ -76,7 +79,7 @@ const htmlToPlainText = (html: string) =>
 function buildLinkLabelVars(raw: string): string[] {
   const used = new Set<string>();
   const out: string[] = [];
-  for (const label of raw.split(/[,，]/).map(s => s.trim()).filter(Boolean)) {
+  for (const label of splitTokenList(raw, /[,，]/)) {
     const clean = label.replace(/[^\p{L}\p{N}_]/gu, '_').replace(/_+$/, '');
     if (!clean) continue;
     let sfx = clean;
@@ -102,7 +105,6 @@ export function TemplateEditorSheet({
   const { t } = useT();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { confirm } = useConfirm();
 
   const [form, setForm] = useState<TemplateForm>(EMPTY_FORM);
   const [initialSnapshot, setInitialSnapshot] = useState<TemplateForm | null>(null);
@@ -166,7 +168,7 @@ export function TemplateEditorSheet({
 
   const attachmentsQuery = useQuery({ queryKey: queryKeys.attachments.picker, queryFn: () => fetchAllPages((page, pageSize) => listAttachments(page, pageSize)), enabled: open });
   const codeTemplatesQuery = useQuery({ queryKey: queryKeys.exetools.codeTemplateOptions('email-picker'), queryFn: () => fetchAllPages((page, pageSize) => listCodeTemplates(page, pageSize)), enabled: open, staleTime: 2 * 60_000 });
-  const llmConfigsQuery = useQuery({ queryKey: queryKeys.llmConfigs.picker(), queryFn: () => fetchAllPages((page, pageSize) => listLlmConfigs(page, pageSize)), enabled: open, staleTime: 2 * 60_000 });
+  const { options: llmConfigOptions } = useLlmConfigOptions(open);
 
   const customLinkVars = useMemo(() => buildLinkLabelVars(form.linkLabels), [form.linkLabels]);
   const previewSrcDoc = useMemo(
@@ -206,25 +208,7 @@ export function TemplateEditorSheet({
     onError: err => { formErrs.setFromError(err); toast.error(getErrorMessage(err)); },
   });
 
-  const canSaveHotkeyRef = useRef(false);
-  const saveMutateRef = useRef(saveMutation.mutate);
-  useEffect(() => {
-    canSaveHotkeyRef.current = Boolean(form.name.trim() && form.subject.trim() && !saveMutation.isPending);
-    saveMutateRef.current = saveMutation.mutate;
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's' && canSaveHotkeyRef.current) {
-        e.preventDefault();
-        saveMutateRef.current();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  useSaveShortcut(Boolean(open && form.name.trim() && form.subject.trim() && !saveMutation.isPending), () => saveMutation.mutate());
 
   const handleAiStream = async () => {
     const prompt = ai.prompt.trim();
@@ -274,14 +258,6 @@ export function TemplateEditorSheet({
     }
   };
 
-  const handleRequestClose = () => {
-    if (!isDirty) { onOpenChange(false); return; }
-    void confirm({
-      title: t('common.unsavedCloseTitle'), description: t('common.unsavedCloseDesc'),
-      confirmLabel: t('common.discardChanges'), cancelLabel: t('common.keepEditing'), danger: true,
-    }).then(ok => { if (ok) onOpenChange(false); });
-  };
-
   const renderPreviewControls = (showViewport: boolean) => (
     <>
       <Button size="xs" variant="ghost" onClick={() => setDarkPreview(prev => !prev)} title={darkPreview ? t('templates.lightPreview') : t('templates.darkPreview')}>
@@ -325,7 +301,7 @@ export function TemplateEditorSheet({
             <Button variant="ghost" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.blueprints.title')}</Button>
             {isDirty && <Badge size="sm" tone="warning">{t('common.unsavedChanges')}</Badge>}
             <div className="flex-1" />
-            <Button variant="secondary" size="sm" onClick={handleRequestClose}>{t('common.cancel')}</Button>
+            <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
             <Button variant="primary" size="sm" loading={saveMutation.isPending} disabled={!form.name.trim() || !form.subject.trim()} onClick={() => saveMutation.mutate()}>{t('common.save')}</Button>
           </>
         }
@@ -366,9 +342,9 @@ export function TemplateEditorSheet({
                 </Button>
               )}
             </div>
-            {(llmConfigsQuery.data ?? []).length > 0 && (
+            {llmConfigOptions.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <Select size="sm" value={ai.configId} onValueChange={configId => setAi(prev => ({ ...prev, configId }))} allowEmpty emptyLabel={t('llm.overrideConfigDefault')} className="w-44 bg-surface" options={(llmConfigsQuery.data ?? []).map(cfg => ({ value: cfg.id, label: `${cfg.name} (${cfg.model})` }))} />
+                <Select size="sm" value={ai.configId} onValueChange={configId => setAi(prev => ({ ...prev, configId }))} allowEmpty emptyLabel={t('llm.overrideConfigDefault')} className="w-44 bg-surface" options={llmConfigOptions} />
                 <Input value={ai.model} onChange={e => setAi(prev => ({ ...prev, model: e.target.value }))} placeholder={t('llm.overrideModelPlaceholder')} className="h-8 w-44 bg-surface font-mono text-xs" />
               </div>
             )}

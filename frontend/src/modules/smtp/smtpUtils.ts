@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { useMutation } from '@tanstack/react-query';
 import { getErrorMessage } from '@/api/client';
 import type { SMTPAccountResponse } from '@/api/generated';
 import { createSmtpAccount, updateSmtpAccount } from '@/api/infra';
-import { useConfirm } from '@/design-system';
-import { useT, type TranslationKey } from '@/i18n';
+import type { TranslationKey } from '@/i18n';
 import { headersMapToRows, rowsToHeadersMap } from './customHeaders';
 
 export const POOL_STRATEGY_KEY: Record<string, TranslationKey> = {
@@ -88,17 +86,6 @@ export function submitAccountForm(editing: SMTPAccountResponse | null, f: Accoun
     warmup_start_cap: f.warmupEnabled ? startCap : undefined, warmup_daily_step: f.warmupEnabled ? step : undefined,
     min_interval_sec: minIntervalSec || undefined, daily_cap: dailyCap || undefined, hourly_cap: hourlyCap || undefined,
   });
-}
-
-export function useConfirmDelete() {
-  const { t } = useT();
-  const qc = useQueryClient();
-  const { confirm } = useConfirm();
-  return async (description: string, run: () => Promise<void>, queryKey: string[]) => {
-    if (!(await confirm({ title: t('common.confirmDeleteTitle'), description, danger: true }))) return;
-    try { await run(); toast.success(t('common.deleted')); void qc.invalidateQueries({ queryKey }); }
-    catch (err) { toast.error(getErrorMessage(err)); }
-  };
 }
 
 export function useGuardedProbe<TArg, TRes>(

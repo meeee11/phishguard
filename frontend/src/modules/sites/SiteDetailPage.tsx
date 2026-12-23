@@ -9,11 +9,12 @@ import { createSitePreviewLink, getSite, listSiteAssets, startSite, stopSite } f
 import { queryKeys } from '@/api/queryKeys';
 import { ActionMenu, Badge, Button, Card, CardContent, PageContainer, PageHeader, PageTabs, QueryBoundary, Skeleton, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { siteTopic, useLiveInvalidation } from '@/lib/sse';
 import { SiteTimelineTab } from './SiteTimelineTab';
 import { SiteTunnelCard } from './SiteTunnelCard';
-import { confirmAndDeleteSite, confirmStartSite, copyWithToast, formatSiteAddr, resolveSiteUrl, toastErr } from './siteShared';
+import { confirmAndDeleteSite, confirmStartSite, formatSiteAddr, resolveSiteUrl, toastErr } from './siteShared';
 import { SiteStatusBadge, UrlActions } from './siteUi';
 
 const SiteAssetsTab = lazy(() => import('./SiteAssetsTab').then(m => ({ default: m.SiteAssetsTab })));
@@ -47,8 +48,7 @@ export function SiteDetailPage() {
   useEffect(() => { setPreviewLink(null); setEditOpen(false); setTimelineTotal(undefined); }, [id]);
 
   const rawTab = searchParams.get('tab') ?? '';
-  const normTab = rawTab === 'routing' ? 'routes' : rawTab;
-  const tab: SiteTab = (SITE_TABS as readonly string[]).includes(normTab) ? (normTab as SiteTab) : 'timeline';
+  const tab: SiteTab = (SITE_TABS as readonly string[]).includes(rawTab) ? (rawTab as SiteTab) : 'timeline';
   const setTab = (next: string) => { const sp = new URLSearchParams(searchParams); sp.set('tab', next); setSearchParams(sp, { replace: true }); };
 
   const siteQuery = useQuery({ queryKey: queryKeys.sites.detail(id), queryFn: () => getSite(id), enabled: Boolean(id) });
@@ -81,7 +81,7 @@ export function SiteDetailPage() {
     mutationFn: () => createSitePreviewLink(id),
     onSuccess: res => {
       setPreviewLink({ url: res.url, expiresAt: res.expires_at });
-      copyWithToast(res.url, t, 'sites.detail.previewCopiedToast');
+      void copyWithToast(res.url, t('sites.detail.previewCopiedToast'), t('common.copyFailed'));
     },
     onError: toastErr,
   });
@@ -126,7 +126,7 @@ export function SiteDetailPage() {
                       items={[
                         { label: t('common.edit'), icon: <Pencil className="h-3.5 w-3.5" />, onSelect: () => setEditOpen(true) },
                         ...(siteUrl ? [
-                          { label: t('sites.detail.copyUrl'), icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => copyWithToast(siteUrl, t) },
+                          { label: t('sites.detail.copyUrl'), icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => void copyWithToast(siteUrl, t('common.copied'), t('common.copyFailed')) },
                           { label: t('sites.detail.openLink'), icon: <ExternalLink className="h-3.5 w-3.5" />, onSelect: () => { window.open(siteUrl, '_blank', 'noopener,noreferrer'); } },
                         ] : []),
                         { label: t('common.delete'), icon: <Trash2 className="h-3.5 w-3.5" />, tone: 'danger', separatorBefore: true, onSelect: () => void confirmAndDeleteSite(site, confirm, qc, t, () => void navigate('/sites')) },

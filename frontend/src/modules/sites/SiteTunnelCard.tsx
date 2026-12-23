@@ -7,8 +7,9 @@ import { createSiteTunnelPreviewLink, getSiteTunnelStatus, installCloudflaredBin
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Card, CardContent, Field, Segmented, Switch } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { formatBytes } from '@/lib/format';
-import { buildReverseProxySnippet, copyWithToast, toastErr } from './siteShared';
+import { buildReverseProxySnippet, toastErr } from './siteShared';
 import { ProtocolSegmented, SecretTokenInput, UrlActions } from './siteUi';
 
 type TunnelMode = 'quick' | 'named';
@@ -85,7 +86,7 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
 
   const previewMutation = useMutation({
     mutationFn: () => createSiteTunnelPreviewLink(siteId),
-    onSuccess: res => { onPreviewLink({ url: res.url, expiresAt: res.expires_at }); copyWithToast(res.url, t, 'sites.tunnel.previewCopiedToast'); },
+    onSuccess: res => { onPreviewLink({ url: res.url, expiresAt: res.expires_at }); void copyWithToast(res.url, t('sites.tunnel.previewCopiedToast'), t('common.copyFailed')); },
     onError: toastErr,
   });
 
@@ -207,7 +208,7 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
             <div className="mt-2.5 space-y-2 rounded-lg border border-border bg-surface-muted/35 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Segmented<ProxySnippetKind> size="sm" value={proxyKind} onChange={setProxyKind} options={[{ value: 'nginx', label: 'Nginx' }, { value: 'caddy', label: 'Caddy' }]} />
-                <Button size="xs" variant="secondary" onClick={() => copyWithToast(proxySnippet, t)}><Copy className="h-3 w-3" />{t('sites.tunnel.proxyCopySnippet')}</Button>
+                <Button size="xs" variant="secondary" onClick={() => void copyWithToast(proxySnippet, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3 w-3" />{t('sites.tunnel.proxyCopySnippet')}</Button>
               </div>
               <p className="text-[11px] leading-relaxed text-ink-muted">{t('sites.tunnel.proxyGenDesc')}</p>
               <pre className="overflow-x-auto rounded-md border border-border bg-surface p-2.5 font-mono text-[11px] leading-relaxed text-ink">{proxySnippet}</pre>

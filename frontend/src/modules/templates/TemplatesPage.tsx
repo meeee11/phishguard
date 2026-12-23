@@ -7,7 +7,7 @@ import {
   Mail, Maximize2, Monitor, Moon, PackagePlus, PanelRightClose, PanelRightOpen, Paperclip, Pencil, Plus, Smartphone, Sun, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getErrorMessage, triggerBlobDownload } from '@/api/client';
+import { getErrorMessage } from '@/api/client';
 import {
   batchDeleteEmailTemplates, cloneEmailTemplate, deleteEmailTemplate,
   exportEmailTemplate, importEmailTemplates, listEmailTemplates, updateEmailTemplate,
@@ -20,12 +20,13 @@ import {
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
+import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useLocalStorageState } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
-import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
+import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import type { EmailBlueprint } from './TemplateBlueprintsModal';
 import { TemplateGalleryGrid } from './TemplateGalleryGrid';
 import { TemplatePreviewFrame } from './TemplatePreviewFrame';
@@ -39,22 +40,10 @@ const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m
 type TemplateViewMode = 'split' | 'gallery';
 const VIEW_STORAGE_KEY = 'phishguard.templates.view';
 const PREVIEW_OPEN_STORAGE_KEY = 'phishguard.templates.previewOpen';
-
-function readInitialViewMode(): TemplateViewMode {
-  try {
-    return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'gallery' ? 'gallery' : 'split';
-  } catch {
-    return 'split';
-  }
-}
-
-function readInitialPreviewOpen(): boolean {
-  try {
-    return window.localStorage.getItem(PREVIEW_OPEN_STORAGE_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
+const parseViewMode = (raw: string | null): TemplateViewMode => (raw === 'gallery' ? 'gallery' : 'split');
+const serializeViewMode = (v: TemplateViewMode) => v;
+const parsePreviewOpen = (raw: string | null) => raw !== '0';
+const serializePreviewOpen = (v: boolean) => (v ? '1' : '0');
 
 export function TemplatesPage() {
   const { t } = useT();
@@ -65,12 +54,10 @@ export function TemplatesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useUrlPageParam();
   const [pageSize, setPageSize] = usePageSize('templates', 20);
-  const [urlQ, setUrlQ] = useUrlSearchParam('q', '');
-  const [search, setSearch] = useState(urlQ);
+  const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
   const [hideSubjects, setHideSubjects] = useState(true);
-  const [viewMode, setViewModeState] = useState<TemplateViewMode>(readInitialViewMode);
-  const [previewOpen, setPreviewOpenState] = useState<boolean>(readInitialPreviewOpen);
-  const debouncedSearch = useDebouncedValue(search, 250);
+  const [viewMode, setViewMode] = useLocalStorageState<TemplateViewMode>(VIEW_STORAGE_KEY, parseViewMode, serializeViewMode);
+  const [previewOpen, setPreviewOpen] = useLocalStorageState<boolean>(PREVIEW_OPEN_STORAGE_KEY, parsePreviewOpen, serializePreviewOpen);
   const [statusFilter, setStatusFilter] = useUrlSearchParam('status', '');
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -86,16 +73,6 @@ export function TemplatesPage() {
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [darkPreview, setDarkPreview] = useState(false);
 
-  const setViewMode = (mode: TemplateViewMode) => {
-    setViewModeState(mode);
-    try { window.localStorage.setItem(VIEW_STORAGE_KEY, mode); } catch { /* ignore */ }
-  };
-
-  const setPreviewOpen = (open: boolean) => {
-    setPreviewOpenState(open);
-    try { window.localStorage.setItem(PREVIEW_OPEN_STORAGE_KEY, open ? '1' : '0'); } catch { /* ignore */ }
-  };
-
   const openEditor = (tpl: EmailTemplate | null, seed: { blueprint: EmailBlueprint; title: string } | null = null) => {
     setEditing(tpl); setSeedBlueprint(seed); setSheetOpen(true);
   };
@@ -107,27 +84,11 @@ export function TemplatesPage() {
   });
 
   useEffect(() => { setSelectedIds(prev => (prev.length === 0 ? prev : [])); }, [page, pageSize, debouncedSearch, statusFilter, sorting]);
-  const lastCommittedQRef = useRef(urlQ);
-  const prevDebouncedQRef = useRef(debouncedSearch);
   useEffect(() => {
-    if (urlQ !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = urlQ;
-      setSearch(urlQ);
-    }
-  }, [urlQ]);
-  useEffect(() => {
-    if (debouncedSearch === prevDebouncedQRef.current) return;
-    prevDebouncedQRef.current = debouncedSearch;
-    if (debouncedSearch !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = debouncedSearch;
-      setUrlQ(debouncedSearch);
-    }
-  }, [debouncedSearch, setUrlQ]);
-  useEffect(() => {
-    if (searchParams.get('new') === '1' || searchParams.get('create') === '1') {
+    if (searchParams.get('new') === '1') {
       openEditor(null);
       const next = new URLSearchParams(searchParams);
-      next.delete('new'); next.delete('create');
+      next.delete('new');
       setSearchParams(next, { replace: true });
     }
   }, [searchParams, setSearchParams]);
@@ -181,7 +142,7 @@ export function TemplatesPage() {
   });
 
   const importMutation = useMutation({
-    mutationFn: async (file: File) => importEmailTemplates(JSON.parse(await file.text()) as Record<string, unknown>),
+    mutationFn: async (file: File) => importEmailTemplates(await readJsonFile(file)),
     onSuccess: res => { toast.success(t('templates.imported', { count: res.count })); invalidateTemplates(); },
     onError: err => toast.error(getErrorMessage(err)),
   });
@@ -189,7 +150,7 @@ export function TemplatesPage() {
   const handleExportJson = async (tpl: EmailTemplate) => {
     try {
       const data = await exportEmailTemplate(tpl.id);
-      triggerBlobDownload(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'template'}.json`);
+      downloadJsonFile(data, `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'template'}.json`);
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
@@ -358,16 +319,11 @@ export function TemplatesPage() {
             <Button
               size="xs"
               variant="secondary"
-              onClick={() => {
-                const idSet = new Set(selectedIds);
-                const picked = rows.filter(r => idSet.has(r.id));
-                if (!picked.length) return;
-                downloadCsv(
-                  'templates_selected.csv',
-                  [t('common.name'), t('templates.subject'), t('common.status'), t('common.updatedAt')],
-                  picked.map(r => [r.name, r.subject, statusLabel(r.status), formatDateTime(r.updated_at)]),
-                );
-              }}
+              onClick={() => exportSelectedCsv(
+                selectedIds, rows, r => r.id, 'templates_selected.csv',
+                [t('common.name'), t('templates.subject'), t('common.status'), t('common.updatedAt')],
+                r => [r.name, r.subject, statusLabel(r.status), formatDateTime(r.updated_at)],
+              )}
             >
               <Download className="h-3 w-3" />{t('common.exportSelectedCsv')}
             </Button>
@@ -400,7 +356,7 @@ export function TemplatesPage() {
             ) : rows.length === 0 ? (
               <div className="py-10">
                 {search.trim() || statusFilter ? (
-                  <EmptyState icon={<Mail className="h-5 w-5" />} title={t('common.noResults')} action={<Button variant="secondary" size="sm" onClick={() => { setSearch(''); setUrlQ(''); setStatusFilter(''); }}>{t('common.resetFilters')}</Button>} />
+                  <EmptyState icon={<Mail className="h-5 w-5" />} title={t('common.noResults')} action={<Button variant="secondary" size="sm" onClick={() => { commitSearch(''); setStatusFilter(''); }}>{t('common.resetFilters')}</Button>} />
                 ) : (
                   <EmptyState icon={<Mail className="h-5 w-5" />} title={t('templates.empty')} description={t('templates.emptyDesc')} />
                 )}
@@ -448,7 +404,7 @@ export function TemplatesPage() {
               onRowClick={r => { if (previewOpen) setActivePreviewId(r.id); else openEditor(r); }}
               emptyState={
                 search.trim() || statusFilter ? (
-                  <EmptyState icon={<Mail className="h-5 w-5" />} title={t('common.noResults')} action={<Button variant="secondary" size="sm" onClick={() => { setSearch(''); setUrlQ(''); setStatusFilter(''); }}>{t('common.resetFilters')}</Button>} />
+                  <EmptyState icon={<Mail className="h-5 w-5" />} title={t('common.noResults')} action={<Button variant="secondary" size="sm" onClick={() => { commitSearch(''); setStatusFilter(''); }}>{t('common.resetFilters')}</Button>} />
                 ) : (
                   <EmptyState
                     icon={<Mail className="h-5 w-5" />}

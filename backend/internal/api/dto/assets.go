@@ -507,17 +507,6 @@ func VictimResponsesFromStore(victims []store.BeaconVictim) []VictimResponse {
 	return mapSlice(victims, VictimResponseFromStore)
 }
 
-type GenerateEXERequest struct {
-	ListenerID string `json:"listener_id"`
-	IncludePDF bool   `json:"include_pdf"`
-}
-
-func (r GenerateEXERequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	v.Required("listener_id", r.ListenerID)
-	return v
-}
-
 type CreateMCPTokenRequest struct {
 	Name     string `json:"name"`
 	ReadOnly bool   `json:"read_only"`

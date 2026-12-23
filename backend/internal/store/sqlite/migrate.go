@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"fishtool/internal/doctime"
+	domainflow "fishtool/internal/domain/flow"
+	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/logutil"
 )
 
@@ -35,6 +38,7 @@ var knownBaselineStamps = map[string]int{
 	"ef93fa19f61125ebdac58ee668babb0947aa47c02c7cd6334567dc18691d5e40": 9,  // v2.15.0 post-v9
 	"4ad7756052a129aa8a2577a1fba1aa93704f29ce9675a881c8ac1e6d6bfa30fe": 10, // v2.15.0 post-v10
 	"e2f6979d78b0dd4fb7b0096494df6590ae3b2d25431d9103cbf65e0cf290f5d7": 11, // v2.16.0 post-v11
+	"99579977a0e6df21aa8730cca3c8dffb724a5bebaca966c1c0fdb4d80cd8c3ce": 16, // post-v16
 }
 
 type schemaMigration struct {
@@ -247,6 +251,10 @@ var incrementalMigrations = []schemaMigration{
 			if err != nil || !ok {
 				return err
 			}
+			hasKind, err := columnExists(ctx, tx, "attachments", "kind")
+			if err != nil || !hasKind {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM attachments WHERE kind IN ('pdf_doc', 'ics_invite') OR storage_name LIKE 'virtual-%'`); err != nil {
 				return fmt.Errorf("migration v14 (delete virtual attachments): %w", err)
 			}
@@ -301,6 +309,13 @@ var incrementalMigrations = []schemaMigration{
 			}
 			return nil
 		},
+	},
+	{
+		Version:          17,
+		Name:             "schema_cleanup_bindings_and_perf_indexes",
+		SQL:              "merge campaign_events_archive into campaign_events; drop dead columns/CHECKs/indexes; add site_scenario_bindings; backfill send_logs/targets/webhooks/snapshots; fold perf indexes into schema",
+		NonTransactional: true,
+		ApplyDB:          migrateV17SchemaCleanup,
 	},
 }
 
@@ -384,13 +399,9 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if fresh {
-		if err := applySchema(ctx, db); err != nil {
-			return err
-		}
-	} else if err := verifyOrUpgrade(ctx, db); err != nil {
-		return err
+		return applySchema(ctx, db)
 	}
-	return ensureRuntimePerfIndexes(ctx, db)
+	return verifyOrUpgrade(ctx, db)
 }
 
 func databaseIsEmpty(ctx context.Context, db *sql.DB) (bool, error) {
@@ -401,6 +412,11 @@ func databaseIsEmpty(ctx context.Context, db *sql.DB) (bool, error) {
 func tableExists(ctx context.Context, exec sqlExecutor, name string) (bool, error) {
 	n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name)
 	return n > 0, wrapErr("probe table "+name, err)
+}
+
+func columnExists(ctx context.Context, exec sqlExecutor, table, column string) (bool, error) {
+	n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column)
+	return n > 0, wrapErr("probe column "+table+"."+column, err)
 }
 
 func withForeignKeysOff(ctx context.Context, db *sql.DB, label string, fn func(tx *sql.Tx) error) error {
@@ -1060,6 +1076,569 @@ func migrateV11EntityConfigAndSnapshots(ctx context.Context, db *sql.DB) error {
 	})
 }
 
+func migrateV17SchemaCleanup(ctx context.Context, db *sql.DB) error {
+	return withForeignKeysOff(ctx, db, "migration 017_schema_cleanup_bindings_and_perf_indexes", func(tx *sql.Tx) error {
+		// 1. Rebuild campaign_events (drop forward_suspected, dead CHECK values, and target/token hard FKs),
+		// merge campaign_events_archive into campaign_events, and drop campaign_events_archive.
+		if ok, err := tableExists(ctx, tx, "campaign_events"); err != nil {
+			return err
+		} else if ok {
+			const v17EventCols = `id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, visible_state, duration_ms, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date`
+			const v17EventDDL = `CREATE TABLE "campaign_events_v17" (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  token_id TEXT,
+  event_type TEXT NOT NULL CHECK (event_type IN (
+    'email_sent',
+    'email_failed',
+    'email_opened',
+    'link_clicked',
+    'qr_scanned',
+    'page_visited',
+    'page_heartbeat',
+    'input_focused',
+    'input_blurred',
+    'page_left',
+    'input_typed',
+    'button_clicked',
+    'page_link_clicked',
+    'file_downloaded',
+    'form_submitted',
+    'education_opened',
+    'flow_completed',
+    'payload_executed'
+  )),
+  ip TEXT,
+  user_agent TEXT,
+  referer TEXT,
+  page_id TEXT,
+  visible_state TEXT CHECK (visible_state IS NULL OR visible_state IN ('visible', 'hidden')),
+  duration_ms INTEGER,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  scanner_suspected INTEGER NOT NULL DEFAULT 0 CHECK (scanner_suspected IN (0, 1)),
+  invalid_token_suspected INTEGER NOT NULL DEFAULT 0 CHECK (invalid_token_suspected IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  created_date TEXT NOT NULL DEFAULT '',
+  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+)`
+			const deadTypesFilter = ` WHERE event_type NOT IN ('email_queued', 'link_scanned', 'reported_by_user')`
+			if _, err := tx.ExecContext(ctx, v17EventDDL); err != nil {
+				return fmt.Errorf("create campaign_events_v17: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO "campaign_events_v17" (`+v17EventCols+`) SELECT `+v17EventCols+` FROM "campaign_events"`+deadTypesFilter); err != nil {
+				return fmt.Errorf("copy campaign_events: %w", err)
+			}
+			if hasArch, err := tableExists(ctx, tx, "campaign_events_archive"); err != nil {
+				return err
+			} else if hasArch {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO "campaign_events_v17" (`+v17EventCols+`) SELECT `+v17EventCols+` FROM "campaign_events_archive"`+deadTypesFilter); err != nil {
+					return fmt.Errorf("merge campaign_events_archive: %w", err)
+				}
+				if _, err := tx.ExecContext(ctx, `DROP TABLE "campaign_events_archive"`); err != nil {
+					return fmt.Errorf("drop campaign_events_archive: %w", err)
+				}
+			}
+			for _, stmt := range []string{
+				`DROP TABLE "campaign_events"`,
+				`ALTER TABLE "campaign_events_v17" RENAME TO "campaign_events"`,
+				`CREATE INDEX idx_campaign_events_campaign_created ON campaign_events(campaign_id, created_at DESC)`,
+				`CREATE INDEX idx_campaign_events_campaign_target_created ON campaign_events(campaign_id, target_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_campaign_type_created ON campaign_events(campaign_id, event_type, created_at)`,
+				`CREATE INDEX idx_campaign_events_target_created ON campaign_events(target_id, created_at)`,
+				`CREATE INDEX idx_campaign_events_token ON campaign_events(token_id)`,
+			} {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("finalize campaign_events: %w", err)
+				}
+			}
+		} else if hasArch, err := tableExists(ctx, tx, "campaign_events_archive"); err != nil {
+			return err
+		} else if hasArch {
+			if _, err := tx.ExecContext(ctx, `DROP TABLE "campaign_events_archive"`); err != nil {
+				return fmt.Errorf("drop standalone campaign_events_archive: %w", err)
+			}
+		}
+
+		// 2. Tighten campaign_targets CHECK (drop dead 'excluded' status).
+		if ok, err := tableExists(ctx, tx, "campaign_targets"); err != nil {
+			return err
+		} else if ok {
+			ddl, err := queryScalar[string](ctx, tx, `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'campaign_targets'`)
+			if err != nil {
+				return fmt.Errorf("inspect campaign_targets ddl: %w", err)
+			}
+			if strings.Contains(ddl, "'excluded'") {
+				if _, err := tx.ExecContext(ctx, `UPDATE campaign_targets SET status = 'removed' WHERE status = 'excluded'`); err != nil {
+					return fmt.Errorf("normalize excluded campaign_targets: %w", err)
+				}
+				const ctCols = `id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, claim_action, claim_at, claim_job_id, first_sent_at, last_sent_at, created_at, updated_at`
+				for _, stmt := range []string{
+					`CREATE TABLE "campaign_targets_v17" (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL,
+  person_id TEXT NOT NULL DEFAULT '',
+  roster_version_id TEXT NOT NULL DEFAULT '',
+  org_unit_id TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL,
+  display_name TEXT,
+  org_path_snapshot TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('active', 'removed')),
+  send_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (send_status IN ('pending', 'claimed', 'sent', 'failed')),
+  send_error TEXT NOT NULL DEFAULT '',
+  claim_action TEXT NOT NULL DEFAULT '' CHECK (claim_action IN ('', 'send', 'resend')),
+  claim_at INTEGER,
+  claim_job_id TEXT NOT NULL DEFAULT '',
+  first_sent_at INTEGER,
+  last_sent_at INTEGER,
+  created_at INTEGER,
+  updated_at INTEGER,
+  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+)`,
+					`INSERT INTO "campaign_targets_v17" (` + ctCols + `) SELECT ` + ctCols + ` FROM "campaign_targets"`,
+					`DROP TABLE "campaign_targets"`,
+					`ALTER TABLE "campaign_targets_v17" RENAME TO "campaign_targets"`,
+					`CREATE INDEX idx_campaign_targets_campaign_created ON campaign_targets(campaign_id, created_at)`,
+					`CREATE INDEX idx_campaign_targets_campaign_status ON campaign_targets(campaign_id, status)`,
+					`CREATE INDEX idx_campaign_targets_status_send ON campaign_targets(status, send_status)`,
+					`CREATE INDEX idx_campaign_targets_claimed ON campaign_targets(claim_at) WHERE send_status = 'claimed'`,
+					`CREATE INDEX idx_campaign_targets_pending_created ON campaign_targets(campaign_id, send_status, status, created_at, id)`,
+					`CREATE INDEX idx_campaign_targets_person ON campaign_targets(person_id)`,
+					`CREATE INDEX idx_campaign_targets_roster_version ON campaign_targets(roster_version_id)`,
+					`CREATE UNIQUE INDEX ux_campaign_targets_active_address ON campaign_targets(campaign_id, lower(trim(address))) WHERE status != 'removed' OR send_status = 'sent'`,
+				} {
+					if _, err := tx.ExecContext(ctx, stmt); err != nil {
+						return fmt.Errorf("rebuild campaign_targets: %w", err)
+					}
+				}
+			}
+		}
+
+		// 3. Drop dead columns from site_services, attachments, and users.
+		dropColIfExists := func(table, col string) error {
+			ok, err := tableExists(ctx, tx, table)
+			if err != nil || !ok {
+				return err
+			}
+			has, err := columnExists(ctx, tx, table, col)
+			if err != nil || !has {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE "%s" DROP COLUMN "%s"`, table, col))
+			return wrapErr("drop column "+table+"."+col, err)
+		}
+		for _, tc := range [][2]string{
+			{"site_services", "web_template_id"},
+			{"site_services", "landing_page_id"},
+			{"attachments", "kind"},
+			{"attachments", "spec_json"},
+		} {
+			if err := dropColIfExists(tc[0], tc[1]); err != nil {
+				return err
+			}
+		}
+		if hasUsers, err := tableExists(ctx, tx, "users"); err != nil {
+			return err
+		} else if hasUsers {
+			if hasMCC, err := columnExists(ctx, tx, "users", "must_change_credentials"); err != nil {
+				return err
+			} else if hasMCC {
+				const uCols = `id, username, password_hash, status, created_at, updated_at`
+				for _, stmt := range []string{
+					`CREATE TABLE "users_v17" (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('active', 'disabled', 'locked')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+					`INSERT INTO "users_v17" (` + uCols + `) SELECT ` + uCols + ` FROM "users"`,
+					`DROP TABLE "users"`,
+					`ALTER TABLE "users_v17" RENAME TO "users"`,
+				} {
+					if _, err := tx.ExecContext(ctx, stmt); err != nil {
+						return fmt.Errorf("rebuild users: %w", err)
+					}
+				}
+			}
+		}
+
+		// 4. Create and backfill site_scenario_bindings projection table.
+		if hasSites, err := tableExists(ctx, tx, "site_services"); err != nil {
+			return err
+		} else if hasSites {
+			for _, stmt := range []string{
+				`CREATE TABLE IF NOT EXISTS "site_scenario_bindings" (
+  site_id TEXT NOT NULL REFERENCES site_services(id) ON DELETE CASCADE,
+  path_prefix TEXT NOT NULL DEFAULT '',
+  scenario_id TEXT NOT NULL,
+  PRIMARY KEY (site_id, path_prefix)
+)`,
+				`CREATE INDEX IF NOT EXISTS idx_site_scenario_bindings_scenario ON site_scenario_bindings(scenario_id, site_id)`,
+			} {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("create site_scenario_bindings: %w", err)
+				}
+			}
+			type siteBindRow struct{ id, scenarioID, cfgJSON string }
+			var rows []siteBindRow
+			if err := forEachRow(ctx, tx, `SELECT id, COALESCE(scenario_id, ''), COALESCE(config_json, '{}') FROM site_services`, nil, func(r rowScanner) error {
+				var row siteBindRow
+				if err := r.Scan(&row.id, &row.scenarioID, &row.cfgJSON); err != nil {
+					return err
+				}
+				rows = append(rows, row)
+				return nil
+			}); err != nil {
+				return fmt.Errorf("scan site_services for bindings: %w", err)
+			}
+			for _, row := range rows {
+				cfg, _ := decodeSiteConfig(row.id, row.cfgJSON)
+				if err := syncSiteScenarioBindingsTx(ctx, tx, row.id, row.scenarioID, cfg); err != nil {
+					return err
+				}
+			}
+		}
+
+		// 5. Backfill historical campaign_send_logs.smtp_account_id and campaign_targets.org_unit_id.
+		if hasLogs, err := tableExists(ctx, tx, "campaign_send_logs"); err != nil {
+			return err
+		} else if hasLogs {
+			if hasCamps, err := tableExists(ctx, tx, "campaigns"); err != nil {
+				return err
+			} else if hasCamps {
+				if _, err := tx.ExecContext(ctx, `UPDATE campaign_send_logs SET smtp_account_id = COALESCE((SELECT c.smtp_account_id FROM campaigns c WHERE c.id = campaign_send_logs.campaign_id), '') WHERE smtp_account_id = ''`); err != nil {
+					return fmt.Errorf("backfill campaign_send_logs.smtp_account_id: %w", err)
+				}
+			}
+		}
+		if hasTargets, err := tableExists(ctx, tx, "campaign_targets"); err != nil {
+			return err
+		} else if hasTargets {
+			if hasMems, err := tableExists(ctx, tx, "memberships"); err != nil {
+				return err
+			} else if hasMems {
+				if _, err := tx.ExecContext(ctx, `UPDATE campaign_targets SET org_unit_id = COALESCE((
+					SELECT m.org_unit_id FROM memberships m
+					WHERE m.person_id = campaign_targets.person_id
+					ORDER BY (m.valid_to IS NULL) DESC, m.is_primary DESC, m.valid_from DESC, m.id ASC
+					LIMIT 1
+				), '') WHERE org_unit_id = '' AND person_id != ''`); err != nil {
+					return fmt.Errorf("backfill campaign_targets.org_unit_id: %w", err)
+				}
+			}
+		}
+
+		// 6. Migrate legacy feishu_webhook into notification_webhooks in system_settings.
+		if hasSettings, err := tableExists(ctx, tx, "system_settings"); err != nil {
+			return err
+		} else if hasSettings {
+			fRaw, err := queryScalar[string](ctx, tx, `SELECT value_json FROM system_settings WHERE key = 'feishu_webhook'`)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("read legacy feishu_webhook: %w", err)
+			}
+			if err == nil {
+				hasUnified, uerr := queryCount(ctx, tx, `SELECT COUNT(*) FROM system_settings WHERE key = 'notification_webhooks'`)
+				if uerr != nil {
+					return fmt.Errorf("probe notification_webhooks: %w", uerr)
+				}
+				if hasUnified == 0 {
+					var legacy struct {
+						URL       string `json:"url"`
+						SecretEnc string `json:"secret_enc"`
+					}
+					if json.Unmarshal([]byte(fRaw), &legacy) == nil && strings.TrimSpace(legacy.URL) != "" {
+						u := strings.TrimSpace(legacy.URL)
+						payload, merr := json.Marshal(map[string]any{
+							"feishu": map[string]any{
+								"enabled":    true,
+								"url":        u,
+								"secret_enc": strings.TrimSpace(legacy.SecretEnc),
+							},
+						})
+						if merr != nil {
+							return fmt.Errorf("marshal migrated feishu webhook: %w", merr)
+						}
+						now := doctime.Now()
+						if _, err := tx.ExecContext(ctx, `INSERT INTO system_settings (key, value_json, created_at, updated_at) VALUES ('notification_webhooks', ?, ?, ?)`, string(payload), now, now); err != nil {
+							return fmt.Errorf("insert migrated notification_webhooks: %w", err)
+						}
+					}
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM system_settings WHERE key = 'feishu_webhook'`); err != nil {
+					return fmt.Errorf("delete legacy feishu_webhook: %w", err)
+				}
+			}
+		}
+
+		// 7. Rewrite legacy ActionAlert ('alert') -> 'feedback' in scenario_transitions and snapshots,
+		// and materialize initial published snapshots for live-mode scenarios.
+		if hasTrans, err := tableExists(ctx, tx, "scenario_transitions"); err != nil {
+			return err
+		} else if hasTrans {
+			if _, err := tx.ExecContext(ctx, `UPDATE scenario_transitions SET action_type = 'feedback' WHERE action_type = 'alert'`); err != nil {
+				return fmt.Errorf("rewrite alert transitions: %w", err)
+			}
+			type pipeRow struct{ id, cfg string }
+			var pipeRows []pipeRow
+			if err := forEachRow(ctx, tx, `SELECT id, action_config FROM scenario_transitions WHERE action_type = 'pipeline' AND action_config LIKE '%"alert"%'`, nil, func(r rowScanner) error {
+				var row pipeRow
+				if err := r.Scan(&row.id, &row.cfg); err != nil {
+					return err
+				}
+				pipeRows = append(pipeRows, row)
+				return nil
+			}); err != nil {
+				return fmt.Errorf("scan pipeline alert transitions: %w", err)
+			}
+			for _, pr := range pipeRows {
+				var cfg map[string]any
+				if json.Unmarshal([]byte(pr.cfg), &cfg) != nil {
+					continue
+				}
+				steps, ok := cfg["steps"].([]any)
+				if !ok {
+					continue
+				}
+				changed := false
+				for _, rawStep := range steps {
+					if m, ok := rawStep.(map[string]any); ok && m["type"] == "alert" {
+						m["type"] = "feedback"
+						changed = true
+					}
+				}
+				if changed {
+					if encoded, merr := json.Marshal(cfg); merr == nil {
+						if _, err := tx.ExecContext(ctx, `UPDATE scenario_transitions SET action_config = ? WHERE id = ?`, string(encoded), pr.id); err != nil {
+							return fmt.Errorf("update pipeline alert transition %s: %w", pr.id, err)
+						}
+					}
+				}
+			}
+		}
+		if hasSc, err := tableExists(ctx, tx, "scenarios"); err != nil {
+			return err
+		} else if hasSc {
+			hasSnaps, err := tableExists(ctx, tx, "scenario_published_snapshots")
+			if err != nil {
+				return err
+			}
+			hasPages, err := tableExists(ctx, tx, "scenario_pages")
+			if err != nil {
+				return err
+			}
+			hasTrans, err := tableExists(ctx, tx, "scenario_transitions")
+			if err != nil {
+				return err
+			}
+			if hasSnaps {
+				// Normalize any existing snapshots that still contain alert transitions.
+				type snapRow struct{ id, raw string }
+				var existingSnaps []snapRow
+				if err := forEachRow(ctx, tx, `SELECT scenario_id, snapshot_json FROM scenario_published_snapshots`, nil, func(r rowScanner) error {
+					var row snapRow
+					if err := r.Scan(&row.id, &row.raw); err != nil {
+						return err
+					}
+					existingSnaps = append(existingSnaps, row)
+					return nil
+				}); err != nil {
+					return fmt.Errorf("scan scenario_published_snapshots: %w", err)
+				}
+				hasSnapSet := make(map[string]bool, len(existingSnaps))
+				for _, sr := range existingSnaps {
+					hasSnapSet[sr.id] = true
+					var snap domainflow.ScenarioPublishedSnapshot
+					if json.Unmarshal([]byte(sr.raw), &snap) != nil {
+						continue
+					}
+					changed := false
+					for i := range snap.Transitions {
+						if snap.Transitions[i].ActionType == "alert" {
+							snap.Transitions[i].ActionType = string(domainflow.ActionFeedback)
+							changed = true
+						}
+					}
+					if changed {
+						if encoded, merr := json.Marshal(snap); merr == nil {
+							if _, err := tx.ExecContext(ctx, `UPDATE scenario_published_snapshots SET snapshot_json = ? WHERE scenario_id = ?`, string(encoded), sr.id); err != nil {
+								return fmt.Errorf("normalize snapshot %s: %w", sr.id, err)
+							}
+						}
+					}
+				}
+				// Materialize initial v1 snapshots for non-deleted scenarios lacking one, and normalize publish_mode.
+				var liveScenarios []domainflow.Scenario
+				if err := forEachRow(ctx, tx, `SELECT `+scenarioCols+` FROM scenarios WHERE status != 'deleted'`, nil, func(r rowScanner) error {
+					sc, serr := scanScenario(r)
+					if serr != nil {
+						return serr
+					}
+					liveScenarios = append(liveScenarios, sc)
+					return nil
+				}); err != nil {
+					return fmt.Errorf("scan scenarios for snapshot backfill: %w", err)
+				}
+				now := doctime.Now()
+				for _, sc := range liveScenarios {
+					needsConfigUpdate := sc.Config.PublishMode != domainflow.PublishModeSnapshot
+					if !hasSnapSet[sc.ID] {
+						var pages []domainflow.ScenarioPage
+						var trans []domainflow.ScenarioTransition
+						if hasPages {
+							pages, err = queryAll(ctx, tx, `SELECT `+scenarioPageCols+` FROM scenario_pages WHERE scenario_id = ? ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{sc.ID}, scanScenarioPage)
+							if err != nil {
+								return fmt.Errorf("load pages for snapshot %s: %w", sc.ID, err)
+							}
+						}
+						if hasTrans {
+							trans, err = queryAll(ctx, tx, `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE scenario_id = ? ORDER BY priority ASC, created_at ASC, rowid ASC`, []any{sc.ID}, scanScenarioTransition)
+							if err != nil {
+								return fmt.Errorf("load transitions for snapshot %s: %w", sc.ID, err)
+							}
+						}
+						ver := sc.Config.PublishedVersion
+						if ver < 1 {
+							ver = 1
+						}
+						sc.Config.PublishMode = domainflow.PublishModeSnapshot
+						sc.Config.PublishedVersion = ver
+						if sc.Config.PublishedAt == "" {
+							sc.Config.PublishedAt = now.String()
+						}
+						sc.Config.DraftDirty = false
+						snap := domainflow.ScenarioPublishedSnapshot{
+							Version:     ver,
+							PublishedAt: sc.Config.PublishedAt,
+							Scenario:    sc,
+							Pages:       pages,
+							Transitions: trans,
+						}
+						rawSnap, merr := json.Marshal(snap)
+						if merr != nil {
+							return fmt.Errorf("marshal snapshot %s: %w", sc.ID, merr)
+						}
+						if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO scenario_published_snapshots (scenario_id, snapshot_json, updated_at) VALUES (?, ?, ?)`, sc.ID, string(rawSnap), now); err != nil {
+							return fmt.Errorf("insert snapshot %s: %w", sc.ID, err)
+						}
+						needsConfigUpdate = true
+					} else if needsConfigUpdate {
+						sc.Config.PublishMode = domainflow.PublishModeSnapshot
+					}
+					if needsConfigUpdate {
+						rawCfg, eerr := encodeScenarioConfig(sc.Config)
+						if eerr != nil {
+							return eerr
+						}
+						if _, err := tx.ExecContext(ctx, `UPDATE scenarios SET config_json = ? WHERE id = ?`, rawCfg, sc.ID); err != nil {
+							return fmt.Errorf("update scenario config %s: %w", sc.ID, err)
+						}
+					}
+				}
+			}
+		}
+
+		// 8. Drop all 23 redundant/unused indexes plus obsolete perf indexes, and create the 33 surviving perf indexes.
+		for _, drop := range []string{
+			`DROP INDEX IF EXISTS idx_perf_user_sessions_expires`,
+			`DROP INDEX IF EXISTS idx_audit_logs_action`,
+			`DROP INDEX IF EXISTS idx_audit_logs_resource_type`,
+			`DROP INDEX IF EXISTS idx_memberships_org_unit`,
+			`DROP INDEX IF EXISTS idx_memberships_person`,
+			`DROP INDEX IF EXISTS idx_person_addresses_person`,
+			`DROP INDEX IF EXISTS idx_notifications_unread`,
+			`DROP INDEX IF EXISTS idx_org_units_parent`,
+			`DROP INDEX IF EXISTS idx_site_assets_site`,
+			`DROP INDEX IF EXISTS idx_perf_ce_scanner_flag`,
+			`DROP INDEX IF EXISTS idx_perf_cea_scanner_flag`,
+			`DROP INDEX IF EXISTS idx_campaign_events_created_type`,
+			`DROP INDEX IF EXISTS idx_campaign_events_archive_created_type`,
+			`DROP INDEX IF EXISTS idx_mcp_tool_call_stats_group`,
+			`DROP INDEX IF EXISTS idx_mcp_tool_call_stats_token`,
+			`DROP INDEX IF EXISTS idx_mcp_tool_call_stats_last`,
+			`DROP INDEX IF EXISTS idx_beacon_victims_mac`,
+			`DROP INDEX IF EXISTS idx_site_visit_logs_created_date`,
+			`DROP INDEX IF EXISTS idx_memberships_roster_version`,
+			`DROP INDEX IF EXISTS idx_campaign_tracking_tokens_campaign_created`,
+			`DROP INDEX IF EXISTS idx_campaign_tracking_tokens_type_status`,
+			`DROP INDEX IF EXISTS idx_campaigns_status_scheduled`,
+			`DROP INDEX IF EXISTS idx_scenarios_name`,
+			`DROP INDEX IF EXISTS idx_campaign_send_logs_smtp_day`,
+			`DROP INDEX IF EXISTS idx_perf_mem_open_org`,
+			`DROP INDEX IF EXISTS idx_perf_mem_open_person`,
+		} {
+			if _, err := tx.ExecContext(ctx, drop); err != nil {
+				return fmt.Errorf("drop redundant index (%s): %w", drop, err)
+			}
+		}
+
+		const (
+			funnelTypes    = `'email_opened','link_clicked','qr_scanned','input_focused','input_blurred','input_typed','button_clicked','page_link_clicked','file_downloaded','form_submitted'`
+			dayRollupTypes = `'email_sent','email_opened','link_clicked','qr_scanned','form_submitted'`
+			recentHitTypes = `'form_submitted','file_downloaded','payload_executed','link_clicked','qr_scanned','email_opened'`
+		)
+		for _, idx := range [][2]string{
+			{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_perf_ce_funnel ON campaign_events(campaign_id, target_id, event_type, created_date) WHERE scanner_suspected = 0 AND event_type IN (` + funnelTypes + `)`},
+			{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_perf_ce_day_rollup ON campaign_events(created_at, event_type, created_date) WHERE scanner_suspected = 0 AND event_type IN (` + dayRollupTypes + `)`},
+			{"campaign_targets", `CREATE INDEX IF NOT EXISTS idx_perf_ct_org_status_camp ON campaign_targets(org_unit_id, status, campaign_id, send_status, id)`},
+			{"campaign_targets", `CREATE INDEX IF NOT EXISTS idx_perf_ct_orphan_addr ON campaign_targets(lower(trim(address))) WHERE person_id = ''`},
+			{"persons", `CREATE INDEX IF NOT EXISTS idx_perf_persons_display ON persons(display_name, id)`},
+			{"site_visit_logs", `CREATE INDEX IF NOT EXISTS idx_perf_svl_orphan_email ON site_visit_logs(lower(trim(target_email))) WHERE person_id = '' AND target_email != ''`},
+			{"memberships", `CREATE INDEX IF NOT EXISTS idx_perf_mem_active_org ON memberships(org_unit_id, valid_from, valid_to, person_id)`},
+			{"memberships", `CREATE INDEX IF NOT EXISTS idx_perf_mem_active_person ON memberships(person_id, is_primary DESC, valid_from ASC, id ASC, valid_to, org_unit_id, tags)`},
+			{"person_addresses", `CREATE INDEX IF NOT EXISTS idx_perf_pa_person_primary ON person_addresses(person_id, is_primary DESC, created_at ASC, id ASC, address)`},
+			{"campaign_send_logs", `CREATE INDEX IF NOT EXISTS idx_perf_csl_smtp_action_status ON campaign_send_logs(smtp_account_id, action, status)`},
+			{"campaigns", `CREATE INDEX IF NOT EXISTS idx_perf_campaigns_smtp_account ON campaigns(smtp_account_id)`},
+			{"campaigns", `CREATE INDEX IF NOT EXISTS idx_perf_campaigns_email_template ON campaigns(email_template_id)`},
+			{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_perf_ce_form_sub ON campaign_events(campaign_id, created_at, target_id) WHERE event_type = 'form_submitted' AND scanner_suspected = 0`},
+			{"beacon_victims", `CREATE INDEX IF NOT EXISTS idx_beacon_victims_last_seen ON beacon_victims(last_seen_at DESC, id DESC)`},
+			{"beacon_victims", `CREATE INDEX IF NOT EXISTS idx_beacon_victims_payload ON beacon_victims(payload_id) WHERE payload_id != ''`},
+			{"scenario_transitions", `CREATE INDEX IF NOT EXISTS idx_scenario_transitions_scenario ON scenario_transitions(scenario_id)`},
+			{"campaign_send_logs", `CREATE INDEX IF NOT EXISTS idx_perf_csl_status_created ON campaign_send_logs(status, created_at)`},
+			{"campaigns", `CREATE INDEX IF NOT EXISTS idx_perf_campaigns_smtp_pool ON campaigns(smtp_pool_id)`},
+			{"audit_logs", `CREATE INDEX IF NOT EXISTS idx_perf_audit_logs_action_created ON audit_logs(action, created_at DESC)`},
+			{"audit_logs", `CREATE INDEX IF NOT EXISTS idx_perf_audit_logs_res_created ON audit_logs(resource_type, created_at DESC)`},
+			{"site_callback_captures", `CREATE INDEX IF NOT EXISTS idx_perf_scc_site_attr_created ON site_callback_captures(site_service_id, attributed, created_at DESC)`},
+			{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_perf_ce_form_sub_created ON campaign_events(created_at) WHERE event_type = 'form_submitted' AND scanner_suspected = 0`},
+			{"scenario_transitions", `CREATE INDEX IF NOT EXISTS idx_perf_st_from_page_priority ON scenario_transitions(from_page_id, priority ASC)`},
+			{"site_services", `CREATE INDEX IF NOT EXISTS idx_perf_site_services_updated ON site_services(updated_at DESC)`},
+			{"scenarios", `CREATE INDEX IF NOT EXISTS idx_perf_scenarios_updated ON scenarios(updated_at DESC)`},
+			{"campaigns", `CREATE INDEX IF NOT EXISTS idx_perf_campaigns_status_created ON campaigns(status, created_at DESC)`},
+			{"notifications", `CREATE INDEX IF NOT EXISTS idx_perf_notif_type_created ON notifications(type, created_at DESC)`},
+			{"notifications", `CREATE INDEX IF NOT EXISTS idx_perf_notif_read_created_level ON notifications(read, created_at DESC, level)`},
+			{"site_visit_logs", `CREATE INDEX IF NOT EXISTS idx_perf_svl_site_target_email ON site_visit_logs(site_service_id, target_email)`},
+			{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_perf_ce_recent_hits ON campaign_events(campaign_id, created_at DESC) WHERE scanner_suspected = 0 AND event_type IN (` + recentHitTypes + `)`},
+			{"campaign_events", `CREATE INDEX IF NOT EXISTS idx_perf_ce_page_flow ON campaign_events(campaign_id, event_type, target_id, created_at) WHERE scanner_suspected = 0 AND event_type IN ('page_visited','form_submitted')`},
+			{"user_sessions", `CREATE INDEX IF NOT EXISTS idx_perf_user_sessions_revoked ON user_sessions(revoked_at) WHERE status = 'revoked' AND revoked_at IS NOT NULL`},
+			{"email_template_attachments", `CREATE INDEX IF NOT EXISTS idx_perf_eta_attachment ON email_template_attachments(attachment_id)`},
+		} {
+			if ok, err := tableExists(ctx, tx, idx[0]); err != nil {
+				return err
+			} else if ok {
+				if _, err := tx.ExecContext(ctx, idx[1]); err != nil {
+					return fmt.Errorf("create perf index on %s: %w", idx[0], err)
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func syncSiteScenarioBindingsTx(ctx context.Context, exec sqlExecutor, siteID, primaryScenarioID string, cfg domainsite.Config) error {
+	if _, err := exec.ExecContext(ctx, `DELETE FROM site_scenario_bindings WHERE site_id = ?`, siteID); err != nil {
+		return fmt.Errorf("clear site scenario bindings: %w", err)
+	}
+	if sid := strings.TrimSpace(primaryScenarioID); sid != "" {
+		if _, err := exec.ExecContext(ctx, `INSERT OR REPLACE INTO site_scenario_bindings (site_id, path_prefix, scenario_id) VALUES (?, '', ?)`, siteID, sid); err != nil {
+			return fmt.Errorf("insert root site scenario binding: %w", err)
+		}
+	}
+	for _, m := range cfg.Mounts {
+		if m.Kind == domainsite.MountKindScenario && strings.TrimSpace(m.ScenarioID) != "" {
+			if _, err := exec.ExecContext(ctx, `INSERT OR REPLACE INTO site_scenario_bindings (site_id, path_prefix, scenario_id) VALUES (?, ?, ?)`, siteID, m.PathPrefix, strings.TrimSpace(m.ScenarioID)); err != nil {
+				return fmt.Errorf("insert mount site scenario binding: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 func createPreMigrationBackup(ctx context.Context, db *sql.DB) (string, error) {
 	mainPath, err := mainDatabaseFilePath(ctx, db)
 	if err != nil || mainPath == "" {
@@ -1081,9 +1660,9 @@ func createPreMigrationBackup(ctx context.Context, db *sql.DB) (string, error) {
 	return backupPath, nil
 }
 
-func mainDatabaseFilePath(ctx context.Context, db *sql.DB) (string, error) {
+func mainDatabaseFilePath(ctx context.Context, exec sqlExecutor) (string, error) {
 	var mainFile string
-	err := forEachRow(ctx, db, `PRAGMA database_list`, nil, func(r rowScanner) error {
+	err := forEachRow(ctx, exec, `PRAGMA database_list`, nil, func(r rowScanner) error {
 		var seq int
 		var name, file string
 		if err := r.Scan(&seq, &name, &file); err != nil {

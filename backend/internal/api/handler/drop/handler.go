@@ -15,7 +15,6 @@ import (
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
 
@@ -69,47 +68,23 @@ func (h *Handler) ListDropEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ExportDropEvents(w http.ResponseWriter, r *http.Request) {
-	done, ok := shared.BeginExport(w, r)
-	if !ok {
-		return
-	}
-	defer done()
 	cid, kind, ok := parseFilter(w, r)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	var (
-		exported  int
-		exportErr error
-	)
-	response.ExportCSV(w, fmt.Sprintf("drop_events_%s.csv", util.Now().Format("20060102_150405")),
+	crud.ExportPagedCSV(w, r, h.store, fmt.Sprintf("drop_events_%s.csv", util.Now().Format("20060102_150405")),
 		[]string{"created_at", "kind", "stored", "channel", "campaign_name", "email", "detail"},
-		func(write func(...string)) error {
-			emitted := false
-			exportErr = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
-				return shared.ForEachPage(
-					func(page int) ([]store.DropEvent, int, error) {
-						return h.store.ListDropEvents(snapCtx, cid, kind, page, shared.ExportPageSize)
-					},
-					func(batch []store.DropEvent) error {
-						for _, row := range batch {
-							write(response.CSVTime(row.CreatedAt), row.Kind, strconv.FormatBool(row.Stored), row.Channel, row.CampaignName, row.Email, row.Detail)
-							emitted = true
-							exported++
-						}
-						return nil
-					})
-			})
-			if exportErr != nil {
-				if emitted {
-					write(util.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", i18n.T(ctx, "export.truncated"))
-				}
-				return exportErr
+		"",
+		func(snapCtx context.Context, page int) ([]store.DropEvent, int, error) {
+			return h.store.ListDropEvents(snapCtx, cid, kind, page, shared.ExportPageSize)
+		},
+		func(_ context.Context, batch []store.DropEvent, write func(...string)) int {
+			for _, row := range batch {
+				write(response.CSVTime(row.CreatedAt), row.Kind, strconv.FormatBool(row.Stored), row.Channel, row.CampaignName, row.Email, row.Detail)
 			}
-			return nil
+			return len(batch)
+		},
+		func(exported int) {
+			crud.Audit(h.audit, r, "drop_events_exported", "drop_event", cid, fmt.Sprintf(`{"count":%d,"kind":%q}`, exported, kind))
 		})
-	if exportErr == nil {
-		crud.Audit(h.audit, r, "drop_events_exported", "drop_event", cid, fmt.Sprintf(`{"count":%d,"kind":%q}`, exported, kind))
-	}
 }

@@ -8,9 +8,10 @@ import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, Sheet, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
-import { runDownload, useCampaignTableState } from './campaignHelpers';
+import { useTableState } from '@/lib/useTableState';
+import { runDownload } from './campaignHelpers';
 import { CopyIconButton, MonoTimeCell, TargetCell } from './campaignUi';
 import { isSensitiveFormField, parseRedactedPasswordLen } from './sensitiveFields';
 import { SubmissionClientMeta } from './SubmissionClientMeta';
@@ -25,7 +26,7 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
   const { confirm } = useConfirm();
   const [mode, setMode] = useState<FormSubmissionMode>('target');
   const [selectedPagePath, setSelectedPagePath] = useState('');
-  const tbl = useCampaignTableState('campaign-forms', 20, `${mode}:${selectedPagePath}`);
+  const tbl = useTableState('campaign-forms', 20, { resetKey: `${mode}:${selectedPagePath}` });
   const [maskSensitive, setMaskSensitive] = useState(true);
   const [inspectForm, setInspectForm] = useState<FormSubmissionRow | null>(null);
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(() => new Set());
@@ -55,13 +56,12 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
   };
 
   const handleExportSelected = async () => {
-    const idSet = new Set(tbl.selectedIds);
-    const picked = (submissionsQuery.data?.submissions ?? []).filter(s => idSet.has(submissionRowKey(s)));
-    if (!picked.length || !(await confirmSensitiveExport())) return;
-    downloadCsv(
-      `campaign_${campaignId}_submissions_selected.csv`,
+    const rows = submissionsQuery.data?.submissions ?? [];
+    if (!tbl.selectedIds.some(id => rows.some(s => submissionRowKey(s) === id)) || !(await confirmSensitiveExport())) return;
+    exportSelectedCsv(
+      tbl.selectedIds, rows, submissionRowKey, `campaign_${campaignId}_submissions_selected.csv`,
       [t('campaign.detail.stats.col.target'), t('audience.people.nameLabel'), ...(showPageColumn ? [t('campaign.detail.forms.colPage')] : []), t('campaign.detail.forms.ipLabel'), t('campaign.detail.forms.locationLabel'), t('campaign.detail.forms.uaLabel'), ...formFieldKeys, t('campaign.detail.stats.col.submittedAt')],
-      picked.map(s => [s.email, s.display_name || '', ...(showPageColumn ? [s.page_title && s.page_path ? `${s.page_title} (${s.page_path})` : s.page_path || (s.pages ?? []).join(', ')] : []), s.ip || '', s.location || '', s.user_agent || '', ...formFieldKeys.map(k => s.fields?.[k] ?? ''), formatDateTime(s.submitted_at, true)]),
+      s => [s.email, s.display_name || '', ...(showPageColumn ? [s.page_title && s.page_path ? `${s.page_title} (${s.page_path})` : s.page_path || (s.pages ?? []).join(', ')] : []), s.ip || '', s.location || '', s.user_agent || '', ...formFieldKeys.map(k => s.fields?.[k] ?? ''), formatDateTime(s.submitted_at, true)],
     );
   };
 
@@ -149,7 +149,7 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
             <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2.5 sm:w-auto">
               <Segmented size="sm" value={mode} onChange={v => { setMode(v); tbl.setPage(1); }} options={[{ value: 'target', label: t('campaign.detail.forms.modeTarget') }, { value: 'entry', label: t('campaign.detail.forms.modeEntry') }]} />
               <Badge size="sm" tone="neutral">{t('campaign.detail.forms.countBadge', { count: submissionsQuery.data?.total ?? 0 })}</Badge>
-              <SearchInput value={tbl.search} onChange={tbl.onSearchChange} placeholder={t('campaign.detail.forms.searchPlaceholder')} className="w-full sm:w-56" />
+              <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.forms.searchPlaceholder')} className="w-full sm:w-56" />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant={maskSensitive ? 'secondary' : 'soft'} aria-pressed={!maskSensitive} onClick={() => setMaskSensitive(m => !m)}>

@@ -9,17 +9,19 @@ import { apiRequest } from './client';
 import { importEmailTemplates } from './content';
 
 describe('importEmailTemplates', () => {
-  it('normalizes single-template response to count=1 and imported array', async () => {
-    vi.mocked(apiRequest).mockResolvedValueOnce({ id: 'tpl-1', name: 'Reset Password' });
-    const res = await importEmailTemplates({ name: 'Reset Password' });
+  it('returns imported items and count from single-template envelope response', async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      count: 1,
+      items: [{ id: 'tpl-1', name: 'Reset Password' }],
+    });
+    const res = await importEmailTemplates({ template: { name: 'Reset Password' } });
     expect(res.count).toBe(1);
     expect(res.imported).toHaveLength(1);
     expect(res.imported[0]?.id).toBe('tpl-1');
   });
 
-  it('normalizes batch response using count/imported and items', async () => {
+  it('returns imported items and count from batch envelope response', async () => {
     vi.mocked(apiRequest).mockResolvedValueOnce({
-      imported: 2,
       count: 2,
       items: [{ id: 'tpl-1', name: 'A' }, { id: 'tpl-2', name: 'B' }],
     });

@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"fishtool/internal/api/dto"
@@ -26,6 +25,7 @@ import (
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/attachmentfile"
+	"fishtool/internal/csvutil"
 	"fishtool/internal/doctime"
 	storeBeacon "fishtool/internal/domain/beacon"
 	"fishtool/internal/logutil"
@@ -49,7 +49,6 @@ type Handler struct {
 	store       store.Store
 	listenerSvc ListenerService
 	audit       shared.AuditFn
-	dirMu       sync.RWMutex
 	evidenceDir string
 	broker      *eventssvc.Broker
 }
@@ -58,16 +57,7 @@ func New(st store.Store, listenerSvc ListenerService, a shared.AuditFn, evidence
 	return &Handler{store: st, listenerSvc: listenerSvc, audit: a, evidenceDir: evidenceDir}
 }
 
-func (h *Handler) SetEvidenceDir(dir string) {
-	if h != nil {
-		h.dirMu.Lock()
-		h.evidenceDir = dir
-		h.dirMu.Unlock()
-	}
-}
 func (h *Handler) getEvidenceDir() string {
-	h.dirMu.RLock()
-	defer h.dirMu.RUnlock()
 	return h.evidenceDir
 }
 func (h *Handler) SetBroker(b *eventssvc.Broker) {
@@ -648,7 +638,7 @@ func buildVictimCSV(victims []store.BeaconVictim) ([]byte, error) {
 	if err := cw.Write([]string{"No.", "Target ID", "Payload ID", "Hostname", "Username", "Public IP", "Socket Source IP", "Internal IPs", "MAC Address", "OS Version", "Uptime", "Screenshot File", "First Seen", "Last Seen"}); err != nil {
 		return nil, fmt.Errorf("write CSV header: %w", err)
 	}
-	sc := response.SanitizeSpreadsheetCell
+	sc := csvutil.SanitizeSpreadsheetCell
 	for i, v := range victims {
 		if err := cw.Write([]string{
 			strconv.Itoa(i + 1), sc(v.TargetID), sc(v.PayloadID), sc(v.Hostname), sc(v.Username), sc(v.PublicIP), sc(v.SocketSourceIP),

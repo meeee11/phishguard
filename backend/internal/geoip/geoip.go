@@ -613,21 +613,6 @@ func New(dir string) *Service {
 	return s
 }
 
-func (s *Service) SetDir(dir string) {
-	if s == nil || strings.TrimSpace(dir) == "" {
-		return
-	}
-	s.mu.Lock()
-	if s.dir == dir {
-		s.mu.Unlock()
-		return
-	}
-	s.clearReadersLocked()
-	s.dir = dir
-	s.mu.Unlock()
-	s.reloadFromDisk()
-}
-
 func (s *Service) Close() {
 	if s == nil {
 		return

@@ -1,0 +1,88 @@
+{
+  "access_policy": "visited_or_current",
+  "completion_path": "education",
+  "reentry_policy": "reuse_session",
+  "entry_page_path": "verify",
+  "pages": [
+    {
+      "path": "verify",
+      "title": { "zh": "步骤一：信息确认", "en": "Step 1: Info Check" },
+      "page_type": "form",
+      "html_base": "verify",
+      "config_json": "{\"submit_policy\":\"allow_retry\",\"max_submits\":5}",
+      "require_token": 1,
+      "sort_order": 0,
+      "pos": { "x": 60, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{\"form_id\":\"stage-verify\"}",
+          "conditions_json": "{\"logic\":\"and\",\"rules\":[{\"field\":\"$flow.page_submit_count\",\"op\":\"eq\",\"value\":\"1\"}]}",
+          "priority": 20,
+          "action_type": "feedback",
+          "action_config": "{\"message\":\"演示提示：首次提交触发重试规则，请重新核对测试编号后提交。\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"clear_fields\":[\"employee_id\"],\"focus_field\":\"employee_id\",\"delay_ms\":400}",
+          "action_config_en": "{\"message\":\"Demo notice: first submit triggers retry feedback. Re-enter the test ID and submit again.\",\"feedback_mode\":\"inline\",\"error_selector\":\"[data-flow-error]\",\"clear_fields\":[\"employee_id\"],\"focus_field\":\"employee_id\",\"delay_ms\":400}"
+        },
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{\"form_id\":\"stage-verify\"}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "navigate",
+          "action_config": "{\"path\":\"otp\"}"
+        }
+      ]
+    },
+    {
+      "path": "otp",
+      "title": { "zh": "步骤二：演练测试码", "en": "Step 2: Demo Test Code" },
+      "page_type": "form",
+      "html_base": "otp",
+      "config_json": "{\"submit_policy\":\"once\"}",
+      "require_token": 1,
+      "sort_order": 1,
+      "pos": { "x": 440, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "form_submit",
+          "trigger_config": "{}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "navigate",
+          "action_config": "{\"path\":\"checking\"}"
+        }
+      ]
+    },
+    {
+      "path": "checking",
+      "title": { "zh": "步骤三：延迟过渡页", "en": "Step 3: Timed Transition" },
+      "page_type": "delay",
+      "html_base": "checking",
+      "config_json": "{\"delay_seconds\":4,\"message\":\"Processing...\"}",
+      "require_token": 1,
+      "sort_order": 2,
+      "pos": { "x": 820, "y": 140 },
+      "transitions": [
+        {
+          "trigger_type": "auto_timer",
+          "trigger_config": "{\"seconds\":4}",
+          "conditions_json": "{}",
+          "priority": 10,
+          "action_type": "landing",
+          "action_config": "{\"path\":\"education\"}"
+        }
+      ]
+    },
+    {
+      "path": "education",
+      "title": { "zh": "安全意识复盘页", "en": "Security Awareness Debrief" },
+      "page_type": "static",
+      "html_base": "education",
+      "config_json": "{}",
+      "require_token": 0,
+      "sort_order": 3,
+      "pos": { "x": 1200, "y": 140 },
+      "transitions": []
+    }
+  ]
+}

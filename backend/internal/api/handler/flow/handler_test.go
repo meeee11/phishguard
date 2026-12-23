@@ -152,30 +152,26 @@ func TestPublishInUseGuardSandboxAndStatsSmoke(t *testing.T) {
 	}
 	h.SetSiteRuntime(func(string) bool { return true })
 
-	// Live mode blocks edit (409), allows layout update; Publish enables snapshot mode & fires invalidator.
-	if r := doFlowReq(h.UpdateScenario, http.MethodPut, "/", `{"name":"Blocked"}`, map[string]string{"id": sc.ID}); r.Code != http.StatusConflict {
-		t.Fatalf("live mode edit = %d, want 409", r.Code)
-	}
+	// Blueprint scenarios start in snapshot mode (v1) so draft edits while running are allowed & mark draft_dirty=true;
+	// Publish bumps to v2, clears draft_dirty, and fires invalidator; delete while running is still blocked (409).
 	if r := doFlowReq(h.UpdateLayout, http.MethodPut, "/", `{"canvas_layout":{"`+sc.EntryPageID+`":{"x":10,"y":20}}}`, map[string]string{"id": sc.ID}); r.Code != http.StatusOK {
 		t.Fatalf("UpdateLayout = %d", r.Code)
+	}
+	if r := doFlowReq(h.UpdateScenario, http.MethodPut, "/", `{"name":"Draft v2"}`, map[string]string{"id": sc.ID}); r.Code != http.StatusOK {
+		t.Fatalf("snapshot draft edit = %d (%s)", r.Code, r.Body.String())
+	}
+	var pubSt dto.ScenarioPublishStatusResponse
+	stRec := doFlowReq(h.GetPublishStatus, http.MethodGet, "/", "", map[string]string{"id": sc.ID})
+	_ = json.Unmarshal(stRec.Body.Bytes(), &pubSt)
+	if !pubSt.DraftDirty || pubSt.PublishedVersion != 1 || !pubSt.EditableWhileRunning {
+		t.Fatalf("expected draft_dirty=true v1 editable, got %+v", pubSt)
 	}
 	invalidated := 0
 	h.SetRenderCacheInvalidator(func() { invalidated++ })
 	pub := doFlowReq(h.PublishScenario, http.MethodPost, "/", "", map[string]string{"id": sc.ID})
-	var pubSt dto.ScenarioPublishStatusResponse
 	_ = json.Unmarshal(pub.Body.Bytes(), &pubSt)
-	if pub.Code != http.StatusOK || pubSt.PublishMode != string(domainflow.PublishModeSnapshot) || pubSt.PublishedVersion != 1 || !pubSt.EditableWhileRunning || invalidated == 0 {
+	if pub.Code != http.StatusOK || pubSt.PublishMode != string(domainflow.PublishModeSnapshot) || pubSt.PublishedVersion != 2 || pubSt.DraftDirty || !pubSt.EditableWhileRunning || invalidated == 0 {
 		t.Fatalf("PublishScenario = %d st=%+v inv=%d", pub.Code, pubSt, invalidated)
-	}
-
-	// Snapshot mode allows draft edit & marks draft_dirty=true; delete still blocked (409).
-	if r := doFlowReq(h.UpdateScenario, http.MethodPut, "/", `{"name":"Draft v2"}`, map[string]string{"id": sc.ID}); r.Code != http.StatusOK {
-		t.Fatalf("snapshot draft edit = %d (%s)", r.Code, r.Body.String())
-	}
-	stRec := doFlowReq(h.GetPublishStatus, http.MethodGet, "/", "", map[string]string{"id": sc.ID})
-	_ = json.Unmarshal(stRec.Body.Bytes(), &pubSt)
-	if !pubSt.DraftDirty {
-		t.Fatal("expected draft_dirty=true after snapshot edit")
 	}
 	if r := doFlowReq(h.DeleteScenario, http.MethodDelete, "/", "", map[string]string{"id": sc.ID}); r.Code != http.StatusConflict {
 		t.Fatalf("DeleteScenario in use = %d, want 409", r.Code)

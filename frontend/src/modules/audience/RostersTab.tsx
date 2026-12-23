@@ -7,22 +7,25 @@ import { batchDeleteRosters, createRoster, deleteRoster, listRosters, updateRost
 import type { OrgUnitResponse, RosterResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { prefetchRoute } from '@/app/routeLoaders';
-import { Badge, Button, Combobox, EmptyState, Field, Input, Modal, SearchInput, Textarea } from '@/design-system';
+import { Badge, Button, Combobox, EmptyState, Field, IconButton, Input, Modal, ModalFooter, SearchInput, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
+import { invalidateQueryKeys, useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
+import { useConfirmAction, useConfirmDelete } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { AudienceTableSurface, IconBtn, ModalFooter, SelectionCsvBar } from './audienceShared';
-import {
-  exportSelectedCsv, invalidateKeys, runToastAction, toOrgOptions,
-  useConfirmRun, useTableState, useToastMutation,
-} from './audienceUtils';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useTableState } from '@/lib/useTableState';
+import { AudienceTableSurface, SelectionCsvBar } from './audienceShared';
+import { toOrgOptions } from './audienceUtils';
 
 export function RostersTab({ onEditRoster }: { onEditRoster: (roster: RosterResponse) => void }) {
   const { t } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const confirmRun = useConfirmRun();
+  const confirmRun = useConfirmAction();
+  const confirmDelete = useConfirmDelete();
   const tbl = useTableState('audience-rosters', 20);
 
   const rostersQuery = useQuery({
@@ -33,7 +36,7 @@ export function RostersTab({ onEditRoster }: { onEditRoster: (roster: RosterResp
 
   const batchDelete = useBatchAction({
     execute: ids => batchDeleteRosters(ids),
-    onDone: () => { tbl.setSelectedIds([]); invalidateKeys(qc, queryKeys.rosters.all, queryKeys.orgUnits.all); },
+    onDone: () => { tbl.setSelectedIds([]); invalidateQueryKeys(qc, queryKeys.rosters.all, queryKeys.orgUnits.all); },
   });
 
   const columns = useMemo<ColumnDef<RosterResponse, unknown>[]>(
@@ -59,21 +62,22 @@ export function RostersTab({ onEditRoster }: { onEditRoster: (roster: RosterResp
         id: 'actions', header: t('common.actions'), enableSorting: false,
         cell: ({ row }) => (
           <div className="flex justify-end gap-1" onClick={e => e.stopPropagation()}>
-            <IconBtn label={t('common.edit')} onClick={() => onEditRoster(row.original)}><Pencil className="h-3.5 w-3.5" /></IconBtn>
-            <IconBtn
+            <IconButton label={t('common.edit')} onClick={() => onEditRoster(row.original)}><Pencil className="h-3.5 w-3.5" /></IconButton>
+            <IconButton
               label={t('common.delete')}
-              onClick={() => confirmRun(
-                { title: t('common.confirmDeleteTitle'), description: t('audience.rosters.deleteConfirm', { name: row.original.name }), danger: true },
-                () => runToastAction(() => deleteRoster(row.original.id), t('common.deleted'), () => invalidateKeys(qc, ['rosters'], ['org-units'])),
-              )}
+              onClick={() => void confirmDelete({
+                description: t('audience.rosters.deleteConfirm', { name: row.original.name }),
+                run: () => deleteRoster(row.original.id),
+                invalidate: [queryKeys.rosters.all, queryKeys.orgUnits.all],
+              })}
             >
               <Trash2 className="h-3.5 w-3.5 text-danger" />
-            </IconBtn>
+            </IconButton>
           </div>
         ),
       },
     ],
-    [confirmRun, onEditRoster, qc, t],
+    [confirmDelete, onEditRoster, t],
   );
 
   return (
@@ -130,13 +134,13 @@ export function RosterFormModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingRoster]);
 
-  const saveRosterMutation = useToastMutation({
+  const saveRosterMutation = useAppMutation({
     mutationFn: () => {
       const payload = { name: name.trim(), org_unit_id: orgId, notes: notes.trim() };
       return editingRoster ? updateRoster(editingRoster.id, payload) : createRoster(payload);
     },
-    successMessage: () => (editingRoster ? t('audience.rosters.updatedToast') : t('common.created')),
-    invalidate: [['rosters'], ['org-units']],
+    successToast: () => (editingRoster ? t('audience.rosters.updatedToast') : t('common.created')),
+    invalidate: [queryKeys.rosters.all, queryKeys.orgUnits.all],
     onSuccess: saved => { rosterErrs.clearAll(); onOpenChange(false); if (!editingRoster) void navigate(`/rosters/${saved.id}`); },
     onError: err => rosterErrs.setFromError(err),
   });
@@ -145,18 +149,9 @@ export function RosterFormModal({
     ? name !== editingRoster.name || orgId !== (editingRoster.org_unit_id ?? '') || notes !== (editingRoster.notes ?? '')
     : Boolean(name.trim() || orgId || notes.trim());
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelectorAll('[role="dialog"]').length > 1) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (name.trim() && !saveRosterMutation.isPending) saveRosterMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, name, saveRosterMutation]);
+  useSaveShortcut(open, () => {
+    if (name.trim() && !saveRosterMutation.isPending) saveRosterMutation.mutate();
+  });
 
   return (
     <Modal

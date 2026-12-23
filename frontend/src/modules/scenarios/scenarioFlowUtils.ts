@@ -1,5 +1,6 @@
 import type { Scenario, ScenarioPage, ScenarioTransition } from '@/api/generated';
 import type { TranslationKey } from '@/i18n';
+import { splitTokenList } from '@/lib/format';
 
 type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
 type Obj = Record<string, unknown>;
@@ -29,7 +30,7 @@ export const TRIGGER_KEY: Record<string, TranslationKey> = {
 };
 export const ACTION_KEY: Record<string, TranslationKey> = {
   navigate: 'scenarios.actionType.navigate', redirect: 'scenarios.actionType.redirect',
-  landing: 'scenarios.actionType.landing', alert: 'scenarios.actionType.alert',
+  landing: 'scenarios.actionType.landing',
   feedback: 'scenarios.actionType.feedback', webhook: 'scenarios.actionType.webhook',
   end_flow: 'scenarios.actionType.endFlow', pipeline: 'scenarios.actionType.pipeline',
 };
@@ -83,7 +84,6 @@ export const statusTone = (s: string): 'success' | 'warning' | 'neutral' =>
 export const str = (v: unknown, fallback = '') => (typeof v === 'string' && v ? v : fallback);
 export const strRaw = (v: unknown) => (typeof v === 'string' ? v : '');
 export const posInt = (v: unknown, fallback: number) => (typeof v === 'number' && v > 0 ? v : fallback);
-export const splitCsv = (raw: string) => raw.split(/[,，]/).map(s => s.trim()).filter(Boolean);
 export const normPath = (raw: string) => raw.trim().replace(/^\/+/, '');
 export const isPageTargetAction = (a: string) => a === 'navigate' || a === 'landing' || a === 'end_flow';
 export const supportsHtmlPageType = (pt: string) => pt === 'form' || pt === 'static' || pt === 'delay';
@@ -165,7 +165,7 @@ export function transitionToDraft(tr: ScenarioTransition): TransitionDraft {
     target_path: strRaw(act.path), url: strRaw(act.url), fallback: strRaw(act.fallback),
     custom_event: strRaw(act.custom_event), priority: tr.priority ?? 10,
     conditions_json: tr.conditions_json || '{}', pipeline_steps: parsePipelineSteps(act),
-    ...parseFeedback(act, tr.action_type === 'alert' ? 'alert' : 'inline'),
+    ...parseFeedback(act, 'inline'),
   };
 }
 
@@ -176,16 +176,15 @@ export function countTransitionAdvanced(d: TransitionDraft | null): number {
     Number(d.trigger_type === 'button_click' && Boolean(d.button_action.trim())) +
     Number(d.trigger_type === 'auto_timer' && d.silent) +
     Number(d.action_type === 'webhook' && Boolean(d.fallback.trim()));
-  if (d.action_type === 'alert' || d.action_type === 'feedback') {
-    const def = d.action_type === 'feedback' ? 'inline' : 'alert';
-    n += Number(Boolean(d.feedback_mode && d.feedback_mode !== def)) +
+  if (d.action_type === 'feedback') {
+    n += Number(Boolean(d.feedback_mode && d.feedback_mode !== 'inline')) +
       [d.clear_fields, d.focus_field, d.error_selector, d.custom_event].filter(v => v.trim()).length;
   }
   return n;
 }
 
 function serializeFeedback(src: { message: string; feedback_mode: string; error_selector: string; clear_fields: string; focus_field: string; delay_ms: number; custom_event?: string }): Obj {
-  const cf = splitCsv(src.clear_fields);
+  const cf = splitTokenList(src.clear_fields, /[,，]/);
   return {
     message: src.message.trim(),
     ...(src.feedback_mode ? { feedback_mode: src.feedback_mode } : {}),
@@ -211,7 +210,7 @@ export function serializeTransitionDraft(d: TransitionDraft): Partial<ScenarioTr
   } else if (d.action_type === 'webhook') {
     const fb = d.fallback.trim();
     act = { url: d.url.trim(), ...(fb ? { fallback: fb.startsWith('/') ? fb : `/${fb}` } : {}) };
-  } else if (d.action_type === 'alert' || d.action_type === 'feedback') {
+  } else if (d.action_type === 'feedback') {
     act = serializeFeedback(d);
   } else if (d.action_type === 'pipeline') {
     act = {
@@ -638,7 +637,7 @@ export function computeScenarioGraph(scenario: Scenario, pages: ScenarioPage[], 
         }
       } else {
         const steps = parseJsonObj(tr.action_config).steps;
-        const isSelfFeedback = tr.action_type === 'alert' || tr.action_type === 'feedback' ||
+        const isSelfFeedback = tr.action_type === 'feedback' ||
           (tr.action_type === 'pipeline' && Array.isArray(steps) && steps.some(s => s && typeof s === 'object' && (s as { type?: string }).type === 'feedback'));
         if (isSelfFeedback) pushEdge(tr.id, tr, p.id, p.id, hasCond, `${labelOf(t, TRIGGER_KEY, tr.trigger_type)} · ${labelOf(t, ACTION_KEY, tr.action_type)}${condSuffix}`);
       }

@@ -1,5 +1,5 @@
-import { AlertTriangle, Info, Link2, Plus } from 'lucide-react';
-import { Alert, Button, Field, Input, Segmented, Switch } from '@/design-system';
+import { AlertTriangle, Info, Link2, Plus, X } from 'lucide-react';
+import { Alert, Button, Field, IconButton, Input, SectionCard, Segmented, Switch } from '@/design-system';
 import { useT } from '@/i18n';
 import {
   type EntryLinkDraft,
@@ -8,7 +8,7 @@ import {
   type EntryLinkValidation,
   upsertEntryLinkFormat,
 } from './entryLinkDraft';
-import { DashedNotice, DeleteIconBtn, SectionCard } from './siteUi';
+import { DashedNotice } from './siteUi';
 
 interface EntryLinkSectionProps {
   value: EntryLinkDraft;
@@ -91,7 +91,7 @@ export function EntryLinkSection({ value, validation, onChange }: EntryLinkSecti
                     placeholder={t('sites.config.entryLinkTemplatePlaceholder')}
                     className="h-8 font-mono text-xs"
                   />
-                  <DeleteIconBtn onClick={() => removeFormat(row._key)} />
+                  <IconButton label={t('common.delete')} onClick={() => removeFormat(row._key)}><X className="h-3.5 w-3.5 text-ink-muted" /></IconButton>
                 </div>
               );
             })}

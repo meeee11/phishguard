@@ -48,26 +48,13 @@ func (s *Store) CreateSiteCallbackCapture(ctx context.Context, item SiteCallback
 	if strings.TrimSpace(item.HeadersJSON) == "" {
 		item.HeadersJSON = "{}"
 	}
-	redactedJSON := "[]"
-	if len(item.RedactedKeys) > 0 {
-		if b, err := json.Marshal(item.RedactedKeys); err == nil {
-			redactedJSON = string(b)
-		}
-	}
-	trunc, attr := 0, 0
-	if item.BodyTruncated {
-		trunc = 1
-	}
-	if item.Attributed {
-		attr = 1
-	}
 	return execRet(ctx, s.executor(ctx), item, "create site callback capture",
 		`INSERT INTO site_callback_captures (`+siteCallbackCaptureCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID, item.SiteServiceID, item.RulePath, item.Method, item.RequestPath,
-		item.QueryJSON, item.HeadersJSON, item.BodyPreview, item.BodyBytes, trunc,
-		item.ContentType, redactedJSON, item.SourceIP, item.UserAgent, item.Referer,
+		item.QueryJSON, item.HeadersJSON, item.BodyPreview, item.BodyBytes, boolToInt(item.BodyTruncated),
+		item.ContentType, encodeJSONSlice(item.RedactedKeys), item.SourceIP, item.UserAgent, item.Referer,
 		item.Origin, item.CampaignID, item.TargetID, item.TokenID, item.TargetEmail,
-		attr, item.CreatedAt,
+		boolToInt(item.Attributed), item.CreatedAt,
 	)
 }
 

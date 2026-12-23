@@ -33,6 +33,35 @@ export function CardFooter({ className, ...props }: HTMLAttributes<HTMLDivElemen
   return <div className={cn('flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-muted/40 px-5 py-3 rounded-b-xl', className)} {...props} />;
 }
 
+export interface SectionCardProps {
+  title: ReactNode;
+  description?: ReactNode;
+  icon?: ReactNode;
+  badge?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+  contentClassName?: string;
+  children: ReactNode;
+}
+
+export function SectionCard({ icon, title, badge, description, actions, className, contentClassName, children }: SectionCardProps) {
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle className={icon ? 'flex items-center gap-2' : undefined}>{icon}{title}</CardTitle>
+            {badge}
+          </div>
+          {description && <CardDescription>{description}</CardDescription>}
+        </div>
+        {actions}
+      </CardHeader>
+      <CardContent className={contentClassName}>{children}</CardContent>
+    </Card>
+  );
+}
+
 export type StatTone = 'brand' | 'success' | 'warning' | 'danger' | 'info' | 'risk' | 'neutral';
 
 const STAT_ICON_STYLE: Record<StatTone, string> = {

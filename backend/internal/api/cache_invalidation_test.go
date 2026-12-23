@@ -13,6 +13,8 @@ import (
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/doctime"
+	domaincampaign "fishtool/internal/domain/campaign"
+	domaintracking "fishtool/internal/domain/tracking"
 	eventservice "fishtool/internal/service/events"
 	"fishtool/internal/store"
 	"fishtool/pkg/i18n"
@@ -85,13 +87,13 @@ func TestReadCacheInvalidatesImmediatelyOnWritesAndBrokerEvents(t *testing.T) {
 	targets, _, _ := st.ListTargets(ctx, createdCamp.ID, 1, 10)
 	_ = st.WriteCampaignEvent(ctx, store.CampaignEvent{
 		CampaignID: createdCamp.ID, TargetID: targets[0].ID,
-		EventType: string(store.EventLinkClicked), IP: "10.0.0.5", CreatedAt: doctime.New(time.Now().UTC()),
+		EventType: string(domaintracking.EventLinkClicked), IP: "10.0.0.5", CreatedAt: doctime.New(time.Now().UTC()),
 	})
 	srv.broker.Publish(eventservice.Event{Topic: eventservice.CampaignTopic(createdCamp.ID), Type: eventservice.TypeCampaignActivity, CampaignID: createdCamp.ID})
 
-	fetchWR := func(lang string) dto.CampaignWarRoomResponse {
+	fetchWR := func(lang string) domaincampaign.CampaignWarRoomResponse {
 		rec := doReq(http.MethodGet, "/manage-test/api/campaigns/"+createdCamp.ID+"/war-room?lang="+lang, "")
-		var out dto.CampaignWarRoomResponse
+		var out domaincampaign.CampaignWarRoomResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil {
 			t.Fatalf("war-room(%s) = %d err=%v", lang, rec.Code, err)
 		}
@@ -126,7 +128,7 @@ func TestReadCacheInvalidatesImmediatelyOnWritesAndBrokerEvents(t *testing.T) {
 	}
 	defer gr.Close()
 	raw, _ := io.ReadAll(gr)
-	var decoded dto.CampaignWarRoomResponse
+	var decoded domaincampaign.CampaignWarRoomResponse
 	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Funnel.Submitted != 1 {
 		t.Fatalf("gunzipped war-room err=%v submitted=%d", err, decoded.Funnel.Submitted)
 	}

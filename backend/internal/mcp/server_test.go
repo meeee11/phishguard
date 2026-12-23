@@ -69,7 +69,7 @@ func TestSchemaReflectionAndEnums(t *testing.T) {
 	}
 }
 
-func TestParseArgsBodyAliasesAndFlatPacking(t *testing.T) {
+func TestParseArgsFlatPacking(t *testing.T) {
 	byName := map[string]Tool{}
 	for _, tool := range registerTools() {
 		tool.readOnly = deriveReadOnly(tool)
@@ -83,14 +83,6 @@ func TestParseArgsBodyAliasesAndFlatPacking(t *testing.T) {
 	body, _ := args.Raw("body").(map[string]any)
 	if body == nil || body["name"] != "Q4 Drill" || body["org_name"] != "SecOps" {
 		t.Fatalf("packed body = %v", body)
-	}
-	// Legacy `value` alias on settings_*_set maps cleanly into body.
-	args, errResp = parseArgs(byName["settings_notification_set"], json.RawMessage(`{"value":{"credential_alert_once":true}}`))
-	if errResp != nil {
-		t.Fatalf("legacy value alias rejected: %v", errResp.Error)
-	}
-	if b, _ := args.Raw("body").(map[string]any); b == nil || b["credential_alert_once"] != true {
-		t.Fatalf("aliased body = %v", b)
 	}
 	// Flat top-level fields on settings_*_set also work.
 	args, errResp = parseArgs(byName["settings_notification_set"], json.RawMessage(`{"credential_alert_once":false}`))

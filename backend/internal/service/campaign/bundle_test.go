@@ -21,6 +21,19 @@ import (
 	"fishtool/pkg/i18n"
 )
 
+func (s *Service) exportCampaignBundle(ctx context.Context, campaignID string) (string, []byte, error) {
+	filename, tmpPath, _, cleanup, err := s.ExportCampaignBundleFile(ctx, campaignID)
+	if err != nil {
+		return "", nil, err
+	}
+	defer cleanup()
+	raw, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return "", nil, err
+	}
+	return filename, raw, nil
+}
+
 func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	_ = i18n.Load()
 	ctx := context.Background()

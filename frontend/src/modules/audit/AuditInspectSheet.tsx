@@ -1,11 +1,10 @@
 import { useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Copy, ExternalLink } from 'lucide-react';
-import { toast } from 'sonner';
 import type { AuditLog, DropEvent } from '@/api/generated';
 import { Button, Sheet } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue } from '@/modules/campaigns/sensitiveFields';
 import { getAuditActionLabel, getAuditResourceLabel } from './auditLabels';
@@ -145,7 +144,7 @@ export function AuditInspectSheet({ log, maskSensitive = false, onClose }: { log
           <div>
             <div className="mb-1 flex items-center justify-between">
               <span className="font-medium text-ink">{t('audit.drawer.metadata')}</span>
-              <Button size="xs" variant="ghost" onClick={() => { void copyToClipboard(metadataDisplay).then(ok => ok ? toast.success(t('common.copied')) : toast.error(t('common.copyFailed'))); }}>
+              <Button size="xs" variant="ghost" onClick={() => void copyWithToast(metadataDisplay, t('common.copied'), t('common.copyFailed'))}>
                 <Copy className="h-3 w-3" />{t('common.copy')}
               </Button>
             </div>

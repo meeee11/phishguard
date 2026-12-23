@@ -26,18 +26,12 @@ import (
 	"fishtool/pkg/msg"
 )
 
-type (
-	PrecheckItem   = campaignservice.PrecheckItem
-	PrecheckResult = campaignservice.PrecheckResult
-)
-
 type precheckErrorResponse struct {
 	response.ErrorResponse
-	Error    string         `json:"error,omitempty"`
-	Ready    bool           `json:"ready"`
-	Blockers int            `json:"blockers"`
-	Warnings int            `json:"warnings"`
-	Items    []PrecheckItem `json:"items"`
+	Ready    bool                           `json:"ready"`
+	Blockers int                            `json:"blockers"`
+	Warnings int                            `json:"warnings"`
+	Items    []campaignservice.PrecheckItem `json:"items"`
 }
 
 func (p precheckErrorResponse) ProblemStatus() int { return p.Status }
@@ -213,10 +207,10 @@ func setDeadline(w http.ResponseWriter, d time.Duration, both bool) error {
 	}
 	return ctrl.SetWriteDeadline(t)
 }
-func writePrecheckFailed(w http.ResponseWriter, r *http.Request, p PrecheckResult) {
+func writePrecheckFailed(w http.ResponseWriter, r *http.Request, p campaignservice.PrecheckResult) {
 	response.WriteProblemExtended(w, precheckErrorResponse{
 		ErrorResponse: response.NewEnvelope(w, http.StatusBadRequest, apperr.ErrPrecondition, "precheck.failed_hint", i18n.T(r.Context(), "precheck.failed_hint")),
-		Error:         p.Error, Ready: p.Ready, Blockers: p.Blockers, Warnings: p.Warnings, Items: p.Items,
+		Ready:         p.Ready, Blockers: p.Blockers, Warnings: p.Warnings, Items: p.Items,
 	})
 }
 func normalizeCampaign(ctx context.Context, c *store.Campaign) error {
@@ -440,10 +434,10 @@ func (h *Handler) setCampaignStatus(w http.ResponseWriter, r *http.Request, id, 
 		response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: updated.Status})
 	}
 }
-func canResumePausedActivityWithoutPending(c store.Campaign, p PrecheckResult) bool {
+func canResumePausedActivityWithoutPending(c store.Campaign, p campaignservice.PrecheckResult) bool {
 	return c.Status == string(store.StatusPaused) && p.NoPendingTargets &&
-		slices.ContainsFunc(p.Items, func(it PrecheckItem) bool { return it.Blocking }) &&
-		!slices.ContainsFunc(p.Items, func(it PrecheckItem) bool { return it.Blocking && it.Key != "targets" })
+		slices.ContainsFunc(p.Items, func(it campaignservice.PrecheckItem) bool { return it.Blocking }) &&
+		!slices.ContainsFunc(p.Items, func(it campaignservice.PrecheckItem) bool { return it.Blocking && it.Key != "targets" })
 }
 func (h *Handler) Precheck(w http.ResponseWriter, r *http.Request) {
 	v, err := h.svc.BuildPrecheck(r.Context(), r.PathValue("id"))

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider, useLocation } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client';
 import { ConfirmProvider, Skeleton, Spinner } from '@/design-system';
@@ -46,12 +46,6 @@ const queryClient = new QueryClient({
     },
   },
 });
-
-function DropEventsRedirect() {
-  const sp = new URLSearchParams(useLocation().search);
-  sp.set('tab', 'drops');
-  return <Navigate to={`/audit?${sp.toString()}`} replace />;
-}
 
 function DelayedRouteFallback() {
   const [visible, setVisible] = useState(false);
@@ -115,10 +109,6 @@ const router = createBrowserRouter(
         <Route element={shellRoute(<AppShell />)}>
           <Route errorElement={<RouteErrorFallback />}>
             {SHELL_ROUTES.map(([path, el]) => <Route key={path} path={path} element={lazyRoute(el)} />)}
-            <Route path="/people" element={<Navigate to="/targets?tab=people" replace />} />
-            <Route path="/rosters" element={<Navigate to="/targets?tab=rosters" replace />} />
-            <Route path="/drop-events" element={<DropEventsRedirect />} />
-            <Route path="/llm" element={<Navigate to="/settings?tab=llm" replace />} />
           </Route>
         </Route>
       </Route>

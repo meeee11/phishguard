@@ -7,7 +7,7 @@ import { downloadSiteTimelineCsv, downloadSiteVisitLogsCsv, getSiteTimeline, get
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, Select, SelectionBar, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
@@ -90,23 +90,19 @@ export function SiteTimelineTab({ siteId, onTotalChange }: { siteId: string; onT
 
   const exportSelected = () => {
     if (logMode === 'timeline') {
-      const idSet = new Set(selectedTimelineKeys);
-      const picked = (timelineQuery.data?.data ?? []).filter(r => idSet.has(timelineRowKey(r)));
-      if (!picked.length) return;
-      downloadCsv(
+      exportSelectedCsv(
+        selectedTimelineKeys, timelineQuery.data?.data ?? [], timelineRowKey,
         `site_${siteId}_timeline_selected.csv`,
         [t('sites.detail.col.time'), t('sites.detail.col.type'), t('sites.detail.col.visitorIp'), 'IP', t('sites.detail.col.path'), t('sites.detail.csv.status')],
-        picked.map(r => [formatDateTime(r.created_at, true), (r.event_type && TIMELINE_EVENT_KEY[r.event_type] ? t(TIMELINE_EVENT_KEY[r.event_type]!) : r.event_type) || r.method || r.source, r.email || '', r.ip || '', r.path || '/', r.status ?? '']),
+        r => [formatDateTime(r.created_at, true), (r.event_type && TIMELINE_EVENT_KEY[r.event_type] ? t(TIMELINE_EVENT_KEY[r.event_type]!) : r.event_type) || r.method || r.source, r.email || '', r.ip || '', r.path || '/', r.status ?? ''],
       );
       return;
     }
-    const idSet = new Set(selectedRawLogIds);
-    const picked = (rawLogsQuery.data?.data ?? []).filter(r => idSet.has(r.id));
-    if (!picked.length) return;
-    downloadCsv(
+    exportSelectedCsv(
+      selectedRawLogIds, rawLogsQuery.data?.data ?? [], r => r.id,
       `site_${siteId}_visit_logs_selected.csv`,
       [t('sites.detail.col.time'), t('sites.detail.col.method'), t('sites.detail.csv.status'), t('sites.detail.col.path'), t('sites.detail.csv.durationMs'), t('sites.detail.csv.bytes'), 'IP', t('sites.detail.col.ua')],
-      picked.map(r => [formatDateTime(r.created_at, true), r.method || 'GET', r.status || 200, r.path || '/', r.duration_ms, r.bytes, r.xff?.split(',')[0]?.trim() || r.ip || '', r.user_agent || '']),
+      r => [formatDateTime(r.created_at, true), r.method || 'GET', r.status || 200, r.path || '/', r.duration_ms, r.bytes, r.xff?.split(',')[0]?.trim() || r.ip || '', r.user_agent || ''],
     );
   };
 

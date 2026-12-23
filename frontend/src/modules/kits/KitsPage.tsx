@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Mail, Package, Plus, Upload, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
-import { getErrorMessage, triggerBlobDownload } from '@/api/client';
+import { getErrorMessage } from '@/api/client';
 import { cloneDrillKit, deleteDrillKit, exportDrillKit, importDrillKit, listDrillKits, type DrillKit } from '@/api/kits';
 import { queryKeys } from '@/api/queryKeys';
 import {
@@ -11,6 +11,7 @@ import {
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { KitCard } from './KitCard';
@@ -56,7 +57,7 @@ export function KitsPage() {
     onError: onOpError,
   });
   const importMutation = useMutation({
-    mutationFn: async (file: File) => importDrillKit(JSON.parse(await file.text()) as Record<string, unknown>),
+    mutationFn: async (file: File) => importDrillKit(await readJsonFile(file)),
     onSuccess: created => { toast.success(t('kits.importedToast', { name: created.name })); invalidateKits(); },
     onError: err => toast.error(getErrorMessage(err, t('kits.importFailed'))),
   });
@@ -64,7 +65,7 @@ export function KitsPage() {
   const handleExport = async (k: DrillKit) => {
     try {
       const doc = await exportDrillKit(k.id, locale);
-      triggerBlobDownload(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }), `${k.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.kit.json`);
+      downloadJsonFile(doc, `${k.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.kit.json`);
       toast.success(t('kits.exportedToast'));
     } catch (err) {
       onOpError(err);

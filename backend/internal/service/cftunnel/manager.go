@@ -119,14 +119,6 @@ func New(toolsDir string) *Manager {
 	}
 }
 
-func (m *Manager) SetDir(toolsDir string) {
-	if m != nil && strings.TrimSpace(toolsDir) != "" {
-		m.mu.Lock()
-		m.toolsDir = toolsDir
-		m.mu.Unlock()
-	}
-}
-
 func (m *Manager) SetPublicURLSync(fn PublicURLSyncFn) {
 	if m != nil {
 		m.mu.Lock()
@@ -472,10 +464,6 @@ func buildLocalTargetWithPorts(ss store.SiteService, httpPort, tlsPort int) (str
 	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, strconv.Itoa(ss.Port))), "", insecure, nil
 }
 
-func buildLocalTarget(ss store.SiteService) (string, string, bool, error) {
-	return buildLocalTargetWithPorts(ss, 80, 443)
-}
-
 func sanitizeSecret(s, tok string) string {
 	if tok == "" || s == "" {
 		return s
@@ -689,7 +677,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 			}
 			return st, errors.New("cloudflared exited immediately after startup")
 		}
-		if stillRunning && !isNamed && opts.SyncPublicURL && syncFn != nil {
+		if !isNamed && opts.SyncPublicURL && syncFn != nil {
 			if err := syncFn(ctx, ss.ID, publicURL); err != nil {
 				logutil.Warnf("cftunnel: sync public_url for site %s failed: %v", ss.ID, err)
 			} else if !m.updateEntry(ss.ID, entry, func(cur *activeTunnel) bool {

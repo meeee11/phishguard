@@ -10,6 +10,7 @@ import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { normalizeMailboxInput } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { toOrgOptions, toRosterOptions, toVersionOptions } from '@/modules/audience/audienceUtils';
 import { parseEmailList, type PickedPerson, type TargetSource, type TargetSourceController } from './campaignHelpers';
 import { RowErrorsAlert } from './campaignUi';
 
@@ -122,7 +123,7 @@ export function TargetSourceSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPickRosterVersion, s.rosterId, s.rosterVerId, rosterDetailQuery.data]);
 
-  const orgOptions = externalOrgOptions ?? (orgUnitsQuery.data?.units ?? []).map(u => ({ value: u.id, label: u.name_path || u.name, badge: t('campaign.wizard.memberCount', { count: u.member_count }) }));
+  const orgOptions = externalOrgOptions ?? toOrgOptions(orgUnitsQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) }));
 
   const segmented = (
     <Segmented<TargetSource>
@@ -165,7 +166,7 @@ export function TargetSourceSection({
               value={s.rosterId}
               onValueChange={v => { s.setRosterId(v); s.setRosterVerId(''); }}
               searchPlaceholder={t('campaign.wizard.searchRoster')}
-              options={(rostersQuery.data ?? []).map(r => ({ value: r.id, label: r.name, description: t('campaign.wizard.rosterDesc', { latest: r.latest_version_no, count: r.version_count }) }))}
+              options={toRosterOptions(rostersQuery.data ?? [], t)}
             />
           </Field>
           {s.rosterId && (
@@ -173,11 +174,7 @@ export function TargetSourceSection({
               <Select
                 value={s.rosterVerId}
                 onValueChange={v => { s.setRosterVerId(v); onClearError?.('rosterVersion'); }}
-                options={(rosterDetailQuery.data?.versions ?? []).map(ver => ({
-                  value: ver.id,
-                  label: t('campaign.wizard.versionLabel', { no: ver.version_no, count: ver.member_count, status: t(ver.status === 'published' ? 'roster.detail.statusPublished' : 'roster.detail.statusDraft') }),
-                  description: ver.note || undefined,
-                }))}
+                options={toVersionOptions(rosterDetailQuery.data?.versions ?? [], t, true)}
               />
             </Field>
           )}

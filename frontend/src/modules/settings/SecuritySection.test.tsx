@@ -58,7 +58,7 @@ describe('Security, Network & SettingsPage smoke', () => {
     renderWithProviders(<NetworkGeoipSection />, { initialEntries: ['/settings?tab=network'] });
     await user.click(await screen.findByRole('switch', { name: '允许探测内网/环回地址' }));
     await waitFor(() => expect(updateConnectivityPolicySettings).toHaveBeenCalledWith(false));
-    renderWithProviders(<SettingsPage />, { initialEntries: ['/settings?tab=mingw'] });
+    renderWithProviders(<SettingsPage />, { initialEntries: ['/settings?tab=toolchain'] });
     expect(await screen.findByText('MinGW C++ 编译器路径')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '证书与编译' })).toHaveAttribute('aria-current', 'page');
   });

@@ -2,9 +2,32 @@ package guard
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"fishtool/internal/ratelimit"
 )
+
+func (sb *shardedBuckets) Get(composite string) (*ratelimit.FixedWindow, bool) {
+	rule, key, ok := strings.Cut(composite, "|")
+	if sb == nil || !ok {
+		return nil, false
+	}
+	bk := bucketKeyForRule(rule, key)
+	sh := &sb.shards[bk.shardIndex()]
+	sh.mu.Lock()
+	b, found := sh.entries[bk]
+	sh.mu.Unlock()
+	return b, found
+}
+
+func (g *Guard) bucketCap() int {
+	if sb := g.buckets.Load(); sb != nil && sb.cap.Load() > 0 {
+		return int(sb.cap.Load())
+	}
+	return DefaultMaxBuckets
+}
 
 func newTestGuard(max, windowSec, blockSec int) *Guard {
 	g := New()
@@ -97,8 +120,8 @@ func TestConfigValidateBoundsAndNilSafety(t *testing.T) {
 	if _, ok := g.buckets.Load().Get(RuleC2Payload + "|blocked"); !ok {
 		t.Fatal("actively blocking bucket was evicted")
 	}
-	if (&Guard{}).bucketCap() != defaultMaxBuckets {
-		t.Fatal("zero-value Guard must use defaultMaxBuckets")
+	if (&Guard{}).bucketCap() != DefaultMaxBuckets {
+		t.Fatal("zero-value Guard must use DefaultMaxBuckets")
 	}
 	var nilG *Guard
 	if !nilG.AllowC2IP("1.1.1.1") || !nilG.AllowC2Payload("p") || !nilG.AllowAnonVisitLog("1.1.1.1") || nilG.EmailBlocked("a@b") || nilG.Unban(RuleC2IP, "x") {

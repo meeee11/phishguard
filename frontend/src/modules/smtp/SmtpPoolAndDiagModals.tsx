@@ -7,11 +7,13 @@ import { getErrorMessage } from '@/api/client';
 import { SMTP_POOL_STRATEGIES, type DNSRecordCheck, type SMTPAccountResponse, type SmtpPool, type SmtpPoolMemberRequest, type SmtpPoolRouteRequest } from '@/api/generated';
 import { checkSmtpAccountDns, createSmtpPool, listSmtpAccounts, testSmtpAccount, testSmtpPool, updateSmtpPool } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, NumberInput, Select, Textarea, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, Combobox, Field, IconButton, Input, Modal, ModalClose, NumberInput, Select, Textarea, type BadgeTone } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { IconBtn, ListSection, ProbeStateView } from './smtpUi';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { toOrgOptions } from '@/modules/audience/audienceUtils';
+import { ListSection, ProbeStateView } from './smtpUi';
 import { POOL_STRATEGY_KEY, useGuardedProbe } from './smtpUtils';
 
 type KeyedMember = SmtpPoolMemberRequest & { _key: number };
@@ -86,11 +88,11 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
   }, [open, editingPool]);
 
   const allAccountsQuery = useQuery({
-    queryKey: queryKeys.smtp.accountsAllPicker,
+    queryKey: queryKeys.smtp.accountsPicker,
     queryFn: () => fetchAllPages((p, s) => listSmtpAccounts(p, s), { pageSize: 100, maxPages: 20 }),
     enabled: open,
   });
-  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.poolRoutes, queryFn: () => listOrgUnits(false), enabled: open });
+  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: open });
 
   const savePoolMutation = useMutation({
     mutationFn: () => {
@@ -109,7 +111,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
 
   const accountById = useMemo(() => new Map((allAccountsQuery.data ?? []).map(a => [a.id, a])), [allAccountsQuery.data]);
   const accountOptions = useMemo(() => (allAccountsQuery.data ?? []).map(a => ({ value: a.id, label: `${a.name} (${a.from_address})` })), [allAccountsQuery.data]);
-  const orgUnitOptions = useMemo(() => (orgUnitsQuery.data?.units ?? []).map(u => ({ value: u.id, label: u.name_path || u.name })), [orgUnitsQuery.data?.units]);
+  const orgUnitOptions = useMemo(() => toOrgOptions(orgUnitsQuery.data?.units ?? []), [orgUnitsQuery.data?.units]);
   const usedMemberIds = useMemo(() => new Set(members.map(m => m.smtp_account_id)), [members]);
   const usedRouteUnitIds = useMemo(() => new Set(routes.map(r => r.org_unit_id)), [routes]);
 
@@ -137,18 +139,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
 
   const isDirty = open && initialSig !== '' && buildPoolSig(name, strategy, notes, members, routes) !== initialSig;
   const canSave = Boolean(name.trim() && members.length > 0);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (canSave && !savePoolMutation.isPending) savePoolMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, canSave, savePoolMutation]);
+  useSaveShortcut(Boolean(open && canSave && !savePoolMutation.isPending), () => savePoolMutation.mutate());
 
   return (
     <Modal
@@ -205,7 +196,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
               <NumberInput min={0} fallback={0} value={m.daily_cap} className="h-8 text-xs" placeholder={t('smtp.poolModal.colDailyCapShort')} title={t('smtp.poolModal.colDailyCap')} onValueChange={daily_cap => setMembers(l => patchRow(l, m._key, { daily_cap }))} />
               <NumberInput min={0} fallback={0} value={m.hourly_cap} className="h-8 text-xs" placeholder={t('smtp.poolModal.colHourlyCapShort')} title={t('smtp.poolModal.colHourlyCap')} onValueChange={hourly_cap => setMembers(l => patchRow(l, m._key, { hourly_cap }))} />
               <NumberInput min={0} max={86400} fallback={0} value={m.min_interval_sec} className="h-8 text-xs" placeholder={t('smtp.poolModal.colMinIntervalShort')} title={t('smtp.poolModal.colMinInterval')} onValueChange={min_interval_sec => setMembers(l => patchRow(l, m._key, { min_interval_sec }))} />
-              <IconBtn size="icon" className="justify-self-end" label={t('common.delete')} onClick={() => setMembers(l => l.filter(it => it._key !== m._key))} icon={<X className="h-3.5 w-3.5" />} />
+              <IconButton size="icon" className="justify-self-end" label={t('common.delete')} onClick={() => setMembers(l => l.filter(it => it._key !== m._key))}><X className="h-3.5 w-3.5" /></IconButton>
             </div>
           ))}
         </ListSection>
@@ -233,7 +224,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
             <div key={r._key} className={`grid grid-cols-1 ${ROW_CLS}`}>
               <div className="sm:col-span-5"><Combobox value={r.org_unit_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchOrg')} onValueChange={v => setRoutes(l => patchRow(l, r._key, { org_unit_id: v }))} options={orgUnitOptions.filter(o => o.value === r.org_unit_id || !usedRouteUnitIds.has(o.value))} /></div>
               <div className="sm:col-span-6"><Combobox value={r.smtp_account_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchAccount')} onValueChange={v => setRoutes(l => patchRow(l, r._key, { smtp_account_id: v }))} options={accountOptions} /></div>
-              <IconBtn size="icon" className="justify-self-end sm:col-span-1" label={t('common.delete')} onClick={() => setRoutes(l => l.filter(it => it._key !== r._key))} icon={<X className="h-3.5 w-3.5" />} />
+              <IconButton size="icon" className="justify-self-end sm:col-span-1" label={t('common.delete')} onClick={() => setRoutes(l => l.filter(it => it._key !== r._key))}><X className="h-3.5 w-3.5" /></IconButton>
             </div>
           ))}
         </ListSection>

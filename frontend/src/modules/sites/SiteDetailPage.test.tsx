@@ -16,7 +16,9 @@ vi.mock('@/api/infra', () => ({
   startSiteTunnel: vi.fn(), stopSiteTunnel: vi.fn(), createSiteTunnelPreviewLink: vi.fn(), installCloudflaredBinary: vi.fn(),
 }));
 vi.mock('@/lib/sse', () => ({ siteTopic: (id: string) => `site:${id}`, useLiveInvalidation: vi.fn(() => true) }));
-vi.mock('@/lib/clipboard', () => ({ copyToClipboard: vi.fn(() => Promise.resolve(true)) }));
+vi.mock('@/lib/clipboard', () => ({
+  copyWithToast: vi.fn(() => Promise.resolve(true)),
+}));
 
 import { listScenarios } from '@/api/content';
 import {

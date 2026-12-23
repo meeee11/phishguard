@@ -92,7 +92,7 @@ func (s *Store) RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcom
 			return nil
 		}
 		recorded = true
-		if err := s.WriteSendLog(txctx, CampaignSendLog{
+		if err := s.writeSendLog(txctx, CampaignSendLog{
 			CampaignID: in.CampaignID, TargetID: in.TargetID, Email: in.Email, SMTPAccountID: in.SMTPAccountID,
 			Action: action, Status: string(in.Status), Message: in.Message,
 			OpenTokenID: in.OpenTokenID, ClickTokenID: in.ClickTokenID, ClickTokenHash: in.ClickTokenHash,
@@ -143,7 +143,7 @@ func (s *Store) ResetFailedTargets(ctx context.Context, campaignID string) (int,
 	return int(n), wrapErr("reset failed targets", err)
 }
 
-func (s *Store) WriteSendLog(ctx context.Context, log CampaignSendLog) error {
+func (s *Store) writeSendLog(ctx context.Context, log CampaignSendLog) error {
 	id, err := secret.Token(128)
 	if err != nil {
 		return wrapErr("generate token", err)

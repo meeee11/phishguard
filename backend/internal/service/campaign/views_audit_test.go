@@ -215,7 +215,7 @@ func TestAuditMCPActorMembershipPathsOrgStatsArchiveFunnelAndSiteQueries(t *test
 		t.Fatalf("ListUnitMemberships UnitPath = %+v (err=%v), want 'HQ / Sec'", ums, err)
 	}
 
-	// 3. GetCampaignOrgUnitStats keeps distinct org_path_snapshot separate when org_unit_id == "".
+	// 3. GetCampaignOrgUnitStats groups distinct org units separately.
 	c, err := st.CreateCampaign(ctx, store.Campaign{Name: "Unlinked Orgs", Status: string(domaincampaign.StatusCompleted)})
 	if err != nil {
 		t.Fatal(err)
@@ -223,10 +223,10 @@ func TestAuditMCPActorMembershipPathsOrgStatsArchiveFunnelAndSiteQueries(t *test
 	if _, err := st.AddTargets(ctx, c.ID, []string{"a@x.test", "b@x.test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE campaign_targets SET org_path_snapshot = 'Acme / Sales', send_status = 'sent' WHERE campaign_id = ? AND address = 'a@x.test'`, c.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE campaign_targets SET org_unit_id = 'ou-sales', org_path_snapshot = 'Acme / Sales', send_status = 'sent' WHERE campaign_id = ? AND address = 'a@x.test'`, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE campaign_targets SET org_path_snapshot = 'Acme / Finance', send_status = 'sent' WHERE campaign_id = ? AND address = 'b@x.test'`, c.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE campaign_targets SET org_unit_id = 'ou-fin', org_path_snapshot = 'Acme / Finance', send_status = 'sent' WHERE campaign_id = ? AND address = 'b@x.test'`, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	orgStats, err := st.GetCampaignOrgUnitStats(ctx, c.ID)

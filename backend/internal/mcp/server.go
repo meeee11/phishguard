@@ -86,8 +86,6 @@ type (
 		SettingsStore
 		GetMCPTokenByHash(ctx context.Context, tokenHash string) (domainmcp.Token, error)
 		TouchMCPTokenLastUsed(ctx context.Context, id string, at doctime.Instant) error
-	}
-	ToolStatsRecorder interface {
 		RecordMCPToolCall(ctx context.Context, rec domainmcp.ToolCallRecord) error
 	}
 	Server struct {
@@ -220,43 +218,33 @@ func (s *Server) authenticate(ctx context.Context, raw string) (domainmcp.Token,
 	return tok, true
 }
 
+func (s *Server) checkRateLimit(lim *ratelimit.Map[*ratelimit.FixedWindow], key string, maxPerWin int) bool {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w, ok := lim.Get(key)
+	if !ok {
+		w = &ratelimit.FixedWindow{}
+		exceeded := w.Bump(now, rateWindow) > maxPerWin
+		lim.Put(key, w)
+		lim.Evict(
+			func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) },
+			func(v *ratelimit.FixedWindow) bool { return !v.WindowExpired(now, rateWindow) && v.Count >= maxPerWin },
+		)
+		return exceeded
+	}
+	return w.Bump(now, rateWindow) > maxPerWin
+}
+
 func (s *Server) ipRateLimited(ipKey string) bool {
 	if ipKey == "" {
 		return false
 	}
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w, ok := s.ipLimiter.Get(ipKey)
-	if !ok {
-		w = &ratelimit.FixedWindow{}
-		exceeded := w.Bump(now, rateWindow) > ipRateMax
-		s.ipLimiter.Put(ipKey, w)
-		s.ipLimiter.Evict(
-			func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) },
-			func(v *ratelimit.FixedWindow) bool { return !v.WindowExpired(now, rateWindow) && v.Count >= ipRateMax },
-		)
-		return exceeded
-	}
-	return w.Bump(now, rateWindow) > ipRateMax
+	return s.checkRateLimit(s.ipLimiter, ipKey, ipRateMax)
 }
 
 func (s *Server) rateLimited(tokenID string) bool {
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w, ok := s.limiter.Get(tokenID)
-	if !ok {
-		w = &ratelimit.FixedWindow{}
-		exceeded := w.Bump(now, rateWindow) > rateMax
-		s.limiter.Put(tokenID, w)
-		s.limiter.Evict(
-			func(v *ratelimit.FixedWindow) bool { return v.WindowExpired(now, rateWindow) },
-			func(v *ratelimit.FixedWindow) bool { return !v.WindowExpired(now, rateWindow) && v.Count >= rateMax },
-		)
-		return exceeded
-	}
-	return w.Bump(now, rateWindow) > rateMax
+	return s.checkRateLimit(s.limiter, tokenID, rateMax)
 }
 
 func rejectBearer(w http.ResponseWriter, msg string) {
@@ -445,12 +433,11 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 	}
 	startedAt, skipStats := time.Now(), false
 	defer func() {
-		recorder, ok := s.store.(ToolStatsRecorder)
-		if skipStats || !ok {
+		if skipStats || s.store == nil {
 			return
 		}
 		ctr, _ := resp.Result.(callToolResult)
-		if err := recorder.RecordMCPToolCall(r.Context(), domainmcp.ToolCallRecord{
+		if err := s.store.RecordMCPToolCall(r.Context(), domainmcp.ToolCallRecord{
 			ToolName: tool.Name, ToolGroup: tool.Group, TokenID: tok.ID,
 			Success: resp.Error == nil && !ctr.IsError, DurationMs: time.Since(startedAt).Milliseconds(), CalledAt: doctime.Now(),
 		}); err != nil {
@@ -515,9 +502,7 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 	defer cancel()
 	ctx = withMCPSettings(ctx, settings)
 	ctx = shared.WithMCPPolicy(ctx, shared.MCPPolicy{
-		AllowSending:  settings.AllowSending,
-		ReadOnly:      tok.ReadOnly,
-		AllowedGroups: slices.Clone(settings.Groups),
+		AllowSending: settings.AllowSending,
 	})
 	var result callToolResult
 	if tool.Run != nil {
@@ -616,9 +601,7 @@ func (s *Server) requiresSendingForCall(ctx context.Context, outer *http.Request
 		return true
 	}
 	probeCtx := shared.WithMCPPolicy(ctx, shared.MCPPolicy{
-		AllowSending:  settings.AllowSending,
-		ReadOnly:      readOnly,
-		AllowedGroups: slices.Clone(settings.Groups),
+		AllowSending: settings.AllowSending,
 	})
 	status, _, raw := s.dispatchInternal(probeCtx, outer, Request{
 		Method: http.MethodGet, Path: "/api/campaigns/" + url.PathEscape(cid),
@@ -698,32 +681,22 @@ func parseArgs(tool Tool, raw json.RawMessage) (Args, *rpcResponse) {
 		declared[pr.Name] = true
 	}
 	if bp, hasBody := tool.bodyParam(); hasBody && !args.Has("body") {
-		// Accept legacy body wrapper aliases (e.g. value / scenario / kit) seamlessly.
-		for _, alias := range tool.BodyAliases {
-			if args.Has(alias) {
-				args["body"] = args[alias]
-				delete(args, alias)
-				break
-			}
-		}
 		// If caller passed structured body fields flat at top level, pack recognized fields into body.
-		if !args.Has("body") {
-			if bodyProps, ok := bp.Schema["properties"].(map[string]any); ok && len(bodyProps) > 0 {
-				packed := map[string]any{}
-				for k, v := range args {
-					if declared[k] || (k == "confirm" && tool.RequiresConfirm) || (k == "command_id" && tool.mutates()) {
-						continue
-					}
-					if _, inBody := bodyProps[k]; inBody {
-						packed[k] = v
-					}
+		if bodyProps, ok := bp.Schema["properties"].(map[string]any); ok && len(bodyProps) > 0 {
+			packed := map[string]any{}
+			for k, v := range args {
+				if declared[k] || (k == "confirm" && tool.RequiresConfirm) || (k == "command_id" && tool.mutates()) {
+					continue
 				}
-				if len(packed) > 0 {
-					for k := range packed {
-						delete(args, k)
-					}
-					args["body"] = packed
+				if _, inBody := bodyProps[k]; inBody {
+					packed[k] = v
 				}
+			}
+			if len(packed) > 0 {
+				for k := range packed {
+					delete(args, k)
+				}
+				args["body"] = packed
 			}
 		}
 	}

@@ -14,7 +14,7 @@ vi.mock('@/api/system', () => ({
   getHealthDetail: () => Promise.resolve({ status: 'ok', checks: {} }),
   getMetricsText: () => Promise.resolve(''),
   getRetentionPolicy: () => Promise.resolve({
-    auto_cleanup: false, audit_log_days: 365, visit_log_days: 180, event_archive_days: 90, notification_days: 30,
+    auto_cleanup: false, audit_log_days: 365, visit_log_days: 180, notification_days: 30,
   }),
   downloadDbBackup: api.write, vacuumDatabase: api.write,
   runRetentionNow: api.write, updateRetentionPolicy: api.write,

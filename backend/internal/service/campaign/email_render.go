@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"maps"
 	"net"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"fishtool/internal/secret"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/qrcode"
 )
 
@@ -106,56 +108,6 @@ func (ct compiledText) hasVarPrefix(prefix string) bool {
 	return false
 }
 
-func lastIndexASCIIFold(s, lowerNeedle string) int {
-	n := len(lowerNeedle)
-	if n == 0 {
-		return len(s)
-	}
-	if n > len(s) {
-		return -1
-	}
-	firstLo := lowerNeedle[0]
-	firstHi := firstLo
-	if firstLo >= 'a' && firstLo <= 'z' {
-		firstHi = firstLo - ('a' - 'A')
-	}
-	for i := len(s) - n; i >= 0; i-- {
-		c := s[i]
-		if c != firstLo && c != firstHi {
-			continue
-		}
-		match := true
-		for j := 1; j < n; j++ {
-			b := s[i+j]
-			if b >= 'A' && b <= 'Z' {
-				b += 'a' - 'A'
-			}
-			if b != lowerNeedle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
-}
-
-func insertBeforeHTMLBodyEnd(doc, snippet string) string {
-	if snippet == "" {
-		return doc
-	}
-	idx := lastIndexASCIIFold(doc, "</body>")
-	if idx == -1 {
-		idx = lastIndexASCIIFold(doc, "</html>")
-	}
-	if idx == -1 {
-		return doc + snippet
-	}
-	return doc[:idx] + snippet + doc[idx:]
-}
-
 type linkLabelSpec struct{ label, tokenKey, urlKey, suffix string }
 
 type compiledEmailTemplate struct {
@@ -175,7 +127,7 @@ func compileEmailTemplate(tmpl store.EmailTemplate) *compiledEmailTemplate {
 	}
 	if strings.TrimSpace(tmpl.LinkLabels) != "" {
 		labels := domaintpl.SplitLinkLabels(tmpl.LinkLabels)
-		varKeys := assignLinkVarKeys(labels)
+		varKeys := domaintpl.AssignLinkVarKeys(labels)
 		c.linkSpecs = make([]linkLabelSpec, 0, len(labels))
 		for _, label := range labels {
 			if tk := varKeys[label]; tk != "" {
@@ -206,17 +158,14 @@ func mergeStringMap(dst *map[string]string, src map[string]string) {
 		*dst = src
 		return
 	}
-	for k, v := range src {
-		(*dst)[k] = v
-	}
+	maps.Copy(*dst, src)
 }
 
 type emailRenderInput struct {
-	campaign       store.Campaign
-	tmpl           store.EmailTemplate
-	compiled       *compiledEmailTemplate
-	useReplaceVars bool
-	fromAddress    string
+	campaign    store.Campaign
+	tmpl        store.EmailTemplate
+	compiled    *compiledEmailTemplate
+	fromAddress string
 	email          string
 	displayName    string
 	target         trackingTarget
@@ -352,29 +301,14 @@ func renderEmailContent(in emailRenderInput) (*personalizedEmail, error) {
 	if tmpl.HTMLBody != "" && !ct.hasExplicitPixel && campaign.TrackPixel != 0 {
 		htmlSuffix = `<img src="` + html.EscapeString(openURL) + `" width="1" height="1" style="display:none" />`
 	}
-	var htmlBody string
-	if in.useReplaceVars {
-		p.subject = mailer.ReplaceVars(tmpl.Subject, cleanVars)
-		htmlBody = mailer.ReplaceVars(tmpl.HTMLBody, htmlVars)
-		p.textBody = mailer.ReplaceVars(tmpl.TextBody, vars)
-	} else {
-		p.subject = ct.subject.render(cleanVars)
-		htmlBody = ct.htmlBody.render(htmlVars)
-		p.textBody = ct.textBody.render(vars)
-	}
+	p.subject = ct.subject.render(cleanVars)
+	htmlBody := ct.htmlBody.render(htmlVars)
+	p.textBody = ct.textBody.render(vars)
 	if htmlSuffix != "" {
-		htmlBody = insertBeforeHTMLBodyEnd(htmlBody, htmlSuffix)
+		htmlBody = util.InsertBeforeHTMLBodyEnd(htmlBody, htmlSuffix)
 	}
 	p.htmlBody = htmlBody
 	return p, nil
-}
-
-func splitLinkLabels(raw string) []string {
-	return domaintpl.SplitLinkLabels(raw)
-}
-
-func assignLinkVarKeys(labels []string) map[string]string {
-	return domaintpl.AssignLinkVarKeys(labels)
 }
 
 type trackingTarget struct {
@@ -408,42 +342,26 @@ func trackingTargetForSite(site store.SiteService) trackingTarget {
 	return trackingTarget{base: trackingBaseURL(site), prefixes: site.Config.EffectivePrefixes()}
 }
 
-type entryLinkScenarioStore interface {
-	GetScenario(ctx context.Context, id string) (store.Scenario, error)
-	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
-	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
-}
-
-type entryLinkSnapshotStore interface {
-	GetScenarioPublishedSnapshot(ctx context.Context, scenarioID string) (store.ScenarioPublishedSnapshot, error)
-}
-
 func (s *Service) resolveScenarioEntryPath(ctx context.Context, scenarioID string) string {
-	if snapStore, ok := s.store.(entryLinkSnapshotStore); ok {
-		if snap, err := snapStore.GetScenarioPublishedSnapshot(ctx, scenarioID); err == nil {
-			if ep, found := domainflow.ResolveEntryPage(snap.Scenario, snap.Pages); found {
-				if p := domainflow.NormalizeEntryPath(ep.Path); p != "" {
-					return p
-				}
+	if snap, err := s.store.GetScenarioPublishedSnapshot(ctx, scenarioID); err == nil {
+		if ep, found := domainflow.ResolveEntryPage(snap.Scenario, snap.Pages); found {
+			if p := domainflow.NormalizeEntryPath(ep.Path); p != "" {
+				return p
 			}
 		}
 	}
-	scStore, ok := s.store.(entryLinkScenarioStore)
-	if !ok {
-		return ""
-	}
-	sc, err := scStore.GetScenario(ctx, scenarioID)
+	sc, err := s.store.GetScenario(ctx, scenarioID)
 	if err != nil {
 		return ""
 	}
 	if eid := strings.TrimSpace(sc.EntryPageID); eid != "" {
-		if page, perr := scStore.GetScenarioPage(ctx, eid); perr == nil {
+		if page, perr := s.store.GetScenarioPage(ctx, eid); perr == nil {
 			if p := domainflow.NormalizeEntryPath(page.Path); p != "" {
 				return p
 			}
 		}
 	}
-	if pages, _, lerr := scStore.ListScenarioPages(ctx, scenarioID); lerr == nil {
+	if pages, _, lerr := s.store.ListScenarioPages(ctx, scenarioID); lerr == nil {
 		if ep, found := domainflow.ResolveEntryPage(sc, pages); found {
 			return domainflow.NormalizeEntryPath(ep.Path)
 		}

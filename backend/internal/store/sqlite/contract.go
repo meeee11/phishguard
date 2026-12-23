@@ -47,21 +47,9 @@ var (
 	ErrRosterVersionFull         = store.ErrRosterVersionFull
 	ErrTooManyTargets            = store.ErrTooManyTargets
 	ErrCampaignTerminal          = store.ErrCampaignTerminal
-
-	ParseBatchSchedule     = domaincampaign.ParseBatchSchedule
-	NormalizeBatchSchedule = domaincampaign.NormalizeBatchSchedule
-	NormalizeScheduleTime  = domaincampaign.NormalizeScheduleTime
-	ParseScheduleTime      = domaincampaign.ParseScheduleTime
-	FormatJobTime          = domaincampaign.FormatJobTime
 )
 
-const (
-	MaxRosterMembersPerVersion = store.MaxRosterMembersPerVersion
-	DropEmailBlocked           = domaintracking.DropEmailBlocked
-	DropDuplicateSubmit        = domaintracking.DropDuplicateSubmit
-	DropScanner                = domaintracking.DropScanner
-	DropInvalidToken           = domaintracking.DropInvalidToken
-)
+const MaxRosterMembersPerVersion = store.MaxRosterMembersPerVersion
 
 type (
 	DropEvent              = domaintracking.DropEvent

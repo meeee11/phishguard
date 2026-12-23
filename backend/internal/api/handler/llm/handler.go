@@ -33,15 +33,7 @@ func New(st store.Store, sec shared.SecretCipher, a shared.AuditFn) *Handler {
 }
 
 func (h *Handler) allowPrivateEndpoints(ctx context.Context) bool {
-	if raw, ok, err := h.store.GetSystemSetting(ctx, "llm"); err == nil && ok {
-		var stored struct {
-			AllowPrivateEndpoints *bool `json:"allow_private_endpoints"`
-		}
-		if json.Unmarshal([]byte(raw), &stored) == nil && stored.AllowPrivateEndpoints != nil {
-			return *stored.AllowPrivateEndpoints
-		}
-	}
-	return true
+	return shared.ReadBoolSetting(ctx, h.store, "llm", "allow_private_endpoints", true)
 }
 
 func checkEndpointPolicy(allowPrivate bool, apiBase string) *apperr.AppError {
@@ -163,27 +155,17 @@ func writeModels(w http.ResponseWriter, models []string) {
 }
 
 func (h *Handler) FetchModels(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
-			provider, _ := h.mustProviderWithConfig(r, "", "")
-			models, err := provider.Models(r.Context())
-			if err != nil {
-				crud.Fail(apperr.NewKey(apperr.ErrServiceUnavailable, msg.M("llm.models_failed", nil)).WithCause(err))
-			}
-			writeModels(w, models)
-		},
-		http.MethodPost: func() {
-			req := crud.MustDecodeValid[dto.FetchLLMModelsRequest](r)
-			prov, apiFmt, apiBase, apiKey := h.mustProbeConfig(r.Context(), req.ConfigID, req.Provider, req.APIFormat, req.APIBase, req.APIKey)
-			provider, aerr := h.makeProvider(r.Context(), prov, apiFmt, apiBase, apiKey, "")
-			if aerr != nil {
-				crud.Fail(aerr)
-			}
-			models, err := provider.Models(r.Context())
-			crud.CheckInt(err, "llm list models failed")
-			crud.Audit(h.audit, r, "llm_models_probed", "llm_config", strings.TrimSpace(req.ConfigID), "{}")
-			writeModels(w, models)
-		},
+	crud.Serve(w, r, func() {
+		req := crud.MustDecodeValid[dto.FetchLLMModelsRequest](r)
+		prov, apiFmt, apiBase, apiKey := h.mustProbeConfig(r.Context(), req.ConfigID, req.Provider, req.APIFormat, req.APIBase, req.APIKey)
+		provider, aerr := h.makeProvider(r.Context(), prov, apiFmt, apiBase, apiKey, "")
+		if aerr != nil {
+			crud.Fail(aerr)
+		}
+		models, err := provider.Models(r.Context())
+		crud.CheckInt(err, "llm list models failed")
+		crud.Audit(h.audit, r, "llm_models_probed", "llm_config", strings.TrimSpace(req.ConfigID), "{}")
+		writeModels(w, models)
 	})
 }
 
@@ -262,71 +244,75 @@ func (h *Handler) HandleGenerate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		provider, creq := h.mustPrepareGenerate(r)
-		flusher, ok := w.(http.Flusher)
-		crud.ReqInt(ok, "streaming not supported")
-		controller := http.NewResponseController(w)
-		_ = controller.SetWriteDeadline(time.Now().Add(130 * time.Second))
-		streamCtx, cancelStream := context.WithTimeout(r.Context(), 10*time.Minute)
-		defer cancelStream()
-		ch, err := provider.ChatCompletionStream(streamCtx, creq)
-		crud.CheckInt(err, "stream failed")
-		for k, v := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"} {
-			w.Header().Set(k, v)
-		}
-		w.WriteHeader(http.StatusOK)
-		flusher.Flush()
-		const chunkIdleTimeout = 90 * time.Second
-		const writeDeadlinePad = 30 * time.Second
-		_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
-		idleTimer := time.NewTimer(chunkIdleTimeout)
-		defer idleTimer.Stop()
-		for {
-			select {
-			case <-streamCtx.Done():
+func StreamChatSSE(w http.ResponseWriter, r *http.Request, provider llmsvc.Provider, creq llmsvc.ChatRequest) {
+	flusher, ok := w.(http.Flusher)
+	crud.ReqInt(ok, "streaming not supported")
+	controller := http.NewResponseController(w)
+	_ = controller.SetWriteDeadline(time.Now().Add(130 * time.Second))
+	streamCtx, cancelStream := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancelStream()
+	ch, err := provider.ChatCompletionStream(streamCtx, creq)
+	crud.CheckInt(err, "stream failed")
+	for k, v := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"} {
+		w.Header().Set(k, v)
+	}
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	const chunkIdleTimeout = 90 * time.Second
+	const writeDeadlinePad = 30 * time.Second
+	_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
+	idleTimer := time.NewTimer(chunkIdleTimeout)
+	defer idleTimer.Stop()
+	for {
+		select {
+		case <-streamCtx.Done():
+			return
+		case <-idleTimer.C:
+			cancelStream()
+			_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+			flusher.Flush()
+			return
+		case chunk, ok := <-ch:
+			if !ok {
 				return
-			case <-idleTimer.C:
-				cancelStream()
-				_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
+			}
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(chunkIdleTimeout)
+			_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
+			if chunk.Err != "" {
+				data, _ := json.Marshal(map[string]string{"error": chunk.Err})
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 				flusher.Flush()
 				return
-			case chunk, ok := <-ch:
-				if !ok {
+			}
+			if chunk.Content != "" {
+				data, _ := json.Marshal(map[string]string{"c": chunk.Content})
+				if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 					return
 				}
-				if !idleTimer.Stop() {
-					select {
-					case <-idleTimer.C:
-					default:
-					}
-				}
-				idleTimer.Reset(chunkIdleTimeout)
-				_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
-				if chunk.Err != "" {
-					data, _ := json.Marshal(map[string]string{"error": chunk.Err})
-					_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-					flusher.Flush()
+				flusher.Flush()
+			}
+			if chunk.FinishReason != "" {
+				if _, err := fmt.Fprintf(w, "data: [DONE]\n\n"); err != nil {
 					return
 				}
-				if chunk.Content != "" {
-					data, _ := json.Marshal(map[string]string{"c": chunk.Content})
-					if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-						return
-					}
-					flusher.Flush()
-				}
-				if chunk.FinishReason != "" {
-					if _, err := fmt.Fprintf(w, "data: [DONE]\n\n"); err != nil {
-						return
-					}
-					flusher.Flush()
-				}
+				flusher.Flush()
 			}
 		}
+	}
+}
+
+func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
+	crud.Serve(w, r, func() {
+		provider, creq := h.mustPrepareGenerate(r)
+		StreamChatSSE(w, r, provider, creq)
 	})
 }
 

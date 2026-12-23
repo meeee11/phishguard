@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
@@ -50,7 +51,7 @@ func (h *Handler) invalidateCaches() {
 	}
 }
 func (h *Handler) afterScenarioWrite(ctx context.Context, sid string) {
-	if sc, err := h.store.GetScenario(ctx, sid); err == nil && sc.Config.PublishMode == domainflow.PublishModeSnapshot && !sc.Config.DraftDirty {
+	if sc, err := h.store.GetScenario(ctx, sid); err == nil && !sc.Config.DraftDirty {
 		sc.Config.DraftDirty = true
 		_ = h.store.UpdateScenarioConfig(ctx, sid, sc.Config)
 	}
@@ -123,9 +124,6 @@ func writeOrInternal(w http.ResponseWriter, r *http.Request, status int, v any, 
 func isNavAction(at string) bool {
 	return at == string(domainflow.ActionNavigate) || at == string(domainflow.ActionLanding) || at == string(domainflow.ActionEndFlow)
 }
-func isExitAction(at string) bool {
-	return at == string(domainflow.ActionLanding) || at == string(domainflow.ActionEndFlow) || at == string(domainflow.ActionRedirect)
-}
 func (h *Handler) getScenario(w http.ResponseWriter, r *http.Request, id string) (store.Scenario, bool) {
 	return crud.GetByID(w, r, id, h.store.GetScenario, "scenario.not_found", "scenario.query_failed")
 }
@@ -157,11 +155,26 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	sc.Name, sc.ID, sc.EntryPageID, sc.Status = strings.TrimSpace(sc.Name), "", "", "active"
 	sc.CompletionPath = domainflow.CanonicalPagePath(sc.CompletionPath)
 	sc.Config.Normalize()
-	sc.Config.PublishMode, sc.Config.PublishedVersion, sc.Config.PublishedAt, sc.Config.DraftDirty = "", 0, "", false
-	if failCond(w, r, condKey{sc.Name == "", "scenario.name_required"}, condKey{sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{sc.CompletionPath != "" && !validScenarioPathFormat(sc.CompletionPath), "flow.page_path_invalid"}) || failVal(w, r, sc.Config.Validate()) {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	sc.Config.PublishMode = domainflow.PublishModeSnapshot
+	sc.Config.PublishedVersion = 1
+	sc.Config.PublishedAt = nowStr
+	sc.Config.DraftDirty = false
+	if failCond(w, r, condKey{sc.Name == "", "scenario.name_required"}, condKey{sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{sc.CompletionPath != "" && !flowengine.ValidScenarioPathFormat(sc.CompletionPath), "flow.page_path_invalid"}) || failVal(w, r, sc.Config.Validate()) {
 		return
 	}
-	if created, err := h.store.CreateScenario(r.Context(), sc); !failInt(w, r, "create failed", err) {
+	var created store.Scenario
+	err := h.store.RunInTx(r.Context(), func(tx context.Context) error {
+		var cerr error
+		created, cerr = h.store.CreateScenario(tx, sc)
+		if cerr != nil {
+			return cerr
+		}
+		return h.store.SaveScenarioPublishedSnapshot(tx, created.ID, domainflow.ScenarioPublishedSnapshot{
+			Version: 1, PublishedAt: nowStr, Scenario: created,
+		})
+	})
+	if !failInt(w, r, "create failed", err) {
 		h.auditLog(r, "scenario_created", created.ID, auditMetaName(created.Name))
 		response.WriteJSON(w, http.StatusCreated, created)
 	}
@@ -209,7 +222,7 @@ func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 	setTrim(&cur.Status, patch.Status)
 	if patch.CompletionPath != nil {
 		cur.CompletionPath = domainflow.CanonicalPagePath(*patch.CompletionPath)
-		if cur.CompletionPath != "" && !validScenarioPathFormat(cur.CompletionPath) {
+		if cur.CompletionPath != "" && !flowengine.ValidScenarioPathFormat(cur.CompletionPath) {
 			fail(w, r, errKey(apperr.ErrValidation, "flow.page_path_invalid"))
 			return
 		}
@@ -227,9 +240,7 @@ func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.Config = cfg
 	}
-	if before.Config.PublishMode == "snapshot" {
-		cur.Config.DraftDirty = true
-	}
+	cur.Config.DraftDirty = true
 	if failCond(w, r, condKey{cur.Name == "", "scenario.name_required"}, condKey{!domainflow.AccessPolicy(cur.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{cur.Status == "" || cur.Status == "deleted", "scenario.invalid_status"}) {
 		return
 	}

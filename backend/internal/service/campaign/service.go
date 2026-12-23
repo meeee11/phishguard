@@ -76,12 +76,12 @@ type ReportStore interface {
 
 type ArchiveRepository interface {
 	ReportStore
+	store.ReadTxRunner
 	GetCampaignArchive(ctx context.Context, id string) (store.CampaignArchive, error)
 	CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]string, error)
 	FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []string) ([]string, error)
 	StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next store.ArchiveRowIter) error) error
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
-	RestoreCampaignData(ctx context.Context, id string, tables map[string]store.TableDump) error
 	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error
 	Vacuum(ctx context.Context) error
 }
@@ -106,16 +106,20 @@ type CampaignRepository interface {
 	MarkTargetsDeliveredExternally(ctx context.Context, campaignID string, targetIDs []string) error
 	GetLatestActiveClickTokens(ctx context.Context, campaignID string, targetIDs []string) ([]store.TrackingToken, error)
 	WriteCampaignEvent(ctx context.Context, e store.CampaignEvent) error
-	ListDueCampaignSendJobs(ctx context.Context, now doctime.Instant, limit int) ([]store.CampaignSendJob, error)
+	ListDueCampaignIDs(ctx context.Context, now doctime.Instant, limit int) ([]string, error)
 	ListDueCampaignSendJobsForCampaign(ctx context.Context, campaignID string, now doctime.Instant, limit int) ([]store.CampaignSendJob, error)
 	ListCampaignSendJobs(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignSendJob, int, error)
 	ListSucceededBatchNumbers(ctx context.Context, campaignID string, version int) ([]int, error)
+	CarryForwardSucceededBatchJobs(ctx context.Context, campaignID string, fromVersion, toVersion int, batchNos []int) error
 	GetCampaignSendJob(ctx context.Context, id string) (store.CampaignSendJob, error)
 	CreateCampaignSendJob(ctx context.Context, j store.CampaignSendJob) (store.CampaignSendJob, error)
 	ClaimCampaignSendJob(ctx context.Context, id string) (bool, error)
 	TouchCampaignSendJob(ctx context.Context, id string) error
 	CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) error
 	FailCampaignSendJob(ctx context.Context, id, message string) error
+	FailCampaignSendJobWithCounts(ctx context.Context, id, message string, sent, failed int) error
+	RecordCampaignSendJobCounts(ctx context.Context, id string, sent, failed int) error
+	RequeueCampaignSendJob(ctx context.Context, id string, sent, failed int) error
 	CancelPendingCampaignSendJobs(ctx context.Context, campaignID string) error
 	CountCampaignSendJobs(ctx context.Context, campaignID string) (int, error)
 	CountAllCampaignSendJobs(ctx context.Context, campaignID string) (int, error)
@@ -124,6 +128,8 @@ type CampaignRepository interface {
 	ListAbandonedCampaignSendJobs(ctx context.Context, minAge time.Duration) ([]store.CampaignSendJob, error)
 	ListTargets(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignTarget, int, error)
 	ListPendingTargets(ctx context.Context, campaignID string, limit int) ([]store.CampaignTarget, error)
+	ListPendingOrgUnitIDs(ctx context.Context, campaignID string) ([]string, error)
+	ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit int) ([]store.CampaignTarget, error)
 	ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]store.CampaignTarget, error)
 	GetTarget(ctx context.Context, campaignID, targetID string) (store.CampaignTarget, error)
 	RemoveTargets(ctx context.Context, campaignID string, targetIDs []string) (int, error)
@@ -134,9 +140,17 @@ type CampaignRepository interface {
 	RecordTargetOutcome(ctx context.Context, in store.CampaignTargetOutcome) (recorded bool, err error)
 	TouchTargetClaim(ctx context.Context, targetID, jobID string) error
 	ResetFailedTargets(ctx context.Context, campaignID string) (int, error)
+	ListFailedTargetIDs(ctx context.Context, campaignID string) ([]string, error)
 	ReconcileClaimedTargets(ctx context.Context, message string) (int, error)
 	ReapAbandonedTargetClaims(ctx context.Context, minAge time.Duration, message string) (int, error)
-	WriteSendLog(ctx context.Context, log store.CampaignSendLog) error
+	ListCanarySessionHashes(ctx context.Context, campaignID string) ([]string, error)
+	CountSentTodayBySMTPAccount(ctx context.Context, since doctime.Instant) (map[string]int, error)
+	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
+	RecordEmailBounce(ctx context.Context, b store.EmailBounce) (store.EmailBounce, error)
+	GetScenario(ctx context.Context, id string) (store.Scenario, error)
+	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
+	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
+	GetScenarioPublishedSnapshot(ctx context.Context, scenarioID string) (store.ScenarioPublishedSnapshot, error)
 }
 
 type Service struct {
@@ -271,16 +285,12 @@ func (s *Service) UpdateCampaign(ctx context.Context, c store.Campaign, replaceJ
 			}
 			c.ScheduleVersion = v
 			if len(skipBatchNos) > 0 {
-				if cf, ok := s.store.(interface {
-					CarryForwardSucceededBatchJobs(context.Context, string, int, int, []int) error
-				}); ok {
-					carry := make([]int, 0, len(skipBatchNos))
-					for bn := range skipBatchNos {
-						carry = append(carry, bn)
-					}
-					if cerr := cf.CarryForwardSucceededBatchJobs(txCtx, c.ID, prevScheduleVersion, v, carry); cerr != nil {
-						return cerr
-					}
+				carry := make([]int, 0, len(skipBatchNos))
+				for bn := range skipBatchNos {
+					carry = append(carry, bn)
+				}
+				if cerr := s.store.CarryForwardSucceededBatchJobs(txCtx, c.ID, prevScheduleVersion, v, carry); cerr != nil {
+					return cerr
 				}
 			}
 		}
@@ -397,12 +407,7 @@ func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	var canaryHashes []string
-	if lister, ok := s.store.(interface {
-		ListCanarySessionHashes(context.Context, string) ([]string, error)
-	}); ok {
-		canaryHashes, _ = lister.ListCanarySessionHashes(ctx, id)
-	}
+	canaryHashes, _ := s.store.ListCanarySessionHashes(ctx, id)
 	if err := s.store.DeleteCampaign(ctx, id); err != nil {
 		return "", err
 	}

@@ -11,18 +11,19 @@ import type { MembershipResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Badge, Button, Checkbox, Combobox, DatePicker, EmptyState, Field, Input,
-  Modal, PageContainer, PageHeader, QueryBoundary, SearchInput, Switch,
+  Modal, ModalFooter, PageContainer, PageHeader, QueryBoundary, SearchInput, Switch,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { formatDateTime } from '@/lib/format';
+import { exportSelectedCsv } from '@/lib/csv';
+import { formatDateTime, splitTokenList } from '@/lib/format';
+import { invalidateQueryKeys, useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { ActiveBadge, AudienceTableSurface, ModalFooter, OrgPurgeDeleteModal, PersonIdentity, SelectionCsvBar } from './audienceShared';
-import {
-  exportSelectedCsv, invalidateKeys, parseDateMs, parseEndOfDayMs, splitList,
-  useConfirmRun, useOrgUnitDelete, useTableState, useToastMutation,
-} from './audienceUtils';
+import { useTableState } from '@/lib/useTableState';
+import { ActiveBadge, AudienceTableSurface, OrgPurgeDeleteModal, PersonIdentity, SelectionCsvBar } from './audienceShared';
+import { parseDateMs, parseEndOfDayMs, useOrgUnitDelete } from './audienceUtils';
 import { OrgRiskTrendChart } from './OrgRiskTrendChart';
 import { OrgUnitFormModal } from './OrgTreeTab';
 
@@ -33,12 +34,12 @@ export function OrgUnitDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const confirmRun = useConfirmRun();
+  const confirmRun = useConfirmAction();
 
   const [includeDescendants, setIncludeDescendants] = useState(true);
   const [includeEnded, setIncludeEnded] = useState(false);
   const [asOfDate, setAsOfDate] = useState('');
-  const tbl = useTableState('org-unit-members', 20, '', `${id}-${includeDescendants}-${includeEnded}-${asOfDate}`);
+  const tbl = useTableState('org-unit-members', 20, { resetKey: `${id}-${includeDescendants}-${includeEnded}-${asOfDate}` });
   const [editOpen, setEditOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assign, setAssign] = useState(INITIAL_ASSIGN);
@@ -61,7 +62,7 @@ export function OrgUnitDetailPage() {
   const orgDelete = useOrgUnitDelete(onDeleted);
 
   const unitQuery = useQuery({ queryKey: queryKeys.orgUnits.detail(id), queryFn: () => getOrgUnit(id), enabled: Boolean(id) });
-  const allUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.allForEdit, queryFn: () => listOrgUnits(false), enabled: editOpen });
+  const allUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: editOpen });
   const asOfMs = useMemo(() => parseEndOfDayMs(asOfDate), [asOfDate]);
 
   const membershipsQuery = useQuery({
@@ -89,22 +90,22 @@ export function OrgUnitDetailPage() {
     return opts;
   }, [peoplePickerQuery.data?.data, selectedPersonOpt, assign.personId]);
 
-  const assignMutation = useToastMutation({
+  const assignMutation = useAppMutation({
     mutationFn: () => assignOrgUnitMembership(id, {
-      person_id: assign.personId, org_unit_id: id, title: assign.title.trim(), tags: splitList(assign.tags),
+      person_id: assign.personId, org_unit_id: id, title: assign.title.trim(), tags: splitTokenList(assign.tags, /[,，]+/),
       valid_from: parseDateMs(assign.validFrom, false) ?? undefined, valid_to: parseDateMs(assign.validTo, true) ?? undefined, is_primary: assign.primary,
     }),
-    successMessage: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
+    successToast: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
     onSuccess: () => { assignErrs.clearAll(); setAssignOpen(false); setAssign(INITIAL_ASSIGN); setPickerSearch(''); setSelectedPersonOpt(null); },
     onError: err => assignErrs.setFromError(err),
   });
-  const endMutation = useToastMutation({
+  const endMutation = useAppMutation({
     mutationFn: ({ orgUnitId, mid }: { orgUnitId: string; mid: string }) => endOrgUnitMembership(orgUnitId, mid),
-    successMessage: t('orgUnit.endedToast'), invalidate: [['org-units', id], ['org-units'], ['people']],
+    successToast: t('orgUnit.endedToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
   });
-  const promoteMutation = useToastMutation({
+  const promoteMutation = useAppMutation({
     mutationFn: ({ orgUnitId, mid }: { orgUnitId: string; mid: string }) => promoteOrgUnitMembership(orgUnitId, mid),
-    successMessage: t('orgUnit.promotedToast'), invalidate: [['org-units', id], ['people']],
+    successToast: t('orgUnit.promotedToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.people.all],
   });
 
   const { mutate: endMutate } = endMutation;
@@ -127,7 +128,7 @@ export function OrgUnitDetailPage() {
       }
       return { succeeded, failed };
     },
-    onDone: () => { tbl.setSelectedIds([]); invalidateKeys(qc, ['org-units', id], ['org-units'], ['people']); },
+    onDone: () => { tbl.setSelectedIds([]); invalidateQueryKeys(qc, queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all); },
   });
 
   const selectedActiveIds = useMemo(() => {

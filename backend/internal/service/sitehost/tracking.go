@@ -96,14 +96,6 @@ func init() {
 	}
 }
 
-type canaryTrackingStore interface {
-	GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error)
-	CreateCanaryToken(ctx context.Context, t store.CanaryToken) (store.CanaryToken, error)
-	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
-	RecordCanaryEvent(ctx context.Context, e store.CanaryEvent) (store.CanaryEvent, error)
-	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (store.CanaryTarget, error)
-}
-
 func canaryToTrackingToken(ct store.CanaryToken) store.TrackingToken {
 	return store.TrackingToken{
 		ID: ct.ID, CampaignID: ct.CampaignID, TargetID: ct.CanaryTargetID,
@@ -122,11 +114,10 @@ func (sr *Runner) PublishCampaignCanary(campaignID string) {
 }
 
 func (sr *Runner) recordCanaryEvent(ctx context.Context, tok store.TrackingToken, eventType, ip, ua, pageID, meta string) {
-	cs, ok := sr.store.(canaryTrackingStore)
-	if !ok || tok.CampaignID == "" || tok.TargetID == "" {
+	if tok.CampaignID == "" || tok.TargetID == "" {
 		return
 	}
-	if _, err := cs.RecordCanaryEvent(ctx, store.CanaryEvent{
+	if _, err := sr.store.RecordCanaryEvent(ctx, store.CanaryEvent{
 		CampaignID: tok.CampaignID, CanaryTargetID: tok.TargetID, TokenID: tok.ID,
 		EventType: eventType, PageID: pageID, IP: ip, UserAgent: ua, MetadataJSON: meta,
 	}); err != nil {
@@ -166,17 +157,15 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 	tok, err := sr.store.GetTrackingTokenByHash(ctx, hashHex)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			if cs, ok := sr.store.(canaryTrackingStore); ok {
-				if ct, cerr := cs.GetCanaryTokenByHash(ctx, hashHex); cerr == nil {
-					tok = canaryToTrackingToken(ct)
-					if active(tok) {
-						sr.tokenCache.setDigest(digest, tok)
-						return tok, digest, true
-					}
-					return store.TrackingToken{}, digest, false
-				} else if !errors.Is(cerr, store.ErrNotFound) {
-					return store.TrackingToken{}, digest, false
+			if ct, cerr := sr.store.GetCanaryTokenByHash(ctx, hashHex); cerr == nil {
+				tok = canaryToTrackingToken(ct)
+				if active(tok) {
+					sr.tokenCache.setDigest(digest, tok)
+					return tok, digest, true
 				}
+				return store.TrackingToken{}, digest, false
+			} else if !errors.Is(cerr, store.ErrNotFound) {
+				return store.TrackingToken{}, digest, false
 			}
 			sr.tokenCache.setNotFoundDigest(digest)
 		}
@@ -263,9 +252,7 @@ func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 		if eventType == string(domaintracking.EventEmailOpened) && tok.LastSeenAt.Valid() && now.Time.Sub(tok.LastSeenAt.Time) < 5*time.Second {
 			return
 		}
-		if cs, ok := sr.store.(canaryTrackingStore); ok {
-			_, _ = cs.MarkCanaryTokenSeen(ctx, tok.ID)
-		}
+		_, _ = sr.store.MarkCanaryTokenSeen(ctx, tok.ID)
 		if !tok.FirstSeenAt.Valid() {
 			tok.FirstSeenAt = now
 		}
@@ -418,10 +405,6 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scena
 	}
 	pageDigest := sha256Digest(pageRaw)
 	if parent.IsCanary {
-		cs, ok := sr.store.(canaryTrackingStore)
-		if !ok {
-			return "", false
-		}
 		ct := store.CanaryToken{
 			CampaignID: parent.CampaignID, CanaryTargetID: parent.TargetID,
 			TokenHash: secret.SHA256Hex(pageRaw), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
@@ -429,7 +412,7 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scena
 		if isScanner {
 			ct.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
 		}
-		pageTok, err := cs.CreateCanaryToken(context.WithoutCancel(reqCtx), ct)
+		pageTok, err := sr.store.CreateCanaryToken(context.WithoutCancel(reqCtx), ct)
 		if err != nil || pageTok.ID == "" {
 			if err != nil {
 				logutil.Errorf("CreateCanaryToken(page) parent=%s: %v", parent.ID, err)
@@ -711,8 +694,8 @@ func redactInputEventMetadata(raw string, htmlPasswordFields []string) string {
 			break
 		}
 	}
-	if isHTMLPw || strings.EqualFold(strings.TrimSpace(inputType), "password") || domainflow.IsPasswordFieldName(fieldName) {
-		obj["value"] = domainflow.RedactPasswordPlaceholder(valStr)
+	if isHTMLPw || strings.EqualFold(strings.TrimSpace(inputType), "password") || redact.IsPasswordField(fieldName) {
+		obj["value"] = redact.Placeholder(valStr)
 		if b, err := json.Marshal(obj); err == nil {
 			return string(b)
 		}
@@ -864,33 +847,12 @@ func writeJSONQuoted(buf *bytes.Buffer, s string) {
 
 // ── Flow submit & trigger HTTP handlers ─────────────────────────────────────
 
-var defaultRefererRedactOpts = redact.Options{
-	ExactKeys:         []string{"t", "preview"},
-	PathTokenPrefixes: []string{"/o/", "/r/", "/qr/", "/flow/", "/c/", "/q/"},
-	Strict:            true,
-}
-
 func scrubRequestRefererRawWithOpts(raw string, opts redact.Options) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
 	}
 	return truncateUTF8(redact.ScrubReferer(raw, opts, nil), 1024)
-}
-
-func scrubRequestRefererRawWithParam(raw, extraParam string) string {
-	opts := defaultRefererRedactOpts
-	if extraParam != "" && extraParam != "t" && extraParam != "preview" {
-		opts.ExactKeys = []string{"t", "preview", extraParam}
-	}
-	return scrubRequestRefererRawWithOpts(raw, opts)
-}
-
-func scrubRequestRefererWithParam(r *http.Request, extraParam string) string {
-	if r == nil {
-		return ""
-	}
-	return scrubRequestRefererRawWithParam(r.Referer(), extraParam)
 }
 
 func (sc siteCtx) referer(r *http.Request) string {
@@ -1011,7 +973,7 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 	meta.PasswordFields = req.PasswordFields
 	meta.ScannerSuspected = susp.ScannerSuspected
 	meta.InvalidTokenSuspected = susp.InvalidTokenSuspected
-	result, err := sr.flowEngine.ProcessSubmit(flowCtx, i18n.RequestLang(r), session, page, req.Fields, meta)
+	result, err := sr.flowEngine.ProcessSubmit(flowCtx, session, page, req.Fields, meta)
 	if err != nil {
 		logutil.Errorf("flow: submit page=%s: %v", page.ID, err)
 		http.Error(w, "submit failed", http.StatusInternalServerError)
@@ -1056,7 +1018,7 @@ func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, tok
 	}
 	meta := sc.submitMeta(r)
 	meta.ButtonAction = data["action"]
-	result, err := sr.flowEngine.ProcessTrigger(flowCtx, i18n.RequestLang(r), session, page, triggerType, data, meta)
+	result, err := sr.flowEngine.ProcessTrigger(flowCtx, session, page, triggerType, data, meta)
 	if err != nil {
 		logutil.Errorf("flow: trigger type=%s page=%s: %v", triggerType, page.ID, err)
 		http.Error(w, "trigger failed", http.StatusInternalServerError)
@@ -1076,7 +1038,7 @@ func writeFlowResult(w http.ResponseWriter, r *http.Request, result *flowengine.
 	_ = json.NewEncoder(w).Encode(result.Render(i18n.RequestLang(r)))
 }
 func writeFlowAlert(w http.ResponseWriter, r *http.Request, message msg.Key) {
-	writeFlowResult(w, r, &flowengine.TransitionResult{Action: "alert", Message: msg.M(message, nil)})
+	writeFlowResult(w, r, &flowengine.TransitionResult{Action: string(domainflow.ActionFeedback), FeedbackMode: string(domainflow.FeedbackAlert), Message: msg.M(message, nil)})
 }
 func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, primaryScenarioID, prefix string) http.HandlerFunc {
 	cookieMode := sc.cfg.isCookieSession()
@@ -1127,9 +1089,7 @@ func (sc siteCtx) recordPageVisit(r *http.Request, tok store.TrackingToken, trac
 	if tracked {
 		ip, bgCtx := shared.ClientIP(r), context.WithoutCancel(r.Context())
 		if tok.IsCanary {
-			if cs, ok := sr.store.(canaryTrackingStore); ok {
-				_, _ = cs.MarkCanaryTokenSeen(bgCtx, tok.ID)
-			}
+			_, _ = sr.store.MarkCanaryTokenSeen(bgCtx, tok.ID)
 			fields := map[string]any{"path": r.URL.Path}
 			maps.Copy(fields, extra)
 			sr.recordCanaryEvent(bgCtx, tok, "page_visited", ip, r.UserAgent(), "", campaignEventMetadataJSON(r, "{}", fields))
@@ -1525,8 +1485,8 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 		}
 		return nil
 	}
-	if txRunner, ok := sr.store.(store.TxRunner); ok && len(batch) > 1 {
-		if err := txRunner.RunInTx(ctx, runBatch); err != nil {
+	if len(batch) > 1 {
+		if err := sr.store.RunInTx(ctx, runBatch); err != nil {
 			logutil.Warnf("sitehost: async batch tx failed (size=%d): %v; falling back to individual writes", len(batch), err)
 			clear(visitSites)
 			clear(campTopics)

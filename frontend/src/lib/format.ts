@@ -42,6 +42,30 @@ export function formatDate(value: TimeLike): string {
   return `${p.year}/${pad2(p.month)}/${pad2(p.day)}`;
 }
 
+export function formatShortDate(value: TimeLike): string {
+  const d = toDate(value);
+  if (!d) return '—';
+  const p = getUtc8Parts(d);
+  return `${pad2(p.month)}.${pad2(p.day)}`;
+}
+
+export function formatClockHM(value: TimeLike): string {
+  const d = toDate(value);
+  if (!d) return '—';
+  const p = getUtc8Parts(d);
+  return `${pad2(p.hours)}:${pad2(p.minutes)}`;
+}
+
+export function formatUtc8Clock(value: TimeLike): { dateStr: string; timeStr: string } {
+  const d = toDate(value);
+  if (!d) return { dateStr: '0000-00-00', timeStr: '00:00:00' };
+  const p = getUtc8Parts(d);
+  return {
+    dateStr: `${p.year}-${pad2(p.month)}-${pad2(p.day)}`,
+    timeStr: `${pad2(p.hours)}:${pad2(p.minutes)}:${pad2(p.seconds)}`,
+  };
+}
+
 export function formatDateInput(value: TimeLike): string {
   const d = toDate(value);
   if (!d) return '';
@@ -137,4 +161,8 @@ export function normalizeMailboxInput(raw: string): string {
     if (inner) return inner.toLowerCase();
   }
   return trimmed.toLowerCase();
+}
+
+export function splitTokenList(raw: string, sep: RegExp = /[\r\n,;]+/): string[] {
+  return raw.split(sep).map(s => s.trim()).filter(Boolean);
 }

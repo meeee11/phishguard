@@ -18,7 +18,7 @@ type (
 )
 
 const (
-	EventEmailQueued, EventEmailSent, EventEmailFailed, EventEmailOpened        EventType = "email_queued", "email_sent", "email_failed", "email_opened"
+	EventEmailSent, EventEmailFailed, EventEmailOpened                          EventType = "email_sent", "email_failed", "email_opened"
 	EventLinkClicked, EventQRScanned, EventPageVisited, EventPageHeartbeat      EventType = "link_clicked", "qr_scanned", "page_visited", "page_heartbeat"
 	EventInputFocused, EventInputBlurred, EventPageLeft, EventInputTyped        EventType = "input_focused", "input_blurred", "page_left", "input_typed"
 	EventButtonClicked, EventPageLinkClicked, EventFileDownloaded               EventType = "button_clicked", "page_link_clicked", "file_downloaded"
@@ -34,7 +34,7 @@ const (
 
 var (
 	allEventTypes = []EventType{
-		EventEmailQueued, EventEmailSent, EventEmailFailed, EventEmailOpened, EventLinkClicked,
+		EventEmailSent, EventEmailFailed, EventEmailOpened, EventLinkClicked,
 		EventPageVisited, EventPageHeartbeat, EventInputFocused, EventInputBlurred, EventPageLeft,
 		EventInputTyped, EventButtonClicked, EventPageLinkClicked, EventFileDownloaded,
 		EventFormSubmitted, EventEducationOpened, EventFlowCompleted, EventPayloadExecuted, EventQRScanned,
@@ -179,6 +179,15 @@ type EventExtent struct {
 type StageDayCount struct {
 	Day, Stage string
 	Count      int
+}
+
+// TargetFirstTouchTimes holds the earliest non-scanner timestamp for each
+// funnel stage of a campaign target, aggregated directly in SQL for fast stats export.
+type TargetFirstTouchTimes struct {
+	OpenedAt     doctime.Instant
+	ClickedAt    doctime.Instant
+	InteractedAt doctime.Instant
+	DownloadedAt doctime.Instant
 }
 
 type UnknownBehaviorError struct{ Behavior string }

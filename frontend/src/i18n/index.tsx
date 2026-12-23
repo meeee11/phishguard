@@ -76,14 +76,6 @@ export function primeLocaleDict(locale: Locale, dict: DictMap): void {
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const getActiveLocale = (): Locale => activeLocaleSnapshot;
-// eslint-disable-next-line react-refresh/only-export-components
-export const tStatic = (key: TranslationKey, params?: InterpolationParams): string =>
-  formatMessage(lookupTemplate(activeDictSnapshot, key) ?? key, params);
-// eslint-disable-next-line react-refresh/only-export-components
-export const dynamicTStatic = (key: string, params?: InterpolationParams): string | undefined => {
-  const tpl = lookupTemplate(activeDictSnapshot, key);
-  return tpl ? formatMessage(tpl, params) : undefined;
-};
 
 const I18nContext = createContext<I18nContextValue>({
   locale: 'zh-CN', setLocale: () => {},

@@ -20,7 +20,10 @@ import (
 	"fishtool/pkg/msg"
 )
 
-type SiteRunner interface{ Start(id string) error }
+type SiteRunner interface {
+	Start(id string) error
+	NormalizePersistedStatuses(ctx context.Context) (int, error)
+}
 
 type Handler struct {
 	store      store.Store
@@ -58,18 +61,8 @@ func (h *Handler) ListAuditLogFacets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
-	done, ok := shared.BeginExport(w, r)
-	if !ok {
-		return
-	}
-	defer done()
-	filter := filterFrom(r)
-	ctx := r.Context()
-	var (
-		exported  int
-		exportErr error
-	)
-	response.ExportCSV(w, fmt.Sprintf("audit_logs_%s.csv", util.Now().Format("20060102_150405")),
+	filter, ctx := filterFrom(r), r.Context()
+	crud.ExportPagedCSV(w, r, h.store, fmt.Sprintf("audit_logs_%s.csv", util.Now().Format("20060102_150405")),
 		[]string{
 			i18n.T(ctx, "export.col_time"),
 			i18n.T(ctx, "export.col_actor"),
@@ -80,37 +73,23 @@ func (h *Handler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			i18n.T(ctx, "export.col_user_agent"),
 			i18n.T(ctx, "export.col_detail"),
 		},
-		func(write func(...string)) error {
-			emitted := false
-			exportErr = shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
-				return shared.ForEachPage(
-					func(page int) ([]store.AuditLog, int, error) {
-						return h.store.ListAuditLogs(snapCtx, filter, page, shared.ExportPageSize)
-					},
-					func(logs []store.AuditLog) error {
-						for _, l := range logs {
-							actor := l.ActorUsername
-							if actor == "" {
-								actor = l.ActorUserID
-							}
-							write(response.CSVTime(l.CreatedAt), actor, l.Action, l.ResourceType, l.ResourceID, l.IP, l.UserAgent, l.MetadataJSON)
-							emitted = true
-							exported++
-						}
-						return nil
-					})
-			})
-			if exportErr != nil {
-				if emitted {
-					write(util.Now().Format("2006-01-02 15:04:05"), "", "", "", "", "", "", i18n.T(ctx, "export.truncated"))
+		"audit export truncated at page fetch",
+		func(snapCtx context.Context, page int) ([]store.AuditLog, int, error) {
+			return h.store.ListAuditLogs(snapCtx, filter, page, shared.ExportPageSize)
+		},
+		func(_ context.Context, logs []store.AuditLog, write func(...string)) int {
+			for _, l := range logs {
+				actor := l.ActorUsername
+				if actor == "" {
+					actor = l.ActorUserID
 				}
-				return fmt.Errorf("audit export truncated at page fetch: %w", exportErr)
+				write(response.CSVTime(l.CreatedAt), actor, l.Action, l.ResourceType, l.ResourceID, l.IP, l.UserAgent, l.MetadataJSON)
 			}
-			return nil
+			return len(logs)
+		},
+		func(exported int) {
+			crud.Audit(h.audit, r, "audit_logs_exported", "audit_log", "", fmt.Sprintf(`{"count":%d,"action":%q,"resource_type":%q}`, exported, filter.Action, filter.ResourceType))
 		})
-	if exportErr == nil {
-		crud.Audit(h.audit, r, "audit_logs_exported", "audit_log", "", fmt.Sprintf(`{"count":%d,"action":%q,"resource_type":%q}`, exported, filter.Action, filter.ResourceType))
-	}
 }
 
 func (h *Handler) CheckPort(w http.ResponseWriter, r *http.Request) {
@@ -159,14 +138,10 @@ func (h *Handler) RestartRunningSites(ctx context.Context) {
 	if len(toRestart) == 0 {
 		return
 	}
-	if norm, ok := h.siteRunner.(interface {
-		NormalizePersistedStatuses(context.Context) (int, error)
-	}); ok {
-		if n, nerr := norm.NormalizePersistedStatuses(ctx); nerr != nil {
-			logutil.Warnf("site status normalization: %v", nerr)
-		} else if n > 0 {
-			logutil.Infof("site status normalization: %d site(s) queued for restart", n)
-		}
+	if n, nerr := h.siteRunner.NormalizePersistedStatuses(ctx); nerr != nil {
+		logutil.Warnf("site status normalization: %v", nerr)
+	} else if n > 0 {
+		logutil.Infof("site status normalization: %d site(s) queued for restart", n)
 	}
 	for _, ss := range toRestart {
 		if err := h.siteRunner.Start(ss.ID); err != nil {

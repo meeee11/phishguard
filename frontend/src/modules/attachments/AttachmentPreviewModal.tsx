@@ -6,9 +6,7 @@ import type { Attachment } from '@/api/generated';
 import { Alert, Button, Modal, Spinner } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatBytes } from '@/lib/format';
-
-const isPdfAttachment = (a: Attachment) =>
-  (a.content_type ?? '').toLowerCase().includes('pdf') || a.name.toLowerCase().endsWith('.pdf');
+import { isPdfAttachment } from './attachmentUtils';
 
 export interface AttachmentPreviewModalProps {
   item: Attachment | null;

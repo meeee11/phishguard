@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
@@ -70,21 +71,21 @@ func (v *Validator) RequiredSlice(field string, n int) *Validator {
 
 func (v *Validator) MinLength(field, value string, n int) *Validator {
 	if notBlank(value) && len([]rune(value)) < n {
-		v.addKey(field, "validator.min_length", msg.Params{"min": n})
+		v.addKey(field, string(contract.ValidatorMinLength), msg.Params{"min": n})
 	}
 	return v
 }
 
 func (v *Validator) MaxLength(field, value string, n int) *Validator {
 	if len([]rune(value)) > n {
-		v.addKey(field, "validator.max_length", msg.Params{"max": n})
+		v.addKey(field, string(contract.ValidatorMaxLength), msg.Params{"max": n})
 	}
 	return v
 }
 
 func (v *Validator) Range(field string, val, min, max int) *Validator {
-	if (val < min || val > max) && !(min == 0 && val == 0) {
-		v.addKey(field, "validator.range", msg.Params{"min": min, "max": max})
+	if val < min || val > max {
+		v.addKey(field, string(contract.ValidatorRange), msg.Params{"min": min, "max": max})
 	}
 	return v
 }
@@ -98,7 +99,7 @@ func (v *Validator) NonNegative(field string, val int) *Validator {
 
 func (v *Validator) MaxValue(field string, val, max int) *Validator {
 	if val > max {
-		v.addKey(field, "validator.max_value", msg.Params{"max": max})
+		v.addKey(field, string(contract.ValidatorMaxValue), msg.Params{"max": max})
 	}
 	return v
 }
@@ -131,7 +132,7 @@ func (v *Validator) OneOf(field, value string, allowed ...string) *Validator {
 			display = append(display, a)
 		}
 	}
-	return v.addKey(field, "validator.one_of", msg.Params{"allowed": strings.Join(display, ", ")})
+	return v.addKey(field, string(contract.ValidatorOneOf), msg.Params{"allowed": strings.Join(display, ", ")})
 }
 
 func (v *Validator) Pattern(field, value, pattern string) *Validator {
@@ -140,7 +141,7 @@ func (v *Validator) Pattern(field, value, pattern string) *Validator {
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return v.addKey(field, "validator.pattern_invalid", msg.Params{"error": err.Error()})
+		return v.addKey(field, string(contract.ValidatorPatternInvalid), msg.Params{"error": err.Error()})
 	}
 	if !re.MatchString(value) {
 		v.addKey(field, "validator.pattern_mismatch", nil)

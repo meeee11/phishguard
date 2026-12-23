@@ -153,7 +153,7 @@
         if (fel && fel.focus) fel.focus();
       } catch (_e) {}
     }
-    if (!(res.action === 'alert' || res.action === 'feedback') || !res.message) return;
+    if (res.action !== 'feedback' || !res.message) return;
 
     if (res.feedback_mode === 'inline') {
       var box = null;
@@ -219,7 +219,7 @@
   function parseFlowResponse(r) {
     return r.json().catch(function () {
       if (r && !r.ok) {
-        return { action: 'alert', feedback_mode: 'inline', message: '请求失败，请稍后重试' };
+        return { action: 'feedback', feedback_mode: 'inline', message: '请求失败，请稍后重试' };
       }
       return {};
     });

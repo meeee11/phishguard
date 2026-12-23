@@ -84,17 +84,9 @@ func (s *Store) fillSMTPSendStats(ctx context.Context, accounts []SMTPAccount) e
 		ids[i] = accounts[i].ID
 	}
 	ph := placeholders(len(ids))
-	hasLegacy, err := queryScalar[int](ctx, s.cached(), `SELECT EXISTS(SELECT 1 FROM campaign_send_logs WHERE smtp_account_id = '' LIMIT 1)`)
-	if err != nil {
-		return fmt.Errorf("smtp send stats legacy check: %w", err)
-	}
-	q, args := `SELECT smtp_account_id, SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END), SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) FROM campaign_send_logs WHERE smtp_account_id IN (`+ph+`) AND action IN ('send', 'resend') GROUP BY smtp_account_id`, ids
-	if hasLegacy != 0 {
-		q = `SELECT acct_id, SUM(sent_n), SUM(failed_n) FROM (SELECT smtp_account_id AS acct_id, CASE WHEN status = 'sent' THEN 1 ELSE 0 END AS sent_n, CASE WHEN status = 'failed' THEN 1 ELSE 0 END AS failed_n FROM campaign_send_logs WHERE smtp_account_id IN (` + ph + `) AND action IN ('send', 'resend') UNION ALL SELECT c.smtp_account_id AS acct_id, CASE WHEN l.status = 'sent' THEN 1 ELSE 0 END AS sent_n, CASE WHEN l.status = 'failed' THEN 1 ELSE 0 END AS failed_n FROM campaign_send_logs l JOIN campaigns c ON c.id = l.campaign_id WHERE l.smtp_account_id = '' AND c.smtp_account_id IN (` + ph + `) AND l.action IN ('send', 'resend')) GROUP BY acct_id`
-		args = append(append(make([]any, 0, len(ids)*2), ids...), ids...)
-	}
+	q := `SELECT smtp_account_id, SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END), SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) FROM campaign_send_logs WHERE smtp_account_id IN (` + ph + `) AND action IN ('send', 'resend') GROUP BY smtp_account_id`
 	sentByID := make(map[string][2]int64, len(accounts))
-	if err := forEachRow(ctx, s.reader(ctx), q, args, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), q, ids, func(r rowScanner) error {
 		var id string
 		var c [2]int64
 		if err := r.Scan(&id, &c[0], &c[1]); err != nil {
@@ -194,9 +186,9 @@ func (s *Store) GetSMTPStats(ctx context.Context, month string) (domainsmtp.Stat
 		return domainsmtp.Stats{}, wrapErr("smtp stats accounts", err)
 	}
 	err := s.reader(ctx).QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN l.created_at >= ? AND l.created_at < ? THEN 1 ELSE 0 END), 0)
-		FROM campaign_send_logs l JOIN campaigns c ON c.id = l.campaign_id
-		WHERE l.status = 'sent' AND l.action IN ('send', 'resend') AND (l.smtp_account_id != '' OR c.smtp_account_id != '')`,
+		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0)
+		FROM campaign_send_logs
+		WHERE status = 'sent' AND action IN ('send', 'resend') AND smtp_account_id != ''`,
 		start, end).Scan(&st.SentTotal, &st.SentMonth)
 	return st, wrapErr("smtp stats", err)
 }
@@ -209,7 +201,6 @@ func (s *Store) CountSentTodayBySMTPAccount(ctx context.Context, since doctime.I
 		return nil, fmt.Errorf("count sent today by smtp account: invalid since instant %v", since)
 	}
 	counts, err := queryMap[string, int](ctx, s.reader(ctx),
-		`SELECT COALESCE(NULLIF(l.smtp_account_id, ''), NULLIF(c.smtp_account_id, ''), '') AS acct_id, COUNT(*) FROM campaign_send_logs l LEFT JOIN campaigns c ON c.id = l.campaign_id WHERE l.action IN ('send', 'resend') AND l.status = 'sent' AND l.created_at >= ? GROUP BY acct_id`, sinceMs)
-	delete(counts, "")
+		`SELECT smtp_account_id, COUNT(*) FROM campaign_send_logs WHERE action IN ('send', 'resend') AND status = 'sent' AND created_at >= ? AND smtp_account_id != '' GROUP BY smtp_account_id`, sinceMs)
 	return counts, wrapErr("count sent today by smtp account", err)
 }

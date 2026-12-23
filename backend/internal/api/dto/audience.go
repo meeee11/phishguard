@@ -158,6 +158,27 @@ func (r AssignMembershipRequest) Validate(ctx context.Context) *validator.Valida
 	return v
 }
 
+func (r AssignMembershipRequest) ToMembership(personID, orgUnitID string) (store.Membership, bool) {
+	m := store.Membership{
+		PersonID: personID, OrgUnitID: orgUnitID, Title: r.Title, Tags: strings.Join(r.Tags, ","), Source: "manual", IsPrimary: r.IsPrimary,
+	}
+	if r.ValidFrom != nil {
+		vf, ok := doctime.FromMillis(*r.ValidFrom)
+		if !ok {
+			return store.Membership{}, false
+		}
+		m.ValidFrom = vf
+	}
+	if r.ValidTo != nil {
+		vt, ok := doctime.FromMillis(*r.ValidTo)
+		if !ok {
+			return store.Membership{}, false
+		}
+		m.ValidTo = vt
+	}
+	return m, true
+}
+
 func splitCSVTags(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return []string{}
@@ -248,8 +269,6 @@ func (r CreatePersonRequest) ResolvedImportAddresses() []store.PersonAddress {
 	}
 	return out
 }
-
-func (r CreatePersonRequest) ResolvedOrgPath() string { return strings.TrimSpace(r.OrgPath) }
 
 type UpdatePersonRequest struct {
 	DisplayName *string           `json:"display_name"`

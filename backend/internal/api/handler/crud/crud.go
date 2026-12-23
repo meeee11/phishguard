@@ -14,21 +14,26 @@ import (
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 	"fishtool/pkg/validator"
 )
 
+func NonNil[T any](s []T) []T {
+	if s == nil {
+		return make([]T, 0)
+	}
+	return s
+}
+
 func WriteListResponse[T any](w http.ResponseWriter, r *http.Request, items []T, total, page, pageSize int, listErr error, errKey string) {
 	if listErr != nil {
 		Internal(w, r, errKey, listErr)
 		return
 	}
-	if items == nil {
-		items = make([]T, 0)
-	}
-	response.WriteJSON(w, http.StatusOK, store.PaginatedResponse[T]{Data: items, Total: total, Page: page, PageSize: pageSize})
+	response.WriteJSON(w, http.StatusOK, store.PaginatedResponse[T]{Data: NonNil(items), Total: total, Page: page, PageSize: pageSize})
 }
 
 func WriteLookupError(w http.ResponseWriter, r *http.Request, err error, notFoundKey, failureKey string) {
@@ -103,6 +108,21 @@ func BatchItemErrorMessage(ctx context.Context, err error, rules ...ErrRule) str
 	return i18n.RenderCtx(ctx, msg.M("error.internal", nil))
 }
 
+func RunBatchIDs(w http.ResponseWriter, r *http.Request, ids []string, op func(context.Context, string) error, rules []ErrRule, audit shared.AuditFn, action, resourceType string) {
+	res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
+	for _, id := range ids {
+		if err := op(r.Context(), id); err != nil {
+			res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: BatchItemErrorMessage(r.Context(), err, rules...)})
+		} else {
+			res.Succeeded = append(res.Succeeded, id)
+		}
+	}
+	if len(res.Succeeded) > 0 {
+		Audit(audit, r, action, resourceType, "", fmt.Sprintf(`{"count":%d,"failed":%d}`, len(res.Succeeded), len(res.Failed)))
+	}
+	response.WriteJSON(w, http.StatusOK, res)
+}
+
 func BatchIDs(w http.ResponseWriter, r *http.Request, max int, op func(context.Context, string) error, audit shared.AuditFn, action, resourceType string) {
 	req, ok := DecodeJSON[dto.BatchIDsRequest](w, r)
 	if !ok {
@@ -113,18 +133,50 @@ func BatchIDs(w http.ResponseWriter, r *http.Request, max int, op func(context.C
 		response.WriteAppError(w, r, apperr.NewValidationKey(msg.M("batch.ids_required", nil)))
 		return
 	}
-	res := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
-	for _, id := range ids {
-		if err := op(r.Context(), id); err != nil {
-			res.Failed = append(res.Failed, dto.BatchItemError{ID: id, Error: BatchItemErrorMessage(r.Context(), err)})
-		} else {
-			res.Succeeded = append(res.Succeeded, id)
+	RunBatchIDs(w, r, ids, op, nil, audit, action, resourceType)
+}
+
+func ExportPagedCSV[T any](w http.ResponseWriter, r *http.Request, st store.ReadTxRunner, filename string, cols []string, errWrap string, fetch func(snapCtx context.Context, page int) ([]T, int, error), emit func(snapCtx context.Context, batch []T, write func(...string)) int, onSuccess func(count int)) {
+	done, ok := shared.BeginExport(w, r)
+	if !ok {
+		return
+	}
+	defer done()
+	var (
+		exported  int
+		exportErr error
+	)
+	response.ExportCSV(w, filename, cols, func(write func(...string)) error {
+		emitted := false
+		wrappedWrite := func(fields ...string) {
+			emitted = true
+			write(fields...)
 		}
+		exportErr = shared.RunInReadSnapshot(r.Context(), st, func(snapCtx context.Context) error {
+			return shared.ForEachPage(
+				func(p int) ([]T, int, error) { return fetch(snapCtx, p) },
+				func(items []T) error {
+					exported += emit(snapCtx, items, wrappedWrite)
+					return nil
+				})
+		})
+		if exportErr != nil {
+			if emitted && len(cols) > 0 {
+				row := make([]string, len(cols))
+				row[0] = util.Now().Format("2006-01-02 15:04:05")
+				row[len(row)-1] = i18n.T(r.Context(), "export.truncated")
+				write(row...)
+			}
+			if errWrap != "" {
+				return fmt.Errorf("%s: %w", errWrap, exportErr)
+			}
+			return exportErr
+		}
+		return nil
+	})
+	if exportErr == nil && onSuccess != nil {
+		onSuccess(exported)
 	}
-	if len(res.Succeeded) > 0 {
-		Audit(audit, r, action, resourceType, "", fmt.Sprintf(`{"count":%d,"failed":%d}`, len(res.Succeeded), len(res.Failed)))
-	}
-	response.WriteJSON(w, http.StatusOK, res)
 }
 
 func EnsureRevision(w http.ResponseWriter, r *http.Request, expected, current int64) bool {
@@ -233,6 +285,18 @@ func MustMappedErr(err error, fallbackKey string, rules []ErrRule) {
 func MustMapped[T any](v T, err error, fallbackKey string, rules []ErrRule) T {
 	MustMappedErr(err, fallbackKey, rules)
 	return v
+}
+
+func MustCheckOrgUnit(ctx context.Context, st store.Store, orgUnitID, failKey string, rules []ErrRule) {
+	if orgUnitID == "" {
+		return
+	}
+	if _, err := st.GetUnit(ctx, orgUnitID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			Fail(apperr.NewNotFoundKey(msg.M("org.not_found", nil)))
+		}
+		MustMappedErr(err, failKey, rules)
+	}
 }
 
 func Decode(r *http.Request, dst any) error {

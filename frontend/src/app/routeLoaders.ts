@@ -31,14 +31,12 @@ const ROUTE_PREFETCH_MAP: Record<string, ModuleLoader> = {
   '/login': loadLoginPage as ModuleLoader, '/dashboard': loadDashboardPage as ModuleLoader,
   '/war-room': loadWarRoomPage as ModuleLoader, '/campaigns': loadCampaignsPage as ModuleLoader,
   '/targets': loadAudiencePage as ModuleLoader, '/org': loadAudiencePage as ModuleLoader,
-  '/people': loadAudiencePage as ModuleLoader, '/rosters': loadAudiencePage as ModuleLoader,
   '/kits': loadKitsPage as ModuleLoader, '/templates': loadTemplatesPage as ModuleLoader,
   '/scenarios': loadScenarioListPage as ModuleLoader, '/attachments': loadAttachmentsPage as ModuleLoader,
   '/sites': loadSitesPage as ModuleLoader, '/smtp': loadSmtpPage as ModuleLoader,
   '/beacon': loadBeaconPage as ModuleLoader, '/exetools': loadExeToolsPage as ModuleLoader,
-  '/audit': loadAuditPage as ModuleLoader, '/drop-events': loadAuditPage as ModuleLoader,
-  '/notifications': loadNotificationsPage as ModuleLoader, '/settings': loadSettingsPage as ModuleLoader,
-  '/llm': loadSettingsPage as ModuleLoader,
+  '/audit': loadAuditPage as ModuleLoader, '/notifications': loadNotificationsPage as ModuleLoader,
+  '/settings': loadSettingsPage as ModuleLoader,
 };
 
 const DETAIL_ROUTE_PATTERNS: ReadonlyArray<readonly [string, RegExp, ModuleLoader]> = [

@@ -2,24 +2,17 @@ package flow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	domainflow "fishtool/internal/domain/flow"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/service/sitehost"
+	flowservice "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/safeweb"
 )
 
 func failPageStore(w http.ResponseWriter, r *http.Request, err error, phrase string) bool {
@@ -188,48 +181,9 @@ func (h *Handler) pageInScenario(ctx context.Context, sid, pid string) (store.Sc
 	return page, err
 }
 
-func validScenarioPathFormat(canonPath string) bool {
-	if canonPath == "" || strings.Contains(canonPath, "..") || strings.Contains(canonPath, "\\") || strings.Contains(canonPath, "//") {
-		return false
-	}
-	return !strings.ContainsFunc(canonPath, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '/')
-	})
-}
-
-func validatePage(ctx context.Context, page store.ScenarioPage) error {
-	page.Path = domainflow.CanonicalPagePath(page.Path)
-	badPath := !validScenarioPathFormat(page.Path)
-	if err := firstCondErr(ctx, condKey{page.Path == "" || strings.TrimSpace(page.Title) == "", "flow.page_path_required"}, condKey{badPath, "flow.page_path_invalid"}); err != nil {
-		return err
-	}
-	if prefix := strings.ToLower(strings.SplitN(page.Path, "/", 2)[0]); slices.ContainsFunc(sitehost.VictimRoutePrefixes, func(p string) bool { return strings.EqualFold(p, prefix) }) {
-		return errors.New(i18n.RenderCtx(ctx, msg.M(contract.FlowPagePathReserved, msg.Params{"prefix": prefix})))
-	}
-	if err := firstCondErr(ctx, condKey{page.PageType != "" && !domainflow.PageType(page.PageType).Valid(), "flow.page_type_invalid"}, condKey{page.RequireToken != 0 && page.RequireToken != 1, "flow.require_token_invalid"}, condKey{page.ConfigJSON != "" && !json.Valid([]byte(page.ConfigJSON)), "flow.config_json_invalid"}); err != nil {
-		return err
-	}
-	if err := domainflow.ParsePageConfig(page.ConfigJSON).Validate(); err != nil {
-		return err
-	}
-	if _, err := domaintracking.ParseTrackBehaviors(page.TrackBehaviors); err != nil {
-		return errors.New(i18n.T(ctx, "flow.track_behaviors_invalid"))
-	}
-	if (page.PageType == "redirect" || page.PageType == "external" || page.PageType == "proxy") && page.ConfigJSON != "" {
-		var cfg struct {
-			URL       string `json:"url"`
-			TargetURL string `json:"target_url"`
-		}
-		if json.Unmarshal([]byte(page.ConfigJSON), &cfg) == nil {
-			if (page.PageType == "redirect" || page.PageType == "external") && strings.TrimSpace(cfg.URL) != "" && !safeweb.ValidRedirectTarget(cfg.URL) {
-				return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
-			}
-			if page.PageType == "proxy" && strings.TrimSpace(cfg.TargetURL) != "" {
-				if _, err := safeweb.ValidateURL(strings.TrimSpace(cfg.TargetURL)); err != nil {
-					return errors.New(i18n.T(ctx, "flow.redirect_url_invalid"))
-				}
-			}
-		}
+func validatePage(_ context.Context, page store.ScenarioPage) error {
+	if aerr := flowservice.ValidateScenarioPage(page, true); aerr != nil {
+		return aerr
 	}
 	return nil
 }

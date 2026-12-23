@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/store"
 )
@@ -18,39 +19,37 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 	qrFor := func(_, _ string) string { return "0123456789abcdef0123456789abcdef" }
 
 	t.Run("full HTML document inserts pixel before closing body", func(t *testing.T) {
-		for _, useReplace := range []bool{false, true} {
-			tmpl := store.EmailTemplate{
-				Subject:  "Hello {{.DisplayName}}",
-				HTMLBody: `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi {{.DisplayName}}</p>{{.QRCode}}</body></html>`,
-			}
-			ct := compileEmailTemplate(tmpl)
-			p, err := renderEmailContent(emailRenderInput{
-				campaign: camp, tmpl: tmpl, compiled: ct, useReplaceVars: useReplace,
-				fromAddress: "notice@acme.example", email: "u@acme.example", displayName: "Alice",
-				target: target, openRaw: "openraw123", clickRaw: "clickraw123",
-				labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
-			})
-			if err != nil {
-				t.Fatalf("renderEmailContent(useReplace=%v): %v", useReplace, err)
-			}
-			pixelIdx := strings.Index(p.htmlBody, "https://portal.example.com/o/openraw123")
-			bodyCloseIdx := strings.LastIndex(p.htmlBody, "</body>")
-			htmlCloseIdx := strings.LastIndex(p.htmlBody, "</html>")
-			if pixelIdx < 0 || bodyCloseIdx < 0 || htmlCloseIdx < 0 {
-				t.Fatalf("missing expected tags in %q", p.htmlBody)
-			}
-			if !(pixelIdx < bodyCloseIdx && bodyCloseIdx < htmlCloseIdx) {
-				t.Fatalf("pixel must be inserted before </body>, got: %s", p.htmlBody)
-			}
-			if len(p.inlineImages) != 1 {
-				t.Fatalf("expected 1 inline QR image, got %d", len(p.inlineImages))
-			}
-			if cid := p.inlineImages[0].ContentID; !strings.HasSuffix(cid, "@acme.example") || strings.Contains(cid, "fishtool") {
-				t.Fatalf("unexpected inline Content-ID: %q", cid)
-			}
-			if strings.Contains(p.htmlBody, "fishtool") {
-				t.Fatalf("rendered HTML leaked project name: %s", p.htmlBody)
-			}
+		tmpl := store.EmailTemplate{
+			Subject:  "Hello {{.DisplayName}}",
+			HTMLBody: `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi {{.DisplayName}}</p>{{.QRCode}}</body></html>`,
+		}
+		ct := compileEmailTemplate(tmpl)
+		p, err := renderEmailContent(emailRenderInput{
+			campaign: camp, tmpl: tmpl, compiled: ct,
+			fromAddress: "notice@acme.example", email: "u@acme.example", displayName: "Alice",
+			target: target, openRaw: "openraw123", clickRaw: "clickraw123",
+			labelRawFor: func(string) string { return "" }, qrRawFor: qrFor,
+		})
+		if err != nil {
+			t.Fatalf("renderEmailContent: %v", err)
+		}
+		pixelIdx := strings.Index(p.htmlBody, "https://portal.example.com/o/openraw123")
+		bodyCloseIdx := strings.LastIndex(p.htmlBody, "</body>")
+		htmlCloseIdx := strings.LastIndex(p.htmlBody, "</html>")
+		if pixelIdx < 0 || bodyCloseIdx < 0 || htmlCloseIdx < 0 {
+			t.Fatalf("missing expected tags in %q", p.htmlBody)
+		}
+		if !(pixelIdx < bodyCloseIdx && bodyCloseIdx < htmlCloseIdx) {
+			t.Fatalf("pixel must be inserted before </body>, got: %s", p.htmlBody)
+		}
+		if len(p.inlineImages) != 1 {
+			t.Fatalf("expected 1 inline QR image, got %d", len(p.inlineImages))
+		}
+		if cid := p.inlineImages[0].ContentID; !strings.HasSuffix(cid, "@acme.example") || strings.Contains(cid, "fishtool") {
+			t.Fatalf("unexpected inline Content-ID: %q", cid)
+		}
+		if strings.Contains(p.htmlBody, "fishtool") {
+			t.Fatalf("rendered HTML leaked project name: %s", p.htmlBody)
 		}
 	})
 
@@ -233,6 +232,8 @@ func TestTrackingTargetWithEntryResolvesScenarioEntryPage(t *testing.T) {
 		Scenario: store.Scenario{ID: sc.ID, Name: sc.Name, EntryPageID: "pub-p1"},
 		Pages:    []store.ScenarioPage{{ID: "pub-p1", ScenarioID: sc.ID, Path: "auth/v1", Title: "V1", PageType: "static"}},
 	})
+	sc.Config.PublishMode = domainflow.PublishModeSnapshot
+	_, _ = st.UpdateScenario(ctx, sc)
 	if tp := svc.trackingTargetWithEntry(ctx, site); tp.entryPath != "/auth/v1" {
 		t.Fatalf("published snapshot entry path = %q, want /auth/v1", tp.entryPath)
 	}

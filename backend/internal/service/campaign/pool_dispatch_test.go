@@ -317,16 +317,13 @@ func TestPoolHourlyCapAndWarmupPersistence(t *testing.T) {
 		t.Fatalf("post-restart batch = (sent=%d failed=%d err=%v), want (0, 0, ErrNoHealthySender)", sent2, failed2, err2)
 	}
 
-	// Verify effectiveMemberInterval precedence: pool member > account > campaign.
+	// Verify effectiveMemberInterval precedence: pool member > campaign.
 	c25 := store.Campaign{SendPerEmailIntervalSeconds: 25, SendPerEmailIntervalMaxSeconds: 25}
 	if d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 12}, c25); d != 12*time.Second {
 		t.Fatalf("member interval = %v, want 12s", d)
 	}
 	if d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 0}, c25); d != 25*time.Second {
 		t.Fatalf("fallback campaign interval = %v, want 25s", d)
-	}
-	if d := effectiveAccountInterval(store.SMTPAccount{MinIntervalSec: 15}, c25); d != 15*time.Second {
-		t.Fatalf("account interval = %v, want 15s", d)
 	}
 }
 

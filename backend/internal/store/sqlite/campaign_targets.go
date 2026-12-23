@@ -580,28 +580,25 @@ func (s *Store) RemoveTargets(ctx context.Context, campaignID string, ids []stri
 }
 
 func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) ([]OrgUnitStat, error) {
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, wrapErr("campaign org unit stats", err)
-	}
-	evFrom, args := eventsSource("target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
-	args = append(args, campaignID, string(domaincampaign.DrillCountedTargetState))
-	q := `WITH per_target AS (SELECT target_id,
-			MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
-			MAX(CASE WHEN event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END) AS clicked,
-			MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-		FROM ` + evFrom + ` GROUP BY target_id)
+	q := `WITH per_target AS (
+			SELECT target_id,
+				MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
+				MAX(CASE WHEN event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END) AS clicked,
+				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
+			FROM campaign_events INDEXED BY idx_perf_ce_funnel
+			WHERE campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
+			GROUP BY target_id
+		)
 		SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(*),
 			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(COALESCE(e.opened, 0)), 0), COALESCE(SUM(COALESCE(e.clicked, 0)), 0), COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
 		FROM campaign_targets t LEFT JOIN per_target e ON e.target_id = t.id
 		WHERE t.campaign_id = ? AND t.status = ?
-		GROUP BY CASE WHEN t.org_unit_id != '' THEN 'id:' || t.org_unit_id ELSE 'path:' || t.org_path_snapshot END
-		ORDER BY COUNT(*) DESC, t.org_unit_id ASC, MAX(t.org_path_snapshot) ASC`
+		GROUP BY t.org_unit_id
+		ORDER BY COUNT(*) DESC, t.org_unit_id ASC`
 
 	out, snaps, needOrg := []OrgUnitStat{}, []string{}, false
-	if err := forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.cached(), q, []any{campaignID, campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
 		var st OrgUnitStat
 		var snap string
 		if err := r.Scan(&st.OrgUnitID, &snap, &st.Targets, &st.Sent, &st.Opened, &st.Clicked, &st.Submitted); err != nil {
@@ -615,6 +612,7 @@ func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) 
 	}
 	var names, paths map[string]string
 	if needOrg {
+		var err error
 		if names, paths, err = unitNameAndPathLookup(ctx, s.reader(ctx)); err != nil {
 			return nil, err
 		}

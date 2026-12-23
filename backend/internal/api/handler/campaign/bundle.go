@@ -6,11 +6,11 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
 	"fishtool/internal/api/response"
+	"fishtool/internal/api/shared"
 	"fishtool/internal/logutil"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/service/events"
@@ -35,12 +35,7 @@ func (h *Handler) ExportBundle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer f.Close()
-		hdr := w.Header()
-		hdr.Set("Cache-Control", "no-store")
-		hdr.Set("X-Content-Type-Options", "nosniff")
-		hdr.Set("Content-Type", "application/octet-stream")
-		hdr.Set("Content-Disposition", response.AttachmentFilename(filename))
-		hdr.Set("Content-Length", strconv.FormatInt(size, 10))
+		response.WriteDownloadHeaders(w, "application/octet-stream", filename, size)
 		w.WriteHeader(http.StatusOK)
 		written, copyErr := io.Copy(w, f)
 		if copyErr != nil {
@@ -49,14 +44,6 @@ func (h *Handler) ExportBundle(w http.ResponseWriter, r *http.Request) {
 		}
 		h.auditLog(r, "campaign_bundle_exported", id, fmt.Sprintf(`{"filename":%q,"bytes":%d}`, filename, written))
 	})
-}
-
-func parseBundleCreateCampaign(raw string) bool {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	if s == "" {
-		return true
-	}
-	return s != "0" && s != "false" && s != "no"
 }
 
 func (h *Handler) ImportBundle(w http.ResponseWriter, r *http.Request) {
@@ -99,9 +86,9 @@ func (h *Handler) ImportBundle(w http.ResponseWriter, r *http.Request) {
 		rawZip = b
 		namePrefix = strings.TrimSpace(r.FormValue("name_prefix"))
 		if raw := r.FormValue("create_campaign"); raw != "" {
-			createCampaign = parseBundleCreateCampaign(raw)
+			createCampaign = shared.ParseBool(raw, true)
 		} else if raw := r.URL.Query().Get("create_campaign"); raw != "" {
-			createCampaign = parseBundleCreateCampaign(raw)
+			createCampaign = shared.ParseBool(raw, true)
 		}
 	} else {
 		b, err := io.ReadAll(io.LimitReader(r.Body, campaignservice.MaxBundleUploadBytes+1))
@@ -120,7 +107,7 @@ func (h *Handler) ImportBundle(w http.ResponseWriter, r *http.Request) {
 		}
 		rawZip = b
 		namePrefix = strings.TrimSpace(r.URL.Query().Get("name_prefix"))
-		createCampaign = parseBundleCreateCampaign(r.URL.Query().Get("create_campaign"))
+		createCampaign = shared.BoolParam(r, "create_campaign", true)
 	}
 
 	res, err := h.svc.ImportCampaignBundle(r.Context(), rawZip, campaignservice.BundleImportOptions{

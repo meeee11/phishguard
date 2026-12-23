@@ -73,18 +73,14 @@ func (s *Store) GetCampaignFunnel(ctx context.Context, campaignID string) (Campa
 	if f.TargetTotal == 0 {
 		return f, nil
 	}
-	hasArchive, hasNonActive, err := s.campaignEventFlags(ctx, campaignID)
-	if err != nil {
-		return CampaignFunnel{}, wrapErr("get funnel check flags", err)
-	}
-	evFrom, args := eventsSource("target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, []any{campaignID})
-	outerJoin := ``
-	if hasArchive || hasNonActive {
-		outerJoin, args = ` JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`, append(args, countedState)
-	}
-	q := `WITH per_target AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM ` + evFrom + ` GROUP BY target_id) SELECT ` + funnelSumColsSQL + ` FROM per_target pt` + outerJoin
-	if err := s.cachedQueryRow(ctx, q, args...).Scan(&f.Opened, &f.Clicked, &f.QRScanned, &f.Interacted, &f.Downloaded, &f.Submitted); err != nil {
+	q := `WITH per_target AS (
+			SELECT target_id, ` + funnelAggColsSQL + `
+			FROM campaign_events INDEXED BY idx_perf_ce_funnel
+			WHERE campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
+			GROUP BY target_id
+		)
+		SELECT ` + funnelSumColsSQL + ` FROM per_target pt JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`
+	if err := s.cachedQueryRow(ctx, q, campaignID, countedState).Scan(&f.Opened, &f.Clicked, &f.QRScanned, &f.Interacted, &f.Downloaded, &f.Submitted); err != nil {
 		return CampaignFunnel{}, wrapErr("get funnel event counts", err)
 	}
 	if f.Opened == 0 && f.Clicked == 0 && f.QRScanned == 0 && f.Interacted == 0 && f.Downloaded == 0 && f.Submitted == 0 {
@@ -122,23 +118,14 @@ func (s *Store) GetCampaignFunnels(ctx context.Context, campaignIDs []string) (m
 		}); err != nil {
 		return nil, wrapErr("get batch funnel target counts", err)
 	}
-	hasArchive, err := s.hasArchiveEventsForCampaigns(ctx, unique)
-	if err != nil {
-		return nil, wrapErr("batch funnel check archive", err)
-	}
-	hasNonActive, err := s.hasNonActiveTargets(ctx)
-	if err != nil {
-		return nil, wrapErr("batch funnel check active targets", err)
-	}
-	evFrom, evArgs := eventsSource("campaign_id, target_id, event_type", "idx_perf_ce_funnel", "idx_perf_cea_funnel",
-		`campaign_id IN (`+inPh+`) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+funnelEventTypesSQL, hasArchive, idArgs)
-	outerJoin := ``
-	if hasArchive || hasNonActive {
-		outerJoin, evArgs = ` JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`, append(evArgs, countedState)
-	}
-	q := `WITH per_target AS (SELECT campaign_id AS cid, target_id, ` + funnelAggColsSQL + ` FROM ` + evFrom + ` GROUP BY campaign_id, target_id)
-		SELECT pt.cid, ` + funnelSumColsSQL + ` FROM per_target pt` + outerJoin + ` GROUP BY pt.cid`
-	if err := forEachRow(ctx, exec, q, evArgs, func(r rowScanner) error {
+	q := `WITH per_target AS (
+			SELECT campaign_id AS cid, target_id, ` + funnelAggColsSQL + `
+			FROM campaign_events INDEXED BY idx_perf_ce_funnel
+			WHERE campaign_id IN (` + inPh + `) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
+			GROUP BY campaign_id, target_id
+		)
+		SELECT pt.cid, ` + funnelSumColsSQL + ` FROM per_target pt JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ? GROUP BY pt.cid`
+	if err := forEachRow(ctx, exec, q, append(append([]any{}, idArgs...), countedState), func(r rowScanner) error {
 		var cid string
 		var o, c, qrc, i, d, sub int
 		if err := r.Scan(&cid, &o, &c, &qrc, &i, &d, &sub); err != nil {
@@ -226,30 +213,14 @@ func (s *Store) GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error) 
 	if f.TargetTotal == 0 {
 		return f, nil
 	}
-	hasArchive, err := s.hasAnyArchiveEvents(ctx)
-	if err != nil {
-		return CampaignFunnel{}, wrapErr("get workspace funnel check archive", err)
-	}
-	hasNonActive, err := s.hasNonActiveTargets(ctx)
-	if err != nil {
-		return CampaignFunnel{}, wrapErr("get workspace funnel check active targets", err)
-	}
-	var q string
-	var args []any
-	if !hasArchive {
-		outerJoin := ``
-		if hasNonActive {
-			outerJoin, args = ` JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`, []any{countedState}
-		}
-		q = `WITH per_target AS (SELECT campaign_id, target_id, ` + funnelAggColsSQL + ` FROM campaign_events INDEXED BY idx_perf_ce_funnel WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id) SELECT ` + funnelSumColsSQL + ` FROM per_target pt` + outerJoin
-	} else {
-		q = `WITH live_pt AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM campaign_events INDEXED BY idx_perf_ce_funnel WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id),
-			arch_pt AS (SELECT target_id, ` + funnelAggColsSQL + ` FROM campaign_events_archive INDEXED BY idx_perf_cea_funnel WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + ` GROUP BY campaign_id, target_id),
-			per_target AS (SELECT target_id, MAX(opened) AS opened, MAX(clicked) AS clicked, MAX(qr) AS qr, MAX(interacted) AS interacted, MAX(downloaded) AS downloaded, MAX(submitted) AS submitted FROM (SELECT * FROM live_pt UNION ALL SELECT * FROM arch_pt) GROUP BY target_id)
-			SELECT ` + funnelSumColsSQL + ` FROM per_target pt JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`
-		args = []any{countedState}
-	}
-	if err := s.cachedQueryRow(ctx, q, args...).Scan(&f.Opened, &f.Clicked, &f.QRScanned, &f.Interacted, &f.Downloaded, &f.Submitted); err != nil {
+	q := `WITH per_target AS (
+			SELECT campaign_id, target_id, ` + funnelAggColsSQL + `
+			FROM campaign_events INDEXED BY idx_perf_ce_funnel
+			WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
+			GROUP BY campaign_id, target_id
+		)
+		SELECT ` + funnelSumColsSQL + ` FROM per_target pt JOIN campaign_targets ct ON ct.id = pt.target_id WHERE ct.status = ?`
+	if err := s.cachedQueryRow(ctx, q, countedState).Scan(&f.Opened, &f.Clicked, &f.QRScanned, &f.Interacted, &f.Downloaded, &f.Submitted); err != nil {
 		return CampaignFunnel{}, wrapErr("get funnel event counts", err)
 	}
 	computeFunnelRates(&f)
@@ -273,33 +244,24 @@ func roundedPercent(n, d int) int {
 	return int(float64(n)/float64(d)*100 + 0.5)
 }
 
-func statsStageCond(campaignID string, stage StatsStage, hasArchive bool) (string, []any, error) {
+func statsStageCond(campaignID string, stage StatsStage) (string, []any, error) {
 	events, ok := statsStageEvents[stage]
 	if !ok {
 		return "", nil, fmt.Errorf("unknown stats stage %q", stage)
 	}
 	in := `'` + strings.Join(events, `','`) + `'`
-	ex := func(table, a string) string {
-		return `EXISTS (SELECT 1 FROM ` + table + ` ` + a + ` WHERE ` + a + `.campaign_id = ? AND ` + a + `.target_id = campaign_targets.id AND ` + a + `.scanner_suspected = 0 AND ` + a + `.invalid_token_suspected = 0 AND ` + a + `.event_type IN (` + in + `))`
-	}
-	if !hasArchive {
-		return ex("campaign_events", "ce"), []any{campaignID}, nil
-	}
-	return `(` + ex("campaign_events", "ce") + ` OR ` + ex("campaign_events_archive", "ca") + `)`, []any{campaignID, campaignID}, nil
+	cond := `EXISTS (SELECT 1 FROM campaign_events ce WHERE ce.campaign_id = ? AND ce.target_id = campaign_targets.id AND ce.scanner_suspected = 0 AND ce.invalid_token_suspected = 0 AND ce.event_type IN (` + in + `))`
+	return cond, []any{campaignID}, nil
 }
 
 func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search string, stage StatsStage, page, pageSize int) ([]TargetStats, int, error) {
 	exec := s.reader(ctx)
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, 0, err
-	}
 	var w whereBuilder
 	w.add(`campaign_id = ?`, campaignID)
 	w.add(`status = ?`, string(domaincampaign.DrillCountedTargetState))
 	w.like(search, "address", "display_name", "org_path_snapshot")
 	if stage != "" {
-		cond, sargs, err := statsStageCond(campaignID, stage, hasArchive)
+		cond, sargs, err := statsStageCond(campaignID, stage)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -339,14 +301,13 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search 
 		MAX(CASE WHEN event_type='file_downloaded' THEN created_at END),
 		MAX(CASE WHEN event_type='form_submitted' THEN created_at END)`
 
-	aggExec, pred, oneArgs := s.cached(), `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+statsEventTypesSQL, []any{campaignID}
+	aggExec, pred, args := s.cached(), `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN `+statsEventTypesSQL, []any{campaignID}
 	if len(targetIDs) <= chunkSize {
 		aggExec = exec
 		pred = `campaign_id = ? AND target_id IN (` + placeholders(len(targetIDs)) + `) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + statsEventTypesSQL
-		oneArgs = append(oneArgs, toAnySlice(targetIDs)...)
+		args = append(args, toAnySlice(targetIDs)...)
 	}
-	from, args := eventsSource("target_id, event_type, metadata_json, created_at", "", "", pred, hasArchive, oneArgs)
-	if err := forEachRow(ctx, aggExec, aggSelect+` FROM `+from+` GROUP BY target_id`, args, func(r rowScanner) error {
+	if err := forEachRow(ctx, aggExec, aggSelect+` FROM campaign_events WHERE `+pred+` GROUP BY target_id`, args, func(r rowScanner) error {
 		var tid string
 		var ts TargetStats
 		if err := r.Scan(&tid, &ts.EmailSent, &ts.EmailOpened, &ts.LinkClicked, &ts.QRScanned, &ts.FieldsTouched,
@@ -365,30 +326,19 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search 
 	return list, total, nil
 }
 
-// TargetFirstTouchTimes holds the earliest non-scanner timestamp for each
-// funnel stage of a campaign target, aggregated directly in SQL for fast stats export.
-type TargetFirstTouchTimes struct {
-	OpenedAt     doctime.Instant
-	ClickedAt    doctime.Instant
-	InteractedAt doctime.Instant
-	DownloadedAt doctime.Instant
-}
+type TargetFirstTouchTimes = domaintracking.TargetFirstTouchTimes
 
 func (s *Store) GetCampaignTargetFirstTouchTimes(ctx context.Context, campaignID string) (map[string]TargetFirstTouchTimes, error) {
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, wrapErr("target first touch times", err)
-	}
-	const cond = `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL
-	from, args := eventsSource("target_id, event_type, created_at", "", "", cond, hasArchive, []any{campaignID})
 	q := `SELECT target_id,
 		MIN(CASE WHEN event_type='email_opened' THEN created_at END),
 		MIN(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN created_at END),
 		MIN(CASE WHEN event_type IN ('input_focused','input_blurred','input_typed','button_clicked','page_link_clicked','file_downloaded') THEN created_at END),
 		MIN(CASE WHEN event_type='file_downloaded' THEN created_at END)
-		FROM ` + from + ` GROUP BY target_id`
+		FROM campaign_events
+		WHERE campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
+		GROUP BY target_id`
 	out := make(map[string]TargetFirstTouchTimes)
-	err = forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
+	err := forEachRow(ctx, s.cached(), q, []any{campaignID}, func(r rowScanner) error {
 		var tid string
 		var ft TargetFirstTouchTimes
 		if err := r.Scan(&tid, &ft.OpenedAt, &ft.ClickedAt, &ft.InteractedAt, &ft.DownloadedAt); err != nil {
@@ -404,32 +354,25 @@ func (s *Store) GetCampaignTargetFirstTouchTimes(ctx context.Context, campaignID
 
 func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (store.WarRoomSQLAggregates, error) {
 	var out store.WarRoomSQLAggregates
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return out, wrapErr("war room aggregates check archive", err)
-	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
 	const warRoomAllSignalSQL = `('email_sent','email_opened','link_clicked','qr_scanned','page_link_clicked','file_downloaded','form_submitted','flow_completed','payload_executed')`
 	const warRoomNonOpenSignalSQL = `('link_clicked','qr_scanned','page_link_clicked','file_downloaded','form_submitted','flow_completed','payload_executed')`
 
 	// 1. Per-target sent/click/submit first timestamps across ALL active targets (no row cap).
-	const timingCond = `campaign_id = ? AND invalid_token_suspected = 0 AND event_type IN ('email_sent','link_clicked','qr_scanned','form_submitted')`
-	timingFrom, timingArgs := eventsSource("target_id, event_type, scanner_suspected, created_at", "", "", timingCond, hasArchive, []any{campaignID})
-	timingArgs = append(timingArgs, countedState)
 	timingSQL := `WITH pt AS (
 		SELECT target_id,
 			MIN(CASE WHEN event_type = 'email_sent' THEN created_at END) AS sent_at,
 			MIN(CASE WHEN scanner_suspected = 0 AND event_type IN ('link_clicked','qr_scanned') THEN created_at END) AS click_at,
 			MIN(CASE WHEN scanner_suspected = 0 AND event_type = 'form_submitted' THEN created_at END) AS submit_at
-		FROM ` + timingFrom + `
-		WHERE target_id != ''
+		FROM campaign_events
+		WHERE campaign_id = ? AND invalid_token_suspected = 0 AND event_type IN ('email_sent','link_clicked','qr_scanned','form_submitted') AND target_id != ''
 		GROUP BY target_id
 	)
 	SELECT COALESCE(pt.sent_at, ct.first_sent_at), pt.click_at, pt.submit_at
 	FROM pt
 	JOIN campaign_targets ct ON ct.id = pt.target_id AND ct.status = ?
 	WHERE pt.click_at IS NOT NULL OR pt.submit_at IS NOT NULL`
-	if err := forEachRow(ctx, s.cached(), timingSQL, timingArgs, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.cached(), timingSQL, []any{campaignID, countedState}, func(r rowScanner) error {
 		var row store.WarRoomTargetTiming
 		if err := r.Scan(&row.SentAt, &row.FirstClick, &row.FirstSubmit); err != nil {
 			return err
@@ -441,29 +384,25 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 	}
 
 	// 2. PayloadExecuted distinct active non-scanner targets & scanner-flagged signal count.
-	const sigCond = `campaign_id = ? AND invalid_token_suspected = 0 AND event_type IN ` + warRoomAllSignalSQL
-	sigFrom, sigArgs := eventsSource("target_id, event_type, scanner_suspected", "", "", sigCond, hasArchive, []any{campaignID})
-	sigArgs = append(sigArgs, countedState)
 	sigSQL := `SELECT
 		COUNT(DISTINCT CASE WHEN e.event_type = 'payload_executed' AND e.scanner_suspected = 0 AND e.target_id != '' THEN e.target_id END),
 		COALESCE(SUM(CASE WHEN e.scanner_suspected = 1 THEN 1 ELSE 0 END), 0)
-		FROM ` + sigFrom + ` e
-		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?`
-	if err := s.cachedQueryRow(ctx, sigSQL, sigArgs...).Scan(&out.PayloadExecuted, &out.ScannerInEvents); err != nil {
+		FROM campaign_events e
+		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+		WHERE e.campaign_id = ? AND e.invalid_token_suspected = 0 AND e.event_type IN ` + warRoomAllSignalSQL
+	if err := s.cachedQueryRow(ctx, sigSQL, countedState, campaignID).Scan(&out.PayloadExecuted, &out.ScannerInEvents); err != nil {
 		return out, wrapErr("war room signal counts", err)
 	}
 
 	// 3. Geo IP aggregates for all non-open human signal events.
-	const ipCond = `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND ip != '' AND event_type IN ` + warRoomNonOpenSignalSQL
-	ipFrom, ipArgs := eventsSource("target_id, ip, event_type", "", "", ipCond, hasArchive, []any{campaignID})
-	ipArgs = append(ipArgs, countedState)
 	ipSQL := `SELECT e.ip, COUNT(*),
 		COALESCE(SUM(CASE WHEN e.event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN e.event_type = 'form_submitted' THEN 1 ELSE 0 END), 0)
-		FROM ` + ipFrom + ` e
+		FROM campaign_events e
 		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.ip != '' AND e.event_type IN ` + warRoomNonOpenSignalSQL + `
 		GROUP BY e.ip`
-	if err := forEachRow(ctx, s.cached(), ipSQL, ipArgs, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.cached(), ipSQL, []any{countedState, campaignID}, func(r rowScanner) error {
 		var row store.WarRoomIPStat
 		if err := r.Scan(&row.IP, &row.Hits, &row.Clicks, &row.Submits); err != nil {
 			return err
@@ -476,21 +415,20 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 
 	// 4. Latest human User-Agent per active target (non-open first, email_opened fallback).
 	queryLatestUAs := func(typeClause string) ([]string, error) {
-		cond := `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND target_id != '' AND user_agent != '' AND ` + typeClause
-		from, args := eventsSource("id, target_id, user_agent, created_at", "", "", cond, hasArchive, []any{campaignID})
-		args = append(args, countedState)
 		q := `WITH ranked AS (
 			SELECT e.user_agent, ROW_NUMBER() OVER (PARTITION BY e.target_id ORDER BY e.created_at DESC, e.id DESC) AS rn
-			FROM ` + from + ` e
+			FROM campaign_events e
 			JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.target_id != '' AND e.user_agent != '' AND ` + typeClause + `
 		) SELECT user_agent FROM ranked WHERE rn = 1`
-		return queryStrings(ctx, s.cached(), q, args...)
+		return queryStrings(ctx, s.cached(), q, countedState, campaignID)
 	}
-	if out.NonOpenUAs, err = queryLatestUAs(`event_type IN ` + warRoomNonOpenSignalSQL); err != nil {
+	var err error
+	if out.NonOpenUAs, err = queryLatestUAs(`e.event_type IN ` + warRoomNonOpenSignalSQL); err != nil {
 		return out, wrapErr("war room non-open UAs", err)
 	}
 	if len(out.NonOpenUAs) == 0 {
-		if out.OpenFallbackUAs, err = queryLatestUAs(`event_type = 'email_opened'`); err != nil {
+		if out.OpenFallbackUAs, err = queryLatestUAs(`e.event_type = 'email_opened'`); err != nil {
 			return out, wrapErr("war room open fallback UAs", err)
 		}
 	}
@@ -498,21 +436,15 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 }
 
 func (s *Store) GetLabelClickCounts(ctx context.Context, campaignID string) (map[string]map[string]int, error) {
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, wrapErr("query label click counts", err)
-	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	const cond = `campaign_id = ? AND event_type IN ('link_clicked','qr_scanned') AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND token_id IS NOT NULL`
-	q, args := `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM campaign_events ce JOIN campaign_targets ct ON ct.id = ce.target_id AND ct.status = ? JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE ce.`+cond+` AND tt.label != '' GROUP BY ce.target_id, tt.label`, []any{countedState, campaignID}
-	if hasArchive {
-		q = `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*) FROM (SELECT target_id, token_id FROM campaign_events WHERE ` + cond +
-			` UNION ALL SELECT target_id, token_id FROM campaign_events_archive WHERE ` + cond +
-			`) ce JOIN campaign_targets ct ON ct.id = ce.target_id AND ct.status = ? JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id WHERE tt.label != '' GROUP BY ce.target_id, tt.label`
-		args = []any{campaignID, campaignID, countedState}
-	}
+	const q = `SELECT ce.target_id, COALESCE(tt.label,''), COUNT(*)
+		FROM campaign_events ce
+		JOIN campaign_targets ct ON ct.id = ce.target_id AND ct.status = ?
+		JOIN campaign_tracking_tokens tt ON ce.token_id = tt.id
+		WHERE ce.campaign_id = ? AND ce.event_type IN ('link_clicked','qr_scanned') AND ce.scanner_suspected = 0 AND ce.invalid_token_suspected = 0 AND ce.token_id IS NOT NULL AND tt.label != ''
+		GROUP BY ce.target_id, tt.label`
 	out := make(map[string]map[string]int)
-	err = forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
+	err := forEachRow(ctx, s.cached(), q, []any{countedState, campaignID}, func(r rowScanner) error {
 		var targetID, label string
 		var count int
 		if err := r.Scan(&targetID, &label, &count); err != nil {
@@ -539,25 +471,17 @@ func metaFirstStr(meta map[string]any, keys ...string) string {
 }
 
 func (s *Store) GetCampaignLinkStats(ctx context.Context, campaignID string) ([]PageLinkStat, error) {
-	hasArchive, err := s.hasArchiveEventsForCampaign(ctx, campaignID)
-	if err != nil {
-		return nil, wrapErr("campaign link stats check archive", err)
-	}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	const cond = `campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ('page_link_clicked', 'file_downloaded')`
-	q, args := `SELECT e.target_id, e.event_type, COALESCE(e.metadata_json, '{}'), e.created_at FROM campaign_events e JOIN campaign_targets ct ON ct.id = e.target_id WHERE e.`+cond+` AND ct.status = ?`, []any{campaignID, countedState}
-	if hasArchive {
-		q = `SELECT e.target_id, e.event_type, COALESCE(e.metadata_json, '{}'), e.created_at FROM (SELECT target_id, event_type, metadata_json, created_at FROM campaign_events WHERE ` + cond +
-			` UNION ALL SELECT target_id, event_type, metadata_json, created_at FROM campaign_events_archive WHERE ` + cond +
-			`) e JOIN campaign_targets ct ON ct.id = e.target_id WHERE ct.status = ?`
-		args = []any{campaignID, campaignID, countedState}
-	}
+	const q = `SELECT e.target_id, e.event_type, COALESCE(e.metadata_json, '{}'), e.created_at
+		FROM campaign_events e
+		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
+		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('page_link_clicked', 'file_downloaded')`
 	type linkAgg struct {
 		stat    PageLinkStat
 		targets map[string]struct{}
 	}
 	byKey := make(map[string]*linkAgg)
-	if err := forEachRow(ctx, s.cached(), q, args, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.cached(), q, []any{countedState, campaignID}, func(r rowScanner) error {
 		var targetID, eventType, metaRaw string
 		var createdAt doctime.Instant
 		if err := r.Scan(&targetID, &eventType, &metaRaw, &createdAt); err != nil {

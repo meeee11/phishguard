@@ -12,7 +12,6 @@ import (
 
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
-	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/secret"
 	"fishtool/internal/service/events"
@@ -46,10 +45,6 @@ type CanaryRepository interface {
 	RecordCanaryEvent(ctx context.Context, ev store.CanaryEvent) (store.CanaryEvent, error)
 	ListCanaryEvents(ctx context.Context, campaignID string, limit int) ([]store.CanaryEvent, error)
 	ClearCanaryData(ctx context.Context, campaignID string) (deletedTargets int64, sessionHashes []string, err error)
-}
-
-type canaryScenarioPagesCap interface {
-	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
 }
 
 type CanaryRecipientInput struct {
@@ -257,33 +252,17 @@ func (s *Service) GetCanaryStatus(ctx context.Context, campaignID string) (Canar
 			out.SiteRunning = s.siteRunner != nil && s.siteRunner.IsRunning(site.ID)
 			out.TrackingBaseURL = trackingTargetForSite(site).base
 			out.HasCallbackRules = site.Config.CallbackCapture.Enabled && len(site.Config.CallbackCapture.Rules) > 0
-			if pl, ok := s.store.(canaryScenarioPagesCap); ok {
-				scenarioIDs := make([]string, 0, 1+len(site.Config.Mounts))
-				if site.ScenarioID != "" {
-					scenarioIDs = append(scenarioIDs, site.ScenarioID)
-				}
-				for _, m := range site.Config.Mounts {
-					if m.Kind == domainsite.MountKindScenario && m.ScenarioID != "" {
-						scenarioIDs = append(scenarioIDs, m.ScenarioID)
-					}
-				}
-				seen := map[string]bool{}
-				for _, sid := range scenarioIDs {
-					if seen[sid] {
-						continue
-					}
-					seen[sid] = true
-					if pages, _, perr := pl.ListScenarioPages(ctx, sid); perr == nil {
-						for _, p := range pages {
-							if p.PageType == "form" {
-								out.HasFormPages = true
-								break
-							}
+			for _, sid := range site.AllScenarioIDs() {
+				if pages, _, perr := s.store.ListScenarioPages(ctx, sid); perr == nil {
+					for _, p := range pages {
+						if p.PageType == "form" {
+							out.HasFormPages = true
+							break
 						}
 					}
-					if out.HasFormPages {
-						break
-					}
+				}
+				if out.HasFormPages {
+					break
 				}
 			}
 		}
@@ -388,14 +367,12 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 	}
 	res.SkippedEXEBuild = strings.TrimSpace(tmpl.CodeTemplateID) != ""
 
-	var sp *senderPool
-	if strings.TrimSpace(c.SMTPPoolID) != "" {
-		if sp, err = s.loadSenderPool(ctx, c); err != nil {
-			return res, err
-		}
-		if sp == nil || len(sp.pool.Members) == 0 {
-			return res, ErrPreviewSenderMissing
-		}
+	sp, err := s.loadSenderPool(ctx, c)
+	if err != nil {
+		return res, err
+	}
+	if sp == nil || len(sp.pool.Members) == 0 {
+		return res, ErrPreviewSenderMissing
 	}
 
 	if resetPrevious {
@@ -406,13 +383,9 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 
 	res.Attempted = len(recipients)
 	for _, rcpt := range recipients {
-		accountID := strings.TrimSpace(c.SMTPAccountID)
-		if sp != nil {
-			if picked, rerr := sp.resolve("", time.Now()); rerr == nil {
-				accountID = picked.Account.ID
-			} else {
-				accountID = sp.pool.Members[0].SMTPAccountID
-			}
+		accountID, err := s.resolvePreviewSenderAccount(ctx, c, sp)
+		if err != nil {
+			return res, err
 		}
 		ac, aerr := s.getAccountCache(ctx, accountID, c.CustomHeaders, scope, true)
 		if aerr != nil {

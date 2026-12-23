@@ -12,10 +12,11 @@ import (
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/api/handler/crud"
+	llmhandler "fishtool/internal/api/handler/llm"
 	"fishtool/internal/api/response"
 	domainflow "fishtool/internal/domain/flow"
+	flowservice "fishtool/internal/service/flow"
 	llmsvc "fishtool/internal/service/llm"
-	"fishtool/internal/service/sitehost"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
@@ -188,82 +189,13 @@ func (h *Handler) GeneratePageAIStream(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.GenerateScenarioPageAIRequest](r)
 		provider, cfg := h.resolveLLM(r.Context(), req.ConfigID, req.Model)
-		flusher, ok := w.(http.Flusher)
-		crud.ReqInt(ok, "streaming not supported")
-
 		sysPrompt, userPrompt, temp := buildPageAIPrompts(req)
-		creq := llmsvc.ChatRequest{
+		llmhandler.StreamChatSSE(w, r, provider, llmsvc.ChatRequest{
 			Model:       cfg.Model,
 			Messages:    []llmsvc.ChatMessage{{Role: "system", Content: sysPrompt}, {Role: "user", Content: userPrompt}},
 			Temperature: llmsvc.Float64Ptr(temp),
 			MaxTokens:   8192,
-		}
-
-		controller := http.NewResponseController(w)
-		_ = controller.SetWriteDeadline(time.Now().Add(130 * time.Second))
-		streamCtx, cancelStream := context.WithTimeout(r.Context(), 10*time.Minute)
-		defer cancelStream()
-		ch, err := provider.ChatCompletionStream(streamCtx, creq)
-		crud.CheckInt(err, "stream failed")
-
-		for k, v := range map[string]string{
-			"Content-Type": "text/event-stream", "Cache-Control": "no-cache",
-			"Connection": "keep-alive", "X-Accel-Buffering": "no",
-		} {
-			w.Header().Set(k, v)
-		}
-		w.WriteHeader(http.StatusOK)
-		flusher.Flush()
-
-		const chunkIdleTimeout = 90 * time.Second
-		const writeDeadlinePad = 30 * time.Second
-		_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
-		idleTimer := time.NewTimer(chunkIdleTimeout)
-		defer idleTimer.Stop()
-		for {
-			select {
-			case <-streamCtx.Done():
-				return
-			case <-idleTimer.C:
-				cancelStream()
-				_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				data, _ := json.Marshal(map[string]string{"error": "stream idle timeout"})
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-				flusher.Flush()
-				return
-			case chunk, ok := <-ch:
-				if !ok {
-					return
-				}
-				if !idleTimer.Stop() {
-					select {
-					case <-idleTimer.C:
-					default:
-					}
-				}
-				idleTimer.Reset(chunkIdleTimeout)
-				_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
-				if chunk.Err != "" {
-					data, _ := json.Marshal(map[string]string{"error": chunk.Err})
-					_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-					flusher.Flush()
-					return
-				}
-				if chunk.Content != "" {
-					data, _ := json.Marshal(map[string]string{"c": chunk.Content})
-					if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-						return
-					}
-					flusher.Flush()
-				}
-				if chunk.FinishReason != "" {
-					if _, err := fmt.Fprintf(w, "data: [DONE]\n\n"); err != nil {
-						return
-					}
-					flusher.Flush()
-				}
-			}
-		}
+		})
 	})
 }
 
@@ -362,22 +294,6 @@ func buildScenarioAIPrompt(req dto.GenerateScenarioAIRequest) string {
 	return b.String()
 }
 
-func isValidTransitionTrigger(t string) bool {
-	switch domainflow.TriggerType(t) {
-	case domainflow.TriggerFormSubmit, domainflow.TriggerButtonClick, domainflow.TriggerAutoTimer, domainflow.TriggerPageLoad:
-		return true
-	}
-	return false
-}
-
-func isValidTransitionAction(a string) bool {
-	switch domainflow.ActionType(a) {
-	case domainflow.ActionNavigate, domainflow.ActionRedirect, domainflow.ActionLanding, domainflow.ActionAlert, domainflow.ActionFeedback, domainflow.ActionWebhook, domainflow.ActionEndFlow, domainflow.ActionPipeline:
-		return true
-	}
-	return false
-}
-
 func ensureJSONText(raw dto.JSONText, fallback string) dto.JSONText {
 	s := strings.TrimSpace(string(raw))
 	if s == "" || !json.Valid([]byte(s)) {
@@ -386,25 +302,12 @@ func ensureJSONText(raw dto.JSONText, fallback string) dto.JSONText {
 	return dto.JSONText(s)
 }
 
-func isValidScenarioPagePath(p string) bool {
-	if p == "" || strings.Contains(p, "..") || strings.Contains(p, "\\") || strings.Contains(p, "//") {
-		return false
-	}
-	if strings.ContainsFunc(p, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '/')
-	}) {
-		return false
-	}
-	prefix := strings.ToLower(strings.SplitN(p, "/", 2)[0])
-	return !slices.ContainsFunc(sitehost.VictimRoutePrefixes, func(rp string) bool { return strings.EqualFold(rp, prefix) })
-}
-
 var (
 	reBogusThemeCSSStyle = regexp.MustCompile(`(?is)<style\b[^>]*>\s*\{\{\s*\.theme_css\s*\}\}\s*</style>\s*`)
 	rePlainTextTplMarker = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 )
 
-func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req dto.GenerateScenarioAIRequest) []string {
+func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario) []string {
 	en := i18n.Lang(ctx) == i18n.EN
 	pick := func(zh, enText string) string {
 		if en {
@@ -447,7 +350,7 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req d
 		p := &sc.Pages[i]
 		rawPath := domainflow.CanonicalPagePath(p.Path)
 		cleanPath := rawPath
-		if !isValidScenarioPagePath(cleanPath) {
+		if !flowservice.IsValidScenarioPagePath(cleanPath) {
 			cleanPath = fmt.Sprintf("step-%d", i+1)
 			addRepair(pick("规范化不合规页面路径为 /"+cleanPath, "Normalized invalid page path to /"+cleanPath))
 		}
@@ -534,14 +437,14 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req d
 		hasFeedback := false
 		validTrs := make([]transferTrans, 0, len(p.Transitions))
 		for _, tr := range p.Transitions {
-			if !isValidTransitionTrigger(tr.TriggerType) || !isValidTransitionAction(tr.ActionType) {
+			if !domainflow.TriggerType(tr.TriggerType).Valid() || !domainflow.ActionType(tr.ActionType).Valid() {
 				addRepair(pick("移除无效流转规则（页面 /"+p.Path+"）", "Removed invalid transition on page /"+p.Path))
 				continue
 			}
 			tr.TriggerConfig = ensureJSONText(tr.TriggerConfig, "{}")
 			tr.ConditionsJSON = ensureJSONText(tr.ConditionsJSON, "{}")
 			tr.ActionConfig = ensureJSONText(tr.ActionConfig, "{}")
-			if tr.ActionType == string(domainflow.ActionFeedback) || tr.ActionType == string(domainflow.ActionAlert) {
+			if tr.ActionType == string(domainflow.ActionFeedback) {
 				hasFeedback = true
 			}
 			if isNavAction(tr.ActionType) {
@@ -594,7 +497,7 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req d
 						modified = true
 						continue
 					}
-					if stType == string(domainflow.ActionFeedback) || stType == string(domainflow.ActionAlert) {
+					if stType == string(domainflow.ActionFeedback) {
 						hasFeedback = true
 					}
 					if isNavAction(stType) {
@@ -703,7 +606,6 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario, req d
 		}
 		sc.Config.CanvasLayout = layout
 	}
-	_ = req
 	return repairs
 }
 
@@ -762,7 +664,7 @@ func analyzeScenarioPagesQuality(ctx context.Context, pages []store.ScenarioPage
 		hasInlineFb := false
 		var expectedActions []string
 		for _, t := range transByPage[p.ID] {
-			if t.ActionType == string(domainflow.ActionFeedback) || t.ActionType == string(domainflow.ActionAlert) {
+			if t.ActionType == string(domainflow.ActionFeedback) {
 				hasInlineFb = true
 			}
 			if t.TriggerType == string(domainflow.TriggerButtonClick) {
@@ -820,7 +722,7 @@ func (h *Handler) GenerateScenarioAI(w http.ResponseWriter, r *http.Request) {
 			crud.Fail(apperr.NewValidation("AI 生成的场景未包含任何页面，请补充场景描述后重试"))
 		}
 
-		repairs := normalizeGeneratedScenario(r.Context(), &draft, req)
+		repairs := normalizeGeneratedScenario(r.Context(), &draft)
 		if _, err := validateImportScenario(r.Context(), &draft); err != nil {
 			crud.Fail(err)
 		}

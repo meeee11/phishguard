@@ -1,11 +1,11 @@
-import { apiBatchIds, apiById, apiDelById, apiDownloadBlob, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, endpointUrl } from './client';
+import { apiBatchIds, apiById, apiDelById, apiDownloadBlob, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, endpointUrl, fileFormData } from './client';
 import type {
   AddCampaignTargetsRequest, AddTargetsResponse, BatchResultResponse, BranchRow, Campaign,
   CampaignBundleImportResult, CampaignDeletionImpact, CampaignEvent, CampaignFunnel, CampaignJobTargetsResponse,
   CampaignLinkStatsResponse, CampaignSendJob, CampaignSendLog, CampaignTarget,
   CampaignTestSendRequest, CampaignTestSendResponse, CampaignWarRoomResponse,
   CreateCampaignRequest, DistributionLinkItem, DistributionLinksResponse, FlowJourneyEvent,
-  FlowSessionStatusResponse, FormSubmissionRow, FormSubmissionsResponse, MillisTime, OrgUnitStat,
+  FlowSessionStatusResponse, FormSubmissionsResponse, MillisTime, OrgUnitStat,
   OrgUnitStatsResponse, PageFunnelRow, PaginatedResponse, PrecheckResult, RemoveTargetsResponse,
   RetryFailedResponse, RevokeLinksResponse, SendCampaignResponse, StatusResponse,
   TargetLinkStatus, TargetStats, UpdateCampaignRequest,
@@ -13,11 +13,8 @@ import type {
 
 export type CampaignLifecycleAction = 'start' | 'pause' | 'complete' | 'cancel';
 export interface CampaignArchiveInfo { archived_at: MillisTime; size: number; counts: Record<string, number> }
-export type FormSubmissionItem = FormSubmissionRow;
 export interface AttachmentDistributionStatus { enabled: boolean; reason: string }
-export type FlowStatusItem = FlowSessionStatusResponse;
 export type FormSubmissionMode = 'target' | 'entry';
-export type FormSubmissionsPage = FormSubmissionsResponse;
 export type TargetLinkRow = TargetLinkStatus & { url?: string };
 export type {
   AddTargetsResponse, DistributionLinkItem, DistributionLinksResponse, FormSubmissionsResponse,
@@ -134,24 +131,24 @@ export const deleteCampaign = apiDelById('campaignsDelete');
 export const getCampaignDeletionImpact = apiById<CampaignDeletionImpact>('campaignsDeletionImpact');
 export const cloneCampaign = apiById<Campaign>('campaignsClone');
 export const setCampaignLifecycle = (id: string, action: CampaignLifecycleAction) =>
-  apiRequest<{ status: string }>(LIFECYCLE_MAP[action], { params: { id } });
+  apiRequest<StatusResponse>(LIFECYCLE_MAP[action], { params: { id } });
 export const getCampaignPrecheck = apiById<PrecheckResult>('campaignsPrecheck');
 export const sendCampaignEmails = (id: string, commandId?: string) =>
-  apiRequest<{ queued: number; job_id: string }>('campaignsSend', { params: { id }, query: commandId ? { command_id: commandId } : undefined });
+  apiRequest<SendCampaignResponse>('campaignsSend', { params: { id }, query: commandId ? { command_id: commandId } : undefined });
 export const testSendCampaign = apiIdBody<CampaignTestSendResponse, CampaignTestSendRequest>('campaignsTestSend', { timeoutMs: 50_000 });
 export const getCampaignCanary = apiById<CanaryStatus>('campaignsCanaryGet');
 export const sendCampaignCanary = apiIdBody<CanarySendResult, { recipients: CanaryRecipientInput[]; reset_previous?: boolean }>('campaignsCanarySend', { timeoutMs: 125_000 });
 export const clearCampaignCanary = (id: string) => apiRequest<{ cleared: number }>('campaignsCanaryClear', { params: { id } });
-export const retryFailedTargets = apiById<{ retried: number; job_id: string; message?: string }>('campaignsRetryFailed');
+export const retryFailedTargets = apiById<RetryFailedResponse>('campaignsRetryFailed');
 export const resendTargetEmail = (id: string, targetId: string) =>
-  apiRequest<{ status: string }>('campaignsResendTarget', { params: { id, targetId }, timeoutMs: ARTIFACT_TIMEOUT_MS });
+  apiRequest<StatusResponse>('campaignsResendTarget', { params: { id, targetId }, timeoutMs: ARTIFACT_TIMEOUT_MS });
 export const listCampaignTargets = (id: string, page = 1, pageSize = 20, q = '', sendStatus = '') =>
   apiRequest<PaginatedResponse<CampaignTarget>>('campaignsTargetsList', { params: { id }, query: { page, page_size: pageSize, q, send_status: sendStatus } });
-export const addCampaignTargets = apiIdBody<{ added: number; skipped?: number }, AddCampaignTargetsRequest>('campaignsTargetsAdd');
+export const addCampaignTargets = apiIdBody<AddTargetsResponse, AddCampaignTargetsRequest>('campaignsTargetsAdd');
 export const removeCampaignTarget = (id: string, targetId: string) =>
   apiRequest<void>('campaignsTargetRemove', { params: { id, targetId }, responseType: 'void' });
 export const batchRemoveCampaignTargets = (id: string, ids: string[]) =>
-  apiRequest<{ removed: number }>('campaignsTargetsBatchRemove', { params: { id }, body: { ids } });
+  apiRequest<RemoveTargetsResponse>('campaignsTargetsBatchRemove', { params: { id }, body: { ids } });
 export const listCampaignJobs = (id: string, page = 1, pageSize = 10) =>
   apiRequest<PaginatedResponse<CampaignSendJob>>('campaignsJobs', { params: { id }, query: { page, page_size: pageSize } });
 export const getCampaignJobTargets = (id: string, jobId: string) =>
@@ -162,25 +159,24 @@ export const getCampaignFunnel = apiById<CampaignFunnel>('campaignsFunnel');
 export const getCampaignWarRoom = apiById<CampaignWarRoomResponse>('campaignsWarRoom');
 export const getCampaignStats = (id: string, page = 1, pageSize = 20, q = '', stage = '') =>
   apiRequest<PaginatedResponse<TargetStats>>('campaignsStats', { params: { id }, query: { page, page_size: pageSize, q, stage } });
-export const getCampaignOrgUnitStats = apiById<{ departments: OrgUnitStat[] }>('campaignsOrgUnitStats');
+export const getCampaignOrgUnitStats = apiById<OrgUnitStatsResponse>('campaignsOrgUnitStats');
 export const getCampaignLinkStats = apiById<CampaignLinkStatsResponse>('campaignsLinkStats');
 export const getTargetEvents = (id: string, targetId: string, page = 1, pageSize = 20, uaFilter = '') =>
   apiRequest<PaginatedResponse<CampaignEvent>>('campaignsTargetEvents', { params: { id, targetId }, query: { page, page_size: pageSize, ua_filter: uaFilter } });
 export const getFormSubmissions = (id: string, page = 1, pageSize = 20, q = '', mode: FormSubmissionMode = 'target', pagePath = '') =>
-  apiRequest<FormSubmissionsPage>('campaignsFormSubmissions', {
+  apiRequest<FormSubmissionsResponse>('campaignsFormSubmissions', {
     params: { id }, query: { page, page_size: pageSize, q, mode: mode !== 'target' ? mode : undefined, page_path: pagePath },
   });
 export const getFlowFunnel = (campaignId: string) => apiRequest<PageFunnelRow[]>('flowFunnel', { query: { campaign_id: campaignId } });
 export const getFlowBranches = (campaignId: string) => apiRequest<BranchRow[]>('flowBranches', { query: { campaign_id: campaignId } });
-export const getFlowStatusByTarget = (targetId: string) => apiRequest<FlowStatusItem>('flowStatus', { query: { target_id: targetId } });
-export const getFlowJourneyByTarget = (campaignId: string, targetId: string) =>
-  apiRequest<PaginatedResponse<FlowJourneyEvent> | FlowJourneyEvent[]>('flowJourney', { query: { campaign_id: campaignId, target_id: targetId } })
-    .then(res => (Array.isArray(res) ? res : (res.data ?? [])));
+export const getFlowStatusByTarget = (targetId: string) => apiRequest<FlowSessionStatusResponse>('flowStatus', { query: { target_id: targetId } });
+export const getFlowJourneyByTarget = (targetId: string) =>
+  apiRequest<PaginatedResponse<FlowJourneyEvent>>('flowJourney', { query: { target_id: targetId } });
 export const listTargetLinks = (id: string, page = 1, pageSize = 20, q = '') =>
   apiRequest<PaginatedResponse<TargetLinkRow>>('campaignsLinksList', { params: { id }, query: { page, page_size: pageSize, q } });
-export const generateTargetLinks = apiIdBody<{ links: DistributionLinkItem[] }, { targets: string[]; all: boolean; mark_sent: boolean }>('campaignsLinksGenerate');
+export const generateTargetLinks = apiIdBody<DistributionLinksResponse, { targets: string[]; all: boolean; mark_sent: boolean }>('campaignsLinksGenerate');
 export const revokeTargetLinks = (id: string, targets: string[]) =>
-  apiRequest<{ revoked: number }>('campaignsLinksRevoke', { params: { id }, body: { targets } });
+  apiRequest<RevokeLinksResponse>('campaignsLinksRevoke', { params: { id }, body: { targets } });
 export const getAttachmentDistStatus = apiById<AttachmentDistributionStatus>('campaignsAttachmentStatus');
 export const downloadTargetAttachment = (id: string, targetId: string) =>
   apiDownloadBlob('campaignsAttachmentDownload', { params: { id }, query: { target_id: targetId }, timeoutMs: ARTIFACT_TIMEOUT_MS, fallbackFilename: `target-${targetId}.exe` });
@@ -196,14 +192,13 @@ export const downloadCampaignArchiveZip = (id: string) =>
 export const downloadCampaignBundle = (id: string) =>
   apiDownloadBlob('campaignsBundleExport', { params: { id }, timeoutMs: ARTIFACT_TIMEOUT_MS, fallbackFilename: `campaign-${id}.pgbundle` });
 export function importCampaignBundle(file: File, options?: { namePrefix?: string; createCampaign?: boolean }) {
-  const fd = new FormData();
-  fd.append('file', file);
+  const fd = fileFormData(file);
   if (options?.namePrefix?.trim()) fd.append('name_prefix', options.namePrefix.trim());
   if (options?.createCampaign !== undefined) fd.append('create_campaign', options.createCampaign ? '1' : '0');
   return apiRequest<CampaignBundleImportResult>('campaignsBundleImport', { formData: fd, timeoutMs: ARTIFACT_TIMEOUT_MS });
 }
 export function restoreCampaign(id: string, zipFile?: File) {
-  const formData = zipFile ? (() => { const fd = new FormData(); fd.append('archive', zipFile); return fd; })() : undefined;
+  const formData = zipFile ? fileFormData(zipFile, 'archive') : undefined;
   return apiRequest<Campaign>('campaignsRestore', { params: { id }, formData, timeoutMs: ARCHIVE_TIMEOUT_MS });
 }
 

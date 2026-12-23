@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
@@ -13,13 +13,12 @@ import {
   PageContainer, PageHeader, Pagination, SearchInput, Segmented, SelectionBar, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { downloadCsv } from '@/lib/csv';
+import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime, formatNumber, formatPercent } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
+import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { confirmAndDeleteSite, confirmStartSite, formatSiteAddr, toastErr, useScenarioOptions } from './siteShared';
 import { SiteStatusBadge } from './siteUi';
 
@@ -34,28 +33,9 @@ export function SitesPage() {
 
   const [page, setPage] = useUrlPageParam('page');
   const [pageSize, setPageSize] = usePageSize('sites', 20);
-  const [urlQ, setUrlQ] = useUrlSearchParam('q');
+  const [searchInput, setSearchInput, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 280);
   const [status, setStatus] = useUrlSearchParam('status');
   const [scenarioId, setScenarioId] = useUrlSearchParam('scenario_id');
-
-  const [searchInput, setSearchInput] = useState(urlQ);
-  const debouncedSearch = useDebouncedValue(searchInput, 280);
-  const lastCommittedQRef = useRef(urlQ);
-  const prevDebouncedQRef = useRef(debouncedSearch);
-  useEffect(() => {
-    if (urlQ !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = urlQ;
-      setSearchInput(urlQ);
-    }
-  }, [urlQ]);
-  useEffect(() => {
-    if (debouncedSearch === prevDebouncedQRef.current) return;
-    prevDebouncedQRef.current = debouncedSearch;
-    if (debouncedSearch !== lastCommittedQRef.current) {
-      lastCommittedQRef.current = debouncedSearch;
-      setUrlQ(debouncedSearch);
-    }
-  }, [debouncedSearch, setUrlQ]);
 
   const [sorting, setSorting] = useState<SortingState>([]);
   const sortBy = sorting[0]?.id ?? '';
@@ -68,10 +48,10 @@ export function SitesPage() {
   const openModal = useCallback((site?: SiteService) => { setEditing(site ?? null); setModalOpen(true); }, []);
 
   useEffect(() => {
-    if (searchParams.get('new') === '1' || searchParams.get('create') === '1') {
+    if (searchParams.get('new') === '1') {
       openModal();
       const next = new URLSearchParams(searchParams);
-      next.delete('new'); next.delete('create');
+      next.delete('new');
       setSearchParams(next, { replace: true });
     }
   }, [openModal, searchParams, setSearchParams]);
@@ -199,22 +179,17 @@ export function SitesPage() {
   const stats = statsQuery.data;
   const hasFilter = Boolean(searchInput.trim() || status || scenarioId);
   const isPristineEmpty = !sitesQuery.isLoading && !sitesQuery.error && (sitesQuery.data?.total ?? 0) === 0 && !hasFilter;
-  const resetFilters = () => { setSearchInput(''); setUrlQ(''); setStatus(''); setScenarioId(''); };
+  const resetFilters = () => { commitSearch(''); setStatus(''); setScenarioId(''); };
 
   const runBatchConfirmed = (opts: Parameters<typeof confirm>[0], action: typeof batchStart) => {
     void confirm(opts).then(ok => { if (ok) void action.run(selectedIds); });
   };
 
-  const exportSelectedCsv = () => {
-    const idSet = new Set(selectedIds);
-    const picked = (sitesQuery.data?.data ?? []).filter(s => idSet.has(s.id));
-    if (!picked.length) return;
-    downloadCsv(
-      'sites_selected.csv',
-      [t('common.name'), t('common.status'), t('sites.csv.publicUrl'), t('sites.csv.bindAddr'), t('sites.csv.port'), t('common.updatedAt')],
-      picked.map(s => [s.name, s.status === 'running' ? t('sites.running') : t('sites.stopped'), s.public_url || '', s.bind_addr || '', s.port || '', formatDateTime(s.updated_at)]),
-    );
-  };
+  const handleExportSelectedCsv = () => exportSelectedCsv(
+    selectedIds, sitesQuery.data?.data ?? [], s => s.id, 'sites_selected.csv',
+    [t('common.name'), t('common.status'), t('sites.csv.publicUrl'), t('sites.csv.bindAddr'), t('sites.csv.port'), t('common.updatedAt')],
+    s => [s.name, s.status === 'running' ? t('sites.running') : t('sites.stopped'), s.public_url || '', s.bind_addr || '', s.port || '', formatDateTime(s.updated_at)],
+  );
 
   return (
     <PageContainer>
@@ -247,7 +222,7 @@ export function SitesPage() {
             <Play className="h-3 w-3" />{t('common.batchStart')}
           </Button>
           <Button size="xs" variant="secondary" loading={batchPending} onClick={() => void batchStop.run(selectedIds)}><Square className="h-3 w-3" />{t('common.batchStop')}</Button>
-          <Button size="xs" variant="secondary" onClick={exportSelectedCsv}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
+          <Button size="xs" variant="secondary" onClick={handleExportSelectedCsv}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
           <Button size="xs" variant="dangerOutline" loading={batchPending} onClick={() => runBatchConfirmed({ title: t('common.batchDeleteConfirmTitle', { count: selectedIds.length }), description: t('common.batchDeleteConfirmDesc'), confirmLabel: t('common.delete'), danger: true }, batchDelete)}>
             <Trash2 className="h-3 w-3" />{t('common.batchDelete')}
           </Button>

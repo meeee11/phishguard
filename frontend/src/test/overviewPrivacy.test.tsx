@@ -166,8 +166,8 @@ describe('Template list and preview privacy', () => {
     expect(document.body.innerHTML).not.toMatch(/private@example.invalid|Hidden subject/);
   });
 
-  it.each(['new', 'create'])('preserves the filtered URL behind the %s overlay', async flag => {
-    const { router } = renderWithProviders(<TemplatesPage />, { initialEntries: ['/templates?status=draft&page=2&q=book&' + flag + '=1'] });
+  it('preserves the filtered URL behind the new overlay', async () => {
+    const { router } = renderWithProviders(<TemplatesPage />, { initialEntries: ['/templates?status=draft&page=2&q=book&new=1'] });
     expect(await screen.findByRole('dialog', { name: 'Placeholder' })).toBeVisible();
     expect(router.state.location.search).toBe('?status=draft&page=2&q=book');
     expect(await screen.findByText('未找到匹配结果')).toBeInTheDocument();

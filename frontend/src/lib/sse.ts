@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { notifyUnauthorized } from '@/api/client';
+import { ENDPOINTS } from '@/api/endpoints';
 import type { SSEEventType, SSETopic } from '@/api/generated';
 import { withAdminApiPath } from './adminPath';
 
@@ -108,7 +109,7 @@ class SSEHub {
       this.authCheckInFlight = true;
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       this.authCheckAbort = ctrl;
-      void fetch(withAdminApiPath('/auth/me'), { credentials: 'same-origin', signal: ctrl?.signal })
+      void fetch(withAdminApiPath(ENDPOINTS.authMe.path), { credentials: 'same-origin', signal: ctrl?.signal })
         .then(res => {
           if (this.authCheckAbort !== ctrl || this.subscribers.size === 0) return;
           this.authCheckAbort = null;
@@ -146,7 +147,7 @@ class SSEHub {
 
   private openSource(topicsKey: string): void {
     if (!topicsKey || this.subscribers.size === 0) return;
-    const current = new EventSource(`${withAdminApiPath('/events/stream')}?topics=${encodeURIComponent(topicsKey)}`);
+    const current = new EventSource(`${withAdminApiPath(ENDPOINTS.eventsStream.path)}?topics=${encodeURIComponent(topicsKey)}`);
     this.source = current;
 
     current.onopen = () => {

@@ -2,7 +2,6 @@ package safeweb
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -66,8 +65,8 @@ func TestIsPublicIP_Table(t *testing.T) {
 		{"224.0.0.1", false}, {"240.0.0.1", false}, {"255.255.255.255", false},
 		{"::1", false}, {"::ffff:100.100.100.200", false}, {"64:ff9b::169.254.169.254", false}, {"100::1", false}, {"fe80::1", false},
 	} {
-		if got := isPublicIP(net.ParseIP(tc.ip)); got != tc.wantPub {
-			t.Fatalf("isPublicIP(%s)=%v want %v", tc.ip, got, tc.wantPub)
+		if got := IsAllowedAddr(netip.MustParseAddr(tc.ip), false); got != tc.wantPub {
+			t.Fatalf("IsAllowedAddr(%s, false)=%v want %v", tc.ip, got, tc.wantPub)
 		}
 	}
 }
@@ -78,8 +77,8 @@ func TestClientAndTransportPolicies(t *testing.T) {
 			t.Fatalf("expected loopback dial block, got %v", err)
 		}
 	}
-	if NewTransport().ResponseHeaderTimeout != 0 {
-		t.Fatal("NewTransport must not set ResponseHeaderTimeout")
+	if NewOutboundTransport(OutboundPolicy{}).ResponseHeaderTimeout != 0 {
+		t.Fatal("NewOutboundTransport must not set ResponseHeaderTimeout")
 	}
 	if NewProxyTransport().ResponseHeaderTimeout != ProxyResponseHeaderTimeout {
 		t.Fatal("NewProxyTransport must set ProxyResponseHeaderTimeout")

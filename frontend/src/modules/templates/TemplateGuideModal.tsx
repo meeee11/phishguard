@@ -2,7 +2,7 @@ import { Copy, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, Button, Modal } from '@/design-system';
 import { useT, type Locale, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast } from '@/lib/clipboard';
 
 const GUIDE_STEPS: ReadonlyArray<[TranslationKey, TranslationKey]> = [
   ['templates.guide.step1Title', 'templates.guide.step1Desc'],
@@ -42,7 +42,7 @@ export function TemplateGuideModal({
 }: { open: boolean; onOpenChange: (open: boolean) => void; onInsert?: (snippet: string) => void }) {
   const { t, locale } = useT();
   const handleCopy = (text: string) =>
-    void copyToClipboard(text).then(ok => (ok ? toast.success(t('common.copied')) : toast.error(t('common.copyFailed'))));
+    void copyWithToast(text, t('common.copied'), t('common.copyFailed'));
   const handleInsert = (text: string) => {
     if (!onInsert) return;
     onInsert(text);

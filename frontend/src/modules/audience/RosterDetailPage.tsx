@@ -14,21 +14,22 @@ import { getErrorMessage } from '@/api/client';
 import type { AddressResponse, PersonResponse, RosterMemberResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Alert, Badge, Button, Card, CardHeader, CardTitle, Combobox, EmptyState, Field, Input,
-  Modal, PageContainer, PageHeader, QueryBoundary, SearchInput, Select, Spinner,
+  Badge, Button, Card, CardHeader, CardTitle, Combobox, EmptyState, Field, IconButton, Input,
+  LoadErrorAlert, Modal, ModalFooter, PageContainer, PageHeader, QueryBoundary, SearchInput, Select, Spinner,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { exportSelectedCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDateTime } from '@/lib/format';
+import { invalidateQueryKeys, useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
+import { useConfirmAction, useConfirmDelete } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useTableState } from '@/lib/useTableState';
 import { useVirtualWindow } from '@/lib/useVirtualWindow';
-import { ActiveBadge, AudienceTableSurface, IconBtn, ModalFooter, PersonIdentity, SelectionCsvBar } from './audienceShared';
-import {
-  exportSelectedCsv, invalidateKeys, runToastAction, toOrgOptions,
-  toVersionOptions, useConfirmRun, useTableState, useToastMutation,
-} from './audienceUtils';
+import { ActiveBadge, AudienceTableSurface, PersonIdentity, SelectionCsvBar } from './audienceShared';
+import { toOrgOptions, toVersionOptions } from './audienceUtils';
 
 function DiffColumn({
   title, emptyText, sign, tone, members,
@@ -63,7 +64,8 @@ export function RosterDetailPage() {
   const { id = '' } = useParams();
   const { t } = useT();
   const qc = useQueryClient();
-  const confirmRun = useConfirmRun();
+  const confirmRun = useConfirmAction();
+  const confirmDelete = useConfirmDelete();
   const verErrs = useFieldErrors<'note' | 'person_ids'>();
 
   const [selectedVid, setSelectedVid] = useState('');
@@ -71,7 +73,7 @@ export function RosterDetailPage() {
   const versions = rosterQuery.data?.versions ?? [];
   const effectiveVid = versions.some(v => v.id === selectedVid) ? selectedVid : (versions[0]?.id ?? '');
 
-  const memberTbl = useTableState('roster-version-members', 25, '', effectiveVid);
+  const memberTbl = useTableState('roster-version-members', 25, { resetKey: effectiveVid });
   const pickerTbl = useTableState('roster-people-picker', 10);
 
   const [newVer, setNewVer] = useState({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
@@ -105,7 +107,7 @@ export function RosterDetailPage() {
     enabled: Boolean(effectiveVid), placeholderData: prev => prev,
   });
   const allVersionMembersQuery = useQuery({
-    queryKey: ['roster-versions', effectiveVid, 'detail'] as const,
+    queryKey: queryKeys.rosterVersions.detail(effectiveVid),
     queryFn: () => getRosterVersion(effectiveVid),
     enabled: addMembersOpen && Boolean(effectiveVid),
   });
@@ -114,7 +116,7 @@ export function RosterDetailPage() {
     return new Set(list.map(m => m.person_id));
   }, [allVersionMembersQuery.data?.members, membersQuery.data?.data]);
   const usageQuery = useQuery({ queryKey: queryKeys.rosterVersions.usage(effectiveVid), queryFn: () => getRosterVersionUsage(effectiveVid), enabled: Boolean(effectiveVid) });
-  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.rosterImport, queryFn: () => listOrgUnits(false), enabled: newVer.open });
+  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: newVer.open });
   const peoplePickerQuery = useQuery({
     queryKey: queryKeys.people.picker(pickerTbl.page, pickerTbl.pageSize, pickerTbl.debouncedSearch),
     queryFn: () => listPeople(pickerTbl.page, pickerTbl.pageSize, { q: pickerTbl.debouncedSearch }),
@@ -159,28 +161,28 @@ export function RosterDetailPage() {
     }
   };
 
-  const versionInvalidate = [['roster-versions', effectiveVid], ['rosters', id]] as const;
-  const createVerMutation = useToastMutation({
+  const versionInvalidate = [queryKeys.rosterVersions.all(effectiveVid), queryKeys.rosters.detail(id)] as const;
+  const createVerMutation = useAppMutation({
     mutationFn: () => createRosterVersion(id, { note: newVer.note.trim(), person_ids: newVerPersonIds, members: [] }),
-    successMessage: created => t('roster.detail.createdVerToast', { no: created.version_no }), invalidate: [['rosters', id]],
+    successToast: created => t('roster.detail.createdVerToast', { no: created.version_no }), invalidate: [queryKeys.rosters.detail(id)],
     onSuccess: created => { verErrs.clearAll(); setNewVer({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false }); setNewVerPersonIds([]); setSelectedVid(created.id); },
     onError: err => verErrs.setFromError(err),
   });
-  const publishMutation = useToastMutation({ mutationFn: (vid: string) => publishRosterVersion(vid), successMessage: t('roster.detail.publishedToast'), invalidate: versionInvalidate });
-  const addMembersMutation = useToastMutation({
+  const publishMutation = useAppMutation({ mutationFn: (vid: string) => publishRosterVersion(vid), successToast: t('roster.detail.publishedToast'), invalidate: versionInvalidate });
+  const addMembersMutation = useAppMutation({
     mutationFn: () =>
       pickedPersonIds.some(pid => Boolean(addressOverrides[pid]))
         ? addRosterVersionMembers(effectiveVid, [], pickedPersonIds.map(pid => ({ person_id: pid, address_id: addressOverrides[pid] ?? '' })))
         : addRosterVersionMembers(effectiveVid, pickedPersonIds),
-    successMessage: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: versionInvalidate,
+    successToast: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: versionInvalidate,
     onSuccess: () => { setPickedPersonIds([]); setAddressOverrides({}); setAddMembersOpen(false); },
   });
-  const removeMemberMutation = useToastMutation({ mutationFn: (pid: string) => removeRosterVersionMember(effectiveVid, pid), successMessage: t('roster.detail.removedMemberToast'), invalidate: versionInvalidate });
+  const removeMemberMutation = useAppMutation({ mutationFn: (pid: string) => removeRosterVersionMember(effectiveVid, pid), successToast: t('roster.detail.removedMemberToast'), invalidate: versionInvalidate });
   const { mutate: removeMemberMutate } = removeMemberMutation;
 
   const batchRemove = useBatchAction({
     execute: pids => batchRemoveRosterVersionMembers(effectiveVid, pids),
-    onDone: () => { memberTbl.setSelectedIds([]); invalidateKeys(qc, ...versionInvalidate); },
+    onDone: () => { memberTbl.setSelectedIds([]); invalidateQueryKeys(qc, ...versionInvalidate); },
   });
 
   const activeVersion = useMemo(() => (rosterQuery.data?.versions ?? []).find(v => v.id === effectiveVid), [rosterQuery.data?.versions, effectiveVid]);
@@ -194,7 +196,7 @@ export function RosterDetailPage() {
         id: 'actions', header: t('common.actions'), enableSorting: false,
         cell: ({ row }) => activeVersion?.editable ? (
           <div className="flex justify-end">
-            <IconBtn
+            <IconButton
               label={t('common.delete')}
               onClick={() => confirmRun(
                 { title: t('roster.detail.removeMemberConfirmTitle'), description: t('roster.detail.removeMemberConfirmDesc', { name: row.original.display_name || row.original.address }), confirmLabel: t('common.delete'), danger: true },
@@ -202,7 +204,7 @@ export function RosterDetailPage() {
               )}
             >
               <Trash2 className="h-3.5 w-3.5 text-danger" />
-            </IconBtn>
+            </IconButton>
           </div>
         ) : null,
       },
@@ -351,18 +353,21 @@ export function RosterDetailPage() {
                                 >
                                   <CheckCircle2 className="h-3.5 w-3.5" />{t('roster.detail.publishLock')}
                                 </Button>
-                                <IconBtn
+                                <IconButton
                                   size="icon" variant="dangerOutline" label={t('roster.detail.deleteDraftTitle')}
                                   onClick={() => {
                                     const baseDesc = t('roster.detail.deleteDraftConfirm', { no: activeVersion.version_no });
-                                    confirmRun(
-                                      { title: t('roster.detail.deleteDraftTitle'), description: usageCampaigns.length > 0 ? `${t('roster.detail.deleteInUseWarn', { count: usageCampaigns.length })} ${baseDesc}` : baseDesc, danger: true },
-                                      () => runToastAction(() => deleteRosterVersion(activeVersion.id), t('common.deleted'), () => { setSelectedVid(''); invalidateKeys(qc, ['rosters', id]); }),
-                                    );
+                                    void confirmDelete({
+                                      title: t('roster.detail.deleteDraftTitle'),
+                                      description: usageCampaigns.length > 0 ? `${t('roster.detail.deleteInUseWarn', { count: usageCampaigns.length })} ${baseDesc}` : baseDesc,
+                                      run: () => deleteRosterVersion(activeVersion.id),
+                                      invalidate: [queryKeys.rosters.detail(id)],
+                                      onDeleted: () => setSelectedVid(''),
+                                    });
                                   }}
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
-                                </IconBtn>
+                                </IconButton>
                               </>
                             )}
                           </div>
@@ -450,7 +455,7 @@ export function RosterDetailPage() {
                   {diff.from && diff.to && diff.from === diff.to ? (
                     <EmptyState title={t('roster.detail.diffSameError')} className="py-8" />
                   ) : diffQuery.isError ? (
-                    <Alert tone="danger" title={t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={() => void diffQuery.refetch()}>{t('common.retry')}</Button>}>{getErrorMessage(diffQuery.error)}</Alert>
+                    <LoadErrorAlert error={diffQuery.error} onRetry={() => void diffQuery.refetch()} />
                   ) : diffQuery.data ? (
                     <div className="grid gap-4 sm:grid-cols-2">
                       <DiffColumn title={t('roster.detail.diffAdded')} emptyText={t('roster.detail.diffNoAdded')} sign="+" tone="success" members={diffQuery.data.added} />

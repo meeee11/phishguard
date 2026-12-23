@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -52,9 +51,8 @@ type VhostPortRunner interface {
 	ApplyVhostPorts(int, int) error
 }
 type Handler struct {
-	store, maintenance, sitePortStore store.Store
-	bounces                           store.BounceStore
-	audit                             shared.AuditFn
+	store             store.Store
+	audit             shared.AuditFn
 	applyACME                         func(bool, string)
 	applyNotification                 func(bool)
 	applyConnectivity                 func(bool)
@@ -81,16 +79,14 @@ func (h *Handler) SetApplyACME(fn func(bool, string))             { h.applyACME 
 func (h *Handler) SetApplyNotification(fn func(bool))             { h.applyNotification = fn }
 func (h *Handler) SetApplyConnectivity(fn func(bool))             { h.applyConnectivity = fn }
 func (h *Handler) SetApplyMinGW(fn func(string, string))          { h.applyMinGW = fn }
-func (h *Handler) SetMaintenanceStore(st store.Store)             { h.maintenance = st }
-func (h *Handler) SetBounceStore(st store.BounceStore)            { h.bounces = st }
 func (h *Handler) SetApplyRetention(fn func(dto.RetentionPolicy)) { h.applyRetention = fn }
 func (h *Handler) SetRunRetention(fn func(context.Context) dto.RetentionRunResult) {
 	h.runRetention = fn
 }
 func (h *Handler) SetAdminListenAddr(addr string) { h.adminListenAddr = addr }
 func (h *Handler) SetDataDir(dir string)          { h.dataDir = strings.TrimSpace(dir) }
-func (h *Handler) SetVhostPorts(r VhostPortRunner, s store.Store) {
-	h.vhostPorts, h.sitePortStore = r, s
+func (h *Handler) SetVhostPorts(r VhostPortRunner) {
+	h.vhostPorts = r
 }
 func (h *Handler) SetOnWebhooksChanged(fn func()) {
 	if h != nil {
@@ -350,17 +346,11 @@ func (h *Handler) HandleMCP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func loadRetentionPolicy(raw string, ok bool) (dto.RetentionPolicy, error) {
-	def := dto.RetentionPolicy{AutoCleanup: false, AuditLogDays: 365, VisitLogDays: 180, EventArchiveDays: 90, NotificationDays: 30}
 	var v dto.RetentionPolicy
 	if !ok || json.Unmarshal([]byte(raw), &v) != nil {
-		return def, nil
+		return dto.DefaultRetentionPolicy(), nil
 	}
-	for _, p := range [][2]*int{{&v.AuditLogDays, &def.AuditLogDays}, {&v.VisitLogDays, &def.VisitLogDays}, {&v.EventArchiveDays, &def.EventArchiveDays}, {&v.NotificationDays, &def.NotificationDays}} {
-		if *p[0] <= 0 {
-			*p[0] = *p[1]
-		}
-	}
-	return v, nil
+	return v.WithDefaults(), nil
 }
 func ReadRetentionPolicy(ctx context.Context, st store.Store) dto.RetentionPolicy {
 	raw, ok, err := st.GetSystemSetting(ctx, "retention_policy")
@@ -377,7 +367,7 @@ func (h *Handler) HandleRetention(w http.ResponseWriter, r *http.Request) {
 				v, lo, hi int
 			}{
 				{"audit_log_days", v.AuditLogDays, 7, 3650}, {"visit_log_days", v.VisitLogDays, 7, 3650},
-				{"event_archive_days", v.EventArchiveDays, 7, 3650}, {"notification_days", v.NotificationDays, 1, 365},
+				{"notification_days", v.NotificationDays, 1, 365},
 			} {
 				if c.v < c.lo || c.v > c.hi {
 					return apperr.NewValidationKey(msg.M("settings.retention_range", msg.Params{"field": c.f, "min": c.lo, "max": c.hi}))
@@ -390,7 +380,7 @@ func (h *Handler) HandleRetention(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func channelHasSecret(ch notification.StoredWebhookChannel) bool {
-	return strings.TrimSpace(ch.SecretEnc) != "" || strings.TrimSpace(ch.Secret) != ""
+	return strings.TrimSpace(ch.SecretEnc) != ""
 }
 func (h *Handler) sealSecret(plain string) string {
 	if plain = strings.TrimSpace(plain); plain == "" {
@@ -407,35 +397,14 @@ func (h *Handler) loadStoredWebhooks(ctx context.Context) notification.StoredNot
 	if raw, ok, err := h.store.GetSystemSetting(ctx, notification.WebhooksSettingKey); err != nil {
 		crud.Fail(apperr.NewInternal("webhook load failed", err))
 	} else if ok {
-		var probe map[string]json.RawMessage
-		crud.CheckInt(json.Unmarshal([]byte(raw), &probe), "webhook load failed")
-		if len(probe) == 0 || probe["feishu"] != nil || probe["wecom"] != nil || probe["dingtalk"] != nil || probe["webhook"] != nil {
-			var cfg notification.StoredNotificationWebhooks
-			crud.CheckInt(json.Unmarshal([]byte(raw), &cfg), "webhook load failed")
-			return cfg
-		}
-	}
-	if fRaw, fOK, err := h.store.GetSystemSetting(ctx, notification.FeishuSettingKey); err != nil {
-		crud.Fail(apperr.NewInternal("feishu load failed", err))
-	} else if fOK {
-		var legacy notification.StoredFeishuSetting
-		crud.CheckInt(json.Unmarshal([]byte(fRaw), &legacy), "feishu load failed")
-		u := strings.TrimSpace(legacy.URL)
-		return notification.StoredNotificationWebhooks{
-			Feishu: notification.StoredWebhookChannel{Enabled: u != "", URL: u, SecretEnc: strings.TrimSpace(legacy.SecretEnc), Secret: strings.TrimSpace(legacy.Secret)},
-		}
+		var cfg notification.StoredNotificationWebhooks
+		crud.CheckInt(json.Unmarshal([]byte(raw), &cfg), "webhook load failed")
+		return cfg
 	}
 	return notification.StoredNotificationWebhooks{}
 }
 func (h *Handler) saveStoredWebhooks(ctx context.Context, cfg notification.StoredNotificationWebhooks) {
 	h.saveJSON(ctx, notification.WebhooksSettingKey, cfg, "webhook save failed")
-	var mirror notification.StoredFeishuSetting
-	if cfg.Feishu.Enabled && strings.TrimSpace(cfg.Feishu.URL) != "" {
-		mirror.URL, mirror.SecretEnc = strings.TrimSpace(cfg.Feishu.URL), cfg.Feishu.SecretEnc
-	}
-	if b, err := json.Marshal(mirror); err == nil {
-		_ = h.store.SetSystemSetting(ctx, notification.FeishuSettingKey, string(b))
-	}
 	if h.onWebhooksChanged != nil {
 		h.onWebhooksChanged()
 	}
@@ -462,8 +431,6 @@ func (h *Handler) mergeWebhookChannel(existing notification.StoredWebhookChannel
 		next.SecretEnc = ""
 	case strings.TrimSpace(existing.SecretEnc) != "":
 		next.SecretEnc = strings.TrimSpace(existing.SecretEnc)
-	case strings.TrimSpace(existing.Secret) != "":
-		next.SecretEnc = h.sealSecret(existing.Secret)
 	}
 	return next
 }
@@ -534,8 +501,6 @@ func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch str
 			plain, err := h.secret.Decrypt(strings.TrimSpace(stored.SecretEnc), shared.LabelNotificationWebhook)
 			crud.CheckInt(err, decryptLog)
 			sec = strings.TrimSpace(plain)
-		default:
-			sec = strings.TrimSpace(stored.Secret)
 		}
 		crud.ReqVal(!checkLen || len(sec) <= 256, "settings.webhook_secret_invalid")
 	}
@@ -564,36 +529,6 @@ func (h *Handler) HandleWebhookTest(w http.ResponseWriter, r *http.Request) {
 					Level: notification.LevelInfo, Type: notification.TypeTest,
 					Title: i18n.T(ctx, "settings.webhook_test_title"), Body: i18n.T(ctx, "settings.webhook_test_body"),
 				})
-			})
-	}})
-}
-func (h *Handler) HandleFeishu(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
-			cfg := h.loadStoredWebhooks(r.Context())
-			response.WriteJSON(w, http.StatusOK, dto.FeishuSettingsResponse{URL: strings.TrimSpace(cfg.Feishu.URL), SecretSet: channelHasSecret(cfg.Feishu)})
-		},
-		http.MethodPut: func() {
-			req, existing := crud.MustDecode[dto.UpdateFeishuSettingsRequest](r), h.loadStoredWebhooks(r.Context())
-			u := strings.TrimSpace(req.URL)
-			existing.Feishu = h.mergeWebhookChannel(existing.Feishu, dto.WebhookChannelUpdate{Enabled: u != "", URL: u, Secret: req.Secret, ClearSecret: req.ClearSecret}, true, "settings.feishu_invalid", "settings.feishu_secret_invalid")
-			h.saveStoredWebhooks(r.Context(), existing)
-			crud.Audit(h.audit, r, "settings_updated", "system_setting", notification.FeishuSettingKey, "{}")
-			response.WriteJSON(w, http.StatusOK, dto.FeishuSettingsResponse{URL: existing.Feishu.URL, SecretSet: channelHasSecret(existing.Feishu)})
-		},
-	})
-}
-func (h *Handler) HandleFeishuTest(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){http.MethodPost: func() {
-		var req dto.WebhookTestRequest
-		if body, err := io.ReadAll(r.Body); err == nil && len(bytes.TrimSpace(body)) > 0 {
-			r.Body = io.NopCloser(bytes.NewReader(body))
-			crud.Check(crud.Decode(r, &req))
-		}
-		h.runWebhookProbe(w, r, notification.ChannelFeishu, req, true, false,
-			"settings.feishu_missing", "settings.feishu_url_blocked", "feishu secret decrypt failed",
-			func(ctx context.Context, cli *http.Client, target, sec string) (bool, error) {
-				return notification.SendFeishuMessage(ctx, cli, target, sec, i18n.T(ctx, "settings.feishu_test_message"))
 			})
 	}})
 }
@@ -715,30 +650,27 @@ func mustValidMailbox(raw string) string {
 	return addr
 }
 func (h *Handler) HandleBounces(w http.ResponseWriter, r *http.Request) {
-	if h.bounces == nil {
+	if h.store == nil {
 		response.WriteAppError(w, r, apperr.NewServiceUnavailable("bounce suppression store unavailable"))
 		return
 	}
 	crud.ServeMethod(w, r, map[string]func(){
 		http.MethodGet: func() {
 			page, pageSize := shared.PageParams(r)
-			items, total, err := h.bounces.ListEmailBounces(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
+			items, total, err := h.store.ListEmailBounces(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
 			crud.WriteListResponse(w, r, items, total, page, pageSize, err, "settings.bounces_query_failed")
 		},
 		http.MethodPost: func() {
 			req := crud.MustDecode[mailReq](r)
-			created, err := h.bounces.RecordEmailBounce(r.Context(), store.EmailBounce{Email: mustValidMailbox(req.Email), Reason: cmp.Or(strings.TrimSpace(req.Reason), "manual suppression")})
+			created, err := h.store.RecordEmailBounce(r.Context(), store.EmailBounce{Email: mustValidMailbox(req.Email), Reason: cmp.Or(strings.TrimSpace(req.Reason), "manual suppression")})
 			crud.CheckInt(err, "record bounce failed")
 			crud.Audit(h.audit, r, "email_bounce_added", "email_bounce", created.Email, fmt.Sprintf(`{"reason":%q}`, created.Reason))
 			response.WriteJSON(w, http.StatusCreated, created)
 		},
 		http.MethodDelete: func() {
 			addr := strings.TrimSpace(r.URL.Query().Get("email"))
-			if addr == "" {
-				addr = strings.TrimSpace(crud.MustDecode[mailReq](r).Email)
-			}
 			crud.ReqVal(addr != "", "settings.blocked_email_invalid")
-			if err := h.bounces.DeleteEmailBounce(r.Context(), addr); err != nil {
+			if err := h.store.DeleteEmailBounce(r.Context(), addr); err != nil {
 				crud.ReqNF(!errors.Is(err, store.ErrNotFound), "settings.bounce_not_found")
 				crud.Fail(apperr.NewInternal("delete bounce failed", err))
 			}
@@ -749,12 +681,11 @@ func (h *Handler) HandleBounces(w http.ResponseWriter, r *http.Request) {
 }
 
 type trustedProxiesSettings struct {
-	Spec          string `json:"spec"`
-	FlagSpec      string `json:"flag_spec"`
-	StoredSpec    string `json:"stored_spec"`
-	EffectiveSpec string `json:"effective_spec"`
-	Origin        string `json:"origin"`
-	Stored        bool   `json:"stored"`
+	Spec       string `json:"spec"`
+	FlagSpec   string `json:"flag_spec"`
+	StoredSpec string `json:"stored_spec"`
+	Origin     string `json:"origin"`
+	Stored     bool   `json:"stored"`
 }
 
 func (h *Handler) HandleTrustedProxies(w http.ResponseWriter, r *http.Request) {
@@ -766,7 +697,7 @@ func (h *Handler) HandleTrustedProxies(w http.ResponseWriter, r *http.Request) {
 		}
 		response.WriteJSON(w, http.StatusOK, trustedProxiesSettings{
 			Spec: shared.TrustedProxiesSpec(), FlagSpec: shared.TrustedProxiesFlag(), StoredSpec: stored,
-			EffectiveSpec: shared.TrustedProxiesSpec(), Origin: shared.TrustedProxiesOrigin(), Stored: shared.TrustedProxiesStored(),
+			Origin: shared.TrustedProxiesOrigin(), Stored: shared.TrustedProxiesStored(),
 		})
 	}
 	crud.ServeMethod(w, r, map[string]func(){
@@ -821,15 +752,15 @@ func (h *Handler) HandleVhostPorts(w http.ResponseWriter, r *http.Request) {
 					checkPort(ap, "site.conflict_port_admin", "")
 				}
 			}
-			if h.sitePortStore != nil {
-				if sites, _, err := h.sitePortStore.ListSiteServices(r.Context(), "", 0, 0); err == nil {
+			if h.store != nil {
+				if sites, _, err := h.store.ListSiteServices(r.Context(), "", 0, 0); err == nil {
 					for _, ss := range sites {
 						if ss.ServingMode == "" || ss.ServingMode == string(domainsite.ServingModePort) {
 							checkPort(ss.Port, "site.conflict_port_taken", ss.Name)
 						}
 					}
 				}
-				if listeners, _, err := h.sitePortStore.ListListeners(r.Context(), "", 0, 0); err == nil {
+				if listeners, _, err := h.store.ListListeners(r.Context(), "", 0, 0); err == nil {
 					for _, l := range listeners {
 						checkPort(l.Port, "site.conflict_port_taken", l.Name)
 					}
@@ -1006,7 +937,7 @@ func (h *Handler) HandleRetentionRun(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (h *Handler) HandleDBBackup(w http.ResponseWriter, r *http.Request) {
-	h.serveMaintenance(w, r, h.maintenance != nil, func() {
+	h.serveMaintenance(w, r, h.store != nil, func() {
 		release, ok := shared.BeginExport(w, r)
 		if !ok {
 			return
@@ -1020,18 +951,12 @@ func (h *Handler) HandleDBBackup(w http.ResponseWriter, r *http.Request) {
 		tmpDir := crud.Must(os.MkdirTemp(stageBase, "fishtool-backup-*"))
 		defer os.RemoveAll(tmpDir)
 		tmpPath := filepath.Join(tmpDir, "snapshot.db")
-		crud.CheckInt(h.maintenance.BackupTo(r.Context(), tmpPath), "backup database")
+		crud.CheckInt(h.store.BackupTo(r.Context(), tmpPath), "backup database")
 		f := crud.Must(os.Open(tmpPath))
 		defer f.Close()
 		stat := crud.Must(f.Stat())
 		filename := fmt.Sprintf("fishtool-backup-%s.db", util.Now().Format("20060102-150405"))
-		for k, v := range map[string]string{
-			"Content-Type": "application/octet-stream", "Content-Disposition": response.AttachmentFilename(filename),
-			"Content-Length": strconv.FormatInt(stat.Size(), 10), "Cache-Control": "no-store",
-			"X-Content-Type-Options": "nosniff",
-		} {
-			w.Header().Set(k, v)
-		}
+		response.WriteDownloadHeaders(w, "application/octet-stream", filename, stat.Size())
 		w.WriteHeader(http.StatusOK)
 		written, copyErr := io.Copy(w, f)
 		if copyErr != nil {
@@ -1041,11 +966,11 @@ func (h *Handler) HandleDBBackup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (h *Handler) HandleDBVacuum(w http.ResponseWriter, r *http.Request) {
-	h.serveMaintenance(w, r, h.maintenance != nil, func() {
-		bAlloc, bFree, err := h.maintenance.DBPageStats(r.Context())
+	h.serveMaintenance(w, r, h.store != nil, func() {
+		bAlloc, bFree, err := h.store.DBPageStats(r.Context())
 		crud.CheckInt(err, "read db stats before vacuum")
-		crud.CheckInt(h.maintenance.Vacuum(r.Context()), "vacuum database")
-		aAlloc, aFree, err := h.maintenance.DBPageStats(r.Context())
+		crud.CheckInt(h.store.Vacuum(r.Context()), "vacuum database")
+		aAlloc, aFree, err := h.store.DBPageStats(r.Context())
 		crud.CheckInt(err, "read db stats after vacuum")
 		res := dto.DBVacuumResponse{
 			AllocatedBytesBefore: bAlloc, AllocatedBytesAfter: aAlloc,

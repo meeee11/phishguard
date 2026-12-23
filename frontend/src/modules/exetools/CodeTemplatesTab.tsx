@@ -8,7 +8,6 @@ import {
 import { toast } from 'sonner';
 import { listListeners } from '@/api/beacon';
 import { ApiError, getErrorMessage, triggerBlobDownload } from '@/api/client';
-import { listLlmConfigs } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import type { CodeTemplateResponse, CodeTemplateSummary, PaginatedResponse } from '@/api/generated';
 import {
@@ -21,15 +20,18 @@ import {
   Pagination, SearchInput, Select, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { generateUUID } from '@/lib/uuid';
 import { StepChainEditor } from './StepChainEditor';
 import { CppReferenceModal, DirtyBadge, SelectorRibbon } from './exetoolsUi';
 import {
-  REQUIRED_TOKENS, copyWithToast, missingPlaceholders, missingStepMarkers,
-  parseSteps, stepLabel, useConfirmDiscard, useCtrlSave, useStepMetas,
+  REQUIRED_TOKENS, missingPlaceholders, missingStepMarkers,
+  parseSteps, stepLabel, useConfirmDiscard, useStepMetas,
 } from './exetoolsUtils';
 
 export interface CodeTemplatesTabProps {
@@ -86,7 +88,7 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
   };
   useEffect(() => { setPage(1); }, [debouncedListFilter]);
   const listQuery = useQuery({ queryKey: queryKeys.exetools.codeTemplates(page, pageSize, debouncedListFilter), queryFn: () => listCodeTemplates(page, pageSize, debouncedListFilter), placeholderData: prev => prev });
-  const llmConfigsQuery = useQuery({ queryKey: queryKeys.llmConfigs.picker(), queryFn: () => listLlmConfigs(1, 50), staleTime: 60_000, enabled: ai.open || Boolean(ai.error) || ui.prevCode !== null });
+  const { options: llmConfigOptions } = useLlmConfigOptions(ai.open || Boolean(ai.error) || ui.prevCode !== null);
   const detailQuery = useQuery({ queryKey: queryKeys.exetools.codeTemplate(selectedId ?? undefined), queryFn: () => getCodeTemplate(selectedId!), enabled: !!selectedId && !draftNew });
   const profilesQuery = useQuery({ queryKey: queryKeys.exetools.profileOptions, queryFn: () => fetchAllPages((p, ps) => listProfiles(p, ps), { pageSize: 100, maxPages: 3 }), staleTime: 60_000 });
   const listenersQuery = useQuery({ queryKey: queryKeys.beacon.listenerOptions('exetools-picker'), queryFn: async () => (await listListeners(1, 100, '')).data.filter(l => l.status === 'running'), staleTime: 30_000 });
@@ -208,7 +210,7 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
   useEffect(() => { actionStateRef.current = { dirty, busy, save: handleSave, build: handleCompile }; });
   useEffect(() => { onStateChange({ dirty, canBuild, busy }); }, [onStateChange, dirty, canBuild, busy]);
   useEffect(() => { registerActions({ save: () => actionStateRef.current.save(), build: () => actionStateRef.current.build() }); }, [registerActions]);
-  useCtrlSave(true, () => { if (actionStateRef.current.dirty && !actionStateRef.current.busy) void actionStateRef.current.save(); });
+  useSaveShortcut(true, () => { if (actionStateRef.current.dirty && !actionStateRef.current.busy) void actionStateRef.current.save(); }, { ignoreInDialog: true });
 
   const connectivityMutation = useMutation({
     mutationFn: () => checkConnectivity(form.server_ip.trim(), Number.parseInt(form.server_port, 10) || 0),
@@ -357,11 +359,11 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
                     value={ai.prompt} onChange={e => setAi({ prompt: e.target.value })} placeholder={t('exetools.tpl.aiPlaceholder')} className="h-8 min-w-[200px] flex-1 bg-surface"
                     onKeyDown={e => { if (e.key === 'Enter' && ai.prompt.trim() && !aiMutation.isPending) aiMutation.mutate(); }}
                   />
-                  {(llmConfigsQuery.data?.data ?? []).length > 0 && (
+                  {llmConfigOptions.length > 0 && (
                     <>
                       <Select
                         size="sm" value={ai.configId} onValueChange={configId => setAi({ configId })} allowEmpty emptyLabel={t('llm.overrideConfigDefault')} className="w-36 bg-surface"
-                        options={(llmConfigsQuery.data?.data ?? []).map(cfg => ({ value: cfg.id, label: `${cfg.name} (${cfg.model})` }))}
+                        options={llmConfigOptions}
                       />
                       <Input value={ai.model} onChange={e => setAi({ model: e.target.value })} placeholder={t('llm.overrideModelPlaceholder')} className="h-8 w-32 bg-surface font-mono text-xs" />
                     </>
@@ -408,7 +410,7 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
                 <div className="border-t border-border bg-surface-muted/60">
                   {compile.error && (
                     <div className="flex justify-end border-b border-border/60 px-3 py-1">
-                      <Button variant="ghost" size="xs" onClick={() => compile.error && copyWithToast(compile.error, t('common.copied'))}><Copy className="h-3 w-3" />{t('exetools.tpl.copyLog')}</Button>
+                      <Button variant="ghost" size="xs" onClick={() => { if (compile.error) void copyWithToast(compile.error, t('common.copied')); }}><Copy className="h-3 w-3" />{t('exetools.tpl.copyLog')}</Button>
                     </div>
                   )}
                   <pre className="max-h-40 overflow-auto overscroll-contain px-3.5 py-2 font-mono text-[11px] whitespace-pre-wrap text-danger-ink">{compile.error || t('exetools.tpl.logEmpty')}</pre>

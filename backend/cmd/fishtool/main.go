@@ -200,7 +200,7 @@ func main() {
 	server := api.NewServerWithStore(cfg.AdminPath, s, masterKey, *dataDir)
 	server.SetGuardMaxBuckets(cfg.GuardMaxBuckets)
 	server.SetDev(*dev)
-	server.SetDataDir(*dataDir)
+	server.InitBeaconKeys()
 	server.SetListenAddr(*addr)
 	restartCh := make(chan string, 1)
 	server.SetRestartCallback(func(exe string) {

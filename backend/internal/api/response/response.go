@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -102,7 +103,6 @@ type ErrorResponse struct {
 	Key       string              `json:"key,omitempty"`
 	Params    map[string]any      `json:"params,omitempty"`
 	Fields    map[string][]string `json:"fields,omitempty"`
-	Message   string              `json:"message"`
 }
 
 func problemType(key string, code apperr.ErrorCode) string {
@@ -116,7 +116,7 @@ func problemType(key string, code apperr.ErrorCode) string {
 func NewEnvelope(w http.ResponseWriter, status int, code apperr.ErrorCode, key, detail string) ErrorResponse {
 	return ErrorResponse{
 		Type: problemType(key, code), Title: http.StatusText(status), Status: status, Detail: detail,
-		RequestID: w.Header().Get("X-Request-ID"), Code: code, Key: key, Message: detail,
+		RequestID: w.Header().Get("X-Request-ID"), Code: code, Key: key,
 	}
 }
 
@@ -230,7 +230,7 @@ func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows fu
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			f = SanitizeSpreadsheetCell(f)
+			f = csvutil.SanitizeSpreadsheetCell(f)
 			if strings.ContainsAny(f, ",\"\r\n") {
 				buf.WriteByte('"')
 				buf.WriteString(strings.ReplaceAll(f, `"`, `""`))
@@ -277,8 +277,18 @@ func ExportCSV(w http.ResponseWriter, filename string, headers []string, rows fu
 	}
 }
 
-func SanitizeSpreadsheetCell(value string) string {
-	return csvutil.SanitizeSpreadsheetCell(value)
+func WriteDownloadHeaders(w http.ResponseWriter, contentType, filename string, size int64) {
+	hdr := w.Header()
+	hdr.Set("Cache-Control", "no-store")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	hdr.Set("Content-Type", contentType)
+	hdr.Set("Content-Disposition", AttachmentFilename(filename))
+	if size >= 0 {
+		hdr.Set("Content-Length", strconv.FormatInt(size, 10))
+	}
 }
 
 func CSVTime(ts doctime.Instant) string {

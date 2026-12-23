@@ -4,6 +4,7 @@ import type { ScenarioWithPages } from '@/api/content';
 import { listSites } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import { fetchAllPages } from '@/lib/fetchAllPages';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 
 export function useScenarioRunningLock(scenarioId: string, data: ScenarioWithPages | undefined) {
   const sitesQuery = useQuery({ queryKey: queryKeys.sites.runningCheck, queryFn: () => fetchAllPages((page, pageSize) => listSites(page, pageSize, '', 'running')) });
@@ -19,7 +20,7 @@ export function useScenarioRunningLock(scenarioId: string, data: ScenarioWithPag
   }, [serverNames, boundRunningSites]);
 
   const hasBoundRunningSites = boundRunningSites.length > 0 || (serverNames?.length ?? 0) > 0;
-  const isSnapshotMode = data?.scenario?.config?.publish_mode === 'snapshot' && (data.scenario.config.published_version ?? 0) > 0;
+  const isSnapshotMode = (data?.scenario?.config?.published_version ?? 0) > 0;
   const editableWhileRunning = data?.editable_while_running !== undefined ? data.editable_while_running : isSnapshotMode;
   return {
     sitesLoading: sitesQuery.isLoading, boundRunningSites, extraRunningSiteNames,
@@ -33,18 +34,13 @@ export function useUndoRedoShortcuts(opts: {
 }) {
   const ref = useRef(opts);
   useEffect(() => { ref.current = opts; });
+  useSaveShortcut(Boolean(opts.onSave && !opts.disabled), () => ref.current.onSave?.(), { ignoreInDialog: true });
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
       const cur = ref.current;
       const key = e.key.toLowerCase();
       if (document.querySelector('[role="dialog"]')) return;
-      if (key === 's' && cur.onSave) {
-        if (cur.disabled) return;
-        e.preventDefault();
-        cur.onSave();
-        return;
-      }
       const target = e.target;
       const ignoreSel = cur.ignoreSelector ? `${cur.ignoreSelector}, [role="dialog"]` : '[contenteditable="true"], [role="dialog"]';
       const ignored = target instanceof HTMLElement &&

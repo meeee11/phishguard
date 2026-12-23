@@ -53,10 +53,8 @@ var (
 
 type transportCacheKey struct {
 	allowPrivate          bool
-	disableKeepAlives     bool
 	dialTimeout           time.Duration
 	responseHeaderTimeout time.Duration
-	tlsServerName         string
 }
 
 func cachedOutboundTransport(p OutboundPolicy) *http.Transport {
@@ -68,10 +66,8 @@ func cachedOutboundTransport(p OutboundPolicy) *http.Transport {
 	}
 	key := transportCacheKey{
 		allowPrivate:          p.AllowPrivate,
-		disableKeepAlives:     p.DisableKeepAlives,
 		dialTimeout:           p.DialTimeout,
 		responseHeaderTimeout: p.ResponseHeaderTimeout,
-		tlsServerName:         p.TLSServerName,
 	}
 	transportMu.Lock()
 	defer transportMu.Unlock()
@@ -261,17 +257,6 @@ func ValidateURL(rawURL string) (*url.URL, error) {
 	return u, nil
 }
 
-func isPublicIP(ip net.IP) bool {
-	if ip == nil {
-		return false
-	}
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	return IsAllowedAddr(addr, false)
-}
-
 func SafeCheckRedirect(httpsOnly bool) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
@@ -304,7 +289,6 @@ func NewClientWithTimeout(timeout time.Duration) *http.Client {
 func NewStrictHTTPSClient(timeout time.Duration) *http.Client {
 	return NewOutboundClient(OutboundPolicy{HTTPSOnly: true, Timeout: timeout})
 }
-func NewTransport() *http.Transport { return NewOutboundTransport(OutboundPolicy{}) }
 
 func NewProxyTransport() *http.Transport {
 	return NewOutboundTransport(OutboundPolicy{ResponseHeaderTimeout: ProxyResponseHeaderTimeout})

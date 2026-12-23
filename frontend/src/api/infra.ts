@@ -1,19 +1,18 @@
 import { apiBatchIds, apiById, apiCall, apiDelById, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, fileFormData } from './client';
 import type {
-  BatchResultResponse, CheckPortResponse, CreateSMTPAccountRequest, CreateSiteServiceRequest,
-  DeletedCountResponse, PaginatedResponse, SMTPAccountResponse, SMTPDNSCheckResponse,
-  SMTPPoolTestResponse, SMTPStats, SiteAsset, SiteAssetsResponse, SiteCallbackCapture,
-  SiteCallbackCaptureConfig, SiteCallbackCaptureRule, SiteCallbackCapturesResponse,
-  SiteDeletionImpact, SiteFaviconResponse, SitePreviewLinkResponse, SiteService,
-  SiteSimulateRequest, SiteSimulateResponse, SiteStats, SiteTimelineItem,
-  SiteTimelineTargetsResponse, SiteTunnelStatus, SiteVisitLog, SmtpPool, SmtpPoolRequest,
-  StatusResponse, UpdateSMTPAccountRequest, UpdateSiteServiceRequest,
+  ActionOKResponse, BatchResultResponse, CheckPortResponse, CreateSMTPAccountRequest,
+  CreateSiteServiceRequest, DeletedCountResponse, PaginatedResponse, SMTPAccountResponse,
+  SMTPDNSCheckResponse, SMTPPoolTestResponse, SMTPStats, SiteAsset, SiteAssetsResponse,
+  SiteCallbackCapture, SiteCallbackCaptureConfig, SiteCallbackCaptureRule,
+  SiteCallbackCapturesResponse, SiteDeletionImpact, SiteFaviconResponse,
+  SitePreviewLinkResponse, SiteService, SiteSimulateRequest, SiteSimulateResponse, SiteStats,
+  SiteTimelineItem, SiteTimelineTargetsResponse, SiteTunnelStatus, SiteVisitLog, SmtpPool,
+  SmtpPoolRequest, StatusResponse, UpdateSMTPAccountRequest, UpdateSiteServiceRequest,
 } from './generated';
 
 export interface NetInterfaceInfo { name: string; address: string; ips: string[] }
 export interface SiteRouteInfo { path: string; method: string; desc: string; type: string }
 export interface SiteCertStatus { hostname: string; source: string; not_after?: string; days_left?: number }
-export type PreviewLinkResult = SitePreviewLinkResponse;
 export type {
   CheckPortResponse, SiteAssetsResponse, SiteCallbackCapture, SiteCallbackCaptureConfig,
   SiteCallbackCaptureRule, SiteCallbackCapturesResponse, SiteFaviconResponse,
@@ -36,9 +35,9 @@ export const createSite = apiWithBody<SiteService, CreateSiteServiceRequest>('si
 export const updateSite = apiIdBody<SiteService, UpdateSiteServiceRequest>('sitesUpdate');
 export const deleteSite = apiDelById('sitesDelete');
 export const getSiteDeletionImpact = apiById<SiteDeletionImpact>('sitesDeletionImpact');
-export const startSite = apiById<{ status: string }>('sitesStart', { timeoutMs: SOCKET_CTRL_TIMEOUT_MS });
-export const stopSite = apiById<{ status: string }>('sitesStop', { timeoutMs: SOCKET_CTRL_TIMEOUT_MS });
-export const createSitePreviewLink = apiById<PreviewLinkResult>('sitesPreviewLink');
+export const startSite = apiById<StatusResponse>('sitesStart', { timeoutMs: SOCKET_CTRL_TIMEOUT_MS });
+export const stopSite = apiById<StatusResponse>('sitesStop', { timeoutMs: SOCKET_CTRL_TIMEOUT_MS });
+export const createSitePreviewLink = apiById<SitePreviewLinkResponse>('sitesPreviewLink');
 export const getSiteRoutes = apiById<SiteRouteInfo[]>('sitesRoutes');
 export const simulateSiteRequest = apiIdBody<SiteSimulateResponse, SiteSimulateRequest>('sitesSimulate');
 export const getSiteTimeline = (
@@ -47,7 +46,7 @@ export const getSiteTimeline = (
   params: { id }, query: { page: opts.page ?? 1, page_size: opts.pageSize ?? 20, target: opts.target, event: opts.event, exclude_behaviors: opts.excludeBehaviors ? 1 : undefined },
 });
 export const getSiteTimelineTargets = (id: string, event = '', excludeBehaviors = false) =>
-  apiRequest<{ targets: string[] }>('sitesTimeline', {
+  apiRequest<SiteTimelineTargetsResponse>('sitesTimeline', {
     params: { id }, query: { targets: 1, event, exclude_behaviors: excludeBehaviors ? 1 : undefined },
   });
 export const listSiteVisitLogs = (id: string, page = 1, pageSize = 20, opts: { q?: string; status?: string; method?: string } = {}) =>
@@ -66,7 +65,7 @@ export const getSiteCertificates = apiById<SiteCertStatus[]>('sitesCertificateGe
 export const uploadSiteCertificate = apiIdBody<SiteCertStatus[], { hostname: string; certificate: string; private_key: string }>('sitesCertificateSet');
 export const deleteSiteCertificate = (id: string, hostname: string) =>
   apiRequest<SiteCertStatus[]>('sitesCertificateDelete', { params: { id }, query: { hostname } });
-export const listSiteAssets = apiById<{ assets: SiteAsset[] }>('sitesAssetsList');
+export const listSiteAssets = apiById<SiteAssetsResponse>('sitesAssetsList');
 export const uploadSiteAsset = (id: string, file: File) =>
   apiRequest<SiteAsset>('sitesAssetsUpload', { params: { id }, formData: fileFormData(file) });
 export const deleteSiteAsset = (id: string, aid: string) =>
@@ -84,12 +83,12 @@ export const listSiteCallbacks = (
   },
 });
 export const deleteSiteCallback = (id: string, cid: string) =>
-  apiRequest<{ ok: boolean }>('sitesCallbackDelete', { params: { id, cid } });
+  apiRequest<ActionOKResponse>('sitesCallbackDelete', { params: { id, cid } });
 export const clearSiteCallbacks = (id: string) =>
   apiRequest<DeletedCountResponse>('sitesCallbacksClear', { params: { id } });
 export const setSiteFavicon = (id: string, assetName: string) =>
-  apiRequest<{ id: string; favicon_asset_id: string }>('sitesFaviconSet', { params: { id }, body: { asset_name: assetName } });
-export const clearSiteFavicon = apiById<{ id: string; favicon_asset_id: string }>('sitesFaviconDelete');
+  apiRequest<SiteFaviconResponse>('sitesFaviconSet', { params: { id }, body: { asset_name: assetName } });
+export const clearSiteFavicon = apiById<SiteFaviconResponse>('sitesFaviconDelete');
 
 export const getSiteTunnelStatus = apiById<SiteTunnelStatus>('sitesTunnelStatus');
 export const startSiteTunnel = (
@@ -100,7 +99,7 @@ export const createSiteTunnelPreviewLink = apiById<SitePreviewLinkResponse>('sit
 export const installCloudflaredBinary = apiCall<SiteTunnelStatus>('sitesTunnelInstall');
 export const listNetworkInterfaces = apiCall<NetInterfaceInfo[]>('networkInterfaces');
 export const checkPortAvailable = (bindAddr: string, port: number) =>
-  apiRequest<{ available: boolean; message: string }>('checkPort', { body: { bind_addr: bindAddr, port } });
+  apiRequest<CheckPortResponse>('checkPort', { body: { bind_addr: bindAddr, port } });
 
 export const listSmtpAccounts = (page = 1, pageSize = 20, q = '', health = '') =>
   apiRequest<PaginatedResponse<SMTPAccountResponse>>('smtpAccountsList', { query: { page, page_size: pageSize, q, health } });

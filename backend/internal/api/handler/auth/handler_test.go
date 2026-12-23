@@ -235,12 +235,12 @@ func TestBackgroundMaintenanceRespectsAutoCleanupDefaultOff(t *testing.T) {
 
 	// Default tick (AutoCleanup=false) must NOT delete audit logs or notifications.
 	resOff := h.RunBackgroundMaintenanceTick(ctx)
-	if resOff.AuditLogsDeleted != 0 || resOff.NotificationsDeleted != 0 || resOff.VisitLogsDeleted != 0 || resOff.EventsArchived != 0 {
+	if resOff.AuditLogsDeleted != 0 || resOff.NotificationsDeleted != 0 || resOff.VisitLogsDeleted != 0 {
 		t.Fatalf("AutoCleanup=false unexpectedly pruned data: %+v", resOff)
 	}
 
 	// Explicitly enabling AutoCleanup allows scheduled pruning.
-	pol := DefaultRetentionPolicy()
+	pol := dto.DefaultRetentionPolicy()
 	pol.AutoCleanup = true
 	h.SetRetentionPolicy(pol)
 	resOn := h.RunBackgroundMaintenanceTick(ctx)

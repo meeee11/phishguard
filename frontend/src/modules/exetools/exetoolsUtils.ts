@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { toast } from 'sonner';
 import { listAttachments } from '@/api/content';
 import { listPostProcessSteps, type StepConfig, type StepDefinitionMeta } from '@/api/exetools';
 import { queryKeys } from '@/api/queryKeys';
 import { useConfirm } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { generateUUID } from '@/lib/uuid';
 
@@ -80,10 +78,6 @@ export function missingStepMarkers(steps: StepConfig[], metas: StepMetaMap, temp
   return [...missing];
 }
 
-export const copyWithToast = (text: string, message: string) => {
-  void copyToClipboard(text).then(ok => { if (ok) toast.success(message); });
-};
-
 export function useStepMetas() {
   const query = useQuery({ queryKey: queryKeys.exetools.steps, queryFn: listPostProcessSteps, staleTime: Infinity });
   const metas = useMemo<StepMetaMap>(() => Object.fromEntries((query.data?.steps ?? []).map(m => [m.name, m])), [query.data]);
@@ -93,7 +87,7 @@ export function useStepMetas() {
 
 export function useAllAttachmentOptions() {
   return useQuery({
-    queryKey: queryKeys.attachments.allOptions,
+    queryKey: queryKeys.attachments.picker,
     queryFn: async () => {
       const items = await fetchAllPages((p, ps) => listAttachments(p, ps, ''), { pageSize: 100, maxPages: 5 });
       const byId = new Map<string, (typeof items)[number]>();
@@ -102,20 +96,6 @@ export function useAllAttachmentOptions() {
     },
     staleTime: 2 * 60_000,
   });
-}
-
-export function useCtrlSave(enabled: boolean, onSave: () => void) {
-  const fnRef = useRef(onSave);
-  useEffect(() => { fnRef.current = onSave; });
-  useEffect(() => {
-    if (!enabled) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); fnRef.current(); }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [enabled]);
 }
 
 export function useConfirmDiscard(dirty: boolean, prefix: 'tpl' | 'pp') {

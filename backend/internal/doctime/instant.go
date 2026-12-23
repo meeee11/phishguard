@@ -65,13 +65,6 @@ func (i Instant) Date() string {
 	return i.In(Location()).Format(DateLayout)
 }
 
-func (i Instant) SQLiteDate() string {
-	if !i.Valid() {
-		return ""
-	}
-	return i.UTC().Format(DateLayout)
-}
-
 func (i *Instant) setMillis(ms int64, allowZero bool) error {
 	if allowZero && ms == 0 {
 		*i = Instant{}
@@ -91,24 +84,6 @@ func (i *Instant) parseMillis(s string, allowZero bool) error {
 		return fmt.Errorf("doctime: parse instant %q: %w", s, err)
 	}
 	return i.setMillis(ms, allowZero)
-}
-
-func (i Instant) MarshalText() ([]byte, error) {
-	ms, ok := i.Encode()
-	if !ok {
-		return nil, fmt.Errorf("doctime: cannot encode unset Instant")
-	}
-	return strconv.AppendInt(nil, ms, 10), nil
-}
-
-func (i *Instant) UnmarshalText(text []byte) error {
-	if i == nil {
-		return errors.New("doctime: UnmarshalText on nil Instant")
-	}
-	if len(text) == 0 {
-		return errors.New("doctime: empty instant")
-	}
-	return i.parseMillis(string(text), false)
 }
 
 func (i Instant) MarshalJSON() ([]byte, error) {
@@ -140,20 +115,6 @@ func (i *Instant) Scan(src any) error {
 		return nil
 	case int64:
 		return i.setMillis(v, true)
-	case int:
-		return i.setMillis(int64(v), true)
-	case []byte:
-		if len(v) == 0 {
-			*i = Instant{}
-			return nil
-		}
-		return i.parseMillis(string(v), true)
-	case string:
-		if v == "" {
-			*i = Instant{}
-			return nil
-		}
-		return i.parseMillis(v, true)
 	default:
 		return fmt.Errorf("doctime: cannot scan %T into Instant", src)
 	}

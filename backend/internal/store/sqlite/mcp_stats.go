@@ -35,10 +35,7 @@ func (s *Store) ListMCPToolCallStats(ctx context.Context) ([]MCPToolCallStatRow,
 		`SELECT tool_name, tool_group, token_id, call_count, success_count, error_count, total_duration_ms, last_called_at FROM mcp_tool_call_stats ORDER BY call_count DESC, last_called_at DESC, tool_name ASC`,
 		nil, func(r rowScanner) (MCPToolCallStatRow, error) {
 			var row MCPToolCallStatRow
-			var lastMS int64
-			err := r.Scan(&row.ToolName, &row.ToolGroup, &row.TokenID, &row.CallCount, &row.SuccessCount, &row.ErrorCount, &row.TotalDurationMs, &lastMS)
-			row.LastCalledAt, _ = doctime.FromMillis(lastMS)
-			return row, err
+			return row, r.Scan(&row.ToolName, &row.ToolGroup, &row.TokenID, &row.CallCount, &row.SuccessCount, &row.ErrorCount, &row.TotalDurationMs, &row.LastCalledAt)
 		})
 	return out, wrapErr("list mcp tool call stats", err)
 }

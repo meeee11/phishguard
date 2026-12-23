@@ -49,7 +49,6 @@ type Tool struct {
 	Name, Description, Group  string
 	Route                     string
 	Params                    []Param
-	BodyAliases               []string
 	RequiresConfirm, ReadSafe bool
 	Build                     func(args Args) (Request, error)
 	Run                       func(ctx context.Context, call InternalCaller, args Args) callToolResult
@@ -166,7 +165,6 @@ type toolSpec struct {
 	flags                       specFlag
 	params                      []Param
 	bodyType                    reflect.Type
-	bodyAliases                 []string
 	build                       func(Args) (Request, error)
 	run                         func(context.Context, InternalCaller, Args) callToolResult
 }
@@ -188,9 +186,6 @@ func epShort(n, r, d string, pr ...Param) toolSpec {
 }
 func epBody[T any](n, r, d, bd string, f specFlag) toolSpec {
 	return toolSpec{name: n, route: r, desc: d, flags: f, bodyType: reflect.TypeFor[T](), bodyDesc: bd}
-}
-func epBodyAlias[T any](n, r, d, bd string, f specFlag, aliases ...string) toolSpec {
-	return toolSpec{name: n, route: r, desc: d, flags: f, bodyType: reflect.TypeFor[T](), bodyDesc: bd, bodyAliases: aliases}
 }
 func epFn(n, r, d string, f specFlag, build func(Args) (Request, error), pr ...Param) toolSpec {
 	return toolSpec{name: n, route: r, desc: d, flags: f, params: pr, build: build}
@@ -332,7 +327,7 @@ func compileTool(group string, sp toolSpec) Tool {
 		}
 	}
 	return Tool{
-		Name: sp.name, Description: sp.desc, Group: group, Route: sp.route, Params: params, BodyAliases: sp.bodyAliases,
+		Name: sp.name, Description: sp.desc, Group: group, Route: sp.route, Params: params,
 		RequiresConfirm: sp.flags&fConfirm != 0, ReadSafe: sp.flags&fReadSafe != 0, Build: build,
 	}
 }

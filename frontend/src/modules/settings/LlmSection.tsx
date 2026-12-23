@@ -1,17 +1,19 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { CheckCircle2, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import type { LLMConfigResponse } from '@/api/generated';
 import { createLlmConfig, deleteLlmConfig, fetchLlmModels, getLlmPolicySettings, listLlmConfigs, testLlmConfig, testLlmUnsaved, updateLlmConfig, updateLlmPolicySettings } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, Input, Modal, ModalClose, Select, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Combobox, DataSurface, DataTable, DisclosurePanel, EmptyState, Field, IconButton, Input, Modal, ModalClose, Select, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { useConfirmAction, useSavedFeedback, useSettingsMutation } from './settingsHooks';
-import { DeleteIconButton, DisclosurePanel, SettingsCard, TextField } from './settingsUi';
+import { useSavedFeedback } from './settingsHooks';
+import { SettingsCard, TextField } from './settingsUi';
 
 interface LlmFormDraft {
   name: string; provider: string; apiFormat: string; apiBase: string; apiKey: string;
@@ -47,12 +49,12 @@ export function LlmSection() {
   const listQuery = useQuery({ queryKey: queryKeys.llmConfigs.all, queryFn: () => fetchAllPages((page, pageSize) => listLlmConfigs(page, pageSize)) });
   const policyQuery = useQuery({ queryKey: queryKeys.settings.llmPolicy, queryFn: getLlmPolicySettings });
 
-  const policyMutation = useSettingsMutation({
+  const policyMutation = useAppMutation({
     mutationFn: (allow: boolean) => updateLlmPolicySettings(allow),
     invalidate: [queryKeys.settings.llmPolicy], successToast: t('settings.llm.policyUpdatedToast'),
     onSuccess: () => policySaved.markSaved(),
   });
-  const deleteMutation = useSettingsMutation({ mutationFn: (id: string) => deleteLlmConfig(id), invalidate: [queryKeys.llmConfigs.all], successToast: t('common.deleted') });
+  const deleteMutation = useAppMutation({ mutationFn: (id: string) => deleteLlmConfig(id), invalidate: [queryKeys.llmConfigs.all], successToast: t('common.deleted') });
 
   const modalSessionRef = useRef(0);
   const openModal = (cfg?: LLMConfigResponse) => {
@@ -76,7 +78,7 @@ export function LlmSection() {
 
   const modalDirty = useMemo(() => modalOpen && initialSig !== '' && llmFormSig(form) !== initialSig, [modalOpen, initialSig, form]);
 
-  const fetchModelsMutation = useSettingsMutation({
+  const fetchModelsMutation = useAppMutation({
     mutationFn: async (session: number) => ({
       session,
       res: await fetchLlmModels({ config_id: editing?.id || undefined, provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(), api_key: form.apiKey.trim() }),
@@ -90,7 +92,7 @@ export function LlmSection() {
     },
   });
 
-  const saveMutation = useSettingsMutation({
+  const saveMutation = useAppMutation({
     mutationFn: () => {
       const base = {
         name: form.name.trim(), provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(),
@@ -104,12 +106,12 @@ export function LlmSection() {
     invalidate: [queryKeys.llmConfigs.all], fieldErrors: fieldErrs, successToast: t('common.saved'), onSuccess: () => setModalOpen(false),
   });
 
-  const testMutation = useSettingsMutation({
+  const testMutation = useAppMutation({
     mutationFn: (id: string) => testLlmConfig(id),
     onSuccess: res => { if (res.success) toast.success(res.message || t('settings.llm.testOk')); else toast.error(res.message || t('settings.llm.testFail')); },
   });
 
-  const testUnsavedMutation = useSettingsMutation({
+  const testUnsavedMutation = useAppMutation({
     mutationFn: async (session: number) => ({
       session,
       res: await testLlmUnsaved({ config_id: editing?.id || undefined, provider: form.provider, api_format: form.apiFormat, api_base: form.apiBase.trim(), api_key: form.apiKey.trim(), model: form.model.trim() }),
@@ -186,10 +188,12 @@ export function LlmSection() {
                   <Button size="iconSm" variant="ghost" title={t('common.edit')} aria-label={t('common.edit')} onClick={() => openModal(row.original)}>
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
-                  <DeleteIconButton
-                    title={t('common.delete')}
+                  <IconButton
+                    label={t('common.delete')}
                     onClick={() => askConfirm({ title: t('common.confirmDeleteTitle'), description: t('settings.llm.deleteConfirm', { name: row.original.name }), danger: true }, () => deleteMutation.mutate(row.original.id))}
-                  />
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  </IconButton>
                 </div>
               ),
             },

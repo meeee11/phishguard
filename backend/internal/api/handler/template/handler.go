@@ -95,19 +95,28 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) deleteOne(ctx context.Context, id string) error {
+	err := h.store.DeleteEmailTemplate(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return apperr.NewNotFoundKey(msg.M("template.not_found", nil))
+	case errors.Is(err, store.ErrEmailTemplateInUse):
+		count, _ := h.store.CountCampaignsUsingEmailTemplate(ctx, id)
+		return apperr.NewConflictKey(msg.M(contract.TemplateInUseCampaigns, msg.Params{"count": count}))
+	default:
+		return err
+	}
+}
+
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		if err := h.store.DeleteEmailTemplate(r.Context(), id); err != nil {
-			switch {
-			case errors.Is(err, store.ErrNotFound):
-				crud.Fail(apperr.NewNotFound(i18n.RenderCtx(r.Context(), msg.M("template.not_found", nil))))
-			case errors.Is(err, store.ErrEmailTemplateInUse):
-				count, _ := h.store.CountCampaignsUsingEmailTemplate(r.Context(), id)
-				crud.Fail(apperr.NewConflict(i18n.RenderCtx(r.Context(), msg.M(contract.TemplateInUseCampaigns, msg.Params{"count": count}))))
-			default:
-				crud.CheckInt(err, "delete failed")
+		if err := h.deleteOne(r.Context(), id); err != nil {
+			var ae *apperr.AppError
+			if errors.As(err, &ae) {
+				crud.Fail(ae)
 			}
+			crud.CheckInt(err, "delete failed")
 		}
 		crud.Audit(h.audit, r, "email_template_deleted", "email_template", id, "{}")
 		w.WriteHeader(http.StatusNoContent)
@@ -132,14 +141,7 @@ func (h *Handler) mustCheckAttachmentIDs(ctx context.Context, ids []string) {
 }
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
-	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		err := h.store.DeleteEmailTemplate(ctx, id)
-		if errors.Is(err, store.ErrEmailTemplateInUse) {
-			count, _ := h.store.CountCampaignsUsingEmailTemplate(ctx, id)
-			return apperr.NewConflictKey(msg.M(contract.TemplateInUseCampaigns, msg.Params{"count": count}))
-		}
-		return err
-	}, h.audit, "email_templates_batch_deleted", "email_template")
+	crud.BatchIDs(w, r, shared.MaxBatchSize, h.deleteOne, h.audit, "email_templates_batch_deleted", "email_template")
 }
 
 func (h *Handler) HandleQRPreview(w http.ResponseWriter, r *http.Request) {
@@ -319,16 +321,12 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		req := crud.MustDecode[struct {
 			Template  *portableTemplate  `json:"template,omitempty"`
 			Templates []portableTemplate `json:"templates,omitempty"`
-			portableTemplate
 		}](r)
 		var items []portableTemplate
 		if req.Template != nil {
 			items = append(items, *req.Template)
 		}
 		items = append(items, req.Templates...)
-		if len(items) == 0 && strings.TrimSpace(req.Name) != "" {
-			items = append(items, req.portableTemplate)
-		}
 		crud.ReqVal(len(items) > 0, "template.import_empty")
 		crud.ReqVal(len(items) <= 50, "template.import_limit")
 		prepared := make([]store.EmailTemplate, 0, len(items))
@@ -353,10 +351,6 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		})
 		crud.CheckInt(err, "import template failed")
 		crud.Audit(h.audit, r, "email_templates_imported", "email_template", "", fmt.Sprintf(`{"count":%d}`, len(created)))
-		if len(created) == 1 && len(req.Templates) == 0 {
-			response.WriteJSON(w, http.StatusCreated, created[0])
-			return
-		}
-		response.WriteJSON(w, http.StatusCreated, map[string]any{"imported": len(created), "count": len(created), "items": created})
+		response.WriteJSON(w, http.StatusCreated, map[string]any{"count": len(created), "items": created})
 	})
 }

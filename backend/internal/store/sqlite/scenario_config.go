@@ -6,35 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"fishtool/internal/doctime"
 	domainflow "fishtool/internal/domain/flow"
 )
 
 func encodeScenarioConfig(cfg domainflow.ScenarioConfig) (string, error) {
-	cfg.Normalize()
-	if cfg.IsDefault() {
-		return "{}", nil
-	}
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		return "", fmt.Errorf("marshal scenario config: %w", err)
-	}
-	return string(raw), nil
+	return encodeEntityConfig[domainflow.ScenarioConfig, *domainflow.ScenarioConfig](cfg, "scenario config")
 }
 
 func decodeScenarioConfig(scenarioID, raw string) (domainflow.ScenarioConfig, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "{}" {
-		return domainflow.ScenarioConfig{}, nil
-	}
-	var cfg domainflow.ScenarioConfig
-	if err := json.Unmarshal([]byte(trimmed), &cfg); err != nil {
-		return domainflow.ScenarioConfig{}, fmt.Errorf("decode scenario config %s: %w", scenarioID, err)
-	}
-	cfg.Normalize()
-	return cfg, nil
+	return decodeEntityConfig[domainflow.ScenarioConfig, *domainflow.ScenarioConfig](scenarioID, raw, "scenario config")
 }
 
 func (s *Store) UpdateScenarioConfig(ctx context.Context, scenarioID string, cfg domainflow.ScenarioConfig) error {

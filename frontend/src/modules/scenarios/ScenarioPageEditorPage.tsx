@@ -13,11 +13,11 @@ import { SCENARIO_PAGE_TYPES } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   ActionMenu, Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor, EmptyState,
-  Field, Input, Modal, PageContainer, PageHeader, PageTabs, QueryBoundary, Select, Switch, Tooltip,
+  Field, Input, Modal, ModalFooter, PageContainer, PageHeader, PageTabs, QueryBoundary, SectionCard, Select, Switch, Tooltip,
   useConfirm, type CodeEditorHandle, type TabItem,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { copyToClipboard } from '@/lib/clipboard';
+import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { useDraftPersist } from '@/lib/useDraftPersist';
 import { useEditorHistory } from '@/lib/useEditorHistory';
@@ -34,8 +34,8 @@ import {
   type PageDraftSnapshot, type TrackBehaviorKey,
 } from './scenarioFlowUtils';
 import {
-  BoundRunningAlert, ModalFooter, PageDelayFields, PageRouteTargetFields, PageSubmitPolicyFields,
-  SectionCard, UndoRedoButtons, ViewportSegmented,
+  BoundRunningAlert, PageDelayFields, PageRouteTargetFields, PageSubmitPolicyFields,
+  UndoRedoButtons, ViewportSegmented,
 } from './scenarioUi';
 
 const PAGE_TEMPLATE_VARS = [
@@ -193,7 +193,7 @@ export function ScenarioPageEditorPage() {
   const loadedScenario = scenarioQuery.data?.scenario;
   const pageTransitionHints = useMemo(() => {
     const trs = page?.transitions ?? [];
-    const hasInlineFeedback = trs.some(tr => tr.action_type === 'feedback' || tr.action_type === 'alert');
+    const hasInlineFeedback = trs.some(tr => tr.action_type === 'feedback');
     const expectedActions: string[] = [];
     for (const tr of trs) {
       if (tr.trigger_type === 'button_click') {
@@ -289,7 +289,7 @@ export function ScenarioPageEditorPage() {
                     <Button size="sm" variant="secondary" onClick={() => setGuideOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('scenarios.pageEditor.guide.btn')}</Button>
                     <Button size="sm" variant="primary" loading={saveMutation.isPending} disabled={lockedByRunningSite || !draft.title.trim() || !draft.path.trim()} onClick={() => saveMutation.mutate(draft)}><Save className="h-3.5 w-3.5" />{t('common.save')}</Button>
                     <ActionMenu
-                      trigger={<Button size="icon" variant="secondary" title={t('common.moreActions')} aria-label={t('common.moreActions')}><MoreHorizontal className="h-4 w-4" /></Button>}
+                      trigger={<Button size="icon" variant="secondary" title={t('common.more')} aria-label={t('common.more')}><MoreHorizontal className="h-4 w-4" /></Button>}
                       items={[{
                         label: t('common.delete'), icon: <Trash2 className="h-3.5 w-3.5" />, tone: 'danger', disabled: lockedByRunningSite || deletePageMutation.isPending,
                         onSelect: () => void confirm({ title: t('common.confirmDeleteTitle'), description: t('scenarios.pageEditor.deleteConfirm', { title: draft.title || draft.path }), confirmLabel: t('common.delete'), danger: true }).then(ok => { if (ok) deletePageMutation.mutate(); }),
@@ -360,7 +360,7 @@ export function ScenarioPageEditorPage() {
                         <CardTitle>{t('scenarios.pageEditor.htmlSource')}</CardTitle>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Button size="xs" variant="secondary" onClick={() => setShowPreview(v => !v)}>{showPreview ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}{t(showPreview ? 'scenarios.pageEditor.hidePreview' : 'scenarios.pageEditor.showPreview')}</Button>
-                          <Button size="xs" variant="secondary" disabled={!draft.htmlContent} onClick={() => void copyToClipboard(draft.htmlContent).then(ok => { if (ok) toast.success(t('common.copied')); else toast.error(t('common.copyFailed')); })}><Copy className="h-3 w-3" />{t('common.copy')}</Button>
+                          <Button size="xs" variant="secondary" disabled={!draft.htmlContent} onClick={() => void copyWithToast(draft.htmlContent, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3 w-3" />{t('common.copy')}</Button>
                         </div>
                       </CardHeader>
                       <CardContent className="p-0">
@@ -435,14 +435,14 @@ export function ScenarioPageEditorPage() {
                 </div>
               )}
 
-              <Modal open={fullscreenPreviewOpen} onOpenChange={setFullscreenPreviewOpen} title={`${t('scenarios.pageEditor.livePreview')} · ${draft.title || draft.path}`} description={draft.path} size="xl" expandable defaultExpanded footer={<ModalFooter closeOnly onCancel={() => setFullscreenPreviewOpen(false)} />}>
+              <Modal open={fullscreenPreviewOpen} onOpenChange={setFullscreenPreviewOpen} title={`${t('scenarios.pageEditor.livePreview')} · ${draft.title || draft.path}`} description={draft.path} size="xl" expandable defaultExpanded footer={<ModalFooter closeOnly />}>
                 <div className="space-y-3">
                   <div className="flex justify-end"><ViewportSegmented value={previewViewport} onChange={setPreviewViewport} includeTablet /></div>
                   <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">{fullscreenPreviewOpen && renderPreviewIframe(true)}</div>
                 </div>
               </Modal>
 
-              <Modal open={guideOpen} onOpenChange={setGuideOpen} title={t('scenarios.pageEditor.guide.title')} description={t('scenarios.pageEditor.guide.desc')} size="lg" footer={<ModalFooter closeOnly onCancel={() => setGuideOpen(false)} />}>
+              <Modal open={guideOpen} onOpenChange={setGuideOpen} title={t('scenarios.pageEditor.guide.title')} description={t('scenarios.pageEditor.guide.desc')} size="lg" footer={<ModalFooter closeOnly />}>
                 <div className="space-y-4 text-xs leading-relaxed text-ink-secondary">
                   <div className="space-y-1.5 rounded-lg border border-border bg-surface-muted/35 p-3">
                     <div className="font-semibold text-ink">{t('scenarios.pageEditor.guide.howTitle')}</div>

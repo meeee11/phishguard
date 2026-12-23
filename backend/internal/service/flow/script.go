@@ -10,6 +10,7 @@ import (
 	domainflow "fishtool/internal/domain/flow"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 )
 
 //go:embed runtime.js
@@ -34,44 +35,6 @@ func indexASCIIFold(s, lowerNeedle string) int {
 	}
 	limit := len(s) - n
 	for i := 0; i <= limit; i++ {
-		c := s[i]
-		if c != firstLo && c != firstHi {
-			continue
-		}
-		match := true
-		for j := 1; j < n; j++ {
-			b := s[i+j]
-			if b >= 'A' && b <= 'Z' {
-				b += 'a' - 'A'
-			}
-			if b != lowerNeedle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
-}
-
-// lastIndexASCIIFold returns the last byte offset of lowerNeedle (lowercase
-// ASCII) inside s without allocating a lowercased copy of s.
-func lastIndexASCIIFold(s, lowerNeedle string) int {
-	n := len(lowerNeedle)
-	if n == 0 {
-		return len(s)
-	}
-	if n > len(s) {
-		return -1
-	}
-	firstLo := lowerNeedle[0]
-	firstHi := firstLo
-	if firstLo >= 'a' && firstLo <= 'z' {
-		firstHi = firstLo - ('a' - 'A')
-	}
-	for i := len(s) - n; i >= 0; i-- {
 		c := s[i]
 		if c != firstLo && c != firstHi {
 			continue
@@ -165,17 +128,12 @@ func cachedFlowJS(page store.ScenarioPage, opts scriptOptions) string {
 	if ok {
 		return js
 	}
-	var cfg struct {
-		DelaySeconds int    `json:"delay_seconds"`
-		Message      string `json:"message"`
+	pc := domainflow.ParsePageConfig(page.ConfigJSON)
+	delaySec := pc.DelaySeconds
+	if delaySec <= 0 && opts.AutoTimerSeconds > 0 {
+		delaySec = opts.AutoTimerSeconds
 	}
-	if page.ConfigJSON != "" && page.ConfigJSON != "{}" {
-		_ = json.Unmarshal([]byte(page.ConfigJSON), &cfg)
-	}
-	if cfg.DelaySeconds <= 0 && opts.AutoTimerSeconds > 0 {
-		cfg.DelaySeconds = opts.AutoTimerSeconds
-	}
-	js = buildFlowJS(page, cfg.DelaySeconds, cfg.Message, opts)
+	js = buildFlowJSWithConfig(page, pc, delaySec, pc.Message, opts)
 	flowScriptCacheMu.Lock()
 	if len(flowScriptCache) >= flowScriptCacheCap {
 		clear(flowScriptCache)
@@ -236,17 +194,12 @@ type scriptOptions struct {
 }
 
 func insertBeforeBodyEnd(doc, snippet string, caseInsensitive bool) string {
-	var idx int
 	if caseInsensitive {
-		idx = lastIndexASCIIFold(doc, "</body>")
-		if idx == -1 {
-			idx = lastIndexASCIIFold(doc, "</html>")
-		}
-	} else {
-		idx = strings.LastIndex(doc, "</body>")
-		if idx == -1 {
-			idx = strings.LastIndex(doc, "</html>")
-		}
+		return util.InsertBeforeHTMLBodyEnd(doc, snippet)
+	}
+	idx := strings.LastIndex(doc, "</body>")
+	if idx == -1 {
+		idx = strings.LastIndex(doc, "</html>")
 	}
 	if idx == -1 {
 		return doc + snippet
@@ -269,8 +222,7 @@ type runtimeTrackConfig struct {
 	PreserveToken bool                          `json:"pt"`
 }
 
-func buildRuntimeTrackConfig(page store.ScenarioPage) runtimeTrackConfig {
-	cfg := domainflow.ParsePageConfig(page.ConfigJSON)
+func buildRuntimeTrackConfig(cfg domainflow.PageConfig) runtimeTrackConfig {
 	out := runtimeTrackConfig{PreserveToken: true}
 	if cfg.Tracking == nil {
 		return out
@@ -305,6 +257,10 @@ type runtimeScriptConfig struct {
 }
 
 func buildFlowJS(page store.ScenarioPage, delaySeconds int, delayMessage string, opts scriptOptions) string {
+	return buildFlowJSWithConfig(page, domainflow.ParsePageConfig(page.ConfigJSON), delaySeconds, delayMessage, opts)
+}
+
+func buildFlowJSWithConfig(page store.ScenarioPage, pc domainflow.PageConfig, delaySeconds int, delayMessage string, opts scriptOptions) string {
 	behaviors := opts.Behaviors
 	if behaviors == nil {
 		behaviors = domaintracking.DefaultBehaviors()
@@ -314,7 +270,7 @@ func buildFlowJS(page store.ScenarioPage, delaySeconds int, delayMessage string,
 	if tokenParam == "" {
 		tokenParam = "t"
 	}
-	tc := buildRuntimeTrackConfig(page)
+	tc := buildRuntimeTrackConfig(pc)
 	rc := runtimeScriptConfig{
 		PageID:          page.ID,
 		FlowBase:        "/" + defaultStr(norm.FlowPrefix, "flow") + "/",
@@ -324,7 +280,7 @@ func buildFlowJS(page store.ScenarioPage, delaySeconds int, delayMessage string,
 		TokenParam:      tokenParam,
 		CookieSession:   opts.CookieSession,
 		SessionActive:   !opts.Anonymous,
-		RedactPasswords: opts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords,
+		RedactPasswords: opts.RedactPasswords || pc.RedactPasswords,
 		AnonNotice:      anonSubmitNotice,
 		BehaviorMask:    behaviorBitmask(behaviors),
 		Track:           &tc,

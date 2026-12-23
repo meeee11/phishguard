@@ -64,9 +64,7 @@ func (s *Store) EnsureDefaultTemplate(ctx context.Context, defaultCode string) e
 	if count, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM code_templates`); err != nil {
 		return wrapErr("count code templates", err)
 	} else if count > 0 {
-		return execOp(ctx, s.executor(ctx), "refresh stale default template",
-			`UPDATE code_templates SET code = ?, description = ?, updated_at = ? WHERE name = ? AND description = ? AND ((code LIKE ? AND code LIKE ? AND code NOT LIKE ?) OR (code LIKE '%{{PAYLOAD_ID}}%' AND code LIKE '%upload-screenshot%' AND code NOT LIKE '%X-Beacon-Payload-ID:%') OR (code LIKE '%{{STEP_INIT}}%' AND code LIKE '%{{PAYLOAD_ID}}%' AND code NOT LIKE '%{{TARGET_LABEL}}%') OR (code LIKE '%{{TARGET_LABEL}}%' AND code LIKE '%std::ostringstream%'))`,
-			defaultCode, defaultCodeTemplateDescription, doctime.Now(), defaultCodeTemplateName, defaultCodeTemplateDescription, `%{{HAS_PDF}}%`, `%{{PDF_MARKER}}%`, `%{{STEP_INIT}}%`)
+		return nil
 	}
 	_, err := s.CreateCodeTemplate(ctx, CodeTemplate{Name: defaultCodeTemplateName, Description: defaultCodeTemplateDescription, Code: defaultCode, ServerIP: "127.0.0.1", ServerPort: 443, WebPort: 8080})
 	return err

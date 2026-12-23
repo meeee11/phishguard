@@ -6,13 +6,14 @@ import { toast } from 'sonner';
 import { createCampaign } from '@/api/campaigns';
 import { ApiError, getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
-import { Button, Field, Input, Sheet, Switch, Textarea, useConfirm } from '@/design-system';
+import { Button, Field, Input, ModalClose, Sheet, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { splitTokenList } from '@/lib/format';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { CustomHeadersEditor } from '@/modules/smtp/CustomHeadersEditor';
 import { rowsToHeadersMap, type CustomHeaderRow } from '@/modules/smtp/customHeaders';
-import { confirmDiscard, useTargetSourceState, type SenderKind } from './campaignHelpers';
+import { useTargetSourceState, type SenderKind } from './campaignHelpers';
 import { ResourceComboField, SenderPickerBox } from './campaignUi';
 import { TargetSourceSection } from './TargetSourceSection';
 import { useCampaignResources } from './useCampaignResources';
@@ -23,7 +24,6 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
   const { t } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { confirm } = useConfirm();
   const fieldErrs = useFieldErrors<
     'name' | 'notes' | 'smtp_account_id' | 'smtp_pool_id' | 'email_template_id' | 'site_service_id' | 'custom_headers' | 'targets'
   >();
@@ -49,7 +49,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const addresses = ts.emails.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+      const addresses = splitTokenList(ts.emails);
       const customHeaders = rowsToHeadersMap(headerRows);
       return createCampaign({
         name: form.name.trim(), notes: form.notes.trim(), org_unit_id: form.orgUnitId || undefined,
@@ -86,8 +86,6 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
   const senderLabel = form.senderKind === 'account' ? res.smtpAccounts.find(a => a.id === form.smtpAccountId)?.name : res.pools.find(p => p.id === form.smtpPoolId)?.name;
   const customHeaderKeys = Object.keys(rowsToHeadersMap(headerRows)).filter(Boolean);
   const isDirty = Boolean(form.name.trim() || form.notes.trim() || form.orgUnitId || form.templateId || form.siteId || form.redactPasswords || headerRows.length > 0 || ts.isDirty);
-  const closeClean = () => { reset(); onOpenChange(false); };
-  const handleCancel = () => (isDirty && !createMutation.isPending ? confirmDiscard(confirm, t, closeClean) : closeClean());
 
   return (
     <Sheet
@@ -99,9 +97,11 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
       width="lg"
       footer={
         <div className="flex w-full items-center justify-between">
-          <Button variant="ghost" size="sm" onClick={() => (step === 0 ? handleCancel() : setStep((step - 1) as 0 | 1))}>
-            {t(step === 0 ? 'common.cancel' : 'common.prevStep')}
-          </Button>
+          {step === 0 ? (
+            <ModalClose asChild><Button variant="ghost" size="sm">{t('common.cancel')}</Button></ModalClose>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => setStep((step - 1) as 0 | 1)}>{t('common.prevStep')}</Button>
+          )}
           {step < 2 ? (
             <Button variant="primary" size="sm" disabled={step === 0 && !canProceed} onClick={() => setStep((step + 1) as 1 | 2)}>{t('common.nextStep')}</Button>
           ) : (

@@ -13,16 +13,17 @@ import type { Campaign, CampaignFunnel, PrecheckItem } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,
-  Checkbox, DateTimePicker, EmptyState, Field, Input, Modal, NumberInput, SearchInput, Skeleton, Switch, useConfirm,
+  Checkbox, DateTimePicker, EmptyState, Field, Input, LoadErrorAlert, Modal, NumberInput, SearchInput, Skeleton, Switch, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDateTime, formatPercent, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { generateUUID } from '@/lib/uuid';
-import { nextWaveKey, parseBatchSchedule, serializeBatchSchedule, useCampaignAction, validateBatchWaves, type BatchWaveRow } from './campaignHelpers';
-import { LoadErrorAlert } from './campaignUi';
+import { nextWaveKey, parseBatchSchedule, serializeBatchSchedule, validateBatchWaves, type BatchWaveRow } from './campaignHelpers';
 import { CampaignCanaryCard } from './CampaignCanaryCard';
 import { CampaignTestSendModal } from './CampaignTestSendModal';
 
@@ -136,13 +137,21 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
     },
   });
 
-  const sendMutation = useCampaignAction(() => sendCampaignEmails(campaign.id, generateUUID()), {
-    toastMsg: r => t('campaign.delivery.queuedToast', { count: r.queued }),
-    invalidate: [['campaigns', campaign.id], ['campaigns', campaign.id, 'jobs'], ['campaigns', campaign.id, 'logs'], queryKeys.campaigns.listAll, queryKeys.dashboard.all],
+  const deliveryInv = [
+    queryKeys.campaigns.detail(campaign.id), queryKeys.campaigns.sub(campaign.id, 'jobs'),
+    queryKeys.campaigns.sub(campaign.id, 'logs'), queryKeys.campaigns.listAll, queryKeys.dashboard.all,
+  ] as const;
+  const sendMutation = useAppMutation({
+    mutationFn: () => sendCampaignEmails(campaign.id, generateUUID()),
+    successToast: r => t('campaign.delivery.queuedToast', { count: r.queued }),
+    errorFallback: t('common.opFailed'),
+    invalidate: deliveryInv,
   });
-  const retryMutation = useCampaignAction(() => retryFailedTargets(campaign.id), {
-    toastMsg: r => t('campaign.delivery.retriedToast', { count: r.retried }),
-    invalidate: [['campaigns', campaign.id], ['campaigns', campaign.id, 'jobs'], ['campaigns', campaign.id, 'logs'], queryKeys.campaigns.listAll, queryKeys.dashboard.all],
+  const retryMutation = useAppMutation({
+    mutationFn: () => retryFailedTargets(campaign.id),
+    successToast: r => t('campaign.delivery.retriedToast', { count: r.retried }),
+    errorFallback: t('common.opFailed'),
+    invalidate: deliveryInv,
   });
 
   const precheck = precheckQuery.data;
@@ -154,18 +163,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
 
   useUnsavedChangesGuard({ dirty: !isTerminal && isConfigDirty, blockSearchChange: true, title: t('common.unsavedTitle'), description: t('common.unsavedDesc'), confirmLabel: t('common.discard') });
 
-  useEffect(() => {
-    if (isTerminal || !isConfigDirty || saveMutation.isPending) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveMutation.mutate();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isTerminal, isConfigDirty, saveMutation]);
+  useSaveShortcut(!isTerminal && isConfigDirty && !saveMutation.isPending, () => saveMutation.mutate(), { ignoreInDialog: true });
 
   const discardConfig = () => {
     setCfg(formFromCampaign(campaign));

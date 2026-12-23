@@ -1,25 +1,17 @@
 import { Copy } from 'lucide-react';
-import { getErrorMessage, type ApiRowError } from '@/api/client';
+import type { ApiRowError } from '@/api/client';
 import { Alert, Badge, Button, Combobox, Field, Segmented, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatDateTime } from '@/lib/format';
-import { copyWithToast, type SenderKind } from './campaignHelpers';
+import type { SenderKind } from './campaignHelpers';
 import { campaignStatusKey, campaignStatusTone } from './statusMeta';
-
-export function LoadErrorAlert({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const { t } = useT();
-  return (
-    <Alert tone="danger" title={t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={onRetry}>{t('common.retry')}</Button>}>
-      {getErrorMessage(error)}
-    </Alert>
-  );
-}
 
 export function CopyIconButton({ value, iconClass = 'h-3.5 w-3.5' }: { value: string; iconClass?: string }) {
   const { t } = useT();
   return (
-    <Button size="iconSm" variant="ghost" title={t('common.copy')} aria-label={t('common.copy')} onClick={() => copyWithToast(value, t)}>
+    <Button size="iconSm" variant="ghost" title={t('common.copy')} aria-label={t('common.copy')} onClick={() => void copyWithToast(value, t('common.copied'), t('common.copyFailed'))}>
       <Copy className={iconClass} />
     </Button>
   );

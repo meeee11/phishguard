@@ -10,9 +10,10 @@ import { Badge, Button, PageContainer, PageHeader, StatCard, useConfirm } from '
 import { useT } from '@/i18n';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { runDownload, useBeaconMutation, type VictimActivityFilter, type VictimSort, type VictimView } from './beaconUtils';
+import { runDownload, type VictimActivityFilter, type VictimSort, type VictimView } from './beaconUtils';
 import { SkeletonList } from './BeaconShared';
 import { ListenersSection } from './ListenersSection';
 import { VictimsSection } from './VictimsSection';
@@ -119,7 +120,12 @@ export function BeaconPage() {
   const connected = useLiveInvalidation({ topics: ['beacon'], refresh: refreshLive, enabled: !pollPaused, pollIntervalMs: 5_000, pollEnabled: anyRunning && !pollPaused });
   const listenerNameById = useMemo(() => Object.fromEntries(listenerOptions.map(l => [l.id, l.name])), [listenerOptions]);
 
-  const deleteVictimMutation = useBeaconMutation((id: string) => deleteVictim(id), { successMsg: t('beacon.hostsDeleteSuccess'), errorMsg: t('beacon.hostsDeleteFailed') });
+  const deleteVictimMutation = useAppMutation({
+    mutationFn: (id: string) => deleteVictim(id),
+    successToast: t('beacon.hostsDeleteSuccess'),
+    errorFallback: t('beacon.hostsDeleteFailed'),
+    invalidate: [queryKeys.beacon.all],
+  });
   const handleDeleteVictim = async (v: VictimResponse) => {
     if (!(await confirm({ title: t('beacon.hostsDeleteTitle'), description: t('beacon.hostsDeleteConfirm', { hostname: v.hostname || '—' }), danger: true, confirmLabel: t('common.delete') }))) return;
     try { await deleteVictimMutation.mutateAsync(v.id); if (detail?.id === v.id) setDetail(null); } catch { /* handled by mutation */ }

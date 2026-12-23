@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Square, Undo2, Wand2, Wrench,
 } from 'lucide-react';
@@ -8,11 +7,10 @@ import { getErrorMessage } from '@/api/client';
 import {
   generateScenarioPageAiStream, type ScenarioAISiblingPage, type ScenarioAiStylePreset, type ScenarioPageAiMode,
 } from '@/api/content';
-import { listLlmConfigs } from '@/api/system';
-import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Input, Segmented, Select } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
 import { AiStylePresetPicker } from './AiStylePresetPicker';
 import {
   analyzePageQuality, applyQuickFixErrorSlot, applyQuickFixViewport, stripHtmlCodeFence,
@@ -109,11 +107,7 @@ export function ScenarioPageAiBar({
 
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
-  const llmConfigsQuery = useQuery({
-    queryKey: queryKeys.llmConfigs.picker('page-ai'),
-    queryFn: () => listLlmConfigs(1, 50),
-    enabled: aiOpen,
-  });
+  const { options: llmConfigOptions } = useLlmConfigOptions(aiOpen);
 
   const debouncedQualityHtml = useDebouncedValue(htmlContent, 250);
   const quality = useMemo(
@@ -358,7 +352,7 @@ export function ScenarioPageAiBar({
                 );
               })}
             </div>
-            {(llmConfigsQuery.data?.data ?? []).length > 0 && (
+            {llmConfigOptions.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 <Select
                   size="sm"
@@ -367,7 +361,7 @@ export function ScenarioPageAiBar({
                   allowEmpty
                   emptyLabel={t('llm.overrideConfigDefault')}
                   className="w-44 bg-surface"
-                  options={(llmConfigsQuery.data?.data ?? []).map(cfg => ({ value: cfg.id, label: `${cfg.name} (${cfg.model})` }))}
+                  options={llmConfigOptions}
                 />
                 <Input
                   value={model}

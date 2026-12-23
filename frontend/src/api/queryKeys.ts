@@ -78,7 +78,6 @@ export const queryKeys = {
     all: ['attachments'] as const,
     list: (...args: unknown[]) => ['attachments', ...args] as const,
     picker: ['attachments', 'picker'] as const,
-    allOptions: ['attachments', 'all-options'] as const,
   },
   kits: {
     all: ['kits'] as const,
@@ -89,9 +88,6 @@ export const queryKeys = {
   orgUnits: {
     all: ['org-units'] as const,
     picker: ['org-units', 'all'] as const,
-    allForEdit: ['org-units', 'all-for-edit'] as const,
-    rosterImport: ['org-units', 'roster-import'] as const,
-    poolRoutes: ['org-units', 'pool-routes'] as const,
     detail: (id: string | undefined) => ['org-units', id] as const,
     memberships: (id: string | undefined, ...args: unknown[]) => ['org-units', id, 'memberships', ...args] as const,
     withStats: (asOfMs?: number) => ['org-units', 'with-stats', asOfMs ?? ''] as const,
@@ -108,6 +104,7 @@ export const queryKeys = {
     detail: (id: string | undefined) => ['people', id, 'detail'] as const,
     risk: (id: string | undefined) => ['people', id, 'risk'] as const,
     rosters: (id: string | undefined) => ['people', id, 'rosters'] as const,
+    membershipsAll: (id: string | undefined) => ['people', id, 'memberships'] as const,
     memberships: (id: string | undefined) => ['people', id, 'memberships', 'with-ended'] as const,
     submissions: (id: string | undefined, page: number) => ['people', id, 'submissions', page] as const,
   },
@@ -115,11 +112,11 @@ export const queryKeys = {
     all: ['rosters'] as const,
     list: (...args: unknown[]) => ['rosters', ...args] as const,
     picker: ['rosters', 'picker'] as const,
-    batchPicker: ['rosters', 'batch-picker'] as const,
-    csvPicker: ['rosters', 'csv-picker'] as const,
     detail: (id: string | undefined) => ['rosters', id] as const,
   },
   rosterVersions: {
+    all: (vid: string | undefined) => ['roster-versions', vid] as const,
+    detail: (vid: string | undefined) => ['roster-versions', vid, 'detail'] as const,
     members: (vid: string | undefined, ...args: unknown[]) => ['roster-versions', vid, 'members', ...args] as const,
     usage: (vid: string | undefined) => ['roster-versions', vid, 'usage'] as const,
     diff: (from: string | undefined, to: string | undefined) => ['roster-versions', 'diff', from, to] as const,
@@ -129,7 +126,6 @@ export const queryKeys = {
     stats: ['smtp', 'stats'] as const,
     accountsAll: ['smtp', 'accounts'] as const,
     accounts: (...args: unknown[]) => ['smtp', 'accounts', ...args] as const,
-    accountsAllPicker: ['smtp', 'accounts', 'all'] as const,
     accountsPicker: ['smtp', 'accounts', 'picker'] as const,
     account: (id: string | undefined) => ['smtp', 'account', id] as const,
     pools: ['smtp', 'pools'] as const,
@@ -155,6 +151,7 @@ export const queryKeys = {
     codeTemplate: (id: string | undefined) => ['exetools', 'code-template', id] as const,
     codeTemplateOptions: (scope?: string) =>
       (scope ? ['exetools', 'code-template-options', scope] : ['exetools', 'code-template-options']) as readonly unknown[],
+    profilesAll: ['exetools', 'profiles'] as const,
     profiles: (...args: unknown[]) => ['exetools', 'profiles', ...args] as const,
     profileOptions: ['exetools', 'profile-options'] as const,
     buildAuditsAll: ['exetools', 'build-audits'] as const,
@@ -164,7 +161,6 @@ export const queryKeys = {
   },
   auditLogs: {
     all: ['audit-logs'] as const,
-    listAll: ['audit-logs', 'list'] as const,
     list: (...args: unknown[]) => ['audit-logs', 'list', ...args] as const,
     facets: (filter: unknown) => ['audit-logs', 'facets', filter] as const,
   },
@@ -187,7 +183,6 @@ export const queryKeys = {
     metricsText: ['ops', 'metrics-text'] as const,
   },
   settings: {
-    all: ['settings'] as const,
     retention: ['settings', 'retention'] as const,
     accessGuard: ['settings', 'access-guard'] as const,
     uaFilters: ['settings', 'ua-filters'] as const,
@@ -208,10 +203,9 @@ export const queryKeys = {
   },
   llmConfigs: {
     all: ['llm-configs'] as const,
-    picker: (scope = 'picker') => ['llm-configs', scope] as const,
+    picker: ['llm-configs', 'picker'] as const,
   },
   mcp: {
-    all: ['mcp'] as const,
     groups: ['mcp', 'groups'] as const,
     stats: ['mcp', 'stats'] as const,
     tokens: ['mcp', 'tokens'] as const,

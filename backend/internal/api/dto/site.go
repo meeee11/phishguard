@@ -209,5 +209,4 @@ type SiteProbeURLResponse struct {
 }
 
 type SiteSimulateRequest = domainsite.SimulateRequest
-type SiteSimulateResponse = domainsite.SimulateResult
 type VhostPortsConfig = domainsite.VhostPortsConfig

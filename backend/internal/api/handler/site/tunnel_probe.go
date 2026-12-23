@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -218,18 +217,7 @@ func (h *Handler) TunnelInstallBinary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) allowPrivateTargets(ctx context.Context) bool {
-	if h.store == nil {
-		return true
-	}
-	if raw, ok, err := h.store.GetSystemSetting(ctx, "connectivity"); err == nil && ok {
-		var stored struct {
-			AllowPrivateTargets *bool `json:"allow_private_targets"`
-		}
-		if json.Unmarshal([]byte(raw), &stored) == nil && stored.AllowPrivateTargets != nil {
-			return *stored.AllowPrivateTargets
-		}
-	}
-	return true
+	return shared.ReadBoolSetting(ctx, h.store, "connectivity", "allow_private_targets", true)
 }
 
 func effectiveSiteProbeBase(ss store.SiteService) string {

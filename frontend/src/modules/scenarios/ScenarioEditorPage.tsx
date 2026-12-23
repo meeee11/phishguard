@@ -5,13 +5,14 @@ import { Background, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, us
 import '@xyflow/react/dist/style.css';
 import { CheckCircle2, Download, Eye, Layers, LayoutGrid, MoreHorizontal, Play, Plus, Rocket, Settings2, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
-import { getErrorMessage, triggerBlobDownload } from '@/api/client';
+import { getErrorMessage } from '@/api/client';
 import { exportScenario, getScenario, previewScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult, type ScenarioWithPages } from '@/api/content';
 import type { ScenarioPage, ScenarioTransition } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { ActionMenu, Alert, Badge, Button, EmptyState, PageContainer, PageHeader, QueryBoundary } from '@/design-system';
 import { useT } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
+import { downloadJsonFile } from '@/lib/jsonFile';
 import { useEditorHistory } from '@/lib/useEditorHistory';
 import { PageFlowNodeCard, type ScenarioFlowNode } from './PageFlowNodeCard';
 import { ScenarioFlowEdge, type ScenarioFlowEdgeType } from './ScenarioFlowEdge';
@@ -197,7 +198,7 @@ export function ScenarioEditorPage() {
                       { label: t('scenarios.settings'), icon: <Settings2 className="h-3.5 w-3.5" />, onSelect: () => setModals(s => ({ ...s, settings: true })) },
                       {
                         label: t('common.export'), icon: <Download className="h-3.5 w-3.5" />,
-                        onSelect: () => void exportScenario(id).then(data => { triggerBlobDownload(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `scenario-${sc.name || id}.json`); toast.success(t('scenarios.exportedToast')); }).catch(err => toast.error(getErrorMessage(err))),
+                        onSelect: () => void exportScenario(id).then(data => { downloadJsonFile(data, `scenario-${sc.name || id}.json`); toast.success(t('scenarios.exportedToast')); }).catch(err => toast.error(getErrorMessage(err))),
                       },
                     ]}
                   />

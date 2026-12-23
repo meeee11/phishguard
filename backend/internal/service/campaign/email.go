@@ -186,14 +186,10 @@ func (s *Service) newSendScope(ctx context.Context, campaign store.Campaign) *se
 	if campaign.SiteServiceID != "" {
 		_ = s.trackingTargetForSend(ctx, campaign.SiteServiceID, scope)
 	}
-	if campaign.SMTPPoolID != "" {
-		if sp, serr := s.cachedSenderPool(ctx, campaign, scope); serr == nil && sp != nil {
-			for _, m := range sp.pool.Members {
-				_, _ = s.getAccountCache(ctx, m.SMTPAccountID, campaign.CustomHeaders, scope, false)
-			}
+	if sp, serr := s.cachedSenderPool(ctx, campaign, scope); serr == nil && sp != nil {
+		for _, m := range sp.pool.Members {
+			_, _ = s.getAccountCache(ctx, m.SMTPAccountID, campaign.CustomHeaders, scope, false)
 		}
-	} else if campaign.SMTPAccountID != "" {
-		_, _ = s.getAccountCache(ctx, campaign.SMTPAccountID, campaign.CustomHeaders, scope, false)
 	}
 	return scope
 }
@@ -505,10 +501,8 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 	if fresh.Status != string(domaincampaign.TargetActive) {
 		return result, ErrTargetRemoved
 	}
-	if bs, hasBounces := s.store.(bounceStoreCap); hasBounces {
-		if bounced, reason, berr := bs.IsEmailBounced(ctx, target.Email); berr == nil && bounced {
-			return result, &mailer.RecipientError{Err: fmt.Errorf("已抑制退信地址 (%s)", reason)}
-		}
+	if bounced, reason, berr := s.store.IsEmailBounced(ctx, target.Email); berr == nil && bounced {
+		return result, &mailer.RecipientError{Err: fmt.Errorf("已抑制退信地址 (%s)", reason)}
 	}
 
 	mat, err := s.loadSendMaterial(ctx, campaign, target, scope)
@@ -522,10 +516,6 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 		now := util.Now()
 		capToCheck := mat.effectiveCap
 		hourlyCapToCheck := mat.effectiveHourlyCap
-		if campaign.SMTPPoolID == "" {
-			capToCheck = mat.account.EffectiveDailyCap(now)
-			hourlyCapToCheck = mat.account.HourlyCap
-		}
 		if !s.senderHealth.Reserve(domainsmtp.PoolMember{SMTPAccountID: mat.account.ID, DailyCap: capToCheck, HourlyCap: hourlyCapToCheck}, now) {
 			if campaign.SMTPPoolID == "" && (capToCheck > 0 || hourlyCapToCheck > 0) {
 				return result, fmt.Errorf("%w: SMTP 账号 %s 已达发送上限或已熔断", ErrNoHealthySender, mat.account.Name)
@@ -591,38 +581,35 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 
 func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope) (*sendMaterial, error) {
 	mat := &sendMaterial{}
-	accountID := campaign.SMTPAccountID
-	if campaign.SMTPPoolID != "" {
-		var pick senderPick
-		excludeID := ""
-		if scope != nil {
-			scope.mu.Lock()
-			if pick = scope.senderByTarget[target.ID]; pick.id != "" {
-				delete(scope.senderByTarget, target.ID)
-			} else {
-				excludeID = scope.retryExcludeByTarget[target.ID]
-				delete(scope.retryExcludeByTarget, target.ID)
-			}
-			scope.mu.Unlock()
+	var pick senderPick
+	excludeID := ""
+	if scope != nil {
+		scope.mu.Lock()
+		if pick = scope.senderByTarget[target.ID]; pick.id != "" {
+			delete(scope.senderByTarget, target.ID)
+		} else {
+			excludeID = scope.retryExcludeByTarget[target.ID]
+			delete(scope.retryExcludeByTarget, target.ID)
 		}
-		if pick.id == "" {
+		scope.mu.Unlock()
+	}
+	accountID := pick.id
+	mat.senderReason = pick.reason
+	if accountID == "" {
+		if campaign.SMTPPoolID != "" {
 			id, reason, err := s.resolveSenderForTargetExcluding(ctx, campaign, target, scope, excludeID)
 			if err != nil {
 				return nil, err
 			}
-			pick = senderPick{id, reason}
-			if scope != nil {
-				scope.mu.Lock()
-				delete(scope.senderByTarget, target.ID)
-				scope.mu.Unlock()
-			}
+			accountID, mat.senderReason = id, reason
+		} else {
+			accountID = campaign.SMTPAccountID
 		}
-		accountID, mat.senderReason = pick.id, pick.reason
-		if sp, serr := s.cachedSenderPool(ctx, campaign, scope); serr == nil && sp != nil {
-			if m, ok := sp.memberByID(accountID); ok {
-				mat.effectiveCap = m.DailyCap
-				mat.effectiveHourlyCap = m.HourlyCap
-			}
+	}
+	if sp, serr := s.cachedSenderPool(ctx, campaign, scope); serr == nil && sp != nil {
+		if m, ok := sp.memberByID(accountID); ok {
+			mat.effectiveCap = m.DailyCap
+			mat.effectiveHourlyCap = m.HourlyCap
 		}
 	}
 	var err error
@@ -672,14 +659,13 @@ func (s *Service) personalizeEmail(ctx context.Context, campaign store.Campaign,
 	return p, nil
 }
 
-type bounceStoreCap interface {
-	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
-	RecordEmailBounce(ctx context.Context, b store.EmailBounce) (store.EmailBounce, error)
+func isPolicyRejection(lower string) bool {
+	return strings.Contains(lower, "5.7.") || strings.Contains(lower, "policy") || strings.Contains(lower, "spf") || strings.Contains(lower, "dmarc")
 }
 
 func isPermanentBounceMessage(msg string) bool {
 	s := strings.ToLower(strings.TrimSpace(msg))
-	if s == "" || strings.Contains(s, "5.7.") || strings.Contains(s, "policy") || strings.Contains(s, "spf") || strings.Contains(s, "dmarc") {
+	if s == "" || isPolicyRejection(s) {
 		return false
 	}
 	for _, tok := range []string{"5.1.1", "5.1.2", "5.1.3", "5.1.10", "user unknown", "unknown user", "no such user", "user not found", "mailbox unavailable", "no mailbox", "does not exist", "invalid recipient", "recipient address rejected", "account disabled"} {
@@ -696,8 +682,7 @@ func isPermanentBounceRecipientErr(rcptErr *mailer.RecipientError) bool {
 	}
 	serverMsg := strings.TrimSpace(rcptErr.ServerMsg)
 	if serverMsg != "" {
-		s := strings.ToLower(serverMsg)
-		if strings.Contains(s, "5.7.") || strings.Contains(s, "policy") || strings.Contains(s, "spf") || strings.Contains(s, "dmarc") {
+		if isPolicyRejection(strings.ToLower(serverMsg)) {
 			return false
 		}
 		if rcptErr.Code == 551 || rcptErr.Code == 553 {
@@ -720,11 +705,9 @@ func (s *Service) deliverEmail(ctx context.Context, campaign store.Campaign, tar
 		Attachments: attachments, InlineImages: p.inlineImages, Headers: mat.mergedHeaders, DKIM: mat.dkim,
 	}, scope)
 	if sendErr != nil {
-		if bs, hasBounces := s.store.(bounceStoreCap); hasBounces {
-			var rcptErr *mailer.RecipientError
-			if errors.As(sendErr, &rcptErr) && isPermanentBounceRecipientErr(rcptErr) {
-				_, _ = bs.RecordEmailBounce(ctx, store.EmailBounce{Email: target.Email, Reason: rcptErr.Error(), SMTPAccountID: mat.account.ID, CampaignID: campaign.ID})
-			}
+		var rcptErr *mailer.RecipientError
+		if errors.As(sendErr, &rcptErr) && isPermanentBounceRecipientErr(rcptErr) {
+			_, _ = s.store.RecordEmailBounce(ctx, store.EmailBounce{Email: target.Email, Reason: rcptErr.Error(), SMTPAccountID: mat.account.ID, CampaignID: campaign.ID})
 		}
 	}
 	return sendErr
@@ -764,23 +747,9 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 		}
 	}
 
-	accountID := strings.TrimSpace(campaign.SMTPAccountID)
-	if strings.TrimSpace(campaign.SMTPPoolID) != "" {
-		sp, err := s.loadSenderPool(ctx, campaign)
-		if err != nil {
-			return res, err
-		}
-		if sp == nil || len(sp.pool.Members) == 0 {
-			return res, ErrPreviewSenderMissing
-		}
-		if picked, rerr := sp.resolve("", time.Now()); rerr == nil {
-			accountID = picked.Account.ID
-		} else {
-			accountID = sp.pool.Members[0].SMTPAccountID
-		}
-	}
-	if accountID == "" {
-		return res, ErrPreviewSenderMissing
+	accountID, err := s.resolvePreviewSenderAccount(ctx, campaign, nil)
+	if err != nil {
+		return res, err
 	}
 	ac, err := s.getAccountCache(ctx, accountID, campaign.CustomHeaders, nil, true)
 	if err != nil {

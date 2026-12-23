@@ -2,7 +2,6 @@ package dto
 
 import (
 	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
 	domaindashboard "fishtool/internal/domain/dashboard"
 	domainflow "fishtool/internal/domain/flow"
 	domainkit "fishtool/internal/domain/kit"
@@ -346,8 +345,7 @@ type (
 		Stats *store.OrgStats   `json:"stats,omitempty"`
 	}
 	BatchIDsRequest struct {
-		IDs       []string `json:"ids"`
-		PersonIDs []string `json:"person_ids,omitempty"`
+		IDs []string `json:"ids"`
 	}
 	BatchActionRequest struct {
 		Action string   `json:"action"`
@@ -383,15 +381,6 @@ type (
 		Days   int                   `json:"days"`
 		Series []store.EventDayCount `json:"series"`
 	}
-	FeishuSettingsResponse struct {
-		URL       string `json:"url"`
-		SecretSet bool   `json:"secret_set"`
-	}
-	UpdateFeishuSettingsRequest struct {
-		URL         string `json:"url"`
-		Secret      string `json:"secret"`
-		ClearSecret bool   `json:"clear_secret,omitempty"`
-	}
 	WebhookChannelView struct {
 		Enabled   bool   `json:"enabled"`
 		URL       string `json:"url"`
@@ -422,10 +411,9 @@ type (
 		ClearSecret bool    `json:"clear_secret,omitempty" mcp:"optional;desc=Probe without signing secret even if one is stored"`
 	}
 	RetentionPolicy struct {
-		AutoCleanup      bool `json:"auto_cleanup" mcp:"optional;desc=Enable scheduled background cleanup and event archival (default false; manual cleanup remains available)"`
+		AutoCleanup      bool `json:"auto_cleanup" mcp:"optional;desc=Enable scheduled background cleanup (default false; manual cleanup remains available)"`
 		AuditLogDays     int  `json:"audit_log_days" mcp:"desc=Retention days for audit logs (7-3650)"`
 		VisitLogDays     int  `json:"visit_log_days" mcp:"desc=Retention days for site visit logs (7-3650)"`
-		EventArchiveDays int  `json:"event_archive_days" mcp:"desc=Retention days before event archival (7-3650)"`
 		NotificationDays int  `json:"notification_days" mcp:"desc=Retention days for in-app notifications (1-365)"`
 	}
 	RetentionRunResult struct {
@@ -433,7 +421,6 @@ type (
 		NotificationsDeleted int64 `json:"notifications_deleted"`
 		AuditLogsDeleted     int64 `json:"audit_logs_deleted"`
 		VisitLogsDeleted     int64 `json:"visit_logs_deleted"`
-		EventsArchived       int64 `json:"events_archived"`
 	}
 	DBVacuumResponse struct {
 		AllocatedBytesBefore int64 `json:"allocated_bytes_before"`
@@ -519,15 +506,22 @@ type (
 		Email         *domainkit.EmailSnapshot    `json:"email,omitempty"`
 		Scenario      *domainkit.ScenarioSnapshot `json:"scenario,omitempty"`
 	}
-	WarRoomCampaignMeta     = domaincampaign.WarRoomCampaignMeta
-	WarRoomMetrics          = domaincampaign.WarRoomMetrics
-	WarRoomTimelinePoint    = domaincampaign.WarRoomTimelinePoint
-	WarRoomDepartmentRow    = domaincampaign.WarRoomDepartmentRow
-	WarRoomGeoRegion        = domaincampaign.WarRoomGeoRegion
-	WarRoomDeviceStat       = domaincampaign.WarRoomDeviceStat
-	WarRoomWaveJob          = domaincampaign.WarRoomWaveJob
-	WarRoomWaves            = domaincampaign.WarRoomWaves
-	WarRoomShield           = domaincampaign.WarRoomShield
-	WarRoomFeedItem         = domaincampaign.WarRoomFeedItem
-	CampaignWarRoomResponse = domaincampaign.CampaignWarRoomResponse
 )
+
+func DefaultRetentionPolicy() RetentionPolicy {
+	return RetentionPolicy{AutoCleanup: false, AuditLogDays: 365, VisitLogDays: 180, NotificationDays: 30}
+}
+
+func (p RetentionPolicy) WithDefaults() RetentionPolicy {
+	def := DefaultRetentionPolicy()
+	for _, kv := range [3][2]*int{
+		{&p.AuditLogDays, &def.AuditLogDays},
+		{&p.VisitLogDays, &def.VisitLogDays},
+		{&p.NotificationDays, &def.NotificationDays},
+	} {
+		if *kv[0] <= 0 {
+			*kv[0] = *kv[1]
+		}
+	}
+	return p
+}

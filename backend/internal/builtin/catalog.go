@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -70,19 +71,26 @@ type loadedScenario struct {
 	pagesZH, pagesEN map[string]string
 }
 
+type rawBlueprintMeta struct {
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Order    int    `json:"order"`
+}
+
 type loadedKit struct {
-	ID          string        `json:"id"`
-	Order       int           `json:"order"`
-	Name        localizedText `json:"name"`
-	Description localizedText `json:"description"`
-	Category    string        `json:"category"`
-	Channel     string        `json:"channel"`
-	Difficulty  string        `json:"difficulty"`
-	AccentColor string        `json:"accent_color"`
-	Tags        []string      `json:"tags"`
-	Highlights  []string      `json:"highlights"`
-	HasEmail    bool          `json:"has_email"`
-	HasScenario bool          `json:"has_scenario"`
+	ID          string            `json:"id"`
+	Order       int               `json:"order"`
+	Name        localizedText     `json:"name"`
+	Description localizedText     `json:"description"`
+	Category    string            `json:"category"`
+	Channel     string            `json:"channel"`
+	Difficulty  string            `json:"difficulty"`
+	AccentColor string            `json:"accent_color"`
+	Tags        []string          `json:"tags"`
+	Highlights  []string          `json:"highlights"`
+	HasEmail    bool              `json:"has_email"`
+	HasScenario bool              `json:"has_scenario"`
+	Blueprint   *rawBlueprintMeta `json:"blueprint,omitempty"`
 	email       *loadedEmail
 	scenario    *loadedScenario
 }
@@ -101,10 +109,12 @@ type loadedPagePreset struct {
 }
 
 type catalogState struct {
-	kits     []loadedKit
-	kitsByID map[string]loadedKit
-	presets  []loadedPagePreset
-	err      error
+	kits           []loadedKit
+	kitsByID       map[string]loadedKit
+	blueprints     []loadedKit
+	blueprintsByID map[string]loadedKit
+	presets        []loadedPagePreset
+	err            error
 }
 
 var (
@@ -154,7 +164,10 @@ func orderLess(aOrd int, aID string, bOrd int, bID string) bool {
 }
 
 func buildCatalog() (catalogState, error) {
-	st := catalogState{kitsByID: make(map[string]loadedKit)}
+	st := catalogState{
+		kitsByID:       make(map[string]loadedKit),
+		blueprintsByID: make(map[string]loadedKit),
+	}
 	kitEntries, err := fs.ReadDir(embeddedData, "data/kits")
 	if err != nil {
 		return st, fmt.Errorf("read embedded kits dir: %w", err)
@@ -201,9 +214,16 @@ func buildCatalog() (catalogState, error) {
 		}
 		st.kits = append(st.kits, lk)
 		st.kitsByID[lk.ID] = lk
+		if lk.Blueprint != nil && strings.TrimSpace(lk.Blueprint.ID) != "" && lk.scenario != nil {
+			st.blueprints = append(st.blueprints, lk)
+			st.blueprintsByID[lk.Blueprint.ID] = lk
+		}
 	}
 	sort.Slice(st.kits, func(i, j int) bool {
 		return orderLess(st.kits[i].Order, st.kits[i].ID, st.kits[j].Order, st.kits[j].ID)
+	})
+	sort.Slice(st.blueprints, func(i, j int) bool {
+		return orderLess(st.blueprints[i].Blueprint.Order, st.blueprints[i].Blueprint.ID, st.blueprints[j].Blueprint.Order, st.blueprints[j].Blueprint.ID)
 	})
 	presetEntries, err := fs.ReadDir(embeddedData, "data/page_presets")
 	if err != nil {
@@ -281,7 +301,7 @@ func (lk loadedKit) materialize(locale string, resolveAccent bool) domainkit.Dri
 			}
 			pages[i] = domainkit.ScenarioPageSnapshot{
 				Path: pg.Path, Title: pg.Title.pick(isEN), PageType: pg.PageType,
-				HTMLContent: maybeAccent(pickStr(isEN, ls.pagesZH[pg.HTMLBase], ls.pagesEN[pg.HTMLBase]), accent, resolveAccent),
+				HTMLContent: domainflow.EnsureViewportMeta(maybeAccent(pickStr(isEN, ls.pagesZH[pg.HTMLBase], ls.pagesEN[pg.HTMLBase]), accent, resolveAccent)),
 				ConfigJSON:  pg.ConfigJSON, TrackBehaviors: pg.TrackBehaviors, RequireToken: reqTokPtr, SortOrder: pg.SortOrder, Transitions: trans,
 			}
 		}
@@ -323,6 +343,44 @@ func IsBuiltinID(id string) bool {
 	st := loadCatalog()
 	_, ok := st.kitsByID[id]
 	return st.err == nil && ok
+}
+
+func (lk loadedKit) blueprintSummary() domainflow.ScenarioBlueprintSummary {
+	pageCount := 0
+	if lk.scenario != nil {
+		pageCount = len(lk.scenario.Pages)
+	}
+	return domainflow.ScenarioBlueprintSummary{
+		ID:          lk.Blueprint.ID,
+		Name:        lk.Name.ZH,
+		NameEN:      lk.Name.EN,
+		Description: lk.Description.ZH,
+		DescEN:      lk.Description.EN,
+		Category:    cmp.Or(lk.Blueprint.Category, lk.Category),
+		PageCount:   pageCount,
+		Highlights:  append([]string{}, lk.Highlights...),
+	}
+}
+
+func ListScenarioBlueprints() []domainflow.ScenarioBlueprintSummary {
+	st := loadCatalog()
+	if st.err != nil {
+		return nil
+	}
+	out := make([]domainflow.ScenarioBlueprintSummary, len(st.blueprints))
+	for i, lk := range st.blueprints {
+		out[i] = lk.blueprintSummary()
+	}
+	return out
+}
+
+func GetScenarioBlueprint(id, locale string) (domainkit.DrillKit, domainflow.ScenarioBlueprintSummary, bool) {
+	if st := loadCatalog(); st.err == nil {
+		if lk, ok := st.blueprintsByID[id]; ok {
+			return lk.materialize(locale, true), lk.blueprintSummary(), true
+		}
+	}
+	return domainkit.DrillKit{}, domainflow.ScenarioBlueprintSummary{}, false
 }
 
 func ListPagePresets(locale string) []domainkit.PagePreset {

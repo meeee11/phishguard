@@ -68,7 +68,7 @@ func TestVictimRoutePrefixesAndMux(t *testing.T) {
 	if got := matched("/custom-page/abc"); got != "/" {
 		t.Fatalf("custom path matched %q, want /", got)
 	}
-	for _, pref := range VictimRoutePrefixes {
+	for _, pref := range domainsite.DefaultVictimRoutePrefixes {
 		if pat1, pat2 := matched("/"+pref), matched("/"+pref+"/probe"); (pat1 == "" || pat1 == "/") && (pat2 == "" || pat2 == "/") {
 			t.Errorf("reserved prefix %q not matched on mux", pref)
 		}

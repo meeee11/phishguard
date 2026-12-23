@@ -96,13 +96,6 @@ func listPage[T any](ctx context.Context, exec sqlExecutor, countSQL, dataSQL st
 	return out, total, nil
 }
 
-func pageSizeClamp(pageSize int) int {
-	if pageSize <= 0 {
-		return 0
-	}
-	return min(pageSize, 8192)
-}
-
 func getOne[T any](ctx context.Context, exec sqlExecutor, query string, args []any, scan func(rowScanner) (T, error)) (T, error) {
 	var zero T
 	item, err := scan(exec.QueryRowContext(ctx, query, args...))
