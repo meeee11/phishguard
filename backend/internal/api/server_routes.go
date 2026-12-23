@@ -188,10 +188,7 @@ func (s *Server) buildRouter() http.Handler {
 }
 
 func (s *Server) serveFrontend(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	dev := s.dev
-	s.mu.RUnlock()
-	if dev {
+	if s.dev.Load() {
 		http.NotFound(w, r)
 		return
 	}

@@ -64,7 +64,6 @@ func memoGet[K comparable, V any](cache map[K]V, k K, compute func(K) V) V {
 
 type warRoomRepository interface {
 	ReportStore
-	ListTargetIdentities(ctx context.Context, campaignID string) (map[string]store.TargetIdentity, error)
 	ListCampaignSendJobs(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignSendJob, int, error)
 	GetCampaignSendJobSummary(ctx context.Context, campaignID string) (store.CampaignSendJobSummary, error)
 	GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (store.WarRoomSQLAggregates, error)
@@ -94,19 +93,15 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	var (
 		orgStats   []store.OrgUnitStat
 		feedEvents []store.CampaignEvent
-		identities map[string]store.TargetIdentity
 		jobsRes    jobsSnap
 		jobSummary store.CampaignSendJobSummary
 		sqlAgg     store.WarRoomSQLAggregates
-		dayCounts  []store.StageDayCount
 		dropCounts map[string]int
 		extents    map[string]store.EventExtent
 		wg         sync.WaitGroup
 	)
 	sem := make(chan struct{}, 4)
 	runWarRoomQuery(&wg, sem, cid, "GetCampaignOrgUnitStats", &orgStats, nil, func() ([]store.OrgUnitStat, error) { return repo.GetCampaignOrgUnitStats(ctx, cid) })
-	runWarRoomQuery(&wg, sem, cid, "ListTargetIdentities", &identities, map[string]store.TargetIdentity{}, func() (map[string]store.TargetIdentity, error) { return repo.ListTargetIdentities(ctx, cid) })
-	runWarRoomQuery(&wg, sem, cid, "CampaignFirstTouchByDay", &dayCounts, nil, func() ([]store.StageDayCount, error) { return repo.CampaignFirstTouchByDay(ctx, cid) })
 	runWarRoomQuery(&wg, sem, cid, "CountDropEventsByKind", &dropCounts, map[string]int{}, func() (map[string]int, error) { return repo.CountDropEventsByKind(ctx, cid) })
 	runWarRoomQuery(&wg, sem, cid, "CampaignEventExtents", &extents, map[string]store.EventExtent{}, func() (map[string]store.EventExtent, error) { return repo.CampaignEventExtents(ctx, cid) })
 	runWarRoomQuery(&wg, sem, cid, "GetCampaignSendJobSummary", &jobSummary, store.CampaignSendJobSummary{}, func() (store.CampaignSendJobSummary, error) {
@@ -126,6 +121,26 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	wg.Wait()
 	if funnelErr != nil {
 		return domaincampaign.CampaignWarRoomResponse{}, apperr.NewInternal("war room funnel", funnelErr)
+	}
+	// Load ONLY the <=50 distinct targets referenced by liveFeed instead of all <=20,000 campaign targets.
+	identities := make(map[string]store.TargetIdentity, len(feedEvents))
+	if len(feedEvents) > 0 {
+		seen := make(map[string]struct{}, len(feedEvents))
+		feedTargetIDs := make([]string, 0, len(feedEvents))
+		for i := range feedEvents {
+			if tid := feedEvents[i].TargetID; tid != "" {
+				if _, dup := seen[tid]; !dup {
+					seen[tid] = struct{}{}
+					feedTargetIDs = append(feedTargetIDs, tid)
+				}
+			}
+		}
+		if targets, terr := repo.ListTargetsByIDs(ctx, cid, feedTargetIDs); terr == nil {
+			for _, t := range targets {
+				comp, dept := splitSnapshotOrg(t.OrgPathSnapshot)
+				identities[t.ID] = store.TargetIdentity{TargetID: t.ID, Email: t.Email, DisplayName: t.DisplayName, Company: comp, Department: dept}
+			}
+		}
 	}
 	isEN, loc, now, startedAt := i18n.Lang(ctx) == i18n.EN, util.Location(), util.Now(), extents[string(domaintracking.EventEmailSent)].First
 	if jobSummary.EarliestStartedAt.Valid() && (!startedAt.Valid() || jobSummary.EarliestStartedAt.Before(startedAt)) {
@@ -192,7 +207,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		agg.Clicks += ipRow.Clicks
 		agg.Submits += ipRow.Submits
 	}
-	tlMode, timeline := buildWarRoomTimeline(ctx, repo, cid, extents, dayCounts, now, loc)
+	tlMode, timeline := buildWarRoomTimeline(ctx, repo, cid, extents, now, loc)
 	var geoStatus geoip.Status
 	if s.geoIP != nil {
 		geoStatus = s.geoIP.Status()
@@ -308,7 +323,24 @@ func incTimeline(pt *domaincampaign.WarRoomTimelinePoint, kind string, delta int
 	}
 }
 
-func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid string, extents map[string]store.EventExtent, dayCounts []store.StageDayCount, now time.Time, loc *time.Location) (string, []domaincampaign.WarRoomTimelinePoint) {
+func splitSnapshotOrg(path string) (string, string) {
+	parts := make([]string, 0, 4)
+	for _, seg := range strings.Split(path, " / ") {
+		if s := strings.TrimSpace(seg); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	switch len(parts) {
+	case 0:
+		return "", ""
+	case 1:
+		return parts[0], ""
+	default:
+		return parts[0], strings.Join(parts[1:], " / ")
+	}
+}
+
+func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid string, extents map[string]store.EventExtent, now time.Time, loc *time.Location) (string, []domaincampaign.WarRoomTimelinePoint) {
 	var minT, maxT time.Time
 	for _, ext := range extents {
 		if ext.First.Valid() {
@@ -324,23 +356,29 @@ func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid strin
 			}
 		}
 	}
-	if !minT.IsZero() && maxT.Sub(minT) > 48*time.Hour && len(dayCounts) > 0 {
-		byDay := map[string]*domaincampaign.WarRoomTimelinePoint{}
-		for _, dc := range dayCounts {
-			pt, ok := byDay[dc.Day]
-			if !ok {
-				parsed, _ := time.ParseInLocation("2006-01-02", dc.Day, loc)
-				pt = &domaincampaign.WarRoomTimelinePoint{Label: warRoomTern(len(dc.Day) == 10, dc.Day[min(5, len(dc.Day)):], dc.Day), At: doctime.New(parsed)}
-				byDay[dc.Day] = pt
+	if !minT.IsZero() && maxT.Sub(minT) > 48*time.Hour {
+		dayCounts, err := repo.CampaignFirstTouchByDay(ctx, cid)
+		if err != nil {
+			logutil.Warnf("war_room(%s): CampaignFirstTouchByDay: %v", cid, err)
+		}
+		if len(dayCounts) > 0 {
+			byDay := map[string]*domaincampaign.WarRoomTimelinePoint{}
+			for _, dc := range dayCounts {
+				pt, ok := byDay[dc.Day]
+				if !ok {
+					parsed, _ := time.ParseInLocation("2006-01-02", dc.Day, loc)
+					pt = &domaincampaign.WarRoomTimelinePoint{Label: warRoomTern(len(dc.Day) == 10, dc.Day[min(5, len(dc.Day)):], dc.Day), At: doctime.New(parsed)}
+					byDay[dc.Day] = pt
+				}
+				incTimeline(pt, dc.Stage, dc.Count)
 			}
-			incTimeline(pt, dc.Stage, dc.Count)
+			out := make([]domaincampaign.WarRoomTimelinePoint, 0, len(byDay))
+			for _, pt := range byDay {
+				out = append(out, *pt)
+			}
+			slices.SortFunc(out, func(a, b domaincampaign.WarRoomTimelinePoint) int { return a.At.Time.Compare(b.At.Time) })
+			return "1d", out[max(len(out)-30, 0):]
 		}
-		out := make([]domaincampaign.WarRoomTimelinePoint, 0, len(byDay))
-		for _, pt := range byDay {
-			out = append(out, *pt)
-		}
-		slices.SortFunc(out, func(a, b domaincampaign.WarRoomTimelinePoint) int { return a.At.Time.Compare(b.At.Time) })
-		return "1d", out[max(len(out)-30, 0):]
 	}
 	is5m := minT.IsZero() || maxT.Sub(minT) <= 3*time.Hour
 	mode, step, n := warRoomTern(is5m, "5m", "1h"), warRoomTern(is5m, 5*time.Minute, time.Hour), 24

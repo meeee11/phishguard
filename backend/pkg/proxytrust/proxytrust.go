@@ -137,16 +137,24 @@ func parseAddr(raw string) (netip.Addr, bool) {
 	if raw == "" {
 		return netip.Addr{}, false
 	}
+	// r.RemoteAddr almost always carries a port (ip:port or [ipv6]:port); check
+	// ParseAddrPort first when a port separator is present to avoid failing
+	// ParseAddr and allocating an error on every incoming request.
+	if hasPort := strings.HasPrefix(raw, "[") || strings.Count(raw, ":") == 1; hasPort {
+		if ap, err := netip.ParseAddrPort(raw); err == nil {
+			return ap.Addr(), true
+		}
+		if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+			if addr, err := netip.ParseAddr(raw[1 : len(raw)-1]); err == nil {
+				return addr, true
+			}
+		}
+	}
 	if addr, err := netip.ParseAddr(raw); err == nil {
 		return addr, true
 	}
 	if ap, err := netip.ParseAddrPort(raw); err == nil {
 		return ap.Addr(), true
-	}
-	if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
-		if addr, err := netip.ParseAddr(raw[1 : len(raw)-1]); err == nil {
-			return addr, true
-		}
 	}
 	return netip.Addr{}, false
 }

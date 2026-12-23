@@ -135,16 +135,18 @@ func formatSortedKV(fields map[string]string) string {
 	return strings.Join(parts, ", ")
 }
 
-func eventPage(e store.CampaignEvent) string {
-	var meta map[string]any
-	if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil {
-		for _, k := range []string{"path", "from_path", "page_path"} {
-			if p, ok := meta[k].(string); ok && p != "" {
-				return p
-			}
+func eventPageAndDetails(e store.CampaignEvent) (page string, det map[string]string) {
+	if e.EventType == string(domaintracking.EventFormSubmitted) {
+		det = domaintracking.FormFieldsFromMetadata(e.MetadataJSON)
+	} else {
+		det = domaintracking.MetadataWithoutHeaders(e.MetadataJSON)
+	}
+	for _, k := range []string{"path", "from_path", "page_path"} {
+		if p := det[k]; p != "" {
+			return p, det
 		}
 	}
-	return e.PageID
+	return e.PageID, det
 }
 
 func (h *Handler) exportEvents(w http.ResponseWriter, r *http.Request, cid, tid string) {
@@ -204,8 +206,8 @@ func (h *Handler) exportEvents(w http.ResponseWriter, r *http.Request, cid, tid 
 			for _, e := range batch {
 				id, k := idents[tern(tid != "", tid, e.TargetID)], "export.event_"+e.EventType
 				lbl := i18n.T(ctx, k)
-				det := tern(e.EventType == string(domaintracking.EventFormSubmitted), domaintracking.FormFieldsFromMetadata(e.MetadataJSON), domaintracking.MetadataWithoutHeaders(e.MetadataJSON))
-				write(response.CSVTime(e.CreatedAt), tern(lbl != k, lbl, e.EventType), tern(e.ScannerSuspected != 0, yesStr, noStr), id.DisplayName, id.Email, id.Company, id.Department, e.IP, e.UserAgent, eventPage(e), formatSortedKV(det))
+				pageStr, det := eventPageAndDetails(e)
+				write(response.CSVTime(e.CreatedAt), tern(lbl != k, lbl, e.EventType), tern(e.ScannerSuspected != 0, yesStr, noStr), id.DisplayName, id.Email, id.Company, id.Department, e.IP, e.UserAgent, pageStr, formatSortedKV(det))
 			}
 			return len(batch)
 		},

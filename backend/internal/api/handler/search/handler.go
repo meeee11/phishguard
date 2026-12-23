@@ -71,7 +71,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			})
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, _, e := h.store.ListScenarios(c, q, 1, limit)
+			xs, e := h.store.SearchScenarios(c, q, limit)
 			return mapHits(xs, e, func(sc store.Scenario) Result { return Result{"scenario", sc.ID, sc.Name, sc.Description, sc.Status} })
 		},
 		func(c context.Context) ([]Result, error) {
@@ -81,7 +81,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			})
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, _, e := h.store.ListEmailTemplates(c, "", "", q, 1, limit)
+			xs, e := h.store.SearchEmailTemplates(c, q, limit)
 			return mapHits(xs, e, func(t store.EmailTemplate) Result { return Result{"template", t.ID, t.Name, t.Type, t.Status} })
 		},
 		func(c context.Context) ([]Result, error) {
@@ -135,7 +135,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			})
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, _, e := h.store.ListAuditLogs(c, store.AuditLogFilter{Query: q}, 1, limit)
+			xs, e := h.store.SearchAuditLogs(c, q, limit)
 			return mapHits(xs, e, func(al store.AuditLog) Result {
 				sub := al.ResourceType
 				if al.ResourceID != "" {

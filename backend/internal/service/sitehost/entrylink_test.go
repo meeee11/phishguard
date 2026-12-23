@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	domainsite "fishtool/internal/domain/site"
+	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 )
 
@@ -81,8 +82,13 @@ func TestEntryLinkNaturalFormatsURLMode(t *testing.T) {
 	if !strings.Contains(body, `"tp":"state"`) || !strings.Contains(body, `"st":true`) || strings.Contains(body, `"ck":true`) {
 		t.Fatalf("page runtime config not built for URL mode with custom param")
 	}
-	if !strings.Contains(body, "u.searchParams.set(tokenParam, urlToken)") {
-		t.Fatalf("page runtime JS does not propagate the configured URL parameter")
+	rtFile, _, _, _ := flowengine.ExternalRuntimeAsset()
+	if !strings.Contains(body, "/assets/"+rtFile) {
+		t.Fatalf("page HTML missing external runtime script %s", rtFile)
+	}
+	wrt := do(http.MethodGet, "/assets/"+rtFile, nil)
+	if wrt.Code != http.StatusOK || !strings.Contains(wrt.Body.String(), "u.searchParams.set(tokenParam, urlToken)") {
+		t.Fatalf("external runtime JS does not propagate the configured URL parameter (code=%d)", wrt.Code)
 	}
 	env.runner.writerPtr.Load().flush()
 	c := counts()

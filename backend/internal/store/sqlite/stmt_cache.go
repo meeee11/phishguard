@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	maxCachedStmts     = 512
+	maxCachedStmts     = 2048
 	maxCachedStmtBytes = 2048
 )
 
@@ -25,6 +25,16 @@ func newStmtCache(db *sql.DB) *stmtCache {
 		return nil
 	}
 	return &stmtCache{db: db}
+}
+
+func (c *stmtCache) lookup(query string) *sql.Stmt {
+	if c == nil || len(query) > maxCachedStmtBytes {
+		return nil
+	}
+	if v, ok := c.m.Load(query); ok {
+		return v.(*sql.Stmt)
+	}
+	return nil
 }
 
 func (c *stmtCache) get(ctx context.Context, query string) (*sql.Stmt, error) {

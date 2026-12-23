@@ -51,6 +51,8 @@ type Data struct {
 	TemplateName, SiteName, GeneratedBy, DataCutoff, ReportNo string
 	GeneratedAt                                               time.Time
 	MaxAppendixRows                                           int
+	DirectLinkClicks                                          int
+	HasDirectLinkClicks                                       bool
 }
 
 type Result struct {
@@ -397,7 +399,9 @@ func (doc *document) channelSection() []report.Block {
 	var out []report.Block
 	if f.Clicked > 0 {
 		direct := max(0, f.Clicked-f.QRScanned)
-		if len(d.Stats) > 0 {
+		if d.HasDirectLinkClicks {
+			direct = d.DirectLinkClicks
+		} else if len(d.Stats) > 0 {
 			direct = 0
 			for _, st := range d.Stats {
 				if st.LinkClicked > st.QRScanned {

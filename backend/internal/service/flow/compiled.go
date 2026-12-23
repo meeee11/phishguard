@@ -543,6 +543,7 @@ type anonRenderKey struct {
 	behaviorMask                                       uint16
 	flowPrefix, eventPrefix, mountPrefix, assetsPrefix string
 	cookieSession                                      bool
+	externalRuntime                                    bool
 	tokenParam                                         string
 }
 

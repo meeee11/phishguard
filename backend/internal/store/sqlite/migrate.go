@@ -437,7 +437,14 @@ func splitSQLStatements(sqlText string) ([]string, error) {
 			statement.WriteByte(ch)
 			inDouble = true
 		case ch == ';':
-			if s := strings.TrimSpace(statement.String()); s != "" {
+			s := strings.TrimSpace(statement.String())
+			if s != "" {
+				upper := strings.ToUpper(s)
+				// Keep CREATE TRIGGER ... BEGIN ... END; together as one statement.
+				if strings.HasPrefix(upper, "CREATE TRIGGER") && !strings.HasSuffix(upper, "END") {
+					statement.WriteByte(ch)
+					continue
+				}
 				statements = append(statements, s)
 			}
 			statement.Reset()

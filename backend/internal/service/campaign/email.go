@@ -89,7 +89,10 @@ func (t *tokenRaws) qr(k string) string {
 }
 
 func (s *Service) SendOneEmail(ctx context.Context, campaign store.Campaign, target store.CampaignTarget) (EmailSendResult, error) {
-	return s.sendOneEmail(ctx, campaign, target, nil, nil)
+	scope := emptySendScope()
+	scope.relayPool = s.relayPool
+	defer scope.close()
+	return s.sendOneEmail(ctx, campaign, target, scope, nil)
 }
 
 type senderPick struct{ id, reason string }

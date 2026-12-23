@@ -142,7 +142,7 @@ export function DataTable<T>({
   columns, data, rowKey, loading = false, fetching = false, error, errorFallback, onRetry, skeletonRows = 6,
   emptyState, onRowClick, onRowMouseEnter, selectable = false, selectedIds, onSelectionChange,
   manualSorting = false, sorting: controlledSorting, onSortingChange: onControlledSortingChange,
-  virtualizeThreshold = 80, estimateRowHeight = 49, className, ariaLabel,
+  virtualizeThreshold = 40, estimateRowHeight = 49, className, ariaLabel,
 }: DataTableProps<T>) {
   const { t } = useT();
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
@@ -228,7 +228,8 @@ export function DataTable<T>({
   });
 
   const rows = table.getRowModel().rows;
-  orderedRowIdsRef.current = rows.map(r => r.id);
+  const orderedRowIds = useMemo(() => rows.map(r => r.id), [rows]);
+  useEffect(() => { orderedRowIdsRef.current = orderedRowIds; }, [orderedRowIds]);
   const { containerRef, virtualized, startIndex, endIndex, topSpacerHeight, bottomSpacerHeight, onScroll } =
     useVirtualWindow<HTMLDivElement>({ itemCount: rows.length, estimateRowHeight, overscan: 8, threshold: virtualizeThreshold, fallbackViewportHeight: 600 });
 

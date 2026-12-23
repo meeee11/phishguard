@@ -145,14 +145,16 @@ func buildPersonFilter(f PersonFilter, orgPath string, memberMode bool) ([]strin
 	if unit := strings.TrimSpace(f.OrgUnitID); unit != "" {
 		if memberMode {
 			if f.IncludeDescendants {
-				wb.add(`EXISTS (SELECT 1 FROM org_units u WHERE u.id = m.org_unit_id AND (u.id = ? OR u.path LIKE ? ESCAPE '\'))`, unit, subtreePathPattern(orgPath))
+				lo, hi := subtreePathRange(orgPath)
+				wb.add(`EXISTS (SELECT 1 FROM org_units u WHERE u.id = m.org_unit_id AND (u.id = ? OR (u.path >= ? AND u.path < ?)))`, unit, lo, hi)
 			} else {
 				wb.add(`m.org_unit_id = ?`, unit)
 			}
 		} else {
 			mc, margs := membershipScopeCond(f)
 			if f.IncludeDescendants {
-				wb.add(`EXISTS (SELECT 1 FROM memberships m JOIN org_units u ON u.id = m.org_unit_id WHERE m.person_id = p.id AND `+mc+` AND (u.id = ? OR u.path LIKE ? ESCAPE '\'))`, append(margs, unit, subtreePathPattern(orgPath))...)
+				lo, hi := subtreePathRange(orgPath)
+				wb.add(`EXISTS (SELECT 1 FROM memberships m JOIN org_units u ON u.id = m.org_unit_id WHERE m.person_id = p.id AND `+mc+` AND (u.id = ? OR (u.path >= ? AND u.path < ?)))`, append(margs, unit, lo, hi)...)
 			} else {
 				wb.add(`EXISTS (SELECT 1 FROM memberships m WHERE m.person_id = p.id AND `+mc+` AND m.org_unit_id = ?)`, append(margs, unit)...)
 			}
@@ -461,15 +463,16 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 	}
 	profile.PrimaryAddress = addr
 
-	const ptCTE = `WITH pt AS (SELECT t.id, t.campaign_id, t.first_sent_at, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at IS NULL)`
-	const q = ptCTE + ` SELECT pt.campaign_id, pt.campaign_name, pt.campaign_status, MIN(pt.first_sent_at),
-		COALESCE(SUM(CASE WHEN e.event_type = 'email_opened' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN e.event_type = 'form_submitted' THEN 1 ELSE 0 END), 0),
-		MAX(e.created_at),
-		MAX(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned', 'form_submitted') THEN e.created_at END)
-		FROM pt LEFT JOIN campaign_events e ON e.target_id = pt.id AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
-		GROUP BY pt.campaign_id ORDER BY MIN(pt.first_sent_at) DESC, pt.campaign_id DESC`
+	const q = `SELECT t.campaign_id, c.name, c.status, MIN(t.first_sent_at),
+		COALESCE(SUM(t.open_count), 0),
+		COALESCE(SUM(t.click_count), 0),
+		COALESCE(SUM(t.submit_count), 0),
+		MAX(t.last_event_at),
+		NULLIF(MAX(MAX(COALESCE(t.last_clicked_at, 0), COALESCE(t.last_submitted_at, 0))), 0)
+		FROM campaign_targets t
+		JOIN campaigns c ON c.id = t.campaign_id
+		WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at IS NULL
+		GROUP BY t.campaign_id ORDER BY MIN(t.first_sent_at) DESC, t.campaign_id DESC`
 	if err := forEachRow(ctx, s.cached(), q, []any{personID}, func(r rowScanner) error {
 		var rec PersonCampaignRisk
 		var anyAt, compAt doctime.Instant

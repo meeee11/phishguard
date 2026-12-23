@@ -50,11 +50,15 @@ func New(st store.Store, svc *campaignservice.Service, a shared.AuditFn, w func(
 	h := &Handler{store: st, svc: svc, audit: a, wake: w, broker: b, warRoomCache: shared.NewReadCache(1500*time.Millisecond, 64)}
 	if b != nil {
 		b.AddPublishHook(func(ev events.Event) {
-			// Invalidate immediately on status transitions and victim campaign activity
-			// (already batch-coalesced by sitehost's asyncWriter); let the 1.5s TTL
-			// coalesce high-frequency delivery progress and scanner drop storms.
-			if (ev.Type == events.TypeCampaignStatus || ev.Type == events.TypeCampaignActivity) && ev.CampaignID != "" {
+			if ev.CampaignID == "" || ev.Topic != events.CampaignTopic(ev.CampaignID) {
+				return
+			}
+			switch ev.Type {
+			case events.TypeCampaignStatus:
 				h.InvalidateWarRoom(ev.CampaignID)
+			case events.TypeCampaignActivity:
+				// Instant update when quiet; capped to once per 750ms during high-rate drills.
+				h.warRoomCache.InvalidateScopeThrottled(ev.CampaignID, 750*time.Millisecond)
 			}
 		})
 	}

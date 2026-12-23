@@ -267,6 +267,7 @@ func (c *compiledSiteConfig) renderOptions(mountPrefix string) (opts flowengine.
 		opts = c.flowRenderOpts
 	}
 	opts.MountPrefix = mountPrefix
+	opts.ExternalRuntime = true
 	return opts
 }
 
@@ -974,7 +975,7 @@ func (sc siteCtx) serveScenarioPage(w http.ResponseWriter, r *http.Request, scen
 			return
 		}
 	}
-	siteBehavRaw := sr.cachedSiteTrackBehaviors(r.Context(), sc.siteID)
+	siteBehavRaw := sc.siteTrackBehaviors(r.Context())
 	behaviors, berr := sr.resolveBehaviors(siteBehavRaw, page.TrackBehaviors)
 	if berr != nil {
 		logutil.Errorf("sitehost: track_behaviors invalid site=%s page=%s: %v", sc.siteID, page.Path, berr)
@@ -1589,7 +1590,7 @@ func (sc siteCtx) maybeTrackAssetDownload(r *http.Request, asset store.SiteAsset
 		}
 	}
 	bgCtx := context.WithoutCancel(r.Context())
-	if siteBehavRaw := sr.cachedSiteTrackBehaviors(bgCtx, sc.siteID); siteBehavRaw != "" {
+	if siteBehavRaw := sc.siteTrackBehaviors(bgCtx); siteBehavRaw != "" {
 		if behaviors, err := sr.resolveBehaviors(siteBehavRaw, ""); err == nil && !behaviors[domaintracking.BehaviorDownload] {
 			return false
 		}

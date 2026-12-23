@@ -19,10 +19,12 @@ import (
 
 const maxReportTargets = 100_000
 
-func spawnOpt[T any](wg *sync.WaitGroup, campaignID, label string, dst *T, fn func() (T, error)) {
+func spawnOpt[T any](wg *sync.WaitGroup, sem chan struct{}, campaignID, label string, dst *T, fn func() (T, error)) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		sem <- struct{}{}
+		defer func() { <-sem }()
 		v, err := fn()
 		if err != nil {
 			logutil.Warnf("build report data (%s, campaign=%s): %v", label, campaignID, err)
@@ -33,49 +35,48 @@ func spawnOpt[T any](wg *sync.WaitGroup, campaignID, label string, dst *T, fn fu
 }
 
 func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedBy string) (campaignreport.Data, error) {
-	var (
-		campaign          store.Campaign
-		targetTotal       int
-		campErr, countErr error
-		wg                sync.WaitGroup
-	)
-	spawn := func(fn func()) { wg.Add(1); go func() { defer wg.Done(); fn() }() }
-	spawn(func() { campaign, campErr = st.GetCampaign(ctx, campaignID) })
-	spawn(func() { _, targetTotal, countErr = st.ListTargets(ctx, campaignID, 1, 1) })
-	wg.Wait()
-	if campErr != nil {
-		return campaignreport.Data{}, campErr
+	campaign, err := st.GetCampaign(ctx, campaignID)
+	if err != nil {
+		return campaignreport.Data{}, err
 	}
-	if countErr != nil {
-		return campaignreport.Data{}, fmt.Errorf("count targets: %w", countErr)
-	}
-	if targetTotal > maxReportTargets {
-		return campaignreport.Data{}, apperr.NewValidation(fmt.Sprintf(i18n.T(ctx, "campaign.report_too_many"), targetTotal, maxReportTargets))
+	if campaign.TargetCount > maxReportTargets {
+		return campaignreport.Data{}, apperr.NewValidation(fmt.Sprintf(i18n.T(ctx, "campaign.report_too_many"), campaign.TargetCount, maxReportTargets))
 	}
 
 	var (
-		funnel                      store.CampaignFunnel
-		stats                       []store.TargetStats
-		units                       []store.OrgUnitStat
-		linkStats                   []store.PageLinkStat
-		labels                      map[string]map[string]int
-		extents                     map[string]store.EventExtent
-		daily                       []store.StageDayCount
-		drops                       map[string]int
-		subEvents                   []store.CampaignEvent
-		prev                        *campaignreport.Comparison
-		funnelErr, statsErr, subErr error
+		funnel                        store.CampaignFunnel
+		directClicks                  int
+		units                         []store.OrgUnitStat
+		linkStats                     []store.PageLinkStat
+		labels                        map[string]map[string]int
+		extents                       map[string]store.EventExtent
+		daily                         []store.StageDayCount
+		drops                         map[string]int
+		subEvents                     []store.CampaignEvent
+		prev                          *campaignreport.Comparison
+		funnelErr, directErr, subErr  error
+		wg                            sync.WaitGroup
 	)
+	sem := make(chan struct{}, 4)
+	spawn := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			fn()
+		}()
+	}
 	spawn(func() { funnel, funnelErr = st.GetCampaignFunnel(ctx, campaignID) })
-	spawn(func() { stats, _, statsErr = st.GetCampaignStats(ctx, campaignID, "", "", 0, 0) })
+	spawn(func() { directClicks, directErr = st.CountDirectLinkTargets(ctx, campaignID) })
 	spawn(func() { subEvents, _, subErr = st.ListCampaignEventsByType(ctx, campaignID, "form_submitted", 0, 0) })
 	spawn(func() { prev = reportComparison(ctx, st, campaign) })
-	spawnOpt(&wg, campaignID, "org_units", &units, func() ([]store.OrgUnitStat, error) { return st.GetCampaignOrgUnitStats(ctx, campaignID) })
-	spawnOpt(&wg, campaignID, "link_stats", &linkStats, func() ([]store.PageLinkStat, error) { return st.GetCampaignLinkStats(ctx, campaignID) })
-	spawnOpt(&wg, campaignID, "labels", &labels, func() (map[string]map[string]int, error) { return st.GetLabelClickCounts(ctx, campaignID) })
-	spawnOpt(&wg, campaignID, "extents", &extents, func() (map[string]store.EventExtent, error) { return st.CampaignEventExtents(ctx, campaignID) })
-	spawnOpt(&wg, campaignID, "daily", &daily, func() ([]store.StageDayCount, error) { return st.CampaignFirstTouchByDay(ctx, campaignID) })
-	spawnOpt(&wg, campaignID, "drops", &drops, func() (map[string]int, error) { return st.CountDropEventsByKind(ctx, campaignID) })
+	spawnOpt(&wg, sem, campaignID, "org_units", &units, func() ([]store.OrgUnitStat, error) { return st.GetCampaignOrgUnitStats(ctx, campaignID) })
+	spawnOpt(&wg, sem, campaignID, "link_stats", &linkStats, func() ([]store.PageLinkStat, error) { return st.GetCampaignLinkStats(ctx, campaignID) })
+	spawnOpt(&wg, sem, campaignID, "labels", &labels, func() (map[string]map[string]int, error) { return st.GetLabelClickCounts(ctx, campaignID) })
+	spawnOpt(&wg, sem, campaignID, "extents", &extents, func() (map[string]store.EventExtent, error) { return st.CampaignEventExtents(ctx, campaignID) })
+	spawnOpt(&wg, sem, campaignID, "daily", &daily, func() ([]store.StageDayCount, error) { return st.CampaignFirstTouchByDay(ctx, campaignID) })
+	spawnOpt(&wg, sem, campaignID, "drops", &drops, func() (map[string]int, error) { return st.CountDropEventsByKind(ctx, campaignID) })
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return campaignreport.Data{}, err
@@ -83,28 +84,29 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 	for _, check := range []struct {
 		name string
 		err  error
-	}{{"funnel", funnelErr}, {"stats", statsErr}, {"submissions", subErr}} {
+	}{{"funnel", funnelErr}, {"direct_clicks", directErr}, {"submissions", subErr}} {
 		if check.err != nil {
 			return campaignreport.Data{}, fmt.Errorf("%s: %w", check.name, check.err)
 		}
 	}
 
+	submissions := assembleReportSubmissionsByTargets(ctx, st, campaignID, subEvents)
 	now := util.Now()
 	cutoff := now.Format("2006-01-02 15:04")
 	if len(extents) > 0 {
 		cutoff = latestStamp(extents, now)
 	}
 	return campaignreport.Data{
-		Campaign: campaign, Funnel: funnel, Stats: stats, MaxAppendixRows: 100,
-		GeneratedAt: now, GeneratedBy: generatedBy, TemplateName: campaign.EmailTemplateName,
+		Campaign: campaign, Funnel: funnel, DirectLinkClicks: directClicks, HasDirectLinkClicks: true,
+		MaxAppendixRows: 100, GeneratedAt: now, GeneratedBy: generatedBy, TemplateName: campaign.EmailTemplateName,
 		SiteName: campaign.SiteServiceName, ReportNo: reportNumber(campaign, now),
 		OrgUnits: units, LinkStats: linkStats, Labels: labels, Extents: extents,
-		Daily: daily, Drops: drops, Submissions: assembleReportSubmissions(subEvents, stats),
+		Daily: daily, Drops: drops, Submissions: submissions,
 		Previous: prev, DataCutoff: cutoff,
 	}, nil
 }
 
-func assembleReportSubmissions(events []store.CampaignEvent, stats []store.TargetStats) []campaignreport.Submission {
+func assembleReportSubmissionsByTargets(ctx context.Context, st ReportStore, campaignID string, events []store.CampaignEvent) []campaignreport.Submission {
 	if len(events) == 0 {
 		return nil
 	}
@@ -113,7 +115,8 @@ func assembleReportSubmissions(events []store.CampaignEvent, stats []store.Targe
 		fieldAt  map[string]doctime.Instant
 		latestAt doctime.Instant
 	}
-	byTarget := make(map[string]*acc, min(len(events), len(stats)))
+	byTarget := make(map[string]*acc, min(len(events), 64))
+	order := make([]string, 0, min(len(events), 64))
 	for i := range events {
 		ev := &events[i]
 		if ev.TargetID == "" || ev.ScannerSuspected != 0 || ev.InvalidTokenSuspected != 0 {
@@ -123,6 +126,7 @@ func assembleReportSubmissions(events []store.CampaignEvent, stats []store.Targe
 		if a == nil {
 			a = &acc{fields: make(map[string]string, 4), fieldAt: make(map[string]doctime.Instant, 4)}
 			byTarget[ev.TargetID] = a
+			order = append(order, ev.TargetID)
 		}
 		if ev.CreatedAt.After(a.latestAt) {
 			a.latestAt = ev.CreatedAt
@@ -133,19 +137,34 @@ func assembleReportSubmissions(events []store.CampaignEvent, stats []store.Targe
 			}
 		}
 	}
-	loc, out := util.Location(), make([]campaignreport.Submission, 0, len(byTarget))
-	for i := range stats {
-		s := &stats[i]
-		if a, ok := byTarget[s.TargetID]; ok {
-			ts := ""
-			if a.latestAt.Valid() {
-				ts = a.latestAt.In(loc).Format("2006-01-02 15:04:05")
-			}
-			out = append(out, campaignreport.Submission{
-				Email: s.Email, DisplayName: s.DisplayName, Company: s.Company,
-				Department: s.Department, SubmittedAt: ts, Fields: a.fields,
-			})
+	if len(order) == 0 {
+		return nil
+	}
+	targets, err := st.ListTargetsByIDs(ctx, campaignID, order)
+	if err != nil {
+		logutil.Warnf("build report data (submitter targets, campaign=%s): %v", campaignID, err)
+		return nil
+	}
+	byID := make(map[string]store.CampaignTarget, len(targets))
+	for _, t := range targets {
+		byID[t.ID] = t
+	}
+	loc, out := util.Location(), make([]campaignreport.Submission, 0, len(targets))
+	for _, tid := range order {
+		t, ok := byID[tid]
+		if !ok {
+			continue
 		}
+		a := byTarget[tid]
+		ts := ""
+		if a.latestAt.Valid() {
+			ts = a.latestAt.In(loc).Format("2006-01-02 15:04:05")
+		}
+		comp, dept := splitSnapshotOrg(t.OrgPathSnapshot)
+		out = append(out, campaignreport.Submission{
+			Email: t.Email, DisplayName: t.DisplayName, Company: comp,
+			Department: dept, SubmittedAt: ts, Fields: a.fields,
+		})
 	}
 	return out
 }

@@ -312,15 +312,19 @@ func cloneName(ctx context.Context, name string) string {
 }
 
 func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
-	return RunInTx(ctx, s.db, func(ctx context.Context) error {
+	return s.RunInTx(ctx, func(ctx context.Context) error {
 		exec := s.executor(ctx)
+		siteID, _ := queryScalar[string](ctx, exec, `SELECT COALESCE(site_service_id, '') FROM campaigns WHERE id = ?`, id)
 		for _, table := range []string{"flow_sessions", "build_audits", "beacon_victims", "drop_events", "site_callback_captures"} {
 			if _, err := exec.ExecContext(ctx, `DELETE FROM `+table+` WHERE campaign_id = ?`, id); err != nil {
 				return fmt.Errorf("delete campaign: clean %s: %w", table, err)
 			}
 		}
-		_, err := exec.ExecContext(ctx, `DELETE FROM campaigns WHERE id = ?`, id)
-		return wrapErr("delete campaign", err)
+		if _, err := exec.ExecContext(ctx, `DELETE FROM campaigns WHERE id = ?`, id); err != nil {
+			return wrapErr("delete campaign", err)
+		}
+		s.resyncSiteSubmissionCount(ctx, siteID)
+		return nil
 	})
 }
 

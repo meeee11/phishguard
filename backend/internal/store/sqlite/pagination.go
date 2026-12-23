@@ -62,6 +62,15 @@ func queryPage(ctx context.Context, exec sqlExecutor, query string, args []any, 
 
 func listPage[T any](ctx context.Context, exec sqlExecutor, countSQL, dataSQL string, args []any, page, pageSize int, scan func(rowScanner) (T, error)) ([]T, int, error) {
 	limit, offset, paged := pageLimitOffset(page, pageSize)
+	// Skip COUNT(*) entirely for streaming batch callers (e.g. CSV exports) that ignore total.
+	if paged && store.SkipCountFromContext(ctx) {
+		rows, _, err := queryPage(ctx, exec, dataSQL, args, page, pageSize)
+		out, err := scanAll(rows, err, scan)
+		if err != nil {
+			return nil, 0, err
+		}
+		return out, len(out), nil
+	}
 	// Page-1 optimization: fetch limit+1 rows first to skip COUNT(*) when all rows fit on page 1.
 	if paged && offset == 0 {
 		qArgs := append(append([]any{}, args...), limit+1)

@@ -3,10 +3,31 @@ package secret
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io"
+	"time"
 )
+
+// OrderedToken returns a 32-char lowercase hex ID with a 48-bit Unix millisecond
+// big-endian prefix followed by 80 bits of CSPRNG entropy (UUIDv7-style).
+// Ideal for high-volume append-only SQLite tables (campaign_events, site_visit_logs,
+// audit_logs, notifications) to achieve right-edge B-tree append locality instead of
+// random page splits while remaining drop-in compatible with 128-bit hex IDs.
+func OrderedToken() (string, error) {
+	var raw [16]byte
+	ms := uint64(time.Now().UnixMilli())
+	var ts [8]byte
+	binary.BigEndian.PutUint64(ts[:], ms)
+	copy(raw[0:6], ts[2:8])
+	if _, err := rand.Read(raw[6:16]); err != nil {
+		return "", err
+	}
+	var dst [32]byte
+	hex.Encode(dst[:], raw[:])
+	return string(dst[:]), nil
+}
 
 func Token(bits int) (string, error) {
 	if bits < 128 {

@@ -64,6 +64,20 @@ func scanJourneyEvent(r rowScanner) (domainflow.FlowJourneyEvent, error) {
 	var ev domainflow.FlowJourneyEvent
 	return ev, r.Scan(&ev.Time, &ev.EventType, &ev.IP, &ev.UserAgent, &ev.Metadata)
 }
+func (s *Store) SearchScenarios(ctx context.Context, search string, limit int) ([]Scenario, error) {
+	var w whereBuilder
+	w.add(`status!='deleted'`)
+	w.like(search, "name", "description")
+	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
+	list, err := queryAll(ctx, s.reader(ctx),
+		`SELECT id, name, description, status FROM scenarios`+w.sql()+` ORDER BY updated_at DESC, rowid DESC LIMIT ?`,
+		args, func(r rowScanner) (Scenario, error) {
+			var sc Scenario
+			return sc, r.Scan(&sc.ID, &sc.Name, &sc.Description, &sc.Status)
+		})
+	return list, wrapErr("search scenarios", err)
+}
+
 func (s *Store) ListScenarios(ctx context.Context, search string, page, pageSize int) ([]Scenario, int, error) {
 	var w whereBuilder
 	w.add(`status!='deleted'`)
@@ -311,7 +325,7 @@ func (s *Store) CreateFlowSession(ctx context.Context, fs FlowSession) (FlowSess
 		fs.LastActiveAt = now
 	}
 	fs.Status, fs.VariablesJSON, fs.VisitedPages, fs.SubmittedPages = defaultStr(fs.Status, "active"), defaultStr(fs.VariablesJSON, "{}"), defaultStr(fs.VisitedPages, "[]"), defaultStr(fs.SubmittedPages, "[]")
-	return execRet(ctx, s.executor(ctx), fs, "create flow session",
+	return execRet(ctx, s.cached(), fs, "create flow session",
 		`INSERT INTO flow_sessions (id, page_token_hash, scenario_id, campaign_id, target_id, current_page_id, variables_json, visited_pages, submitted_pages, started_at, last_active_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		fs.ID, fs.PageTokenHash, fs.ScenarioID, fs.CampaignID, fs.TargetID, fs.CurrentPageID, fs.VariablesJSON, fs.VisitedPages, fs.SubmittedPages, fs.StartedAt, fs.LastActiveAt, fs.Status)
 }
@@ -328,7 +342,7 @@ func (s *Store) UpdateFlowSession(ctx context.Context, fs FlowSession) (FlowSess
 }
 func (s *Store) FinishFlowSession(ctx context.Context, id, status string) error {
 	now := doctime.Now()
-	return wrapErr("finish flow session", execMustAffect(ctx, s.executor(ctx), `UPDATE flow_sessions SET status=?, finished_at=?, last_active_at=? WHERE id=? AND status='active'`, status, now, now, id))
+	return wrapErr("finish flow session", execMustAffect(ctx, s.cached(), `UPDATE flow_sessions SET status=?, finished_at=?, last_active_at=? WHERE id=? AND status='active'`, status, now, now, id))
 }
 func (s *Store) BatchExpireFlowSessions(ctx context.Context, before doctime.Instant, limit int) ([]string, error) {
 	limit, now := defaultLimit(limit, 200), doctime.Now()
@@ -373,13 +387,13 @@ func (s *Store) GetFlowJourneyByTarget(ctx context.Context, targetID string) ([]
 	return s.queryFlowJourney(ctx, "target_id", targetID, "flow journey by target")
 }
 func (s *Store) GetPageFunnel(ctx context.Context, campaignID string) ([]domainflow.PageFunnelRow, error) {
-	const q = `SELECT COALESCE(json_extract(e.metadata_json, '$.path'), '') AS page_path,
+	const q = `SELECT e.path AS page_path,
 		COUNT(DISTINCT CASE WHEN e.event_type='page_visited' THEN e.target_id END) AS visits,
 		COUNT(DISTINCT CASE WHEN e.event_type='form_submitted' THEN e.target_id END) AS submissions
-		FROM campaign_events e
+		FROM campaign_events e INDEXED BY idx_perf_ce_page_flow
 		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
 		WHERE e.campaign_id = ? AND e.event_type IN ('page_visited','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
-		GROUP BY page_path HAVING visits > 0 ORDER BY MIN(CASE WHEN e.event_type='page_visited' THEN e.created_at END) ASC`
+		GROUP BY e.path HAVING visits > 0 ORDER BY MIN(CASE WHEN e.event_type='page_visited' THEN e.created_at END) ASC`
 	funnel, err := queryAllCached(ctx, s, q, []any{campaignID}, func(r rowScanner) (domainflow.PageFunnelRow, error) {
 		var row domainflow.PageFunnelRow
 		return row, r.Scan(&row.PagePath, &row.Visits, &row.Submissions)
@@ -441,11 +455,11 @@ func resolvePageTitles(ctx context.Context, q sqlExecutor, campaignID string, pa
 	return titles
 }
 func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([]domainflow.BranchRow, error) {
-	const q = `SELECT e.target_id, e.event_type, json_extract(e.metadata_json, '$.path'), e.created_at
-		FROM campaign_events e
+	const q = `SELECT e.target_id, e.event_type, NULLIF(e.path, ''), e.created_at
+		FROM campaign_events e INDEXED BY idx_perf_ce_page_flow
 		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
-		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('form_submitted', 'page_visited')
-		ORDER BY e.target_id ASC, e.created_at ASC, e.id ASC`
+		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('page_visited', 'form_submitted')
+		ORDER BY e.target_id ASC, e.created_at ASC`
 	type branchKey struct{ from, to string }
 	counts := make(map[branchKey]int)
 	var (

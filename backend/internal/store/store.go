@@ -220,6 +220,7 @@ type UserStore interface {
 type AuditStore interface {
 	WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
 	ListAuditLogs(ctx context.Context, filter AuditLogFilter, page, pageSize int) ([]AuditLog, int, error)
+	SearchAuditLogs(ctx context.Context, query string, limit int) ([]AuditLog, error)
 	ListAuditLogFacets(ctx context.Context, filter AuditLogFilter) (actions []string, resourceTypes []string, err error)
 }
 
@@ -325,6 +326,7 @@ type CampaignSendStore interface {
 
 type TemplateStore interface {
 	ListEmailTemplates(ctx context.Context, filterType, status, search string, page, pageSize int) ([]EmailTemplate, int, error)
+	SearchEmailTemplates(ctx context.Context, search string, limit int) ([]EmailTemplate, error)
 	GetEmailTemplate(ctx context.Context, id string) (EmailTemplate, error)
 	CreateEmailTemplate(ctx context.Context, t EmailTemplate) (EmailTemplate, error)
 	UpdateEmailTemplate(ctx context.Context, t EmailTemplate) (EmailTemplate, error)
@@ -383,6 +385,7 @@ type SiteStore interface {
 	ListSiteServicesByRuntime(ctx context.Context, search, runtimeStatus string, runningIDs []string, page, pageSize int) ([]SiteService, int, error)
 	GetSiteDashboardSummary(ctx context.Context) (SiteDashboardSummary, error)
 	GetSiteService(ctx context.Context, id string) (SiteService, error)
+	GetSiteServiceWithStats(ctx context.Context, id string) (SiteService, error)
 	SiteTrackBehaviors(ctx context.Context, id string) (string, error)
 	CreateSiteService(ctx context.Context, ss SiteService) (SiteService, error)
 	UpdateSiteService(ctx context.Context, ss SiteService) (SiteService, error)
@@ -424,6 +427,7 @@ type TrackingStore interface {
 	MarkTokenSeen(ctx context.Context, id string) (first bool, err error)
 	TouchTokenSeen(ctx context.Context, id string) error
 	WriteCampaignEvent(ctx context.Context, e CampaignEvent) error
+	RecordTargetDwell(ctx context.Context, targetID string, dwellMs int64, touchedFields []string, at doctime.Instant) error
 	ListCampaignEvents(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignEvent, int, error)
 	ListCampaignEventsByType(ctx context.Context, campaignID, eventType string, page, pageSize int) ([]CampaignEvent, int, error)
 	ListWarRoomLiveFeed(ctx context.Context, campaignID string, limit int) ([]CampaignEvent, error)
@@ -575,6 +579,7 @@ type TrackingStatsStore interface {
 	GetCampaignFunnels(ctx context.Context, campaignIDs []string) (map[string]CampaignFunnel, error)
 	GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error)
 	GetCampaignStats(ctx context.Context, campaignID, search string, stage string, page, pageSize int) ([]TargetStats, int, error)
+	CountDirectLinkTargets(ctx context.Context, campaignID string) (int, error)
 	GetCampaignTargetFirstTouchTimes(ctx context.Context, campaignID string) (map[string]TargetFirstTouchTimes, error)
 	GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (WarRoomSQLAggregates, error)
 	GetWarRoomTimelineBuckets(ctx context.Context, campaignID string, startMs, endMs, stepMs int64) ([]WarRoomTimelineBucket, error)
@@ -592,6 +597,19 @@ type ScenarioBoundSite struct {
 	Status string
 }
 
+type skipCountCtxKey struct{}
+
+// WithSkipCount instructs paginated store queries to omit SELECT COUNT(*) when
+// callers only iterate batches (e.g. streaming CSV exports via ForEachPage).
+func WithSkipCount(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipCountCtxKey{}, true)
+}
+
+func SkipCountFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(skipCountCtxKey{}).(bool)
+	return v
+}
+
 type scenarioPreviewCtxKey struct{}
 
 // WithScenarioPreview asks ListScenarioItems to include each scenario's entry page HTML for gallery previews.
@@ -607,6 +625,7 @@ func ScenarioPreviewFromContext(ctx context.Context) bool {
 
 type ScenarioStore interface {
 	ListScenarios(ctx context.Context, search string, page, pageSize int) ([]Scenario, int, error)
+	SearchScenarios(ctx context.Context, search string, limit int) ([]Scenario, error)
 	ListScenarioItems(ctx context.Context, search, status string, page, pageSize int) ([]ScenarioListItem, int, error)
 	GetScenarioStats(ctx context.Context) (ScenarioStats, error)
 	GetScenario(ctx context.Context, id string) (Scenario, error)

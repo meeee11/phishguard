@@ -74,6 +74,20 @@ func replaceAllSubmatchIndex(re *regexp.Regexp, s string, fn func(idx []int) (st
 	return sb.String()
 }
 
+func containsBearerPrefix(s string) bool {
+	for i := 0; i+6 <= len(s); i++ {
+		if (s[i] == 'b' || s[i] == 'B') &&
+			(s[i+1] == 'e' || s[i+1] == 'E') &&
+			(s[i+2] == 'a' || s[i+2] == 'A') &&
+			(s[i+3] == 'r' || s[i+3] == 'R') &&
+			(s[i+4] == 'e' || s[i+4] == 'E') &&
+			(s[i+5] == 'r' || s[i+5] == 'R') {
+			return true
+		}
+	}
+	return false
+}
+
 // ScrubInline redacts Bearer tokens, JWTs, sensitive JSON string pairs, XML tags,
 // and plain key=value / key:value pairs inside unstructured text.
 func ScrubInline(raw, scope string, opts Options, redactedSet map[string]bool) string {
@@ -85,50 +99,61 @@ func ScrubInline(raw, scope string, opts Options, redactedSet map[string]bool) s
 			redactedSet[key] = true
 		}
 	}
-	out := replaceAllSubmatchIndex(bearerRE, raw, func(idx []int) (string, bool) {
-		if len(idx) >= 6 && idx[2] >= 0 && idx[4] >= 0 {
-			mark(scope + ":bearer")
-			return raw[idx[2]:idx[3]] + MaskSecret("bearer", raw[idx[4]:idx[5]], opts.Strict), true
-		}
-		return "", false
-	})
-	out = jwtRE.ReplaceAllStringFunc(out, func(m string) string {
-		mark(scope + ":jwt")
-		return MaskSecret("jwt", m, opts.Strict)
-	})
-	cur := out
-	out = replaceAllSubmatchIndex(jsonPairRE, cur, func(idx []int) (string, bool) {
-		if len(idx) >= 6 && idx[2] >= 0 && idx[4] >= 0 {
-			k := cur[idx[2]:idx[3]]
-			if isSensitiveOptionKey(k, opts) {
-				mark(scope + ":" + strings.ToLower(k))
-				return fmt.Sprintf("%q:%q", k, MaskSecret(k, cur[idx[4]:idx[5]], opts.Strict)), true
+	out := raw
+	if containsBearerPrefix(out) {
+		out = replaceAllSubmatchIndex(bearerRE, out, func(idx []int) (string, bool) {
+			if len(idx) >= 6 && idx[2] >= 0 && idx[4] >= 0 {
+				mark(scope + ":bearer")
+				return out[idx[2]:idx[3]] + MaskSecret("bearer", out[idx[4]:idx[5]], opts.Strict), true
 			}
-		}
-		return "", false
-	})
-	cur = out
-	out = replaceAllSubmatchIndex(xmlTagRE, cur, func(idx []int) (string, bool) {
-		if len(idx) >= 8 && idx[2] >= 0 && idx[4] >= 0 && idx[6] >= 0 {
-			openTag, val, closeTag := cur[idx[2]:idx[3]], cur[idx[4]:idx[5]], cur[idx[6]:idx[7]]
-			if strings.EqualFold(openTag, closeTag) && isSensitiveOptionKey(openTag, opts) {
-				mark(scope + ":" + strings.ToLower(openTag))
-				return "<" + openTag + ">" + MaskSecret(openTag, val, opts.Strict) + "</" + closeTag + ">", true
+			return "", false
+		})
+	}
+	if strings.Contains(out, "eyJ") {
+		out = jwtRE.ReplaceAllStringFunc(out, func(m string) string {
+			mark(scope + ":jwt")
+			return MaskSecret("jwt", m, opts.Strict)
+		})
+	}
+	if strings.IndexByte(out, '"') >= 0 && strings.IndexByte(out, ':') >= 0 {
+		cur := out
+		out = replaceAllSubmatchIndex(jsonPairRE, cur, func(idx []int) (string, bool) {
+			if len(idx) >= 6 && idx[2] >= 0 && idx[4] >= 0 {
+				k := cur[idx[2]:idx[3]]
+				if isSensitiveOptionKey(k, opts) {
+					mark(scope + ":" + strings.ToLower(k))
+					return fmt.Sprintf("%q:%q", k, MaskSecret(k, cur[idx[4]:idx[5]], opts.Strict)), true
+				}
 			}
-		}
-		return "", false
-	})
-	cur = out
-	out = replaceAllSubmatchIndex(kvRE, cur, func(idx []int) (string, bool) {
-		if len(idx) >= 8 && idx[2] >= 0 && idx[4] >= 0 && idx[6] >= 0 {
-			k, sep, v := cur[idx[2]:idx[3]], cur[idx[4]:idx[5]], cur[idx[6]:idx[7]]
-			if isSensitiveOptionKey(k, opts) {
-				mark(scope + ":" + strings.ToLower(k))
-				return k + sep + MaskSecret(k, v, opts.Strict), true
+			return "", false
+		})
+	}
+	if strings.IndexByte(out, '<') >= 0 && strings.IndexByte(out, '>') >= 0 {
+		cur := out
+		out = replaceAllSubmatchIndex(xmlTagRE, cur, func(idx []int) (string, bool) {
+			if len(idx) >= 8 && idx[2] >= 0 && idx[4] >= 0 && idx[6] >= 0 {
+				openTag, val, closeTag := cur[idx[2]:idx[3]], cur[idx[4]:idx[5]], cur[idx[6]:idx[7]]
+				if strings.EqualFold(openTag, closeTag) && isSensitiveOptionKey(openTag, opts) {
+					mark(scope + ":" + strings.ToLower(openTag))
+					return "<" + openTag + ">" + MaskSecret(openTag, val, opts.Strict) + "</" + closeTag + ">", true
+				}
 			}
-		}
-		return "", false
-	})
+			return "", false
+		})
+	}
+	if strings.IndexByte(out, '=') >= 0 || strings.IndexByte(out, ':') >= 0 {
+		cur := out
+		out = replaceAllSubmatchIndex(kvRE, cur, func(idx []int) (string, bool) {
+			if len(idx) >= 8 && idx[2] >= 0 && idx[4] >= 0 && idx[6] >= 0 {
+				k, sep, v := cur[idx[2]:idx[3]], cur[idx[4]:idx[5]], cur[idx[6]:idx[7]]
+				if isSensitiveOptionKey(k, opts) {
+					mark(scope + ":" + strings.ToLower(k))
+					return k + sep + MaskSecret(k, v, opts.Strict), true
+				}
+			}
+			return "", false
+		})
+	}
 	return out
 }
 

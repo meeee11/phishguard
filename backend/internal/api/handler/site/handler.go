@@ -343,7 +343,9 @@ func (h *Handler) Stop(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		response.WriteJSON(w, http.StatusOK, h.withRuntime(h.mustGetSite(r, r.PathValue("id"), "site.not_found", "site.service_query_failed")))
+		ss, err := h.store.GetSiteServiceWithStats(r.Context(), r.PathValue("id"))
+		crud.MustLookupErr(err, "site.not_found", "site.service_query_failed")
+		response.WriteJSON(w, http.StatusOK, h.withRuntime(ss))
 	})
 }
 

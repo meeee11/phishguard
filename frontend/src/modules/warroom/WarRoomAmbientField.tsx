@@ -71,27 +71,23 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
     });
 
     // Reusable flat coordinate buffers for batched edge drawing (zero per-frame GC churn).
+    // Drive at 20fps via a visibility-gated timer + single rAF draw (avoids 120Hz empty rAF wakeups).
     const edgeBuckets: number[][] = Array.from({ length: 6 }, () => []);
-    let rafId = 0, lastDraw = 0, stopped = false;
+    let rafId = 0, tickTimer = 0, stopped = false;
     const linkDist = 148, linkDistSq = linkDist * linkDist;
     const b0Sq = linkDistSq * LINK_BUCKETS[0].maxSqRatio;
     const b1Sq = linkDistSq * LINK_BUCKETS[1].maxSqRatio;
 
     const drawFrame = (now: number) => {
-      if (stopped || document.hidden) {
-        rafId = 0;
-        return;
-      }
-      rafId = window.requestAnimationFrame(drawFrame);
-      if (now - lastDraw < 33) return;
-      lastDraw = now;
+      rafId = 0;
+      if (stopped || document.hidden) return;
 
       ctx.clearRect(0, 0, width, height);
       const accent = postureColor[postureRef.current];
       ctx.lineCap = 'round';
 
       for (const p of packets) {
-        p.pos += p.speed;
+        p.pos += p.speed * 1.5;
         if (p.pos > (p.horizontal ? width : height) + p.len) { p.pos = -p.len; p.lane = randLane(p.horizontal); }
         const color = p.accent ? accent : cyan;
         ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.globalAlpha = 0.24;
@@ -104,8 +100,9 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
       }
 
       for (const n of nodes) {
-        n.x = n.x + n.vx < -12 ? width + 12 : n.x + n.vx > width + 12 ? -12 : n.x + n.vx;
-        n.y = n.y + n.vy < -12 ? height + 12 : n.y + n.vy > height + 12 ? -12 : n.y + n.vy;
+        const vx = n.vx * 1.5, vy = n.vy * 1.5;
+        n.x = n.x + vx < -12 ? width + 12 : n.x + vx > width + 12 ? -12 : n.x + vx;
+        n.y = n.y + vy < -12 ? height + 12 : n.y + vy > height + 12 ? -12 : n.y + vy;
       }
 
       for (let b = 0; b < 6; b++) edgeBuckets[b]!.length = 0;
@@ -147,7 +144,7 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
       const waves = shockwavesRef.current;
       for (let i = waves.length - 1; i >= 0; i--) {
         const sw = waves[i]!;
-        sw.radius += 9.5;
+        sw.radius += 14.2;
         sw.alpha = Math.max(0, 0.44 * (1 - sw.radius / sw.maxRadius));
         if (sw.radius >= sw.maxRadius || sw.alpha <= 0.01) { waves.splice(i, 1); continue; }
         ctx.strokeStyle = sw.accent ? accent : cyan; ctx.lineWidth = 1.6; ctx.globalAlpha = sw.alpha;
@@ -156,18 +153,23 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
       ctx.globalAlpha = 1;
     };
 
-    const startLoop = () => {
+    const scheduleFrame = () => {
       if (!stopped && !document.hidden && rafId === 0) {
         rafId = window.requestAnimationFrame(drawFrame);
       }
     };
+    const startLoop = () => {
+      if (stopped || document.hidden || tickTimer !== 0) return;
+      scheduleFrame();
+      tickTimer = window.setInterval(scheduleFrame, 50);
+    };
+    const stopLoop = () => {
+      if (tickTimer !== 0) { window.clearInterval(tickTimer); tickTimer = 0; }
+      if (rafId !== 0) { window.cancelAnimationFrame(rafId); rafId = 0; }
+    };
     const onVis = () => {
-      if (document.hidden) {
-        if (rafId !== 0) { window.cancelAnimationFrame(rafId); rafId = 0; }
-      } else {
-        lastDraw = 0;
-        startLoop();
-      }
+      if (document.hidden) stopLoop();
+      else startLoop();
     };
 
     startLoop();
@@ -177,7 +179,7 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
     else window.addEventListener('resize', resize);
     return () => {
       stopped = true;
-      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      stopLoop();
       document.removeEventListener('visibilitychange', onVis);
       ro?.disconnect();
       window.removeEventListener('resize', resize);

@@ -128,14 +128,29 @@ func (s *Store) DeleteStaleSessions(ctx context.Context, before doctime.Instant,
 	n2, err := execAffected(ctx, exec, `DELETE FROM user_sessions WHERE id IN (SELECT id FROM user_sessions WHERE status = 'revoked' AND revoked_at IS NOT NULL AND revoked_at < ? LIMIT ?)`, before, rem)
 	return n1 + n2, wrapErr("delete stale sessions (revoked)", err)
 }
+func (s *Store) resolveAuditActorUsername(ctx context.Context, actorUserID string) string {
+	if actorUserID == "" {
+		return ""
+	}
+	uid, suffix := actorUserID, ""
+	if idx := strings.Index(actorUserID, " via mcp:"); idx > 0 {
+		uid, suffix = actorUserID[:idx], actorUserID[idx:]
+	}
+	if uname, err := queryScalar[string](ctx, s.cached(), `SELECT username FROM users WHERE id = ?`, uid); err == nil && uname != "" {
+		return uname + suffix
+	}
+	return ""
+}
+
 func (s *Store) WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error {
-	id, err := secret.Token(128)
+	id, err := secret.OrderedToken()
 	if err != nil {
 		return err
 	}
-	_, err = s.executor(ctx).ExecContext(ctx,
-		`INSERT INTO audit_logs (id, actor_user_id, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, nullIfEmpty(actorUserID), action, resourceType, nullIfEmpty(resourceID), defaultStr(metadataJSON, "{}"), nullIfEmpty(ip), nullIfEmpty(userAgent), doctime.Now())
+	actorUsername := s.resolveAuditActorUsername(ctx, actorUserID)
+	_, err = s.cachedExec(ctx,
+		`INSERT INTO audit_logs (id, actor_user_id, actor_username, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, nullIfEmpty(actorUserID), actorUsername, action, resourceType, nullIfEmpty(resourceID), defaultStr(metadataJSON, "{}"), nullIfEmpty(ip), nullIfEmpty(userAgent), doctime.Now())
 	return err
 }
 func (s *Store) PruneAuditLogs(ctx context.Context, before doctime.Instant, limit int) (int64, error) {
@@ -152,26 +167,68 @@ END FROM users u WHERE u.id = CASE
 	ELSE audit_logs.actor_user_id
 END), '')`
 
+const auditActorUsernameSelect = `CASE WHEN audit_logs.actor_username != '' THEN audit_logs.actor_username ELSE ` + auditActorUsernameExpr + ` END`
+
 func (s *Store) ListAuditLogs(ctx context.Context, filter AuditLogFilter, page, pageSize int) ([]AuditLog, int, error) {
 	where, args := buildAuditLogWhere(filter)
 	orderBy := resolveOrderBy(ctx, map[string]string{"created_at": "created_at", "action": "action", "resource_type": "resource_type", "ip": "ip"}, "rowid", "created_at DESC, rowid DESC")
 	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM audit_logs`+where,
-		`SELECT id, COALESCE(actor_user_id,''), `+auditActorUsernameExpr+`, action, resource_type, COALESCE(resource_id,''), metadata_json, COALESCE(ip,''), COALESCE(user_agent,''), created_at FROM audit_logs`+where+` ORDER BY `+orderBy,
+		`SELECT id, COALESCE(actor_user_id,''), `+auditActorUsernameSelect+`, action, resource_type, COALESCE(resource_id,''), metadata_json, COALESCE(ip,''), COALESCE(user_agent,''), created_at FROM audit_logs`+where+` ORDER BY `+orderBy,
 		args, page, pageSize, func(r rowScanner) (AuditLog, error) {
 			var a AuditLog
 			return a, r.Scan(&a.ID, &a.ActorUserID, &a.ActorUsername, &a.Action, &a.ResourceType, &a.ResourceID, &a.MetadataJSON, &a.IP, &a.UserAgent, &a.CreatedAt)
 		})
 }
+
+// SearchAuditLogs uses the trigram FTS5 index for queries >= 3 runes (avoiding
+// full-table LIKE scans and discarded COUNT(*) during global search).
+func (s *Store) SearchAuditLogs(ctx context.Context, query string, limit int) ([]AuditLog, error) {
+	q := strings.TrimSpace(query)
+	limit = defaultLimit(limit, 8)
+	if q == "" {
+		return []AuditLog{}, nil
+	}
+	if len([]rune(q)) >= 3 {
+		ftsQuery := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+		list, err := queryAllCached(ctx, s,
+			`SELECT a.id, COALESCE(a.actor_user_id,''), a.actor_username, a.action, a.resource_type, COALESCE(a.resource_id,''), a.created_at
+			FROM audit_logs_fts f JOIN audit_logs a ON a.rowid = f.rowid
+			WHERE audit_logs_fts MATCH ?
+			ORDER BY a.created_at DESC, a.rowid DESC LIMIT ?`,
+			[]any{ftsQuery, limit}, func(r rowScanner) (AuditLog, error) {
+				var a AuditLog
+				return a, r.Scan(&a.ID, &a.ActorUserID, &a.ActorUsername, &a.Action, &a.ResourceType, &a.ResourceID, &a.CreatedAt)
+			})
+		if err == nil {
+			return list, nil
+		}
+	}
+	pat := "%" + escapeLike(q) + "%"
+	list, err := queryAllCached(ctx, s,
+		`SELECT id, COALESCE(actor_user_id,''), actor_username, action, resource_type, COALESCE(resource_id,''), created_at
+		FROM audit_logs
+		WHERE action LIKE ? ESCAPE '\' OR resource_type LIKE ? ESCAPE '\' OR resource_id LIKE ? ESCAPE '\' OR actor_username LIKE ? ESCAPE '\' OR ip LIKE ? ESCAPE '\'
+		ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+		[]any{pat, pat, pat, pat, pat, limit}, func(r rowScanner) (AuditLog, error) {
+			var a AuditLog
+			return a, r.Scan(&a.ID, &a.ActorUserID, &a.ActorUsername, &a.Action, &a.ResourceType, &a.ResourceID, &a.CreatedAt)
+		})
+	return list, wrapErr("search audit logs", err)
+}
+
 func buildAuditLogWhere(filter AuditLogFilter) (string, []any) {
 	var w whereBuilder
 	w.eq("action", strings.TrimSpace(filter.Action))
 	w.eq("resource_type", strings.TrimSpace(filter.ResourceType))
-	w.like(
-		strings.TrimSpace(filter.Query),
-		"action", "resource_type", "resource_id", "ip", "COALESCE(actor_user_id,'')",
-		auditActorUsernameExpr,
-		"COALESCE(metadata_json,'')",
-	)
+	q := strings.TrimSpace(filter.Query)
+	if q != "" {
+		if len([]rune(q)) >= 3 {
+			ftsQuery := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
+			w.add(`rowid IN (SELECT rowid FROM audit_logs_fts WHERE audit_logs_fts MATCH ?)`, ftsQuery)
+		} else {
+			w.like(q, "action", "resource_type", "resource_id", "ip", "COALESCE(actor_user_id,'')", "actor_username", "COALESCE(metadata_json,'')")
+		}
+	}
 	if t, _, ok := parseAuditLogBound(strings.TrimSpace(filter.From)); ok {
 		w.add(`created_at >= ?`, doctime.New(t))
 	}

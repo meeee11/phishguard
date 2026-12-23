@@ -65,7 +65,7 @@ export function SitesPage() {
   });
 
   useLiveInvalidation({
-    topics: ['dashboard'], debounceMs: 800,
+    topics: ['dashboard'], debounceMs: 2000,
     refresh: events => {
       if (!events?.length || events.some(e => e.type.startsWith('site.'))) {
         void qc.invalidateQueries({ queryKey: queryKeys.sites.listAll });

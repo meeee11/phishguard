@@ -106,14 +106,21 @@ func TestPasswordRedactionPageAndCampaignLevels(t *testing.T) {
 
 		h := runner.buildSiteHandler(ss.ID, ss)
 
-		// 1. Render page -> verify JS includes client-side password redactor & password_fields collector.
+		// 1. Render page -> verify HTML passes rpw:true and loads immutable external runtime containing password redactor hooks.
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login?t="+rawPageTok, nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: GET /login status=%d", name, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), `"rpw":true`) || !strings.Contains(rec.Body.String(), "password_fields: pwFields") || !strings.Contains(rec.Body.String(), "function safeFieldValue(el)") {
-			t.Fatalf("%s: rendered HTML missing password redaction script hooks", name)
+		rtFile, _, _, _ := flowengine.ExternalRuntimeAsset()
+		if !strings.Contains(rec.Body.String(), `"rpw":true`) || !strings.Contains(rec.Body.String(), "/assets/"+rtFile) {
+			t.Fatalf("%s: rendered HTML missing rpw config or external runtime script", name)
+		}
+		rtRec := httptest.NewRecorder()
+		h.ServeHTTP(rtRec, httptest.NewRequest(http.MethodGet, "/assets/"+rtFile, nil))
+		if rtRec.Code != http.StatusOK || !strings.Contains(rtRec.Header().Get("Cache-Control"), "immutable") ||
+			!strings.Contains(rtRec.Body.String(), "password_fields: pwFields") || !strings.Contains(rtRec.Body.String(), "function safeFieldValue(el)") {
+			t.Fatalf("%s: external runtime script missing password redaction hooks (status=%d)", name, rtRec.Code)
 		}
 
 		// 2. Send input_typed event with cleartext password directly -> verify server-side defense-in-depth redacts it!

@@ -166,24 +166,14 @@ func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, top
 	}
 	ph := placeholders(len(campaignIDs))
 	cArgs := toAnySlice(campaignIDs)
-	args := make([]any, 0, len(cArgs)*2+1)
-	args = append(args, cArgs...)
+	args := make([]any, 0, len(cArgs)+1)
 	args = append(args, cArgs...)
 	args = append(args, string(domaincampaign.DrillCountedTargetState))
-	q := `WITH per_target AS (
-			SELECT campaign_id, target_id,
-				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END) AS clicked,
-				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-			FROM campaign_events INDEXED BY idx_perf_ce_funnel
-			WHERE campaign_id IN (` + ph + `) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
-			GROUP BY campaign_id, target_id
-		)
-		SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(DISTINCT t.campaign_id),
+	q := `SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(DISTINCT t.campaign_id),
 			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0) AS sent_cnt,
-			COALESCE(SUM(COALESCE(e.clicked, 0)), 0) AS clicked_cnt,
-			COALESCE(SUM(COALESCE(e.submitted, 0)), 0) AS submitted_cnt
+			COALESCE(SUM(CASE WHEN t.first_clicked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS clicked_cnt,
+			COALESCE(SUM(CASE WHEN t.first_submitted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS submitted_cnt
 		FROM campaign_targets t
-		LEFT JOIN per_target e ON e.campaign_id = t.campaign_id AND e.target_id = t.id
 		WHERE t.campaign_id IN (` + ph + `) AND t.status = ? AND t.org_unit_id != ''
 		GROUP BY t.org_unit_id
 		HAVING sent_cnt > 0`

@@ -141,8 +141,8 @@ func TestTrackingPixelClickQRAndEvents(t *testing.T) {
 	for _, e := range evs {
 		counts[e.EventType]++
 	}
-	if counts["form_submitted"] != 0 || counts["page_heartbeat"] != 1 || counts["file_downloaded"] != 1 {
-		t.Fatalf("unexpected event counts: %+v", counts)
+	if counts["form_submitted"] != 0 || counts["page_heartbeat"] != 0 || counts["file_downloaded"] != 1 {
+		t.Fatalf("unexpected event counts (page_heartbeat should fold onto campaign_targets): %+v", counts)
 	}
 	if len(spy.snapshot()) != 1 || spy.snapshot()[0].Type != notification.TypeFileDownloaded {
 		t.Fatalf("expected file_downloaded notification, got %+v", spy.snapshot())

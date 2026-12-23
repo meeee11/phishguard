@@ -254,6 +254,7 @@ func serveCached(w http.ResponseWriter, r *http.Request, resp *cachedResp, cache
 
 func serveAsset(w http.ResponseWriter, r *http.Request, meta *assetMeta) {
 	hdr := w.Header()
+	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Cache-Control", "public, max-age=31536000, immutable")
 	hasCompressed := meta.brPath != "" || meta.gzPath != "" || len(meta.fallbackGz) > 0
 	if hasCompressed {

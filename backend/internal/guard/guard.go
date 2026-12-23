@@ -511,6 +511,11 @@ func (g *Guard) BlockedEmails() []BlockedEmail {
 	return out
 }
 
+// HasBlockedEmails reports via a lock-free atomic load whether any blocked emails are configured.
+func (g *Guard) HasBlockedEmails() bool {
+	return g != nil && g.blockedSnap.Load() != nil
+}
+
 func (g *Guard) EmailBlocked(email string) bool {
 	if g == nil {
 		return false

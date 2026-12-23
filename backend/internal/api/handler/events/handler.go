@@ -19,7 +19,24 @@ import (
 	"fishtool/pkg/apperr"
 )
 
-const sseWriteTimeout = 10 * time.Second
+const (
+	sseWriteTimeout  = 10 * time.Second
+	sseCoalesceDelay = 200 * time.Millisecond
+)
+
+type coalesceKey struct {
+	topic  string
+	evType string
+}
+
+func isCoalesceableSSEType(evType string) bool {
+	switch evType {
+	case eventssvc.TypeCampaignActivity, eventssvc.TypeCampaignProgress, eventssvc.TypeSiteVisit:
+		return true
+	default:
+		return false
+	}
+}
 
 var (
 	topicPattern      = regexp.MustCompile(`^(dashboard|notifications|beacon|exetools|audit|security|campaign:[\w-]+|site:[\w-]+)$`)
@@ -155,12 +172,73 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	hb := time.NewTicker(25 * time.Second)
 	defer hb.Stop()
+
+	pending := make(map[coalesceKey]eventssvc.Event, 8)
+	pendingOrder := make([]coalesceKey, 0, 8)
+	var batchBuf []byte
+	flushTimer := time.NewTimer(sseCoalesceDelay)
+	if !flushTimer.Stop() {
+		select {
+		case <-flushTimer.C:
+		default:
+		}
+	}
+	defer flushTimer.Stop()
+	var flushC <-chan time.Time
+
+	flushPending := func(extra *eventssvc.Event) bool {
+		if len(pendingOrder) == 0 && extra == nil {
+			return true
+		}
+		batchBuf = batchBuf[:0]
+		for _, k := range pendingOrder {
+			if ev, ok := pending[k]; ok {
+				batchBuf = append(batchBuf, ev.SSEFrame()...)
+			}
+			delete(pending, k)
+		}
+		pendingOrder = pendingOrder[:0]
+		if extra != nil {
+			batchBuf = append(batchBuf, extra.SSEFrame()...)
+		}
+		if flushC != nil {
+			if !flushTimer.Stop() {
+				select {
+				case <-flushTimer.C:
+				default:
+				}
+			}
+			flushC = nil
+		}
+		return send(batchBuf)
+	}
+
 	for {
 		select {
 		case <-streamCtx.Done():
 			return
 		case ev, ok := <-ch:
-			if !ok || !send(ev.SSEFrame()) {
+			if !ok {
+				return
+			}
+			if isCoalesceableSSEType(ev.Type) {
+				k := coalesceKey{topic: ev.Topic, evType: ev.Type}
+				if _, exists := pending[k]; !exists {
+					pendingOrder = append(pendingOrder, k)
+				}
+				pending[k] = ev
+				if flushC == nil {
+					flushTimer.Reset(sseCoalesceDelay)
+					flushC = flushTimer.C
+				}
+				continue
+			}
+			if !flushPending(&ev) {
+				return
+			}
+		case <-flushC:
+			flushC = nil
+			if !flushPending(nil) {
 				return
 			}
 		case <-hb.C:

@@ -12,6 +12,7 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -159,16 +160,16 @@ func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*s
 	return client, conn, nil
 }
 
-func sendOnOpenClient(client *smtp.Client, s smtpSession, recipients []string, msg Message) error {
-	// Prepare MIME + DKIM signature BEFORE initiating SMTP DATA so signing/encoding errors
-	// never open a DATA transaction and can safely be retried as PreDataError.
-	prepared, err := prepareMIMEMessage(msg)
-	if err != nil {
-		return &PreDataError{err}
-	}
-	defer prepared.release()
-
+func sendPreparedOnOpenClient(client *smtp.Client, s smtpSession, recipients []string, prepared *preparedMIME) error {
 	from := BareEmailAddress(s.from)
+	// Fast path: RFC 2920 SMTP PIPELINING collapses MAIL FROM + RCPT TO + DATA
+	// from 3 serial network RTTs down to 1 single flush for single-recipient mail.
+	if len(recipients) == 1 && client.Text != nil {
+		if ok, _ := client.Extension("PIPELINING"); ok {
+			rcpt := BareEmailAddress(recipients[0])
+			return sendPreparedPipelined(client, s, from, rcpt, prepared)
+		}
+	}
 	if err := client.Mail(from); err != nil {
 		if s.relayHints {
 			return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", err)}
@@ -203,6 +204,72 @@ func sendOnOpenClient(client *smtp.Client, s smtpSession, recipients []string, m
 		return fmt.Errorf("发送邮件失败: %w", err)
 	}
 	return nil
+}
+
+func sendPreparedPipelined(client *smtp.Client, s smtpSession, from, rcpt string, prepared *preparedMIME) error {
+	if strings.ContainsAny(from, "\r\n") || strings.ContainsAny(rcpt, "\r\n") {
+		return &PreDataError{errors.New("invalid CRLF in SMTP address")}
+	}
+	mailCmd := "MAIL FROM:<" + from + ">"
+	if ok, _ := client.Extension("8BITMIME"); ok {
+		mailCmd += " BODY=8BITMIME"
+	}
+	if ok, _ := client.Extension("SMTPUTF8"); ok {
+		mailCmd += " SMTPUTF8"
+	}
+	// Queue all 3 commands in one buffered TCP write (RFC 2920 §3.1).
+	bw := client.Text.W
+	if _, err := bw.WriteString(mailCmd + "\r\nRCPT TO:<" + rcpt + ">\r\nDATA\r\n"); err != nil {
+		return &PreDataError{fmt.Errorf("SMTP流水线写入失败: %w", err)}
+	}
+	if err := bw.Flush(); err != nil {
+		return &PreDataError{fmt.Errorf("SMTP流水线发送失败: %w", err)}
+	}
+	_, _, mailErr := client.Text.ReadResponse(250)
+	_, _, rcptErr := client.Text.ReadResponse(25)
+	_, _, dataErr := client.Text.ReadResponse(354)
+	if mailErr != nil {
+		if s.relayHints {
+			return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", mailErr)}
+		}
+		return &PreDataError{fmt.Errorf("MAIL FROM失败: %w", mailErr)}
+	}
+	if rcptErr != nil {
+		var tpErr *textproto.Error
+		if errors.As(rcptErr, &tpErr) && tpErr.Code >= 500 && tpErr.Code < 600 {
+			return &RecipientError{
+				Code:      tpErr.Code,
+				ServerMsg: tpErr.Msg,
+				Err:       fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, rcptErr),
+			}
+		}
+		return &PreDataError{fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, rcptErr)}
+	}
+	if dataErr != nil {
+		return &PreDataError{fmt.Errorf("DATA命令失败: %w", dataErr)}
+	}
+	dw := client.Text.DotWriter()
+	if err := prepared.writeTo(dw); err != nil {
+		return fmt.Errorf("写入邮件内容失败: %w", err)
+	}
+	if err := dw.Close(); err != nil {
+		return fmt.Errorf("发送邮件失败: %w", err)
+	}
+	if _, _, err := client.Text.ReadResponse(250); err != nil {
+		return fmt.Errorf("发送邮件失败: %w", err)
+	}
+	return nil
+}
+
+func sendOnOpenClient(client *smtp.Client, s smtpSession, recipients []string, msg Message) error {
+	// Prepare MIME + DKIM signature BEFORE initiating SMTP DATA so signing/encoding errors
+	// never open a DATA transaction and can safely be retried as PreDataError.
+	prepared, err := prepareMIMEMessage(msg)
+	if err != nil {
+		return &PreDataError{err}
+	}
+	defer prepared.release()
+	return sendPreparedOnOpenClient(client, s, recipients, prepared)
 }
 
 func runSMTPSession(ctx context.Context, s smtpSession, msg Message) error {
@@ -339,6 +406,14 @@ func (r *RelaySender) releaseIdle(rc *relayConn) {
 }
 
 func (r *RelaySender) Send(ctx context.Context, to []string, msg Message) error {
+	// Build MIME + DKIM signature BEFORE acquiring an SMTP connection slot so CPU/RSA work
+	// never starves network concurrency and stale-conn retries never re-encode or re-sign.
+	prepared, err := prepareMIMEMessage(msg)
+	if err != nil {
+		return &PreDataError{err}
+	}
+	defer prepared.release()
+
 	select {
 	case r.sem <- struct{}{}:
 		defer func() { <-r.sem }()
@@ -347,11 +422,12 @@ func (r *RelaySender) Send(ctx context.Context, to []string, msg Message) error 
 	}
 	rc := r.acquireIdle()
 	reused := rc != nil
-	rc, err := r.sendOnce(ctx, rc, to, msg, reused)
+	msgSize := msg.Size()
+	rc, err = r.sendOnce(ctx, rc, to, prepared, msgSize, reused)
 	if err != nil && reused {
 		if _, ok := err.(*PreDataError); ok {
 			rc.close(false)
-			rc, err = r.sendOnce(ctx, nil, to, msg, false)
+			rc, err = r.sendOnce(ctx, nil, to, prepared, msgSize, false)
 		}
 	}
 	if rc != nil {
@@ -360,8 +436,8 @@ func (r *RelaySender) Send(ctx context.Context, to []string, msg Message) error 
 	return err
 }
 
-func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, msg Message, reused bool) (*relayConn, error) {
-	deadline := cappedDeadline(ctx, smtpDeadlineFor(msg.Size()))
+func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, prepared *preparedMIME, msgSize int, reused bool) (*relayConn, error) {
+	deadline := cappedDeadline(ctx, smtpDeadlineFor(msgSize))
 	if rc == nil {
 		client, conn, err := dialSMTPSession(ctx, r.cfg, deadline)
 		if err != nil {
@@ -392,7 +468,7 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 		}
 		rc.dirty = false
 	}
-	if err := sendOnOpenClient(rc.client, r.cfg, to, msg); err != nil {
+	if err := sendPreparedOnOpenClient(rc.client, r.cfg, to, prepared); err != nil {
 		if _, ok := err.(*RecipientError); ok {
 			stopHandled = true
 			if !stop() || rc.client.Reset() != nil {
@@ -521,7 +597,120 @@ func (p *RelayPool) Close() {
 	}
 }
 
-var directMXTLSCache = tls.NewLRUClientSessionCache(128)
+var (
+	directMXTLSCache = tls.NewLRUClientSessionCache(128)
+	directMXPoolMu   sync.Mutex
+	directMXPools    = map[string]*RelaySender{}
+)
+
+// getDirectMXSender returns a short-lived pooled connection manager per (MX addr, heloName)
+// so DirectMX batches sending to the same corporate domain reuse open TCP+STARTTLS sessions.
+func getDirectMXSender(heloName, addr, serverName, fromAddress string) *RelaySender {
+	key := heloName + "\x00" + addr + "\x00" + serverName
+	directMXPoolMu.Lock()
+	defer directMXPoolMu.Unlock()
+	if rs, ok := directMXPools[key]; ok {
+		return rs
+	}
+	if len(directMXPools) >= 64 {
+		for k, old := range directMXPools {
+			old.Close()
+			delete(directMXPools, k)
+		}
+	}
+	cfg := mxSession(heloName, addr, serverName, fromAddress, "")
+	rs := &RelaySender{cfg: cfg, sem: make(chan struct{}, 4)}
+	directMXPools[key] = rs
+	return rs
+}
+
+func runPooledMXSession(ctx context.Context, heloName, addr, serverName, fromAddress, recipient string, msg Message) error {
+	rs := getDirectMXSender(heloName, addr, serverName, fromAddress)
+	prepared, err := prepareMIMEMessage(msg)
+	if err != nil {
+		return &PreDataError{err}
+	}
+	defer prepared.release()
+
+	select {
+	case rs.sem <- struct{}{}:
+		defer func() { <-rs.sem }()
+	case <-ctx.Done():
+		return &PreDataError{ctx.Err()}
+	}
+	s := mxSession(heloName, addr, serverName, fromAddress, recipient)
+	rc := rs.acquireIdle()
+	reused := rc != nil
+	msgSize := msg.Size()
+	sendOne := func(conn *relayConn, isReused bool) (*relayConn, error) {
+		deadline := cappedDeadline(ctx, smtpDeadlineFor(msgSize))
+		if conn == nil {
+			client, nc, derr := dialSMTPSession(ctx, s, deadline)
+			if derr != nil {
+				return nil, derr
+			}
+			conn = &relayConn{client: client, conn: nc}
+		} else if derr := conn.conn.SetDeadline(deadline); derr != nil {
+			conn.close(false)
+			return nil, &PreDataError{fmt.Errorf("设置SMTP超时失败: %w", derr)}
+		}
+		nc := conn.conn
+		stop := context.AfterFunc(ctx, func() {
+			if nc != nil {
+				_ = nc.SetDeadline(time.Now())
+			}
+		})
+		stopHandled := false
+		defer func() {
+			if !stopHandled {
+				stop()
+			}
+		}()
+		if isReused && conn.dirty {
+			if rerr := conn.client.Reset(); rerr != nil {
+				conn.close(false)
+				return nil, &PreDataError{fmt.Errorf("SMTP RSET失败: %w", rerr)}
+			}
+			conn.dirty = false
+		}
+		if serr := sendPreparedOnOpenClient(conn.client, s, []string{recipient}, prepared); serr != nil {
+			if _, ok := serr.(*RecipientError); ok {
+				stopHandled = true
+				if !stop() || conn.client.Reset() != nil {
+					conn.close(false)
+					return nil, serr
+				}
+				conn.dirty = false
+				conn.lastUsed = time.Now()
+				_ = conn.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
+				return conn, serr
+			}
+			conn.close(false)
+			return nil, serr
+		}
+		stopHandled = true
+		if !stop() {
+			conn.close(false)
+			return nil, nil
+		}
+		conn.dirty = false
+		conn.sentCount++
+		conn.lastUsed = time.Now()
+		_ = conn.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
+		return conn, nil
+	}
+	rc, err = sendOne(rc, reused)
+	if err != nil && reused {
+		if _, ok := err.(*PreDataError); ok {
+			rc.close(false)
+			rc, err = sendOne(nil, false)
+		}
+	}
+	if rc != nil {
+		rs.releaseIdle(rc)
+	}
+	return err
+}
 
 func (r *RelaySender) Close() {
 	if r == nil {

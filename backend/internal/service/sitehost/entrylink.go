@@ -17,16 +17,36 @@ import (
 	"fishtool/internal/store"
 )
 
-// siteCtx binds a Runner to a single site's ID and pre-compiled configuration,
-// avoiding repetitive (siteID, cfg) plumbing across per-site HTTP handlers.
+// siteCtx binds a Runner to a single site's ID, immutable site metadata, and pre-compiled
+// configuration, avoiding repetitive plumbing and 30s DB metadata refreshes across handlers.
 type siteCtx struct {
-	sr     *Runner
-	siteID string
-	cfg    *compiledSiteConfig
+	sr             *Runner
+	siteID         string
+	cfg            *compiledSiteConfig
+	scenarioID     string
+	trackBehaviors string
+	hasMeta        bool
 }
 
 func (sr *Runner) siteCtx(siteID string, cfg *compiledSiteConfig) siteCtx {
 	return siteCtx{sr: sr, siteID: siteID, cfg: cfg}
+}
+
+func (sc siteCtx) primaryScenarioID(ctx context.Context) string {
+	if sc.hasMeta {
+		return sc.scenarioID
+	}
+	if ent, ok := sc.sr.cachedSiteMeta(ctx, sc.siteID); ok {
+		return ent.scenarioID
+	}
+	return ""
+}
+
+func (sc siteCtx) siteTrackBehaviors(ctx context.Context) string {
+	if sc.hasMeta {
+		return sc.trackBehaviors
+	}
+	return sc.sr.cachedSiteTrackBehaviors(ctx, sc.siteID)
 }
 
 const (

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	attachmenthdlr "fishtool/internal/api/handler/attachment"
@@ -126,9 +127,11 @@ type Server struct {
 	publicAPIMux         *http.ServeMux
 	authedAPIMux         *http.ServeMux
 	adminPath            string
+	assetsPrefix         string
 	store                store.Store
 	masterKey            []byte
-	dev, beaconKeyWired  bool
+	dev                  atomic.Bool
+	beaconKeyWired       bool
 	mu                   sync.RWMutex
 	chain, internalMux   http.Handler
 	closeCtx             context.Context
@@ -209,7 +212,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 
 	s := &Server{
 		mux: http.NewServeMux(), publicAPIMux: http.NewServeMux(), authedAPIMux: http.NewServeMux(),
-		adminPath: ap, store: st, masterKey: masterKey,
+		adminPath: ap, assetsPrefix: ap + "/assets/", store: st, masterKey: masterKey,
 		closeCtx: closeCtx, cancel: cancel, dataDir: dataDir, attachmentDir: attachmentDir, evDir: evidenceDir,
 		serverServices: serverServices{
 			siteRunner: siteRunner, siteConflicts: siteConflicts, broker: broker,
@@ -328,7 +331,10 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	})
 	s.flowEngine.SetFormSubmitNotifier(func(ctx context.Context, campaignID, targetID string, fields map[string]string) {
 		s.siteRunner.PublishCampaignActivity(ctx, campaignID)
-		s.siteRunner.NotifyFormSubmitted(ctx, campaignID, targetID, fields)
+		// Run notification DB reads/writes off the victim's HTTP response path while
+		// preserving the complete plaintext submitted field payload.
+		bgCtx := context.WithoutCancel(ctx)
+		go s.siteRunner.NotifyFormSubmitted(bgCtx, campaignID, targetID, fields)
 	})
 	s.flowEngine.SetCanaryEventNotifier(func(_ context.Context, campaignID string) {
 		s.siteRunner.PublishCampaignCanary(campaignID)
@@ -363,11 +369,17 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.smtpHandler.SetOnAccountMutated(s.campaign.EvictRelayAccount)
 
 	s.broker.AddPublishHook(func(ev eventservice.Event) {
-		// Invalidate immediately on lifecycle transitions and victim campaign activity;
-		// let the 1.5s ReadCache TTL coalesce high-frequency site visits, drops, and send ticks.
 		switch ev.Type {
-		case eventservice.TypeCampaignStatus, eventservice.TypeCampaignActivity, eventservice.TypeSiteStatus, eventservice.TypeBeaconListener:
-			s.dashboardHandler.InvalidateCache()
+		case eventservice.TypeCampaignStatus, eventservice.TypeSiteStatus, eventservice.TypeBeaconListener:
+			if ev.Topic == eventservice.TopicDashboard {
+				s.dashboardHandler.InvalidateCache()
+			}
+		case eventservice.TypeCampaignActivity:
+			// Only react on the dashboard topic (avoid 3x fan-out) and throttle
+			// invalidations to at most once per 750ms under live drill storms.
+			if ev.Topic == eventservice.TopicDashboard {
+				s.dashboardHandler.InvalidateCacheThrottled(750 * time.Millisecond)
+			}
 		}
 	})
 	s.healthHandler = health.New(st, func() campaignservice.SchedulerStats { return s.scheduler.Stats() }, dataDir)
@@ -462,6 +474,7 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	}
 	s.settingsHandler.SetOnGeoIPChanged(s.campaignHandler.InvalidateAllWarRooms)
 	s.flowEngine.SetEmailBlocker(ingressGuard.EmailBlocked)
+	s.flowEngine.SetEmailBlockActive(ingressGuard.HasBlockedEmails)
 	var tp struct {
 		Spec string `json:"spec"`
 	}
@@ -509,6 +522,15 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Zero-middleware fast path for content-hashed immutable frontend assets:
+	// skips RequestID/CSP/Timeout/Logger/Compress wrappers and streams directly
+	// from embedded precompressed (.br/.gz) binary .rodata pages.
+	if s.frontendHandler != nil && !s.dev.Load() &&
+		(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		strings.HasPrefix(r.URL.Path, s.assetsPrefix) {
+		s.frontendHandler(w, r)
+		return
+	}
 	if s.chain != nil {
 		s.chain.ServeHTTP(w, r)
 		return
@@ -563,7 +585,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 	}
 }
 
-func (s *Server) SetDev(v bool) { s.mu.Lock(); s.dev = v; s.mu.Unlock() }
+func (s *Server) SetDev(v bool) { s.dev.Store(v) }
 
 func (s *Server) SetRestartCallback(fn func(newExePath string)) {
 	if s != nil && s.updaterSvc != nil {

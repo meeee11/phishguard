@@ -153,6 +153,7 @@ func ExportPagedCSV[T any](w http.ResponseWriter, r *http.Request, st store.Read
 			write(fields...)
 		}
 		exportErr = shared.RunInReadSnapshot(r.Context(), st, func(snapCtx context.Context) error {
+			snapCtx = store.WithSkipCount(snapCtx)
 			return shared.ForEachPage(
 				func(p int) ([]T, int, error) { return fetch(snapCtx, p) },
 				func(items []T) error {

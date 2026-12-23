@@ -21,6 +21,21 @@ func scanEmailTemplate(r rowScanner) (EmailTemplate, error) {
 	t.AttachmentIDs = []string{}
 	return t, err
 }
+// SearchEmailTemplates performs a lightweight metadata search without fetching
+// HTML/Text bodies, attachment mappings, usage counts, or COUNT(*).
+func (s *Store) SearchEmailTemplates(ctx context.Context, search string, limit int) ([]EmailTemplate, error) {
+	var w whereBuilder
+	w.like(strings.TrimSpace(search), "name", "type", "subject", "notes")
+	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
+	list, err := queryAll(ctx, s.reader(ctx),
+		`SELECT id, name, type, status FROM email_templates`+w.sql()+` ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+		args, func(r rowScanner) (EmailTemplate, error) {
+			var t EmailTemplate
+			return t, r.Scan(&t.ID, &t.Name, &t.Type, &t.Status)
+		})
+	return list, wrapErr("search email templates", err)
+}
+
 func (s *Store) ListEmailTemplates(ctx context.Context, filterType, status, search string, page, pageSize int) ([]EmailTemplate, int, error) {
 	var w whereBuilder
 	w.eq("type", filterType)

@@ -72,13 +72,16 @@ export function KitsPage() {
     }
   }, [locale, t, onOpError]);
 
+  const { mutate: cloneKitMutate } = cloneMutation;
+  const { mutate: deleteKitMutate } = deleteMutation;
+
   const handleDelete = useCallback(async (k: DrillKit) => {
     if (await confirm({ title: t('common.confirmDeleteTitle'), description: t('kits.deleteConfirm', { name: k.name }), confirmLabel: t('common.delete'), danger: true })) {
-      deleteMutation.mutate(k.id);
+      deleteKitMutate(k.id);
     }
-  }, [confirm, t, deleteMutation]);
+  }, [confirm, t, deleteKitMutate]);
 
-  const handleCloneKit = useCallback((k: DrillKit) => cloneMutation.mutate(k), [cloneMutation]);
+  const handleCloneKit = useCallback((k: DrillKit) => cloneKitMutate(k), [cloneKitMutate]);
   const handleExportKit = useCallback((k: DrillKit) => { void handleExport(k); }, [handleExport]);
   const handleDeleteKit = useCallback((k: DrillKit) => { void handleDelete(k); }, [handleDelete]);
 

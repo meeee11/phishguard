@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"sync"
 )
 
 type Level int
@@ -64,7 +65,27 @@ func gfMul(a, b byte) byte {
 	return gfExp[(int(gfLog[a])+int(gfLog[b]))%255]
 }
 
-func rsEncode(data []byte, ecLen int) []byte {
+var (
+	rsGenCache sync.Map
+	qrPalette  = color.Palette{color.White, color.Black}
+	qrPNGPool  = &qrPNGBufferPool{}
+)
+
+type qrPNGBufferPool struct{ p sync.Pool }
+
+func (bp *qrPNGBufferPool) Get() *png.EncoderBuffer {
+	if v := bp.p.Get(); v != nil {
+		return v.(*png.EncoderBuffer)
+	}
+	return nil
+}
+
+func (bp *qrPNGBufferPool) Put(b *png.EncoderBuffer) { bp.p.Put(b) }
+
+func rsGenerator(ecLen int) []byte {
+	if v, ok := rsGenCache.Load(ecLen); ok {
+		return v.([]byte)
+	}
 	gen := []byte{1}
 	for i := 0; i < ecLen; i++ {
 		next := make([]byte, len(gen)+1)
@@ -74,7 +95,14 @@ func rsEncode(data []byte, ecLen int) []byte {
 		}
 		gen = next
 	}
-	gen, rem := gen[1:], make([]byte, ecLen)
+	trimmed := gen[1:]
+	rsGenCache.Store(ecLen, trimmed)
+	return trimmed
+}
+
+func rsEncode(data []byte, ecLen int) []byte {
+	gen := rsGenerator(ecLen)
+	rem := make([]byte, ecLen)
 	for _, b := range data {
 		factor := b ^ rem[0]
 		copy(rem, rem[1:])
@@ -376,10 +404,7 @@ func (c *Code) PNG(scale int) ([]byte, error) {
 	scale = max(scale, 1)
 	const quiet = 4
 	dim := (c.Size + quiet*2) * scale
-	img := image.NewGray(image.Rect(0, 0, dim, dim))
-	for i := range img.Pix {
-		img.Pix[i] = 0xFF
-	}
+	img := image.NewPaletted(image.Rect(0, 0, dim, dim), qrPalette)
 	for y := 0; y < c.Size; y++ {
 		for x := 0; x < c.Size; x++ {
 			if !c.Dark(x, y) {
@@ -387,14 +412,17 @@ func (c *Code) PNG(scale int) ([]byte, error) {
 			}
 			x0, y0 := (x+quiet)*scale, (y+quiet)*scale
 			for dy := 0; dy < scale; dy++ {
+				rowOff := (y0+dy)*img.Stride + x0
 				for dx := 0; dx < scale; dx++ {
-					img.SetGray(x0+dx, y0+dy, color.Gray{})
+					img.Pix[rowOff+dx] = 1
 				}
 			}
 		}
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	buf.Grow(dim * 2)
+	enc := png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: qrPNGPool}
+	if err := enc.Encode(&buf, img); err != nil {
 		return nil, fmt.Errorf("qrcode: encode png: %w", err)
 	}
 	return buf.Bytes(), nil

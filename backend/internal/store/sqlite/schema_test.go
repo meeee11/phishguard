@@ -49,8 +49,8 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 	}
 	// Verify partial covering indexes on campaign_events include invalid_token_suspected = 0.
 	for _, idx := range []string{
-		"idx_perf_ce_funnel", "idx_perf_ce_day_rollup", "idx_perf_ce_form_sub",
-		"idx_perf_ce_form_sub_created", "idx_perf_ce_recent_hits", "idx_perf_ce_page_flow",
+		"idx_perf_ce_day_rollup", "idx_perf_ce_form_sub",
+		"idx_perf_ce_recent_hits", "idx_perf_ce_page_flow",
 	} {
 		var ddl string
 		mustOK(t, db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&ddl))
@@ -58,8 +58,10 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 			t.Fatalf("partial index %s missing invalid_token_suspected = 0 predicate: %s", idx, ddl)
 		}
 	}
-	// Verify newly added hot-path indexes exist.
+	// Verify newly added hot-path & FK cascade indexes exist.
 	for _, idx := range []string{
+		"idx_campaign_tracking_tokens_target", "idx_campaign_canary_tokens_parent",
+		"idx_perf_ct_campaign_active_created", "idx_rosters_updated_at",
 		"idx_perf_campaigns_live", "idx_perf_site_services_status_updated",
 		"idx_perf_csj_failed_finished", "idx_perf_scenarios_entry_page",
 		"idx_perf_smtp_pool_members_account", "idx_perf_smtp_pool_routes_account", "idx_perf_smtp_pool_routes_org",

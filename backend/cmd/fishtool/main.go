@@ -148,6 +148,7 @@ func main() {
 	}
 	schedCtx, schedCancel := context.WithCancel(context.Background())
 	defer schedCancel()
+	s.StartCheckpointer(schedCtx)
 	go server.RunScheduler(schedCtx)
 
 	ln, err := net.Listen("tcp", *addr)

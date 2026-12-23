@@ -634,9 +634,20 @@ func (s *Service) sendPoolBatch(
 	batchCtx, cancelBatch := context.WithCancel(ctx)
 	defer cancelBatch()
 
+	// Estimate potential concurrent workload per pipeline across assigned, org-routed,
+	// and failover targets so PoolFailover and org-routed campaigns are not silently
+	// serialized to 1 worker when effective interval is 0.
+	pipeWorkEst := func(p *acctPipeline) int {
+		n := len(p.assigned) + len(p.routed)
+		if sp.pool.Strategy == domainsmtp.PoolFailover {
+			n += len(coord.failoverQueue)
+		}
+		return n
+	}
+
 	zeroIntervalPipes := 0
 	for _, p := range coord.pipelines {
-		if len(p.assigned) > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
+		if pipeWorkEst(p) > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
 			zeroIntervalPipes++
 		}
 	}
@@ -649,8 +660,8 @@ func (s *Service) sendPoolBatch(
 	var wg sync.WaitGroup
 	for _, p := range coord.pipelines {
 		workers := 1
-		if len(p.assigned) > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
-			workers = min(perZeroCap, len(p.assigned))
+		if est := pipeWorkEst(p); est > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
+			workers = min(perZeroCap, est)
 		}
 		p.activeWorkers = workers
 		for range workers {

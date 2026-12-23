@@ -167,9 +167,11 @@ export function TemplatesPage() {
     } catch (err) { toast.error(getErrorMessage(err)); }
   }, [confirm, t, invalidateTemplates]);
 
-  const handleToggleStatus = useCallback((tpl: EmailTemplate) => toggleStatusMutation.mutate(tpl), [toggleStatusMutation]);
+  const { mutate: toggleStatusMutate } = toggleStatusMutation;
+  const { mutate: cloneTemplateMutate } = cloneMutation;
+  const handleToggleStatus = useCallback((tpl: EmailTemplate) => toggleStatusMutate(tpl), [toggleStatusMutate]);
   const handleEditTemplate = useCallback((tpl: EmailTemplate) => openEditor(tpl), [openEditor]);
-  const handleCloneTemplate = useCallback((id: string) => cloneMutation.mutate(id), [cloneMutation]);
+  const handleCloneTemplate = useCallback((id: string) => cloneTemplateMutate(id), [cloneTemplateMutate]);
   const handleExportTemplate = useCallback((tpl: EmailTemplate) => { void handleExportJson(tpl); }, [handleExportJson]);
   const handleDeleteTemplate = useCallback((tpl: EmailTemplate) => { void handleDelete(tpl); }, [handleDelete]);
 

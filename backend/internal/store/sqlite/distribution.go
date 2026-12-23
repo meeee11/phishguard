@@ -160,8 +160,8 @@ func markTargetsDeliveredExternallyInCampaign(ctx context.Context, exec sqlExecu
 			return wrapErr("list externally delivered targets", err)
 		}
 		if err := execOp(ctx, exec, "mark targets delivered externally",
-			`UPDATE campaign_targets SET send_status='sent', send_error='', first_sent_at=COALESCE(first_sent_at, ?), last_sent_at=?, updated_at=? WHERE status='active' AND send_status != 'claimed' AND campaign_id=? AND id IN (`+ph+`)`,
-			append([]any{now, now, now, campaignID}, toAnySlice(chunk)...)...); err != nil {
+			`UPDATE campaign_targets SET send_status='sent', send_error='', first_sent_at=COALESCE(first_sent_at, ?), last_sent_at=?, sent_count=sent_count+CASE WHEN send_status != 'sent' THEN 1 ELSE 0 END, last_event_at=CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END, updated_at=? WHERE status='active' AND send_status != 'claimed' AND campaign_id=? AND id IN (`+ph+`)`,
+			append([]any{now, now, now, now, now, campaignID}, toAnySlice(chunk)...)...); err != nil {
 			return err
 		}
 		if len(newlySent) > 0 {
@@ -173,7 +173,7 @@ func markTargetsDeliveredExternallyInCampaign(ctx context.Context, exec sqlExecu
 			defer evStmt.Close()
 			dateStr := now.Date()
 			for _, tid := range newlySent {
-				evID, err := secret.Token(128)
+				evID, err := secret.OrderedToken()
 				if err != nil {
 					return err
 				}

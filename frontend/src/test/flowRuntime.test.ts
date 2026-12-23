@@ -292,4 +292,54 @@ describe('flow/runtime.js behavioral execution', () => {
       value: '[REDACTED:len=11]',
     });
   });
+
+  it('flushes unsent dirty input values and active dwell metrics via sendBeacon on pagehide without blurring', async () => {
+    document.body.innerHTML = `
+      <form id="f-leave">
+        <input id="email" name="email" value="" />
+        <input id="pass" name="password" type="password" value="" />
+      </form>
+    `;
+
+    bootRuntime({
+      pid: 'page-leave-test',
+      ck: true,
+      st: true,
+      rpw: false,
+      bm: 0xff,
+    });
+
+    const email = document.getElementById('email') as HTMLInputElement;
+    const pass = document.getElementById('pass') as HTMLInputElement;
+    email.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    email.value = 'alice@corp.local';
+    email.dispatchEvent(new Event('input', { bubbles: true }));
+    pass.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    pass.value = 'ClearPass#42';
+    pass.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // User closes the tab directly without clicking outside (no focusout fired).
+    window.dispatchEvent(new Event('pagehide'));
+
+    await vi.waitFor(() => expect(beacons.some(b => b.body.event_type === 'page_left')).toBe(true));
+
+    // Only the very first input_focused should be emitted (subsequent focuses folded locally).
+    const focusEvents = beacons.filter(b => b.body.event_type === 'input_focused');
+    expect(focusEvents).toHaveLength(1);
+
+    // Both dirty fields must be flushed as input_blurred with their values preserved!
+    const blurValues = beacons
+      .filter(b => b.body.event_type === 'input_blurred')
+      .map(b => JSON.parse(b.body.metadata_json) as { field: string; value: string });
+    expect(blurValues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: 'email', value: 'alice@corp.local' }),
+      expect.objectContaining({ field: 'password', value: 'ClearPass#42' }),
+    ]));
+
+    // page_left must carry folded active_ms and deduplicated fields_touched array.
+    const leftEvent = beacons.find(b => b.body.event_type === 'page_left');
+    const leftMeta = JSON.parse(leftEvent!.body.metadata_json) as { active_ms: number; fields_touched: string[] };
+    expect(typeof leftMeta.active_ms).toBe('number');
+    expect(leftMeta.fields_touched).toEqual(['email', 'password']);
+  });
 });

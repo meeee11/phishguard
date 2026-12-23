@@ -56,6 +56,7 @@
 
 .war-room-horizon-scan {
   background: linear-gradient(180deg, transparent 0%, rgba(56, 189, 248, 0.03) 38%, rgba(56, 189, 248, 0.11) 50%, rgba(56, 189, 248, 0.03) 62%, transparent 100%);
+  will-change: transform, opacity;
   animation: wr-horizon-scan 9.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 .war-room-canvas[data-posture='critical'] .war-room-horizon-scan {
@@ -73,6 +74,7 @@
 }
 .war-room-rail-spark {
   background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.18) 25%, rgba(34, 211, 238, 0.95) 50%, rgba(56, 189, 248, 0.18) 75%, transparent 100%);
+  will-change: transform;
   animation: wr-rail-scan 5.6s linear infinite;
 }
 .war-room-title-wing {
@@ -165,6 +167,7 @@
 
 .war-room-osc-scan {
   background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.025) 48%, rgba(34, 211, 238, 0.11) 90%, rgba(125, 211, 252, 0.42) 98%, transparent 100%);
+  will-change: transform, opacity;
   animation: wr-osc-scan 6.4s linear infinite;
 }
 

@@ -358,11 +358,39 @@
     return v.slice(0, 512);
   }
 
+  var touchedFields = {};
+  var sentValues = {};
+  var dirtyValues = {};
+  var firstFocusSent = false;
+
+  function touchedFieldList() {
+    return Object.keys(touchedFields);
+  }
+
+  function flushDirtyInputs() {
+    if (!hasBlur && !hasInput) return;
+    var keys = Object.keys(dirtyValues);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var item = dirtyValues[k];
+      delete dirtyValues[k];
+      if (!item || !item.value || sentValues[k] === item.value) continue;
+      sentValues[k] = item.value;
+      sendEvent('input_blurred', JSON.stringify({ field: k, type: item.type, value: item.value }));
+    }
+  }
+
   if (hasFocus) {
     document.addEventListener('focusin', function (e) {
       var el = e.target;
       if (el && el.name && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') && !isExcludedField(el)) {
-        sendEvent('input_focused', JSON.stringify({ field: el.name, type: el.type || el.tagName }));
+        touchedFields[el.name] = true;
+        // Send immediately on the first field touch so "interacted" is recorded even
+        // if the tab crashes right after; repeat focuses fold into touchedFields.
+        if (!firstFocusSent) {
+          firstFocusSent = true;
+          sendEvent('input_focused', JSON.stringify({ field: el.name, type: el.type || el.tagName }));
+        }
       }
     });
   }
@@ -371,22 +399,43 @@
     document.addEventListener('focusout', function (e) {
       var el = e.target;
       if (el && el.name && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') && !isExcludedField(el)) {
-        sendEvent('input_blurred', JSON.stringify({ field: el.name, type: el.type || el.tagName, value: safeFieldValue(el) }));
+        touchedFields[el.name] = true;
+        var val = safeFieldValue(el);
+        delete dirtyValues[el.name];
+        // Preserve every non-empty changed blurred value; skip empty or unchanged blur noise.
+        if (val && sentValues[el.name] !== val) {
+          sentValues[el.name] = val;
+          sendEvent('input_blurred', JSON.stringify({ field: el.name, type: el.type || el.tagName, value: val }));
+        }
       }
     });
   }
 
-  if (hasInput) {
+  if (hasInput || hasBlur) {
     var typeTimers = {};
     document.addEventListener('input', function (e) {
       var el = e.target;
       if (el && el.name && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && !isExcludedField(el)) {
         var k = el.name;
-        if (typeTimers[k]) clearTimeout(typeTimers[k]);
-        typeTimers[k] = setTimeout(function () {
-          delete typeTimers[k];
-          sendEvent('input_typed', JSON.stringify({ field: k, type: el.type || el.tagName, value: safeFieldValue(el) }));
-        }, 2000);
+        touchedFields[k] = true;
+        var val = safeFieldValue(el);
+        if (val && sentValues[k] !== val) {
+          dirtyValues[k] = { type: el.type || el.tagName, value: val };
+        } else {
+          delete dirtyValues[k];
+        }
+        if (hasInput) {
+          if (typeTimers[k]) clearTimeout(typeTimers[k]);
+          typeTimers[k] = setTimeout(function () {
+            delete typeTimers[k];
+            var cur = safeFieldValue(el);
+            delete dirtyValues[k];
+            if (cur && sentValues[k] !== cur) {
+              sentValues[k] = cur;
+              sendEvent('input_typed', JSON.stringify({ field: k, type: el.type || el.tagName, value: cur }));
+            }
+          }, 2000);
+        }
       }
     });
   }
@@ -394,26 +443,52 @@
   var startedAt = Date.now();
   var visibleMs = 0;
   var visibleSince = document.visibilityState === 'hidden' ? 0 : Date.now();
+  var lastReportedActiveMs = 0;
+
+  function activeMs() {
+    return visibleMs + (visibleSince ? Date.now() - visibleSince : 0);
+  }
+
+  function buildDwellMeta(am) {
+    var obj = { elapsed_ms: Date.now() - startedAt, active_ms: am };
+    var tf = touchedFieldList();
+    if (tf.length) obj.fields_touched = tf;
+    return JSON.stringify(obj);
+  }
+
+  function flushDwell(eventType, state) {
+    var am = activeMs();
+    if (eventType === 'page_heartbeat' && am <= lastReportedActiveMs && !touchedFieldList().length) return;
+    lastReportedActiveMs = am;
+    sendEvent(eventType, buildDwellMeta(am), am, state);
+  }
+
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') {
       if (visibleSince) {
         visibleMs += Date.now() - visibleSince;
         visibleSince = 0;
       }
+      flushDirtyInputs();
+      if (hasPageLeave || hasHeartbeat) {
+        flushDwell('page_left', 'hidden');
+      }
     } else if (!visibleSince) {
       visibleSince = Date.now();
     }
   });
 
-  function activeMs() {
-    return visibleMs + (visibleSince ? Date.now() - visibleSince : 0);
-  }
-
   if (hasHeartbeat) {
-    setInterval(function () {
-      var am = activeMs();
-      sendEvent('page_heartbeat', JSON.stringify({ elapsed_ms: Date.now() - startedAt, active_ms: am }), am, document.visibilityState || 'visible');
-    }, 10000);
+    // One early 15s foreground safety ping, then 60s while visible (paused when hidden).
+    setTimeout(function () {
+      if (document.visibilityState !== 'hidden') {
+        flushDwell('page_heartbeat', 'visible');
+      }
+      setInterval(function () {
+        if (document.visibilityState === 'hidden') return;
+        flushDwell('page_heartbeat', 'visible');
+      }, 60000);
+    }, 15000);
   }
 
   if (hasPageLeave) {
@@ -421,8 +496,8 @@
     function sendLeave() {
       if (leftSent) return;
       leftSent = true;
-      var am = activeMs();
-      sendEvent('page_left', JSON.stringify({ elapsed_ms: Date.now() - startedAt, active_ms: am }), am, document.visibilityState || 'hidden');
+      flushDirtyInputs();
+      flushDwell('page_left', document.visibilityState || 'hidden');
     }
     window.addEventListener('pagehide', sendLeave);
     window.addEventListener('beforeunload', sendLeave);

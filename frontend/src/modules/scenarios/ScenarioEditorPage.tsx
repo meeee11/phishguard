@@ -51,12 +51,37 @@ export function ScenarioEditorPage() {
 
   const [nodes, setNodes, onNodesChange] = useNodesState<ScenarioFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<ScenarioFlowEdgeType>([]);
+  const nodesRef = useRef(nodes);
+  const scenarioRef = useRef(scenario);
+  useEffect(() => {
+    nodesRef.current = nodes;
+    scenarioRef.current = scenario;
+  }, [nodes, scenario]);
   const lastLayoutSigRef = useRef('');
+  const layoutSaveTimerRef = useRef<number>(0);
+  const pendingLayoutSaveRef = useRef<{ id: string; snapshot: PositionMap } | null>(null);
   const [modals, setModals] = useState(INITIAL_MODALS);
   const [validationResult, setValidationResult] = useState<ScenarioValidationResult | null>(null);
   const [transitionDraft, setTransitionDraft] = useState<TransitionDraft | null>(null);
 
-  useEffect(() => { setValidationResult(null); setTransitionDraft(null); setModals(INITIAL_MODALS); }, [id]);
+  const flushPendingLayoutSave = useCallback(() => {
+    if (layoutSaveTimerRef.current) {
+      window.clearTimeout(layoutSaveTimerRef.current);
+      layoutSaveTimerRef.current = 0;
+    }
+    const pending = pendingLayoutSaveRef.current;
+    pendingLayoutSaveRef.current = null;
+    if (pending && typeof updateScenarioLayout === 'function') {
+      void updateScenarioLayout(pending.id, pending.snapshot).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    setValidationResult(null);
+    setTransitionDraft(null);
+    setModals(INITIAL_MODALS);
+    return flushPendingLayoutSave;
+  }, [id, flushPendingLayoutSave]);
 
   const persistLayout = useCallback((snapshot: PositionMap) => {
     writeSavedPositions(id, snapshot);
@@ -65,14 +90,18 @@ export function ScenarioEditorPage() {
         prev ? { ...prev, scenario: { ...prev.scenario, config: { ...(prev.scenario.config ?? {}), canvas_layout: snapshot } } } : prev,
       );
     }
-    if (id && !lockedByRunningSite && typeof updateScenarioLayout === 'function') void updateScenarioLayout(id, snapshot).catch(() => {});
-  }, [id, lockedByRunningSite, qc]);
+    if (id && !lockedByRunningSite && typeof updateScenarioLayout === 'function') {
+      pendingLayoutSaveRef.current = { id, snapshot };
+      window.clearTimeout(layoutSaveTimerRef.current);
+      layoutSaveTimerRef.current = window.setTimeout(flushPendingLayoutSave, 300);
+    }
+  }, [id, lockedByRunningSite, qc, flushPendingLayoutSave]);
 
   const capturePositions = useCallback((): PositionMap => {
     const map: PositionMap = {};
-    for (const n of nodes) map[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
+    for (const n of nodesRef.current) map[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
     return map;
-  }, [nodes]);
+  }, []);
 
   const applyPositions = useCallback((snapshot: PositionMap) => {
     persistLayout(snapshot);
@@ -100,21 +129,38 @@ export function ScenarioEditorPage() {
     setTransitionDraft(transitionToDraft(tr));
   }, [lockedByRunningSite, t]);
 
+  const openNewTransitionRef = useRef(openNewTransition);
+  const openEditTransitionRef = useRef(openEditTransition);
+  useEffect(() => {
+    openNewTransitionRef.current = openNewTransition;
+    openEditTransitionRef.current = openEditTransition;
+  }, [openNewTransition, openEditTransition]);
+
+  const handleEditCode = useCallback((pid: string) => { void navigate(`/scenarios/${id}/pages/${pid}`); }, [id, navigate]);
+  const handleAddTransitionNode = useCallback((pid: string) => { openNewTransitionRef.current(pid); }, []);
+  const handleEditEdgeTransition = useCallback((tr: ScenarioTransition) => { openEditTransitionRef.current(tr); }, []);
+
+  // Key graph rebuilds strictly on structural scenario/page data (NOT canvas_layout
+  // mutations from drag/undo/redo) so node drags never trigger full graph reconstruction.
+  const scenarioId = scenario?.id ?? '';
+  const entryPageId = scenario?.entry_page_id ?? '';
+
   const rebuildGraph = useCallback((forceAutoLayout = false) => {
-    if (!scenario) return;
+    const sc = scenarioRef.current;
+    if (!sc || !scenarioId) return;
     if (forceAutoLayout) clearSavedPositions(id);
-    const savedPos: PositionMap = forceAutoLayout ? {} : { ...(scenario.config?.canvas_layout ?? {}), ...readSavedPositions(id) };
-    const { sortedPages, positions, edges: edgeSpecs } = computeScenarioGraph(scenario, pages, savedPos, t);
+    const savedPos: PositionMap = forceAutoLayout ? {} : { ...(sc.config?.canvas_layout ?? {}), ...readSavedPositions(id) };
+    const { sortedPages, positions, edges: edgeSpecs } = computeScenarioGraph(sc, pages, savedPos, t);
 
     const flowNodes: ScenarioFlowNode[] = sortedPages.map(p => ({
       id: p.id, type: 'pageNode', position: positions[p.id] ?? { x: 60, y: 60 },
-      data: { page: p, isEntry: p.id === scenario.entry_page_id, onEditCode: pid => void navigate(`/scenarios/${id}/pages/${pid}`), onAddTransition: pid => openNewTransition(pid) },
+      data: { page: p, isEntry: p.id === entryPageId, onEditCode: handleEditCode, onAddTransition: handleAddTransitionNode },
     }));
     setNodes(flowNodes);
     setEdges(edgeSpecs.map(spec => ({
       id: spec.id, type: 'scenarioEdge', source: spec.source, target: spec.target,
       animated: spec.transition.trigger_type === 'auto_timer', markerEnd: { type: MarkerType.ArrowClosed },
-      data: { transition: spec.transition, labelText: spec.labelText, parallelIndex: spec.parallelIndex, parallelCount: spec.parallelCount, isSelfLoop: spec.isSelfLoop, hasCondition: spec.hasCondition, onEdit: openEditTransition },
+      data: { transition: spec.transition, labelText: spec.labelText, parallelIndex: spec.parallelIndex, parallelCount: spec.parallelCount, isSelfLoop: spec.isSelfLoop, hasCondition: spec.hasCondition, onEdit: handleEditEdgeTransition },
     })));
 
     const nextPositions: PositionMap = {};
@@ -122,7 +168,7 @@ export function ScenarioEditorPage() {
     const sig = `${id}:${pages.map(p => p.id).sort().join(',')}`;
     if (forceAutoLayout) { persistLayout(nextPositions); commitLayoutNow(nextPositions); lastLayoutSigRef.current = sig; }
     else if (lastLayoutSigRef.current !== sig) { lastLayoutSigRef.current = sig; resetLayoutHistory(nextPositions); }
-  }, [scenario, pages, id, navigate, openNewTransition, openEditTransition, t, setNodes, setEdges, persistLayout, commitLayoutNow, resetLayoutHistory]);
+  }, [scenarioId, entryPageId, pages, id, handleEditCode, handleAddTransitionNode, handleEditEdgeTransition, t, setNodes, setEdges, persistLayout, commitLayoutNow, resetLayoutHistory]);
 
   useEffect(() => { rebuildGraph(false); }, [rebuildGraph]);
 

@@ -93,7 +93,8 @@ func (s *Store) ListRosters(ctx context.Context, orgUnitID string, includeDescen
 			if !exists {
 				return []Roster{}, 0, nil
 			}
-			wb.add(`(r.org_unit_id = ? OR r.org_unit_id IN (SELECT u.id FROM org_units u WHERE u.path LIKE ? ESCAPE '\'))`, unit, subtreePathPattern(unitPath))
+			lo, hi := subtreePathRange(unitPath)
+			wb.add(`(r.org_unit_id = ? OR r.org_unit_id IN (SELECT u.id FROM org_units u WHERE u.path >= ? AND u.path < ?))`, unit, lo, hi)
 		} else {
 			wb.eq("r.org_unit_id", unit)
 		}

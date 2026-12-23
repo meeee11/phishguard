@@ -524,7 +524,7 @@ func deliverMXViaAddrs(ctx context.Context, heloName, fromAddress, recipient str
 		if err != nil {
 			serverName = addr
 		}
-		sendErr := runSMTPSession(ctx, mxSession(heloName, addr, serverName, fromAddress, recipient), msg)
+		sendErr := runPooledMXSession(ctx, heloName, addr, serverName, fromAddress, recipient, msg)
 		if sendErr == nil {
 			return nil
 		}

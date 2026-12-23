@@ -209,6 +209,9 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 			}
 			deleted[table] = int(cnt)
 		}
+		if siteID, serr := queryScalar[string](ctx, exec, `SELECT COALESCE(site_service_id, '') FROM campaigns WHERE id = ?`, id); serr == nil && siteID != "" {
+			s.resyncSiteSubmissionCount(ctx, siteID)
+		}
 		return nil
 	})
 	if err != nil {
@@ -234,9 +237,15 @@ func (s *Store) RestoreCampaignDataStream(ctx context.Context, id string, fn fun
 			}
 			return store.ErrCampaignNotArchived
 		}
-		return fn(func(table string, columns []string, next store.ArchiveRowIter) error {
+		if err := fn(func(table string, columns []string, next store.ArchiveRowIter) error {
 			return restoreTableStream(ctx, exec, table, id, columns, next)
-		})
+		}); err != nil {
+			return err
+		}
+		if siteID, serr := queryScalar[string](ctx, exec, `SELECT COALESCE(site_service_id, '') FROM campaigns WHERE id = ?`, id); serr == nil && siteID != "" {
+			s.resyncSiteSubmissionCount(ctx, siteID)
+		}
+		return nil
 	})
 }
 
@@ -352,7 +361,8 @@ func (s *Store) Vacuum(ctx context.Context) error {
 	} else {
 		logutil.Warnf("sqlite vacuum: auto_vacuum=%d (not INCREMENTAL); skipping blocking full VACUUM during live traffic", mode)
 	}
-	_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	// Use PASSIVE so archive maintenance never stalls live readers/writers on exclusive WAL locks.
+	_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
 	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
 	return wrapErr("wal checkpoint", err)
 }

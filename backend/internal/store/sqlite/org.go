@@ -268,9 +268,10 @@ func (s *Store) MoveUnit(ctx context.Context, id, newParentID string) (OrgUnit, 
 			}
 			return fmt.Errorf("move org unit: %w", err)
 		}
+		lo, hi := subtreePathRange(unit.Path)
 		_, err = exec.ExecContext(ctx,
-			`UPDATE org_units SET path = ? || substr(path, ?), updated_at = ? WHERE path LIKE ? ESCAPE '\'`,
-			newPath, len(unit.Path)+1, now, subtreePathPattern(unit.Path))
+			`UPDATE org_units SET path = ? || substr(path, ?), updated_at = ? WHERE path >= ? AND path < ?`,
+			newPath, len(unit.Path)+1, now, lo, hi)
 		return wrapErr("move org subtree", err)
 	})
 	if err != nil {
@@ -371,7 +372,9 @@ func getUnitRow(ctx context.Context, exec sqlExecutor, id string) (OrgUnit, erro
 	return u, wrapErr("get org unit", err)
 }
 
-func subtreePathPattern(path string) string { return escapeLike(path) + "/%" }
+// subtreePathRange returns [lo, hi) bounds matching every descendant path starting
+// with path + "/" using idx_org_units_path directly (ASCII '0' == '/' + 1).
+func subtreePathRange(path string) (string, string) { return path + "/", path + "0" }
 
 func (s *Store) UnitPathByID(ctx context.Context, id string) (string, bool, error) {
 	return unitPathIfExists(ctx, s.reader(ctx), id)
@@ -396,7 +399,8 @@ func subtreeIDs(ctx context.Context, exec sqlExecutor, id string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	ids, err := queryStrings(ctx, exec, `SELECT id FROM org_units WHERE path = ? OR path LIKE ? ESCAPE '\'`, unit.Path, subtreePathPattern(unit.Path))
+	lo, hi := subtreePathRange(unit.Path)
+	ids, err := queryStrings(ctx, exec, `SELECT id FROM org_units WHERE path = ? OR (path >= ? AND path < ?)`, unit.Path, lo, hi)
 	if err != nil {
 		return nil, wrapErr("scan ids", err)
 	}
@@ -505,25 +509,15 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 		unitIDs = []string{unitID}
 	}
 
-	const trendEventTypesSQL = `('email_opened','link_clicked','qr_scanned','form_submitted')`
-	query := `
-		WITH matched_targets AS (SELECT id, campaign_id, send_status FROM campaign_targets WHERE status = 'active' AND org_unit_id IN (` + placeholders(len(unitIDs)) + `)),
-		ev_agg AS (
-			SELECT target_id,
-				MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
-				MAX(CASE WHEN event_type IN ('link_clicked','qr_scanned') THEN 1 ELSE 0 END) AS clicked,
-				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-			FROM campaign_events
-			WHERE target_id IN (SELECT id FROM matched_targets) AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND +event_type IN ` + trendEventTypesSQL + `
-			GROUP BY target_id
-		)
-		SELECT c.id, c.name, c.created_at, COUNT(*) AS targets,
+	query := `SELECT c.id, c.name, c.created_at, COUNT(*) AS targets,
 			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(COALESCE(e.opened, 0)), 0),
-			COALESCE(SUM(COALESCE(e.clicked, 0)), 0),
-			COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
-		FROM matched_targets t JOIN campaigns c ON c.id = t.campaign_id LEFT JOIN ev_agg e ON e.target_id = t.id
-		WHERE c.archived_at IS NULL AND c.status != 'draft'
+			COALESCE(SUM(CASE WHEN t.first_opened_at IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.first_clicked_at IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.first_submitted_at IS NOT NULL THEN 1 ELSE 0 END), 0)
+		FROM campaign_targets t
+		JOIN campaigns c ON c.id = t.campaign_id
+		WHERE t.status = 'active' AND t.org_unit_id IN (` + placeholders(len(unitIDs)) + `)
+		  AND c.archived_at IS NULL AND c.status != 'draft'
 		GROUP BY c.id, c.name, c.created_at ORDER BY c.created_at ASC, c.id ASC`
 
 	points, err := queryAll(ctx, exec, query, toAnySlice(unitIDs), func(r rowScanner) (domainorg.RiskTrendPoint, error) {

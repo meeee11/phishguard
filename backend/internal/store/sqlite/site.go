@@ -20,7 +20,7 @@ type (
 )
 
 const (
-	siteServiceColumns      = `id, name, bind_addr, port, serving_mode, scheme, scenario_id, track_behaviors, public_url, favicon_asset_id, status, config_json, cf_tunnel_token_enc, created_at, updated_at`
+	siteServiceColumns      = `id, name, bind_addr, port, serving_mode, scheme, scenario_id, track_behaviors, public_url, favicon_asset_id, status, config_json, cf_tunnel_token_enc, request_count, submission_count, created_at, updated_at`
 	dashboardSiteCap        = 8
 	SiteTimelineFilterVisit = "visit"
 )
@@ -39,7 +39,7 @@ func scanSiteService(r rowScanner) (SiteService, error) {
 	var ss SiteService
 	var cfgJSON, cfTokenEnc string
 	if err := r.Scan(&ss.ID, &ss.Name, &ss.BindAddr, &ss.Port, &ss.ServingMode, &ss.Scheme,
-		&ss.ScenarioID, &ss.TrackBehaviors, &ss.PublicURL, &ss.FaviconAssetID, &ss.Status, &cfgJSON, &cfTokenEnc, &ss.CreatedAt, &ss.UpdatedAt); err != nil {
+		&ss.ScenarioID, &ss.TrackBehaviors, &ss.PublicURL, &ss.FaviconAssetID, &ss.Status, &cfgJSON, &cfTokenEnc, &ss.Requests, &ss.Submissions, &ss.CreatedAt, &ss.UpdatedAt); err != nil {
 		return ss, err
 	}
 	cfg, err := decodeSiteConfig(ss.ID, cfgJSON)
@@ -51,12 +51,9 @@ func scanSiteService(r rowScanner) (SiteService, error) {
 	return ss, nil
 }
 func (s *Store) hydrateSiteServices(ctx context.Context, list []SiteService) error {
-	for _, fn := range []func(context.Context, []SiteService) error{s.attachHostnames, s.attachScenarioNames, s.fillSiteUsageStats} {
-		if err := fn(ctx, list); err != nil {
-			return err
-		}
-	}
-	return nil
+	// request_count and submission_count are materialized columns on site_services,
+	// so hydration only attaches hostnames & scenario names with zero log/event scans.
+	return s.hydrateSiteServiceMeta(ctx, list)
 }
 func (s *Store) ListSiteServices(ctx context.Context, search string, page, pageSize int) ([]SiteService, int, error) {
 	var w whereBuilder
@@ -139,44 +136,46 @@ func (s *Store) SiteTrackBehaviors(ctx context.Context, id string) (string, erro
 }
 func (s *Store) PruneSiteVisitLogs(ctx context.Context, before doctime.Instant, limit int) (int64, error) {
 	n, err := execAffected(ctx, s.executor(ctx), `DELETE FROM site_visit_logs WHERE id IN (SELECT id FROM site_visit_logs WHERE created_at < ? LIMIT ?)`, before, limit)
+	if err == nil && n > 0 {
+		_, _ = s.executor(ctx).ExecContext(ctx, `UPDATE site_services SET request_count = (SELECT COUNT(*) FROM site_visit_logs WHERE site_service_id = site_services.id)`)
+	}
 	return n, wrapErr("prune site visit logs", err)
 }
+func (s *Store) hydrateSiteServiceMeta(ctx context.Context, list []SiteService) error {
+	for _, fn := range []func(context.Context, []SiteService) error{s.attachHostnames, s.attachScenarioNames} {
+		if err := fn(ctx, list); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// GetSiteService returns site metadata (including hostnames & scenario name) without
+// running heavy visit-log/submission usage aggregations. Use GetSiteServiceWithStats
+// when Requests/Submissions counters are needed for UI display.
 func (s *Store) GetSiteService(ctx context.Context, id string) (SiteService, error) {
-	ss, err := getOne(ctx, s.reader(ctx), `SELECT `+siteServiceColumns+` FROM site_services WHERE id = ?`, []any{id}, scanSiteService)
+	ss, err := getOneCached(ctx, s, `SELECT `+siteServiceColumns+` FROM site_services WHERE id = ?`, []any{id}, scanSiteService)
 	if err != nil {
 		return SiteService{}, wrapErr("get site service", err)
 	}
 	list := []SiteService{ss}
-	return list[0], s.hydrateSiteServices(ctx, list)
+	return list[0], s.hydrateSiteServiceMeta(ctx, list)
 }
-func (s *Store) fillSiteUsageStats(ctx context.Context, sites []SiteService) error {
-	if len(sites) == 0 {
-		return nil
+
+func (s *Store) GetSiteServiceWithStats(ctx context.Context, id string) (SiteService, error) {
+	// Materialized request_count and submission_count are already scanned by GetSiteService.
+	return s.GetSiteService(ctx, id)
+}
+
+func (s *Store) resyncSiteSubmissionCount(ctx context.Context, siteID string) {
+	if siteID == "" {
+		return
 	}
-	rawIDs := make([]string, len(sites))
-	for i := range sites {
-		rawIDs[i] = sites[i].ID
-	}
-	ids := toAnySlice(uniqueNonEmpty(rawIDs))
-	ph := placeholders(len(ids))
-	requests, err := s.groupCountBy(ctx, `SELECT site_service_id, COUNT(*) FROM site_visit_logs WHERE site_service_id IN (`+ph+`) GROUP BY site_service_id`, ids...)
-	if err != nil {
-		return fmt.Errorf("site request stats: %w", err)
-	}
-	countedState := string(domaincampaign.DrillCountedTargetState)
-	subQuery := `SELECT c.site_service_id, COUNT(*) AS cnt FROM campaigns c
-		JOIN campaign_events e ON e.campaign_id = c.id
-		JOIN campaign_targets t ON t.id = e.target_id AND t.status = ?
-		WHERE c.site_service_id IN (` + ph + `) AND c.site_service_id != '' AND e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
-		GROUP BY c.site_service_id`
-	submissions, err := s.groupCountBy(ctx, subQuery, append([]any{countedState}, ids...)...)
-	if err != nil {
-		return fmt.Errorf("site submission stats: %w", err)
-	}
-	for i := range sites {
-		sites[i].Requests, sites[i].Submissions = requests[sites[i].ID], submissions[sites[i].ID]
-	}
-	return nil
+	_, _ = s.executor(ctx).ExecContext(ctx, `UPDATE site_services SET submission_count = COALESCE((
+		SELECT SUM(t.submit_count) FROM campaigns c
+		JOIN campaign_targets t ON t.campaign_id = c.id AND t.status = ?
+		WHERE c.site_service_id = site_services.id
+	), 0) WHERE id = ?`, string(domaincampaign.DrillCountedTargetState), siteID)
 }
 func siteTimelineIncludedSQL(ctx context.Context) string {
 	excl := make(map[string]struct{}, len(SiteTimelineEventExclusions)+3)
@@ -265,7 +264,7 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 		return s.streamSiteTimelinePage(ctx, siteID, eventFilter, included, siteCampaignIDs, includeVisits, includeEvents, offset, limit, topK, total)
 	}
 	visitSelect := `SELECT vl.id AS row_id, vl.created_at, 'visit' AS src, '' AS event_type, vl.path, vl.target_email AS email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff, '' AS metadata_json FROM site_visit_logs vl` + visitWhere
-	eventSelect := `SELECT e.id AS row_id, e.created_at, 'event' AS src, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), '') AS path, COALESCE(t.address, '') AS email, COALESCE(e.ip, '') AS ip, COALESCE(e.user_agent, '') AS user_agent, COALESCE(e.referer, '') AS referer, 1 AS tracked, '' AS method, 0 AS status, 0 AS duration_ms, 0 AS bytes, '' AS host, '' AS xff, COALESCE(e.metadata_json, '') AS metadata_json FROM campaign_events e JOIN campaign_targets t ON t.id = e.target_id` + eventWhere
+	eventSelect := `SELECT e.id AS row_id, e.created_at, 'event' AS src, e.event_type, e.path AS path, COALESCE(t.address, '') AS email, COALESCE(e.ip, '') AS ip, COALESCE(e.user_agent, '') AS user_agent, COALESCE(e.referer, '') AS referer, 1 AS tracked, '' AS method, 0 AS status, 0 AS duration_ms, 0 AS bytes, '' AS host, '' AS xff, COALESCE(e.metadata_json, '') AS metadata_json FROM campaign_events e JOIN campaign_targets t ON t.id = e.target_id` + eventWhere
 	const outerCols = `SELECT created_at, src, event_type, path, email, ip, user_agent, referer, tracked, method, status, duration_ms, bytes, host, xff, metadata_json FROM (`
 	var rows *sql.Rows
 	var err error
@@ -348,11 +347,11 @@ func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter,
 		}
 	}
 	if includeEvents && len(siteCampaignIDs) > 0 {
-		idx, pred := `idx_campaign_events_campaign_created`, `WHERE e.campaign_id = ? AND +e.event_type IN `+included
+		pred := `WHERE e.campaign_id = ? AND +e.event_type IN ` + included
 		if eventFilter != "" {
-			idx, pred = `idx_campaign_events_campaign_type_created`, `WHERE e.campaign_id = ? AND e.event_type = ?`
+			pred = `WHERE e.campaign_id = ? AND e.event_type = ?`
 		}
-		armSQL := `SELECT * FROM (SELECT e.id, e.created_at, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), ''), COALESCE(t.address, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.referer, ''), COALESCE(e.metadata_json, '') FROM campaign_events e INDEXED BY ` + idx + ` JOIN campaign_targets t ON t.id = e.target_id AND t.status = 'active' ` + pred + ` ORDER BY e.created_at DESC LIMIT ?)`
+		armSQL := `SELECT * FROM (SELECT e.id, e.created_at, e.event_type, e.path, COALESCE(t.address, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.referer, ''), COALESCE(e.metadata_json, '') FROM campaign_events e INDEXED BY idx_campaign_events_campaign_created JOIN campaign_targets t ON t.id = e.target_id AND t.status = 'active' ` + pred + ` ORDER BY e.created_at DESC LIMIT ?)`
 		arms := make([]string, len(siteCampaignIDs))
 		args := make([]any, 0, len(siteCampaignIDs)*3)
 		for i, cid := range siteCampaignIDs {
@@ -519,7 +518,7 @@ func (s *Store) CreateSiteService(ctx context.Context, ss SiteService) (SiteServ
 	err = RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
 		if err := execOp(ctx, exec, "create site service",
-			`INSERT INTO site_services (`+siteServiceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+			`INSERT INTO site_services (`+siteServiceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, 0, ?, ?)`,
 			ss.ID, ss.Name, ss.BindAddr, ss.Port, ss.ServingMode, ss.Scheme, ss.ScenarioID, ss.TrackBehaviors, ss.PublicURL, ss.FaviconAssetID, ss.Status, cfgJSON, ss.CreatedAt, ss.UpdatedAt); err != nil {
 			return err
 		}
@@ -604,7 +603,7 @@ func (s *Store) DeleteSiteService(ctx context.Context, id string) error {
 	})
 }
 func (s *Store) WriteVisitLog(ctx context.Context, log SiteVisitLog) error {
-	id, err := secret.Token(128)
+	id, err := secret.OrderedToken()
 	if err != nil {
 		return fmt.Errorf("generate token: %w", err)
 	}
@@ -613,9 +612,15 @@ func (s *Store) WriteVisitLog(ctx context.Context, log SiteVisitLog) error {
 		log.CreatedAt = doctime.Now()
 	}
 	log.CreatedDate = log.CreatedAt.Date()
-	return execOp(ctx, s.cached(), "write visit log",
+	if err := execOp(ctx, s.cached(), "write visit log",
 		`INSERT INTO site_visit_logs (id, site_service_id, ip, user_agent, referer, path, target_email, person_id, created_at, created_date, method, status, duration_ms, bytes, host, xff, tracked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		log.ID, log.SiteServiceID, log.IP, log.UserAgent, log.Referer, log.Path, log.TargetEmail, log.PersonID, log.CreatedAt, log.CreatedDate, log.Method, log.Status, log.DurationMs, log.Bytes, log.Host, log.XFF, boolToInt(log.Tracked))
+		log.ID, log.SiteServiceID, log.IP, log.UserAgent, log.Referer, log.Path, log.TargetEmail, log.PersonID, log.CreatedAt, log.CreatedDate, log.Method, log.Status, log.DurationMs, log.Bytes, log.Host, log.XFF, boolToInt(log.Tracked)); err != nil {
+		return err
+	}
+	if log.SiteServiceID != "" {
+		_, _ = s.cachedExec(ctx, `UPDATE site_services SET request_count = request_count + 1 WHERE id = ?`, log.SiteServiceID)
+	}
+	return nil
 }
 func (s *Store) ListVisitLogs(ctx context.Context, siteServiceID string, page, pageSize int) ([]SiteVisitLog, int, error) {
 	f := store.VisitLogFilterFromContext(ctx)

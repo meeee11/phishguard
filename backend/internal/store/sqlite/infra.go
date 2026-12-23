@@ -110,7 +110,8 @@ func OpenSQLiteReader(ctx context.Context, dataSourceName string) (*sql.DB, erro
 	}
 	readDB.SetMaxOpenConns(sqliteReaderMaxConns)
 	readDB.SetMaxIdleConns(sqliteReaderMaxConns)
-	readDB.SetConnMaxIdleTime(5 * time.Minute)
+	// Keep reader connections warm so prepared statements in readStmts stay bound.
+	readDB.SetConnMaxIdleTime(0)
 	if err := readDB.PingContext(ctx); err != nil {
 		_ = readDB.Close()
 		return nil, fmt.Errorf("ping sqlite reader: %w", err)
@@ -133,27 +134,58 @@ func appendSQLiteParams(dsn string, params []string) string {
 
 func ensureSQLitePragmas(dsn string) string {
 	// auto_vacuum=INCREMENTAL (2) must precede journal_mode(WAL) so page-1 header freezes mode 2.
-	return appendSQLiteParams(dsn, []string{
+	// wal_autocheckpoint(0) prevents random foreground commits from stalling on inline checkpoints;
+	// StartCheckpointer runs non-blocking PASSIVE checkpoints in the background instead.
+	params := []string{
 		"_txlock=immediate",
 		"_pragma=busy_timeout(5000)",
 		"_pragma=foreign_keys(1)",
 		"_pragma=auto_vacuum(2)",
 		"_pragma=journal_mode(WAL)",
 		"_pragma=journal_size_limit(67108864)",
-		"_pragma=wal_autocheckpoint(4000)",
+		"_pragma=wal_autocheckpoint(0)",
 		"_pragma=synchronous(NORMAL)",
 		"_pragma=cache_size(-16000)",
 		"_pragma=temp_store(MEMORY)",
-	})
+	}
+	if runtime.GOOS != "windows" {
+		params = append(params, "_pragma=mmap_size(268435456)")
+	}
+	return appendSQLiteParams(dsn, params)
 }
 
 func ensureSQLiteReaderPragmas(dsn string) string {
-	return appendSQLiteParams(dsn, []string{
+	cacheKB := "-12000"
+	params := []string{
 		"_pragma=query_only(1)",
 		"_pragma=busy_timeout(5000)",
-		"_pragma=cache_size(-6000)",
+		"_pragma=cache_size(" + cacheKB + ")",
 		"_pragma=temp_store(MEMORY)",
-	})
+	}
+	if runtime.GOOS != "windows" {
+		params = append(params, "_pragma=mmap_size(268435456)")
+	}
+	return appendSQLiteParams(dsn, params)
+}
+
+// StartCheckpointer runs non-blocking PASSIVE WAL checkpoints periodically in the background
+// so foreground commits never stall on wal_autocheckpoint and WAL files stay bounded.
+func (s *Store) StartCheckpointer(ctx context.Context) {
+	if s == nil || s.db == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
+			}
+		}
+	}()
 }
 
 func (s *Store) mainDBFilePath(ctx context.Context) string {
@@ -227,7 +259,9 @@ func (s *Store) IncrementalVacuum(ctx context.Context, pages int) error {
 			return fmt.Errorf("incremental vacuum: %w", err)
 		}
 	}
-	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	// Use PASSIVE so hourly maintenance never takes an exclusive WAL lock that
+	// blocks live readers or causes SQLITE_BUSY on foreground writes.
+	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
 	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
 	return nil
 }

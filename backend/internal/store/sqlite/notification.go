@@ -25,7 +25,7 @@ func (s *Store) CreateNotification(ctx context.Context, n Notification) (Notific
 	if !n.CreatedAt.Valid() {
 		n.CreatedAt = doctime.Now()
 	}
-	return execRet(ctx, s.executor(ctx), n, "create notification",
+	return execRet(ctx, s.cached(), n, "create notification",
 		`INSERT INTO notifications (id, level, type, title, body, link, campaign_id, read, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, n.Level, n.Type, n.Title, n.Body, n.Link, n.CampaignID, boolToInt(n.Read), n.CreatedAt)
 }

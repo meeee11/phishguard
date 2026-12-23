@@ -23,8 +23,27 @@ import './warroom.css';
 
 const MAX_SEEN_FEED_IDS = 500;
 const EMPTY_KPI_FLASH = { sent: false, opened: false, clicked: false, submitted: false, shieldOrPayload: false };
+const EMPTY_STR_SET: Set<string> = new Set();
 type KpiKey = keyof typeof EMPTY_KPI_FLASH;
 interface LiveIncidentNotice { id: string; eventType: string; department: string; location: string; critical: boolean }
+interface WarRoomLiveFx {
+  livePulseFlash: boolean;
+  burstSeq: number;
+  freshIds: Set<string>;
+  activeStageKey: string | null;
+  highlightedDepts: Set<string>;
+  liveIncident: LiveIncidentNotice | null;
+  kpiFlash: Record<KpiKey, boolean>;
+}
+const INITIAL_LIVE_FX: WarRoomLiveFx = {
+  livePulseFlash: false,
+  burstSeq: 0,
+  freshIds: EMPTY_STR_SET,
+  activeStageKey: null,
+  highlightedDepts: EMPTY_STR_SET,
+  liveIncident: null,
+  kpiFlash: EMPTY_KPI_FLASH,
+};
 
 /**
  * Zero-re-render DOM-ref tween counter: mutates textContent directly inside rAF
@@ -195,20 +214,15 @@ export function WarRoomPage() {
   useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
   const [motionPaused, setMotionPaused] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [livePulseFlash, setLivePulseFlash] = useState(false);
-  const [burstSeq, setBurstSeq] = useState(0);
-  const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
-  const [activeStageKey, setActiveStageKey] = useState<string | null>(null);
-  const [highlightedDepts, setHighlightedDepts] = useState<Set<string>>(() => new Set());
-  const [liveIncident, setLiveIncident] = useState<LiveIncidentNotice | null>(null);
-  const [kpiFlash, setKpiFlash] = useState<Record<KpiKey, boolean>>(EMPTY_KPI_FLASH);
+  const [liveFx, setLiveFx] = useState<WarRoomLiveFx>(INITIAL_LIVE_FX);
   const [visibleSeries, setVisibleSeries] = useState({ open: true, click: true, submit: true });
+  const { livePulseFlash, burstSeq, freshIds, activeStageKey, highlightedDepts, liveIncident, kpiFlash } = liveFx;
 
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
   const prevSubmittedRef = useRef<number | null>(null);
   const prevKpiRef = useRef<Record<KpiKey, number> | null>(null);
   const prevCampaignIdRef = useRef('');
-  const timersRef = useRef<{ pulse: number | null; incident: number | null; kpiStart: number | null; kpi: number | null; clear: number | null }>({ pulse: null, incident: null, kpiStart: null, kpi: null, clear: null });
+  const timersRef = useRef<{ pulse: number | null; incident: number | null; kpi: number | null; clear: number | null }>({ pulse: null, incident: null, kpi: null, clear: null });
 
   const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.warRoomList, queryFn: () => fetchAllPages((page, pageSize) => listCampaigns(page, pageSize)), staleTime: 60_000 });
   const campaigns = useMemo(() => campaignsQuery.data ?? [], [campaignsQuery.data]);
@@ -233,9 +247,12 @@ export function WarRoomPage() {
     topics, enabled: Boolean(activeCampaignId), debounceMs: 900, pollIntervalMs: 12_000,
     refresh: events => {
       if (events && events.length > 0) {
-        setLivePulseFlash(true);
+        setLiveFx(prev => (prev.livePulseFlash ? prev : { ...prev, livePulseFlash: true }));
         if (timersRef.current.pulse !== null) window.clearTimeout(timersRef.current.pulse);
-        timersRef.current.pulse = window.setTimeout(() => { setLivePulseFlash(false); timersRef.current.pulse = null; }, 1800);
+        timersRef.current.pulse = window.setTimeout(() => {
+          setLiveFx(prev => (prev.livePulseFlash ? { ...prev, livePulseFlash: false } : prev));
+          timersRef.current.pulse = null;
+        }, 1800);
       }
       void qc.invalidateQueries({ queryKey: queryKeys.campaigns.warRoom(activeCampaignId) });
     },
@@ -266,24 +283,22 @@ export function WarRoomPage() {
       seenFeedIdsRef.current = new Set(data.live_feed.map(it => it.id));
       prevSubmittedRef.current = curBreach;
       prevKpiRef.current = curKpi;
-      setLiveIncident(null);
-      setFreshIds(new Set());
-      setHighlightedDepts(new Set());
-      setActiveStageKey(null);
-      setKpiFlash(EMPTY_KPI_FLASH);
-      setLivePulseFlash(false);
+      setLiveFx(prev => (prev === INITIAL_LIVE_FX ? prev : { ...INITIAL_LIVE_FX, burstSeq: prev.burstSeq }));
       return;
     }
 
     const prevKpi = prevKpiRef.current;
     prevKpiRef.current = curKpi;
+    let nextKpiFlash: Record<KpiKey, boolean> | null = null;
     if (prevKpi) {
       const changed = Object.fromEntries((Object.keys(curKpi) as KpiKey[]).map(k => [k, curKpi[k] > prevKpi[k]])) as Record<KpiKey, boolean>;
       if (Object.values(changed).some(Boolean)) {
-        if (timersRef.current.kpiStart !== null) window.clearTimeout(timersRef.current.kpiStart);
+        nextKpiFlash = changed;
         if (timersRef.current.kpi !== null) window.clearTimeout(timersRef.current.kpi);
-        timersRef.current.kpiStart = window.setTimeout(() => { setKpiFlash(changed); timersRef.current.kpiStart = null; }, 0);
-        timersRef.current.kpi = window.setTimeout(() => { setKpiFlash(EMPTY_KPI_FLASH); timersRef.current.kpi = null; }, 1700);
+        timersRef.current.kpi = window.setTimeout(() => {
+          setLiveFx(prev => ({ ...prev, kpiFlash: EMPTY_KPI_FLASH }));
+          timersRef.current.kpi = null;
+        }, 1700);
       }
     }
 
@@ -297,21 +312,36 @@ export function WarRoomPage() {
     if (soundEnabledRef.current && prevSubmittedRef.current !== null && curBreach > prevSubmittedRef.current) playTacticalChime();
     prevSubmittedRef.current = curBreach;
 
+    // Single atomic state update per data refresh (replaces 5-7 cascading setState + setTimeout(0) passes).
     if (newlyArrived.length > 0) {
       const top = newlyArrived.reduce((a, b) => (getEventMeta(b.event_type).severity > getEventMeta(a.event_type).severity ? b : a));
       const topMeta = getEventMeta(top.event_type);
-      const arrivedIds = newlyArrived.map(it => it.id);
+      const arrivedIds = new Set(newlyArrived.map(it => it.id));
       const arrivedDepts = new Set(newlyArrived.map(it => it.department).filter((d): d is string => Boolean(d)));
+      const nextIncident: LiveIncidentNotice = { id: top.id, eventType: top.event_type, department: top.department, location: top.location, critical: topMeta.severity >= 3 };
 
-      const startTimer = window.setTimeout(() => {
-        setBurstSeq(s => s + 1); setFreshIds(new Set(arrivedIds)); setActiveStageKey(topMeta.stage); setHighlightedDepts(arrivedDepts);
-        setLiveIncident({ id: top.id, eventType: top.event_type, department: top.department, location: top.location, critical: topMeta.severity >= 3 });
-      }, 0);
+      setLiveFx(prev => ({
+        ...prev,
+        burstSeq: prev.burstSeq + 1,
+        freshIds: arrivedIds,
+        activeStageKey: topMeta.stage,
+        highlightedDepts: arrivedDepts,
+        liveIncident: nextIncident,
+        ...(nextKpiFlash ? { kpiFlash: nextKpiFlash } : {}),
+      }));
       if (timersRef.current.clear !== null) window.clearTimeout(timersRef.current.clear);
-      timersRef.current.clear = window.setTimeout(() => { setFreshIds(new Set()); setActiveStageKey(null); setHighlightedDepts(new Set()); timersRef.current.clear = null; }, 3200);
+      timersRef.current.clear = window.setTimeout(() => {
+        setLiveFx(prev => ({ ...prev, freshIds: EMPTY_STR_SET, activeStageKey: null, highlightedDepts: EMPTY_STR_SET }));
+        timersRef.current.clear = null;
+      }, 3200);
       if (timersRef.current.incident !== null) window.clearTimeout(timersRef.current.incident);
-      timersRef.current.incident = window.setTimeout(() => { setLiveIncident(null); timersRef.current.incident = null; }, 5200);
-      return () => { window.clearTimeout(startTimer); };
+      timersRef.current.incident = window.setTimeout(() => {
+        setLiveFx(prev => (prev.liveIncident ? { ...prev, liveIncident: null } : prev));
+        timersRef.current.incident = null;
+      }, 5200);
+    } else if (nextKpiFlash) {
+      const flash = nextKpiFlash;
+      setLiveFx(prev => ({ ...prev, kpiFlash: flash }));
     }
   }, [data]);
 
@@ -334,7 +364,7 @@ export function WarRoomPage() {
       else if (key === 'p') { e.preventDefault(); setPrivacyMasked(v => !v); }
       else if (key === 'm') { e.preventDefault(); const next = !soundEnabledRef.current; setSoundEnabled(next); if (next) playTacticalChime(); }
       else if (key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); setMotionPaused(v => !v); }
-      else if (key === 'r') { e.preventDefault(); setBurstSeq(s => s + 1); void refetchRef.current(); }
+      else if (key === 'r') { e.preventDefault(); setLiveFx(prev => ({ ...prev, burstSeq: prev.burstSeq + 1 })); void refetchRef.current(); }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -442,7 +472,7 @@ export function WarRoomPage() {
             <HeaderIconBtn title={soundEnabled ? t('warRoom.soundOn') : t('warRoom.soundOff')} ariaPressed={soundEnabled} onClick={() => { const next = !soundEnabled; setSoundEnabled(next); if (next) playTacticalChime(); }} className={soundEnabled ? 'border-sky-400/50 bg-sky-500/15 text-sky-200' : 'border-sky-500/20 bg-slate-950/85 text-slate-400 hover:border-sky-400/40 hover:text-slate-200'}>
               {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             </HeaderIconBtn>
-            <HeaderIconBtn title={t('warRoom.refresh')} onClick={() => { setBurstSeq(s => s + 1); void warRoomQuery.refetch(); }}>
+            <HeaderIconBtn title={t('warRoom.refresh')} onClick={() => { setLiveFx(prev => ({ ...prev, burstSeq: prev.burstSeq + 1 })); void warRoomQuery.refetch(); }}>
               <RefreshCw className={cn('h-3.5 w-3.5', warRoomQuery.isFetching && 'animate-spin')} />
             </HeaderIconBtn>
             <HeaderIconBtn title={isFullscreen ? t('warRoom.fullscreenExit') : t('warRoom.fullscreenEnter')} ariaPressed={isFullscreen} onClick={toggleFullscreen}>

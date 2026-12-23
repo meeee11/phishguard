@@ -27,6 +27,7 @@ import (
 
 	"fishtool/internal/api/shared"
 	"fishtool/internal/crypto"
+	"fishtool/internal/doctime"
 	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/dropevent"
@@ -61,6 +62,7 @@ type RunnerStore interface {
 	GetCampaign(ctx context.Context, id string) (store.Campaign, error)
 	GetTarget(ctx context.Context, campaignID, targetID string) (store.CampaignTarget, error)
 	WriteCampaignEvent(ctx context.Context, e store.CampaignEvent) error
+	RecordTargetDwell(ctx context.Context, targetID string, dwellMs int64, touchedFields []string, at doctime.Instant) error
 	WriteVisitLog(ctx context.Context, log store.SiteVisitLog) error
 	WriteDropEvent(ctx context.Context, e store.DropEvent) error
 	CreateTrackingToken(ctx context.Context, t store.TrackingToken) (store.TrackingToken, error)
@@ -439,12 +441,43 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 			cfg.openSlash, cfg.clickSlash, cfg.qrSlash, cfg.eventSlash, cfg.assetsSlash, cfg.flowSlash, cfg.prefixes.HideHealthz
 	}
 	sc := sr.siteCtx(id, cfg)
+	sc.scenarioID, sc.trackBehaviors, sc.hasMeta = ss.ScenarioID, ss.TrackBehaviors, true
 	mux := http.NewServeMux()
 	sr.mu.RLock()
 	hasAssetsDir := sr.assetsDir != ""
 	sr.mu.RUnlock()
 	if hasAssetsDir {
 		mux.HandleFunc(assetsSlash, sc.siteAssetHandler(assetsSlash))
+	}
+	// Serve the immutable, pre-minified, pre-gzipped flow runtime script once per browser
+	// instead of inlining & live-gzipping 24.6KB of JS into every tracked scenario page.
+	if rtFile, rtRaw, rtGz, rtETag := flowengine.ExternalRuntimeAsset(); rtFile != "" {
+		mux.HandleFunc(assetsSlash+rtFile, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			hdr := w.Header()
+			hdr.Set("Content-Type", "application/javascript; charset=utf-8")
+			hdr.Set("Cache-Control", "public, max-age=31536000, immutable")
+			hdr.Set("ETag", rtETag)
+			hdr.Set("Vary", "Accept-Encoding")
+			if strings.Contains(r.Header.Get("If-None-Match"), rtETag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			body := rtRaw
+			if len(rtGz) > 0 && acceptsGzip(r) {
+				hdr.Set("Content-Encoding", "gzip")
+				body = rtGz
+			}
+			hdr.Set("Content-Length", strconv.Itoa(len(body)))
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			_, _ = w.Write(body)
+		})
 	}
 	if allowed := cfg.allowedFlowScenarios(ss.ScenarioID); sr.flowEngine != nil && len(allowed) > 0 {
 		mux.HandleFunc(flowSlash, sc.flowRoutesHandler(allowed, ss.ScenarioID, flowSlash))

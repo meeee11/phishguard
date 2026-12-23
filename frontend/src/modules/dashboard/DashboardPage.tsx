@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -24,7 +24,8 @@ import { prefetchRoute } from '@/app/routeLoaders';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
 import { DashboardCommandDeck } from './DashboardCommandDeck';
 
-const TrendChart = lazy(() => import('./TrendChart').then(m => ({ default: m.TrendChart })));
+const loadTrendChart = () => import('./TrendChart').then(m => ({ default: m.TrendChart }));
+const TrendChart = lazy(loadTrendChart);
 
 type RangeDays = '7' | '30' | '90';
 const ONBOARDING_KEY = 'pg:onboarding:collapsed';
@@ -58,6 +59,7 @@ export function DashboardPage() {
   const [onboardingCollapsed, setOnboardingCollapsed] = useState(readCollapsed);
   const [maskIdentity, setMaskIdentity] = useState(true);
   const checklistId = useId();
+  useEffect(() => { void loadTrendChart(); }, []);
 
   const toggleOnboarding = () =>
     setOnboardingCollapsed(prev => {
@@ -92,6 +94,9 @@ export function DashboardPage() {
     pollIntervalMs: 60_000,
     refresh: events => {
       if (!events || events.length === 0) return void qc.invalidateQueries({ queryKey: queryKeys.dashboard.all });
+      // Dashboard displays campaign KPIs and site status/metadata (not per-visit counters);
+      // skip high-frequency site.visit ticks so landing-page traffic bursts do not storm dashboard queries.
+      if (!events.some(ev => ev.type !== 'site.visit')) return;
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard.summary });
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard.timeseriesAll });
       if (events.some(ev => ev.type === 'site.status' || ev.type === 'campaign.status')) void qc.invalidateQueries({ queryKey: queryKeys.dashboard.readiness });

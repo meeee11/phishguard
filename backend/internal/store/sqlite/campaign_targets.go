@@ -179,7 +179,7 @@ func (s *Store) ListTargetDomains(ctx context.Context, campaignID string) ([]str
 }
 
 func (s *Store) GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error) {
-	t, err := getOne(ctx, s.reader(ctx),
+	t, err := getOneCached(ctx, s,
 		`SELECT `+campaignTargetColumns+` FROM campaign_targets WHERE campaign_id = ? AND id = ? AND status = 'active'`,
 		[]any{campaignID, targetID}, scanCampaignTarget)
 	return t, wrapErr("get target", err)
@@ -255,12 +255,13 @@ func (s *Store) AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID
 	var q string
 	var args []any
 	if includeDescendants {
+		lo, hi := subtreePathRange(unit.Path)
 		q = `SELECT DISTINCT p.id FROM persons p
 			JOIN memberships m ON m.person_id = p.id AND ` + activeMembershipCond + `
 			JOIN org_units u ON u.id = m.org_unit_id
-			WHERE p.status = 'active' AND (u.id = ? OR u.path LIKE ? ESCAPE '\')
+			WHERE p.status = 'active' AND (u.id = ? OR (u.path >= ? AND u.path < ?))
 			ORDER BY p.created_at ASC, p.id ASC LIMIT ?`
-		args = []any{orgUnitID, subtreePathPattern(unit.Path), maxTargetsPerEnroll + 1}
+		args = []any{orgUnitID, lo, hi, maxTargetsPerEnroll + 1}
 	} else {
 		q = `SELECT DISTINCT p.id FROM persons p
 			JOIN memberships m ON m.person_id = p.id AND ` + activeMembershipCond + `
@@ -644,29 +645,27 @@ func (s *Store) RemoveTargets(ctx context.Context, campaignID string, ids []stri
 	if err != nil {
 		return 0, err
 	}
+	if removed > 0 {
+		if siteID, serr := queryScalar[string](ctx, s.reader(ctx), `SELECT COALESCE(site_service_id, '') FROM campaigns WHERE id = ?`, campaignID); serr == nil && siteID != "" {
+			s.resyncSiteSubmissionCount(ctx, siteID)
+		}
+	}
 	return removed, nil
 }
 
 func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) ([]OrgUnitStat, error) {
-	q := `WITH per_target AS (
-			SELECT target_id,
-				MAX(CASE WHEN event_type = 'email_opened' THEN 1 ELSE 0 END) AS opened,
-				MAX(CASE WHEN event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END) AS clicked,
-				MAX(CASE WHEN event_type = 'form_submitted' THEN 1 ELSE 0 END) AS submitted
-			FROM campaign_events INDEXED BY idx_perf_ce_funnel
-			WHERE campaign_id = ? AND scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ` + funnelEventTypesSQL + `
-			GROUP BY target_id
-		)
-		SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(*),
+	const q = `SELECT t.org_unit_id, MAX(t.org_path_snapshot), COUNT(*),
 			COALESCE(SUM(CASE WHEN t.send_status = 'sent' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(COALESCE(e.opened, 0)), 0), COALESCE(SUM(COALESCE(e.clicked, 0)), 0), COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
-		FROM campaign_targets t LEFT JOIN per_target e ON e.target_id = t.id
+			COALESCE(SUM(CASE WHEN t.first_opened_at IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.first_clicked_at IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN t.first_submitted_at IS NOT NULL THEN 1 ELSE 0 END), 0)
+		FROM campaign_targets t
 		WHERE t.campaign_id = ? AND t.status = ?
 		GROUP BY t.org_unit_id
 		ORDER BY COUNT(*) DESC, t.org_unit_id ASC`
 
 	out, snaps, needOrg := []OrgUnitStat{}, []string{}, false
-	if err := forEachRow(ctx, s.cached(), q, []any{campaignID, campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.cached(), q, []any{campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
 		var st OrgUnitStat
 		var snap string
 		if err := r.Scan(&st.OrgUnitID, &snap, &st.Targets, &st.Sent, &st.Opened, &st.Clicked, &st.Submitted); err != nil {

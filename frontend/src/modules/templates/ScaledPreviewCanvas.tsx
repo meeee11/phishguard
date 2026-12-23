@@ -33,41 +33,41 @@ export const ScaledPreviewCanvas = memo(function ScaledPreviewCanvas({
   const [box, setBox] = useState({ width: 320, height: 180 });
 
   useEffect(() => {
-    if (visible) return;
     const node = stageRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') {
       setVisible(true);
       return;
     }
+    // Bidirectional visibility window: unmounts off-screen iframes when scrolled
+    // >260px away so large template/kit galleries cap live iframes to <=8 instead of 100+.
     const io = new IntersectionObserver(
       entries => {
-        if (entries.some(e => e.isIntersecting)) {
-          setVisible(true);
-          io.disconnect();
-        }
+        const isIn = entries.some(e => e.isIntersecting);
+        setVisible(prev => (prev === isIn ? prev : isIn));
       },
-      { rootMargin: '160px' },
+      { rootMargin: '260px 0px' },
     );
     io.observe(node);
     return () => io.disconnect();
-  }, [visible]);
+  }, []);
 
   useEffect(() => {
+    if (!visible) return;
     const el = viewportRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
+    // Read dimensions from ResizeObserver contentRect (never getBoundingClientRect)
+    // to eliminate synchronous forced layout across card grids.
+    const ro = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
         setBox(prev => (Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
           ? prev
           : { width: rect.width, height: rect.height }));
       }
-    };
-    update();
-    const ro = new ResizeObserver(update);
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [visible]);
 
   const scale = Math.max(0.2, Math.min(1, box.width / virtualW));
   const scaledHeight = Math.ceil(box.height / scale) + 16;

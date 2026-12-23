@@ -1,7 +1,11 @@
 package flow
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"html"
 	"strings"
@@ -15,6 +19,55 @@ import (
 
 //go:embed runtime.js
 var flowRuntimeJS string
+
+var (
+	minifiedRuntimeJS   string
+	externalRuntimeRaw  []byte
+	externalRuntimeGzip []byte
+	externalRuntimeETag string
+	externalRuntimeFile string
+)
+
+func init() {
+	minifiedRuntimeJS = compactRuntimeJS(flowRuntimeJS)
+	// Wrap the embedded IIFE expression as window.__pgRun so pages served by sitehost
+	// load the immutable cached script once and only inline a ~200B config invocation.
+	wrapped := "window.__pgRun=" + strings.TrimRight(minifiedRuntimeJS, "; \t\r\n") + ";"
+	externalRuntimeRaw = []byte(wrapped)
+	sum := sha256.Sum256(externalRuntimeRaw)
+	hash := hex.EncodeToString(sum[:6])
+	externalRuntimeFile = "_rt." + hash + ".js"
+	externalRuntimeETag = `"` + hash + `"`
+	var gzBuf bytes.Buffer
+	if gw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression); err == nil {
+		_, _ = gw.Write(externalRuntimeRaw)
+		if gw.Close() == nil && gzBuf.Len() < len(externalRuntimeRaw) {
+			externalRuntimeGzip = gzBuf.Bytes()
+		}
+	}
+}
+
+// compactRuntimeJS strips standalone line comments, leading/trailing indentation,
+// and blank lines from runtime.js while preserving string/regex literals verbatim.
+func compactRuntimeJS(src string) string {
+	var sb strings.Builder
+	sb.Grow(len(src))
+	for line := range strings.SplitSeq(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		sb.WriteString(trimmed)
+		sb.WriteByte('\n')
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// ExternalRuntimeAsset returns the content-addressed filename, raw bytes, pre-gzipped bytes,
+// and strong ETag for the shared external flow runtime script.
+func ExternalRuntimeAsset() (filename string, raw, gz []byte, etag string) {
+	return externalRuntimeFile, externalRuntimeRaw, externalRuntimeGzip, externalRuntimeETag
+}
 
 const defaultDocumentCSS = `:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:32px 16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.6;color:#0f172a;background:linear-gradient(180deg,#f8fafc 0%,#eef2f7 100%)}h1,h2,h3{margin:0 0 10px;line-height:1.3;letter-spacing:-.01em}p{margin:0 0 14px;color:#475569}form{display:flex;flex-direction:column;gap:12px;max-width:420px;margin:24px auto;padding:28px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 12px 30px -12px rgba(15,23,42,.12)}label{font-size:13px;font-weight:600;color:#1e293b}input,select,textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;font-size:14px;background:#fff;color:#0f172a;transition:border-color .15s,box-shadow .15s}input:focus-visible,select:focus-visible,textarea:focus-visible{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.14)}button{padding:11px 16px;border:0;border-radius:10px;background:#2563eb;color:#fff;font:inherit;font-weight:600;font-size:14px;cursor:pointer;transition:background-color .15s}button:hover{background:#1d4ed8}`
 
@@ -99,6 +152,7 @@ type scriptCacheKey struct {
 	redactPasswords                                                                  bool
 	cookieSession                                                                    bool
 	sessionActive                                                                    bool
+	externalRuntime                                                                  bool
 	tokenParam                                                                       string
 }
 
@@ -120,7 +174,7 @@ func cachedFlowJS(page store.ScenarioPage, opts scriptOptions) string {
 	key := scriptCacheKey{
 		page.ID, page.PageType, page.ConfigJSON, norm.FlowPrefix, norm.EventPrefix, norm.AssetsPrefix, norm.MountPrefix,
 		behaviorBitmask(opts.Behaviors), opts.AutoTimerSeconds, opts.AutoTimerSilent, opts.RedactPasswords,
-		opts.CookieSession, !opts.Anonymous, opts.TokenParam,
+		opts.CookieSession, !opts.Anonymous, opts.ExternalRuntime, opts.TokenParam,
 	}
 	flowScriptCacheMu.RLock()
 	js, ok := flowScriptCache[key]
@@ -151,6 +205,7 @@ type RenderOptions struct {
 	RedactPasswords                                    bool
 	RedactPasswordsResolved                            bool
 	CookieSession                                      bool
+	ExternalRuntime                                    bool
 	TokenParam                                         string
 }
 
@@ -178,6 +233,7 @@ func normalizeRenderOptions(opts RenderOptions) RenderOptions {
 		RedactPasswords:         opts.RedactPasswords,
 		RedactPasswordsResolved: opts.RedactPasswordsResolved,
 		CookieSession:           opts.CookieSession,
+		ExternalRuntime:         opts.ExternalRuntime,
 		TokenParam:              opts.TokenParam,
 	}
 }
@@ -190,6 +246,7 @@ type scriptOptions struct {
 	AutoTimerSilent                                    bool
 	RedactPasswords                                    bool
 	CookieSession                                      bool
+	ExternalRuntime                                    bool
 	TokenParam                                         string
 }
 
@@ -280,5 +337,9 @@ func buildFlowJSWithConfig(page store.ScenarioPage, pc domainflow.PageConfig, de
 		rc.DelayMessage = defaultStr(delayMessage, "请稍候...")
 		rc.DelayAutoUI = page.PageType == "delay" && !opts.AutoTimerSilent
 	}
-	return "<script>" + strings.TrimSpace(flowRuntimeJS) + "(" + jsJSON(rc) + ");</script>"
+	if opts.ExternalRuntime {
+		rtURL := rc.AssetsBase + externalRuntimeFile
+		return `<script src="` + html.EscapeString(rtURL) + `"></script><script>window.__pgRun&&window.__pgRun(` + jsJSON(rc) + `);</script>`
+	}
+	return "<script>" + minifiedRuntimeJS + "(" + jsJSON(rc) + ");</script>"
 }

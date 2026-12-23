@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -73,8 +74,42 @@ func (s *Store) TouchTokenSeen(ctx context.Context, id string) error {
 	return wrapErr("touch token seen", err)
 }
 
+func extractEventMetaPathAndField(metaJSON, eventType string) (path, fieldKey string) {
+	trimmed := strings.TrimSpace(metaJSON)
+	if trimmed != "" && trimmed != "{}" && trimmed != "null" {
+		var m struct {
+			Path     string `json:"path"`
+			FromPath string `json:"from_path"`
+			PagePath string `json:"page_path"`
+			Field    string `json:"field"`
+			Href     string `json:"href"`
+		}
+		if json.Unmarshal([]byte(trimmed), &m) == nil {
+			if m.Path != "" {
+				path = m.Path
+			} else if m.FromPath != "" {
+				path = m.FromPath
+			} else if m.PagePath != "" {
+				path = m.PagePath
+			}
+			if m.Field != "" {
+				fieldKey = m.Field
+			} else if m.Href != "" {
+				fieldKey = m.Href
+			}
+		}
+	}
+	if fieldKey == "" {
+		switch eventType {
+		case "input_focused", "input_blurred", "input_typed", "button_clicked", "page_link_clicked", "file_downloaded":
+			fieldKey = eventType
+		}
+	}
+	return path, fieldKey
+}
+
 func (s *Store) WriteCampaignEvent(ctx context.Context, e CampaignEvent) error {
-	id, err := secret.Token(128)
+	id, err := secret.OrderedToken()
 	if err != nil {
 		return err
 	}
@@ -83,13 +118,143 @@ func (s *Store) WriteCampaignEvent(ctx context.Context, e CampaignEvent) error {
 		e.CreatedAt = doctime.Now()
 	}
 	e.CreatedDate, e.MetadataJSON = e.CreatedAt.Date(), defaultStr(e.MetadataJSON, "{}")
+	evPath, fieldKey := extractEventMetaPathAndField(e.MetadataJSON, e.EventType)
 	_, err = s.cachedExec(ctx, `INSERT INTO campaign_events
-		(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, visible_state, duration_ms, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, visible_state, duration_ms, path, field_name, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.CampaignID, e.TargetID, nullIfEmpty(e.TokenID), e.EventType, e.IP, e.UserAgent, e.Referer,
-		nullIfEmpty(e.PageID), nullIfEmpty(e.VisibleState), e.DurationMs, e.MetadataJSON,
+		nullIfEmpty(e.PageID), nullIfEmpty(e.VisibleState), e.DurationMs, evPath, fieldKey, e.MetadataJSON,
 		e.ScannerSuspected, e.InvalidTokenSuspected, e.CreatedAt, e.CreatedDate)
-	return wrapErr("write campaign event", err)
+	if err != nil {
+		return wrapErr("write campaign event", err)
+	}
+	if e.TargetID != "" && e.ScannerSuspected == 0 && e.InvalidTokenSuspected == 0 {
+		if rerr := s.rollupCampaignTargetEvent(ctx, e, fieldKey); rerr != nil {
+			return rerr
+		}
+	}
+	return nil
+}
+
+func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, fieldKey string) error {
+	ts := e.CreatedAt
+	isSent := boolToInt(e.EventType == "email_sent")
+	isOpen := boolToInt(e.EventType == "email_opened")
+	isClick := boolToInt(e.EventType == "link_clicked" || e.EventType == "qr_scanned")
+	isQR := boolToInt(e.EventType == "qr_scanned")
+	isInteract := boolToInt(e.EventType == "input_focused" || e.EventType == "input_blurred" || e.EventType == "input_typed" ||
+		e.EventType == "button_clicked" || e.EventType == "page_link_clicked" || e.EventType == "file_downloaded")
+	isPageLink := boolToInt(e.EventType == "page_link_clicked")
+	isDownload := boolToInt(e.EventType == "file_downloaded")
+	isSubmit := boolToInt(e.EventType == "form_submitted")
+	isExec := boolToInt(e.EventType == "payload_executed")
+	isNonOpenSignal := boolToInt(isClick == 1 || isPageLink == 1 || isDownload == 1 || isSubmit == 1 || isExec == 1 || e.EventType == "flow_completed")
+
+	touchToken := ""
+	if isInteract == 1 && fieldKey != "" {
+		touchToken = "|" + strings.ReplaceAll(fieldKey, "|", "_") + "|"
+	}
+	ua := strings.TrimSpace(e.UserAgent)
+	ip := strings.TrimSpace(e.IP)
+
+	const q = `UPDATE campaign_targets SET
+		sent_count = sent_count + ?,
+		first_sent_at = CASE WHEN ? = 1 AND (first_sent_at IS NULL OR ? < first_sent_at) THEN ? ELSE first_sent_at END,
+		open_count = open_count + ?,
+		first_opened_at = CASE WHEN ? = 1 AND (first_opened_at IS NULL OR ? < first_opened_at) THEN ? ELSE first_opened_at END,
+		last_opened_at = CASE WHEN ? = 1 AND (last_opened_at IS NULL OR ? > last_opened_at) THEN ? ELSE last_opened_at END,
+		click_count = click_count + ?,
+		first_clicked_at = CASE WHEN ? = 1 AND (first_clicked_at IS NULL OR ? < first_clicked_at) THEN ? ELSE first_clicked_at END,
+		last_clicked_at = CASE WHEN ? = 1 AND (last_clicked_at IS NULL OR ? > last_clicked_at) THEN ? ELSE last_clicked_at END,
+		qr_count = qr_count + ?,
+		first_qr_at = CASE WHEN ? = 1 AND (first_qr_at IS NULL OR ? < first_qr_at) THEN ? ELSE first_qr_at END,
+		first_interacted_at = CASE WHEN ? = 1 AND (first_interacted_at IS NULL OR ? < first_interacted_at) THEN ? ELSE first_interacted_at END,
+		touched_keys = CASE WHEN ? != '' AND instr(touched_keys, ?) = 0 THEN touched_keys || ? ELSE touched_keys END,
+		fields_touched_count = CASE WHEN ? != '' AND instr(touched_keys, ?) = 0 THEN fields_touched_count + 1 ELSE fields_touched_count END,
+		page_link_count = page_link_count + ?,
+		download_count = download_count + ?,
+		first_downloaded_at = CASE WHEN ? = 1 AND (first_downloaded_at IS NULL OR ? < first_downloaded_at) THEN ? ELSE first_downloaded_at END,
+		last_downloaded_at = CASE WHEN ? = 1 AND (last_downloaded_at IS NULL OR ? > last_downloaded_at) THEN ? ELSE last_downloaded_at END,
+		submit_count = submit_count + ?,
+		first_submitted_at = CASE WHEN ? = 1 AND (first_submitted_at IS NULL OR ? < first_submitted_at) THEN ? ELSE first_submitted_at END,
+		last_submitted_at = CASE WHEN ? = 1 AND (last_submitted_at IS NULL OR ? > last_submitted_at) THEN ? ELSE last_submitted_at END,
+		first_executed_at = CASE WHEN ? = 1 AND (first_executed_at IS NULL OR ? < first_executed_at) THEN ? ELSE first_executed_at END,
+		last_event_at = CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END,
+		dwell_ms = CASE WHEN ? > dwell_ms THEN ? ELSE dwell_ms END,
+		last_ip = CASE WHEN ? != '' THEN ? ELSE last_ip END,
+		last_ua = CASE WHEN ? = 1 AND ? != '' AND (last_ua_at IS NULL OR ? >= last_ua_at) THEN ? ELSE last_ua END,
+		last_ua_at = CASE WHEN ? = 1 AND ? != '' AND (last_ua_at IS NULL OR ? >= last_ua_at) THEN ? ELSE last_ua_at END,
+		last_open_ua = CASE WHEN ? = 1 AND ? != '' AND (last_open_ua_at IS NULL OR ? >= last_open_ua_at) THEN ? ELSE last_open_ua END,
+		last_open_ua_at = CASE WHEN ? = 1 AND ? != '' AND (last_open_ua_at IS NULL OR ? >= last_open_ua_at) THEN ? ELSE last_open_ua_at END
+	WHERE id = ?`
+	if _, err := s.cachedExec(ctx, q,
+		isSent, isSent, ts, ts,
+		isOpen, isOpen, ts, ts, isOpen, ts, ts,
+		isClick, isClick, ts, ts, isClick, ts, ts,
+		isQR, isQR, ts, ts,
+		isInteract, ts, ts,
+		touchToken, touchToken, touchToken,
+		touchToken, touchToken,
+		isPageLink,
+		isDownload, isDownload, ts, ts, isDownload, ts, ts,
+		isSubmit, isSubmit, ts, ts, isSubmit, ts, ts,
+		isExec, ts, ts,
+		ts, ts,
+		e.DurationMs, e.DurationMs,
+		ip, ip,
+		isNonOpenSignal, ua, ts, ua,
+		isNonOpenSignal, ua, ts, ts,
+		isOpen, ua, ts, ua,
+		isOpen, ua, ts, ts,
+		e.TargetID,
+	); err != nil {
+		return wrapErr("rollup campaign target event", err)
+	}
+	if isSubmit == 1 {
+		_, _ = s.cachedExec(ctx, `UPDATE site_services SET submission_count = submission_count + 1
+			WHERE id = (SELECT site_service_id FROM campaigns WHERE id = ? AND site_service_id != '')
+			  AND EXISTS (SELECT 1 FROM campaign_targets WHERE id = ? AND status = 'active')`,
+			e.CampaignID, e.TargetID)
+	}
+	return nil
+}
+
+// RecordTargetDwell folds high-frequency heartbeat/leave/focus dwell metrics directly
+// onto campaign_targets without inserting noise rows into campaign_events.
+func (s *Store) RecordTargetDwell(ctx context.Context, targetID string, dwellMs int64, touchedFields []string, at doctime.Instant) error {
+	if targetID == "" {
+		return nil
+	}
+	if !at.Valid() {
+		at = doctime.Now()
+	}
+	if len(touchedFields) == 0 {
+		_, err := s.cachedExec(ctx, `UPDATE campaign_targets SET
+			dwell_ms = CASE WHEN ? > dwell_ms THEN ? ELSE dwell_ms END,
+			last_event_at = CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END
+			WHERE id = ?`, dwellMs, dwellMs, at, at, targetID)
+		return wrapErr("record target dwell", err)
+	}
+	for i, fk := range touchedFields {
+		tok := "|" + strings.ReplaceAll(strings.TrimSpace(fk), "|", "_") + "|"
+		if tok == "||" {
+			continue
+		}
+		dm := int64(0)
+		if i == 0 {
+			dm = dwellMs
+		}
+		if _, err := s.cachedExec(ctx, `UPDATE campaign_targets SET
+			dwell_ms = CASE WHEN ? > dwell_ms THEN ? ELSE dwell_ms END,
+			first_interacted_at = CASE WHEN first_interacted_at IS NULL OR ? < first_interacted_at THEN ? ELSE first_interacted_at END,
+			touched_keys = CASE WHEN instr(touched_keys, ?) = 0 THEN touched_keys || ? ELSE touched_keys END,
+			fields_touched_count = CASE WHEN instr(touched_keys, ?) = 0 THEN fields_touched_count + 1 ELSE fields_touched_count END,
+			last_event_at = CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END
+			WHERE id = ?`, dm, dm, at, at, tok, tok, tok, at, at, targetID); err != nil {
+			return wrapErr("record target dwell fields", err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) ListCampaignEvents(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignEvent, int, error) {
@@ -147,7 +312,7 @@ func (s *Store) ListWarRoomLiveFeed(ctx context.Context, campaignID string, limi
 	if limit <= 0 {
 		limit = 50
 	}
-	const feedTypes = `('email_opened','link_clicked','qr_scanned','page_link_clicked','file_downloaded','form_submitted','flow_completed','payload_executed')`
+	const feedTypes = `('form_submitted','file_downloaded','payload_executed','link_clicked','qr_scanned','email_opened','page_link_clicked','flow_completed')`
 	q := `SELECT ` + campaignEventListColumns + ` FROM campaign_events
 		WHERE campaign_id = ? AND invalid_token_suspected = 0 AND event_type IN ` + feedTypes + ` AND ` + activeTargetEventFilter + `
 		ORDER BY created_at DESC, rowid DESC LIMIT ?`

@@ -42,7 +42,7 @@ func (s *Store) ClaimTargetSend(ctx context.Context, targetID, jobID string) (bo
 
 func (s *Store) ClaimManualResend(ctx context.Context, targetID, jobID string) (bool, error) {
 	now := doctime.Now()
-	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_targets SET send_status=?, claim_action=?, claim_at=?, claim_job_id=?, updated_at=?
+	n, err := execAffected(ctx, s.cached(), `UPDATE campaign_targets SET send_status=?, claim_action=?, claim_at=?, claim_job_id=?, updated_at=?
 		WHERE id=? AND status='active' AND send_status IN (?,?)`,
 		domaincampaign.SendClaimed, domaincampaign.ClaimResend, now, jobID, now, targetID, domaincampaign.SendSent, domaincampaign.SendFailed)
 	return n == 1, wrapErr("claim manual resend", err)
@@ -67,8 +67,8 @@ func (s *Store) RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcom
 		return false, fmt.Errorf("record target outcome: %q is not an outcome", in.Status)
 	}
 	action, now, recorded, claimLost := defaultStr(in.Action, "send"), doctime.Now(), false, false
-	err := RunInTx(ctx, s.db, func(txctx context.Context) error {
-		n, err := execAffected(txctx, s.executor(txctx), `UPDATE campaign_targets
+	err := s.RunInTx(ctx, func(txctx context.Context) error {
+		n, err := execAffected(txctx, s.cached(), `UPDATE campaign_targets
 			SET send_status=CASE WHEN ?=? THEN ? WHEN first_sent_at IS NOT NULL THEN ? ELSE ? END,
 				send_error=CASE WHEN ?=? THEN '' ELSE ? END, claim_action='', claim_at=NULL, claim_job_id='',
 				first_sent_at=CASE WHEN ?=? THEN COALESCE(first_sent_at, ?) ELSE first_sent_at END,

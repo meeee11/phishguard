@@ -35,6 +35,11 @@ func (h *Handler) InvalidateCache() {
 		h.cache.InvalidateAll()
 	}
 }
+func (h *Handler) InvalidateCacheThrottled(minInterval time.Duration) {
+	if h != nil && h.cache != nil {
+		h.cache.InvalidateAllThrottled(minInterval)
+	}
+}
 func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 	h.cache.ServeJSON(w, r, "summary", "", "encode summary failed", func(ctx context.Context) (any, error) {
 		var (

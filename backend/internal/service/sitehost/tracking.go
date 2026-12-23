@@ -56,6 +56,8 @@ type asyncWriteKind uint8
 const (
 	asyncWriteVisitLog asyncWriteKind = iota + 1
 	asyncWriteCampaignEvent
+	asyncWriteMarkTokenSeenFirst
+	asyncWriteTargetDwell
 	asyncWriteMarkTokenSeen
 	asyncWriteFlushBarrier
 )
@@ -65,6 +67,10 @@ type asyncWriteItem struct {
 	visitLog      store.SiteVisitLog
 	publishSiteID string
 	campaignEvent store.CampaignEvent
+	dwellTargetID string
+	dwellMs       int64
+	dwellFields   []string
+	dwellAt       doctime.Instant
 	tokenID       string
 	done          chan struct{}
 }
@@ -356,14 +362,19 @@ func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 			sr.tokenCache.setDigest(digest, tok)
 		}
 	} else {
-		ctx = context.WithoutCancel(r.Context())
-		if firstUse, err := sr.store.MarkTokenSeen(ctx, tok.ID); err != nil {
-			logutil.Errorf("MarkTokenSeen(%s) token=%s: %v", eventType, tok.ID, err)
-		} else {
-			tok.FirstSeenAt, tok.LastSeenAt = now, now
-			sr.tokenCache.setDigest(digest, tok)
-			shouldRecord = firstUse
+		// Claim first-seen in memory and commit MarkTokenSeen + WriteCampaignEvent
+		// atomically inside asyncWriter's batch tx so GET /o/ and GET /r/ never stall
+		// HTTP responses behind MaxOpenConns(1) WAL commits.
+		if !sr.tokenCache.claimFirstSeen(digest, tok, now) {
+			return
 		}
+		ev := sc.newCampaignEvent(r, tok, eventType, shared.ClientIP(r), suspicious, campaignEventMetadataJSON(r, "{}", nil))
+		sr.ensureAsyncWriter().enqueue(asyncWriteItem{
+			kind:          asyncWriteMarkTokenSeenFirst,
+			tokenID:       tok.ID,
+			campaignEvent: ev,
+		})
+		return
 	}
 	if !shouldRecord {
 		return
@@ -421,19 +432,16 @@ func (sc siteCtx) handleTrackedRedirect(w http.ResponseWriter, r *http.Request, 
 	}
 	w.Header()["Cache-Control"] = noStoreCacheHeader
 	if r.Method == http.MethodHead {
-		http.Redirect(w, r, sr.resolveRedirectBasePath(context.WithoutCancel(r.Context()), sc.siteID), http.StatusFound)
+		http.Redirect(w, r, sc.resolveRedirectBasePath(context.WithoutCancel(r.Context())), http.StatusFound)
 		return
 	}
 	suspicious := detectSuspiciousActivity(r)
 	sc.recordFirstOrScannerEvent(r, tok, digest, eventType, suspicious)
 	redirectURL := "/"
-	primaryScenarioID := ""
-	if ent, ok := sr.cachedSiteMeta(r.Context(), sc.siteID); ok {
-		primaryScenarioID = ent.scenarioID
-	}
+	primaryScenarioID := sc.primaryScenarioID(r.Context())
 	isSuspect := suspicious.ScannerSuspected != 0 || suspicious.InvalidTokenSuspected != 0
 	if pageRaw, ok := sr.resolveRedirectPageToken(r.Context(), sc.siteID, primaryScenarioID, tok, isSuspect); ok {
-		redirectURL = sr.resolveRedirectBasePath(r.Context(), sc.siteID)
+		redirectURL = sc.resolveRedirectBasePathWithScenario(r.Context(), primaryScenarioID)
 		if sc.cfg.isCookieSession() {
 			setPageSessionCookie(w, r, pageRaw)
 		} else {
@@ -502,7 +510,7 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scena
 	}
 	newTok := store.TrackingToken{
 		CampaignID: parent.CampaignID, TargetID: parent.TargetID,
-		TokenHash: secret.SHA256Hex(pageRaw), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
+		TokenHash: hex.EncodeToString(pageDigest[:]), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
 	}
 	if isScanner {
 		newTok.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
@@ -517,6 +525,21 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scena
 	sr.tokenCache.setDigest(pageDigest, pageTok)
 	sr.redirectPageTokens.recordPageAndMint(parent.ID, scenarioID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
 	return pageRaw, true
+}
+
+func (sc siteCtx) resolveRedirectBasePath(ctx context.Context) string {
+	return sc.resolveRedirectBasePathWithScenario(ctx, sc.primaryScenarioID(ctx))
+}
+
+func (sc siteCtx) resolveRedirectBasePathWithScenario(ctx context.Context, scenarioID string) string {
+	if sc.sr.flowEngine != nil && scenarioID != "" {
+		if scVal, err := sc.sr.flowEngine.RuntimeScenario(ctx, scenarioID); err == nil {
+			if ep, err := sc.sr.flowEngine.RuntimeFindEntryPage(ctx, scVal); err == nil {
+				return "/" + strings.TrimPrefix(ep.Path, "/")
+			}
+		}
+	}
+	return "/"
 }
 
 func (sr *Runner) resolveRedirectBasePath(ctx context.Context, siteID string) string {
@@ -652,7 +675,41 @@ func (sc siteCtx) handleEvent(w http.ResponseWriter, r *http.Request, prefix str
 	if req.EventType == "page_heartbeat" && !sr.allowTokDigest(limHeartbeat, digest) {
 		return
 	}
+	// Fold high-frequency page_heartbeat / page_left directly onto campaign_targets.dwell_ms
+	// without polluting campaign_events, copying 22 HTTP headers, or triggering SSE storms.
+	if req.EventType == string(domaintracking.EventPageHeartbeat) || req.EventType == string(domaintracking.EventPageLeft) {
+		if !tok.IsCanary && tok.TargetID != "" {
+			dwellMs := int64(max(req.DurationMs, 0))
+			var fields []string
+			if trimmed := strings.TrimSpace(req.MetadataJSON); trimmed != "" && trimmed != "{}" {
+				var dm struct {
+					ActiveMs      int64    `json:"active_ms"`
+					FieldsTouched []string `json:"fields_touched"`
+				}
+				if json.Unmarshal([]byte(trimmed), &dm) == nil {
+					if dm.ActiveMs > dwellMs {
+						dwellMs = dm.ActiveMs
+					}
+					if len(dm.FieldsTouched) > 0 {
+						fields = dm.FieldsTouched
+						if len(fields) > 32 {
+							fields = fields[:32]
+						}
+					}
+				}
+			}
+			sr.ensureAsyncWriter().enqueue(asyncWriteItem{
+				kind:          asyncWriteTargetDwell,
+				dwellTargetID: tok.TargetID,
+				dwellMs:       dwellMs,
+				dwellFields:   fields,
+				dwellAt:       doctime.Now(),
+			})
+		}
+		return
+	}
 	rawMeta := req.MetadataJSON
+	attachHeaders := req.EventType == string(domaintracking.EventFileDownloaded)
 	if req.EventType == string(domaintracking.EventPageLinkClicked) || req.EventType == string(domaintracking.EventFileDownloaded) {
 		var dedupHref string
 		rawMeta, dedupHref = sanitizeLinkEventMetadata(rawMeta, sc.cfg.entryTokenQueryKeys()...)
@@ -685,11 +742,26 @@ func (sc siteCtx) handleEvent(w http.ResponseWriter, r *http.Request, prefix str
 			rawMeta = redactInputEventMetadata(rawMeta, pwNames)
 		}
 	}
-	ev := sc.newCampaignEvent(r, tok, req.EventType, shared.ClientIP(r), detectSuspiciousActivity(r), campaignEventMetadataJSON(r, rawMeta, nil))
+	metaJSON := compactBehaviorMetadataJSON(rawMeta)
+	if attachHeaders {
+		metaJSON = campaignEventMetadataJSON(r, rawMeta, nil)
+	}
+	ev := sc.newCampaignEvent(r, tok, req.EventType, shared.ClientIP(r), detectSuspiciousActivity(r), metaJSON)
 	ev.PageID, ev.VisibleState, ev.DurationMs = strings.TrimSpace(req.PageID), req.VisibleState, max(req.DurationMs, 0)
 	if err := sr.recordCampaignEvent(context.WithoutCancel(r.Context()), ev); err != nil {
 		logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", req.EventType, tok.CampaignID, tok.TargetID, err)
 	}
+}
+
+func compactBehaviorMetadataJSON(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "{}" {
+		return "{}"
+	}
+	if json.Valid([]byte(trimmed)) {
+		return trimmed
+	}
+	return "{}"
 }
 
 func (sr *Runner) resolveInputEventPages(ctx context.Context, tokenHash, reqPageID string) []store.ScenarioPage {
@@ -1189,7 +1261,9 @@ func (sc siteCtx) recordPageVisit(r *http.Request, tok store.TrackingToken, trac
 		email, personID := sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID)
 		ref := sc.referer(r)
 		sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, ref, true, status, bytes, started)
-		sr.ensureAsyncWriter().enqueue(asyncWriteItem{kind: asyncWriteMarkTokenSeen, tokenID: tok.ID})
+		if !tok.LastSeenAt.Valid() || time.Since(tok.LastSeenAt.Time) >= time.Minute {
+			sr.ensureAsyncWriter().enqueue(asyncWriteItem{kind: asyncWriteMarkTokenSeen, tokenID: tok.ID})
+		}
 		fields := map[string]any{"path": r.URL.Path}
 		maps.Copy(fields, extra)
 		ev := sc.newCampaignEventWithReferer(r, tok, "page_visited", ip, ref, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
@@ -1566,6 +1640,27 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 				if e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
 					exclusions = append(exclusions, e)
 				}
+			case asyncWriteMarkTokenSeenFirst:
+				firstUse, err := sr.store.MarkTokenSeen(execCtx, item.tokenID)
+				if err != nil {
+					logutil.Errorf("MarkTokenSeen(async) token=%s: %v", item.tokenID, err)
+					continue
+				}
+				if !firstUse {
+					continue
+				}
+				e := item.campaignEvent
+				if err := sr.store.WriteCampaignEvent(execCtx, e); err != nil {
+					logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", e.EventType, e.CampaignID, e.TargetID, err)
+					continue
+				}
+				if sr.broker != nil && e.CampaignID != "" {
+					campTopics[e.CampaignID] = struct{}{}
+				}
+			case asyncWriteTargetDwell:
+				if err := sr.store.RecordTargetDwell(execCtx, item.dwellTargetID, item.dwellMs, item.dwellFields, item.dwellAt); err != nil {
+					logutil.Errorf("RecordTargetDwell target=%s: %v", item.dwellTargetID, err)
+				}
 			case asyncWriteMarkTokenSeen:
 				if err := sr.store.TouchTokenSeen(execCtx, item.tokenID); err != nil {
 					logutil.Errorf("TouchTokenSeen(async) token=%s: %v", item.tokenID, err)
@@ -1846,6 +1941,25 @@ func (c *tokenCache) setDigest(d [32]byte, tok store.TrackingToken) {
 			return ttlVal[tokenCacheEntry]{tokenCacheEntry{tok: tok}, now.Add(c.ttl)}
 		})
 	}
+}
+
+// claimFirstSeen atomically marks a token's FirstSeenAt in its shard so only the
+// first concurrent open/click enqueues asyncWriteMarkTokenSeenFirst.
+func (c *tokenCache) claimFirstSeen(d [32]byte, tok store.TrackingToken, seenAt doctime.Instant) bool {
+	if c == nil {
+		return true
+	}
+	const perShard = (100_000 + cacheShards - 1) / cacheShards
+	claimed := false
+	c.mutate(uint32(d[0]), d, perShard, perShard/10, func(cur ttlVal[tokenCacheEntry], exists bool, now time.Time) ttlVal[tokenCacheEntry] {
+		if exists && !cur.val.notFound && now.Before(cur.expiresAt) && cur.val.tok.FirstSeenAt.Valid() {
+			return cur
+		}
+		tok.FirstSeenAt, tok.LastSeenAt = seenAt, seenAt
+		claimed = true
+		return ttlVal[tokenCacheEntry]{tokenCacheEntry{tok: tok}, now.Add(c.ttl)}
+	})
+	return claimed
 }
 func (c *tokenCache) setNotFoundDigest(d [32]byte) {
 	if c != nil {

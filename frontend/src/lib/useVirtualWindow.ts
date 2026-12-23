@@ -64,12 +64,43 @@ export function useVirtualWindow<T extends HTMLElement = HTMLDivElement>({
     }
   }, [virtualized, itemCount, estimateRowHeight, effectiveViewport, overscan]);
 
+  const scrollRafRef = useRef(0);
+  const pendingScrollTopRef = useRef<number | null>(null);
+  const scrollCfgRef = useRef({ effectiveViewport, itemCount, estimateRowHeight, overscan });
+  useEffect(() => {
+    scrollCfgRef.current = { effectiveViewport, itemCount, estimateRowHeight, overscan };
+  }, [effectiveViewport, itemCount, estimateRowHeight, overscan]);
+  useEffect(() => () => {
+    if (scrollRafRef.current) window.cancelAnimationFrame(scrollRafRef.current);
+  }, []);
+
+  const applyScrollTop = useCallback((top: number) => {
+    const cfg = scrollCfgRef.current;
+    const next = computeRange(top, cfg.effectiveViewport, cfg.itemCount, cfg.estimateRowHeight, cfg.overscan);
+    setWindowState(prev => (prev.start === next.start && prev.end === next.end ? prev : { scrollTop: top, ...next }));
+  }, []);
+
+  // Leading-edge rAF throttle: applies the first scroll immediately (zero initial lag)
+  // and coalesces rapid 120Hz trackpad bursts into at most one React update per frame.
   const onScroll = useCallback((e: UIEvent<T>) => {
     if (!virtualized) return;
     const top = e.currentTarget.scrollTop;
-    const next = computeRange(top, effectiveViewport, itemCount, estimateRowHeight, overscan);
-    setWindowState(prev => (prev.start === next.start && prev.end === next.end ? prev : { scrollTop: top, ...next }));
-  }, [virtualized, effectiveViewport, itemCount, estimateRowHeight, overscan]);
+    if (typeof requestAnimationFrame === 'undefined') {
+      applyScrollTop(top);
+      return;
+    }
+    if (scrollRafRef.current === 0) {
+      applyScrollTop(top);
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = 0;
+        const queued = pendingScrollTopRef.current;
+        pendingScrollTopRef.current = null;
+        if (queued !== null) applyScrollTop(queued);
+      });
+    } else {
+      pendingScrollTopRef.current = top;
+    }
+  }, [virtualized, applyScrollTop]);
 
   if (!virtualized) {
     return { containerRef, virtualized: false, startIndex: 0, endIndex: itemCount, topSpacerHeight: 0, bottomSpacerHeight: 0, onScroll };

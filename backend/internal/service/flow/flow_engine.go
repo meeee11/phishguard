@@ -368,6 +368,7 @@ type FlowEngine struct {
 	formSubmitNotifier   func(ctx context.Context, campaignID, targetID string, fields map[string]string)
 	canaryEventNotifier  func(ctx context.Context, campaignID string)
 	emailBlocker         func(email string) bool
+	emailBlockActive     func() bool
 	drops                *dropevent.Recorder
 	scenarioCache        scenarioCache
 	decisionBreaker      decisionBreaker
@@ -555,6 +556,14 @@ func (e *FlowEngine) InvalidateScenarioCache() {
 }
 
 func (e *FlowEngine) SetEmailBlocker(fn func(email string) bool) { e.emailBlocker = fn }
+func (e *FlowEngine) SetEmailBlockActive(fn func() bool)         { e.emailBlockActive = fn }
+
+func (e *FlowEngine) hasEmailBlocker() bool {
+	if e == nil || e.emailBlocker == nil {
+		return false
+	}
+	return e.emailBlockActive == nil || e.emailBlockActive()
+}
 
 func (e *FlowEngine) SetFormSubmitNotifier(fn func(ctx context.Context, campaignID, targetID string, fields map[string]string)) {
 	e.formSubmitNotifier = fn
@@ -788,7 +797,7 @@ func (e *FlowEngine) persistSession(ctx context.Context, session *store.FlowSess
 }
 
 func (e *FlowEngine) applyEmailBlockContext(ctx context.Context, session *store.FlowSession, channel, detail string) (context.Context, bool) {
-	if e == nil || e.emailBlocker == nil || session == nil || session.CampaignID == "" || session.TargetID == "" || domaintracking.IsCanaryTargetID(session.TargetID) {
+	if !e.hasEmailBlocker() || session == nil || session.CampaignID == "" || session.TargetID == "" || domaintracking.IsCanaryTargetID(session.TargetID) {
 		return ctx, false
 	}
 	if blocked, _ := e.drops.EmailBlocked(ctx, e.emailBlocker, session.CampaignID, session.TargetID, channel, detail); blocked {
@@ -876,12 +885,17 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 		if curCanon != "" && !slices.Contains(chain, curCanon) {
 			chain = append(chain, curCanon)
 		}
+		prevPageID, prevVars, prevVisited := session.CurrentPageID, session.VariablesJSON, session.VisitedPages
 		session.CurrentPageID = page.ID
 		if sessionVars[pageLoadChainKey] != "" {
 			session.SetVariable(pageLoadChainKey, "")
 		}
 		session.AppendVisitedPage("/"+page.Path, now.Format(time.RFC3339Nano))
-		session.LastActiveAt = now
+		stateChanged := session.CurrentPageID != prevPageID || session.VariablesJSON != prevVars || session.VisitedPages != prevVisited
+		needActivityBump := !session.LastActiveAt.Valid() || now.Time.Sub(session.LastActiveAt.Time) >= time.Minute
+		if stateChanged || needActivityBump {
+			session.LastActiveAt = now
+		}
 		persisted := false
 		if transBundle.hasPageLoad {
 			var vl varLookup
@@ -948,7 +962,7 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 				break
 			}
 		}
-		if !persisted {
+		if !persisted && (stateChanged || needActivityBump) {
 			if err := e.persistSession(ctx, session); err != nil {
 				return fmt.Errorf("update session: %w", err)
 			}
@@ -978,7 +992,7 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
-			CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+			CookieSession: renderOpts.CookieSession, ExternalRuntime: renderOpts.ExternalRuntime, TokenParam: renderOpts.TokenParam,
 		})
 		return nil
 	})
@@ -1028,7 +1042,7 @@ func (e *FlowEngine) RenderCompletedPage(ctx context.Context, session *store.Flo
 		Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix,
 		RedactPasswords: redactPw,
-		CookieSession:   renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+		CookieSession:   renderOpts.CookieSession, ExternalRuntime: renderOpts.ExternalRuntime, TokenParam: renderOpts.TokenParam,
 	}), nil
 }
 
@@ -1055,7 +1069,7 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 		scenarioID: page.ScenarioID, pageID: page.ID, behaviorMask: behaviorBitmask(behaviors),
 		flowPrefix: renderOpts.FlowPrefix, eventPrefix: renderOpts.EventPrefix,
 		mountPrefix: renderOpts.MountPrefix, assetsPrefix: renderOpts.AssetsPrefix,
-		cookieSession: renderOpts.CookieSession, tokenParam: renderOpts.TokenParam,
+		cookieSession: renderOpts.CookieSession, externalRuntime: renderOpts.ExternalRuntime, tokenParam: renderOpts.TokenParam,
 	}
 	src := anonRenderSrc{
 		layoutHTML: sc.LayoutHTML, themeCSS: sc.ThemeCSS, title: page.Title,
@@ -1097,7 +1111,7 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 			Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 			AutoTimerSilent: autoSilent, RedactPasswords: pageCfg.RedactPasswords,
-			CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+			CookieSession: renderOpts.CookieSession, ExternalRuntime: renderOpts.ExternalRuntime, TokenParam: renderOpts.TokenParam,
 		})
 		e.scenarioCache.mu.Lock()
 		if e.scenarioCache.epoch.Load() == startEpoch {
@@ -1263,7 +1277,7 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			return alertResult(contract.FlowAlertDuplicateSubmit), nil
 		}
 		emailBlocked := false
-		if session.CampaignID != "" && session.TargetID != "" && !domaintracking.IsCanaryTargetID(session.TargetID) {
+		if e.hasEmailBlocker() && session.CampaignID != "" && session.TargetID != "" && !domaintracking.IsCanaryTargetID(session.TargetID) {
 			emailBlocked, _ = e.drops.EmailBlocked(ctx, e.emailBlocker, session.CampaignID, session.TargetID, "form", "邮箱在黑名单中，提交未入库")
 		}
 		// Strip client-submitted keys that collide with internal session variables (__sc:, __v:, _page_load_chain, etc.).
@@ -1293,28 +1307,54 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			session.MarkPageSubmitted(page.ID)
 		}
 		session.MarkPageLeft(util.Now().Format(time.RFC3339Nano), "submit")
-		if err := e.persistSession(ctx, session); err != nil {
-			return nil, fmt.Errorf("persist submission state: %w", err)
+
+		var (
+			res            *TransitionResult
+			notifyDeferred func()
+		)
+		runSubmitSteps := func(stepCtx context.Context) error {
+			if err := e.persistSession(stepCtx, session); err != nil {
+				return fmt.Errorf("persist submission state: %w", err)
+			}
+			evalCtx := stepCtx
+			if !emailBlocked {
+				notifyDeferred = e.writeSubmissionEventDeferred(stepCtx, session, page, storedData, reqMeta, pageAttempt, redactPw, redactedFields)
+			} else {
+				evalCtx = context.WithValue(context.WithValue(stepCtx, ctxNoWebhook, true), ctxEmailBlocked, true)
+			}
+			var evalErr error
+			res, evalErr = e.loadAndEval(evalCtx, session, page, "form_submit", storedData, reqMeta)
+			if evalErr != nil {
+				return evalErr
+			}
+			shouldLock := false
+			if submitPolicy == domainflow.SubmitAllowRetry {
+				shouldLock = (res != nil && (res.Redirect != "" || res.LockPage)) || pageAttempt >= maxSubmits
+			} else if submitPolicy == domainflow.SubmitUnlimited {
+				shouldLock = res != nil && res.LockPage
+			}
+			if shouldLock && session.Status == "active" && !session.HasSubmittedPage(page.ID) {
+				session.MarkPageSubmitted(page.ID)
+				_ = e.persistSession(stepCtx, session)
+			}
+			return nil
 		}
-		evalCtx := ctx
-		if !emailBlocked {
-			e.writeSubmissionEvent(ctx, session, page, storedData, reqMeta, pageAttempt, redactPw, redactedFields)
-		} else {
-			evalCtx = context.WithValue(context.WithValue(ctx, ctxNoWebhook, true), ctxEmailBlocked, true)
+		// Collapse the 3-5 synchronous WAL commits of a form submission into 1 single
+		// SQLite transaction when the page has no outbound decision_http pipeline step.
+		useTx := false
+		if txr, ok := e.Store.(store.TxRunner); ok && !e.pageHasDecisionHTTP(ctx, session.ScenarioID, page.ID) {
+			useTx = true
+			if err := txr.RunInTx(ctx, runSubmitSteps); err != nil {
+				return nil, err
+			}
 		}
-		res, err := e.loadAndEval(evalCtx, session, page, "form_submit", storedData, reqMeta)
-		if err != nil {
-			return nil, err
+		if !useTx {
+			if err := runSubmitSteps(ctx); err != nil {
+				return nil, err
+			}
 		}
-		shouldLock := false
-		if submitPolicy == domainflow.SubmitAllowRetry {
-			shouldLock = (res != nil && (res.Redirect != "" || res.LockPage)) || pageAttempt >= maxSubmits
-		} else if submitPolicy == domainflow.SubmitUnlimited {
-			shouldLock = res != nil && res.LockPage
-		}
-		if shouldLock && session.Status == "active" && !session.HasSubmittedPage(page.ID) {
-			session.MarkPageSubmitted(page.ID)
-			_ = e.persistSession(ctx, session)
+		if notifyDeferred != nil {
+			notifyDeferred()
 		}
 		return res, nil
 	})
@@ -2024,9 +2064,34 @@ func (e *FlowEngine) campaignRedactsPasswords(ctx context.Context, campaignID st
 	return err == nil && c.RedactPasswords != 0
 }
 
+func (e *FlowEngine) pageHasDecisionHTTP(ctx context.Context, scenarioID, pageID string) bool {
+	pub, err := e.runtimeCompiled(ctx, scenarioID)
+	if err != nil || pub == nil {
+		return false
+	}
+	b := pub.transitions[pageID]
+	if b == nil {
+		return false
+	}
+	for i := range b.compiled {
+		for _, st := range b.compiled[i].action.steps {
+			if st.step.Type == "decision_http" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) {
+	if notify := e.writeSubmissionEventDeferred(ctx, session, page, formData, reqMeta, attempt, redactPw, redactedFields); notify != nil {
+		notify()
+	}
+}
+
+func (e *FlowEngine) writeSubmissionEventDeferred(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) func() {
 	if session == nil || session.CampaignID == "" || session.TargetID == "" {
-		return
+		return nil
 	}
 	meta := make(map[string]string, len(formData)+5)
 	maps.Copy(meta, formData)
@@ -2076,9 +2141,11 @@ func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.Fl
 	}
 	if reqMeta.ScannerSuspected == 0 {
 		if fn := e.formSubmitNotifier; fn != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
-			fn(ctx, session.CampaignID, session.TargetID, formData)
+			cid, tid := session.CampaignID, session.TargetID
+			return func() { fn(context.WithoutCancel(ctx), cid, tid, formData) }
 		}
 	}
+	return nil
 }
 
 func (e *FlowEngine) writeFlowEvent(ctx context.Context, session *store.FlowSession, eventType string, meta map[string]string) {
