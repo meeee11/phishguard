@@ -226,7 +226,7 @@ func TestStoreSchemaInvariantsAndCleanup(t *testing.T) {
 	if scs, tot, err := st.ListScenarios(ctx, "", 0, 0); err != nil || tot != 2 || len(scs) != 2 {
 		t.Fatalf("ListScenarios(0,0) = (len=%d tot=%d err=%v), want 2", len(scs), tot, err)
 	}
-	if items, tot, err := st.ListScenarioItems(ctx, "", "", 0, 0); err != nil || tot != 2 || len(items) != 2 {
+	if items, tot, err := st.ListScenarioItems(ctx, "", "", false, 0, 0); err != nil || tot != 2 || len(items) != 2 {
 		t.Fatalf("ListScenarioItems(0,0) = (len=%d tot=%d err=%v), want 2", len(items), tot, err)
 	}
 

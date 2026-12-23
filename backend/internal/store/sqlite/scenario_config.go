@@ -25,7 +25,7 @@ func (s *Store) UpdateScenarioConfig(ctx context.Context, scenarioID string, cfg
 		return err
 	}
 	return wrapErr("update scenario config", execMustAffect(ctx, s.executor(ctx),
-		`UPDATE scenarios SET config_json = ?, updated_at = ? WHERE id = ? AND status != 'deleted'`,
+		`UPDATE scenarios SET config_json = ?, updated_at = ? WHERE id = ?`,
 		raw, doctime.Now(), scenarioID))
 }
 

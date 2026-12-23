@@ -60,8 +60,8 @@ const AnimatedNumber = memo(function AnimatedNumber({
   useEffect(() => {
     const el = spanRef.current;
     const from = currentRef.current;
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!el || from === value || reduced || document.hidden || typeof requestAnimationFrame === 'undefined') {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!el || from === value || reduced || document.hidden) {
       currentRef.current = value;
       if (el) el.textContent = formatRef.current(value);
       return;
@@ -346,7 +346,6 @@ export function WarRoomPage() {
   }, [data]);
 
   const toggleFullscreen = useCallback(() => {
-    if (typeof document === 'undefined') return;
     void (document.fullscreenElement ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.())?.catch(() => {});
   }, []);
 

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fishtool/internal/util"
 )
 
 //go:embed frontend_dist
@@ -171,33 +173,6 @@ var compressibleExts = map[string]bool{
 	".html": true, ".txt": true, ".xml": true, ".wasm": true, ".ico": true,
 }
 
-func acceptsEncoding(header, encoding string) bool {
-	for rest := header; rest != ""; {
-		part, next, _ := strings.Cut(rest, ",")
-		rest = next
-		enc, params, hasParams := strings.Cut(strings.TrimSpace(part), ";")
-		if !strings.EqualFold(strings.TrimSpace(enc), encoding) {
-			continue
-		}
-		for hasParams && params != "" {
-			p, pnext, _ := strings.Cut(params, ";")
-			params = pnext
-			p = strings.TrimSpace(p)
-			if len(p) >= 2 && (p[0] == 'q' || p[0] == 'Q') && p[1] == '=' {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); err == nil && v <= 0 {
-					return false
-				}
-			}
-		}
-		return true
-	}
-	return false
-}
-
-func acceptsGzipEncoding(header string) bool {
-	return acceptsEncoding(header, "gzip")
-}
-
 func buildIndexShell(adminPath string) (cachedResp, bool) {
 	if spaFS == nil {
 		return cachedResp{}, false
@@ -218,28 +193,23 @@ func buildIndexShell(adminPath string) (cachedResp, bool) {
 	return cs, true
 }
 
-func serveCached(w http.ResponseWriter, r *http.Request, resp *cachedResp, cacheControl, rangeName string) {
+func serveCached(w http.ResponseWriter, r *http.Request, resp *cachedResp, cacheControl string) {
 	hdr := w.Header()
 	hdr.Set("Cache-Control", cacheControl)
 	if len(resp.gz) > 0 {
 		hdr.Set("Vary", "Accept-Encoding")
 	}
-	isRange := rangeName != "" && r.Header.Get("Range") != ""
-	useGzip := !isRange && len(resp.gz) > 0 && acceptsGzipEncoding(r.Header.Get("Accept-Encoding"))
+	useGzip := len(resp.gz) > 0 && util.RequestAcceptsGzip(r)
 	repETag := resp.etag
 	if useGzip && resp.etagGz != "" {
 		repETag = resp.etagGz
 	}
 	hdr.Set("ETag", repETag)
-	if etagMatches(r.Header.Get("If-None-Match"), repETag) {
+	if util.ETagMatches(r.Header.Get("If-None-Match"), repETag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	hdr.Set("Content-Type", resp.contentType)
-	if isRange {
-		http.ServeContent(w, r, rangeName, time.Time{}, bytes.NewReader(resp.raw))
-		return
-	}
 	body, length := resp.raw, resp.rawLenStr
 	if useGzip {
 		hdr.Set("Content-Encoding", "gzip")
@@ -266,9 +236,9 @@ func serveAsset(w http.ResponseWriter, r *http.Request, meta *assetMeta) {
 	encoding, repETag, targetPath, length := "", meta.etag, meta.rawPath, meta.rawLenStr
 	useFallbackGz := false
 	if !isRange {
-		if meta.brPath != "" && acceptsEncoding(acceptEnc, "br") {
+		if meta.brPath != "" && util.AcceptsEncoding(acceptEnc, "br") {
 			encoding, repETag, targetPath, length = "br", meta.etagBr, meta.brPath, meta.brLenStr
-		} else if (meta.gzPath != "" || len(meta.fallbackGz) > 0) && acceptsEncoding(acceptEnc, "gzip") {
+		} else if (meta.gzPath != "" || len(meta.fallbackGz) > 0) && util.AcceptsEncoding(acceptEnc, "gzip") {
 			encoding, repETag, length = "gzip", meta.etagGz, meta.gzLenStr
 			if meta.gzPath != "" {
 				targetPath = meta.gzPath
@@ -278,7 +248,7 @@ func serveAsset(w http.ResponseWriter, r *http.Request, meta *assetMeta) {
 		}
 	}
 	hdr.Set("ETag", repETag)
-	if etagMatches(r.Header.Get("If-None-Match"), repETag) {
+	if util.ETagMatches(r.Header.Get("If-None-Match"), repETag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -321,7 +291,7 @@ func serveAsset(w http.ResponseWriter, r *http.Request, meta *assetMeta) {
 	copyBufPool.Put(bp)
 }
 
-func Handler(adminPath string, dev bool) http.HandlerFunc {
+func Handler(adminPath string) http.HandlerFunc {
 	ap := strings.TrimRight(adminPath, "/")
 	apPrefix := ap + "/"
 	var (
@@ -330,7 +300,7 @@ func Handler(adminPath string, dev bool) http.HandlerFunc {
 		shellOK   bool
 	)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if dev || spaFS == nil || !strings.HasPrefix(r.URL.Path, apPrefix) {
+		if spaFS == nil || !strings.HasPrefix(r.URL.Path, apPrefix) {
 			http.NotFound(w, r)
 			return
 		}
@@ -353,20 +323,8 @@ func Handler(adminPath string, dev bool) http.HandlerFunc {
 			http.Error(w, "frontend bundle not embedded: run `npm run build:embed` in frontend/ (or deploy/scripts/build.sh), then rebuild the binary", http.StatusServiceUnavailable)
 			return
 		}
-		serveCached(w, r, &shell, "no-cache", "")
+		serveCached(w, r, &shell, "no-cache")
 	}
-}
-
-func etagMatches(header, etag string) bool {
-	if header == "" {
-		return false
-	}
-	for _, part := range strings.Split(header, ",") {
-		if p := strings.TrimPrefix(strings.TrimSpace(part), "W/"); p == "*" || p == etag {
-			return true
-		}
-	}
-	return false
 }
 
 func adminPathScriptBody(adminPath string) string {

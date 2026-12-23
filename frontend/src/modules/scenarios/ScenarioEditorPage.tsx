@@ -7,7 +7,7 @@ import './scenario-flow.css';
 import { CheckCircle2, Download, Eye, Layers, LayoutGrid, MoreHorizontal, Play, Plus, Rocket, Settings2, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
-import { exportScenario, getScenario, previewScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult, type ScenarioWithPages } from '@/api/content';
+import { exportScenario, getScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult, type ScenarioWithPages } from '@/api/content';
 import type { ScenarioPage, ScenarioTransition } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { ActionMenu, Alert, Badge, Button, EmptyState, PageContainer, PageHeader, QueryBoundary } from '@/design-system';
@@ -19,8 +19,8 @@ import { PageFlowNodeCard, type ScenarioFlowNode } from './PageFlowNodeCard';
 import { ScenarioFlowEdge, type ScenarioFlowEdgeType } from './ScenarioFlowEdge';
 import { useScenarioRunningLock, useUndoRedoShortcuts } from './scenarioEditorHooks';
 import {
-  STATUS_KEY, VALIDATION_ISSUE_KEY, clearSavedPositions, computeScenarioGraph, labelOf,
-  newTransitionDraft, positionsEqual, readSavedPositions, statusTone, transitionToDraft, writeSavedPositions,
+  STATUS_KEY, VALIDATION_ISSUE_KEY, computeScenarioGraph, labelOf,
+  newTransitionDraft, positionsEqual, statusTone, transitionToDraft,
   type PositionMap, type TransitionDraft,
 } from './scenarioFlowUtils';
 import { BoundRunningAlert, UndoRedoButtons } from './scenarioUi';
@@ -71,7 +71,7 @@ export function ScenarioEditorPage() {
     }
     const pending = pendingLayoutSaveRef.current;
     pendingLayoutSaveRef.current = null;
-    if (pending && typeof updateScenarioLayout === 'function') {
+    if (pending) {
       void updateScenarioLayout(pending.id, pending.snapshot).catch(() => {});
     }
   }, []);
@@ -84,13 +84,12 @@ export function ScenarioEditorPage() {
   }, [id, flushPendingLayoutSave]);
 
   const persistLayout = useCallback((snapshot: PositionMap) => {
-    writeSavedPositions(id, snapshot);
     if (id) {
       qc.setQueryData<ScenarioWithPages>(queryKeys.scenarios.detail(id), prev =>
         prev ? { ...prev, scenario: { ...prev.scenario, config: { ...(prev.scenario.config ?? {}), canvas_layout: snapshot } } } : prev,
       );
     }
-    if (id && !lockedByRunningSite && typeof updateScenarioLayout === 'function') {
+    if (id && !lockedByRunningSite) {
       pendingLayoutSaveRef.current = { id, snapshot };
       window.clearTimeout(layoutSaveTimerRef.current);
       layoutSaveTimerRef.current = window.setTimeout(flushPendingLayoutSave, 300);
@@ -148,8 +147,7 @@ export function ScenarioEditorPage() {
   const rebuildGraph = useCallback((forceAutoLayout = false) => {
     const sc = scenarioRef.current;
     if (!sc || !scenarioId) return;
-    if (forceAutoLayout) clearSavedPositions(id);
-    const savedPos: PositionMap = forceAutoLayout ? {} : { ...(sc.config?.canvas_layout ?? {}), ...readSavedPositions(id) };
+    const savedPos: PositionMap = forceAutoLayout ? {} : { ...(sc.config?.canvas_layout ?? {}) };
     const { sortedPages, positions, edges: edgeSpecs } = computeScenarioGraph(sc, pages, savedPos, t);
 
     const flowNodes: ScenarioFlowNode[] = sortedPages.map(p => ({
@@ -192,14 +190,12 @@ export function ScenarioEditorPage() {
     onError: err => toast.error(getErrorMessage(err)),
   });
 
-  const openPreview = (entryPageId: string) =>
-    void previewScenario(id)
-      .then(res => {
-        const norm = (p: string) => (p.startsWith('/') ? p : `/${p}`);
-        const entry = pages.find(p => norm(p.path) === norm(res.entry_path)) ?? pages.find(p => p.id === entryPageId) ?? pages[0];
-        setModals(s => ({ ...s, preview: true, previewEntryPath: res.entry_path || '/', previewPageId: entry?.id ?? '' }));
-      })
-      .catch(err => toast.error(getErrorMessage(err)));
+  const openPreview = (entryId: string) => {
+    const entry = pages.find(p => p.id === entryId) ?? pages[0];
+    const rawPath = entry?.path?.trim() || '/';
+    const entryPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+    setModals(s => ({ ...s, preview: true, previewEntryPath: entryPath, previewPageId: entry?.id ?? '' }));
+  };
 
   const renderPublishBtn = (size: 'xs' | 'sm', variant: 'primary' | 'secondary') => (
     <Button size={size} variant={variant} loading={publishMutation.isPending} onClick={() => publishMutation.mutate()}>

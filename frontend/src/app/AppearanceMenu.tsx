@@ -49,7 +49,7 @@ export const AppearanceMenu = memo(function AppearanceMenu() {
             size="sm" value={accent} onChange={setAccent} className={SEG_CLS}
             options={ACCENT_OPTIONS.map(opt => ({
               value: opt.value, label: t(opt.labelKey),
-              icon: <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/25', opt.swatchClass)} />,
+              icon: <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-border-strong', opt.swatchClass)} />,
             }))}
           />
         </Section>

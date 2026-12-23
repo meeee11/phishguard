@@ -307,7 +307,7 @@ var (
 	rePlainTextTplMarker = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 )
 
-func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario) []string {
+func normalizeGeneratedScenario(ctx context.Context, sc *dto.ScenarioImportRequest) []string {
 	en := i18n.Lang(ctx) == i18n.EN
 	pick := func(zh, enText string) string {
 		if en {
@@ -338,7 +338,7 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario) []str
 		sc.AccessPolicy = string(domainflow.AccessVisitedOrCurrent)
 	}
 	if sc.Config == nil {
-		sc.Config = &transferScenarioConfig{ReentryPolicy: domainflow.ReentryReuseSession}
+		sc.Config = &dto.ScenarioImportConfig{ReentryPolicy: domainflow.ReentryReuseSession}
 	} else if !sc.Config.ReentryPolicy.Valid() {
 		sc.Config.ReentryPolicy = domainflow.ReentryReuseSession
 	}
@@ -435,7 +435,7 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario) []str
 	for i := range sc.Pages {
 		p := &sc.Pages[i]
 		hasFeedback := false
-		validTrs := make([]transferTrans, 0, len(p.Transitions))
+		validTrs := make([]dto.CreateScenarioTransitionRequest, 0, len(p.Transitions))
 		for _, tr := range p.Transitions {
 			if !domainflow.TriggerType(tr.TriggerType).Valid() || !domainflow.ActionType(tr.ActionType).Valid() {
 				addRepair(pick("移除无效流转规则（页面 /"+p.Path+"）", "Removed invalid transition on page /"+p.Path))
@@ -609,7 +609,7 @@ func normalizeGeneratedScenario(ctx context.Context, sc *transferScenario) []str
 	return repairs
 }
 
-func evaluateTransferScenario(ctx context.Context, imp transferScenario) (dto.ScenarioValidationResponse, []domainflow.PageQualityReport, int) {
+func evaluateTransferScenario(ctx context.Context, imp dto.ScenarioImportRequest) (dto.ScenarioValidationResponse, []domainflow.PageQualityReport, int) {
 	sc := store.Scenario{
 		ID:             "draft-ai",
 		Name:           imp.Name,
@@ -628,14 +628,14 @@ func evaluateTransferScenario(ctx context.Context, imp transferScenario) (dto.Sc
 	var allTrans []store.ScenarioTransition
 	for i, p := range imp.Pages {
 		pid := fmt.Sprintf("draft-p-%d", i+1)
-		sp := p.toStorePage(sc.ID, "active")
+		sp := importPageToStore(p, sc.ID, "active")
 		sp.ID = pid
 		if p.Path == imp.EntryPagePath {
 			sc.EntryPageID = pid
 		}
 		pages[i] = sp
 		for j, tr := range p.Transitions {
-			st := tr.toStoreTrans(sc.ID, pid, "active")
+			st := transReqToStore(tr, sc.ID, pid, "active")
 			st.ID = fmt.Sprintf("draft-t-%d-%d", i+1, j+1)
 			allTrans = append(allTrans, st)
 		}
@@ -708,7 +708,7 @@ func (h *Handler) GenerateScenarioAI(w http.ResponseWriter, r *http.Request) {
 		crud.CheckInt(err, "scenario ai generation failed")
 
 		rawJSON := domainflow.ExtractJSONObject(resp.Content)
-		var draft transferScenario
+		var draft dto.ScenarioImportRequest
 		if err := json.Unmarshal([]byte(rawJSON), &draft); err != nil {
 			if i18n.Lang(r.Context()) == i18n.EN {
 				crud.Fail(apperr.NewValidation("AI returned invalid scenario JSON; please retry or use a model with stronger structured output: " + err.Error()))

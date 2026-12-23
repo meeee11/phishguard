@@ -203,7 +203,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	settingsH.SetGeoIP(geoipSvc)
 	settingsH.SetOnWebhooksChanged(notifSvc.InvalidateChannelCache)
 	settingsH.SetDataDir(dataDir)
-	auditH := audit.New(st, siteRunner)
+	auditH := audit.New(st)
 	auditH.SetAudit(auditLogger.Write)
 	dropH := drop.New(st)
 	dropH.SetAudit(auditLogger.Write)
@@ -220,7 +220,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 			mcpServer: mcpsvc.New(st, ap), geoipSvc: geoipSvc, cfTunnel: cfTunnel, notifSvc: notifSvc,
 		},
 		serverHandlers: serverHandlers{
-			frontendHandler: frontend.Handler(ap, false), authHandler: auth.New(st, ap),
+			frontendHandler: frontend.Handler(ap), authHandler: auth.New(st, ap),
 			dashboardHandler: dashboard.New(st), eventsHandler: eventshdlr.New(broker),
 			smtpHandler: smtpH, templateHandler: template.New(st, auditLogger.Write),
 			kitHandler: kithdlr.New(st, auditLogger.Write), siteHandler: siteH, settingsHandler: settingsH,
@@ -251,10 +251,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	s.settingsHandler.SetOnMCPSettingsChanged(s.mcpServer.InvalidateSettingsCache)
 	s.mcpAdminHandler.SetOnTokensChanged(s.mcpServer.InvalidateTokenCache)
 	s.mcpAdminHandler.SetOnFlushStats(s.mcpServer.FlushStats)
-	s.mcpServer.SetRoutePatternCheck(func(r *http.Request) string {
-		_, pat := s.mux.Handler(r)
-		return pat
-	})
+	s.mcpServer.SetRoutePatternCheck(s.routePattern)
 	s.mcpServer.SetDispatch(s.dispatchInternal)
 
 	cspSources := append(frontend.CSPScriptSources(ap), flowengine.SandboxBridgeCSPSource())
@@ -269,7 +266,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	)
 	if st != nil {
 		s.siteRunner.SetCertDir(filepath.Join(dataDir, "certs"))
-		s.auditHandler.RestartRunningSites(context.Background())
+		s.siteHandler.RestartRunningSites(context.Background())
 		s.authHandler.StartSessionCleanupLoop(s.closeCtx)
 	}
 	return s
@@ -287,8 +284,8 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write, evidenceDir)
 	s.beaconHandler.SetBroker(s.broker)
 	s.exeToolsHandler = exetoolshdlr.NewWithOptions(exeToolsSvc, exetoolshdlr.Options{
-		Store: st, EXEGenerator: exeGen, Secret: s.secretSvc,
-		Audit: s.auditLogger.Write, AttachmentDir: attachmentDir,
+		Store: st, EXEGenerator: exeGen, LLMResolver: s.llmHandler.ResolveProvider,
+		Audit: s.auditLogger.Write,
 	})
 
 	buildSvc := exebuild.New(exeGen)
@@ -317,7 +314,7 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.exeBuildSvc = buildSvc
 	s.exeToolsHandler.SetBuildService(buildSvc)
 
-	s.flowEngine = flowengine.NewFlowEngine(st, s.masterKey)
+	s.flowEngine = flowengine.NewFlowEngine(st)
 	s.flowHandler = flowhdlr.New(st, s.flowEngine)
 	s.flowHandler.SetAudit(s.auditLogger.Write)
 	s.flowHandler.SetSiteRuntime(s.siteRunner.IsRunning)
@@ -581,7 +578,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			return false
 		}
 		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/canary/send") || p == ap+"/api/campaigns/bundle/import")) ||
-			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report") || strings.HasSuffix(p, "/report.svg")))
+			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report")))
 	}
 }
 

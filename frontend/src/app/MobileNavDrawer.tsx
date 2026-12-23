@@ -5,7 +5,7 @@ export function MobileNavDrawer({ open, onOpenChange, ariaLabel, children }: {
   open: boolean; onOpenChange: (open: boolean) => void; ariaLabel: string; children: ReactNode;
 }) {
   useEffect(() => {
-    if (!open || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    if (!open) return;
     const mq = window.matchMedia('(min-width: 1024px)');
     if (mq.matches) {
       onOpenChange(false);

@@ -68,7 +68,7 @@ describe('RosterDetailPage', () => {
 
   it('lists versions and members, adds a member, removes a member, and publishes a draft version', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<RosterDetailPage />, { initialEntries: ['/targets/rosters/ros-1'], routePath: '/targets/rosters/:id' });
+    renderWithProviders(<RosterDetailPage />, { initialEntries: ['/rosters/ros-1'], routePath: '/rosters/:id' });
 
     expect(await screen.findByText('全员演练名单')).toBeInTheDocument();
     expect(screen.getByText('v2')).toBeInTheDocument();

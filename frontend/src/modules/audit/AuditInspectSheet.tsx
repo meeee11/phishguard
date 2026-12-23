@@ -7,25 +7,7 @@ import { useT, type TranslationKey } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue } from '@/modules/campaigns/sensitiveFields';
-import { getAuditActionLabel, getAuditResourceLabel } from './auditLabels';
-
-function maskActorLabel(raw: string): string {
-  if (!raw || raw === 'system') return raw || 'system';
-  return raw.length <= 2 ? `${raw[0]}*` : `${raw.slice(0, 2)}***`;
-}
-
-function maskIpLabel(raw: string): string {
-  if (!raw) return '—';
-  if (raw.includes('.')) {
-    const parts = raw.split('.');
-    return parts.length === 4 ? `${parts[0]}.${parts[1]}.*.*` : '***';
-  }
-  if (raw.includes(':')) {
-    const parts = raw.split(':').filter(Boolean);
-    return parts.length >= 2 ? `${parts[0]}:${parts[1]}::*` : '::*';
-  }
-  return '***';
-}
+import { getAuditActionLabel, getAuditResourceLabel, maskActorLabel, maskIpLabel } from './auditLabels';
 
 interface AuditDiffChange { field: string; before: unknown; after: unknown; }
 

@@ -84,7 +84,6 @@ export const ENDPOINTS = {
   campaignsFormSubmissions: { method: 'GET', path: '/campaigns/{id}/form-submissions' },
   campaignsFormSubmissionsExport: { method: 'GET', path: '/campaigns/{id}/form-submissions/export' },
   campaignsReportPdf: { method: 'GET', path: '/campaigns/{id}/report' },
-  campaignsReportSvg: { method: 'GET', path: '/campaigns/{id}/report.svg' },
   campaignsEventsExport: { method: 'GET', path: '/campaigns/{id}/events/export' },
   campaignsLogs: { method: 'GET', path: '/campaigns/{id}/logs' },
   campaignsLogsExport: { method: 'GET', path: '/campaigns/{id}/logs/export' },
@@ -187,7 +186,6 @@ export const ENDPOINTS = {
   scenariosPublish: { method: 'POST', path: '/scenarios/{id}/publish' },
   scenariosLayoutUpdate: { method: 'PUT', path: '/scenarios/{id}/layout' },
   scenariosExport: { method: 'GET', path: '/scenarios/{id}/export' },
-  scenariosPreview: { method: 'GET', path: '/scenarios/{id}/preview' },
   scenariosSandboxRender: { method: 'POST', path: '/scenarios/{id}/sandbox/render' },
   scenariosValidate: { method: 'GET', path: '/scenarios/{id}/validate' },
   scenariosDuplicate: { method: 'POST', path: '/scenarios/{id}/duplicate' },
@@ -311,9 +309,7 @@ export const ENDPOINTS = {
   llmConfigsModelsPost: { method: 'POST', path: '/llm-configs/models' },
   llmConfigsUpdate: { method: 'PUT', path: '/llm-configs/{id}' },
   llmConfigsDelete: { method: 'DELETE', path: '/llm-configs/{id}' },
-  llmConfigsTest: { method: 'POST', path: '/llm-configs/{id}/test' },
   llmTestBody: { method: 'POST', path: '/llm/test' },
-  llmGenerate: { method: 'POST', path: '/llm/generate' },
   llmGenerateStream: { method: 'POST', path: '/llm/generate-stream' },
 
   // Notifications

@@ -121,21 +121,8 @@ type llmTestResult struct {
 	Message string `json:"message"`
 }
 
-func (h *Handler) TestConnection(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		id := r.PathValue("id")
-		c, err := h.store.GetLLMConfig(r.Context(), id)
-		c = crud.Lookup("llm.not_found", "llm.query_failed", c, err)
-		apiKey, err := h.secret.Decrypt(c.APIKeyEncrypted, shared.LabelLLMAPIKey)
-		crud.CheckInt(err, "decrypt failed")
-		res := h.testLLMProvider(r.Context(), c.Provider, c.APIFormat, c.APIBase, apiKey, c.Model)
-		crud.Audit(h.audit, r, "llm_connection_test", "llm_config", id, fmt.Sprintf(`{"success":%t}`, res.Success))
-		response.WriteJSON(w, http.StatusOK, res)
-	})
-}
-
-func (h *Handler) testLLMProvider(ctx context.Context, providerName, apiFormat, apiBase, apiKey, model string) llmTestResult {
-	provider, aerr := h.makeProvider(ctx, providerName, apiFormat, apiBase, apiKey, model)
+func (h *Handler) testLLMProvider(ctx context.Context, apiFormat, apiBase, apiKey, model string) llmTestResult {
+	provider, aerr := h.makeProvider(ctx, apiFormat, apiBase, apiKey, model)
 	if aerr != nil {
 		return llmTestResult{Success: false, Message: aerr.ClientMessage(ctx)}
 	}
@@ -157,8 +144,8 @@ func writeModels(w http.ResponseWriter, models []string) {
 func (h *Handler) FetchModels(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.FetchLLMModelsRequest](r)
-		prov, apiFmt, apiBase, apiKey := h.mustProbeConfig(r.Context(), req.ConfigID, req.Provider, req.APIFormat, req.APIBase, req.APIKey)
-		provider, aerr := h.makeProvider(r.Context(), prov, apiFmt, apiBase, apiKey, "")
+		apiFmt, apiBase, apiKey, _ := h.mustProbeConfig(r.Context(), req.ConfigID, req.APIFormat, req.APIBase, req.APIKey, "")
+		provider, aerr := h.makeProvider(r.Context(), apiFmt, apiBase, apiKey, "")
 		if aerr != nil {
 			crud.Fail(aerr)
 		}
@@ -169,13 +156,13 @@ func (h *Handler) FetchModels(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) mustProbeConfig(ctx context.Context, configID, provider, apiFormat, apiBase, rawKey string) (string, string, string, string) {
+func (h *Handler) mustProbeConfig(ctx context.Context, configID, apiFormat, apiBase, rawKey, model string) (string, string, string, string) {
 	if key := strings.TrimSpace(rawKey); key != "" {
-		return provider, apiFormat, apiBase, key
+		return apiFormat, apiBase, key, model
 	}
 	id := strings.TrimSpace(configID)
 	if id == "" {
-		return provider, apiFormat, apiBase, ""
+		return apiFormat, apiBase, "", model
 	}
 	cfg, err := h.store.GetLLMConfig(ctx, id)
 	cfg = crud.Lookup("llm.not_found", "load llm config for probe failed", cfg, err)
@@ -186,27 +173,27 @@ func (h *Handler) mustProbeConfig(ctx context.Context, configID, provider, apiFo
 	if reqBase != "" && !strings.EqualFold(reqBase, storedBase) {
 		crud.Fail(apperr.NewValidation("cannot override api_base when probing with a stored config_id API key; supply api_key explicitly"))
 	}
-	if strings.TrimSpace(provider) == "" {
-		provider = cfg.Provider
-	}
 	if strings.TrimSpace(apiFormat) == "" {
 		apiFormat = cfg.APIFormat
 	}
+	if strings.TrimSpace(model) == "" {
+		model = cfg.Model
+	}
 	apiBase = cfg.APIBase
 	if cfg.APIKeyEncrypted == "" {
-		return provider, apiFormat, apiBase, ""
+		return apiFormat, apiBase, "", model
 	}
 	plain, err := h.secret.Decrypt(cfg.APIKeyEncrypted, shared.LabelLLMAPIKey)
 	crud.CheckInt(err, "decrypt failed")
-	return provider, apiFormat, apiBase, plain
+	return apiFormat, apiBase, plain, model
 }
 
 func (h *Handler) HandleTestBody(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.TestLLMRequest](r)
-		prov, apiFmt, apiBase, apiKey := h.mustProbeConfig(r.Context(), req.ConfigID, req.Provider, req.APIFormat, req.APIBase, req.APIKey)
-		res := h.testLLMProvider(r.Context(), prov, apiFmt, apiBase, apiKey, req.Model)
-		crud.Audit(h.audit, r, "llm_config_probed", "llm_config", strings.TrimSpace(req.ConfigID), "{}")
+		apiFmt, apiBase, apiKey, model := h.mustProbeConfig(r.Context(), req.ConfigID, req.APIFormat, req.APIBase, req.APIKey, req.Model)
+		res := h.testLLMProvider(r.Context(), apiFmt, apiBase, apiKey, model)
+		crud.Audit(h.audit, r, "llm_config_probed", "llm_config", strings.TrimSpace(req.ConfigID), fmt.Sprintf(`{"success":%t}`, res.Success))
 		response.WriteJSON(w, http.StatusOK, res)
 	})
 }
@@ -316,13 +303,13 @@ func (h *Handler) HandleGenerateStream(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) makeProvider(ctx context.Context, providerName, apiFormat, apiBase, apiKey, model string) (llmsvc.Provider, *apperr.AppError) {
+func (h *Handler) makeProvider(ctx context.Context, apiFormat, apiBase, apiKey, model string) (llmsvc.Provider, *apperr.AppError) {
 	allowPrivate := h.allowPrivateEndpoints(ctx)
 	if aerr := checkEndpointPolicy(allowPrivate, apiBase); aerr != nil {
 		return nil, aerr
 	}
 	provider, err := llmsvc.New(llmsvc.Config{
-		Provider: providerName, APIFormat: apiFormat, APIBase: apiBase, APIKey: apiKey, Model: model, AllowPrivateEndpoints: allowPrivate,
+		APIFormat: apiFormat, APIBase: apiBase, APIKey: apiKey, Model: model, AllowPrivateEndpoints: allowPrivate,
 	})
 	if err != nil {
 		return nil, apperr.NewInternal("provider failed", err)
@@ -364,7 +351,7 @@ func (h *Handler) ResolveProvider(ctx context.Context, configID, modelOverride s
 	if err != nil {
 		return nil, c, apperr.NewInternal("decrypt failed", err)
 	}
-	provider, aerr := h.makeProvider(ctx, c.Provider, c.APIFormat, c.APIBase, apiKey, c.Model)
+	provider, aerr := h.makeProvider(ctx, c.APIFormat, c.APIBase, apiKey, c.Model)
 	if aerr != nil {
 		return nil, c, aerr
 	}

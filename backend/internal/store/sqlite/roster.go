@@ -29,8 +29,8 @@ const (
 		(SELECT COUNT(*) FROM roster_members m WHERE m.version_id = v.id),
 		(SELECT COUNT(*) FROM campaign_targets ct WHERE ct.roster_version_id = v.id)
 		FROM roster_versions v JOIN rosters r ON r.id = v.roster_id`
-	rosterMemberAddrExpr = `CASE WHEN rm.address_snapshot != '' THEN rm.address_snapshot ELSE COALESCE(a.address, '') END`
-	rosterMemberFromSQL  = ` FROM roster_members rm JOIN persons p ON p.id = rm.person_id LEFT JOIN person_addresses a ON a.id = rm.address_id`
+	rosterMemberAddrExpr = `rm.address_snapshot`
+	rosterMemberFromSQL  = ` FROM roster_members rm JOIN persons p ON p.id = rm.person_id`
 )
 
 func scanRoster(r rowScanner) (Roster, error) {
@@ -52,13 +52,6 @@ func (s *Store) CreateRoster(ctx context.Context, r Roster) (Roster, error) {
 	name := strings.TrimSpace(r.Name)
 	if name == "" {
 		return Roster{}, fmt.Errorf("roster name is required")
-	}
-	dup, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM rosters WHERE name = ?`, name)
-	if err != nil {
-		return Roster{}, fmt.Errorf("create roster: %w", err)
-	}
-	if dup > 0 {
-		return Roster{}, ErrRosterNameExists
 	}
 	var id string
 	if err := ensureID(&id); err != nil {

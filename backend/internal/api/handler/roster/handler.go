@@ -30,7 +30,6 @@ var rosterErrRules = []crud.ErrRule{
 	{Target: store.ErrRosterVersionFrozen, Make: apperr.NewValidationKey, Key: "roster.frozen"},
 	{Target: store.ErrAddressNotOwned, Make: apperr.NewValidationKey, Key: "roster.address_not_owned"},
 	{Target: store.ErrRosterNameExists, Make: apperr.NewConflictKey, Key: "roster.name_exists"},
-	{Target: store.ErrRosterNameAmbiguous, Make: apperr.NewConflictKey, Key: "roster.name_ambiguous"},
 	{Target: store.ErrRosterDiffCrossRoster, Make: apperr.NewValidationKey, Key: "roster.diff_cross_roster"},
 	{Target: store.ErrRosterDiffOrder, Make: apperr.NewValidationKey, Key: "roster.diff_order"},
 	{Target: store.ErrRosterHasPublishedVersion, Make: apperr.NewConflictKey, Key: "roster.has_published_versions"},

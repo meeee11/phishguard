@@ -21,7 +21,7 @@ func campaignSelectSQL(targetCountExpr, summaryExpr, extraJoin string) string {
 	return `SELECT c.id, c.name, c.org_name, c.org_unit_id, c.status, c.smtp_account_id, c.smtp_pool_id, c.email_template_id,
 		c.site_service_id, c.notes, c.track_pixel, c.redact_passwords, c.send_batch_size, c.send_interval_seconds,
 		c.send_per_email_interval_seconds, c.send_per_email_interval_max_seconds, c.batch_schedule,
-		c.scheduled_at, c.starts_at, c.ends_at, c.created_at, c.updated_at,
+		c.scheduled_at, c.created_at, c.updated_at,
 		COALESCE(s.name,''), COALESCE(e.name,''), COALESCE(ss.name,''),
 		` + targetCountExpr + `, c.schedule_version, COALESCE(sp.name,''), c.archived_at, c.archive_size, ` + summaryExpr + `, c.custom_headers_json
 		FROM campaigns c` + extraJoin + `
@@ -35,7 +35,7 @@ func scanCampaign(r rowScanner) (Campaign, error) {
 	err := r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.SMTPAccountID, &c.SMTPPoolID, &c.EmailTemplateID,
 		&c.SiteServiceID, &c.Notes, &c.TrackPixel, &c.RedactPasswords, &c.SendBatchSize, &c.SendIntervalSeconds,
 		&c.SendPerEmailIntervalSeconds, &c.SendPerEmailIntervalMaxSeconds, &c.BatchSchedule,
-		&c.ScheduledAt, &c.StartsAt, &c.EndsAt, &c.CreatedAt, &c.UpdatedAt, &c.SMTPAccountName, &c.EmailTemplateName,
+		&c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt, &c.SMTPAccountName, &c.EmailTemplateName,
 		&c.SiteServiceName, &c.TargetCount, &c.ScheduleVersion, &c.SMTPPoolName, &c.ArchivedAt, &c.ArchiveSize, &c.ArchiveSummary, &headersJSON)
 	if err == nil {
 		c.CustomHeaders = decodeCustomHeadersJSON(headersJSON)
@@ -45,11 +45,11 @@ func scanCampaign(r rowScanner) (Campaign, error) {
 
 func insertCampaignRow(ctx context.Context, exec sqlExecutor, c Campaign) error {
 	_, err := exec.ExecContext(ctx, `INSERT INTO campaigns
-		(id, name, org_name, org_unit_id, status, smtp_account_id, smtp_pool_id, email_template_id, site_service_id, scheduled_at, notes, track_pixel, redact_passwords, send_batch_size, send_interval_seconds, send_per_email_interval_seconds, send_per_email_interval_max_seconds, batch_schedule, starts_at, ends_at, schedule_version, custom_headers_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, name, org_name, org_unit_id, status, smtp_account_id, smtp_pool_id, email_template_id, site_service_id, scheduled_at, notes, track_pixel, redact_passwords, send_batch_size, send_interval_seconds, send_per_email_interval_seconds, send_per_email_interval_max_seconds, batch_schedule, schedule_version, custom_headers_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Name, c.OrgName, c.OrgUnitID, c.Status, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
-		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.StartsAt, c.EndsAt, c.ScheduleVersion,
+		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.CreatedAt, c.UpdatedAt)
 	return err
 }
@@ -208,11 +208,11 @@ func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error
 		status=CASE WHEN status IN ('draft','scheduled') AND ? != '' THEN ? ELSE status END,
 		smtp_account_id=?, smtp_pool_id=?, email_template_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
 		send_batch_size=?, send_interval_seconds=?, send_per_email_interval_seconds=?, send_per_email_interval_max_seconds=?,
-		batch_schedule=?, starts_at=?, ends_at=?,
+		batch_schedule=?,
 		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at IS NULL`,
 		c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
-		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.StartsAt, c.EndsAt, c.ScheduleVersion, c.ScheduleVersion,
+		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.UpdatedAt, c.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -275,7 +275,7 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 		now := doctime.Now()
 		clone = src
 		clone.ID, clone.Name, clone.Status = newID, cloneName(ctx, src.Name), string(domaincampaign.StatusDraft)
-		clone.ScheduledAt, clone.BatchSchedule, clone.StartsAt, clone.EndsAt = doctime.Instant{}, "", doctime.Instant{}, doctime.Instant{}
+		clone.ScheduledAt, clone.BatchSchedule = doctime.Instant{}, ""
 		clone.ScheduleVersion, clone.ArchivedAt, clone.ArchiveSize, clone.ArchiveSummary = 0, doctime.Instant{}, 0, ""
 		clone.CreatedAt, clone.UpdatedAt = now, now
 

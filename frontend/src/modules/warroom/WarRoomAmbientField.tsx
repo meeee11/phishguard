@@ -33,7 +33,7 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || paused || typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!canvas || paused || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     let ctx: CanvasRenderingContext2D | null;
     try { ctx = canvas.getContext('2d'); } catch { return; }
     if (!ctx) return;
@@ -174,15 +174,13 @@ export const WarRoomAmbientField = memo(function WarRoomAmbientField({
 
     startLoop();
     document.addEventListener('visibilitychange', onVis);
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
-    if (ro) ro.observe(canvas);
-    else window.addEventListener('resize', resize);
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
     return () => {
       stopped = true;
       stopLoop();
       document.removeEventListener('visibilitychange', onVis);
-      ro?.disconnect();
-      window.removeEventListener('resize', resize);
+      ro.disconnect();
     };
   }, [paused]);
 

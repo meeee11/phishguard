@@ -38,7 +38,7 @@ export const listVictimScreenshots = apiById<VictimScreenshotsResponse>('beaconV
 export const revokeBeaconPayload = (payloadId: string) =>
   apiRequest<StatusResponse>('beaconPayloadRevoke', { params: { payloadId } });
 export const downloadVictimsZip = (search = '', listenerId = '', activity: VictimActivity | '' = '') =>
-  downloadEndpointFile('beaconExportVictims', { query: { search, listener: listenerId, activity }, fallbackFilename: 'beacon-victims.zip' });
+  downloadEndpointFile('beaconExportVictims', { query: { search, listener_id: listenerId, activity }, fallbackFilename: 'beacon-victims.zip' });
 export const downloadVictimsByTagZip = (tag: string) =>
   downloadEndpointFile('beaconVictimsExportByTag', { query: { tag }, fallbackFilename: `beacon-${tag || 'tag'}.zip` });
 export const downloadTagGroupsCsv = (search = '', activity: VictimActivity | '' = '') =>

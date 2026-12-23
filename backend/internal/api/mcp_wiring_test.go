@@ -72,7 +72,7 @@ func TestMCPToolRegistryMatchesRoutes(t *testing.T) {
 			continue
 		}
 		probe, _ := http.NewRequest(req.Method, "http://probe.invalid"+srv.adminPath+req.Path, nil)
-		_, pattern := srv.mux.Handler(probe)
+		pattern := srv.routePattern(probe)
 		if pattern == "" || catchAlls[pattern] {
 			t.Errorf("tool %q: %s %s matches no route (pattern %q)", tool.Name, req.Method, req.Path, pattern)
 			continue

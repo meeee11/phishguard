@@ -250,7 +250,7 @@ func TestAssetsFaviconAndFlowGuards(t *testing.T) {
 		t.Fatalf("revoked token submit got %d, want 404", wRev.Code)
 	}
 	env.runner.writerPtr.Load().flush()
-	if logs, _, _ := env.st.ListVisitLogs(ctx, ss.ID, 0, 0); !slices.ContainsFunc(logs, func(l store.SiteVisitLog) bool { return l.Path == "/assets/doc.txt" && l.IP == "203.0.113.7" }) {
+	if logs, _, _ := env.st.ListVisitLogs(ctx, ss.ID, store.VisitLogFilter{}, 0, 0); !slices.ContainsFunc(logs, func(l store.SiteVisitLog) bool { return l.Path == "/assets/doc.txt" && l.IP == "203.0.113.7" }) {
 		t.Fatalf("expected trusted CF IP in visit logs, got %+v", logs)
 	}
 	// Empty-fields NotifyFormSubmitted releases slot so populated submit still notifies.

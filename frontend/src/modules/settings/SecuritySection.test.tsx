@@ -39,7 +39,7 @@ describe('Security, Network & SettingsPage smoke', () => {
     vi.mocked(checkMingw).mockResolvedValue({ ok: true, compiler: 'x86_64-w64-mingw32-g++', error: '' });
   });
 
-  it('toggles guard rule, shows change summary, supports discard and saved feedback, plus connectivity and legacy tab routing', async () => {
+  it('toggles guard rule, shows change summary, supports discard and saved feedback, plus connectivity and toolchain tab routing', async () => {
     const user = userEvent.setup();
     renderWithProviders(<SecuritySection />, { initialEntries: ['/settings?tab=security'] });
     const c2Switch = await screen.findByRole('switch', { name: 'C2 按载荷限流 启用' });

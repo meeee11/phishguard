@@ -20,7 +20,7 @@ import { formatDateInput, formatDateTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { formatAuditMetadataSummary, getAuditActionLabel, getAuditActionTone, getAuditResourceLabel } from './auditLabels';
+import { formatAuditMetadataSummary, getAuditActionLabel, getAuditActionTone, getAuditResourceLabel, maskActorLabel, maskIpLabel } from './auditLabels';
 
 const AuditInspectSheet = lazy(() => import('./AuditInspectSheet').then(m => ({ default: m.AuditInspectSheet })));
 const DropInspectSheet = lazy(() => import('./AuditInspectSheet').then(m => ({ default: m.DropInspectSheet })));
@@ -43,24 +43,6 @@ const DROP_KIND_KEY: Record<string, TranslationKey> = {
   trigger_rejected: 'audit.drops.kind.triggerRejected',
   stale_page: 'audit.drops.kind.stalePage',
 };
-
-function maskActorLabel(raw: string): string {
-  if (!raw || raw === 'system') return raw || 'system';
-  return raw.length <= 2 ? `${raw[0]}*` : `${raw.slice(0, 2)}***`;
-}
-
-function maskIpLabel(raw: string): string {
-  if (!raw) return '—';
-  if (raw.includes('.')) {
-    const parts = raw.split('.');
-    return parts.length === 4 ? `${parts[0]}.${parts[1]}.*.*` : '***';
-  }
-  if (raw.includes(':')) {
-    const parts = raw.split(':').filter(Boolean);
-    return parts.length >= 2 ? `${parts[0]}:${parts[1]}::*` : '::*';
-  }
-  return '***';
-}
 
 export function AuditPage() {
   const { t, locale } = useT();

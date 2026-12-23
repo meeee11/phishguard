@@ -12,6 +12,7 @@
   "export.col_downloaded_first": "下载时间（首次）",
   "export.col_downloaded_yn": "是否下载文件",
   "export.col_duration_ms": "耗时 (ms)",
+  "export.col_dwell_seconds": "停留时长 (秒)",
   "export.col_email": "邮箱",
   "export.col_event": "事件类型",
   "export.col_first_seen": "首次出现",

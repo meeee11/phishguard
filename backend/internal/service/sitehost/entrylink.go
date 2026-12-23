@@ -20,12 +20,11 @@ import (
 // siteCtx binds a Runner to a single site's ID, immutable site metadata, and pre-compiled
 // configuration, avoiding repetitive plumbing and 30s DB metadata refreshes across handlers.
 type siteCtx struct {
-	sr             *Runner
-	siteID         string
-	cfg            *compiledSiteConfig
-	scenarioID     string
-	trackBehaviors string
-	hasMeta        bool
+	sr         *Runner
+	siteID     string
+	cfg        *compiledSiteConfig
+	scenarioID string
+	hasMeta    bool
 }
 
 func (sr *Runner) siteCtx(siteID string, cfg *compiledSiteConfig) siteCtx {
@@ -40,13 +39,6 @@ func (sc siteCtx) primaryScenarioID(ctx context.Context) string {
 		return ent.scenarioID
 	}
 	return ""
-}
-
-func (sc siteCtx) siteTrackBehaviors(ctx context.Context) string {
-	if sc.hasMeta {
-		return sc.trackBehaviors
-	}
-	return sc.sr.cachedSiteTrackBehaviors(ctx, sc.siteID)
 }
 
 const (
@@ -101,7 +93,7 @@ func buildRefererRedactOptions(c *compiledSiteConfig, base redact.Options) redac
 }
 
 func (c *compiledSiteConfig) refererRedactOptions(base redact.Options) redact.Options {
-	if base.Strict && base.ExactKey == "" && len(base.ExactKeys) == 0 && len(base.ExtraKeys) == 0 && len(base.PathTokenPrefixes) == 0 {
+	if base.Strict && len(base.ExactKeys) == 0 && len(base.ExtraKeys) == 0 && len(base.PathTokenPrefixes) == 0 {
 		if c != nil {
 			return c.strictRefererOpts
 		}
@@ -212,26 +204,21 @@ func entrySessionURL(cleanTarget, param, pageRaw string) string {
 	return cleanTarget + "?" + url.QueryEscape(param) + "=" + url.QueryEscape(pageRaw)
 }
 
-// pageSessionTokenCandidates returns the page-session token candidate strictly
-// for the site's active session transport mode:
+// pageSessionToken returns the page-session token strictly for the site's
+// active session transport mode:
 //   - Cookie mode: only the HttpOnly sid cookie (never URL query params).
 //   - URL mode: only the configured ?<urlParam>= query param (never cookies or legacy fallbacks).
-func pageSessionTokenCandidates(r *http.Request, cfg *compiledSiteConfig) []string {
+func pageSessionToken(r *http.Request, cfg *compiledSiteConfig) string {
 	if r == nil || r.URL == nil {
-		return nil
+		return ""
 	}
 	if cfg.isCookieSession() {
-		if raw := cookieSessionToken(r); raw != "" {
-			return []string{raw}
-		}
-		return nil
+		return cookieSessionToken(r)
 	}
 	if p := cfg.entryURLParam(); p != "" {
-		if raw := fastQueryParam(r.URL.RawQuery, p); raw != "" {
-			return []string{raw}
-		}
+		return fastQueryParam(r.URL.RawQuery, p)
 	}
-	return nil
+	return ""
 }
 
 func stripRequestCookie(r *http.Request, name string) {

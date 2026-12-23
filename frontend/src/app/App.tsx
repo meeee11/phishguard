@@ -36,7 +36,7 @@ const AuditPage = lazy(L.loadAuditPage);
 const NotificationsPage = lazy(L.loadNotificationsPage);
 const SettingsPage = lazy(L.loadSettingsPage);
 
-setAdminPath(typeof window !== 'undefined' ? window.__FISHTOOL_ADMIN_PATH__ || '' : '');
+setAdminPath(window.__FISHTOOL_ADMIN_PATH__ || '');
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -79,7 +79,6 @@ const SHELL_ROUTES: ReadonlyArray<readonly [string, ReactNode]> = [
   ['/campaigns/:id', <CampaignDetailPage />],
   ['/targets', <AudiencePage defaultTab="people" />],
   ['/kits', <KitsPage />],
-  ['/org', <AudiencePage defaultTab="org" />],
   ['/org/:id', <OrgUnitDetailPage />],
   ['/rosters/:id', <RosterDetailPage />],
   ['/templates', <TemplatesPage />],

@@ -46,7 +46,7 @@ func TestFrontendEndpointsMatchRoutes(t *testing.T) {
 			t.Errorf("endpoint %s (%s %s): build request: %v", name, method, pathTmpl, err)
 			continue
 		}
-		_, pattern := srv.mux.Handler(req)
+		pattern := srv.routePattern(req)
 		if pattern == "" || catchAlls[pattern] {
 			t.Errorf("endpoint %s: %s /api%s matches no registered backend route (pattern %q)",
 				name, method, pathTmpl, pattern)

@@ -24,6 +24,7 @@ import (
 	"fishtool/internal/attachmentfile"
 	"fishtool/internal/doctime"
 	domainsite "fishtool/internal/domain/site"
+	"fishtool/internal/logutil"
 	"fishtool/internal/service/cftunnel"
 	"fishtool/internal/service/events"
 	"fishtool/internal/service/sitehost"
@@ -46,6 +47,7 @@ type SiteRunner interface {
 	CertificateStatus(store.SiteService) []domainsite.CertStatus
 	ReloadSiteConfig(string) error
 	SimulateRequest(context.Context, string, domainsite.SimulateRequest) (domainsite.SimulateResult, error)
+	NormalizePersistedStatuses(context.Context) (int, error)
 }
 type routeInfo struct {
 	Path   string `json:"path"`
@@ -150,7 +152,7 @@ func (h *Handler) overlayRuntime(sites []store.SiteService) {
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	search, ctx := strings.TrimSpace(q.Get("q")), store.WithScenarioFilter(shared.SortContext(r), strings.TrimSpace(q.Get("scenario_id")))
+	search, scenarioID, ctx := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("scenario_id")), shared.SortContext(r)
 	var list []store.SiteService
 	var total int
 	var err error
@@ -159,9 +161,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		if h.siteRunner != nil {
 			runningIDs = slices.Collect(maps.Keys(h.siteRunner.RunningSince()))
 		}
-		list, total, err = h.store.ListSiteServicesByRuntime(ctx, search, st, runningIDs, page, pageSize)
+		list, total, err = h.store.ListSiteServicesByRuntime(ctx, search, scenarioID, st, runningIDs, page, pageSize)
 	} else {
-		list, total, err = h.store.ListSiteServices(ctx, search, page, pageSize)
+		list, total, err = h.store.ListSiteServices(ctx, search, scenarioID, page, pageSize)
 	}
 	if err == nil {
 		h.overlayRuntime(list)
@@ -232,7 +234,7 @@ func siteAuditFields(ss store.SiteService) map[string]any {
 	return map[string]any{
 		"name": ss.Name, "serving_mode": ss.ServingMode, "bind_addr": ss.BindAddr, "port": ss.Port,
 		"hostnames": ss.Hostnames, "scheme": ss.Scheme, "public_url": ss.PublicURL, "scenario_id": ss.ScenarioID,
-		"track_behaviors": ss.TrackBehaviors, "config": siteConfigAuditSummary(ss.Config), "has_cf_tunnel_token": ss.HasCFTunnelToken,
+		"config": siteConfigAuditSummary(ss.Config), "has_cf_tunnel_token": ss.HasCFTunnelToken,
 	}
 }
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +253,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		if mode != "domain" {
 			v.Range("port", existing.Port, 1, 65535)
 		}
-		dto.ValidateDetailFieldsFor(v, existing.BindAddr, existing.PublicURL, existing.TrackBehaviors)
+		dto.ValidateDetailFieldsFor(v, existing.BindAddr, existing.PublicURL)
 		dto.ValidateConfigFor(v, existing.Config)
 		if req.CFTunnelToken != nil {
 			dto.ValidateCFTunnelTokenFor(v, *req.CFTunnelToken)
@@ -343,10 +345,36 @@ func (h *Handler) Stop(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		ss, err := h.store.GetSiteServiceWithStats(r.Context(), r.PathValue("id"))
-		crud.MustLookupErr(err, "site.not_found", "site.service_query_failed")
+		ss := h.mustGetSite(r, r.PathValue("id"), "site.not_found", "site.service_query_failed")
 		response.WriteJSON(w, http.StatusOK, h.withRuntime(ss))
 	})
+}
+
+func (h *Handler) RestartRunningSites(ctx context.Context) {
+	list, _, err := h.store.ListSiteServices(ctx, "", "", 0, 0)
+	if err != nil {
+		return
+	}
+	var toRestart []store.SiteService
+	for _, ss := range list {
+		if ss.Status == string(store.StatusRunning) {
+			toRestart = append(toRestart, ss)
+		}
+	}
+	if len(toRestart) == 0 {
+		return
+	}
+	if n, nerr := h.siteRunner.NormalizePersistedStatuses(ctx); nerr != nil {
+		logutil.Warnf("site status normalization: %v", nerr)
+	} else if n > 0 {
+		logutil.Infof("site status normalization: %d site(s) queued for restart", n)
+	}
+	for _, ss := range toRestart {
+		if err := h.siteRunner.Start(ss.ID); err != nil {
+			logutil.Errorf("restore site %s (%s) failed, marking stopped: %v", ss.ID, ss.Name, err)
+			_ = h.store.SetSiteServiceStatus(ctx, ss.ID, "stopped")
+		}
+	}
 }
 
 func (h *Handler) ListNetworkInterfaces(w http.ResponseWriter, r *http.Request) {

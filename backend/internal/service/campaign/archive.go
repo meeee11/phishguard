@@ -198,11 +198,7 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 			if payloadIDs, serr = s.archiveRepo.CampaignEvidencePayloadIDs(rctx, id); serr != nil {
 				return serr
 			}
-			var funnelSnap *store.CampaignFunnel
-			if f, ferr := s.archiveRepo.GetCampaignFunnel(rctx, id); ferr == nil {
-				funnelSnap = &f
-			}
-			size, counts, expected, serr = s.writeArchiveStreaming(rctx, finalPath, campaign, at, reportBytes, reportErr, payloadIDs, funnelSnap)
+			size, counts, expected, serr = s.writeArchiveStreaming(rctx, finalPath, campaign, at, reportBytes, reportErr, payloadIDs)
 			return serr
 		})
 		if err != nil {
@@ -275,7 +271,7 @@ func (s *Service) buildArchiveReport(ctx context.Context, id, actor string) ([]b
 	return result.Bytes, err
 }
 
-func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, campaign store.Campaign, at doctime.Instant, reportBytes []byte, reportErr error, payloadIDs []string, funnelSnap *store.CampaignFunnel) (int64, map[string]int, map[string]int, error) {
+func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, campaign store.Campaign, at doctime.Instant, reportBytes []byte, reportErr error, payloadIDs []string) (int64, map[string]int, map[string]int, error) {
 	tmp := dstPath + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -440,16 +436,6 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 	counts := map[string]int{"payloads": len(payloadIDs), "tables": len(expected)}
 	for table, n := range expected {
 		counts[table] = n
-	}
-	if funnelSnap != nil {
-		counts["funnel_target_total"] = funnelSnap.TargetTotal
-		counts["funnel_sent"] = funnelSnap.Sent
-		counts["funnel_opened"] = funnelSnap.Opened
-		counts["funnel_clicked"] = funnelSnap.Clicked
-		counts["funnel_qr_scanned"] = funnelSnap.QRScanned
-		counts["funnel_interacted"] = funnelSnap.Interacted
-		counts["funnel_downloaded"] = funnelSnap.Downloaded
-		counts["funnel_submitted"] = funnelSnap.Submitted
 	}
 	if reportBytes != nil {
 		counts["report"] = 1
@@ -701,7 +687,7 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 			return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
 		}
 	}
-	restoreErr := s.restoreArchiveTablesV2(ctx, id, &rc.Reader, manifest)
+	restoreErr := s.restoreArchiveTables(ctx, id, &rc.Reader, manifest)
 	closeErr := rc.Close()
 	if restoreErr != nil {
 		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
@@ -775,7 +761,7 @@ var canonicalArchiveTableOrder = []string{
 	"site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 }
 
-func (s *Service) restoreArchiveTablesV2(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
+func (s *Service) restoreArchiveTables(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
 	if len(manifest.TableOrder) == 0 {
 		return apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
 	}

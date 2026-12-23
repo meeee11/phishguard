@@ -634,6 +634,7 @@ export const campaign = {
   "campaign.linkStats.totalClicks": '{count} clicks',
   "campaign.records.col.pageLinks": 'Page Links',
   "campaign.records.col.downloads": 'Downloads',
+  "campaign.records.col.dwell": 'Dwell Time',
   "campaign.records.stepDownloaded": 'D',
   "campaign.records.pageLinkShort": 'Links {count}',
   "campaign.records.downloadShort": 'DL {count}',

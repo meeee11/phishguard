@@ -16,7 +16,7 @@ type CampaignEvent = domaintracking.CampaignEvent
 const (
 	campaignEventListColumns = `id, campaign_id, target_id, COALESCE(token_id,'') AS token_id, event_type,
 		COALESCE(ip,'') AS ip, COALESCE(user_agent,'') AS user_agent, COALESCE(referer,'') AS referer,
-		COALESCE(page_id,'') AS page_id, COALESCE(visible_state,'') AS visible_state, COALESCE(duration_ms,0) AS duration_ms,
+		COALESCE(page_id,'') AS page_id, COALESCE(duration_ms,0) AS duration_ms,
 		metadata_json, scanner_suspected, invalid_token_suspected, created_at, COALESCE(created_date,'') AS created_date`
 
 	activeTargetEventFilter = `EXISTS (SELECT 1 FROM campaign_targets t WHERE t.id = campaign_events.target_id AND t.status = 'active')`
@@ -25,7 +25,7 @@ const (
 func scanCampaignEvent(r rowScanner) (CampaignEvent, error) {
 	var e CampaignEvent
 	err := r.Scan(&e.ID, &e.CampaignID, &e.TargetID, &e.TokenID, &e.EventType,
-		&e.IP, &e.UserAgent, &e.Referer, &e.PageID, &e.VisibleState, &e.DurationMs,
+		&e.IP, &e.UserAgent, &e.Referer, &e.PageID, &e.DurationMs,
 		&e.MetadataJSON, &e.ScannerSuspected, &e.InvalidTokenSuspected, &e.CreatedAt, &e.CreatedDate)
 	return e, err
 }
@@ -120,10 +120,10 @@ func (s *Store) WriteCampaignEvent(ctx context.Context, e CampaignEvent) error {
 	e.CreatedDate, e.MetadataJSON = e.CreatedAt.Date(), defaultStr(e.MetadataJSON, "{}")
 	evPath, fieldKey := extractEventMetaPathAndField(e.MetadataJSON, e.EventType)
 	_, err = s.cachedExec(ctx, `INSERT INTO campaign_events
-		(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, visible_state, duration_ms, path, field_name, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, duration_ms, path, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.CampaignID, e.TargetID, nullIfEmpty(e.TokenID), e.EventType, e.IP, e.UserAgent, e.Referer,
-		nullIfEmpty(e.PageID), nullIfEmpty(e.VisibleState), e.DurationMs, evPath, fieldKey, e.MetadataJSON,
+		nullIfEmpty(e.PageID), e.DurationMs, evPath, e.MetadataJSON,
 		e.ScannerSuspected, e.InvalidTokenSuspected, e.CreatedAt, e.CreatedDate)
 	if err != nil {
 		return wrapErr("write campaign event", err)
@@ -155,7 +155,6 @@ func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, 
 		touchToken = "|" + strings.ReplaceAll(fieldKey, "|", "_") + "|"
 	}
 	ua := strings.TrimSpace(e.UserAgent)
-	ip := strings.TrimSpace(e.IP)
 
 	const q = `UPDATE campaign_targets SET
 		sent_count = sent_count + ?,
@@ -181,7 +180,6 @@ func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, 
 		first_executed_at = CASE WHEN ? = 1 AND (first_executed_at IS NULL OR ? < first_executed_at) THEN ? ELSE first_executed_at END,
 		last_event_at = CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END,
 		dwell_ms = CASE WHEN ? > dwell_ms THEN ? ELSE dwell_ms END,
-		last_ip = CASE WHEN ? != '' THEN ? ELSE last_ip END,
 		last_ua = CASE WHEN ? = 1 AND ? != '' AND (last_ua_at IS NULL OR ? >= last_ua_at) THEN ? ELSE last_ua END,
 		last_ua_at = CASE WHEN ? = 1 AND ? != '' AND (last_ua_at IS NULL OR ? >= last_ua_at) THEN ? ELSE last_ua_at END,
 		last_open_ua = CASE WHEN ? = 1 AND ? != '' AND (last_open_ua_at IS NULL OR ? >= last_open_ua_at) THEN ? ELSE last_open_ua END,
@@ -201,7 +199,6 @@ func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, 
 		isExec, ts, ts,
 		ts, ts,
 		e.DurationMs, e.DurationMs,
-		ip, ip,
 		isNonOpenSignal, ua, ts, ua,
 		isNonOpenSignal, ua, ts, ts,
 		isOpen, ua, ts, ua,

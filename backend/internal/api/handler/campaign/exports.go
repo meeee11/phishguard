@@ -107,10 +107,14 @@ func (h *Handler) ExportStats(w http.ResponseWriter, r *http.Request) {
 		}
 		yesStr, noStr := i18n.T(ctx, "export.yes"), i18n.T(ctx, "export.no")
 		yn := func(n int) string { return tern(n > 0, yesStr, noStr) }
-		headers := translateCols(ctx, "export.col_display_name", "export.col_email", "export.col_company", "export.col_department", "export.col_opened_yn", "export.col_opened_first", "export.col_clicked_yn", "export.col_clicked_first", "export.col_interacted_yn", "export.col_interacted_first", "export.col_page_links", "export.col_downloaded_yn", "export.col_downloaded_first", "export.col_submitted_yn", "export.col_submission_details")
+		headers := translateCols(ctx, "export.col_display_name", "export.col_email", "export.col_company", "export.col_department", "export.col_opened_yn", "export.col_opened_first", "export.col_clicked_yn", "export.col_clicked_first", "export.col_interacted_yn", "export.col_interacted_first", "export.col_dwell_seconds", "export.col_page_links", "export.col_downloaded_yn", "export.col_downloaded_first", "export.col_submitted_yn", "export.col_submission_details")
 		response.ExportCSV(w, fmt.Sprintf("campaign_stats_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
 			for _, s := range list {
-				write(s.DisplayName, s.Email, s.Company, s.Department, yn(s.EmailOpened), first[0][s.TargetID], yn(s.LinkClicked), first[1][s.TargetID], yn(s.FieldsTouched), first[2][s.TargetID], strconv.Itoa(s.PageLinkClicked), yn(s.FileDownloaded), first[3][s.TargetID], yn(s.FormSubmitted), strings.Join(subLines[s.TargetID], "\n"))
+				dwell := ""
+				if s.DwellMs > 0 {
+					dwell = fmt.Sprintf("%.1f", float64(s.DwellMs)/1000)
+				}
+				write(s.DisplayName, s.Email, s.Company, s.Department, yn(s.EmailOpened), first[0][s.TargetID], yn(s.LinkClicked), first[1][s.TargetID], yn(s.FieldsTouched), first[2][s.TargetID], dwell, strconv.Itoa(s.PageLinkClicked), yn(s.FileDownloaded), first[3][s.TargetID], yn(s.FormSubmitted), strings.Join(subLines[s.TargetID], "\n"))
 			}
 			return nil
 		})
@@ -507,18 +511,15 @@ func (h *Handler) enrichFormSubmissionsGeo(rows []dto.FormSubmissionRow) {
 func (h *Handler) FormSubmissions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	mode := normalizeFormMode(q.Get("mode"))
-	paged := q.Get("page") != "" || q.Get("page_size") != ""
-	rows, fieldKeys, pages, err := h.collectFormSubmissions(r.Context(), r.PathValue("id"), q.Get("q"), mode, q.Get("page_path"), !paged)
+	rows, fieldKeys, pages, err := h.collectFormSubmissions(r.Context(), r.PathValue("id"), q.Get("q"), mode, q.Get("page_path"), false)
 	if failInt(w, r, "submissions failed", err) {
 		return
 	}
-	total, page, pageSize := len(rows), 1, len(rows)
-	if paged {
-		page, pageSize = shared.PageParams(r)
-		start := (page - 1) * pageSize
-		rows = tern(start >= total, []dto.FormSubmissionRow{}, rows[min(start, total):min(start+pageSize, total)])
-		h.enrichFormSubmissionsGeo(rows)
-	}
+	total := len(rows)
+	page, pageSize := shared.PageParams(r)
+	start := (page - 1) * pageSize
+	rows = tern(start >= total, []dto.FormSubmissionRow{}, rows[min(start, total):min(start+pageSize, total)])
+	h.enrichFormSubmissionsGeo(rows)
 	response.WriteJSON(w, http.StatusOK, dto.FormSubmissionsResponse{Submissions: rows, Total: total, Page: page, PageSize: pageSize, FieldKeys: fieldKeys, Pages: pages, Mode: mode})
 }
 

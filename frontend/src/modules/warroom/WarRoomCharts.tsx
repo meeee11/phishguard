@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { WarRoomDeviceStat, WarRoomTimelinePoint } from '@/api/generated';
 import { useT } from '@/i18n';
+import { buildMonotonePath } from '@/lib/chartPath';
 import { cn } from '@/lib/cn';
 import { formatDurationSeconds, formatNumber } from '@/lib/format';
-import { buildMonotonePath, closeAreaPath } from './warRoomMeta';
+import { closeAreaPath } from './warRoomMeta';
 
 export interface RadarBlip { id: string; label: string; severity: 'critical' | 'elevated' | 'info'; angleDeg: number; radiusRatio: number }
 export interface FunnelStage { key: string; label: string; count: number; ratePct: number; stepConvPct: number | null; barClass: string; colorVar: string; glowVar: string; textClass: string }
@@ -219,7 +220,7 @@ export const PulseAreaChart = memo(function PulseAreaChart({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el) return;
     const update = () => {
       const r = el.getBoundingClientRect();
       const nw = Math.max(320, Math.round(r.width)), nh = Math.max(165, Math.round(r.height));

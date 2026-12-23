@@ -14,8 +14,7 @@ const emptyFunnel = {
 const baseSummary = (over: Partial<DashboardSummary> = {}): DashboardSummary => ({
   campaign_total: 4, archived_total: 0, target_total: 120, site_total: 2, running_site_total: 1,
   status_counts: { draft: 1, scheduled: 0, running: 0, paused: 0, completed: 3, cancelled: 0 },
-  recent_campaigns: [], running_sites: [], recent_funnels: {}, recent_sites: [],
-  active_funnel: emptyFunnel, benchmark_funnel: emptyFunnel,
+  recent_campaigns: [], recent_funnels: {}, recent_sites: [],
   live_campaigns: [], top_risk_org_units: [], recent_campaign_trend: [],
   ...over,
 });
@@ -32,7 +31,7 @@ describe('DashboardCommandDeck', () => {
           smtp_account_id: 's1', smtp_pool_id: '', email_template_id: 't1', site_service_id: 'site1',
           notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
           send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0, batch_schedule: '',
-          starts_at: 0, scheduled_at: 0, ends_at: 0, schedule_version: 1,
+          scheduled_at: 0, schedule_version: 1,
           created_at: 1700000000000, updated_at: 1700000000000, archived_at: 0, archive_size: 0, target_count: 50,
         },
         funnel: { ...emptyFunnel, target_total: 50, sent: 40, opened: 22, clicked: 12, submitted: 5, interacted: 8 },

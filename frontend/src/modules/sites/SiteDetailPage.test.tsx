@@ -29,7 +29,7 @@ import { getGeoipStatus } from '@/api/system';
 
 const BASE_SITE = {
   id: 'site-1', name: 'SSO Portal', bind_addr: '0.0.0.0', port: 8443, serving_mode: 'port', scheme: 'https',
-  hostnames: ['portal.corp.local'], scenario_id: 'sc-1', scenario_name: 'Corporate SSO', track_behaviors: '',
+  hostnames: ['portal.corp.local'], scenario_id: 'sc-1', scenario_name: 'Corporate SSO',
   public_url: 'https://portal.corp.local:8443', favicon_asset_id: '', status: 'running', requests: 18,
   submissions: 4, created_at: 1700000000000, updated_at: 1700000000000,
 };

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fishtool/internal/doctime"
+	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/pkg/contract"
@@ -34,9 +35,7 @@ type CreateCampaignRequest struct {
 	SendPerEmailIntervalSeconds    int               `json:"send_per_email_interval_seconds" mcp:"optional;desc=Minimum jitter delay in seconds between individual emails"`
 	SendPerEmailIntervalMaxSeconds int               `json:"send_per_email_interval_max_seconds" mcp:"optional;desc=Maximum jitter delay in seconds between individual emails"`
 	BatchSchedule                  JSONText          `json:"batch_schedule" mcp:"optional;desc=JSON array string (or native JSON array) of waves [{scheduled_at,batch_size,target_ids?}]; saved on draft without arming until campaigns_start"`
-	StartsAt                       string            `json:"starts_at" mcp:"optional;desc=Optional RFC3339 campaign window start"`
 	ScheduledAt                    string            `json:"scheduled_at" mcp:"optional;desc=Optional RFC3339 single scheduled send time; saved on draft without arming until campaigns_start"`
-	EndsAt                         string            `json:"ends_at" mcp:"optional;desc=Optional RFC3339 campaign window end"`
 	Targets                        []string          `json:"targets" mcp:"optional;desc=Initial target email addresses to enroll"`
 	OrgUnitTargetID                string            `json:"org_unit_target_id,omitempty" mcp:"desc=Enroll members of this org unit as initial targets"`
 	IncludeDescendants             *bool             `json:"include_descendants,omitempty" mcp:"desc=Include child units when enrolling org_unit_target_id (default true)"`
@@ -53,9 +52,7 @@ func (r CreateCampaignRequest) Validate(ctx context.Context) *validator.Validato
 	v.NonNegative("send_batch_size", c.SendBatchSize).NonNegative("send_interval_seconds", c.SendIntervalSeconds)
 	v.NonNegative("send_per_email_interval_seconds", c.SendPerEmailIntervalSeconds).MaxValue("send_per_email_interval_seconds", c.SendPerEmailIntervalSeconds, 3600)
 	v.NonNegative("send_per_email_interval_max_seconds", c.SendPerEmailIntervalMaxSeconds).MaxValue("send_per_email_interval_max_seconds", c.SendPerEmailIntervalMaxSeconds, 3600)
-	validateScheduleTime(ctx, v, "starts_at", r.StartsAt)
 	validateScheduleTime(ctx, v, "scheduled_at", r.ScheduledAt)
-	validateScheduleTime(ctx, v, "ends_at", r.EndsAt)
 	targets := r.TargetsList()
 	validateEnrollSize(ctx, v, "targets", len(targets))
 	validateEnrollSize(ctx, v, "person_ids", len(r.PersonIDs))
@@ -79,8 +76,7 @@ func (r CreateCampaignRequest) Campaign() store.Campaign {
 		SiteServiceID: r.SiteServiceID, Notes: r.Notes, TrackPixel: r.TrackPixel, RedactPasswords: r.RedactPasswords,
 		SendBatchSize: r.SendBatchSize, SendIntervalSeconds: r.SendIntervalSeconds,
 		SendPerEmailIntervalSeconds: r.SendPerEmailIntervalSeconds, SendPerEmailIntervalMaxSeconds: r.SendPerEmailIntervalMaxSeconds,
-		BatchSchedule: string(r.BatchSchedule), StartsAt: scheduledInstant(r.StartsAt),
-		ScheduledAt: scheduledInstant(r.ScheduledAt), EndsAt: scheduledInstant(r.EndsAt),
+		BatchSchedule: string(r.BatchSchedule), ScheduledAt: scheduledInstant(r.ScheduledAt),
 		CustomHeaders: mailer.NormalizeCustomHeaders(r.CustomHeaders),
 	}
 }
@@ -102,22 +98,15 @@ type UpdateCampaignRequest struct {
 	SendPerEmailIntervalSeconds    *int               `json:"send_per_email_interval_seconds"`
 	SendPerEmailIntervalMaxSeconds *int               `json:"send_per_email_interval_max_seconds"`
 	BatchSchedule                  *JSONText          `json:"batch_schedule" mcp:"desc=FULL REPLACEMENT of the wave schedule (JSON array string or native JSON array); to append a wave, first read existing batch_schedule via campaigns_get and re-send all waves. On a draft it saves without arming; on an already-armed scheduled/running campaign it cancels and rebuilds all pending jobs under a new schedule version"`
-	StartsAt                       *string            `json:"starts_at"`
 	ScheduledAt                    *string            `json:"scheduled_at" mcp:"desc=RFC3339 send time; updating a draft saves without arming until campaigns_start"`
-	EndsAt                         *string            `json:"ends_at"`
 	CustomHeaders                  *map[string]string `json:"custom_headers,omitempty"`
 }
 
 func (r UpdateCampaignRequest) Validate(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
 	valOptName(v, r.Name, 0)
-	for _, f := range []struct {
-		k string
-		p *string
-	}{{"starts_at", r.StartsAt}, {"scheduled_at", r.ScheduledAt}, {"ends_at", r.EndsAt}} {
-		if f.p != nil {
-			validateScheduleTime(ctx, v, f.k, *f.p)
-		}
+	if r.ScheduledAt != nil {
+		validateScheduleTime(ctx, v, "scheduled_at", *r.ScheduledAt)
 	}
 	valOptRange(v, "track_pixel", r.TrackPixel, 0, 1)
 	valOptRange(v, "redact_passwords", r.RedactPasswords, 0, 1)
@@ -153,12 +142,6 @@ func (r UpdateCampaignRequest) ApplyTo(c *store.Campaign) {
 	setPtr(&c.EmailTemplateID, r.EmailTemplateID)
 	setPtr(&c.SiteServiceID, r.SiteServiceID)
 	setPtr(&c.Notes, r.Notes)
-	if r.StartsAt != nil {
-		c.StartsAt = scheduledInstant(*r.StartsAt)
-	}
-	if r.EndsAt != nil {
-		c.EndsAt = scheduledInstant(*r.EndsAt)
-	}
 	if r.ScheduledAt != nil {
 		c.ScheduledAt = scheduledInstant(*r.ScheduledAt)
 	}
@@ -171,7 +154,7 @@ func (r UpdateCampaignRequest) ApplyTo(c *store.Campaign) {
 func validateScheduleTime(ctx context.Context, v *validator.Validator, field, raw string) {
 	if strings.TrimSpace(raw) != "" {
 		v.Custom(field, func() string {
-			if _, err := store.ParseScheduleTime(raw); err != nil {
+			if _, err := domaincampaign.ParseScheduleTime(raw); err != nil {
 				return i18n.T(ctx, "validator.invalid_time")
 			}
 			return ""
@@ -181,7 +164,7 @@ func validateScheduleTime(ctx context.Context, v *validator.Validator, field, ra
 
 func scheduledInstant(raw string) doctime.Instant {
 	if strings.TrimSpace(raw) != "" {
-		if t, err := store.ParseScheduleTime(raw); err == nil {
+		if t, err := domaincampaign.ParseScheduleTime(raw); err == nil {
 			return doctime.New(t)
 		}
 	}

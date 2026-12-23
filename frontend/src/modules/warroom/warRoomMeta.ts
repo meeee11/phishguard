@@ -60,9 +60,8 @@ function getAudioContext(): AudioContext | null {
     if (sharedAudioCtx.state === 'suspended') void sharedAudioCtx.resume().catch(() => {});
     return sharedAudioCtx;
   }
-  const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return null;
-  sharedAudioCtx = new Ctor();
+  if (typeof window.AudioContext !== 'function') return null;
+  sharedAudioCtx = new window.AudioContext();
   return sharedAudioCtx;
 }
 
@@ -101,32 +100,6 @@ export function startVisibleInterval(cb: () => void, ms: number): () => void {
     window.clearInterval(id);
     document.removeEventListener('visibilitychange', onVis);
   };
-}
-
-export function buildMonotonePath(coords: ReadonlyArray<{ x: number; y: number }>): string {
-  const n = coords.length;
-  if (n === 0) return '';
-  const f = (v: number) => v.toFixed(1);
-  if (n === 1) return `M ${f(coords[0]!.x)} ${f(coords[0]!.y)}`;
-  if (n === 2) return `M ${f(coords[0]!.x)} ${f(coords[0]!.y)} L ${f(coords[1]!.x)} ${f(coords[1]!.y)}`;
-
-  const dx = coords.slice(0, -1).map((p, i) => coords[i + 1]!.x - p.x);
-  const sec = dx.map((h, i) => (h !== 0 ? (coords[i + 1]!.y - coords[i]!.y) / h : 0));
-  const m = Array.from({ length: n }, (_, i) =>
-    i === 0 ? sec[0]! : i === n - 1 ? sec[n - 2]! : sec[i - 1]! * sec[i]! <= 0 ? 0 : (sec[i - 1]! + sec[i]!) / 2,
-  );
-  for (let i = 0; i < n - 1; i++) {
-    const s = sec[i]!;
-    if (Math.abs(s) < 1e-9) { m[i] = m[i + 1] = 0; continue; }
-    const a = m[i]! / s, b = m[i + 1]! / s, hyp = Math.hypot(a, b);
-    if (hyp > 3) { const sc = 3 / hyp; m[i] = sc * a * s; m[i + 1] = sc * b * s; }
-  }
-  let d = `M ${f(coords[0]!.x)} ${f(coords[0]!.y)}`;
-  for (let i = 0; i < n - 1; i++) {
-    const p1 = coords[i]!, p2 = coords[i + 1]!, h = dx[i]!;
-    d += ` C ${f(p1.x + h / 3)} ${f(p1.y + (m[i]! * h) / 3)}, ${f(p2.x - h / 3)} ${f(p2.y - (m[i + 1]! * h) / 3)}, ${f(p2.x)} ${f(p2.y)}`;
-  }
-  return d;
 }
 
 export const closeAreaPath = (linePath: string, coords: ReadonlyArray<{ x: number; y: number }>, baseline: string) =>

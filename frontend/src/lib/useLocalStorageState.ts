@@ -18,3 +18,21 @@ export function useLocalStorageState<T>(
   }, [key, serialize]);
   return [value, setValue] as const;
 }
+
+const serializeBool = (v: boolean) => (v ? '1' : '0');
+const readBoolFalse = (raw: string | null) => raw === '1';
+const readBoolTrue = (raw: string | null) => raw !== '0';
+
+export function useBooleanStorage(key: string, defaultValue = false) {
+  return useLocalStorageState<boolean>(key, defaultValue ? readBoolTrue : readBoolFalse, serializeBool);
+}
+
+export type SplitGalleryViewMode = 'split' | 'gallery';
+const parseSplitGallery = (raw: string | null): SplitGalleryViewMode => (raw === 'gallery' ? 'gallery' : 'split');
+const identityStr = (v: SplitGalleryViewMode) => v;
+
+export function useSplitGalleryView(viewKey: string, previewOpenKey: string) {
+  const [viewMode, setViewMode] = useLocalStorageState<SplitGalleryViewMode>(viewKey, parseSplitGallery, identityStr);
+  const [previewOpen, setPreviewOpen] = useBooleanStorage(previewOpenKey, true);
+  return { viewMode, setViewMode, previewOpen, setPreviewOpen };
+}

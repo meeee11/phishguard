@@ -14,14 +14,12 @@ import (
 	domainflow "fishtool/internal/domain/flow"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/store"
-	"fishtool/internal/util"
 )
 
 //go:embed runtime.js
 var flowRuntimeJS string
 
 var (
-	minifiedRuntimeJS   string
 	externalRuntimeRaw  []byte
 	externalRuntimeGzip []byte
 	externalRuntimeETag string
@@ -29,10 +27,10 @@ var (
 )
 
 func init() {
-	minifiedRuntimeJS = compactRuntimeJS(flowRuntimeJS)
-	// Wrap the embedded IIFE expression as window.__pgRun so pages served by sitehost
-	// load the immutable cached script once and only inline a ~200B config invocation.
-	wrapped := "window.__pgRun=" + strings.TrimRight(minifiedRuntimeJS, "; \t\r\n") + ";"
+	minified := compactRuntimeJS(flowRuntimeJS)
+	// Wrap the embedded IIFE expression as window.__pgRun so every rendered page
+	// loads the immutable cached script once and only inlines a ~200B config invocation.
+	wrapped := "window.__pgRun=" + strings.TrimRight(minified, "; \t\r\n") + ";"
 	externalRuntimeRaw = []byte(wrapped)
 	sum := sha256.Sum256(externalRuntimeRaw)
 	hash := hex.EncodeToString(sum[:6])
@@ -152,7 +150,6 @@ type scriptCacheKey struct {
 	redactPasswords                                                                  bool
 	cookieSession                                                                    bool
 	sessionActive                                                                    bool
-	externalRuntime                                                                  bool
 	tokenParam                                                                       string
 }
 
@@ -174,7 +171,7 @@ func cachedFlowJS(page store.ScenarioPage, opts scriptOptions) string {
 	key := scriptCacheKey{
 		page.ID, page.PageType, page.ConfigJSON, norm.FlowPrefix, norm.EventPrefix, norm.AssetsPrefix, norm.MountPrefix,
 		behaviorBitmask(opts.Behaviors), opts.AutoTimerSeconds, opts.AutoTimerSilent, opts.RedactPasswords,
-		opts.CookieSession, !opts.Anonymous, opts.ExternalRuntime, opts.TokenParam,
+		opts.CookieSession, !opts.Anonymous, opts.TokenParam,
 	}
 	flowScriptCacheMu.RLock()
 	js, ok := flowScriptCache[key]
@@ -205,7 +202,6 @@ type RenderOptions struct {
 	RedactPasswords                                    bool
 	RedactPasswordsResolved                            bool
 	CookieSession                                      bool
-	ExternalRuntime                                    bool
 	TokenParam                                         string
 }
 
@@ -233,7 +229,6 @@ func normalizeRenderOptions(opts RenderOptions) RenderOptions {
 		RedactPasswords:         opts.RedactPasswords,
 		RedactPasswordsResolved: opts.RedactPasswordsResolved,
 		CookieSession:           opts.CookieSession,
-		ExternalRuntime:         opts.ExternalRuntime,
 		TokenParam:              opts.TokenParam,
 	}
 }
@@ -246,12 +241,7 @@ type scriptOptions struct {
 	AutoTimerSilent                                    bool
 	RedactPasswords                                    bool
 	CookieSession                                      bool
-	ExternalRuntime                                    bool
 	TokenParam                                         string
-}
-
-func insertBeforeBodyEnd(doc, snippet string) string {
-	return util.InsertBeforeHTMLBodyEnd(doc, snippet)
 }
 
 func jsJSON(v any) string {
@@ -303,10 +293,6 @@ type runtimeScriptConfig struct {
 	DelayAutoUI     bool                `json:"du,omitempty"`
 }
 
-func buildFlowJS(page store.ScenarioPage, delaySeconds int, delayMessage string, opts scriptOptions) string {
-	return buildFlowJSWithConfig(page, domainflow.ParsePageConfig(page.ConfigJSON), delaySeconds, delayMessage, opts)
-}
-
 func buildFlowJSWithConfig(page store.ScenarioPage, pc domainflow.PageConfig, delaySeconds int, delayMessage string, opts scriptOptions) string {
 	behaviors := opts.Behaviors
 	if behaviors == nil {
@@ -337,9 +323,6 @@ func buildFlowJSWithConfig(page store.ScenarioPage, pc domainflow.PageConfig, de
 		rc.DelayMessage = defaultStr(delayMessage, "请稍候...")
 		rc.DelayAutoUI = page.PageType == "delay" && !opts.AutoTimerSilent
 	}
-	if opts.ExternalRuntime {
-		rtURL := rc.AssetsBase + externalRuntimeFile
-		return `<script src="` + html.EscapeString(rtURL) + `"></script><script>window.__pgRun&&window.__pgRun(` + jsJSON(rc) + `);</script>`
-	}
-	return "<script>" + minifiedRuntimeJS + "(" + jsJSON(rc) + ");</script>"
+	rtURL := rc.AssetsBase + externalRuntimeFile
+	return `<script src="` + html.EscapeString(rtURL) + `"></script><script>window.__pgRun&&window.__pgRun(` + jsJSON(rc) + `);</script>`
 }

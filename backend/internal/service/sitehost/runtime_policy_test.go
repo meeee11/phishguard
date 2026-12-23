@@ -35,7 +35,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Cleanup(func() { _ = db.Close() })
 	st := sqlite.New(db)
 	broker := events.New()
-	eng := flowengine.NewFlowEngine(st, nil)
+	eng := flowengine.NewFlowEngine(st)
 	t.Cleanup(eng.Close)
 	r := NewRunner(st, broker)
 	r.vhostBindAddr = "127.0.0.1"

@@ -57,9 +57,6 @@ func New(st store.Store, listenerSvc ListenerService, a shared.AuditFn, evidence
 	return &Handler{store: st, listenerSvc: listenerSvc, audit: a, evidenceDir: evidenceDir}
 }
 
-func (h *Handler) getEvidenceDir() string {
-	return h.evidenceDir
-}
 func (h *Handler) SetBroker(b *eventssvc.Broker) {
 	if h != nil {
 		h.broker = b
@@ -121,9 +118,8 @@ func (h *Handler) DeleteListener(w http.ResponseWriter, r *http.Request) {
 		victims, _, listErr := h.store.ListVictims(r.Context(), id, "", "", 0, 0)
 		crud.CheckInt(h.store.DeleteListener(r.Context(), id), "delete beacon listener")
 		if listErr == nil {
-			dir := h.getEvidenceDir()
 			for _, v := range victims {
-				removePayloadEvidence(dir, v.PayloadID)
+				removePayloadEvidence(h.evidenceDir, v.PayloadID)
 			}
 		}
 		crud.Audit(h.audit, r, "delete", "beacon_listener", id, "{}")
@@ -209,9 +205,8 @@ func (h *Handler) GetVictim(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) removeOrphans(payloadIDs []string) {
-	dir := h.getEvidenceDir()
 	for _, pid := range payloadIDs {
-		removePayloadEvidence(dir, pid)
+		removePayloadEvidence(h.evidenceDir, pid)
 	}
 }
 
@@ -228,9 +223,7 @@ func (h *Handler) DeleteVictim(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DeleteVictimsBatch(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		body := crud.MustDecode[struct {
-			IDs []string `json:"ids"`
-		}](r)
+		body := crud.MustDecode[dto.BatchIDsRequest](r)
 		ids := shared.NormalizeBatchIDs(body.IDs, 1001)
 		crud.ReqVal(len(ids) > 0, "beacon.ids_required")
 		if len(ids) > 1000 {
@@ -240,7 +233,7 @@ func (h *Handler) DeleteVictimsBatch(w http.ResponseWriter, r *http.Request) {
 		crud.CheckInt(err, "delete beacon victims")
 		h.removeOrphans(orphans)
 		crud.Audit(h.audit, r, "delete_batch", "beacon_victim", "", fmt.Sprintf(`{"requested":%d,"deleted":%d}`, len(ids), deleted))
-		response.WriteJSON(w, http.StatusOK, map[string]int{"deleted": deleted})
+		response.WriteJSON(w, http.StatusOK, dto.DeletedCountResponse{Deleted: deleted})
 	})
 }
 
@@ -287,7 +280,7 @@ func (h *Handler) VictimScreenshots(w http.ResponseWriter, r *http.Request) {
 			SizeBytes  int64  `json:"size_bytes"`
 		}
 		shots := make([]shot, 0, 4)
-		if dir := h.getEvidenceDir(); v.PayloadID != "" && dir != "" {
+		if dir := h.evidenceDir; v.PayloadID != "" && dir != "" {
 			if _, err := attachmentfile.SafeStorageName(v.PayloadID); err == nil {
 				if entries, err := os.ReadDir(filepath.Join(dir, "截图", v.PayloadID)); err == nil {
 					for _, e := range entries {
@@ -317,7 +310,7 @@ func (h *Handler) HandleScreenshot(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	path, err := attachmentfile.StoragePath(filepath.Join(h.getEvidenceDir(), "截图", payloadID), filename)
+	path, err := attachmentfile.StoragePath(filepath.Join(h.evidenceDir, "截图", payloadID), filename)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -420,7 +413,7 @@ func (h *Handler) HandleExportVictims(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		q := r.URL.Query()
 		search := q.Get("search")
-		listenerID := cmp.Or(strings.TrimSpace(q.Get("listener_id")), strings.TrimSpace(q.Get("listener")))
+		listenerID := strings.TrimSpace(q.Get("listener_id"))
 		activity := normalizeVictimActivity(q.Get("activity"))
 		var victims []store.BeaconVictim
 		err := shared.RunInReadSnapshot(r.Context(), h.store, func(snapCtx context.Context) error {
@@ -495,7 +488,7 @@ func (h *Handler) writeVictimZip(w http.ResponseWriter, r *http.Request, filenam
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	w.WriteHeader(http.StatusOK)
 	zw := zip.NewWriter(w)
-	counters, dir := map[string]int{}, h.getEvidenceDir()
+	counters, dir := map[string]int{}, h.evidenceDir
 	var manifest []zipManifestRow
 	var writeErr error
 	writeEntry := func(name string, data []byte) bool {

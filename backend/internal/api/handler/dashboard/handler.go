@@ -43,21 +43,19 @@ func (h *Handler) InvalidateCacheThrottled(minInterval time.Duration) {
 func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 	h.cache.ServeJSON(w, r, "summary", "", "encode summary failed", func(ctx context.Context) (any, error) {
 		var (
-			ov                              store.DashboardCampaignOverview
-			recentAll                       []store.Campaign
-			liveRaw                         []store.Campaign
-			topRisk                         []domaindashboard.RiskOrgUnit
-			siteSum                         store.SiteDashboardSummary
-			latest                          store.Campaign
-			bench                           store.CampaignFunnel
-			ovErr, recErr, sErr, lErr, bErr error
-			wg                              sync.WaitGroup
+			ov                        store.DashboardCampaignOverview
+			recentAll                 []store.Campaign
+			liveRaw                   []store.Campaign
+			topRisk                   []domaindashboard.RiskOrgUnit
+			siteSum                   store.SiteDashboardSummary
+			latest                    store.Campaign
+			ovErr, recErr, sErr, lErr error
+			wg                        sync.WaitGroup
 		)
-		wg.Add(6)
+		wg.Add(5)
 		go func() { defer wg.Done(); recentAll, recErr = h.store.ListRecentCampaigns(ctx, 10) }()
 		go func() { defer wg.Done(); siteSum, sErr = h.store.GetSiteDashboardSummary(ctx) }()
 		go func() { defer wg.Done(); latest, lErr = h.store.GetLatestActiveCampaign(ctx) }()
-		go func() { defer wg.Done(); bench, bErr = h.store.GetWorkspaceFunnel(ctx) }()
 		go func() {
 			defer wg.Done()
 			if rows, err := h.store.ListLiveCampaigns(ctx, 3); err != nil {
@@ -88,17 +86,10 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		if lErr == nil && latest.ID != "" {
 			active = &latest
 		}
-		if bErr != nil {
-			logutil.Warnf("dashboard: workspace funnel: %v", bErr)
-			bench = store.CampaignFunnel{}
-		}
 		allForFunnels := make([]store.Campaign, 0, len(recentAll)+len(liveRaw))
 		allForFunnels = append(allForFunnels, recentAll...)
 		allForFunnels = append(allForFunnels, liveRaw...)
-		af, allFunnels, err := h.loadFunnels(ctx, active, allForFunnels)
-		if err != nil {
-			return nil, err
-		}
+		allFunnels := h.loadFunnels(ctx, allForFunnels)
 		recent := recentAll
 		if len(recent) > 5 {
 			recent = recent[:5]
@@ -171,20 +162,16 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 				string(store.StatusRunning): ov.RunningCount, string(store.StatusPaused): ov.PausedCount,
 				string(store.StatusCompleted): ov.CompletedCount, string(store.StatusCancelled): ov.CancelledCount,
 			},
-			RecentCampaigns: crud.NonNil(recent), RunningSites: crud.NonNil(siteSum.Running), RecentFunnels: rf,
-			RecentSites: recentSites, ActiveCampaign: active, ActiveFunnel: af, BenchmarkFunnel: bench,
+			RecentCampaigns: crud.NonNil(recent), RecentFunnels: rf,
+			RecentSites: recentSites, ActiveCampaign: active,
 			LiveCampaigns: crud.NonNil(liveCampaigns), TopRiskOrgUnits: crud.NonNil(topRisk), RecentCampaignTrend: crud.NonNil(trend),
 		}, nil
 	})
 }
-func (h *Handler) loadFunnels(ctx context.Context, active *store.Campaign, recent []store.Campaign) (af store.CampaignFunnel, rf map[string]store.CampaignFunnel, err error) {
-	rf = make(map[string]store.CampaignFunnel, len(recent))
-	ids := make([]string, 0, len(recent)+1)
-	seen := make(map[string]struct{}, len(recent)+1)
-	if active != nil && active.ID != "" {
-		ids = append(ids, active.ID)
-		seen[active.ID] = struct{}{}
-	}
+func (h *Handler) loadFunnels(ctx context.Context, recent []store.Campaign) map[string]store.CampaignFunnel {
+	rf := make(map[string]store.CampaignFunnel, len(recent))
+	ids := make([]string, 0, len(recent))
+	seen := make(map[string]struct{}, len(recent))
 	for _, c := range recent {
 		if _, dup := seen[c.ID]; !dup {
 			ids = append(ids, c.ID)
@@ -192,23 +179,17 @@ func (h *Handler) loadFunnels(ctx context.Context, active *store.Campaign, recen
 		}
 	}
 	if len(ids) == 0 {
-		return af, rf, nil
+		return rf
 	}
 	batched, berr := h.store.GetCampaignFunnels(ctx, ids)
 	if berr != nil {
-		if active != nil {
-			return af, nil, apperr.NewInternal("campaign funnel failed", berr)
-		}
 		logutil.Warnf("dashboard: batch recent funnels: %v", berr)
-		return af, rf, nil
-	}
-	if active != nil {
-		af = batched[active.ID]
+		return rf
 	}
 	for _, c := range recent {
 		rf[c.ID] = batched[c.ID]
 	}
-	return af, rf, nil
+	return rf
 }
 func (h *Handler) TimeSeries(w http.ResponseWriter, r *http.Request) {
 	days := 30

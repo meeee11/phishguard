@@ -18,7 +18,7 @@ var allKeys = []msg.Key{
 	PrecheckAttachmentUnreadable, PrecheckAttachmentIsDir, PrecheckAttachmentsPassed, PrecheckExeFailed,
 	PrecheckSMTPDirectMX, PrecheckSMTPTLSRequired, PrecheckTargetsPassed, PrecheckSitePassed,
 	PrecheckSitePrivateHost, PrecheckQRPrivateHost, PrecheckQRPayloadTooLong, PrecheckDirectMXSharedProvider,
-	ValidatorMinLength, ValidatorMaxLength, ValidatorRange, ValidatorMaxValue, ValidatorOneOf, ValidatorPatternInvalid,
+	ValidatorMaxLength, ValidatorRange, ValidatorMaxValue, ValidatorOneOf,
 }
 
 func TestContractKeysMatchCatalog(t *testing.T) {

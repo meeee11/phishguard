@@ -27,11 +27,11 @@ import (
 )
 
 func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
-	id, q := r.PathValue("id"), r.URL.Query()
-	ctx := store.WithExcludeBehaviors(r.Context(), shared.BoolParam(r, "exclude_behaviors", false))
+	id, q, ctx := r.PathValue("id"), r.URL.Query(), r.Context()
+	excludeBehaviors := shared.BoolParam(r, "exclude_behaviors", false)
 	if q.Get("targets") == "1" {
 		crud.Serve(w, r, func() {
-			targets := crud.Must(h.store.GetSiteTimelineTargets(ctx, id, q.Get("event")))
+			targets := crud.Must(h.store.GetSiteTimelineTargets(ctx, id, q.Get("event"), excludeBehaviors))
 			if targets == nil {
 				targets = []string{}
 			}
@@ -41,7 +41,6 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	target, event := q.Get("target"), q.Get("event")
 	if q.Get("export") == "1" {
-		excludeBehaviors := shared.BoolParam(r, "exclude_behaviors", false)
 		anonLbl, victimLbl := i18n.T(ctx, "export.identity_anonymous"), i18n.T(ctx, "export.identity_victim")
 		pageVisitLbl := i18n.T(ctx, "export.event_page_visited")
 		crud.ExportPagedCSV(w, r, h.store, "site_timeline_"+response.TruncateRunes(id, 8)+".csv",
@@ -53,7 +52,7 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 				i18n.T(ctx, "export.col_metadata"),
 			}, "timeline export truncated at page fetch",
 			func(snapCtx context.Context, p int) ([]domainsite.TimelineItem, int, error) {
-				return h.store.GetSiteTimeline(store.WithExcludeBehaviors(snapCtx, excludeBehaviors), id, target, event, p, shared.ExportPageSize)
+				return h.store.GetSiteTimeline(snapCtx, id, target, event, excludeBehaviors, p, shared.ExportPageSize)
 			},
 			func(_ context.Context, items []domainsite.TimelineItem, write func(...string)) int {
 				for _, it := range items {
@@ -81,19 +80,18 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, pageSize := shared.PageParams(r)
-	items, total, err := h.store.GetSiteTimeline(ctx, id, target, event, page, pageSize)
+	items, total, err := h.store.GetSiteTimeline(ctx, id, target, event, excludeBehaviors, page, pageSize)
 	crud.WriteListResponse(w, r, items, total, page, pageSize, err, "timeline failed")
 }
 
 func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
-	id, q, statusCode := r.PathValue("id"), r.URL.Query(), 0
+	id, q, ctx, statusCode := r.PathValue("id"), r.URL.Query(), r.Context(), 0
 	if s := strings.ToLower(strings.TrimSpace(q.Get("status"))); len(s) == 3 && strings.HasSuffix(s, "xx") && s[0] >= '1' && s[0] <= '5' {
 		statusCode = int(s[0] - '0')
 	} else if n, err := strconv.Atoi(s); err == nil && n >= 100 && n <= 599 {
 		statusCode = n
 	}
 	filter := store.VisitLogFilter{Query: q.Get("q"), Method: strings.ToUpper(strings.TrimSpace(q.Get("method"))), Status: statusCode}
-	ctx := store.WithVisitLogFilter(r.Context(), filter)
 	if q.Get("export") == "1" {
 		crud.ExportPagedCSV(w, r, h.store, "site_visit_logs_"+response.TruncateRunes(id, 8)+".csv",
 			[]string{
@@ -104,7 +102,7 @@ func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
 				i18n.T(ctx, "export.col_referer"),
 			}, "visit logs export truncated",
 			func(snapCtx context.Context, p int) ([]store.SiteVisitLog, int, error) {
-				return h.store.ListVisitLogs(store.WithVisitLogFilter(snapCtx, filter), id, p, shared.ExportPageSize)
+				return h.store.ListVisitLogs(snapCtx, id, filter, p, shared.ExportPageSize)
 			},
 			func(_ context.Context, items []store.SiteVisitLog, write func(...string)) int {
 				for _, l := range items {
@@ -120,7 +118,7 @@ func (h *Handler) ListVisitLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, pageSize := shared.PageParams(r)
-	list, total, err := h.store.ListVisitLogs(ctx, id, page, pageSize)
+	list, total, err := h.store.ListVisitLogs(ctx, id, filter, page, pageSize)
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "visit logs failed")
 }
 

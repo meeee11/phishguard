@@ -838,7 +838,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				continue
 			}
 
-			personID, created, err := upsertPersonRow(ctx, exec, row, addresses, knownAddrOwner, now, false)
+			personID, created, err := upsertPersonRow(ctx, exec, row, addresses, knownAddrOwner, now)
 			if err != nil {
 				return fmt.Errorf("导入第 %d 行（%s）失败: %w", i+1, strings.Join(rowMailboxes(addresses), ", "), err)
 			}
@@ -948,26 +948,12 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 	return result, nil
 }
 
-func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, knownAddrOwner map[string]string, now doctime.Instant, backLinkTargets bool) (string, bool, error) {
+func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, knownAddrOwner map[string]string, now doctime.Instant) (string, bool, error) {
 	var personID string
 	addrOwners := make([]string, len(addresses))
 	for i, a := range addresses {
 		key := normalizeAddressKey(a.Address)
-		var owner string
-		var found bool
-		if knownAddrOwner != nil {
-			owner, found = knownAddrOwner[key]
-		} else {
-			var err error
-			owner, err = queryScalar[string](ctx, exec,
-				`SELECT person_id FROM person_addresses WHERE lower(trim(address)) = ?`, key)
-			if err == nil {
-				found = true
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return "", false, fmt.Errorf("lookup imported address: %w", err)
-			}
-		}
-		if found {
+		if owner, found := knownAddrOwner[key]; found {
 			if personID != "" && personID != owner {
 				return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
 			}
@@ -996,7 +982,7 @@ func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow,
 					return "", false, fmt.Errorf("demote imported primary: %w", err)
 				}
 			}
-			if err := insertAddressesOpts(ctx, exec, personID, []PersonAddress{a}, now, backLinkTargets); err != nil {
+			if err := insertAddressesOpts(ctx, exec, personID, []PersonAddress{a}, now, false); err != nil {
 				return "", false, err
 			}
 		}
@@ -1011,7 +997,7 @@ func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow,
 		id, strings.TrimSpace(row.DisplayName), defaultStr(row.Status, domainperson.StatusActive), row.Notes, now, now); err != nil {
 		return "", false, fmt.Errorf("create imported person: %w", err)
 	}
-	return id, true, insertAddressesOpts(ctx, exec, id, ensureHasPrimary(addresses), now, backLinkTargets)
+	return id, true, insertAddressesOpts(ctx, exec, id, ensureHasPrimary(addresses), now, false)
 }
 
 func rowMailboxes(addresses []PersonAddress) []string {
@@ -1034,11 +1020,6 @@ func resolveImportRoster(ctx context.Context, exec sqlExecutor, rosterID, roster
 	name := strings.TrimSpace(rosterName)
 	if name == "" {
 		return "", nil
-	}
-	if matches, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM rosters WHERE name = ?`, name); err != nil {
-		return "", fmt.Errorf("resolve import roster: %w", err)
-	} else if matches > 1 {
-		return "", ErrRosterNameAmbiguous
 	}
 	if id, err := queryScalar[string](ctx, exec, `SELECT id FROM rosters WHERE name = ?`, name); err == nil {
 		return id, nil

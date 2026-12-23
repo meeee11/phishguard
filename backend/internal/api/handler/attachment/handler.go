@@ -57,10 +57,6 @@ func (h *Handler) sweepTombstones(dir string) {
 		}
 	}
 }
-func (h *Handler) getStorageDir() string {
-	return h.storageDir
-}
-
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	items, total, err := h.store.ListAttachments(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
@@ -98,7 +94,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		defer file.Close()
 		name := sanitizeFilename(header.Filename)
 		crud.ReqVal(name != "", "attachment.invalid_name")
-		storageDir := h.getStorageDir()
+		storageDir := h.storageDir
 		crud.CheckInt(os.MkdirAll(storageDir, 0700), "mkdir failed")
 		id, err := secret.Token(128)
 		crud.CheckInt(err, "id failed")
@@ -139,7 +135,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) serveDiskFile(w http.ResponseWriter, r *http.Request, item store.Attachment) {
 	h.fileMu.RLock()
 	defer h.fileMu.RUnlock()
-	storedPath, err := attachmentfile.StoragePath(h.getStorageDir(), item.StorageName)
+	storedPath, err := attachmentfile.StoragePath(h.storageDir, item.StorageName)
 	crud.CheckInt(err, "invalid path")
 	file, err := os.Open(storedPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -172,7 +168,7 @@ type attachmentRefIndex struct {
 }
 
 func (h *Handler) loadAttachmentRefIndex(ctx context.Context) (*attachmentRefIndex, error) {
-	codeTemplates, _, err := h.store.ListCodeTemplates(ctx, 0, 0)
+	codeTemplates, _, err := h.store.ListCodeTemplates(ctx, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +182,7 @@ func (h *Handler) loadAttachmentRefIndex(ctx context.Context) (*attachmentRefInd
 func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *attachmentRefIndex, sweep bool) (store.Attachment, *apperr.AppError, error) {
 	h.fileMu.Lock()
 	defer h.fileMu.Unlock()
-	storageDir := h.getStorageDir()
+	storageDir := h.storageDir
 	if sweep {
 		h.sweepTombstones(storageDir)
 	}
@@ -270,7 +266,7 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.fileMu.Lock()
-	h.sweepTombstones(h.getStorageDir())
+	h.sweepTombstones(h.storageDir)
 	h.fileMu.Unlock()
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
 		_, aerr, err := h.deleteFileAndRow(ctx, id, refIdx, false)
@@ -303,7 +299,7 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string, prelo
 	if preloaded != nil {
 		codeTemplates, profiles = preloaded.codeTemplates, preloaded.profiles
 	} else {
-		codeTemplates, _, err = h.store.ListCodeTemplates(ctx, 0, 0)
+		codeTemplates, _, err = h.store.ListCodeTemplates(ctx, "", 0, 0)
 		if err != nil {
 			return nil, err
 		}

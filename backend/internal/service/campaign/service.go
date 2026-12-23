@@ -62,9 +62,7 @@ type PrecheckStore interface {
 type ReportStore interface {
 	GetCampaign(ctx context.Context, id string) (store.Campaign, error)
 	GetCampaignFunnel(ctx context.Context, campaignID string) (store.CampaignFunnel, error)
-	ListTargets(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignTarget, int, error)
 	ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]store.CampaignTarget, error)
-	GetCampaignStats(ctx context.Context, campaignID, search string, stage string, page, pageSize int) ([]store.TargetStats, int, error)
 	CountDirectLinkTargets(ctx context.Context, campaignID string) (int, error)
 	GetCampaignOrgUnitStats(ctx context.Context, campaignID string) ([]store.OrgUnitStat, error)
 	GetCampaignLinkStats(ctx context.Context, campaignID string) ([]store.PageLinkStat, error)
@@ -287,8 +285,8 @@ func (s *Service) UpdateCampaign(ctx context.Context, c store.Campaign, replaceJ
 			}
 			if berr == nil && before.BatchSchedule != "" && c.BatchSchedule != "" {
 				if prevSucceeded, serr := s.store.ListSucceededBatchNumbers(txCtx, c.ID, before.ScheduleVersion); serr == nil && len(prevSucceeded) > 0 {
-					oldEntries, oerr := store.ParseBatchSchedule(before.BatchSchedule)
-					newEntries, nerr := store.ParseBatchSchedule(c.BatchSchedule)
+					oldEntries, oerr := domaincampaign.ParseBatchSchedule(before.BatchSchedule)
+					newEntries, nerr := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
 					if oerr == nil && nerr == nil {
 						skipBatchNos = make(map[int]bool, len(prevSucceeded))
 						for _, batchNo := range prevSucceeded {

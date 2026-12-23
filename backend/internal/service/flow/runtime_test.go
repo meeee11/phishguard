@@ -35,7 +35,7 @@ func newRuntimeEngine(t *testing.T) (*FlowEngine, *sqlite.Store) {
 	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), filepath.Join(t.TempDir(), "runtime.db"))
 	noErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	eng := NewFlowEngine(sqlite.New(db), nil)
+	eng := NewFlowEngine(sqlite.New(db))
 	t.Cleanup(eng.Close)
 	return eng, eng.Store.(*sqlite.Store)
 }

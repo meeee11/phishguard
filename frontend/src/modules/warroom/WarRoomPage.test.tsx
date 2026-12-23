@@ -13,7 +13,7 @@ const MOCK_CAMPAIGNS: Campaign[] = [{
   id: 'camp-live', name: '2026 Q4 全员钓鱼意识演练', org_name: 'ACME 科技', org_unit_id: '', notes: '', status: 'running',
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1', track_pixel: 1, redact_passwords: 0,
   send_interval_seconds: 0, send_batch_size: 0, send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0,
-  batch_schedule: '', starts_at: null, scheduled_at: null, ends_at: null, schedule_version: 1, archived_at: null,
+  batch_schedule: '', scheduled_at: null, schedule_version: 1, archived_at: null,
   archive_size: 0, target_count: 100, created_at: 1_760_000_000_000, updated_at: 1_760_000_000_000,
 }];
 

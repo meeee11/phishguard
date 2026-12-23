@@ -37,7 +37,7 @@ export function useVirtualWindow<T extends HTMLElement = HTMLDivElement>({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!virtualized || !el || typeof ResizeObserver === 'undefined') return;
+    if (!virtualized || !el) return;
     const measure = () => {
       const h = Math.round(el.clientHeight);
       if (h > 0) setViewportHeight(prev => (prev === h ? prev : h));
@@ -85,10 +85,6 @@ export function useVirtualWindow<T extends HTMLElement = HTMLDivElement>({
   const onScroll = useCallback((e: UIEvent<T>) => {
     if (!virtualized) return;
     const top = e.currentTarget.scrollTop;
-    if (typeof requestAnimationFrame === 'undefined') {
-      applyScrollTop(top);
-      return;
-    }
     if (scrollRafRef.current === 0) {
       applyScrollTop(top);
       scrollRafRef.current = window.requestAnimationFrame(() => {

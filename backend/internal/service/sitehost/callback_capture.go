@@ -337,8 +337,12 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	}
 
 	redactedSet := make(map[string]bool)
+	var exactKeys []string
+	if tp := strings.ToLower(strings.TrimSpace(rule.tokenParam)); tp != "" {
+		exactKeys = []string{tp}
+	}
 	redactOpts := redact.Options{
-		ExactKey:  strings.ToLower(rule.tokenParam),
+		ExactKeys: exactKeys,
 		ExtraKeys: cfg.callbacks.extraRedact,
 		Strict:    strictRedact,
 	}
@@ -351,7 +355,7 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	headersOut := make(map[string]string, len(rule.captureHeaders))
 	for _, h := range rule.captureHeaders {
 		if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
-			if redact.IsCallbackSensitiveKey(h, "", redactOpts.ExtraKeys) {
+			if redact.IsCallbackSensitiveKey(h, redactOpts.ExtraKeys) {
 				headersOut[h] = redact.MaskSecret(h, v, strictRedact)
 				redactedSet["header:"+strings.ToLower(h)] = true
 			} else {

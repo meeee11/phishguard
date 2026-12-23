@@ -185,7 +185,7 @@ func TestLayoutVarsSentinelFreeAndThemeCSSFallback(t *testing.T) {
 	}
 	sc := store.Scenario{LayoutHTML: `<body>{{.content}}</body>`, ThemeCSS: `.box{color:red}`}
 	page := store.ScenarioPage{Title: "T"}
-	assembled := assemblePageHTML(sc, page, "<p>ok</p>")
+	assembled := assemblePageHTMLWithCSS(sc, "", page, "<p>ok</p>")
 	if !strings.Contains(assembled, "<style>.box{color:red}</style>") {
 		t.Fatalf("ThemeCSS was dropped when LayoutHTML lacked </head>: %q", assembled)
 	}

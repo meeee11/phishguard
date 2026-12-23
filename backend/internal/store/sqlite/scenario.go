@@ -66,7 +66,6 @@ func scanJourneyEvent(r rowScanner) (domainflow.FlowJourneyEvent, error) {
 }
 func (s *Store) SearchScenarios(ctx context.Context, search string, limit int) ([]Scenario, error) {
 	var w whereBuilder
-	w.add(`status!='deleted'`)
 	w.like(search, "name", "description")
 	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
 	list, err := queryAll(ctx, s.reader(ctx),
@@ -80,7 +79,6 @@ func (s *Store) SearchScenarios(ctx context.Context, search string, limit int) (
 
 func (s *Store) ListScenarios(ctx context.Context, search string, page, pageSize int) ([]Scenario, int, error) {
 	var w whereBuilder
-	w.add(`status!='deleted'`)
 	w.like(search, "name")
 	where := w.sql()
 	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM scenarios`+where,
@@ -88,7 +86,7 @@ func (s *Store) ListScenarios(ctx context.Context, search string, page, pageSize
 		w.args, page, pageSize, scanScenario)
 }
 func (s *Store) GetScenario(ctx context.Context, id string) (Scenario, error) {
-	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioCols+` FROM scenarios WHERE id=? AND status!='deleted'`, []any{id}, scanScenario)
+	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioCols+` FROM scenarios WHERE id=?`, []any{id}, scanScenario)
 }
 func (s *Store) CreateScenario(ctx context.Context, sc Scenario) (Scenario, error) {
 	if err := ensureID(&sc.ID); err != nil {
@@ -111,7 +109,7 @@ func (s *Store) UpdateScenario(ctx context.Context, sc Scenario) (Scenario, erro
 	if err != nil {
 		return sc, err
 	}
-	return execMustRet(ctx, s.executor(ctx), sc, "update scenario", `UPDATE scenarios SET name=?, description=?, layout_html=?, theme_css=?, entry_page_id=?, access_policy=?, completion_path=?, status=?, config_json=?, updated_at=? WHERE id=? AND status!='deleted'`,
+	return execMustRet(ctx, s.executor(ctx), sc, "update scenario", `UPDATE scenarios SET name=?, description=?, layout_html=?, theme_css=?, entry_page_id=?, access_policy=?, completion_path=?, status=?, config_json=?, updated_at=? WHERE id=?`,
 		sc.Name, sc.Description, sc.LayoutHTML, sc.ThemeCSS, sc.EntryPageID, sc.AccessPolicy, sc.CompletionPath, sc.Status, cfgJSON, sc.UpdatedAt, sc.ID)
 }
 func siteIDsUsingScenario(ctx context.Context, exec sqlExecutor, id string) ([]string, error) {
@@ -185,16 +183,7 @@ func (s *Store) DeleteScenario(ctx context.Context, id string) error {
 		if err := execOp(txCtx, exec, "clear scenario bindings", `DELETE FROM site_scenario_bindings WHERE scenario_id = ?`, id); err != nil {
 			return err
 		}
-		if err := execMustAffect(txCtx, exec, `UPDATE scenarios SET status='deleted', entry_page_id='', layout_html='', theme_css='', config_json='{}', updated_at=? WHERE id=? AND status!='deleted'`, now, id); err != nil {
-			return wrapErr("delete scenario", err)
-		}
-		if err := execOp(txCtx, exec, "delete scenario transitions", `DELETE FROM scenario_transitions WHERE scenario_id = ?`, id); err != nil {
-			return err
-		}
-		if err := execOp(txCtx, exec, "delete scenario pages", `DELETE FROM scenario_pages WHERE scenario_id = ?`, id); err != nil {
-			return err
-		}
-		return execOp(txCtx, exec, "delete scenario snapshot", `DELETE FROM scenario_published_snapshots WHERE scenario_id = ?`, id)
+		return wrapErr("delete scenario", execMustAffect(txCtx, exec, `DELETE FROM scenarios WHERE id = ?`, id))
 	})
 }
 func (s *Store) ListScenarioPages(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error) {
@@ -286,17 +275,17 @@ func (s *Store) UpdateScenarioPagesOrder(ctx context.Context, scenarioID string,
 	})
 }
 func (s *Store) ListScenarioTransitions(ctx context.Context, pageID string) ([]ScenarioTransition, int, error) {
-	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE from_page_id=? AND status!='deleted' ORDER BY priority DESC`, []any{pageID}, scanScenarioTransition)
+	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE from_page_id=? ORDER BY priority DESC`, []any{pageID}, scanScenarioTransition)
 	return list, len(list), wrapErr("list transitions", err)
 }
 func (s *Store) GetScenarioTransition(ctx context.Context, id string) (ScenarioTransition, error) {
-	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE id=? AND status!='deleted'`, []any{id}, scanScenarioTransition)
+	return getOne(ctx, s.reader(ctx), `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE id=?`, []any{id}, scanScenarioTransition)
 }
 func (s *Store) DeleteScenarioTransition(ctx context.Context, id string) error {
-	return wrapErr("delete transition", execMustAffect(ctx, s.executor(ctx), `UPDATE scenario_transitions SET status='deleted', updated_at=? WHERE id=? AND status!='deleted'`, doctime.Now(), id))
+	return wrapErr("delete transition", execMustAffect(ctx, s.executor(ctx), `DELETE FROM scenario_transitions WHERE id=?`, id))
 }
 func (s *Store) ListAllScenarioTransitions(ctx context.Context, scenarioID string) ([]ScenarioTransition, error) {
-	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE scenario_id=? AND status!='deleted' ORDER BY priority DESC`, []any{scenarioID}, scanScenarioTransition)
+	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioTransitionCols+` FROM scenario_transitions WHERE scenario_id=? ORDER BY priority DESC`, []any{scenarioID}, scanScenarioTransition)
 	return list, wrapErr("list all transitions", err)
 }
 func (s *Store) CreateScenarioTransition(ctx context.Context, t ScenarioTransition) (ScenarioTransition, error) {
@@ -310,7 +299,7 @@ func (s *Store) CreateScenarioTransition(ctx context.Context, t ScenarioTransiti
 }
 func (s *Store) UpdateScenarioTransition(ctx context.Context, t ScenarioTransition) (ScenarioTransition, error) {
 	t.UpdatedAt = doctime.Now()
-	return execMustRet(ctx, s.executor(ctx), t, "update transition", `UPDATE scenario_transitions SET trigger_type=?, trigger_config=?, conditions_json=?, priority=?, action_type=?, action_config=?, status=?, updated_at=? WHERE id=? AND status!='deleted'`,
+	return execMustRet(ctx, s.executor(ctx), t, "update transition", `UPDATE scenario_transitions SET trigger_type=?, trigger_config=?, conditions_json=?, priority=?, action_type=?, action_config=?, status=?, updated_at=? WHERE id=?`,
 		t.TriggerType, t.TriggerConfig, t.ConditionsJSON, t.Priority, t.ActionType, t.ActionConfig, t.Status, t.UpdatedAt, t.ID)
 }
 func (s *Store) CreateFlowSession(ctx context.Context, fs FlowSession) (FlowSession, error) {

@@ -19,13 +19,6 @@ type CampaignFunnel = domaintracking.CampaignFunnel
 type StatsStage = string
 
 const (
-	allTargetSendStatusesSQL = `('pending','claimed','sent','failed')`
-
-	targetFunnelCountsSQL = `COUNT(*),
-		COALESCE(SUM(CASE WHEN send_status='pending' AND status='active' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN send_status='sent' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN send_status='failed' THEN 1 ELSE 0 END), 0)`
-
 	targetMaterializedFunnelSQL = `COUNT(*),
 		COALESCE(SUM(CASE WHEN send_status='pending' AND status='active' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN send_status='sent' THEN 1 ELSE 0 END), 0),
@@ -37,13 +30,13 @@ const (
 		COALESCE(SUM(CASE WHEN first_downloaded_at IS NOT NULL THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN first_submitted_at IS NOT NULL THEN 1 ELSE 0 END), 0)`
 
-	StatsStageSent       StatsStage = "sent"
-	StatsStageOpened     StatsStage = "opened"
-	StatsStageClicked    StatsStage = "clicked"
-	StatsStageInteracted StatsStage = "interacted"
-	StatsStagePageLinked StatsStage = "page_linked"
-	StatsStageDownloaded StatsStage = "downloaded"
-	StatsStageSubmitted  StatsStage = "submitted"
+	StatsStageSent       StatsStage = string(domaintracking.StatsStageSent)
+	StatsStageOpened     StatsStage = string(domaintracking.StatsStageOpened)
+	StatsStageClicked    StatsStage = string(domaintracking.StatsStageClicked)
+	StatsStageInteracted StatsStage = string(domaintracking.StatsStageInteracted)
+	StatsStagePageLinked StatsStage = string(domaintracking.StatsStagePageLinked)
+	StatsStageDownloaded StatsStage = string(domaintracking.StatsStageDownloaded)
+	StatsStageSubmitted  StatsStage = string(domaintracking.StatsStageSubmitted)
 )
 
 var statsStageColCond = map[StatsStage]string{
@@ -56,18 +49,9 @@ var statsStageColCond = map[StatsStage]string{
 	StatsStageSubmitted:  `first_submitted_at IS NOT NULL`,
 }
 
-func ValidStatsStage(stage string) bool {
-	_, ok := statsStageColCond[StatsStage(stage)]
-	return ok || stage == ""
-}
-
 func (s *Store) GetCampaignFunnel(ctx context.Context, campaignID string) (CampaignFunnel, error) {
 	countedState := string(domaincampaign.DrillCountedTargetState)
 	var f CampaignFunnel
-	var archivedAt doctime.Instant
-	var summary string
-	isArchived := s.cachedQueryRow(ctx, `SELECT archived_at, archive_summary FROM campaigns WHERE id = ?`, campaignID).Scan(&archivedAt, &summary) == nil && archivedAt.Valid() && summary != ""
-
 	if err := s.cachedQueryRow(ctx, `SELECT `+targetMaterializedFunnelSQL+` FROM campaign_targets
 		WHERE campaign_id = ? AND status = ?`,
 		campaignID, countedState).Scan(
@@ -75,9 +59,6 @@ func (s *Store) GetCampaignFunnel(ctx context.Context, campaignID string) (Campa
 		&f.Opened, &f.Clicked, &f.QRScanned, &f.Interacted, &f.Downloaded, &f.Submitted,
 	); err != nil {
 		return CampaignFunnel{}, wrapErr("get funnel target counts", err)
-	}
-	if isArchived {
-		overlayArchivedFunnel(&f, summary)
 	}
 	computeFunnelRates(&f)
 	return f, nil
@@ -108,68 +89,11 @@ func (s *Store) GetCampaignFunnels(ctx context.Context, campaignIDs []string) (m
 		}); err != nil {
 		return nil, wrapErr("get batch funnel target counts", err)
 	}
-	var zeroIDs []string
-	for _, cid := range unique {
-		f := result[cid]
-		if f.Opened == 0 && f.Clicked == 0 && f.QRScanned == 0 && f.Interacted == 0 && f.Downloaded == 0 && f.Submitted == 0 {
-			zeroIDs = append(zeroIDs, cid)
-		}
-	}
-	if len(zeroIDs) > 0 {
-		_ = forEachRow(ctx, exec, `SELECT id, archive_summary FROM campaigns WHERE id IN (`+placeholders(len(zeroIDs))+`) AND archived_at IS NOT NULL AND archive_summary != ''`, toAnySlice(zeroIDs), func(r rowScanner) error {
-			var cid, summary string
-			if err := r.Scan(&cid, &summary); err != nil {
-				return err
-			}
-			f := result[cid]
-			overlayArchivedFunnel(&f, summary)
-			result[cid] = f
-			return nil
-		})
-	}
 	for cid, f := range result {
 		computeFunnelRates(&f)
 		result[cid] = f
 	}
 	return result, nil
-}
-
-func overlayArchivedFunnel(f *CampaignFunnel, summaryJSON string) {
-	if f == nil || strings.TrimSpace(summaryJSON) == "" {
-		return
-	}
-	var counts map[string]int
-	if json.Unmarshal([]byte(summaryJSON), &counts) != nil {
-		return
-	}
-	if v, ok := counts["funnel_opened"]; ok {
-		f.Opened = v
-	}
-	if v, ok := counts["funnel_clicked"]; ok {
-		f.Clicked = v
-	}
-	if v, ok := counts["funnel_qr_scanned"]; ok {
-		f.QRScanned = v
-	}
-	if v, ok := counts["funnel_interacted"]; ok {
-		f.Interacted = v
-	}
-	if v, ok := counts["funnel_downloaded"]; ok {
-		f.Downloaded = v
-	}
-	if v, ok := counts["funnel_submitted"]; ok {
-		f.Submitted = v
-	}
-	if f.Sent == 0 {
-		if v, ok := counts["funnel_sent"]; ok {
-			f.Sent = v
-		}
-	}
-	if f.TargetTotal == 0 {
-		if v, ok := counts["funnel_target_total"]; ok {
-			f.TargetTotal = v
-		}
-	}
 }
 
 func (s *Store) GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error) {
@@ -228,7 +152,7 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search 
 	where := w.sql()
 	return listPage(ctx, exec, `SELECT COUNT(*) FROM campaign_targets`+where,
 		`SELECT id, address, COALESCE(display_name,''), COALESCE(org_path_snapshot,''),
-			sent_count, open_count, click_count, qr_count, fields_touched_count,
+			sent_count, open_count, click_count, qr_count, fields_touched_count, dwell_ms,
 			page_link_count, download_count, submit_count,
 			last_opened_at, last_clicked_at, last_downloaded_at, last_submitted_at
 		FROM campaign_targets`+where+` ORDER BY created_at, rowid`,
@@ -236,7 +160,7 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search 
 			var ts TargetStats
 			var orgPath string
 			if err := r.Scan(&ts.TargetID, &ts.Email, &ts.DisplayName, &orgPath,
-				&ts.EmailSent, &ts.EmailOpened, &ts.LinkClicked, &ts.QRScanned, &ts.FieldsTouched,
+				&ts.EmailSent, &ts.EmailOpened, &ts.LinkClicked, &ts.QRScanned, &ts.FieldsTouched, &ts.DwellMs,
 				&ts.PageLinkClicked, &ts.FileDownloaded, &ts.FormSubmitted,
 				&ts.OpenedAt, &ts.ClickedAt, &ts.DownloadedAt, &ts.SubmittedAt); err != nil {
 				return TargetStats{}, err

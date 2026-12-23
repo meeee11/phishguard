@@ -19,7 +19,7 @@ vi.mock('@/api/campaigns', () => ({
   getCampaignDeletionImpact: vi.fn(), removeCampaignTarget: vi.fn(),
   resendTargetEmail: vi.fn(), restoreCampaign: vi.fn(), revokeTargetLinks: vi.fn(),
   setCampaignLifecycle: vi.fn(),
-  campaignUrls: { reportSvg: () => '/api/campaigns/cmp-1/report.svg', reportHtmlPreview: () => '/api/campaigns/cmp-1/report?format=html&inline=1' },
+  campaignUrls: { reportSvg: () => '/api/campaigns/cmp-1/report?format=svg', reportHtmlPreview: () => '/api/campaigns/cmp-1/report?format=html&inline=1' },
   campaignDownloads: { statsCsv: vi.fn(), eventsCsv: vi.fn(), logsCsv: vi.fn(), formSubmissionsCsv: vi.fn(), linksCsv: vi.fn(), targetEventsCsv: vi.fn() },
 }));
 vi.mock('@/api/infra', () => ({ getSite: vi.fn() }));
@@ -39,7 +39,7 @@ const makeCampaign = (over: Partial<Campaign> = {}): Campaign => ({
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
   notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
   send_per_email_interval_seconds: 2, send_per_email_interval_max_seconds: 5, batch_schedule: '',
-  starts_at: 0, scheduled_at: 0, ends_at: 0, schedule_version: 1,
+  scheduled_at: 0, schedule_version: 1,
   created_at: 1700000000000, updated_at: 1700000000000, archived_at: 0, archive_size: 0, target_count: 10,
   ...over,
 });
@@ -64,7 +64,7 @@ describe('CampaignDetailPage', () => {
     });
     vi.mocked(getSite).mockResolvedValue({
       id: 'site-1', name: 'SSO Portal', bind_addr: '0.0.0.0', port: 8080, serving_mode: 'port', scheme: 'http',
-      hostnames: [], scenario_id: 'sc-1', scenario_name: 'Corp SSO Flow', track_behaviors: '', public_url: 'https://sso.example.test',
+      hostnames: [], scenario_id: 'sc-1', scenario_name: 'Corp SSO Flow', public_url: 'https://sso.example.test',
       favicon_asset_id: '', status: 'running', requests: 12, submissions: 2, created_at: 1700000000000, updated_at: 1700000000000,
     });
     vi.mocked(getCampaignStats).mockResolvedValue({ data: [], total: 0, page: 1, page_size: 20 });

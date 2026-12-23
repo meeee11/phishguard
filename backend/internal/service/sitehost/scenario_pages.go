@@ -267,7 +267,6 @@ func (c *compiledSiteConfig) renderOptions(mountPrefix string) (opts flowengine.
 		opts = c.flowRenderOpts
 	}
 	opts.MountPrefix = mountPrefix
-	opts.ExternalRuntime = true
 	return opts
 }
 
@@ -916,7 +915,7 @@ func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string, cookieMo
 	if isCookie {
 		hdr["Vary"] = []string{"Cookie"}
 	}
-	if len(body) >= 1024 && r != nil && acceptsGzip(r) {
+	if len(body) >= 1024 && r != nil && util.RequestAcceptsGzip(r) {
 		buf := htmlBufPool.Get().(*bytes.Buffer)
 		buf.Reset()
 		gz := htmlGzipPool.Get().(*gzip.Writer)
@@ -975,8 +974,7 @@ func (sc siteCtx) serveScenarioPage(w http.ResponseWriter, r *http.Request, scen
 			return
 		}
 	}
-	siteBehavRaw := sc.siteTrackBehaviors(r.Context())
-	behaviors, berr := sr.resolveBehaviors(siteBehavRaw, page.TrackBehaviors)
+	behaviors, berr := sr.resolveBehaviors(page.TrackBehaviors)
 	if berr != nil {
 		logutil.Errorf("sitehost: track_behaviors invalid site=%s page=%s: %v", sc.siteID, page.Path, berr)
 		behaviors = domaintracking.Behaviors{}
@@ -989,7 +987,7 @@ func (sc siteCtx) serveScenarioPage(w http.ResponseWriter, r *http.Request, scen
 		}
 	}
 	if content == "" {
-		sc.serveAnonymousPage(w, r, scenarioID, page, tok, tracked, preview, siteBehavRaw, behaviors, mountPrefix, start)
+		sc.serveAnonymousPage(w, r, scenarioID, page, tok, tracked, preview, behaviors, mountPrefix, start)
 		return
 	}
 	sc.recordPageVisit(r, tok, tracked, preview, http.StatusOK, len(content), start, nil)
@@ -1046,10 +1044,12 @@ func (sc siteCtx) checkSpecialPageAccess(w http.ResponseWriter, r *http.Request,
 	if policy == "visited_or_current" {
 		trimmed := strings.Trim(page.Path, "/")
 		want := "/" + trimmed
-		var visited []map[string]any
+		var visited []struct {
+			Path string `json:"path"`
+		}
 		if json.Unmarshal([]byte(session.VisitedPages), &visited) == nil {
 			for _, vp := range visited {
-				if p, _ := vp["path"].(string); p == want || p == trimmed {
+				if vp.Path == want || vp.Path == trimmed {
 					return true
 				}
 			}
@@ -1216,7 +1216,7 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	return rendered, false
 }
 
-func (sc siteCtx) serveAnonymousPage(w http.ResponseWriter, r *http.Request, scenarioID string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, siteBehavRaw string, behaviors domaintracking.Behaviors, mountPrefix string, start time.Time) {
+func (sc siteCtx) serveAnonymousPage(w http.ResponseWriter, r *http.Request, scenarioID string, page store.ScenarioPage, tok store.TrackingToken, tracked, preview bool, behaviors domaintracking.Behaviors, mountPrefix string, start time.Time) {
 	sr := sc.sr
 	renderOpts := sc.cfg.renderOptions(mountPrefix)
 	renderOpts.CookieSession = sc.cfg.isCookieSession()
@@ -1231,8 +1231,9 @@ func (sc siteCtx) serveAnonymousPage(w http.ResponseWriter, r *http.Request, sce
 	}
 	content = cmp.Or(content, flowengine.EnsureDocumentShell(flowengine.StripUnfilledMarkers(page.HTMLContent), page.Title))
 	art := sr.cachedRenderedResp(renderedRespKey{
-		scenarioID: scenarioID, pageID: page.ID, siteBehaviors: siteBehavRaw, pageBehaviors: page.TrackBehaviors,
+		scenarioID: scenarioID, pageID: page.ID, pageBehaviors: page.TrackBehaviors,
 		flowPrefix: renderOpts.FlowPrefix, eventPrefix: renderOpts.EventPrefix, assetsPrefix: renderOpts.AssetsPrefix, mountPrefix: renderOpts.MountPrefix,
+		tokenParam: renderOpts.TokenParam, cookieSession: renderOpts.CookieSession,
 		pageUpdatedNano: page.UpdatedAt.UnixNano(),
 	}, content)
 	hdr := w.Header()
@@ -1446,7 +1447,7 @@ func sanitizeSetCookie(line string, victimTLS bool) string {
 }
 
 func (sc siteCtx) pageTokenForRequest(r *http.Request) (store.TrackingToken, string, bool) {
-	for _, raw := range pageSessionTokenCandidates(r, sc.cfg) {
+	if raw := pageSessionToken(r, sc.cfg); raw != "" {
 		tok, _, ok := sc.sr.lookupTokenDigest(r, nil, raw)
 		if ok && tok.TargetID != "" && sc.sr.tokenAllowedForSite(r, nil, tok, "page", sc.siteID) {
 			return tok, raw, true
@@ -1590,11 +1591,6 @@ func (sc siteCtx) maybeTrackAssetDownload(r *http.Request, asset store.SiteAsset
 		}
 	}
 	bgCtx := context.WithoutCancel(r.Context())
-	if siteBehavRaw := sc.siteTrackBehaviors(bgCtx); siteBehavRaw != "" {
-		if behaviors, err := sr.resolveBehaviors(siteBehavRaw, ""); err == nil && !behaviors[domaintracking.BehaviorDownload] {
-			return false
-		}
-	}
 	if sc.cfg != nil && sc.cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID) {
 		return false
 	}
@@ -1624,8 +1620,7 @@ func (sc siteCtx) maybeTrackAssetDownload(r *http.Request, asset store.SiteAsset
 }
 
 func etagMatched(r *http.Request, etag string) bool {
-	inm := r.Header.Get("If-None-Match")
-	return etag != "" && inm != "" && (inm == "*" || strings.Contains(inm, etag))
+	return util.ETagMatches(r.Header.Get("If-None-Match"), etag)
 }
 
 func (sr *Runner) serveAssetFile(w http.ResponseWriter, r *http.Request, dir string, asset store.SiteAsset, noCache ...bool) {

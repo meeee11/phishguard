@@ -121,7 +121,7 @@ export function LoginPage() {
     : '/dashboard';
   if (!loading && user) return <Navigate to={from} replace />;
 
-  const endpoint = typeof window === 'undefined' ? 'localhost' : window.location.host || 'localhost';
+  const endpoint = window.location.host || 'localhost';
   const metaRows = [
     [t('auth.metaEndpoint'), endpoint, 'truncate font-mono text-ink'],
     [t('auth.metaRelease'), APP_VERSION, 'font-mono text-ink-secondary'],

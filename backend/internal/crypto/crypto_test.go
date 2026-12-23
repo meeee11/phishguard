@@ -2,60 +2,10 @@ package crypto
 
 import (
 	"bytes"
-	"encoding/base64"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
-
-func testKey(b byte) []byte {
-	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i) + b
-	}
-	return key
-}
-
-func TestEncryptDecryptSecurityProperties(t *testing.T) {
-	key, aad := testKey(1), []byte("fishtool:smtp.password")
-	encoded, err := Encrypt("smtp-password-12345", key, aad)
-	if err != nil || !strings.HasPrefix(encoded, ciphertextVersion+"|") {
-		t.Fatalf("Encrypt failed: %q err=%v", encoded, err)
-	}
-	if got, err := Decrypt(encoded, key, aad); err != nil || got != "smtp-password-12345" {
-		t.Fatalf("Decrypt round-trip failed: %q err=%v", got, err)
-	}
-	if _, err := Decrypt(encoded, testKey(2), aad); err == nil {
-		t.Fatal("wrong key must fail")
-	}
-	if _, err := Decrypt(encoded, key, []byte("other-aad")); err == nil {
-		t.Fatal("wrong AAD must fail")
-	}
-	_, body, _ := strings.Cut(encoded, "|")
-	raw, _ := base64.StdEncoding.DecodeString(body)
-	raw[len(raw)-1] ^= 0xFF
-	if _, err := Decrypt(ciphertextVersion+"|"+base64.StdEncoding.EncodeToString(raw), key, aad); err == nil {
-		t.Fatal("tampered ciphertext must fail")
-	}
-	if _, err := Decrypt(base64.StdEncoding.EncodeToString([]byte("legacy")), key, nil); err == nil {
-		t.Fatal("unversioned ciphertext must fail")
-	}
-	if _, err := Encrypt("x", make([]byte, 16), nil); err == nil {
-		t.Fatal("short key must fail")
-	}
-	if _, err := Decrypt(ciphertextVersion+"|"+base64.StdEncoding.EncodeToString([]byte("ab")), key, nil); err == nil {
-		t.Fatal("short ciphertext must fail")
-	}
-	seen := map[string]bool{}
-	for i := 0; i < 32; i++ {
-		ct, _ := Encrypt("same", key, nil)
-		if seen[ct] {
-			t.Fatal("duplicate nonce detected")
-		}
-		seen[ct] = true
-	}
-}
 
 func TestMasterAndBeaconKeysAndCerts(t *testing.T) {
 	dir := t.TempDir()

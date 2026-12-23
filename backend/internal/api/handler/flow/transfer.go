@@ -19,59 +19,38 @@ import (
 	"fishtool/pkg/msg"
 )
 
-type transferScenarioConfig struct {
-	ReentryPolicy domainflow.ReentryPolicy            `json:"reentry_policy,omitempty"`
-	DecisionHosts []string                            `json:"decision_hosts,omitempty"`
-	CanvasLayout  map[string]domainflow.CanvasNodePos `json:"canvas_layout,omitempty"`
+func transReqToStore(t dto.CreateScenarioTransitionRequest, sid, pid, status string) store.ScenarioTransition {
+	return store.ScenarioTransition{
+		ScenarioID: sid, FromPageID: pid, TriggerType: t.TriggerType, TriggerConfig: string(t.TriggerConfig),
+		ConditionsJSON: string(t.ConditionsJSON), Priority: t.Priority, ActionType: t.ActionType, ActionConfig: string(t.ActionConfig), Status: status,
+	}
 }
 
-type transferTrans struct {
-	TriggerType    string       `json:"trigger_type"`
-	TriggerConfig  dto.JSONText `json:"trigger_config"`
-	ConditionsJSON dto.JSONText `json:"conditions_json"`
-	Priority       int          `json:"priority"`
-	ActionType     string       `json:"action_type"`
-	ActionConfig   dto.JSONText `json:"action_config"`
-}
-
-type transferPage struct {
-	Path           string          `json:"path"`
-	Title          string          `json:"title"`
-	PageType       string          `json:"page_type"`
-	HTMLContent    string          `json:"html_content"`
-	ConfigJSON     dto.JSONText    `json:"config_json"`
-	TrackBehaviors dto.JSONText    `json:"track_behaviors"`
-	RequireToken   *int            `json:"require_token"`
-	SortOrder      int             `json:"sort_order"`
-	Transitions    []transferTrans `json:"transitions"`
-}
-
-type transferScenario struct {
-	FormatVersion  string                  `json:"format_version"`
-	Name           string                  `json:"name"`
-	Description    string                  `json:"description"`
-	LayoutHTML     string                  `json:"layout_html"`
-	ThemeCSS       string                  `json:"theme_css"`
-	EntryPagePath  string                  `json:"entry_page_path"`
-	AccessPolicy   string                  `json:"access_policy"`
-	CompletionPath string                  `json:"completion_path"`
-	Config         *transferScenarioConfig `json:"config,omitempty"`
-	Pages          []transferPage          `json:"pages"`
-}
-
-func (t transferTrans) toStoreTrans(sid, pid, status string) store.ScenarioTransition {
-	return store.ScenarioTransition{ScenarioID: sid, FromPageID: pid, TriggerType: t.TriggerType, TriggerConfig: string(t.TriggerConfig), ConditionsJSON: string(t.ConditionsJSON), Priority: t.Priority, ActionType: t.ActionType, ActionConfig: string(t.ActionConfig), Status: status}
-}
-
-func (p transferPage) toStorePage(sid, status string) store.ScenarioPage {
+func pageReqToStore(p dto.CreateScenarioPageRequest, sid, status string) store.ScenarioPage {
 	reqTok := 1
 	if p.RequireToken != nil {
 		reqTok = *p.RequireToken
 	}
-	return store.ScenarioPage{ScenarioID: sid, Path: domainflow.CanonicalPagePath(p.Path), Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: string(p.ConfigJSON), TrackBehaviors: string(p.TrackBehaviors), RequireToken: reqTok, SortOrder: p.SortOrder, Status: status}
+	return store.ScenarioPage{
+		ScenarioID: sid, Path: domainflow.CanonicalPagePath(p.Path), Title: p.Title, PageType: p.PageType,
+		HTMLContent: p.HTMLContent, ConfigJSON: string(p.ConfigJSON), TrackBehaviors: string(p.TrackBehaviors),
+		RequireToken: reqTok, SortOrder: p.SortOrder, Status: status,
+	}
 }
 
-func (imp transferScenario) toKitSnapshot() domainkit.ScenarioSnapshot {
+func importPageToStore(p dto.ScenarioImportPage, sid, status string) store.ScenarioPage {
+	reqTok := 1
+	if p.RequireToken != nil {
+		reqTok = *p.RequireToken
+	}
+	return store.ScenarioPage{
+		ScenarioID: sid, Path: domainflow.CanonicalPagePath(p.Path), Title: p.Title, PageType: p.PageType,
+		HTMLContent: p.HTMLContent, ConfigJSON: string(p.ConfigJSON), TrackBehaviors: string(p.TrackBehaviors),
+		RequireToken: reqTok, SortOrder: p.SortOrder, Status: status,
+	}
+}
+
+func importReqToKitSnapshot(imp dto.ScenarioImportRequest) domainkit.ScenarioSnapshot {
 	snap := domainkit.ScenarioSnapshot{
 		FormatVersion: imp.FormatVersion, Name: imp.Name, Description: imp.Description,
 		LayoutHTML: imp.LayoutHTML, ThemeCSS: imp.ThemeCSS, EntryPagePath: imp.EntryPagePath,
@@ -168,7 +147,7 @@ func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
 	defaultName := tern(lang == i18n.EN && summary.NameEN != "", summary.NameEN, summary.Name)
 	defaultDesc := tern(lang == i18n.EN && summary.DescEN != "", summary.DescEN, summary.Description)
 	if createdSc, err := h.instantiateScenario(r.Context(), *kit.Scenario, flowservice.InstantiateOptions{
-		NameOverride: tern(name != "", name, defaultName), FallbackDescription: defaultDesc, ForceUpdate: true,
+		NameOverride: tern(name != "", name, defaultName), FallbackDescription: defaultDesc,
 	}); !failInt(w, r, "create from blueprint failed", err) {
 		h.auditLog(r, "scenario_created", createdSc.ID, auditMetaName(createdSc.Name))
 		response.WriteJSON(w, http.StatusCreated, createdSc)
@@ -184,14 +163,14 @@ func (h *Handler) ExportScenario(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, snap)
 }
 
-func validateImportScenario(_ context.Context, imp *transferScenario) (domainkit.ScenarioSnapshot, error) {
+func validateImportScenario(_ context.Context, imp *dto.ScenarioImportRequest) (domainkit.ScenarioSnapshot, error) {
 	if imp.FormatVersion != "2.0" {
 		return domainkit.ScenarioSnapshot{}, apperr.NewValidationKey(msg.M("scenario.unsupported_version", msg.Params{"version": imp.FormatVersion}))
 	}
 	if strings.TrimSpace(imp.Name) == "" {
 		return domainkit.ScenarioSnapshot{}, errKey(apperr.ErrValidation, "scenario.name_required")
 	}
-	snap := imp.toKitSnapshot()
+	snap := importReqToKitSnapshot(*imp)
 	if _, aerr := flowservice.ValidateScenarioSnapshot(&snap, 400, 0, 0, false); aerr != nil {
 		return domainkit.ScenarioSnapshot{}, aerr
 	}
@@ -199,7 +178,7 @@ func validateImportScenario(_ context.Context, imp *transferScenario) (domainkit
 }
 
 func (h *Handler) HandleScenarioImport(w http.ResponseWriter, r *http.Request) {
-	var imp transferScenario
+	var imp dto.ScenarioImportRequest
 	if fail(w, r, crud.Decode(r, &imp)) {
 		return
 	}

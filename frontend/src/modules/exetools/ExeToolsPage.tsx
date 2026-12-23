@@ -6,6 +6,7 @@ import { checkMingw } from '@/api/exetools';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, PageContainer, PageHeader, PageTabs, Skeleton, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
+import { useBooleanStorage } from '@/lib/useLocalStorageState';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 
 import { CodeTemplatesTab } from './CodeTemplatesTab';
@@ -28,9 +29,7 @@ export function ExeToolsPage() {
 
   const [editorDirty, setEditorDirty] = useState(false);
   const [editorState, setEditorState] = useState({ dirty: false, canBuild: false, busy: false });
-  const [noticeDismissed, setNoticeDismissed] = useState(() => {
-    try { return window.localStorage.getItem(NOTICE_KEY) === '1'; } catch { return false; }
-  });
+  const [noticeDismissed, setNoticeDismissed] = useBooleanStorage(NOTICE_KEY, false);
   const actionsRef = useRef<{ save: () => Promise<string | null>; build: () => Promise<void> }>({
     save: () => Promise.resolve(null), build: () => Promise.resolve(),
   });
@@ -96,7 +95,7 @@ export function ExeToolsPage() {
           <p className="min-w-0 flex-1 truncate"><span className="font-semibold">{t('exetools.noticeTitle')}：</span>{t('exetools.noticeBody')}</p>
           <button
             type="button" aria-label={t('common.close')}
-            onClick={() => { setNoticeDismissed(true); try { window.localStorage.setItem(NOTICE_KEY, '1'); } catch { /* ignore */ } }}
+            onClick={() => setNoticeDismissed(true)}
             className="hit-target rounded p-0.5 text-warning-ink/80 transition-colors hover:bg-warning/15 hover:text-warning-ink"
           >
             <X className="h-3.5 w-3.5" />

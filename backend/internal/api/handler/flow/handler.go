@@ -58,18 +58,10 @@ func (h *Handler) afterScenarioWrite(ctx context.Context, sid string) {
 	h.invalidateCaches()
 }
 
-type condKey struct {
-	bad bool
-	key string
-}
+type condKey = crud.CondKey
 
-func tern[T any](cond bool, a, b T) T {
-	if cond {
-		return a
-	}
-	return b
-}
-func nonNil[T any](s []T) []T { return tern(s != nil, s, []T{}) }
+func tern[T any](cond bool, a, b T) T { return crud.Tern(cond, a, b) }
+func nonNil[T any](s []T) []T         { return crud.NonNil(s) }
 func setOpt[T any](dst, src *T) {
 	if src != nil {
 		*dst = *src
@@ -86,40 +78,30 @@ func setJSON(dst *string, src *dto.JSONText) {
 	}
 }
 func errKey(code apperr.ErrorCode, key string) error {
-	return apperr.NewKey(code, msg.M(msg.Key(key), nil))
+	return crud.ErrKey(code, key)
 }
 func firstCondErr(ctx context.Context, checks ...condKey) error {
 	for _, c := range checks {
-		if c.bad {
-			return errors.New(i18n.T(ctx, c.key))
+		if c.Bad {
+			return errors.New(i18n.T(ctx, c.Key))
 		}
 	}
 	return nil
 }
 func fail(w http.ResponseWriter, r *http.Request, err error) bool {
-	if err != nil {
-		response.WriteAppError(w, r, err)
-	}
-	return err != nil
+	return crud.WriteErr(w, r, err)
 }
 func failVal(w http.ResponseWriter, r *http.Request, err error) bool {
-	return err != nil && fail(w, r, apperr.NewValidation(err.Error()))
+	return crud.WriteValErr(w, r, err)
 }
 func failInt(w http.ResponseWriter, r *http.Request, phrase string, err error) bool {
-	return err != nil && fail(w, r, apperr.NewInternal(phrase, err))
+	return crud.WriteInternal(w, r, phrase, err)
 }
 func failCond(w http.ResponseWriter, r *http.Request, checks ...condKey) bool {
-	for _, c := range checks {
-		if c.bad {
-			return fail(w, r, errKey(apperr.ErrValidation, c.key))
-		}
-	}
-	return false
+	return crud.WriteCond(w, r, checks...)
 }
 func writeOrInternal(w http.ResponseWriter, r *http.Request, status int, v any, err error, phrase string) {
-	if !failInt(w, r, phrase, err) {
-		response.WriteJSON(w, status, v)
-	}
+	crud.WriteOrInternal(w, r, status, v, err, phrase)
 }
 func isNavAction(at string) bool {
 	return at == string(domainflow.ActionNavigate) || at == string(domainflow.ActionLanding) || at == string(domainflow.ActionEndFlow)
@@ -148,12 +130,22 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "scenario.query_failed")
 }
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
-	var sc store.Scenario
-	if fail(w, r, crud.Decode(r, &sc)) {
+	var req dto.CreateScenarioRequest
+	if fail(w, r, crud.Decode(r, &req)) {
 		return
 	}
-	sc.Name, sc.ID, sc.EntryPageID, sc.Status = strings.TrimSpace(sc.Name), "", "", "active"
-	sc.CompletionPath = domainflow.CanonicalPagePath(sc.CompletionPath)
+	sc := store.Scenario{
+		Name:           strings.TrimSpace(req.Name),
+		Description:    req.Description,
+		LayoutHTML:     req.LayoutHTML,
+		ThemeCSS:       req.ThemeCSS,
+		AccessPolicy:   strings.TrimSpace(req.AccessPolicy),
+		CompletionPath: domainflow.CanonicalPagePath(req.CompletionPath),
+		Status:         "active",
+	}
+	if req.Config != nil {
+		sc.Config = *req.Config
+	}
 	sc.Config.Normalize()
 	nowStr := time.Now().UTC().Format(time.RFC3339)
 	sc.Config.PublishedVersion = 1
@@ -229,7 +221,7 @@ func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 		cur.Config = cfg
 	}
 	cur.Config.DraftDirty = true
-	if failCond(w, r, condKey{cur.Name == "", "scenario.name_required"}, condKey{!domainflow.AccessPolicy(cur.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{cur.Status == "" || cur.Status == "deleted", "scenario.invalid_status"}) {
+	if failCond(w, r, condKey{cur.Name == "", "scenario.name_required"}, condKey{!domainflow.AccessPolicy(cur.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", "scenario.invalid_status"}) {
 		return
 	}
 	if cur.EntryPageID != "" {
@@ -305,11 +297,7 @@ func (h *Handler) HandleScenarioStats(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleScenarioCatalog(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	ctx := r.Context()
-	if shared.BoolParam(r, "include_preview", false) {
-		ctx = store.WithScenarioPreview(ctx)
-	}
-	list, total, err := h.store.ListScenarioItems(ctx, q.Get("q"), q.Get("status"), page, pageSize)
+	list, total, err := h.store.ListScenarioItems(r.Context(), q.Get("q"), q.Get("status"), shared.BoolParam(r, "include_preview", false), page, pageSize)
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "scenario.catalog_failed")
 }
 func serveCampaignFlowSlice[T any](w http.ResponseWriter, r *http.Request, phrase string, fetch func(context.Context, string) ([]T, error)) {

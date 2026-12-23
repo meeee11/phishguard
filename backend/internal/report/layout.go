@@ -102,8 +102,7 @@ func KeyValues(pairs ...[2]string) Block { return Block{Kind: KindKeyValues, Pai
 func PageBreak() Block                   { return Block{Kind: KindPageBreak} }
 
 type Chrome struct {
-	Title, Right, FooterL, FooterR, CoverTag string
-	SkipHead                                 bool
+	Title, Right, FooterL, FooterR string
 }
 type PageSink interface {
 	NewPage(w, h float64) Canvas
@@ -125,10 +124,9 @@ type Builder struct {
 	pal               Palette
 	chrome            Chrome
 	painter, measurer *Painter
-	canvas            Canvas
-	cursorY           float64
-	page              int
-	Trace             func(msg string)
+	canvas  Canvas
+	cursorY float64
+	page    int
 }
 
 func NewBuilder(sink PageSink, fonts *Fonts, pal Palette, chrome Chrome) (*Builder, error) {

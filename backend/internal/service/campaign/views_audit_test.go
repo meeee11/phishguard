@@ -210,7 +210,7 @@ func TestAuditMCPActorMembershipPathsOrgStatsArchiveFunnelAndSiteQueries(t *test
 	if err != nil || len(pms) != 1 || pms[0].UnitPath != "HQ / Sec" {
 		t.Fatalf("ListPersonMemberships UnitPath = %+v (err=%v), want 'HQ / Sec'", pms, err)
 	}
-	ums, _, err := st.ListUnitMemberships(ctx, sec.ID, false, false, 0, 1, 10)
+	ums, _, err := st.ListUnitMemberships(ctx, sec.ID, false, false, "", 0, 1, 10)
 	if err != nil || len(ums) != 1 || ums[0].UnitPath != "HQ / Sec" {
 		t.Fatalf("ListUnitMemberships UnitPath = %+v (err=%v), want 'HQ / Sec'", ums, err)
 	}
@@ -265,8 +265,7 @@ func TestAuditMCPActorMembershipPathsOrgStatsArchiveFunnelAndSiteQueries(t *test
 	if err := st.WriteVisitLog(ctx, domainsite.SiteVisitLog{SiteServiceID: site.ID, Path: "/cb", Method: "POST", Status: 200}); err != nil {
 		t.Fatal(err)
 	}
-	vCtx := store.WithVisitLogFilter(ctx, store.VisitLogFilter{Method: "post"})
-	vLogs, vTotal, err := st.ListVisitLogs(vCtx, site.ID, 1, 10)
+	vLogs, vTotal, err := st.ListVisitLogs(ctx, site.ID, store.VisitLogFilter{Method: "post"}, 1, 10)
 	if err != nil || vTotal != 1 || len(vLogs) != 1 {
 		t.Fatalf("ListVisitLogs lowercase method = (total=%d err=%v), want 1", vTotal, err)
 	}
@@ -274,8 +273,7 @@ func TestAuditMCPActorMembershipPathsOrgStatsArchiveFunnelAndSiteQueries(t *test
 	if err != nil || len(dashSum.Recent) != 1 || dashSum.Recent[0].ScenarioName != "Login Flow" || len(dashSum.Recent[0].Hostnames) != 1 {
 		t.Fatalf("GetSiteDashboardSummary missing hostnames/scenario: %+v (err=%v)", dashSum.Recent, err)
 	}
-	exclCtx := store.WithExcludeBehaviors(ctx, true)
-	tlTargets, err := st.GetSiteTimelineTargets(exclCtx, site.ID, "input_typed")
+	tlTargets, err := st.GetSiteTimelineTargets(ctx, site.ID, "input_typed", true)
 	if err != nil || len(tlTargets) != 0 {
 		t.Fatalf("GetSiteTimelineTargets should return empty for excluded event, got %v (err=%v)", tlTargets, err)
 	}

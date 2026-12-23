@@ -2,6 +2,7 @@ package dto
 
 import (
 	domainflow "fishtool/internal/domain/flow"
+	"fishtool/internal/geoip"
 )
 
 // Shared HTTP + MCP request body DTOs (single source of truth; eliminates MCP shadow DTO drift).
@@ -16,13 +17,13 @@ type (
 		Targets []string `json:"targets"`
 	}
 	CreateScenarioRequest struct {
-		Name           string         `json:"name" mcp:"desc=Scenario name"`
-		Description    string         `json:"description" mcp:"optional"`
-		LayoutHTML     string         `json:"layout_html" mcp:"optional"`
-		ThemeCSS       string         `json:"theme_css" mcp:"optional"`
-		AccessPolicy   string         `json:"access_policy" mcp:"optional;enum=visited_or_current|current_only|open;desc=Controls multi-tab/back-button access (default visited_or_current)"`
-		CompletionPath string         `json:"completion_path" mcp:"optional;desc=Path visitors are redirected to after completing the flow"`
-		Config         map[string]any `json:"config,omitempty" mcp:"optional;desc=Extended scenario config (reentry_policy, decision_hosts, canvas_layout)"`
+		Name           string                     `json:"name" mcp:"desc=Scenario name"`
+		Description    string                     `json:"description" mcp:"optional"`
+		LayoutHTML     string                     `json:"layout_html" mcp:"optional"`
+		ThemeCSS       string                     `json:"theme_css" mcp:"optional"`
+		AccessPolicy   string                     `json:"access_policy" mcp:"optional;enum=visited_or_current|current_only|open;desc=Controls multi-tab/back-button access (default visited_or_current)"`
+		CompletionPath string                     `json:"completion_path" mcp:"optional;desc=Path visitors are redirected to after completing the flow"`
+		Config         *domainflow.ScenarioConfig `json:"config,omitempty" mcp:"optional;desc=Extended scenario config (reentry_policy, decision_hosts, canvas_layout)"`
 	}
 	UpdateScenarioRequest struct {
 		Name           *string                    `json:"name,omitempty"`
@@ -102,25 +103,6 @@ type (
 		Config         *ScenarioImportConfig `json:"config,omitempty" mcp:"optional"`
 		Pages          []ScenarioImportPage  `json:"pages" mcp:"desc=Pages with optional nested transitions"`
 	}
-	SandboxRenderRequest struct {
-		PageID         string            `json:"page_id,omitempty" mcp:"optional;desc=Specific page ID to render (defaults to entry page)"`
-		PagePath       string            `json:"page_path,omitempty" mcp:"optional;desc=Alternative to page_id: page path such as /login"`
-		Variables      map[string]string `json:"variables,omitempty" mcp:"optional;desc=Simulated session variables"`
-		SessionState   map[string]string `json:"session_state,omitempty" mcp:"optional;desc=Simulated flow session state map"`
-		SubmittedPages []string          `json:"submitted_pages,omitempty" mcp:"optional;desc=Paths already submitted in this simulated session"`
-		VisitedPages   []string          `json:"visited_pages,omitempty" mcp:"optional;desc=Paths already visited in this simulated session"`
-		TriggerType    string            `json:"trigger_type,omitempty" mcp:"optional;enum=form_submit|button_click|auto_timer|page_load;desc=Optional trigger to evaluate transitions against"`
-		FormData       map[string]string `json:"form_data,omitempty" mcp:"optional;desc=Simulated form field values when trigger_type=form_submit"`
-		FormID         string            `json:"form_id,omitempty" mcp:"optional"`
-		ClickPath      string            `json:"click_path,omitempty" mcp:"optional;desc=Target path when trigger_type=button_click"`
-		ButtonAction   string            `json:"button_action,omitempty" mcp:"optional"`
-		SampleEmail    string            `json:"sample_email,omitempty" mcp:"optional"`
-		SampleName     string            `json:"sample_name,omitempty" mcp:"optional"`
-		SampleOrgPath  string            `json:"sample_org_path,omitempty" mcp:"optional"`
-		SampleTags     string            `json:"sample_tags,omitempty" mcp:"optional"`
-		DeviceType     string            `json:"device_type,omitempty" mcp:"optional;enum=desktop|mobile|tablet"`
-		UsePublished   bool              `json:"use_published,omitempty" mcp:"optional;desc=Evaluate published snapshot instead of live draft"`
-	}
 	PortableTemplateItem struct {
 		Name       string `json:"name" mcp:"desc=Template name"`
 		Type       string `json:"type" mcp:"optional"`
@@ -134,12 +116,6 @@ type (
 	TemplateImportRequest struct {
 		Template  *PortableTemplateItem  `json:"template,omitempty" mcp:"optional;desc=Single portable template object (from templates_export)"`
 		Templates []PortableTemplateItem `json:"templates,omitempty" mcp:"optional;desc=Batch array of up to 50 portable templates"`
-	}
-	TunnelStartRequest struct {
-		Mode          string `json:"mode,omitempty" mcp:"optional;enum=quick|named;desc=Cloudflare tunnel mode (default quick)"`
-		SyncPublicURL bool   `json:"sync_public_url" mcp:"optional;desc=Automatically update the site public_url to the tunnel URL"`
-		Protocol      string `json:"protocol" mcp:"optional;enum=auto|http2|quic;desc=Transport protocol"`
-		TunnelToken   string `json:"tunnel_token,omitempty" mcp:"optional;desc=Named tunnel connector token (optional if stored on site)"`
 	}
 	CreatePostProcessProfileRequest struct {
 		Name     string `json:"name" mcp:"desc=Profile name"`
@@ -163,11 +139,7 @@ type (
 	UAFiltersSettingsRequest struct {
 		Rules []UAFilterRuleRequest `json:"rules" mcp:"desc=Full list of UA filter rules (max 200)"`
 	}
-	GeoIPZoneRuleRequest struct {
-		CIDR  string `json:"cidr" mcp:"desc=IPv4/IPv6 CIDR subnet or single IP (e.g. 10.20.14.0/24)"`
-		Label string `json:"label" mcp:"desc=Human-readable campus or office zone name (max 64 chars)"`
-	}
 	GeoIPZonesSettingsRequest struct {
-		Zones []GeoIPZoneRuleRequest `json:"zones" mcp:"desc=Full list of custom intranet/egress CIDR location mappings (max 256; longest-prefix match wins)"`
+		Zones []geoip.IntranetZone `json:"zones" mcp:"desc=Full list of custom intranet/egress CIDR location mappings (max 256; longest-prefix match wins)"`
 	}
 )

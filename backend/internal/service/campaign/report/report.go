@@ -41,7 +41,6 @@ type Data struct {
 	Funnel                                                    store.CampaignFunnel
 	OrgUnits                                                  []store.OrgUnitStat
 	LinkStats                                                 []store.PageLinkStat
-	Stats                                                     []store.TargetStats
 	Labels                                                    map[string]map[string]int
 	Extents                                                   map[string]store.EventExtent
 	Daily                                                     []store.StageDayCount
@@ -401,13 +400,6 @@ func (doc *document) channelSection() []report.Block {
 		direct := max(0, f.Clicked-f.QRScanned)
 		if d.HasDirectLinkClicks {
 			direct = d.DirectLinkClicks
-		} else if len(d.Stats) > 0 {
-			direct = 0
-			for _, st := range d.Stats {
-				if st.LinkClicked > st.QRScanned {
-					direct++
-				}
-			}
 		}
 		rows := []report.Bar{{Label: tr("report.channel_link"), Value: float64(direct), Total: float64(f.TargetTotal), Display: fraction(direct, f.TargetTotal), Tone: report.ToneWarning}}
 		if f.QRScanned > 0 {

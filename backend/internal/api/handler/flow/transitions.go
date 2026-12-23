@@ -30,7 +30,7 @@ func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
 		list, total, err := h.store.ListScenarioTransitions(ctx, pid)
 		crud.WriteListResponse(w, r, list, total, 1, total, err, "transition.list_failed")
 	case http.MethodPost:
-		var req transferTrans
+		var req dto.CreateScenarioTransitionRequest
 		if fail(w, r, crud.Decode(r, &req)) {
 			return
 		}
@@ -39,7 +39,7 @@ func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
 			crud.WriteLookupError(w, r, err, "page.not_found", "page.query_failed")
 			return
 		}
-		t := req.toStoreTrans(page.ScenarioID, pid, "active")
+		t := transReqToStore(req, page.ScenarioID, pid, "active")
 		if fail(w, r, h.requireEditable(ctx, sid, true)) || fail(w, r, h.prepareTransition(ctx, sid, &t, false)) {
 			return
 		}
@@ -47,8 +47,6 @@ func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
 			h.afterScenarioWrite(ctx, sid)
 			response.WriteJSON(w, http.StatusCreated, created)
 		}
-	default:
-		response.WriteMethodNotAllowed(w, r)
 	}
 }
 
@@ -56,7 +54,7 @@ func (h *Handler) prepareTransition(ctx context.Context, sid string, t *store.Sc
 	if aerr := flowservice.ValidateScenarioTransition(*t); aerr != nil {
 		return aerr
 	}
-	if checkStatus && (t.Status == "" || t.Status == "deleted") {
+	if checkStatus && t.Status != "active" && t.Status != "disabled" {
 		return errKey(apperr.ErrValidation, "transition.invalid_status")
 	}
 	if err := h.validateNavigateTarget(ctx, sid, *t); err != nil {
@@ -68,10 +66,6 @@ func (h *Handler) prepareTransition(ctx context.Context, sid string, t *store.Sc
 
 func (h *Handler) TransitionByID(w http.ResponseWriter, r *http.Request) {
 	sid, pid, tid, ctx := r.PathValue("id"), r.PathValue("pid"), r.PathValue("tid"), r.Context()
-	if r.Method != http.MethodGet && r.Method != http.MethodPut && r.Method != http.MethodDelete {
-		response.WriteMethodNotAllowed(w, r)
-		return
-	}
 	if r.Method == http.MethodDelete && fail(w, r, h.requireEditable(ctx, sid, true)) {
 		return
 	}
@@ -81,8 +75,6 @@ func (h *Handler) TransitionByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method {
-	case http.MethodGet:
-		response.WriteJSON(w, http.StatusOK, t)
 	case http.MethodDelete:
 		if !failInt(w, r, "delete failed", h.store.DeleteScenarioTransition(ctx, tid)) {
 			h.afterScenarioWrite(ctx, sid)

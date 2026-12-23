@@ -9,11 +9,10 @@ import (
 )
 
 func main() {
-	_ = flag.Bool("v3", true, "emit frontend wire contract (always enabled)")
 	out := flag.String("out", "", "optional output file path")
 	flag.Parse()
 
-	src, err := genapitypes.GenerateV3()
+	src, err := genapitypes.Generate()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "genapitypes:", err)
 		os.Exit(1)

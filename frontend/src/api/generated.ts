@@ -255,12 +255,9 @@ export interface DashboardSummary {
   running_site_total: number;
   status_counts: Record<string, number>;
   recent_campaigns: Campaign[];
-  running_sites: SiteService[];
   recent_funnels: Record<string, CampaignFunnel>;
   recent_sites: SiteService[];
   active_campaign?: Campaign | null;
-  active_funnel: CampaignFunnel;
-  benchmark_funnel: CampaignFunnel;
   live_campaigns: DashboardLiveCampaign[];
   top_risk_org_units: DashboardRiskOrgUnit[];
   recent_campaign_trend: DashboardCampaignTrendPoint[];
@@ -290,9 +287,7 @@ export interface Campaign {
   send_per_email_interval_seconds: number;
   send_per_email_interval_max_seconds: number;
   batch_schedule: string;
-  starts_at: MillisTime;
   scheduled_at: MillisTime;
-  ends_at: MillisTime;
   schedule_version: number;
   created_at: MillisTime;
   updated_at: MillisTime;
@@ -342,7 +337,6 @@ export interface CampaignEvent {
   user_agent: string;
   referer: string;
   page_id: string;
-  visible_state: string;
   duration_ms: number;
   metadata_json: string;
   scanner_suspected: number;
@@ -440,6 +434,7 @@ export interface TargetStats {
   link_clicked: number;
   qr_scanned: number;
   fields_touched: number;
+  dwell_ms: number;
   page_link_clicked: number;
   file_downloaded: number;
   form_submitted: number;
@@ -530,7 +525,6 @@ export interface PrecheckResult {
 export interface CampaignBundleImportedItem {
   id: string;
   name: string;
-  kind?: string;
 }
 
 export interface CampaignBundleImportResult {
@@ -563,9 +557,7 @@ export interface CreateCampaignRequest {
   send_per_email_interval_seconds: number;
   send_per_email_interval_max_seconds: number;
   batch_schedule: string;
-  starts_at: string;
   scheduled_at: string;
-  ends_at: string;
   targets: string[];
   org_unit_target_id?: string;
   include_descendants?: boolean | null;
@@ -590,9 +582,7 @@ export interface UpdateCampaignRequest {
   send_per_email_interval_seconds?: number;
   send_per_email_interval_max_seconds?: number;
   batch_schedule?: string;
-  starts_at?: string;
   scheduled_at?: string;
-  ends_at?: string;
   custom_headers?: Record<string, string>;
 }
 
@@ -1324,11 +1314,6 @@ export interface ScenarioImportResponse {
   pages: number;
 }
 
-export interface ScenarioPreviewResponse {
-  scenario_id: string;
-  entry_path: string;
-}
-
 export interface ScenarioValidationIssue {
   level: string;
   code: string;
@@ -1516,7 +1501,6 @@ export interface SiteRouteMount {
 
 export interface SiteIngressConfig {
   tunnel_mode?: string;
-  proxy_mode?: string;
   trust_proxy_header?: boolean;
   tunnel_auto_start?: boolean;
   tunnel_protocol?: string;
@@ -1599,7 +1583,6 @@ export interface SiteService {
   hostnames: string[];
   scenario_id: string;
   scenario_name?: string;
-  track_behaviors: string;
   public_url: string;
   favicon_asset_id: string;
   status: string;
@@ -1653,7 +1636,6 @@ export interface SiteVisitLog {
   target_email?: string;
   person_id?: string;
   created_at: MillisTime;
-  created_date: string;
   method: string;
   status: number;
   duration_ms: number;
@@ -1724,7 +1706,6 @@ export interface CreateSiteServiceRequest {
   hostnames: string[];
   public_url: string;
   scenario_id: string;
-  track_behaviors?: string;
   config?: SiteConfig | null;
   cf_tunnel_token?: string;
 }
@@ -1738,7 +1719,6 @@ export interface UpdateSiteServiceRequest {
   hostnames?: string[];
   public_url?: string;
   scenario_id?: string;
-  track_behaviors?: string;
   config?: SiteConfig;
   cf_tunnel_token?: string;
   clear_cf_tunnel_token?: boolean;
@@ -2739,8 +2719,48 @@ export interface GenerateScenarioAIRequest {
   model?: string;
 }
 
+export interface ScenarioImportConfig {
+  reentry_policy?: ScenarioReentryPolicy;
+  decision_hosts?: string[];
+  canvas_layout?: Record<string, CanvasNodePos>;
+}
+
+export interface CreateScenarioTransitionRequest {
+  trigger_type: string;
+  trigger_config: string;
+  conditions_json: string;
+  priority: number;
+  action_type: string;
+  action_config: string;
+}
+
+export interface ScenarioImportPage {
+  path: string;
+  title: string;
+  page_type: string;
+  html_content: string;
+  config_json: string;
+  track_behaviors: string;
+  require_token: number | null;
+  sort_order: number;
+  transitions: CreateScenarioTransitionRequest[];
+}
+
+export interface ScenarioImportRequest {
+  format_version: string;
+  name: string;
+  description: string;
+  layout_html: string;
+  theme_css: string;
+  entry_page_path: string;
+  access_policy: string;
+  completion_path: string;
+  config?: ScenarioImportConfig | null;
+  pages: ScenarioImportPage[];
+}
+
 export interface ScenarioAIGeneratedResponse {
-  scenario: unknown;
+  scenario: ScenarioImportRequest;
   validation: ScenarioValidationResponse;
   page_quality: PageQualityReport[];
   average_score: number;

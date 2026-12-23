@@ -24,7 +24,7 @@ func testFonts(t *testing.T) *Fonts {
 }
 
 func sampleSpecAndBlocks() (CoverSpec, []Block, Chrome) {
-	chrome := Chrome{Title: "2026 Q1 钓鱼邮件演练", Right: "总部", FooterL: "PHISHGUARD · 2026-09-21", FooterR: "第", CoverTag: "演练报告"}
+	chrome := Chrome{Title: "2026 Q1 钓鱼邮件演练", Right: "总部", FooterL: "PHISHGUARD · 2026-09-21", FooterR: "第"}
 	spec := CoverSpec{
 		Brand: "PHISHGUARD", Title: "2026 年第一季度钓鱼邮件演练", Subtitle: "凭据窃取模拟", Org: "总部",
 		Window: "2026-03-02 — 2026-03-06", Verdict: "风险等级：中", Tone: ToneWarning,

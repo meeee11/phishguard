@@ -59,9 +59,6 @@ func (h *Handler) Certificate(w http.ResponseWriter, r *http.Request) {
 			crud.ReqVal(host != "", "site.hostname_missing")
 			crud.CheckInt(h.siteRunner.ClearCertificate(ss, host), "cert remove failed")
 			crud.Audit(h.audit, r, "site_cert_removed", "site_service", id, fmt.Sprintf(`{"hostname":%q}`, domainsite.NormalizeHostname(host)))
-		default:
-			response.WriteMethodNotAllowed(w, r)
-			return
 		}
 		response.WriteJSON(w, http.StatusOK, h.siteRunner.CertificateStatus(ss))
 	})
@@ -77,7 +74,6 @@ func (h *Handler) Favicon(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
 		switch r.Method {
-		case http.MethodGet:
 		case http.MethodPut:
 			name := crud.MustDecode[struct {
 				AssetName string `json:"asset_name"`
@@ -88,9 +84,6 @@ func (h *Handler) Favicon(w http.ResponseWriter, r *http.Request) {
 		case http.MethodDelete:
 			crud.MustLookupErr(h.store.SetSiteFavicon(r.Context(), id, ""), "site.favicon_asset_missing", "site.favicon_clear_failed")
 			h.invalidateSiteAssets(id)
-		default:
-			response.WriteMethodNotAllowed(w, r)
-			return
 		}
 		ss := h.mustGetSite(r, id, "site.not_found", "site.service_query_failed")
 		response.WriteJSON(w, http.StatusOK, dto.SiteFaviconResponse{ID: ss.ID, FaviconAssetID: ss.FaviconAssetID})

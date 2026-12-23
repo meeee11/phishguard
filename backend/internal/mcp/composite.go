@@ -45,9 +45,6 @@ func compactAssetRows(raw any, keep []string) map[string]any {
 		total = len(v)
 	case map[string]any:
 		rows, _ = v["data"].([]any)
-		if rows == nil {
-			rows, _ = v["items"].([]any)
-		}
 		if t, ok := v["total"]; ok {
 			total = t
 		}
@@ -195,7 +192,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			campaignsRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/campaigns", q10, nil, "GET /api/campaigns")
 			recordPartialErr("recent_campaigns", st, eb)
 			mu.Lock()
-			out["recent_campaigns"] = compactAssetRows(campaignsRaw, []string{"id", "name", "status", "target_count", "sent_count", "opened_count", "clicked_count", "submitted_count", "scheduled_at", "starts_at"})
+			out["recent_campaigns"] = compactAssetRows(campaignsRaw, []string{"id", "name", "status", "target_count", "sent_count", "opened_count", "clicked_count", "submitted_count", "scheduled_at"})
 			mu.Unlock()
 		})
 	}
@@ -214,9 +211,6 @@ func campaignIsFinishedOrArchived(raw any) (bool, string) {
 		return false, ""
 	}
 	if arch, ok := m["archived_at"]; ok && arch != nil {
-		if s, ok := arch.(string); ok && strings.TrimSpace(s) != "" {
-			return true, "archived"
-		}
 		if n, ok := arch.(float64); ok && n > 0 {
 			return true, "archived"
 		}
@@ -303,10 +297,6 @@ func runCampaignSummary(ctx context.Context, call InternalCaller, args Args) cal
 	return callText(string(b), false, out)
 }
 
-func isSensitiveFieldName(key string) bool {
-	return redact.IsSensitiveField(key)
-}
-
 func maskFieldValue(raw any) any {
 	s, ok := raw.(string)
 	if !ok {
@@ -321,7 +311,7 @@ func maskFieldValue(raw any) any {
 
 func maskFieldsMap(m map[string]any) {
 	for k, v := range m {
-		if isSensitiveFieldName(k) {
+		if redact.IsSensitiveField(k) {
 			m[k] = maskFieldValue(v)
 		}
 	}

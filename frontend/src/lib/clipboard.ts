@@ -4,7 +4,6 @@ import { useT } from '@/i18n';
 
 function resolveCopyContainer(explicit?: HTMLElement | null): HTMLElement | null {
   if (explicit?.isConnected) return explicit;
-  if (typeof document === 'undefined') return null;
   if (document.activeElement instanceof HTMLElement) {
     const dlg = document.activeElement.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
     if (dlg?.isConnected) return dlg;
@@ -16,10 +15,10 @@ function resolveCopyContainer(explicit?: HTMLElement | null): HTMLElement | null
 
 async function copyToClipboard(text: string, container?: HTMLElement | null): Promise<boolean> {
   if (!text) return false;
-  if (typeof navigator !== 'undefined' && typeof window !== 'undefined' && window.isSecureContext && typeof navigator.clipboard?.writeText === 'function') {
+  if (window.isSecureContext && typeof navigator.clipboard?.writeText === 'function') {
     try { await navigator.clipboard.writeText(text); return true; } catch { /* fallback */ }
   }
-  if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false;
+  if (typeof document.execCommand !== 'function') return false;
   const host = resolveCopyContainer(container);
   if (!host) return false;
 

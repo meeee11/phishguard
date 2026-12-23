@@ -39,7 +39,7 @@ func (s *memStore) DeleteSystemSetting(_ context.Context, k string) error {
 	delete(s.vals, k)
 	return nil
 }
-func (s *memStore) ListSiteServices(_ context.Context, _ string, _, _ int) ([]store.SiteService, int, error) {
+func (s *memStore) ListSiteServices(_ context.Context, _, _ string, _, _ int) ([]store.SiteService, int, error) {
 	return s.sites, len(s.sites), nil
 }
 func (s *memStore) ListListeners(_ context.Context, _ string, _, _ int) ([]store.BeaconListener, int, error) {
@@ -162,8 +162,8 @@ func TestSettingsGeoIPIntranetZonesCRUDAndLookup(t *testing.T) {
 	h.SetGeoIP(geo)
 	h.SetOnGeoIPChanged(func() { invalidated++ })
 
-	if r := doReq(h.HandleGeoIPZones, http.MethodGet, "/api/settings/geoip/zones", ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"zones":[]`) {
-		t.Fatalf("zones initial GET = %d %s", r.Code, r.Body.String())
+	if r := doReq(h.HandleGeoIP, http.MethodGet, "/api/settings/geoip", ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"intranet_zones":[]`) {
+		t.Fatalf("geoip initial GET = %d %s", r.Code, r.Body.String())
 	}
 	if r := doReq(h.HandleGeoIPZones, http.MethodPut, "/api/settings/geoip/zones", `{"zones":[{"cidr":"bad-cidr","label":"HQ"}]}`); r.Code != 422 {
 		t.Fatalf("zones invalid CIDR = %d, want 422", r.Code)

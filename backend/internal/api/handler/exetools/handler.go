@@ -35,11 +35,10 @@ import (
 )
 
 type Options struct {
-	Store         store.Store
-	EXEGenerator  *beaconservice.EXEGenerator
-	Secret        *shared.SecretService
-	Audit         shared.AuditFn
-	AttachmentDir string
+	Store        store.Store
+	EXEGenerator *beaconservice.EXEGenerator
+	LLMResolver  func(ctx context.Context, configID, modelOverride string) (llmsvc.Provider, store.LLMConfig, *apperr.AppError)
+	Audit        shared.AuditFn
 }
 type Handler struct {
 	Options
@@ -245,9 +244,7 @@ func saveTemp(r io.Reader) (string, error) {
 	return f.Name(), nil
 }
 func writeDownload(w http.ResponseWriter, name, mime string, data []byte) {
-	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Content-Disposition", response.AttachmentFilename(name))
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	response.WriteDownloadHeaders(w, mime, name, int64(len(data)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(data); err != nil {
 		logutil.Errorf("write download %s: %v", name, err)
@@ -268,17 +265,6 @@ func formValuePresent(r *http.Request, key string) (string, bool) {
 	}
 	return pick(r.PostForm)
 }
-func (h *Handler) readBoolSetting(ctx context.Context, key, field string) bool {
-	if h.Store != nil {
-		if raw, ok, err := h.Store.GetSystemSetting(ctx, key); err == nil && ok {
-			var m map[string]*bool
-			if json.Unmarshal([]byte(raw), &m) == nil && m[field] != nil {
-				return *m[field]
-			}
-		}
-	}
-	return true
-}
 func (h *Handler) HandleCheckConnectivity(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecode[struct {
@@ -287,7 +273,7 @@ func (h *Handler) HandleCheckConnectivity(w http.ResponseWriter, r *http.Request
 		}](r)
 		req.Host = strings.TrimSpace(req.Host)
 		crud.ReqVal(req.Host != "" && req.Port > 0 && req.Port <= 65535, "exetools.host_port_required")
-		allowPrivate := h.readBoolSetting(r.Context(), "connectivity", "allow_private_targets")
+		allowPrivate := shared.ReadBoolSetting(r.Context(), h.Store, "connectivity", "allow_private_targets", true)
 		addrs, err := safeweb.ResolveHost(r.Context(), req.Host, allowPrivate)
 		crud.ReqVal(!errors.Is(err, safeweb.ErrBlockedURL), "exetools.target_out_of_range")
 		crud.ReqVal(err == nil && len(addrs) > 0, "exetools.target_unresolvable")
@@ -317,10 +303,6 @@ func (h *Handler) HandleDefaultTemplate(w http.ResponseWriter, r *http.Request) 
 	})
 }
 func (h *Handler) HandlePostProcessSteps(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		response.WriteMethodNotAllowed(w, r)
-		return
-	}
 	var steps any = []any{}
 	if h.buildSvc != nil {
 		steps = h.buildSvc.ListDefinitions()
@@ -346,14 +328,16 @@ func (h *Handler) HandlePostProcessProfiles(w http.ResponseWriter, r *http.Reque
 			items, total, err := h.Store.ListProfiles(r.Context(), r.URL.Query().Get("template"), page, pageSize)
 			crud.WriteListResponse(w, r, items, total, page, pageSize, err, "list profiles")
 		case http.MethodPost:
-			p := crud.MustDecode[store.PostProcessProfile](r)
-			crud.ReqVal(strings.TrimSpace(p.Name) != "", "exetools.profile_name_required")
-			p.Config, p.Template = mustNormalizeProfileCfg(p.Config), cmp.Or(strings.TrimSpace(p.Template), exebuild.TemplateFireAndForget)
+			req := crud.MustDecode[dto.CreatePostProcessProfileRequest](r)
+			crud.ReqVal(strings.TrimSpace(req.Name) != "", "exetools.profile_name_required")
+			p := store.PostProcessProfile{
+				Name:     req.Name,
+				Template: cmp.Or(strings.TrimSpace(req.Template), exebuild.TemplateFireAndForget),
+				Config:   mustNormalizeProfileCfg(req.Config),
+			}
 			created := crud.Must(h.Store.CreateProfile(r.Context(), p))
 			crud.Audit(h.Audit, r, "create", "post_process_profile", created.ID, auditMeta(created.Name))
 			response.WriteJSON(w, http.StatusCreated, created)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -369,10 +353,15 @@ func (h *Handler) HandlePostProcessProfileByID(w http.ResponseWriter, r *http.Re
 		case http.MethodGet:
 			response.WriteJSON(w, http.StatusOK, get())
 		case http.MethodPut:
-			existing, p := get(), crud.MustDecode[store.PostProcessProfile](r)
-			existing.Name, existing.Template = cmp.Or(p.Name, existing.Name), cmp.Or(p.Template, existing.Template)
-			if p.Config != "" {
-				existing.Config = mustNormalizeProfileCfg(p.Config)
+			existing, req := get(), crud.MustDecode[dto.UpdatePostProcessProfileRequest](r)
+			if req.Name != nil {
+				existing.Name = cmp.Or(*req.Name, existing.Name)
+			}
+			if req.Template != nil {
+				existing.Template = cmp.Or(*req.Template, existing.Template)
+			}
+			if req.Config != nil && *req.Config != "" {
+				existing.Config = mustNormalizeProfileCfg(*req.Config)
 			}
 			updated := crud.Must(h.Store.UpdateProfile(r.Context(), existing))
 			crud.Audit(h.Audit, r, "update", "post_process_profile", id, auditMeta(updated.Name))
@@ -381,14 +370,12 @@ func (h *Handler) HandlePostProcessProfileByID(w http.ResponseWriter, r *http.Re
 			crud.CheckInt(h.Store.DeleteProfile(r.Context(), id), "delete profile")
 			crud.Audit(h.Audit, r, "delete", "post_process_profile", id, "")
 			response.WriteJSON(w, http.StatusNoContent, nil)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
 func (h *Handler) ListCodeTemplates(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
-	templates, total, err := h.Store.ListCodeTemplates(store.WithSearchFilter(r.Context(), r.URL.Query().Get("q")), page, pageSize)
+	templates, total, err := h.Store.ListCodeTemplates(r.Context(), r.URL.Query().Get("q"), page, pageSize)
 	crud.WriteListResponse(w, r, dto.CodeTemplateSummariesFromStore(templates), total, page, pageSize, err, "list code templates")
 }
 func (h *Handler) CreateCodeTemplate(w http.ResponseWriter, r *http.Request) {
@@ -467,33 +454,13 @@ func findForbiddenCapabilities(code string) []string {
 func (h *Handler) HandleGenerateCode(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecodeValid[dto.GenerateCodeRequest](r)
-		configs, _, err := h.Store.ListLLMConfigs(r.Context(), "", 0, 0)
-		if err != nil || len(configs) == 0 {
+		if h.LLMResolver == nil {
 			crud.Fail(apperr.NewPreconditionKey(msg.M("llm.none_configured", nil)))
 		}
-		cid := strings.TrimSpace(req.ConfigID)
-		idx := slices.IndexFunc(configs, func(cfg store.LLMConfig) bool {
-			return (cid != "" && cfg.ID == cid) || (cid == "" && cfg.Status == "active")
-		})
-		if idx < 0 {
-			if cid != "" {
-				crud.Fail(apperr.NewNotFoundKey(msg.M("llm.not_found", nil)))
-			}
-			crud.Fail(apperr.NewPreconditionKey(msg.M("llm.none_active", nil)))
+		provider, c, aerr := h.LLMResolver(r.Context(), req.ConfigID, req.Model)
+		if aerr != nil {
+			crud.Fail(aerr)
 		}
-		c := configs[idx]
-		c.Model = cmp.Or(strings.TrimSpace(req.Model), c.Model)
-		apiKey := crud.Must(h.Secret.Decrypt(c.APIKeyEncrypted, shared.LabelLLMAPIKey))
-		allowPrivate := h.readBoolSetting(r.Context(), "llm", "allow_private_endpoints")
-		if !allowPrivate && strings.TrimSpace(c.APIBase) != "" {
-			if _, err := safeweb.ValidateURL(c.APIBase); err != nil {
-				crud.ReqVal(!errors.Is(err, safeweb.ErrBlockedURL), "llm.endpoint_must_be_public")
-				crud.Fail(apperr.NewValidationKey(msg.M("llm.endpoint_unresolvable", nil)))
-			}
-		}
-		provider := crud.Must(llmsvc.New(llmsvc.Config{
-			Provider: c.Provider, APIFormat: c.APIFormat, APIBase: c.APIBase, APIKey: apiKey, Model: c.Model, AllowPrivateEndpoints: allowPrivate,
-		}))
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(130 * time.Second))
 		resp := crud.Must(provider.ChatCompletion(r.Context(), llmsvc.ChatRequest{
 			Model: c.Model, Temperature: llmsvc.Float64Ptr(0.7),

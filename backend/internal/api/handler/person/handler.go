@@ -54,7 +54,6 @@ var (
 		{Target: store.ErrMembershipEnded, Make: apperr.NewValidationKey, Key: "org.membership_ended"},
 		{Target: store.ErrMembershipOverlap, Make: apperr.NewConflictKey, Key: "org.membership_overlap"},
 		{Target: store.ErrMembershipWindowInvalid, Make: apperr.NewValidationKey, Key: "org.membership_window_invalid"},
-		{Target: store.ErrRosterNameAmbiguous, Make: apperr.NewConflictKey, Key: "roster.name_ambiguous"},
 		{Target: store.ErrOrgUnitInUse, Make: apperr.NewValidationKey, Key: "org.in_use"},
 		{Target: store.ErrMultiplePrimaryAddresses, Make: apperr.NewValidationKey, Key: "person.multiple_primary"},
 		{Target: store.ErrPersonInPublishedRoster, Make: apperr.NewConflictKey, Key: "person.in_published_roster"},

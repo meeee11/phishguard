@@ -39,6 +39,7 @@ func (r *fakeRunner) CertificateStatus(store.SiteService) []domainsite.CertStatu
 func (r *fakeRunner) SimulateRequest(context.Context, string, domainsite.SimulateRequest) (domainsite.SimulateResult, error) {
 	return domainsite.SimulateResult{}, nil
 }
+func (r *fakeRunner) NormalizePersistedStatuses(context.Context) (int, error) { return 0, nil }
 
 func setupSiteHandler(t *testing.T) (*Handler, *sqlite.Store, *fakeRunner) {
 	t.Helper()

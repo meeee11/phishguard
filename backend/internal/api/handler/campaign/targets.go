@@ -21,7 +21,6 @@ import (
 	domaintracking "fishtool/internal/domain/tracking"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
@@ -135,7 +134,7 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	cid, q := r.PathValue("id"), r.URL.Query()
 	page, pageSize := shared.PageParams(r)
 	search, stage := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("stage"))
-	if failCond(w, r, condKey{!sqlite.ValidStatsStage(stage), "campaign.stats_stage_invalid"}) {
+	if failCond(w, r, condKey{!domaintracking.ValidStatsStage(stage), "campaign.stats_stage_invalid"}) {
 		return
 	}
 	list, total, err := h.store.GetCampaignStats(r.Context(), cid, search, stage, page, pageSize)
@@ -252,7 +251,7 @@ func (h *Handler) JobTargets(w http.ResponseWriter, r *http.Request) {
 		failInt(w, r, "get send job failed", err)
 		return
 	}
-	entries, _ := store.ParseBatchSchedule(c.BatchSchedule)
+	entries, _ := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
 	resp := dto.CampaignJobTargetsResponse{JobID: job.ID, Kind: job.Kind, Status: job.Status, BatchNo: job.BatchNo, BatchSize: effectiveJobBatchSize(job, c), AllocationMode: "unassigned", Targets: []dto.CampaignJobTargetItem{}}
 	if curatedIDs := curatedTargetIDsForJob(job, c, entries); len(curatedIDs) > 0 {
 		resp.Targets, resp.Total, resp.Truncated, err = h.resolveCuratedJobTargets(ctx, cid, job, curatedIDs)

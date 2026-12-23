@@ -20,13 +20,23 @@ import (
 	"fishtool/pkg/safeweb"
 )
 
+type ScenarioTransferStore interface {
+	GetScenario(ctx context.Context, id string) (store.Scenario, error)
+	CreateScenario(ctx context.Context, s store.Scenario) (store.Scenario, error)
+	UpdateScenario(ctx context.Context, s store.Scenario) (store.Scenario, error)
+	SaveScenarioPublishedSnapshot(ctx context.Context, scenarioID string, snap domainflow.ScenarioPublishedSnapshot) error
+	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
+	CreateScenarioPage(ctx context.Context, p store.ScenarioPage) (store.ScenarioPage, error)
+	ListAllScenarioTransitions(ctx context.Context, scenarioID string) ([]store.ScenarioTransition, error)
+	CreateScenarioTransition(ctx context.Context, t store.ScenarioTransition) (store.ScenarioTransition, error)
+}
+
 type InstantiateOptions struct {
 	NameOverride        string
 	FallbackDescription string
 	AccentColor         string
 	DefaultGridLayout   bool
 	FallbackFirstEntry  bool
-	ForceUpdate         bool
 	OldPageIDs          []string
 	LayoutByOldID       map[string]domainflow.CanvasNodePos
 }
@@ -252,7 +262,7 @@ func ValidateScenarioSnapshot(snap *domainkit.ScenarioSnapshot, maxPages, maxTra
 	return scCfg, nil
 }
 
-func CaptureScenarioSnapshot(ctx context.Context, st store.Store, scenarioID string) (*domainkit.ScenarioSnapshot, store.Scenario, error) {
+func CaptureScenarioSnapshot(ctx context.Context, st ScenarioTransferStore, scenarioID string) (*domainkit.ScenarioSnapshot, store.Scenario, error) {
 	sc, err := st.GetScenario(ctx, scenarioID)
 	if err != nil {
 		return nil, store.Scenario{}, err
@@ -312,7 +322,7 @@ func CaptureScenarioSnapshot(ctx context.Context, st store.Store, scenarioID str
 	return snap, sc, nil
 }
 
-func InstantiateScenarioTx(txCtx context.Context, st store.Store, snap domainkit.ScenarioSnapshot, opts InstantiateOptions) (store.Scenario, error) {
+func InstantiateScenarioTx(txCtx context.Context, st ScenarioTransferStore, snap domainkit.ScenarioSnapshot, opts InstantiateOptions) (store.Scenario, error) {
 	policy := strings.TrimSpace(snap.AccessPolicy)
 	if !domainflow.AccessPolicy(policy).Valid() {
 		policy = string(domainflow.AccessVisitedOrCurrent)
@@ -374,8 +384,6 @@ func InstantiateScenarioTx(txCtx context.Context, st store.Store, snap domainkit
 			}
 		} else if snap.Config != nil && len(snap.Config.CanvasLayout) > 0 {
 			if pos, ok := snap.Config.CanvasLayout[cpPath]; ok {
-				layout[cp.ID] = pos
-			} else if pos, ok := snap.Config.CanvasLayout[strings.TrimPrefix(cpPath, "/")]; ok {
 				layout[cp.ID] = pos
 			}
 		}

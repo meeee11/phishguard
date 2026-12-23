@@ -145,3 +145,21 @@ export function formatAuditMetadataSummary(metadataJson: string | undefined, loc
   const joined = parts.join(' · ');
   return joined.length > max ? `${joined.slice(0, max - 1)}…` : joined;
 }
+
+export function maskActorLabel(raw: string): string {
+  if (!raw || raw === 'system') return raw || 'system';
+  return raw.length <= 2 ? `${raw[0]}*` : `${raw.slice(0, 2)}***`;
+}
+
+export function maskIpLabel(raw: string): string {
+  if (!raw) return '—';
+  if (raw.includes('.')) {
+    const parts = raw.split('.');
+    return parts.length === 4 ? `${parts[0]}.${parts[1]}.*.*` : '***';
+  }
+  if (raw.includes(':')) {
+    const parts = raw.split(':').filter(Boolean);
+    return parts.length >= 2 ? `${parts[0]}:${parts[1]}::*` : '::*';
+  }
+  return '***';
+}

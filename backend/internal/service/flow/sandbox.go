@@ -15,27 +15,28 @@ import (
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/dropevent"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 )
 
 type SandboxRequest struct {
-	PageID         string            `json:"page_id,omitempty"`
-	PagePath       string            `json:"page_path,omitempty"`
-	Variables      map[string]string `json:"variables,omitempty"`
-	SessionState   map[string]string `json:"session_state,omitempty"`
-	SubmittedPages []string          `json:"submitted_pages,omitempty"`
-	VisitedPages   []string          `json:"visited_pages,omitempty"`
-	TriggerType    string            `json:"trigger_type,omitempty"`
-	FormData       map[string]string `json:"form_data,omitempty"`
-	FormID         string            `json:"form_id,omitempty"`
-	ClickPath      string            `json:"click_path,omitempty"`
-	ButtonAction   string            `json:"button_action,omitempty"`
-	SampleEmail    string            `json:"sample_email,omitempty"`
-	SampleName     string            `json:"sample_name,omitempty"`
-	SampleOrgPath  string            `json:"sample_org_path,omitempty"`
-	SampleTags     string            `json:"sample_tags,omitempty"`
-	DeviceType     string            `json:"device_type,omitempty"`
-	UsePublished   bool              `json:"use_published,omitempty"`
+	PageID         string            `json:"page_id,omitempty" mcp:"optional;desc=Specific page ID to render (defaults to entry page)"`
+	PagePath       string            `json:"page_path,omitempty" mcp:"optional;desc=Alternative to page_id: page path such as /login"`
+	Variables      map[string]string `json:"variables,omitempty" mcp:"optional;desc=Simulated session variables"`
+	SessionState   map[string]string `json:"session_state,omitempty" mcp:"optional;desc=Simulated flow session state map"`
+	SubmittedPages []string          `json:"submitted_pages,omitempty" mcp:"optional;desc=Paths already submitted in this simulated session"`
+	VisitedPages   []string          `json:"visited_pages,omitempty" mcp:"optional;desc=Paths already visited in this simulated session"`
+	TriggerType    string            `json:"trigger_type,omitempty" mcp:"optional;enum=form_submit|button_click|auto_timer|page_load;desc=Optional trigger to evaluate transitions against"`
+	FormData       map[string]string `json:"form_data,omitempty" mcp:"optional;desc=Simulated form field values when trigger_type=form_submit"`
+	FormID         string            `json:"form_id,omitempty" mcp:"optional"`
+	ClickPath      string            `json:"click_path,omitempty" mcp:"optional;desc=Target path when trigger_type=button_click"`
+	ButtonAction   string            `json:"button_action,omitempty" mcp:"optional"`
+	SampleEmail    string            `json:"sample_email,omitempty" mcp:"optional"`
+	SampleName     string            `json:"sample_name,omitempty" mcp:"optional"`
+	SampleOrgPath  string            `json:"sample_org_path,omitempty" mcp:"optional"`
+	SampleTags     string            `json:"sample_tags,omitempty" mcp:"optional"`
+	DeviceType     string            `json:"device_type,omitempty" mcp:"optional;enum=desktop|mobile|tablet"`
+	UsePublished   bool              `json:"use_published,omitempty" mcp:"optional;desc=Evaluate published snapshot instead of live draft"`
 }
 
 type SandboxPageSummary struct {
@@ -116,7 +117,7 @@ var onHuman=function(ev){if(!actor.active||!ev.isTrusted)return;stopActor(true);
 document.addEventListener('pointerdown',onHuman,true);document.addEventListener('keydown',onHuman,true);
 var normNav=function(p){p=String(p||'').trim();if(!p)return '';return p.charAt(0)==='/'?p:'/'+p;};
 window.addEventListener('message',function(ev){var d=ev.data;if(!d||typeof d!=='object')return;
-if(d.type==='pg-sandbox-feedback'){var f=document.querySelector('form');if(f&&d.clearFields&&d.clearFields.length){for(var i=0;i<d.clearFields.length;i++){var el=f.querySelector('[name='+JSON.stringify(d.clearFields[i])+']');if(el)el.value='';}}if(f&&d.focusField){var fel=f.querySelector('[name='+JSON.stringify(d.focusField)+']');if(fel&&fel.focus)fel.focus();}if(!d.message)return;if(d.feedbackMode==='inline'){var box=null;if(d.errorSelector){try{box=document.querySelector(d.errorSelector);}catch(_e){}}if(!box&&f)box=f.querySelector('[data-flow-error],#flow-error');if(!box)box=document.querySelector('[data-flow-error],#flow-error');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=d.message;box.style.display='block';}}return;}
+if(d.type==='pg-sandbox-feedback'){var f=document.querySelector('form');if(f&&d.clearFields&&d.clearFields.length){for(var i=0;i<d.clearFields.length;i++){var el=f.querySelector('[name='+JSON.stringify(d.clearFields[i])+']');if(el)el.value='';}}if(f&&d.focusField){var fel=f.querySelector('[name='+JSON.stringify(d.focusField)+']');if(fel&&fel.focus)fel.focus();}if(!d.message)return;if(d.feedbackMode==='inline'){var box=null;if(d.errorSelector){try{box=document.querySelector(d.errorSelector);}catch(_e){}}if(!box&&f)box=f.querySelector('[data-flow-error]');if(!box)box=document.querySelector('[data-flow-error]');if(!box&&f){box=document.createElement('div');box.setAttribute('data-flow-error','1');box.style.cssText='margin:10px 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px';f.insertBefore(box,f.firstChild);}if(box){box.textContent=d.message;box.style.display='block';}}return;}
 if(d.type==='pg-sandbox-play-cancel'){stopActor(true);return;}
 if(d.type!=='pg-sandbox-play-step')return;
 stopActor(false);var rid=actor.runId;actor.active=true;ensureCursor();if(d.startCursor&&typeof d.startCursor.x==='number'&&typeof d.startCursor.y==='number'){setPos(d.startCursor.x,d.startCursor.y);}actor.root.style.opacity='1';
@@ -429,7 +430,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		}
 	}
 
-	result.HTML, result.PageID, result.PagePath, result.PageTitle, result.PageType = injectSandboxBridge(assemblePageHTML(renderSc, curPage, content), curPage), curPage.ID, curPage.Path, curPage.Title, curPage.PageType
+	result.HTML, result.PageID, result.PagePath, result.PageTitle, result.PageType = injectSandboxBridge(assemblePageHTMLWithCSS(renderSc, "", curPage, content), curPage), curPage.ID, curPage.Path, curPage.Title, curPage.PageType
 	result.Variables, result.SessionState, result.FlowVars = sess.GetPublicVariables(), stateVars, sess.GetFlowVars()
 	result.SubmittedPages, result.VisitedPages = outSubmitted, outVisited
 	result.PageSubmitCount, result.TotalSubmitCount = sess.PageSubmitCount(curPage.ID), sess.TotalSubmitCount()
@@ -583,7 +584,7 @@ func buildSandboxAutoplayHint(page store.ScenarioPage, transitions []store.Scena
 }
 
 func injectSandboxBridge(doc string, page store.ScenarioPage) string {
-	behaviors, err := domaintracking.ResolveBehaviors("", page.TrackBehaviors)
+	behaviors, err := domaintracking.ResolveBehaviors(page.TrackBehaviors)
 	if err != nil {
 		behaviors = domaintracking.DefaultBehaviors()
 	}
@@ -592,5 +593,5 @@ func injectSandboxBridge(doc string, page store.ScenarioPage) string {
 		Config    runtimeTrackConfig       `json:"c"`
 	}{Behaviors: behaviors, Config: buildRuntimeTrackConfig(domainflow.ParsePageConfig(page.ConfigJSON))})
 	cfgTag := `<script id="__pg_sb_cfg" type="application/json">` + stateJSON + `</script>`
-	return insertBeforeBodyEnd(doc, cfgTag+`<script>`+sandboxBridgeScriptBody+`</script>`)
+	return util.InsertBeforeHTMLBodyEnd(doc, cfgTag+`<script>`+sandboxBridgeScriptBody+`</script>`)
 }

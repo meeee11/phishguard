@@ -122,24 +122,22 @@ syncText('backend/internal/version/version.go', text => {
 });
 
 // 2. Frontend TS source + npm manifests
-for (const dir of ['frontend']) {
-  syncText(`${dir}/src/version.ts`, text => {
-    const re = /(APP_VERSION\s*=\s*['"])([^'"]*)(['"])/;
-    if (!re.test(text)) return null;
-    return text.replace(re, `$1${vVersion}$3`);
-  });
+syncText('frontend/src/version.ts', text => {
+  const re = /(APP_VERSION\s*=\s*['"])([^'"]*)(['"])/;
+  if (!re.test(text)) return null;
+  return text.replace(re, `$1${vVersion}$3`);
+});
 
-  syncJson(`${dir}/package.json`, pkg => {
-    pkg.version = version;
-  });
+syncJson('frontend/package.json', pkg => {
+  pkg.version = version;
+});
 
-  syncJson(`${dir}/package-lock.json`, lock => {
-    lock.version = version;
-    if (lock.packages && Object.prototype.hasOwnProperty.call(lock.packages, '')) {
-      lock.packages[''].version = version;
-    }
-  });
-}
+syncJson('frontend/package-lock.json', lock => {
+  lock.version = version;
+  if (lock.packages && Object.prototype.hasOwnProperty.call(lock.packages, '')) {
+    lock.packages[''].version = version;
+  }
+});
 
 // 3. Root README version badges (`vX.Y.Z` · Go ...)
 for (const readme of ['README.md', 'README_EN.md']) {

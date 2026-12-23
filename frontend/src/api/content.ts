@@ -8,11 +8,11 @@ import type {
   ActionOKResponse, Attachment, BatchResultResponse, CanvasNodePos,
   CreateEmailTemplateRequest, EmailTemplate, GenerateScenarioAIRequest,
   GenerateScenarioPageAIRequest, PageQualityIssue, PageQualityReport,
-  PaginatedResponse, SandboxRequest, SandboxResult, Scenario, ScenarioAISiblingPage,
-  ScenarioBlueprintsResponse, ScenarioDetailResponse, ScenarioImportResponse, ScenarioListItem,
-  ScenarioPage, ScenarioPagesOrderResponse, ScenarioPreviewResponse, ScenarioPublishStatusResponse,
-  ScenarioSingleResponse, ScenarioStats, ScenarioTransition, ScenarioValidationIssue,
-  ScenarioValidationResponse, UpdateEmailTemplateRequest,
+  PaginatedResponse, SandboxRequest, SandboxResult, Scenario, ScenarioAIGeneratedResponse,
+  ScenarioAISiblingPage, ScenarioBlueprintsResponse, ScenarioDetailResponse, ScenarioImportRequest,
+  ScenarioImportResponse, ScenarioListItem, ScenarioPage, ScenarioPagesOrderResponse,
+  ScenarioPublishStatusResponse, ScenarioSingleResponse, ScenarioStats, ScenarioTransition,
+  ScenarioValidationIssue, ScenarioValidationResponse, UpdateEmailTemplateRequest,
 } from './generated';
 
 export interface SpamCheckIssue { code: string; severity: 'high' | 'medium' | 'low'; points: number; message: string; hint: string }
@@ -50,7 +50,7 @@ export const fetchAttachmentBlob = (id: string) =>
 
 export type ScenarioWithPages = ScenarioDetailResponse;
 export type ScenarioValidationResult = ScenarioValidationResponse;
-export type { ScenarioValidationIssue, ScenarioImportResponse, ScenarioPreviewResponse, ScenarioSingleResponse };
+export type { ScenarioValidationIssue, ScenarioImportResponse, ScenarioSingleResponse };
 
 export const listScenarioCatalog = (page = 1, pageSize = 20, q = '', status = '', includePreview = false) =>
   apiRequest<PaginatedResponse<ScenarioListItem>>('scenariosCatalog', {
@@ -65,7 +65,6 @@ export const deleteScenario = apiDelById('scenariosDelete');
 export const batchDeleteScenarios = apiBatchIds<BatchResultResponse>('scenariosBatchDelete');
 export const duplicateScenario = apiById<ScenarioSingleResponse>('scenariosDuplicate');
 export const validateScenario = apiById<ScenarioValidationResult>('scenariosValidate');
-export const previewScenario = apiById<ScenarioPreviewResponse>('scenariosPreview');
 export const renderScenarioSandbox = (id: string, body: SandboxRequest = {}) =>
   apiRequest<SandboxResult>('scenariosSandboxRender', { params: { id }, body });
 export const exportScenario = apiById<Record<string, unknown>>('scenariosExport');
@@ -94,53 +93,8 @@ export type ScenarioPageAiMode = 'generate' | 'refine' | 'polish' | 'fix';
 export type ScenarioAiStylePreset = 'corporate_portal' | 'security_notice' | 'verification_card' | 'awareness_debrief' | 'minimal_modern';
 export type {
   GenerateScenarioAIRequest, GenerateScenarioPageAIRequest, PageQualityIssue, PageQualityReport,
-  ScenarioAISiblingPage,
+  ScenarioAIGeneratedResponse, ScenarioAISiblingPage, ScenarioImportRequest,
 };
-
-export interface GeneratedScenarioTransition {
-  trigger_type: string;
-  trigger_config?: unknown;
-  conditions_json?: unknown;
-  priority?: number;
-  action_type: string;
-  action_config?: unknown;
-}
-
-export interface GeneratedScenarioPage {
-  path: string;
-  title: string;
-  page_type: string;
-  html_content: string;
-  config_json?: unknown;
-  require_token?: number;
-  sort_order?: number;
-  transitions?: GeneratedScenarioTransition[];
-}
-
-export interface GeneratedScenarioTransfer {
-  format_version?: string;
-  name: string;
-  description: string;
-  layout_html?: string;
-  theme_css?: string;
-  entry_page_path: string;
-  access_policy?: string;
-  completion_path?: string;
-  config?: {
-    reentry_policy?: string;
-    canvas_layout?: Record<string, CanvasNodePos>;
-  };
-  pages: GeneratedScenarioPage[];
-}
-
-export interface ScenarioAIGeneratedResponse {
-  scenario: GeneratedScenarioTransfer;
-  validation: ScenarioValidationResponse;
-  page_quality: PageQualityReport[];
-  average_score: number;
-  model?: string;
-  repairs?: string[];
-}
 
 export const generateScenarioAi = (body: GenerateScenarioAIRequest) =>
   apiRequest<ScenarioAIGeneratedResponse>('scenariosAiGenerate', { body, timeoutMs: 130_000 });

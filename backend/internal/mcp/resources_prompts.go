@@ -138,7 +138,7 @@ var builtinResources = []builtinResource{
    - navigate / landing / end_flow: {"path": "/next-page"}
    - redirect: {"url": "https://example.com"}
    - feedback: {"message": "Invalid credentials, please try again", "feedback_mode": "inline"}
-   - pipeline: {"steps": [{"action_type": "feedback", "action_config": {...}}, {"action_type": "navigate", "action_config": {"path": "/mfa"}}]}
+   - pipeline: {"steps": [{"type": "feedback", "message": "Verifying...", "feedback_mode": "inline"}, {"type": "navigate", "path": "/mfa"}]}
 7. **Common conditions_json shapes**:
    - {"logic": "and", "rules": [{"field": "$flow.page_submit_count", "op": "eq", "value": "1"}]}
    - {"field": "otp_code", "op": "regex", "value": "^[0-9]{6}$"}

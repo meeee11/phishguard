@@ -45,7 +45,7 @@ func TestExtractHTMLPasswordInputNames(t *testing.T) {
 }
 
 func TestStructuredRedactionAcrossFormats(t *testing.T) {
-	opts := Options{ExactKey: "t", Strict: true}
+	opts := Options{ExactKeys: []string{"t"}, Strict: true}
 
 	// JSON with nested key + inline JWT inside non-sensitive string leaf
 	red := map[string]bool{}

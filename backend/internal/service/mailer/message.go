@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 )
 
@@ -547,23 +548,15 @@ func deliverMXViaAddrs(ctx context.Context, heloName, fromAddress, recipient str
 	return fmt.Errorf("直连 MX 投递失败: %s: %w", strings.Join(attempts, "; "), errors.Join(preDataErrs...))
 }
 
-type (
-	mxCacheEntry struct {
-		hosts   []string
-		expires time.Time
-	}
-	mxInflight struct {
-		done  chan struct{}
-		hosts []string
-		err   error
-	}
-)
+type mxCacheEntry struct {
+	hosts   []string
+	expires time.Time
+}
 
 var (
-	mxCacheMu     sync.RWMutex
-	mxCache       = map[string]mxCacheEntry{}
-	mxInflightMu  sync.Mutex
-	mxInflightMap = map[string]*mxInflight{}
+	mxCacheMu sync.RWMutex
+	mxCache   = map[string]mxCacheEntry{}
+	mxSF      util.Singleflight[string, []string]
 )
 
 func LookupMXHosts(ctx context.Context, domain string) ([]string, error) {
@@ -575,65 +568,49 @@ func LookupMXHosts(ctx context.Context, domain string) ([]string, error) {
 	}
 	mxCacheMu.RUnlock()
 
-	mxInflightMu.Lock()
-	if call, ok := mxInflightMap[key]; ok {
-		mxInflightMu.Unlock()
-		select {
-		case <-call.done:
-			return call.hosts, call.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
+	return mxSF.DoCtx(ctx, key, func() ([]string, error) {
+		mxCacheMu.RLock()
+		if ent, ok := mxCache[key]; ok && time.Now().Before(ent.expires) {
+			mxCacheMu.RUnlock()
+			return ent.hosts, nil
 		}
-	}
-	call := &mxInflight{done: make(chan struct{})}
-	mxInflightMap[key] = call
-	mxInflightMu.Unlock()
-	defer func() {
-		mxInflightMu.Lock()
-		delete(mxInflightMap, key)
-		mxInflightMu.Unlock()
-		close(call.done)
-	}()
+		mxCacheMu.RUnlock()
 
-	// Detach singleflight DNS lookup from the leader's ctx cancellation so waiting goroutines aren't poisoned.
-	dnsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	records, err := net.DefaultResolver.LookupMX(dnsCtx, key)
-	var hosts []string
-	if err != nil || len(records) == 0 {
-		if _, hostErr := net.DefaultResolver.LookupHost(dnsCtx, key); hostErr != nil {
-			var dnsErr *net.DNSError
-			if errors.As(hostErr, &dnsErr) && (dnsErr.IsNotFound || (!dnsErr.Temporary() && !dnsErr.Timeout())) {
-				call.err = fmt.Errorf("无 MX 且域名不可解析: %w", errPermanentRecipientDomain)
-			} else {
-				call.err = fmt.Errorf("无 MX 且域名不可解析: %w", hostErr)
+		// Detach singleflight DNS lookup from the leader's ctx cancellation so waiting goroutines aren't poisoned.
+		dnsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		records, err := net.DefaultResolver.LookupMX(dnsCtx, key)
+		var hosts []string
+		if err != nil || len(records) == 0 {
+			if _, hostErr := net.DefaultResolver.LookupHost(dnsCtx, key); hostErr != nil {
+				var dnsErr *net.DNSError
+				if errors.As(hostErr, &dnsErr) && (dnsErr.IsNotFound || (!dnsErr.Temporary() && !dnsErr.Timeout())) {
+					return nil, fmt.Errorf("无 MX 且域名不可解析: %w", errPermanentRecipientDomain)
+				}
+				return nil, fmt.Errorf("无 MX 且域名不可解析: %w", hostErr)
 			}
-			return nil, call.err
-		}
-		hosts = []string{key}
-	} else {
-		sort.Slice(records, func(i, j int) bool { return records[i].Pref < records[j].Pref })
-		if len(records) == 1 && strings.TrimSuffix(strings.TrimSpace(records[0].Host), ".") == "" {
-			call.err = fmt.Errorf("该域名配置了 Null MX（不接收邮件）: %w", errPermanentRecipientDomain)
-			return nil, call.err
-		}
-		for _, r := range records {
-			if h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.Host), ".")); h != "" {
-				hosts = append(hosts, h)
+			hosts = []string{key}
+		} else {
+			sort.Slice(records, func(i, j int) bool { return records[i].Pref < records[j].Pref })
+			if len(records) == 1 && strings.TrimSuffix(strings.TrimSpace(records[0].Host), ".") == "" {
+				return nil, fmt.Errorf("该域名配置了 Null MX（不接收邮件）: %w", errPermanentRecipientDomain)
+			}
+			for _, r := range records {
+				if h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.Host), ".")); h != "" {
+					hosts = append(hosts, h)
+				}
+			}
+			if len(hosts) == 0 {
+				return nil, fmt.Errorf("域名无有效 MX 主机: %w", errPermanentRecipientDomain)
 			}
 		}
-		if len(hosts) == 0 {
-			call.err = fmt.Errorf("域名无有效 MX 主机: %w", errPermanentRecipientDomain)
-			return nil, call.err
-		}
-	}
 
-	mxCacheMu.Lock()
-	if len(mxCache) >= 4096 {
-		clear(mxCache)
-	}
-	mxCache[key] = mxCacheEntry{hosts: hosts, expires: time.Now().Add(5 * time.Minute)}
-	mxCacheMu.Unlock()
-	call.hosts = hosts
-	return hosts, nil
+		mxCacheMu.Lock()
+		if len(mxCache) >= 4096 {
+			clear(mxCache)
+		}
+		mxCache[key] = mxCacheEntry{hosts: hosts, expires: time.Now().Add(5 * time.Minute)}
+		mxCacheMu.Unlock()
+		return hosts, nil
+	})
 }

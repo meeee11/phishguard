@@ -354,7 +354,6 @@ type FlowEngine struct {
 	Store       FlowStore
 	Cache       *sessionCache
 	HTTPClient  *http.Client
-	MasterKey   []byte
 	ValidateURL func(string) error
 
 	sessionLocks         util.KeyedLock
@@ -592,13 +591,12 @@ func (e *FlowEngine) validateURL(ctx context.Context, raw string) error {
 	return err
 }
 
-func NewFlowEngine(st FlowStore, masterKey []byte) *FlowEngine {
+func NewFlowEngine(st FlowStore) *FlowEngine {
 	safeClient := safeweb.NewClient()
 	safeClient.Timeout = 30 * time.Second
 	webhookCtx, webhookCancel := context.WithCancel(context.Background())
 	e := &FlowEngine{
 		Store: st, Cache: newSessionCache(sessionTTL, cleanupInterval), HTTPClient: safeClient,
-		MasterKey:    masterKey,
 		webhookQueue: make(chan webhookTask, webhookQueueDepth),
 		webhookCtx:   webhookCtx, webhookCancel: webhookCancel, drops: dropevent.New(st),
 	}
@@ -992,7 +990,7 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
-			CookieSession: renderOpts.CookieSession, ExternalRuntime: renderOpts.ExternalRuntime, TokenParam: renderOpts.TokenParam,
+			CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
 		})
 		return nil
 	})
@@ -1010,10 +1008,11 @@ func (e *FlowEngine) RenderCompletedPage(ctx context.Context, session *store.Flo
 		return "", fmt.Errorf("invalid flow session")
 	}
 	renderOpts := normalizeRenderOptions(firstOrZero(opts))
-	sc, err := e.RuntimeScenario(ctx, session.ScenarioID)
+	pub, err := e.runtimeCompiled(ctx, session.ScenarioID)
 	if err != nil {
 		return "", fmt.Errorf("load scenario: %w", err)
 	}
+	sc := pub.scenario
 	hasMarkers := strings.Contains(page.HTMLContent, "{{.") || strings.Contains(sc.LayoutHTML, "{{.")
 	var targetAttrs, campaignAttrs map[string]string
 	if hasMarkers && (strings.Contains(page.HTMLContent, "{{.target.") || strings.Contains(sc.LayoutHTML, "{{.target.")) {
@@ -1034,15 +1033,19 @@ func (e *FlowEngine) RenderCompletedPage(ctx context.Context, session *store.Flo
 			renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
 		}
 	}
-	redactPw := renderOpts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
+	pageCfg, ok := pub.pageCfgByID[page.ID]
+	if !ok {
+		pageCfg = domainflow.ParsePageConfig(page.ConfigJSON)
+	}
+	redactPw := renderOpts.RedactPasswords || pageCfg.RedactPasswords
 	if !redactPw && !renderOpts.RedactPasswordsResolved {
 		redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
 	}
-	return finalizePageHTML(renderSc, page, rawContent, scriptOptions{
+	return finalizePageHTMLWithCSS(renderSc, pub.safeThemeCSS, page, rawContent, scriptOptions{
 		Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix,
 		RedactPasswords: redactPw,
-		CookieSession:   renderOpts.CookieSession, ExternalRuntime: renderOpts.ExternalRuntime, TokenParam: renderOpts.TokenParam,
+		CookieSession:   renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
 	}), nil
 }
 
@@ -1069,7 +1072,7 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 		scenarioID: page.ScenarioID, pageID: page.ID, behaviorMask: behaviorBitmask(behaviors),
 		flowPrefix: renderOpts.FlowPrefix, eventPrefix: renderOpts.EventPrefix,
 		mountPrefix: renderOpts.MountPrefix, assetsPrefix: renderOpts.AssetsPrefix,
-		cookieSession: renderOpts.CookieSession, externalRuntime: renderOpts.ExternalRuntime, tokenParam: renderOpts.TokenParam,
+		cookieSession: renderOpts.CookieSession, tokenParam: renderOpts.TokenParam,
 	}
 	src := anonRenderSrc{
 		layoutHTML: sc.LayoutHTML, themeCSS: sc.ThemeCSS, title: page.Title,
@@ -1111,7 +1114,7 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 			Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 			AutoTimerSilent: autoSilent, RedactPasswords: pageCfg.RedactPasswords,
-			CookieSession: renderOpts.CookieSession, ExternalRuntime: renderOpts.ExternalRuntime, TokenParam: renderOpts.TokenParam,
+			CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
 		})
 		e.scenarioCache.mu.Lock()
 		if e.scenarioCache.epoch.Load() == startEpoch {
@@ -1205,16 +1208,8 @@ func assemblePageHTMLWithCSS(sc store.Scenario, safeCSS string, page store.Scena
 	return content
 }
 
-func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string) string {
-	return assemblePageHTMLWithCSS(sc, "", page, content)
-}
-
 func finalizePageHTMLWithCSS(sc store.Scenario, safeCSS string, page store.ScenarioPage, content string, opts scriptOptions) string {
 	return util.InsertBeforeHTMLBodyEnd(assemblePageHTMLWithCSS(sc, safeCSS, page, content), cachedFlowJS(page, opts))
-}
-
-func finalizePageHTML(sc store.Scenario, page store.ScenarioPage, content string, opts scriptOptions) string {
-	return finalizePageHTMLWithCSS(sc, "", page, content, opts)
 }
 
 func (e *FlowEngine) persistPageLoadChain(ctx context.Context, session *store.FlowSession, chain []string, op string) {
@@ -2081,12 +2076,6 @@ func (e *FlowEngine) pageHasDecisionHTTP(ctx context.Context, scenarioID, pageID
 		}
 	}
 	return false
-}
-
-func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) {
-	if notify := e.writeSubmissionEventDeferred(ctx, session, page, formData, reqMeta, attempt, redactPw, redactedFields); notify != nil {
-		notify()
-	}
 }
 
 func (e *FlowEngine) writeSubmissionEventDeferred(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) func() {

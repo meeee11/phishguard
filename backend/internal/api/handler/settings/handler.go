@@ -223,15 +223,6 @@ func (h *Handler) serveBoolFlag(w http.ResponseWriter, r *http.Request, key, fie
 	})
 }
 
-type uaFilterRule struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Pattern string `json:"pattern"`
-	Enabled bool   `json:"enabled"`
-}
-type uaFilterSettings struct {
-	Rules []uaFilterRule `json:"rules"`
-}
 type acmeSettings struct {
 	Enabled bool   `json:"enabled"`
 	Email   string `json:"email"`
@@ -254,8 +245,8 @@ type mailReq struct {
 }
 
 func (h *Handler) HandleUAFilters(w http.ResponseWriter, r *http.Request) {
-	norm := func(s uaFilterSettings) uaFilterSettings {
-		rules, seen := make([]uaFilterRule, 0, len(s.Rules)), make(map[string]struct{}, len(s.Rules))
+	norm := func(s dto.UAFiltersSettingsRequest) dto.UAFiltersSettingsRequest {
+		rules, seen := make([]dto.UAFilterRuleRequest, 0, len(s.Rules)), make(map[string]struct{}, len(s.Rules))
 		for _, rule := range s.Rules {
 			rule.ID, rule.Name, rule.Pattern = strings.TrimSpace(rule.ID), strings.TrimSpace(rule.Name), strings.TrimSpace(rule.Pattern)
 			if rule.Pattern == "" {
@@ -273,19 +264,19 @@ func (h *Handler) HandleUAFilters(w http.ResponseWriter, r *http.Request) {
 				rules = append(rules, rule)
 			}
 		}
-		return uaFilterSettings{Rules: rules}
+		return dto.UAFiltersSettingsRequest{Rules: rules}
 	}
-	serveSetting(h, w, r, settingSpec[uaFilterSettings]{
+	serveSetting(h, w, r, settingSpec[dto.UAFiltersSettingsRequest]{
 		key: "ua_filter_rules", loadKey: "settings.ua_load_failed", saveKey: "settings.ua_save_failed",
-		load: func(raw string, ok bool) (uaFilterSettings, error) {
-			v := uaFilterSettings{Rules: []uaFilterRule{}}
+		load: func(raw string, ok bool) (dto.UAFiltersSettingsRequest, error) {
+			v := dto.UAFiltersSettingsRequest{Rules: []dto.UAFilterRuleRequest{}}
 			if ok {
 				crud.CheckInt(json.Unmarshal([]byte(raw), &v), "ua parse failed")
 				v = norm(v)
 			}
 			return v, nil
 		},
-		validate: func(v *uaFilterSettings) error {
+		validate: func(v *dto.UAFiltersSettingsRequest) error {
 			*v = norm(*v)
 			crud.ReqVal(len(v.Rules) <= 200, "settings.ua_rule_limit")
 			for _, rule := range v.Rules {
@@ -487,7 +478,7 @@ func (h *Handler) HandleWebhooks(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 }
-func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch string, req dto.WebhookTestRequest, supportsSecret, checkLen bool, missingKey, blockedKey msg.Key, decryptLog string, send func(context.Context, *http.Client, string, string) (bool, error)) {
+func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch string, req dto.WebhookTestRequest, supportsSecret, checkLen bool, missingKey, blockedKey msg.Key, decryptLog string, send func(context.Context, *http.Client, string, string) error) {
 	var stored notification.StoredWebhookChannel
 	needSec := supportsSecret && !req.ClearSecret && (req.Secret == nil || strings.TrimSpace(*req.Secret) == "")
 	if req.URL == nil || needSec {
@@ -530,8 +521,8 @@ func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch str
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	sentOK, sendErr := send(ctx, safeweb.NewStrictHTTPSClient(8*time.Second), target, sec)
-	res := dto.ActionOKResponse{OK: sentOK}
+	sendErr := send(ctx, safeweb.NewStrictHTTPSClient(8*time.Second), target, sec)
+	res := dto.ActionOKResponse{OK: sendErr == nil}
 	if sendErr != nil {
 		res.Message = sendErr.Error()
 	}
@@ -544,7 +535,7 @@ func (h *Handler) HandleWebhookTest(w http.ResponseWriter, r *http.Request) {
 		crud.ReqVal(ch == notification.ChannelFeishu || ch == notification.ChannelWeCom || ch == notification.ChannelDingTalk || ch == notification.ChannelWebhook, "settings.webhook_channel_invalid")
 		h.runWebhookProbe(w, r, ch, req, ch != notification.ChannelWeCom, true,
 			"settings.webhook_missing", "settings.webhook_url_blocked", "webhook secret decrypt failed",
-			func(ctx context.Context, cli *http.Client, target, sec string) (bool, error) {
+			func(ctx context.Context, cli *http.Client, target, sec string) error {
 				return notification.SendChannelMessage(ctx, cli, ch, target, sec, notification.Input{
 					Level: notification.LevelInfo, Type: notification.TypeTest,
 					Title: i18n.T(ctx, "settings.webhook_test_title"), Body: i18n.T(ctx, "settings.webhook_test_body"),
@@ -793,7 +784,7 @@ func (h *Handler) HandleVhostPorts(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if h.store != nil {
-				if sites, _, err := h.store.ListSiteServices(r.Context(), "", 0, 0); err == nil {
+				if sites, _, err := h.store.ListSiteServices(r.Context(), "", "", 0, 0); err == nil {
 					for _, ss := range sites {
 						if ss.ServingMode == "" || ss.ServingMode == string(domainsite.ServingModePort) {
 							checkPort(ss.Port, "site.conflict_port_taken", ss.Name)
@@ -892,32 +883,19 @@ func (h *Handler) HandleGeoIP(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) HandleGeoIPZones(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		switch r.Method {
-		case http.MethodGet:
-			zones := []geoip.IntranetZone{}
-			if h.geoip != nil {
-				zones = h.geoip.IntranetZones()
-			}
-			response.WriteJSON(w, http.StatusOK, map[string]any{"zones": zones})
-		case http.MethodPut:
-			h.requireGeoIP()
-			req := crud.MustDecode[struct {
-				Zones []geoip.IntranetZone `json:"zones"`
-			}](r)
-			norm, err := h.geoip.SetIntranetZones(req.Zones)
-			checkGeoIPErr(err, "geoip intranet zones update failed")
-			if norm == nil {
-				norm = []geoip.IntranetZone{}
-			}
-			if h.store != nil {
-				h.saveJSON(r.Context(), GeoIPIntranetZonesSettingKey, map[string]any{"zones": norm}, "save geoip intranet zones failed")
-			}
-			h.notifyGeoIPChanged()
-			crud.Audit(h.audit, r, "geoip_zones_updated", "system_setting", GeoIPIntranetZonesSettingKey, fmt.Sprintf(`{"count":%d}`, len(norm)))
-			response.WriteJSON(w, http.StatusOK, map[string]any{"zones": norm, "status": h.geoip.Status()})
-		default:
-			response.WriteMethodNotAllowed(w, r)
+		h.requireGeoIP()
+		req := crud.MustDecode[dto.GeoIPZonesSettingsRequest](r)
+		norm, err := h.geoip.SetIntranetZones(req.Zones)
+		checkGeoIPErr(err, "geoip intranet zones update failed")
+		if norm == nil {
+			norm = []geoip.IntranetZone{}
 		}
+		if h.store != nil {
+			h.saveJSON(r.Context(), GeoIPIntranetZonesSettingKey, map[string]any{"zones": norm}, "save geoip intranet zones failed")
+		}
+		h.notifyGeoIPChanged()
+		crud.Audit(h.audit, r, "geoip_zones_updated", "system_setting", GeoIPIntranetZonesSettingKey, fmt.Sprintf(`{"count":%d}`, len(norm)))
+		response.WriteJSON(w, http.StatusOK, map[string]any{"zones": norm, "status": h.geoip.Status()})
 	})
 }
 func (h *Handler) HandleGeoIPDownload(w http.ResponseWriter, r *http.Request) {

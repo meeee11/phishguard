@@ -542,19 +542,6 @@ func (sc siteCtx) resolveRedirectBasePathWithScenario(ctx context.Context, scena
 	return "/"
 }
 
-func (sr *Runner) resolveRedirectBasePath(ctx context.Context, siteID string) string {
-	if sr.flowEngine != nil {
-		if ent, ok := sr.cachedSiteMeta(ctx, siteID); ok && ent.scenarioID != "" {
-			if sc, err := sr.flowEngine.RuntimeScenario(ctx, ent.scenarioID); err == nil {
-				if ep, err := sr.flowEngine.RuntimeFindEntryPage(ctx, sc); err == nil {
-					return "/" + strings.TrimPrefix(ep.Path, "/")
-				}
-			}
-		}
-	}
-	return "/"
-}
-
 func (sr *Runner) updateSiteMeta(siteID string, fn func(siteMetaEntry, time.Time) siteMetaEntry) {
 	now := time.Now()
 	sr.siteMeta.updateAlive(0, func(v siteMetaEntry) bool { return now.Before(v.expires) }, func(m map[string]siteMetaEntry) {
@@ -562,10 +549,10 @@ func (sr *Runner) updateSiteMeta(siteID string, fn func(siteMetaEntry, time.Time
 	})
 }
 
-func (sr *Runner) seedSiteMeta(ss store.SiteService, _ *compiledSiteConfig) {
+func (sr *Runner) seedSiteMeta(ss store.SiteService) {
 	if sr != nil && ss.ID != "" {
 		sr.updateSiteMeta(ss.ID, func(_ siteMetaEntry, now time.Time) siteMetaEntry {
-			return siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, now.Add(30 * time.Second)}
+			return siteMetaEntry{ss.ScenarioID, true, now.Add(30 * time.Second)}
 		})
 	}
 }
@@ -585,29 +572,11 @@ func (sr *Runner) cachedSiteMeta(ctx context.Context, siteID string) (siteMetaEn
 		if err != nil {
 			return siteMetaEntry{}, err
 		}
-		ent := siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, time.Now().Add(30 * time.Second)}
+		ent := siteMetaEntry{ss.ScenarioID, true, time.Now().Add(30 * time.Second)}
 		sr.updateSiteMeta(siteID, func(_ siteMetaEntry, _ time.Time) siteMetaEntry { return ent })
 		return ent, nil
 	})
 	return ent, err == nil
-}
-
-func (sr *Runner) cachedSiteTrackBehaviors(ctx context.Context, siteID string) string {
-	if ent, ok := sr.siteMeta.get(siteID); ok && ent.hasTrackBehaviors && time.Now().Before(ent.expires) {
-		return ent.trackBehaviors
-	}
-	behaviors, err := sr.store.SiteTrackBehaviors(ctx, siteID)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			logutil.Errorf("sitehost: site behaviors site=%s: %v", siteID, err)
-		}
-		return ""
-	}
-	sr.updateSiteMeta(siteID, func(cur siteMetaEntry, now time.Time) siteMetaEntry {
-		cur.trackBehaviors, cur.hasTrackBehaviors, cur.expires = behaviors, true, now.Add(30*time.Second)
-		return cur
-	})
-	return behaviors
 }
 
 func (sc siteCtx) handleEvent(w http.ResponseWriter, r *http.Request, prefix string) {
@@ -747,7 +716,7 @@ func (sc siteCtx) handleEvent(w http.ResponseWriter, r *http.Request, prefix str
 		metaJSON = campaignEventMetadataJSON(r, rawMeta, nil)
 	}
 	ev := sc.newCampaignEvent(r, tok, req.EventType, shared.ClientIP(r), detectSuspiciousActivity(r), metaJSON)
-	ev.PageID, ev.VisibleState, ev.DurationMs = strings.TrimSpace(req.PageID), req.VisibleState, max(req.DurationMs, 0)
+	ev.PageID, ev.DurationMs = strings.TrimSpace(req.PageID), max(req.DurationMs, 0)
 	if err := sr.recordCampaignEvent(context.WithoutCancel(r.Context()), ev); err != nil {
 		logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", req.EventType, tok.CampaignID, tok.TargetID, err)
 	}
@@ -1071,7 +1040,6 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 	}
 	defer cancel()
 	var req struct {
-		EventType      string            `json:"event_type"`
 		PageID         string            `json:"page_id"`
 		FormID         string            `json:"form_id"`
 		Fields         map[string]string `json:"fields"`
@@ -2070,7 +2038,7 @@ func (cb *compressedBody) write(w http.ResponseWriter, r *http.Request, status i
 	hdr, payload, cl := w.Header(), cb.body, cb.lenHdr
 	if len(cb.gzip) > 0 {
 		mergeVaryAcceptEncoding(hdr)
-		if acceptsGzip(r) {
+		if util.RequestAcceptsGzip(r) {
 			hdr["Content-Encoding"] = gzipEncodingHeader
 			payload, cl = cb.gzip, cb.gzipLenHdr
 		}
@@ -2084,28 +2052,6 @@ func (cb *compressedBody) write(w http.ResponseWriter, r *http.Request, status i
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(payload)
 	}
-}
-
-func acceptsGzip(r *http.Request) bool {
-	for _, ae := range r.Header["Accept-Encoding"] {
-		if ae == "gzip" || ae == "gzip, deflate" || ae == "gzip, deflate, br" || ae == "gzip, deflate, br, zstd" {
-			return true
-		}
-		for part := range strings.SplitSeq(ae, ",") {
-			coding, params, _ := strings.Cut(strings.Trim(part, " \t"), ";")
-			if coding = strings.Trim(coding, " \t"); !strings.EqualFold(coding, "gzip") && !strings.EqualFold(coding, "x-gzip") {
-				continue
-			}
-			for p := range strings.SplitSeq(params, ";") {
-				if key, val, ok := strings.Cut(strings.Trim(p, " \t"), "="); ok && strings.EqualFold(strings.Trim(key, " \t"), "q") {
-					q, err := strconv.ParseFloat(strings.Trim(val, " \t"), 64)
-					return err == nil && q > 0 && q <= 1
-				}
-			}
-			return true
-		}
-	}
-	return false
 }
 
 type assetBlobKey struct{ dir, storageName, sha256 string }
@@ -2144,9 +2090,10 @@ func (c *assetBlobCache) put(key assetBlobKey, data []byte, contentType string) 
 }
 
 type renderedRespKey struct {
-	scenarioID, pageID, siteBehaviors, pageBehaviors, flowPrefix, eventPrefix, assetsPrefix, mountPrefix string
-	pageUpdatedNano                                                                                      int64
-	contentLen                                                                                           int
+	scenarioID, pageID, pageBehaviors, flowPrefix, eventPrefix, assetsPrefix, mountPrefix, tokenParam string
+	cookieSession                                                                                     bool
+	pageUpdatedNano                                                                                   int64
+	contentLen                                                                                        int
 }
 type renderedRespEntry struct {
 	compressedBody
@@ -2172,13 +2119,12 @@ type resolvedBehaviorsEntry struct {
 	err       error
 }
 
-func (sr *Runner) resolveBehaviors(siteRaw, pageRaw string) (domaintracking.Behaviors, error) {
-	key := [2]string{siteRaw, pageRaw}
-	if ent, ok := sr.behaviorsCache.get(key); ok {
+func (sr *Runner) resolveBehaviors(pageRaw string) (domaintracking.Behaviors, error) {
+	if ent, ok := sr.behaviorsCache.get(pageRaw); ok {
 		return ent.behaviors, ent.err
 	}
-	b, err := domaintracking.ResolveBehaviors(siteRaw, pageRaw)
-	sr.behaviorsCache.setBounded(key, resolvedBehaviorsEntry{b, err}, 256)
+	b, err := domaintracking.ResolveBehaviors(pageRaw)
+	sr.behaviorsCache.setBounded(pageRaw, resolvedBehaviorsEntry{b, err}, 256)
 	return b, err
 }
 

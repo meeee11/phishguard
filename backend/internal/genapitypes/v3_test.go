@@ -11,9 +11,9 @@ const committedPath = "../../../frontend/src/api/generated.ts"
 // TestGeneratedFileIsFresh ensures frontend/src/api/generated.ts stays
 // byte-for-byte in sync with the Go wire contract (enums + DTOs + domain types).
 func TestGeneratedFileIsFresh(t *testing.T) {
-	generated, err := GenerateV3()
+	generated, err := Generate()
 	if err != nil {
-		t.Fatalf("GenerateV3: %v", err)
+		t.Fatalf("Generate: %v", err)
 	}
 	committed, err := os.ReadFile(committedPath)
 	if err != nil {

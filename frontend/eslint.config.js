@@ -31,9 +31,7 @@ export default defineConfig([
     // appearance pre-paint script, and isolated HTML preview builders.
     files: ['src/**/*.{ts,tsx}'],
     ignores: [
-      'src/design-system/styles/**',
       'src/lib/appearancePrePaint.ts',
-      'src/design-system/CodeEditor.tsx',
       'src/design-system/CodeEditorInner.tsx',
     ],
     rules: {

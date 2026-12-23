@@ -26,7 +26,7 @@ import { formatDateTime, formatNumber } from '@/lib/format';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { useLocalStorageState } from '@/lib/useLocalStorageState';
+import { useSplitGalleryView, type SplitGalleryViewMode } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
 import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone } from './scenarioFlowUtils';
@@ -36,13 +36,8 @@ const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m
 const ScenarioAiGenerateModal = lazy(() => import('./ScenarioAiGenerateModal').then(m => ({ default: m.ScenarioAiGenerateModal })));
 const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m => ({ default: m.ScenarioSandboxModal })));
 
-type ScenarioViewMode = 'split' | 'gallery';
 const VIEW_STORAGE_KEY = 'pg:scenarios:view';
 const PREVIEW_OPEN_STORAGE_KEY = 'pg:scenarios:preview-open';
-const parseViewMode = (raw: string | null): ScenarioViewMode => (raw === 'gallery' ? 'gallery' : 'split');
-const serializeViewMode = (v: ScenarioViewMode) => v;
-const parsePreviewOpen = (raw: string | null) => raw !== '0';
-const serializePreviewOpen = (v: boolean) => (v ? '1' : '0');
 
 export function ScenarioListPage() {
   const { t, dynamicT, locale } = useT();
@@ -57,8 +52,7 @@ export function ScenarioListPage() {
   const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
   const [status, setStatus] = useUrlSearchParam('status', '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [viewMode, setViewMode] = useLocalStorageState<ScenarioViewMode>(VIEW_STORAGE_KEY, parseViewMode, serializeViewMode);
-  const [previewOpen, setPreviewOpen] = useLocalStorageState<boolean>(PREVIEW_OPEN_STORAGE_KEY, parsePreviewOpen, serializePreviewOpen);
+  const { viewMode, setViewMode, previewOpen, setPreviewOpen } = useSplitGalleryView(VIEW_STORAGE_KEY, PREVIEW_OPEN_STORAGE_KEY);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [createOpen, setCreateOpen] = useState(false);
@@ -269,7 +263,7 @@ export function ScenarioListPage() {
                 {hasFilters && !filteredEmpty && <Button size="xs" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
               </div>
               <div className="flex items-center gap-2">
-                <Segmented<ScenarioViewMode>
+                <Segmented<SplitGalleryViewMode>
                   ariaLabel={t('scenarios.viewMode')}
                   size="sm"
                   value={viewMode}

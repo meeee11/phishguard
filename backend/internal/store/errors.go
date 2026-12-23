@@ -42,7 +42,6 @@ var (
 	ErrMultiplePrimaryAddresses  = errors.New("a person has at most one primary address")
 	ErrRosterDiffCrossRoster     = errors.New("cannot diff versions of different rosters")
 	ErrRosterDiffOrder           = errors.New("diff from-version must not be newer than the to-version")
-	ErrRosterNameAmbiguous       = errors.New("roster name matches more than one roster; pass the roster id")
 	ErrRosterNameExists          = errors.New("roster name already exists")
 	ErrSmtpPoolNameExists        = errors.New("smtp pool name already exists")
 	ErrSmtpPoolInUse             = errors.New("smtp pool is still referenced by campaigns")

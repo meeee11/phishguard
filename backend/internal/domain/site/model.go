@@ -41,13 +41,12 @@ const (
 	MaxCallbackResponseBytes                                                         = 16384
 	maxPrefixLen, maxPrefixDepth, maxMountPrefixLen, maxMountDepth                   = 64, 3, 128, 6
 	maxHeaderNameLen, maxHeaderValueLen, maxRegionRunes                              = 128, 2048, 64
-	maxContentTypeLen, maxProxyModeLen                                               = 128, 32
+	maxContentTypeLen                                                                = 128
 )
 
 var (
 	assetNameRE      = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$`)
 	routeSegmentRE   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
-	proxyModeRE      = regexp.MustCompile(`^[a-z0-9_-]+$`)
 	httpTokenRE      = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+\\-.^_`|~]+$")
 	paramNameRE      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 	allowedCBMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}
@@ -75,7 +74,6 @@ type SiteService struct {
 	Hostnames        []string        `json:"hostnames"`
 	ScenarioID       string          `json:"scenario_id"`
 	ScenarioName     string          `json:"scenario_name,omitempty"`
-	TrackBehaviors   string          `json:"track_behaviors"`
 	PublicURL        string          `json:"public_url"`
 	FaviconAssetID   string          `json:"favicon_asset_id"`
 	Status           string          `json:"status"`
@@ -125,7 +123,6 @@ type SiteVisitLog struct {
 	TargetEmail   string          `json:"target_email,omitempty"`
 	PersonID      string          `json:"person_id,omitempty"`
 	CreatedAt     doctime.Instant `json:"created_at"`
-	CreatedDate   string          `json:"created_date"`
 	Method        string          `json:"method"`
 	Status        int             `json:"status"`
 	DurationMs    int64           `json:"duration_ms"`
@@ -182,7 +179,7 @@ type DeletionImpact struct {
 
 type DashboardSummary struct {
 	Total, RunningTotal int
-	Running, Recent     []SiteService
+	Recent              []SiteService
 }
 
 type CallbackCaptureRule struct {
@@ -289,7 +286,6 @@ type RouteMount struct {
 
 type IngressConfig struct {
 	TunnelMode          string `json:"tunnel_mode,omitempty" mcp:"optional;enum=direct|reverse_proxy|quick_tunnel|named_tunnel"`
-	ProxyMode           string `json:"proxy_mode,omitempty"`
 	TrustProxyHeader    bool   `json:"trust_proxy_header,omitempty"`
 	TunnelAutoStart     bool   `json:"tunnel_auto_start,omitempty"`
 	TunnelProtocol      string `json:"tunnel_protocol,omitempty" mcp:"optional;enum=http2|quic"`
@@ -380,7 +376,7 @@ func (c *Config) Normalize() {
 	if len(c.Mounts) == 0 {
 		c.Mounts = nil
 	}
-	c.Ingress.TunnelMode, c.Ingress.ProxyMode, c.Ingress.TunnelProtocol = lowerTrim(c.Ingress.TunnelMode), lowerTrim(c.Ingress.ProxyMode), lowerTrim(c.Ingress.TunnelProtocol)
+	c.Ingress.TunnelMode, c.Ingress.TunnelProtocol = lowerTrim(c.Ingress.TunnelMode), lowerTrim(c.Ingress.TunnelProtocol)
 	c.CallbackCapture.Normalize()
 	c.EntryLink.Normalize()
 }
@@ -444,7 +440,7 @@ func (c Config) IsDefault() bool {
 		!slices.Contains([]string{"", "http2"}, lowerTrim(in.TunnelProtocol)):
 		return false
 	}
-	return strings.TrimSpace(in.ProxyMode) == "" && !in.TrustProxyHeader && !in.TunnelAutoStart && !in.TunnelSyncPublicURL
+	return !in.TrustProxyHeader && !in.TunnelAutoStart && !in.TunnelSyncPublicURL
 }
 
 func (c Config) EffectivePrefixes() RoutePrefixes {
@@ -543,8 +539,6 @@ func (c Config) Validate() error {
 		return newConfigError("config.ingress", "invalid tunnel_mode %q", in.TunnelMode)
 	case !slices.Contains([]string{"", "http2", "quic"}, in.TunnelProtocol):
 		return newConfigError("config.ingress", "invalid tunnel_protocol %q", in.TunnelProtocol)
-	case in.ProxyMode != "" && (len(in.ProxyMode) > maxProxyModeLen || !proxyModeRE.MatchString(in.ProxyMode)):
-		return newConfigError("config.ingress", "invalid proxy_mode %q", in.ProxyMode)
 	}
 	return nil
 }

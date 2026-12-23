@@ -24,7 +24,7 @@ import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useLocalStorageState } from '@/lib/useLocalStorageState';
+import { useSplitGalleryView, type SplitGalleryViewMode } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
 import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import type { EmailBlueprint } from './TemplateBlueprintsModal';
@@ -37,13 +37,8 @@ const TemplateEditorSheet = lazy(() => import('./TemplateEditorSheet').then(m =>
 const TemplateGuideModal = lazy(() => import('./TemplateGuideModal').then(m => ({ default: m.TemplateGuideModal })));
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 
-type TemplateViewMode = 'split' | 'gallery';
 const VIEW_STORAGE_KEY = 'pg:templates:view';
 const PREVIEW_OPEN_STORAGE_KEY = 'pg:templates:preview-open';
-const parseViewMode = (raw: string | null): TemplateViewMode => (raw === 'gallery' ? 'gallery' : 'split');
-const serializeViewMode = (v: TemplateViewMode) => v;
-const parsePreviewOpen = (raw: string | null) => raw !== '0';
-const serializePreviewOpen = (v: boolean) => (v ? '1' : '0');
 
 export function TemplatesPage() {
   const { t } = useT();
@@ -56,8 +51,7 @@ export function TemplatesPage() {
   const [pageSize, setPageSize] = usePageSize('templates', 20);
   const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
   const [hideSubjects, setHideSubjects] = useState(true);
-  const [viewMode, setViewMode] = useLocalStorageState<TemplateViewMode>(VIEW_STORAGE_KEY, parseViewMode, serializeViewMode);
-  const [previewOpen, setPreviewOpen] = useLocalStorageState<boolean>(PREVIEW_OPEN_STORAGE_KEY, parsePreviewOpen, serializePreviewOpen);
+  const { viewMode, setViewMode, previewOpen, setPreviewOpen } = useSplitGalleryView(VIEW_STORAGE_KEY, PREVIEW_OPEN_STORAGE_KEY);
   const [statusFilter, setStatusFilter] = useUrlSearchParam('status', '');
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -303,7 +297,7 @@ export function TemplatesPage() {
                       { value: 'archived', label: t('templates.status.archived') },
                     ]}
                   />
-                  <Segmented<TemplateViewMode>
+                  <Segmented<SplitGalleryViewMode>
                     ariaLabel={t('templates.viewMode')}
                     size="sm"
                     value={viewMode}

@@ -74,7 +74,7 @@ func (r GenerateScenarioAIRequest) Validate(ctx context.Context) *validator.Vali
 }
 
 type ScenarioAIGeneratedResponse struct {
-	Scenario     any                            `json:"scenario"`
+	Scenario     ScenarioImportRequest          `json:"scenario"`
 	Validation   ScenarioValidationResponse     `json:"validation"`
 	PageQuality  []domainflow.PageQualityReport `json:"page_quality"`
 	AverageScore int                            `json:"average_score"`

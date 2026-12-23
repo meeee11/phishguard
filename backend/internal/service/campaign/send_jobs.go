@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fishtool/internal/doctime"
+	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/logutil"
 	"fishtool/internal/service/notification"
 	"fishtool/internal/store"
@@ -98,7 +99,7 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 	}
 	var batchTargetIDs []string
 	if job.Kind == string(store.JobBatchSchedule) {
-		entries, perr := store.ParseBatchSchedule(campaign.BatchSchedule)
+		entries, perr := domaincampaign.ParseBatchSchedule(campaign.BatchSchedule)
 		if perr != nil {
 			msg := "批次排程解析失败：" + perr.Error()
 			failJob(msg, msg)
@@ -273,7 +274,7 @@ func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Ca
 		}
 	}
 	if c.BatchSchedule != "" {
-		batches, err := store.ParseBatchSchedule(c.BatchSchedule)
+		batches, err := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
 		if err != nil {
 			return err
 		}
@@ -432,7 +433,7 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 func (s *Service) armRemainingFutureScheduleJobs(ctx context.Context, c store.Campaign) error {
 	now := util.Now()
 	if c.BatchSchedule != "" {
-		batches, err := store.ParseBatchSchedule(c.BatchSchedule)
+		batches, err := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
 		if err != nil {
 			return err
 		}
@@ -612,21 +613,6 @@ func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign
 		return 0, 0, err
 	}
 	return s.sendPoolBatch(ctx, campaign, targets, jobID, len(batchTargetIDs) > 0, scope, sp, checkCanContinue, touchJobIfDue)
-}
-
-func (s *Service) EnsureSendCanContinue(ctx context.Context, campaignID, jobID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if jobID != "" && s.SendJobWasCancelled(ctx, jobID) {
-		return ErrSendStopped
-	}
-	if status, err := s.store.GetCampaignStatus(ctx, campaignID); err != nil {
-		return err
-	} else if status != string(store.StatusRunning) {
-		return ErrSendStopped
-	}
-	return nil
 }
 
 func (s *Service) SendJobWasCancelled(ctx context.Context, jobID string) bool {

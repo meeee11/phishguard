@@ -33,7 +33,6 @@ function makeSite(config?: SiteConfig): SiteService {
     scheme: 'https',
     hostnames: [],
     scenario_id: 'sc-1',
-    track_behaviors: '',
     public_url: 'https://portal.corp.example',
     favicon_asset_id: '',
     status: 'running',

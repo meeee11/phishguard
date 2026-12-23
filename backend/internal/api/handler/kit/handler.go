@@ -361,7 +361,6 @@ func (h *Handler) instantiateScenarioTx(txCtx context.Context, snap domainkit.Sc
 		AccentColor:         accent,
 		DefaultGridLayout:   true,
 		FallbackFirstEntry:  true,
-		ForceUpdate:         true,
 	})
 }
 

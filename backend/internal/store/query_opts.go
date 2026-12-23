@@ -9,15 +9,18 @@ type queryOptKey int
 
 const (
 	optKeySort queryOptKey = iota + 1
-	optKeySearch
-	optKeyScenario
-	optKeyExcludeBehaviors
-	optKeyVisitLogFilter
+	optKeySkipCount
 )
 
 type SortOrder struct {
 	By  string
 	Dir string // "asc" or "desc"
+}
+
+type VisitLogFilter struct {
+	Query  string
+	Method string
+	Status int // exact HTTP status (e.g. 200, 404) or class (2..5 for 2xx..5xx)
 }
 
 func ctxValue[T any](ctx context.Context, key queryOptKey) (T, bool) {
@@ -46,58 +49,13 @@ func SortFromContext(ctx context.Context) (SortOrder, bool) {
 	return v, ok && v.By != ""
 }
 
-func WithSearchFilter(ctx context.Context, q string) context.Context {
-	if q = strings.TrimSpace(q); q == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, optKeySearch, q)
+// WithSkipCount instructs paginated store queries to omit SELECT COUNT(*) when
+// callers only iterate batches (e.g. streaming CSV exports via ForEachPage).
+func WithSkipCount(ctx context.Context) context.Context {
+	return context.WithValue(ctx, optKeySkipCount, true)
 }
 
-func SearchFilterFromContext(ctx context.Context) string {
-	v, _ := ctxValue[string](ctx, optKeySearch)
-	return v
-}
-
-func WithScenarioFilter(ctx context.Context, scenarioID string) context.Context {
-	if scenarioID = strings.TrimSpace(scenarioID); scenarioID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, optKeyScenario, scenarioID)
-}
-
-func ScenarioFilterFromContext(ctx context.Context) string {
-	v, _ := ctxValue[string](ctx, optKeyScenario)
-	return v
-}
-
-func WithExcludeBehaviors(ctx context.Context, exclude bool) context.Context {
-	if !exclude {
-		return ctx
-	}
-	return context.WithValue(ctx, optKeyExcludeBehaviors, true)
-}
-
-func ExcludeBehaviorsFromContext(ctx context.Context) bool {
-	v, _ := ctxValue[bool](ctx, optKeyExcludeBehaviors)
-	return v
-}
-
-type VisitLogFilter struct {
-	Query  string
-	Method string
-	Status int // exact HTTP status (e.g. 200, 404) or class (2..5 for 2xx..5xx)
-}
-
-func WithVisitLogFilter(ctx context.Context, f VisitLogFilter) context.Context {
-	f.Query = strings.TrimSpace(f.Query)
-	f.Method = strings.ToUpper(strings.TrimSpace(f.Method))
-	if f.Query == "" && f.Method == "" && f.Status <= 0 {
-		return ctx
-	}
-	return context.WithValue(ctx, optKeyVisitLogFilter, f)
-}
-
-func VisitLogFilterFromContext(ctx context.Context) VisitLogFilter {
-	v, _ := ctxValue[VisitLogFilter](ctx, optKeyVisitLogFilter)
+func SkipCountFromContext(ctx context.Context) bool {
+	v, _ := ctxValue[bool](ctx, optKeySkipCount)
 	return v
 }

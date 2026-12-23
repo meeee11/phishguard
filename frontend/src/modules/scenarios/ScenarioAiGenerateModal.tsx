@@ -6,8 +6,8 @@ import {
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import {
-  generateScenarioAi, importScenario, type GeneratedScenarioTransfer, type ScenarioAIGeneratedResponse,
-  type ScenarioAiStylePreset,
+  generateScenarioAi, importScenario, type ScenarioAIGeneratedResponse,
+  type ScenarioAiStylePreset, type ScenarioImportRequest,
 } from '@/api/content';
 import {
   Alert, Badge, Button, Field, Input, Modal, ModalClose, Segmented, Select, Switch, Textarea,
@@ -86,7 +86,7 @@ export function ScenarioAiGenerateModal({
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!result) throw new Error('no generated scenario');
-      const payload: GeneratedScenarioTransfer = {
+      const payload: ScenarioImportRequest = {
         ...result.scenario,
         name: draftName.trim() || result.scenario.name,
         description: draftDesc.trim(),
@@ -343,10 +343,10 @@ export function ScenarioAiGenerateModal({
                 <ViewportSegmented value={previewViewport} onChange={setPreviewViewport} />
               </div>
 
-              {(activePage.transitions?.length ?? 0) > 0 && (
+              {activePage.transitions.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="font-medium text-ink-muted">{t('scenarios.aiModal.pageTransitions')}:</span>
-                  {activePage.transitions!.map((tr, i) => (
+                  {activePage.transitions.map((tr, i) => (
                     <span key={i} className="rounded-md border border-border bg-surface-muted/50 px-2 py-0.5 text-ink-secondary">
                       {labelOf(t, TRIGGER_KEY, tr.trigger_type)} → {labelOf(t, ACTION_KEY, tr.action_type)}
                     </span>

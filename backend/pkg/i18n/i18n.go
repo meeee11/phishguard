@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -115,10 +116,35 @@ func ParseLanguage(tag string) (Language, bool) {
 }
 
 func LanguageFromAcceptHeader(header string) Language {
-	for _, part := range strings.Split(header, ",") {
-		if lang, ok := ParseLanguage(part); ok {
-			return lang
+	var bestLang Language
+	bestQ, found := -1.0, false
+	for part := range strings.SplitSeq(header, ",") {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			continue
 		}
+		q := 1.0
+		if tag, params, hasParams := strings.Cut(tok, ";"); hasParams {
+			tok = strings.TrimSpace(tag)
+			for p := range strings.SplitSeq(params, ";") {
+				p = strings.TrimSpace(p)
+				if len(p) >= 2 && (p[0] == 'q' || p[0] == 'Q') && p[1] == '=' {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(p[2:]), 64); err == nil {
+						q = v
+					}
+					break
+				}
+			}
+		}
+		if q <= 0 {
+			continue
+		}
+		if lang, ok := ParseLanguage(tok); ok && (!found || q > bestQ) {
+			bestLang, bestQ, found = lang, q, true
+		}
+	}
+	if found {
+		return bestLang
 	}
 	return defaultLang
 }

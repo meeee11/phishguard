@@ -14,6 +14,7 @@ import (
 
 	"fishtool/internal/attachmentfile"
 	domainflow "fishtool/internal/domain/flow"
+	domainkit "fishtool/internal/domain/kit"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/secret"
 	"fishtool/internal/store"
@@ -32,6 +33,14 @@ func (s *Service) exportCampaignBundle(ctx context.Context, campaignID string) (
 		return "", nil, err
 	}
 	return filename, raw, nil
+}
+
+func (s *Service) importCampaignBundle(ctx context.Context, rawZip []byte, opts BundleImportOptions) (BundleImportResult, error) {
+	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
+	if err != nil {
+		return BundleImportResult{}, err
+	}
+	return s.importCampaignBundleFromZip(ctx, zr, opts)
 }
 
 func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
@@ -309,9 +318,9 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	}
 	mBT, _ := json.Marshal(BundleManifest{Format: BundleFormatID, FormatVersion: BundleFormatVersion, Name: "bad-page-type"})
 	writeBT("manifest.json", mBT)
-	scBT, _ := json.Marshal(bundleScenario{
+	scBT, _ := json.Marshal(domainkit.ScenarioSnapshot{
 		Name: "bad",
-		Pages: []bundleScenarioPage{
+		Pages: []domainkit.ScenarioPageSnapshot{
 			{Path: "/entry", Title: "Entry", PageType: "bogus_type"},
 		},
 	})

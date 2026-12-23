@@ -14,7 +14,9 @@ import (
 	"fishtool/internal/store"
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
+	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
+	"fishtool/pkg/msg"
 )
 
 const maxReportTargets = 100_000
@@ -40,7 +42,9 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 		return campaignreport.Data{}, err
 	}
 	if campaign.TargetCount > maxReportTargets {
-		return campaignreport.Data{}, apperr.NewValidation(fmt.Sprintf(i18n.T(ctx, "campaign.report_too_many"), campaign.TargetCount, maxReportTargets))
+		return campaignreport.Data{}, apperr.NewValidation(i18n.RenderCtx(ctx, msg.M(contract.CampaignReportTooMany, msg.Params{
+			"total": campaign.TargetCount, "limit": maxReportTargets,
+		})))
 	}
 
 	var (

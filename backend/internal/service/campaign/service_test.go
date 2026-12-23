@@ -159,7 +159,9 @@ func TestCampaignLifecyclePrecheckAndResume(t *testing.T) {
 	lookupMXHosts = func(_ context.Context, _ string) ([]string, error) { return []string{"mx.shared.example"}, nil }
 	t.Cleanup(func() { lookupMXHosts = origLookup })
 	var warned bool
-	precheckDirectMX(ctx, "smtp_direct_mx", store.SMTPAccount{FromAddress: "sec@corp.example"}, []string{"corp.example"}, func(key, _, status, _ string, _ bool) {
+	acc := store.SMTPAccount{FromAddress: "sec@corp.example"}
+	mxCache := prefetchDirectMXHosts(ctx, []dmCheck{{key: "smtp_direct_mx", acc: acc}}, []string{"corp.example"})
+	precheckDirectMXCached(ctx, "smtp_direct_mx", acc, []string{"corp.example"}, mxCache, func(key, _, status, _ string, _ bool) {
 		if key == "smtp_direct_mx" && status == "warning" {
 			warned = true
 		}

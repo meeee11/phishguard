@@ -2,6 +2,7 @@ package notification
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -176,7 +177,7 @@ func (s *Service) drainWebhooks() {
 				defer wg.Done()
 				for attempt := 0; attempt < 2 && s.shutdownCtx.Err() == nil; attempt++ {
 					reqCtx, cancel := context.WithTimeout(s.shutdownCtx, webhookTimeout)
-					_, err := SendChannelMessage(reqCtx, s.client, t.Channel, t.URL, t.Secret, in)
+					err := SendChannelMessage(reqCtx, s.client, t.Channel, t.URL, t.Secret, in)
 					cancel()
 					if err == nil || s.shutdownCtx.Err() != nil {
 						return
@@ -224,13 +225,6 @@ func (s *Service) Close() {
 	s.wg.Wait()
 }
 
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
 func (s *Service) Notify(ctx context.Context, in Input) {
 	n, err := s.store.CreateNotification(ctx, store.Notification{
 		Level: in.Level, Type: in.Type, Title: in.Title, Body: in.Body, Link: in.Link, CampaignID: in.CampaignID,
@@ -247,9 +241,9 @@ func (s *Service) Notify(ctx context.Context, in Input) {
 		return
 	}
 	item := Input{
-		firstNonEmpty(n.Level, in.Level), firstNonEmpty(n.Type, in.Type),
-		firstNonEmpty(n.Title, in.Title), firstNonEmpty(n.Body, in.Body),
-		firstNonEmpty(n.Link, in.Link), firstNonEmpty(n.CampaignID, in.CampaignID),
+		cmp.Or(n.Level, in.Level), cmp.Or(n.Type, in.Type),
+		cmp.Or(n.Title, in.Title), cmp.Or(n.Body, in.Body),
+		cmp.Or(n.Link, in.Link), cmp.Or(n.CampaignID, in.CampaignID),
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -406,17 +400,17 @@ func postBotJSON(ctx context.Context, client *http.Client, webhookURL, label str
 	return nil
 }
 
-func SendChannelMessage(ctx context.Context, client *http.Client, channel, webhookURL, secret string, in Input) (bool, error) {
+func SendChannelMessage(ctx context.Context, client *http.Client, channel, webhookURL, secret string, in Input) error {
 	switch channel {
 	case ChannelFeishu:
-		return SendFeishuMessage(ctx, client, webhookURL, secret, formatTextAlert(in))
+		return sendFeishuMessage(ctx, client, webhookURL, secret, formatTextAlert(in))
 	case ChannelWeCom, ChannelDingTalk:
 		targetURL, label := webhookURL, notifText(ctx, "企业微信", "WeCom")
 		if channel == ChannelDingTalk {
 			label = notifText(ctx, "钉钉", "DingTalk")
 			u, err := validateHTTPSWebhookURL(ctx, webhookURL)
 			if err != nil {
-				return false, err
+				return err
 			}
 			if secret = strings.TrimSpace(secret); secret != "" {
 				ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
@@ -432,16 +426,16 @@ func SendChannelMessage(ctx context.Context, client *http.Client, channel, webho
 			ErrMsg  string `json:"errmsg"`
 		}
 		if err := postBotJSON(ctx, client, targetURL, label, map[string]any{"msgtype": "text", "text": map[string]string{"content": formatTextAlert(in)}}, &ack); err != nil {
-			return false, err
+			return err
 		}
 		if ack.ErrCode != 0 {
-			return false, fmt.Errorf(notifText(ctx, "%s拒绝消息: %s", "%s rejected message: %s"), label, ack.ErrMsg)
+			return fmt.Errorf(notifText(ctx, "%s拒绝消息: %s", "%s rejected message: %s"), label, ack.ErrMsg)
 		}
-		return true, nil
+		return nil
 	case ChannelWebhook:
 		now := time.Now().UTC()
 		body := map[string]any{
-			"source": "phishguard", "level": firstNonEmpty(in.Level, LevelInfo), "type": in.Type,
+			"source": "phishguard", "level": cmp.Or(in.Level, LevelInfo), "type": in.Type,
 			"title": in.Title, "body": in.Body, "link": in.Link, "campaign_id": in.CampaignID, "timestamp": now.Format(time.RFC3339),
 		}
 		status, _, err := postWebhookJSON(ctx, client, webhookURL, body, func(req *http.Request, payload []byte) {
@@ -453,18 +447,18 @@ func SendChannelMessage(ctx context.Context, client *http.Client, channel, webho
 			}
 		})
 		if err != nil {
-			return false, err
+			return err
 		}
 		if status < 200 || status >= 300 {
-			return false, fmt.Errorf(notifText(ctx, "Webhook 返回 HTTP %d", "Webhook returned HTTP %d"), status)
+			return fmt.Errorf(notifText(ctx, "Webhook 返回 HTTP %d", "Webhook returned HTTP %d"), status)
 		}
-		return true, nil
+		return nil
 	default:
-		return false, fmt.Errorf(notifText(ctx, "不支持的通知渠道: %s", "unsupported notification channel: %s"), channel)
+		return fmt.Errorf(notifText(ctx, "不支持的通知渠道: %s", "unsupported notification channel: %s"), channel)
 	}
 }
 
-func SendFeishuMessage(ctx context.Context, client *http.Client, webhookURL, secret, text string) (bool, error) {
+func sendFeishuMessage(ctx context.Context, client *http.Client, webhookURL, secret, text string) error {
 	body := map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
 	if secret = strings.TrimSpace(secret); secret != "" {
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
@@ -476,10 +470,10 @@ func SendFeishuMessage(ctx context.Context, client *http.Client, webhookURL, sec
 	}
 	feishuLabel := notifText(ctx, "飞书", "Feishu")
 	if err := postBotJSON(ctx, client, webhookURL, feishuLabel, body, &ack); err != nil {
-		return false, err
+		return err
 	}
 	if ack.Code != 0 {
-		return false, fmt.Errorf(notifText(ctx, "飞书拒绝消息: %s", "Feishu rejected message: %s"), ack.Msg)
+		return fmt.Errorf(notifText(ctx, "飞书拒绝消息: %s", "Feishu rejected message: %s"), ack.Msg)
 	}
-	return true, nil
+	return nil
 }

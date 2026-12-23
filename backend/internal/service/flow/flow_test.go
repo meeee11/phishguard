@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	domainflow "fishtool/internal/domain/flow"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/store"
 )
@@ -96,41 +97,48 @@ func TestBuildFlowJSAndSandboxBridge(t *testing.T) {
 		ID: "p1", PageType: "form",
 		ConfigJSON: `{"tracking":{"mode":"only_selected","exclude_fields":["secret"],"rules":[{"match":"href","value":"/ok","track":true}]}}`,
 	}
-	jsDefault := buildFlowJS(page, 0, "", scriptOptions{})
-	if jsDefault != buildFlowJS(page, 0, "", scriptOptions{FlowPrefix: "flow", EventPrefix: "event"}) {
+	pc := domainflow.ParsePageConfig(page.ConfigJSON)
+	jsDefault := buildFlowJSWithConfig(page, pc, 0, "", scriptOptions{})
+	if jsDefault != buildFlowJSWithConfig(page, pc, 0, "", scriptOptions{FlowPrefix: "flow", EventPrefix: "event"}) {
 		t.Fatal("default and explicit /flow /event prefixes should emit identical JS")
 	}
+	rtFile, rtRaw, _, _ := ExternalRuntimeAsset()
+	rtStr := string(rtRaw)
 	for _, want := range []string{
 		"u.origin !== location.origin", "input_typed", "input_blurred", "window.doSubmit",
-		"{ cancelable: true, bubbles: true }", "setBusy(form, true)", `"m":"only_selected"`,
+		"{ cancelable: true, bubbles: true }", "setBusy(form, true)",
 		"isExcludedField(el)", "keepalive: true", "auxclick", "a.href = buildNavURL(raw)",
-		`"st":true`, `"tp":"t"`,
 	} {
-		if !strings.Contains(jsDefault, want) {
-			t.Errorf("buildFlowJS missing %q", want)
+		if !strings.Contains(rtStr, want) {
+			t.Errorf("external runtime JS missing %q", want)
 		}
 	}
-	if strings.Contains(jsDefault, "window.__pgt") {
-		t.Fatal("buildFlowJS must not emit window.__pgt")
+	if strings.Contains(rtStr, "window.__pgt") || strings.Contains(jsDefault, "window.__pgt") {
+		t.Fatal("flow runtime must not emit window.__pgt")
 	}
-	if idx := strings.Index(jsDefault, "'input_focused'"); idx < 0 || strings.Contains(jsDefault[idx:idx+110], "el.value") {
+	if idx := strings.Index(rtStr, "'input_focused'"); idx < 0 || strings.Contains(rtStr[idx:idx+110], "el.value") {
 		t.Fatal("input_focused must not capture el.value")
 	}
-	custom := buildFlowJS(page, 5, "", scriptOptions{
-		Behaviors:     domaintracking.Behaviors{domaintracking.BehaviorHeartbeat: false, domaintracking.BehaviorFocus: true},
-		FlowPrefix:    "api/step",
-		EventPrefix:   "telemetry",
-		MountPrefix:   "/oa/",
+	for _, want := range []string{`<script src="/assets/` + rtFile + `"></script>`, `window.__pgRun&&window.__pgRun(`, `"m":"only_selected"`, `"st":true`, `"tp":"t"`} {
+		if !strings.Contains(jsDefault, want) {
+			t.Errorf("buildFlowJSWithConfig missing %q in %s", want, jsDefault)
+		}
+	}
+	custom := buildFlowJSWithConfig(page, pc, 5, "", scriptOptions{
+		Behaviors:        domaintracking.Behaviors{domaintracking.BehaviorHeartbeat: false, domaintracking.BehaviorFocus: true},
+		FlowPrefix:       "api/step",
+		EventPrefix:      "telemetry",
+		MountPrefix:      "/oa/",
 		AutoTimerSeconds: 5,
-		CookieSession: true,
-		TokenParam:    "state",
+		CookieSession:    true,
+		TokenParam:       "state",
 	})
 	for _, want := range []string{`"fb":"/api/step/"`, `"eb":"/telemetry/"`, `"mp":"/oa"`, `"ds":5`, `"bm":1`, `"ck":true`, `"tp":"state"`} {
 		if !strings.Contains(custom, want) {
-			t.Errorf("custom buildFlowJS missing %q in %s", want, custom)
+			t.Errorf("custom buildFlowJSWithConfig missing %q in %s", want, custom)
 		}
 	}
-	anon := buildFlowJS(page, 0, "", scriptOptions{Anonymous: true, CookieSession: true})
+	anon := buildFlowJSWithConfig(page, pc, 0, "", scriptOptions{Anonymous: true, CookieSession: true})
 	if strings.Contains(anon, `"st":true`) {
 		t.Error("anonymous cookie page must not set st:true")
 	}

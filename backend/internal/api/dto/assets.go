@@ -190,19 +190,31 @@ func (r FetchLLMModelsRequest) Validate(ctx context.Context) *validator.Validato
 }
 
 type TestLLMRequest struct {
-	ConfigID  string `json:"config_id,omitempty" mcp:"optional;desc=Saved LLM config ID whose stored API key will be reused if api_key is omitted"`
-	Provider  string `json:"provider" mcp:"desc=Provider identifier"`
-	APIFormat string `json:"api_format" mcp:"enum=openai|anthropic;desc=Wire protocol format"`
-	APIBase   string `json:"api_base" mcp:"desc=API base URL"`
+	ConfigID  string `json:"config_id,omitempty" mcp:"optional;desc=Saved LLM config ID whose stored API key and defaults will be reused if omitted"`
+	Provider  string `json:"provider" mcp:"optional;desc=Provider identifier"`
+	APIFormat string `json:"api_format" mcp:"optional;enum=openai|anthropic;desc=Wire protocol format"`
+	APIBase   string `json:"api_base" mcp:"optional;desc=API base URL"`
 	APIKey    string `json:"api_key" mcp:"optional;desc=Optional API key override (omit when using config_id)"`
 	Model     string `json:"model" mcp:"optional;desc=Model name to probe"`
 }
 
 func (r TestLLMRequest) Validate(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
-	validateLLMConn(v, r.Provider, r.APIFormat, r.APIBase)
-	if strings.TrimSpace(r.ConfigID) == "" && strings.ToLower(strings.TrimSpace(r.Provider)) != "ollama" {
-		v.Required("api_key", r.APIKey)
+	if strings.TrimSpace(r.ConfigID) == "" {
+		validateLLMConn(v, r.Provider, r.APIFormat, r.APIBase)
+		if strings.ToLower(strings.TrimSpace(r.Provider)) != "ollama" {
+			v.Required("api_key", r.APIKey)
+		}
+		return v
+	}
+	if strings.TrimSpace(r.Provider) != "" {
+		v.OneOf("provider", r.Provider, "openai", "deepseek", "anthropic", "ollama", "custom")
+	}
+	if strings.TrimSpace(r.APIFormat) != "" {
+		v.OneOf("api_format", r.APIFormat, "openai", "anthropic")
+	}
+	if strings.TrimSpace(r.APIBase) != "" {
+		validateHTTPURL(v, "api_base", r.APIBase)
 	}
 	return v
 }

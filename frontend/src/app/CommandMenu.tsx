@@ -66,7 +66,7 @@ function resultPath(item: SearchResult): string {
     case 'site': return `/sites/${item.id}`;
     case 'scenario': return `/scenarios/${item.id}`;
     case 'listener': return `/beacon?listener=${encodeURIComponent(item.id)}`;
-    case 'victim': return `/beacon?tab=victims${eq}`;
+    case 'victim': return `/beacon${q}`;
     case 'template': return `/templates${q}`;
     case 'code_template': return `/exetools?tab=templates&template=${encodeURIComponent(item.id)}`;
     case 'post_process_profile': return `/exetools?tab=postprocess${eq}`;

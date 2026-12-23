@@ -22,7 +22,7 @@ func openAuditRound2FlowEnv(t *testing.T) (*FlowEngine, *sqlite.Store) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	st := sqlite.New(db)
-	eng := NewFlowEngine(st, nil)
+	eng := NewFlowEngine(st)
 	t.Cleanup(eng.Close)
 	return eng, st
 }
@@ -45,7 +45,9 @@ func TestWriteSubmissionEventPrependsMountPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng.writeSubmissionEvent(ctx, &sess, page, map[string]string{"user": "alice"}, SubmitMeta{MountPrefix: "/portal"}, 1, false, nil)
+	if notify := eng.writeSubmissionEventDeferred(ctx, &sess, page, map[string]string{"user": "alice"}, SubmitMeta{MountPrefix: "/portal"}, 1, false, nil); notify != nil {
+		notify()
+	}
 
 	events, _, err := st.ListCampaignEventsByType(ctx, camp.ID, string(store.EventFormSubmitted), 1, 10)
 	if err != nil || len(events) != 1 {
@@ -96,9 +98,8 @@ func TestExecuteDecisionHTTPProtectsReservedKeysAndSkipsNon2xx(t *testing.T) {
 	}
 }
 
-// P1-21 (2): ActionWebhook fallback page references must work across extract/rewrite/remap/strip.
+// P1-21 (2): ActionWebhook fallback page references must work across extract/rewrite.
 func TestActionWebhookFallbackRefsExtractRewriteRemap(t *testing.T) {
-	// Form A: canonical path without leading slash
 	refsA, err := domainflow.ExtractTransitionTargetRefs(string(domainflow.ActionWebhook), `{"url":"https://hook.test","fallback":"step2"}`)
 	if err != nil || len(refsA) != 1 || refsA[0].Path != "step2" {
 		t.Fatalf("canonical fallback refs = %+v err=%v", refsA, err)
@@ -106,21 +107,6 @@ func TestActionWebhookFallbackRefsExtractRewriteRemap(t *testing.T) {
 	rewA, changedA, err := domainflow.RewriteTransitionPageRefs(string(domainflow.ActionWebhook), `{"url":"https://hook.test","fallback":"step2"}`, "", "step2", "step-two")
 	if err != nil || !changedA || !strings.Contains(rewA, `"step-two"`) {
 		t.Fatalf("rewrite canonical fallback got (%s, %v, %v)", rewA, changedA, err)
-	}
-
-	// Form B: action-type fallback ("navigate") with path + target_page_id
-	rawB := `{"url":"https://hook.test","fallback":"navigate","path":"done","target_page_id":"old-p1"}`
-	refsB, err := domainflow.ExtractTransitionTargetRefs(string(domainflow.ActionWebhook), rawB)
-	if err != nil || len(refsB) != 1 || refsB[0].Action != "navigate" || refsB[0].Path != "done" || refsB[0].TargetPageID != "old-p1" {
-		t.Fatalf("action-type fallback refs = %+v err=%v", refsB, err)
-	}
-	remappedB := domainflow.RemapTransitionPageIDs(string(domainflow.ActionWebhook), rawB, map[string]string{"old-p1": "new-p1"}, nil)
-	if !strings.Contains(remappedB, `"new-p1"`) {
-		t.Fatalf("remap webhook target_page_id failed: %s", remappedB)
-	}
-	strippedB := domainflow.ExportTransitionActionConfig(string(domainflow.ActionWebhook), remappedB, nil)
-	if strings.Contains(strippedB, "target_page_id") {
-		t.Fatalf("strip webhook target_page_id failed: %s", strippedB)
 	}
 }
 

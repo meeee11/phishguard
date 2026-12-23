@@ -13,6 +13,7 @@ import (
 
 	"fishtool/internal/api/shared"
 	"fishtool/internal/attachmentfile"
+	domaincampaign "fishtool/internal/domain/campaign"
 	domainsite "fishtool/internal/domain/site"
 	domainsmtp "fishtool/internal/domain/smtp"
 	"fishtool/internal/domain/template"
@@ -107,11 +108,6 @@ type precheckLoaded struct {
 	pool       store.SmtpPool
 	poolLoaded bool
 	accounts   map[string]store.SMTPAccount
-}
-
-func BuildPrecheck(ctx context.Context, st PrecheckStore, runner SiteStatusChecker, campaignID string) (PrecheckResult, error) {
-	result, _, err := buildPrecheckCore(ctx, st, runner, campaignID)
-	return result, err
 }
 
 type dmCheck struct {
@@ -353,7 +349,7 @@ func buildPrecheckCore(ctx context.Context, st PrecheckStore, runner SiteStatusC
 	case campaign.ScheduledAt.Valid():
 		addK("schedule", "passed", t("precheck.schedule.scheduled"), false)
 	case campaign.BatchSchedule != "":
-		if _, err := store.ParseBatchSchedule(campaign.BatchSchedule); err != nil {
+		if _, err := domaincampaign.ParseBatchSchedule(campaign.BatchSchedule); err != nil {
 			addK("schedule", "failed", t("precheck.schedule.invalid_batch"), true)
 		} else {
 			addK("schedule", "passed", t("precheck.schedule.batch_set"), false)
@@ -570,11 +566,6 @@ func prefetchDirectMXHosts(ctx context.Context, directMX []dmCheck, domains []st
 	}
 	wg.Wait()
 	return out
-}
-
-func precheckDirectMX(ctx context.Context, key string, account store.SMTPAccount, domains []string, add func(string, string, string, string, bool)) {
-	mxCache := prefetchDirectMXHosts(ctx, []dmCheck{{key: key, acc: account}}, domains)
-	precheckDirectMXCached(ctx, key, account, domains, mxCache, add)
 }
 
 func precheckDirectMXCached(ctx context.Context, key string, account store.SMTPAccount, domains []string, mxCache map[string][]string, add func(string, string, string, string, bool)) {

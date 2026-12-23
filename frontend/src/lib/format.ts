@@ -97,6 +97,23 @@ export function formatDurationSeconds(seconds: number | null | undefined, locale
   return d > 0 ? `${d} 天 ${h} 小时` : h > 0 ? `${h} 小时 ${m} 分钟` : m > 0 ? `${m} 分钟` : `${rem} 秒`;
 }
 
+export function formatDwellMs(ms: number | null | undefined, locale: 'zh-CN' | 'en-US' = 'zh-CN'): string {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return '—';
+  if (ms < 1000) return locale === 'en-US' ? '<1s' : '<1 秒';
+  const totalSec = Math.round(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (locale === 'en-US') {
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    if (m > 0) return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    return `${s}s`;
+  }
+  if (h > 0) return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  if (m > 0) return s > 0 ? `${m} 分 ${s} 秒` : `${m} 分`;
+  return `${s} 秒`;
+}
+
 const NUMBER_FORMATTER = new Intl.NumberFormat();
 const RELATIVE_TIME_FORMATTERS: Record<'zh-CN' | 'en-US', Intl.RelativeTimeFormat> = {
   'zh-CN': new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' }),

@@ -35,7 +35,7 @@ export const loadWarRoomPage = withI18n(['campaign'], () => import('@/modules/wa
 const ROUTE_PREFETCH_MAP: Record<string, ModuleLoader> = {
   '/login': loadLoginPage as ModuleLoader, '/dashboard': loadDashboardPage as ModuleLoader,
   '/war-room': loadWarRoomPage as ModuleLoader, '/campaigns': loadCampaignsPage as ModuleLoader,
-  '/targets': loadAudiencePage as ModuleLoader, '/org': loadAudiencePage as ModuleLoader,
+  '/targets': loadAudiencePage as ModuleLoader,
   '/kits': loadKitsPage as ModuleLoader, '/templates': loadTemplatesPage as ModuleLoader,
   '/scenarios': loadScenarioListPage as ModuleLoader, '/attachments': loadAttachmentsPage as ModuleLoader,
   '/sites': loadSitesPage as ModuleLoader, '/smtp': loadSmtpPage as ModuleLoader,

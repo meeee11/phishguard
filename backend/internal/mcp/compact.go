@@ -93,13 +93,9 @@ func (s *Server) compactToolsList(settings Settings, tok domainmcp.Token) []tool
 		if !allowed {
 			continue
 		}
-		ann := map[string]any{"readOnlyHint": t.readOnly, "destructiveHint": !t.readOnly && t.RequiresConfirm}
-		if t.readOnly {
-			ann["idempotentHint"] = true
-		}
 		out = append(out, toolInfo{
 			Name: t.Name, Description: t.Description, InputSchema: t.inputSchema(),
-			Annotations: ann,
+			Annotations: t.cachedAnn,
 		})
 	}
 	return out

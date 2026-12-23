@@ -21,15 +21,14 @@ var (
 
 // Options controls structured payload and inline secret redaction.
 type Options struct {
-	ExactKey          string   // Additional exact key to treat as sensitive (e.g. callback token param)
-	ExactKeys         []string // Additional exact-only keys (e.g. entry-link query params like state/ref/id)
+	ExactKeys         []string // Additional exact-only keys (e.g. callback token param or entry-link params like state/ref/id)
 	ExtraKeys         []string // Operator-configured extra sensitive key names/substrings
 	PathTokenPrefixes []string // Path prefixes whose immediately following segment is a token (e.g. "/sso/", "/c/")
 	Strict            bool     // When true, all secrets use Placeholder ("[REDACTED:len=N]") instead of MaskValue
 }
 
 func isSensitiveOptionKey(key string, opts Options) bool {
-	if IsCallbackSensitiveKey(key, opts.ExactKey, opts.ExtraKeys) {
+	if IsCallbackSensitiveKey(key, opts.ExtraKeys) {
 		return true
 	}
 	if len(opts.ExactKeys) == 0 {

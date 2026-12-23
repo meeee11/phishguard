@@ -204,7 +204,7 @@ doneSSE:
 	if funnel.Opened != 0 || funnel.Clicked != 0 || funnel.Submitted != 0 || funnel.Sent != 0 || funnel.TargetTotal != 1 {
 		t.Fatalf("canary polluted production funnel: %+v", funnel)
 	}
-	if _, visitTotal, err := env.st.ListVisitLogs(ctx, ss.ID, 1, 50); err != nil || visitTotal != 0 {
+	if _, visitTotal, err := env.st.ListVisitLogs(ctx, ss.ID, store.VisitLogFilter{}, 1, 50); err != nil || visitTotal != 0 {
 		t.Fatalf("canary polluted site_visit_logs: total=%d err=%v", visitTotal, err)
 	}
 	if _, cbTotal, err := env.st.ListSiteCallbackCaptures(ctx, ss.ID, "", "", 1, 50); err != nil || cbTotal != 0 {

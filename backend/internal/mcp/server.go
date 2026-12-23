@@ -650,7 +650,7 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 	if len(tok.ID) >= 8 {
 		tokenLabel += "#" + tok.ID[:8]
 	}
-	if !settings.AllowSending && s.requiresSendingForCall(r.Context(), r, tool.Name, args, tokenLabel, settings, tok.ReadOnly) {
+	if !settings.AllowSending && s.requiresSendingForCall(r.Context(), tool.Name, args) {
 		return toolErr("Refused: sending from MCP is disabled by the operator. " +
 			"Ask them to enable \"Allow MCP to send\" in System Settings → MCP. " +
 			"While it is off you can prepare drafts (including draft schedules) and run validate_only probes, but not start, test-send, resend, retry, or re-arm active schedules.")
@@ -768,7 +768,7 @@ func detectDuplicateFoldedKey(v any) (string, bool) {
 	return "", false
 }
 
-func (s *Server) requiresSendingForCall(ctx context.Context, outer *http.Request, tool string, args Args, tokenLabel string, settings Settings, readOnly bool) bool {
+func (s *Server) requiresSendingForCall(ctx context.Context, tool string, args Args) bool {
 	if !requiresSendingEnabled(tool, args) {
 		return false
 	}
@@ -786,36 +786,14 @@ func (s *Server) requiresSendingForCall(ctx context.Context, outer *http.Request
 		}
 	}
 	cid := strings.TrimSpace(args.String("campaign_id"))
-	if cid == "" || validatePathParam("campaign_id", cid) != nil {
+	if cid == "" || validatePathParam("campaign_id", cid) != nil || s.campaignStatus == nil {
 		return true
 	}
-	if s.campaignStatus != nil {
-		st, err := s.campaignStatus(ctx, cid)
-		if err != nil {
-			return true
-		}
-		return !strings.EqualFold(strings.TrimSpace(st), "draft")
-	}
-	if s.dispatch == nil || s.actorResolver == nil {
+	st, err := s.campaignStatus(ctx, cid)
+	if err != nil {
 		return true
 	}
-	probeCtx := shared.WithMCPPolicy(ctx, shared.MCPPolicy{
-		AllowSending: settings.AllowSending,
-	})
-	status, _, raw := s.dispatchInternal(probeCtx, outer, Request{
-		Method: http.MethodGet, Path: "/api/campaigns/" + url.PathEscape(cid),
-		ExpectedRoute: "GET /api/campaigns/{campaign_id}",
-	}, tokenLabel)
-	if status != http.StatusOK {
-		return true
-	}
-	var c struct {
-		Status string `json:"status"`
-	}
-	if json.Unmarshal(raw, &c) != nil {
-		return true
-	}
-	return !strings.EqualFold(strings.TrimSpace(c.Status), "draft")
+	return !strings.EqualFold(strings.TrimSpace(st), "draft")
 }
 
 func requiresSendingEnabled(tool string, args Args) bool {

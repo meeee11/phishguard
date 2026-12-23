@@ -153,8 +153,8 @@
           box = document.querySelector(res.error_selector);
         } catch (_e) {}
       }
-      if (!box && form) box = form.querySelector('[data-flow-error],#flow-error');
-      if (!box) box = document.querySelector('[data-flow-error],#flow-error');
+      if (!box && form) box = form.querySelector('[data-flow-error]');
+      if (!box) box = document.querySelector('[data-flow-error]');
       if (!box && form) {
         box = document.createElement('div');
         box.setAttribute('data-flow-error', '1');
@@ -681,10 +681,10 @@
     if (document.body) {
       document.body.dataset.flowDelay = String(delaySec);
     }
-    var countdownEl = document.querySelector('[data-flow-countdown],#flow-countdown');
+    var countdownEl = document.querySelector('[data-flow-countdown]');
     if (cfg.du && !countdownEl && document.body) {
       countdownEl = document.createElement('div');
-      countdownEl.id = 'flow-countdown';
+      countdownEl.setAttribute('data-flow-countdown', '1');
       countdownEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:48px;z-index:9999';
       countdownEl.textContent = delayMsg;
       document.body.appendChild(countdownEl);

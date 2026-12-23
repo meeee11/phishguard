@@ -634,6 +634,7 @@ export const campaign = {
   "campaign.linkStats.totalClicks": '{count} 次',
   "campaign.records.col.pageLinks": '页内链接',
   "campaign.records.col.downloads": '文件下载',
+  "campaign.records.col.dwell": '停留时长',
   "campaign.records.stepDownloaded": '下',
   "campaign.records.pageLinkShort": '页内链 {count}',
   "campaign.records.downloadShort": '下载 {count}',

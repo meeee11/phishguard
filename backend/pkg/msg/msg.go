@@ -23,16 +23,6 @@ func M(key Key, params Params) Message { return Message{Key: key, Params: params
 func TextOf(text string) Message       { return Message{Text: text} }
 func (k Key) Valid() bool              { return k != "" }
 
-func (m Message) Validate() error {
-	if m.Key.Valid() && m.Text != "" {
-		return fmt.Errorf("msg: Message has both Key %q and Text", m.Key)
-	}
-	if !m.Key.Valid() && m.Text == "" {
-		return fmt.Errorf("msg: Message has neither Key nor Text")
-	}
-	return nil
-}
-
 func (m Message) String() string {
 	if !m.Key.Valid() {
 		return m.Text

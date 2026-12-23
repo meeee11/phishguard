@@ -16,6 +16,7 @@ import (
 	"fishtool/internal/api/shared"
 	"fishtool/internal/logutil"
 	"fishtool/internal/secret"
+	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 )
 
@@ -154,78 +155,8 @@ func APIContextTimeoutFunc(predicate func(*http.Request) bool, exempt ...string)
 
 func Lang(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(i18n.WithLang(r.Context(), detectLang(r))))
+		next.ServeHTTP(w, r.WithContext(i18n.WithLang(r.Context(), i18n.RequestLang(r))))
 	})
-}
-
-func detectLang(r *http.Request) i18n.Language {
-	if rq := r.URL.RawQuery; rq != "" && strings.Contains(rq, "lang=") {
-		switch strings.ToLower(r.URL.Query().Get("lang")) {
-		case "zh", "zh-cn", "zh-hans":
-			return i18n.ZH
-		case "en", "en-us":
-			return i18n.EN
-		}
-	}
-	var bestLang i18n.Language
-	bestQ, found := -1.0, false
-	forEachHeaderToken(r.Header.Get("Accept-Language"), func(tag string, q float64) bool {
-		if q <= 0 {
-			return true
-		}
-		var lang i18n.Language
-		switch {
-		case hasASCIIPrefixFold(tag, "zh"):
-			lang = i18n.ZH
-		case hasASCIIPrefixFold(tag, "en"):
-			lang = i18n.EN
-		default:
-			return true
-		}
-		if !found || q > bestQ {
-			bestLang, bestQ, found = lang, q, true
-		}
-		return true
-	})
-	if found {
-		return bestLang
-	}
-	return i18n.ZH
-}
-
-func forEachHeaderToken(header string, fn func(token string, q float64) bool) {
-	for rest := header; rest != ""; {
-		var seg string
-		seg, rest = nextSeg(rest, ',')
-		tok := trimSpaceASCII(seg)
-		if tok == "" {
-			continue
-		}
-		q := 1.0
-		if semi := strings.IndexByte(tok, ';'); semi >= 0 {
-			for params := tok[semi+1:]; params != ""; {
-				var p string
-				p, params = nextSeg(params, ';')
-				if p = trimSpaceASCII(p); len(p) >= 2 && (p[0] == 'q' || p[0] == 'Q') && p[1] == '=' {
-					if v, err := strconv.ParseFloat(trimSpaceASCII(p[2:]), 64); err == nil {
-						q = v
-					}
-					break
-				}
-			}
-			tok = trimSpaceASCII(tok[:semi])
-		}
-		if !fn(tok, q) {
-			return
-		}
-	}
-}
-
-func nextSeg(s string, sep byte) (string, string) {
-	if i := strings.IndexByte(s, sep); i >= 0 {
-		return s[:i], s[i+1:]
-	}
-	return s, ""
 }
 
 func trimSpaceASCII(s string) string {
@@ -386,7 +317,7 @@ func (g *gzipFlushResponseWriter) Flush() {
 func Compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead || r.Header.Get("Upgrade") != "" || r.Header.Get("Range") != "" ||
-			!acceptsGzip(r.Header.Get("Accept-Encoding")) || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			!util.RequestAcceptsGzip(r) || strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -401,18 +332,6 @@ func Compress(next http.Handler) http.Handler {
 		next.ServeHTTP(ww, r)
 		aborted = false
 	})
-}
-
-func acceptsGzip(header string) bool {
-	ok := false
-	forEachHeaderToken(header, func(enc string, q float64) bool {
-		if strings.EqualFold(enc, "gzip") {
-			ok = q > 0
-			return false
-		}
-		return true
-	})
-	return ok
 }
 
 func isCompressibleContentType(ct string) bool {

@@ -52,7 +52,6 @@ const (
 type RunnerStore interface {
 	store.TxRunner
 	GetSiteService(ctx context.Context, id string) (store.SiteService, error)
-	SiteTrackBehaviors(ctx context.Context, id string) (string, error)
 	UpdateSiteService(ctx context.Context, ss store.SiteService) (store.SiteService, error)
 	SetSiteServiceStatus(ctx context.Context, id, status string) error
 	ResetRunningSiteStatuses(ctx context.Context) (int, error)
@@ -85,9 +84,9 @@ type previewAccess struct {
 	expiresAt time.Time
 }
 type siteMetaEntry struct {
-	scenarioID, trackBehaviors string
-	hasTrackBehaviors, hasMeta bool
-	expires                    time.Time
+	scenarioID string
+	hasMeta    bool
+	expires    time.Time
 }
 type vhostEntry struct {
 	siteID, scheme string
@@ -132,7 +131,7 @@ type Runner struct {
 	siteMeta                                  rwCache[string, siteMetaEntry]
 	assetCache                                assetBlobCache
 	renderCache                               rwCache[renderedRespKey, *renderedRespEntry]
-	behaviorsCache                            rwCache[[2]string, resolvedBehaviorsEntry]
+	behaviorsCache                            rwCache[string, resolvedBehaviorsEntry]
 	vhostRegistry                             map[string]vhostEntry
 	vhostSnap                                 atomic.Pointer[map[string]vhostEntry]
 	vhostSites                                map[string][]string
@@ -424,7 +423,7 @@ func (sr *Runner) ReloadSiteConfig(id string) error {
 
 func (sr *Runner) buildSiteHandler(id string, ss store.SiteService) http.Handler {
 	cfg := compileSiteConfig(ss.Config)
-	sr.seedSiteMeta(ss, cfg)
+	sr.seedSiteMeta(ss)
 	inner := sr.wrapPolicyAndHeaders(id, cfg, sr.buildMuxWithConfig(id, ss, cfg))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if fn := sr.tunnelActiveFn; fn != nil && fn(id) {
@@ -441,7 +440,7 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 			cfg.openSlash, cfg.clickSlash, cfg.qrSlash, cfg.eventSlash, cfg.assetsSlash, cfg.flowSlash, cfg.prefixes.HideHealthz
 	}
 	sc := sr.siteCtx(id, cfg)
-	sc.scenarioID, sc.trackBehaviors, sc.hasMeta = ss.ScenarioID, ss.TrackBehaviors, true
+	sc.scenarioID, sc.hasMeta = ss.ScenarioID, true
 	mux := http.NewServeMux()
 	sr.mu.RLock()
 	hasAssetsDir := sr.assetsDir != ""
@@ -462,12 +461,12 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 			hdr.Set("Cache-Control", "public, max-age=31536000, immutable")
 			hdr.Set("ETag", rtETag)
 			hdr.Set("Vary", "Accept-Encoding")
-			if strings.Contains(r.Header.Get("If-None-Match"), rtETag) {
+			if util.ETagMatches(r.Header.Get("If-None-Match"), rtETag) {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
 			body := rtRaw
-			if len(rtGz) > 0 && acceptsGzip(r) {
+			if len(rtGz) > 0 && util.RequestAcceptsGzip(r) {
 				hdr.Set("Content-Encoding", "gzip")
 				body = rtGz
 			}
@@ -1368,7 +1367,7 @@ type Conflict struct {
 	IsAdmin bool
 }
 type ConflictStore interface {
-	ListSiteServices(ctx context.Context, search string, page, pageSize int) ([]store.SiteService, int, error)
+	ListSiteServices(ctx context.Context, search, scenarioID string, page, pageSize int) ([]store.SiteService, int, error)
 }
 type ConflictChecker struct {
 	store      ConflictStore
@@ -1395,7 +1394,7 @@ func (c *ConflictChecker) CheckConflicts(ctx context.Context, candidate store.Si
 			}
 		}
 	}
-	list, _, err := c.store.ListSiteServices(ctx, "", 0, 0)
+	list, _, err := c.store.ListSiteServices(ctx, "", "", 0, 0)
 	if err != nil {
 		return nil, err
 	}

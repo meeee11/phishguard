@@ -41,7 +41,7 @@ vi.mock('@xyflow/react', () => ({
 }));
 
 vi.mock('@/api/content', () => ({
-  getScenario: vi.fn(), updateScenario: vi.fn(), validateScenario: vi.fn(), previewScenario: vi.fn(),
+  getScenario: vi.fn(), updateScenario: vi.fn(), validateScenario: vi.fn(),
   publishScenario: vi.fn(), updateScenarioLayout: vi.fn(), renderScenarioSandbox: vi.fn(), exportScenario: vi.fn(),
   createScenarioPage: vi.fn(), deleteScenarioPage: vi.fn(), reorderScenarioPages: vi.fn(),
   createScenarioTransition: vi.fn(), updateScenarioTransition: vi.fn(), deleteScenarioTransition: vi.fn(),

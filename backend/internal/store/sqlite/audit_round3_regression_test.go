@@ -193,7 +193,7 @@ func TestInvalidTokenSuspectedExcludedFromAnalytics(t *testing.T) {
 	if len(branches) != 0 {
 		t.Fatalf("GetBranchDistribution counted invalid_token_suspected events: %+v", branches)
 	}
-	sites, _, err := st.ListSiteServices(ctx, "", 1, 20)
+	sites, _, err := st.ListSiteServices(ctx, "", "", 1, 20)
 	mustOK(t, err)
 	if len(sites) != 1 || sites[0].Submissions != 0 {
 		t.Fatalf("ListSiteServices counted invalid_token_suspected submissions: %+v", sites)

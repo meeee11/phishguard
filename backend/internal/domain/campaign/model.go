@@ -67,9 +67,7 @@ type Campaign struct {
 	SendPerEmailIntervalSeconds    int               `json:"send_per_email_interval_seconds"`
 	SendPerEmailIntervalMaxSeconds int               `json:"send_per_email_interval_max_seconds"`
 	BatchSchedule                  string            `json:"batch_schedule"`
-	StartsAt                       doctime.Instant   `json:"starts_at"`
 	ScheduledAt                    doctime.Instant   `json:"scheduled_at"`
-	EndsAt                         doctime.Instant   `json:"ends_at"`
 	ScheduleVersion                int               `json:"schedule_version"`
 	CreatedAt                      doctime.Instant   `json:"created_at"`
 	UpdatedAt                      doctime.Instant   `json:"updated_at"`

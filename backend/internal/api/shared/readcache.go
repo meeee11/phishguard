@@ -11,12 +11,12 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"fishtool/internal/api/response"
+	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
 )
 
@@ -239,27 +239,6 @@ func encodeJSONNoEscape(v any) ([]byte, error) {
 	return out, nil
 }
 
-func ifNoneMatchHit(header, etag string) bool {
-	if header == "" || etag == "" {
-		return false
-	}
-	for part := range strings.SplitSeq(header, ",") {
-		tag := strings.TrimSpace(part)
-		tag = strings.TrimPrefix(tag, "W/")
-		if tag == etag || tag == "*" {
-			return true
-		}
-	}
-	return false
-}
-
-func acceptsGzip(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	return strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
-}
-
 func (c *ReadCache) ServeJSON(w http.ResponseWriter, r *http.Request, key, scope, encErr string, build func(context.Context) (any, error)) {
 	entry, err := c.getOrComputeEntry(key, scope, func() ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
@@ -282,12 +261,12 @@ func (c *ReadCache) ServeJSON(w http.ResponseWriter, r *http.Request, key, scope
 	if entry.etag != "" {
 		hdr.Set("ETag", entry.etag)
 		hdr.Set("Cache-Control", "private, no-cache")
-		if ifNoneMatchHit(r.Header.Get("If-None-Match"), entry.etag) {
+		if util.ETagMatches(r.Header.Get("If-None-Match"), entry.etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
 	}
-	if len(entry.gzipData) > 0 && acceptsGzip(r) {
+	if len(entry.gzipData) > 0 && util.RequestAcceptsGzip(r) {
 		hdr.Set("Content-Type", "application/json; charset=utf-8")
 		hdr.Set("Content-Encoding", "gzip")
 		hdr.Add("Vary", "Accept-Encoding")

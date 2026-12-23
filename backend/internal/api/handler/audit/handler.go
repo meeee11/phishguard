@@ -12,7 +12,6 @@ import (
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
@@ -20,19 +19,13 @@ import (
 	"fishtool/pkg/msg"
 )
 
-type SiteRunner interface {
-	Start(id string) error
-	NormalizePersistedStatuses(ctx context.Context) (int, error)
-}
-
 type Handler struct {
-	store      store.Store
-	siteRunner SiteRunner
-	audit      shared.AuditFn
+	store store.Store
+	audit shared.AuditFn
 }
 
-func New(st store.Store, sr SiteRunner) *Handler { return &Handler{store: st, siteRunner: sr} }
-func (h *Handler) SetAudit(a shared.AuditFn)     { h.audit = a }
+func New(st store.Store) *Handler            { return &Handler{store: st} }
+func (h *Handler) SetAudit(a shared.AuditFn) { h.audit = a }
 
 func filterFrom(r *http.Request) store.AuditLogFilter {
 	q := r.URL.Query()
@@ -122,31 +115,4 @@ func (h *Handler) CheckPort(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, dto.CheckPortResponse{
 		Available: true, Message: i18n.RenderCtx(r.Context(), msg.M("audit.port_available", msg.Params{"addr": bindAddr, "port": req.Port})),
 	})
-}
-
-func (h *Handler) RestartRunningSites(ctx context.Context) {
-	list, _, err := h.store.ListSiteServices(ctx, "", 0, 0)
-	if err != nil {
-		return
-	}
-	var toRestart []store.SiteService
-	for _, ss := range list {
-		if ss.Status == string(store.StatusRunning) {
-			toRestart = append(toRestart, ss)
-		}
-	}
-	if len(toRestart) == 0 {
-		return
-	}
-	if n, nerr := h.siteRunner.NormalizePersistedStatuses(ctx); nerr != nil {
-		logutil.Warnf("site status normalization: %v", nerr)
-	} else if n > 0 {
-		logutil.Infof("site status normalization: %d site(s) queued for restart", n)
-	}
-	for _, ss := range toRestart {
-		if err := h.siteRunner.Start(ss.ID); err != nil {
-			logutil.Errorf("restore site %s (%s) failed, marking stopped: %v", ss.ID, ss.Name, err)
-			_ = h.store.SetSiteServiceStatus(ctx, ss.ID, "stopped")
-		}
-	}
 }

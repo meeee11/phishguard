@@ -87,8 +87,8 @@ func runRotateMasterKey(args []string) int {
 
 	rotated := 0
 	for _, sc := range shared.SecretColumns() {
-		n, err := rotateRowsTx(tx, fmt.Sprintf("SELECT id, %s FROM %s WHERE %s <> ''", sc.Column, sc.Table, sc.Column), nil,
-			fmt.Sprintf("UPDATE %s SET %s = ? WHERE id = ?", sc.Table, sc.Column), oldSvc, newSvc, sc.Label, sc.Table, false)
+		n, err := rotateRowsTx(tx, fmt.Sprintf("SELECT id, %s FROM %s WHERE %s <> ''", sc.Column, sc.Table, sc.Column),
+			fmt.Sprintf("UPDATE %s SET %s = ? WHERE id = ?", sc.Table, sc.Column), oldSvc, newSvc, sc.Label, sc.Table)
 		if err != nil {
 			return failUnchanged("轮换 %s.%s 失败: %v", sc.Table, sc.Column, err)
 		}
@@ -133,10 +133,10 @@ func sealAndVerify(newSvc *shared.SecretService, plain, label, ctxName string) (
 	return reEnc, nil
 }
 
-func rotateRowsTx(tx *sql.Tx, selectSQL string, args []any, updateSQL string, oldSvc, newSvc *shared.SecretService, label, scope string, trimVal bool) (int, error) {
+func rotateRowsTx(tx *sql.Tx, selectSQL, updateSQL string, oldSvc, newSvc *shared.SecretService, label, scope string) (int, error) {
 	var updates [][2]string
 	err := func() error {
-		rows, err := tx.Query(selectSQL, args...)
+		rows, err := tx.Query(selectSQL)
 		if err != nil {
 			return fmt.Errorf("read rows: %w", err)
 		}
@@ -145,11 +145,6 @@ func rotateRowsTx(tx *sql.Tx, selectSQL string, args []any, updateSQL string, ol
 			var id, enc string
 			if err := rows.Scan(&id, &enc); err != nil {
 				return fmt.Errorf("scan row: %w", err)
-			}
-			if trimVal {
-				if enc = strings.TrimSpace(enc); enc == "" {
-					continue
-				}
 			}
 			ctxName := fmt.Sprintf("%s id=%s", scope, id)
 			plain, err := oldSvc.Decrypt(enc, label)

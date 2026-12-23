@@ -115,7 +115,6 @@ function lookupTemplate(dict: PartialDict, key: string): string | undefined {
 }
 
 function syncDocumentMeta(locale: Locale, dict: PartialDict) {
-  if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
   const appName = dict['app.name'];
   const appSub = dict['app.subtitle'];

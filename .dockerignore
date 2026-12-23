@@ -54,7 +54,6 @@ frontend/.vite/
 frontend/.vite-dev.*.log
 frontend/dist/
 backend/internal/frontend/frontend_dist/
-backend/e2e_pp_steps.py
 docs/
 CHANGELOG.md
 

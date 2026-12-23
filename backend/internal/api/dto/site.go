@@ -8,24 +8,22 @@ import (
 	"strings"
 
 	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/store"
 	"fishtool/pkg/msg"
 	"fishtool/pkg/validator"
 )
 
 type CreateSiteServiceRequest struct {
-	Name           string             `json:"name" mcp:"desc=Site service display name"`
-	BindAddr       string             `json:"bind_addr" mcp:"optional;desc=Listen IP address in port mode (recommend 0.0.0.0 for LAN/external reachability or 127.0.0.1 for local-only)"`
-	Port           int                `json:"port" mcp:"optional;desc=Listen port 1-65535 (required in port mode; ignored in domain mode)"`
-	ServingMode    string             `json:"serving_mode" mcp:"optional;enum=port|domain;desc=Serving mode (default port)"`
-	Scheme         string             `json:"scheme" mcp:"optional;enum=http|https;desc=URL scheme (default https in domain mode, http in port mode)"`
-	Hostnames      []string           `json:"hostnames" mcp:"optional;desc=Lowercase FQDNs served by this site (required in domain mode)"`
-	PublicURL      string             `json:"public_url" mcp:"optional;desc=Recipient-reachable base URL substituted into {{.TrackingBaseURL}} (e.g. http://10.0.1.10:18088 or https://sso.example.com; required when bind_addr=0.0.0.0)"`
-	ScenarioID     string             `json:"scenario_id" mcp:"optional;desc=Scenario ID bound to this site"`
-	TrackBehaviors JSONText           `json:"track_behaviors,omitempty" mcp:"optional;desc=Legacy site-wide default behavior override (prefer per-page track_behaviors in scenarios); JSON array subset of: focus, blur, input, heartbeat, page_leave, link_click, download, button_click"`
-	Config         *domainsite.Config `json:"config,omitempty" mcp:"optional;desc=Advanced site configuration (custom route prefixes, response headers, fallback, access policy, extra mounts, ingress)"`
-	CFTunnelToken  string             `json:"cf_tunnel_token,omitempty" mcp:"optional;desc=Optional Cloudflare Named Tunnel Connector Token (sealed with AES-256-GCM at rest, never returned)"`
+	Name          string             `json:"name" mcp:"desc=Site service display name"`
+	BindAddr      string             `json:"bind_addr" mcp:"optional;desc=Listen IP address in port mode (recommend 0.0.0.0 for LAN/external reachability or 127.0.0.1 for local-only)"`
+	Port          int                `json:"port" mcp:"optional;desc=Listen port 1-65535 (required in port mode; ignored in domain mode)"`
+	ServingMode   string             `json:"serving_mode" mcp:"optional;enum=port|domain;desc=Serving mode (default port)"`
+	Scheme        string             `json:"scheme" mcp:"optional;enum=http|https;desc=URL scheme (default https in domain mode, http in port mode)"`
+	Hostnames     []string           `json:"hostnames" mcp:"optional;desc=Lowercase FQDNs served by this site (required in domain mode)"`
+	PublicURL     string             `json:"public_url" mcp:"optional;desc=Recipient-reachable base URL substituted into {{.TrackingBaseURL}} (e.g. http://10.0.1.10:18088 or https://sso.example.com; required when bind_addr=0.0.0.0)"`
+	ScenarioID    string             `json:"scenario_id" mcp:"optional;desc=Scenario ID bound to this site"`
+	Config        *domainsite.Config `json:"config,omitempty" mcp:"optional;desc=Advanced site configuration (custom route prefixes, response headers, fallback, access policy, extra mounts, ingress)"`
+	CFTunnelToken string             `json:"cf_tunnel_token,omitempty" mcp:"optional;desc=Optional Cloudflare Named Tunnel Connector Token (sealed with AES-256-GCM at rest, never returned)"`
 }
 
 func (r CreateSiteServiceRequest) Validate(ctx context.Context) *validator.Validator {
@@ -36,7 +34,7 @@ func (r CreateSiteServiceRequest) Validate(ctx context.Context) *validator.Valid
 	if r.ServingMode == "" || r.ServingMode == string(domainsite.ServingModePort) {
 		v.Range("port", r.Port, 1, 65535)
 	}
-	ValidateDetailFieldsFor(v, r.BindAddr, r.PublicURL, string(r.TrackBehaviors))
+	ValidateDetailFieldsFor(v, r.BindAddr, r.PublicURL)
 	if r.Config != nil {
 		ValidateConfigFor(v, *r.Config)
 	}
@@ -53,8 +51,7 @@ func (r CreateSiteServiceRequest) SiteService() store.SiteService {
 	}
 	return store.SiteService{
 		Name: r.Name, BindAddr: r.BindAddr, Port: r.Port, ServingMode: mode, Scheme: scheme,
-		Hostnames: hostnames, PublicURL: r.PublicURL, ScenarioID: r.ScenarioID,
-		TrackBehaviors: string(r.TrackBehaviors), Config: cfg,
+		Hostnames: hostnames, PublicURL: r.PublicURL, ScenarioID: r.ScenarioID, Config: cfg,
 	}
 }
 
@@ -67,7 +64,6 @@ type UpdateSiteServiceRequest struct {
 	Hostnames          *[]string          `json:"hostnames"`
 	PublicURL          *string            `json:"public_url"`
 	ScenarioID         *string            `json:"scenario_id"`
-	TrackBehaviors     *JSONText          `json:"track_behaviors" mcp:"desc=JSON array string (or native JSON array) subset of: focus, blur, input, heartbeat, page_leave, link_click, download, button_click"`
 	Config             *domainsite.Config `json:"config,omitempty" mcp:"desc=Full replacement of advanced site configuration (omit to keep unchanged)"`
 	CFTunnelToken      *string            `json:"cf_tunnel_token,omitempty" mcp:"optional;desc=Optional Cloudflare Named Tunnel Connector Token to set or replace (omit or leave empty to keep existing)"`
 	ClearCFTunnelToken bool               `json:"clear_cf_tunnel_token,omitempty" mcp:"optional;desc=Set true to remove the stored Cloudflare Named Tunnel Connector Token"`
@@ -82,7 +78,6 @@ func (r UpdateSiteServiceRequest) ApplyTo(ss *store.SiteService) (mode, scheme s
 	setPtr(&ss.Hostnames, r.Hostnames)
 	setPtr(&ss.PublicURL, r.PublicURL)
 	setPtr(&ss.ScenarioID, r.ScenarioID)
-	setJSONText(&ss.TrackBehaviors, r.TrackBehaviors)
 	if r.Config != nil {
 		cfg := *r.Config
 		cfg.Normalize()
@@ -167,17 +162,9 @@ func ValidateConfigFor(v *validator.Validator, cfg domainsite.Config) {
 	}
 }
 
-func ValidateDetailFieldsFor(v *validator.Validator, bindAddr, publicURL, trackBehaviors string) {
+func ValidateDetailFieldsFor(v *validator.Validator, bindAddr, publicURL string) {
 	validateBindAddr(v, bindAddr)
 	validateHTTPURL(v, "public_url", publicURL)
-	if _, err := domaintracking.ParseTrackBehaviors(trackBehaviors); err != nil {
-		var unknown *domaintracking.UnknownBehaviorError
-		if errors.As(err, &unknown) {
-			v.CustomKey("track_behaviors", "validator.track_behavior_unknown", msg.Params{"behavior": unknown.Behavior})
-			return
-		}
-		v.CustomKey("track_behaviors", "validator.json_array", nil)
-	}
 }
 
 func validateBindAddr(v *validator.Validator, value string) {

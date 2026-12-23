@@ -79,7 +79,7 @@ func TestGenerateScenarioAINormalizeAndImport(t *testing.T) {
 	}
 
 	var out struct {
-		Scenario     transferScenario               `json:"scenario"`
+		Scenario     dto.ScenarioImportRequest      `json:"scenario"`
 		Validation   dto.ScenarioValidationResponse `json:"validation"`
 		AverageScore int                            `json:"average_score"`
 		Repairs      []string                       `json:"repairs"`

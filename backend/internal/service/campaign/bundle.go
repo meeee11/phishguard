@@ -15,26 +15,22 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"fishtool/internal/attachmentfile"
 	"fishtool/internal/doctime"
-	domainflow "fishtool/internal/domain/flow"
+	domainkit "fishtool/internal/domain/kit"
 	domainsite "fishtool/internal/domain/site"
 	domaintemplate "fishtool/internal/domain/template"
-	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/secret"
 	campaignreport "fishtool/internal/service/campaign/report"
+	flowsvc "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/internal/version"
 	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
-	"fishtool/pkg/safeweb"
 )
 
 const (
@@ -51,22 +47,15 @@ const (
 
 type BundleRepository interface {
 	store.TxRunner
+	flowsvc.ScenarioTransferStore
 	GetCampaign(ctx context.Context, id string) (store.Campaign, error)
 	CreateCampaign(ctx context.Context, c store.Campaign) (store.Campaign, error)
 	GetEmailTemplate(ctx context.Context, id string) (store.EmailTemplate, error)
 	CreateEmailTemplate(ctx context.Context, t store.EmailTemplate) (store.EmailTemplate, error)
 	GetAttachment(ctx context.Context, id string) (store.Attachment, error)
 	CreateAttachment(ctx context.Context, a store.Attachment) (store.Attachment, error)
-	GetScenario(ctx context.Context, id string) (store.Scenario, error)
-	CreateScenario(ctx context.Context, s store.Scenario) (store.Scenario, error)
-	UpdateScenario(ctx context.Context, s store.Scenario) (store.Scenario, error)
-	SaveScenarioPublishedSnapshot(ctx context.Context, scenarioID string, snap domainflow.ScenarioPublishedSnapshot) error
-	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
-	CreateScenarioPage(ctx context.Context, p store.ScenarioPage) (store.ScenarioPage, error)
-	ListAllScenarioTransitions(ctx context.Context, scenarioID string) ([]store.ScenarioTransition, error)
-	CreateScenarioTransition(ctx context.Context, t store.ScenarioTransition) (store.ScenarioTransition, error)
 	GetSiteService(ctx context.Context, id string) (store.SiteService, error)
-	ListSiteServices(ctx context.Context, search string, page, pageSize int) ([]store.SiteService, int, error)
+	ListSiteServices(ctx context.Context, search, scenarioID string, page, pageSize int) ([]store.SiteService, int, error)
 	CreateSiteService(ctx context.Context, ss store.SiteService) (store.SiteService, error)
 	ListSiteAssets(ctx context.Context, siteID string) ([]store.SiteAsset, error)
 	UpsertSiteAsset(ctx context.Context, a store.SiteAsset) (store.SiteAsset, string, error)
@@ -117,52 +106,8 @@ type bundleAttachmentEntry struct {
 	FilePath    string `json:"file_path,omitempty"`
 }
 
-type bundleScenarioTransition struct {
-	TriggerType    string `json:"trigger_type"`
-	TriggerConfig  string `json:"trigger_config,omitempty"`
-	ConditionsJSON string `json:"conditions_json,omitempty"`
-	Priority       int    `json:"priority"`
-	ActionType     string `json:"action_type"`
-	ActionConfig   string `json:"action_config,omitempty"`
-}
-
-type bundleScenarioPage struct {
-	OldID          string                     `json:"old_id,omitempty"`
-	Path           string                     `json:"path"`
-	Title          string                     `json:"title"`
-	PageType       string                     `json:"page_type"`
-	HTMLContent    string                     `json:"html_content"`
-	ConfigJSON     string                     `json:"config_json,omitempty"`
-	TrackBehaviors string                     `json:"track_behaviors,omitempty"`
-	RequireToken   *int                       `json:"require_token,omitempty"`
-	SortOrder      int                        `json:"sort_order"`
-	Transitions    []bundleScenarioTransition `json:"transitions,omitempty"`
-}
-
-func (p bundleScenarioPage) effectiveRequireToken() int {
-	if p.RequireToken == nil {
-		return 1
-	}
-	return *p.RequireToken
-}
-
-type bundleScenario struct {
-	Name           string                              `json:"name"`
-	Description    string                              `json:"description,omitempty"`
-	LayoutHTML     string                              `json:"layout_html,omitempty"`
-	ThemeCSS       string                              `json:"theme_css,omitempty"`
-	EntryPagePath  string                              `json:"entry_page_path,omitempty"`
-	AccessPolicy   string                              `json:"access_policy,omitempty"`
-	CompletionPath string                              `json:"completion_path,omitempty"`
-	ReentryPolicy  domainflow.ReentryPolicy            `json:"reentry_policy,omitempty"`
-	DecisionHosts  []string                            `json:"decision_hosts,omitempty"`
-	CanvasLayout   map[string]domainflow.CanvasNodePos `json:"canvas_layout,omitempty"`
-	Pages          []bundleScenarioPage                `json:"pages"`
-}
-
 type bundleSiteBlueprint struct {
 	Name             string            `json:"name"`
-	TrackBehaviors   string            `json:"track_behaviors,omitempty"`
 	FaviconAssetName string            `json:"favicon_asset_name,omitempty"`
 	Config           domainsite.Config `json:"config,omitempty,omitzero"`
 }
@@ -184,7 +129,6 @@ type BundleImportOptions struct {
 type BundleImportedItem struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	Kind string `json:"kind,omitempty"`
 }
 
 type BundleImportResult struct {
@@ -342,61 +286,14 @@ func (s *Service) ExportCampaignBundleFile(ctx context.Context, campaignID strin
 		if err == nil {
 			// Bound scenario
 			if strings.TrimSpace(ss.ScenarioID) != "" {
-				if sc, serr := s.bundleRepo.GetScenario(ctx, ss.ScenarioID); serr == nil {
-					pages, _, perr := s.bundleRepo.ListScenarioPages(ctx, sc.ID)
-					if perr != nil {
-						return abort(apperr.NewInternal("load scenario pages for bundle", perr))
-					}
-					transitions, terr := s.bundleRepo.ListAllScenarioTransitions(ctx, sc.ID)
-					if terr != nil {
-						return abort(apperr.NewInternal("load scenario transitions for bundle", terr))
-					}
-					transByPage := make(map[string][]bundleScenarioTransition, len(pages))
-					for _, tr := range transitions {
-						transByPage[tr.FromPageID] = append(transByPage[tr.FromPageID], bundleScenarioTransition{
-							TriggerType: tr.TriggerType, TriggerConfig: tr.TriggerConfig,
-							ConditionsJSON: tr.ConditionsJSON, Priority: tr.Priority,
-							ActionType: tr.ActionType, ActionConfig: tr.ActionConfig,
-						})
-					}
-					idToPath := make(map[string]string, len(pages))
-					var entryPath string
-					bPages := make([]bundleScenarioPage, 0, len(pages))
-					for _, p := range pages {
-						cp := domainflow.CanonicalPagePath(p.Path)
-						idToPath[p.ID] = cp
-						if p.ID == sc.EntryPageID {
-							entryPath = cp
-						}
-						reqTok := p.RequireToken
-						bPages = append(bPages, bundleScenarioPage{
-							OldID: p.ID, Path: cp, Title: p.Title, PageType: p.PageType,
-							HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON,
-							TrackBehaviors: p.TrackBehaviors, RequireToken: &reqTok,
-							SortOrder: p.SortOrder, Transitions: transByPage[p.ID],
-						})
-					}
-					var layoutByPath map[string]domainflow.CanvasNodePos
-					if len(sc.Config.CanvasLayout) > 0 {
-						layoutByPath = make(map[string]domainflow.CanvasNodePos, len(sc.Config.CanvasLayout))
-						for pid, pos := range sc.Config.CanvasLayout {
-							if cp, ok := idToPath[pid]; ok {
-								layoutByPath[cp] = pos
-							}
-						}
-					}
-					bsc := bundleScenario{
-						Name: sc.Name, Description: sc.Description,
-						LayoutHTML: sc.LayoutHTML, ThemeCSS: sc.ThemeCSS,
-						EntryPagePath: entryPath, AccessPolicy: sc.AccessPolicy,
-						CompletionPath: sc.CompletionPath, ReentryPolicy: sc.Config.ReentryPolicy,
-						DecisionHosts: append([]string(nil), sc.Config.DecisionHosts...),
-						CanvasLayout:  layoutByPath, Pages: bPages,
-					}
-					if err := writeJSON("scenario.json", bsc); err != nil {
+				snap, _, serr := flowsvc.CaptureScenarioSnapshot(ctx, s.bundleRepo, ss.ScenarioID)
+				if serr == nil {
+					if err := writeJSON("scenario.json", snap); err != nil {
 						return abort(apperr.NewInternal("write bundle scenario", err))
 					}
 					includes.Scenario = true
+				} else if !errors.Is(serr, store.ErrNotFound) {
+					return abort(apperr.NewInternal("load scenario for bundle", serr))
 				}
 			}
 
@@ -451,8 +348,7 @@ func (s *Service) ExportCampaignBundleFile(ctx context.Context, campaignID strin
 			}
 
 			bp := bundleSiteBlueprint{
-				Name: ss.Name, TrackBehaviors: ss.TrackBehaviors,
-				FaviconAssetName: faviconName, Config: sanitizedCfg,
+				Name: ss.Name, FaviconAssetName: faviconName, Config: sanitizedCfg,
 			}
 			if err := writeJSON("site_blueprint.json", bp); err != nil {
 				return abort(apperr.NewInternal("write bundle site blueprint", err))
@@ -557,14 +453,6 @@ func readZipFileBudget(f *zip.File, limit int64, remaining *int64) ([]byte, erro
 	return data, nil
 }
 
-func bundleReservedPagePath(canonPath string) bool {
-	if canonPath == "" {
-		return true
-	}
-	first, _, _ := strings.Cut(strings.ToLower(canonPath), "/")
-	return first == ".well-known" || slices.ContainsFunc(domainsite.DefaultVictimRoutePrefixes, func(p string) bool { return strings.EqualFold(p, first) })
-}
-
 func sanitizeBundleAttachmentName(raw string) string {
 	cleaned := strings.TrimSpace(raw)
 	if cleaned == "" {
@@ -599,130 +487,6 @@ func validateImportedBundleEmailTemplate(btpl *bundleEmailTemplate) error {
 		return apperr.NewValidationKey(msg.M("validator.template_unknown_vars", msg.Params{"vars": strings.Join(unknown, ", ")}))
 	}
 	return nil
-}
-
-func validateImportedBundleScenario(bsc *bundleScenario) (domainflow.ScenarioConfig, error) {
-	scCfg := domainflow.ScenarioConfig{
-		ReentryPolicy: bsc.ReentryPolicy,
-		DecisionHosts: append([]string(nil), bsc.DecisionHosts...),
-	}
-	if err := scCfg.Validate(); err != nil {
-		return scCfg, apperr.NewValidation(err.Error())
-	}
-	if len(bsc.Pages) > maxBundleEntries {
-		return scCfg, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
-	}
-	seenPaths := make(map[string]bool, len(bsc.Pages))
-	seenOldIDs := make(map[string]bool, len(bsc.Pages))
-	for i := range bsc.Pages {
-		bp := &bsc.Pages[i]
-		cp := domainflow.CanonicalPagePath(bp.Path)
-		if cp == "" || bundleReservedPagePath(cp) || seenPaths[cp] {
-			return scCfg, apperr.NewValidation(fmt.Sprintf("invalid or duplicate imported page path: %q", bp.Path))
-		}
-		seenPaths[cp] = true
-		if id := strings.TrimSpace(bp.OldID); id != "" {
-			seenOldIDs[id] = true
-		}
-		if strings.TrimSpace(bp.Title) == "" {
-			bp.Title = cp
-		}
-		pt := cmp.Or(strings.TrimSpace(bp.PageType), string(domainflow.PageStatic))
-		if !domainflow.PageType(pt).Valid() {
-			return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported page_type: %q", bp.PageType))
-		}
-		reqTok := bp.effectiveRequireToken()
-		if reqTok != 0 && reqTok != 1 {
-			return scCfg, apperr.NewValidationKey(msg.M("flow.require_token_invalid", nil))
-		}
-		if _, err := domaintracking.ParseTrackBehaviors(bp.TrackBehaviors); err != nil {
-			return scCfg, apperr.NewValidationKey(msg.M("flow.track_behaviors_invalid", nil))
-		}
-		if strings.TrimSpace(bp.ConfigJSON) != "" {
-			if !json.Valid([]byte(bp.ConfigJSON)) {
-				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid page config_json on %q", cp))
-			}
-			pc := domainflow.ParsePageConfig(bp.ConfigJSON)
-			if err := pc.Validate(); err != nil {
-				return scCfg, apperr.NewValidation(err.Error())
-			}
-			if (pt == string(domainflow.PageRedirect) || pt == string(domainflow.PageExternal)) &&
-				strings.TrimSpace(pc.URL) != "" && !safeweb.ValidRedirectTarget(pc.URL) {
-				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid page redirect url on %q", cp))
-			}
-			if pt == string(domainflow.PageProxy) && strings.TrimSpace(pc.TargetURL) != "" {
-				if _, err := safeweb.ValidateURL(strings.TrimSpace(pc.TargetURL)); err != nil {
-					return scCfg, apperr.NewValidation(fmt.Sprintf("invalid page proxy target_url on %q", cp))
-				}
-			}
-		}
-		for _, tr := range bp.Transitions {
-			if !domainflow.TriggerType(strings.TrimSpace(tr.TriggerType)).Valid() {
-				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported trigger_type: %q", tr.TriggerType))
-			}
-			if !domainflow.ActionType(strings.TrimSpace(tr.ActionType)).Valid() {
-				return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported action_type: %q", tr.ActionType))
-			}
-			if strings.TrimSpace(tr.TriggerConfig) != "" && !json.Valid([]byte(tr.TriggerConfig)) {
-				return scCfg, apperr.NewValidation("invalid imported transition trigger_config")
-			}
-			if strings.TrimSpace(tr.ConditionsJSON) != "" && !json.Valid([]byte(tr.ConditionsJSON)) {
-				return scCfg, apperr.NewValidation("invalid imported transition conditions_json")
-			}
-			if strings.TrimSpace(tr.ActionConfig) != "" {
-				var ac domainflow.ActionConfig
-				if err := json.Unmarshal([]byte(tr.ActionConfig), &ac); err != nil {
-					return scCfg, apperr.NewValidation("invalid imported transition action_config")
-				}
-				if tr.ActionType == string(domainflow.ActionRedirect) && strings.TrimSpace(ac.URL) != "" && !safeweb.ValidRedirectTarget(ac.URL) {
-					return scCfg, apperr.NewValidation("invalid imported transition url")
-				}
-				if tr.ActionType == string(domainflow.ActionWebhook) && strings.TrimSpace(ac.URL) != "" {
-					if _, err := safeweb.ValidateURL(strings.TrimSpace(ac.URL)); err != nil {
-						return scCfg, apperr.NewValidation("invalid imported transition webhook url")
-					}
-				}
-				if tr.ActionType == string(domainflow.ActionFeedback) {
-					if !ac.FeedbackMode.Valid() {
-						return scCfg, apperr.NewValidation(fmt.Sprintf("invalid imported feedback_mode: %q", ac.FeedbackMode))
-					}
-					if ac.DelayMs < 0 || ac.DelayMs > domainflow.MaxFeedbackDelayMs {
-						return scCfg, apperr.NewValidation(fmt.Sprintf("imported delay_ms must be between 0 and %d", domainflow.MaxFeedbackDelayMs))
-					}
-				}
-				if tr.ActionType == string(domainflow.ActionPipeline) {
-					if len(ac.Steps) == 0 || len(ac.Steps) > domainflow.MaxPipelineSteps {
-						return scCfg, apperr.NewValidation("imported pipeline has invalid step count")
-					}
-					for _, step := range ac.Steps {
-						if err := domainflow.ValidatePipelineStep(step); err != nil {
-							return scCfg, apperr.NewValidation(err.Error())
-						}
-					}
-				}
-			}
-		}
-	}
-	for _, bp := range bsc.Pages {
-		for _, tr := range bp.Transitions {
-			refs, _ := domainflow.ExtractTransitionTargetRefs(tr.ActionType, tr.ActionConfig)
-			for _, ref := range refs {
-				if ref.Path != "" && !seenPaths[ref.Path] {
-					return scCfg, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.Path}))
-				}
-				if ref.Path == "" && ref.TargetPageID != "" && !seenOldIDs[ref.TargetPageID] {
-					return scCfg, apperr.NewValidationKey(msg.M(contract.FlowTransitionTargetMissing, msg.Params{"action": ref.Action, "path": ref.TargetPageID}))
-				}
-			}
-		}
-	}
-	if entryCanon := domainflow.CanonicalPagePath(bsc.EntryPagePath); entryCanon != "" && !seenPaths[entryCanon] {
-		return scCfg, apperr.NewValidationKey(msg.M("scenario.entry_missing", nil))
-	}
-	if compCanon := domainflow.CanonicalPagePath(bsc.CompletionPath); compCanon != "" && !seenPaths[compCanon] {
-		return scCfg, apperr.NewValidationKey(msg.M("scenario.completion_missing", msg.Params{"path": compCanon}))
-	}
-	return scCfg, nil
 }
 
 var (
@@ -901,23 +665,6 @@ func streamZipFileToDisk(f *zip.File, dstPath string, limit int64, remaining *in
 	return written, shaHex, headBuf.Bytes(), nil
 }
 
-func (s *Service) importCampaignBundle(ctx context.Context, rawZip []byte, opts BundleImportOptions) (BundleImportResult, error) {
-	if s == nil || s.bundleRepo == nil {
-		return BundleImportResult{}, apperr.NewInternal("bundle repository not configured", nil)
-	}
-	if len(rawZip) == 0 {
-		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
-	}
-	if int64(len(rawZip)) > MaxBundleUploadBytes {
-		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
-	}
-	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
-	if err != nil {
-		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil)).WithCause(err)
-	}
-	return s.importCampaignBundleFromZip(ctx, zr, opts)
-}
-
 func (s *Service) ImportCampaignBundleFromFile(ctx context.Context, zipPath string, opts BundleImportOptions) (BundleImportResult, error) {
 	if s == nil || s.bundleRepo == nil {
 		return BundleImportResult{}, apperr.NewInternal("bundle repository not configured", nil)
@@ -990,7 +737,7 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 	var (
 		btpl         *bundleEmailTemplate
 		attEntries   []bundleAttachmentEntry
-		bsc          *bundleScenario
+		bsc          *domainkit.ScenarioSnapshot
 		siteBP       *bundleSiteBlueprint
 		assetEntries []bundleSiteAssetEntry
 	)
@@ -1022,7 +769,7 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 		if err != nil {
 			return BundleImportResult{}, err
 		}
-		var v bundleScenario
+		var v domainkit.ScenarioSnapshot
 		if err := json.Unmarshal(b, &v); err != nil {
 			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil)).WithCause(err)
 		}
@@ -1067,18 +814,13 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 			return BundleImportResult{}, err
 		}
 	}
-	var validatedScCfg domainflow.ScenarioConfig
 	if bsc != nil && len(bsc.Pages) > 0 {
-		validatedScCfg, err = validateImportedBundleScenario(bsc)
-		if err != nil {
-			return BundleImportResult{}, err
+		if _, aerr := flowsvc.ValidateScenarioSnapshot(bsc, maxBundleEntries, maxBundleEntries*16, 0, true); aerr != nil {
+			return BundleImportResult{}, aerr
 		}
 	}
 	var validatedSiteCfg domainsite.Config
 	if siteBP != nil {
-		if _, err := domaintracking.ParseTrackBehaviors(siteBP.TrackBehaviors); err != nil {
-			return BundleImportResult{}, apperr.NewValidationKey(msg.M("flow.track_behaviors_invalid", nil))
-		}
 		validatedSiteCfg = siteBP.Config
 		validatedSiteCfg.Ingress = domainsite.IngressConfig{}
 		if len(validatedSiteCfg.Mounts) > 0 {
@@ -1229,7 +971,7 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 		})
 	}
 
-	existingSites, _, _ := s.bundleRepo.ListSiteServices(ctx, "", 0, 0)
+	existingSites, _, _ := s.bundleRepo.ListSiteServices(ctx, "", "", 0, 0)
 	freePort := pickFreeSitePort(existingSites)
 
 	// Execute all DB creations inside one transaction.
@@ -1282,101 +1024,12 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 		// 3. Scenario + Pages + Transitions + Snapshot
 		if bsc != nil && len(bsc.Pages) > 0 {
 			scName := applyBundlePrefix(prefix, cmp.Or(bsc.Name, res.BundleName))
-			accessPolicy := strings.TrimSpace(bsc.AccessPolicy)
-			if accessPolicy != "" && !domainflow.AccessPolicy(accessPolicy).Valid() {
-				accessPolicy = string(domainflow.AccessVisitedOrCurrent)
-			}
-			scCfg := validatedScCfg
-			createdSc, err := s.bundleRepo.CreateScenario(tx, store.Scenario{
-				Name:           scName,
-				Description:    bsc.Description,
-				LayoutHTML:     bsc.LayoutHTML,
-				ThemeCSS:       bsc.ThemeCSS,
-				AccessPolicy:   accessPolicy,
-				CompletionPath: bsc.CompletionPath,
-				Status:         "active",
-				Config:         scCfg,
+			createdSc, err := flowsvc.InstantiateScenarioTx(tx, s.bundleRepo, *bsc, flowsvc.InstantiateOptions{
+				NameOverride:       scName,
+				FallbackFirstEntry: true,
 			})
 			if err != nil {
 				return fmt.Errorf("create imported scenario: %w", err)
-			}
-			entryCanon := domainflow.CanonicalPagePath(bsc.EntryPagePath)
-			oldToNew := make(map[string]string, len(bsc.Pages))
-			pathToNew := make(map[string]string, len(bsc.Pages))
-			createdPages := make([]store.ScenarioPage, 0, len(bsc.Pages))
-			for i, bp := range bsc.Pages {
-				cp := domainflow.CanonicalPagePath(bp.Path)
-				np, err := s.bundleRepo.CreateScenarioPage(tx, store.ScenarioPage{
-					ScenarioID:     createdSc.ID,
-					Path:           cp,
-					Title:          bp.Title,
-					PageType:       cmp.Or(strings.TrimSpace(bp.PageType), string(domainflow.PageStatic)),
-					HTMLContent:    bp.HTMLContent,
-					ConfigJSON:     bp.ConfigJSON,
-					TrackBehaviors: bp.TrackBehaviors,
-					RequireToken:   bp.effectiveRequireToken(),
-					SortOrder:      bp.SortOrder,
-					Status:         "active",
-				})
-				if err != nil {
-					return fmt.Errorf("create imported scenario page %s: %w", cp, err)
-				}
-				createdPages = append(createdPages, np)
-				pathToNew[cp] = np.ID
-				if bp.OldID != "" {
-					oldToNew[bp.OldID] = np.ID
-				}
-				if (entryCanon != "" && cp == entryCanon) || (entryCanon == "" && i == 0) {
-					createdSc.EntryPageID = np.ID
-				}
-			}
-			if createdSc.EntryPageID == "" && len(createdPages) > 0 {
-				createdSc.EntryPageID = createdPages[0].ID
-			}
-			if len(bsc.CanvasLayout) > 0 {
-				layout := make(map[string]domainflow.CanvasNodePos, len(bsc.CanvasLayout))
-				for rawPath, pos := range bsc.CanvasLayout {
-					if nid, ok := pathToNew[domainflow.CanonicalPagePath(rawPath)]; ok {
-						layout[nid] = pos
-					}
-				}
-				createdSc.Config.CanvasLayout = layout
-			}
-			createdTransitions := make([]store.ScenarioTransition, 0)
-			for i, bp := range bsc.Pages {
-				for _, tr := range bp.Transitions {
-					actionCfg := domainflow.RemapTransitionPageIDs(tr.ActionType, tr.ActionConfig, oldToNew, pathToNew)
-					nt, err := s.bundleRepo.CreateScenarioTransition(tx, store.ScenarioTransition{
-						ScenarioID:     createdSc.ID,
-						FromPageID:     createdPages[i].ID,
-						TriggerType:    tr.TriggerType,
-						TriggerConfig:  tr.TriggerConfig,
-						ConditionsJSON: tr.ConditionsJSON,
-						Priority:       tr.Priority,
-						ActionType:     tr.ActionType,
-						ActionConfig:   actionCfg,
-						Status:         "active",
-					})
-					if err != nil {
-						return fmt.Errorf("create imported scenario transition: %w", err)
-					}
-					createdTransitions = append(createdTransitions, nt)
-				}
-			}
-			// Auto-publish snapshot so imported scenario is immediately runnable.
-			nowStr := time.Now().UTC().Format(time.RFC3339)
-			createdSc.Config.PublishedVersion = 1
-			createdSc.Config.PublishedAt = nowStr
-			createdSc.Config.DraftDirty = false
-			if createdSc, err = s.bundleRepo.UpdateScenario(tx, createdSc); err != nil {
-				return fmt.Errorf("finalize imported scenario: %w", err)
-			}
-			snap := domainflow.ScenarioPublishedSnapshot{
-				Version: 1, PublishedAt: nowStr, Scenario: createdSc,
-				Pages: createdPages, Transitions: createdTransitions,
-			}
-			if err := s.bundleRepo.SaveScenarioPublishedSnapshot(tx, createdSc.ID, snap); err != nil {
-				return fmt.Errorf("publish imported scenario snapshot: %w", err)
 			}
 			res.ScenarioPublished = true
 			res.CreatedScenario = &BundleImportedItem{ID: createdSc.ID, Name: createdSc.Name}
@@ -1391,12 +1044,10 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 				return ""
 			}(), res.BundleName))
 			var (
-				trackBehaviors string
-				siteCfg        domainsite.Config
-				faviconName    string
+				siteCfg     domainsite.Config
+				faviconName string
 			)
 			if siteBP != nil {
-				trackBehaviors = siteBP.TrackBehaviors
 				siteCfg = validatedSiteCfg
 				faviconName = strings.TrimSpace(siteBP.FaviconAssetName)
 			}
@@ -1405,15 +1056,14 @@ func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reade
 				scenarioID = res.CreatedScenario.ID
 			}
 			createdSite, err := s.bundleRepo.CreateSiteService(tx, store.SiteService{
-				Name:           siteName,
-				BindAddr:       "127.0.0.1",
-				Port:           freePort,
-				ServingMode:    string(domainsite.ServingModePort),
-				Scheme:         string(domainsite.SchemeHTTP),
-				ScenarioID:     scenarioID,
-				TrackBehaviors: trackBehaviors,
-				Status:         string(domainsite.ServiceStatusStopped),
-				Config:         siteCfg,
+				Name:        siteName,
+				BindAddr:    "127.0.0.1",
+				Port:        freePort,
+				ServingMode: string(domainsite.ServingModePort),
+				Scheme:      string(domainsite.SchemeHTTP),
+				ScenarioID:  scenarioID,
+				Status:      string(domainsite.ServiceStatusStopped),
+				Config:      siteCfg,
 			})
 			if err != nil {
 				return fmt.Errorf("create imported site service: %w", err)

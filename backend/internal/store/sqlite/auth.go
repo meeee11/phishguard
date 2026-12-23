@@ -157,23 +157,11 @@ func (s *Store) PruneAuditLogs(ctx context.Context, before doctime.Instant, limi
 	n, err := execAffected(ctx, s.executor(ctx), `DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE created_at < ? LIMIT ?)`, before, limit)
 	return n, wrapErr("prune audit logs", err)
 }
-const auditActorUsernameExpr = `COALESCE((SELECT CASE
-	WHEN INSTR(audit_logs.actor_user_id, ' via mcp:') > 0
-		THEN u.username || SUBSTR(audit_logs.actor_user_id, INSTR(audit_logs.actor_user_id, ' via mcp:'))
-	ELSE u.username
-END FROM users u WHERE u.id = CASE
-	WHEN INSTR(audit_logs.actor_user_id, ' via mcp:') > 0
-		THEN SUBSTR(audit_logs.actor_user_id, 1, INSTR(audit_logs.actor_user_id, ' via mcp:') - 1)
-	ELSE audit_logs.actor_user_id
-END), '')`
-
-const auditActorUsernameSelect = `CASE WHEN audit_logs.actor_username != '' THEN audit_logs.actor_username ELSE ` + auditActorUsernameExpr + ` END`
-
 func (s *Store) ListAuditLogs(ctx context.Context, filter AuditLogFilter, page, pageSize int) ([]AuditLog, int, error) {
 	where, args := buildAuditLogWhere(filter)
 	orderBy := resolveOrderBy(ctx, map[string]string{"created_at": "created_at", "action": "action", "resource_type": "resource_type", "ip": "ip"}, "rowid", "created_at DESC, rowid DESC")
 	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM audit_logs`+where,
-		`SELECT id, COALESCE(actor_user_id,''), `+auditActorUsernameSelect+`, action, resource_type, COALESCE(resource_id,''), metadata_json, COALESCE(ip,''), COALESCE(user_agent,''), created_at FROM audit_logs`+where+` ORDER BY `+orderBy,
+		`SELECT id, COALESCE(actor_user_id,''), actor_username, action, resource_type, COALESCE(resource_id,''), metadata_json, COALESCE(ip,''), COALESCE(user_agent,''), created_at FROM audit_logs`+where+` ORDER BY `+orderBy,
 		args, page, pageSize, func(r rowScanner) (AuditLog, error) {
 			var a AuditLog
 			return a, r.Scan(&a.ID, &a.ActorUserID, &a.ActorUsername, &a.Action, &a.ResourceType, &a.ResourceID, &a.MetadataJSON, &a.IP, &a.UserAgent, &a.CreatedAt)

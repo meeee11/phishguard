@@ -157,7 +157,6 @@ const (
 	fConfirm specFlag = 1 << iota
 	fReadSafe
 	fBodyReq
-	fRawBody
 	fPaged
 	fShortPage
 )
@@ -251,7 +250,7 @@ func compileTool(group string, sp toolSpec) Tool {
 	}
 	build := sp.build
 	if build == nil {
-		rawBody := sp.bodyType != nil || sp.flags&fRawBody != 0
+		rawBody := sp.bodyType != nil
 		build = func(a Args) (Request, error) {
 			path := tmpl
 			if len(vars) > 0 {

@@ -248,7 +248,6 @@ export function DataTable<T>({
     const el = containerRef.current;
     if (!el) return;
     syncScrollEdges(el);
-    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => syncScrollEdges(el));
     ro.observe(el);
     return () => ro.disconnect();

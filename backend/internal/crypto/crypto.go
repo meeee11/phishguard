@@ -2,15 +2,12 @@ package crypto
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -19,65 +16,16 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"fishtool/internal/secret"
 )
 
 const (
-	ciphertextVersion     = "v1"
 	masterKeyFileName     = "master.key"
 	beaconKeyFileName     = "beacon_rsa.pem"
 	beaconTLSCertFileName = "beacon_tls.pem"
 )
-
-func newGCM(key []byte) (cipher.AEAD, error) {
-	if len(key) != 32 {
-		return nil, fmt.Errorf("key must be 32 bytes for AES-256")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-func Encrypt(plaintext string, key, aad []byte) (string, error) {
-	aesgcm, err := newGCM(key)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, aesgcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return ciphertextVersion + "|" + base64.StdEncoding.EncodeToString(aesgcm.Seal(nonce, nonce, []byte(plaintext), aad)), nil
-}
-
-func Decrypt(encoded string, key, aad []byte) (string, error) {
-	aesgcm, err := newGCM(key)
-	if err != nil {
-		return "", err
-	}
-	version, body, ok := strings.Cut(encoded, "|")
-	if !ok || version != ciphertextVersion {
-		return "", fmt.Errorf("unrecognized ciphertext format")
-	}
-	ct, err := base64.StdEncoding.DecodeString(body)
-	if err != nil {
-		return "", fmt.Errorf("decode ciphertext: %w", err)
-	}
-	ns := aesgcm.NonceSize()
-	if len(ct) < ns {
-		return "", fmt.Errorf("ciphertext too short")
-	}
-	pt, err := aesgcm.Open(nil, ct[:ns], ct[ns:], aad)
-	if err != nil {
-		return "", fmt.Errorf("decrypt: %w", err)
-	}
-	return string(pt), nil
-}
 
 func DeriveKeyFromToken(token string) []byte {
 	derived := sha256.Sum256([]byte(token))

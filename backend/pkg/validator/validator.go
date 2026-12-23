@@ -4,9 +4,7 @@ package validator
 import (
 	"context"
 	"net/mail"
-	"regexp"
 	"strings"
-	"sync"
 
 	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
@@ -18,19 +16,14 @@ type Validator struct {
 	lang   i18n.Language
 }
 
-func New() *Validator { return NewCtx(context.Background()) }
-
 func NewCtx(ctx context.Context) *Validator {
 	if ctx == nil {
-		return New()
+		ctx = context.Background()
 	}
 	return &Validator{errors: make(map[string][]string), lang: i18n.Lang(ctx)}
 }
 
 func (v *Validator) Valid() bool { return len(v.errors) == 0 }
-func (v *Validator) Has(field string) bool {
-	return v != nil && v.errors != nil && len(v.errors[field]) > 0
-}
 func (v *Validator) Errors() map[string][]string {
 	if v == nil || v.errors == nil {
 		return nil
@@ -66,13 +59,6 @@ func (v *Validator) Required(field, value string) *Validator {
 func (v *Validator) RequiredSlice(field string, n int) *Validator {
 	if n == 0 {
 		v.addKey(field, "validator.required_slice", nil)
-	}
-	return v
-}
-
-func (v *Validator) MinLength(field, value string, n int) *Validator {
-	if notBlank(value) && len([]rune(value)) < n {
-		v.addKey(field, string(contract.ValidatorMinLength), msg.Params{"min": n})
 	}
 	return v
 }
@@ -134,34 +120,6 @@ func (v *Validator) OneOf(field, value string, allowed ...string) *Validator {
 		}
 	}
 	return v.addKey(field, string(contract.ValidatorOneOf), msg.Params{"allowed": strings.Join(display, ", ")})
-}
-
-var patternCache sync.Map
-
-func compilePattern(pattern string) (*regexp.Regexp, error) {
-	if cached, ok := patternCache.Load(pattern); ok {
-		return cached.(*regexp.Regexp), nil
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil, err
-	}
-	actual, _ := patternCache.LoadOrStore(pattern, re)
-	return actual.(*regexp.Regexp), nil
-}
-
-func (v *Validator) Pattern(field, value, pattern string) *Validator {
-	if !notBlank(value) {
-		return v
-	}
-	re, err := compilePattern(pattern)
-	if err != nil {
-		return v.addKey(field, string(contract.ValidatorPatternInvalid), msg.Params{"error": err.Error()})
-	}
-	if !re.MatchString(value) {
-		v.addKey(field, "validator.pattern_mismatch", nil)
-	}
-	return v
 }
 
 func (v *Validator) Custom(field string, fn func() string) *Validator {

@@ -100,7 +100,7 @@ export function CampaignTargetsTab({
         cell: ({ row: { original: r } }) => (
           <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
             {canInspectTarget && onInspectTarget && (
-              <Button size="iconSm" variant="ghost" title={t('campaign.detail.timeline.inspectBtn')} aria-label={t('campaign.detail.timeline.inspectBtn')} onClick={() => onInspectTarget({ target_id: r.id, email: r.email, display_name: r.display_name, company: '', department: r.org_path_snapshot, email_sent: r.send_status === 'sent' ? 1 : 0, email_opened: 0, link_clicked: 0, qr_scanned: 0, fields_touched: 0, page_link_clicked: 0, file_downloaded: 0, form_submitted: 0, opened_at: null, clicked_at: null, downloaded_at: null, submitted_at: null })}>
+              <Button size="iconSm" variant="ghost" title={t('campaign.detail.timeline.inspectBtn')} aria-label={t('campaign.detail.timeline.inspectBtn')} onClick={() => onInspectTarget({ target_id: r.id, email: r.email, display_name: r.display_name, company: '', department: r.org_path_snapshot, email_sent: r.send_status === 'sent' ? 1 : 0, email_opened: 0, link_clicked: 0, qr_scanned: 0, fields_touched: 0, dwell_ms: 0, page_link_clicked: 0, file_downloaded: 0, form_submitted: 0, opened_at: null, clicked_at: null, downloaded_at: null, submitted_at: null })}>
                 <Activity className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -125,7 +125,7 @@ export function CampaignTargetsTab({
   const hasFilter = Boolean(tbl.search.trim() || status);
   const resetFilters = () => { tbl.setSearch(''); setStatus(''); tbl.setPage(1); };
   const openTimeline = canInspectTarget && onInspectTarget
-    ? (r: CampaignTarget) => onInspectTarget({ target_id: r.id, email: r.email, display_name: r.display_name, company: '', department: r.org_path_snapshot, email_sent: r.send_status === 'sent' ? 1 : 0, email_opened: 0, link_clicked: 0, qr_scanned: 0, fields_touched: 0, page_link_clicked: 0, file_downloaded: 0, form_submitted: 0, opened_at: null, clicked_at: null, downloaded_at: null, submitted_at: null })
+    ? (r: CampaignTarget) => onInspectTarget({ target_id: r.id, email: r.email, display_name: r.display_name, company: '', department: r.org_path_snapshot, email_sent: r.send_status === 'sent' ? 1 : 0, email_opened: 0, link_clicked: 0, qr_scanned: 0, fields_touched: 0, dwell_ms: 0, page_link_clicked: 0, file_downloaded: 0, form_submitted: 0, opened_at: null, clicked_at: null, downloaded_at: null, submitted_at: null })
     : undefined;
   const idleDefault = 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover/40';
   const kpiCards = funnel

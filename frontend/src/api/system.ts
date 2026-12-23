@@ -51,7 +51,8 @@ export const listLlmConfigs = apiPaged<LLMConfigResponse>('llmConfigsList');
 export const createLlmConfig = apiWithBody<LLMConfigResponse, CreateLLMConfigRequest>('llmConfigsCreate');
 export const updateLlmConfig = apiIdBody<LLMConfigResponse, Partial<UpdateLLMConfigRequest>>('llmConfigsUpdate');
 export const deleteLlmConfig = apiDelById('llmConfigsDelete');
-export const testLlmConfig = apiById<{ success: boolean; message: string }>('llmConfigsTest');
+export const testLlmConfig = (id: string) =>
+  apiRequest<{ success: boolean; message: string }>('llmTestBody', { body: { config_id: id } });
 export const testLlmUnsaved = apiWithBody<{ success: boolean; message: string }, TestLLMRequest>('llmTestBody');
 export const fetchLlmModels = apiWithBody<LLMModelsResponse, FetchLLMModelsRequest>('llmConfigsModelsPost');
 

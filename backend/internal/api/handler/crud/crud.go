@@ -44,10 +44,87 @@ func WriteLookupError(w http.ResponseWriter, r *http.Request, err error, notFoun
 	Internal(w, r, failureKey, err)
 }
 
-type ErrRule struct {
-	Target error
-	Make   func(msg.Message) *apperr.AppError
-	Key    msg.Key
+type (
+	ErrRule struct {
+		Target error
+		Make   func(msg.Message) *apperr.AppError
+		Key    msg.Key
+	}
+	CondKey struct {
+		Bad bool
+		Key string
+	}
+	ErrMap struct {
+		Target error
+		Code   apperr.ErrorCode
+		Key    string
+	}
+)
+
+func Tern[T any](cond bool, a, b T) T {
+	if cond {
+		return a
+	}
+	return b
+}
+func ErrKey(code apperr.ErrorCode, key string) error {
+	return apperr.NewKey(code, msg.M(msg.Key(key), nil))
+}
+func WriteErr(w http.ResponseWriter, r *http.Request, err error) bool {
+	if err != nil {
+		response.WriteAppError(w, r, err)
+	}
+	return err != nil
+}
+func WriteValErr(w http.ResponseWriter, r *http.Request, err error) bool {
+	return err != nil && WriteErr(w, r, apperr.NewValidation(err.Error()))
+}
+func WriteInternal(w http.ResponseWriter, r *http.Request, phrase string, err error) bool {
+	return err != nil && WriteErr(w, r, apperr.NewInternal(phrase, err))
+}
+func WriteCond(w http.ResponseWriter, r *http.Request, checks ...CondKey) bool {
+	for _, c := range checks {
+		if c.Bad {
+			return WriteErr(w, r, ErrKey(apperr.ErrValidation, c.Key))
+		}
+	}
+	return false
+}
+func MatchErr(err error, rules ...ErrMap) error {
+	for _, m := range rules {
+		if errors.Is(err, m.Target) {
+			return ErrKey(m.Code, m.Key)
+		}
+	}
+	return nil
+}
+func WriteMapped(w http.ResponseWriter, r *http.Request, err error, phrase string, rules ...ErrMap) bool {
+	if err == nil {
+		return false
+	}
+	if mapped := MatchErr(err, rules...); mapped != nil {
+		return WriteErr(w, r, mapped)
+	}
+	var ae *apperr.AppError
+	if errors.As(err, &ae) {
+		return WriteErr(w, r, ae)
+	}
+	return WriteInternal(w, r, phrase, err)
+}
+func WriteLookupMapped(w http.ResponseWriter, r *http.Request, err error, notFoundKey, failKey string, rules ...ErrMap) bool {
+	if err == nil {
+		return false
+	}
+	if mapped := MatchErr(err, rules...); mapped != nil {
+		return WriteErr(w, r, mapped)
+	}
+	WriteLookupError(w, r, err, notFoundKey, failKey)
+	return true
+}
+func WriteOrInternal(w http.ResponseWriter, r *http.Request, status int, v any, err error, phrase string) {
+	if !WriteInternal(w, r, phrase, err) {
+		response.WriteJSON(w, status, v)
+	}
 }
 
 func Internal(w http.ResponseWriter, r *http.Request, key string, err error) {

@@ -196,32 +196,6 @@ func PerEmailIntervalForCampaign(c store.Campaign) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-func (s *Service) waitPerEmailIntervalDuration(ctx context.Context, campaignID, jobID string, delay time.Duration) error {
-	if delay <= 0 {
-		return nil
-	}
-	const sleepStep, checkEvery = 2 * time.Second, 5 * time.Second
-	rem := delay
-	lastCheck := time.Now()
-	for rem > 0 {
-		step := min(rem, sleepStep)
-		if err := sleepCtx(ctx, step); err != nil {
-			return err
-		}
-		rem -= step
-		if rem > 0 && time.Since(lastCheck) >= checkEvery {
-			if jobID != "" && s.store != nil {
-				_ = s.store.TouchCampaignSendJob(ctx, jobID)
-			}
-			if err := s.EnsureSendCanContinue(ctx, campaignID, jobID); err != nil {
-				return err
-			}
-			lastCheck = time.Now()
-		}
-	}
-	return s.EnsureSendCanContinue(ctx, campaignID, jobID)
-}
-
 func (s *Service) RunScheduler(ctx context.Context) {
 	if s == nil || s.store == nil {
 		return

@@ -39,11 +39,11 @@ func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 		pages, total, err := h.store.ListScenarioPages(ctx, sid)
 		crud.WriteListResponse(w, r, pages, total, 1, total, err, "page.query_failed")
 	case http.MethodPost:
-		var req transferPage
+		var req dto.CreateScenarioPageRequest
 		if fail(w, r, h.requireEditable(ctx, sid, true)) || fail(w, r, crud.Decode(r, &req)) {
 			return
 		}
-		p := req.toStorePage(sid, "active")
+		p := pageReqToStore(req, sid, "active")
 		if failVal(w, r, validatePage(ctx, p)) || fail(w, r, h.ensurePagePathFree(ctx, sid, p.Path, "")) {
 			return
 		}
@@ -51,16 +51,10 @@ func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 			h.afterScenarioWrite(ctx, sid)
 			response.WriteJSON(w, http.StatusCreated, created)
 		}
-	default:
-		response.WriteMethodNotAllowed(w, r)
 	}
 }
 
 func (h *Handler) PagesOrder(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		response.WriteMethodNotAllowed(w, r)
-		return
-	}
 	sid, ctx := r.PathValue("id"), r.Context()
 	var req struct {
 		PageIDs []string `json:"page_ids"`
@@ -110,10 +104,6 @@ func (h *Handler) ensurePagePathFree(ctx context.Context, sid, path, exceptID st
 
 func (h *Handler) PageByID(w http.ResponseWriter, r *http.Request) {
 	sid, pid, ctx := r.PathValue("id"), r.PathValue("pid"), r.Context()
-	if r.Method != http.MethodGet && r.Method != http.MethodPut && r.Method != http.MethodDelete {
-		response.WriteMethodNotAllowed(w, r)
-		return
-	}
 	cur, err := h.pageInScenario(ctx, sid, pid)
 	if err != nil {
 		crud.WriteLookupError(w, r, err, "page.not_found", "page.query_failed")
@@ -151,7 +141,7 @@ func (h *Handler) PageByID(w http.ResponseWriter, r *http.Request) {
 	setOpt(&cur.RequireToken, patch.RequireToken)
 	setOpt(&cur.SortOrder, patch.SortOrder)
 	setTrim(&cur.Status, patch.Status)
-	if failVal(w, r, validatePage(ctx, cur)) || failCond(w, r, condKey{cur.Status == "" || cur.Status == "deleted", "page.invalid_status"}) || fail(w, r, h.ensurePagePathFree(ctx, sid, cur.Path, cur.ID)) {
+	if failVal(w, r, validatePage(ctx, cur)) || failCond(w, r, condKey{cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", "page.invalid_status"}) || fail(w, r, h.ensurePagePathFree(ctx, sid, cur.Path, cur.ID)) {
 		return
 	}
 	if updated, err := h.editor.UpdatePage(ctx, cur, oldPath); !failPageStore(w, r, err, "update failed") {

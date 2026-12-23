@@ -25,22 +25,22 @@ export const FONT_SIZE_OPTIONS: readonly {
 
 interface AppearanceContextValue {
   theme: ThemeMode; resolvedTheme: ResolvedTheme; accent: AccentTheme; fontSize: FontSizeScale;
-  setTheme: (theme: ThemeMode) => void; toggleTheme: () => void;
+  setTheme: (theme: ThemeMode) => void;
   setAccent: (accent: AccentTheme) => void; setFontSize: (scale: FontSizeScale) => void;
 }
 
 const noop = () => {};
 const AppearanceContext = createContext<AppearanceContextValue>({
   theme: 'system', resolvedTheme: 'light', accent: 'cobalt', fontSize: 'default',
-  setTheme: noop, toggleTheme: noop, setAccent: noop, setFontSize: noop,
+  setTheme: noop, setAccent: noop, setFontSize: noop,
 });
 
 const getSystemTheme = (): ResolvedTheme =>
-  typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 const resolveTheme = (mode: ThemeMode): ResolvedTheme => (mode === 'system' ? getSystemTheme() : mode);
 
 function readOption<T extends string>(storageKey: string, allowed: readonly T[], fallback: T, domAttr?: string): T {
-  if (domAttr && typeof document !== 'undefined') {
+  if (domAttr) {
     const attr = document.documentElement.getAttribute(domAttr);
     if (attr && (allowed as readonly string[]).includes(attr)) return attr as T;
   }
@@ -53,14 +53,11 @@ function readOption<T extends string>(storageKey: string, allowed: readonly T[],
 
 const saveStorage = (key: string, val: string) => { try { localStorage.setItem(key, val); } catch { /* ignore */ } };
 const setRootAttr = (attr: string, val: string) => {
-  if (typeof document !== 'undefined') document.documentElement.setAttribute(attr, val);
+  document.documentElement.setAttribute(attr, val);
 };
 
 function applyThemeToDOM(resolved: ResolvedTheme): void {
-  if (typeof document === 'undefined') return;
-  const root = document.documentElement;
-  root.setAttribute('data-theme', resolved);
-  root.classList.toggle('dark', resolved === 'dark');
+  document.documentElement.setAttribute('data-theme', resolved);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_META_COLOR[resolved]);
 }
 
@@ -78,7 +75,6 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     saveStorage(THEME_STORAGE_KEY, next);
   }, []);
 
-  const toggleTheme = useCallback(() => setTheme(resolvedTheme === 'light' ? 'dark' : 'light'), [resolvedTheme, setTheme]);
   const setAccent = useCallback((next: AccentTheme) => { setAccentState(next); setRootAttr('data-accent', next); saveStorage(ACCENT_STORAGE_KEY, next); }, []);
   const setFontSize = useCallback((next: FontSizeScale) => { setFontSizeState(next); setRootAttr('data-font-size', next); saveStorage(FONT_SIZE_STORAGE_KEY, next); }, []);
 
@@ -86,7 +82,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     const resolved = resolveTheme(theme);
     setResolvedTheme(resolved);
     applyThemeToDOM(resolved);
-    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    if (theme !== 'system' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = (e: MediaQueryListEvent) => {
       const next: ResolvedTheme = e.matches ? 'dark' : 'light';
@@ -101,8 +97,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   useEffect(() => { setRootAttr('data-font-size', fontSize); }, [fontSize]);
 
   const value = useMemo<AppearanceContextValue>(
-    () => ({ theme, resolvedTheme, accent, fontSize, setTheme, toggleTheme, setAccent, setFontSize }),
-    [theme, resolvedTheme, accent, fontSize, setTheme, toggleTheme, setAccent, setFontSize],
+    () => ({ theme, resolvedTheme, accent, fontSize, setTheme, setAccent, setFontSize }),
+    [theme, resolvedTheme, accent, fontSize, setTheme, setAccent, setFontSize],
   );
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

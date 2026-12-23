@@ -126,13 +126,10 @@ func IsPasswordField(name string) bool {
 
 // IsCallbackSensitiveKey reports whether an HTTP query/header/body key captured
 // by a site callback rule should be redacted.
-func IsCallbackSensitiveKey(key, exactKey string, extra []string) bool {
+func IsCallbackSensitiveKey(key string, extra []string) bool {
 	s := strings.ToLower(strings.TrimSpace(key))
 	if s == "" {
 		return false
-	}
-	if exactKey != "" && s == strings.ToLower(strings.TrimSpace(exactKey)) {
-		return true
 	}
 	if IsPasswordField(s) {
 		return true

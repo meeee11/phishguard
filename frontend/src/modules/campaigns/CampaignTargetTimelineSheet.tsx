@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Download, ExternalLink, Eye, EyeOff, Filter, GitBranch, MousePointerClick, ShieldCheck, Star } from 'lucide-react';
+import { ArrowRight, Clock, Download, ExternalLink, Eye, EyeOff, Filter, GitBranch, MousePointerClick, ShieldCheck, Star } from 'lucide-react';
 import { campaignDownloads, getFlowJourneyByTarget, getFlowStatusByTarget, getTargetEvents } from '@/api/campaigns';
 import { ApiError } from '@/api/client';
 import { getScenario } from '@/api/content';
@@ -9,7 +9,7 @@ import { getUaFilters } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, EmptyState, LoadErrorAlert, Pagination, Sheet, Skeleton, Switch, useConfirm, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatDwellMs } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue, parseRedactedPasswordLen } from './sensitiveFields';
 import { runDownload } from './campaignHelpers';
 
@@ -177,6 +177,12 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/30 px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
+            {target && target.dwell_ms > 0 && (
+              <Badge size="sm" tone="neutral" className="gap-1 font-mono tnum">
+                <Clock className="h-3 w-3 text-ink-muted" aria-hidden />
+                {t('campaign.records.col.dwell')}: {formatDwellMs(target.dwell_ms, locale)}
+              </Badge>
+            )}
             {activeUaPatterns.length > 0 && (
               <>
                 <Filter className="h-3.5 w-3.5 text-ink-muted" />

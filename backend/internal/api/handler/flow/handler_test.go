@@ -26,7 +26,7 @@ func newFlowTestHarness(t *testing.T) (*Handler, *sqlite.Store) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	st := sqlite.New(db)
-	return New(st, flowengine.NewFlowEngine(st, make([]byte, 32))), st
+	return New(st, flowengine.NewFlowEngine(st)), st
 }
 
 func doFlowReq(fn http.HandlerFunc, method, target, body string, params map[string]string) *httptest.ResponseRecorder {

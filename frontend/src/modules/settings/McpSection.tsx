@@ -87,7 +87,7 @@ export function McpSection() {
 
   const successRate = statsSummary.total_calls > 0 ? ((statsSummary.success_calls / statsSummary.total_calls) * 100).toFixed(1) : null;
   const errorRate = statsSummary.total_calls > 0 ? ((statsSummary.error_calls / statsSummary.total_calls) * 100).toFixed(1) : null;
-  const baseEndpoint = useMemo(() => `${typeof window !== 'undefined' ? window.location.origin : ''}${getAdminPath()}/mcp`, []);
+  const baseEndpoint = useMemo(() => `${window.location.origin}${getAdminPath()}/mcp`, []);
   const endpoint = useMemo(() => (compactSnippet ? `${baseEndpoint}?mode=compact` : baseEndpoint), [baseEndpoint, compactSnippet]);
   const placeholderSnippet = useMemo(() => buildClientSnippet(endpoint, t('settings.int.mcpTokenPlaceholder')), [endpoint, t]);
 

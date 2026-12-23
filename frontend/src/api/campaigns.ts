@@ -124,7 +124,7 @@ export function restoreCampaign(id: string, zipFile?: File) {
 }
 
 export const campaignUrls = {
-  reportSvg: (id: string, v?: number) => endpointUrl('campaignsReportSvg', { id }, v ? { v } : undefined),
+  reportSvg: (id: string, v?: number) => endpointUrl('campaignsReportPdf', { id }, v ? { format: 'svg', v } : { format: 'svg' }),
   reportHtmlPreview: (id: string, v?: number) => endpointUrl('campaignsReportPdf', { id }, v ? { format: 'html', inline: 1, v } : { format: 'html', inline: 1 }),
 };
 export const campaignDownloads = {

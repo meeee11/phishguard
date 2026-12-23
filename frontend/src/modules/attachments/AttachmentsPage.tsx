@@ -18,6 +18,7 @@ import {
   SearchInput, SelectionBar, StatCard, useConfirm, type BadgeTone,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { runBatchAction } from '@/lib/batch';
 import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
@@ -98,18 +99,13 @@ export function AttachmentsPage() {
     );
     if (!valid.length) return;
     setUploading(true);
-    let okCount = 0;
-    let firstErr: unknown = null;
     try {
-      for (const f of valid) {
-        try { await uploadAttachment(f); okCount += 1; }
-        catch (err) { firstErr ??= err; }
-      }
+      const { succeeded: okCount, failed, firstError } = await runBatchAction(valid, uploadAttachment);
       if (okCount > 0) void qc.invalidateQueries({ queryKey: queryKeys.attachments.all });
-      if (firstErr) {
+      if (firstError) {
         toast.warning(okCount > 0
-          ? t('common.batchPartial', { succeeded: okCount, failed: valid.length - okCount, error: getErrorMessage(firstErr) })
-          : getErrorMessage(firstErr));
+          ? t('common.batchPartial', { succeeded: okCount, failed, error: getErrorMessage(firstError) })
+          : getErrorMessage(firstError));
       } else {
         toast.success(valid.length === 1 ? t('attachments.uploaded') : t('common.batchDone', { succeeded: okCount }));
       }

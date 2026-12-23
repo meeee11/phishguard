@@ -16,6 +16,7 @@ import (
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
+	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/geoip"
 	"fishtool/internal/logutil"
 	campaignservice "fishtool/internal/service/campaign"
@@ -23,7 +24,6 @@ import (
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
 )
 
 type precheckErrorResponse struct {
@@ -125,78 +125,34 @@ func (h *Handler) mutableID(w http.ResponseWriter, r *http.Request) (string, boo
 	return cid, h.ensureCampaignMutable(w, r, cid)
 }
 
-type condKey struct {
-	bad bool
-	key string
-}
-type errMap struct {
-	target error
-	code   apperr.ErrorCode
-	key    string
-}
+type (
+	condKey = crud.CondKey
+	errMap  = crud.ErrMap
+)
 
-func tern[T any](cond bool, a, b T) T {
-	if cond {
-		return a
-	}
-	return b
-}
-func nonNil[T any](s []T) []T { return tern(s != nil, s, []T{}) }
+func tern[T any](cond bool, a, b T) T { return crud.Tern(cond, a, b) }
+func nonNil[T any](s []T) []T         { return crud.NonNil(s) }
 func errKey(code apperr.ErrorCode, key string) error {
-	return apperr.NewKey(code, msg.M(msg.Key(key), nil))
+	return crud.ErrKey(code, key)
 }
 func fail(w http.ResponseWriter, r *http.Request, err error) bool {
-	if err != nil {
-		response.WriteAppError(w, r, err)
-	}
-	return err != nil
+	return crud.WriteErr(w, r, err)
 }
 func failInt(w http.ResponseWriter, r *http.Request, phrase string, err error) bool {
-	return err != nil && fail(w, r, apperr.NewInternal(phrase, err))
+	return crud.WriteInternal(w, r, phrase, err)
 }
 func failCond(w http.ResponseWriter, r *http.Request, checks ...condKey) bool {
-	for _, c := range checks {
-		if c.bad {
-			return fail(w, r, errKey(apperr.ErrValidation, c.key))
-		}
-	}
-	return false
+	return crud.WriteCond(w, r, checks...)
 }
-func matchErr(err error, rules ...errMap) error {
-	for _, m := range rules {
-		if errors.Is(err, m.target) {
-			return errKey(m.code, m.key)
-		}
-	}
-	return nil
-}
+func matchErr(err error, rules ...errMap) error { return crud.MatchErr(err, rules...) }
 func failMapped(w http.ResponseWriter, r *http.Request, err error, phrase string, rules ...errMap) bool {
-	if err == nil {
-		return false
-	}
-	if mapped := matchErr(err, rules...); mapped != nil {
-		return fail(w, r, mapped)
-	}
-	var ae *apperr.AppError
-	if errors.As(err, &ae) {
-		return fail(w, r, ae)
-	}
-	return failInt(w, r, phrase, err)
+	return crud.WriteMapped(w, r, err, phrase, rules...)
 }
 func failLookup(w http.ResponseWriter, r *http.Request, err error, notFoundKey, failKey string, rules ...errMap) bool {
-	if err == nil {
-		return false
-	}
-	if mapped := matchErr(err, rules...); mapped != nil {
-		return fail(w, r, mapped)
-	}
-	crud.WriteLookupError(w, r, err, notFoundKey, failKey)
-	return true
+	return crud.WriteLookupMapped(w, r, err, notFoundKey, failKey, rules...)
 }
 func writeOrInternal(w http.ResponseWriter, r *http.Request, status int, v any, err error, phrase string) {
-	if !failInt(w, r, phrase, err) {
-		response.WriteJSON(w, status, v)
-	}
+	crud.WriteOrInternal(w, r, status, v, err, phrase)
 }
 func withExport(w http.ResponseWriter, r *http.Request, fn func()) {
 	if done, ok := shared.BeginExport(w, r); ok {
@@ -219,16 +175,16 @@ func writePrecheckFailed(w http.ResponseWriter, r *http.Request, p campaignservi
 }
 func normalizeCampaign(ctx context.Context, c *store.Campaign) error {
 	for _, ck := range []condKey{
-		{c.SendPerEmailIntervalSeconds < 0 || c.SendPerEmailIntervalMaxSeconds < 0, "campaign.interval_negative"},
-		{c.SendPerEmailIntervalSeconds > 3600 || c.SendPerEmailIntervalMaxSeconds > 3600, "campaign.interval_too_large"},
-		{c.SendPerEmailIntervalMaxSeconds > 0 && c.SendPerEmailIntervalMaxSeconds < c.SendPerEmailIntervalSeconds, "campaign.interval_max_below_min"},
+		{Bad: c.SendPerEmailIntervalSeconds < 0 || c.SendPerEmailIntervalMaxSeconds < 0, Key: "campaign.interval_negative"},
+		{Bad: c.SendPerEmailIntervalSeconds > 3600 || c.SendPerEmailIntervalMaxSeconds > 3600, Key: "campaign.interval_too_large"},
+		{Bad: c.SendPerEmailIntervalMaxSeconds > 0 && c.SendPerEmailIntervalMaxSeconds < c.SendPerEmailIntervalSeconds, Key: "campaign.interval_max_below_min"},
 	} {
-		if ck.bad {
-			return apperr.NewValidation(i18n.T(ctx, ck.key))
+		if ck.Bad {
+			return apperr.NewValidation(i18n.T(ctx, ck.Key))
 		}
 	}
 	if c.BatchSchedule != "" {
-		norm, err := store.NormalizeBatchSchedule(c.BatchSchedule)
+		norm, err := domaincampaign.NormalizeBatchSchedule(c.BatchSchedule)
 		if err != nil {
 			return apperr.NewValidation(fmt.Sprintf("%s: %v", i18n.T(ctx, "campaign.batch_schedule_invalid"), err))
 		}

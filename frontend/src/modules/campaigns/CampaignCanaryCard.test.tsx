@@ -20,7 +20,7 @@ const baseCampaign = (over: Partial<Campaign> = {}): Campaign => ({
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
   notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
   send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0, batch_schedule: '',
-  starts_at: 0, scheduled_at: 0, ends_at: 0, schedule_version: 1,
+  scheduled_at: 0, schedule_version: 1,
   created_at: 1700000000000, updated_at: 1700000000000, archived_at: 0, archive_size: 0, target_count: 50,
   ...over,
 });

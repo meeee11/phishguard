@@ -6,9 +6,6 @@
   "sideEffects": [
     "**/*.css"
   ],
-  "imports": {
-    "@/*": "./src/*"
-  },
   "scripts": {
     "dev": "vite --port 5174",
     "prebuild": "node scripts/sync-version.mjs",

@@ -186,16 +186,20 @@ func TestAuthChangePasswordRotatesSessionsAndRateLimiter(t *testing.T) {
 	// yet a correct password still succeeds (never locks out legitimate admin).
 	lim := newLoginLimiter()
 	now := time.Now()
+	isThrottled := func(l *loginLimiter, rawIP, ipKey, user string, ts time.Time) (bool, time.Duration) {
+		sb, ab, ra := l.throttledDims(rawIP, ipKey, user, ts)
+		return sb || ab, ra
+	}
 	for i := 0; i < maxSourceFailures; i++ {
-		if blocked, _ := lim.throttled("198.51.100.5", "198.51.100.5", "admin", now); blocked {
+		if blocked, _ := isThrottled(lim, "198.51.100.5", "198.51.100.5", "admin", now); blocked {
 			t.Fatalf("blocked too early at attempt %d", i)
 		}
 		lim.failure("198.51.100.5", "198.51.100.5", "admin", now)
 	}
-	if blocked, ra := lim.throttled("198.51.100.5", "198.51.100.5", "admin", now); !blocked || ra <= 0 {
+	if blocked, ra := isThrottled(lim, "198.51.100.5", "198.51.100.5", "admin", now); !blocked || ra <= 0 {
 		t.Fatalf("expected source block after %d failures", maxSourceFailures)
 	}
-	if blocked, _ := lim.throttled("127.0.0.1", "127.0.0.1", "other", now); blocked {
+	if blocked, _ := isThrottled(lim, "127.0.0.1", "127.0.0.1", "other", now); blocked {
 		t.Fatal("loopback should not be source-blocked")
 	}
 	// Context-only internal actor identity works without minting any session cookie.
@@ -300,7 +304,7 @@ func TestChangePasswordRevokesSessionsBeforeResponseAndDisabledUserDoesNotResetL
 	// Mark admin user disabled via direct update through SQLite or store if available; verify via loginLimiter directly if needed.
 	_ = adminUser
 	h.limiter.failure("203.0.113.55", "203.0.113.55", "disabled_u", time.Now())
-	if blocked, _ := h.limiter.throttled("203.0.113.55", "203.0.113.55", "disabled_u", time.Now()); blocked {
+	if sb, ab, _ := h.limiter.throttledDims("203.0.113.55", "203.0.113.55", "disabled_u", time.Now()); sb || ab {
 		t.Fatal("unexpected block after 1 failure")
 	}
 	// Fill limiter past capacity and ensure blocked entry is protected from eviction.
@@ -312,7 +316,7 @@ func TestChangePasswordRevokesSessionsBeforeResponseAndDisabledUserDoesNotResetL
 		ip := "198.51." + strings.ReplaceAll(time.Duration(i).String(), "ns", "")
 		h.limiter.allowVerify("198.51.100.1", ip, "", now)
 	}
-	if blocked, _ := h.limiter.throttled("203.0.113.77", "203.0.113.77", "", now); !blocked {
+	if sb, ab, _ := h.limiter.throttledDims("203.0.113.77", "203.0.113.77", "", now); !sb && !ab {
 		t.Fatal("active blocked IP was evicted from loginLimiter under cardinality flood")
 	}
 }

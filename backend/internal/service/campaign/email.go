@@ -117,29 +117,28 @@ type attachmentCacheEntry struct {
 }
 
 type sendScope struct {
-	mu                   sync.RWMutex
-	entries              map[string]*attachmentCacheEntry
-	senderPool           *senderPool
-	senderPoolID         string
-	senderByTarget       map[string]senderPick
-	retryExcludeByTarget map[string]string
-	accounts             map[string]accountCache
-	template             *store.EmailTemplate
-	templateID           string
-	compiled             *compiledEmailTemplate
-	siteBase             map[string]siteBaseCache
-	relayPool            *mailer.RelayPool
-	relays               map[string]*mailer.RelaySender
-	unitPaths            map[string]string
-	bounced              map[string]string
-	bouncedLoaded        bool
-	claimedActive        map[string]struct{}
+	mu             sync.RWMutex
+	entries        map[string]*attachmentCacheEntry
+	senderPool     *senderPool
+	senderPoolID   string
+	senderByTarget map[string]senderPick
+	accounts       map[string]accountCache
+	template       *store.EmailTemplate
+	templateID     string
+	compiled       *compiledEmailTemplate
+	siteBase       map[string]siteBaseCache
+	relayPool      *mailer.RelayPool
+	relays         map[string]*mailer.RelaySender
+	unitPaths      map[string]string
+	bounced        map[string]string
+	bouncedLoaded  bool
+	claimedActive  map[string]struct{}
 }
 
 func emptySendScope() *sendScope {
 	return &sendScope{
 		entries: map[string]*attachmentCacheEntry{}, senderByTarget: map[string]senderPick{},
-		retryExcludeByTarget: map[string]string{}, accounts: map[string]accountCache{},
+		accounts: map[string]accountCache{},
 		siteBase: map[string]siteBaseCache{}, relays: map[string]*mailer.RelaySender{}, unitPaths: map[string]string{},
 		claimedActive: map[string]struct{}{},
 	}
@@ -558,7 +557,6 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 	}
 	result.SMTPAccountID, result.SenderReason = mat.account.ID, mat.senderReason
 
-	reserved := false
 	if s.senderHealth != nil {
 		now := util.Now()
 		capToCheck := mat.effectiveCap
@@ -569,35 +567,25 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 			}
 			return result, ErrNoHealthySender
 		}
-		reserved = true
-	}
-	defer func() {
-		if s.senderHealth == nil {
-			return
-		}
-		if err != nil {
-			if reserved {
+		defer func() {
+			if err != nil {
 				s.senderHealth.ReleaseReservation(mat.account.ID)
-			}
-			var pre *mailer.PreDataError
-			if errors.As(err, &pre) && (reuse == nil || mat.account.ID != reuse.SMTPAccountID) {
-				tripped, consecutive := s.senderHealth.RecordAccountFailure(mat.account.ID, time.Now())
-				if tripped {
-					logutil.Warnf("sender_pool: smtp account %q (%s) circuit breaker OPEN for %v after %d consecutive pre-DATA failures (campaign=%s target=%s err=%v)",
-						mat.account.Name, mat.account.ID, breakerCooldown, breakerThreshold, campaign.ID, target.Email, err)
-				} else {
-					logutil.Warnf("sender_pool: smtp account %q (%s) pre-DATA failure %d/%d (campaign=%s target=%s err=%v)",
-						mat.account.Name, mat.account.ID, consecutive, breakerThreshold, campaign.ID, target.Email, err)
+				var pre *mailer.PreDataError
+				if errors.As(err, &pre) && (reuse == nil || mat.account.ID != reuse.SMTPAccountID) {
+					tripped, consecutive := s.senderHealth.RecordAccountFailure(mat.account.ID, time.Now())
+					if tripped {
+						logutil.Warnf("sender_pool: smtp account %q (%s) circuit breaker OPEN for %v after %d consecutive pre-DATA failures (campaign=%s target=%s err=%v)",
+							mat.account.Name, mat.account.ID, breakerCooldown, breakerThreshold, campaign.ID, target.Email, err)
+					} else {
+						logutil.Warnf("sender_pool: smtp account %q (%s) pre-DATA failure %d/%d (campaign=%s target=%s err=%v)",
+							mat.account.Name, mat.account.ID, consecutive, breakerThreshold, campaign.ID, target.Email, err)
+					}
 				}
+				return
 			}
-			return
-		}
-		if reserved {
 			s.senderHealth.CommitReservation(mat.account.ID)
-		} else {
-			s.senderHealth.RecordSuccess(mat.account.ID)
-		}
-	}()
+		}()
+	}
 
 	p, err := s.personalizeEmail(ctx, campaign, target, mat, raws)
 	if err != nil {
@@ -629,14 +617,10 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope) (*sendMaterial, error) {
 	mat := &sendMaterial{}
 	var pick senderPick
-	excludeID := ""
 	if scope != nil {
 		scope.mu.Lock()
 		if pick = scope.senderByTarget[target.ID]; pick.id != "" {
 			delete(scope.senderByTarget, target.ID)
-		} else {
-			excludeID = scope.retryExcludeByTarget[target.ID]
-			delete(scope.retryExcludeByTarget, target.ID)
 		}
 		scope.mu.Unlock()
 	}
@@ -644,7 +628,7 @@ func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign,
 	mat.senderReason = pick.reason
 	if accountID == "" {
 		if campaign.SMTPPoolID != "" {
-			id, reason, err := s.resolveSenderForTargetExcluding(ctx, campaign, target, scope, excludeID)
+			id, reason, err := s.resolveSenderForTarget(ctx, campaign, target, scope)
 			if err != nil {
 				return nil, err
 			}

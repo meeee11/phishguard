@@ -331,7 +331,6 @@ type relayConn struct {
 	conn      net.Conn
 	sentCount int
 	lastUsed  time.Time
-	dirty     bool
 }
 
 func (rc *relayConn) close(polite bool) {
@@ -406,6 +405,10 @@ func (r *RelaySender) releaseIdle(rc *relayConn) {
 }
 
 func (r *RelaySender) Send(ctx context.Context, to []string, msg Message) error {
+	return r.sendWithSession(ctx, r.cfg, to, msg)
+}
+
+func (r *RelaySender) sendWithSession(ctx context.Context, cfg smtpSession, to []string, msg Message) error {
 	// Build MIME + DKIM signature BEFORE acquiring an SMTP connection slot so CPU/RSA work
 	// never starves network concurrency and stale-conn retries never re-encode or re-sign.
 	prepared, err := prepareMIMEMessage(msg)
@@ -423,11 +426,11 @@ func (r *RelaySender) Send(ctx context.Context, to []string, msg Message) error 
 	rc := r.acquireIdle()
 	reused := rc != nil
 	msgSize := msg.Size()
-	rc, err = r.sendOnce(ctx, rc, to, prepared, msgSize, reused)
+	rc, err = r.sendOnce(ctx, cfg, rc, to, prepared, msgSize)
 	if err != nil && reused {
 		if _, ok := err.(*PreDataError); ok {
 			rc.close(false)
-			rc, err = r.sendOnce(ctx, nil, to, prepared, msgSize, false)
+			rc, err = r.sendOnce(ctx, cfg, nil, to, prepared, msgSize)
 		}
 	}
 	if rc != nil {
@@ -436,10 +439,10 @@ func (r *RelaySender) Send(ctx context.Context, to []string, msg Message) error 
 	return err
 }
 
-func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, prepared *preparedMIME, msgSize int, reused bool) (*relayConn, error) {
+func (r *RelaySender) sendOnce(ctx context.Context, cfg smtpSession, rc *relayConn, to []string, prepared *preparedMIME, msgSize int) (*relayConn, error) {
 	deadline := cappedDeadline(ctx, smtpDeadlineFor(msgSize))
 	if rc == nil {
-		client, conn, err := dialSMTPSession(ctx, r.cfg, deadline)
+		client, conn, err := dialSMTPSession(ctx, cfg, deadline)
 		if err != nil {
 			return nil, err
 		}
@@ -461,21 +464,13 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 		}
 	}()
 
-	if reused && rc.dirty {
-		if err := rc.client.Reset(); err != nil {
-			rc.close(false)
-			return nil, &PreDataError{fmt.Errorf("SMTP RSET失败: %w", err)}
-		}
-		rc.dirty = false
-	}
-	if err := sendPreparedOnOpenClient(rc.client, r.cfg, to, prepared); err != nil {
+	if err := sendPreparedOnOpenClient(rc.client, cfg, to, prepared); err != nil {
 		if _, ok := err.(*RecipientError); ok {
 			stopHandled = true
 			if !stop() || rc.client.Reset() != nil {
 				rc.close(false)
 				return nil, err
 			}
-			rc.dirty = false
 			rc.lastUsed = time.Now()
 			_ = rc.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
 			return rc, err
@@ -490,7 +485,6 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 		rc.close(false)
 		return nil, nil
 	}
-	rc.dirty = false
 	rc.sentCount++
 	rc.lastUsed = time.Now()
 	_ = rc.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
@@ -626,90 +620,7 @@ func getDirectMXSender(heloName, addr, serverName, fromAddress string) *RelaySen
 
 func runPooledMXSession(ctx context.Context, heloName, addr, serverName, fromAddress, recipient string, msg Message) error {
 	rs := getDirectMXSender(heloName, addr, serverName, fromAddress)
-	prepared, err := prepareMIMEMessage(msg)
-	if err != nil {
-		return &PreDataError{err}
-	}
-	defer prepared.release()
-
-	select {
-	case rs.sem <- struct{}{}:
-		defer func() { <-rs.sem }()
-	case <-ctx.Done():
-		return &PreDataError{ctx.Err()}
-	}
-	s := mxSession(heloName, addr, serverName, fromAddress, recipient)
-	rc := rs.acquireIdle()
-	reused := rc != nil
-	msgSize := msg.Size()
-	sendOne := func(conn *relayConn, isReused bool) (*relayConn, error) {
-		deadline := cappedDeadline(ctx, smtpDeadlineFor(msgSize))
-		if conn == nil {
-			client, nc, derr := dialSMTPSession(ctx, s, deadline)
-			if derr != nil {
-				return nil, derr
-			}
-			conn = &relayConn{client: client, conn: nc}
-		} else if derr := conn.conn.SetDeadline(deadline); derr != nil {
-			conn.close(false)
-			return nil, &PreDataError{fmt.Errorf("设置SMTP超时失败: %w", derr)}
-		}
-		nc := conn.conn
-		stop := context.AfterFunc(ctx, func() {
-			if nc != nil {
-				_ = nc.SetDeadline(time.Now())
-			}
-		})
-		stopHandled := false
-		defer func() {
-			if !stopHandled {
-				stop()
-			}
-		}()
-		if isReused && conn.dirty {
-			if rerr := conn.client.Reset(); rerr != nil {
-				conn.close(false)
-				return nil, &PreDataError{fmt.Errorf("SMTP RSET失败: %w", rerr)}
-			}
-			conn.dirty = false
-		}
-		if serr := sendPreparedOnOpenClient(conn.client, s, []string{recipient}, prepared); serr != nil {
-			if _, ok := serr.(*RecipientError); ok {
-				stopHandled = true
-				if !stop() || conn.client.Reset() != nil {
-					conn.close(false)
-					return nil, serr
-				}
-				conn.dirty = false
-				conn.lastUsed = time.Now()
-				_ = conn.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
-				return conn, serr
-			}
-			conn.close(false)
-			return nil, serr
-		}
-		stopHandled = true
-		if !stop() {
-			conn.close(false)
-			return nil, nil
-		}
-		conn.dirty = false
-		conn.sentCount++
-		conn.lastUsed = time.Now()
-		_ = conn.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
-		return conn, nil
-	}
-	rc, err = sendOne(rc, reused)
-	if err != nil && reused {
-		if _, ok := err.(*PreDataError); ok {
-			rc.close(false)
-			rc, err = sendOne(nil, false)
-		}
-	}
-	if rc != nil {
-		rs.releaseIdle(rc)
-	}
-	return err
+	return rs.sendWithSession(ctx, mxSession(heloName, addr, serverName, fromAddress, recipient), []string{recipient}, msg)
 }
 
 func (r *RelaySender) Close() {

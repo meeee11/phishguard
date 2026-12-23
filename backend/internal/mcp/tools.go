@@ -6,6 +6,8 @@ import (
 
 	"fishtool/internal/api/dto"
 	"fishtool/internal/guard"
+	"fishtool/internal/service/cftunnel"
+	flowsvc "fishtool/internal/service/flow"
 )
 
 func registerTools() []Tool {
@@ -88,7 +90,7 @@ func registerTools() []Tool {
 		ep("sites_network_interfaces", "GET /api/network-interfaces", "List the host's network interfaces (for choosing site bind addresses)."),
 		epR("check_port", "POST /api/check-port", "Check whether a local TCP port is free to bind on bind_addr (defaults to 127.0.0.1 when omitted) to avoid port conflicts. Only checks local bind availability — does NOT verify cloud security groups, host firewalls, or external reachability (use sites_probe_url + external preview verification for reachability).", ps("bind_addr", "Local IP address to probe (optional; defaults to 127.0.0.1)."), ri("port", "Port to probe (1-65535).")),
 		ep("sites_tunnel_status", "GET /api/site-services/{site_id}/tunnel", "Read the Cloudflare Tunnel runtime status for one landing site."),
-		epBody[dto.TunnelStartRequest]("sites_tunnel_start", "POST /api/site-services/{site_id}/tunnel/start", "Start a Cloudflare Quick or Named Tunnel for a running landing site.", "Optional tunnel mode, protocol, sync_public_url, and tunnel_token.", 0),
+		epBody[cftunnel.StartOptions]("sites_tunnel_start", "POST /api/site-services/{site_id}/tunnel/start", "Start a Cloudflare Quick or Named Tunnel for a running landing site.", "Optional tunnel mode, protocol, sync_public_url, and tunnel_token.", 0),
 		ep("sites_tunnel_stop", "POST /api/site-services/{site_id}/tunnel/stop", "Stop the running Cloudflare Tunnel for a landing site."),
 		ep("sites_tunnel_preview_link", "POST /api/site-services/{site_id}/tunnel/preview-link", "Mint a preview link routed through the site's active Cloudflare Tunnel URL."),
 	)
@@ -136,7 +138,7 @@ func registerTools() []Tool {
 		ep("scenarios_duplicate", "POST /api/scenarios/{scenario_id}/duplicate", "Duplicate a scenario."),
 		ep("scenarios_export", "GET /api/scenarios/{scenario_id}/export", "Export a scenario as portable JSON (feed it to scenarios_import to copy across instances)."),
 		epBody[dto.ScenarioImportRequest]("scenarios_import", "POST /api/scenarios/import", "Atomically import a complete scenario document (format_version, name, entry_page_path, pages[] with nested transitions[]).", "Scenario document matching scenarios_export.", fBodyReq),
-		epBody[dto.SandboxRenderRequest]("scenarios_sandbox_render", "POST /api/scenarios/{scenario_id}/sandbox/render", "Dry-run render a scenario page and simulate triggers/transitions/pipelines in an isolated sandbox without writing telemetry.", "Optional page selector, session state, trigger_type, and form_data.", fReadSafe),
+		epBody[flowsvc.SandboxRequest]("scenarios_sandbox_render", "POST /api/scenarios/{scenario_id}/sandbox/render", "Dry-run render a scenario page and simulate triggers/transitions/pipelines in an isolated sandbox without writing telemetry.", "Optional page selector, session state, trigger_type, and form_data.", fReadSafe),
 		ep("scenarios_validate", "GET /api/scenarios/{scenario_id}/validate", "Validate a scenario's graph (dangling transitions, missing entry/completion targets, trigger rules). Errors must be fixed before a site serves it."),
 		ep("scenarios_flow_graph", "GET /api/scenarios/{scenario_id}/flow-graph", "The scenario's graph (nodes/edges) for visualization or analysis."),
 		ep("scenarios_blueprints", "GET /api/scenarios/blueprints", "List built-in scenario workflow blueprints."),

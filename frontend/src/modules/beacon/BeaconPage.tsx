@@ -8,6 +8,7 @@ import { getAccessGuard } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, PageContainer, PageHeader, StatCard, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -75,15 +76,10 @@ export function BeaconPage() {
   const listenerOptionsQuery = useQuery({
     queryKey: queryKeys.beacon.listenerOptions(),
     queryFn: async () => {
-      const first = await listListeners(1, 100, '');
-      const items = [...first.data];
-      const seen = new Set(items.map(l => l.id));
-      for (let p = 2; items.length < Math.min(first.total, 500); p++) {
-        const next = await listListeners(p, 100, '');
-        if (next.data.length === 0) break;
-        for (const item of next.data) if (!seen.has(item.id)) { seen.add(item.id); items.push(item); }
-      }
-      return { items, total: Math.max(first.total, items.length) };
+      const raw = await fetchAllPages((p, size) => listListeners(p, size, ''), { pageSize: 100, maxPages: 5 });
+      const seen = new Set<string>();
+      const items = raw.filter(l => !seen.has(l.id) && Boolean(seen.add(l.id)));
+      return { items, total: items.length };
     },
     staleTime: 60_000,
   });

@@ -52,8 +52,8 @@ var (
 	reNameAttr        = regexp.MustCompile(`(?i)\bname\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))`)
 	reButtonOpen      = regexp.MustCompile(`(?i)<button\b[^>]*>`)
 	reSubmitInput     = regexp.MustCompile(`(?i)<input\b[^>]*\btype\s*=\s*(?:"submit"|'submit'|submit\b)`)
-	reFlowErrorSlot   = regexp.MustCompile(`(?i)\bdata-flow-error\b|\bid\s*=\s*(?:"flow-error"|'flow-error'|flow-error\b)`)
-	reFlowCountdown   = regexp.MustCompile(`(?i)\bdata-flow-countdown\b|\bid\s*=\s*(?:"flow-countdown"|'flow-countdown'|flow-countdown\b)`)
+	reFlowErrorSlot   = regexp.MustCompile(`(?i)\bdata-flow-error\b`)
+	reFlowCountdown   = regexp.MustCompile(`(?i)\bdata-flow-countdown\b`)
 	reFlowActionAttr  = regexp.MustCompile(`(?i)\bdata-flow-action\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))`)
 	reTemplateMarker  = regexp.MustCompile(`\{\{([^{}\r\n]{1,80})\}\}`)
 	reThemeCSSMarker  = regexp.MustCompile(`\{\{\s*\.theme_css\s*\}\}`)
@@ -66,7 +66,7 @@ var (
 		".page.Title": true, ".page.Path": true,
 		".target.DisplayName": true, ".target.Email": true, ".target.OrgPath": true, ".target.Tags": true,
 		".campaign.OrgName": true, ".campaign.Name": true,
-		".content": true, ".Content": true,
+		".content": true,
 	}
 	reDynamicFlowVar = regexp.MustCompile(`^\.(?:flow|var)\.[A-Za-z0-9_]+$`)
 )

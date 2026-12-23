@@ -805,11 +805,6 @@ func (l *loginLimiter) throttledDims(rawIP, ipKey, username string, now time.Tim
 	return srcBlocked, acctBlocked, retryAfter
 }
 
-func (l *loginLimiter) throttled(rawIP, ipKey, username string, now time.Time) (bool, time.Duration) {
-	sb, ab, ra := l.throttledDims(rawIP, ipKey, username, now)
-	return sb || ab, ra
-}
-
 func (l *loginLimiter) failureExcluding(rawIP, ipKey, username string, now time.Time, skipSource, skipAccount bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

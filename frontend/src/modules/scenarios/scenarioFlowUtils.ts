@@ -20,10 +20,8 @@ export const FEEDBACK_MODE_KEY: Record<string, TranslationKey> = {
   inline: 'scenarios.feedback.inline', toast: 'scenarios.feedback.toast', alert: 'scenarios.feedback.alert',
 };
 export const PAGE_TYPE_KEY: Record<string, TranslationKey> = {
-  landing: 'scenarios.pageType.landing', form: 'scenarios.pageType.form', verify: 'scenarios.pageType.verify',
-  complete: 'scenarios.pageType.complete', download: 'scenarios.pageType.download', custom: 'scenarios.pageType.custom',
-  static: 'scenarios.pageType.static', redirect: 'scenarios.pageType.redirect', delay: 'scenarios.pageType.delay',
-  external: 'scenarios.pageType.external', proxy: 'scenarios.pageType.proxy',
+  form: 'scenarios.pageType.form', static: 'scenarios.pageType.static', redirect: 'scenarios.pageType.redirect',
+  delay: 'scenarios.pageType.delay', external: 'scenarios.pageType.external', proxy: 'scenarios.pageType.proxy',
 };
 export const TRIGGER_KEY: Record<string, TranslationKey> = {
   form_submit: 'scenarios.trigger.formSubmit', button_click: 'scenarios.trigger.buttonClick',
@@ -490,8 +488,7 @@ export const pageDraftEquals = (a: PageDraftSnapshot, b: PageDraftSnapshot) =>
 export function isValidPageDraft(raw: unknown): raw is PageDraftSnapshot {
   if (!raw || typeof raw !== 'object') return false;
   const d = raw as Obj;
-  return ['title', 'path', 'pageType', 'htmlContent', 'configUrl', 'configSandbox', 'configDelaySeconds', 'configDelayMessage'].every(k => typeof d[k] === 'string') &&
-    ['submitPolicy', 'maxSubmits', 'maxSubmitMessage'].every(k => d[k] === undefined || typeof d[k] === 'string') &&
+  return ['title', 'path', 'pageType', 'htmlContent', 'configUrl', 'configSandbox', 'configDelaySeconds', 'configDelayMessage', 'submitPolicy', 'maxSubmits', 'maxSubmitMessage'].every(k => typeof d[k] === 'string') &&
     typeof d.requireToken === 'boolean' && typeof d.customBehaviors === 'boolean' && Array.isArray(d.selectedBehaviors);
 }
 
@@ -589,14 +586,8 @@ export function composeScenarioPreviewHtml(
 }
 
 export type PositionMap = Record<string, { x: number; y: number }>;
-const layoutKey = (id: string) => `pg:scenario-layout:${id}`;
 export const positionsEqual = (a: PositionMap, b: PositionMap) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k]?.x === b[k]?.x && a[k]?.y === b[k]?.y);
-export const readSavedPositions = (id: string): PositionMap => {
-  try { const p = JSON.parse(window.localStorage.getItem(layoutKey(id)) || 'null') as unknown; return p && typeof p === 'object' ? (p as PositionMap) : {}; } catch { return {}; }
-};
-export const writeSavedPositions = (id: string, pos: PositionMap) => { try { window.localStorage.setItem(layoutKey(id), JSON.stringify(pos)); } catch { /* ignore */ } };
-export const clearSavedPositions = (id: string) => { try { window.localStorage.removeItem(layoutKey(id)); } catch { /* ignore */ } };
 
 export function computeScenarioGraph(scenario: Scenario, pages: ScenarioPage[], savedPos: PositionMap, t: TFn) {
   const sortedPages = [...pages].sort((a, b) => a.sort_order - b.sort_order);

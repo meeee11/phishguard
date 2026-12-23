@@ -252,10 +252,6 @@ type (
 		Scenario store.Scenario `json:"scenario"`
 		Pages    int            `json:"pages"`
 	}
-	ScenarioPreviewResponse struct {
-		ScenarioID string `json:"scenario_id"`
-		EntryPath  string `json:"entry_path"`
-	}
 	ScenarioValidationIssue struct {
 		Level   string            `json:"level"`
 		Code    string            `json:"code"`
@@ -379,12 +375,9 @@ type (
 		RunningSiteTotal    int                                  `json:"running_site_total"`
 		StatusCounts        map[string]int                       `json:"status_counts"`
 		RecentCampaigns     []store.Campaign                     `json:"recent_campaigns"`
-		RunningSites        []store.SiteService                  `json:"running_sites"`
 		RecentFunnels       map[string]store.CampaignFunnel      `json:"recent_funnels"`
 		RecentSites         []store.SiteService                  `json:"recent_sites"`
 		ActiveCampaign      *store.Campaign                      `json:"active_campaign,omitempty"`
-		ActiveFunnel        store.CampaignFunnel                 `json:"active_funnel"`
-		BenchmarkFunnel     store.CampaignFunnel                 `json:"benchmark_funnel"`
 		LiveCampaigns       []domaindashboard.LiveCampaign       `json:"live_campaigns"`
 		TopRiskOrgUnits     []domaindashboard.RiskOrgUnit        `json:"top_risk_org_units"`
 		RecentCampaignTrend []domaindashboard.CampaignTrendPoint `json:"recent_campaign_trend"`

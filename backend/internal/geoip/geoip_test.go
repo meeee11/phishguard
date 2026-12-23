@@ -132,8 +132,8 @@ func TestIntranetZonesLongestPrefixMatchAndValidation(t *testing.T) {
 	if len(zones) != 5 || zones[1].CIDR != "10.20.14.0/24" || zones[2].CIDR != "10.20.14.99/32" {
 		t.Fatalf("normalized zones = %+v", zones)
 	}
-	if svc.IntranetZoneCount() != 5 {
-		t.Fatalf("IntranetZoneCount = %d, want 5", svc.IntranetZoneCount())
+	if len(svc.IntranetZones()) != 5 {
+		t.Fatalf("len(IntranetZones) = %d, want 5", len(svc.IntranetZones()))
 	}
 
 	// Longest-prefix match: /32 > /24 > /16 > generic LAN

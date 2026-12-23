@@ -10,7 +10,6 @@ import (
 
 	"fishtool/internal/doctime"
 	domainorg "fishtool/internal/domain/org"
-	"fishtool/internal/store"
 )
 
 type Membership = domainorg.Membership
@@ -225,7 +224,7 @@ func (s *Store) ListUnitMembers(ctx context.Context, unitID string, includeDesce
 	return s.ListPersons(ctx, PersonFilter{Search: search, OrgUnitID: unitID, IncludeDescendants: includeDescendants, AsOf: asOf}, page, pageSize)
 }
 
-func (s *Store) ListUnitMemberships(ctx context.Context, unitID string, includeDescendants, includeEnded bool, asOf int64, page, pageSize int) ([]Membership, int, error) {
+func (s *Store) ListUnitMemberships(ctx context.Context, unitID string, includeDescendants, includeEnded bool, search string, asOf int64, page, pageSize int) ([]Membership, int, error) {
 	exec := s.reader(ctx)
 	var wb whereBuilder
 	if includeDescendants {
@@ -247,7 +246,7 @@ func (s *Store) ListUnitMemberships(ctx context.Context, unitID string, includeD
 			wb.add(activeMembershipCond)
 		}
 	}
-	if q := store.SearchFilterFromContext(ctx); q != "" {
+	if q := strings.TrimSpace(search); q != "" {
 		pat := `%` + escapeLike(q) + `%`
 		wb.add(`(p.display_name LIKE ? ESCAPE '\' OR u.name LIKE ? ESCAPE '\' OR m.title LIKE ? ESCAPE '\' OR m.tags LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM person_addresses a WHERE a.person_id = p.id AND a.address LIKE ? ESCAPE '\'))`,
 			pat, pat, pat, pat, pat)

@@ -8,7 +8,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { exportSelectedCsv } from '@/lib/csv';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatDwellMs } from '@/lib/format';
 import { useTableState } from '@/lib/useTableState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { runDownload } from './campaignHelpers';
@@ -19,7 +19,7 @@ const EMPTY_STATS: TargetStats[] = [];
 const statsRowKey = (r: TargetStats) => r.target_id;
 
 export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId: string; onInspectTarget: (target: TargetStats) => void }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { confirm } = useConfirm();
   const [rawStage, setStage] = useUrlSearchParam('stage');
   const stage = VALID_STAGES.has(rawStage) ? rawStage : '';
@@ -35,8 +35,8 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
   const handleExportSelected = () => {
     exportSelectedCsv(
       tbl.selectedIds, statsQuery.data?.data ?? [], r => r.target_id, `campaign_${campaignId}_stats_selected.csv`,
-      [t('campaign.detail.stats.col.target'), t('audience.people.nameLabel'), t('audience.people.col.org'), t('campaign.detail.stats.col.opened'), t('campaign.detail.stats.col.clicked'), t('campaign.records.col.pageLinks'), t('campaign.records.col.downloads'), t('campaign.detail.stats.col.submitted'), t('campaign.detail.stats.col.submittedAt')],
-      r => [r.email, r.display_name || '', r.department || '', r.email_opened, r.link_clicked, r.page_link_clicked, r.file_downloaded, r.form_submitted, formatDateTime(r.submitted_at, true)],
+      [t('campaign.detail.stats.col.target'), t('audience.people.nameLabel'), t('audience.people.col.org'), t('campaign.detail.stats.col.opened'), t('campaign.detail.stats.col.clicked'), t('campaign.records.col.pageLinks'), t('campaign.records.col.downloads'), t('campaign.records.col.dwell'), t('campaign.detail.stats.col.submitted'), t('campaign.detail.stats.col.submittedAt')],
+      r => [r.email, r.display_name || '', r.department || '', r.email_opened, r.link_clicked, r.page_link_clicked, r.file_downloaded, r.dwell_ms > 0 ? (r.dwell_ms / 1000).toFixed(1) : '', r.form_submitted, formatDateTime(r.submitted_at, true)],
     );
   };
 
@@ -103,10 +103,18 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
           </div>
         ),
       },
+      {
+        accessorKey: 'dwell_ms', header: t('campaign.records.col.dwell'),
+        cell: ({ row: { original: r } }) => (
+          <span className={`font-mono text-xs tnum ${r.dwell_ms > 0 ? 'text-ink-secondary' : 'text-ink-muted'}`}>
+            {formatDwellMs(r.dwell_ms, locale)}
+          </span>
+        ),
+      },
       { accessorKey: 'submitted_at', header: t('campaign.detail.stats.col.submittedAt'), cell: ({ row }) => <MonoTimeCell value={row.original.submitted_at} /> },
       { id: 'inspect', header: '', enableSorting: false, cell: () => <div className="flex justify-end text-ink-muted"><ChevronRight className="h-4 w-4" aria-hidden /></div> },
     ],
-    [t],
+    [t, locale],
   );
 
   const hasFilter = Boolean(tbl.search.trim() || stage);

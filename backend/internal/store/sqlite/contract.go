@@ -40,7 +40,6 @@ var (
 	ErrSmtpPoolMemberMissing     = store.ErrSmtpPoolMemberMissing
 	ErrSmtpPoolRouteMissing      = store.ErrSmtpPoolRouteMissing
 	ErrMultiplePrimaryAddresses  = store.ErrMultiplePrimaryAddresses
-	ErrRosterNameAmbiguous       = store.ErrRosterNameAmbiguous
 	ErrRosterDiffCrossRoster     = store.ErrRosterDiffCrossRoster
 	ErrRosterDiffOrder           = store.ErrRosterDiffOrder
 	ErrAddressNotOwned           = store.ErrAddressNotOwned

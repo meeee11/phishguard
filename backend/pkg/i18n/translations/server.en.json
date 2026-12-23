@@ -12,6 +12,7 @@
   "export.col_downloaded_first": "First downloaded at",
   "export.col_downloaded_yn": "Downloaded file",
   "export.col_duration_ms": "Duration (ms)",
+  "export.col_dwell_seconds": "Dwell time (s)",
   "export.col_email": "Email",
   "export.col_event": "Event",
   "export.col_first_seen": "First seen",

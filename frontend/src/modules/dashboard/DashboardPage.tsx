@@ -19,6 +19,7 @@ import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatNumber, formatPercent } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
+import { useLocalStorageState } from '@/lib/useLocalStorageState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { prefetchRoute } from '@/app/routeLoaders';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
@@ -29,12 +30,9 @@ const TrendChart = lazy(loadTrendChart);
 
 type RangeDays = '7' | '30' | '90';
 const ONBOARDING_KEY = 'pg:onboarding:collapsed';
-function readCollapsed() {
-  try {
-    const saved = localStorage.getItem(ONBOARDING_KEY);
-    return saved === null ? window.matchMedia('(max-width: 639px)').matches : saved === '1';
-  } catch { return false; }
-}
+const readOnboardingCollapsed = (saved: string | null) =>
+  saved === null ? window.matchMedia('(max-width: 639px)').matches : saved === '1';
+const serializeOnboardingCollapsed = (v: boolean) => (v ? '1' : '0');
 const prefetchHandlers = (path: string) => ({ onMouseEnter: () => prefetchRoute(path), onFocus: () => prefetchRoute(path) });
 
 function DashboardSkeleton() {
@@ -56,17 +54,12 @@ export function DashboardPage() {
   const { confirm } = useConfirm();
   const [rangeParam, setRangeParam] = useUrlSearchParam('days', '7');
   const range: RangeDays = rangeParam === '30' || rangeParam === '90' ? rangeParam : '7';
-  const [onboardingCollapsed, setOnboardingCollapsed] = useState(readCollapsed);
+  const [onboardingCollapsed, setOnboardingCollapsed] = useLocalStorageState(ONBOARDING_KEY, readOnboardingCollapsed, serializeOnboardingCollapsed);
   const [maskIdentity, setMaskIdentity] = useState(true);
   const checklistId = useId();
   useEffect(() => { void loadTrendChart(); }, []);
 
-  const toggleOnboarding = () =>
-    setOnboardingCollapsed(prev => {
-      const next = !prev;
-      try { localStorage.setItem(ONBOARDING_KEY, next ? '1' : '0'); } catch { /* ignore */ }
-      return next;
-    });
+  const toggleOnboarding = () => setOnboardingCollapsed(prev => !prev);
 
   const summaryQuery = useQuery({ queryKey: queryKeys.dashboard.summary, queryFn: getDashboardSummary });
   const readinessQuery = useQuery({ queryKey: queryKeys.dashboard.readiness, queryFn: getDashboardReadiness });

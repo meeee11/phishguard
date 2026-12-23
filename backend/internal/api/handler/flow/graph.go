@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"fishtool/internal/api/dto"
@@ -51,18 +50,6 @@ func (h *Handler) requireEditable(ctx context.Context, sid string, allowSnapshot
 		return nil
 	}
 	return errKey(apperr.ErrConflict, "scenario.in_use")
-}
-
-func (h *Handler) PreviewScenario(w http.ResponseWriter, r *http.Request) {
-	if sc, ok := h.getScenario(w, r, r.PathValue("id")); ok {
-		entryPath := "/"
-		if sc.EntryPageID != "" {
-			if page, err := h.store.GetScenarioPage(r.Context(), sc.EntryPageID); err == nil && page.Path != "" {
-				entryPath = "/" + strings.TrimPrefix(page.Path, "/")
-			}
-		}
-		response.WriteJSON(w, http.StatusOK, dto.ScenarioPreviewResponse{ScenarioID: sc.ID, EntryPath: entryPath})
-	}
 }
 
 func (h *Handler) ValidateScenario(w http.ResponseWriter, r *http.Request) {

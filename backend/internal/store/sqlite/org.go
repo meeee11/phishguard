@@ -151,10 +151,6 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
-func (s *Store) groupCountBy(ctx context.Context, query string, args ...any) (map[string]int64, error) {
-	return queryMap[string, int64](ctx, s.reader(ctx), query, args...)
-}
-
 func toAnySlice[T any](ids []T) []any {
 	out := make([]any, len(ids))
 	for i, id := range ids {

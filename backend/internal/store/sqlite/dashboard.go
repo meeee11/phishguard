@@ -50,7 +50,6 @@ func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCamp
 		string(domaincampaign.StatusRunning): &ov.RunningCount, string(domaincampaign.StatusPaused): &ov.PausedCount,
 		string(domaincampaign.StatusCompleted): &ov.CompletedCount, string(domaincampaign.StatusCancelled): &ov.CancelledCount,
 	}
-	mapped := 0
 	if err := forEachRow(ctx, s.cached(), `SELECT (archived_at IS NOT NULL), status, COUNT(*) FROM campaigns GROUP BY (archived_at IS NOT NULL), status`, nil, func(r rowScanner) error {
 		var status string
 		var count, archived int
@@ -67,20 +66,16 @@ func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCamp
 		} else {
 			logutil.Warnf("dashboard: campaign status %q has no counter in the overview; the per-status numbers will not add up", status)
 		}
-		mapped += count
 		return nil
 	}); err != nil {
 		return DashboardCampaignOverview{}, fmt.Errorf("count campaigns by status: %w", err)
 	}
-	if mapped != ov.CampaignTotal {
-		logutil.Warnf("dashboard: per-status counts sum to %d but the campaigns table holds %d; a status is missing from the overview", mapped, ov.CampaignTotal)
-	}
 	return ov, nil
 }
 func (s *Store) GetLatestActiveCampaign(ctx context.Context) (Campaign, error) {
-	c, err := getOneCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, starts_at, ends_at, scheduled_at, created_at, updated_at FROM campaigns WHERE archived_at IS NULL AND status IN ('running', 'paused') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, created_at DESC, rowid DESC LIMIT 1`, nil, func(r rowScanner) (Campaign, error) {
+	c, err := getOneCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, scheduled_at, created_at, updated_at FROM campaigns WHERE archived_at IS NULL AND status IN ('running', 'paused') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, created_at DESC, rowid DESC LIMIT 1`, nil, func(r rowScanner) (Campaign, error) {
 		var c Campaign
-		return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.StartsAt, &c.EndsAt, &c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt)
+		return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt)
 	})
 	return c, wrapErr("get latest active campaign", err)
 }
@@ -89,11 +84,11 @@ func (s *Store) ListLiveCampaigns(ctx context.Context, limit int) ([]Campaign, e
 	if limit <= 0 {
 		limit = 3
 	}
-	out, err := queryAllCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, starts_at, ends_at, scheduled_at, created_at, updated_at
+	out, err := queryAllCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, scheduled_at, created_at, updated_at
 		FROM campaigns WHERE archived_at IS NULL AND status = 'running'
 		ORDER BY updated_at DESC, created_at DESC, rowid DESC LIMIT ?`, []any{limit}, func(r rowScanner) (Campaign, error) {
 		var c Campaign
-		return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.StartsAt, &c.EndsAt, &c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt)
+		return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt)
 	})
 	return out, wrapErr("list live campaigns", err)
 }

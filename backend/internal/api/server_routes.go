@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"fishtool/internal/api/response"
-	"fishtool/internal/frontend"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/msg"
 )
@@ -188,15 +187,23 @@ func (s *Server) buildRouter() http.Handler {
 }
 
 func (s *Server) serveFrontend(w http.ResponseWriter, r *http.Request) {
-	if s.dev.Load() {
+	if s.dev.Load() || s.frontendHandler == nil {
 		http.NotFound(w, r)
 		return
 	}
-	if s.frontendHandler != nil {
-		s.frontendHandler(w, r)
-		return
+	s.frontendHandler(w, r)
+}
+
+func (s *Server) routePattern(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, s.adminPath+"/api/") {
+		if _, pat := s.publicAPIMux.Handler(r); pat != "" {
+			return pat
+		}
+		_, pat := s.authedAPIMux.Handler(r)
+		return pat
 	}
-	frontend.Handler(s.adminPath, false).ServeHTTP(w, r)
+	_, pat := s.mux.Handler(r)
+	return pat
 }
 
 func (s *Server) apiNotFound(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +219,7 @@ func (s *Server) methodsForPath(path string) []string {
 	catchAlls := map[string]bool{s.adminPath + "/api/": true, s.adminPath + "/": true}
 	var out []string
 	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		_, pattern := s.mux.Handler(&http.Request{Method: m, URL: &url.URL{Path: path}, Host: "probe.invalid"})
+		pattern := s.routePattern(&http.Request{Method: m, URL: &url.URL{Path: path}, Host: "probe.invalid"})
 		if pattern != "" && !catchAlls[pattern] {
 			out = append(out, m)
 		}
@@ -222,7 +229,6 @@ func (s *Server) methodsForPath(path string) []string {
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.healthHandler.Healthz)
-	s.mux.HandleFunc("HEAD /healthz", s.healthHandler.Healthz)
 	s.mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
@@ -235,14 +241,10 @@ func (s *Server) registerRoutes() {
 		return ap + "/api" + spec
 	}
 	publicAPI := func(spec string, fn http.HandlerFunc) {
-		pat := fullPattern(spec)
-		s.publicAPIMux.HandleFunc(pat, fn)
-		s.mux.HandleFunc(pat, fn)
+		s.publicAPIMux.HandleFunc(fullPattern(spec), fn)
 	}
 	api := func(spec string, fn http.HandlerFunc) {
-		pat := fullPattern(spec)
-		s.authedAPIMux.HandleFunc(pat, fn)
-		s.mux.HandleFunc(pat, fn)
+		s.authedAPIMux.HandleFunc(fullPattern(spec), fn)
 	}
 	crud := func(p string, list, create, get, update, del http.HandlerFunc) {
 		api("GET "+p, list)
@@ -298,10 +300,8 @@ func (s *Server) registerRoutes() {
 		{"POST /attachments", s.attachmentHandler.Upload},
 		{"POST /attachments/batch-delete", s.attachmentHandler.BatchDelete},
 		{"GET /attachments/{id}", s.attachmentHandler.Get},
-		{"HEAD /attachments/{id}", s.attachmentHandler.Get},
 		{"DELETE /attachments/{id}", s.attachmentHandler.Delete},
 		{"GET /attachments/{id}/download", s.attachmentHandler.Download},
-		{"HEAD /attachments/{id}/download", s.attachmentHandler.Download},
 		{"GET /smtp-accounts/stats", s.smtpHandler.HandleAccountsStats},
 		{"POST /smtp-accounts/batch-delete", s.smtpHandler.BatchDelete},
 		{"POST /smtp-accounts/{id}/test", s.smtpHandler.TestConnection},
@@ -397,14 +397,12 @@ func (s *Server) registerRoutes() {
 		{"GET /campaigns/{id}/form-submissions", s.campaignHandler.FormSubmissions},
 		{"GET /campaigns/{id}/form-submissions/export", s.campaignHandler.ExportFormSubmissions},
 		{"GET /campaigns/{id}/report", s.campaignHandler.Report},
-		{"GET /campaigns/{id}/report.svg", s.campaignHandler.ReportPreview},
 		{"GET /campaigns/{id}/events/export", s.campaignHandler.ExportEvents},
 		{"GET /campaigns/{id}/logs", s.campaignHandler.SendLogs},
 		{"GET /campaigns/{id}/logs/export", s.campaignHandler.ExportSendLogs},
 		{"POST /campaigns/{id}/clone", s.campaignHandler.Clone},
 		{"GET /campaigns/{id}/bundle", s.campaignHandler.ExportBundle},
 		{"POST /llm-configs/models", s.llmHandler.FetchModels},
-		{"POST /llm-configs/{id}/test", s.llmHandler.TestConnection},
 		{"POST /llm/test", s.llmHandler.HandleTestBody},
 		{"POST /llm/generate", s.llmHandler.HandleGenerate},
 		{"POST /llm/generate-stream", s.llmHandler.HandleGenerateStream},
@@ -426,7 +424,6 @@ func (s *Server) registerRoutes() {
 		{"POST /site-services/{id}/certificate", s.siteHandler.Certificate},
 		{"DELETE /site-services/{id}/certificate", s.siteHandler.Certificate},
 		{"GET /site-services/{id}/deletion-impact", s.siteHandler.DeletionImpact},
-		{"GET /site-services/{id}/favicon", s.siteHandler.Favicon},
 		{"PUT /site-services/{id}/favicon", s.siteHandler.Favicon},
 		{"DELETE /site-services/{id}/favicon", s.siteHandler.Favicon},
 		{"GET /site-services/{id}/assets", s.siteHandler.ListAssets},
@@ -474,7 +471,6 @@ func (s *Server) registerRoutes() {
 		{"DELETE /settings/bounces", s.settingsHandler.HandleBounces},
 		{"GET /settings/geoip", s.settingsHandler.HandleGeoIP},
 		{"DELETE /settings/geoip", s.settingsHandler.HandleGeoIP},
-		{"GET /settings/geoip/zones", s.settingsHandler.HandleGeoIPZones},
 		{"PUT /settings/geoip/zones", s.settingsHandler.HandleGeoIPZones},
 		{"POST /settings/geoip/download", s.settingsHandler.HandleGeoIPDownload},
 		{"POST /settings/geoip/upload", s.settingsHandler.HandleGeoIPUpload},
@@ -550,7 +546,6 @@ func (s *Server) registerRoutes() {
 		{"POST /scenarios/{id}/publish", s.flowHandler.PublishScenario},
 		{"PUT /scenarios/{id}/layout", s.flowHandler.UpdateLayout},
 		{"GET /scenarios/{id}/export", s.flowHandler.ExportScenario},
-		{"GET /scenarios/{id}/preview", s.flowHandler.PreviewScenario},
 		{"POST /scenarios/{id}/sandbox/render", s.flowHandler.SandboxRender},
 		{"GET /scenarios/{id}/validate", s.flowHandler.ValidateScenario},
 		{"GET /scenarios/{id}/flow-graph", s.flowHandler.FlowGraph},
@@ -563,7 +558,6 @@ func (s *Server) registerRoutes() {
 		{"DELETE /scenarios/{id}/pages/{pid}", s.flowHandler.PageByID},
 		{"GET /scenarios/{id}/pages/{pid}/transitions", s.flowHandler.Transitions},
 		{"POST /scenarios/{id}/pages/{pid}/transitions", s.flowHandler.Transitions},
-		{"GET /scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
 		{"PUT /scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
 		{"DELETE /scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
 		{"GET /flow/funnel", s.flowHandler.HandleFlowFunnel},
@@ -574,6 +568,5 @@ func (s *Server) registerRoutes() {
 		api(rt.p, rt.h)
 	}
 	s.authedAPIMux.HandleFunc(ap+"/api/", s.apiNotFound)
-	s.mux.HandleFunc(ap+"/api/", s.apiNotFound)
 	s.mux.HandleFunc(ap+"/", s.serveFrontend)
 }

@@ -79,8 +79,8 @@ type Location struct {
 }
 
 type IntranetZone struct {
-	CIDR  string `json:"cidr"`
-	Label string `json:"label"`
+	CIDR  string `json:"cidr" mcp:"desc=IPv4/IPv6 CIDR subnet or single IP (e.g. 10.20.14.0/24)"`
+	Label string `json:"label" mcp:"desc=Human-readable campus or office zone name (max 64 chars)"`
 }
 
 type compiledZone struct {
@@ -777,16 +777,6 @@ func (s *Service) IntranetZones() []IntranetZone {
 		return []IntranetZone{}
 	}
 	return append([]IntranetZone(nil), s.intranetZones...)
-}
-
-func (s *Service) IntranetZoneCount() int {
-	if s == nil {
-		return 0
-	}
-	if zp := s.zonesSnap.Load(); zp != nil {
-		return len(*zp)
-	}
-	return 0
 }
 
 func (s *Service) matchIntranetZone(addr netip.Addr) (string, bool) {

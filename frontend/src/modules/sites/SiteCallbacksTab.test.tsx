@@ -27,7 +27,6 @@ const SITE: SiteService = {
   scheme: 'https',
   hostnames: [],
   scenario_id: '',
-  track_behaviors: '',
   public_url: 'https://cb.corp.example',
   favicon_asset_id: '',
   status: 'running',

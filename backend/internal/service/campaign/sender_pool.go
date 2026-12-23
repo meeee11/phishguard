@@ -207,15 +207,6 @@ func (h *SenderHealth) ReleaseReservation(accountID string) {
 	}
 }
 
-func (h *SenderHealth) RecordSuccess(accountID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	e := h.entry(accountID, util.Now())
-	e.consecutive, e.blockedTill = 0, time.Time{}
-	e.sentToday++
-	e.sentHour++
-}
-
 // RecordAccountFailure increments consecutive pre-DATA failure count and trips the
 // circuit breaker after breakerThreshold consecutive failures.
 func (h *SenderHealth) RecordAccountFailure(accountID string, now time.Time) (tripped bool, consecutive int64) {
@@ -498,39 +489,23 @@ func (sp *senderPool) matchRoute(targetUnitPath string) (string, bool) {
 	return sp.routes[best].accountID, true
 }
 
-func (sp *senderPool) resolve(targetUnitPath string, now time.Time) (SenderResolution, error) {
-	return sp.resolveExcluding(targetUnitPath, now, "")
-}
-
-// resolveExcluding enforces strict org-unit routing: when a target matches a pool route,
+// resolve enforces strict org-unit routing: when a target matches a pool route,
 // it is ONLY delivered by that routed account and NEVER falls back to another pool member.
-func (sp *senderPool) resolveExcluding(targetUnitPath string, now time.Time, excludeAccountID string) (SenderResolution, error) {
+func (sp *senderPool) resolve(targetUnitPath string, now time.Time) (SenderResolution, error) {
 	if routedID, matched := sp.matchRoute(targetUnitPath); matched {
-		if routedID != excludeAccountID {
-			if m, ok := sp.memberByID(routedID); ok {
-				if av, _ := sp.health.Available(m, now); av {
-					return SenderResolution{Account: store.SMTPAccount{ID: routedID}, Reason: senderReasonRoute}, nil
-				}
+		if m, ok := sp.memberByID(routedID); ok {
+			if av, _ := sp.health.Available(m, now); av {
+				return SenderResolution{Account: store.SMTPAccount{ID: routedID}, Reason: senderReasonRoute}, nil
 			}
 		}
 		return SenderResolution{}, fmt.Errorf("%w: %s", ErrRoutedSenderUnavailable, sp.accountLabel(routedID))
 	}
 
 	healthy := make([]domainsmtp.PoolMember, 0, len(sp.pool.Members))
-	var excluded *domainsmtp.PoolMember
 	for _, m := range sp.pool.Members {
-		if ok, _ := sp.health.Available(m, now); !ok {
-			continue
-		}
-		if excludeAccountID != "" && m.SMTPAccountID == excludeAccountID {
-			mc := m
-			excluded = &mc
-		} else {
+		if ok, _ := sp.health.Available(m, now); ok {
 			healthy = append(healthy, m)
 		}
-	}
-	if len(healthy) == 0 && excluded != nil {
-		healthy = append(healthy, *excluded)
 	}
 	if len(healthy) == 0 {
 		return SenderResolution{}, ErrNoHealthySender
@@ -616,7 +591,7 @@ func (s *Service) resolveUnitPath(ctx context.Context, orgUnitID string, scope *
 	return unitPath, nil
 }
 
-func (s *Service) resolveSenderForTargetExcluding(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope, excludeAccountID string) (string, string, error) {
+func (s *Service) resolveSenderForTarget(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope) (string, string, error) {
 	sp, err := s.cachedSenderPool(ctx, campaign, scope)
 	if err != nil || sp == nil {
 		return campaign.SMTPAccountID, "", err
@@ -627,7 +602,7 @@ func (s *Service) resolveSenderForTargetExcluding(ctx context.Context, campaign 
 			return "", "", err
 		}
 	}
-	res, err := sp.resolveExcluding(unitPath, util.Now(), excludeAccountID)
+	res, err := sp.resolve(unitPath, util.Now())
 	if err != nil {
 		return "", "", err
 	}

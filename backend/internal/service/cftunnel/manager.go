@@ -56,10 +56,10 @@ var (
 )
 
 type StartOptions struct {
-	Mode          string `json:"mode,omitempty"`
-	SyncPublicURL bool   `json:"sync_public_url"`
-	Protocol      string `json:"protocol"`
-	TunnelToken   string `json:"tunnel_token,omitempty"`
+	Mode          string `json:"mode,omitempty" mcp:"optional;enum=quick|named;desc=Cloudflare tunnel mode (default quick)"`
+	SyncPublicURL bool   `json:"sync_public_url" mcp:"optional;desc=Automatically update the site public_url to the tunnel URL"`
+	Protocol      string `json:"protocol" mcp:"optional;enum=auto|http2|quic;desc=Transport protocol"`
+	TunnelToken   string `json:"tunnel_token,omitempty" mcp:"optional;desc=Named tunnel connector token (optional if stored on site)"`
 }
 
 type SiteTunnelStatus struct {

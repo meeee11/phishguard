@@ -64,17 +64,17 @@ func BenchmarkScaleAnalytics(b *testing.B) {
 			sent_count, open_count, click_count, submit_count,
 			first_opened_at, first_clicked_at, first_interacted_at, first_submitted_at,
 			last_opened_at, last_clicked_at, last_submitted_at, last_event_at,
-			dwell_ms, fields_touched_count, last_ip, last_ua, last_ua_at
-		) VALUES (?, ?, ?, ?, ?, 'active', 'sent', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '198.51.100.10', 'Mozilla/5.0 (Windows NT 10.0) Chrome/128.0', ?)`)
+			dwell_ms, fields_touched_count, last_ua, last_ua_at
+		) VALUES (?, ?, ?, ?, ?, 'active', 'sent', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Mozilla/5.0 (Windows NT 10.0) Chrome/128.0', ?)`)
 	if err != nil {
 		b.Fatalf("prep target: %v", err)
 	}
 	eStmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO campaign_events (
-			id, campaign_id, target_id, event_type, path, field_name,
+			id, campaign_id, target_id, event_type, path,
 			ip, user_agent, metadata_json,
 			scanner_suspected, invalid_token_suspected, created_at
-		) VALUES (?, ?, ?, ?, ?, '', '198.51.100.10', 'Mozilla/5.0 (Windows NT 10.0) Chrome/128.0', ?, 0, 0, ?)`)
+		) VALUES (?, ?, ?, ?, ?, '198.51.100.10', 'Mozilla/5.0 (Windows NT 10.0) Chrome/128.0', ?, 0, 0, ?)`)
 	if err != nil {
 		b.Fatalf("prep event: %v", err)
 	}

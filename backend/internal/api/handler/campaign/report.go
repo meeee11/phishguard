@@ -22,7 +22,6 @@ import (
 func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 	h.serveReport(w, r, strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))))
 }
-func (h *Handler) ReportPreview(w http.ResponseWriter, r *http.Request) { h.serveReport(w, r, "svg") }
 
 type reportSpec struct {
 	fmt     campaignreport.Format

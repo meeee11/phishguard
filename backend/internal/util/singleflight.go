@@ -1,11 +1,14 @@
 package util
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 type sfCall[V any] struct {
-	wg  sync.WaitGroup
-	val V
-	err error
+	done chan struct{}
+	val  V
+	err  error
 }
 
 // Singleflight deduplicates concurrent in-flight computations for the same key.
@@ -19,17 +22,27 @@ type Singleflight[K comparable, V any] struct {
 // Do executes and returns the results of fn, ensuring that only one execution
 // is in-flight for a given key at a time. Concurrent callers share the result.
 func (g *Singleflight[K, V]) Do(key K, fn func() (V, error)) (V, error) {
+	return g.DoCtx(context.Background(), key, fn)
+}
+
+// DoCtx is like Do, except concurrent waiters abort early if ctx is canceled
+// while the leader computation continues independently.
+func (g *Singleflight[K, V]) DoCtx(ctx context.Context, key K, fn func() (V, error)) (V, error) {
 	g.mu.Lock()
 	if g.m == nil {
 		g.m = make(map[K]*sfCall[V])
 	}
 	if c, ok := g.m[key]; ok {
 		g.mu.Unlock()
-		c.wg.Wait()
-		return c.val, c.err
+		select {
+		case <-c.done:
+			return c.val, c.err
+		case <-ctx.Done():
+			var zero V
+			return zero, ctx.Err()
+		}
 	}
-	c := &sfCall[V]{}
-	c.wg.Add(1)
+	c := &sfCall[V]{done: make(chan struct{})}
 	g.m[key] = c
 	g.mu.Unlock()
 
@@ -37,7 +50,7 @@ func (g *Singleflight[K, V]) Do(key K, fn func() (V, error)) (V, error) {
 		g.mu.Lock()
 		delete(g.m, key)
 		g.mu.Unlock()
-		c.wg.Done()
+		close(c.done)
 	}()
 
 	c.val, c.err = fn()

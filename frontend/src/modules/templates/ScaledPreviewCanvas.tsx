@@ -54,7 +54,7 @@ export const ScaledPreviewCanvas = memo(function ScaledPreviewCanvas({
   useEffect(() => {
     if (!visible) return;
     const el = viewportRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el) return;
     // Read dimensions from ResizeObserver contentRect (never getBoundingClientRect)
     // to eliminate synchronous forced layout across card grids.
     const ro = new ResizeObserver(entries => {

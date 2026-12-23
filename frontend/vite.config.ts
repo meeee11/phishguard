@@ -1,7 +1,7 @@
 import { loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { configDefaults, defineConfig } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 import { readFileSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -107,13 +107,13 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       react(),
       {
-        name: 'fishtool-v3-appearance-prepaint',
+        name: 'fishtool-appearance-prepaint',
         transformIndexHtml(html: string) {
           return html.replace(APPEARANCE_PREPAINT_MARKER, appearancePrePaintScript());
         },
       },
       {
-        name: 'fishtool-v3-dev-admin-path',
+        name: 'fishtool-dev-admin-path',
         apply: 'serve' as const,
         transformIndexHtml() {
           return [
@@ -260,7 +260,7 @@ export default defineConfig(({ mode }) => {
               },
               {
                 name: 'app-shared',
-                test: /[\\/]src[\\/](lib[\\/](batch|clipboard|csv|fetchAllPages|format|htmlUtils|sse|sseStream|useBatchAction|useDebouncedValue|useDraftPersist|useEditorHistory|useFieldErrors|usePageSize|useUnsavedChangesGuard|useUrlSearchState|useVirtualWindow|uuid)\.ts|api[\\/](client|endpoints|queryKeys)\.ts)$/,
+                test: /[\\/]src[\\/](lib[\\/](batch|chartPath|clipboard|csv|fetchAllPages|format|htmlUtils|jsonFile|sse|sseStream|useAppMutation|useBatchAction|useConfirmAction|useDebouncedValue|useDraftPersist|useEditorHistory|useFieldErrors|useLlmConfigOptions|useLocalStorageState|usePageSize|useSaveShortcut|useTableState|useUnsavedChangesGuard|useUrlSearchState|useVirtualWindow|uuid)\.ts|api[\\/](client|endpoints|queryKeys)\.ts)$/,
                 priority: 15,
               },
             ],
@@ -287,7 +287,6 @@ export default defineConfig(({ mode }) => {
       globals: true,
       testTimeout: 15_000,
       setupFiles: ['./src/test/setup.ts'],
-      exclude: [...configDefaults.exclude, 'tests/**'],
     },
   };
 });

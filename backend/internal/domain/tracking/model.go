@@ -12,12 +12,21 @@ import (
 )
 
 type (
-	EventType string
-	TokenType string
-	Behaviors map[string]bool
+	EventType  string
+	TokenType  string
+	StatsStage string
+	Behaviors  map[string]bool
 )
 
 const (
+	StatsStageSent       StatsStage = "sent"
+	StatsStageOpened     StatsStage = "opened"
+	StatsStageClicked    StatsStage = "clicked"
+	StatsStageInteracted StatsStage = "interacted"
+	StatsStagePageLinked StatsStage = "page_linked"
+	StatsStageDownloaded StatsStage = "downloaded"
+	StatsStageSubmitted  StatsStage = "submitted"
+
 	EventEmailSent, EventEmailFailed, EventEmailOpened                          EventType = "email_sent", "email_failed", "email_opened"
 	EventLinkClicked, EventQRScanned, EventPageVisited, EventPageHeartbeat      EventType = "link_clicked", "qr_scanned", "page_visited", "page_heartbeat"
 	EventInputFocused, EventInputBlurred, EventPageLeft, EventInputTyped        EventType = "input_focused", "input_blurred", "page_left", "input_typed"
@@ -45,7 +54,7 @@ var (
 	}
 	ErrBehaviorsNotJSONArray  = errors.New("track_behaviors must be a JSON array of strings")
 	ignoredHeaderMetadataKeys = map[string]bool{
-		"request_headers": true, "Accept": true, "Accept-Language": true, "Sec-CH-UA": true,
+		"Accept": true, "Accept-Language": true, "Sec-CH-UA": true,
 		"Sec-CH-UA-Mobile": true, "Sec-CH-UA-Platform": true, "Sec-Fetch-Site": true, "Sec-Fetch-Mode": true,
 		"Sec-Fetch-Dest": true, "Sec-Fetch-User": true, "X-Forwarded-For": true, "X-Real-IP": true,
 		"Forwarded": true, "CF-Connecting-IP": true, "True-Client-IP": true, "X-Forwarded-Host": true,
@@ -55,6 +64,23 @@ var (
 )
 
 func (e EventType) Valid() bool { return slices.Contains(allEventTypes, e) }
+
+func AllEventTypeStrings() []string {
+	out := make([]string, len(allEventTypes))
+	for i, e := range allEventTypes {
+		out[i] = string(e)
+	}
+	return out
+}
+
+func ValidStatsStage(stage string) bool {
+	switch StatsStage(stage) {
+	case "", StatsStageSent, StatsStageOpened, StatsStageClicked, StatsStageInteracted, StatsStagePageLinked, StatsStageDownloaded, StatsStageSubmitted:
+		return true
+	default:
+		return false
+	}
+}
 
 func IsCanaryTargetID(id string) bool { return strings.HasPrefix(id, CanaryTargetIDPrefix) }
 
@@ -87,7 +113,6 @@ type CampaignEvent struct {
 	UserAgent             string          `json:"user_agent"`
 	Referer               string          `json:"referer"`
 	PageID                string          `json:"page_id"`
-	VisibleState          string          `json:"visible_state"`
 	DurationMs            int             `json:"duration_ms"`
 	MetadataJSON          string          `json:"metadata_json"`
 	ScannerSuspected      int             `json:"scanner_suspected"`
@@ -107,6 +132,7 @@ type TargetStats struct {
 	LinkClicked     int             `json:"link_clicked"`
 	QRScanned       int             `json:"qr_scanned"`
 	FieldsTouched   int             `json:"fields_touched"`
+	DwellMs         int64           `json:"dwell_ms"`
 	PageLinkClicked int             `json:"page_link_clicked"`
 	FileDownloaded  int             `json:"file_downloaded"`
 	FormSubmitted   int             `json:"form_submitted"`
@@ -214,20 +240,13 @@ func (b Behaviors) Empty() bool {
 	return true
 }
 
-func ResolveBehaviors(site, page string) (Behaviors, error) {
-	siteList, err := ParseTrackBehaviors(site)
-	if err != nil {
-		return nil, err
-	}
+func ResolveBehaviors(page string) (Behaviors, error) {
 	pageList, err := ParseTrackBehaviors(page)
 	if err != nil {
 		return nil, err
 	}
 	if page != "" {
 		return behaviorsFromList(pageList), nil
-	}
-	if site != "" {
-		return behaviorsFromList(siteList), nil
 	}
 	return DefaultBehaviors(), nil
 }

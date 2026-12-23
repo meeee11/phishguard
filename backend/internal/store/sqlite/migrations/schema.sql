@@ -115,10 +115,8 @@ CREATE TABLE "campaign_events" (
   user_agent TEXT,
   referer TEXT,
   page_id TEXT,
-  visible_state TEXT CHECK (visible_state IS NULL OR visible_state IN ('visible', 'hidden')),
   duration_ms INTEGER,
   path TEXT NOT NULL DEFAULT '',
-  field_name TEXT NOT NULL DEFAULT '',
   metadata_json TEXT NOT NULL DEFAULT '{}',
   scanner_suspected INTEGER NOT NULL DEFAULT 0 CHECK (scanner_suspected IN (0, 1)),
   invalid_token_suspected INTEGER NOT NULL DEFAULT 0 CHECK (invalid_token_suspected IN (0, 1)),
@@ -154,7 +152,7 @@ CREATE TABLE "campaign_send_logs" (
   email TEXT NOT NULL,
   -- Which mailbox actually sent (pools make this a per-email question).
   smtp_account_id TEXT NOT NULL DEFAULT '',
-  action TEXT NOT NULL CHECK (action IN ('send', 'resend', 'skip')),
+  action TEXT NOT NULL CHECK (action IN ('send', 'resend')),
   status TEXT NOT NULL CHECK (status IN ('sent', 'failed')),
   message TEXT NOT NULL DEFAULT '',
   created_at INTEGER,
@@ -208,7 +206,6 @@ CREATE TABLE "campaign_targets" (
   dwell_ms INTEGER NOT NULL DEFAULT 0,
   fields_touched_count INTEGER NOT NULL DEFAULT 0,
   touched_keys TEXT NOT NULL DEFAULT '',
-  last_ip TEXT NOT NULL DEFAULT '',
   last_ua TEXT NOT NULL DEFAULT '',
   last_ua_at INTEGER,
   last_open_ua TEXT NOT NULL DEFAULT '',
@@ -274,8 +271,6 @@ CREATE TABLE "campaigns" (
   schedule_version INTEGER NOT NULL DEFAULT 0,
   -- Was TEXT NOT NULL DEFAULT ''; nullable now (see the header).
   scheduled_at INTEGER,
-  starts_at INTEGER,
-  ends_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   -- Archive (cold storage): the drill's rows and evidence files are packed
@@ -294,7 +289,6 @@ CREATE TABLE "code_templates" (
   code TEXT NOT NULL DEFAULT '',
   server_ip TEXT NOT NULL DEFAULT '',
   server_port INTEGER NOT NULL DEFAULT 4444,
-  web_port INTEGER NOT NULL DEFAULT 8080,
   output_name TEXT NOT NULL DEFAULT '',
   post_process TEXT NOT NULL DEFAULT '[]',
   post_process_profile_id TEXT NOT NULL DEFAULT '',
@@ -539,7 +533,6 @@ CREATE TABLE "site_services" (
   status TEXT NOT NULL CHECK (status IN ('running', 'stopped')),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  track_behaviors TEXT NOT NULL DEFAULT '["focus","blur","heartbeat","page_leave"]',
   bind_addr TEXT NOT NULL DEFAULT '127.0.0.1',
   public_url TEXT NOT NULL DEFAULT '',
   scenario_id TEXT NOT NULL DEFAULT '',
@@ -574,8 +567,7 @@ CREATE TABLE "site_visit_logs" (
   host TEXT NOT NULL DEFAULT '',
   xff TEXT NOT NULL DEFAULT '',
   tracked INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  created_date TEXT NOT NULL DEFAULT '');
+  created_at INTEGER NOT NULL);
 CREATE TABLE "smtp_accounts" (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -719,7 +711,6 @@ CREATE INDEX idx_campaign_tracking_tokens_target
 CREATE INDEX idx_campaign_tracking_tokens_parent
   ON campaign_tracking_tokens(parent_token_id);
 CREATE INDEX idx_campaigns_created_at ON campaigns(created_at);
-CREATE INDEX idx_campaigns_archived_at ON campaigns(archived_at);
 CREATE INDEX idx_campaigns_org_unit ON campaigns(org_unit_id);
 CREATE INDEX idx_campaigns_site_service ON campaigns(site_service_id);
 CREATE INDEX idx_drop_events_campaign ON drop_events(campaign_id, created_at);

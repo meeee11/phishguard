@@ -47,9 +47,9 @@ type Provider interface {
 	ChatCompletionStream(ctx context.Context, req ChatRequest) (<-chan StreamChunk, error)
 }
 type Config struct {
-	Provider, APIFormat, APIBase, APIKey, Model string
-	HTTPClient                                  *http.Client
-	AllowPrivateEndpoints                       bool
+	APIFormat, APIBase, APIKey, Model string
+	HTTPClient                        *http.Client
+	AllowPrivateEndpoints             bool
 }
 
 func Float64Ptr(v float64) *float64 { return &v }

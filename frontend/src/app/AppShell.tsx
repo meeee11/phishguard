@@ -9,6 +9,7 @@ import {
 import { Badge, Button, Tooltip, TooltipProvider } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { useBooleanStorage } from '@/lib/useLocalStorageState';
 import { useAuth } from '@/modules/auth/AuthContext';
 import { APP_VERSION } from '@/version';
 import { AppearanceMenu } from './AppearanceMenu';
@@ -94,14 +95,6 @@ function resolveBreadcrumb(pathname: string, t: (k: TranslationKey) => string) {
   return null;
 }
 
-function readSidebarCollapsed(): boolean {
-  try { return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch { return false; }
-}
-
-function readRedteamOpen(): boolean {
-  try { return window.localStorage.getItem(REDTEAM_OPEN_KEY) !== '0'; } catch { return true; }
-}
-
 function isEditableTarget(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   const tag = el.tagName.toLowerCase();
@@ -128,14 +121,14 @@ export function AppShell() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
-  const [redteamOpen, setRedteamOpen] = useState<boolean>(readRedteamOpen);
-  const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [sidebarCollapsed, setSidebarCollapsed] = useBooleanStorage(SIDEBAR_COLLAPSED_KEY, false);
+  const [redteamOpen, setRedteamOpen] = useBooleanStorage(REDTEAM_OPEN_KEY, true);
+  const [online, setOnline] = useState(() => navigator.onLine);
   const [sseConnected, setSseConnected] = useState(true);
   const [sseBadgeArmed, setSseBadgeArmed] = useState(false);
   const [chordActive, setChordActive] = useState(false);
 
-  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+  const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
   const chordPrefixRef = useRef<{ key: string; ts: number } | null>(null);
   const chordTimerRef = useRef<number>(0);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -172,21 +165,8 @@ export function AppShell() {
     return () => { window.removeEventListener('keydown', onKeyDown); window.clearTimeout(chordTimerRef.current); };
   }, [cmdOpen, passwordOpen, navigate]);
 
-  const toggleSidebarCollapsed = () => {
-    setSidebarCollapsed(prev => {
-      const next = !prev;
-      try { window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0'); } catch { /* ignore */ }
-      return next;
-    });
-  };
-
-  const toggleRedteamOpen = () => {
-    setRedteamOpen(prev => {
-      const next = !prev;
-      try { window.localStorage.setItem(REDTEAM_OPEN_KEY, next ? '1' : '0'); } catch { /* ignore */ }
-      return next;
-    });
-  };
+  const toggleSidebarCollapsed = () => setSidebarCollapsed(prev => !prev);
+  const toggleRedteamOpen = () => setRedteamOpen(prev => !prev);
 
   const handleMainScroll = useCallback((e: React.UIEvent<HTMLElement>) => {
     const map = scrollPositionsRef.current;
@@ -228,7 +208,7 @@ export function AppShell() {
   const breadcrumb = resolveBreadcrumb(location.pathname, t);
   const appName = t('app.name');
   useEffect(() => {
-    if (typeof document !== 'undefined') document.title = breadcrumb ? `${breadcrumb.label} · ${appName}` : appName;
+    document.title = breadcrumb ? `${breadcrumb.label} · ${appName}` : appName;
   }, [breadcrumb, appName]);
 
   const username = user?.username ?? 'admin';

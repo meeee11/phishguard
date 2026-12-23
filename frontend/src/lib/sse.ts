@@ -162,7 +162,7 @@ class SSEHub {
       ch.onmessage = (e: MessageEvent<BusMessage>) => { this.onBusMessage(e.data); };
       this.bus = ch;
       this.busKey = key;
-      if (!this.unloadBound && typeof window !== 'undefined') {
+      if (!this.unloadBound) {
         this.unloadBound = true;
         window.addEventListener('pagehide', this.handleUnload);
       }
@@ -173,7 +173,7 @@ class SSEHub {
   }
 
   private closeBus(): void {
-    if (this.unloadBound && typeof window !== 'undefined') {
+    if (this.unloadBound) {
       this.unloadBound = false;
       window.removeEventListener('pagehide', this.handleUnload);
     }
@@ -398,11 +398,11 @@ class SSEHub {
   }
 
   private probeAuthAndScheduleRetry(topicsKey: string, delay: number): void {
-    if (this.consecutiveClosedErrors >= 2 && !this.authCheckInFlight && typeof fetch === 'function') {
+    if (this.consecutiveClosedErrors >= 2 && !this.authCheckInFlight) {
       this.authCheckInFlight = true;
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const ctrl = new AbortController();
       this.authCheckAbort = ctrl;
-      void fetch(withAdminApiPath(ENDPOINTS.authMe.path), { credentials: 'same-origin', signal: ctrl?.signal })
+      void fetch(withAdminApiPath(ENDPOINTS.authMe.path), { credentials: 'same-origin', signal: ctrl.signal })
         .then(res => {
           if (this.authCheckAbort !== ctrl || this.subscribers.size === 0 || this.role !== 'leader') return;
           this.authCheckAbort = null;
@@ -539,7 +539,7 @@ export function useLiveInvalidation({
       pendingEventsRef.current.push(event);
     }
     // Defer invalidation bursts while tab is hidden; flush once when user returns.
-    if (typeof document !== 'undefined' && document.hidden) {
+    if (document.hidden) {
       pendingHiddenRef.current = true;
       return;
     }
@@ -553,7 +553,7 @@ export function useLiveInvalidation({
   }, [debounceMs]);
 
   const onReconnect = useCallback(() => {
-    if (typeof document !== 'undefined' && document.hidden) {
+    if (document.hidden) {
       pendingHiddenRef.current = true;
       return;
     }
@@ -574,7 +574,7 @@ export function useLiveInvalidation({
   }, [enabled, topicsKey]);
 
   useEffect(() => {
-    if (!enabled || typeof document === 'undefined') return;
+    if (!enabled) return;
     const onVisibility = () => {
       if (!document.hidden && pendingHiddenRef.current) flushPending();
     };

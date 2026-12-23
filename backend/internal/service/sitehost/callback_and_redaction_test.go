@@ -35,7 +35,7 @@ func openSitehostTestStore(t *testing.T) *sqlite.Store {
 func TestPasswordRedactionPageAndCampaignLevels(t *testing.T) {
 	ctx := context.Background()
 	st := openSitehostTestStore(t)
-	fe := flowengine.NewFlowEngine(st, nil)
+	fe := flowengine.NewFlowEngine(st)
 	t.Cleanup(fe.Close)
 	runner := NewRunner(st, nil)
 	runner.SetFlowEngine(fe)

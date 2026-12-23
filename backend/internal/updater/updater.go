@@ -219,14 +219,6 @@ func NewService(dataDir string) *Service {
 	}
 }
 
-func (s *Service) SetDataDir(dir string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if strings.TrimSpace(dir) != "" {
-		s.dataDir = strings.TrimSpace(dir)
-	}
-}
-
 func (s *Service) setExecutablePath(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -540,58 +532,12 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 		return StagedSummary{}, newErr(ErrCodePackageTooLarge, "package exceeds %d MiB limit", MaxPackageBytes>>20)
 	}
 
-	zr, err := zip.OpenReader(pkgPath)
+	zr, manifest, binZF, err := openVerifiedUpdateArchive(pkgPath, pk)
 	if err != nil {
-		return StagedSummary{}, newErr(ErrCodeInvalidArchive, "not a valid ZIP archive: %v", err)
+		return StagedSummary{}, err
 	}
 	defer zr.Close()
 
-	var manifestZF, sigZF, binZF *zip.File
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		if f.Mode()&os.ModeSymlink != 0 {
-			return StagedSummary{}, newErr(ErrCodeInvalidArchive, "symlinks are not allowed in update archive")
-		}
-		clean := filepath.ToSlash(filepath.Clean(f.Name))
-		if strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") || strings.Contains(clean, "/") {
-			return StagedSummary{}, newErr(ErrCodeInvalidArchive, "unexpected nested path %q in archive", f.Name)
-		}
-		switch clean {
-		case ManifestFilename:
-			manifestZF = f
-		case SignatureFilename:
-			sigZF = f
-		case BinaryFilename:
-			binZF = f
-		default:
-			return StagedSummary{}, newErr(ErrCodeInvalidArchive, "unexpected entry %q in update archive", f.Name)
-		}
-	}
-	if manifestZF == nil || sigZF == nil || binZF == nil {
-		return StagedSummary{}, newErr(ErrCodeInvalidArchive, "archive must contain manifest.json, manifest.json.sig, and binary")
-	}
-
-	manifestBytes, err := readZipBounded(manifestZF, MaxManifestBytes)
-	if err != nil {
-		return StagedSummary{}, newErr(ErrCodeInvalidArchive, "read manifest.json: %v", err)
-	}
-	sigRaw, err := readZipBounded(sigZF, MaxSignatureBytes)
-	if err != nil {
-		return StagedSummary{}, newErr(ErrCodeInvalidArchive, "read manifest.json.sig: %v", err)
-	}
-	if err := VerifySignature(pk, manifestBytes, sigRaw); err != nil {
-		return StagedSummary{}, err
-	}
-
-	var manifest Manifest
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		return StagedSummary{}, newErr(ErrCodeInvalidManifest, "parse manifest.json: %v", err)
-	}
-	if err := validateManifest(&manifest); err != nil {
-		return StagedSummary{}, err
-	}
 	if !strings.EqualFold(manifest.OS, curVer.OS) || !strings.EqualFold(manifest.Arch, curVer.Arch) {
 		return StagedSummary{}, newErr(ErrCodePlatformMismatch, "package targets %s/%s but server runs %s/%s", manifest.OS, manifest.Arch, curVer.OS, curVer.Arch)
 	}
@@ -877,20 +823,19 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 		}
 	}
 
-	var manifest Manifest
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+	var parsed struct {
+		Manifest
+		DownloadURL string `json:"download_url"`
+	}
+	if err := json.Unmarshal(manifestBytes, &parsed); err != nil {
 		return OnlineCheckResult{}, newErr(ErrCodeInvalidManifest, "parse remote manifest: %v", err)
 	}
+	manifest := parsed.Manifest
 	if strings.TrimSpace(manifest.Version) == "" {
 		return OnlineCheckResult{}, newErr(ErrCodeInvalidManifest, "remote manifest missing version")
 	}
 	manifest.Version = version.Normalize(manifest.Version)
 	rel := versionRelation(curVer.Version, manifest.Version)
-
-	var extra struct {
-		DownloadURL string `json:"download_url"`
-	}
-	_ = json.Unmarshal(manifestBytes, &extra)
 
 	return OnlineCheckResult{
 		CurrentVersion:  curVer.Version,
@@ -899,7 +844,7 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 		VersionRelation: rel,
 		SignatureValid:  sigValid,
 		Manifest:        manifest,
-		DownloadURL:     strings.TrimSpace(extra.DownloadURL),
+		DownloadURL:     strings.TrimSpace(parsed.DownloadURL),
 		CheckedAt:       time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
@@ -1007,49 +952,76 @@ func PackPackage(binaryPath string, manifest Manifest, privKey ed25519.PrivateKe
 	return manifest, nil
 }
 
-// VerifyPackageFile verifies an offline .pgupdate archive against a public key without staging.
-func VerifyPackageFile(pkgPath string, pubKey ed25519.PublicKey) (Manifest, error) {
+// openVerifiedUpdateArchive opens a .pgupdate ZIP archive, enforces strict flat
+// non-symlink entry layout, verifies manifest.json.sig, and validates manifest.json.
+func openVerifiedUpdateArchive(pkgPath string, pubKey ed25519.PublicKey) (*zip.ReadCloser, Manifest, *zip.File, error) {
 	zr, err := zip.OpenReader(pkgPath)
 	if err != nil {
-		return Manifest{}, newErr(ErrCodeInvalidArchive, "%v", err)
+		return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "not a valid ZIP archive: %v", err)
 	}
-	defer zr.Close()
-	var mZF, sZF, bZF *zip.File
+	var manifestZF, sigZF, binZF *zip.File
 	for _, f := range zr.File {
-		switch filepath.ToSlash(filepath.Clean(f.Name)) {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			_ = zr.Close()
+			return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "symlinks are not allowed in update archive")
+		}
+		clean := filepath.ToSlash(filepath.Clean(f.Name))
+		if strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") || strings.Contains(clean, "/") {
+			_ = zr.Close()
+			return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "unexpected nested path %q in archive", f.Name)
+		}
+		switch clean {
 		case ManifestFilename:
-			mZF = f
+			manifestZF = f
 		case SignatureFilename:
-			sZF = f
+			sigZF = f
 		case BinaryFilename:
-			bZF = f
+			binZF = f
 		default:
-			if !f.FileInfo().IsDir() {
-				return Manifest{}, newErr(ErrCodeInvalidArchive, "unexpected entry %q", f.Name)
-			}
+			_ = zr.Close()
+			return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "unexpected entry %q in update archive", f.Name)
 		}
 	}
-	if mZF == nil || sZF == nil || bZF == nil {
-		return Manifest{}, newErr(ErrCodeInvalidArchive, "missing required archive entries")
+	if manifestZF == nil || sigZF == nil || binZF == nil {
+		_ = zr.Close()
+		return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "archive must contain manifest.json, manifest.json.sig, and binary")
 	}
-	mBytes, err := readZipBounded(mZF, MaxManifestBytes)
+	manifestBytes, err := readZipBounded(manifestZF, MaxManifestBytes)
 	if err != nil {
-		return Manifest{}, err
+		_ = zr.Close()
+		return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "read manifest.json: %v", err)
 	}
-	sBytes, err := readZipBounded(sZF, MaxSignatureBytes)
+	sigRaw, err := readZipBounded(sigZF, MaxSignatureBytes)
 	if err != nil {
-		return Manifest{}, err
+		_ = zr.Close()
+		return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "read manifest.json.sig: %v", err)
 	}
-	if err := VerifySignature(pubKey, mBytes, sBytes); err != nil {
-		return Manifest{}, err
+	if err := VerifySignature(pubKey, manifestBytes, sigRaw); err != nil {
+		_ = zr.Close()
+		return nil, Manifest{}, nil, err
 	}
 	var m Manifest
-	if err := json.Unmarshal(mBytes, &m); err != nil {
-		return Manifest{}, newErr(ErrCodeInvalidManifest, "%v", err)
+	if err := json.Unmarshal(manifestBytes, &m); err != nil {
+		_ = zr.Close()
+		return nil, Manifest{}, nil, newErr(ErrCodeInvalidManifest, "parse manifest.json: %v", err)
 	}
 	if err := validateManifest(&m); err != nil {
+		_ = zr.Close()
+		return nil, Manifest{}, nil, err
+	}
+	return zr, m, binZF, nil
+}
+
+// VerifyPackageFile verifies an offline .pgupdate archive against a public key without staging.
+func VerifyPackageFile(pkgPath string, pubKey ed25519.PublicKey) (Manifest, error) {
+	zr, m, bZF, err := openVerifiedUpdateArchive(pkgPath, pubKey)
+	if err != nil {
 		return Manifest{}, err
 	}
+	defer zr.Close()
 	rc, err := bZF.Open()
 	if err != nil {
 		return Manifest{}, err

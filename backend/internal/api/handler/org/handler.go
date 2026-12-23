@@ -179,7 +179,7 @@ func (h *Handler) Memberships(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		asOf, page, pageSize := mustAsOf(r), 0, 0
 		page, pageSize = shared.PageParams(r)
-		rows, total, err := h.store.ListUnitMemberships(store.WithSearchFilter(r.Context(), r.URL.Query().Get("q")), r.PathValue("id"), shared.BoolParam(r, "include_descendants", false), shared.BoolParam(r, "include_ended", false), asOf, page, pageSize)
+		rows, total, err := h.store.ListUnitMemberships(r.Context(), r.PathValue("id"), shared.BoolParam(r, "include_descendants", false), shared.BoolParam(r, "include_ended", false), r.URL.Query().Get("q"), asOf, page, pageSize)
 		checkOrg(err, "org.memberships_failed")
 		crud.WriteListResponse(w, r, dto.MembershipResponsesFromStore(rows), total, page, pageSize, nil, "org.memberships_failed")
 	})

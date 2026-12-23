@@ -281,7 +281,6 @@ type PipelineStep struct {
 	TargetPageID  string            `json:"target_page_id,omitempty"`
 	Path          string            `json:"path,omitempty"`
 	URL           string            `json:"url,omitempty"`
-	Fallback      string            `json:"fallback,omitempty"`
 	Method        string            `json:"method,omitempty"`
 	FieldMap      map[string]string `json:"field_map,omitempty"`
 	Extract       map[string]string `json:"extract,omitempty"`
@@ -595,11 +594,11 @@ func ParseTriggerConfig(raw string) TriggerConfig {
 }
 
 func IsReservedSubmitFieldKey(k string) bool {
-	if IsInternalSessionVarKey(k) || strings.HasPrefix(k, "__") {
+	if IsInternalSessionVarKey(k) {
 		return true
 	}
 	switch k {
-	case "_page_load_chain", "_passwords_redacted", "_redacted_fields", "_attempt", "_form_id":
+	case "_passwords_redacted", "_redacted_fields", "_attempt", "_form_id":
 		return true
 	}
 	return false
@@ -668,14 +667,8 @@ func ExtractTransitionTargetRefs(actionType, rawConfig string) ([]TargetPageRef,
 	case isPageTargetAction(actionType):
 		addRef(actionType, cfg.TargetPageID, cfg.Path)
 	case actionType == string(ActionWebhook):
-		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {
-			if ActionType(fb).Valid() && fb != string(ActionWebhook) && fb != string(ActionPipeline) {
-				if isPageTargetAction(fb) {
-					addRef(fb, cfg.TargetPageID, cfg.Path)
-				}
-			} else if p := CanonicalPagePath(fb); p != "" {
-				addRef(actionType, cfg.TargetPageID, p)
-			}
+		if p := CanonicalPagePath(cfg.Fallback); p != "" {
+			addRef(actionType, cfg.TargetPageID, p)
 		}
 	case actionType == string(ActionPipeline):
 		for _, step := range cfg.Steps {
@@ -696,16 +689,6 @@ func RewriteTransitionPageRefs(actionType, rawConfig, pageID, oldPath, newPath s
 			fbTrim := strings.TrimSpace(fb)
 			if fbTrim == "" {
 				return false
-			}
-			if ActionType(fbTrim).Valid() && fbTrim != string(ActionWebhook) && fbTrim != string(ActionPipeline) {
-				if isPageTargetAction(fbTrim) {
-					idVal, _ := rawMap["target_page_id"].(string)
-					pathVal, _ := rawMap["path"].(string)
-					if ((pageID != "" && strings.TrimSpace(idVal) == pageID) || (oldCanon != "" && CanonicalPagePath(pathVal) == oldCanon)) && CanonicalPagePath(pathVal) != newCanon {
-						rawMap["path"], changed = newCanon, true
-					}
-				}
-				return changed
 			}
 			idVal, _ := rawMap["target_page_id"].(string)
 			if ((pageID != "" && strings.TrimSpace(idVal) == pageID) || (oldCanon != "" && CanonicalPagePath(fbTrim) == oldCanon)) && CanonicalPagePath(fbTrim) != newCanon {
@@ -743,7 +726,7 @@ func RemapTransitionPageIDs(actionType, rawConfig string, oldToNewID, pathToID m
 				if p := CanonicalPagePath(pathVal); p != "" {
 					newID = pathToID[p]
 				} else if actionType == string(ActionWebhook) {
-					if fb, _ := m["fallback"].(string); !ActionType(strings.TrimSpace(fb)).Valid() {
+					if fb, _ := m["fallback"].(string); fb != "" {
 						if p := CanonicalPagePath(fb); p != "" {
 							newID = pathToID[p]
 						}
@@ -772,22 +755,13 @@ func ExportTransitionActionConfig(actionType, rawConfig string, idToPath map[str
 			fbTrim := strings.TrimSpace(fb)
 			if fbTrim != "" {
 				idVal, _ := rawMap["target_page_id"].(string)
-				if newCanon, ok := idToPath[strings.TrimSpace(idVal)]; ok && newCanon != "" {
-					if ActionType(fbTrim).Valid() && fbTrim != string(ActionWebhook) && fbTrim != string(ActionPipeline) {
-						if isPageTargetAction(fbTrim) {
-							pathVal, _ := rawMap["path"].(string)
-							if CanonicalPagePath(pathVal) != newCanon {
-								rawMap["path"], changed = newCanon, true
-							}
-						}
-					} else if CanonicalPagePath(fbTrim) != newCanon {
-						if strings.HasPrefix(fbTrim, "/") {
-							rawMap["fallback"] = "/" + newCanon
-						} else {
-							rawMap["fallback"] = newCanon
-						}
-						changed = true
+				if newCanon, ok := idToPath[strings.TrimSpace(idVal)]; ok && newCanon != "" && CanonicalPagePath(fbTrim) != newCanon {
+					if strings.HasPrefix(fbTrim, "/") {
+						rawMap["fallback"] = "/" + newCanon
+					} else {
+						rawMap["fallback"] = newCanon
 					}
+					changed = true
 				}
 			}
 			if _, ok := rawMap["target_page_id"]; ok {

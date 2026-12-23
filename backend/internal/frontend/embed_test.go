@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+
+	"fishtool/internal/util"
 )
 
 func ensureTestBundle(t *testing.T) string {
@@ -51,7 +53,7 @@ func TestShellCSPEscapingFallbackAndETag(t *testing.T) {
 	if len(sources) < 2 {
 		t.Fatalf("want >= 2 CSP script sources, got %v", sources)
 	}
-	h := Handler(adminPath, false)
+	h := Handler(adminPath)
 
 	// SPA deep route -> index shell with no-cache, escaped adminPath, CSP-covered inline scripts, ETag + 304
 	rec := httptest.NewRecorder()
@@ -77,19 +79,18 @@ func TestShellCSPEscapingFallbackAndETag(t *testing.T) {
 		t.Fatalf("shell etag=%q revalidation=%d, want 304", etag, rec304.Code)
 	}
 
-	// Dev mode and wrong prefix return 404
-	devRec, wrongRec := httptest.NewRecorder(), httptest.NewRecorder()
-	Handler(adminPath, true)(devRec, httptest.NewRequest(http.MethodGet, adminPath+"/", nil))
+	// Wrong prefix returns 404
+	wrongRec := httptest.NewRecorder()
 	h(wrongRec, httptest.NewRequest(http.MethodGet, "/other/", nil))
-	if devRec.Code != http.StatusNotFound || wrongRec.Code != http.StatusNotFound {
-		t.Fatalf("dev=%d wrongPrefix=%d, want 404", devRec.Code, wrongRec.Code)
+	if wrongRec.Code != http.StatusNotFound {
+		t.Fatalf("wrongPrefix=%d, want 404", wrongRec.Code)
 	}
 }
 
 func TestPrecompressedAssetsGzipETagAndRefusals(t *testing.T) {
 	jsName := ensureTestBundle(t)
 	const adminPath = "/manage-test123"
-	h := Handler(adminPath, false)
+	h := Handler(adminPath)
 
 	for _, p := range []string{"/assets/missing.js", "/assets/", "/assets/app.js.map", "/assets/app.js.br", "/assets/app.js.gz"} {
 		rec := httptest.NewRecorder()
@@ -127,8 +128,8 @@ func TestPrecompressedAssetsGzipETagAndRefusals(t *testing.T) {
 	condReq.Header.Set("If-None-Match", gzRec.Header().Get("ETag"))
 	condRec := httptest.NewRecorder()
 	h(condRec, condReq)
-	if condRec.Code != http.StatusNotModified || acceptsGzipEncoding("gzip;q=0") || !acceptsGzipEncoding("br, gzip;q=0.5") {
-		t.Fatalf("cond=%d or acceptsGzipEncoding failed", condRec.Code)
+	if condRec.Code != http.StatusNotModified || util.AcceptsEncoding("gzip;q=0", "gzip") || !util.AcceptsEncoding("br, gzip;q=0.5", "gzip") {
+		t.Fatalf("cond=%d or AcceptsEncoding failed", condRec.Code)
 	}
 
 	// If a precompressed .br sidecar exists alongside jsName, br is preferred over gzip.

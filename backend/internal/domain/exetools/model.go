@@ -16,7 +16,6 @@ type CodeTemplate struct {
 	Code                 string          `json:"code"`
 	ServerIP             string          `json:"server_ip"`
 	ServerPort           int             `json:"server_port"`
-	WebPort              int             `json:"web_port"`
 	OutputName           string          `json:"output_name"`
 	PostProcess          string          `json:"post_process"`
 	PostProcessProfileID string          `json:"post_process_profile_id"`
