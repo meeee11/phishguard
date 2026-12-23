@@ -36,70 +36,6 @@ import (
 
 var logger *logutil.Logger
 
-const bannerArt = `╭──────────────────────────────────────────────────────────────╮
-│                                                              │
-│      ______ _____ _____ _   _ _____ _____  _____ _           │
-│      |  ___|_   _/  ___| | | |_   _|  _  ||  _  | |        │
-│      | |_    | | \ ` + "`" + `--.| |_| | | | | | | || | | | |        │
-│      |  _|   | |  ` + "`" + `--. \  _  | | | | | | || | | | |        │
-│      | |    _| |_/\__/ / | | | | | \ \_/ /\ \_/ / |____    │
-│      \_|    \___/\____/\_| |_/ \_/  \___/  \___/\_____/     │
-│                                                              │
-╰──────────────────────────────────────────────────────────────╯`
-
-func printBanner(scheme, addr, adminPath, adminUser, adminPassword, dataDir string) {
-	const cCyan, cDim, cBold, cGreen, cYellow, cReset = "\033[1;36m", "\033[2m", "\033[1m", "\033[1;32m", "\033[33m", "\033[0m"
-	host, port, _ := net.SplitHostPort(addr)
-	var urls [][2]string
-	if host == "0.0.0.0" || host == "" {
-		urls = append(urls, [2]string{"本机 Local", fmt.Sprintf("%s://127.0.0.1:%s%s/", scheme, port, adminPath)})
-		ifaces, _ := net.Interfaces()
-		for _, iface := range ifaces {
-			if iface.Flags&net.FlagUp == 0 {
-				continue
-			}
-			addrs, _ := iface.Addrs()
-			for _, a := range addrs {
-				if ip, _, _ := net.ParseCIDR(a.String()); ip != nil && ip.IsGlobalUnicast() && !ip.IsLoopback() {
-					urls = append(urls, [2]string{"局域网 LAN", fmt.Sprintf("%s://%s:%s%s/", scheme, ip.String(), port, adminPath)})
-				}
-			}
-		}
-	} else {
-		urls = append(urls, [2]string{"地址 Address", fmt.Sprintf("%s://%s%s/", scheme, addr, adminPath)})
-	}
-	var lines []string
-	lines = append(lines, "")
-	for _, row := range strings.Split(bannerArt, "\n") {
-		lines = append(lines, "  "+cCyan+row+cReset)
-	}
-	lines = append(lines,
-		"   "+cDim+fmt.Sprintf("企业钓鱼演练与安全意识培训平台 · %s", version.Get().BannerLabel())+cReset,
-		"   "+cDim+"Enterprise Phishing Drill & Security Awareness Training"+cReset, "",
-		"  "+cBold+"▸ 管理控制台 / Admin Console"+cReset,
-	)
-	for _, u := range urls {
-		lines = append(lines, fmt.Sprintf("      %s%-14s%s %s", cDim, u[0], cReset, u[1]))
-	}
-	if adminPassword != "" {
-		lines = append(lines, "",
-			"  "+cBold+"▸ 首次运行凭据 / First-run credentials"+cReset+"  "+cYellow+"仅显示一次，请立即保存 / shown once"+cReset,
-			fmt.Sprintf("      %s用户名 User:%s   %s%s%s\n      %s密码 Password:%s %s%s%s", cDim, cReset, cGreen, adminUser, cReset, cDim, cReset, cGreen, adminPassword, cReset),
-		)
-	} else {
-		lines = append(lines, "", fmt.Sprintf("  %s▸ 当前用户 / User:%s %s%s%s", cBold, cReset, cGreen, adminUser, cReset))
-	}
-	lines = append(lines, "", fmt.Sprintf("  %s▸ 数据目录 Data:%s  %s", cBold, cReset, filepath.Clean(dataDir)), "",
-		"  "+cYellow+"本工具仅限合法授权的企业安全培训与钓鱼演练，严禁用于未授权用途。"+cReset,
-		"  "+cDim+"For AUTHORIZED enterprise security training and phishing drills ONLY."+cReset, "",
-	)
-	for _, line := range lines {
-		fmt.Fprintln(os.Stderr, line)
-	}
-	logger.Infof("PHISHGUARD %s started (admin user=%s, data_dir=%s; credentials and admin path printed to stderr only)",
-		version.Get().BannerLabel(), adminUser, filepath.Clean(dataDir))
-}
-
 func mustLog(label string, err error) {
 	if err != nil {
 		logger.Fatalf("%s: %v", label, err)
@@ -195,13 +131,11 @@ func main() {
 	if serveHTTPS {
 		scheme = "https"
 	}
-	printBanner(scheme, *addr, cfg.AdminPath, adminUser, adminPassword, *dataDir)
 
 	server := api.NewServerWithStore(cfg.AdminPath, s, masterKey, *dataDir)
 	server.SetGuardMaxBuckets(cfg.GuardMaxBuckets)
 	server.SetDev(*dev)
 	server.InitBeaconKeys()
-	server.SetListenAddr(*addr)
 	restartCh := make(chan string, 1)
 	server.SetRestartCallback(func(exe string) {
 		select {
@@ -216,38 +150,54 @@ func main() {
 	defer schedCancel()
 	go server.RunScheduler(schedCtx)
 
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "\n  ERROR: failed to listen on %s: %v\n\n", *addr, err)
+		logger.Fatalf("listen %s: %v", *addr, err)
+	}
+	boundAddr := ln.Addr().String()
+	displayAddr := *addr
+	if host, port, err := net.SplitHostPort(*addr); err == nil && (port == "0" || port == "") {
+		if _, actualPort, err2 := net.SplitHostPort(boundAddr); err2 == nil {
+			displayAddr = net.JoinHostPort(host, actualPort)
+		}
+	}
+	server.SetListenAddr(displayAddr)
+
 	httpServer := &http.Server{
-		Addr: *addr, Handler: server,
+		Addr: displayAddr, Handler: server,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 120 * time.Second,
 		WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second,
 	}
 	if !serveHTTPS {
-		if host, _, err := net.SplitHostPort(*addr); err == nil && !isLoopbackHost(host) {
-			logger.Warnf("listening on %s without TLS: session cookie sent without Secure flag unless fronted by HTTPS proxy setting X-Forwarded-Proto: https", *addr)
+		if host, _, err := net.SplitHostPort(displayAddr); err == nil && !isLoopbackHost(host) {
+			logger.Warnf("listening on %s without TLS: session cookie sent without Secure flag unless fronted by HTTPS proxy setting X-Forwarded-Proto: https", displayAddr)
 		}
 	}
-	logger.Infof("listening on %s (%s)", *addr, scheme)
+	logger.Infof("listening on %s (%s)", displayAddr, scheme)
 
 	serverErr := make(chan error, 1)
 	go func() {
 		if serveHTTPS {
-			serverErr <- httpServer.ListenAndServeTLS(*tlsCert, *tlsKey)
+			serverErr <- httpServer.ServeTLS(ln, *tlsCert, *tlsKey)
 		} else {
-			serverErr <- httpServer.ListenAndServe()
+			serverErr <- httpServer.Serve(ln)
 		}
 	}()
 
 	shutdownCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	util.SurviveConsoleClose(func() { logger.Infof("terminal closed; continuing to run in the background") })
-	fmt.Fprint(os.Stderr, "\033[1;32m  ● 服务已启动 / running\033[0m  \033[2mCtrl+C 退出 · 回车隐藏窗口 · 关闭终端不影响后台运行 / Ctrl+C to stop\033[0m\n\n")
+	printStartupBanner(scheme, displayAddr, cfg.AdminPath, adminUser, adminPassword, *dataDir)
 
 	enterPressed := make(chan struct{}, 1)
-	go func() {
-		if _, err := fmt.Scanln(); err == nil {
-			enterPressed <- struct{}{}
-		}
-	}()
+	if util.OwnsConsole() {
+		go func() {
+			if _, err := fmt.Scanln(); err == nil {
+				enterPressed <- struct{}{}
+			}
+		}()
+	}
 
 	var serveErr error
 	var restartExe string
