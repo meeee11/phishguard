@@ -8,6 +8,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, DataSurface, DataTable, EmptyState, LoadErrorAlert, Pagination, SearchInput, Segmented, Sheet, Skeleton, type BadgeTone } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
 import { useTableState } from '@/lib/useTableState';
 import { useVirtualWindow } from '@/lib/useVirtualWindow';
@@ -52,6 +53,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const logsTbl = useTableState('campaign-logs', 20, { resetKey: logsStatus });
   const [inspectJob, setInspectJob] = useState<CampaignSendJob | null>(null);
   const [drawerSearch, setDrawerSearch] = useState('');
+  const debouncedDrawerSearch = useDebouncedValue(drawerSearch, 180);
 
   const jobsQuery = useQuery({ queryKey: queryKeys.campaigns.jobs(campaignId, jobsPage, jobsPageSize), queryFn: () => listCampaignJobs(campaignId, jobsPage, jobsPageSize), enabled: Boolean(campaignId), placeholderData: prev => prev });
   const jobTargetsQuery = useQuery({ queryKey: queryKeys.campaigns.jobTargets(campaignId, inspectJob?.id ?? ''), queryFn: () => getCampaignJobTargets(campaignId, inspectJob!.id), enabled: Boolean(campaignId && inspectJob?.id), gcTime: 45_000 });
@@ -106,9 +108,9 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
 
   const drawerTargets = jobTargetsQuery.data?.targets ?? EMPTY_JOB_TARGETS;
   const filteredDrawerTargets = useMemo(() => {
-    const q = drawerSearch.trim().toLowerCase();
+    const q = debouncedDrawerSearch.trim().toLowerCase();
     return q ? drawerTargets.filter(i => i.email.toLowerCase().includes(q) || i.display_name.toLowerCase().includes(q) || (i.org_path ?? '').toLowerCase().includes(q)) : drawerTargets;
-  }, [drawerTargets, drawerSearch]);
+  }, [drawerTargets, debouncedDrawerSearch]);
 
   const { containerRef, virtualized, startIndex, endIndex, topSpacerHeight, bottomSpacerHeight, onScroll } = useVirtualWindow<HTMLDivElement>({
     itemCount: filteredDrawerTargets.length, estimateRowHeight: 58, overscan: 8, threshold: 80,

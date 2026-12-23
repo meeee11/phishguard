@@ -54,8 +54,10 @@ func (s *Store) WriteDropEvent(ctx context.Context, e DropEvent) error {
 		id, e.Kind, boolToInt(e.Stored), e.CampaignID, e.TargetID, e.Email, e.Channel, e.Detail, e.CreatedAt); err != nil {
 		return wrapErr("write drop event", err)
 	}
-	if _, err := exec.ExecContext(ctx, `DELETE FROM drop_events WHERE id IN (SELECT id FROM drop_events ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`, maxDropEvents); err != nil {
-		return wrapErr("prune drop events", err)
+	if s.dropWrites.Add(1)%64 == 0 {
+		if _, err := exec.ExecContext(ctx, `DELETE FROM drop_events WHERE id IN (SELECT id FROM drop_events ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`, maxDropEvents); err != nil {
+			return wrapErr("prune drop events", err)
+		}
 	}
 	if s.onDropEvent != nil {
 		s.onDropEvent()

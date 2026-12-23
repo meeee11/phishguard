@@ -61,12 +61,13 @@ func (c *compiledSiteConfig) entryTokenQueryKeys() []string {
 	return []string{domainsite.EntryLinkDefaultParam}
 }
 
-func (c *compiledSiteConfig) refererRedactOptions(base redact.Options) redact.Options {
+var defaultStrictRefererOpts = buildRefererRedactOptions(nil, redact.Options{Strict: true})
+
+func buildRefererRedactOptions(c *compiledSiteConfig, base redact.Options) redact.Options {
 	out := base
 	exact := append([]string(nil), base.ExactKeys...)
 	exact = append(exact, "t", "preview")
 	prefixes := append([]string(nil), base.PathTokenPrefixes...)
-	prefixes = append(prefixes, "/c/", "/q/")
 	if c != nil {
 		exact = append(exact, c.raw.EntryLink.TokenQueryKeys()...)
 		prefixes = append(prefixes, c.openSlash, c.clickSlash, c.qrSlash, c.flowSlash)
@@ -77,6 +78,16 @@ func (c *compiledSiteConfig) refererRedactOptions(base redact.Options) redact.Op
 	out.ExactKeys = exact
 	out.PathTokenPrefixes = prefixes
 	return out
+}
+
+func (c *compiledSiteConfig) refererRedactOptions(base redact.Options) redact.Options {
+	if base.Strict && base.ExactKey == "" && len(base.ExactKeys) == 0 && len(base.ExtraKeys) == 0 && len(base.PathTokenPrefixes) == 0 {
+		if c != nil {
+			return c.strictRefererOpts
+		}
+		return defaultStrictRefererOpts
+	}
+	return buildRefererRedactOptions(c, base)
 }
 
 func setPageSessionCookie(w http.ResponseWriter, r *http.Request, pageRaw string) {
@@ -181,10 +192,10 @@ func entrySessionURL(cleanTarget, param, pageRaw string) string {
 	return cleanTarget + "?" + url.QueryEscape(param) + "=" + url.QueryEscape(pageRaw)
 }
 
-// pageSessionTokenCandidates returns distinct non-empty page-session token
-// candidates strictly for the site's active session transport mode:
+// pageSessionTokenCandidates returns the page-session token candidate strictly
+// for the site's active session transport mode:
 //   - Cookie mode: only the HttpOnly sid cookie (never URL query params).
-//   - URL mode: only URL query params (?t= and configured ?<urlParam>=), never cookies.
+//   - URL mode: only the configured ?<urlParam>= query param (never cookies or legacy fallbacks).
 func pageSessionTokenCandidates(r *http.Request, cfg *compiledSiteConfig) []string {
 	if r == nil || r.URL == nil {
 		return nil
@@ -195,19 +206,12 @@ func pageSessionTokenCandidates(r *http.Request, cfg *compiledSiteConfig) []stri
 		}
 		return nil
 	}
-	out := make([]string, 0, 2)
-	p := cfg.entryURLParam()
-	if p != "" {
+	if p := cfg.entryURLParam(); p != "" {
 		if raw := fastQueryParam(r.URL.RawQuery, p); raw != "" {
-			out = append(out, raw)
+			return []string{raw}
 		}
 	}
-	if p != "t" {
-		if raw := fastQueryParam(r.URL.RawQuery, "t"); raw != "" && !slices.Contains(out, raw) {
-			out = append(out, raw)
-		}
-	}
-	return out
+	return nil
 }
 
 func stripRequestCookie(r *http.Request, name string) {
@@ -341,14 +345,11 @@ func matchSimulatedEntryLink(cfg *compiledSiteConfig, entryPath, reqPath, rawQue
 }
 
 // tryEntryLink recognises a natural entry link (a click token carried in any
-// path segment or query value) and exchanges it for a page session.
-//
-// It intentionally runs regardless of whether entry_link is currently enabled
-// or which format names are configured, so links already sent keep working
-// after the layout is changed or switched off.
+// path segment or query value) and exchanges it for a page session when
+// entry_link is enabled on the site.
 func (sc siteCtx) tryEntryLink(w http.ResponseWriter, r *http.Request, scenarioID, mountPrefix string, start time.Time) bool {
 	sr := sc.sr
-	if sr == nil || sr.flowEngine == nil || r == nil || r.URL == nil {
+	if sr == nil || sr.flowEngine == nil || sc.cfg == nil || !sc.cfg.raw.EntryLink.Enabled || r == nil || r.URL == nil {
 		return false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

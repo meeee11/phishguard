@@ -73,7 +73,7 @@ describe('ScenarioEditorPage', () => {
     vi.mocked(createScenarioPage).mockResolvedValue({ ...BASE_PAGE, title: 'SSO <Login>' });
     vi.mocked(updateScenario).mockResolvedValue({ ...BASE_SCENARIO, entry_page_id: 'page-1' });
     vi.mocked(updateScenarioLayout).mockResolvedValue({ ok: true });
-    vi.mocked(publishScenario).mockResolvedValue({ scenario_id: 'sc-1', publish_mode: 'snapshot', published_version: 2, draft_dirty: false, editable_while_running: true });
+    vi.mocked(publishScenario).mockResolvedValue({ scenario_id: 'sc-1', published_version: 2, draft_dirty: false, editable_while_running: true });
   });
 
   it('validates flow, escapes starter HTML on first page create, and auto-assigns entry page', async () => {
@@ -92,7 +92,7 @@ describe('ScenarioEditorPage', () => {
   it('renders graph edges, supports drag undo/redo, and publishes snapshot while running', async () => {
     const user = userEvent.setup();
     vi.mocked(getScenario).mockResolvedValue({
-      scenario: { ...BASE_SCENARIO, entry_page_id: 'page-1', status: 'active', config: { publish_mode: 'snapshot', published_version: 1, draft_dirty: true, canvas_layout: { 'page-1': { x: 180, y: 120 } } } },
+      scenario: { ...BASE_SCENARIO, entry_page_id: 'page-1', status: 'active', config: { published_version: 1, draft_dirty: true, canvas_layout: { 'page-1': { x: 180, y: 120 } } } },
       pages: [{ ...BASE_PAGE, transitions: [{ id: 'tr-fb', scenario_id: 'sc-1', from_page_id: 'page-1', trigger_type: 'form_submit', trigger_config: '{}', conditions_json: JSON.stringify({ logic: 'and', rules: [{ field: '$flow.page_submit_count', op: 'eq', value: '1' }] }), priority: 20, action_type: 'feedback', action_config: JSON.stringify({ feedback_mode: 'inline', message: 'Retry' }), status: 'active', created_at: 1700000000000, updated_at: 1700000000000 }] }],
       bound_running_sites: ['Prod Portal'], editable_while_running: true,
     });

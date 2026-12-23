@@ -208,14 +208,6 @@ func Serve(w http.ResponseWriter, r *http.Request, fn func()) {
 	fn()
 }
 
-func ServeMethod(w http.ResponseWriter, r *http.Request, m map[string]func()) {
-	if fn, ok := m[r.Method]; ok {
-		Serve(w, r, fn)
-		return
-	}
-	response.WriteMethodNotAllowed(w, r)
-}
-
 func Fail(err error) { panic(apiErr{err}) }
 func Check(err error) {
 	if err != nil {
@@ -335,10 +327,12 @@ func readBodyBytes(r *http.Request) ([]byte, error) {
 }
 
 func decodeBodyBytes(body []byte, dst any) error {
-	if path, found, syntaxErr := firstNullPathStreaming(body); syntaxErr != nil {
-		return apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(syntaxErr)
-	} else if found {
-		return apperr.NewValidationKey(msg.M("error.null_field", msg.Params{"path": path}))
+	if bytes.Contains(body, []byte("null")) {
+		if path, found, syntaxErr := firstNullPathStreaming(body); syntaxErr != nil {
+			return apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(syntaxErr)
+		} else if found {
+			return apperr.NewValidationKey(msg.M("error.null_field", msg.Params{"path": path}))
+		}
 	}
 	if err := json.Unmarshal(body, dst); err != nil {
 		return apperr.NewValidationKey(msg.M("error.invalid_body", nil)).WithCause(err)

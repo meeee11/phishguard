@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Mail, Package, Plus, Upload, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
@@ -37,9 +37,9 @@ export function KitsPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingKit, setEditingKit] = useState<DrillKit | null>(null);
 
-  const openEditor = (kit: DrillKit | null) => { setEditingKit(kit); setEditorOpen(true); };
-  const invalidateKits = () => void qc.invalidateQueries({ queryKey: queryKeys.kits.all });
-  const onOpError = (err: unknown) => toast.error(getErrorMessage(err, t('common.opFailed')));
+  const openEditor = useCallback((kit: DrillKit | null) => { setEditingKit(kit); setEditorOpen(true); }, []);
+  const invalidateKits = useCallback(() => { void qc.invalidateQueries({ queryKey: queryKeys.kits.all }); }, [qc]);
+  const onOpError = useCallback((err: unknown) => { toast.error(getErrorMessage(err, t('common.opFailed'))); }, [t]);
 
   const kitsQuery = useQuery({
     queryKey: queryKeys.kits.list(locale, source, kind, channel, debouncedSearch),
@@ -62,7 +62,7 @@ export function KitsPage() {
     onError: err => toast.error(getErrorMessage(err, t('kits.importFailed'))),
   });
 
-  const handleExport = async (k: DrillKit) => {
+  const handleExport = useCallback(async (k: DrillKit) => {
     try {
       const doc = await exportDrillKit(k.id, locale);
       downloadJsonFile(doc, `${k.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.kit.json`);
@@ -70,13 +70,17 @@ export function KitsPage() {
     } catch (err) {
       onOpError(err);
     }
-  };
+  }, [locale, t, onOpError]);
 
-  const handleDelete = async (k: DrillKit) => {
+  const handleDelete = useCallback(async (k: DrillKit) => {
     if (await confirm({ title: t('common.confirmDeleteTitle'), description: t('kits.deleteConfirm', { name: k.name }), confirmLabel: t('common.delete'), danger: true })) {
       deleteMutation.mutate(k.id);
     }
-  };
+  }, [confirm, t, deleteMutation]);
+
+  const handleCloneKit = useCallback((k: DrillKit) => cloneMutation.mutate(k), [cloneMutation]);
+  const handleExportKit = useCallback((k: DrillKit) => { void handleExport(k); }, [handleExport]);
+  const handleDeleteKit = useCallback((k: DrillKit) => { void handleDelete(k); }, [handleDelete]);
 
   const counts = kitsQuery.data?.counts ?? EMPTY_COUNTS;
   const items = kitsQuery.data?.items ?? [];
@@ -176,10 +180,10 @@ export function KitsPage() {
               key={item.id}
               item={item}
               onPreview={setPreviewKit}
-              onClone={k => cloneMutation.mutate(k)}
-              onExport={k => void handleExport(k)}
+              onClone={handleCloneKit}
+              onExport={handleExportKit}
               onEdit={openEditor}
-              onDelete={k => void handleDelete(k)}
+              onDelete={handleDeleteKit}
             />
           ))}
         </div>
@@ -191,10 +195,10 @@ export function KitsPage() {
             kit={previewKit}
             open
             onOpenChange={open => { if (!open) setPreviewKit(null); }}
-            onClone={k => cloneMutation.mutate(k)}
-            onExport={k => void handleExport(k)}
+            onClone={handleCloneKit}
+            onExport={handleExportKit}
             onEdit={openEditor}
-            onDelete={k => void handleDelete(k)}
+            onDelete={handleDeleteKit}
           />
         )}
         {editorOpen && <KitEditorModal open={editorOpen} onOpenChange={setEditorOpen} editing={editingKit} />}

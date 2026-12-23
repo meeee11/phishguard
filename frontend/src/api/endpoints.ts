@@ -62,6 +62,7 @@ export const ENDPOINTS = {
   campaignsTargetsList: { method: 'GET', path: '/campaigns/{id}/targets' },
   campaignsTargetsAdd: { method: 'POST', path: '/campaigns/{id}/targets' },
   campaignsTargetsBatchRemove: { method: 'POST', path: '/campaigns/{id}/targets/batch-remove' },
+  campaignsTargetsBatchResend: { method: 'POST', path: '/campaigns/{id}/targets/batch-resend' },
   campaignsTargetRemove: { method: 'DELETE', path: '/campaigns/{id}/targets/{targetId}' },
   campaignsTargetEvents: { method: 'GET', path: '/campaigns/{id}/targets/{targetId}/events' },
   campaignsTargetEventsExport: { method: 'GET', path: '/campaigns/{id}/targets/{targetId}/events/export' },

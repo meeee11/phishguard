@@ -109,17 +109,27 @@ type loadedPagePreset struct {
 }
 
 type catalogState struct {
-	kits           []loadedKit
-	kitsByID       map[string]loadedKit
-	blueprints     []loadedKit
-	blueprintsByID map[string]loadedKit
-	presets        []loadedPagePreset
-	err            error
+	kits            []loadedKit
+	kitsByID        map[string]loadedKit
+	blueprints      []loadedKit
+	blueprintsByID  map[string]loadedKit
+	presets         []loadedPagePreset
+	kitsZHOnce      sync.Once
+	kitsENOnce      sync.Once
+	kitsZH          []domainkit.DrillKit
+	kitsEN          []domainkit.DrillKit
+	presetsZHOnce   sync.Once
+	presetsENOnce   sync.Once
+	presetsZH       []domainkit.PagePreset
+	presetsEN       []domainkit.PagePreset
+	blueprintsOnce  sync.Once
+	blueprintsCache []domainflow.ScenarioBlueprintSummary
+	err             error
 }
 
 var (
 	catalogOnce sync.Once
-	catalog     catalogState
+	catalog     *catalogState
 )
 
 func loadCatalog() *catalogState {
@@ -128,7 +138,7 @@ func loadCatalog() *catalogState {
 		st.err = err
 		catalog = st
 	})
-	return &catalog
+	return catalog
 }
 
 func readFileStr(p string) (string, error) {
@@ -163,8 +173,8 @@ func orderLess(aOrd int, aID string, bOrd int, bID string) bool {
 	return aOrd < bOrd || (aOrd == bOrd && aID < bID)
 }
 
-func buildCatalog() (catalogState, error) {
-	st := catalogState{
+func buildCatalog() (*catalogState, error) {
+	st := &catalogState{
 		kitsByID:       make(map[string]loadedKit),
 		blueprintsByID: make(map[string]loadedKit),
 	}
@@ -321,11 +331,24 @@ func ListKits(locale string) []domainkit.DrillKit {
 	if st.err != nil {
 		return nil
 	}
-	out := make([]domainkit.DrillKit, len(st.kits))
-	for i, lk := range st.kits {
-		out[i] = lk.materialize(locale, true)
+	if isEnglishLocale(locale) {
+		st.kitsENOnce.Do(func() {
+			out := make([]domainkit.DrillKit, len(st.kits))
+			for i, lk := range st.kits {
+				out[i] = lk.materialize("en-US", true)
+			}
+			st.kitsEN = out
+		})
+		return append([]domainkit.DrillKit(nil), st.kitsEN...)
 	}
-	return out
+	st.kitsZHOnce.Do(func() {
+		out := make([]domainkit.DrillKit, len(st.kits))
+		for i, lk := range st.kits {
+			out[i] = lk.materialize("zh-CN", true)
+		}
+		st.kitsZH = out
+	})
+	return append([]domainkit.DrillKit(nil), st.kitsZH...)
 }
 
 func getKit(id, locale string, resolveAccent bool) (domainkit.DrillKit, bool) {
@@ -367,11 +390,14 @@ func ListScenarioBlueprints() []domainflow.ScenarioBlueprintSummary {
 	if st.err != nil {
 		return nil
 	}
-	out := make([]domainflow.ScenarioBlueprintSummary, len(st.blueprints))
-	for i, lk := range st.blueprints {
-		out[i] = lk.blueprintSummary()
-	}
-	return out
+	st.blueprintsOnce.Do(func() {
+		out := make([]domainflow.ScenarioBlueprintSummary, len(st.blueprints))
+		for i, lk := range st.blueprints {
+			out[i] = lk.blueprintSummary()
+		}
+		st.blueprintsCache = out
+	})
+	return append([]domainflow.ScenarioBlueprintSummary(nil), st.blueprintsCache...)
 }
 
 func GetScenarioBlueprint(id, locale string) (domainkit.DrillKit, domainflow.ScenarioBlueprintSummary, bool) {
@@ -388,13 +414,21 @@ func ListPagePresets(locale string) []domainkit.PagePreset {
 	if st.err != nil {
 		return nil
 	}
-	isEN, out := isEnglishLocale(locale), make([]domainkit.PagePreset, len(st.presets))
-	for i, lp := range st.presets {
-		out[i] = domainkit.PagePreset{
-			ID: lp.ID, Name: lp.Name.pick(isEN), Description: lp.Description.pick(isEN),
-			Category: lp.Category, PageType: lp.PageType, DefaultPath: lp.DefaultPath, ConfigJSON: lp.ConfigJSON,
-			HTMLContent: domainkit.ApplyAccent(pickStr(isEN, lp.zhHTML, lp.enHTML), domainkit.DefaultAccentColor),
+	build := func(isEN bool) []domainkit.PagePreset {
+		out := make([]domainkit.PagePreset, len(st.presets))
+		for i, lp := range st.presets {
+			out[i] = domainkit.PagePreset{
+				ID: lp.ID, Name: lp.Name.pick(isEN), Description: lp.Description.pick(isEN),
+				Category: lp.Category, PageType: lp.PageType, DefaultPath: lp.DefaultPath, ConfigJSON: lp.ConfigJSON,
+				HTMLContent: domainkit.ApplyAccent(pickStr(isEN, lp.zhHTML, lp.enHTML), domainkit.DefaultAccentColor),
+			}
 		}
+		return out
 	}
-	return out
+	if isEnglishLocale(locale) {
+		st.presetsENOnce.Do(func() { st.presetsEN = build(true) })
+		return append([]domainkit.PagePreset(nil), st.presetsEN...)
+	}
+	st.presetsZHOnce.Do(func() { st.presetsZH = build(false) })
+	return append([]domainkit.PagePreset(nil), st.presetsZH...)
 }

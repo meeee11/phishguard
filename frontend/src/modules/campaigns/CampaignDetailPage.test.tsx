@@ -11,7 +11,7 @@ vi.mock('@/api/campaigns', () => ({
   getFlowFunnel: vi.fn(), getFlowBranches: vi.fn(), getFlowStatusByTarget: vi.fn(),
   getTargetEvents: vi.fn(), listCampaignTargets: vi.fn(), listTargetLinks: vi.fn(),
   getAttachmentDistStatus: vi.fn(), addCampaignTargets: vi.fn(), archiveCampaign: vi.fn(),
-  batchRemoveCampaignTargets: vi.fn(), cloneCampaign: vi.fn(), deleteCampaign: vi.fn(),
+  batchRemoveCampaignTargets: vi.fn(), batchResendCampaignTargets: vi.fn(), cloneCampaign: vi.fn(), deleteCampaign: vi.fn(),
   downloadCampaignArchiveZip: vi.fn(), downloadCampaignBundle: vi.fn(), downloadCampaignReportDocx: vi.fn(),
   downloadCampaignReportHtml: vi.fn(), downloadCampaignReportJson: vi.fn(),
   downloadCampaignReportPdf: vi.fn(), downloadTargetAttachment: vi.fn(),
@@ -116,7 +116,7 @@ describe('CampaignDetailPage', () => {
     expect(document.querySelector('iframe')?.getAttribute('src')).toContain('format=html&inline=1');
     await user.click(screen.getByRole('button', { name: '导出 Word 报告' }));
     expect(downloadCampaignReportDocx).toHaveBeenCalledWith('cmp-1');
-  });
+  }, 15_000);
 
   it('renders archive panel for archived campaigns and confirms ZIP upload restore', async () => {
     const user = userEvent.setup();

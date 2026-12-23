@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	domainsite "fishtool/internal/domain/site"
@@ -93,12 +94,13 @@ type Manager struct {
 	mu              sync.RWMutex
 	toolsDir        string
 	tunnels         map[string]*activeTunnel
+	activeSnap      atomic.Pointer[map[string]struct{}]
 	onSyncPublicURL PublicURLSyncFn
 	vhostPortsFn    func() (int, int)
 	dlMu            sync.Mutex
 	downloading     bool
-	downloadedBytes int64
-	totalBytes      int64
+	downloadedBytes atomic.Int64
+	totalBytes      atomic.Int64
 	downloadError   string
 	httpClient      *http.Client
 	closeCtx        context.Context
@@ -168,14 +170,37 @@ func (m *Manager) Close() {
 	}
 }
 
+func (m *Manager) publishActiveLocked() {
+	if len(m.tunnels) == 0 {
+		m.activeSnap.Store(nil)
+		return
+	}
+	var snap map[string]struct{}
+	for id, t := range m.tunnels {
+		if t != nil && (t.State == StateRunning || t.State == StateStarting) {
+			if snap == nil {
+				snap = make(map[string]struct{}, len(m.tunnels))
+			}
+			snap[id] = struct{}{}
+		}
+	}
+	if len(snap) == 0 {
+		m.activeSnap.Store(nil)
+		return
+	}
+	m.activeSnap.Store(&snap)
+}
+
 func (m *Manager) IsActive(siteID string) bool {
 	if m == nil || siteID == "" {
 		return false
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	t, ok := m.tunnels[siteID]
-	return ok && (t.State == StateRunning || t.State == StateStarting)
+	snap := m.activeSnap.Load()
+	if snap == nil {
+		return false
+	}
+	_, ok := (*snap)[siteID]
+	return ok
 }
 
 func (m *Manager) ActiveURL(siteID string) string {
@@ -255,8 +280,9 @@ func (m *Manager) Status(siteID string) SiteTunnelStatus {
 	_, dlSupported := downloadURLForPlatform()
 	m.dlMu.Lock()
 	st.BinaryAvailable, st.BinarySource, st.BinaryPath, st.DownloadSupported = binPath != "", binSrc, binPath, dlSupported
-	st.Downloading, st.DownloadedBytes, st.TotalBytes, st.DownloadError = m.downloading, m.downloadedBytes, m.totalBytes, m.downloadError
+	st.Downloading, st.DownloadError = m.downloading, m.downloadError
 	m.dlMu.Unlock()
+	st.DownloadedBytes, st.TotalBytes = m.downloadedBytes.Load(), m.totalBytes.Load()
 	return st
 }
 
@@ -285,7 +311,9 @@ func (m *Manager) StartBinaryDownload() error {
 		m.wg.Done()
 		return ErrDownloadInProgress
 	}
-	m.downloading, m.downloadedBytes, m.totalBytes, m.downloadError = true, 0, 0, ""
+	m.downloading, m.downloadError = true, ""
+	m.downloadedBytes.Store(0)
+	m.totalBytes.Store(0)
 	m.dlMu.Unlock()
 	go func() {
 		defer m.wg.Done()
@@ -378,9 +406,7 @@ func (m *Manager) runBinaryDownload(toolsDir, url string) error {
 		return fmt.Errorf("cloudflared binary exceeds %d MiB limit", maxBinaryBytes>>20)
 	}
 	if resp.ContentLength > 0 {
-		m.dlMu.Lock()
-		m.totalBytes = resp.ContentLength
-		m.dlMu.Unlock()
+		m.totalBytes.Store(resp.ContentLength)
 	}
 	tmpFile, err := os.CreateTemp(toolsDir, "cloudflared-dl-*.tmp")
 	if err != nil {
@@ -404,9 +430,7 @@ func (m *Manager) runBinaryDownload(toolsDir, url string) error {
 			_, _ = hasher.Write(b[:n])
 		}
 		written += int64(n)
-		m.dlMu.Lock()
-		m.downloadedBytes = written
-		m.dlMu.Unlock()
+		m.downloadedBytes.Store(written)
 		return n, wErr
 	}), io.LimitReader(resp.Body, maxBinaryBytes+1), make([]byte, 64*1024)); err != nil {
 		return fmt.Errorf("read cloudflared stream: %w", err)
@@ -486,7 +510,11 @@ func (m *Manager) updateEntry(siteID string, entry *activeTunnel, fn func(*activ
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if cur, ok := m.tunnels[siteID]; ok && cur == entry {
-		return fn(cur)
+		changed := fn(cur)
+		if changed {
+			m.publishActiveLocked()
+		}
+		return changed
 	}
 	return false
 }
@@ -531,6 +559,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 		cancel:           tunnelCancel, done: make(chan struct{}),
 	}
 	m.tunnels[ss.ID] = entry
+	m.publishActiveLocked()
 	syncFn := m.onSyncPublicURL
 	m.wg.Add(1)
 	m.mu.Unlock()
@@ -558,6 +587,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 			m.mu.Lock()
 			if m.tunnels[ss.ID] == entry {
 				delete(m.tunnels, ss.ID)
+				m.publishActiveLocked()
 			}
 			m.mu.Unlock()
 		} else {
@@ -592,6 +622,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 			m.mu.Lock()
 			if m.tunnels[ss.ID] == entry {
 				delete(m.tunnels, ss.ID)
+				m.publishActiveLocked()
 			}
 			m.mu.Unlock()
 		} else {
@@ -599,6 +630,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 		}
 		return m.Status(ss.ID), fmt.Errorf("start cloudflared: %s", cleanErr)
 	}
+	attachParentDeath(cmd)
 	_ = pw.Close()
 
 	readyCh, lastErrLine := make(chan string, 1), ""

@@ -65,15 +65,6 @@ func checkPerson(err error, key string)  { crud.MustMappedErr(err, key, personEr
 func mustPerson[T any](v T, err error) T { checkPerson(err, "person.query_failed"); return v }
 
 type (
-	csvSkippedRow struct {
-		Line   int    `json:"line"`
-		Email  string `json:"email,omitempty"`
-		Reason string `json:"reason"`
-	}
-	csvImportResponse struct {
-		dto.ImportPeopleResponse
-		Skipped []csvSkippedRow `json:"skipped"`
-	}
 	csvRowError struct {
 		Line    int    `json:"line"`
 		Email   string `json:"email,omitempty"`
@@ -213,7 +204,7 @@ func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
 			RosterName: strings.TrimSpace(r.FormValue("roster_name")), RosterID: strings.TrimSpace(r.FormValue("roster_id")),
 			Note: strings.TrimSpace(r.FormValue("note")), PlacementMode: strings.TrimSpace(r.FormValue("placement_mode")),
 		}
-		skipped, rowErrs := []csvSkippedRow{}, []csvRowError{}
+		skipped, rowErrs := []dto.ImportSkippedRow{}, []csvRowError{}
 		for _, row := range table.Rows {
 			cell := func(idx int) string {
 				if idx < 0 || idx >= len(row.Cells) {
@@ -223,7 +214,7 @@ func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
 			}
 			email := cell(emailIdx)
 			if email == "" {
-				skipped = append(skipped, csvSkippedRow{Line: row.Line, Reason: i18n.T(r.Context(), "person.import_skip_no_email")})
+				skipped = append(skipped, dto.ImportSkippedRow{Line: row.Line, Reason: i18n.T(r.Context(), "person.import_skip_no_email")})
 				continue
 			}
 			p := dto.CreatePersonRequest{
@@ -260,7 +251,7 @@ func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
 		crud.MustValid(req.Validate(r.Context()))
 		res := h.mustExecImport(r, req)
 		crud.Audit(h.audit, r, "people_import_csv", "person", "", fmt.Sprintf(`{"created":%d,"updated":%d,"unplaced":%d,"skipped":%d}`, res.Created, res.Updated, res.Unplaced, len(skipped)))
-		response.WriteJSON(w, http.StatusOK, csvImportResponse{ImportPeopleResponse: toImportResp(res), Skipped: skipped})
+		response.WriteJSON(w, http.StatusOK, dto.ImportPeopleCSVResponse{ImportPeopleResponse: toImportResp(res), Skipped: skipped})
 	})
 }
 

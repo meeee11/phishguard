@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	"fishtool/internal/store"
 )
@@ -232,7 +231,7 @@ func TestTrackingTargetWithEntryResolvesScenarioEntryPage(t *testing.T) {
 		Scenario: store.Scenario{ID: sc.ID, Name: sc.Name, EntryPageID: "pub-p1"},
 		Pages:    []store.ScenarioPage{{ID: "pub-p1", ScenarioID: sc.ID, Path: "auth/v1", Title: "V1", PageType: "static"}},
 	})
-	sc.Config.PublishMode = domainflow.PublishModeSnapshot
+	sc.Config.PublishedVersion = 1
 	_, _ = st.UpdateScenario(ctx, sc)
 	if tp := svc.trackingTargetWithEntry(ctx, site); tp.entryPath != "/auth/v1" {
 		t.Fatalf("published snapshot entry path = %q, want /auth/v1", tp.entryPath)

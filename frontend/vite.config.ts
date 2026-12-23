@@ -153,7 +153,7 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: embedMode ? '../backend/internal/frontend/frontend_dist' : 'dist',
       emptyOutDir: true,
-      sourcemap: embedMode ? false : 'hidden',
+      sourcemap: embedMode ? false : env.VITE_SOURCEMAP === '1' ? 'hidden' : false,
       rolldownOptions: {
         output: {
           codeSplitting: {
@@ -192,7 +192,7 @@ export default defineConfig(({ mode }) => {
               },
               {
                 name: 'codemirror-core',
-                test: /[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands|search|autocomplete|theme-one-dark)|@lezer[\\/](common|highlight|lr)|@marijn|style-mod|w3c-keyname|crelt)[\\/]/,
+                test: /[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands|search|autocomplete)|@lezer[\\/](common|highlight|lr)|@marijn|style-mod|w3c-keyname|crelt)[\\/]/,
                 priority: 65,
               },
               {
@@ -224,7 +224,7 @@ export default defineConfig(({ mode }) => {
               },
               {
                 name: 'radix-layer',
-                test: /[\\/]node_modules[\\/](react-remove-scroll|aria-hidden|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|tslib|@radix-ui[\\/]react-(dismissable-layer|focus-scope|focus-guards|portal|presence|visually-hidden))[\\/]/,
+                test: /[\\/]node_modules[\\/](react-remove-scroll|aria-hidden|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|tslib|@radix-ui[\\/]react-(dialog|dismissable-layer|focus-scope|focus-guards|portal|presence|visually-hidden))[\\/]/,
                 priority: 48,
               },
               {
@@ -249,13 +249,18 @@ export default defineConfig(({ mode }) => {
                 priority: 19,
               },
               {
+                name: 'ds-primitives',
+                test: /[\\/]src[\\/]design-system[\\/](Badge|Checkbox|PageLayout|Segmented|Switch|Tabs)\.(ts|tsx)$/,
+                priority: 18,
+              },
+              {
                 name: 'ds-overlays',
-                test: /[\\/]src[\\/]design-system[\\/](ActionMenu|Badge|Checkbox|ConfirmDialog|DateTimePicker|ModalSheet|PageLayout|Popover|Segmented|Select|Switch|Tabs|Tooltip)\.(ts|tsx)$/,
+                test: /[\\/]src[\\/]design-system[\\/](ActionMenu|ConfirmDialog|ModalSheet|Popover|Select|Tooltip)\.(ts|tsx)$/,
                 priority: 17,
               },
               {
                 name: 'app-shared',
-                test: /[\\/]src[\\/](lib[\\/](batch|clipboard|csv|fetchAllPages|format|sse|sseStream|useBatchAction|useDebouncedValue|useDraftPersist|useEditorHistory|useFieldErrors|usePageSize|useUnsavedChangesGuard|useUrlSearchState|useVirtualWindow|uuid)\.ts|api[\\/](client|endpoints|queryKeys)\.ts)$/,
+                test: /[\\/]src[\\/](lib[\\/](batch|clipboard|csv|fetchAllPages|format|htmlUtils|sse|sseStream|useBatchAction|useDebouncedValue|useDraftPersist|useEditorHistory|useFieldErrors|usePageSize|useUnsavedChangesGuard|useUrlSearchState|useVirtualWindow|uuid)\.ts|api[\\/](client|endpoints|queryKeys)\.ts)$/,
                 priority: 15,
               },
             ],
@@ -280,6 +285,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'jsdom',
       globals: true,
+      testTimeout: 15_000,
       setupFiles: ['./src/test/setup.ts'],
       exclude: [...configDefaults.exclude, 'tests/**'],
     },

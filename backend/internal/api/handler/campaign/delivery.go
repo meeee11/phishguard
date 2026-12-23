@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fishtool/internal/api/dto"
@@ -36,17 +37,6 @@ const (
 var archiveErrRules = []errMap{
 	{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"}, {store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.already_archived"},
 	{store.ErrCampaignNotArchivable, apperr.ErrConflict, "campaign.archive_not_allowed"}, {store.ErrCampaignNotArchived, apperr.ErrConflict, "campaign.not_archived"},
-}
-
-type distSelectionReq struct {
-	Targets  []string `json:"targets"`
-	All      bool     `json:"all"`
-	MarkSent bool     `json:"mark_sent"`
-}
-
-type linkStatusRow struct {
-	store.TargetLinkStatus
-	URL string `json:"url,omitempty"`
 }
 
 func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +88,73 @@ func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
 		h.afterChange(r, "campaign_resend", cid, string(body), false, false)
 		response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: "sent"})
 	}
+}
+
+func (h *Handler) BatchResendTargets(w http.ResponseWriter, r *http.Request) {
+	cid, ok := h.mutableID(w, r)
+	if !ok {
+		return
+	}
+	req, ok := crud.DecodeJSON[dto.BatchIDsRequest](w, r)
+	if !ok {
+		return
+	}
+	ids := shared.NormalizeBatchIDs(req.IDs, 200)
+	if len(ids) == 0 {
+		fail(w, r, apperr.NewValidationKey(msg.M("batch.ids_required", nil)))
+		return
+	}
+	_ = setDeadline(w, time.Duration(min(len(ids), 20))*campaignservice.ManualResendWindow, false)
+	ctx := r.Context()
+	rules := []crud.ErrRule{
+		{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.not_found"},
+		{Target: campaignservice.ErrCampaignEnded, Make: apperr.NewPreconditionKey, Key: "campaign.finished_cannot_resend"},
+		{Target: campaignservice.ErrTargetPending, Make: apperr.NewPreconditionKey, Key: "campaign.target_pending_cannot_resend"},
+		{Target: campaignservice.ErrTargetBusy, Make: apperr.NewConflictKey, Key: "campaign.target_busy"},
+		{Target: campaignservice.ErrTargetNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.target_not_found"},
+		{Target: campaignservice.ErrNoHealthySender, Make: apperr.NewServiceUnavailableKey, Key: "campaign.no_healthy_sender"},
+		{Target: campaignservice.ErrRoutedSenderUnavailable, Make: apperr.NewServiceUnavailableKey, Key: "campaign.no_healthy_sender"},
+	}
+	type itemRes struct {
+		id  string
+		err error
+	}
+	results := make([]itemRes, len(ids))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, tid := range ids {
+		wg.Add(1)
+		go func(idx int, targetID string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			outcome, err := h.svc.ManualResend(ctx, cid, targetID)
+			if err == nil {
+				switch {
+				case outcome.SendErr != nil:
+					err = outcome.SendErr
+				case outcome.RecordErr != nil:
+					err = errKey(apperr.ErrInternal, "campaign.resend_outcome_unrecorded")
+				case outcome.Withdrawn:
+					err = errKey(apperr.ErrConflict, "campaign.target_removed_during_send")
+				}
+			}
+			results[idx] = itemRes{id: targetID, err: err}
+		}(i, tid)
+	}
+	wg.Wait()
+	resp := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
+	for _, rItem := range results {
+		if rItem.err != nil {
+			resp.Failed = append(resp.Failed, dto.BatchItemError{ID: rItem.id, Error: crud.BatchItemErrorMessage(ctx, rItem.err, rules...)})
+		} else {
+			resp.Succeeded = append(resp.Succeeded, rItem.id)
+		}
+	}
+	if len(resp.Succeeded) > 0 {
+		h.afterChange(r, "campaign_batch_resend", cid, fmt.Sprintf(`{"count":%d,"failed":%d}`, len(resp.Succeeded), len(resp.Failed)), false, false)
+	}
+	response.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) RetryFailedTargets(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +340,7 @@ func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(
 
 func (h *Handler) DistributionLinks(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
-	var req distSelectionReq
+	var req dto.CampaignLinksRequest
 	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0 && !req.All, "campaign.distribution_selection_required"}) {
 		return
 	}
@@ -299,7 +356,7 @@ func (h *Handler) DistributionLinks(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, dto.DistributionLinksResponse{Links: items})
 }
 
-func (h *Handler) decorateLinkStatuses(ctx context.Context, cid string, statuses []store.TargetLinkStatus, logErr bool) []linkStatusRow {
+func (h *Handler) decorateLinkStatuses(ctx context.Context, cid string, statuses []store.TargetLinkStatus, logErr bool) []dto.TargetLinkRow {
 	var urls map[string]string
 	if len(statuses) > 0 && h.svc != nil {
 		ids := make([]string, len(statuses))
@@ -312,9 +369,9 @@ func (h *Handler) decorateLinkStatuses(ctx context.Context, cid string, statuses
 			urls = got
 		}
 	}
-	rows := make([]linkStatusRow, len(statuses))
+	rows := make([]dto.TargetLinkRow, len(statuses))
 	for i, s := range statuses {
-		rows[i] = linkStatusRow{TargetLinkStatus: s, URL: urls[s.TargetID]}
+		rows[i] = dto.TargetLinkRow{TargetLinkStatus: s, URL: urls[s.TargetID]}
 	}
 	return rows
 }
@@ -347,7 +404,7 @@ func (h *Handler) ExportLinks(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) RevokeLinks(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
-	var req distSelectionReq
+	var req dto.CampaignRevokeLinksRequest
 	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0, "campaign.link_revoke_selection"}) {
 		return
 	}
@@ -387,7 +444,7 @@ func (h *Handler) AttachmentDownload(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
-	var req distSelectionReq
+	var req dto.CampaignLinksRequest
 	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) {
 		return
 	}

@@ -177,7 +177,7 @@ func TestBundlePreservesPolicyAndDefaultsRequireToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExportCampaignBundle: %v", err)
 	}
-	res, err := svc.ImportCampaignBundle(ctx, zipBytes, BundleImportOptions{CreateCampaign: true})
+	res, err := svc.importCampaignBundle(ctx, zipBytes, BundleImportOptions{CreateCampaign: true})
 	if err != nil {
 		t.Fatalf("ImportCampaignBundle: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestBundlePreservesPolicyAndDefaultsRequireToken(t *testing.T) {
 	writeZ("scenario.json", `{"name":"Sc","pages":[{"path":"/login","title":"Login","page_type":"form","html_content":"<form></form>"}]}`)
 	_ = zw.Close()
 
-	res2, err := svc.ImportCampaignBundle(ctx, buf.Bytes(), BundleImportOptions{CreateCampaign: false})
+	res2, err := svc.importCampaignBundle(ctx, buf.Bytes(), BundleImportOptions{CreateCampaign: false})
 	if err != nil {
 		t.Fatalf("import omitted require_token bundle: %v", err)
 	}

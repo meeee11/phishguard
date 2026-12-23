@@ -138,8 +138,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
   });
 
   const deliveryInv = [
-    queryKeys.campaigns.detail(campaign.id), queryKeys.campaigns.sub(campaign.id, 'jobs'),
-    queryKeys.campaigns.sub(campaign.id, 'logs'), queryKeys.campaigns.listAll, queryKeys.dashboard.all,
+    queryKeys.campaigns.detail(campaign.id), queryKeys.campaigns.listAll, queryKeys.dashboard.summary,
   ] as const;
   const sendMutation = useAppMutation({
     mutationFn: () => sendCampaignEmails(campaign.id, generateUUID()),

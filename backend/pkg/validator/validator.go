@@ -6,6 +6,7 @@ import (
 	"net/mail"
 	"regexp"
 	"strings"
+	"sync"
 
 	"fishtool/pkg/contract"
 	"fishtool/pkg/i18n"
@@ -135,11 +136,25 @@ func (v *Validator) OneOf(field, value string, allowed ...string) *Validator {
 	return v.addKey(field, string(contract.ValidatorOneOf), msg.Params{"allowed": strings.Join(display, ", ")})
 }
 
+var patternCache sync.Map
+
+func compilePattern(pattern string) (*regexp.Regexp, error) {
+	if cached, ok := patternCache.Load(pattern); ok {
+		return cached.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := patternCache.LoadOrStore(pattern, re)
+	return actual.(*regexp.Regexp), nil
+}
+
 func (v *Validator) Pattern(field, value, pattern string) *Validator {
 	if !notBlank(value) {
 		return v
 	}
-	re, err := regexp.Compile(pattern)
+	re, err := compilePattern(pattern)
 	if err != nil {
 		return v.addKey(field, string(contract.ValidatorPatternInvalid), msg.Params{"error": err.Error()})
 	}

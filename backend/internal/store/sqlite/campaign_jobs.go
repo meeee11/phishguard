@@ -126,15 +126,10 @@ func (s *Store) TouchCampaignSendJob(ctx context.Context, id string) error {
 }
 
 func (s *Store) ListAbandonedCampaignSendJobs(ctx context.Context, minAge time.Duration) ([]CampaignSendJob, error) {
-	now := util.Now()
-	var jobs []CampaignSendJob
-	err := forEachRow(ctx, s.reader(ctx), campaignSendJobSelectSQL+` WHERE j.status='running' AND j.locked_at IS NOT NULL`, nil, func(r rowScanner) error {
-		job, err := scanCampaignSendJob(r)
-		if err == nil && (!job.LockedAt.Valid() || now.Sub(job.LockedAt.Time) > minAge) {
-			jobs = append(jobs, job)
-		}
-		return err
-	})
+	cutoff := doctime.New(util.Now().Add(-minAge))
+	jobs, err := queryAll(ctx, s.reader(ctx),
+		campaignSendJobSelectSQL+` WHERE j.status='running' AND j.locked_at IS NOT NULL AND j.locked_at < ?`,
+		[]any{cutoff}, scanCampaignSendJob)
 	return jobs, wrapErr("list abandoned campaign send jobs", err)
 }
 

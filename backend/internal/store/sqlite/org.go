@@ -65,10 +65,11 @@ func (s *Store) SearchOrgUnits(ctx context.Context, search string, limit int) ([
 		return []OrgUnit{}, nil
 	}
 	limit = defaultLimit(limit, 8)
-	all, err := s.ListUnits(ctx)
+	all, err := queryAll(ctx, s.reader(ctx), `SELECT `+orgUnitBaseCols+` FROM org_units u ORDER BY u.path ASC, u.name ASC`, nil, scanOrgUnitBase)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("search org units: %w", err)
 	}
+	assignUnitDisplay(all)
 	out := make([]OrgUnit, 0, limit)
 	for _, u := range all {
 		if strings.Contains(strings.ToLower(u.Name), q) ||
@@ -522,7 +523,7 @@ func (s *Store) GetOrgUnitRiskTrend(ctx context.Context, unitID string, includeD
 			COALESCE(SUM(COALESCE(e.clicked, 0)), 0),
 			COALESCE(SUM(COALESCE(e.submitted, 0)), 0)
 		FROM matched_targets t JOIN campaigns c ON c.id = t.campaign_id LEFT JOIN ev_agg e ON e.target_id = t.id
-		WHERE c.archived_at = 0 AND c.status != 'draft'
+		WHERE c.archived_at IS NULL AND c.status != 'draft'
 		GROUP BY c.id, c.name, c.created_at ORDER BY c.created_at ASC, c.id ASC`
 
 	points, err := queryAll(ctx, exec, query, toAnySlice(unitIDs), func(r rowScanner) (domainorg.RiskTrendPoint, error) {

@@ -22,6 +22,7 @@ import (
 	"fishtool/internal/logutil"
 	"fishtool/internal/service/events"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/safeweb"
 )
@@ -69,6 +70,10 @@ type Store interface {
 	GetSystemSetting(ctx context.Context, key string) (string, bool, error)
 }
 type webhookTarget struct{ Channel, URL, Secret string }
+type queuedAlert struct {
+	in      Input
+	targets []webhookTarget
+}
 
 type Service struct {
 	store          Store
@@ -79,7 +84,8 @@ type Service struct {
 	cacheMu        sync.RWMutex
 	cachedHooks    []webhookTarget
 	cacheExpires   time.Time
-	queue          chan Input
+	sfHooks        util.Singleflight[struct{}, []webhookTarget]
+	queue          chan queuedAlert
 	wg             sync.WaitGroup
 	closeOnce      sync.Once
 	shutdownCtx    context.Context
@@ -92,7 +98,7 @@ func New(st Store, broker *events.Broker) *Service {
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	s := &Service{
 		store: st, broker: broker, client: safeweb.NewClientWithTimeout(webhookTimeout),
-		queue: make(chan Input, webhookQueueDepth), shutdownCtx: shutdownCtx, shutdownCancel: shutdownCancel,
+		queue: make(chan queuedAlert, webhookQueueDepth), shutdownCtx: shutdownCtx, shutdownCancel: shutdownCancel,
 	}
 	const webhookWorkers = 4
 	s.wg.Add(webhookWorkers)
@@ -118,6 +124,8 @@ func (s *Service) InvalidateChannelCache() {
 	}
 }
 
+var errWebhooksReadFailed = errors.New("webhooks read failed")
+
 func (s *Service) cachedActiveWebhooks(ctx context.Context) []webhookTarget {
 	s.cacheMu.RLock()
 	if !s.cacheExpires.IsZero() && time.Now().Before(s.cacheExpires) {
@@ -126,27 +134,41 @@ func (s *Service) cachedActiveWebhooks(ctx context.Context) []webhookTarget {
 		return out
 	}
 	s.cacheMu.RUnlock()
-	targets, ok := s.activeWebhooksChecked(ctx)
-	if !ok {
+	targets, err := s.sfHooks.Do(struct{}{}, func() ([]webhookTarget, error) {
+		s.cacheMu.RLock()
+		if !s.cacheExpires.IsZero() && time.Now().Before(s.cacheExpires) {
+			out := s.cachedHooks
+			s.cacheMu.RUnlock()
+			return out, nil
+		}
+		s.cacheMu.RUnlock()
+		loaded, ok := s.activeWebhooksChecked(ctx)
+		if !ok {
+			return nil, errWebhooksReadFailed
+		}
+		s.cacheMu.Lock()
+		s.cachedHooks, s.cacheExpires = loaded, time.Now().Add(channelCacheTTL)
+		s.cacheMu.Unlock()
+		return loaded, nil
+	})
+	if err != nil {
 		return nil
 	}
-	s.cacheMu.Lock()
-	s.cachedHooks, s.cacheExpires = targets, time.Now().Add(channelCacheTTL)
-	s.cacheMu.Unlock()
 	return targets
 }
 
 func (s *Service) drainWebhooks() {
 	defer s.wg.Done()
-	for in := range s.queue {
+	for job := range s.queue {
 		if s.shutdownCtx.Err() != nil {
 			logutil.Warnf("notification: shutdown drain budget exceeded, dropping remaining queued webhook alerts")
 			return
 		}
-		targets := s.cachedActiveWebhooks(s.shutdownCtx)
+		targets := job.targets
 		if len(targets) == 0 {
 			continue
 		}
+		in := job.in
 		var wg sync.WaitGroup
 		for _, tgt := range targets {
 			wg.Add(1)
@@ -220,7 +242,8 @@ func (s *Service) Notify(ctx context.Context, in Input) {
 	if s.broker != nil {
 		s.broker.Publish(events.Event{Topic: TopicNotifications, Type: events.TypeNotificationNew})
 	}
-	if len(s.cachedActiveWebhooks(context.WithoutCancel(ctx))) == 0 {
+	targets := s.cachedActiveWebhooks(context.WithoutCancel(ctx))
+	if len(targets) == 0 {
 		return
 	}
 	item := Input{
@@ -235,7 +258,7 @@ func (s *Service) Notify(ctx context.Context, in Input) {
 		return
 	}
 	select {
-	case s.queue <- item:
+	case s.queue <- queuedAlert{in: item, targets: targets}:
 	default:
 		logutil.Warnf("notification: webhook queue full (depth %d), dropping %q", webhookQueueDepth, item.Type)
 	}
@@ -448,17 +471,15 @@ func SendFeishuMessage(ctx context.Context, client *http.Client, webhookURL, sec
 		body["timestamp"], body["sign"] = ts, base64.StdEncoding.EncodeToString(hmacSHA256([]byte(ts+"\n"+secret), nil))
 	}
 	var ack struct {
-		Code       int    `json:"code"`
-		StatusCode int    `json:"StatusCode"`
-		Msg        string `json:"msg"`
-		StatusMsg  string `json:"StatusMessage"`
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
 	}
 	feishuLabel := notifText(ctx, "飞书", "Feishu")
 	if err := postBotJSON(ctx, client, webhookURL, feishuLabel, body, &ack); err != nil {
 		return false, err
 	}
-	if ack.Code != 0 || ack.StatusCode != 0 {
-		return false, fmt.Errorf(notifText(ctx, "飞书拒绝消息: %s", "Feishu rejected message: %s"), firstNonEmpty(ack.Msg, ack.StatusMsg))
+	if ack.Code != 0 {
+		return false, fmt.Errorf(notifText(ctx, "飞书拒绝消息: %s", "Feishu rejected message: %s"), ack.Msg)
 	}
 	return true, nil
 }

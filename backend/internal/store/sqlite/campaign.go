@@ -71,9 +71,9 @@ func (s *Store) ListCampaigns(ctx context.Context, search string, status string,
 	var w whereBuilder
 	w.like(search, "c.name")
 	if status == "archived" {
-		w.add(`c.archived_at > 0`)
+		w.add(`c.archived_at IS NOT NULL`)
 	} else {
-		w.add(`c.archived_at = 0`)
+		w.add(`c.archived_at IS NULL`)
 		w.eq("c.status", status)
 	}
 	where := w.sql()
@@ -111,7 +111,7 @@ func (s *Store) ListRecentCampaigns(ctx context.Context, limit int) ([]Campaign,
 		limit = 10
 	}
 	list, err := queryAllCached(ctx, s,
-		campaignSelectSQL(`0`, `''`, ``)+` WHERE c.archived_at = 0 ORDER BY c.created_at DESC, c.rowid DESC LIMIT ?`,
+		campaignSelectSQL(`0`, `''`, ``)+` WHERE c.archived_at IS NULL ORDER BY c.created_at DESC, c.rowid DESC LIMIT ?`,
 		[]any{limit}, scanCampaign)
 	if err != nil {
 		return nil, wrapErr("list recent campaigns", err)
@@ -129,7 +129,7 @@ func (s *Store) SearchCampaigns(ctx context.Context, search string, limit int) (
 	w.like(search, "c.name", "c.org_name")
 	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
 	list, err := queryAll(ctx, s.reader(ctx),
-		`SELECT c.id, c.name, c.org_name, c.status, c.archived_at FROM campaigns c`+w.sql()+` ORDER BY (c.archived_at > 0) ASC, c.created_at DESC, c.rowid DESC LIMIT ?`,
+		`SELECT c.id, c.name, c.org_name, c.status, c.archived_at FROM campaigns c`+w.sql()+` ORDER BY (c.archived_at IS NOT NULL) ASC, c.created_at DESC, c.rowid DESC LIMIT ?`,
 		args, func(r rowScanner) (Campaign, error) {
 			var c Campaign
 			return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.Status, &c.ArchivedAt)
@@ -209,14 +209,15 @@ func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error
 		smtp_account_id=?, smtp_pool_id=?, email_template_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
 		send_batch_size=?, send_interval_seconds=?, send_per_email_interval_seconds=?, send_per_email_interval_max_seconds=?,
 		batch_schedule=?, starts_at=?, ends_at=?,
-		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at = 0`,
+		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at IS NULL`,
 		c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
 		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.StartsAt, c.EndsAt, c.ScheduleVersion, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.UpdatedAt, c.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			if archivedMS, qerr := queryScalar[int64](ctx, s.reader(ctx), `SELECT archived_at FROM campaigns WHERE id = ?`, c.ID); qerr == nil && archivedMS > 0 {
+			var archivedAt doctime.Instant
+			if qerr := s.reader(ctx).QueryRowContext(ctx, `SELECT archived_at FROM campaigns WHERE id = ?`, c.ID).Scan(&archivedAt); qerr == nil && archivedAt.Valid() {
 				return Campaign{}, store.ErrCampaignAlreadyArchived
 			}
 		}
@@ -244,12 +245,33 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 	if err != nil {
 		return Campaign{}, wrapErr("generate token", err)
 	}
+	src, err := s.GetCampaign(ctx, id)
+	if err != nil {
+		return Campaign{}, err
+	}
+	type cloneTarget struct {
+		newID, address, name, personID, rosterVersionID, orgUnitID, orgPath, tags, status string
+	}
+	targets, err := queryAll(ctx, s.reader(ctx),
+		`SELECT address, COALESCE(display_name, ''), person_id, roster_version_id, org_unit_id,
+			COALESCE(org_path_snapshot, ''), COALESCE(tags, ''), status FROM campaign_targets WHERE campaign_id = ? AND status = 'active'`,
+		[]any{id}, func(r rowScanner) (cloneTarget, error) {
+			var t cloneTarget
+			return t, r.Scan(&t.address, &t.name, &t.personID, &t.rosterVersionID, &t.orgUnitID, &t.orgPath, &t.tags, &t.status)
+		})
+	if err != nil {
+		return Campaign{}, wrapErr("clone campaign: read targets", err)
+	}
+	for i := range targets {
+		tid, terr := secret.Token(128)
+		if terr != nil {
+			return Campaign{}, wrapErr("generate token", terr)
+		}
+		targets[i].newID = tid
+	}
+
 	var clone Campaign
 	err = RunInTx(ctx, s.db, func(ctx context.Context) error {
-		src, err := s.GetCampaign(ctx, id)
-		if err != nil {
-			return err
-		}
 		now := doctime.Now()
 		clone = src
 		clone.ID, clone.Name, clone.Status = newID, cloneName(ctx, src.Name), string(domaincampaign.StatusDraft)
@@ -261,30 +283,19 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 		if err := insertCampaignRow(ctx, exec, clone); err != nil {
 			return wrapErr("clone campaign: insert", err)
 		}
-		type cloneTarget struct{ address, name, personID, rosterVersionID, orgUnitID, orgPath, tags, status string }
-		targets, err := queryAll(ctx, exec,
-			`SELECT address, COALESCE(display_name, ''), person_id, roster_version_id, org_unit_id,
-				COALESCE(org_path_snapshot, ''), COALESCE(tags, ''), status FROM campaign_targets WHERE campaign_id = ? AND status != 'removed'`,
-			[]any{id}, func(r rowScanner) (cloneTarget, error) {
-				var t cloneTarget
-				return t, r.Scan(&t.address, &t.name, &t.personID, &t.rosterVersionID, &t.orgUnitID, &t.orgPath, &t.tags, &t.status)
-			})
-		if err != nil || len(targets) == 0 {
-			return wrapErr("clone campaign: read targets", err)
-		}
-		stmt, err := exec.PrepareContext(ctx, `INSERT INTO campaign_targets
-			(id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`)
-		if err != nil {
-			return wrapErr("clone campaign: prepare insert target", err)
-		}
-		defer stmt.Close()
-		for _, t := range targets {
-			tid, err := secret.Token(128)
-			if err != nil {
-				return wrapErr("generate token", err)
+		for start := 0; start < len(targets); start += insertTargetsChunkSize {
+			chunk := targets[start:min(start+insertTargetsChunkSize, len(targets))]
+			var sb strings.Builder
+			sb.WriteString(`INSERT INTO campaign_targets (id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at) VALUES `)
+			args := make([]any, 0, len(chunk)*12)
+			for i, t := range chunk {
+				if i > 0 {
+					sb.WriteByte(',')
+				}
+				sb.WriteString(`(?,?,?,?,?,?,?,?,?,?,'pending','',?,?)`)
+				args = append(args, t.newID, newID, t.personID, t.rosterVersionID, t.orgUnitID, t.address, t.name, t.orgPath, t.tags, t.status, now, now)
 			}
-			if _, err := stmt.ExecContext(ctx, tid, newID, t.personID, t.rosterVersionID, t.orgUnitID, t.address, t.name, t.orgPath, t.tags, t.status, now, now); err != nil {
+			if _, err := exec.ExecContext(ctx, sb.String(), args...); err != nil {
 				return wrapErr("clone campaign: insert targets", err)
 			}
 		}
@@ -318,17 +329,17 @@ func (s *Store) SetCampaignStatus(ctx context.Context, id, status string) error 
 		return fmt.Errorf("invalid campaign status %q", status)
 	}
 	exec := s.executor(ctx)
-	n, err := execAffected(ctx, exec, `UPDATE campaigns SET status=?, updated_at=? WHERE id=? AND archived_at = 0 AND (status NOT IN ('completed','cancelled') OR status=?)`, status, doctime.Now(), id, status)
+	n, err := execAffected(ctx, exec, `UPDATE campaigns SET status=?, updated_at=? WHERE id=? AND archived_at IS NULL AND (status NOT IN ('completed','cancelled') OR status=?)`, status, doctime.Now(), id, status)
 	if err != nil {
 		return wrapErr("set campaign status", err)
 	}
 	if n == 0 {
 		var current string
-		var archivedMS int64
-		if err := exec.QueryRowContext(ctx, `SELECT status, archived_at FROM campaigns WHERE id=?`, id).Scan(&current, &archivedMS); err != nil {
+		var archivedAt doctime.Instant
+		if err := exec.QueryRowContext(ctx, `SELECT status, archived_at FROM campaigns WHERE id=?`, id).Scan(&current, &archivedAt); err != nil {
 			return wrapErr("get campaign status after rejected update", err)
 		}
-		if archivedMS > 0 {
+		if archivedAt.Valid() {
 			return store.ErrCampaignAlreadyArchived
 		}
 		return fmt.Errorf("%w: %s -> %s", ErrCampaignTerminal, current, status)

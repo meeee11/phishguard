@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -16,8 +17,9 @@ type OrgUnitStat = domaincampaign.OrgUnitStat
 type CampaignTargetOutcome = domaincampaign.TargetOutcome
 
 const (
-	addTargetsBatchSize = 400
-	maxTargetsPerEnroll = 20000
+	addTargetsBatchSize    = 400
+	insertTargetsChunkSize = 100
+	maxTargetsPerEnroll    = 20000
 
 	campaignTargetColumns = `id, campaign_id, person_id, roster_version_id, org_unit_id,
 		address, display_name, org_path_snapshot, tags, status, send_status, send_error,
@@ -46,7 +48,7 @@ func (s *Store) ListTargets(ctx context.Context, campaignID string, page, pageSi
 func (s *Store) ListTargetIdentities(ctx context.Context, campaignID string) (map[string]store.TargetIdentity, error) {
 	out := make(map[string]store.TargetIdentity)
 	err := forEachRow(ctx, s.cached(),
-		`SELECT id, address, display_name, COALESCE(org_path_snapshot,'') FROM campaign_targets WHERE campaign_id = ? AND status != 'removed'`,
+		`SELECT id, address, display_name, COALESCE(org_path_snapshot,'') FROM campaign_targets WHERE campaign_id = ? AND status = 'active'`,
 		[]any{campaignID}, func(r rowScanner) error {
 			var id, email, displayName, orgPath string
 			if err := r.Scan(&id, &email, &displayName, &orgPath); err != nil {
@@ -62,7 +64,7 @@ func (s *Store) ListTargetIdentities(ctx context.Context, campaignID string) (ma
 func (s *Store) ListTargetsFiltered(ctx context.Context, campaignID string, search, sendStatus string, page, pageSize int) ([]CampaignTarget, int, error) {
 	var w whereBuilder
 	w.add(`campaign_id = ?`, campaignID)
-	w.add(`status != 'removed'`)
+	w.add(`status = 'active'`)
 	w.like(strings.TrimSpace(search), "address", "display_name", "org_path_snapshot")
 	w.eq("send_status", strings.TrimSpace(sendStatus))
 	where := w.sql()
@@ -103,20 +105,48 @@ func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID str
 			args, scanCampaignTarget)
 		return list, wrapErr("list pending targets by org units", err)
 	}
-	var out []CampaignTarget
+	type rankedTarget struct {
+		rowID  int64
+		target CampaignTarget
+	}
+	var merged []rankedTarget
 	err := chunkStrings(orgUnitIDs, addTargetsBatchSize, func(batch []string) error {
-		rem := limit - len(out)
-		if rem <= 0 {
-			return nil
-		}
-		part, err := s.ListPendingTargetsByOrgUnits(ctx, campaignID, batch, rem)
-		if err != nil {
-			return err
-		}
-		out = append(out, part...)
-		return nil
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, campaignID)
+		args = append(args, toAnySlice(batch)...)
+		args = append(args, limit)
+		return forEachRow(ctx, s.reader(ctx),
+			`SELECT t.rowid, `+campaignTargetColumns+` FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending' AND t.org_unit_id IN (`+placeholders(len(batch))+`) ORDER BY t.created_at, t.rowid LIMIT ?`,
+			args, func(r rowScanner) error {
+				var rt rankedTarget
+				var t *CampaignTarget = &rt.target
+				if err := r.Scan(&rt.rowID, &t.ID, &t.CampaignID, &t.PersonID, &t.RosterVersionID, &t.OrgUnitID,
+					&t.Email, &t.DisplayName, &t.OrgPathSnapshot, &t.Tags, &t.Status,
+					&t.SendStatus, &t.SendError, &t.ClaimAction, &t.ClaimAt, &t.ClaimJobID,
+					&t.FirstSentAt, &t.LastSentAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
+					return err
+				}
+				merged = append(merged, rt)
+				return nil
+			})
 	})
-	return out, err
+	if err != nil {
+		return nil, wrapErr("list pending targets by org units", err)
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if !merged[i].target.CreatedAt.Time.Equal(merged[j].target.CreatedAt.Time) {
+			return merged[i].target.CreatedAt.Time.Before(merged[j].target.CreatedAt.Time)
+		}
+		return merged[i].rowID < merged[j].rowID
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	out := make([]CampaignTarget, len(merged))
+	for i := range merged {
+		out[i] = merged[i].target
+	}
+	return out, nil
 }
 
 func (s *Store) ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]CampaignTarget, error) {
@@ -125,7 +155,7 @@ func (s *Store) ListTargetsByIDs(ctx context.Context, campaignID string, ids []s
 	}
 	var list []CampaignTarget
 	err := forEachChunked(ctx, s.reader(ctx), ids, func(ph string) string {
-		return `SELECT ` + campaignTargetColumns + ` FROM campaign_targets WHERE campaign_id = ? AND status != 'removed' AND id IN (` + ph + `) ORDER BY created_at, rowid`
+		return `SELECT ` + campaignTargetColumns + ` FROM campaign_targets WHERE campaign_id = ? AND status = 'active' AND id IN (` + ph + `) ORDER BY created_at, rowid`
 	}, []any{campaignID}, func(r rowScanner) error {
 		t, err := scanCampaignTarget(r)
 		if err == nil {
@@ -137,20 +167,20 @@ func (s *Store) ListTargetsByIDs(ctx context.Context, campaignID string, ids []s
 }
 
 func (s *Store) CountActiveTargets(ctx context.Context, campaignID string) (int, error) {
-	n, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status != 'removed'`, campaignID)
+	n, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status = 'active'`, campaignID)
 	return n, wrapErr("count targets", err)
 }
 
 func (s *Store) ListTargetDomains(ctx context.Context, campaignID string) ([]string, error) {
 	out, err := queryStrings(ctx, s.reader(ctx),
-		`SELECT DISTINCT substr(address, instr(address, '@') + 1) FROM campaign_targets WHERE campaign_id = ? AND status != 'removed' AND instr(address, '@') > 1 AND length(address) > instr(address, '@')`,
+		`SELECT DISTINCT substr(address, instr(address, '@') + 1) FROM campaign_targets WHERE campaign_id = ? AND status = 'active' AND instr(address, '@') > 1 AND length(address) > instr(address, '@')`,
 		campaignID)
 	return out, wrapErr("list target domains", err)
 }
 
 func (s *Store) GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error) {
 	t, err := getOne(ctx, s.reader(ctx),
-		`SELECT `+campaignTargetColumns+` FROM campaign_targets WHERE campaign_id = ? AND id = ? AND status != 'removed'`,
+		`SELECT `+campaignTargetColumns+` FROM campaign_targets WHERE campaign_id = ? AND id = ? AND status = 'active'`,
 		[]any{campaignID, targetID}, scanCampaignTarget)
 	return t, wrapErr("get target", err)
 }
@@ -218,19 +248,36 @@ func (s *Store) AddTargetsFromRosterVersion(ctx context.Context, campaignID, ver
 }
 
 func (s *Store) AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID string, includeDescendants bool) (added, skipped int, err error) {
-	if _, err := s.GetUnit(ctx, orgUnitID); err != nil {
-		return 0, 0, err
-	}
-	people, total, err := s.ListPersons(ctx, PersonFilter{OrgUnitID: orgUnitID, IncludeDescendants: includeDescendants, Status: "active"}, 1, maxTargetsPerEnroll)
+	unit, err := s.GetUnit(ctx, orgUnitID)
 	if err != nil {
 		return 0, 0, err
 	}
-	if total > maxTargetsPerEnroll {
+	var q string
+	var args []any
+	if includeDescendants {
+		q = `SELECT DISTINCT p.id FROM persons p
+			JOIN memberships m ON m.person_id = p.id AND ` + activeMembershipCond + `
+			JOIN org_units u ON u.id = m.org_unit_id
+			WHERE p.status = 'active' AND (u.id = ? OR u.path LIKE ? ESCAPE '\')
+			ORDER BY p.created_at ASC, p.id ASC LIMIT ?`
+		args = []any{orgUnitID, subtreePathPattern(unit.Path), maxTargetsPerEnroll + 1}
+	} else {
+		q = `SELECT DISTINCT p.id FROM persons p
+			JOIN memberships m ON m.person_id = p.id AND ` + activeMembershipCond + `
+			WHERE p.status = 'active' AND m.org_unit_id = ?
+			ORDER BY p.created_at ASC, p.id ASC LIMIT ?`
+		args = []any{orgUnitID, maxTargetsPerEnroll + 1}
+	}
+	personIDs, err := queryStrings(ctx, s.reader(ctx), q, args...)
+	if err != nil {
+		return 0, 0, wrapErr("list org unit target persons", err)
+	}
+	if len(personIDs) > maxTargetsPerEnroll {
 		return 0, 0, ErrTooManyTargets
 	}
-	candidates := make([]targetCandidate, len(people))
-	for i, p := range people {
-		candidates[i] = targetCandidate{PersonID: p.ID}
+	candidates := make([]targetCandidate, len(personIDs))
+	for i, pid := range personIDs {
+		candidates[i] = targetCandidate{PersonID: pid}
 	}
 	return s.addTargetCandidates(ctx, campaignID, "", candidates)
 }
@@ -239,41 +286,50 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 	if len(candidates) == 0 {
 		return 0, 0, nil
 	}
+	// Resolve read-only person/org snapshots and mint candidate IDs outside the
+	// SQLite write transaction so large imports do not stall concurrent writers.
+	snapshots, err := s.resolveTargetSnapshots(ctx, s.reader(ctx), candidates)
+	if err != nil {
+		return 0, 0, err
+	}
+	type pendingInsert struct {
+		id   string
+		snap targetSnapshot
+	}
+	preIDs := make([]string, len(snapshots))
+	for i, snap := range snapshots {
+		if snap.Address == "" {
+			continue
+		}
+		id, terr := secret.Token(128)
+		if terr != nil {
+			return 0, 0, wrapErr("generate target token", terr)
+		}
+		preIDs[i] = id
+	}
+
 	err = RunInTx(ctx, s.db, func(ctx context.Context) error {
 		added, skipped = 0, 0
 		exec, now := s.executor(ctx), doctime.Now()
-		snapshots, serr := s.resolveTargetSnapshots(ctx, exec, candidates)
-		if serr != nil {
-			return serr
-		}
 		hasExisting, herr := queryScalar[int](ctx, exec, `SELECT EXISTS(SELECT 1 FROM campaign_targets WHERE campaign_id = ? LIMIT 1)`, campaignID)
 		if herr != nil {
 			return wrapErr("check campaign has targets", herr)
 		}
 		existing := map[string]targetRow{}
 		if hasExisting == 1 {
-			if existing, serr = s.existingTargetRows(ctx, exec, campaignID, snapshots); serr != nil {
-				return serr
+			if existing, herr = s.existingTargetRows(ctx, exec, campaignID, snapshots); herr != nil {
+				return herr
 			}
 		}
-		var reviveStmt, insertStmt *sql.Stmt
+		var reviveStmt *sql.Stmt
 		defer func() {
-			for _, st := range []*sql.Stmt{reviveStmt, insertStmt} {
-				if st != nil {
-					_ = st.Close()
-				}
+			if reviveStmt != nil {
+				_ = reviveStmt.Close()
 			}
 		}()
-		prep := func(dst **sql.Stmt, op, q string) error {
-			if *dst != nil {
-				return nil
-			}
-			var e error
-			*dst, e = exec.PrepareContext(ctx, q)
-			return wrapErr(op, e)
-		}
 
-		for _, snap := range snapshots {
+		toInsert := make([]pendingInsert, 0, len(snapshots))
+		for i, snap := range snapshots {
 			if snap.Address == "" {
 				skipped++
 				continue
@@ -284,11 +340,15 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 					skipped++
 					continue
 				}
-				if err := prep(&reviveStmt, "prepare revive target", `UPDATE campaign_targets
-					SET status = 'active', send_status = 'pending', send_error = '', claim_action = '', claim_at = NULL, claim_job_id = '',
-						first_sent_at = NULL, last_sent_at = NULL, person_id = ?, roster_version_id = ?, org_unit_id = ?, display_name = ?,
-						org_path_snapshot = ?, tags = ?, updated_at = ? WHERE id = ?`); err != nil {
-					return err
+				if reviveStmt == nil {
+					var perr error
+					reviveStmt, perr = exec.PrepareContext(ctx, `UPDATE campaign_targets
+						SET status = 'active', send_status = 'pending', send_error = '', claim_action = '', claim_at = NULL, claim_job_id = '',
+							first_sent_at = NULL, last_sent_at = NULL, person_id = ?, roster_version_id = ?, org_unit_id = ?, display_name = ?,
+							org_path_snapshot = ?, tags = ?, updated_at = ? WHERE id = ?`)
+					if perr != nil {
+						return wrapErr("prepare revive target", perr)
+					}
 				}
 				if _, err := reviveStmt.ExecContext(ctx, snap.PersonID, rosterVersionID, snap.OrgUnitID, snap.DisplayName, snap.OrgPath, snap.Tags, now, row.id); err != nil {
 					return wrapErr("revive target", err)
@@ -297,20 +357,28 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 				added++
 				continue
 			}
-			id, terr := secret.Token(128)
-			if terr != nil {
-				return wrapErr("generate target token", terr)
+			id := preIDs[i]
+			existing[key] = targetRow{id: id, status: "active"}
+			toInsert = append(toInsert, pendingInsert{id: id, snap: snap})
+		}
+
+		for start := 0; start < len(toInsert); start += insertTargetsChunkSize {
+			chunk := toInsert[start:min(start+insertTargetsChunkSize, len(toInsert))]
+			var sb strings.Builder
+			sb.WriteString(`INSERT INTO campaign_targets (id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at) VALUES `)
+			args := make([]any, 0, len(chunk)*11)
+			for i, item := range chunk {
+				if i > 0 {
+					sb.WriteByte(',')
+				}
+				sb.WriteString(`(?,?,?,?,?,?,?,?,?,'active','pending','',?,?)`)
+				args = append(args, item.id, campaignID, item.snap.PersonID, rosterVersionID, item.snap.OrgUnitID, item.snap.Address, item.snap.DisplayName, item.snap.OrgPath, item.snap.Tags, now, now)
 			}
-			if err := prep(&insertStmt, "prepare add target", `INSERT INTO campaign_targets
-				(id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'pending', '', ?, ?) ON CONFLICT DO NOTHING`); err != nil {
-				return err
-			}
-			res, ierr := insertStmt.ExecContext(ctx, id, campaignID, snap.PersonID, rosterVersionID, snap.OrgUnitID, snap.Address, snap.DisplayName, snap.OrgPath, snap.Tags, now, now)
+			sb.WriteString(` ON CONFLICT DO NOTHING`)
+			res, ierr := exec.ExecContext(ctx, sb.String(), args...)
 			if ierr != nil {
 				return wrapErr("add target", ierr)
 			}
-			existing[key] = targetRow{id: id, status: "active"}
 			n, _ := res.RowsAffected()
 			added += int(n)
 		}
@@ -330,7 +398,7 @@ func (s *Store) existingTargetRows(ctx context.Context, exec sqlExecutor, campai
 		}
 	}
 	err := forEachChunked(ctx, exec, wanted, func(ph string) string {
-		return `SELECT lower(trim(address)), id, status, send_status FROM campaign_targets WHERE campaign_id = ? AND lower(trim(address)) IN (` + ph + `) AND (status != 'removed' OR send_status = 'sent')`
+		return `SELECT lower(trim(address)), id, status, send_status FROM campaign_targets WHERE campaign_id = ? AND lower(trim(address)) IN (` + ph + `) AND (status = 'active' OR send_status = 'sent')`
 	}, []any{campaignID}, func(r rowScanner) error {
 		var addr string
 		var row targetRow
@@ -563,7 +631,7 @@ func (s *Store) RemoveTargets(ctx context.Context, campaignID string, ids []stri
 					send_status = CASE WHEN send_status = 'claimed' THEN 'failed' ELSE send_status END,
 					send_error = CASE WHEN send_status = 'claimed' THEN ? ELSE send_error END,
 					claim_action = '', claim_at = NULL, claim_job_id = '', updated_at = ?
-				WHERE campaign_id = ? AND status != 'removed' AND id IN (`+placeholders(len(batch))+`)`,
+				WHERE campaign_id = ? AND status = 'active' AND id IN (`+placeholders(len(batch))+`)`,
 				append([]any{domaincampaign.RemovedDuringSendMessage, now, campaignID}, toAnySlice(batch)...)...)
 			if err != nil {
 				return wrapErr("remove targets", err)

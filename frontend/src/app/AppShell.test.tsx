@@ -37,7 +37,7 @@ describe('AppShell', () => {
     expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
     await user.click(collapseBtn);
     expect(screen.getByRole('button', { name: '展开侧边栏' })).toHaveAttribute('aria-expanded', 'false');
-    expect(window.localStorage.getItem('fishtool:v3:sidebarCollapsed')).toBe('1');
+    expect(window.localStorage.getItem('pg:sidebar-collapsed')).toBe('1');
     unmount();
     renderWithProviders(<AppShell />, { initialEntries: ['/campaigns'], routePath: '/campaigns' });
     expect(screen.getByRole('button', { name: '展开侧边栏' })).toHaveAttribute('aria-expanded', 'false');
@@ -57,7 +57,7 @@ describe('AppShell', () => {
     expect(groupBtn).toHaveAttribute('aria-expanded', 'true');
     await user.click(groupBtn);
     expect(groupBtn).toHaveAttribute('aria-expanded', 'false');
-    expect(window.localStorage.getItem('fishtool:v3:redteamOpen')).toBe('0');
+    expect(window.localStorage.getItem('pg:redteam-open')).toBe('0');
     unmount();
     renderWithProviders(<AppShell />, { initialEntries: ['/dashboard'], routePath: '/dashboard' });
     expect(screen.getByRole('button', { name: '载荷与反连' })).toHaveAttribute('aria-expanded', 'false');

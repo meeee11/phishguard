@@ -247,28 +247,22 @@ func (s *Store) DeleteVictimsByIDs(ctx context.Context, ids []string) ([]string,
 	deleted := 0
 	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
-		stmt, err := exec.PrepareContext(ctx, `SELECT payload_id FROM beacon_victims WHERE id = ?`)
-		if err != nil {
-			return fmt.Errorf("prepare victim lookup: %w", err)
-		}
-		defer stmt.Close()
-		del, err := exec.PrepareContext(ctx, `DELETE FROM beacon_victims WHERE id = ?`)
-		if err != nil {
-			return fmt.Errorf("prepare victim delete: %w", err)
-		}
-		defer del.Close()
-		for _, id := range ids {
-			var payloadID string
-			if err := stmt.QueryRowContext(ctx, id).Scan(&payloadID); errors.Is(err, sql.ErrNoRows) {
-				continue
-			} else if err != nil {
-				return fmt.Errorf("lookup victim %s: %w", id, err)
+		if err := chunkStrings(ids, addTargetsBatchSize, func(chunk []string) error {
+			ph := placeholders(len(chunk))
+			args := toAnySlice(chunk)
+			pids, err := queryStrings(ctx, exec, `SELECT DISTINCT payload_id FROM beacon_victims WHERE payload_id != '' AND id IN (`+ph+`)`, args...)
+			if err != nil {
+				return fmt.Errorf("lookup victim payloads: %w", err)
 			}
-			if _, err := del.ExecContext(ctx, id); err != nil {
-				return fmt.Errorf("delete victim %s: %w", id, err)
+			payloadIDs = append(payloadIDs, pids...)
+			n, err := execAffected(ctx, exec, `DELETE FROM beacon_victims WHERE id IN (`+ph+`)`, args...)
+			if err != nil {
+				return fmt.Errorf("delete victims: %w", err)
 			}
-			deleted++
-			payloadIDs = append(payloadIDs, payloadID)
+			deleted += int(n)
+			return nil
+		}); err != nil {
+			return err
 		}
 		if payloadIDs = uniqueNonEmpty(payloadIDs); len(payloadIDs) == 0 {
 			return nil

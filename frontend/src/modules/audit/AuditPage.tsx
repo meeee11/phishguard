@@ -16,7 +16,6 @@ import {
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { exportSelectedCsv } from '@/lib/csv';
-import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDateInput, formatDateTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -35,10 +34,14 @@ const STANDARD_DROP_KINDS = [
   'wrong_page_type', 'trigger_rejected', 'stale_page',
 ] as const;
 const DROP_KIND_KEY: Record<string, TranslationKey> = {
-  email_block: 'audit.drops.kind.emailBlocked', email_blocked: 'audit.drops.kind.emailBlocked',
-  duplicate_submit: 'audit.drops.kind.duplicateSubmit', scanner_suspected: 'audit.drops.kind.scanner',
-  scanner: 'audit.drops.kind.scanner', invalid_token: 'audit.drops.kind.invalidToken', rate_limited: 'audit.drops.kind.rateLimited',
-  wrong_page_type: 'audit.drops.kind.wrongPageType', trigger_rejected: 'audit.drops.kind.triggerRejected', stale_page: 'audit.drops.kind.stalePage',
+  email_block: 'audit.drops.kind.emailBlocked',
+  duplicate_submit: 'audit.drops.kind.duplicateSubmit',
+  scanner_suspected: 'audit.drops.kind.scanner',
+  invalid_token: 'audit.drops.kind.invalidToken',
+  rate_limited: 'audit.drops.kind.rateLimited',
+  wrong_page_type: 'audit.drops.kind.wrongPageType',
+  trigger_rejected: 'audit.drops.kind.triggerRejected',
+  stale_page: 'audit.drops.kind.stalePage',
 };
 
 function maskActorLabel(raw: string): string {
@@ -131,9 +134,16 @@ export function AuditPage() {
   const auditQuery = useQuery({ queryKey: queryKeys.auditLogs.list(auditPage, auditPageSize, filter), queryFn: () => listAuditLogs(auditPage, auditPageSize, filter), enabled: tab === 'audit', placeholderData: p => p });
   const facetsQuery = useQuery({ queryKey: queryKeys.auditLogs.facets(facetsFilter), queryFn: () => getAuditLogFacets(facetsFilter), enabled: tab === 'audit', placeholderData: p => p });
   const dropsQuery = useQuery({ queryKey: queryKeys.dropEvents.list(dropPage, dropPageSize, dropCampaignId, dropKind), queryFn: () => listDropEvents(dropPage, dropPageSize, dropCampaignId, dropKind), enabled: tab === 'drops', placeholderData: p => p });
-  const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.dropFilter, queryFn: () => fetchAllPages((page, pageSize) => listCampaigns(page, pageSize)), enabled: tab === 'drops' });
+  const campaignsQuery = useQuery({ queryKey: queryKeys.campaigns.dropFilter, queryFn: () => listCampaigns(1, 200).then(r => r.data ?? []), enabled: tab === 'drops' });
 
-  const dropCounts = dropsQuery.data?.counts ?? {};
+  const dropCounts = useMemo(() => dropsQuery.data?.counts ?? {}, [dropsQuery.data?.counts]);
+  const actionOptions = useMemo(() => (facetsQuery.data?.actions ?? []).map(a => ({ value: a, label: getAuditActionLabel(a, undefined, locale) })), [facetsQuery.data?.actions, locale]);
+  const resourceOptions = useMemo(() => (facetsQuery.data?.resource_types ?? []).map(rt => ({ value: rt, label: getAuditResourceLabel(rt, locale) })), [facetsQuery.data?.resource_types, locale]);
+  const campaignOptions = useMemo(() => (campaignsQuery.data ?? []).map(c => ({ value: c.id, label: c.name })), [campaignsQuery.data]);
+  const dropKindOptions = useMemo(() => [
+    { value: '', label: t('audit.drops.allKinds') },
+    ...Array.from(new Set<string>([...STANDARD_DROP_KINDS, ...Object.keys(dropCounts)])).map(k => ({ value: k, label: DROP_KIND_KEY[k] ? t(DROP_KIND_KEY[k]) : k, count: dropCounts[k] ?? 0 })),
+  ], [dropCounts, t]);
   const auditRows = auditQuery.data?.data ?? EMPTY_AUDIT;
   const dropRows = dropsQuery.data?.data ?? EMPTY_DROPS;
   const hasAuditFilters = Boolean(q || action || resourceType || fromDate || toDate);
@@ -296,8 +306,8 @@ export function AuditPage() {
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <div className="flex w-full min-w-0 flex-wrap items-center gap-2 @3xl/page:w-auto">
                   <SearchInput value={q} onChange={v => { setQ(v); setAuditPage(1); }} placeholder={t('audit.searchPlaceholder')} className="w-full @lg/page:w-56" />
-                  <Combobox value={action} onValueChange={v => { setAction(v); setAuditPage(1); }} allowEmpty emptyLabel={t('audit.allActions')} searchPlaceholder={t('audit.searchActions')} size="sm" className="w-full @sm/page:w-44" options={(facetsQuery.data?.actions ?? []).map(a => ({ value: a, label: getAuditActionLabel(a, undefined, locale) }))} />
-                  <Combobox value={resourceType} onValueChange={v => { setResourceType(v); setAuditPage(1); }} allowEmpty emptyLabel={t('audit.allResources')} searchPlaceholder={t('audit.searchResources')} size="sm" className="w-full @sm/page:w-40" options={(facetsQuery.data?.resource_types ?? []).map(rt => ({ value: rt, label: getAuditResourceLabel(rt, locale) }))} />
+                  <Combobox value={action} onValueChange={v => { setAction(v); setAuditPage(1); }} allowEmpty emptyLabel={t('audit.allActions')} searchPlaceholder={t('audit.searchActions')} size="sm" className="w-full @sm/page:w-44" options={actionOptions} />
+                  <Combobox value={resourceType} onValueChange={v => { setResourceType(v); setAuditPage(1); }} allowEmpty emptyLabel={t('audit.allResources')} searchPlaceholder={t('audit.searchResources')} size="sm" className="w-full @sm/page:w-40" options={resourceOptions} />
                   {hasAuditFilters && !auditFilteredEmpty && <Button size="sm" variant="ghost" onClick={resetAuditFilters}><RotateCcw className="h-3.5 w-3.5" />{t('common.resetFilters')}</Button>}
                 </div>
                 <Button size="sm" variant="secondary" onClick={() => { void downloadAuditLogsCsv(filter).catch(err => toast.error(getErrorMessage(err))); }}>
@@ -369,16 +379,13 @@ export function AuditPage() {
           toolbar={
             <>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Select size="sm" value={dropCampaignId} onValueChange={v => { setDropCampaignId(v); setDropPage(1); }} allowEmpty emptyLabel={t('audit.drops.allCampaigns')} className="w-48" options={(campaignsQuery.data ?? []).map(c => ({ value: c.id, label: c.name }))} />
+                <Select size="sm" value={dropCampaignId} onValueChange={v => { setDropCampaignId(v); setDropPage(1); }} allowEmpty emptyLabel={t('audit.drops.allCampaigns')} className="w-48" options={campaignOptions} />
                 <div className="max-w-full overflow-x-auto">
                   <Segmented<string>
                     size="sm"
                     value={dropKind}
                     onChange={v => { setDropKind(v); setDropPage(1); }}
-                    options={[
-                      { value: '', label: t('audit.drops.allKinds') },
-                      ...Array.from(new Set<string>([...STANDARD_DROP_KINDS, ...Object.keys(dropCounts)])).map(k => ({ value: k, label: DROP_KIND_KEY[k] ? t(DROP_KIND_KEY[k]) : k, count: dropCounts[k] ?? 0 })),
-                    ]}
+                    options={dropKindOptions}
                   />
                 </div>
               </div>

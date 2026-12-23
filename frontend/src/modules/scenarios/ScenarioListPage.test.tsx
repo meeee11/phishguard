@@ -71,7 +71,7 @@ describe('ScenarioListPage split live preview & gallery view', () => {
     // Collapse & expand side preview
     fireEvent.click(within(aside).getByRole('button', { name: '收起预览' }));
     expect(screen.queryByLabelText('场景实时预览')).toBeNull();
-    expect(window.localStorage.getItem('phishguard.scenarios.previewOpen')).toBe('0');
+    expect(window.localStorage.getItem('pg:scenarios:preview-open')).toBe('0');
     fireEvent.click(screen.getByRole('button', { name: '显示预览' }));
     expect(screen.getByLabelText('场景实时预览')).toBeInTheDocument();
 
@@ -81,6 +81,20 @@ describe('ScenarioListPage split live preview & gallery view', () => {
     const cardFrame = await screen.findByTitle('统一身份认证演练 · 场景实时预览');
     expect(cardFrame).toHaveAttribute('sandbox', '');
     expect(cardFrame.getAttribute('srcdoc')).toContain('统一登录');
-    expect(window.localStorage.getItem('phishguard.scenarios.view')).toBe('gallery');
+    expect(window.localStorage.getItem('pg:scenarios:view')).toBe('gallery');
+  });
+
+  it('renders gallery cards directly from entry_html without N+1 getScenario requests', async () => {
+    window.localStorage.setItem('pg:scenarios:view', 'gallery');
+    mockApi.listScenarioCatalog.mockResolvedValue({
+      data: [{ ...sc1, entry_html: '<main><h1>内联入口预览</h1></main>' }],
+      total: 1, page: 1, page_size: 20,
+    });
+    renderWithProviders(<ScenarioListPage />);
+
+    const cardFrame = await screen.findByTitle('统一身份认证演练 · 场景实时预览');
+    expect(cardFrame.getAttribute('srcdoc')).toContain('内联入口预览');
+    expect(mockApi.listScenarioCatalog).toHaveBeenCalledWith(1, 20, '', '', true);
+    expect(mockApi.getScenario).not.toHaveBeenCalled();
   });
 });

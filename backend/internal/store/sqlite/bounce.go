@@ -55,3 +55,31 @@ func (s *Store) IsEmailBounced(ctx context.Context, email string) (bool, string,
 	}
 	return err == nil, reason, wrapErr("check email bounce", err)
 }
+
+func (s *Store) ListBouncedEmails(ctx context.Context, emails []string) (map[string]string, error) {
+	norm := make([]string, 0, len(emails))
+	seen := make(map[string]struct{}, len(emails))
+	for _, raw := range emails {
+		if addr := normalizeBounceEmail(raw); addr != "" {
+			if _, dup := seen[addr]; !dup {
+				seen[addr] = struct{}{}
+				norm = append(norm, addr)
+			}
+		}
+	}
+	out := make(map[string]string)
+	if len(norm) == 0 {
+		return out, nil
+	}
+	err := forEachChunked(ctx, s.reader(ctx), norm, func(ph string) string {
+		return `SELECT email, reason FROM email_bounces WHERE email IN (` + ph + `)`
+	}, nil, func(r rowScanner) error {
+		var addr, reason string
+		if err := r.Scan(&addr, &reason); err != nil {
+			return err
+		}
+		out[addr] = reason
+		return nil
+	})
+	return out, wrapErr("list bounced emails", err)
+}

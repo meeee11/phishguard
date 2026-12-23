@@ -67,7 +67,9 @@ describe('CampaignCanaryCard', () => {
         {
           id: 'canary_1', campaign_id: 'cmp-1', email: 'qa1@corp.test', display_name: 'QA 1',
           smtp_account_id: 'smtp-1', smtp_account_name: 'Relay', send_status: 'sent', send_error: '',
-          sent_at: 1700000001000, last_event_type: 'email_sent', last_event_at: 1700000001000, last_ip: '',
+          sent_at: 1700000001000, opened_at: null, clicked_at: null, qr_scanned_at: null,
+          visited_at: null, downloaded_at: null, submitted_at: null, callback_at: null,
+          last_event_type: 'email_sent', last_event_at: 1700000001000, last_ip: '',
           created_at: 1700000001000, updated_at: 1700000001000,
         },
       ],
@@ -107,8 +109,8 @@ describe('CampaignCanaryCard', () => {
         {
           id: 'canary_1', campaign_id: 'cmp-1', email: 'qa1@corp.test', display_name: 'QA 1',
           smtp_account_id: 'smtp-1', smtp_account_name: 'Relay', send_status: 'sent', send_error: '',
-          sent_at: 1700000001000, opened_at: 1700000002000, clicked_at: 1700000003000,
-          visited_at: 1700000004000, submitted_at: 1700000005000,
+          sent_at: 1700000001000, opened_at: 1700000002000, clicked_at: 1700000003000, qr_scanned_at: null,
+          visited_at: 1700000004000, downloaded_at: null, submitted_at: 1700000005000, callback_at: null,
           last_event_type: 'form_submitted', last_event_at: 1700000005000, last_ip: '10.0.0.5',
           created_at: 1700000001000, updated_at: 1700000005000,
         },

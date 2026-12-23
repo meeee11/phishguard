@@ -289,24 +289,13 @@ func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type portableTemplate struct {
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	Subject    string `json:"subject"`
-	HTMLBody   string `json:"html_body"`
-	TextBody   string `json:"text_body"`
-	Notes      string `json:"notes"`
-	Status     string `json:"status"`
-	LinkLabels string `json:"link_labels,omitempty"`
-}
-
 func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		src, err := h.store.GetEmailTemplate(r.Context(), r.PathValue("id"))
 		src = mustTemplateLookup(r, src, err)
 		data, err := json.MarshalIndent(map[string]any{
 			"schema_version": 1, "exported_at": time.Now().UTC().Format(time.RFC3339),
-			"template": portableTemplate{Name: src.Name, Type: src.Type, Subject: src.Subject, HTMLBody: src.HTMLBody, TextBody: src.TextBody, Notes: src.Notes, Status: src.Status, LinkLabels: src.LinkLabels},
+			"template": dto.PortableTemplateItem{Name: src.Name, Type: src.Type, Subject: src.Subject, HTMLBody: src.HTMLBody, TextBody: src.TextBody, Notes: src.Notes, Status: src.Status, LinkLabels: src.LinkLabels},
 		}, "", "  ")
 		crud.CheckInt(err, "export template failed")
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -318,11 +307,8 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		req := crud.MustDecode[struct {
-			Template  *portableTemplate  `json:"template,omitempty"`
-			Templates []portableTemplate `json:"templates,omitempty"`
-		}](r)
-		var items []portableTemplate
+		req := crud.MustDecode[dto.TemplateImportRequest](r)
+		var items []dto.PortableTemplateItem
 		if req.Template != nil {
 			items = append(items, *req.Template)
 		}

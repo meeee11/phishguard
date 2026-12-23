@@ -49,7 +49,7 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	}
 	targets, _, _ := st.ListTargets(ctx, c.ID, 0, 0)
 	for _, ev := range []string{"email_opened", "link_clicked", "form_submitted"} {
-		if err := st.WriteCampaignEvent(ctx, sqlite.CampaignEvent{CampaignID: c.ID, TargetID: targets[0].ID, EventType: ev}); err != nil {
+		if err := st.WriteCampaignEvent(ctx, store.CampaignEvent{CampaignID: c.ID, TargetID: targets[0].ID, EventType: ev}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,7 +1,7 @@
 export const APPEARANCE_PREPAINT_MARKER = '<!-- fishtool:appearance-prepaint -->';
-export const THEME_STORAGE_KEY = 'fishtool.v3.theme';
-export const ACCENT_STORAGE_KEY = 'fishtool.v3.accent';
-export const FONT_SIZE_STORAGE_KEY = 'fishtool.v3.fontSize';
+export const THEME_STORAGE_KEY = 'pg:theme';
+export const ACCENT_STORAGE_KEY = 'pg:accent';
+export const FONT_SIZE_STORAGE_KEY = 'pg:font-size';
 export const THEME_META_COLOR = { light: '#f5f6f8', dark: '#090a0d' } as const;
 
 export function appearancePrePaintScript(): string {

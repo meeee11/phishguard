@@ -191,18 +191,15 @@ func TestEntryLinkNaturalFormatsCookieMode(t *testing.T) {
 		t.Fatalf("legacy /r in cookie mode did not set the session cookie")
 	}
 
-	// Turning the feature off must not break natural links that were already sent:
-	// token sniffing is format-agnostic and falls back to the default URL transport.
+	// Turning entry_link off disables arbitrary path/query token sniffing (no unnecessary DB lookups on 404s).
 	ss, h = entryLinkFixture(t, env, ss, domainsite.EntryLinkConfig{})
 	clickOld, _ := mintToken(t, env.st, camp.ID, target.ID, "click")
-	wold := do(http.MethodGet, "/login?state="+clickOld, nil)
-	if wold.Code != http.StatusFound || !strings.HasPrefix(wold.Header().Get("Location"), "/login?t=") {
-		t.Fatalf("disabled entry_link old natural link code=%d loc=%q", wold.Code, wold.Header().Get("Location"))
+	if wold := do(http.MethodGet, "/login?state="+clickOld, nil); wold.Code == http.StatusFound {
+		t.Fatalf("disabled entry_link unexpectedly intercepted query link: loc=%q", wold.Header().Get("Location"))
 	}
 	clickOldPath, _ := mintToken(t, env.st, camp.ID, target.ID, "click")
-	woldPath := do(http.MethodGet, "/sso/"+clickOldPath, nil)
-	if woldPath.Code != http.StatusFound || !strings.HasPrefix(woldPath.Header().Get("Location"), "/login?t=") {
-		t.Fatalf("disabled entry_link old path link code=%d loc=%q", woldPath.Code, woldPath.Header().Get("Location"))
+	if woldPath := do(http.MethodGet, "/sso/"+clickOldPath, nil); woldPath.Code == http.StatusFound {
+		t.Fatalf("disabled entry_link unexpectedly intercepted path link: loc=%q", woldPath.Header().Get("Location"))
 	}
 }
 

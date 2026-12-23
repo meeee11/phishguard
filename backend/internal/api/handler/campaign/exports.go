@@ -149,15 +149,40 @@ func eventPage(e store.CampaignEvent) string {
 
 func (h *Handler) exportEvents(w http.ResponseWriter, r *http.Request, cid, tid string) {
 	ctx, ts := r.Context(), util.Now().Format("20060102_150405")
-	idents, err := h.store.ListTargetIdentities(ctx, cid)
-	if failInt(w, r, "list target identities failed", err) {
-		return
-	}
-	filename, errLabel := fmt.Sprintf("campaign_events_%s.csv", ts), "events"
+	var (
+		idents   map[string]store.TargetIdentity
+		filename = fmt.Sprintf("campaign_events_%s.csv", ts)
+		errLabel = "events"
+	)
 	if tid != "" {
+		idents = make(map[string]store.TargetIdentity, 1)
+		if t, err := h.store.GetTarget(ctx, cid, tid); err == nil {
+			var company, dept string
+			var segs []string
+			for _, part := range strings.Split(t.OrgPathSnapshot, " / ") {
+				if seg := strings.TrimSpace(part); seg != "" {
+					segs = append(segs, seg)
+				}
+			}
+			if len(segs) == 1 {
+				company = segs[0]
+			} else if len(segs) > 1 {
+				company, dept = segs[0], strings.Join(segs[1:], " / ")
+			}
+			idents[tid] = store.TargetIdentity{
+				TargetID: t.ID, Email: t.Email, DisplayName: t.DisplayName,
+				Company: company, Department: dept,
+			}
+		}
 		id := idents[tid]
 		safe := strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(cmp.Or(id.DisplayName, id.Email, tid))
 		filename, errLabel = fmt.Sprintf("target_events_%s_%s.csv", safe, ts), "target events"
+	} else {
+		var err error
+		idents, err = h.store.ListTargetIdentities(ctx, cid)
+		if failInt(w, r, "list target identities failed", err) {
+			return
+		}
 	}
 	yesStr, noStr := i18n.T(ctx, "export.yes"), i18n.T(ctx, "export.no")
 	var uaFilters []string

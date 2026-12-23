@@ -63,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     registerUnauthorizedHandler(() => {
-      trySession(() => window.sessionStorage.setItem('pg_session_expired', '1'));
+      trySession(() => window.sessionStorage.setItem('pg:session-expired', '1'));
       resetAuth(true);
     });
     return () => registerUnauthorizedHandler(null);
@@ -71,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const res = await apiLogin(username, password);
-    trySession(() => window.sessionStorage.removeItem('pg_session_expired'));
+    trySession(() => window.sessionStorage.removeItem('pg:session-expired'));
     setUser(res.user);
     setAuthError(null);
   }, []);

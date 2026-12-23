@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
 export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
-const STORAGE_PREFIX = 'fishtool:v3:pageSize:';
+const STORAGE_PREFIX = 'pg:page-size:';
 
 function readStoredPageSize(key: string, fallback: number): number {
   try {

@@ -56,8 +56,9 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
       fieldErrs.clearAll();
       toast.success(t('campaign.edit.updatedToast'));
       onOpenChange(false);
-      void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(campaign?.id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.campaigns.all });
+      for (const queryKey of [queryKeys.campaigns.detail(campaign?.id), queryKeys.campaigns.listAll, queryKeys.campaigns.warRoomList, queryKeys.campaigns.dropFilter, queryKeys.dashboard.summary]) {
+        void qc.invalidateQueries({ queryKey });
+      }
     },
     onError: err => { fieldErrs.setFromError(err); toast.error(getErrorMessage(err)); },
   });

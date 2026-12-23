@@ -166,11 +166,30 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) deleteFileAndRow(ctx context.Context, id string) (store.Attachment, *apperr.AppError, error) {
+type attachmentRefIndex struct {
+	codeTemplates []store.CodeTemplate
+	profiles      []store.PostProcessProfile
+}
+
+func (h *Handler) loadAttachmentRefIndex(ctx context.Context) (*attachmentRefIndex, error) {
+	codeTemplates, _, err := h.store.ListCodeTemplates(ctx, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	profiles, _, err := h.store.ListProfiles(ctx, "", 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &attachmentRefIndex{codeTemplates: codeTemplates, profiles: profiles}, nil
+}
+
+func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *attachmentRefIndex, sweep bool) (store.Attachment, *apperr.AppError, error) {
 	h.fileMu.Lock()
 	defer h.fileMu.Unlock()
 	storageDir := h.getStorageDir()
-	h.sweepTombstones(storageDir)
+	if sweep {
+		h.sweepTombstones(storageDir)
+	}
 
 	var (
 		item         store.Attachment
@@ -180,7 +199,7 @@ func (h *Handler) deleteFileAndRow(ctx context.Context, id string) (store.Attach
 		conflictErr  *apperr.AppError
 	)
 	txErr := h.store.RunInTx(ctx, func(txCtx context.Context) error {
-		refs, err := h.findAttachmentReferences(txCtx, id)
+		refs, err := h.findAttachmentReferences(txCtx, id, preloaded)
 		if err != nil {
 			return err
 		}
@@ -235,7 +254,7 @@ func (h *Handler) deleteFileAndRow(ctx context.Context, id string) (store.Attach
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		item, aerr, _ := h.deleteFileAndRow(r.Context(), id)
+		item, aerr, _ := h.deleteFileAndRow(r.Context(), id, nil, true)
 		if aerr != nil {
 			crud.Fail(aerr)
 		}
@@ -245,8 +264,16 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
+	refIdx, err := h.loadAttachmentRefIndex(r.Context())
+	if err != nil {
+		crud.Internal(w, r, "attachment.query_failed", err)
+		return
+	}
+	h.fileMu.Lock()
+	h.sweepTombstones(h.getStorageDir())
+	h.fileMu.Unlock()
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		_, aerr, err := h.deleteFileAndRow(ctx, id)
+		_, aerr, err := h.deleteFileAndRow(ctx, id, refIdx, false)
 		if aerr != nil {
 			return aerr
 		}
@@ -254,7 +281,7 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	}, h.audit, "attachments_batch_deleted", "attachment")
 }
 
-func (h *Handler) findAttachmentReferences(ctx context.Context, id string) ([]string, error) {
+func (h *Handler) findAttachmentReferences(ctx context.Context, id string, preloaded *attachmentRefIndex) ([]string, error) {
 	seen, refs := map[string]bool{}, []string(nil)
 	add := func(label string) {
 		if label != "" && !seen[label] {
@@ -269,18 +296,26 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string) ([]st
 	for _, name := range names {
 		add(i18n.RenderCtx(ctx, msg.M("attachment.ref_email_template", msg.Params{"name": name})))
 	}
-	codeTemplates, _, err := h.store.ListCodeTemplates(ctx, 0, 0)
-	if err != nil {
-		return nil, err
+	var (
+		codeTemplates []store.CodeTemplate
+		profiles      []store.PostProcessProfile
+	)
+	if preloaded != nil {
+		codeTemplates, profiles = preloaded.codeTemplates, preloaded.profiles
+	} else {
+		codeTemplates, _, err = h.store.ListCodeTemplates(ctx, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		profiles, _, err = h.store.ListProfiles(ctx, "", 0, 0)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, tmpl := range codeTemplates {
 		if jsonContainsString(tmpl.PostProcess, id) {
 			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_code_template", msg.Params{"name": tmpl.Name})))
 		}
-	}
-	profiles, _, err := h.store.ListProfiles(ctx, "", 0, 0)
-	if err != nil {
-		return nil, err
 	}
 	for _, profile := range profiles {
 		if jsonContainsString(profile.Config, id) {

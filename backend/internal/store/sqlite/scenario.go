@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"fishtool/internal/doctime"
 	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
+	"fishtool/internal/store"
 )
 
 type (
@@ -104,6 +106,18 @@ func siteIDsUsingScenario(ctx context.Context, exec sqlExecutor, id string) ([]s
 func (s *Store) CountSitesUsingScenario(ctx context.Context, id string) (int, error) {
 	return queryCount(ctx, s.reader(ctx), `SELECT COUNT(DISTINCT site_id) FROM site_scenario_bindings WHERE scenario_id = ?`, id)
 }
+
+func (s *Store) ListSitesUsingScenario(ctx context.Context, scenarioID string) ([]store.ScenarioBoundSite, error) {
+	out, err := queryAll(ctx, s.reader(ctx),
+		`SELECT DISTINCT ss.id, ss.name, ss.status FROM site_scenario_bindings b
+		JOIN site_services ss ON ss.id = b.site_id
+		WHERE b.scenario_id = ?
+		ORDER BY ss.name ASC`, []any{scenarioID}, func(r rowScanner) (store.ScenarioBoundSite, error) {
+			var b store.ScenarioBoundSite
+			return b, r.Scan(&b.ID, &b.Name, &b.Status)
+		})
+	return out, wrapErr("list sites using scenario", err)
+}
 func (s *Store) DeleteScenario(ctx context.Context, id string) error {
 	now := doctime.Now()
 	return RunInTx(ctx, s.db, func(txCtx context.Context) error {
@@ -157,8 +171,14 @@ func (s *Store) DeleteScenario(ctx context.Context, id string) error {
 		if err := execOp(txCtx, exec, "clear scenario bindings", `DELETE FROM site_scenario_bindings WHERE scenario_id = ?`, id); err != nil {
 			return err
 		}
-		if err := execMustAffect(txCtx, exec, `UPDATE scenarios SET status='deleted', config_json='{}', updated_at=? WHERE id=? AND status!='deleted'`, now, id); err != nil {
+		if err := execMustAffect(txCtx, exec, `UPDATE scenarios SET status='deleted', entry_page_id='', layout_html='', theme_css='', config_json='{}', updated_at=? WHERE id=? AND status!='deleted'`, now, id); err != nil {
 			return wrapErr("delete scenario", err)
+		}
+		if err := execOp(txCtx, exec, "delete scenario transitions", `DELETE FROM scenario_transitions WHERE scenario_id = ?`, id); err != nil {
+			return err
+		}
+		if err := execOp(txCtx, exec, "delete scenario pages", `DELETE FROM scenario_pages WHERE scenario_id = ?`, id); err != nil {
+			return err
 		}
 		return execOp(txCtx, exec, "delete scenario snapshot", `DELETE FROM scenario_published_snapshots WHERE scenario_id = ?`, id)
 	})
@@ -382,68 +402,38 @@ func resolvePageTitles(ctx context.Context, q sqlExecutor, campaignID string, pa
 	if len(paths) == 0 {
 		return titles
 	}
-	var siteID, primaryScenarioID, cfgJSON string
-	if err := q.QueryRowContext(ctx, `SELECT ss.id, COALESCE(ss.scenario_id, ''), COALESCE(ss.config_json, '') FROM campaigns c JOIN site_services ss ON ss.id = c.site_service_id WHERE c.id = ?`, campaignID).Scan(&siteID, &primaryScenarioID, &cfgJSON); err != nil {
-		return titles
-	}
-	type scenarioRef struct {
-		id     string
-		prefix string
-	}
-	var refs []scenarioRef
-	if primaryScenarioID != "" {
-		refs = append(refs, scenarioRef{id: primaryScenarioID})
-	}
-	if cfg, err := decodeSiteConfig(siteID, cfgJSON); err == nil {
-		for _, m := range cfg.Mounts {
-			if m.Kind == domainsite.MountKindScenario && m.ScenarioID != "" {
-				refs = append(refs, scenarioRef{id: m.ScenarioID, prefix: strings.Trim(m.PathPrefix, "/")})
-			}
-		}
-	}
-	if len(refs) == 0 {
-		return titles
-	}
-	scenarioIDs := make([]string, 0, len(refs))
-	seen := make(map[string]bool, len(refs))
-	for _, ref := range refs {
-		if !seen[ref.id] {
-			seen[ref.id] = true
-			scenarioIDs = append(scenarioIDs, ref.id)
-		}
-	}
-	prefixesByScenario := make(map[string][]string, len(refs))
-	for _, ref := range refs {
-		prefixesByScenario[ref.id] = append(prefixesByScenario[ref.id], ref.prefix)
-	}
 	wanted := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		wanted[strings.Trim(p, "/")] = true
 	}
 	_ = forEachRow(ctx, q,
-		fmt.Sprintf(`SELECT scenario_id, path, COALESCE(title, '') FROM scenario_pages WHERE scenario_id IN (%s)`, placeholders(len(scenarioIDs))),
-		toAnySlice(scenarioIDs), func(r rowScanner) error {
-			var sid, path, title string
-			if r.Scan(&sid, &path, &title) != nil {
+		`SELECT b.path_prefix, p.path, COALESCE(p.title, '')
+		FROM campaigns c
+		JOIN site_scenario_bindings b ON b.site_id = c.site_service_id
+		JOIN scenario_pages p ON p.scenario_id = b.scenario_id
+		WHERE c.id = ?
+		ORDER BY b.path_prefix ASC`,
+		[]any{campaignID}, func(r rowScanner) error {
+			var pfx, path, title string
+			if r.Scan(&pfx, &path, &title) != nil {
 				return nil
 			}
+			pfx = strings.Trim(pfx, "/")
 			norm := strings.Trim(path, "/")
-			for _, pfx := range prefixesByScenario[sid] {
-				cand := norm
-				if pfx != "" {
-					if norm == "" {
-						cand = pfx
-					} else {
-						cand = pfx + "/" + norm
-					}
+			cand := norm
+			if pfx != "" {
+				if norm == "" {
+					cand = pfx
+				} else {
+					cand = pfx + "/" + norm
 				}
-				if wanted[cand] || wanted[norm] {
-					if _, ok := titles[cand]; !ok {
-						titles[cand], titles["/"+cand] = title, title
-					}
-					if pfx == "" {
-						titles[path] = title
-					}
+			}
+			if wanted[cand] || wanted[norm] {
+				if _, ok := titles[cand]; !ok {
+					titles[cand], titles["/"+cand] = title, title
+				}
+				if pfx == "" {
+					titles[path] = title
 				}
 			}
 			return nil
@@ -451,24 +441,75 @@ func resolvePageTitles(ctx context.Context, q sqlExecutor, campaignID string, pa
 	return titles
 }
 func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([]domainflow.BranchRow, error) {
-	const q = `WITH all_events AS (
-			SELECT e.id, e.target_id, e.event_type, e.metadata_json, e.created_at
-			FROM campaign_events e
-			JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
-			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('form_submitted', 'page_visited')
-		),
-		submits AS (SELECT id, target_id, json_extract(metadata_json, '$.path') AS submit_path, created_at FROM all_events WHERE event_type = 'form_submitted'),
-		page_visits AS (SELECT target_id, json_extract(metadata_json, '$.path') AS visit_path, created_at FROM all_events WHERE event_type = 'page_visited')
-		SELECT COALESCE((SELECT s.submit_path FROM submits s WHERE s.target_id = pv.target_id AND s.created_at < pv.created_at ORDER BY s.created_at DESC, s.id DESC LIMIT 1), '(entry)') AS from_page,
-			COALESCE(pv.visit_path, '') AS to_page, COUNT(DISTINCT pv.target_id) AS count
-		FROM page_visits pv GROUP BY from_page, to_page ORDER BY count DESC`
-	branches, err := queryAllCached(ctx, s, q, []any{campaignID}, func(r rowScanner) (domainflow.BranchRow, error) {
-		var from, to string
-		var count int
-		err := r.Scan(&from, &to, &count)
-		return domainflow.BranchRow{FromPage: normalizeAnalyticsPath(from), ToPage: normalizeAnalyticsPath(to), Count: count}, err
+	const q = `SELECT e.target_id, e.event_type, json_extract(e.metadata_json, '$.path'), e.created_at
+		FROM campaign_events e
+		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
+		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ('form_submitted', 'page_visited')
+		ORDER BY e.target_id ASC, e.created_at ASC, e.id ASC`
+	type branchKey struct{ from, to string }
+	counts := make(map[branchKey]int)
+	var (
+		curTarget         string
+		lastSubmitPath    string
+		pendingSubmitTs   int64
+		pendingSubmitPath string
+		hasPendingSubmit  bool
+		seenForTarget     = make(map[branchKey]struct{})
+	)
+	if err := forEachRow(ctx, s.cached(), q, []any{campaignID}, func(r rowScanner) error {
+		var targetID, eventType string
+		var rawPath sql.NullString
+		var ts int64
+		if err := r.Scan(&targetID, &eventType, &rawPath, &ts); err != nil {
+			return err
+		}
+		if targetID != curTarget {
+			curTarget = targetID
+			lastSubmitPath = "(entry)"
+			hasPendingSubmit = false
+			clear(seenForTarget)
+		}
+		if hasPendingSubmit && ts > pendingSubmitTs {
+			lastSubmitPath = pendingSubmitPath
+			hasPendingSubmit = false
+		}
+		if eventType == "form_submitted" {
+			pendingSubmitTs = ts
+			if rawPath.Valid {
+				pendingSubmitPath = rawPath.String
+			} else {
+				pendingSubmitPath = "(entry)"
+			}
+			hasPendingSubmit = true
+			return nil
+		}
+		key := branchKey{from: lastSubmitPath, to: rawPath.String}
+		if _, dup := seenForTarget[key]; !dup {
+			seenForTarget[key] = struct{}{}
+			counts[key]++
+		}
+		return nil
+	}); err != nil {
+		return nil, wrapErr("branch distribution", err)
+	}
+	branches := make([]domainflow.BranchRow, 0, len(counts))
+	for k, cnt := range counts {
+		branches = append(branches, domainflow.BranchRow{
+			FromPage: normalizeAnalyticsPath(k.from),
+			ToPage:   normalizeAnalyticsPath(k.to),
+			Count:    cnt,
+		})
+	}
+	sort.Slice(branches, func(i, j int) bool {
+		if branches[i].Count != branches[j].Count {
+			return branches[i].Count > branches[j].Count
+		}
+		if branches[i].FromPage != branches[j].FromPage {
+			return branches[i].FromPage < branches[j].FromPage
+		}
+		return branches[i].ToPage < branches[j].ToPage
 	})
-	return branches, wrapErr("branch distribution", err)
+	return branches, nil
 }
 func normalizeAnalyticsPath(path string) string {
 	if path = strings.TrimSpace(path); path == "" || path == "(entry)" {

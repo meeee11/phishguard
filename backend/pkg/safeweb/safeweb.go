@@ -237,6 +237,10 @@ func NewOutboundClient(p OutboundPolicy) *http.Client {
 }
 
 func ValidateURL(rawURL string) (*url.URL, error) {
+	return ValidateURLContext(context.Background(), rawURL)
+}
+
+func ValidateURLContext(ctx context.Context, rawURL string) (*url.URL, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return nil, errors.New("empty URL")
 	}
@@ -251,7 +255,7 @@ func ValidateURL(rawURL string) (*url.URL, error) {
 	if host == "" {
 		return nil, errors.New("missing host")
 	}
-	if _, err := ResolvePublicHost(host); err != nil {
+	if _, err := resolvePublicHost(ctx, host); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -321,8 +325,13 @@ func ValidRedirectTarget(raw string) bool {
 	return true
 }
 
-func ResolvePublicHost(host string) ([]net.IP, error) {
-	addrs, err := ResolveHost(context.Background(), host, false)
+func resolvePublicHost(ctx context.Context, host string) ([]net.IP, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	addrs, err := ResolveHost(ctx, host, false)
 	if err != nil {
 		return nil, err
 	}

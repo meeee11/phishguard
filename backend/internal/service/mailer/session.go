@@ -3,7 +3,9 @@ package mailer
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -138,7 +140,7 @@ func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*s
 		}
 	case "opportunistic":
 		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(&tls.Config{ServerName: s.host, InsecureSkipVerify: !s.verifyPeer}); err != nil {
+			if err := client.StartTLS(&tls.Config{ServerName: s.host, InsecureSkipVerify: !s.verifyPeer, ClientSessionCache: s.tlsCache}); err != nil {
 				return fail("STARTTLS握手失败: %w", err)
 			}
 		}
@@ -262,6 +264,7 @@ type relayConn struct {
 	conn      net.Conn
 	sentCount int
 	lastUsed  time.Time
+	dirty     bool
 }
 
 func (rc *relayConn) close(polite bool) {
@@ -382,11 +385,12 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 		}
 	}()
 
-	if reused {
+	if reused && rc.dirty {
 		if err := rc.client.Reset(); err != nil {
 			rc.close(false)
 			return nil, &PreDataError{fmt.Errorf("SMTP RSET失败: %w", err)}
 		}
+		rc.dirty = false
 	}
 	if err := sendOnOpenClient(rc.client, r.cfg, to, msg); err != nil {
 		if _, ok := err.(*RecipientError); ok {
@@ -395,6 +399,7 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 				rc.close(false)
 				return nil, err
 			}
+			rc.dirty = false
 			rc.lastUsed = time.Now()
 			_ = rc.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
 			return rc, err
@@ -409,11 +414,114 @@ func (r *RelaySender) sendOnce(ctx context.Context, rc *relayConn, to []string, 
 		rc.close(false)
 		return nil, nil
 	}
+	rc.dirty = false
 	rc.sentCount++
 	rc.lastUsed = time.Now()
 	_ = rc.conn.SetDeadline(time.Now().Add(relayMaxConnIdle + 10*time.Second))
 	return rc, nil
 }
+
+// RelayPool caches persistent RelaySender pools across scheduled campaign batches
+// keyed by account ID + config fingerprint, automatically replacing senders when
+// credentials or endpoints change and reaping idle connections on Close/Evict.
+type RelayPool struct {
+	mu      sync.Mutex
+	entries map[string]relayPoolEntry
+	closed  bool
+}
+
+type relayPoolEntry struct {
+	fingerprint string
+	sender      *RelaySender
+}
+
+func NewRelayPool() *RelayPool {
+	return &RelayPool{entries: make(map[string]relayPoolEntry)}
+}
+
+func relayConfigFingerprint(host string, port int, username, password, tlsMode, heloName, fromAddress string) string {
+	h := sha256.New()
+	for _, part := range []string{host, strconv.Itoa(port), username, password, tlsMode, heloName, fromAddress} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (p *RelayPool) Get(accountID, host string, port int, username, password, tlsMode, heloName, fromAddress string) (*RelaySender, error) {
+	if p == nil || accountID == "" {
+		return NewRelaySender(host, port, username, password, tlsMode, heloName, fromAddress)
+	}
+	fp := relayConfigFingerprint(host, port, username, password, tlsMode, heloName, fromAddress)
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return NewRelaySender(host, port, username, password, tlsMode, heloName, fromAddress)
+	}
+	if ent, ok := p.entries[accountID]; ok && ent.fingerprint == fp {
+		p.mu.Unlock()
+		return ent.sender, nil
+	}
+	p.mu.Unlock()
+
+	rs, err := NewRelaySender(host, port, username, password, tlsMode, heloName, fromAddress)
+	if err != nil {
+		return nil, err
+	}
+	var stale *RelaySender
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return rs, nil
+	}
+	if ent, ok := p.entries[accountID]; ok {
+		if ent.fingerprint == fp {
+			p.mu.Unlock()
+			rs.Close()
+			return ent.sender, nil
+		}
+		stale = ent.sender
+	}
+	p.entries[accountID] = relayPoolEntry{fingerprint: fp, sender: rs}
+	p.mu.Unlock()
+	if stale != nil {
+		stale.Close()
+	}
+	return rs, nil
+}
+
+func (p *RelayPool) Evict(accountID string) {
+	if p == nil || accountID == "" {
+		return
+	}
+	p.mu.Lock()
+	ent, ok := p.entries[accountID]
+	if ok {
+		delete(p.entries, accountID)
+	}
+	p.mu.Unlock()
+	if ok && ent.sender != nil {
+		ent.sender.Close()
+	}
+}
+
+func (p *RelayPool) Close() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.closed = true
+	entries := p.entries
+	p.entries = nil
+	p.mu.Unlock()
+	for _, ent := range entries {
+		if ent.sender != nil {
+			ent.sender.Close()
+		}
+	}
+}
+
+var directMXTLSCache = tls.NewLRUClientSessionCache(128)
 
 func (r *RelaySender) Close() {
 	if r == nil {
@@ -445,6 +553,6 @@ func relaySession(host string, port int, username, password, tlsMode, heloName, 
 func mxSession(heloName, addr, host, fromAddress, recipient string) smtpSession {
 	return smtpSession{
 		addr: addr, host: host, heloName: heloName, from: fromAddress,
-		recipients: []string{recipient}, startTLS: "opportunistic",
+		recipients: []string{recipient}, startTLS: "opportunistic", tlsCache: directMXTLSCache,
 	}
 }

@@ -110,14 +110,10 @@ func (s *Store) GetCanaryTokenByHash(ctx context.Context, hash string) (store.Ca
 	return tok, wrapErr("get canary token", err)
 }
 
-func (s *Store) MarkCanaryTokenSeen(ctx context.Context, id string) (bool, error) {
+func (s *Store) MarkCanaryTokenSeen(ctx context.Context, id string) error {
 	now := doctime.Now()
-	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_canary_tokens SET first_seen_at = ?, last_seen_at = ? WHERE id = ? AND first_seen_at IS NULL`, now, now, id)
-	if err != nil || n == 1 {
-		return n == 1, wrapErr("mark canary token seen", err)
-	}
-	_, err = s.executor(ctx).ExecContext(ctx, `UPDATE campaign_canary_tokens SET last_seen_at = ? WHERE id = ?`, now, id)
-	return false, wrapErr("touch canary token seen", err)
+	_, err := s.cachedExec(ctx, `UPDATE campaign_canary_tokens SET first_seen_at = COALESCE(first_seen_at, ?), last_seen_at = ? WHERE id = ?`, now, now, id)
+	return wrapErr("mark canary token seen", err)
 }
 
 func (s *Store) RecordCanaryEvent(ctx context.Context, ev store.CanaryEvent) (store.CanaryEvent, error) {

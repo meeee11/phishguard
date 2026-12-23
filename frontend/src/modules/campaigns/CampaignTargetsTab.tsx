@@ -3,13 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Activity, Download, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { batchRemoveCampaignTargets, listCampaignTargets, removeCampaignTarget, resendTargetEmail } from '@/api/campaigns';
+import { batchRemoveCampaignTargets, batchResendCampaignTargets, listCampaignTargets, removeCampaignTarget, resendTargetEmail } from '@/api/campaigns';
 import { getErrorMessage } from '@/api/client';
 import type { CampaignFunnel, CampaignTarget, TargetStats } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
-import { runBatchAction } from '@/lib/batch';
 import { exportSelectedCsv } from '@/lib/csv';
 import { formatPercent } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -72,11 +71,15 @@ export function CampaignTargetsTab({
     if (!(await confirm({ title: t('campaign.detail.targets.resendConfirmTitle'), description: t('campaign.targets.batchResend', { count: tbl.selectedIds.length }), confirmLabel: t('campaign.detail.targets.resend') }))) return;
     setBatchResending(true);
     try {
-      const res = await runBatchAction(tbl.selectedIds, id => resendTargetEmail(campaignId, id));
-      if (res.failed === 0) toast.success(t('campaign.targets.batchResendDone'));
-      else toast.info(t('common.batchPartialDetail', { succeeded: res.succeeded, failed: res.failed, reason: getErrorMessage(res.firstError) }));
+      const res = await batchResendCampaignTargets(campaignId, tbl.selectedIds);
+      const okCount = res.succeeded?.length ?? 0;
+      const failCount = res.failed?.length ?? 0;
+      if (failCount === 0) toast.success(t('campaign.targets.batchResendDone'));
+      else toast.info(t('common.batchPartialDetail', { succeeded: okCount, failed: failCount, reason: res.failed[0]?.error || t('common.opFailed') }));
       tbl.setSelectedIds([]);
       void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(campaignId) });
+    } catch (err) {
+      toast.error(getErrorMessage(err, t('common.opFailed')));
     } finally { setBatchResending(false); }
   };
 

@@ -105,6 +105,7 @@ export interface RequestOptions {
   timeoutMs?: number;
   responseType?: 'json' | 'blob' | 'text' | 'void';
   skipUnauthorizedEvent?: boolean;
+  acceptStatuses?: readonly number[];
 }
 
 export interface BlobDownloadResult { blob: Blob; filename: string; warning?: string }
@@ -137,7 +138,8 @@ async function withEndpointFetch<T>(
 
   try {
     const res = await fetch(url, { method: def.method, credentials: 'same-origin', headers, body: bodyInit, signal: controller.signal });
-    if (!res.ok) {
+    const accepted = res.ok || Boolean(options.acceptStatuses?.includes(res.status));
+    if (!accepted) {
       const envelope = await parseErrorEnvelope(res);
       if (res.status === 401 && !options.skipUnauthorizedEvent && (isDownload || (endpointKey !== 'authLogin' && endpointKey !== 'authMe'))) {
         onUnauthorized?.();
@@ -176,7 +178,7 @@ export async function apiRequest<T>(endpointKey: EndpointKey, options: RequestOp
     if (mode === 'blob') return (await res.blob()) as T;
     if (mode === 'text') return (await res.text()) as T;
     const text = await res.text();
-    return (text ? normalizeWirePayload(JSON.parse(text), endpointKey) : undefined) as T;
+    return (text ? JSON.parse(text) : undefined) as T;
   });
 
   if (!dedupKey) return run();
@@ -228,28 +230,6 @@ export async function downloadEndpointFile(
 ): Promise<void> {
   const { blob, filename } = await apiDownloadBlob(endpointKey, options);
   triggerBlobDownload(blob, filename);
-}
-
-const COLLECTION_KEYS = new Set([
-  'data', 'items', 'units', 'steps', 'assets', 'targets', 'members', 'routes',
-  'pages', 'transitions', 'issues', 'actions', 'resource_types', 'groups', 'tags', 'rows',
-  'page_quality',
-]);
-
-export function normalizeWirePayload(value: unknown, endpointKey?: string): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const obj = value as Record<string, unknown>;
-  let patched: Record<string, unknown> | null = null;
-  for (const key of Object.keys(obj)) {
-    if (obj[key] === null && COLLECTION_KEYS.has(key)) {
-      if (!patched) patched = { ...obj };
-      patched[key] = [];
-      if (import.meta.env.DEV) {
-        console.warn(`[api/boundary] ${endpointKey ?? 'response'}: field "${key}" was null instead of []; normalized to []`);
-      }
-    }
-  }
-  return patched ?? value;
 }
 
 export function extractFieldErrors(err: unknown): Record<string, string> {

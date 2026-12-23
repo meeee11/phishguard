@@ -1,21 +1,22 @@
 import { apiBatchIds, apiById, apiDelById, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, fileFormData } from './client';
 import type {
   AddRosterMembersResponse, AssignMembershipRequest, BatchResultResponse, CreateOrgUnitRequest,
-  CreatePersonRequest, CreateRosterRequest, CreateRosterVersionRequest, ImportPeopleResponse,
-  MembershipResponse, OrgDeletionImpact, OrgRiskTrendPoint, OrgUnitListResponse, OrgUnitResponse,
-  PaginatedResponse, PersonDetailResponse, PersonFacetsResponse, PersonFormSubmissionsResponse,
-  PersonMembershipsResponse, PersonResolveResponse, PersonResponse, PersonRiskProfile,
-  PersonRostersResponse, RosterDetailResponse, RosterDiffResponse, RosterMemberRequest,
-  RosterMemberResponse, RosterResponse, RosterVersionDetail, RosterVersionResponse,
-  RosterVersionUsageResponse, UpdateOrgUnitRequest, UpdatePersonRequest, UpdateRosterRequest,
+  CreatePersonRequest, CreateRosterRequest, CreateRosterVersionRequest, ImportPeopleCSVResponse,
+  ImportSkippedRow, MembershipResponse, OrgDeletionImpact, OrgRiskTrendPoint, OrgUnitListResponse,
+  OrgUnitResponse, PaginatedResponse, PersonDetailResponse, PersonFacetsResponse,
+  PersonFormSubmissionsResponse, PersonMembershipsResponse, PersonResolveResponse, PersonResponse,
+  PersonRiskProfile, PersonRostersResponse, RosterDetailResponse, RosterDiffResponse,
+  RosterMemberRequest, RosterMemberResponse, RosterResponse, RosterVersionDetail,
+  RosterVersionResponse, RosterVersionUsageResponse, UpdateOrgUnitRequest, UpdatePersonRequest,
+  UpdateRosterRequest,
 } from './generated';
 
 export interface PeopleFilterQuery {
   q?: string; org_unit_id?: string; include_descendants?: boolean; roster_version_id?: string;
   tag?: string; status?: string; unplaced?: boolean; sort_by?: string; sort_dir?: 'asc' | 'desc';
 }
-export interface ImportSkippedRow { line: number; email?: string; reason: string }
-export interface ImportPeopleCsvResponse extends ImportPeopleResponse { skipped: ImportSkippedRow[] }
+export type ImportPeopleCsvResponse = ImportPeopleCSVResponse;
+export type { ImportSkippedRow };
 
 const peopleQuery = (f: PeopleFilterQuery) => ({
   q: f.q, org_unit_id: f.org_unit_id, include_descendants: f.include_descendants ? '1' : undefined,

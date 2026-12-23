@@ -147,14 +147,27 @@ type WarRoomIPStat struct {
 	Submits int
 }
 
+// WarRoomUACount holds the number of distinct active targets sharing a User-Agent.
+type WarRoomUACount struct {
+	UserAgent string
+	Count     int
+}
+
+// WarRoomTimelineBucket holds SQL-aggregated event counts for a War Room chart bucket.
+type WarRoomTimelineBucket struct {
+	BucketIndex int
+	EventType   string
+	Count       int
+}
+
 // WarRoomSQLAggregates holds exact campaign-wide War Room telemetry computed
 // directly in SQL without per-stage event caps.
 type WarRoomSQLAggregates struct {
 	TargetTimings   []WarRoomTargetTiming
 	PayloadExecuted int
 	ScannerInEvents int
-	NonOpenUAs      []string
-	OpenFallbackUAs []string
+	NonOpenUAs      []WarRoomUACount
+	OpenFallbackUAs []WarRoomUACount
 	IPStats         []WarRoomIPStat
 }
 
@@ -409,10 +422,11 @@ type TrackingStore interface {
 	RevokeTargetLinks(ctx context.Context, campaignID string, targetIDs []string) (int64, error)
 	GetTrackingTokenByHash(ctx context.Context, hash string) (TrackingToken, error)
 	MarkTokenSeen(ctx context.Context, id string) (first bool, err error)
+	TouchTokenSeen(ctx context.Context, id string) error
 	WriteCampaignEvent(ctx context.Context, e CampaignEvent) error
 	ListCampaignEvents(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignEvent, int, error)
 	ListCampaignEventsByType(ctx context.Context, campaignID, eventType string, page, pageSize int) ([]CampaignEvent, int, error)
-	ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]CampaignEvent, error)
+	ListWarRoomLiveFeed(ctx context.Context, campaignID string, limit int) ([]CampaignEvent, error)
 	ListTargetEvents(ctx context.Context, campaignID, targetID string, page, pageSize int) ([]CampaignEvent, int, error)
 	ListTargetEventsFiltered(ctx context.Context, campaignID, targetID string, page, pageSize int, userAgentFilters []string) ([]CampaignEvent, int, error)
 	WriteDropEvent(ctx context.Context, e DropEvent) error
@@ -563,12 +577,32 @@ type TrackingStatsStore interface {
 	GetCampaignStats(ctx context.Context, campaignID, search string, stage string, page, pageSize int) ([]TargetStats, int, error)
 	GetCampaignTargetFirstTouchTimes(ctx context.Context, campaignID string) (map[string]TargetFirstTouchTimes, error)
 	GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (WarRoomSQLAggregates, error)
+	GetWarRoomTimelineBuckets(ctx context.Context, campaignID string, startMs, endMs, stepMs int64) ([]WarRoomTimelineBucket, error)
 	GetCampaignLinkStats(ctx context.Context, campaignID string) ([]PageLinkStat, error)
 	CampaignDeletionImpact(ctx context.Context, campaignID string) (CampaignDeletionImpact, error)
 	GetLabelClickCounts(ctx context.Context, campaignID string) (map[string]map[string]int, error)
 	CampaignEventExtents(ctx context.Context, campaignID string) (map[string]EventExtent, error)
 	CampaignFirstTouchByDay(ctx context.Context, campaignID string) ([]StageDayCount, error)
 	PreviousCompletedCampaign(ctx context.Context, campaignID string, createdAt doctime.Instant) (Campaign, error)
+}
+
+type ScenarioBoundSite struct {
+	ID     string
+	Name   string
+	Status string
+}
+
+type scenarioPreviewCtxKey struct{}
+
+// WithScenarioPreview asks ListScenarioItems to include each scenario's entry page HTML for gallery previews.
+func WithScenarioPreview(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scenarioPreviewCtxKey{}, true)
+}
+
+// ScenarioPreviewFromContext reports whether scenario gallery entry HTML was requested.
+func ScenarioPreviewFromContext(ctx context.Context) bool {
+	v, _ := ctx.Value(scenarioPreviewCtxKey{}).(bool)
+	return v
 }
 
 type ScenarioStore interface {
@@ -583,6 +617,7 @@ type ScenarioStore interface {
 	SaveScenarioPublishedSnapshot(ctx context.Context, scenarioID string, snap ScenarioPublishedSnapshot) error
 	DeleteScenario(ctx context.Context, id string) error
 	CountSitesUsingScenario(ctx context.Context, id string) (int, error)
+	ListSitesUsingScenario(ctx context.Context, scenarioID string) ([]ScenarioBoundSite, error)
 	ListScenarioPages(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error)
 	ListScenarioPagesMeta(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error)
 	GetScenarioPage(ctx context.Context, id string) (ScenarioPage, error)
@@ -626,6 +661,7 @@ type BounceStore interface {
 	RecordEmailBounce(ctx context.Context, b EmailBounce) (EmailBounce, error)
 	DeleteEmailBounce(ctx context.Context, email string) error
 	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
+	ListBouncedEmails(ctx context.Context, emails []string) (map[string]string, error)
 }
 
 type DrillKitStore interface {
@@ -643,7 +679,7 @@ type CampaignCanaryStore interface {
 	UpdateCanaryTargetSendResult(ctx context.Context, id, smtpAccountID, smtpAccountName, sendStatus, sendError string, sentAt doctime.Instant) error
 	CreateCanaryToken(ctx context.Context, tok CanaryToken) (CanaryToken, error)
 	GetCanaryTokenByHash(ctx context.Context, hash string) (CanaryToken, error)
-	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
+	MarkCanaryTokenSeen(ctx context.Context, id string) error
 	RecordCanaryEvent(ctx context.Context, ev CanaryEvent) (CanaryEvent, error)
 	ListCanaryEvents(ctx context.Context, campaignID string, limit int) ([]CanaryEvent, error)
 	ListCanarySessionHashes(ctx context.Context, campaignID string) ([]string, error)

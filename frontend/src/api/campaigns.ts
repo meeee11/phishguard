@@ -1,113 +1,32 @@
 import { apiBatchIds, apiById, apiDelById, apiDownloadBlob, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, endpointUrl, fileFormData } from './client';
 import type {
   AddCampaignTargetsRequest, AddTargetsResponse, BatchResultResponse, BranchRow, Campaign,
-  CampaignBundleImportResult, CampaignDeletionImpact, CampaignEvent, CampaignFunnel, CampaignJobTargetsResponse,
-  CampaignLinkStatsResponse, CampaignSendJob, CampaignSendLog, CampaignTarget,
-  CampaignTestSendRequest, CampaignTestSendResponse, CampaignWarRoomResponse,
+  CampaignBundleImportResult, CampaignCanaryClearResponse, CampaignCanaryRecipient,
+  CampaignCanarySendRequest, CampaignDeletionImpact, CampaignEvent, CampaignFunnel,
+  CampaignJobTargetsResponse, CampaignLinkStatsResponse, CampaignSendJob, CampaignSendLog,
+  CampaignTarget, CampaignTestSendRequest, CampaignTestSendResponse, CampaignWarRoomResponse,
+  CanaryEvent, CanarySendResult, CanaryStages, CanaryStatus, CanarySummary, CanaryTarget,
   CreateCampaignRequest, DistributionLinkItem, DistributionLinksResponse, FlowJourneyEvent,
   FlowSessionStatusResponse, FormSubmissionsResponse, MillisTime, OrgUnitStat,
   OrgUnitStatsResponse, PageFunnelRow, PaginatedResponse, PrecheckResult, RemoveTargetsResponse,
   RetryFailedResponse, RevokeLinksResponse, SendCampaignResponse, StatusResponse,
-  TargetLinkStatus, TargetStats, UpdateCampaignRequest,
+  TargetLinkRow, TargetStats, UpdateCampaignRequest,
 } from './generated';
 
 export type CampaignLifecycleAction = 'start' | 'pause' | 'complete' | 'cancel';
 export interface CampaignArchiveInfo { archived_at: MillisTime; size: number; counts: Record<string, number> }
 export interface AttachmentDistributionStatus { enabled: boolean; reason: string }
 export type FormSubmissionMode = 'target' | 'entry';
-export type TargetLinkRow = TargetLinkStatus & { url?: string };
+export type CanaryRecipientInput = CampaignCanaryRecipient;
 export type {
-  AddTargetsResponse, DistributionLinkItem, DistributionLinksResponse, FormSubmissionsResponse,
+  AddTargetsResponse, CanaryEvent, CanarySendResult, CanaryStages, CanaryStatus, CanarySummary,
+  CanaryTarget, DistributionLinkItem, DistributionLinksResponse, FormSubmissionsResponse,
   OrgUnitStatsResponse, RemoveTargetsResponse, RetryFailedResponse, RevokeLinksResponse,
-  SendCampaignResponse, StatusResponse,
+  SendCampaignResponse, StatusResponse, TargetLinkRow,
 };
 export interface CampaignCompareItem {
   id: string; name: string; org_name: string; status: string; archived_at?: MillisTime | null; created_at: MillisTime; target_count: number;
   funnel: CampaignFunnel; open_rate: number; click_rate: number; submit_rate: number; org_unit_stats: OrgUnitStat[];
-}
-export interface CanaryTarget {
-  id: string;
-  campaign_id: string;
-  email: string;
-  display_name: string;
-  smtp_account_id: string;
-  smtp_account_name: string;
-  send_status: 'pending' | 'sent' | 'failed';
-  send_error: string;
-  sent_at?: MillisTime | null;
-  opened_at?: MillisTime | null;
-  clicked_at?: MillisTime | null;
-  qr_scanned_at?: MillisTime | null;
-  visited_at?: MillisTime | null;
-  downloaded_at?: MillisTime | null;
-  submitted_at?: MillisTime | null;
-  callback_at?: MillisTime | null;
-  last_event_type: string;
-  last_event_at?: MillisTime | null;
-  last_ip: string;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-export interface CanaryEvent {
-  id: string;
-  campaign_id: string;
-  canary_target_id: string;
-  target_email?: string;
-  token_id?: string;
-  event_type: string;
-  page_id?: string;
-  ip?: string;
-  user_agent?: string;
-  metadata_json?: string;
-  created_at: MillisTime;
-}
-export interface CanarySummary {
-  total: number;
-  sent: number;
-  failed: number;
-  opened: number;
-  clicked: number;
-  qr_scanned: number;
-  visited: number;
-  downloaded: number;
-  submitted: number;
-  callback_captured: number;
-}
-export interface CanaryStages {
-  delivered: boolean;
-  opened: boolean;
-  clicked: boolean;
-  visited: boolean;
-  completed: boolean;
-}
-export interface CanaryStatus {
-  campaign_id: string;
-  site_running: boolean;
-  tracking_base_url: string;
-  track_pixel_enabled: boolean;
-  has_form_pages: boolean;
-  has_callback_rules: boolean;
-  link_verified: boolean;
-  full_chain_verified: boolean;
-  summary: CanarySummary;
-  stages: CanaryStages;
-  targets: CanaryTarget[];
-  events: CanaryEvent[];
-}
-export interface CanaryRecipientInput {
-  email: string;
-  display_name?: string;
-}
-export interface CanarySendResult {
-  status: CanaryStatus;
-  attempted: number;
-  sent: number;
-  failed: number;
-  dkim_signed: boolean;
-  inline_qr_count: number;
-  attachment_count: number;
-  skipped_exe_build: boolean;
-  tracking_base_url: string;
 }
 
 const ARCHIVE_TIMEOUT_MS = 15 * 60_000;
@@ -137,11 +56,13 @@ export const sendCampaignEmails = (id: string, commandId?: string) =>
   apiRequest<SendCampaignResponse>('campaignsSend', { params: { id }, query: commandId ? { command_id: commandId } : undefined });
 export const testSendCampaign = apiIdBody<CampaignTestSendResponse, CampaignTestSendRequest>('campaignsTestSend', { timeoutMs: 50_000 });
 export const getCampaignCanary = apiById<CanaryStatus>('campaignsCanaryGet');
-export const sendCampaignCanary = apiIdBody<CanarySendResult, { recipients: CanaryRecipientInput[]; reset_previous?: boolean }>('campaignsCanarySend', { timeoutMs: 125_000 });
-export const clearCampaignCanary = (id: string) => apiRequest<{ cleared: number }>('campaignsCanaryClear', { params: { id } });
+export const sendCampaignCanary = apiIdBody<CanarySendResult, CampaignCanarySendRequest>('campaignsCanarySend', { timeoutMs: 125_000 });
+export const clearCampaignCanary = (id: string) => apiRequest<CampaignCanaryClearResponse>('campaignsCanaryClear', { params: { id } });
 export const retryFailedTargets = apiById<RetryFailedResponse>('campaignsRetryFailed');
 export const resendTargetEmail = (id: string, targetId: string) =>
   apiRequest<StatusResponse>('campaignsResendTarget', { params: { id, targetId }, timeoutMs: ARTIFACT_TIMEOUT_MS });
+export const batchResendCampaignTargets = (id: string, ids: string[]) =>
+  apiRequest<BatchResultResponse>('campaignsTargetsBatchResend', { params: { id }, body: { ids }, timeoutMs: ARTIFACT_TIMEOUT_MS });
 export const listCampaignTargets = (id: string, page = 1, pageSize = 20, q = '', sendStatus = '') =>
   apiRequest<PaginatedResponse<CampaignTarget>>('campaignsTargetsList', { params: { id }, query: { page, page_size: pageSize, q, send_status: sendStatus } });
 export const addCampaignTargets = apiIdBody<AddTargetsResponse, AddCampaignTargetsRequest>('campaignsTargetsAdd');

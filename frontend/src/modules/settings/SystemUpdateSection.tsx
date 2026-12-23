@@ -331,7 +331,7 @@ export function SystemUpdateSection() {
           badges={
             staged ? (
               <Badge size="sm" tone={staged.version_relation === 'upgrade' ? 'success' : 'warning'} dot>
-                {t(`settings.update.relation.${staged.version_relation}`)}
+                {t(staged.version_relation === 'upgrade' ? 'settings.update.relation.upgrade' : staged.version_relation === 'downgrade' ? 'settings.update.relation.downgrade' : 'settings.update.relation.same')}
               </Badge>
             ) : undefined
           }

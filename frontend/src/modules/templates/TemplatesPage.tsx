@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
@@ -38,8 +38,8 @@ const TemplateGuideModal = lazy(() => import('./TemplateGuideModal').then(m => (
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 
 type TemplateViewMode = 'split' | 'gallery';
-const VIEW_STORAGE_KEY = 'phishguard.templates.view';
-const PREVIEW_OPEN_STORAGE_KEY = 'phishguard.templates.previewOpen';
+const VIEW_STORAGE_KEY = 'pg:templates:view';
+const PREVIEW_OPEN_STORAGE_KEY = 'pg:templates:preview-open';
 const parseViewMode = (raw: string | null): TemplateViewMode => (raw === 'gallery' ? 'gallery' : 'split');
 const serializeViewMode = (v: TemplateViewMode) => v;
 const parsePreviewOpen = (raw: string | null) => raw !== '0';
@@ -73,10 +73,10 @@ export function TemplatesPage() {
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [darkPreview, setDarkPreview] = useState(false);
 
-  const openEditor = (tpl: EmailTemplate | null, seed: { blueprint: EmailBlueprint; title: string } | null = null) => {
+  const openEditor = useCallback((tpl: EmailTemplate | null, seed: { blueprint: EmailBlueprint; title: string } | null = null) => {
     setEditing(tpl); setSeedBlueprint(seed); setSheetOpen(true);
-  };
-  const invalidateTemplates = () => void qc.invalidateQueries({ queryKey: queryKeys.templates.all });
+  }, []);
+  const invalidateTemplates = useCallback(() => { void qc.invalidateQueries({ queryKey: queryKeys.templates.all }); }, [qc]);
 
   const batchDelete = useBatchAction({
     execute: batchDeleteEmailTemplates,
@@ -91,7 +91,7 @@ export function TemplatesPage() {
       next.delete('new');
       setSearchParams(next, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, openEditor]);
 
   const activeSort = sorting[0];
   const listQuery = useQuery({
@@ -147,24 +147,31 @@ export function TemplatesPage() {
     onError: err => toast.error(getErrorMessage(err)),
   });
 
-  const handleExportJson = async (tpl: EmailTemplate) => {
+  const handleExportJson = useCallback(async (tpl: EmailTemplate) => {
     try {
       const data = await exportEmailTemplate(tpl.id);
       downloadJsonFile(data, `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'template'}.json`);
     } catch (err) { toast.error(getErrorMessage(err)); }
-  };
+  }, []);
 
-  const statusLabel = (raw?: string) =>
-    raw === 'active' ? t('templates.status.active') : raw === 'archived' ? t('templates.status.archived') : t('templates.status.draft');
+  const statusLabel = useCallback((raw?: string) =>
+    raw === 'active' ? t('templates.status.active') : raw === 'archived' ? t('templates.status.archived') : t('templates.status.draft'),
+  [t]);
 
-  const handleDelete = async (tpl: EmailTemplate) => {
+  const handleDelete = useCallback(async (tpl: EmailTemplate) => {
     if (!(await confirm({ title: t('common.confirmDeleteTitle'), description: t('templates.deleteConfirm', { name: tpl.name }), danger: true }))) return;
     try {
       await deleteEmailTemplate(tpl.id);
       toast.success(t('common.deleted'));
       invalidateTemplates();
     } catch (err) { toast.error(getErrorMessage(err)); }
-  };
+  }, [confirm, t, invalidateTemplates]);
+
+  const handleToggleStatus = useCallback((tpl: EmailTemplate) => toggleStatusMutation.mutate(tpl), [toggleStatusMutation]);
+  const handleEditTemplate = useCallback((tpl: EmailTemplate) => openEditor(tpl), [openEditor]);
+  const handleCloneTemplate = useCallback((id: string) => cloneMutation.mutate(id), [cloneMutation]);
+  const handleExportTemplate = useCallback((tpl: EmailTemplate) => { void handleExportJson(tpl); }, [handleExportJson]);
+  const handleDeleteTemplate = useCallback((tpl: EmailTemplate) => { void handleDelete(tpl); }, [handleDelete]);
 
   const columns = useMemo<ColumnDef<EmailTemplate, unknown>[]>(
     () => [
@@ -375,13 +382,13 @@ export function TemplatesPage() {
                   togglingId={toggleStatusMutation.isPending ? toggleStatusMutation.variables?.id : undefined}
                   statusLabel={statusLabel}
                   onSelectionChange={setSelectedIds}
-                  onToggleStatus={tpl => toggleStatusMutation.mutate(tpl)}
+                  onToggleStatus={handleToggleStatus}
                   onPreview={setPreviewTarget}
-                  onEdit={tpl => openEditor(tpl)}
-                  onClone={id => cloneMutation.mutate(id)}
+                  onEdit={handleEditTemplate}
+                  onClone={handleCloneTemplate}
                   onSaveKit={setSaveKitTarget}
-                  onExportJson={tpl => void handleExportJson(tpl)}
-                  onDelete={tpl => void handleDelete(tpl)}
+                  onExportJson={handleExportTemplate}
+                  onDelete={handleDeleteTemplate}
                 />
               </>
             )

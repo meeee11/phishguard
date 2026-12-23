@@ -85,7 +85,7 @@ func (s *Store) GetLatestActiveClickTokens(ctx context.Context, campaignID strin
 func (s *Store) GetTargetLinkStatuses(ctx context.Context, campaignID, search string, page, pageSize int) ([]TargetLinkStatus, int, error) {
 	exec := s.reader(ctx)
 	var w whereBuilder
-	w.add(`t.campaign_id = ? AND t.status != 'removed'`, campaignID)
+	w.add(`t.campaign_id = ? AND t.status = 'active'`, campaignID)
 	w.like(search, "t.address", "t.display_name", "t.org_path_snapshot")
 	where := w.sql()
 	total, err := countIfPaged(ctx, exec, `SELECT COUNT(*) FROM campaign_targets t`+where, w.args, pageSize)

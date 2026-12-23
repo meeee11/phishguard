@@ -185,7 +185,7 @@ func (h *Handler) ExportScenario(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateImportScenario(_ context.Context, imp *transferScenario) (domainkit.ScenarioSnapshot, error) {
-	if imp.FormatVersion != "" && imp.FormatVersion != "2.0" {
+	if imp.FormatVersion != "2.0" {
 		return domainkit.ScenarioSnapshot{}, apperr.NewValidationKey(msg.M("scenario.unsupported_version", msg.Params{"version": imp.FormatVersion}))
 	}
 	if strings.TrimSpace(imp.Name) == "" {

@@ -1,6 +1,7 @@
 import type { Scenario, ScenarioPage, ScenarioTransition } from '@/api/generated';
 import type { TranslationKey } from '@/i18n';
 import { splitTokenList } from '@/lib/format';
+import { composeHtmlDocument } from '@/lib/htmlUtils';
 
 type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
 type Obj = Record<string, unknown>;
@@ -287,7 +288,7 @@ export function parsePageTrackingConfig(rawConfig: Obj): PageTrackingConfig {
 export const isDefaultPageTrackingConfig = (c: PageTrackingConfig) =>
   c.mode === 'all_except' && !c.rules.length && !c.exclude_fields.length && c.preserve_token_on_excluded;
 
-export function serializePageTrackingConfig(c: PageTrackingConfig): Obj | undefined {
+function serializePageTrackingConfig(c: PageTrackingConfig): Obj | undefined {
   if (isDefaultPageTrackingConfig(c)) return undefined;
   return {
     ...(c.mode !== 'all_except' ? { mode: c.mode } : {}),
@@ -297,7 +298,7 @@ export function serializePageTrackingConfig(c: PageTrackingConfig): Obj | undefi
   };
 }
 
-export const pageTrackingEquals = (a: PageTrackingConfig, b: PageTrackingConfig) =>
+const pageTrackingEquals = (a: PageTrackingConfig, b: PageTrackingConfig) =>
   a.mode === b.mode && a.preserve_token_on_excluded === b.preserve_token_on_excluded &&
   a.exclude_fields.length === b.exclude_fields.length && a.rules.length === b.rules.length &&
   a.exclude_fields.every((f, i) => f === b.exclude_fields[i]) &&
@@ -580,21 +581,15 @@ export function composeScenarioPreviewHtml(
     };
     for (const [k, v] of Object.entries(vars)) content = content.split(k).join(v);
   }
+  content = composeHtmlDocument(content, { layoutHtml: scenario.layout_html, themeCss: scenario.theme_css });
   if (scenario.layout_html) {
-    const slot = scenario.layout_html.includes('{{.content}}') ? '{{.content}}' : scenario.layout_html.includes('{{.Content}}') ? '{{.Content}}' : '';
-    if (slot) content = scenario.layout_html.split(slot).join(content);
     content = content.split('{{.page.Title}}').join(safeTitle);
-  }
-  if (scenario.theme_css) {
-    const safeCss = scenario.theme_css.replace(/<\/style/gi, '<\\/style');
-    const style = `<style>${safeCss}</style>`;
-    content = /<\/head>/i.test(content) ? content.replace(/<\/head>/i, () => `${style}</head>`) : `${style}${content}`;
   }
   return content;
 }
 
 export type PositionMap = Record<string, { x: number; y: number }>;
-const layoutKey = (id: string) => `fishtool:v3:scenario-layout:${id}`;
+const layoutKey = (id: string) => `pg:scenario-layout:${id}`;
 export const positionsEqual = (a: PositionMap, b: PositionMap) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k]?.x === b[k]?.x && a[k]?.y === b[k]?.y);
 export const readSavedPositions = (id: string): PositionMap => {

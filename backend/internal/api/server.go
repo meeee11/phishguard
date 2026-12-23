@@ -237,7 +237,17 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	s.eventsHandler.SetSessionVerifier(s.authHandler.VerifyActiveSession)
 	if st != nil {
 		s.mcpServer.SetActorResolver(st.GetAdminUser)
+		s.mcpServer.SetCampaignStatusGetter(func(ctx context.Context, id string) (string, error) {
+			c, err := st.GetCampaign(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			return c.Status, nil
+		})
 	}
+	s.settingsHandler.SetOnMCPSettingsChanged(s.mcpServer.InvalidateSettingsCache)
+	s.mcpAdminHandler.SetOnTokensChanged(s.mcpServer.InvalidateTokenCache)
+	s.mcpAdminHandler.SetOnFlushStats(s.mcpServer.FlushStats)
 	s.mcpServer.SetRoutePatternCheck(func(r *http.Request) string {
 		_, pat := s.mux.Handler(r)
 		return pat
@@ -252,7 +262,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap),
 			ap+"/api/events/stream", ap+"/api/llm/generate", ap+"/api/llm/generate-stream",
 			ap+"/api/scenarios/ai/generate", ap+"/api/scenarios/ai/generate-page-stream", ap+"/mcp"),
-		middleware.Lang, middleware.Logger, middleware.Compress, middleware.Recovery,
+		middleware.Lang, middleware.Logger, middleware.Recovery, middleware.Compress,
 	)
 	if st != nil {
 		s.siteRunner.SetCertDir(filepath.Join(dataDir, "certs"))
@@ -350,6 +360,7 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.campaignHandler.SetGeoIP(s.geoipSvc)
 	s.campaign.SetArchiveDirs(filepath.Join(dataDir, "archives"), evidenceDir)
 	s.smtpHandler.SetBreakerClear(s.campaign.ClearSenderBreaker)
+	s.smtpHandler.SetOnAccountMutated(s.campaign.EvictRelayAccount)
 
 	s.broker.AddPublishHook(func(ev eventservice.Event) {
 		// Invalidate immediately on lifecycle transitions and victim campaign activity;
@@ -653,7 +664,11 @@ func (s *Server) Close() {
 	run(s.authHandler != nil, func() { s.authHandler.WaitCleanup() })
 	run(s.geoipSvc != nil, func() { s.geoipSvc.Close() })
 	run(s.cfTunnel != nil, func() { s.cfTunnel.Close() })
+	run(s.mcpServer != nil, func() { s.mcpServer.Close() })
 	wg.Wait()
+	if s.campaign != nil {
+		s.campaign.Close()
+	}
 	if s.notifSvc != nil {
 		s.notifSvc.Close()
 	}

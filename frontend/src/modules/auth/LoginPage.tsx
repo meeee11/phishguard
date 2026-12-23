@@ -99,7 +99,7 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   // Confirmation belongs to this form, never to a previous user of this tab.
   const [noticeAccepted, setNoticeAccepted] = useState(false);
-  const [sessionExpired] = useState(() => consumeSessionFlag('pg_session_expired'));
+  const [sessionExpired] = useState(() => consumeSessionFlag('pg:session-expired'));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);

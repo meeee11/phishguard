@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
 import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles, X } from 'lucide-react';
 import type { SiteConfig, SiteFallbackConfig, SiteHeaderKV, SiteRouteMount, SiteRoutePrefixes, SiteService } from '@/api/generated';
 import { getSiteRoutes } from '@/api/infra';
@@ -200,6 +201,13 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
       return { ...prev, mode, status_code };
     });
 
+  const routeColumns = useMemo<ColumnDef<NonNullable<typeof routesQuery.data>[number], unknown>[]>(() => [
+    { accessorKey: 'method', header: t('sites.detail.col.method'), cell: ({ row }) => <Badge size="sm" tone="brand">{row.original.method}</Badge> },
+    { accessorKey: 'path', header: t('sites.detail.col.path'), cell: ({ row }) => <code className="font-mono text-xs text-ink">{row.original.path}</code> },
+    { accessorKey: 'type', header: t('sites.detail.col.type'), cell: ({ row }) => <Badge size="sm" tone="neutral">{ROUTE_TYPE_KEY[row.original.type] ? t(ROUTE_TYPE_KEY[row.original.type]!) : row.original.type}</Badge> },
+    { accessorKey: 'desc', header: t('sites.detail.col.desc'), cell: ({ row }) => <span className="text-xs text-ink-secondary">{row.original.desc}</span> },
+  ], [t]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-xs">
@@ -237,12 +245,7 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
           data={routesQuery.data ?? []} rowKey={r => `${r.method}-${r.path}-${r.type}-${r.desc}`}
           loading={routesQuery.isLoading} fetching={routesQuery.isFetching} error={routesQuery.error} onRetry={() => void routesQuery.refetch()}
           emptyState={<EmptyState title={t('sites.detail.emptyRoutes')} className="py-10" />}
-          columns={[
-            { accessorKey: 'method', header: t('sites.detail.col.method'), cell: ({ row }) => <Badge size="sm" tone="brand">{row.original.method}</Badge> },
-            { accessorKey: 'path', header: t('sites.detail.col.path'), cell: ({ row }) => <code className="font-mono text-xs text-ink">{row.original.path}</code> },
-            { accessorKey: 'type', header: t('sites.detail.col.type'), cell: ({ row }) => <Badge size="sm" tone="neutral">{ROUTE_TYPE_KEY[row.original.type] ? t(ROUTE_TYPE_KEY[row.original.type]!) : row.original.type}</Badge> },
-            { accessorKey: 'desc', header: t('sites.detail.col.desc'), cell: ({ row }) => <span className="text-xs text-ink-secondary">{row.original.desc}</span> },
-          ]}
+          columns={routeColumns}
         />
       </DataSurface>
 

@@ -198,7 +198,7 @@ func TestRuntimePipelineDecisionSnapshotCycleAndBlockedEmail(t *testing.T) {
 	trBtn, _ := st.CreateScenarioTransition(ctx, store.ScenarioTransition{
 		ScenarioID: scSnap.ID, FromPageID: pMob.ID, TriggerType: "button_click", TriggerConfig: `{"action":"ack"}`, ActionType: "landing", ActionConfig: `{"path":"a"}`,
 	})
-	scSnap.Config.PublishMode, scSnap.Config.PublishedVersion, scSnap.EntryPageID = domainflow.PublishModeSnapshot, 1, pA.ID
+	scSnap.Config.PublishedVersion, scSnap.EntryPageID = 1, pA.ID
 	scSnap, _ = st.UpdateScenario(ctx, scSnap)
 	_ = st.SaveScenarioPublishedSnapshot(ctx, scSnap.ID, domainflow.ScenarioPublishedSnapshot{
 		Version: 1, Scenario: scSnap, Pages: []store.ScenarioPage{pA, pMob}, Transitions: []store.ScenarioTransition{trMob, trBtn},

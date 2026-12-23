@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,6 +19,8 @@ import {
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { splitTokenList } from '@/lib/format';
+import { stripHtmlCodeFence } from '@/lib/htmlUtils';
+import { consumeThrottledStream } from '@/lib/sseStream';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
@@ -44,20 +46,6 @@ interface TemplateForm {
 const EMPTY_FORM: TemplateForm = {
   name: '', subject: '', htmlBody: '', textBody: '', notes: '',
   linkLabels: '', status: 'active', attachmentIds: [], codeTemplateId: '',
-};
-
-const stripCodeFence = (raw: string) => {
-  let s = raw.trim();
-  const wrapped = /^```(?:html|htm|xml)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(s);
-  if (wrapped?.[1]) s = wrapped[1].trim();
-  const lower = s.toLowerCase();
-  let start = lower.indexOf('<!doctype html');
-  if (start < 0) start = lower.indexOf('<html');
-  if (start >= 0) {
-    const end = lower.lastIndexOf('</html>');
-    return (end > start ? s.slice(start, end + 7) : s.slice(start)).trim();
-  }
-  return s;
 };
 
 const EMAIL_AI_SYSTEM_PROMPT = `You are a Principal Email Design Engineer crafting internal enterprise security-awareness drill email templates for PHISHGUARD.
@@ -108,7 +96,7 @@ export function TemplateEditorSheet({
 
   const [form, setForm] = useState<TemplateForm>(EMPTY_FORM);
   const [initialSnapshot, setInitialSnapshot] = useState<TemplateForm | null>(null);
-  const patch = (next: Partial<TemplateForm>) => setForm(prev => ({ ...prev, ...next }));
+  const patch = useCallback((next: Partial<TemplateForm>) => setForm(prev => ({ ...prev, ...next })), []);
   const attachmentIdSet = useMemo(() => new Set(form.attachmentIds), [form.attachmentIds]);
 
   const [ai, setAi] = useState({ prompt: '', configId: '', model: '', streaming: false, prevHtml: null as string | null });
@@ -171,6 +159,34 @@ export function TemplateEditorSheet({
   const { options: llmConfigOptions } = useLlmConfigOptions(open);
 
   const customLinkVars = useMemo(() => buildLinkLabelVars(form.linkLabels), [form.linkLabels]);
+  const codeTemplateOptions = useMemo(
+    () => (codeTemplatesQuery.data ?? []).map(ct => ({ value: ct.id, label: ct.name, description: `${ct.server_ip}:${ct.server_port}` })),
+    [codeTemplatesQuery.data],
+  );
+  const statusOptions = useMemo(
+    () => [
+      { value: 'active', label: t('templates.status.active') },
+      { value: 'draft', label: t('templates.status.draft') },
+      { value: 'archived', label: t('templates.status.archived') },
+    ],
+    [t],
+  );
+  const editorTabOptions = useMemo(
+    () => [
+      { value: 'code' as const, label: t('templates.tab.code') },
+      { value: 'split' as const, label: t('templates.tab.split') },
+      { value: 'preview' as const, label: t('templates.tab.preview') },
+      { value: 'text' as const, label: t('templates.tab.text') },
+    ],
+    [t],
+  );
+  const viewportOptions = useMemo(
+    () => [
+      { value: 'desktop' as const, ariaLabel: t('common.viewportDesktop'), title: t('common.viewportDesktop'), label: <Monitor className="h-3.5 w-3.5" aria-hidden /> },
+      { value: 'mobile' as const, ariaLabel: t('common.viewportMobile'), title: t('common.viewportMobile'), label: <Smartphone className="h-3.5 w-3.5" aria-hidden /> },
+    ],
+    [t],
+  );
   const previewSrcDoc = useMemo(
     () =>
       renderTemplatePreviewHtml(debouncedHtmlBody, previewSampleData, debouncedTextBody, t('templates.previewEmpty'), {
@@ -217,7 +233,6 @@ export function TemplateEditorSheet({
     const ctrl = new AbortController();
     aiAbortRef.current = ctrl;
     setAi(prev => ({ ...prev, prevHtml: form.htmlBody, streaming: true }));
-    let acc = '';
     try {
       const overrides = {
         config_id: ai.configId || undefined,
@@ -225,27 +240,12 @@ export function TemplateEditorSheet({
         system_prompt: EMAIL_AI_SYSTEM_PROMPT,
         max_tokens: 4096,
       };
-      let lastFlush = 0;
-      let flushTimer: number | null = null;
-      const flushNow = () => {
-        if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
-        if (aiAbortRef.current !== ctrl || ctrl.signal.aborted) return;
-        lastFlush = performance.now();
-        patch({ htmlBody: acc });
-      };
-      try {
-        for await (const chunk of generateLlmContentStream(prompt, ctrl.signal, overrides)) {
-          if (aiAbortRef.current !== ctrl || ctrl.signal.aborted) break;
-          acc += chunk;
-          const elapsed = performance.now() - lastFlush;
-          if (elapsed >= 80) flushNow();
-          else if (flushTimer === null) flushTimer = window.setTimeout(flushNow, 80 - elapsed);
-        }
-      } finally {
-        if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
-      }
+      const acc = await consumeThrottledStream(generateLlmContentStream(prompt, ctrl.signal, overrides), {
+        isActive: () => aiAbortRef.current === ctrl && !ctrl.signal.aborted,
+        onFlush: htmlBody => patch({ htmlBody }),
+      });
       if (aiAbortRef.current === ctrl && !ctrl.signal.aborted && acc) {
-        patch({ htmlBody: stripCodeFence(acc) });
+        patch({ htmlBody: stripHtmlCodeFence(acc) });
         toast.success(t('templates.aiGenerated'));
       }
     } catch (err) {
@@ -270,10 +270,7 @@ export function TemplateEditorSheet({
           size="sm"
           value={previewViewport}
           onChange={setPreviewViewport}
-          options={[
-            { value: 'desktop', ariaLabel: t('common.viewportDesktop'), title: t('common.viewportDesktop'), label: <Monitor className="h-3.5 w-3.5" aria-hidden /> },
-            { value: 'mobile', ariaLabel: t('common.viewportMobile'), title: t('common.viewportMobile'), label: <Smartphone className="h-3.5 w-3.5" aria-hidden /> },
-          ]}
+          options={viewportOptions}
         />
       )}
     </>
@@ -363,10 +360,7 @@ export function TemplateEditorSheet({
               size="sm"
               value={editorTab}
               onChange={setEditorTab}
-              options={[
-                { value: 'code', label: t('templates.tab.code') }, { value: 'split', label: t('templates.tab.split') },
-                { value: 'preview', label: t('templates.tab.preview') }, { value: 'text', label: t('templates.tab.text') },
-              ]}
+              options={editorTabOptions}
             />
             <div className="flex flex-wrap items-center gap-2">
               <Button size="xs" variant="ghost" onClick={() => setGuideOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('templates.guide.btn')}</Button>
@@ -470,7 +464,7 @@ export function TemplateEditorSheet({
 
             <Field label={t('templates.codeTemplateBinding')} hint={t('templates.codeTemplateHint')}>
               {(codeTemplatesQuery.data ?? []).length > 0 ? (
-                <Combobox value={form.codeTemplateId} onValueChange={codeTemplateId => patch({ codeTemplateId })} allowEmpty emptyLabel={t('templates.codeTemplateNone')} searchPlaceholder={t('templates.codeTemplateSearch')} options={(codeTemplatesQuery.data ?? []).map(ct => ({ value: ct.id, label: ct.name, description: `${ct.server_ip}:${ct.server_port}` }))} />
+                <Combobox value={form.codeTemplateId} onValueChange={codeTemplateId => patch({ codeTemplateId })} allowEmpty emptyLabel={t('templates.codeTemplateNone')} searchPlaceholder={t('templates.codeTemplateSearch')} options={codeTemplateOptions} />
               ) : (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                   {t('templates.codeTemplateEmpty')}
@@ -480,7 +474,7 @@ export function TemplateEditorSheet({
             </Field>
 
             <Field label={t('templates.col.status')}>
-              <Select value={form.status} onValueChange={v => patch({ status: normalizeTemplateStatus(v) })} options={[{ value: 'active', label: t('templates.status.active') }, { value: 'draft', label: t('templates.status.draft') }, { value: 'archived', label: t('templates.status.archived') }]} />
+              <Select value={form.status} onValueChange={v => patch({ status: normalizeTemplateStatus(v) })} options={statusOptions} />
             </Field>
           </div>
         </div>

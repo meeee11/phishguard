@@ -21,7 +21,6 @@ type (
 	ActionType       string
 	AccessPolicy     string
 	ReentryPolicy    string
-	PublishMode      string
 	SubmitPolicy     string
 	FeedbackMode     string
 	PageTrackingMode string
@@ -37,7 +36,6 @@ const (
 	AccessVisitedOrCurrent, AccessCurrentOnly, AccessOpen                  AccessPolicy     = "visited_or_current", "current_only", "open"
 	ReentryDefault, ReentryReuseSession                                    ReentryPolicy    = "", "reuse_session"
 	ReentryNewSessionOnComplete, ReentryAlwaysFresh                        ReentryPolicy    = "new_session_on_completed", "always_fresh"
-	PublishModeSnapshot                                                    PublishMode      = "snapshot"
 	SubmitOnce, SubmitAllowRetry, SubmitUnlimited                          SubmitPolicy     = "once", "allow_retry", "unlimited"
 	FeedbackAlert, FeedbackInline, FeedbackToast                           FeedbackMode     = "alert", "inline", "toast"
 	PageTrackingAllExcept, PageTrackingOnlySelected                        PageTrackingMode = "all_except", "only_selected"
@@ -67,9 +65,6 @@ func (p AccessPolicy) Valid() bool {
 }
 func (p ReentryPolicy) Valid() bool {
 	return slices.Contains([]ReentryPolicy{ReentryDefault, ReentryReuseSession, ReentryNewSessionOnComplete, ReentryAlwaysFresh}, p)
-}
-func (m PublishMode) Valid() bool {
-	return slices.Contains([]PublishMode{"", PublishModeSnapshot}, m)
 }
 func (p SubmitPolicy) Valid() bool {
 	return slices.Contains([]SubmitPolicy{"", SubmitOnce, SubmitAllowRetry, SubmitUnlimited}, p)
@@ -149,6 +144,7 @@ type ScenarioListItem struct {
 	PageCount       int    `json:"page_count"`
 	TransitionCount int    `json:"transition_count"`
 	EntryPath       string `json:"entry_path"`
+	EntryHTML       string `json:"entry_html,omitempty"`
 }
 
 type ScenarioStats struct {
@@ -202,7 +198,6 @@ type ScenarioConfig struct {
 	ReentryPolicy    ReentryPolicy            `json:"reentry_policy,omitempty"`
 	CanvasLayout     map[string]CanvasNodePos `json:"canvas_layout,omitempty"`
 	DecisionHosts    []string                 `json:"decision_hosts,omitempty"`
-	PublishMode      PublishMode              `json:"publish_mode,omitempty"`
 	PublishedVersion int                      `json:"published_version,omitempty"`
 	PublishedAt      string                   `json:"published_at,omitempty"`
 	DraftDirty       bool                     `json:"draft_dirty,omitempty"`
@@ -457,7 +452,6 @@ func (c *ScenarioConfig) Normalize() {
 		return
 	}
 	c.ReentryPolicy = ReentryPolicy(strings.TrimSpace(string(c.ReentryPolicy)))
-	c.PublishMode = PublishMode(strings.TrimSpace(string(c.PublishMode)))
 	if len(c.DecisionHosts) > 0 {
 		c.DecisionHosts = dedupeStrings(c.DecisionHosts, normalizeDecisionHost, nil)
 	}
@@ -480,15 +474,13 @@ func normalizeDecisionHost(raw string) string {
 }
 
 func (c ScenarioConfig) IsDefault() bool {
-	return c.ReentryPolicy == "" && len(c.CanvasLayout) == 0 && len(c.DecisionHosts) == 0 && c.PublishMode == "" && c.PublishedVersion == 0 && c.PublishedAt == "" && !c.DraftDirty
+	return c.ReentryPolicy == "" && len(c.CanvasLayout) == 0 && len(c.DecisionHosts) == 0 && c.PublishedVersion == 0 && c.PublishedAt == "" && !c.DraftDirty
 }
 
 func (c ScenarioConfig) Validate() error {
 	switch {
 	case !c.ReentryPolicy.Valid():
 		return fmt.Errorf("invalid reentry_policy: %q", c.ReentryPolicy)
-	case !c.PublishMode.Valid():
-		return fmt.Errorf("invalid publish_mode: %q", c.PublishMode)
 	case len(c.DecisionHosts) > 32:
 		return errors.New("decision_hosts exceeds maximum of 32 entries")
 	case len(c.CanvasLayout) > 400:
@@ -770,13 +762,49 @@ func RemapTransitionPageIDs(actionType, rawConfig string, oldToNewID, pathToID m
 	return out
 }
 
-// StripTransitionPageIDs removes workspace-specific target_page_id fields from
-// exported transition configs so portable kits and scenario exports rely on
-// canonical page paths without leaking source UUIDs.
-func StripTransitionPageIDs(actionType, rawConfig string) string {
+// ExportTransitionActionConfig rewrites all page references using idToPath and strips
+// workspace-specific target_page_id fields in a single JSON pass for O(T) portable export.
+func ExportTransitionActionConfig(actionType, rawConfig string, idToPath map[string]string) string {
 	out, _, err := editActionJSON(rawConfig, func(rawMap map[string]any) bool {
 		changed := false
+		if actionType == string(ActionWebhook) {
+			fb, _ := rawMap["fallback"].(string)
+			fbTrim := strings.TrimSpace(fb)
+			if fbTrim != "" {
+				idVal, _ := rawMap["target_page_id"].(string)
+				if newCanon, ok := idToPath[strings.TrimSpace(idVal)]; ok && newCanon != "" {
+					if ActionType(fbTrim).Valid() && fbTrim != string(ActionWebhook) && fbTrim != string(ActionPipeline) {
+						if isPageTargetAction(fbTrim) {
+							pathVal, _ := rawMap["path"].(string)
+							if CanonicalPagePath(pathVal) != newCanon {
+								rawMap["path"], changed = newCanon, true
+							}
+						}
+					} else if CanonicalPagePath(fbTrim) != newCanon {
+						if strings.HasPrefix(fbTrim, "/") {
+							rawMap["fallback"] = "/" + newCanon
+						} else {
+							rawMap["fallback"] = newCanon
+						}
+						changed = true
+					}
+				}
+			}
+			if _, ok := rawMap["target_page_id"]; ok {
+				delete(rawMap, "target_page_id")
+				changed = true
+			}
+			return changed
+		}
 		visitPageTargetMaps(actionType, rawMap, func(m map[string]any) {
+			if idVal, _ := m["target_page_id"].(string); idVal != "" {
+				if newCanon, ok := idToPath[strings.TrimSpace(idVal)]; ok && newCanon != "" {
+					pathVal, _ := m["path"].(string)
+					if CanonicalPagePath(pathVal) != newCanon {
+						m["path"], changed = newCanon, true
+					}
+				}
+			}
 			if _, ok := m["target_page_id"]; ok {
 				delete(m, "target_page_id")
 				changed = true

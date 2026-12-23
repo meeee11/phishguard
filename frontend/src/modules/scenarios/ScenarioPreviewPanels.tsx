@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Copy, Download, Globe, Monitor, PackagePlus, PanelRightClose, Play, Smartphone, Trash2, Workflow,
@@ -242,29 +242,32 @@ const ScenarioGalleryCard = memo(function ScenarioGalleryCard({
     return () => io.disconnect();
   }, [inView]);
 
+  const hasInlinePreview = item.entry_html !== undefined;
   const detailQuery = useQuery({
     queryKey: queryKeys.scenarios.detail(item.id),
     queryFn: () => getScenario(item.id),
-    enabled: inView && item.page_count > 0,
+    enabled: inView && item.page_count > 0 && !hasInlinePreview,
     staleTime: 60_000,
   });
 
   const entryPage = useMemo(() => {
+    if (hasInlinePreview) return null;
     const detail = detailQuery.data;
     if (!detail) return null;
     return pickEntryPage(detail.pages ?? [], detail.scenario.entry_page_id || item.entry_page_id);
-  }, [detailQuery.data, item.entry_page_id]);
+  }, [hasInlinePreview, detailQuery.data, item.entry_page_id]);
 
   const srcDoc = useMemo(() => {
-    if (!entryPage) return '';
+    const html = hasInlinePreview ? (item.entry_html ?? '') : (entryPage?.html_content ?? '');
+    if (!html) return '';
     return composeKitScenarioPagePreview(
-      entryPage.html_content,
+      html,
       detailQuery.data?.scenario.theme_css ?? item.theme_css ?? '',
       detailQuery.data?.scenario.layout_html ?? item.layout_html ?? '',
       '',
       '',
     );
-  }, [entryPage, detailQuery.data?.scenario.theme_css, detailQuery.data?.scenario.layout_html, item.theme_css, item.layout_html]);
+  }, [hasInlinePreview, item.entry_html, entryPage, detailQuery.data?.scenario.theme_css, detailQuery.data?.scenario.layout_html, item.theme_css, item.layout_html]);
 
   const cfg = item.config;
   const pubVer = cfg?.published_version ?? 0;
@@ -399,9 +402,12 @@ export function ScenarioGalleryGrid({
   onDelete,
 }: ScenarioGalleryGridProps) {
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const handleToggleSelect = (id: string, checked: boolean) => {
-    onSelectionChange(checked ? Array.from(new Set([...selectedIds, id])) : selectedIds.filter(x => x !== id));
-  };
+  const selectedIdsRef = useRef(selectedIds);
+  useEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
+  const handleToggleSelect = useCallback((id: string, checked: boolean) => {
+    const cur = selectedIdsRef.current;
+    onSelectionChange(checked ? Array.from(new Set([...cur, id])) : cur.filter(x => x !== id));
+  }, [onSelectionChange]);
 
   return (
     <div className="grid gap-4 p-4 @xl/page:grid-cols-2 @5xl/page:grid-cols-3">

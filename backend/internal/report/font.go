@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -22,6 +23,7 @@ type glyphMetric struct {
 type Face struct {
 	f            *sfnt.Font
 	file         *os.File
+	cleanup      runtime.Cleanup
 	Path, Family string
 	upem         float64
 	asciiGID     [128]sfnt.GlyphIndex
@@ -34,6 +36,7 @@ type Face struct {
 
 func (f *Face) closeFile() {
 	if f != nil && f.file != nil {
+		f.cleanup.Stop()
 		_ = f.file.Close()
 		f.file = nil
 	}
@@ -130,23 +133,45 @@ var (
 func DiscoverFonts(override string) (*Fonts, error) {
 	key := strings.TrimSpace(override)
 	fontsMu.Lock()
-	defer fontsMu.Unlock()
 	if f := fontsCache[key]; f != nil {
+		fontsMu.Unlock()
 		return f, nil
 	}
+	fontsMu.Unlock()
+
 	fonts, err := loadFonts(key)
-	if err == nil {
-		if len(fontsCache) >= maxFontCaches {
-			for k := range fontsCache {
-				if k != "" {
-					delete(fontsCache, k)
-					break
-				}
+	if err != nil {
+		return nil, err
+	}
+	fontsMu.Lock()
+	if existing := fontsCache[key]; existing != nil {
+		fontsMu.Unlock()
+		closeFonts(fonts)
+		return existing, nil
+	}
+	if len(fontsCache) >= maxFontCaches {
+		for k := range fontsCache {
+			if k != "" {
+				delete(fontsCache, k)
+				break
 			}
 		}
-		fontsCache[key] = fonts
 	}
-	return fonts, err
+	fontsCache[key] = fonts
+	fontsMu.Unlock()
+	return fonts, nil
+}
+
+func closeFonts(fs *Fonts) {
+	if fs == nil {
+		return
+	}
+	if fs.Regular != nil {
+		fs.Regular.closeFile()
+	}
+	if fs.Bold != nil && fs.Bold != fs.Regular {
+		fs.Bold.closeFile()
+	}
 }
 
 func loadFonts(override string) (*Fonts, error) {
@@ -256,6 +281,7 @@ func loadFace(path string) (*Face, error) {
 	}
 	family, _ := f.Name(&buf, sfnt.NameIDFamily)
 	face := &Face{f: f, file: file, Path: path, Family: family, upem: float64(upem), runes: make(map[rune]glyphMetric, 512), kerns: make(map[uint64]float64, 512)}
+	face.cleanup = runtime.AddCleanup(face, func(fp *os.File) { _ = fp.Close() }, file)
 	for r := rune(0); r < 128; r++ {
 		if gid, err := f.GlyphIndex(&buf, r); err == nil && gid != 0 {
 			face.asciiGID[r], face.asciiValid[r] = gid, true

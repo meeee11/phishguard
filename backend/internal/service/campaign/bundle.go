@@ -830,7 +830,78 @@ func pickFreeSitePort(existing []store.SiteService) int {
 	return bundleImportPortStart
 }
 
-func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts BundleImportOptions) (BundleImportResult, error) {
+func streamZipFileToDisk(f *zip.File, dstPath string, limit int64, remaining *int64, expectedSHA string) (int64, string, []byte, error) {
+	if remaining != nil && *remaining <= 0 {
+		return 0, "", nil, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
+	}
+	effLimit := limit
+	budgetCapped := false
+	if remaining != nil && *remaining < effLimit {
+		effLimit = *remaining
+		budgetCapped = true
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return 0, "", nil, err
+	}
+	defer rc.Close()
+	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	h := sha256.New()
+	var headBuf bytes.Buffer
+	var written int64
+	buf := make([]byte, 32<<10)
+	lr := io.LimitReader(rc, effLimit+1)
+	for {
+		n, rerr := lr.Read(buf)
+		if n > 0 {
+			written += int64(n)
+			if written > effLimit {
+				_ = out.Close()
+				_ = os.Remove(dstPath)
+				if budgetCapped {
+					return 0, "", nil, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
+				}
+				return 0, "", nil, apperr.NewValidationKey(msg.M("campaign.bundle.entry_too_large", nil))
+			}
+			if headBuf.Len() < 512 {
+				take := min(n, 512-headBuf.Len())
+				_, _ = headBuf.Write(buf[:take])
+			}
+			_, _ = h.Write(buf[:n])
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				_ = out.Close()
+				_ = os.Remove(dstPath)
+				return 0, "", nil, werr
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			_ = out.Close()
+			_ = os.Remove(dstPath)
+			return 0, "", nil, rerr
+		}
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dstPath)
+		return 0, "", nil, err
+	}
+	shaHex := hex.EncodeToString(h.Sum(nil))
+	if expectedSHA != "" && !strings.EqualFold(shaHex, expectedSHA) {
+		_ = os.Remove(dstPath)
+		return 0, "", nil, apperr.NewValidationKey(msg.M("campaign.bundle.checksum_mismatch", nil))
+	}
+	if remaining != nil {
+		*remaining -= written
+	}
+	return written, shaHex, headBuf.Bytes(), nil
+}
+
+func (s *Service) importCampaignBundle(ctx context.Context, rawZip []byte, opts BundleImportOptions) (BundleImportResult, error) {
 	if s == nil || s.bundleRepo == nil {
 		return BundleImportResult{}, apperr.NewInternal("bundle repository not configured", nil)
 	}
@@ -844,6 +915,29 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	if err != nil {
 		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil)).WithCause(err)
 	}
+	return s.importCampaignBundleFromZip(ctx, zr, opts)
+}
+
+func (s *Service) ImportCampaignBundleFromFile(ctx context.Context, zipPath string, opts BundleImportOptions) (BundleImportResult, error) {
+	if s == nil || s.bundleRepo == nil {
+		return BundleImportResult{}, apperr.NewInternal("bundle repository not configured", nil)
+	}
+	info, err := os.Stat(zipPath)
+	if err != nil || info.Size() == 0 {
+		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+	}
+	if info.Size() > MaxBundleUploadBytes {
+		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil))
+	}
+	rc, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil)).WithCause(err)
+	}
+	defer rc.Close()
+	return s.importCampaignBundleFromZip(ctx, &rc.Reader, opts)
+}
+
+func (s *Service) importCampaignBundleFromZip(ctx context.Context, zr *zip.Reader, opts BundleImportOptions) (BundleImportResult, error) {
 	if len(zr.File) > maxBundleEntries {
 		return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
 	}
@@ -1002,8 +1096,8 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		}
 	}
 
-	// Pre-read and verify all binary payloads before mutating DB, enforcing unique file_path references
-	// and a single shared actual-decompressed-bytes budget.
+	// Stream binary payloads directly from ZIP entries to staged disk files while enforcing
+	// unique file_path references, checksums, and a single shared decompressed-bytes budget.
 	isEN := i18n.Lang(ctx) == i18n.EN
 	warnText := func(zhFmt, enFmt string, args ...any) string {
 		if isEN {
@@ -1013,78 +1107,6 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	}
 	usedPayloadPaths := make(map[string]bool, len(attEntries)+len(assetEntries))
 	seenAttRefs := make(map[string]bool, len(attEntries))
-	attPayloads := make(map[string][]byte, len(attEntries))
-	for _, ae := range attEntries {
-		ref := strings.TrimSpace(ae.Ref)
-		if ref == "" || seenAttRefs[ref] {
-			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
-		}
-		seenAttRefs[ref] = true
-		if strings.TrimSpace(ae.FilePath) == "" {
-			res.Warnings = append(res.Warnings, warnText("已跳过不含实体文件的旧版动态附件：%s", "skipped legacy dynamic attachment without file payload: %s", ae.Name))
-			continue
-		}
-		cleanPath, ok := safeBundleZipPath(ae.FilePath)
-		zf, exists := files[cleanPath]
-		if !ok || !exists {
-			res.Warnings = append(res.Warnings, warnText("缺少附件实体文件，已跳过：%s", "missing attachment payload: %s", ae.Name))
-			continue
-		}
-		if usedPayloadPaths[cleanPath] {
-			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
-		}
-		usedPayloadPaths[cleanPath] = true
-		raw, err := readZipFileBudget(zf, maxBundleEntryBytes, &remainingBudget)
-		if err != nil {
-			return BundleImportResult{}, err
-		}
-		if ae.SHA256 != "" {
-			sum := sha256.Sum256(raw)
-			if !strings.EqualFold(hex.EncodeToString(sum[:]), ae.SHA256) {
-				return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.checksum_mismatch", nil))
-			}
-		}
-		attPayloads[ae.Ref] = raw
-	}
-
-	seenAssetRefs := make(map[string]bool, len(assetEntries))
-	siteAssetPayloads := make(map[string][]byte, len(assetEntries))
-	for _, sa := range assetEntries {
-		ref := strings.TrimSpace(sa.Ref)
-		if ref == "" || seenAssetRefs[ref] {
-			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
-		}
-		seenAssetRefs[ref] = true
-		if !domainsite.ValidAssetName(sa.Name) {
-			res.Warnings = append(res.Warnings, warnText("已跳过非法站点静态资源文件名：%s", "skipped invalid site asset name: %s", sa.Name))
-			continue
-		}
-		cleanPath, ok := safeBundleZipPath(sa.FilePath)
-		zf, exists := files[cleanPath]
-		if !ok || !exists {
-			continue
-		}
-		if usedPayloadPaths[cleanPath] {
-			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
-		}
-		usedPayloadPaths[cleanPath] = true
-		raw, err := readZipFileBudget(zf, domainsite.MaxAssetBytes, &remainingBudget)
-		if err != nil {
-			return BundleImportResult{}, err
-		}
-		if sa.SHA256 != "" {
-			sum := sha256.Sum256(raw)
-			if !strings.EqualFold(hex.EncodeToString(sum[:]), sa.SHA256) {
-				return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.checksum_mismatch", nil))
-			}
-		}
-		siteAssetPayloads[sa.Ref] = raw
-	}
-
-	existingSites, _, _ := s.bundleRepo.ListSiteServices(ctx, "", 0, 0)
-	freePort := pickFreeSitePort(existingSites)
-
-	// Stage disk files cleanly before DB transaction so everything commits or rolls back together.
 	type stagedAttachment struct {
 		entry       bundleAttachmentEntry
 		storageName string
@@ -1094,10 +1116,23 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 	}
 	stagedAtts := make([]stagedAttachment, 0, len(attEntries))
 	for _, ae := range attEntries {
-		raw, has := attPayloads[ae.Ref]
-		if !has {
+		ref := strings.TrimSpace(ae.Ref)
+		if ref == "" || seenAttRefs[ref] {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
+		seenAttRefs[ref] = true
+		cleanPath, ok := safeBundleZipPath(ae.FilePath)
+		zf, exists := files[cleanPath]
+		if !ok || !exists {
+			res.Warnings = append(res.Warnings, warnText("缺少附件实体文件，已跳过：%s", "missing attachment payload: %s", ae.Name))
 			continue
 		}
+		if usedPayloadPaths[cleanPath] {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
+		usedPayloadPaths[cleanPath] = true
 		if s.attachmentDir == "" {
 			res.Warnings = append(res.Warnings, warnText("附件存储目录未配置，已跳过：%s", "attachment storage unavailable: %s", ae.Name))
 			continue
@@ -1116,21 +1151,22 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			cleanupFiles()
 			return BundleImportResult{}, apperr.NewInternal("attachment storage path", err)
 		}
-		if err := os.WriteFile(dstPath, raw, 0o600); err != nil {
+		size, shaHex, head, err := streamZipFileToDisk(zf, dstPath, maxBundleEntryBytes, &remainingBudget, ae.SHA256)
+		if err != nil {
 			cleanupFiles()
-			return BundleImportResult{}, apperr.NewInternal("write imported attachment", err)
+			return BundleImportResult{}, err
 		}
 		writtenFiles = append(writtenFiles, dstPath)
-		sum := sha256.Sum256(raw)
 		stagedAtts = append(stagedAtts, stagedAttachment{
 			entry:       ae,
 			storageName: storageName,
-			contentType: detectImportedContentType(raw, ae.Name, "application/octet-stream"),
-			size:        int64(len(raw)),
-			sha:         hex.EncodeToString(sum[:]),
+			contentType: detectImportedContentType(head, ae.Name, "application/octet-stream"),
+			size:        size,
+			sha:         shaHex,
 		})
 	}
 
+	seenAssetRefs := make(map[string]bool, len(assetEntries))
 	type stagedSiteAsset struct {
 		entry       bundleSiteAssetEntry
 		storageName string
@@ -1139,9 +1175,28 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 		sha         string
 	}
 	stagedAssets := make([]stagedSiteAsset, 0, len(assetEntries))
-	for _, ae := range assetEntries {
-		raw, has := siteAssetPayloads[ae.Ref]
-		if !has || s.siteAssetsDir == "" {
+	for _, sa := range assetEntries {
+		ref := strings.TrimSpace(sa.Ref)
+		if ref == "" || seenAssetRefs[ref] {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
+		seenAssetRefs[ref] = true
+		if !domainsite.ValidAssetName(sa.Name) {
+			res.Warnings = append(res.Warnings, warnText("已跳过非法站点静态资源文件名：%s", "skipped invalid site asset name: %s", sa.Name))
+			continue
+		}
+		cleanPath, ok := safeBundleZipPath(sa.FilePath)
+		zf, exists := files[cleanPath]
+		if !ok || !exists {
+			continue
+		}
+		if usedPayloadPaths[cleanPath] {
+			cleanupFiles()
+			return BundleImportResult{}, apperr.NewValidationKey(msg.M("campaign.bundle.invalid_archive", nil))
+		}
+		usedPayloadPaths[cleanPath] = true
+		if s.siteAssetsDir == "" {
 			continue
 		}
 		if err := os.MkdirAll(s.siteAssetsDir, 0o700); err != nil {
@@ -1158,21 +1213,24 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			cleanupFiles()
 			return BundleImportResult{}, apperr.NewInternal("site asset storage path", err)
 		}
-		if err := os.WriteFile(dstPath, raw, 0o600); err != nil {
+		size, shaHex, head, err := streamZipFileToDisk(zf, dstPath, domainsite.MaxAssetBytes, &remainingBudget, sa.SHA256)
+		if err != nil {
 			cleanupFiles()
-			return BundleImportResult{}, apperr.NewInternal("write imported site asset", err)
+			return BundleImportResult{}, err
 		}
 		writtenFiles = append(writtenFiles, dstPath)
-		sum := sha256.Sum256(raw)
-		assetFilename := ae.Name
+		assetFilename := sa.Name
 		if assetFilename == "" {
-			assetFilename = ae.FilePath
+			assetFilename = sa.FilePath
 		}
 		stagedAssets = append(stagedAssets, stagedSiteAsset{
-			entry: ae, storageName: storageName, contentType: detectImportedContentType(raw, assetFilename, "application/octet-stream"),
-			size: int64(len(raw)), sha: hex.EncodeToString(sum[:]),
+			entry: sa, storageName: storageName, contentType: detectImportedContentType(head, assetFilename, "application/octet-stream"),
+			size: size, sha: shaHex,
 		})
 	}
+
+	existingSites, _, _ := s.bundleRepo.ListSiteServices(ctx, "", 0, 0)
+	freePort := pickFreeSitePort(existingSites)
 
 	// Execute all DB creations inside one transaction.
 	err = s.bundleRepo.RunInTx(ctx, func(tx context.Context) error {
@@ -1307,7 +1365,6 @@ func (s *Service) ImportCampaignBundle(ctx context.Context, rawZip []byte, opts 
 			}
 			// Auto-publish snapshot so imported scenario is immediately runnable.
 			nowStr := time.Now().UTC().Format(time.RFC3339)
-			createdSc.Config.PublishMode = domainflow.PublishModeSnapshot
 			createdSc.Config.PublishedVersion = 1
 			createdSc.Config.PublishedAt = nowStr
 			createdSc.Config.DraftDirty = false

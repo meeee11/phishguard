@@ -334,8 +334,9 @@ func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter,
 		}
 		return rows.Err()
 	}
+	fetchCap := max(topK+64, topK*2)
 	if includeVisits {
-		vRows, err := s.cachedQuery(ctx, `SELECT vl.id, vl.created_at, vl.path, vl.target_email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff FROM site_visit_logs vl INDEXED BY idx_site_visit_logs_site WHERE vl.site_service_id = ? ORDER BY vl.created_at DESC`, siteID)
+		vRows, err := s.cachedQuery(ctx, `SELECT vl.id, vl.created_at, vl.path, vl.target_email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff FROM site_visit_logs vl INDEXED BY idx_site_visit_logs_site WHERE vl.site_service_id = ? ORDER BY vl.created_at DESC LIMIT ?`, siteID, fetchCap)
 		if err := streamInto(vRows, err, func(r *sql.Rows) (timelineRow, error) {
 			var tr timelineRow
 			tr.item.Source = "visit"
@@ -346,27 +347,38 @@ func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter,
 			return nil, 0, fmt.Errorf("site timeline visits: %w", err)
 		}
 	}
-	if includeEvents {
+	if includeEvents && len(siteCampaignIDs) > 0 {
 		idx, pred := `idx_campaign_events_campaign_created`, `WHERE e.campaign_id = ? AND +e.event_type IN `+included
 		if eventFilter != "" {
 			idx, pred = `idx_campaign_events_campaign_type_created`, `WHERE e.campaign_id = ? AND e.event_type = ?`
 		}
-		q := `SELECT e.id, e.created_at, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), ''), COALESCE(t.address, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.referer, ''), COALESCE(e.metadata_json, '') FROM campaign_events e INDEXED BY ` + idx + ` JOIN campaign_targets t ON t.id = e.target_id AND t.status = 'active' ` + pred + ` ORDER BY e.created_at DESC`
-		for _, cid := range siteCampaignIDs {
-			args := []any{cid}
+		armSQL := `SELECT * FROM (SELECT e.id, e.created_at, e.event_type, COALESCE(json_extract(e.metadata_json, '$.path'), ''), COALESCE(t.address, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.referer, ''), COALESCE(e.metadata_json, '') FROM campaign_events e INDEXED BY ` + idx + ` JOIN campaign_targets t ON t.id = e.target_id AND t.status = 'active' ` + pred + ` ORDER BY e.created_at DESC LIMIT ?)`
+		arms := make([]string, len(siteCampaignIDs))
+		args := make([]any, 0, len(siteCampaignIDs)*3)
+		for i, cid := range siteCampaignIDs {
+			arms[i] = armSQL
+			args = append(args, cid)
 			if eventFilter != "" {
 				args = append(args, eventFilter)
 			}
-			eRows, qerr := s.cachedQuery(ctx, q, args...)
-			if err := streamInto(eRows, qerr, func(r *sql.Rows) (timelineRow, error) {
-				var tr timelineRow
-				tr.item.Source, tr.item.Tracked = "event", true
-				err := r.Scan(&tr.rowID, &tr.item.CreatedAt, &tr.item.EventType, &tr.item.Path, &tr.item.Email, &tr.item.IP, &tr.item.UserAgent, &tr.item.Referer, &tr.item.MetadataJSON)
-				tr.tsMs, _ = tr.item.CreatedAt.Encode()
-				return tr, err
-			}); err != nil {
+			args = append(args, fetchCap)
+		}
+		eRows, qerr := s.reader(ctx).QueryContext(ctx, strings.Join(arms, ` UNION ALL `), args...)
+		if qerr != nil {
+			return nil, 0, fmt.Errorf("site timeline events: %w", qerr)
+		}
+		defer eRows.Close()
+		for eRows.Next() {
+			var tr timelineRow
+			tr.item.Source, tr.item.Tracked = "event", true
+			if err := eRows.Scan(&tr.rowID, &tr.item.CreatedAt, &tr.item.EventType, &tr.item.Path, &tr.item.Email, &tr.item.IP, &tr.item.UserAgent, &tr.item.Referer, &tr.item.MetadataJSON); err != nil {
 				return nil, 0, fmt.Errorf("site timeline events: %w", err)
 			}
+			tr.tsMs, _ = tr.item.CreatedAt.Encode()
+			candidates = append(candidates, tr)
+		}
+		if err := eRows.Err(); err != nil {
+			return nil, 0, fmt.Errorf("site timeline events: %w", err)
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -556,12 +568,29 @@ func (s *Store) ResetRunningSiteStatuses(ctx context.Context) (int, error) {
 	n, err := execAffected(ctx, s.executor(ctx), `UPDATE site_services SET status = 'stopped', updated_at = ? WHERE status = 'running'`, doctime.Now())
 	return int(n), wrapErr("reset running site statuses", err)
 }
+func syncSiteScenarioBindingsTx(ctx context.Context, exec sqlExecutor, siteID, primaryScenarioID string, cfg domainsite.Config) error {
+	if _, err := exec.ExecContext(ctx, `DELETE FROM site_scenario_bindings WHERE site_id = ?`, siteID); err != nil {
+		return fmt.Errorf("clear site scenario bindings: %w", err)
+	}
+	if sid := strings.TrimSpace(primaryScenarioID); sid != "" {
+		if _, err := exec.ExecContext(ctx, `INSERT OR REPLACE INTO site_scenario_bindings (site_id, path_prefix, scenario_id) VALUES (?, '', ?)`, siteID, sid); err != nil {
+			return fmt.Errorf("insert root site scenario binding: %w", err)
+		}
+	}
+	for _, m := range cfg.Mounts {
+		if m.Kind == domainsite.MountKindScenario && strings.TrimSpace(m.ScenarioID) != "" {
+			if _, err := exec.ExecContext(ctx, `INSERT OR REPLACE INTO site_scenario_bindings (site_id, path_prefix, scenario_id) VALUES (?, ?, ?)`, siteID, m.PathPrefix, strings.TrimSpace(m.ScenarioID)); err != nil {
+				return fmt.Errorf("insert mount site scenario binding: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) DeleteSiteService(ctx context.Context, id string) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
 		for _, step := range [][2]string{
-			{"delete site hostnames", `DELETE FROM site_hostnames WHERE site_id = ?`},
-			{"delete site assets", `DELETE FROM site_assets WHERE site_id = ?`},
 			{"delete site visit logs", `DELETE FROM site_visit_logs WHERE site_service_id = ?`},
 			{"delete site callback captures", `DELETE FROM site_callback_captures WHERE site_service_id = ?`},
 			{"unbind campaigns from site", `UPDATE campaigns SET site_service_id = '' WHERE site_service_id = ?`},

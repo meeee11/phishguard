@@ -145,6 +145,7 @@ var (
 		"exebuild.Unwrap (internal/service/exebuild/errors.go)":         "error-chain hook: errors.Is/As walk it, nothing calls it by name",
 		"mailer.Unwrap (internal/service/mailer/message.go)":            "error-chain hook: errors.Is/As walk it, nothing calls it by name",
 		"middleware.Unwrap (internal/api/middleware/logger.go)":         "http.ResponseController hook: the stdlib unwraps it",
+		"api.Unwrap (internal/api/server_routes.go)":                    "http.ResponseController hook: statusCaptureWriter unwraps it for SetWriteDeadline/Flush",
 		"shared.Unwrap (internal/api/shared/commandid.go)":              "http.ResponseController hook: handlers wrapped by commandRecorder unwrap it for SetWriteDeadline/Flush",
 		"sitehost.Unwrap (internal/service/sitehost/scenario_pages.go)": "http.ResponseController hook: the reverse proxy is served through statusRecorder and discovers Flush by unwrapping it",
 		"report.GlyphCount (internal/report/pdf.go)":                    "test seam: asserts one outline per glyph is shared across sizes and colours",

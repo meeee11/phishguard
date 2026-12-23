@@ -327,10 +327,31 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 	tableOrder := make([]string, 0, 16)
 	tableFiles := map[string]string{}
 	if err == nil {
-		// Pass 1: stream every campaign table as NDJSON directly into tables/<table>.ndjson.
+		// Single pass over every campaign table: write NDJSON directly into the ZIP
+		// while teeing non-empty rows to a temp CSV file, then append exports/<table>.csv.
 		err = s.archiveRepo.StreamCampaignTables(ctx, campaign.ID, func(table string, columns []string, next store.ArchiveRowIter) error {
 			entryPath := "tables/" + table + ".ndjson"
 			rowCount := 0
+			var (
+				csvTmpPath string
+				csvFile    *os.File
+				csvBuf     *bufio.Writer
+				csvWriter  *csv.Writer
+				keepIdx    []int
+				rec        []string
+			)
+			cleanupCSV := func() {
+				if csvFile != nil {
+					_ = csvFile.Close()
+					csvFile = nil
+				}
+				if csvTmpPath != "" {
+					_ = os.Remove(csvTmpPath)
+					csvTmpPath = ""
+				}
+			}
+			defer cleanupCSV()
+
 			if werr := writeStream(entryPath, func(w io.Writer) error {
 				bw := bufio.NewWriterSize(w, 64<<10)
 				enc := json.NewEncoder(bw)
@@ -348,6 +369,35 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 					if err := enc.Encode(row); err != nil {
 						return err
 					}
+					if csvWriter == nil {
+						tf, terr := os.CreateTemp(s.archiveDir, ".archive-csv-*.tmp")
+						if terr != nil {
+							return terr
+						}
+						csvTmpPath, csvFile = tf.Name(), tf
+						csvBuf = bufio.NewWriterSize(tf, 64<<10)
+						if _, terr := csvBuf.Write([]byte{0xEF, 0xBB, 0xBF}); terr != nil {
+							return terr
+						}
+						keepIdx = make([]int, 0, len(columns))
+						outCols := make([]string, 0, len(columns))
+						for i, col := range columns {
+							if table == "campaign_tracking_tokens" && col == "secret_enc" {
+								continue
+							}
+							keepIdx = append(keepIdx, i)
+							outCols = append(outCols, col)
+						}
+						rec = make([]string, len(keepIdx))
+						csvWriter = csv.NewWriter(csvBuf)
+						if terr := csvWriter.Write(outCols); terr != nil {
+							return terr
+						}
+					}
+					formatDumpCSVRow(rec, keepIdx, row)
+					if terr := csvWriter.Write(rec); terr != nil {
+						return terr
+					}
 					rowCount++
 				}
 				return bw.Flush()
@@ -357,18 +407,27 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 			expected[table] = rowCount
 			tableOrder = append(tableOrder, table)
 			tableFiles[table] = entryPath
-			return nil
-		})
-	}
-	if err == nil {
-		// Pass 2 (same read-tx snapshot): stream human-readable CSV exports for non-empty tables.
-		err = s.archiveRepo.StreamCampaignTables(ctx, campaign.ID, func(table string, columns []string, next store.ArchiveRowIter) error {
-			if expected[table] == 0 {
-				return nil
+			if csvWriter != nil {
+				csvWriter.Flush()
+				if cerr := firstErr(csvWriter.Error(), csvBuf.Flush()); cerr != nil {
+					return cerr
+				}
+				if cerr := csvFile.Close(); cerr != nil {
+					return cerr
+				}
+				csvFile = nil
+				if werr := writeStream("exports/"+table+".csv", func(w io.Writer) error {
+					src, oerr := os.Open(csvTmpPath)
+					if oerr != nil {
+						return oerr
+					}
+					_, copyErr := io.Copy(w, src)
+					return firstErr(copyErr, src.Close())
+				}); werr != nil {
+					return werr
+				}
 			}
-			return writeStream("exports/"+table+".csv", func(w io.Writer) error {
-				return writeDumpCSVStream(w, table, columns, next)
-			})
+			return nil
 		})
 	}
 	if err == nil {
@@ -717,26 +776,10 @@ var canonicalArchiveTableOrder = []string{
 }
 
 func (s *Service) restoreArchiveTablesV2(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
-	order := manifest.TableOrder
-	if len(order) == 0 {
-		// Fall back to canonical parent-before-child FK table order, then any extra tables alphabetically.
-		order = make([]string, 0, len(manifest.TableFiles))
-		added := make(map[string]bool, len(manifest.TableFiles))
-		for _, tbl := range canonicalArchiveTableOrder {
-			if _, ok := manifest.TableFiles[tbl]; ok {
-				order = append(order, tbl)
-				added[tbl] = true
-			}
-		}
-		var extras []string
-		for tbl := range manifest.TableFiles {
-			if !added[tbl] {
-				extras = append(extras, tbl)
-			}
-		}
-		sort.Strings(extras)
-		order = append(order, extras...)
+	if len(manifest.TableOrder) == 0 {
+		return apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
 	}
+	order := manifest.TableOrder
 	return s.archiveRepo.RestoreCampaignDataStream(ctx, id, func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error {
 		seen := make(map[string]bool, len(order))
 		for _, table := range order {
@@ -928,55 +971,22 @@ func (s *Service) ArchiveFileForDelete(ctx context.Context, id string) string {
 	return ""
 }
 
-func writeDumpCSVStream(dst io.Writer, table string, columns []string, next store.ArchiveRowIter) error {
-	// Prepend UTF-8 BOM so Excel opens CJK cells cleanly without mojibake.
-	if _, err := dst.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
-		return err
-	}
-	keepIdx := make([]int, 0, len(columns))
-	outCols := make([]string, 0, len(columns))
-	for i, col := range columns {
-		// Omit raw encrypted token ciphertext from human-readable CSV export (still preserved in tables/*.ndjson for restore).
-		if table == "campaign_tracking_tokens" && col == "secret_enc" {
+func formatDumpCSVRow(rec []string, keepIdx []int, row []store.ArchiveCell) {
+	for j, colIdx := range keepIdx {
+		rec[j] = ""
+		if colIdx >= len(row) {
 			continue
 		}
-		keepIdx = append(keepIdx, i)
-		outCols = append(outCols, col)
-	}
-	w := csv.NewWriter(dst)
-	if err := w.Write(outCols); err != nil {
-		return err
-	}
-	rec := make([]string, len(keepIdx))
-	for {
-		row, ok, err := next()
-		if err != nil {
-			return err
-		}
-		if !ok {
-			break
-		}
-		for j, colIdx := range keepIdx {
-			rec[j] = ""
-			if colIdx >= len(row) {
-				continue
-			}
-			c := row[colIdx]
-			switch c.Kind {
-			case 's':
-				rec[j] = csvutil.SanitizeSpreadsheetCell(c.S)
-			case 'i':
-				rec[j] = strconv.FormatInt(c.I, 10)
-			case 'f':
-				rec[j] = strconv.FormatFloat(c.F, 'g', -1, 64)
-			case 'b':
-				rec[j] = base64.StdEncoding.EncodeToString(c.B)
-			}
-		}
-		if err := w.Write(rec); err != nil {
-			return err
+		c := row[colIdx]
+		switch c.Kind {
+		case 's':
+			rec[j] = csvutil.SanitizeSpreadsheetCell(c.S)
+		case 'i':
+			rec[j] = strconv.FormatInt(c.I, 10)
+		case 'f':
+			rec[j] = strconv.FormatFloat(c.F, 'g', -1, 64)
+		case 'b':
+			rec[j] = base64.StdEncoding.EncodeToString(c.B)
 		}
 	}
-	w.Flush()
-	return w.Error()
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -37,8 +37,8 @@ const ScenarioAiGenerateModal = lazy(() => import('./ScenarioAiGenerateModal').t
 const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m => ({ default: m.ScenarioSandboxModal })));
 
 type ScenarioViewMode = 'split' | 'gallery';
-const VIEW_STORAGE_KEY = 'phishguard.scenarios.view';
-const PREVIEW_OPEN_STORAGE_KEY = 'phishguard.scenarios.previewOpen';
+const VIEW_STORAGE_KEY = 'pg:scenarios:view';
+const PREVIEW_OPEN_STORAGE_KEY = 'pg:scenarios:preview-open';
 const parseViewMode = (raw: string | null): ScenarioViewMode => (raw === 'gallery' ? 'gallery' : 'split');
 const serializeViewMode = (v: ScenarioViewMode) => v;
 const parsePreviewOpen = (raw: string | null) => raw !== '0';
@@ -82,10 +82,11 @@ export function ScenarioListPage() {
   const hasFilters = Boolean(search.trim() || status);
   const resetFilters = () => { commitSearch(''); setStatus(''); };
 
+  const includePreview = viewMode === 'gallery';
   const statsQuery = useQuery({ queryKey: queryKeys.scenarios.stats, queryFn: getScenarioStats });
   const catalogQuery = useQuery({
-    queryKey: queryKeys.scenarios.catalog(page, pageSize, debouncedSearch, status),
-    queryFn: () => listScenarioCatalog(page, pageSize, debouncedSearch, status),
+    queryKey: queryKeys.scenarios.catalog(page, pageSize, debouncedSearch, status, includePreview),
+    queryFn: () => listScenarioCatalog(page, pageSize, debouncedSearch, status, includePreview),
     placeholderData: prev => prev,
   });
   const blueprintsQuery = useQuery({ queryKey: queryKeys.scenarios.blueprints, queryFn: listScenarioBlueprints, enabled: blueprintOpen });
@@ -114,20 +115,27 @@ export function ScenarioListPage() {
     onError: err => toast.error(getErrorMessage(err, t('scenarios.importFailed'))),
   });
 
-  const handleExport = async (id: string, scenarioName: string) => {
+  const handleExport = useCallback(async (id: string, scenarioName: string) => {
     try {
       const data = await exportScenario(id);
       const safe = scenarioName.replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, '_') || id;
       downloadJsonFile(data, `scenario-${safe}.json`);
       toast.success(t('scenarios.exportedToast'));
     } catch (err) { toast.error(getErrorMessage(err)); }
-  };
+  }, [t]);
 
-  const handleDeleteOne = async (row: ScenarioListItem) => {
+  const handleDeleteOne = useCallback(async (row: ScenarioListItem) => {
     if (!(await confirm({ title: t('common.confirmDeleteTitle'), description: t('scenarios.deleteConfirm', { name: row.name }), danger: true }))) return;
     try { await deleteScenario(row.id); toast.success(t('common.deleted')); void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all }); }
     catch (err) { toast.error(getErrorMessage(err)); }
-  };
+  }, [confirm, qc, t]);
+
+  const handleOpenCanvas = useCallback((id: string) => { void navigate(`/scenarios/${id}`); }, [navigate]);
+  const handlePrefetchScenario = useCallback((id: string) => { prefetchRoute(`/scenarios/${id}`); }, []);
+  const { mutate: duplicateMutate } = duplicateMutation;
+  const handleDuplicate = useCallback((id: string) => { duplicateMutate(id); }, [duplicateMutate]);
+  const handleExportCard = useCallback((id: string, name: string) => { void handleExport(id, name); }, [handleExport]);
+  const handleDeleteCard = useCallback((item: ScenarioListItem) => { void handleDeleteOne(item); }, [handleDeleteOne]);
 
   const stats = statsQuery.data;
   const catalogRows = useMemo(() => catalogQuery.data?.data ?? [], [catalogQuery.data?.data]);
@@ -318,13 +326,13 @@ export function ScenarioListPage() {
                 items={catalogRows}
                 selectedIds={selectedIds}
                 onSelectionChange={setSelectedIds}
-                onOpenCanvas={id => void navigate(`/scenarios/${id}`)}
+                onOpenCanvas={handleOpenCanvas}
                 onOpenSandbox={setSandboxTarget}
-                onPrefetch={id => prefetchRoute(`/scenarios/${id}`)}
-                onDuplicate={id => duplicateMutation.mutate(id)}
+                onPrefetch={handlePrefetchScenario}
+                onDuplicate={handleDuplicate}
                 onSaveKit={setSaveKitTarget}
-                onExport={(id, name) => void handleExport(id, name)}
-                onDelete={item => void handleDeleteOne(item)}
+                onExport={handleExportCard}
+                onDelete={handleDeleteCard}
               />
             )
           ) : (

@@ -61,6 +61,7 @@ type Handler struct {
 	runRetention                      func(context.Context) dto.RetentionRunResult
 	onWebhooksChanged                 func()
 	onGeoIPChanged                    func()
+	onMCPSettingsChanged              func()
 	guard                             *guard.Guard
 	secret                            *shared.SecretService
 	geoip                             *geoip.Service
@@ -96,6 +97,11 @@ func (h *Handler) SetOnWebhooksChanged(fn func()) {
 func (h *Handler) SetOnGeoIPChanged(fn func()) {
 	if h != nil {
 		h.onGeoIPChanged = fn
+	}
+}
+func (h *Handler) SetOnMCPSettingsChanged(fn func()) {
+	if h != nil {
+		h.onMCPSettingsChanged = fn
 	}
 }
 func (h *Handler) notifyGeoIPChanged() {
@@ -150,15 +156,15 @@ type settingSpec[T any] struct {
 }
 
 func serveSetting[T any](h *Handler, w http.ResponseWriter, r *http.Request, s settingSpec[T]) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
 			raw, ok, err := h.store.GetSystemSetting(r.Context(), s.key)
 			crud.CheckInt(err, apperr.LogPhrase(s.loadKey))
 			v, err := s.load(raw, ok)
 			crud.Check(err)
 			response.WriteJSON(w, http.StatusOK, v)
-		},
-		http.MethodPut: func() {
+		case http.MethodPut:
 			v := crud.MustDecode[T](r)
 			if s.validate != nil {
 				crud.Check(s.validate(&v))
@@ -188,7 +194,9 @@ func serveSetting[T any](h *Handler, w http.ResponseWriter, r *http.Request, s s
 			}
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", s.key, detail)
 			response.WriteJSON(w, http.StatusOK, v)
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func lenientLoad[T any](raw string, ok bool) (T, error) {
@@ -233,10 +241,17 @@ type mingwSettings struct {
 	X86 string `json:"x86"`
 }
 type guardReq struct {
-	Rule, Key, IP, Note string
-	Hours               int
+	Rule  string `json:"rule"`
+	Key   string `json:"key"`
+	IP    string `json:"ip"`
+	Note  string `json:"note"`
+	Hours int    `json:"hours"`
 }
-type mailReq struct{ Email, Note, Reason string }
+type mailReq struct {
+	Email  string `json:"email"`
+	Note   string `json:"note"`
+	Reason string `json:"reason"`
+}
 
 func (h *Handler) HandleUAFilters(w http.ResponseWriter, r *http.Request) {
 	norm := func(s uaFilterSettings) uaFilterSettings {
@@ -340,6 +355,7 @@ func (h *Handler) HandleMCP(w http.ResponseWriter, r *http.Request) {
 			v.Normalize()
 			return nil
 		},
+		apply: wrapApply(h.onMCPSettingsChanged != nil, func(mcpsvc.Settings) { h.onMCPSettingsChanged() }),
 		detail: func(v mcpsvc.Settings) string {
 			return fmt.Sprintf(`{"enabled":%t,"allow_sending":%t,"groups":%d}`, v.Enabled, v.AllowSending, len(v.Groups))
 		},
@@ -442,9 +458,11 @@ func toWebhooksResponse(cfg notification.StoredNotificationWebhooks) dto.Notific
 	return dto.NotificationWebhooksResponse{Feishu: view(cfg.Feishu), WeCom: view(cfg.WeCom), DingTalk: view(cfg.DingTalk), Webhook: view(cfg.Webhook)}
 }
 func (h *Handler) HandleWebhooks(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() { response.WriteJSON(w, http.StatusOK, toWebhooksResponse(h.loadStoredWebhooks(r.Context()))) },
-		http.MethodPut: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
+			response.WriteJSON(w, http.StatusOK, toWebhooksResponse(h.loadStoredWebhooks(r.Context())))
+		case http.MethodPut:
 			req, existing := crud.MustDecode[dto.UpdateNotificationWebhooksRequest](r), h.loadStoredWebhooks(r.Context())
 			var enabled []string
 			merge := func(name string, cur notification.StoredWebhookChannel, upd dto.WebhookChannelUpdate, sec bool) notification.StoredWebhookChannel {
@@ -464,7 +482,9 @@ func (h *Handler) HandleWebhooks(w http.ResponseWriter, r *http.Request) {
 			detail, _ := json.Marshal(map[string]any{"enabled_channels": enabled})
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", notification.WebhooksSettingKey, string(detail))
 			response.WriteJSON(w, http.StatusOK, toWebhooksResponse(next))
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch string, req dto.WebhookTestRequest, supportsSecret, checkLen bool, missingKey, blockedKey msg.Key, decryptLog string, send func(context.Context, *http.Client, string, string) (bool, error)) {
@@ -518,7 +538,7 @@ func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch str
 	response.WriteJSON(w, http.StatusOK, res)
 }
 func (h *Handler) HandleWebhookTest(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){http.MethodPost: func() {
+	crud.Serve(w, r, func() {
 		req := crud.MustDecode[dto.WebhookTestRequest](r)
 		ch := strings.ToLower(strings.TrimSpace(req.Channel))
 		crud.ReqVal(ch == notification.ChannelFeishu || ch == notification.ChannelWeCom || ch == notification.ChannelDingTalk || ch == notification.ChannelWebhook, "settings.webhook_channel_invalid")
@@ -530,16 +550,16 @@ func (h *Handler) HandleWebhookTest(w http.ResponseWriter, r *http.Request) {
 					Title: i18n.T(ctx, "settings.webhook_test_title"), Body: i18n.T(ctx, "settings.webhook_test_body"),
 				})
 			})
-	}})
+	})
 }
 func (h *Handler) HandleAccessGuard(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
 			response.WriteJSON(w, http.StatusOK, map[string]any{
 				"config": h.guard.Config(), "events": h.guard.Events(), "stats": h.guard.Stats(), "manual_bans": h.guard.ManualBans(),
 			})
-		},
-		http.MethodPut: func() {
+		case http.MethodPut:
 			cfg := h.guard.Config()
 			crud.Check(crud.Decode(r, &cfg))
 			prevRaw, _ := json.Marshal(h.guard.Config())
@@ -549,30 +569,31 @@ func (h *Handler) HandleAccessGuard(w http.ResponseWriter, r *http.Request) {
 			saved := h.saveJSON(r.Context(), "access_guard", cfg, "guard save failed")
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", "access_guard", shared.AuditJSONDiff("access_guard", string(prevRaw), saved))
 			response.WriteJSON(w, http.StatusOK, cfg)
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) HandleAccessGuardUnban(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){http.MethodPost: func() {
+	crud.Serve(w, r, func() {
 		req := crud.MustDecode[guardReq](r)
 		crud.ReqVal(req.Key != "", "settings.guard.ip_required")
 		crud.ReqNF(h.guard.Unban(req.Rule, req.Key), "settings.guard.block_not_found")
 		crud.Audit(h.audit, r, "access_guard_unban", "system_setting", "access_guard", fmt.Sprintf(`{"rule":%q,"key":%q}`, req.Rule, req.Key))
 		writeOK(w)
-	}})
+	})
 }
 func (h *Handler) HandleAccessGuardBans(w http.ResponseWriter, r *http.Request) {
-	persist := func() {
+	persist := func() error {
 		data, err := json.Marshal(h.guard.ManualBans())
-		if err == nil {
-			err = h.store.SetSystemSetting(r.Context(), "guard_manual_bans", string(data))
-		}
 		if err != nil {
-			logutil.Errorf("persist manual bans: %v", err)
+			return err
 		}
+		return h.store.SetSystemSetting(r.Context(), "guard_manual_bans", string(data))
 	}
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodPost: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodPost:
 			req := crud.MustDecode[guardReq](r)
 			ip := strings.TrimSpace(req.IP)
 			if host, _, err := net.SplitHostPort(ip); err == nil && host != "" {
@@ -583,18 +604,27 @@ func (h *Handler) HandleAccessGuardBans(w http.ResponseWriter, r *http.Request) 
 			if hours <= 0 || hours > 24*30 {
 				hours = 24
 			}
+			prev := h.guard.ManualBans()
 			h.guard.AddManualBan(ip, strings.TrimSpace(req.Note), time.Duration(hours)*time.Hour)
-			persist()
+			if err := persist(); err != nil {
+				h.guard.SetManualBans(prev)
+				crud.CheckInt(err, "persist manual bans failed")
+			}
 			crud.Audit(h.audit, r, "access_guard_ban", "system_setting", "access_guard", fmt.Sprintf(`{"ip":%q,"note":%q,"hours":%d}`, ip, req.Note, hours))
 			writeOK(w)
-		},
-		http.MethodDelete: func() {
+		case http.MethodDelete:
 			ip := crud.MustDecode[guardReq](r).IP
+			prev := h.guard.ManualBans()
 			crud.ReqNF(h.guard.RemoveManualBan(strings.TrimSpace(ip)), "settings.guard.ban_not_found")
-			persist()
+			if err := persist(); err != nil {
+				h.guard.SetManualBans(prev)
+				crud.CheckInt(err, "persist manual bans failed")
+			}
 			crud.Audit(h.audit, r, "access_guard_unban", "system_setting", "access_guard", fmt.Sprintf(`{"ip":%q,"manual":true}`, ip))
 			writeOK(w)
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) LoadManualBans(raw string) {
@@ -619,19 +649,22 @@ func (h *Handler) HandleBlockedEmails(w http.ResponseWriter, r *http.Request) {
 		crud.Audit(h.audit, r, action, "system_setting", "blocked_emails", fmt.Sprintf(`{"email":%q}`, email))
 		writeState()
 	}
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: writeState,
-		http.MethodPost: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
+			writeState()
+		case http.MethodPost:
 			req := crud.MustDecode[mailReq](r)
 			addr := mustValidMailbox(req.Email)
 			h.guard.AddBlockedEmail(guard.BlockedEmail{Email: addr, Note: strings.TrimSpace(req.Note), CreatedAt: util.Now().Format(time.RFC3339)})
 			commit("blocked_email_added", addr)
-		},
-		http.MethodDelete: func() {
+		case http.MethodDelete:
 			want := strings.TrimSpace(crud.MustDecode[mailReq](r).Email)
 			crud.ReqNF(h.guard.RemoveBlockedEmail(want), "settings.blocked_email_not_found")
 			commit("blocked_email_removed", want)
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) LoadBlockedEmails(raw string) {
@@ -654,20 +687,19 @@ func (h *Handler) HandleBounces(w http.ResponseWriter, r *http.Request) {
 		response.WriteAppError(w, r, apperr.NewServiceUnavailable("bounce suppression store unavailable"))
 		return
 	}
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
 			page, pageSize := shared.PageParams(r)
 			items, total, err := h.store.ListEmailBounces(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
 			crud.WriteListResponse(w, r, items, total, page, pageSize, err, "settings.bounces_query_failed")
-		},
-		http.MethodPost: func() {
+		case http.MethodPost:
 			req := crud.MustDecode[mailReq](r)
 			created, err := h.store.RecordEmailBounce(r.Context(), store.EmailBounce{Email: mustValidMailbox(req.Email), Reason: cmp.Or(strings.TrimSpace(req.Reason), "manual suppression")})
 			crud.CheckInt(err, "record bounce failed")
 			crud.Audit(h.audit, r, "email_bounce_added", "email_bounce", created.Email, fmt.Sprintf(`{"reason":%q}`, created.Reason))
 			response.WriteJSON(w, http.StatusCreated, created)
-		},
-		http.MethodDelete: func() {
+		case http.MethodDelete:
 			addr := strings.TrimSpace(r.URL.Query().Get("email"))
 			crud.ReqVal(addr != "", "settings.blocked_email_invalid")
 			if err := h.store.DeleteEmailBounce(r.Context(), addr); err != nil {
@@ -676,7 +708,9 @@ func (h *Handler) HandleBounces(w http.ResponseWriter, r *http.Request) {
 			}
 			crud.Audit(h.audit, r, "email_bounce_removed", "email_bounce", strings.ToLower(addr), "{}")
 			writeOK(w)
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 
@@ -700,9 +734,11 @@ func (h *Handler) HandleTrustedProxies(w http.ResponseWriter, r *http.Request) {
 			Origin: shared.TrustedProxiesOrigin(), Stored: shared.TrustedProxiesStored(),
 		})
 	}
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: writeState,
-		http.MethodPut: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
+			writeState()
+		case http.MethodPut:
 			spec := strings.Join(strings.Fields(strings.ReplaceAll(crud.MustDecode[trustedProxiesSettings](r).Spec, ",", " ")), ",")
 			if spec == "" {
 				crud.CheckInt(h.store.DeleteSystemSetting(r.Context(), "trusted_proxies"), "proxies clear failed")
@@ -723,13 +759,17 @@ func (h *Handler) HandleTrustedProxies(w http.ResponseWriter, r *http.Request) {
 			crud.CheckInt(shared.SetTrustedProxiesFromSettings(spec), "proxies apply failed")
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", "trusted_proxies", saved)
 			writeState()
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) HandleVhostPorts(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() { response.WriteJSON(w, http.StatusOK, h.currentVhostPorts(r.Context())) },
-		http.MethodPut: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
+			response.WriteJSON(w, http.StatusOK, h.currentVhostPorts(r.Context()))
+		case http.MethodPut:
 			req, v := crud.MustDecode[dto.VhostPortsConfig](r), validator.NewCtx(r.Context())
 			v.Range("http_port", req.HTTPPort, 1, 65535)
 			v.Range("tls_port", req.TLSPort, 1, 65535)
@@ -790,7 +830,9 @@ func (h *Handler) HandleVhostPorts(w http.ResponseWriter, r *http.Request) {
 			}
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", VhostPortsSettingKey, shared.AuditJSONDiff(VhostPortsSettingKey, prevRaw, string(data)))
 			response.WriteJSON(w, http.StatusOK, req)
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) currentVhostPorts(ctx context.Context) dto.VhostPortsConfig {
@@ -828,34 +870,36 @@ func checkGeoIPErr(err error, phrase string) {
 	}
 }
 func (h *Handler) HandleGeoIP(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
 			svc := h.geoip
 			if svc == nil {
 				svc = &geoip.Service{}
 			}
 			response.WriteJSON(w, http.StatusOK, svc.Status())
-		},
-		http.MethodDelete: func() {
+		case http.MethodDelete:
 			h.requireGeoIP()
 			target := strings.TrimSpace(r.URL.Query().Get("target"))
 			checkGeoIPErr(h.geoip.Remove(target), "geoip remove failed")
 			h.notifyGeoIPChanged()
 			crud.Audit(h.audit, r, "geoip_removed", "system_setting", "geoip", fmt.Sprintf(`{"target":%q}`, target))
 			response.WriteJSON(w, http.StatusOK, h.geoip.Status())
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) HandleGeoIPZones(w http.ResponseWriter, r *http.Request) {
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodGet: func() {
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodGet:
 			zones := []geoip.IntranetZone{}
 			if h.geoip != nil {
 				zones = h.geoip.IntranetZones()
 			}
 			response.WriteJSON(w, http.StatusOK, map[string]any{"zones": zones})
-		},
-		http.MethodPut: func() {
+		case http.MethodPut:
 			h.requireGeoIP()
 			req := crud.MustDecode[struct {
 				Zones []geoip.IntranetZone `json:"zones"`
@@ -871,7 +915,9 @@ func (h *Handler) HandleGeoIPZones(w http.ResponseWriter, r *http.Request) {
 			h.notifyGeoIPChanged()
 			crud.Audit(h.audit, r, "geoip_zones_updated", "system_setting", GeoIPIntranetZonesSettingKey, fmt.Sprintf(`{"count":%d}`, len(norm)))
 			response.WriteJSON(w, http.StatusOK, map[string]any{"zones": norm, "status": h.geoip.Status()})
-		},
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 func (h *Handler) HandleGeoIPDownload(w http.ResponseWriter, r *http.Request) {

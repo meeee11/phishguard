@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
 	domainflow "fishtool/internal/domain/flow"
-	domainsite "fishtool/internal/domain/site"
 	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
@@ -22,19 +20,17 @@ import (
 )
 
 func (h *Handler) runningSitesForScenario(ctx context.Context, sid string) ([]string, error) {
-	sites, _, err := h.store.ListSiteServices(ctx, "", 0, 0)
+	bound, err := h.store.ListSitesUsingScenario(ctx, sid)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
-	for _, site := range sites {
+	for _, site := range bound {
 		serving := site.Status == "running"
 		if h.siteRuntime != nil {
 			serving = h.siteRuntime(site.ID)
 		}
-		if serving && (site.ScenarioID == sid || slices.ContainsFunc(site.Config.Mounts, func(m domainsite.RouteMount) bool {
-			return m.Kind == domainsite.MountKindScenario && m.ScenarioID == sid
-		})) {
+		if serving {
 			names = append(names, site.Name)
 		}
 	}
@@ -153,7 +149,7 @@ func (h *Handler) buildPublishStatus(ctx context.Context, sc store.Scenario) (dt
 	if err != nil {
 		return dto.ScenarioPublishStatusResponse{}, err
 	}
-	return dto.ScenarioPublishStatusResponse{ScenarioID: sc.ID, PublishMode: string(domainflow.PublishModeSnapshot), PublishedVersion: sc.Config.PublishedVersion, PublishedAt: sc.Config.PublishedAt, DraftDirty: sc.Config.DraftDirty, BoundRunningSites: running, EditableWhileRunning: len(running) == 0 || h.canEditWhileRunning(ctx, sc.ID)}, nil
+	return dto.ScenarioPublishStatusResponse{ScenarioID: sc.ID, PublishedVersion: sc.Config.PublishedVersion, PublishedAt: sc.Config.PublishedAt, DraftDirty: sc.Config.DraftDirty, BoundRunningSites: running, EditableWhileRunning: len(running) == 0 || h.canEditWhileRunning(ctx, sc.ID)}, nil
 }
 
 func (h *Handler) GetPublishStatus(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +187,6 @@ func (h *Handler) PublishScenario(w http.ResponseWriter, r *http.Request) {
 		}
 		nextVer = loadedSc.Config.PublishedVersion + 1
 		nowStr := time.Now().UTC().Format(time.RFC3339)
-		loadedSc.Config.PublishMode = domainflow.PublishModeSnapshot
 		loadedSc.Config.PublishedVersion = nextVer
 		loadedSc.Config.PublishedAt = nowStr
 		loadedSc.Config.DraftDirty = false

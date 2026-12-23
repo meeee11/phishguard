@@ -26,17 +26,19 @@ import (
 )
 
 type Handler struct {
-	store         store.Store
-	secret        shared.SecretCipher
-	audit         shared.AuditFn
-	onTestSuccess func(accountID string)
+	store            store.Store
+	secret           shared.SecretCipher
+	audit            shared.AuditFn
+	onTestSuccess    func(accountID string)
+	onAccountMutated func(accountID string)
 }
 
 func New(st store.Store, sec shared.SecretCipher, a shared.AuditFn) *Handler {
 	return &Handler{store: st, secret: sec, audit: a}
 }
 
-func (h *Handler) SetBreakerClear(fn func(id string)) { h.onTestSuccess = fn }
+func (h *Handler) SetBreakerClear(fn func(id string))    { h.onTestSuccess = fn }
+func (h *Handler) SetOnAccountMutated(fn func(id string)) { h.onAccountMutated = fn }
 
 var poolErrRules = []crud.ErrRule{
 	{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "smtp.pool_not_found"},
@@ -177,6 +179,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		updated, err := h.store.UpdateSMTPAccount(r.Context(), existing)
 		updated = crud.Lookup("smtp.not_found", "smtp.update_failed", updated, err)
+		if h.onAccountMutated != nil {
+			h.onAccountMutated(updated.ID)
+		}
 		crud.Audit(h.audit, r, "smtp_account_updated", "smtp_account", updated.ID, shared.AuditChangeDiff(updated.Name, smtpAuditSnap(before), smtpAuditSnap(updated)))
 		response.WriteJSON(w, http.StatusOK, h.accountResponse(updated))
 	})
@@ -185,6 +190,11 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) deleteOne(ctx context.Context, id string) error {
 	err := h.store.DeleteSMTPAccount(ctx, id)
 	switch {
+	case err == nil:
+		if h.onAccountMutated != nil {
+			h.onAccountMutated(id)
+		}
+		return nil
 	case errors.Is(err, store.ErrNotFound):
 		return apperr.NewNotFoundKey(msg.M("smtp.not_found", nil))
 	case errors.Is(err, store.ErrSMTPAccountInUse):
@@ -226,21 +236,25 @@ func (h *Handler) HandleAccountsStats(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DefaultFlag(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	run := func(action string, fn func(context.Context, string) error) func() {
-		return func() {
-			if err := fn(r.Context(), id); err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					crud.Fail(apperr.NewNotFoundKey(msg.M("smtp.not_found", nil)))
-				}
-				crud.CheckInt(err, action+" failed")
+	run := func(action string, fn func(context.Context, string) error) {
+		if err := fn(r.Context(), id); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				crud.Fail(apperr.NewNotFoundKey(msg.M("smtp.not_found", nil)))
 			}
-			crud.Audit(h.audit, r, action, "smtp_account", id, "{}")
-			w.WriteHeader(http.StatusNoContent)
+			crud.CheckInt(err, action+" failed")
 		}
+		crud.Audit(h.audit, r, action, "smtp_account", id, "{}")
+		w.WriteHeader(http.StatusNoContent)
 	}
-	crud.ServeMethod(w, r, map[string]func(){
-		http.MethodPost:   run("smtp_default_set", h.store.SetSMTPDefault),
-		http.MethodDelete: run("smtp_default_cleared", h.store.ClearSMTPDefault),
+	crud.Serve(w, r, func() {
+		switch r.Method {
+		case http.MethodPost:
+			run("smtp_default_set", h.store.SetSMTPDefault)
+		case http.MethodDelete:
+			run("smtp_default_cleared", h.store.ClearSMTPDefault)
+		default:
+			response.WriteMethodNotAllowed(w, r)
+		}
 	})
 }
 

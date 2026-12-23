@@ -461,7 +461,7 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 	}
 	profile.PrimaryAddress = addr
 
-	const ptCTE = `WITH pt AS (SELECT t.id, t.campaign_id, t.first_sent_at, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at = 0)`
+	const ptCTE = `WITH pt AS (SELECT t.id, t.campaign_id, t.first_sent_at, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at IS NULL)`
 	const q = ptCTE + ` SELECT pt.campaign_id, pt.campaign_name, pt.campaign_status, MIN(pt.first_sent_at),
 		COALESCE(SUM(CASE WHEN e.event_type = 'email_opened' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned') THEN 1 ELSE 0 END), 0),
@@ -490,7 +490,7 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 	}
 	if profile.ExcludedCampaigns, err = queryCount(ctx, s.cached(),
 		`SELECT COUNT(DISTINCT c.id) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id
-		WHERE t.person_id = ? AND (c.status = 'draft' OR c.archived_at > 0 OR (t.status != 'active' AND NOT EXISTS (
+		WHERE t.person_id = ? AND (c.status = 'draft' OR c.archived_at IS NOT NULL OR (t.status != 'active' AND NOT EXISTS (
 			SELECT 1 FROM campaign_targets t2 WHERE t2.person_id = ? AND t2.campaign_id = c.id AND t2.status = 'active'
 		)))`,
 		personID, personID); err != nil {
@@ -835,7 +835,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				continue
 			}
 
-			personID, created, err := upsertPersonRow(ctx, exec, row, addresses, now, false)
+			personID, created, err := upsertPersonRow(ctx, exec, row, addresses, knownAddrOwner, now, false)
 			if err != nil {
 				return fmt.Errorf("导入第 %d 行（%s）失败: %w", i+1, strings.Join(rowMailboxes(addresses), ", "), err)
 			}
@@ -945,19 +945,31 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 	return result, nil
 }
 
-func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, now doctime.Instant, backLinkTargets bool) (string, bool, error) {
+func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, knownAddrOwner map[string]string, now doctime.Instant, backLinkTargets bool) (string, bool, error) {
 	var personID string
-	for _, a := range addresses {
-		owner, err := queryScalar[string](ctx, exec,
-			`SELECT person_id FROM person_addresses WHERE lower(trim(address)) = ?`, normalizeAddressKey(a.Address))
-		switch {
-		case err == nil:
+	addrOwners := make([]string, len(addresses))
+	for i, a := range addresses {
+		key := normalizeAddressKey(a.Address)
+		var owner string
+		var found bool
+		if knownAddrOwner != nil {
+			owner, found = knownAddrOwner[key]
+		} else {
+			var err error
+			owner, err = queryScalar[string](ctx, exec,
+				`SELECT person_id FROM person_addresses WHERE lower(trim(address)) = ?`, key)
+			if err == nil {
+				found = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return "", false, fmt.Errorf("lookup imported address: %w", err)
+			}
+		}
+		if found {
 			if personID != "" && personID != owner {
 				return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
 			}
 			personID = owner
-		case !errors.Is(err, sql.ErrNoRows):
-			return "", false, fmt.Errorf("lookup imported address: %w", err)
+			addrOwners[i] = owner
 		}
 	}
 	if personID != "" {
@@ -967,21 +979,14 @@ func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow,
 			name, name, notes, notes, status, status, now, personID); err != nil {
 			return "", false, fmt.Errorf("update imported person: %w", err)
 		}
-		for _, a := range addresses {
-			owner, err := queryScalar[string](ctx, exec,
-				`SELECT person_id FROM person_addresses WHERE lower(trim(address)) = ?`, normalizeAddressKey(a.Address))
-			switch {
-			case err == nil && owner == personID:
+		for i, a := range addresses {
+			if addrOwners[i] == personID {
 				if a.IsPrimary {
 					if err := promoteExistingAddress(ctx, exec, personID, a.Address, now); err != nil {
 						return "", false, err
 					}
 				}
 				continue
-			case err == nil:
-				return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
-			case !errors.Is(err, sql.ErrNoRows):
-				return "", false, fmt.Errorf("check imported address: %w", err)
 			}
 			if a.IsPrimary {
 				if _, err := exec.ExecContext(ctx, `UPDATE person_addresses SET is_primary = 0, updated_at = ? WHERE person_id = ? AND is_primary = 1`, now, personID); err != nil {

@@ -307,7 +307,7 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		doc := crud.MustDecode[dto.DrillKitExportDocument](r)
-		if doc.FormatVersion != "" && doc.FormatVersion != "1.0" {
+		if doc.FormatVersion != "1.0" {
 			crud.Fail(apperr.NewValidationKey(msg.M("kit.unsupported_version", msg.Params{"version": doc.FormatVersion})))
 		}
 		h.mustSaveNewKit(w, r, domainkit.DrillKit{

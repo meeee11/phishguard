@@ -1,3 +1,5 @@
+export { stripHtmlCodeFence } from '@/lib/htmlUtils';
+
 export type PageQualitySeverity = 'error' | 'warning' | 'info';
 
 export type PageQualityIssueCode =
@@ -49,26 +51,6 @@ const VALID_FIXED_VARS = new Set([
   '.content', '.Content',
 ]);
 const DYNAMIC_VAR_RE = /^\.(?:flow|var)\.[A-Za-z0-9_]+$/;
-
-export function stripHtmlCodeFence(raw: string): string {
-  let s = raw.trim();
-  if (!s) return '';
-  const wrapped = /^```(?:html|htm|xml)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(s);
-  if (wrapped?.[1]) {
-    s = wrapped[1].trim();
-  } else {
-    const inner = /```(?:html|htm|xml)?\s*\r?\n([\s\S]*?)\r?\n```/i.exec(s);
-    if (inner?.[1] && inner[1].includes('<')) s = inner[1].trim();
-  }
-  const lower = s.toLowerCase();
-  let start = lower.indexOf('<!doctype html');
-  if (start < 0) start = lower.indexOf('<html');
-  if (start >= 0) {
-    const end = lower.lastIndexOf('</html>');
-    return (end > start ? s.slice(start, end + 7) : s.slice(start)).trim();
-  }
-  return s;
-}
 
 export function applyQuickFixViewport(html: string): string {
   if (!html || /<meta\b[^>]*\bname\s*=\s*(?:"viewport"|'viewport'|viewport\b)/i.test(html)) return html;

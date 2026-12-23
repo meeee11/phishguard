@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Background, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesState, type Connection } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import './scenario-flow.css';
 import { CheckCircle2, Download, Eye, Layers, LayoutGrid, MoreHorizontal, Play, Plus, Rocket, Settings2, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -174,12 +175,12 @@ export function ScenarioEditorPage() {
               badge={
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone={statusTone(sc.status)} dot>{labelOf(t, STATUS_KEY, sc.status)}</Badge>
-                  {isSnapshotMode ? (
+                  {(sc.config?.published_version ?? 0) > 0 && (
                     <>
                       <Badge tone="info">{t('scenarios.publish.publishedBadge', { version: sc.config?.published_version ?? 1 })}</Badge>
                       {sc.config?.draft_dirty && <Badge tone="warning">{t('scenarios.publish.dirtyBadge')}</Badge>}
                     </>
-                  ) : hasBoundRunningSites ? <Badge tone="neutral">{t('scenarios.publish.liveBadge')}</Badge> : null}
+                  )}
                 </div>
               }
               actions={

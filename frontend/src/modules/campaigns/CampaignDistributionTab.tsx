@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
 import { Copy, Download, Link2, QrCode } from 'lucide-react';
 import {
   campaignDownloads, downloadTargetAttachment, exportTargetAttachmentsZip,
@@ -93,10 +94,50 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
     if (all) generateAll.mutate(); else generateSelected.mutate(tbl.selectedIds);
   };
 
-  const confirmRevoke = (targets: string[], description: string) =>
+  const confirmRevoke = useCallback((targets: string[], description: string) => {
     void confirm({ title: t('campaign.detail.dist.revokeConfirmTitle'), description, confirmLabel: t('campaign.detail.dist.revoke'), danger: true }).then(ok => { if (ok) revokeMutation.mutate(targets); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirm, t]);
 
   const attachEnabled = Boolean(attachStatusQuery.data?.enabled);
+
+  const linkColumns = useMemo<ColumnDef<NonNullable<typeof linksQuery.data>['data'][number], unknown>[]>(() => [
+    { accessorKey: 'email', header: t('campaign.detail.dist.col.target'), cell: ({ row: { original: r } }) => <TargetCell email={r.email} sub={t('campaign.detail.dist.linkStats', { active: r.active_links, revoked: r.revoked_links })} /> },
+    {
+      accessorKey: 'url', header: t('campaign.detail.dist.col.latestUrl'),
+      cell: ({ row: { original: r } }) =>
+        r.url ? (
+          <div className="flex items-center gap-1.5">
+            <code className="max-w-md truncate rounded bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-ink">{r.url}</code>
+            <CopyIconButton value={r.url} />
+            <Button size="iconSm" variant="ghost" title={t('campaign.detail.dist.qrCode')} aria-label={t('campaign.detail.dist.qrCode')} onClick={() => setQrTarget({ email: r.email, url: r.url! })}><QrCode className="h-3.5 w-3.5" /></Button>
+          </div>
+        ) : <span className="text-xs text-ink-muted">—</span>,
+    },
+    {
+      id: 'actions', header: t('common.actions'), enableSorting: false,
+      cell: ({ row: { original: r } }) => (
+        <div className="flex items-center justify-end gap-1">
+          {!r.url && (
+            <Button size="xs" variant="soft" loading={generateSelected.isPending && generateSelected.variables?.includes(r.target_id)} onClick={() => generateSelected.mutate([r.target_id])}>
+              <Link2 className="h-3 w-3" />{t('campaign.detail.dist.generateOne')}
+            </Button>
+          )}
+          {attachEnabled && (
+            <Button size="xs" variant="secondary" onClick={() => void runBlobDownload(() => downloadTargetAttachment(campaignId, r.target_id), { loadingMsg: t('campaign.detail.dist.buildingExe'), successMsg: t('campaign.detail.dist.downloadOk') })}>
+              <Download className="h-3 w-3" />EXE
+            </Button>
+          )}
+          {r.active_links > 0 && (
+            <Button size="xs" variant="ghost" className="text-danger-ink hover:bg-danger-soft" onClick={() => confirmRevoke([r.target_id], t('campaign.detail.dist.revokeOneConfirmDesc', { email: r.email }))}>
+              {t('campaign.detail.dist.revoke')}
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [t, campaignId, attachEnabled, confirmRevoke, generateSelected.isPending, generateSelected.variables]);
 
   return (
     <div className="space-y-6">
@@ -146,42 +187,7 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
           data={linksQuery.data?.data ?? []} rowKey={r => r.target_id}
           loading={linksQuery.isLoading} error={linksQuery.error} onRetry={() => void linksQuery.refetch()}
           emptyState={<EmptyState title={t('campaign.detail.dist.emptyLinks')} className="py-10" />}
-          columns={[
-            { accessorKey: 'email', header: t('campaign.detail.dist.col.target'), cell: ({ row: { original: r } }) => <TargetCell email={r.email} sub={t('campaign.detail.dist.linkStats', { active: r.active_links, revoked: r.revoked_links })} /> },
-            {
-              accessorKey: 'url', header: t('campaign.detail.dist.col.latestUrl'),
-              cell: ({ row: { original: r } }) =>
-                r.url ? (
-                  <div className="flex items-center gap-1.5">
-                    <code className="max-w-md truncate rounded bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-ink">{r.url}</code>
-                    <CopyIconButton value={r.url} />
-                    <Button size="iconSm" variant="ghost" title={t('campaign.detail.dist.qrCode')} aria-label={t('campaign.detail.dist.qrCode')} onClick={() => setQrTarget({ email: r.email, url: r.url! })}><QrCode className="h-3.5 w-3.5" /></Button>
-                  </div>
-                ) : <span className="text-xs text-ink-muted">—</span>,
-            },
-            {
-              id: 'actions', header: t('common.actions'), enableSorting: false,
-              cell: ({ row: { original: r } }) => (
-                <div className="flex items-center justify-end gap-1">
-                  {!r.url && (
-                    <Button size="xs" variant="soft" loading={generateSelected.isPending && generateSelected.variables?.includes(r.target_id)} onClick={() => generateSelected.mutate([r.target_id])}>
-                      <Link2 className="h-3 w-3" />{t('campaign.detail.dist.generateOne')}
-                    </Button>
-                  )}
-                  {attachEnabled && (
-                    <Button size="xs" variant="secondary" onClick={() => void runBlobDownload(() => downloadTargetAttachment(campaignId, r.target_id), { loadingMsg: t('campaign.detail.dist.buildingExe'), successMsg: t('campaign.detail.dist.downloadOk') })}>
-                      <Download className="h-3 w-3" />EXE
-                    </Button>
-                  )}
-                  {r.active_links > 0 && (
-                    <Button size="xs" variant="ghost" className="text-danger-ink hover:bg-danger-soft" onClick={() => confirmRevoke([r.target_id], t('campaign.detail.dist.revokeOneConfirmDesc', { email: r.email }))}>
-                      {t('campaign.detail.dist.revoke')}
-                    </Button>
-                  )}
-                </div>
-              ),
-            },
-          ]}
+          columns={linkColumns}
         />
       </DataSurface>
 

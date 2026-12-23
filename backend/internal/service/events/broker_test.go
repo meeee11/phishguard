@@ -24,7 +24,7 @@ func TestBrokerPubSubReplayAndSSEFrame(t *testing.T) {
 	b.Publish(Event{Topic: CampaignTopic("c1"), Type: TypeCampaignProgress, CampaignID: "c1"})
 	b.Publish(Event{Topic: CampaignTopic("other"), Type: TypeCampaignProgress, CampaignID: "other"})
 
-	var firstSeq uint64
+	var firstID string
 	for i, wantType := range []string{TypeSiteVisit, TypeCampaignProgress} {
 		select {
 		case ev := <-ch:
@@ -32,7 +32,7 @@ func TestBrokerPubSubReplayAndSSEFrame(t *testing.T) {
 				t.Fatalf("event %d mismatch: %+v", i, ev)
 			}
 			if i == 0 {
-				firstSeq = ev.Seq
+				firstID = ev.Epoch + ":" + strconv.FormatUint(ev.Seq, 10)
 				frame := string(ev.SSEFrame())
 				if !strings.HasPrefix(frame, "id: ") || !strings.Contains(frame, `"type":"site.visit"`) || !strings.HasSuffix(frame, "\n\n") {
 					t.Fatalf("unexpected SSEFrame: %q", frame)
@@ -47,7 +47,7 @@ func TestBrokerPubSubReplayAndSSEFrame(t *testing.T) {
 	}
 
 	// Replay ring delivers events with Seq > firstSeq for subscribed topics only.
-	repCh, repUnsub := b.SubscribeAfterID([]string{CampaignTopic("c1")}, strconv.FormatUint(firstSeq, 10))
+	repCh, repUnsub := b.SubscribeAfterID([]string{CampaignTopic("c1")}, firstID)
 	defer repUnsub()
 	select {
 	case ev := <-repCh:

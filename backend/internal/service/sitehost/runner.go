@@ -66,9 +66,10 @@ type RunnerStore interface {
 	CreateTrackingToken(ctx context.Context, t store.TrackingToken) (store.TrackingToken, error)
 	GetTrackingTokenByHash(ctx context.Context, hash string) (store.TrackingToken, error)
 	MarkTokenSeen(ctx context.Context, id string) (first bool, err error)
+	TouchTokenSeen(ctx context.Context, id string) error
 	GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error)
 	CreateCanaryToken(ctx context.Context, t store.CanaryToken) (store.CanaryToken, error)
-	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
+	MarkCanaryTokenSeen(ctx context.Context, id string) error
 	RecordCanaryEvent(ctx context.Context, e store.CanaryEvent) (store.CanaryEvent, error)
 	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (store.CanaryTarget, error)
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
@@ -115,15 +116,21 @@ type Runner struct {
 	ingress                                   *guard.Guard
 	drops                                     *dropevent.Recorder
 	tokenCache                                *tokenCache
-	campaignSites                             cowMap[string, campaignSiteEntry]
+	campaignSites                             rwCache[string, campaignSiteEntry]
 	redirectPageTokens                        redirectPageTokenCache
+	targetInfo                                shardedTTL[[2]string, targetInfoEntry]
+	assetMeta                                 rwCache[[2]string, assetMetaEntry]
+	sfToken                                   util.Singleflight[[32]byte, tokenLookupResult]
+	sfCampaignSite                            util.Singleflight[string, campaignSiteEntry]
+	sfSiteMeta                                util.Singleflight[string, siteMetaEntry]
+	sfAssetBlob                               util.Singleflight[assetBlobKey, *compressedBody]
 	previewTokens                             map[string]previewAccess
 	proxyCache                                map[string]*httputil.ReverseProxy
 	proxyTransport                            *http.Transport
-	siteMeta                                  cowMap[string, siteMetaEntry]
+	siteMeta                                  rwCache[string, siteMetaEntry]
 	assetCache                                assetBlobCache
-	renderCache                               cowMap[renderedRespKey, *renderedRespEntry]
-	behaviorsCache                            cowMap[[2]string, resolvedBehaviorsEntry]
+	renderCache                               rwCache[renderedRespKey, *renderedRespEntry]
+	behaviorsCache                            rwCache[[2]string, resolvedBehaviorsEntry]
 	vhostRegistry                             map[string]vhostEntry
 	vhostSnap                                 atomic.Pointer[map[string]vhostEntry]
 	vhostSites                                map[string][]string
@@ -378,6 +385,7 @@ func (sr *Runner) ReloadSiteConfig(id string) error {
 	unlock := sr.lockSiteOp(id)
 	defer unlock()
 	sr.siteMeta.delete(id)
+	sr.InvalidateSiteAssets(id)
 	sr.renderCache.clear()
 	sr.liveMu.RLock()
 	live := sr.liveHandlers[id]
@@ -474,6 +482,7 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 func (sr *Runner) finalizeStop(id string) error {
 	sr.writerPtr.Load().flush()
 	sr.siteMeta.delete(id)
+	sr.InvalidateSiteAssets(id)
 	sr.clearCallbackRate(id)
 	sr.markStopped(id)
 	sr.previewMu.Lock()
@@ -622,6 +631,13 @@ func (sr *Runner) InvalidateCanaryTokens(campaignID string) int {
 	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
 		return !ent.notFound && ent.tok.IsCanary && ent.tok.CampaignID == campaignID
 	})
+}
+
+func (sr *Runner) InvalidateSiteAssets(siteID string) {
+	if sr == nil || siteID == "" {
+		return
+	}
+	sr.assetMeta.deleteFunc(func(k [2]string, _ assetMetaEntry) bool { return k[0] == siteID })
 }
 
 func (sr *Runner) InvalidateCampaignSite(campaignID string) {
@@ -1003,15 +1019,7 @@ func portCertKey(siteID string) (string, error) {
 }
 
 func hostCoveredByCert(leaf *x509.Certificate, hostname string) bool {
-	if leaf.VerifyHostname(hostname) == nil {
-		return true
-	}
-	hLower := strings.ToLower(hostname)
-	return strings.EqualFold(leaf.Subject.CommonName, hostname) || slices.ContainsFunc(leaf.DNSNames, func(name string) bool {
-		nLower := strings.ToLower(name)
-		return nLower == hLower ||
-			(strings.HasPrefix(nLower, "*.") && strings.HasSuffix(hLower, nLower[1:]) && strings.Count(hLower, ".") == strings.Count(nLower, "."))
-	})
+	return leaf != nil && leaf.VerifyHostname(hostname) == nil
 }
 
 func loadUploadedCert(certDir, key string) (*tls.Certificate, error) {

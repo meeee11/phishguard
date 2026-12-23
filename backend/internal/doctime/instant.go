@@ -65,11 +65,7 @@ func (i Instant) Date() string {
 	return i.In(Location()).Format(DateLayout)
 }
 
-func (i *Instant) setMillis(ms int64, allowZero bool) error {
-	if allowZero && ms == 0 {
-		*i = Instant{}
-		return nil
-	}
+func (i *Instant) setMillis(ms int64) error {
 	v, ok := FromMillis(ms)
 	if !ok {
 		return fmt.Errorf("doctime: instant %d out of range", ms)
@@ -78,12 +74,12 @@ func (i *Instant) setMillis(ms int64, allowZero bool) error {
 	return nil
 }
 
-func (i *Instant) parseMillis(s string, allowZero bool) error {
+func (i *Instant) parseMillis(s string) error {
 	ms, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
 		return fmt.Errorf("doctime: parse instant %q: %w", s, err)
 	}
-	return i.setMillis(ms, allowZero)
+	return i.setMillis(ms)
 }
 
 func (i Instant) MarshalJSON() ([]byte, error) {
@@ -102,7 +98,7 @@ func (i *Instant) UnmarshalJSON(data []byte) error {
 		*i = Instant{}
 		return nil
 	}
-	return i.parseMillis(string(data), true)
+	return i.parseMillis(string(data))
 }
 
 func (i *Instant) Scan(src any) error {
@@ -114,7 +110,7 @@ func (i *Instant) Scan(src any) error {
 		*i = Instant{}
 		return nil
 	case int64:
-		return i.setMillis(v, true)
+		return i.setMillis(v)
 	default:
 		return fmt.Errorf("doctime: cannot scan %T into Instant", src)
 	}
@@ -143,11 +139,4 @@ func (i Instant) String() string {
 		return "unset"
 	}
 	return i.UTC().Format("2006-01-02T15:04:05.000Z")
-}
-
-func (i Instant) Text() string {
-	if !i.Valid() {
-		return ""
-	}
-	return i.Format(time.RFC3339)
 }

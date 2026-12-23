@@ -12,6 +12,7 @@ import (
 	domaincampaign "fishtool/internal/domain/campaign"
 	domaindashboard "fishtool/internal/domain/dashboard"
 	domainflow "fishtool/internal/domain/flow"
+	domainkit "fishtool/internal/domain/kit"
 	domainsite "fishtool/internal/domain/site"
 	domainsmtp "fishtool/internal/domain/smtp"
 	domaintracking "fishtool/internal/domain/tracking"
@@ -22,6 +23,8 @@ import (
 	eventssvc "fishtool/internal/service/events"
 	flowsvc "fishtool/internal/service/flow"
 	"fishtool/internal/store"
+	"fishtool/internal/updater"
+	"fishtool/internal/version"
 )
 
 type entry struct {
@@ -78,14 +81,15 @@ var (
 		te("SCENARIO_TRIGGER_TYPES", "ScenarioTriggerType", domainflow.TriggerFormSubmit, domainflow.TriggerButtonClick, domainflow.TriggerAutoTimer, domainflow.TriggerPageLoad),
 		te("SCENARIO_ACTION_TYPES", "ScenarioActionType", domainflow.ActionNavigate, domainflow.ActionRedirect, domainflow.ActionLanding, domainflow.ActionFeedback, domainflow.ActionWebhook, domainflow.ActionEndFlow, domainflow.ActionPipeline),
 		te("SCENARIO_REENTRY_POLICIES", "ScenarioReentryPolicy", domainflow.ReentryReuseSession, domainflow.ReentryNewSessionOnComplete, domainflow.ReentryAlwaysFresh),
-		te("SCENARIO_PUBLISH_MODES", "ScenarioPublishMode", domainflow.PublishModeSnapshot),
 		te("SCENARIO_SUBMIT_POLICIES", "ScenarioSubmitPolicy", domainflow.SubmitOnce, domainflow.SubmitAllowRetry, domainflow.SubmitUnlimited),
 		te("SCENARIO_FEEDBACK_MODES", "ScenarioFeedbackMode", domainflow.FeedbackAlert, domainflow.FeedbackInline, domainflow.FeedbackToast),
 		te("SCENARIO_ACCESS_POLICIES", "ScenarioAccessPolicy", domainflow.AccessVisitedOrCurrent, domainflow.AccessCurrentOnly, domainflow.AccessOpen),
 		te("BEACON_LISTENER_STATUSES", "BeaconListenerStatus", domainbeacon.ListenerRunning, domainbeacon.ListenerStopped),
+		te("DRILL_KIT_KINDS", "DrillKitKind", domainkit.KindBundle, domainkit.KindEmail, domainkit.KindScenario),
+		te("DRILL_KIT_SOURCES", "DrillKitSource", domainkit.SourceBuiltin, domainkit.SourceCustom),
 		se("MCP_GROUPS", "MCPGroup", mcp.KnownGroups()...),
 		se("SSE_TOPICS", "SSETopic", eventssvc.TopicDashboard, eventssvc.TopicNotifications, eventssvc.TopicBeacon, eventssvc.TopicExeTools, eventssvc.TopicAudit, eventssvc.TopicSecurity),
-		se("SSE_EVENT_TYPES", "SSEEventType", eventssvc.TypeCampaignStatus, eventssvc.TypeCampaignActivity, eventssvc.TypeCampaignProgress, eventssvc.TypeSiteVisit, eventssvc.TypeSiteStatus, eventssvc.TypeNotificationNew, eventssvc.TypeBeaconListener, eventssvc.TypeBeaconCheckin, eventssvc.TypeBeaconPayload, eventssvc.TypeExeToolsBuild, eventssvc.TypeAuditNew, eventssvc.TypeDropNew, eventssvc.TypeSecurityGuard),
+		se("SSE_EVENT_TYPES", "SSEEventType", eventssvc.TypeCampaignStatus, eventssvc.TypeCampaignActivity, eventssvc.TypeCampaignProgress, eventssvc.TypeCampaignCanary, eventssvc.TypeSiteVisit, eventssvc.TypeSiteStatus, eventssvc.TypeNotificationNew, eventssvc.TypeBeaconListener, eventssvc.TypeBeaconCheckin, eventssvc.TypeBeaconPayload, eventssvc.TypeExeToolsBuild, eventssvc.TypeAuditNew, eventssvc.TypeDropNew, eventssvc.TypeSecurityGuard),
 	}
 	v3Registry = buildRegistry(
 		dto.AuthUserSummary{}, dto.LoginResponse{}, dto.AuthMeResponse{}, dto.ChangePasswordRequest{}, dto.StatusResponse{}, dto.ActionOKResponse{}, dto.DeletedCountResponse{}, dto.BatchIDsRequest{}, dto.BatchActionRequest{}, dto.BatchItemError{}, dto.BatchResultResponse{}, dto.RetentionPolicy{}, dto.RetentionRunResult{}, dto.DBVacuumResponse{}, store.AuditLog{},
@@ -104,6 +108,14 @@ var (
 		dto.LLMGenerateResponse{}, store.Notification{}, store.NotificationStats{}, dto.UnreadCountResponse{}, dto.WebhookChannelView{}, dto.NotificationWebhooksResponse{}, dto.WebhookChannelUpdate{}, dto.UpdateNotificationWebhooksRequest{}, dto.WebhookTestRequest{}, dto.MCPTokenResponse{}, dto.MCPTokenCreatedResponse{}, dto.CreateMCPTokenRequest{}, dto.MCPGroupInfo{},
 		dto.MCPGroupsResponse{}, dto.MCPRevokeResponse{}, renamed[geoip.Location]("GeoIPLocation"), renamed[geoip.IntranetZone]("GeoIPIntranetZone"), renamed[geoip.Preset]("GeoIPPreset"), renamed[geoip.DBFileInfo]("GeoIPDBFileInfo"), renamed[geoip.Status]("GeoIPStatus"), cftunnel.SiteTunnelStatus{}, domaincampaign.WarRoomCampaignMeta{}, domaincampaign.WarRoomMetrics{}, domaincampaign.WarRoomTimelinePoint{}, domaincampaign.WarRoomDepartmentRow{}, domaincampaign.WarRoomGeoRegion{}, domaincampaign.WarRoomDeviceStat{}, domaincampaign.WarRoomWaveJob{}, domaincampaign.WarRoomWaves{},
 		domaincampaign.WarRoomShield{}, domaincampaign.WarRoomFeedItem{}, domaincampaign.CampaignWarRoomResponse{},
+		dto.TargetLinkRow{}, dto.ImportSkippedRow{}, dto.ImportPeopleCSVResponse{}, dto.SiteProbeURLResponse{},
+		domainkit.EmailSnapshot{}, domainkit.ScenarioTransitionSnapshot{}, domainkit.ScenarioPageSnapshot{}, domainkit.ScenarioConfigSnapshot{}, domainkit.ScenarioSnapshot{}, domainkit.DrillKit{}, domainkit.PagePreset{},
+		dto.DrillKitCounts{}, dto.DrillKitListResponse{}, dto.PagePresetsResponse{}, dto.CreateDrillKitRequest{}, dto.UpdateDrillKitRequest{}, dto.CloneDrillKitRequest{}, dto.InstantiateDrillKitRequest{}, dto.InstantiateDrillKitResponse{}, dto.DrillKitExportDocument{},
+		domainflow.PageQualityIssue{}, domainflow.PageQualityReport{}, dto.ScenarioAISiblingPage{}, dto.GenerateScenarioPageAIRequest{}, dto.GenerateScenarioAIRequest{}, dto.ScenarioAIGeneratedResponse{},
+		dto.MCPToolCallStat{}, dto.MCPGroupCallStat{}, dto.MCPTokenCallStat{}, dto.MCPStatsSummary{}, dto.MCPStatsResponse{}, dto.MCPStatsResetResponse{},
+		store.CanaryTarget{}, store.CanaryEvent{}, dto.CampaignCanaryRecipient{}, dto.CampaignCanarySendRequest{}, dto.CampaignCanaryClearResponse{},
+		campaignservice.CanarySummary{}, campaignservice.CanaryStages{}, campaignservice.CanaryStatus{}, campaignservice.CanarySendResult{},
+		renamed[version.Info]("SystemVersionInfo"), renamed[updater.Manifest]("SystemUpdateManifest"), renamed[updater.PreflightInfo]("SystemUpdatePreflight"), renamed[updater.StagedSummary]("SystemUpdateStaged"), renamed[updater.BackupInfo]("SystemUpdateBackup"), renamed[updater.UpdateRecord]("SystemUpdateRecord"), renamed[updater.StatusResponse]("SystemUpdateStatus"), renamed[updater.OnlineCheckResult]("SystemUpdateOnlineCheck"), renamed[updater.ApplyResult]("SystemUpdateApplyResult"),
 	)
 )
 

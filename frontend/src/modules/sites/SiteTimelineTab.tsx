@@ -42,6 +42,9 @@ function summarizeTimelineMetadata(raw?: string): string {
 const timelineRowKey = (r: { created_at?: string | number | null; source?: string; event_type?: string; method?: string; status?: number; path?: string; ip?: string; email?: string; detail?: string; metadata_json?: string }) =>
   `${String(r.created_at ?? '')}|${r.source ?? ''}|${r.event_type ?? ''}|${r.method ?? ''}|${String(r.status ?? '')}|${r.path ?? ''}|${r.ip ?? ''}|${r.email ?? ''}|${r.detail ?? ''}|${r.metadata_json ?? ''}`;
 
+const STATUS_OPTIONS = ['2xx', '3xx', '4xx', '5xx'].map(v => ({ value: v, label: v }));
+const METHOD_OPTIONS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(v => ({ value: v, label: v }));
+
 export function SiteTimelineTab({ siteId, onTotalChange }: { siteId: string; onTotalChange?: (total: number) => void }) {
   const { t } = useT();
   const [logMode, setLogMode] = useState<'timeline' | 'raw'>('timeline');
@@ -164,6 +167,7 @@ export function SiteTimelineTab({ siteId, onTotalChange }: { siteId: string; onT
   ], [t]);
 
   const eventOptions = useMemo(() => Object.entries(TIMELINE_EVENT_KEY).map(([value, key]) => ({ value, label: t(key) })), [t]);
+  const visitorOptions = useMemo(() => (tlTargetsQuery.data?.targets ?? []).map(em => ({ value: em, label: em })), [tlTargetsQuery.data?.targets]);
   const isTl = logMode === 'timeline';
   const hasTlFilter = Boolean(tlTarget || tlEvent || !showBehaviors);
   const hasRawFilter = Boolean(rawSearch.trim() || rawStatus || rawMethod);
@@ -178,15 +182,15 @@ export function SiteTimelineTab({ siteId, onTotalChange }: { siteId: string; onT
             <Segmented<'timeline' | 'raw'> size="sm" value={logMode} onChange={setLogMode} options={[{ value: 'timeline', label: t('sites.detail.view.timeline') }, { value: 'raw', label: t('sites.detail.view.rawLogs') }]} />
             {isTl ? (
               <>
-                <Combobox size="sm" value={tlTarget} onValueChange={v => { setTlTarget(v); setTlPage(1); }} allowEmpty emptyLabel={t('sites.detail.allVisitors')} searchPlaceholder={t('sites.detail.searchVisitor')} className="w-52" options={(tlTargetsQuery.data?.targets ?? []).map(em => ({ value: em, label: em }))} />
+                <Combobox size="sm" value={tlTarget} onValueChange={v => { setTlTarget(v); setTlPage(1); }} allowEmpty emptyLabel={t('sites.detail.allVisitors')} searchPlaceholder={t('sites.detail.searchVisitor')} className="w-52" options={visitorOptions} />
                 <Select size="sm" ariaLabel={t('sites.detail.allEvents')} value={tlEvent} onValueChange={v => { setTlEvent(v); setTlPage(1); }} allowEmpty emptyLabel={t('sites.detail.allEvents')} className="w-40" options={eventOptions} />
                 <Switch checked={showBehaviors} onCheckedChange={v => { setShowBehaviors(v); setTlPage(1); }} label={<span className="text-xs">{t('sites.detail.includeBehaviors')}</span>} />
               </>
             ) : (
               <>
                 <SearchInput value={rawSearch} onChange={v => { setRawSearch(v); setRawPage(1); }} placeholder={t('sites.searchPlaceholder')} className="w-48" />
-                <Select size="sm" ariaLabel={t('sites.visitLogs.statusAll')} value={rawStatus} onValueChange={v => { setRawStatus(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.statusAll')} className="w-32" options={['2xx', '3xx', '4xx', '5xx'].map(v => ({ value: v, label: v }))} />
-                <Select size="sm" ariaLabel={t('sites.visitLogs.methodAll')} value={rawMethod} onValueChange={v => { setRawMethod(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.methodAll')} className="w-28" options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(v => ({ value: v, label: v }))} />
+                <Select size="sm" ariaLabel={t('sites.visitLogs.statusAll')} value={rawStatus} onValueChange={v => { setRawStatus(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.statusAll')} className="w-32" options={STATUS_OPTIONS} />
+                <Select size="sm" ariaLabel={t('sites.visitLogs.methodAll')} value={rawMethod} onValueChange={v => { setRawMethod(v); setRawPage(1); }} allowEmpty emptyLabel={t('sites.visitLogs.methodAll')} className="w-28" options={METHOD_OPTIONS} />
               </>
             )}
           </div>

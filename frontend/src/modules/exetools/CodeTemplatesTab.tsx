@@ -269,8 +269,16 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
   const activeSteps = form.post_process_profile_id ? linkedProfileSteps : inlineSteps;
   const missingTokens = useMemo(() => missingPlaceholders(code), [code]);
   const missingMarkers = useMemo(() => missingStepMarkers(activeSteps, stepMetas, code), [activeSteps, stepMetas, code]);
+  const availableTokens = useMemo(() => [...new Set([...REQUIRED_TOKENS, ...extraTokens(code)])], [code]);
   const templateList = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
-  const runningListeners = listenersQuery.data ?? [];
+  const runningListeners = useMemo(() => listenersQuery.data ?? [], [listenersQuery.data]);
+  const listenerOptions = useMemo(
+    () => [
+      { value: '', label: t('exetools.tpl.listenerFill') },
+      ...runningListeners.map(l => ({ value: l.id, label: `${l.name} (${l.bind_addr === '0.0.0.0' ? '*' : l.bind_addr}:${l.port})` })),
+    ],
+    [runningListeners, t],
+  );
   const showAiBar = ai.open || Boolean(ai.error) || ui.prevCode !== null || aiMutation.isPending;
 
   const textField = (key: 'name' | 'description' | 'output_name' | 'target_label', label: string, ph: string, opts?: { required?: boolean; hint?: string }) => (
@@ -327,7 +335,7 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-medium text-ink-muted">{t('exetools.tpl.insertVars')}</span>
                 <div className="flex flex-wrap gap-1">
-                  {[...new Set([...REQUIRED_TOKENS, ...extraTokens(code)])].map(token => (
+                  {availableTokens.map(token => (
                     <button
                       key={token} type="button" title={t('exetools.tpl.insertAtCursor')} onClick={() => editorRef.current?.insertAtCursor(token)}
                       className={`rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors ${
@@ -444,7 +452,7 @@ export function CodeTemplatesTab({ onStateChange, registerActions, onGoProfiles,
                       setUi({ listenerId: value, ...(l ? { connectivity: null } : {}) });
                       if (l) setForm(p => ({ ...p, server_ip: l.bind_addr === '0.0.0.0' ? '127.0.0.1' : l.bind_addr, server_port: String(l.port) }));
                     }}
-                    options={[{ value: '', label: t('exetools.tpl.listenerFill') }, ...runningListeners.map(l => ({ value: l.id, label: `${l.name} (${l.bind_addr === '0.0.0.0' ? '*' : l.bind_addr}:${l.port})` }))]}
+                    options={listenerOptions}
                   />
                 )}
                 <div className="grid grid-cols-[minmax(0,1fr)_96px] items-end gap-2">

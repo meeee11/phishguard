@@ -16,7 +16,7 @@ const PostProcessProfilesTab = lazy(() => import('./PostProcessProfilesTab').the
 
 type ExeToolsTab = 'templates' | 'postprocess' | 'petools' | 'history';
 const TAB_VALUES: readonly string[] = ['templates', 'postprocess', 'petools', 'history'];
-const NOTICE_KEY = 'fishtool:v3:exetools:noticeDismissed';
+const NOTICE_KEY = 'pg:exetools:notice-dismissed';
 
 export function ExeToolsPage() {
   const { t } = useT();

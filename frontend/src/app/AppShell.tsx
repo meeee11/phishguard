@@ -76,8 +76,8 @@ const G_ROUTES: Record<string, string> = {
   s: '/sites', e: '/smtp', b: '/beacon', x: '/exetools', a: '/audit', ',': '/settings',
 };
 
-const SIDEBAR_COLLAPSED_KEY = 'fishtool:v3:sidebarCollapsed';
-const REDTEAM_OPEN_KEY = 'fishtool:v3:redteamOpen';
+const SIDEBAR_COLLAPSED_KEY = 'pg:sidebar-collapsed';
+const REDTEAM_OPEN_KEY = 'pg:redteam-open';
 const matchesPath = (pathname: string, prefixes: string[]) => prefixes.some(p => pathname === p || pathname.startsWith(`${p}/`));
 
 function resolveBreadcrumb(pathname: string, t: (k: TranslationKey) => string) {

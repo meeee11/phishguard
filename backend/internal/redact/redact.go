@@ -14,7 +14,7 @@ import (
 const RedactedPrefix = "[REDACTED:len="
 
 var (
-	knownExprNamespaces = []string{"$input.", "$var.", "$flow.", "$target.", "$campaign.", "$meta."}
+	knownExprNamespaces = []string{"$input.", "$var.", "$flow.", "$target.", "$campaign.", "$env.", "$check."}
 
 	// SensitiveFieldTokens defines the canonical vocabulary for sensitive form
 	// and flow variable fields (never persisted into public $flow variables).

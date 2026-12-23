@@ -67,10 +67,10 @@ describe('TemplatesPage split live preview & gallery view', () => {
     // Collapsing and expanding the right preview pane persists state cleanly
     fireEvent.click(within(aside).getByRole('button', { name: '收起预览' }));
     expect(screen.queryByLabelText('实时预览')).toBeNull();
-    expect(window.localStorage.getItem('phishguard.templates.previewOpen')).toBe('0');
+    expect(window.localStorage.getItem('pg:templates:preview-open')).toBe('0');
     fireEvent.click(screen.getByRole('button', { name: '显示预览' }));
     expect(screen.getByLabelText('实时预览')).toBeInTheDocument();
-    expect(window.localStorage.getItem('phishguard.templates.previewOpen')).toBe('1');
+    expect(window.localStorage.getItem('pg:templates:preview-open')).toBe('1');
 
     // Switching to Gallery renders sandboxed preview cards and respects hidden subjects
     fireEvent.click(screen.getByRole('radio', { name: '画廊视图' }));
@@ -79,7 +79,7 @@ describe('TemplatesPage split live preview & gallery view', () => {
     expect(cardFrameA).toHaveAttribute('sandbox', '');
     expect(cardFrameA.getAttribute('srcdoc')).toContain('请更新密码');
     expect(document.body.innerHTML).not.toContain('Secret Subject A');
-    expect(window.localStorage.getItem('phishguard.templates.view')).toBe('gallery');
+    expect(window.localStorage.getItem('pg:templates:view')).toBe('gallery');
   });
 });
 

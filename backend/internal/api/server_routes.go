@@ -56,12 +56,89 @@ func (s *Server) dispatchInternal(r *http.Request) (int, http.Header, []byte) {
 	return rec.status, rec.Header(), rec.body.Bytes()
 }
 
-func (s *Server) invalidateReadCaches() {
-	if s.dashboardHandler != nil {
-		s.dashboardHandler.InvalidateCache()
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusCaptureWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
 	}
-	if s.campaignHandler != nil {
-		s.campaignHandler.InvalidateWarRoom("")
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusCaptureWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *statusCaptureWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (s *Server) invalidateReadCachesForPath(subPath string) {
+	if isCachePreservingMutation(subPath) {
+		return
+	}
+	invalidateDashboard := func() {
+		if s.dashboardHandler != nil {
+			s.dashboardHandler.InvalidateCache()
+		}
+	}
+	invalidateWarRoom := func(cid string) {
+		if s.campaignHandler != nil {
+			s.campaignHandler.InvalidateWarRoom(cid)
+		}
+	}
+	// Specific campaign mutation: /api/campaigns/{id}[/...]
+	if rest, ok := strings.CutPrefix(subPath, "/api/campaigns/"); ok {
+		seg, _, _ := strings.Cut(rest, "/")
+		invalidateDashboard()
+		if seg != "" && seg != "batch-delete" && seg != "bundle" {
+			invalidateWarRoom(seg)
+		} else {
+			invalidateWarRoom("")
+		}
+		return
+	}
+	switch {
+	case subPath == "/api/campaigns":
+		invalidateDashboard()
+		invalidateWarRoom("")
+	case strings.HasPrefix(subPath, "/api/site-services"),
+		strings.HasPrefix(subPath, "/api/org-units"),
+		strings.HasPrefix(subPath, "/api/persons"),
+		strings.HasPrefix(subPath, "/api/scenarios"):
+		invalidateDashboard()
+		invalidateWarRoom("")
+	case strings.HasPrefix(subPath, "/api/rosters"),
+		strings.HasPrefix(subPath, "/api/roster-versions"),
+		strings.HasPrefix(subPath, "/api/beacon-"),
+		strings.HasPrefix(subPath, "/api/email-templates"),
+		strings.HasPrefix(subPath, "/api/smtp-"):
+		// Affects dashboard summary/readiness only; WarRoom caches remain hot.
+		invalidateDashboard()
+	case strings.HasPrefix(subPath, "/api/settings/"),
+		strings.HasPrefix(subPath, "/api/attachments"),
+		strings.HasPrefix(subPath, "/api/kits"),
+		strings.HasPrefix(subPath, "/api/llm"),
+		strings.HasPrefix(subPath, "/api/exetools"),
+		strings.HasPrefix(subPath, "/api/mcp"),
+		strings.HasPrefix(subPath, "/api/notifications"),
+		strings.HasPrefix(subPath, "/api/auth/"):
+		// Does not affect Dashboard summary or WarRoom caches (geoip changes invalidate explicitly).
+	default:
+		invalidateDashboard()
+		invalidateWarRoom("")
 	}
 }
 
@@ -82,10 +159,19 @@ func isCachePreservingMutation(subPath string) bool {
 func (s *Server) buildRouter() http.Handler {
 	apiPrefix, apLen := s.adminPath+"/api/", len(s.adminPath)
 	authedAPI := s.authHandler.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
-		s.authedAPIMux.ServeHTTP(w, r)
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions &&
-			!isCachePreservingMutation(r.URL.Path[apLen:]) {
-			s.invalidateReadCaches()
+		isMutation := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+		if !isMutation {
+			s.authedAPIMux.ServeHTTP(w, r)
+			return
+		}
+		sw := &statusCaptureWriter{ResponseWriter: w}
+		s.authedAPIMux.ServeHTTP(sw, r)
+		status := sw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if status >= 200 && status < 300 {
+			s.invalidateReadCachesForPath(r.URL.Path[apLen:])
 		}
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,8 +224,9 @@ func (s *Server) methodsForPath(path string) []string {
 }
 
 func (s *Server) registerRoutes() {
-	s.mux.HandleFunc("/healthz", s.healthHandler.Healthz)
-	s.mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /healthz", s.healthHandler.Healthz)
+	s.mux.HandleFunc("HEAD /healthz", s.healthHandler.Healthz)
+	s.mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
 	})
@@ -199,7 +286,8 @@ func (s *Server) registerRoutes() {
 		{"GET /mcp/tokens", s.mcpAdminHandler.List},
 		{"POST /mcp/tokens", s.mcpAdminHandler.Create},
 		{"DELETE /mcp/tokens/{id}", s.mcpAdminHandler.Revoke},
-		{"/settings/mcp", s.settingsHandler.HandleMCP},
+		{"GET /settings/mcp", s.settingsHandler.HandleMCP},
+		{"PUT /settings/mcp", s.settingsHandler.HandleMCP},
 		{"POST /auth/change-password", s.authHandler.ChangePassword},
 		{"GET /healthz/detail", s.healthHandler.Detail},
 		{"GET /metrics", s.healthHandler.Metrics},
@@ -281,6 +369,7 @@ func (s *Server) registerRoutes() {
 		{"GET /campaigns/{id}/targets", s.campaignHandler.ListTargets},
 		{"POST /campaigns/{id}/targets", s.campaignHandler.AddTargets},
 		{"POST /campaigns/{id}/targets/batch-remove", s.campaignHandler.BatchRemoveTargets},
+		{"POST /campaigns/{id}/targets/batch-resend", s.campaignHandler.BatchResendTargets},
 		{"DELETE /campaigns/{id}/targets/{targetId}", s.campaignHandler.RemoveTarget},
 		{"GET /campaigns/{id}/targets/{targetId}/events", s.campaignHandler.TargetEvents},
 		{"GET /campaigns/{id}/targets/{targetId}/events/export", s.campaignHandler.ExportTargetEvents},
@@ -336,9 +425,13 @@ func (s *Server) registerRoutes() {
 		{"GET /site-services/{id}/routes", s.siteHandler.Routes},
 		{"POST /site-services/{id}/simulate", s.siteHandler.Simulate},
 		{"GET /site-services/{id}/timeline", s.siteHandler.Timeline},
-		{"/site-services/{id}/certificate", s.siteHandler.Certificate},
+		{"GET /site-services/{id}/certificate", s.siteHandler.Certificate},
+		{"POST /site-services/{id}/certificate", s.siteHandler.Certificate},
+		{"DELETE /site-services/{id}/certificate", s.siteHandler.Certificate},
 		{"GET /site-services/{id}/deletion-impact", s.siteHandler.DeletionImpact},
-		{"/site-services/{id}/favicon", s.siteHandler.Favicon},
+		{"GET /site-services/{id}/favicon", s.siteHandler.Favicon},
+		{"PUT /site-services/{id}/favicon", s.siteHandler.Favicon},
+		{"DELETE /site-services/{id}/favicon", s.siteHandler.Favicon},
 		{"GET /site-services/{id}/assets", s.siteHandler.ListAssets},
 		{"POST /site-services/{id}/assets", s.siteHandler.UploadAsset},
 		{"DELETE /site-services/{id}/assets/{aid}", s.siteHandler.DeleteAsset},
@@ -347,28 +440,45 @@ func (s *Server) registerRoutes() {
 		{"DELETE /site-services/{id}/callbacks/{cid}", s.siteHandler.DeleteCallback},
 		{"GET /network-interfaces", s.siteHandler.ListNetworkInterfaces},
 		{"GET /site-visit-logs/{id}", s.siteHandler.ListVisitLogs},
-		{"/settings/ua-filters", s.settingsHandler.HandleUAFilters},
-		{"/settings/access-guard", s.settingsHandler.HandleAccessGuard},
-		{"/settings/access-guard/unban", s.settingsHandler.HandleAccessGuardUnban},
-		{"/settings/access-guard/bans", s.settingsHandler.HandleAccessGuardBans},
-		{"/settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
-		{"/settings/trusted-proxies", s.settingsHandler.HandleTrustedProxies},
+		{"GET /settings/ua-filters", s.settingsHandler.HandleUAFilters},
+		{"PUT /settings/ua-filters", s.settingsHandler.HandleUAFilters},
+		{"GET /settings/access-guard", s.settingsHandler.HandleAccessGuard},
+		{"PUT /settings/access-guard", s.settingsHandler.HandleAccessGuard},
+		{"POST /settings/access-guard/unban", s.settingsHandler.HandleAccessGuardUnban},
+		{"POST /settings/access-guard/bans", s.settingsHandler.HandleAccessGuardBans},
+		{"DELETE /settings/access-guard/bans", s.settingsHandler.HandleAccessGuardBans},
+		{"GET /settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
+		{"POST /settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
+		{"DELETE /settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
+		{"GET /settings/trusted-proxies", s.settingsHandler.HandleTrustedProxies},
+		{"PUT /settings/trusted-proxies", s.settingsHandler.HandleTrustedProxies},
 		{"GET /settings/vhost-ports", s.settingsHandler.HandleVhostPorts},
 		{"PUT /settings/vhost-ports", s.settingsHandler.HandleVhostPorts},
-		{"/settings/connectivity", s.settingsHandler.HandleConnectivity},
-		{"/settings/acme", s.settingsHandler.HandleACME},
-		{"/settings/notification", s.settingsHandler.HandleNotification},
-		{"/settings/llm", s.settingsHandler.HandleLLM},
-		{"/settings/webhooks/test", s.settingsHandler.HandleWebhookTest},
-		{"/settings/webhooks", s.settingsHandler.HandleWebhooks},
-		{"/settings/mingw", s.settingsHandler.HandleMinGW},
-		{"/settings/retention", s.settingsHandler.HandleRetention},
+		{"GET /settings/connectivity", s.settingsHandler.HandleConnectivity},
+		{"PUT /settings/connectivity", s.settingsHandler.HandleConnectivity},
+		{"GET /settings/acme", s.settingsHandler.HandleACME},
+		{"PUT /settings/acme", s.settingsHandler.HandleACME},
+		{"GET /settings/notification", s.settingsHandler.HandleNotification},
+		{"PUT /settings/notification", s.settingsHandler.HandleNotification},
+		{"GET /settings/llm", s.settingsHandler.HandleLLM},
+		{"PUT /settings/llm", s.settingsHandler.HandleLLM},
+		{"POST /settings/webhooks/test", s.settingsHandler.HandleWebhookTest},
+		{"GET /settings/webhooks", s.settingsHandler.HandleWebhooks},
+		{"PUT /settings/webhooks", s.settingsHandler.HandleWebhooks},
+		{"GET /settings/mingw", s.settingsHandler.HandleMinGW},
+		{"PUT /settings/mingw", s.settingsHandler.HandleMinGW},
+		{"GET /settings/retention", s.settingsHandler.HandleRetention},
+		{"PUT /settings/retention", s.settingsHandler.HandleRetention},
 		{"POST /settings/retention/run", s.settingsHandler.HandleRetentionRun},
 		{"POST /settings/db/backup", s.settingsHandler.HandleDBBackup},
 		{"POST /settings/db/vacuum", s.settingsHandler.HandleDBVacuum},
-		{"/settings/bounces", s.settingsHandler.HandleBounces},
-		{"/settings/geoip", s.settingsHandler.HandleGeoIP},
-		{"/settings/geoip/zones", s.settingsHandler.HandleGeoIPZones},
+		{"GET /settings/bounces", s.settingsHandler.HandleBounces},
+		{"POST /settings/bounces", s.settingsHandler.HandleBounces},
+		{"DELETE /settings/bounces", s.settingsHandler.HandleBounces},
+		{"GET /settings/geoip", s.settingsHandler.HandleGeoIP},
+		{"DELETE /settings/geoip", s.settingsHandler.HandleGeoIP},
+		{"GET /settings/geoip/zones", s.settingsHandler.HandleGeoIPZones},
+		{"PUT /settings/geoip/zones", s.settingsHandler.HandleGeoIPZones},
 		{"POST /settings/geoip/download", s.settingsHandler.HandleGeoIPDownload},
 		{"POST /settings/geoip/upload", s.settingsHandler.HandleGeoIPUpload},
 		{"GET /settings/geoip/lookup", s.settingsHandler.HandleGeoIPLookup},
@@ -427,7 +537,9 @@ func (s *Server) registerRoutes() {
 		{"GET /exetools/post-process-steps", s.exeToolsHandler.HandlePostProcessSteps},
 		{"GET /exetools/post-process-profiles", s.exeToolsHandler.HandlePostProcessProfiles},
 		{"POST /exetools/post-process-profiles", s.exeToolsHandler.HandlePostProcessProfiles},
-		{"/exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
+		{"GET /exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
+		{"PUT /exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
+		{"DELETE /exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
 		{"GET /exetools/build-audits", s.exeToolsHandler.HandleBuildAudits},
 		{"POST /scenarios/batch-delete", s.flowHandler.BatchDeleteScenarios},
 		{"POST /scenarios/import", s.flowHandler.HandleScenarioImport},
@@ -446,11 +558,17 @@ func (s *Server) registerRoutes() {
 		{"GET /scenarios/{id}/validate", s.flowHandler.ValidateScenario},
 		{"GET /scenarios/{id}/flow-graph", s.flowHandler.FlowGraph},
 		{"POST /scenarios/{id}/duplicate", s.flowHandler.DuplicateScenario},
-		{"/scenarios/{id}/pages", s.flowHandler.Pages},
-		{"/scenarios/{id}/pages/order", s.flowHandler.PagesOrder},
-		{"/scenarios/{id}/pages/{pid}", s.flowHandler.PageByID},
-		{"/scenarios/{id}/pages/{pid}/transitions", s.flowHandler.Transitions},
-		{"/scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
+		{"GET /scenarios/{id}/pages", s.flowHandler.Pages},
+		{"POST /scenarios/{id}/pages", s.flowHandler.Pages},
+		{"PUT /scenarios/{id}/pages/order", s.flowHandler.PagesOrder},
+		{"GET /scenarios/{id}/pages/{pid}", s.flowHandler.PageByID},
+		{"PUT /scenarios/{id}/pages/{pid}", s.flowHandler.PageByID},
+		{"DELETE /scenarios/{id}/pages/{pid}", s.flowHandler.PageByID},
+		{"GET /scenarios/{id}/pages/{pid}/transitions", s.flowHandler.Transitions},
+		{"POST /scenarios/{id}/pages/{pid}/transitions", s.flowHandler.Transitions},
+		{"GET /scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
+		{"PUT /scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
+		{"DELETE /scenarios/{id}/pages/{pid}/transitions/{tid}", s.flowHandler.TransitionByID},
 		{"GET /flow/funnel", s.flowHandler.HandleFlowFunnel},
 		{"GET /flow/branches", s.flowHandler.HandleFlowBranches},
 		{"GET /flow/journey", s.flowHandler.HandleFlowJourney},

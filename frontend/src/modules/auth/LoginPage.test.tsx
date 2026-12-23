@@ -70,11 +70,11 @@ describe('LoginPage', () => {
   });
 
   it('shows 429 cooldown and consumes session expired notice', async () => {
-    window.sessionStorage.setItem('pg_session_expired', '1');
+    window.sessionStorage.setItem('pg:session-expired', '1');
     loginMock.mockRejectedValueOnce(new ApiError(429, 'Too many requests', {}, 45));
     renderLogin();
     expect(screen.getByText('登录会话已过期，请重新登录。')).toBeInTheDocument();
-    expect(window.sessionStorage.getItem('pg_session_expired')).toBeNull();
+    expect(window.sessionStorage.getItem('pg:session-expired')).toBeNull();
     fireEvent.change(screen.getByLabelText(/用户名/), { target: { value: 'admin' } });
     fireEvent.change(screen.getByLabelText(/^密码/), { target: { value: 'wrong' } });
     fireEvent.click(screen.getByRole('checkbox'));

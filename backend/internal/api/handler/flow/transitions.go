@@ -89,15 +89,7 @@ func (h *Handler) TransitionByID(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	case http.MethodPut:
-		var patch struct {
-			TriggerType    *string       `json:"trigger_type"`
-			TriggerConfig  *dto.JSONText `json:"trigger_config"`
-			ConditionsJSON *dto.JSONText `json:"conditions_json"`
-			Priority       *int          `json:"priority"`
-			ActionType     *string       `json:"action_type"`
-			ActionConfig   *dto.JSONText `json:"action_config"`
-			Status         *string       `json:"status"`
-		}
+		var patch dto.UpdateScenarioTransitionRequest
 		if fail(w, r, h.requireEditable(ctx, sid, true)) || fail(w, r, crud.Decode(r, &patch)) {
 			return
 		}

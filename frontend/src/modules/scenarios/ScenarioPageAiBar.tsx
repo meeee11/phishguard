@@ -9,6 +9,7 @@ import {
 } from '@/api/content';
 import { Badge, Button, Input, Segmented, Select } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { consumeThrottledStream } from '@/lib/sseStream';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
 import { AiStylePresetPicker } from './AiStylePresetPicker';
@@ -137,7 +138,6 @@ export function ScenarioPageAiBar({
     abortRef.current = ctrl;
     setPrevHtml(htmlContent);
     setStreaming(true);
-    let acc = '';
     try {
       const stream = generateScenarioPageAiStream({
         prompt: activePrompt,
@@ -156,27 +156,10 @@ export function ScenarioPageAiBar({
         config_id: configId || undefined,
         model: model.trim() || undefined,
       }, ctrl.signal);
-      // Coalesce high-frequency LLM SSE token chunks to ~80ms batches (~12Hz)
-      // so CodeMirror + React don't re-parse the entire HTML document on every token.
-      let lastFlush = 0;
-      let flushTimer: number | null = null;
-      const flushNow = () => {
-        if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
-        if (abortRef.current !== ctrl || ctrl.signal.aborted) return;
-        lastFlush = performance.now();
-        onApplyHtml(acc);
-      };
-      try {
-        for await (const chunk of stream) {
-          if (abortRef.current !== ctrl || ctrl.signal.aborted) break;
-          acc += chunk;
-          const elapsed = performance.now() - lastFlush;
-          if (elapsed >= 80) flushNow();
-          else if (flushTimer === null) flushTimer = window.setTimeout(flushNow, 80 - elapsed);
-        }
-      } finally {
-        if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
-      }
+      const acc = await consumeThrottledStream(stream, {
+        isActive: () => abortRef.current === ctrl && !ctrl.signal.aborted,
+        onFlush: onApplyHtml,
+      });
       if (abortRef.current === ctrl && !ctrl.signal.aborted && acc) {
         const cleaned = stripHtmlCodeFence(acc);
         onApplyHtml(cleaned);

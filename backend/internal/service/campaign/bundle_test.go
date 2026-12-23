@@ -193,7 +193,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	}
 
 	// 7. Import .pgbundle with prefix + create_campaign=true
-	imported, err := svc.ImportCampaignBundle(ctx, zipBytes, BundleImportOptions{
+	imported, err := svc.importCampaignBundle(ctx, zipBytes, BundleImportOptions{
 		NamePrefix: "Offline Lab", CreateCampaign: true,
 	})
 	if err != nil {
@@ -262,7 +262,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 		_, _ = w.Write(raw)
 	}
 	_ = tw.Close()
-	if _, err := svc.ImportCampaignBundle(ctx, tampered.Bytes(), BundleImportOptions{}); err == nil {
+	if _, err := svc.importCampaignBundle(ctx, tampered.Bytes(), BundleImportOptions{}); err == nil {
 		t.Fatal("expected tampered bundle checksum mismatch to fail")
 	}
 
@@ -275,7 +275,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	ew, _ := bw.Create("../escape.txt")
 	_, _ = ew.Write([]byte("nope"))
 	_ = bw.Close()
-	if _, err := svc.ImportCampaignBundle(ctx, badZip.Bytes(), BundleImportOptions{}); err == nil {
+	if _, err := svc.importCampaignBundle(ctx, badZip.Bytes(), BundleImportOptions{}); err == nil {
 		t.Fatal("expected zip-slip bundle to be rejected")
 	}
 
@@ -296,7 +296,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	})
 	writeAlias("attachments/index.json", idxAlias)
 	_ = aw.Close()
-	if _, err := svc.ImportCampaignBundle(ctx, aliasZip.Bytes(), BundleImportOptions{}); err == nil {
+	if _, err := svc.importCampaignBundle(ctx, aliasZip.Bytes(), BundleImportOptions{}); err == nil {
 		t.Fatal("expected duplicate attachment file_path alias to be rejected")
 	}
 
@@ -317,7 +317,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	})
 	writeBT("scenario.json", scBT)
 	_ = btw.Close()
-	if _, err := svc.ImportCampaignBundle(ctx, badTypeZip.Bytes(), BundleImportOptions{}); err == nil {
+	if _, err := svc.importCampaignBundle(ctx, badTypeZip.Bytes(), BundleImportOptions{}); err == nil {
 		t.Fatal("expected invalid scenario page_type in bundle to be rejected")
 	}
 }

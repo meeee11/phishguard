@@ -254,7 +254,6 @@
   "precheck.attachments.no_dir": "The email template references attachments but the attachment directory is not configured",
   "precheck.attachments.passed": "{count} template attachments readable",
   "precheck.attachments.unreadable": "Attachment {name} is not readable",
-  "precheck.delivery_unverified": "The delivery configuration could not be read, so the attachment and payload checks did not run; retry shortly or check the database",
   "precheck.direct_mx.shared_provider": "The sending domain {from_domain} is hosted by the same mail service as these recipient domains: {domains}. That server is authoritative for the domain, so it refuses an injection from outside (Tencent answers “Sender domain is a local domain”); the domain can only be submitted through its authenticated service. Send through that mailbox's relay account, or use a sending domain the recipient does not host.",
   "precheck.error.sep": ", ",
   "precheck.error.summary": "Campaign precheck failed: {reasons}",

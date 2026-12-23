@@ -67,6 +67,12 @@ func (s *Store) MarkTokenSeen(ctx context.Context, id string) (bool, error) {
 	return false, err
 }
 
+func (s *Store) TouchTokenSeen(ctx context.Context, id string) error {
+	now := doctime.Now()
+	_, err := s.cachedExec(ctx, `UPDATE campaign_tracking_tokens SET first_seen_at = COALESCE(first_seen_at, ?), last_seen_at = ? WHERE id = ?`, now, now, id)
+	return wrapErr("touch token seen", err)
+}
+
 func (s *Store) WriteCampaignEvent(ctx context.Context, e CampaignEvent) error {
 	id, err := secret.Token(128)
 	if err != nil {
@@ -137,15 +143,13 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-func (s *Store) ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]CampaignEvent, error) {
+func (s *Store) ListWarRoomLiveFeed(ctx context.Context, campaignID string, limit int) ([]CampaignEvent, error) {
 	if limit <= 0 {
-		limit = 5000
+		limit = 50
 	}
-	where, args := `campaign_id = ? AND `+activeTargetEventFilter, []any{campaignID}
-	if eventType != "" {
-		where += ` AND event_type = ?`
-		args = append(args, eventType)
-	}
-	args = append(args, limit)
-	return queryAll(ctx, s.cached(), `SELECT `+campaignEventListColumns+` FROM campaign_events WHERE `+where+` ORDER BY created_at DESC, rowid DESC LIMIT ?`, args, scanCampaignEvent)
+	const feedTypes = `('email_opened','link_clicked','qr_scanned','page_link_clicked','file_downloaded','form_submitted','flow_completed','payload_executed')`
+	q := `SELECT ` + campaignEventListColumns + ` FROM campaign_events
+		WHERE campaign_id = ? AND invalid_token_suspected = 0 AND event_type IN ` + feedTypes + ` AND ` + activeTargetEventFilter + `
+		ORDER BY created_at DESC, rowid DESC LIMIT ?`
+	return queryAll(ctx, s.cached(), q, []any{campaignID, limit}, scanCampaignEvent)
 }

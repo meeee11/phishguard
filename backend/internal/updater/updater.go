@@ -731,8 +731,9 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 		}
 	}()
 
-	// Re-verify staged binary size and SHA-256 on disk immediately before probing.
-	if err := verifyStagedFileIntegrity(entry.stagedPath, entry.expectedSize, entry.expectedSHA256); err != nil {
+	// Verify staged binary size and SHA-256 on disk immediately before probing.
+	verifiedInfo, err := verifyStagedFileIntegrity(entry.stagedPath, entry.expectedSize, entry.expectedSHA256)
+	if err != nil {
 		s.mu.Lock()
 		if s.staged == entry {
 			_ = os.Remove(entry.stagedPath)
@@ -771,15 +772,18 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 		rotateBackups(backupDir, maxBackupKeep)
 	}
 
-	// Re-verify integrity immediately before atomic executable replacement to close TOCTOU gaps.
-	if err := verifyStagedFileIntegrity(entry.stagedPath, entry.expectedSize, entry.expectedSHA256); err != nil {
-		s.mu.Lock()
-		if s.staged == entry {
-			_ = os.Remove(entry.stagedPath)
-			s.staged = nil
+	// Confirm the staged binary was not altered while backup ran; only re-hash if stat metadata changed.
+	curInfo, statErr := os.Stat(entry.stagedPath)
+	if statErr != nil || !curInfo.Mode().IsRegular() || curInfo.Size() != entry.expectedSize || !curInfo.ModTime().Equal(verifiedInfo.ModTime()) {
+		if _, err := verifyStagedFileIntegrity(entry.stagedPath, entry.expectedSize, entry.expectedSHA256); err != nil {
+			s.mu.Lock()
+			if s.staged == entry {
+				_ = os.Remove(entry.stagedPath)
+				s.staged = nil
+			}
+			s.mu.Unlock()
+			return ApplyResult{}, err
 		}
-		s.mu.Unlock()
-		return ApplyResult{}, err
 	}
 
 	if err := replaceBinaryAtomic(entry.stagedPath, exePath); err != nil {
@@ -917,31 +921,6 @@ func PackPackage(binaryPath string, manifest Manifest, privKey ed25519.PrivateKe
 	if st.Size() <= 0 || st.Size() > MaxBinaryBytes {
 		return Manifest{}, fmt.Errorf("binary size %d out of range", st.Size())
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, bf); err != nil {
-		return Manifest{}, fmt.Errorf("hash binary: %w", err)
-	}
-	manifest.Schema = 1
-	manifest.Version = version.Normalize(manifest.Version)
-	if manifest.BinaryName == "" {
-		manifest.BinaryName = filepath.Base(binaryPath)
-	}
-	manifest.BinarySize = st.Size()
-	manifest.BinarySHA256 = hex.EncodeToString(h.Sum(nil))
-	if manifest.BuiltAt == "" {
-		manifest.BuiltAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	if err := validateManifest(&manifest); err != nil {
-		return Manifest{}, err
-	}
-
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return Manifest{}, err
-	}
-	sig := ed25519.Sign(privKey, manifestBytes)
-	sigText := base64.StdEncoding.EncodeToString(sig) + "\n"
-
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return Manifest{}, err
 	}
@@ -949,7 +928,54 @@ func PackPackage(binaryPath string, manifest Manifest, privKey ed25519.PrivateKe
 	if err != nil {
 		return Manifest{}, err
 	}
+	cleanupOut := true
+	defer func() {
+		if cleanupOut {
+			_ = os.Remove(outPath)
+		}
+	}()
 	zw := zip.NewWriter(outFile)
+
+	// Stream the binary into the archive while computing its SHA-256 in a single read pass.
+	bfh := &zip.FileHeader{Name: BinaryFilename, Method: zip.Deflate, Modified: time.Now().UTC()}
+	bfh.SetMode(0o755)
+	bw, err := zw.CreateHeader(bfh)
+	if err != nil {
+		_ = zw.Close()
+		_ = outFile.Close()
+		return Manifest{}, err
+	}
+	h := sha256.New()
+	written, err := io.Copy(io.MultiWriter(bw, h), bf)
+	if err != nil {
+		_ = zw.Close()
+		_ = outFile.Close()
+		return Manifest{}, fmt.Errorf("pack binary: %w", err)
+	}
+	manifest.Schema = 1
+	manifest.Version = version.Normalize(manifest.Version)
+	if manifest.BinaryName == "" {
+		manifest.BinaryName = filepath.Base(binaryPath)
+	}
+	manifest.BinarySize = written
+	manifest.BinarySHA256 = hex.EncodeToString(h.Sum(nil))
+	if manifest.BuiltAt == "" {
+		manifest.BuiltAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if err := validateManifest(&manifest); err != nil {
+		_ = zw.Close()
+		_ = outFile.Close()
+		return Manifest{}, err
+	}
+
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		_ = zw.Close()
+		_ = outFile.Close()
+		return Manifest{}, err
+	}
+	sig := ed25519.Sign(privKey, manifestBytes)
+	sigText := base64.StdEncoding.EncodeToString(sig) + "\n"
 
 	writeEntry := func(name string, data []byte, method uint16) error {
 		fh := &zip.FileHeader{Name: name, Method: method, Modified: time.Now().UTC()}
@@ -970,24 +996,6 @@ func PackPackage(binaryPath string, manifest Manifest, privKey ed25519.PrivateKe
 		_ = outFile.Close()
 		return Manifest{}, err
 	}
-	if _, err := bf.Seek(0, io.SeekStart); err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	bfh := &zip.FileHeader{Name: BinaryFilename, Method: zip.Deflate, Modified: time.Now().UTC()}
-	bfh.SetMode(0o755)
-	bw, err := zw.CreateHeader(bfh)
-	if err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	if _, err := io.Copy(bw, bf); err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
 	if err := zw.Close(); err != nil {
 		_ = outFile.Close()
 		return Manifest{}, err
@@ -995,6 +1003,7 @@ func PackPackage(binaryPath string, manifest Manifest, privKey ed25519.PrivateKe
 	if err := outFile.Close(); err != nil {
 		return Manifest{}, err
 	}
+	cleanupOut = false
 	return manifest, nil
 }
 
@@ -1352,32 +1361,32 @@ func rotateBackups(dir string, keep int) {
 	}
 }
 
-func verifyStagedFileIntegrity(path string, expectedSize int64, expectedSHA256 string) error {
+func verifyStagedFileIntegrity(path string, expectedSize int64, expectedSHA256 string) (os.FileInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return newErr(ErrCodeChecksumMismatch, "open staged binary for verification: %v", err)
+		return nil, newErr(ErrCodeChecksumMismatch, "open staged binary for verification: %v", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return newErr(ErrCodeChecksumMismatch, "stat staged binary: %v", err)
+		return nil, newErr(ErrCodeChecksumMismatch, "stat staged binary: %v", err)
 	}
 	if !info.Mode().IsRegular() {
-		return newErr(ErrCodeChecksumMismatch, "staged binary is not a regular file")
+		return nil, newErr(ErrCodeChecksumMismatch, "staged binary is not a regular file")
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, expectedSize+1))
 	if err != nil {
-		return newErr(ErrCodeChecksumMismatch, "read staged binary: %v", err)
+		return nil, newErr(ErrCodeChecksumMismatch, "read staged binary: %v", err)
 	}
 	if n != expectedSize || info.Size() != expectedSize {
-		return newErr(ErrCodeChecksumMismatch, "staged binary size mismatch: got %d, want %d", n, expectedSize)
+		return nil, newErr(ErrCodeChecksumMismatch, "staged binary size mismatch: got %d, want %d", n, expectedSize)
 	}
 	gotHash := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(gotHash, expectedSHA256) {
-		return newErr(ErrCodeChecksumMismatch, "staged binary SHA-256 mismatch")
+		return nil, newErr(ErrCodeChecksumMismatch, "staged binary SHA-256 mismatch")
 	}
-	return nil
+	return info, nil
 }
 
 func (s *Service) lastUpdatePathLocked() string {

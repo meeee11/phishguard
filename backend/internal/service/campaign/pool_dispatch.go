@@ -390,18 +390,21 @@ func (c *poolBatchCoord) popNext(p *acctPipeline, ctx context.Context) (qt queue
 	}
 	if len(p.routed) > 0 {
 		qt = p.routed[0]
+		p.routed[0] = queuedTarget{}
 		p.routed = p.routed[1:]
 		c.inProgress++
 		return qt, nil, false
 	}
 	if len(p.assigned) > 0 {
 		qt = p.assigned[0]
+		p.assigned[0] = queuedTarget{}
 		p.assigned = p.assigned[1:]
 		c.inProgress++
 		return qt, nil, false
 	}
 	if c.strategy == domainsmtp.PoolFailover && len(c.failoverQueue) > 0 && c.isHighestAliveLocked(p) {
 		qt = c.failoverQueue[0]
+		c.failoverQueue[0] = queuedTarget{}
 		c.failoverQueue = c.failoverQueue[1:]
 		c.inProgress++
 		return qt, nil, false
@@ -476,14 +479,6 @@ func (c *poolBatchCoord) putBackCancelled(p *acctPipeline, qt queuedTarget) {
 // - Remaining org-routed targets are NEVER cross-account reassigned; they stay pending in DB.
 func (c *poolBatchCoord) retireWorker(p *acctPipeline, current *queuedTarget) (droppedRouted int) {
 	c.mu.Lock()
-	if !p.alive {
-		if current != nil && c.inProgress > 0 {
-			c.inProgress--
-		}
-		c.mu.Unlock()
-		return 0
-	}
-	p.alive = false
 	if current != nil {
 		if c.inProgress > 0 {
 			c.inProgress--
@@ -498,19 +493,22 @@ func (c *poolBatchCoord) retireWorker(p *acctPipeline, current *queuedTarget) (d
 			c.recycleQueue = append(c.recycleQueue, *current)
 		}
 	}
-	if len(p.assigned) > 0 {
-		c.recycleQueue = append(c.recycleQueue, p.assigned...)
-		p.assigned = nil
-	}
-	if len(p.routed) > 0 {
-		dropped := len(p.routed)
-		c.skippedRouted[p.member.SMTPAccountID] += dropped
-		c.remaining -= dropped
-		if c.remaining < 0 {
-			c.remaining = 0
+	if p.alive {
+		p.alive = false
+		if len(p.assigned) > 0 {
+			c.recycleQueue = append(c.recycleQueue, p.assigned...)
+			p.assigned = nil
 		}
-		droppedRouted += dropped
-		p.routed = nil
+		if len(p.routed) > 0 {
+			dropped := len(p.routed)
+			c.skippedRouted[p.member.SMTPAccountID] += dropped
+			c.remaining -= dropped
+			if c.remaining < 0 {
+				c.remaining = 0
+			}
+			droppedRouted += dropped
+			p.routed = nil
+		}
 	}
 	c.broadcastLocked()
 	c.mu.Unlock()
@@ -526,6 +524,18 @@ func (s *Service) sendPoolBatch(
 		return 0, 0, err
 	}
 	noHealthy := fmt.Errorf("%w: 池内全部发件邮箱暂不可用（熔断或达上限），批次已暂停", ErrNoHealthySender)
+
+	// Prefetch bounce suppression once per batch so workers avoid N per-email DB queries.
+	if scope != nil && len(targets) > 0 {
+		emails := make([]string, len(targets))
+		for i, t := range targets {
+			emails[i] = t.Email
+		}
+		if bm, berr := s.store.ListBouncedEmails(ctx, emails); berr == nil {
+			scope.bounced = bm
+			scope.bouncedLoaded = true
+		}
+	}
 
 	// Snapshot healthy members ONCE before classifying targets to eliminate TOCTOU divergence
 	// between routed classification and pipeline construction under concurrent campaigns.
@@ -624,13 +634,23 @@ func (s *Service) sendPoolBatch(
 	batchCtx, cancelBatch := context.WithCancel(ctx)
 	defer cancelBatch()
 
+	zeroIntervalPipes := 0
+	for _, p := range coord.pipelines {
+		if len(p.assigned) > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
+			zeroIntervalPipes++
+		}
+	}
+	perZeroCap := batchSendConcurrency
+	if zeroIntervalPipes > 0 {
+		perZeroCap = min(batchSendConcurrency, max(1, (batchSendConcurrency*3)/zeroIntervalPipes))
+	}
+
 	var sentTotal, failedTotal atomic.Int64
 	var wg sync.WaitGroup
 	for _, p := range coord.pipelines {
 		workers := 1
-		if len(coord.pipelines) == 1 && len(p.assigned) > 1 &&
-			effectiveMemberInterval(p.member, campaign) == 0 && p.member.DailyCap <= 0 && p.member.HourlyCap <= 0 {
-			workers = min(batchSendConcurrency, len(p.assigned))
+		if len(p.assigned) > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
+			workers = min(perZeroCap, len(p.assigned))
 		}
 		p.activeWorkers = workers
 		for range workers {
@@ -759,8 +779,10 @@ func (s *Service) runAccountPipeline(
 			coord.finishTarget()
 			continue
 		}
+		scope.markClaimedActive(qt.target.ID)
 
 		releaseClaim := func() {
+			scope.clearClaimedActive(qt.target.ID)
 			_ = s.store.ReleaseTargetClaim(context.WithoutCancel(sendCtx), qt.target.ID, jobID)
 		}
 		touchClaim := func() error {

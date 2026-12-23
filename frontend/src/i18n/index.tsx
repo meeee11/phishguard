@@ -3,19 +3,86 @@ import { registerApiLocaleProvider, registerServerMessageResolver } from '@/api/
 import type { TranslationKey } from './zh-CN';
 
 export type Locale = 'zh-CN' | 'en-US';
+export type I18nNamespace = 'core' | 'scenarios' | 'campaign' | 'settings' | 'sites' | 'audience' | 'content' | 'smtp' | 'redteam';
 export type InterpolationParams = Record<string, string | number>;
 export type { TranslationKey };
-export const LOCALE_STORAGE_KEY = 'fishtool.v3.locale';
+export const LOCALE_STORAGE_KEY = 'pg:locale';
 
 type DictMap = Record<TranslationKey, string>;
-const dictCache = new Map<Locale, DictMap>();
+type PartialDict = Record<string, string>;
 
-async function loadDict(locale: Locale): Promise<DictMap> {
-  const cached = dictCache.get(locale);
-  if (cached) return cached;
-  const dict = locale === 'en-US' ? (await import('./en-US')).enUS : (await import('./zh-CN')).zhCN;
-  dictCache.set(locale, dict);
-  return dict;
+const NAMESPACE_LOADERS: Record<Locale, Record<I18nNamespace, () => Promise<PartialDict>>> = {
+  'zh-CN': {
+    core: () => import('./chunks/zh-CN/core').then(m => m.core),
+    scenarios: () => import('./chunks/zh-CN/scenarios').then(m => m.scenarios),
+    campaign: () => import('./chunks/zh-CN/campaign').then(m => m.campaign),
+    settings: () => import('./chunks/zh-CN/settings').then(m => m.settings),
+    sites: () => import('./chunks/zh-CN/sites').then(m => m.sites),
+    audience: () => import('./chunks/zh-CN/audience').then(m => m.audience),
+    content: () => import('./chunks/zh-CN/content').then(m => m.content),
+    smtp: () => import('./chunks/zh-CN/smtp').then(m => m.smtp),
+    redteam: () => import('./chunks/zh-CN/redteam').then(m => m.redteam),
+  },
+  'en-US': {
+    core: () => import('./chunks/en-US/core').then(m => m.core),
+    scenarios: () => import('./chunks/en-US/scenarios').then(m => m.scenarios),
+    campaign: () => import('./chunks/en-US/campaign').then(m => m.campaign),
+    settings: () => import('./chunks/en-US/settings').then(m => m.settings),
+    sites: () => import('./chunks/en-US/sites').then(m => m.sites),
+    audience: () => import('./chunks/en-US/audience').then(m => m.audience),
+    content: () => import('./chunks/en-US/content').then(m => m.content),
+    smtp: () => import('./chunks/en-US/smtp').then(m => m.smtp),
+    redteam: () => import('./chunks/en-US/redteam').then(m => m.redteam),
+  },
+};
+
+const dictCache = new Map<Locale, PartialDict>();
+const loadedByLocale = new Map<Locale, Set<I18nNamespace>>();
+const inflightLoads = new Map<string, Promise<void>>();
+const primedLocales = new Set<Locale>();
+const activeNamespaces = new Set<I18nNamespace>(['core']);
+const dictListeners = new Set<() => void>();
+
+function notifyDictListeners() {
+  for (const fn of dictListeners) fn();
+}
+
+function getLocaleLoadedSet(locale: Locale): Set<I18nNamespace> {
+  let set = loadedByLocale.get(locale);
+  if (!set) { set = new Set(); loadedByLocale.set(locale, set); }
+  return set;
+}
+
+async function loadNamespacesForLocale(locale: Locale, namespaces: Iterable<I18nNamespace>): Promise<PartialDict> {
+  if (primedLocales.has(locale)) return dictCache.get(locale) ?? {};
+  const loaded = getLocaleLoadedSet(locale);
+  const missing: I18nNamespace[] = [];
+  for (const ns of namespaces) {
+    if (!loaded.has(ns)) missing.push(ns);
+  }
+  if (missing.length === 0) return dictCache.get(locale) ?? {};
+
+  await Promise.all(missing.map(ns => {
+    const key = `${locale}:${ns}`;
+    let p = inflightLoads.get(key);
+    if (!p) {
+      p = NAMESPACE_LOADERS[locale][ns]()
+        .then(chunk => {
+          const prev = dictCache.get(locale);
+          const merged = prev ? { ...prev, ...chunk } : { ...chunk };
+          dictCache.set(locale, merged);
+          loaded.add(ns);
+          if (activeLocaleSnapshot === locale) {
+            activeDictSnapshot = merged;
+            notifyDictListeners();
+          }
+        })
+        .finally(() => { inflightLoads.delete(key); });
+      inflightLoads.set(key, p);
+    }
+    return p;
+  }));
+  return dictCache.get(locale) ?? {};
 }
 
 function readInitialLocale(): Locale {
@@ -40,17 +107,19 @@ export interface I18nContextValue {
 }
 
 let activeLocaleSnapshot: Locale = readInitialLocale();
-let activeDictSnapshot: Partial<DictMap> = {};
+let activeDictSnapshot: PartialDict = {};
 
-function lookupTemplate(dict: Partial<DictMap>, key: string): string | undefined {
-  const fromActive = (dict as Record<string, string | undefined>)[key];
-  return fromActive !== undefined ? fromActive : (dictCache.get('zh-CN') as Record<string, string | undefined> | undefined)?.[key];
+function lookupTemplate(dict: PartialDict, key: string): string | undefined {
+  const fromActive = dict[key];
+  return fromActive !== undefined ? fromActive : dictCache.get('zh-CN')?.[key];
 }
 
-function syncDocumentMeta(locale: Locale, dict: DictMap) {
+function syncDocumentMeta(locale: Locale, dict: PartialDict) {
   if (typeof document === 'undefined') return;
   document.documentElement.lang = locale;
-  document.title = `${dict['app.name']} · ${dict['app.subtitle']}`;
+  const appName = dict['app.name'];
+  const appSub = dict['app.subtitle'];
+  if (appName && appSub) document.title = `${appName} · ${appSub}`;
 }
 
 registerApiLocaleProvider(() => activeLocaleSnapshot);
@@ -60,16 +129,23 @@ registerServerMessageResolver((key, params) => {
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
+export async function ensureI18nNamespaces(namespaces: readonly I18nNamespace[]): Promise<void> {
+  for (const ns of namespaces) activeNamespaces.add(ns);
+  await loadNamespacesForLocale(activeLocaleSnapshot, namespaces);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export async function initI18n(): Promise<void> {
   const locale = readInitialLocale();
   activeLocaleSnapshot = locale;
-  const dict = await loadDict(locale);
+  const dict = await loadNamespacesForLocale(locale, activeNamespaces);
   activeDictSnapshot = dict;
   syncDocumentMeta(locale, dict);
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function primeLocaleDict(locale: Locale, dict: DictMap): void {
+  primedLocales.add(locale);
   dictCache.set(locale, dict);
   if (activeLocaleSnapshot === locale || Object.keys(activeDictSnapshot).length === 0) activeDictSnapshot = dict;
 }
@@ -85,32 +161,39 @@ const I18nContext = createContext<I18nContextValue>({
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(readInitialLocale);
-  const [dict, setDict] = useState<Partial<DictMap>>(() => dictCache.get(locale) ?? activeDictSnapshot);
+  const [dict, setDict] = useState<PartialDict>(() => dictCache.get(locale) ?? activeDictSnapshot);
+
+  useEffect(() => {
+    const onDictUpdate = () => {
+      setDict(dictCache.get(activeLocaleSnapshot) ?? activeDictSnapshot);
+    };
+    dictListeners.add(onDictUpdate);
+    return () => { dictListeners.delete(onDictUpdate); };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     activeLocaleSnapshot = locale;
     document.documentElement.lang = locale;
-    const apply = (loaded: DictMap) => {
+    const apply = (loaded: PartialDict) => {
       activeDictSnapshot = loaded;
       setDict(loaded);
       syncDocumentMeta(locale, loaded);
     };
-    const cached = dictCache.get(locale);
-    if (cached) { apply(cached); return; }
-    void loadDict(locale).then(loaded => { if (!cancelled) apply(loaded); });
+    void loadNamespacesForLocale(locale, activeNamespaces).then(loaded => { if (!cancelled) apply(loaded); });
     return () => { cancelled = true; };
   }, [locale]);
 
   const localeReqIdRef = useRef(0);
   const setLocale = useCallback((next: Locale) => {
     const reqId = ++localeReqIdRef.current;
-    void loadDict(next).then(loaded => {
+    void loadNamespacesForLocale(next, activeNamespaces).then(loaded => {
       if (reqId !== localeReqIdRef.current) return;
       activeLocaleSnapshot = next;
       try { localStorage.setItem(LOCALE_STORAGE_KEY, next); } catch { /* ignore */ }
       activeDictSnapshot = loaded;
       setDict(loaded);
+      syncDocumentMeta(next, loaded);
       setLocaleState(next);
     }).catch(() => {});
   }, []);

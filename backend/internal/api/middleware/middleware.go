@@ -93,6 +93,7 @@ func LimitRequestBody(maxBytes int64, skip ...func(*http.Request) bool) Middlewa
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for _, exempt := range skip {
 				if exempt != nil && exempt(r) {
+					_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(15 * time.Minute))
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -140,6 +141,7 @@ func APIContextTimeoutFunc(predicate func(*http.Request) bool, exempt ...string)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if exempted[r.URL.Path] || (predicate != nil && predicate(r)) {
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -357,13 +359,15 @@ func (g *gzipResponseWriter) commitPassthrough() {
 	}
 }
 
-func (g *gzipResponseWriter) finish() {
+func (g *gzipResponseWriter) finish(aborted bool) {
 	if g.compressing && g.gz != nil {
-		_ = g.gz.Close()
+		if !aborted {
+			_ = g.gz.Close()
+		}
 		g.gz.Reset(io.Discard)
 		gzipWriterPool.Put(g.gz)
 		g.gz = nil
-	} else if !g.decided && (g.hasStatus || g.bufLen > 0) {
+	} else if !aborted && !g.decided && (g.hasStatus || g.bufLen > 0) {
 		g.commitPassthrough()
 	}
 	g.responseWriter.ResponseWriter = nil
@@ -388,12 +392,14 @@ func Compress(next http.Handler) http.Handler {
 		}
 		gzw := gzipRWPool.Get().(*gzipResponseWriter)
 		gzw.reset(w)
-		defer gzw.finish()
+		aborted := true
+		defer func() { gzw.finish(aborted) }()
 		var ww http.ResponseWriter = gzw
 		if _, ok := w.(http.Flusher); ok {
 			ww = &gzipFlushResponseWriter{gzipResponseWriter: gzw}
 		}
 		next.ServeHTTP(ww, r)
+		aborted = false
 	})
 }
 

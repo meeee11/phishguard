@@ -132,18 +132,18 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		// Enforce source-IP lockout BEFORE password verification to block online brute-force,
 		// while preserving account availability for a legitimate admin on another IP.
 		if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, username, now); srcBlocked {
-			_ = h.store.WriteAudit(r.Context(), "", "auth_login_locked", "user", "", "{}", ip, r.UserAgent())
+			logutil.Warnf("auth: throttled locked login attempt ip=%s", ip)
 			writeLoginThrottled(w, r, retryAfter)
 			return
 		}
 		if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, username, now); !ok {
-			_ = h.store.WriteAudit(r.Context(), "", "auth_login_verify_rate", "user", "", "{}", ip, r.UserAgent())
+			logutil.Warnf("auth: throttled login verify rate ip=%s", ip)
 			writeLoginThrottled(w, r, retryAfter)
 			return
 		}
 		user, lookupErr := h.store.GetUserByUsername(r.Context(), req.Username)
 		if !h.acquireVerifySlot(r.Context()) {
-			_ = h.store.WriteAudit(r.Context(), "", "auth_login_verify_busy", "user", "", "{}", ip, r.UserAgent())
+			logutil.Warnf("auth: throttled login verify slots busy ip=%s", ip)
 			writeLoginThrottled(w, r, verifyAcquireTimeout)
 			return
 		}

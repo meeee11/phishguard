@@ -72,7 +72,7 @@ export function SiteDetailPage() {
     mutationFn: (running: boolean) => (running ? stopSite(id) : startSite(id)),
     onSuccess: (_res, running) => {
       toast.success(t(running ? 'sites.stoppedToast' : 'sites.startedToast'));
-      for (const queryKey of [queryKeys.sites.detail(id), queryKeys.sites.tunnel(id), queryKeys.sites.all, queryKeys.dashboard.all]) void qc.invalidateQueries({ queryKey });
+      for (const queryKey of [queryKeys.sites.detail(id), queryKeys.sites.tunnel(id), queryKeys.sites.listAll, queryKeys.sites.stats, queryKeys.sites.picker, queryKeys.dashboard.summary]) void qc.invalidateQueries({ queryKey });
     },
     onError: toastErr,
   });

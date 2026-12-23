@@ -50,7 +50,8 @@ func (h *Handler) ImportBundle(w http.ResponseWriter, r *http.Request) {
 	_ = setDeadline(w, 10*time.Minute, true)
 	r.Body = http.MaxBytesReader(w, r.Body, campaignservice.MaxBundleUploadBytes+(2<<20))
 	var (
-		rawZip         []byte
+		src            io.Reader
+		srcCloser      io.Closer
 		namePrefix     string
 		createCampaign = true
 	)
@@ -73,17 +74,7 @@ func (h *Handler) ImportBundle(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, apperr.NewValidationKey(msg.M("campaign.bundle.file_required", nil)).WithCause(err))
 			return
 		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, campaignservice.MaxBundleUploadBytes+1))
-		if err != nil {
-			failInt(w, r, "read bundle upload failed", err)
-			return
-		}
-		if int64(len(b)) > campaignservice.MaxBundleUploadBytes {
-			fail(w, r, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil)))
-			return
-		}
-		rawZip = b
+		src, srcCloser = f, f
 		namePrefix = strings.TrimSpace(r.FormValue("name_prefix"))
 		if raw := r.FormValue("create_campaign"); raw != "" {
 			createCampaign = shared.ParseBool(raw, true)
@@ -91,26 +82,40 @@ func (h *Handler) ImportBundle(w http.ResponseWriter, r *http.Request) {
 			createCampaign = shared.ParseBool(raw, true)
 		}
 	} else {
-		b, err := io.ReadAll(io.LimitReader(r.Body, campaignservice.MaxBundleUploadBytes+1))
-		if err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				fail(w, r, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil)))
-				return
-			}
-			failInt(w, r, "read bundle upload failed", err)
-			return
-		}
-		if int64(len(b)) > campaignservice.MaxBundleUploadBytes {
-			fail(w, r, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil)))
-			return
-		}
-		rawZip = b
+		src = r.Body
 		namePrefix = strings.TrimSpace(r.URL.Query().Get("name_prefix"))
 		createCampaign = shared.BoolParam(r, "create_campaign", true)
 	}
+	if srcCloser != nil {
+		defer srcCloser.Close()
+	}
 
-	res, err := h.svc.ImportCampaignBundle(r.Context(), rawZip, campaignservice.BundleImportOptions{
+	tmpFile, err := os.CreateTemp("", "pgbundle-upload-*.zip")
+	if failInt(w, r, "create temp bundle upload failed", err) {
+		return
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	written, err := io.Copy(tmpFile, io.LimitReader(src, campaignservice.MaxBundleUploadBytes+1))
+	closeErr := tmpFile.Close()
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			fail(w, r, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil)))
+			return
+		}
+		failInt(w, r, "read bundle upload failed", err)
+		return
+	}
+	if failInt(w, r, "close temp bundle upload failed", closeErr) {
+		return
+	}
+	if written > campaignservice.MaxBundleUploadBytes {
+		fail(w, r, apperr.NewValidationKey(msg.M("campaign.bundle.too_large", nil)))
+		return
+	}
+
+	res, err := h.svc.ImportCampaignBundleFromFile(r.Context(), tmpPath, campaignservice.BundleImportOptions{
 		NamePrefix:     namePrefix,
 		CreateCampaign: createCampaign,
 	})

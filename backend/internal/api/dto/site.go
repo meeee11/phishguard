@@ -23,7 +23,7 @@ type CreateSiteServiceRequest struct {
 	Hostnames      []string           `json:"hostnames" mcp:"optional;desc=Lowercase FQDNs served by this site (required in domain mode)"`
 	PublicURL      string             `json:"public_url" mcp:"optional;desc=Recipient-reachable base URL substituted into {{.TrackingBaseURL}} (e.g. http://10.0.1.10:18088 or https://sso.example.com; required when bind_addr=0.0.0.0)"`
 	ScenarioID     string             `json:"scenario_id" mcp:"optional;desc=Scenario ID bound to this site"`
-	TrackBehaviors JSONText           `json:"track_behaviors" mcp:"optional;desc=Legacy site-wide default behavior override (prefer per-page track_behaviors in scenarios); JSON array subset of: focus, blur, input, heartbeat, page_leave, link_click, download, button_click"`
+	TrackBehaviors JSONText           `json:"track_behaviors,omitempty" mcp:"optional;desc=Legacy site-wide default behavior override (prefer per-page track_behaviors in scenarios); JSON array subset of: focus, blur, input, heartbeat, page_leave, link_click, download, button_click"`
 	Config         *domainsite.Config `json:"config,omitempty" mcp:"optional;desc=Advanced site configuration (custom route prefixes, response headers, fallback, access policy, extra mounts, ingress)"`
 	CFTunnelToken  string             `json:"cf_tunnel_token,omitempty" mcp:"optional;desc=Optional Cloudflare Named Tunnel Connector Token (sealed with AES-256-GCM at rest, never returned)"`
 }

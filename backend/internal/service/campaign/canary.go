@@ -41,7 +41,7 @@ type CanaryRepository interface {
 	UpdateCanaryTargetSendResult(ctx context.Context, id, smtpAccountID, smtpAccountName, sendStatus, sendError string, sentAt doctime.Instant) error
 	CreateCanaryToken(ctx context.Context, tok store.CanaryToken) (store.CanaryToken, error)
 	GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error)
-	MarkCanaryTokenSeen(ctx context.Context, id string) (first bool, err error)
+	MarkCanaryTokenSeen(ctx context.Context, id string) error
 	RecordCanaryEvent(ctx context.Context, ev store.CanaryEvent) (store.CanaryEvent, error)
 	ListCanaryEvents(ctx context.Context, campaignID string, limit int) ([]store.CanaryEvent, error)
 	ClearCanaryData(ctx context.Context, campaignID string) (deletedTargets int64, sessionHashes []string, err error)

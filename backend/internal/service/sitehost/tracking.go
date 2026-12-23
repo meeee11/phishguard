@@ -127,6 +127,68 @@ func (sr *Runner) recordCanaryEvent(ctx context.Context, tok store.TrackingToken
 	sr.PublishCampaignCanary(tok.CampaignID)
 }
 
+type tokenLookupResult struct {
+	tok store.TrackingToken
+	ok  bool
+}
+
+type targetInfoEntry struct {
+	email, personID string
+}
+
+type assetMetaEntry struct {
+	asset     store.SiteAsset
+	notFound  bool
+	expiresAt time.Time
+}
+
+func (sr *Runner) cachedTargetInfo(ctx context.Context, campaignID, targetID string) (string, string) {
+	if sr == nil || sr.store == nil || campaignID == "" || targetID == "" {
+		return "", ""
+	}
+	key := [2]string{campaignID, targetID}
+	idx := fnv32a(campaignID) ^ fnv32a(targetID)
+	if ent, ok := sr.targetInfo.get(idx, key); ok {
+		return ent.email, ent.personID
+	}
+	target, err := sr.store.GetTarget(ctx, campaignID, targetID)
+	if err != nil {
+		return "", ""
+	}
+	ent := targetInfoEntry{email: target.Email, personID: target.PersonID}
+	sr.targetInfo.mutate(idx, key, 64, 8, func(_ ttlVal[targetInfoEntry], _ bool, now time.Time) ttlVal[targetInfoEntry] {
+		return ttlVal[targetInfoEntry]{val: ent, expiresAt: now.Add(5 * time.Minute)}
+	})
+	return ent.email, ent.personID
+}
+
+func (sr *Runner) cachedSiteAssetMeta(ctx context.Context, siteID, name string) (store.SiteAsset, error) {
+	key := [2]string{siteID, name}
+	if ent, ok := sr.assetMeta.get(key); ok && time.Now().Before(ent.expiresAt) {
+		if ent.notFound {
+			return store.SiteAsset{}, store.ErrNotFound
+		}
+		return ent.asset, nil
+	}
+	var (
+		asset store.SiteAsset
+		err   error
+	)
+	if name != "" {
+		asset, err = sr.store.GetSiteAssetByName(ctx, siteID, name)
+	} else {
+		asset, err = sr.store.SiteFaviconAsset(ctx, siteID)
+	}
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			sr.assetMeta.setBounded(key, assetMetaEntry{notFound: true, expiresAt: time.Now().Add(10 * time.Second)}, 1024)
+		}
+		return store.SiteAsset{}, err
+	}
+	sr.assetMeta.setBounded(key, assetMetaEntry{asset: asset, expiresAt: time.Now().Add(30 * time.Second)}, 1024)
+	return asset, nil
+}
+
 func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw string) (store.TrackingToken, [32]byte, bool) {
 	if raw == "" {
 		return store.TrackingToken{}, [32]byte{}, false
@@ -153,29 +215,38 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 			ctx = context.WithoutCancel(r.Context())
 		}
 	}
-	hashHex := hex.EncodeToString(digest[:])
-	tok, err := sr.store.GetTrackingTokenByHash(ctx, hashHex)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			if ct, cerr := sr.store.GetCanaryTokenByHash(ctx, hashHex); cerr == nil {
-				tok = canaryToTrackingToken(ct)
-				if active(tok) {
-					sr.tokenCache.setDigest(digest, tok)
-					return tok, digest, true
-				}
-				return store.TrackingToken{}, digest, false
-			} else if !errors.Is(cerr, store.ErrNotFound) {
-				return store.TrackingToken{}, digest, false
+	res, _ := sr.sfToken.Do(digest, func() (tokenLookupResult, error) {
+		if tok, notFound, ok := sr.tokenCache.getDigest(digest); ok {
+			if notFound || !active(tok) {
+				return tokenLookupResult{}, nil
 			}
-			sr.tokenCache.setNotFoundDigest(digest)
+			return tokenLookupResult{tok: tok, ok: true}, nil
 		}
-		return store.TrackingToken{}, digest, false
-	}
-	if !active(tok) {
-		return store.TrackingToken{}, digest, false
-	}
-	sr.tokenCache.setDigest(digest, tok)
-	return tok, digest, true
+		hashHex := hex.EncodeToString(digest[:])
+		tok, err := sr.store.GetTrackingTokenByHash(ctx, hashHex)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				if ct, cerr := sr.store.GetCanaryTokenByHash(ctx, hashHex); cerr == nil {
+					tok = canaryToTrackingToken(ct)
+					if active(tok) {
+						sr.tokenCache.setDigest(digest, tok)
+						return tokenLookupResult{tok: tok, ok: true}, nil
+					}
+					return tokenLookupResult{}, nil
+				} else if !errors.Is(cerr, store.ErrNotFound) {
+					return tokenLookupResult{}, nil
+				}
+				sr.tokenCache.setNotFoundDigest(digest)
+			}
+			return tokenLookupResult{}, nil
+		}
+		if !active(tok) {
+			return tokenLookupResult{}, nil
+		}
+		sr.tokenCache.setDigest(digest, tok)
+		return tokenLookupResult{tok: tok, ok: true}, nil
+	})
+	return res.tok, digest, res.ok
 }
 
 func (sr *Runner) campaignSiteInfo(ctx context.Context, campaignID string) (string, string, bool) {
@@ -195,22 +266,28 @@ func (sr *Runner) campaignSiteEntryFor(ctx context.Context, campaignID string) (
 	if campaignID == "" {
 		return campaignSiteEntry{}, false
 	}
-	if ent, ok := sr.campaignSites.load()[campaignID]; ok && !time.Now().After(ent.expiresAt) {
+	if ent, ok := sr.campaignSites.get(campaignID); ok && !time.Now().After(ent.expiresAt) {
 		return ent, true
 	}
 	if sr.store == nil {
 		return campaignSiteEntry{}, false
 	}
-	c, err := sr.store.GetCampaign(ctx, campaignID)
-	if err != nil {
-		return campaignSiteEntry{}, false
-	}
-	now := time.Now()
-	ent := campaignSiteEntry{siteID: c.SiteServiceID, status: c.Status, redactPasswords: c.RedactPasswords != 0, expiresAt: now.Add(30 * time.Second)}
-	sr.campaignSites.updateAlive(4096, func(v campaignSiteEntry) bool { return !now.After(v.expiresAt) }, func(m map[string]campaignSiteEntry) {
-		m[campaignID] = ent
+	ent, err := sr.sfCampaignSite.Do(campaignID, func() (campaignSiteEntry, error) {
+		if ent, ok := sr.campaignSites.get(campaignID); ok && !time.Now().After(ent.expiresAt) {
+			return ent, nil
+		}
+		c, err := sr.store.GetCampaign(ctx, campaignID)
+		if err != nil {
+			return campaignSiteEntry{}, err
+		}
+		now := time.Now()
+		ent := campaignSiteEntry{siteID: c.SiteServiceID, status: c.Status, redactPasswords: c.RedactPasswords != 0, expiresAt: now.Add(30 * time.Second)}
+		sr.campaignSites.updateAlive(4096, func(v campaignSiteEntry) bool { return !now.After(v.expiresAt) }, func(m map[string]campaignSiteEntry) {
+			m[campaignID] = ent
+		})
+		return ent, nil
 	})
-	return ent, true
+	return ent, err == nil
 }
 
 func (sr *Runner) campaignEnded(ctx context.Context, campaignID string) bool {
@@ -222,7 +299,7 @@ func (sr *Runner) tokenAllowedForSite(r *http.Request, ctx context.Context, tok 
 	if tok.TokenType != tokenType || siteID == "" {
 		return false
 	}
-	if ent, ok := sr.campaignSites.load()[tok.CampaignID]; ok && !time.Now().After(ent.expiresAt) {
+	if ent, ok := sr.campaignSites.get(tok.CampaignID); ok && !time.Now().After(ent.expiresAt) {
 		return ent.siteID == siteID
 	}
 	if ctx == nil {
@@ -252,7 +329,7 @@ func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 		if eventType == string(domaintracking.EventEmailOpened) && tok.LastSeenAt.Valid() && now.Time.Sub(tok.LastSeenAt.Time) < 5*time.Second {
 			return
 		}
-		_, _ = sr.store.MarkCanaryTokenSeen(ctx, tok.ID)
+		_ = sr.store.MarkCanaryTokenSeen(ctx, tok.ID)
 		if !tok.FirstSeenAt.Valid() {
 			tok.FirstSeenAt = now
 		}
@@ -471,23 +548,29 @@ func (sr *Runner) seedSiteMeta(ss store.SiteService, _ *compiledSiteConfig) {
 }
 
 func (sr *Runner) cachedSiteMeta(ctx context.Context, siteID string) (siteMetaEntry, bool) {
-	if ent, ok := sr.siteMeta.load()[siteID]; ok && ent.hasMeta && time.Now().Before(ent.expires) {
+	if ent, ok := sr.siteMeta.get(siteID); ok && ent.hasMeta && time.Now().Before(ent.expires) {
 		return ent, true
 	}
 	if sr.store == nil {
 		return siteMetaEntry{}, false
 	}
-	ss, err := sr.store.GetSiteService(ctx, siteID)
-	if err != nil {
-		return siteMetaEntry{}, false
-	}
-	ent := siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, time.Now().Add(30 * time.Second)}
-	sr.updateSiteMeta(siteID, func(_ siteMetaEntry, _ time.Time) siteMetaEntry { return ent })
-	return ent, true
+	ent, err := sr.sfSiteMeta.Do(siteID, func() (siteMetaEntry, error) {
+		if ent, ok := sr.siteMeta.get(siteID); ok && ent.hasMeta && time.Now().Before(ent.expires) {
+			return ent, nil
+		}
+		ss, err := sr.store.GetSiteService(ctx, siteID)
+		if err != nil {
+			return siteMetaEntry{}, err
+		}
+		ent := siteMetaEntry{ss.ScenarioID, ss.TrackBehaviors, true, true, time.Now().Add(30 * time.Second)}
+		sr.updateSiteMeta(siteID, func(_ siteMetaEntry, _ time.Time) siteMetaEntry { return ent })
+		return ent, nil
+	})
+	return ent, err == nil
 }
 
 func (sr *Runner) cachedSiteTrackBehaviors(ctx context.Context, siteID string) string {
-	if ent, ok := sr.siteMeta.load()[siteID]; ok && ent.hasTrackBehaviors && time.Now().Before(ent.expires) {
+	if ent, ok := sr.siteMeta.get(siteID); ok && ent.hasTrackBehaviors && time.Now().Before(ent.expires) {
 		return ent.trackBehaviors
 	}
 	behaviors, err := sr.store.SiteTrackBehaviors(ctx, siteID)
@@ -869,11 +952,11 @@ func (sc siteCtx) submitMeta(r *http.Request) flowengine.SubmitMeta {
 	}
 }
 
-func (sc siteCtx) prepareFlowRequest(w http.ResponseWriter, r *http.Request, rawToken string, allowedScenarios []string) (context.Context, context.CancelFunc, *store.FlowSession, bool) {
+func (sc siteCtx) prepareFlowRequest(w http.ResponseWriter, r *http.Request, rawToken string, allowedScenarios []string) (context.Context, context.CancelFunc, *store.FlowSession, store.TrackingToken, bool) {
 	sr := sc.sr
-	fail := func(msg string, code int) (context.Context, context.CancelFunc, *store.FlowSession, bool) {
+	fail := func(msg string, code int) (context.Context, context.CancelFunc, *store.FlowSession, store.TrackingToken, bool) {
 		http.Error(w, msg, code)
-		return nil, nil, nil, false
+		return nil, nil, nil, store.TrackingToken{}, false
 	}
 	if sr.flowEngine == nil {
 		return fail("engine not configured", http.StatusServiceUnavailable)
@@ -900,7 +983,7 @@ func (sc siteCtx) prepareFlowRequest(w http.ResponseWriter, r *http.Request, raw
 		cancel()
 		return fail("too many requests", http.StatusTooManyRequests)
 	}
-	return ctx, cancel, session, true
+	return ctx, cancel, session, tok, true
 }
 
 func (sr *Runner) dropAndAlert(ctx context.Context, w http.ResponseWriter, r *http.Request, session *store.FlowSession, kind, ch, detail string, alert msg.Key) {
@@ -910,7 +993,7 @@ func (sr *Runner) dropAndAlert(ctx context.Context, w http.ResponseWriter, r *ht
 
 func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string, primaryScenarioID string) {
 	sr := sc.sr
-	flowCtx, cancel, session, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
+	flowCtx, cancel, session, tok, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
 	if !ok {
 		return
 	}
@@ -968,6 +1051,9 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 	}
 	susp := detectSuspiciousActivity(r)
 	meta := sc.submitMeta(r)
+	meta.TokenID = tok.ID
+	meta.RedactPasswords = sr.campaignRedactsPasswords(flowCtx, tok.CampaignID)
+	meta.RedactPasswordsResolved = true
 	meta.MountPrefix = sc.cfg.mountPrefixForScenario(session.ScenarioID, primaryScenarioID, r.Referer())
 	meta.FormID = strings.TrimSpace(req.FormID)
 	meta.PasswordFields = req.PasswordFields
@@ -984,7 +1070,7 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 
 func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string) {
 	sr := sc.sr
-	flowCtx, cancel, session, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
+	flowCtx, cancel, session, tok, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
 	if !ok {
 		return
 	}
@@ -1017,6 +1103,7 @@ func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, tok
 		}
 	}
 	meta := sc.submitMeta(r)
+	meta.TokenID = tok.ID
 	meta.ButtonAction = data["action"]
 	result, err := sr.flowEngine.ProcessTrigger(flowCtx, session, page, triggerType, data, meta)
 	if err != nil {
@@ -1076,12 +1163,16 @@ func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, primaryScenarioID
 
 // ── Visit logging, SSE notifications & async telemetry writer ───────────────
 
-func (sc siteCtx) newCampaignEvent(r *http.Request, tok store.TrackingToken, eventType, ip string, susp DetectScanResult, meta string) store.CampaignEvent {
+func (sc siteCtx) newCampaignEventWithReferer(r *http.Request, tok store.TrackingToken, eventType, ip, referer string, susp DetectScanResult, meta string) store.CampaignEvent {
 	return store.CampaignEvent{
 		CampaignID: tok.CampaignID, TargetID: tok.TargetID, TokenID: tok.ID,
-		EventType: eventType, IP: ip, UserAgent: r.UserAgent(), Referer: sc.referer(r),
+		EventType: eventType, IP: ip, UserAgent: r.UserAgent(), Referer: referer,
 		ScannerSuspected: susp.ScannerSuspected, InvalidTokenSuspected: susp.InvalidTokenSuspected, MetadataJSON: meta,
 	}
+}
+
+func (sc siteCtx) newCampaignEvent(r *http.Request, tok store.TrackingToken, eventType, ip string, susp DetectScanResult, meta string) store.CampaignEvent {
+	return sc.newCampaignEventWithReferer(r, tok, eventType, ip, sc.referer(r), susp, meta)
 }
 
 func (sc siteCtx) recordPageVisit(r *http.Request, tok store.TrackingToken, tracked, preview bool, status, bytes int, started time.Time, extra map[string]any) {
@@ -1089,21 +1180,19 @@ func (sc siteCtx) recordPageVisit(r *http.Request, tok store.TrackingToken, trac
 	if tracked {
 		ip, bgCtx := shared.ClientIP(r), context.WithoutCancel(r.Context())
 		if tok.IsCanary {
-			_, _ = sr.store.MarkCanaryTokenSeen(bgCtx, tok.ID)
+			_ = sr.store.MarkCanaryTokenSeen(bgCtx, tok.ID)
 			fields := map[string]any{"path": r.URL.Path}
 			maps.Copy(fields, extra)
 			sr.recordCanaryEvent(bgCtx, tok, "page_visited", ip, r.UserAgent(), "", campaignEventMetadataJSON(r, "{}", fields))
 			return
 		}
-		var email, personID string
-		if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-			email, personID = target.Email, target.PersonID
-		}
-		sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, sc.referer(r), true, status, bytes, started)
+		email, personID := sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID)
+		ref := sc.referer(r)
+		sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, ref, true, status, bytes, started)
 		sr.ensureAsyncWriter().enqueue(asyncWriteItem{kind: asyncWriteMarkTokenSeen, tokenID: tok.ID})
 		fields := map[string]any{"path": r.URL.Path}
 		maps.Copy(fields, extra)
-		ev := sc.newCampaignEvent(r, tok, "page_visited", ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
+		ev := sc.newCampaignEventWithReferer(r, tok, "page_visited", ip, ref, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
 		if err := sr.recordCampaignEvent(bgCtx, ev); err != nil {
 			logutil.Errorf("WriteCampaignEvent(page_visited) campaign=%s target=%s: %v", tok.CampaignID, tok.TargetID, err)
 		}
@@ -1478,8 +1567,8 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 					exclusions = append(exclusions, e)
 				}
 			case asyncWriteMarkTokenSeen:
-				if _, err := sr.store.MarkTokenSeen(execCtx, item.tokenID); err != nil {
-					logutil.Errorf("MarkTokenSeen(async) token=%s: %v", item.tokenID, err)
+				if err := sr.store.TouchTokenSeen(execCtx, item.tokenID); err != nil {
+					logutil.Errorf("TouchTokenSeen(async) token=%s: %v", item.tokenID, err)
 				}
 			}
 		}
@@ -1582,56 +1671,53 @@ func lazyInit[T any](mu *sync.Mutex, p *atomic.Pointer[T], mk func() *T) *T {
 	return v
 }
 
-type cowMap[K comparable, V any] struct {
-	mu   sync.Mutex
-	snap atomic.Pointer[map[K]V]
+type rwCache[K comparable, V any] struct {
+	mu    sync.RWMutex
+	items map[K]V
 }
 
-func (m *cowMap[K, V]) load() map[K]V {
-	if sp := m.snap.Load(); sp != nil {
-		return *sp
-	}
-	return nil
+func (m *rwCache[K, V]) get(key K) (zero V, _ bool) {
+	m.mu.RLock()
+	v, ok := m.items[key]
+	m.mu.RUnlock()
+	return v, ok
 }
-func (m *cowMap[K, V]) clear() { m.mu.Lock(); m.snap.Store(nil); m.mu.Unlock() }
-func (m *cowMap[K, V]) update(fn func(map[K]V) map[K]V) {
+func (m *rwCache[K, V]) clear() {
 	m.mu.Lock()
-	if next := fn(m.load()); next != nil {
-		m.snap.Store(&next)
-	}
+	clear(m.items)
 	m.mu.Unlock()
 }
-func (m *cowMap[K, V]) updateAlive(capLimit int, alive func(V) bool, fn func(map[K]V)) {
-	m.update(func(old map[K]V) map[K]V {
-		next := make(map[K]V, 8)
-		for k, v := range old {
-			if alive(v) && (capLimit <= 0 || len(next) < capLimit-1) {
-				next[k] = v
-			}
-		}
-		fn(next)
-		return next
-	})
+func (m *rwCache[K, V]) delete(key K) {
+	m.mu.Lock()
+	delete(m.items, key)
+	m.mu.Unlock()
 }
-func (m *cowMap[K, V]) delete(key K) {
-	m.update(func(old map[K]V) map[K]V {
-		if _, ok := old[key]; !ok {
-			return nil
-		}
-		next := maps.Clone(old)
-		delete(next, key)
-		return next
-	})
+func (m *rwCache[K, V]) deleteFunc(pred func(K, V) bool) {
+	m.mu.Lock()
+	maps.DeleteFunc(m.items, pred)
+	m.mu.Unlock()
 }
-func (m *cowMap[K, V]) setBounded(key K, val V, capLimit int) {
-	m.update(func(old map[K]V) map[K]V {
-		next := make(map[K]V, 16)
-		if len(old) > 0 && len(old) < capLimit {
-			next = maps.Clone(old)
+func (m *rwCache[K, V]) updateAlive(capLimit int, alive func(V) bool, fn func(map[K]V)) {
+	m.mu.Lock()
+	if m.items == nil {
+		m.items = make(map[K]V, 16)
+	}
+	if capLimit > 0 && len(m.items) >= capLimit {
+		maps.DeleteFunc(m.items, func(_ K, v V) bool { return !alive(v) })
+		if len(m.items) >= capLimit {
+			clear(m.items)
 		}
-		next[key] = val
-		return next
-	})
+	}
+	fn(m.items)
+	m.mu.Unlock()
+}
+func (m *rwCache[K, V]) setBounded(key K, val V, capLimit int) {
+	m.mu.Lock()
+	if m.items == nil || (capLimit > 0 && len(m.items) >= capLimit) {
+		m.items = make(map[K]V, 16)
+	}
+	m.items[key] = val
+	m.mu.Unlock()
 }
 
 type ttlVal[V any] struct {
@@ -1945,21 +2031,24 @@ func (c *assetBlobCache) put(key assetBlobKey, data []byte, contentType string) 
 
 type renderedRespKey struct {
 	scenarioID, pageID, siteBehaviors, pageBehaviors, flowPrefix, eventPrefix, assetsPrefix, mountPrefix string
+	pageUpdatedNano                                                                                      int64
+	contentLen                                                                                           int
 }
 type renderedRespEntry struct {
 	compressedBody
-	content, etag string
-	etagHeader    []string
+	etag       string
+	etagHeader []string
 }
 
 func (sr *Runner) cachedRenderedResp(key renderedRespKey, content string) *renderedRespEntry {
-	if ent, ok := sr.renderCache.load()[key]; ok && ent.content == content {
+	key.contentLen = len(content)
+	if ent, ok := sr.renderCache.get(key); ok {
 		return ent
 	}
 	body := []byte(content)
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
-	ent := &renderedRespEntry{newCompressedBody(body, true), content, etag, []string{etag}}
+	ent := &renderedRespEntry{newCompressedBody(body, true), etag, []string{etag}}
 	sr.renderCache.setBounded(key, ent, 512)
 	return ent
 }
@@ -1971,7 +2060,7 @@ type resolvedBehaviorsEntry struct {
 
 func (sr *Runner) resolveBehaviors(siteRaw, pageRaw string) (domaintracking.Behaviors, error) {
 	key := [2]string{siteRaw, pageRaw}
-	if ent, ok := sr.behaviorsCache.load()[key]; ok {
+	if ent, ok := sr.behaviorsCache.get(key); ok {
 		return ent.behaviors, ent.err
 	}
 	b, err := domaintracking.ResolveBehaviors(siteRaw, pageRaw)

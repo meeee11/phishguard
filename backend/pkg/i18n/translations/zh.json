@@ -254,7 +254,6 @@
   "precheck.attachments.no_dir": "邮件模板配置了附件，但附件存储目录未配置",
   "precheck.attachments.passed": "{count} 个模板附件可读取",
   "precheck.attachments.unreadable": "附件文件 {name} 不可读取",
-  "precheck.delivery_unverified": "无法读取交付配置，附件与载荷检查未能执行；请稍后重试或检查数据库状态",
   "precheck.direct_mx.shared_provider": "发信域名 {from_domain} 与这些收件域名由同一家邮件服务托管：{domains}。对方是该域名的权威服务器，直连投递会被它拒收（腾讯的报错是「Sender domain is a local domain」），该域名只能通过它的认证投递服务发出——请改用该邮箱的中继账号，或换一个不属于对方的发信域名。",
   "precheck.error.sep": "、",
   "precheck.error.summary": "活动预检未通过：{reasons}",

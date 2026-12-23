@@ -41,7 +41,7 @@ const CampaignWizardModal = lazy(() => import('./CampaignWizardModal').then(m =>
 type StatusFilter = '' | 'draft' | 'scheduled' | 'running' | 'paused' | 'completed' | 'cancelled' | 'archived';
 type ViewMode = 'table' | 'cards';
 
-const VIEW_STORAGE_KEY = 'fishtool:v3:campaigns-view';
+const VIEW_STORAGE_KEY = 'pg:campaigns:view';
 const VALID_STATUSES = new Set(['draft', 'scheduled', 'running', 'paused', 'completed', 'cancelled', 'archived']);
 const NEXT_STATUS_MAP = { start: 'running', pause: 'paused', complete: 'completed', cancel: 'cancelled' } as const;
 const ACCENT_MAP: Record<string, string> = { running: 'bg-success', scheduled: 'bg-warning', paused: 'bg-warning', completed: 'bg-brand', cancelled: 'bg-danger/70' };

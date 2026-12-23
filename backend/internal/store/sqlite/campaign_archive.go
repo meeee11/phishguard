@@ -171,21 +171,21 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
 		n, err := execAffected(ctx, exec, `UPDATE campaigns SET archived_at=?, archive_file=?, archive_size=?, archive_summary=?, updated_at=?
-			WHERE id=? AND archived_at=0 AND status IN ('completed','cancelled')`, at.UnixMilli(), file, size, summary, doctime.Now(), id)
+			WHERE id=? AND archived_at IS NULL AND status IN ('completed','cancelled')`, at, file, size, summary, doctime.Now(), id)
 		if err != nil {
 			return wrapErr("stamp archive", err)
 		}
 		if n == 0 {
 			var status string
-			var archivedMS int64
-			err := exec.QueryRowContext(ctx, `SELECT status, archived_at FROM campaigns WHERE id = ?`, id).Scan(&status, &archivedMS)
+			var archivedAt doctime.Instant
+			err := exec.QueryRowContext(ctx, `SELECT status, archived_at FROM campaigns WHERE id = ?`, id).Scan(&status, &archivedAt)
 			if errors.Is(err, sql.ErrNoRows) {
 				return store.ErrNotFound
 			}
 			if err != nil {
 				return wrapErr("archive refusal", err)
 			}
-			if archivedMS > 0 {
+			if archivedAt.Valid() {
 				return store.ErrCampaignAlreadyArchived
 			}
 			return store.ErrCampaignNotArchivable
@@ -220,12 +220,13 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 func (s *Store) RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
-		n, err := execAffected(ctx, exec, `UPDATE campaigns SET archived_at=0, archive_file='', archive_size=0, archive_summary='', updated_at=? WHERE id=? AND archived_at>0`, doctime.Now(), id)
+		n, err := execAffected(ctx, exec, `UPDATE campaigns SET archived_at=NULL, archive_file='', archive_size=0, archive_summary='', updated_at=? WHERE id=? AND archived_at IS NOT NULL`, doctime.Now(), id)
 		if err != nil {
 			return wrapErr("clear archive stamp", err)
 		}
 		if n == 0 {
-			if _, err := queryScalar[int64](ctx, exec, `SELECT archived_at FROM campaigns WHERE id=?`, id); err != nil {
+			var archivedAt doctime.Instant
+			if err := exec.QueryRowContext(ctx, `SELECT archived_at FROM campaigns WHERE id=?`, id).Scan(&archivedAt); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return store.ErrNotFound
 				}
@@ -240,11 +241,6 @@ func (s *Store) RestoreCampaignDataStream(ctx context.Context, id string, fn fun
 }
 
 func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCampaignID string, columns []string, next store.ArchiveRowIter) error {
-	// Remap retired pre-v17 campaign_events_archive entries from historical ZIP archives
-	// into the unified campaign_events table so old backups remain restorable.
-	if table == "campaign_events_archive" {
-		table = "campaign_events"
-	}
 	if !slices.Contains(campaignArchiveTables, table) {
 		return fmt.Errorf("restore: table %q is not campaign-owned", table)
 	}
@@ -265,14 +261,9 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		return fmt.Errorf("restore %s: manifest has no columns", table)
 	}
 	quoted := make([]string, 0, len(columns))
-	keepIdx := make([]int, 0, len(columns))
-	campaignColIdx, targetColIdx, payloadColIdx, eventTypeColIdx := -1, -1, -1, -1
+	campaignColIdx, targetColIdx, payloadColIdx := -1, -1, -1
 	for i, col := range columns {
 		if !allowed[col] {
-			// Ignore dropped legacy columns from pre-v17 archives.
-			if table == "campaign_events" && col == "forward_suspected" {
-				continue
-			}
 			return fmt.Errorf("restore %s: unknown column %q", table, col)
 		}
 		if col == "campaign_id" {
@@ -281,14 +272,10 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if col == "target_id" {
 			targetColIdx = i
 		}
-		if col == "event_type" && table == "campaign_events" {
-			eventTypeColIdx = i
-		}
 		if col == "payload_id" && (table == "build_audits" || table == "beacon_victims") {
 			payloadColIdx = i
 		}
 		quoted = append(quoted, `"`+col+`"`)
-		keepIdx = append(keepIdx, i)
 	}
 	if campaignColIdx < 0 {
 		return fmt.Errorf("restore %s: manifest missing required campaign_id column", table)
@@ -302,7 +289,7 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		return fmt.Errorf("prepare restore %s: %w", table, err)
 	}
 	defer stmt.Close()
-	args := make([]any, len(keepIdx))
+	args := make([]any, len(columns))
 	for {
 		row, ok, err := next()
 		if err != nil {
@@ -324,14 +311,8 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if table == "flow_sessions" && targetColIdx >= 0 && row[targetColIdx].Kind == 's' && strings.HasPrefix(row[targetColIdx].S, "canary_") {
 			continue
 		}
-		if eventTypeColIdx >= 0 && row[eventTypeColIdx].Kind == 's' {
-			switch row[eventTypeColIdx].S {
-			case "email_queued", "link_scanned", "reported_by_user":
-				continue
-			}
-		}
-		for outIdx, srcIdx := range keepIdx {
-			args[outIdx] = row[srcIdx].Value()
+		for i, cell := range row {
+			args[i] = cell.Value()
 		}
 		if _, err := stmt.ExecContext(ctx, args...); err != nil {
 			return fmt.Errorf("restore %s: %w", table, err)
@@ -371,6 +352,7 @@ func (s *Store) Vacuum(ctx context.Context) error {
 	} else {
 		logutil.Warnf("sqlite vacuum: auto_vacuum=%d (not INCREMENTAL); skipping blocking full VACUUM during live traffic", mode)
 	}
-	_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
+	_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
 	return wrapErr("wal checkpoint", err)
 }

@@ -9,7 +9,7 @@ import (
 )
 
 func TestPasswordAndSensitiveFieldDetection(t *testing.T) {
-	pwTrue := []string{"password", "user_pwd", "mima", "密码", "口令", "login-pw", "pin", "$input.password", "form.new_pass"}
+	pwTrue := []string{"password", "user_pwd", "mima", "密码", "口令", "login-pw", "pin", "$input.password", "$env.password", "$check.pwd", "form.new_pass"}
 	for _, k := range pwTrue {
 		if !IsPasswordField(k) {
 			t.Errorf("IsPasswordField(%q) = false, want true", k)

@@ -13,21 +13,8 @@ const SKIP_FILES = new Set([
   'src/i18n/en-US.ts',
 ]);
 
-// Exports consumed by Vite config, runtime fallback paths, or unit-test-verified public contracts
-const ALLOWLIST = new Set([
-  'src/api/client.ts:normalizeWirePayload',
-  'src/api/system.ts:generateLlmContent',
-  'src/api/content.ts:listScenarios',
-  'src/api/audience.ts:getPerson',
-  'src/api/audience.ts:listOrgUnitMembers',
-  'src/lib/appearancePrePaint.ts:APPEARANCE_PREPAINT_MARKER',
-  'src/lib/appearancePrePaint.ts:appearancePrePaintScript',
-  'src/lib/adminPath.ts:withAdminPath',
-  'src/lib/format.ts:toDate',
-  'src/lib/format.ts:formatDate',
-  'src/lib/format.ts:formatShortTime',
-  'src/lib/format.ts:toDatetimeLocalValue',
-]);
+// Exports consumed only outside src/ or vite.config.ts (keep empty unless justified)
+const ALLOWLIST = new Set();
 
 function walk(dir) {
   const out = [];
@@ -42,7 +29,13 @@ function walk(dir) {
 
 const allFiles = walk(SRC);
 const prodFiles = allFiles.filter(f => !/\.test\.(ts|tsx)$/.test(f));
-const prodContents = new Map(prodFiles.map(f => [f, readFileSync(f, 'utf8')]));
+const consumerContents = new Map(
+  prodFiles
+    .filter(f => !path.relative(ROOT, f).replace(/\\/g, '/').startsWith('src/i18n/chunks/'))
+    .map(f => [f, readFileSync(f, 'utf8')]),
+);
+const viteConfigPath = path.join(ROOT, 'vite.config.ts');
+consumerContents.set(viteConfigPath, readFileSync(viteConfigPath, 'utf8'));
 
 const EXPORT_RE = /^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
 const dead = [];
@@ -50,9 +43,9 @@ const dead = [];
 for (const file of prodFiles) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/');
   if (SKIP_FILES.has(rel)) continue;
-  if (!rel.startsWith('src/api/') && !rel.startsWith('src/lib/')) continue;
+  if (!rel.startsWith('src/api/') && !rel.startsWith('src/lib/') && !rel.startsWith('src/modules/')) continue;
 
-  const content = prodContents.get(file) ?? '';
+  const content = consumerContents.get(file) ?? '';
   for (const match of content.matchAll(EXPORT_RE)) {
     const name = match[1];
     if (!name) continue;
@@ -61,7 +54,7 @@ for (const file of prodFiles) {
 
     const wordRe = new RegExp(`\\b${name}\\b`);
     let usedElsewhere = false;
-    for (const [otherFile, otherContent] of prodContents.entries()) {
+    for (const [otherFile, otherContent] of consumerContents.entries()) {
       if (otherFile === file) continue;
       if (wordRe.test(otherContent)) {
         usedElsewhere = true;
@@ -75,7 +68,7 @@ for (const file of prodFiles) {
 }
 
 if (dead.length > 0) {
-  console.error('Unused exports detected in src/api or src/lib:');
+  console.error('Unused exports detected in src/api, src/lib, or src/modules:');
   for (const item of dead) console.error(`  - ${item}`);
   process.exit(1);
 }

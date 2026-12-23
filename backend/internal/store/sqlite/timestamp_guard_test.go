@@ -163,9 +163,6 @@ func timestampColumnsByType(t *testing.T, ctx context.Context, db *sql.DB) (map[
 	for rows.Next() {
 		var table, col, declType string
 		mustOK(t, rows.Scan(&table, &col, &declType))
-		if strings.HasSuffix(col, "_legacy") {
-			continue
-		}
 		if strings.EqualFold(strings.TrimSpace(declType), "INTEGER") {
 			intCols[col] = true
 			qualified[table+"."+col] = true

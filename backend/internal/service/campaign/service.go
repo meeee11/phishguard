@@ -13,6 +13,7 @@ import (
 	"fishtool/internal/geoip"
 	"fishtool/internal/service/events"
 	"fishtool/internal/service/exebuild"
+	"fishtool/internal/service/mailer"
 	"fishtool/internal/service/notification"
 	"fishtool/internal/store"
 	"fishtool/pkg/i18n"
@@ -146,6 +147,7 @@ type CampaignRepository interface {
 	ListCanarySessionHashes(ctx context.Context, campaignID string) ([]string, error)
 	CountSentTodayBySMTPAccount(ctx context.Context, since doctime.Instant) (map[string]int, error)
 	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
+	ListBouncedEmails(ctx context.Context, emails []string) (map[string]string, error)
 	RecordEmailBounce(ctx context.Context, b store.EmailBounce) (store.EmailBounce, error)
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
 	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
@@ -169,24 +171,41 @@ type Service struct {
 	notifier                                              notification.Notifier
 	geoIP                                                 geoIPStatusProvider
 	senderHealth                                          *SenderHealth
+	relayPool                                             *mailer.RelayPool
 	tokenRevoked                                          TokenRevocationHook
 	canaryClearHook                                       func(campaignID string, sessionHashes []string)
 	campaignSiteInvalidated                               func(campaignID string)
 	dispatchMu, sweepMu                                   sync.Mutex
 	workers                                               map[string]*campaignWorker
+	workersFull                                           bool
 	workerWG                                              sync.WaitGroup
 	lastClaimSweep                                        time.Time
 }
 
 func New(st CampaignRepository, runner SiteStatusChecker, decrypt SecretDecryptor, broker *events.Broker) *Service {
 	svc := &Service{
-		senderHealth: NewSenderHealth(), store: st, siteRunner: runner, decryptSecret: decrypt,
+		senderHealth: NewSenderHealth(), relayPool: mailer.NewRelayPool(), store: st, siteRunner: runner, decryptSecret: decrypt,
 		broker: broker, wakeCh: make(chan struct{}, 1), workers: map[string]*campaignWorker{},
 	}
 	svc.archiveRepo, _ = st.(ArchiveRepository)
 	svc.bundleRepo, _ = st.(BundleRepository)
 	svc.canaryRepo, _ = st.(CanaryRepository)
 	return svc
+}
+
+func (s *Service) Close() {
+	if s == nil {
+		return
+	}
+	if s.relayPool != nil {
+		s.relayPool.Close()
+	}
+}
+
+func (s *Service) EvictRelayAccount(accountID string) {
+	if s != nil && s.relayPool != nil {
+		s.relayPool.Evict(accountID)
+	}
 }
 
 func (s *Service) SetBuildService(svc EXEBuildService)                       { s.exeBuildSvc = svc }
@@ -464,11 +483,11 @@ func (s *Service) SchedWake() <-chan struct{} {
 }
 
 func (s *Service) BuildPrecheck(ctx context.Context, campaignID string) (PrecheckResult, error) {
-	result, err := BuildPrecheck(ctx, s.store, s.siteRunner, campaignID)
+	result, loaded, err := buildPrecheckCore(ctx, s.store, s.siteRunner, campaignID)
 	if err != nil {
 		return result, err
 	}
-	s.extendDeliveryPrecheck(ctx, campaignID, &result)
+	s.extendDeliveryPrecheck(ctx, loaded, &result)
 	result.RefreshError(ctx)
 	return result, nil
 }

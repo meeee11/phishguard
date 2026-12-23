@@ -60,7 +60,7 @@ func (s *Store) PreviousCompletedCampaign(ctx context.Context, campaignID string
 		return Campaign{}, ErrNotFound
 	}
 	c, err := getOneCached(ctx, s,
-		`SELECT id, name, org_name, status, created_at FROM campaigns WHERE status = 'completed' AND archived_at = 0 AND id != ? AND created_at < ? ORDER BY created_at DESC LIMIT 1`,
+		`SELECT id, name, org_name, status, created_at FROM campaigns WHERE status = 'completed' AND archived_at IS NULL AND id != ? AND created_at < ? ORDER BY created_at DESC LIMIT 1`,
 		[]any{campaignID, cutoff}, func(r rowScanner) (Campaign, error) {
 			var c Campaign
 			return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.Status, &c.CreatedAt)

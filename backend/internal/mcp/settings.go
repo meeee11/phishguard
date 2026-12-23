@@ -25,30 +25,45 @@ type GroupStat struct {
 }
 
 var (
-	groupStatsOnce sync.Once
-	groupStatsList []GroupStat
+	compiledToolsOnce sync.Once
+	compiledTools     []Tool
+	groupStatsList    []GroupStat
 )
 
-func GroupStats() []GroupStat {
-	groupStatsOnce.Do(func() {
+func sharedCompiledTools() []Tool {
+	compiledToolsOnce.Do(func() {
+		tools := registerTools()
 		byGroup := make(map[string]*GroupStat, len(knownGroups))
 		list := make([]GroupStat, len(knownGroups))
 		for i, g := range knownGroups {
 			list[i] = GroupStat{ID: g}
 			byGroup[g] = &list[i]
 		}
-		for _, t := range registerTools() {
-			if st, ok := byGroup[t.Group]; ok {
+		for i := range tools {
+			tools[i].readOnly = deriveReadOnly(tools[i])
+			tools[i].cachedSchema = tools[i].buildInputSchema()
+			ann := map[string]any{"readOnlyHint": tools[i].readOnly, "destructiveHint": !tools[i].readOnly && tools[i].RequiresConfirm}
+			if tools[i].readOnly {
+				ann["idempotentHint"] = true
+			}
+			tools[i].cachedAnn = ann
+			if st, ok := byGroup[tools[i].Group]; ok {
 				st.ToolCount++
-				if deriveReadOnly(t) {
+				if tools[i].readOnly {
 					st.ReadCount++
 				} else {
 					st.WriteCount++
 				}
 			}
 		}
+		compiledTools = tools
 		groupStatsList = list
 	})
+	return compiledTools
+}
+
+func GroupStats() []GroupStat {
+	sharedCompiledTools()
 	return slices.Clone(groupStatsList)
 }
 

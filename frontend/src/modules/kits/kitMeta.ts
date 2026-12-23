@@ -1,6 +1,7 @@
 import type { DrillKitKind } from '@/api/kits';
 import type { BadgeTone } from '@/design-system';
 import type { TranslationKey } from '@/i18n';
+import { composeHtmlDocument } from '@/lib/htmlUtils';
 
 /* eslint-disable no-restricted-syntax */
 export const DEFAULT_KIT_ACCENT = '#2563eb';
@@ -45,16 +46,9 @@ const SCENARIO_SAMPLES: ReadonlyArray<[string, string]> = [
 export function composeKitScenarioPagePreview(
   pageHtml: string, themeCss: string, layoutHtml: string, originalAccent: string, nextAccent: string,
 ): string {
-  const css = applyPreviewAccent(themeCss || '', originalAccent, nextAccent).replace(/<\/style/gi, '<\\/style');
+  const css = applyPreviewAccent(themeCss || '', originalAccent, nextAccent);
   const rawPage = applyPreviewAccent(pageHtml || '', originalAccent, nextAccent);
-  const contentPlaceholder = /\{\{\s*\.[cC]ontent\s*\}\}|\{\{CONTENT\}\}/;
-  let doc = layoutHtml && contentPlaceholder.test(layoutHtml)
-    ? applyPreviewAccent(layoutHtml, originalAccent, nextAccent).replace(contentPlaceholder, () => rawPage)
-    : rawPage;
-  if (!/<html[\s>]/i.test(doc)) {
-    doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${doc}</body></html>`;
-  } else if (css) {
-    doc = /<\/head>/i.test(doc) ? doc.replace(/<\/head>/i, () => `<style>${css}</style></head>`) : `<style>${css}</style>${doc}`;
-  }
+  const layout = layoutHtml ? applyPreviewAccent(layoutHtml, originalAccent, nextAccent) : '';
+  const doc = composeHtmlDocument(rawPage, { layoutHtml: layout, themeCss: css, wrapDocument: true });
   return SCENARIO_SAMPLES.reduce((acc, [k, v]) => acc.replaceAll(k, v), doc);
 }

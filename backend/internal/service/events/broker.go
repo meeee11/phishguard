@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fishtool/internal/logutil"
@@ -58,14 +59,8 @@ func (e Event) SSEFrame() []byte {
 	return formatSSEFrame(e)
 }
 
-func formatSSEFrame(e Event) []byte {
-	buf := make([]byte, 0, 160+len(e.Topic)+len(e.Type)+len(e.CampaignID)+len(e.SiteID))
-	buf = append(buf, "id: "...)
-	if e.Epoch != "" {
-		buf = append(buf, e.Epoch...)
-		buf = append(buf, ':')
-	}
-	buf = strconv.AppendUint(buf, e.Seq, 10)
+func formatSSEBodyPrefix(e Event) []byte {
+	buf := make([]byte, 0, 128+len(e.Topic)+len(e.Type)+len(e.CampaignID)+len(e.SiteID))
 	buf = append(buf, "\ndata: {\"topic\":"...)
 	buf = appendJSONString(buf, e.Topic)
 	buf = append(buf, ",\"type\":"...)
@@ -76,9 +71,24 @@ func formatSSEFrame(e Event) []byte {
 	buf = appendJSONString(buf, e.SiteID)
 	buf = append(buf, ",\"at\":\""...)
 	buf = e.At.UTC().AppendFormat(buf, time.RFC3339)
-	buf = append(buf, "\",\"seq\":"...)
-	buf = strconv.AppendUint(buf, e.Seq, 10)
+	return append(buf, "\",\"seq\":"...)
+}
+
+func assembleSSEFrame(epoch string, seq uint64, bodyPrefix []byte) []byte {
+	buf := make([]byte, 0, len(bodyPrefix)+len(epoch)+48)
+	buf = append(buf, "id: "...)
+	if epoch != "" {
+		buf = append(buf, epoch...)
+		buf = append(buf, ':')
+	}
+	buf = strconv.AppendUint(buf, seq, 10)
+	buf = append(buf, bodyPrefix...)
+	buf = strconv.AppendUint(buf, seq, 10)
 	return append(buf, "}\n\n"...)
+}
+
+func formatSSEFrame(e Event) []byte {
+	return assembleSSEFrame(e.Epoch, e.Seq, formatSSEBodyPrefix(e))
 }
 
 func appendJSONString(buf []byte, s string) []byte {
@@ -103,16 +113,19 @@ type subscription struct {
 }
 
 type Broker struct {
-	mu        sync.Mutex
-	subs      map[*subscription]struct{}
-	byTopic   map[string][]*subscription
-	hooks     []func(Event)
-	ring      [replayRingSize]Event
-	ringHead  int
-	ringCount int
-	seq       uint64
-	epoch     string
-	closed    bool
+	mu              sync.Mutex
+	subs            map[*subscription]struct{}
+	byTopic         map[string][]*subscription
+	subCount        atomic.Int64
+	dropped         atomic.Int64
+	lastDropLogNano atomic.Int64
+	hooks           []func(Event)
+	ring            [replayRingSize]Event
+	ringHead        int
+	ringCount       int
+	seq             uint64
+	epoch           string
+	closed          bool
 }
 
 func New() *Broker {
@@ -149,25 +162,15 @@ func (b *Broker) SubscribeAfterID(topics []string, lastID string) (<-chan Event,
 	if s == "" {
 		return b.SubscribeLive(topics...)
 	}
-	if ep, seqStr, hasEpoch := strings.Cut(s, ":"); hasEpoch {
-		if b != nil && ep != b.epoch {
-			// Server restarted since client's last event: replay all buffered events in the new epoch.
-			return b.subscribe(topics, 0, true)
-		}
-		if after, err := strconv.ParseUint(seqStr, 10, 64); err == nil {
-			return b.subscribe(topics, after, true)
-		}
+	ep, seqStr, hasEpoch := strings.Cut(s, ":")
+	if !hasEpoch {
 		return b.SubscribeLive(topics...)
 	}
-	if after, err := strconv.ParseUint(s, 10, 64); err == nil {
-		if b != nil {
-			b.mu.Lock()
-			curSeq := b.seq
-			b.mu.Unlock()
-			if after > curSeq {
-				return b.subscribe(topics, 0, true)
-			}
-		}
+	if b != nil && ep != b.epoch {
+		// Server restarted since client's last event: replay all buffered events in the new epoch.
+		return b.subscribe(topics, 0, true)
+	}
+	if after, err := strconv.ParseUint(seqStr, 10, 64); err == nil {
 		return b.subscribe(topics, after, true)
 	}
 	return b.SubscribeLive(topics...)
@@ -210,6 +213,7 @@ func (b *Broker) subscribe(topics []string, after uint64, replay bool) (<-chan E
 		}
 	}
 	b.subs[sub] = struct{}{}
+	b.subCount.Store(int64(len(b.subs)))
 	for t := range sub.topics {
 		b.byTopic[t] = append(b.byTopic[t], sub)
 	}
@@ -223,6 +227,7 @@ func (b *Broker) subscribe(topics []string, after uint64, replay bool) (<-chan E
 				return
 			}
 			delete(b.subs, sub)
+			b.subCount.Store(int64(len(b.subs)))
 			for t := range sub.topics {
 				list := b.byTopic[t]
 				for i, item := range list {
@@ -251,6 +256,10 @@ func (b *Broker) Publish(e Event) {
 	if e.At.IsZero() {
 		e.At = time.Now()
 	}
+	var bodyPrefix []byte
+	if b.subCount.Load() > 0 {
+		bodyPrefix = formatSSEBodyPrefix(e)
+	}
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -261,7 +270,10 @@ func (b *Broker) Publish(e Event) {
 	e.Epoch = b.epoch
 	subs := b.byTopic[e.Topic]
 	if len(subs) > 0 {
-		e.sseFrame = formatSSEFrame(e)
+		if bodyPrefix == nil {
+			bodyPrefix = formatSSEBodyPrefix(e)
+		}
+		e.sseFrame = assembleSSEFrame(e.Epoch, e.Seq, bodyPrefix)
 	}
 	if b.ringCount < replayRingSize {
 		b.ring[(b.ringHead+b.ringCount)%replayRingSize] = e
@@ -270,14 +282,25 @@ func (b *Broker) Publish(e Event) {
 		b.ring[b.ringHead] = e
 		b.ringHead = (b.ringHead + 1) % replayRingSize
 	}
+	var droppedNow int64
 	for _, sub := range subs {
 		select {
 		case sub.ch <- e:
 		default:
+			droppedNow++
 		}
 	}
 	hooks := b.hooks
 	b.mu.Unlock()
+
+	if droppedNow > 0 {
+		totalDropped := b.dropped.Add(droppedNow)
+		nowNano := time.Now().UnixNano()
+		prev := b.lastDropLogNano.Load()
+		if nowNano-prev >= int64(30*time.Second) && b.lastDropLogNano.CompareAndSwap(prev, nowNano) {
+			logutil.Warnf("events: dropped %d event(s) for slow SSE subscriber(s) on topic=%s (total_dropped=%d)", droppedNow, e.Topic, totalDropped)
+		}
+	}
 
 	for _, fn := range hooks {
 		func(cb func(Event)) {

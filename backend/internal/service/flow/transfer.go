@@ -280,13 +280,7 @@ func CaptureScenarioSnapshot(ctx context.Context, st store.Store, scenarioID str
 	}
 	transByPage := make(map[string][]domainkit.ScenarioTransitionSnapshot, len(pages))
 	for _, tr := range allTrans {
-		cfg := tr.ActionConfig
-		for pid, ppath := range idToPath {
-			if rewritten, changed, rerr := domainflow.RewriteTransitionPageRefs(tr.ActionType, cfg, pid, "", ppath); rerr == nil && changed {
-				cfg = rewritten
-			}
-		}
-		cfg = domainflow.StripTransitionPageIDs(tr.ActionType, cfg)
+		cfg := domainflow.ExportTransitionActionConfig(tr.ActionType, tr.ActionConfig, idToPath)
 		transByPage[tr.FromPageID] = append(transByPage[tr.FromPageID], domainkit.ScenarioTransitionSnapshot{
 			TriggerType: tr.TriggerType, TriggerConfig: tr.TriggerConfig, ConditionsJSON: tr.ConditionsJSON,
 			Priority: tr.Priority, ActionType: tr.ActionType, ActionConfig: cfg,
@@ -416,7 +410,6 @@ func InstantiateScenarioTx(txCtx context.Context, st store.Store, snap domainkit
 		createdSc.Config.CanvasLayout = layout
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	createdSc.Config.PublishMode = domainflow.PublishModeSnapshot
 	createdSc.Config.PublishedVersion = 1
 	createdSc.Config.PublishedAt = nowStr
 	createdSc.Config.DraftDirty = false

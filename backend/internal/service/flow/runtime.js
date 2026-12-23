@@ -23,20 +23,11 @@
   var hasDownload = (bm & 64) !== 0;
   var hasBtnClick = (bm & 128) !== 0;
 
-  var tokenShapeRe = /^[A-Za-z0-9]{16,64}$/;
   var urlToken = '';
   if (!cookieMode) {
     try {
       var sp = new URLSearchParams(location.search);
-      var primary = sp.get(tokenParam) || '';
-      var fallback = tokenParam !== 't' ? sp.get('t') || '' : '';
-      if (tokenShapeRe.test(primary)) {
-        urlToken = primary;
-      } else if (tokenShapeRe.test(fallback)) {
-        urlToken = fallback;
-      } else {
-        urlToken = primary || fallback || '';
-      }
+      urlToken = sp.get(tokenParam) || '';
     } catch (_e) {
       urlToken = '';
     }

@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
 import { Shield, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SiteService } from '@/api/generated';
@@ -56,11 +57,42 @@ export function SiteTlsTab({ site }: { site: SiteService }) {
     onError: err => { certErrs.setFromError(err); toastErr(err); },
   });
 
+  const hostLabel = useCallback((h: string) => (h === 'port' && isPortHttps ? t('sites.detail.certPortSlot') : h || t('sites.detail.defaultCert')), [isPortHttps, t]);
+
+  const certColumns = useMemo<ColumnDef<NonNullable<typeof certsQuery.data>[number], unknown>[]>(() => [
+    { accessorKey: 'hostname', header: t('sites.detail.col.domain'), cell: ({ row }) => <span className="font-mono text-xs font-medium text-ink">{hostLabel(row.original.hostname)}</span> },
+    { accessorKey: 'source', header: t('sites.detail.col.source'), cell: ({ row: { original: c } }) => <Badge size="sm" tone={c.source === 'uploaded' ? 'brand' : 'info'}>{CERT_SOURCE_KEY[c.source] ? t(CERT_SOURCE_KEY[c.source]!) : c.source}</Badge> },
+    {
+      accessorKey: 'not_after', header: t('sites.detail.col.expires'),
+      cell: ({ row: { original: c } }) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-xs text-ink-muted tnum">{c.not_after || '—'}</span>
+          {typeof c.days_left === 'number' && <Badge size="sm" tone={c.days_left <= 0 ? 'danger' : c.days_left <= 14 ? 'warning' : 'success'}>{t('sites.detail.daysLeft', { days: c.days_left })}</Badge>}
+        </div>
+      ),
+    },
+    {
+      id: 'actions', header: t('common.actions'), enableSorting: false,
+      cell: ({ row: { original: c } }) => c.source === 'uploaded' ? (
+        <div className="flex justify-end">
+          <IconButton
+            label={t('common.delete')}
+            onClick={() => {
+              const targetHost = c.hostname || (isPortHttps ? 'port' : '');
+              void confirmDelete({ title: t('sites.detail.deleteCertTitle'), description: t('sites.detail.deleteCertConfirm', { host: hostLabel(targetHost) }), invalidate: [queryKeys.sites.certs(siteId)], run: () => deleteSiteCertificate(siteId, targetHost) });
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5 text-danger" />
+          </IconButton>
+        </div>
+      ) : <span className="text-xs text-ink-muted">—</span>,
+    },
+  ], [t, hostLabel, isPortHttps, confirmDelete, siteId]);
+
   if (!tlsSupported) return <Alert tone="info" title={t('sites.detail.tlsHttpOnlyTitle')}>{t('sites.detail.tlsHttpOnlyDesc')}</Alert>;
 
   const effectiveHostname = isPortHttps ? 'port' : certHostname.trim();
   const certDirty = Boolean(certPem.trim() || keyPem.trim() || (!isPortHttps && certHostname.trim() && certHostname.trim() !== ((site.hostnames ?? []).length === 1 ? site.hostnames[0] : '')));
-  const hostLabel = (h: string) => (h === 'port' && isPortHttps ? t('sites.detail.certPortSlot') : h || t('sites.detail.defaultCert'));
 
   return (
     <div className="space-y-4">
@@ -92,35 +124,7 @@ export function SiteTlsTab({ site }: { site: SiteService }) {
           data={certsQuery.data ?? []} rowKey={c => c.hostname || c.source}
           loading={certsQuery.isLoading} fetching={certsQuery.isFetching} error={certsQuery.error} onRetry={() => void certsQuery.refetch()}
           emptyState={<EmptyState icon={<Shield className="h-5 w-5" />} title={t('sites.detail.emptyCerts')} description={t(isPortHttps ? 'sites.detail.tlsPortModeNote' : 'sites.detail.emptyCertsDesc')} className="py-10" />}
-          columns={[
-            { accessorKey: 'hostname', header: t('sites.detail.col.domain'), cell: ({ row }) => <span className="font-mono text-xs font-medium text-ink">{hostLabel(row.original.hostname)}</span> },
-            { accessorKey: 'source', header: t('sites.detail.col.source'), cell: ({ row: { original: c } }) => <Badge size="sm" tone={c.source === 'uploaded' ? 'brand' : 'info'}>{CERT_SOURCE_KEY[c.source] ? t(CERT_SOURCE_KEY[c.source]!) : c.source}</Badge> },
-            {
-              accessorKey: 'not_after', header: t('sites.detail.col.expires'),
-              cell: ({ row: { original: c } }) => (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-xs text-ink-muted tnum">{c.not_after || '—'}</span>
-                  {typeof c.days_left === 'number' && <Badge size="sm" tone={c.days_left <= 0 ? 'danger' : c.days_left <= 14 ? 'warning' : 'success'}>{t('sites.detail.daysLeft', { days: c.days_left })}</Badge>}
-                </div>
-              ),
-            },
-            {
-              id: 'actions', header: t('common.actions'), enableSorting: false,
-              cell: ({ row: { original: c } }) => c.source === 'uploaded' ? (
-                <div className="flex justify-end">
-                  <IconButton
-                    label={t('common.delete')}
-                    onClick={() => {
-                      const targetHost = c.hostname || (isPortHttps ? 'port' : '');
-                      void confirmDelete({ title: t('sites.detail.deleteCertTitle'), description: t('sites.detail.deleteCertConfirm', { host: hostLabel(targetHost) }), invalidate: [queryKeys.sites.certs(siteId)], run: () => deleteSiteCertificate(siteId, targetHost) });
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-danger" />
-                  </IconButton>
-                </div>
-              ) : <span className="text-xs text-ink-muted">—</span>,
-            },
-          ]}
+          columns={certColumns}
         />
       </DataSurface>
 

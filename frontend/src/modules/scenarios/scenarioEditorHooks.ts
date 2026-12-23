@@ -3,27 +3,32 @@ import { useQuery } from '@tanstack/react-query';
 import type { ScenarioWithPages } from '@/api/content';
 import { listSites } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 
 export function useScenarioRunningLock(scenarioId: string, data: ScenarioWithPages | undefined) {
-  const sitesQuery = useQuery({ queryKey: queryKeys.sites.runningCheck, queryFn: () => fetchAllPages((page, pageSize) => listSites(page, pageSize, '', 'running')) });
+  const serverNames = data?.bound_running_sites;
+  const hasServerRunningSites = (serverNames?.length ?? 0) > 0;
+  const sitesQuery = useQuery({
+    queryKey: [...queryKeys.sites.runningCheck, scenarioId],
+    queryFn: () => listSites(1, 100, '', 'running', { scenarioId }).then(res => res.data ?? []),
+    enabled: Boolean(scenarioId) && hasServerRunningSites,
+    staleTime: 30_000,
+  });
   const boundRunningSites = useMemo(
     () => (sitesQuery.data ?? []).filter(s => s.scenario_id === scenarioId || (s.config?.mounts ?? []).some(m => m.kind === 'scenario' && m.scenario_id === scenarioId)),
     [sitesQuery.data, scenarioId],
   );
-  const serverNames = data?.bound_running_sites;
   const extraRunningSiteNames = useMemo(() => {
     if (!serverNames?.length) return [];
     const known = new Set(boundRunningSites.map(s => s.name));
     return serverNames.filter(n => !known.has(n));
   }, [serverNames, boundRunningSites]);
 
-  const hasBoundRunningSites = boundRunningSites.length > 0 || (serverNames?.length ?? 0) > 0;
-  const isSnapshotMode = (data?.scenario?.config?.published_version ?? 0) > 0;
-  const editableWhileRunning = data?.editable_while_running !== undefined ? data.editable_while_running : isSnapshotMode;
+  const hasBoundRunningSites = boundRunningSites.length > 0 || hasServerRunningSites;
+  const isSnapshotMode = true;
+  const editableWhileRunning = data?.editable_while_running ?? true;
   return {
-    sitesLoading: sitesQuery.isLoading, boundRunningSites, extraRunningSiteNames,
+    sitesLoading: hasServerRunningSites && sitesQuery.isLoading, boundRunningSites, extraRunningSiteNames,
     hasBoundRunningSites, isSnapshotMode, editableWhileRunning,
     lockedByRunningSite: hasBoundRunningSites && !editableWhileRunning,
   };

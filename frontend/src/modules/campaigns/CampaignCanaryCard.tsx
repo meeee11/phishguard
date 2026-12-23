@@ -127,11 +127,6 @@ export function CampaignCanaryCard({
     queryKey: queryKeys.campaigns.canary(campaign.id),
     queryFn: () => getCampaignCanary(campaign.id),
     enabled: !campaign.archived_at,
-    refetchInterval: query => {
-      const data = query.state.data;
-      if (!data || isTerminal) return false;
-      return data.summary.sent > 0 && !data.full_chain_verified ? 6_000 : false;
-    },
   });
 
   const data = canaryQuery.data;

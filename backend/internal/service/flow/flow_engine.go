@@ -41,7 +41,6 @@ const (
 	decisionBreakerThreshold, decisionBreakerCap                           = 5, 128
 	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
 	pageLoadChainKey                                                       = "_page_load_chain"
-	cachePublished uint8 = 1
 	ctxTrace, ctxNoWebhook, ctxPageLoadChain, ctxFlowReqMeta, ctxSandbox, ctxEmailBlocked ctxKey = 0, 1, 2, 3, 4, 5
 )
 
@@ -69,6 +68,7 @@ type FlowStore interface {
 	GetScenarioPageByPath(context.Context, string, string) (store.ScenarioPage, error)
 	ListScenarioPages(context.Context, string) ([]store.ScenarioPage, int, error)
 	ListScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, int, error)
+	ListAllScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, error)
 	CreateFlowSession(context.Context, store.FlowSession) (store.FlowSession, error)
 	GetFlowSessionByToken(context.Context, string) (store.FlowSession, error)
 	UpdateFlowSession(context.Context, store.FlowSession) (store.FlowSession, error)
@@ -138,9 +138,10 @@ func (r *TransitionResult) Render(lang i18n.Language) Rendering {
 }
 
 type SubmitMeta struct {
-	IP, UserAgent, Referer, AcceptLanguage, FormID, ButtonAction, DeviceTypeOverride, MountPrefix string
-	PasswordFields                                                                                []string
-	ScannerSuspected, InvalidTokenSuspected                                                       int
+	IP, UserAgent, Referer, AcceptLanguage, FormID, ButtonAction, DeviceTypeOverride, MountPrefix, TokenID string
+	PasswordFields                                                                                         []string
+	ScannerSuspected, InvalidTokenSuspected                                                                int
+	RedactPasswords, RedactPasswordsResolved                                                               bool
 }
 
 type AccessDeniedError struct{ RedirectPath string }
@@ -378,81 +379,26 @@ func (e *FlowEngine) lockSession(key string) func() {
 
 type compiledPublishedScenario struct {
 	scenario               store.Scenario
+	safeThemeCSS           string
 	pagesByID, pagesByPath map[string]store.ScenarioPage
+	pageCfgByID            map[string]domainflow.PageConfig
 	entryPage              store.ScenarioPage
 	hasEntry               bool
 	transitions            map[string]*compiledTransitionBundle
 }
 
-type cacheKey struct {
-	kind uint8
-	id   string
-}
-
 type ttlEntry struct {
-	val     any
+	val     *compiledPublishedScenario
 	expires time.Time
 }
 
-type scenarioCacheSnap struct {
-	entries     map[cacheKey]ttlEntry
-	anonRenders map[anonRenderKey]anonRenderEntry
-}
-
 type scenarioCache struct {
-	mu    sync.Mutex
-	epoch atomic.Uint64
-	snap  atomic.Pointer[scenarioCacheSnap]
-}
-
-func copyMapWith[K comparable, V any](src map[K]V, key K, val V) map[K]V {
-	dst := maps.Clone(src)
-	if dst == nil {
-		dst = make(map[K]V, 1)
-	}
-	dst[key] = val
-	return dst
-}
-
-func (e *FlowEngine) updateScenarioCache(mutate func(*scenarioCacheSnap)) {
-	e.scenarioCache.mu.Lock()
-	var next scenarioCacheSnap
-	if old := e.scenarioCache.snap.Load(); old != nil {
-		next = *old
-	}
-	mutate(&next)
-	e.scenarioCache.snap.Store(&next)
-	e.scenarioCache.mu.Unlock()
-}
-
-func cachedLoad[V any](e *FlowEngine, kind uint8, id string, fetch func() (V, error)) (V, error) {
-	key, now := cacheKey{kind, id}, time.Now()
-	startEpoch := e.scenarioCache.epoch.Load()
-	if snap := e.scenarioCache.snap.Load(); snap != nil {
-		if ent, ok := snap.entries[key]; ok && now.Before(ent.expires) {
-			return ent.val.(V), nil
-		}
-	}
-	val, err := fetch()
-	if err != nil {
-		return val, err
-	}
-	e.updateScenarioCache(func(next *scenarioCacheSnap) {
-		if e.scenarioCache.epoch.Load() != startEpoch {
-			return
-		}
-		if len(next.entries) >= 512 {
-			pruned := make(map[cacheKey]ttlEntry, len(next.entries)/2)
-			for k, ent := range next.entries {
-				if now.Before(ent.expires) {
-					pruned[k] = ent
-				}
-			}
-			next.entries = pruned
-		}
-		next.entries = copyMapWith(next.entries, key, ttlEntry{val: val, expires: now.Add(scenarioCacheTTL)})
-	})
-	return val, nil
+	mu          sync.RWMutex
+	epoch       atomic.Uint64
+	entries     map[string]ttlEntry
+	anonRenders map[anonRenderKey]anonRenderEntry
+	sfCompiled  util.Singleflight[string, *compiledPublishedScenario]
+	sfAnon      util.Singleflight[anonRenderKey, string]
 }
 
 func compileScenarioSnapshot(rawSnap domainflow.ScenarioPublishedSnapshot) *compiledPublishedScenario {
@@ -460,10 +406,15 @@ func compileScenarioSnapshot(rawSnap domainflow.ScenarioPublishedSnapshot) *comp
 		scenario:    rawSnap.Scenario,
 		pagesByID:   make(map[string]store.ScenarioPage, len(rawSnap.Pages)),
 		pagesByPath: make(map[string]store.ScenarioPage, len(rawSnap.Pages)),
+		pageCfgByID: make(map[string]domainflow.PageConfig, len(rawSnap.Pages)),
 		transitions: make(map[string]*compiledTransitionBundle, len(rawSnap.Pages)),
+	}
+	if rawSnap.Scenario.ThemeCSS != "" {
+		c.safeThemeCSS = styleCloseRe.ReplaceAllString(rawSnap.Scenario.ThemeCSS, `<\/style`)
 	}
 	for _, p := range rawSnap.Pages {
 		c.pagesByID[p.ID], c.pagesByPath[canonicalClickPath(p.Path)] = p, p
+		c.pageCfgByID[p.ID] = domainflow.ParsePageConfig(p.ConfigJSON)
 	}
 	if ep, ok := domainflow.ResolveEntryPage(c.scenario, rawSnap.Pages); ok {
 		c.entryPage, c.hasEntry = ep, true
@@ -479,33 +430,64 @@ func compileScenarioSnapshot(rawSnap domainflow.ScenarioPublishedSnapshot) *comp
 }
 
 func (e *FlowEngine) runtimeCompiled(ctx context.Context, scenarioID string) (*compiledPublishedScenario, error) {
-	return cachedLoad(e, cachePublished, scenarioID, func() (*compiledPublishedScenario, error) {
+	now := time.Now()
+	e.scenarioCache.mu.RLock()
+	if ent, ok := e.scenarioCache.entries[scenarioID]; ok && now.Before(ent.expires) {
+		e.scenarioCache.mu.RUnlock()
+		return ent.val, nil
+	}
+	e.scenarioCache.mu.RUnlock()
+
+	return e.scenarioCache.sfCompiled.Do(scenarioID, func() (*compiledPublishedScenario, error) {
+		now := time.Now()
+		startEpoch := e.scenarioCache.epoch.Load()
+		e.scenarioCache.mu.RLock()
+		if ent, ok := e.scenarioCache.entries[scenarioID]; ok && now.Before(ent.expires) {
+			e.scenarioCache.mu.RUnlock()
+			return ent.val, nil
+		}
+		e.scenarioCache.mu.RUnlock()
+
+		var compiled *compiledPublishedScenario
 		rawSnap, err := e.Store.GetScenarioPublishedSnapshot(ctx, scenarioID)
 		if err == nil {
-			return compileScenarioSnapshot(rawSnap), nil
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
-		sc, err := e.Store.GetScenario(ctx, scenarioID)
-		if err != nil {
-			return nil, err
-		}
-		pages, _, err := e.Store.ListScenarioPages(ctx, scenarioID)
-		if err != nil {
-			return nil, err
-		}
-		var trans []store.ScenarioTransition
-		for _, p := range pages {
-			items, _, terr := e.Store.ListScenarioTransitions(ctx, p.ID)
-			if terr != nil {
-				return nil, terr
+			compiled = compileScenarioSnapshot(rawSnap)
+		} else {
+			if !errors.Is(err, store.ErrNotFound) {
+				return nil, err
 			}
-			trans = append(trans, items...)
+			sc, err := e.Store.GetScenario(ctx, scenarioID)
+			if err != nil {
+				return nil, err
+			}
+			pages, _, err := e.Store.ListScenarioPages(ctx, scenarioID)
+			if err != nil {
+				return nil, err
+			}
+			trans, err := e.Store.ListAllScenarioTransitions(ctx, scenarioID)
+			if err != nil {
+				return nil, err
+			}
+			compiled = compileScenarioSnapshot(domainflow.ScenarioPublishedSnapshot{
+				Scenario: sc, Pages: pages, Transitions: trans,
+			})
 		}
-		return compileScenarioSnapshot(domainflow.ScenarioPublishedSnapshot{
-			Scenario: sc, Pages: pages, Transitions: trans,
-		}), nil
+
+		e.scenarioCache.mu.Lock()
+		if e.scenarioCache.epoch.Load() == startEpoch {
+			if e.scenarioCache.entries == nil {
+				e.scenarioCache.entries = make(map[string]ttlEntry, 16)
+			}
+			if len(e.scenarioCache.entries) >= 512 {
+				maps.DeleteFunc(e.scenarioCache.entries, func(_ string, ent ttlEntry) bool { return !now.Before(ent.expires) })
+				if len(e.scenarioCache.entries) >= 512 {
+					clear(e.scenarioCache.entries)
+				}
+			}
+			e.scenarioCache.entries[scenarioID] = ttlEntry{val: compiled, expires: time.Now().Add(scenarioCacheTTL)}
+		}
+		e.scenarioCache.mu.Unlock()
+		return compiled, nil
 	})
 }
 
@@ -566,7 +548,8 @@ func (e *FlowEngine) InvalidateScenarioCache() {
 	if e != nil {
 		e.scenarioCache.mu.Lock()
 		e.scenarioCache.epoch.Add(1)
-		e.scenarioCache.snap.Store(nil)
+		clear(e.scenarioCache.entries)
+		clear(e.scenarioCache.anonRenders)
 		e.scenarioCache.mu.Unlock()
 	}
 }
@@ -592,11 +575,11 @@ func (e *FlowEngine) InvalidateCanarySessions(hashes []string) {
 	}
 }
 
-func (e *FlowEngine) validateURL(raw string) error {
+func (e *FlowEngine) validateURL(ctx context.Context, raw string) error {
 	if e.ValidateURL != nil {
 		return e.ValidateURL(raw)
 	}
-	_, err := safeweb.ValidateURL(raw)
+	_, err := safeweb.ValidateURLContext(ctx, raw)
 	return err
 }
 
@@ -858,23 +841,27 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 	var content string
 	err := e.withActiveSession(ctx, session, func() error {
 		now := doctime.New(util.Now())
-		sc, err := e.RuntimeScenario(ctx, session.ScenarioID)
+		pub, err := e.runtimeCompiled(ctx, session.ScenarioID)
 		if err != nil {
 			return fmt.Errorf("load scenario: %w", err)
 		}
+		sc := pub.scenario
 		if !e.isPageAccessible(sc.AccessPolicy, page, session) {
-			if cur, cerr := e.RuntimePageByID(ctx, session.ScenarioID, session.CurrentPageID); cerr == nil {
+			if cur, ok := pub.pagesByID[session.CurrentPageID]; ok {
 				return &AccessDeniedError{RedirectPath: "/" + cur.Path}
 			}
 			return fmt.Errorf("access denied")
 		}
-		transBundle, tErr := e.runtimeTransitionBundle(ctx, session.ScenarioID, page.ID)
+		transBundle := pub.transitions[page.ID]
+		if transBundle == nil {
+			transBundle = emptyTransitionBundle
+		}
 		hasMarkers := strings.Contains(page.HTMLContent, "{{.") || strings.Contains(sc.LayoutHTML, "{{.")
 		var targetAttrs, campaignAttrs map[string]string
-		if (hasMarkers && (strings.Contains(page.HTMLContent, "{{.target.") || strings.Contains(sc.LayoutHTML, "{{.target."))) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depTarget != 0) {
+		if (hasMarkers && (strings.Contains(page.HTMLContent, "{{.target.") || strings.Contains(sc.LayoutHTML, "{{.target."))) || (transBundle.hasPageLoad && transBundle.pageLoadDeps&depTarget != 0) {
 			targetAttrs = e.loadTargetAttrs(ctx, session.CampaignID, session.TargetID)
 		}
-		if (hasMarkers && (strings.Contains(page.HTMLContent, "{{.campaign.") || strings.Contains(sc.LayoutHTML, "{{.campaign."))) || (tErr == nil && transBundle.hasPageLoad && transBundle.pageLoadDeps&depCampaign != 0) {
+		if (hasMarkers && (strings.Contains(page.HTMLContent, "{{.campaign.") || strings.Contains(sc.LayoutHTML, "{{.campaign."))) || (transBundle.hasPageLoad && transBundle.pageLoadDeps&depCampaign != 0) {
 			campaignAttrs = e.loadCampaignAttrs(ctx, session.CampaignID)
 		}
 
@@ -895,10 +882,8 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 		}
 		session.AppendVisitedPage("/"+page.Path, now.Format(time.RFC3339Nano))
 		session.LastActiveAt = now
-		if err := e.persistSession(ctx, session); err != nil {
-			return fmt.Errorf("update session: %w", err)
-		}
-		if tErr == nil && transBundle.hasPageLoad {
+		persisted := false
+		if transBundle.hasPageLoad {
 			var vl varLookup
 			vlReady := false
 			for i := range transBundle.compiled {
@@ -919,9 +904,16 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 				}
 				if target != "" && slices.Contains(chain, target) {
 					e.persistPageLoadChain(ctx, session, chain, "restore")
+					persisted = true
 					e.recordDrop(ctx, session, store.DropTriggerRejected, "flow", "page_load 回环已阻断（"+page.Path+"）")
 					logutil.Warnf("flow: page_load cycle blocked scenario=%s page=%s replaying page=%s", session.ScenarioID, page.Path, target)
 					break
+				}
+				if !persisted {
+					if err := e.persistSession(ctx, session); err != nil {
+						return fmt.Errorf("update session: %w", err)
+					}
+					persisted = true
 				}
 				plCtx := context.WithValue(ctx, ctxPageLoadChain, chain)
 				result, actionErr := e.executeCompiledAction(plCtx, sc, session, ct, &vl)
@@ -956,6 +948,11 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 				break
 			}
 		}
+		if !persisted {
+			if err := e.persistSession(ctx, session); err != nil {
+				return fmt.Errorf("update session: %w", err)
+			}
+		}
 
 		rawContent := page.HTMLContent
 		renderSc := sc
@@ -968,12 +965,16 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 				renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
 			}
 		}
-		autoSec, autoSilent := autoTimerFromBundle(transBundle, tErr)
-		redactPw := renderOpts.RedactPasswords || domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords
+		autoSec, autoSilent := autoTimerFromBundle(transBundle, nil)
+		pageCfg, ok := pub.pageCfgByID[page.ID]
+		if !ok {
+			pageCfg = domainflow.ParsePageConfig(page.ConfigJSON)
+		}
+		redactPw := renderOpts.RedactPasswords || pageCfg.RedactPasswords
 		if !redactPw && !renderOpts.RedactPasswordsResolved {
 			redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
 		}
-		content = finalizePageHTML(renderSc, page, rawContent, scriptOptions{
+		content = finalizePageHTMLWithCSS(renderSc, pub.safeThemeCSS, page, rawContent, scriptOptions{
 			Behaviors: behaviors, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
 			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
 			AutoTimerSilent: autoSilent, RedactPasswords: redactPw,
@@ -1043,13 +1044,13 @@ func pageLoadChainFromVars(vars map[string]string) []string {
 
 func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.ScenarioPage, behaviors domaintracking.Behaviors, opts ...RenderOptions) (string, error) {
 	renderOpts := normalizeRenderOptions(firstOrZero(opts))
-	startEpoch := e.scenarioCache.epoch.Load()
-	sc, err := e.RuntimeScenario(ctx, page.ScenarioID)
+	pub, err := e.runtimeCompiled(ctx, page.ScenarioID)
 	if err != nil {
 		return "", fmt.Errorf("load scenario: %w", err)
 	}
-	bundle, bErr := e.runtimeTransitionBundle(ctx, page.ScenarioID, page.ID)
-	autoSec, autoSilent := autoTimerFromBundle(bundle, bErr)
+	sc := pub.scenario
+	bundle := pub.transitions[page.ID]
+	autoSec, autoSilent := autoTimerFromBundle(bundle, nil)
 	key := anonRenderKey{
 		scenarioID: page.ScenarioID, pageID: page.ID, behaviorMask: behaviorBitmask(behaviors),
 		flowPrefix: renderOpts.FlowPrefix, eventPrefix: renderOpts.EventPrefix,
@@ -1061,40 +1062,53 @@ func (e *FlowEngine) RenderAnonymousPage(ctx context.Context, page store.Scenari
 		pageType: page.PageType, htmlContent: page.HTMLContent, configJSON: page.ConfigJSON,
 		autoSec: autoSec, autoSilent: autoSilent,
 	}
-	if snap := e.scenarioCache.snap.Load(); snap != nil {
-		if ent, ok := snap.anonRenders[key]; ok && ent.src == src {
+	e.scenarioCache.mu.RLock()
+	if ent, ok := e.scenarioCache.anonRenders[key]; ok && ent.src == src {
+		e.scenarioCache.mu.RUnlock()
+		return ent.rendered, nil
+	}
+	e.scenarioCache.mu.RUnlock()
+
+	return e.scenarioCache.sfAnon.Do(key, func() (string, error) {
+		startEpoch := e.scenarioCache.epoch.Load()
+		e.scenarioCache.mu.RLock()
+		if ent, ok := e.scenarioCache.anonRenders[key]; ok && ent.src == src {
+			e.scenarioCache.mu.RUnlock()
 			return ent.rendered, nil
 		}
-	}
-	content := page.HTMLContent
-	if strings.Contains(content, "{{.") {
-		if leftovers := unfilledVarMarker.FindAllString(content, 5); len(leftovers) > 0 {
-			logutil.Warnf("flow: anonymous render page=%s has unfilled markers %v", page.Path, leftovers)
+		e.scenarioCache.mu.RUnlock()
+
+		content := page.HTMLContent
+		if strings.Contains(content, "{{.") {
+			if leftovers := unfilledVarMarker.FindAllString(content, 5); len(leftovers) > 0 {
+				logutil.Warnf("flow: anonymous render page=%s has unfilled markers %v", page.Path, leftovers)
+			}
+			content = StripUnfilledMarkers(content)
 		}
-		content = StripUnfilledMarkers(content)
-	}
-	renderSc := sc
-	if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
-		renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, nil)
-	}
-	rendered := finalizePageHTML(renderSc, page, content, scriptOptions{
-		Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
-		AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
-		AutoTimerSilent: autoSilent, RedactPasswords: domainflow.ParsePageConfig(page.ConfigJSON).RedactPasswords,
-		CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+		renderSc := sc
+		if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
+			renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, nil)
+		}
+		pageCfg, ok := pub.pageCfgByID[page.ID]
+		if !ok {
+			pageCfg = domainflow.ParsePageConfig(page.ConfigJSON)
+		}
+		rendered := finalizePageHTMLWithCSS(renderSc, pub.safeThemeCSS, page, content, scriptOptions{
+			Behaviors: behaviors, Anonymous: true, FlowPrefix: renderOpts.FlowPrefix, EventPrefix: renderOpts.EventPrefix,
+			AssetsPrefix: renderOpts.AssetsPrefix, MountPrefix: renderOpts.MountPrefix, AutoTimerSeconds: autoSec,
+			AutoTimerSilent: autoSilent, RedactPasswords: pageCfg.RedactPasswords,
+			CookieSession: renderOpts.CookieSession, TokenParam: renderOpts.TokenParam,
+		})
+		e.scenarioCache.mu.Lock()
+		if e.scenarioCache.epoch.Load() == startEpoch {
+			if e.scenarioCache.anonRenders == nil || len(e.scenarioCache.anonRenders) >= anonRenderCacheCap {
+				e.scenarioCache.anonRenders = make(map[anonRenderKey]anonRenderEntry, 16)
+			}
+			e.scenarioCache.anonRenders[key] = anonRenderEntry{src: src, rendered: rendered}
+		}
+		e.scenarioCache.mu.Unlock()
+		return rendered, nil
 	})
-	entry := anonRenderEntry{src, rendered}
-	e.updateScenarioCache(func(next *scenarioCacheSnap) {
-		if e.scenarioCache.epoch.Load() != startEpoch {
-			return
-		}
-		if len(next.anonRenders) >= anonRenderCacheCap {
-			next.anonRenders = map[anonRenderKey]anonRenderEntry{key: entry}
-		} else {
-			next.anonRenders = copyMapWith(next.anonRenders, key, entry)
-		}
-	})
-	return rendered, nil
 }
 
 func StripUnfilledMarkers(content string) string {
@@ -1160,7 +1174,7 @@ func substituteLayoutVars(layout string, vars map[string]string) string {
 
 var styleCloseRe = regexp.MustCompile(`(?i)</style`)
 
-func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string) string {
+func assemblePageHTMLWithCSS(sc store.Scenario, safeCSS string, page store.ScenarioPage, content string) string {
 	if sc.LayoutHTML != "" {
 		// Replace {{.page.Title}} BEFORE injecting {{.content}} so user content isn't re-substituted.
 		layout := strings.ReplaceAll(sc.LayoutHTML, "{{.page.Title}}", html.EscapeString(page.Title))
@@ -1168,15 +1182,25 @@ func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string
 	} else {
 		content = EnsureDocumentShell(content, page.Title)
 	}
-	if sc.ThemeCSS != "" {
-		safeCSS := styleCloseRe.ReplaceAllString(sc.ThemeCSS, `<\/style`)
+	if safeCSS == "" && sc.ThemeCSS != "" {
+		safeCSS = styleCloseRe.ReplaceAllString(sc.ThemeCSS, `<\/style`)
+	}
+	if safeCSS != "" {
 		content = insertBeforeFirstHeadClose(content, "<style>"+safeCSS+"</style>")
 	}
 	return content
 }
 
+func assemblePageHTML(sc store.Scenario, page store.ScenarioPage, content string) string {
+	return assemblePageHTMLWithCSS(sc, "", page, content)
+}
+
+func finalizePageHTMLWithCSS(sc store.Scenario, safeCSS string, page store.ScenarioPage, content string, opts scriptOptions) string {
+	return util.InsertBeforeHTMLBodyEnd(assemblePageHTMLWithCSS(sc, safeCSS, page, content), cachedFlowJS(page, opts))
+}
+
 func finalizePageHTML(sc store.Scenario, page store.ScenarioPage, content string, opts scriptOptions) string {
-	return insertBeforeBodyEnd(assemblePageHTML(sc, page, content), cachedFlowJS(page, opts), true)
+	return finalizePageHTMLWithCSS(sc, "", page, content, opts)
 }
 
 func (e *FlowEngine) persistPageLoadChain(ctx context.Context, session *store.FlowSession, chain []string, op string) {
@@ -1249,7 +1273,10 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 				cleanFormData[k] = v
 			}
 		}
-		redactPw := pageCfg.RedactPasswords || e.campaignRedactsPasswords(ctx, session.CampaignID)
+		redactPw := pageCfg.RedactPasswords || reqMeta.RedactPasswords
+		if !redactPw && !reqMeta.RedactPasswordsResolved {
+			redactPw = e.campaignRedactsPasswords(ctx, session.CampaignID)
+		}
 		storedData := cleanFormData
 		var redactedFields []string
 		if redactPw {
@@ -1922,7 +1949,9 @@ func (e *FlowEngine) writeEvent(ctx context.Context, session *store.FlowSession,
 	}
 	if domaintracking.IsCanaryTargetID(session.TargetID) {
 		tokID := ""
-		if session.PageTokenHash != "" {
+		if reqMeta, ok := ctx.Value(ctxFlowReqMeta).(SubmitMeta); ok && reqMeta.TokenID != "" {
+			tokID = reqMeta.TokenID
+		} else if session.PageTokenHash != "" {
 			if tok, err := e.Store.GetCanaryTokenByHash(ctx, session.PageTokenHash); err == nil {
 				tokID = tok.ID
 			}
@@ -1939,7 +1968,9 @@ func (e *FlowEngine) writeEvent(ctx context.Context, session *store.FlowSession,
 		return nil
 	}
 	ev.CampaignID, ev.TargetID = session.CampaignID, session.TargetID
-	if session.PageTokenHash != "" {
+	if reqMeta, ok := ctx.Value(ctxFlowReqMeta).(SubmitMeta); ok && reqMeta.TokenID != "" {
+		ev.TokenID = reqMeta.TokenID
+	} else if session.PageTokenHash != "" {
 		if tok, err := e.Store.GetTrackingTokenByHash(ctx, session.PageTokenHash); err == nil {
 			ev.TokenID = tok.ID
 		}
@@ -2023,6 +2054,9 @@ func (e *FlowEngine) writeSubmissionEvent(ctx context.Context, session *store.Fl
 			meta["_redacted_fields"] = strings.Join(redactedFields, ",")
 		}
 	}
+	if reqMeta.TokenID != "" {
+		ctx = context.WithValue(ctx, ctxFlowReqMeta, reqMeta)
+	}
 	if err := e.writeEvent(ctx, session, store.CampaignEvent{
 		EventType: string(store.EventFormSubmitted), IP: reqMeta.IP, UserAgent: reqMeta.UserAgent,
 		Referer: reqMeta.Referer, PageID: page.ID,
@@ -2067,7 +2101,14 @@ func (e *FlowEngine) writeFlowEvent(ctx context.Context, session *store.FlowSess
 }
 
 func (e *FlowEngine) fireWebhook(url string, session *store.FlowSession) {
-	if err := e.validateURL(url); err != nil {
+	baseCtx := e.webhookCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	valCtx, valCancel := context.WithTimeout(baseCtx, 5*time.Second)
+	err := e.validateURL(valCtx, url)
+	valCancel()
+	if err != nil {
 		logutil.Errorf("flow webhook blocked url=%s: %v", url, err)
 		return
 	}
@@ -2075,10 +2116,6 @@ func (e *FlowEngine) fireWebhook(url string, session *store.FlowSession) {
 		"event_type": "form_submitted", "scenario_id": session.ScenarioID,
 		"campaign_id": session.CampaignID, "target_id": session.TargetID, "fields": session.GetPublicVariables(),
 	})
-	baseCtx := e.webhookCtx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
 	for attempt := 0; attempt < 3 && baseCtx.Err() == nil; attempt++ {
 		reqCtx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))

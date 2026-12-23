@@ -5,7 +5,6 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { useAppearance } from '@/lib/appearance';
 import { cn } from '@/lib/cn';
 
@@ -31,6 +30,12 @@ const darkBaseTheme = EditorView.theme({
   '.cm-gutters': { backgroundColor: '#121217', borderRight: '1px solid rgba(255, 255, 255, 0.08)' },
   '&.cm-focused': { outline: 'none' },
 }, { dark: true });
+
+let darkThemePromise: Promise<Extension> | null = null;
+function loadDarkThemeExtension(): Promise<Extension> {
+  darkThemePromise ??= import('@codemirror/theme-one-dark').then(m => [m.oneDark, darkBaseTheme]);
+  return darkThemePromise;
+}
 
 async function loadLanguageExtension(language: CodeLanguage): Promise<Extension> {
   if (language === 'cpp') return (await import('@codemirror/lang-cpp')).cpp();
@@ -79,7 +84,7 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab]),
           placeholderComp.of(placeholder ? cmPlaceholder(placeholder) : []),
           langComp.of([]),
-          themeComp.of(resolvedTheme === 'dark' ? [oneDark, darkBaseTheme] : lightTheme),
+          themeComp.of(resolvedTheme === 'dark' ? darkBaseTheme : lightTheme),
           roComp.of(EditorState.readOnly.of(readOnly)),
           EditorView.updateListener.of(u => {
             if (u.docChanged) {
@@ -107,7 +112,16 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
   }, [value]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: compsRef.current!.theme.reconfigure(resolvedTheme === 'dark' ? [oneDark, darkBaseTheme] : lightTheme) });
+    let cancelled = false;
+    if (resolvedTheme !== 'dark') {
+      viewRef.current?.dispatch({ effects: compsRef.current!.theme.reconfigure(lightTheme) });
+      return;
+    }
+    viewRef.current?.dispatch({ effects: compsRef.current!.theme.reconfigure(darkBaseTheme) });
+    void loadDarkThemeExtension()
+      .then(ext => { if (!cancelled) viewRef.current?.dispatch({ effects: compsRef.current!.theme.reconfigure(ext) }); })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [resolvedTheme]);
 
   useEffect(() => {

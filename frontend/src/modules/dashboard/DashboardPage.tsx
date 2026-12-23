@@ -27,7 +27,7 @@ import { DashboardCommandDeck } from './DashboardCommandDeck';
 const TrendChart = lazy(() => import('./TrendChart').then(m => ({ default: m.TrendChart })));
 
 type RangeDays = '7' | '30' | '90';
-const ONBOARDING_KEY = 'fishtool.v3.onboarding.collapsed';
+const ONBOARDING_KEY = 'pg:onboarding:collapsed';
 function readCollapsed() {
   try {
     const saved = localStorage.getItem(ONBOARDING_KEY);

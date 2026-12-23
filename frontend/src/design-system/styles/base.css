@@ -78,22 +78,3 @@
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--ink-muted); border: 2px solid transparent; background-clip: content-box; }
-
-.react-flow {
-  --xy-background-color: var(--canvas);
-  --xy-background-pattern-dots-color-default: var(--border-strong);
-  --xy-edge-stroke-default: var(--brand);
-  --xy-edge-label-background-color-default: var(--surface);
-  --xy-edge-label-color-default: var(--ink);
-  --xy-controls-button-background-color: var(--surface);
-  --xy-controls-button-background-color-hover: var(--surface-hover);
-  --xy-controls-button-color: var(--ink-secondary);
-  --xy-controls-button-color-hover: var(--ink);
-  --xy-controls-button-border-color: var(--border);
-  --xy-minimap-background-color: var(--surface);
-  --xy-minimap-mask-background-color-default: var(--overlay);
-  --xy-minimap-node-background-color-default: var(--surface-hover);
-  --xy-minimap-node-stroke-color-default: var(--border-strong);
-}
-.react-flow__edge-textbg { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1; }
-.react-flow__edge-text { fill: var(--ink); font-size: 11px; font-weight: 500; }

@@ -259,21 +259,27 @@ func (h *Handler) BatchRemoveMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ExportVersion(w http.ResponseWriter, r *http.Request) {
-	done, ok := shared.BeginExport(w, r)
-	if !ok {
+	vid := r.PathValue("vid")
+	ver, err := h.store.GetRosterVersion(r.Context(), vid)
+	if err != nil {
+		crud.Serve(w, r, func() { checkRoster(err, "roster.query_failed") })
 		return
 	}
-	defer done()
-	crud.Serve(w, r, func() {
-		vid := r.PathValue("vid")
-		ver, members := mustRoster(h.store.GetRosterVersion(r.Context(), vid)), mustRoster(h.store.ListRosterMembers(r.Context(), vid))
-		response.ExportCSV(w, fmt.Sprintf("roster_v%d_%s.csv", ver.VersionNo, util.Now().Format("20060102_150405")),
-			[]string{"email", "name", "status"}, func(write func(...string)) error {
-				for _, m := range members {
-					write(m.Address, m.DisplayName, m.Status)
-				}
-				return nil
-			})
-		crud.Audit(h.audit, r, "roster_version_exported", "roster_version", vid, fmt.Sprintf(`{"version_no":%d,"count":%d}`, ver.VersionNo, len(members)))
-	})
+	crud.ExportPagedCSV(w, r, h.store,
+		fmt.Sprintf("roster_v%d_%s.csv", ver.VersionNo, util.Now().Format("20060102_150405")),
+		[]string{"email", "name", "status"},
+		"roster version export truncated at page fetch",
+		func(snapCtx context.Context, p int) ([]store.RosterMember, int, error) {
+			return h.store.ListRosterMembersPage(snapCtx, vid, "", p, shared.ExportPageSize)
+		},
+		func(_ context.Context, batch []store.RosterMember, write func(...string)) int {
+			for _, m := range batch {
+				write(m.Address, m.DisplayName, m.Status)
+			}
+			return len(batch)
+		},
+		func(count int) {
+			crud.Audit(h.audit, r, "roster_version_exported", "roster_version", vid, fmt.Sprintf(`{"version_no":%d,"count":%d}`, ver.VersionNo, count))
+		},
+	)
 }

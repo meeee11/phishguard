@@ -2,8 +2,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -470,16 +468,8 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 		importBody["placement_mode"] = pm
 	}
 
-	var impQuery url.Values
-	if cmdID := strings.TrimSpace(args.String("command_id")); cmdID != "" {
-		derived := cmdID + ":import"
-		if len(derived) > 128 {
-			sum := sha256.Sum256([]byte(cmdID))
-			derived = "imp:" + hex.EncodeToString(sum[:16])
-		}
-		impQuery = url.Values{"command_id": {derived}}
-	}
-	impRaw, impStatus, impErr := callJSON(ctx, call, http.MethodPost, "/api/persons/import", impQuery, importBody, "POST /api/persons/import")
+	// MCP callNamedTool already enforces command_id idempotency across the full composite call.
+	impRaw, impStatus, impErr := callJSON(ctx, call, http.MethodPost, "/api/persons/import", nil, importBody, "POST /api/persons/import")
 	if impStatus < 200 || impStatus >= 300 {
 		if strings.TrimSpace(impErr) == "" {
 			impErr = http.StatusText(impStatus)

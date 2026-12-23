@@ -29,6 +29,7 @@ import (
 	domainsite "fishtool/internal/domain/site"
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
+	"fishtool/internal/redact"
 	"fishtool/internal/secret"
 	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/store"
@@ -74,6 +75,7 @@ type compiledSiteConfig struct {
 	mounts                                                             []compiledMount
 	callbacks                                                          compiledCallbackCapture
 	flowRenderOpts                                                     flowengine.RenderOptions
+	strictRefererOpts                                                  redact.Options
 }
 
 type liveSiteHandler struct{ current atomic.Pointer[http.Handler] }
@@ -204,6 +206,7 @@ func compileSiteConfig(cfg domainsite.Config) *compiledSiteConfig {
 		return cmp.Or(cmp.Compare(len(b.pathPrefix), len(a.pathPrefix)), cmp.Compare(a.pathPrefix, b.pathPrefix))
 	})
 	c.callbacks = compileCallbackCapture(cp.CallbackCapture)
+	c.strictRefererOpts = buildRefererRedactOptions(c, redact.Options{Strict: true})
 	return c
 }
 
@@ -1180,6 +1183,7 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	}
 	renderOpts := sc.cfg.renderOptions(mountPrefix)
 	renderOpts.Meta = sc.submitMeta(r)
+	renderOpts.Meta.TokenID = tok.ID
 	renderOpts.Meta.MountPrefix = mountPrefix
 	renderOpts.RedactPasswords = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
 	renderOpts.RedactPasswordsResolved = true
@@ -1226,8 +1230,9 @@ func (sc siteCtx) serveAnonymousPage(w http.ResponseWriter, r *http.Request, sce
 	}
 	content = cmp.Or(content, flowengine.EnsureDocumentShell(flowengine.StripUnfilledMarkers(page.HTMLContent), page.Title))
 	art := sr.cachedRenderedResp(renderedRespKey{
-		scenarioID, page.ID, siteBehavRaw, page.TrackBehaviors,
-		renderOpts.FlowPrefix, renderOpts.EventPrefix, renderOpts.AssetsPrefix, renderOpts.MountPrefix,
+		scenarioID: scenarioID, pageID: page.ID, siteBehaviors: siteBehavRaw, pageBehaviors: page.TrackBehaviors,
+		flowPrefix: renderOpts.FlowPrefix, eventPrefix: renderOpts.EventPrefix, assetsPrefix: renderOpts.AssetsPrefix, mountPrefix: renderOpts.MountPrefix,
+		pageUpdatedNano: page.UpdatedAt.UnixNano(),
 	}, content)
 	hdr := w.Header()
 	hdr["Referrer-Policy"], hdr["Content-Type"] = noReferrerHeader, htmlContentTypeHeader
@@ -1540,9 +1545,9 @@ func (sc siteCtx) siteAssetHandler(prefix string) http.HandlerFunc {
 				return
 			}
 			errBody, logTag = "asset unavailable", "load site asset "+sc.siteID+"/"+name
-			asset, err = sr.store.GetSiteAssetByName(r.Context(), sc.siteID, name)
+			asset, err = sr.cachedSiteAssetMeta(r.Context(), sc.siteID, name)
 		} else {
-			asset, err = sr.store.SiteFaviconAsset(r.Context(), sc.siteID)
+			asset, err = sr.cachedSiteAssetMeta(r.Context(), sc.siteID, "")
 		}
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
@@ -1600,16 +1605,17 @@ func (sc siteCtx) maybeTrackAssetDownload(r *http.Request, asset store.SiteAsset
 		"href": r.URL.Path, "label": label, "file_name": asset.Name, "link_kind": "download",
 		"size_bytes": asset.SizeBytes, "source": "server_asset", "goal": fastQueryParam(r.URL.RawQuery, "goal") == "1",
 	}
-	if ref := sc.referer(r); ref != "" {
+	ref := sc.referer(r)
+	if ref != "" {
 		fields["from_path"] = ref
 	}
 	ip := shared.ClientIP(r)
 	if !tok.IsCanary {
-		if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-			sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, target.Email, target.PersonID, sc.referer(r), true, http.StatusOK, int(asset.SizeBytes), started)
+		if email, personID := sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID); email != "" || personID != "" {
+			sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, ref, true, http.StatusOK, int(asset.SizeBytes), started)
 		}
 	}
-	ev := sc.newCampaignEvent(r, tok, string(domaintracking.EventFileDownloaded), ip, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
+	ev := sc.newCampaignEventWithReferer(r, tok, string(domaintracking.EventFileDownloaded), ip, ref, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
 	if err := sr.recordCampaignEvent(bgCtx, ev); err != nil {
 		logutil.Errorf("WriteCampaignEvent(file_downloaded) campaign=%s target=%s: %v", tok.CampaignID, tok.TargetID, err)
 	}
@@ -1656,12 +1662,21 @@ func (sr *Runner) serveAssetFile(w http.ResponseWriter, r *http.Request, dir str
 	var f *os.File
 	if !hit {
 		if asset.SizeBytes > 0 && asset.SizeBytes <= assetCacheMaxFileBytes {
-			data, rerr := os.ReadFile(path)
+			loaded, rerr := sr.sfAssetBlob.Do(key, func() (*compressedBody, error) {
+				if b, ok := sr.assetCache.get(key); ok {
+					return b, nil
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return nil, err
+				}
+				return sr.assetCache.put(key, data, asset.ContentType), nil
+			})
 			if rerr != nil {
 				http.NotFound(w, r)
 				return
 			}
-			blob, hit = sr.assetCache.put(key, data, asset.ContentType), true
+			blob, hit = loaded, true
 		} else if f, err = os.Open(path); err != nil {
 			http.NotFound(w, r)
 			return

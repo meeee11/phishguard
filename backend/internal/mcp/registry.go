@@ -53,6 +53,8 @@ type Tool struct {
 	Build                     func(args Args) (Request, error)
 	Run                       func(ctx context.Context, call InternalCaller, args Args) callToolResult
 	readOnly                  bool
+	cachedSchema              map[string]any
+	cachedAnn                 map[string]any
 }
 
 func validatePathParam(name, val string) error {

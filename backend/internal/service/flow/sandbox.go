@@ -178,6 +178,13 @@ func (m *sandboxMemStore) GetScenarioPageByPath(_ context.Context, _, path strin
 func (m *sandboxMemStore) ListScenarioTransitions(_ context.Context, pageID string) ([]store.ScenarioTransition, int, error) {
 	return m.transitions[pageID], len(m.transitions[pageID]), nil
 }
+func (m *sandboxMemStore) ListAllScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, error) {
+	var all []store.ScenarioTransition
+	for _, list := range m.transitions {
+		all = append(all, list...)
+	}
+	return all, nil
+}
 func (m *sandboxMemStore) GetFlowSessionByToken(context.Context, string) (store.FlowSession, error) {
 	return m.session, nil
 }
@@ -227,7 +234,6 @@ func (e *FlowEngine) loadSandboxScenario(ctx context.Context, scenarioID string,
 			}
 			return store.Scenario{}, nil, nil, err
 		}
-		snap.Scenario.Config.PublishMode = ""
 		allTr := make(map[string][]store.ScenarioTransition, len(snap.Pages))
 		for _, tr := range snap.Transitions {
 			allTr[tr.FromPageID] = append(allTr[tr.FromPageID], tr)
@@ -238,18 +244,17 @@ func (e *FlowEngine) loadSandboxScenario(ctx context.Context, scenarioID string,
 	if err != nil {
 		return store.Scenario{}, nil, nil, err
 	}
-	sc.Config.PublishMode = ""
 	pages, _, err := e.Store.ListScenarioPages(ctx, scenarioID)
 	if err != nil {
 		return store.Scenario{}, nil, nil, err
 	}
+	trs, err := e.Store.ListAllScenarioTransitions(ctx, scenarioID)
+	if err != nil {
+		return store.Scenario{}, nil, nil, err
+	}
 	allTr := make(map[string][]store.ScenarioTransition, len(pages))
-	for _, p := range pages {
-		trs, _, terr := e.Store.ListScenarioTransitions(ctx, p.ID)
-		if terr != nil {
-			return store.Scenario{}, nil, nil, terr
-		}
-		allTr[p.ID] = trs
+	for _, tr := range trs {
+		allTr[tr.FromPageID] = append(allTr[tr.FromPageID], tr)
 	}
 	return sc, pages, allTr, nil
 }
@@ -587,5 +592,5 @@ func injectSandboxBridge(doc string, page store.ScenarioPage) string {
 		Config    runtimeTrackConfig       `json:"c"`
 	}{Behaviors: behaviors, Config: buildRuntimeTrackConfig(domainflow.ParsePageConfig(page.ConfigJSON))})
 	cfgTag := `<script id="__pg_sb_cfg" type="application/json">` + stateJSON + `</script>`
-	return insertBeforeBodyEnd(doc, cfgTag+`<script>`+sandboxBridgeScriptBody+`</script>`, true)
+	return insertBeforeBodyEnd(doc, cfgTag+`<script>`+sandboxBridgeScriptBody+`</script>`)
 }

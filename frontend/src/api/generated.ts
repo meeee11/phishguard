@@ -54,9 +54,6 @@ export type ScenarioActionType = (typeof SCENARIO_ACTION_TYPES)[number];
 export const SCENARIO_REENTRY_POLICIES = ["reuse_session", "new_session_on_completed", "always_fresh"] as const;
 export type ScenarioReentryPolicy = (typeof SCENARIO_REENTRY_POLICIES)[number];
 
-export const SCENARIO_PUBLISH_MODES = ["snapshot"] as const;
-export type ScenarioPublishMode = (typeof SCENARIO_PUBLISH_MODES)[number];
-
 export const SCENARIO_SUBMIT_POLICIES = ["once", "allow_retry", "unlimited"] as const;
 export type ScenarioSubmitPolicy = (typeof SCENARIO_SUBMIT_POLICIES)[number];
 
@@ -69,13 +66,19 @@ export type ScenarioAccessPolicy = (typeof SCENARIO_ACCESS_POLICIES)[number];
 export const BEACON_LISTENER_STATUSES = ["running", "stopped"] as const;
 export type BeaconListenerStatus = (typeof BEACON_LISTENER_STATUSES)[number];
 
+export const DRILL_KIT_KINDS = ["bundle", "email", "scenario"] as const;
+export type DrillKitKind = (typeof DRILL_KIT_KINDS)[number];
+
+export const DRILL_KIT_SOURCES = ["builtin", "custom"] as const;
+export type DrillKitSource = (typeof DRILL_KIT_SOURCES)[number];
+
 export const MCP_GROUPS = ["campaigns", "sites", "smtp", "templates", "scenarios", "attachments", "org-units", "persons", "rosters", "notifications", "audit", "drops", "beacon", "exetools", "llm", "settings", "dashboard", "search", "ops"] as const;
 export type MCPGroup = (typeof MCP_GROUPS)[number];
 
 export const SSE_TOPICS = ["dashboard", "notifications", "beacon", "exetools", "audit", "security"] as const;
 export type SSETopic = (typeof SSE_TOPICS)[number];
 
-export const SSE_EVENT_TYPES = ["campaign.status", "campaign.activity", "campaign.progress", "site.visit", "site.status", "notification.new", "beacon.listener", "beacon.checkin", "beacon.payload", "exetools.build", "audit.new", "drop.new", "security.guard"] as const;
+export const SSE_EVENT_TYPES = ["campaign.status", "campaign.activity", "campaign.progress", "campaign.canary", "site.visit", "site.status", "notification.new", "beacon.listener", "beacon.checkin", "beacon.payload", "exetools.build", "audit.new", "drop.new", "security.guard"] as const;
 export type SSEEventType = (typeof SSE_EVENT_TYPES)[number];
 
 export interface AuthUserSummary {
@@ -1154,7 +1157,6 @@ export interface ScenarioConfig {
   reentry_policy?: ScenarioReentryPolicy;
   canvas_layout?: Record<string, CanvasNodePos>;
   decision_hosts?: string[];
-  publish_mode?: ScenarioPublishMode;
   published_version?: number;
   published_at?: string;
   draft_dirty?: boolean;
@@ -1182,7 +1184,6 @@ export interface CreateScenarioFromBlueprintRequest {
 
 export interface ScenarioPublishStatusResponse {
   scenario_id: string;
-  publish_mode: string;
   published_version: number;
   published_at?: string;
   draft_dirty: boolean;
@@ -1225,6 +1226,7 @@ export interface ScenarioListItem {
   page_count: number;
   transition_count: number;
   entry_path: string;
+  entry_html?: string;
 }
 
 export interface ScenarioStats {
@@ -1722,7 +1724,7 @@ export interface CreateSiteServiceRequest {
   hostnames: string[];
   public_url: string;
   scenario_id: string;
-  track_behaviors: string;
+  track_behaviors?: string;
   config?: SiteConfig | null;
   cf_tunnel_token?: string;
 }
@@ -2468,5 +2470,524 @@ export interface CampaignWarRoomResponse {
   waves: WarRoomWaves;
   shield: WarRoomShield;
   live_feed: WarRoomFeedItem[];
+}
+
+export interface TargetLinkRow {
+  target_id: string;
+  email: string;
+  display_name: string;
+  send_status: string;
+  active_links: number;
+  revoked_links: number;
+  last_token_at: MillisTime;
+  url?: string;
+}
+
+export interface ImportSkippedRow {
+  line: number;
+  email?: string;
+  reason: string;
+}
+
+export interface ImportPeopleCSVResponse {
+  created: number;
+  updated: number;
+  unplaced: number;
+  roster_id: string;
+  version_id: string;
+  version_no: number;
+  member_count: number;
+  closed_placements: number;
+  skipped: ImportSkippedRow[];
+}
+
+export interface SiteProbeURLResponse {
+  site_id: string;
+  site_running: boolean;
+  public_url: string;
+  probed_url?: string;
+  resolved_ips: string[];
+  reachable: boolean;
+  matched_phishguard: boolean;
+  http_status?: number;
+  tls_version?: string;
+  latency_ms: number;
+  error?: string;
+  caveat: string;
+}
+
+export interface EmailSnapshot {
+  name?: string;
+  type?: string;
+  subject: string;
+  html_body: string;
+  text_body: string;
+  notes?: string;
+  link_labels?: string;
+}
+
+export interface ScenarioTransitionSnapshot {
+  trigger_type: string;
+  trigger_config: string;
+  conditions_json: string;
+  priority: number;
+  action_type: string;
+  action_config: string;
+}
+
+export interface ScenarioPageSnapshot {
+  path: string;
+  title: string;
+  page_type: string;
+  html_content: string;
+  config_json: string;
+  track_behaviors?: string;
+  require_token?: number | null;
+  sort_order: number;
+  transitions: ScenarioTransitionSnapshot[];
+}
+
+export interface ScenarioConfigSnapshot {
+  reentry_policy?: ScenarioReentryPolicy;
+  decision_hosts?: string[];
+  canvas_layout?: Record<string, CanvasNodePos>;
+}
+
+export interface ScenarioSnapshot {
+  format_version?: string;
+  name?: string;
+  description?: string;
+  layout_html?: string;
+  theme_css?: string;
+  entry_page_path?: string;
+  access_policy?: string;
+  completion_path?: string;
+  config?: ScenarioConfigSnapshot | null;
+  pages: ScenarioPageSnapshot[];
+}
+
+export interface DrillKit {
+  id: string;
+  source: DrillKitSource;
+  kind: DrillKitKind;
+  name: string;
+  description: string;
+  category: string;
+  channel: string;
+  difficulty: string;
+  accent_color: string;
+  tags: string[];
+  highlights: string[];
+  has_email: boolean;
+  has_scenario: boolean;
+  page_count: number;
+  email?: EmailSnapshot | null;
+  scenario?: ScenarioSnapshot | null;
+  created_by?: string;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+
+export interface PagePreset {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  page_type: string;
+  default_path: string;
+  config_json: string;
+  html_content: string;
+}
+
+export interface DrillKitCounts {
+  total: number;
+  builtin: number;
+  custom: number;
+  bundle: number;
+  email: number;
+  scenario: number;
+}
+
+export interface DrillKitListResponse {
+  items: DrillKit[];
+  total: number;
+  counts: DrillKitCounts;
+}
+
+export interface PagePresetsResponse {
+  presets: PagePreset[];
+}
+
+export interface CreateDrillKitRequest {
+  name: string;
+  description?: string;
+  category?: string;
+  channel?: string;
+  difficulty?: string;
+  accent_color?: string;
+  tags?: string[];
+  highlights?: string[];
+  email?: EmailSnapshot | null;
+  scenario?: ScenarioSnapshot | null;
+  from_email_template_id?: string;
+  from_scenario_id?: string;
+  from_campaign_id?: string;
+}
+
+export interface UpdateDrillKitRequest {
+  name?: string;
+  description?: string;
+  category?: string;
+  channel?: string;
+  difficulty?: string;
+  accent_color?: string;
+  tags?: string[];
+  highlights?: string[];
+  email?: EmailSnapshot;
+  scenario?: ScenarioSnapshot;
+  clear_email?: boolean;
+  clear_scenario?: boolean;
+  from_email_template_id?: string;
+  from_scenario_id?: string;
+}
+
+export interface CloneDrillKitRequest {
+  name?: string;
+  locale?: string;
+}
+
+export interface InstantiateDrillKitRequest {
+  create_email?: boolean | null;
+  create_scenario?: boolean | null;
+  name_prefix?: string;
+  email_name?: string;
+  scenario_name?: string;
+  accent_color?: string;
+  locale?: string;
+}
+
+export interface InstantiateDrillKitResponse {
+  email_template?: EmailTemplate | null;
+  scenario?: Scenario | null;
+}
+
+export interface DrillKitExportDocument {
+  format_version: string;
+  name: string;
+  description?: string;
+  category?: string;
+  channel?: string;
+  difficulty?: string;
+  accent_color?: string;
+  tags?: string[];
+  highlights?: string[];
+  email?: EmailSnapshot | null;
+  scenario?: ScenarioSnapshot | null;
+}
+
+export interface PageQualityIssue {
+  severity: string;
+  code: string;
+  message: string;
+  params?: Record<string, string>;
+  hint?: string;
+}
+
+export interface PageQualityReport {
+  path: string;
+  title: string;
+  score: number;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  issues: PageQualityIssue[];
+}
+
+export interface ScenarioAISiblingPage {
+  path: string;
+  title: string;
+  page_type: string;
+}
+
+export interface GenerateScenarioPageAIRequest {
+  prompt: string;
+  mode?: string;
+  page_type?: string;
+  page_title?: string;
+  page_path?: string;
+  submit_policy?: string;
+  style_preset?: string;
+  language?: string;
+  current_html?: string;
+  quality_issues?: string[];
+  scenario_name?: string;
+  theme_css?: string;
+  sibling_pages?: ScenarioAISiblingPage[];
+  config_id?: string;
+  model?: string;
+}
+
+export interface GenerateScenarioAIRequest {
+  prompt: string;
+  theme_preset?: string;
+  page_count?: number;
+  include_retry?: boolean;
+  include_awareness?: boolean | null;
+  style_preset?: string;
+  language?: string;
+  config_id?: string;
+  model?: string;
+}
+
+export interface ScenarioAIGeneratedResponse {
+  scenario: unknown;
+  validation: ScenarioValidationResponse;
+  page_quality: PageQualityReport[];
+  average_score: number;
+  model?: string;
+  repairs?: string[];
+}
+
+export interface MCPToolCallStat {
+  tool_name: string;
+  group: string;
+  call_count: number;
+  success_count: number;
+  error_count: number;
+  avg_duration_ms: number;
+  last_called_at: number | null;
+}
+
+export interface MCPGroupCallStat {
+  group: string;
+  call_count: number;
+  success_count: number;
+  error_count: number;
+  last_called_at: number | null;
+}
+
+export interface MCPTokenCallStat {
+  token_id: string;
+  token_name: string;
+  revoked: boolean;
+  call_count: number;
+  success_count: number;
+  error_count: number;
+  last_called_at: number | null;
+}
+
+export interface MCPStatsSummary {
+  total_calls: number;
+  success_calls: number;
+  error_calls: number;
+  active_tools: number;
+  last_called_at: number | null;
+}
+
+export interface MCPStatsResponse {
+  summary: MCPStatsSummary;
+  tools: MCPToolCallStat[];
+  groups: MCPGroupCallStat[];
+  tokens: MCPTokenCallStat[];
+}
+
+export interface MCPStatsResetResponse {
+  reset: boolean;
+}
+
+export interface CanaryTarget {
+  id: string;
+  campaign_id: string;
+  email: string;
+  display_name: string;
+  smtp_account_id: string;
+  smtp_account_name: string;
+  send_status: string;
+  send_error: string;
+  sent_at: MillisTime;
+  opened_at: MillisTime;
+  clicked_at: MillisTime;
+  qr_scanned_at: MillisTime;
+  visited_at: MillisTime;
+  downloaded_at: MillisTime;
+  submitted_at: MillisTime;
+  callback_at: MillisTime;
+  last_event_type: string;
+  last_event_at: MillisTime;
+  last_ip: string;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+
+export interface CanaryEvent {
+  id: string;
+  campaign_id: string;
+  canary_target_id: string;
+  target_email?: string;
+  token_id?: string;
+  event_type: string;
+  page_id?: string;
+  ip?: string;
+  user_agent?: string;
+  metadata_json?: string;
+  created_at: MillisTime;
+}
+
+export interface CampaignCanaryRecipient {
+  email: string;
+  display_name?: string;
+}
+
+export interface CampaignCanarySendRequest {
+  recipients: CampaignCanaryRecipient[];
+  reset_previous?: boolean;
+}
+
+export interface CampaignCanaryClearResponse {
+  cleared: number;
+}
+
+export interface CanarySummary {
+  total: number;
+  sent: number;
+  failed: number;
+  opened: number;
+  clicked: number;
+  qr_scanned: number;
+  visited: number;
+  downloaded: number;
+  submitted: number;
+  callback_captured: number;
+}
+
+export interface CanaryStages {
+  delivered: boolean;
+  opened: boolean;
+  clicked: boolean;
+  visited: boolean;
+  completed: boolean;
+}
+
+export interface CanaryStatus {
+  campaign_id: string;
+  site_running: boolean;
+  tracking_base_url: string;
+  track_pixel_enabled: boolean;
+  has_form_pages: boolean;
+  has_callback_rules: boolean;
+  link_verified: boolean;
+  full_chain_verified: boolean;
+  summary: CanarySummary;
+  stages: CanaryStages;
+  targets: CanaryTarget[];
+  events: CanaryEvent[];
+}
+
+export interface CanarySendResult {
+  status: CanaryStatus;
+  attempted: number;
+  sent: number;
+  failed: number;
+  dkim_signed: boolean;
+  inline_qr_count: number;
+  attachment_count: number;
+  skipped_exe_build: boolean;
+  tracking_base_url: string;
+}
+
+export interface SystemVersionInfo {
+  version: string;
+  commit?: string;
+  short_commit?: string;
+  build_time?: string;
+  dirty?: boolean;
+  go_version: string;
+  os: string;
+  arch: string;
+}
+
+export interface SystemUpdateManifest {
+  schema: number;
+  version: string;
+  os: string;
+  arch: string;
+  binary_name?: string;
+  binary_size: number;
+  binary_sha256: string;
+  min_version?: string;
+  built_at?: string;
+  commit?: string;
+  notes?: string;
+}
+
+export interface SystemUpdatePreflight {
+  running_campaigns: number;
+  running_sites: number;
+  running_listeners: number;
+  disk_available_bytes: number;
+  executable_writable: boolean;
+}
+
+export interface SystemUpdateStaged {
+  stage_id: string;
+  filename: string;
+  uploaded_at: string;
+  expires_at: string;
+  manifest: SystemUpdateManifest;
+  version_relation: string;
+  signature_valid: boolean;
+  checksum_valid: boolean;
+  preflight: SystemUpdatePreflight;
+}
+
+export interface SystemUpdateBackup {
+  name: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface SystemUpdateRecord {
+  from_version: string;
+  to_version: string;
+  applied_at: string;
+  backup_file?: string;
+  actor?: string;
+}
+
+export interface SystemUpdateStatus {
+  current: SystemVersionInfo;
+  started_at: string;
+  executable_path?: string;
+  can_self_update: boolean;
+  disabled_reason?: string;
+  public_key_configured: boolean;
+  public_key_source: string;
+  public_key_fingerprint?: string;
+  public_key_editable: boolean;
+  public_key?: string;
+  manifest_url?: string;
+  staged?: SystemUpdateStaged | null;
+  backups: SystemUpdateBackup[];
+  last_update?: SystemUpdateRecord | null;
+}
+
+export interface SystemUpdateOnlineCheck {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  version_relation: string;
+  signature_valid: boolean;
+  manifest: SystemUpdateManifest;
+  download_url?: string;
+  checked_at: string;
+}
+
+export interface SystemUpdateApplyResult {
+  accepted: boolean;
+  from_version: string;
+  to_version: string;
+  backup_file?: string;
+  restarting: boolean;
+  record: SystemUpdateRecord;
 }
 

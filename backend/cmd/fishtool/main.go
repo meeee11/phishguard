@@ -218,8 +218,8 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr: *addr, Handler: server,
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 120 * time.Second,
+		WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second,
 	}
 	if !serveHTTPS {
 		if host, _, err := net.SplitHostPort(*addr); err == nil && !isLoopbackHost(host) {

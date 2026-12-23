@@ -193,7 +193,9 @@ func (s *Store) GetSMTPStats(ctx context.Context, month string) (domainsmtp.Stat
 	return st, wrapErr("smtp stats", err)
 }
 func (s *Store) CountCampaignsUsingSMTPAccount(ctx context.Context, id string) (int, error) {
-	return queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaigns WHERE smtp_account_id = ?`, id)
+	return queryCount(ctx, s.reader(ctx),
+		`SELECT COUNT(*) FROM campaigns WHERE smtp_account_id = ? OR smtp_pool_id IN (SELECT pool_id FROM smtp_pool_members WHERE smtp_account_id = ?)`,
+		id, id)
 }
 func (s *Store) CountSentTodayBySMTPAccount(ctx context.Context, since doctime.Instant) (map[string]int, error) {
 	sinceMs, ok := since.Encode()

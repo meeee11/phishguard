@@ -136,17 +136,7 @@ func (h *Handler) PageByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oldPath := cur.Path
-	var patch struct {
-		Path           *string       `json:"path"`
-		Title          *string       `json:"title"`
-		PageType       *string       `json:"page_type"`
-		HTMLContent    *string       `json:"html_content"`
-		ConfigJSON     *dto.JSONText `json:"config_json"`
-		TrackBehaviors *dto.JSONText `json:"track_behaviors"`
-		RequireToken   *int          `json:"require_token"`
-		SortOrder      *int          `json:"sort_order"`
-		Status         *string       `json:"status"`
-	}
+	var patch dto.UpdateScenarioPageRequest
 	if fail(w, r, crud.Decode(r, &patch)) {
 		return
 	}

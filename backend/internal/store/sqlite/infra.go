@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fishtool/internal/doctime"
@@ -34,6 +35,7 @@ type Store struct {
 	writeStmts  *stmtCache
 	readStmts   *stmtCache
 	onDropEvent func()
+	dropWrites  atomic.Int64
 }
 
 func (s *Store) SetOnDropEvent(fn func()) {
@@ -61,6 +63,9 @@ func (s *Store) DB() *sql.DB { return s.db }
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
+	}
+	if s.db != nil {
+		_, _ = s.db.Exec(`PRAGMA optimize`)
 	}
 	if s.readStmts != nil {
 		s.readStmts.close()
@@ -104,7 +109,7 @@ func OpenSQLiteReader(ctx context.Context, dataSourceName string) (*sql.DB, erro
 		return nil, fmt.Errorf("open sqlite reader: %w", err)
 	}
 	readDB.SetMaxOpenConns(sqliteReaderMaxConns)
-	readDB.SetMaxIdleConns(min(4, sqliteReaderMaxConns))
+	readDB.SetMaxIdleConns(sqliteReaderMaxConns)
 	readDB.SetConnMaxIdleTime(5 * time.Minute)
 	if err := readDB.PingContext(ctx); err != nil {
 		_ = readDB.Close()
@@ -222,7 +227,7 @@ func (s *Store) IncrementalVacuum(ctx context.Context, pages int) error {
 			return fmt.Errorf("incremental vacuum: %w", err)
 		}
 	}
-	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
+	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
 	return nil
 }

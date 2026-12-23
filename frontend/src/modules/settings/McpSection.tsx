@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
 import { BarChart3, KeyRound, Plus, RefreshCw, RotateCcw, ScrollText, Terminal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -14,6 +15,7 @@ import { useCopyFeedback } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useConfirmAction } from '@/lib/useConfirmAction';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
@@ -54,6 +56,7 @@ export function McpSection() {
 
   const [statsGroupFilter, setStatsGroupFilter] = useState('');
   const [statsSearch, setStatsSearch] = useState('');
+  const debouncedStatsSearch = useDebouncedValue(statsSearch, 200);
   const [compactSnippet, setCompactSnippet] = useState(true);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [tokenName, setTokenName] = useState('');
@@ -70,16 +73,16 @@ export function McpSection() {
   const statsSummary = statsQuery.data?.summary ?? { total_calls: 0, success_calls: 0, error_calls: 0, active_tools: 0, last_called_at: null };
   const groupCallMap = useMemo(() => new Map((statsQuery.data?.groups ?? []).map(g => [g.group, g.call_count])), [statsQuery.data]);
   const tokenCallMap = useMemo(() => new Map((statsQuery.data?.tokens ?? []).map(tk => [tk.token_id, { call_count: tk.call_count, error_count: tk.error_count }])), [statsQuery.data]);
-  const groupLabel = (group: string) => { const k = groupLabelKey(group); return k ? t(k) : group; };
+  const groupLabel = useCallback((group: string) => { const k = groupLabelKey(group); return k ? t(k) : group; }, [t]);
   const statsGroupOptions = useMemo<SelectOption[]>(
     () => (statsQuery.data?.groups ?? []).map(g => { const k = groupLabelKey(g.group); return { value: g.group, label: `${k ? t(k) : g.group} (${g.call_count.toLocaleString()})` }; }),
     [statsQuery.data, t],
   );
   const allToolStats = useMemo(() => statsQuery.data?.tools ?? [], [statsQuery.data]);
   const filteredToolStats = useMemo(() => {
-    const needle = statsSearch.trim().toLowerCase();
+    const needle = debouncedStatsSearch.trim().toLowerCase();
     return allToolStats.filter(item => (!statsGroupFilter || item.group === statsGroupFilter) && (!needle || item.tool_name.toLowerCase().includes(needle)));
-  }, [allToolStats, statsGroupFilter, statsSearch]);
+  }, [allToolStats, statsGroupFilter, debouncedStatsSearch]);
   const maxToolCalls = useMemo(() => Math.max(1, ...allToolStats.map(item => item.call_count)), [allToolStats]);
 
   const successRate = statsSummary.total_calls > 0 ? ((statsSummary.success_calls / statsSummary.total_calls) * 100).toFixed(1) : null;
@@ -123,13 +126,79 @@ export function McpSection() {
 
   const toggleGroup = (g: string, checked: boolean) => patchMcp({ groups: checked ? Array.from(new Set([...groups, g])) : groups.filter(x => x !== g) });
   const applyPreset = (preset: readonly string[]) => { const allowed = new Set(availableGroups); patchMcp({ groups: preset.filter(g => allowed.has(g)) }); };
-  const handleRevoke = (id: string, name: string) =>
+  const handleRevoke = useCallback((id: string, name: string) =>
     askConfirm({ title: t('settings.int.revokeTitle'), description: t('settings.int.revokeConfirm', { name }), danger: true }, async () => {
       setRevokingId(id);
       try { await revokeMcpToken(id); toast.success(t('settings.int.tokenRevokedToast')); void qc.invalidateQueries({ queryKey: queryKeys.mcp.tokens }); }
       catch (err) { toast.error(getErrorMessage(err)); }
       finally { setRevokingId(null); }
-    });
+    }), [askConfirm, t, qc]);
+
+  const toolStatsColumns = useMemo<ColumnDef<(typeof allToolStats)[number], unknown>[]>(() => [
+    { accessorKey: 'tool_name', header: t('settings.int.mcpStatsColTool'), cell: ({ row }) => <code className="font-mono text-xs font-medium text-ink">{row.original.tool_name}</code> },
+    { accessorKey: 'group', header: t('settings.int.mcpStatsColGroup'), cell: ({ row }) => <Badge size="sm" tone="neutral">{groupLabel(row.original.group)}</Badge> },
+    {
+      accessorKey: 'call_count', header: t('settings.int.mcpStatsColCalls'),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-2.5">
+          <span className="min-w-[2.5rem] font-mono text-xs font-semibold text-ink tnum">{row.original.call_count.toLocaleString()}</span>
+          <div className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-surface-muted sm:block">
+            <div className="h-full rounded-full bg-brand" style={{ width: `${Math.max(6, Math.round((row.original.call_count / maxToolCalls) * 100))}%` }} />
+          </div>
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'success_count', header: t('settings.int.mcpStatsColOutcome'),
+      cell: ({ row }) => (
+        <span className="font-mono text-xs tnum">
+          <span className="text-success">{row.original.success_count.toLocaleString()}</span>
+          <span className="mx-1 text-ink-muted">/</span>
+          <span className={row.original.error_count > 0 ? 'font-medium text-danger' : 'text-ink-muted'}>{row.original.error_count.toLocaleString()}</span>
+        </span>
+      ),
+    },
+    { accessorKey: 'avg_duration_ms', header: t('settings.int.mcpStatsColAvgLatency'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.avg_duration_ms} ms</span> },
+    { accessorKey: 'last_called_at', header: t('settings.int.mcpStatsColLastCalled'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.last_called_at ? formatDateTime(row.original.last_called_at) : '—'}</span> },
+  ], [t, groupLabel, maxToolCalls]);
+
+  const tokenColumns = useMemo<ColumnDef<NonNullable<typeof tokensQuery.data>['data'][number], unknown>[]>(() => [
+    {
+      accessorKey: 'name', header: t('settings.int.colTokenName'),
+      cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium text-ink">{row.original.name}</div><div className="font-mono text-[11px] text-ink-muted">#{row.original.id.slice(0, 8)}</div></div>,
+    },
+    { accessorKey: 'read_only', header: t('settings.int.colPermission'), cell: ({ row }) => <Badge size="sm" tone={row.original.read_only ? 'info' : 'warning'}>{row.original.read_only ? t('settings.int.permReadOnly') : t('settings.int.permReadWrite')}</Badge> },
+    { accessorKey: 'revoked_at', header: t('common.status'), cell: ({ row }) => <Badge size="sm" tone={row.original.revoked_at ? 'neutral' : 'success'} dot>{row.original.revoked_at ? t('settings.int.statusRevoked') : t('settings.int.statusActive')}</Badge> },
+    {
+      id: 'call_count', header: t('settings.int.colCallCount'),
+      cell: ({ row }) => {
+        const stat = tokenCallMap.get(row.original.id), calls = stat?.call_count ?? 0, errs = stat?.error_count ?? 0;
+        return (
+          <div className="flex items-center gap-1.5 font-mono text-xs tnum">
+            <span className={calls > 0 ? 'font-medium text-ink' : 'text-ink-muted'}>{calls.toLocaleString()}</span>
+            {errs > 0 && <Badge size="sm" tone="danger">{t('settings.int.mcpStatsErrorTag', { count: errs })}</Badge>}
+          </div>
+        );
+      },
+    },
+    { accessorKey: 'created_at', header: t('settings.int.colCreatedAt'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{formatDateTime(row.original.created_at)}</span> },
+    { accessorKey: 'last_used_at', header: t('settings.int.colLastUsed'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.last_used_at ? formatDateTime(row.original.last_used_at) : t('settings.int.neverUsed')}</span> },
+    {
+      id: 'actions', header: t('common.actions'),
+      cell: ({ row }) => (
+        <div className="flex items-center justify-end gap-1">
+          <Button size="iconSm" variant="ghost" title={t('settings.int.viewTokenAudit')} aria-label={t('settings.int.viewTokenAudit')} onClick={() => void navigate(`/audit?q=${encodeURIComponent(`mcp:${row.original.name}#${row.original.id.slice(0, 8)}`)}`)}>
+            <ScrollText className="h-3.5 w-3.5 text-ink-muted" />
+          </Button>
+          {!row.original.revoked_at && (
+            <IconButton label={t('settings.int.revokeTitle')} loading={revokingId === row.original.id} disabled={revokingId !== null} onClick={() => handleRevoke(row.original.id, row.original.name)}>
+              <Trash2 className="h-3.5 w-3.5 text-danger" />
+            </IconButton>
+          )}
+        </div>
+      ),
+    },
+  ], [t, tokenCallMap, navigate, revokingId, handleRevoke]);
 
   const hasToolCounts = groupDetailMap.size > 0;
   const closeFreshToken = () => { setFreshToken(null); setCopiedKey(null); };
@@ -279,33 +348,7 @@ export function McpSection() {
               ) : (
                 <EmptyState icon={<BarChart3 className="h-5 w-5" />} title={t('settings.int.mcpStatsEmptyTitle')} description={t('settings.int.mcpStatsEmptyDesc')} className="py-8" />
               )}
-              columns={[
-                { accessorKey: 'tool_name', header: t('settings.int.mcpStatsColTool'), cell: ({ row }) => <code className="font-mono text-xs font-medium text-ink">{row.original.tool_name}</code> },
-                { accessorKey: 'group', header: t('settings.int.mcpStatsColGroup'), cell: ({ row }) => <Badge size="sm" tone="neutral">{groupLabel(row.original.group)}</Badge> },
-                {
-                  accessorKey: 'call_count', header: t('settings.int.mcpStatsColCalls'),
-                  cell: ({ row }) => (
-                    <div className="flex items-center gap-2.5">
-                      <span className="min-w-[2.5rem] font-mono text-xs font-semibold text-ink tnum">{row.original.call_count.toLocaleString()}</span>
-                      <div className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-surface-muted sm:block">
-                        <div className="h-full rounded-full bg-brand" style={{ width: `${Math.max(6, Math.round((row.original.call_count / maxToolCalls) * 100))}%` }} />
-                      </div>
-                    </div>
-                  ),
-                },
-                {
-                  accessorKey: 'success_count', header: t('settings.int.mcpStatsColOutcome'),
-                  cell: ({ row }) => (
-                    <span className="font-mono text-xs tnum">
-                      <span className="text-success">{row.original.success_count.toLocaleString()}</span>
-                      <span className="mx-1 text-ink-muted">/</span>
-                      <span className={row.original.error_count > 0 ? 'font-medium text-danger' : 'text-ink-muted'}>{row.original.error_count.toLocaleString()}</span>
-                    </span>
-                  ),
-                },
-                { accessorKey: 'avg_duration_ms', header: t('settings.int.mcpStatsColAvgLatency'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.avg_duration_ms} ms</span> },
-                { accessorKey: 'last_called_at', header: t('settings.int.mcpStatsColLastCalled'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.last_called_at ? formatDateTime(row.original.last_called_at) : '—'}</span> },
-              ]}
+              columns={toolStatsColumns}
             />
           </>
         )}
@@ -325,43 +368,7 @@ export function McpSection() {
           <DataTable
             data={tokensQuery.data?.data ?? []} rowKey={tk => tk.id} loading={tokensQuery.isLoading} error={tokensQuery.error} onRetry={() => void tokensQuery.refetch()}
             emptyState={<EmptyState icon={<KeyRound className="h-5 w-5" />} title={t('settings.int.emptyTokens')} className="py-8" />}
-            columns={[
-              {
-                accessorKey: 'name', header: t('settings.int.colTokenName'),
-                cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium text-ink">{row.original.name}</div><div className="font-mono text-[11px] text-ink-muted">#{row.original.id.slice(0, 8)}</div></div>,
-              },
-              { accessorKey: 'read_only', header: t('settings.int.colPermission'), cell: ({ row }) => <Badge size="sm" tone={row.original.read_only ? 'info' : 'warning'}>{row.original.read_only ? t('settings.int.permReadOnly') : t('settings.int.permReadWrite')}</Badge> },
-              { accessorKey: 'revoked_at', header: t('common.status'), cell: ({ row }) => <Badge size="sm" tone={row.original.revoked_at ? 'neutral' : 'success'} dot>{row.original.revoked_at ? t('settings.int.statusRevoked') : t('settings.int.statusActive')}</Badge> },
-              {
-                id: 'call_count', header: t('settings.int.colCallCount'),
-                cell: ({ row }) => {
-                  const stat = tokenCallMap.get(row.original.id), calls = stat?.call_count ?? 0, errs = stat?.error_count ?? 0;
-                  return (
-                    <div className="flex items-center gap-1.5 font-mono text-xs tnum">
-                      <span className={calls > 0 ? 'font-medium text-ink' : 'text-ink-muted'}>{calls.toLocaleString()}</span>
-                      {errs > 0 && <Badge size="sm" tone="danger">{t('settings.int.mcpStatsErrorTag', { count: errs })}</Badge>}
-                    </div>
-                  );
-                },
-              },
-              { accessorKey: 'created_at', header: t('settings.int.colCreatedAt'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{formatDateTime(row.original.created_at)}</span> },
-              { accessorKey: 'last_used_at', header: t('settings.int.colLastUsed'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.last_used_at ? formatDateTime(row.original.last_used_at) : t('settings.int.neverUsed')}</span> },
-              {
-                id: 'actions', header: t('common.actions'),
-                cell: ({ row }) => (
-                  <div className="flex items-center justify-end gap-1">
-                    <Button size="iconSm" variant="ghost" title={t('settings.int.viewTokenAudit')} aria-label={t('settings.int.viewTokenAudit')} onClick={() => void navigate(`/audit?q=${encodeURIComponent(`mcp:${row.original.name}#${row.original.id.slice(0, 8)}`)}`)}>
-                      <ScrollText className="h-3.5 w-3.5 text-ink-muted" />
-                    </Button>
-                    {!row.original.revoked_at && (
-                      <IconButton label={t('settings.int.revokeTitle')} loading={revokingId === row.original.id} disabled={revokingId !== null} onClick={() => handleRevoke(row.original.id, row.original.name)}>
-                        <Trash2 className="h-3.5 w-3.5 text-danger" />
-                      </IconButton>
-                    )}
-                  </div>
-                ),
-              },
-            ]}
+            columns={tokenColumns}
           />
         )}
 

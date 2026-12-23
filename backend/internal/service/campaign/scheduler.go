@@ -200,24 +200,26 @@ func (s *Service) waitPerEmailIntervalDuration(ctx context.Context, campaignID, 
 	if delay <= 0 {
 		return nil
 	}
-	const sleepStep, touchEvery = 2 * time.Second, 5 * time.Second
+	const sleepStep, checkEvery = 2 * time.Second, 5 * time.Second
 	rem := delay
-	lastTouch := time.Now()
+	lastCheck := time.Now()
 	for rem > 0 {
 		step := min(rem, sleepStep)
 		if err := sleepCtx(ctx, step); err != nil {
 			return err
 		}
 		rem -= step
-		if jobID != "" && rem > 0 && s.store != nil && time.Since(lastTouch) >= touchEvery {
-			_ = s.store.TouchCampaignSendJob(ctx, jobID)
-			lastTouch = time.Now()
-		}
-		if err := s.EnsureSendCanContinue(ctx, campaignID, jobID); err != nil {
-			return err
+		if rem > 0 && time.Since(lastCheck) >= checkEvery {
+			if jobID != "" && s.store != nil {
+				_ = s.store.TouchCampaignSendJob(ctx, jobID)
+			}
+			if err := s.EnsureSendCanContinue(ctx, campaignID, jobID); err != nil {
+				return err
+			}
+			lastCheck = time.Now()
 		}
 	}
-	return nil
+	return s.EnsureSendCanContinue(ctx, campaignID, jobID)
 }
 
 func (s *Service) RunScheduler(ctx context.Context) {
@@ -239,7 +241,10 @@ func (s *Service) RunScheduler(ctx context.Context) {
 			continue
 		}
 		sleepDuration := claimSweepInterval
-		if next, ok, err := s.store.NextPendingCampaignSendJobTime(ctx); err != nil {
+		if s.hasWorkersFull() {
+			// Wait until a worker finishes (which wakes SchedWake) instead of spin-polling every 1s.
+			sleepDuration = min(sleepDuration, 15*time.Second)
+		} else if next, ok, err := s.store.NextPendingCampaignSendJobTime(ctx); err != nil {
 			logutil.Errorf("scheduler: next job lookup: %v", err)
 			sleepDuration = time.Minute
 			s.recordLoopRun(err)
@@ -402,6 +407,13 @@ func (s *Service) cancelCampaignWorker(campaignID string) {
 	}
 }
 
+func (s *Service) hasWorkersFull() bool {
+	s.dispatchMu.Lock()
+	full := s.workersFull
+	s.dispatchMu.Unlock()
+	return full
+}
+
 func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bool {
 	s.dispatchMu.Lock()
 	defer s.dispatchMu.Unlock()
@@ -418,8 +430,10 @@ func (s *Service) kickCampaignForJobs(ctx context.Context, campaignID string) bo
 		}
 	}
 	if len(s.workers) >= maxCampaignWorkers {
+		s.workersFull = true
 		return false
 	}
+	s.workersFull = false
 	rawWCtx, wCancel := context.WithCancel(ctx)
 	wCtx := context.WithValue(rawWCtx, schedulerParentCtxKey{}, ctx)
 	w := &campaignWorker{kick: make(chan struct{}, 1), cancel: wCancel}
@@ -437,7 +451,9 @@ func (s *Service) campaignWorkerLoop(ctx context.Context, campaignID string, w *
 		if s.workers[campaignID] == w {
 			delete(s.workers, campaignID)
 		}
-		return w.reschedule
+		needWake := w.reschedule || s.workersFull
+		s.workersFull = false
+		return needWake
 	}
 	for {
 		select {

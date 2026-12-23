@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -60,6 +60,26 @@ const GUIDE_VARS: ReadonlyArray<readonly [string, TranslationKey]> = [
 const CHIP_CLS = 'inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted/45 px-2.5 py-0.5 font-medium text-ink-secondary transition-colors hover:border-brand-border hover:bg-brand-soft/45 hover:text-brand-ink';
 type PageErrKey = 'title' | 'path' | 'page_type' | 'html_content' | 'config_json' | 'track_behaviors';
 
+const ScenarioPreviewIframe = memo(function ScenarioPreviewIframe({
+  srcDoc, viewport, fullscreen,
+}: {
+  srcDoc: string; viewport: 'desktop' | 'tablet' | 'mobile'; fullscreen: boolean;
+}) {
+  return (
+    <iframe
+      title={fullscreen ? 'Scenario Page Fullscreen Preview' : 'Scenario Page Preview'}
+      sandbox=""
+      referrerPolicy="no-referrer"
+      srcDoc={srcDoc ? PREVIEW_CSP_POLICY + srcDoc : ''}
+      className={cn(
+        'w-full rounded-lg border border-border-strong bg-white',
+        fullscreen ? 'h-[calc(94vh-220px)] min-h-[480px] shadow-sm' : 'h-[clamp(440px,calc(100vh-330px),700px)] shadow-xs',
+        viewport === 'mobile' ? 'max-w-[390px]' : viewport === 'tablet' ? 'max-w-[768px]' : '',
+      )}
+    />
+  );
+});
+
 export function ScenarioPageEditorPage() {
   const { t, locale } = useT();
   const { id = '', pid = '' } = useParams();
@@ -103,7 +123,7 @@ export function ScenarioPageEditorPage() {
   }, [commitHistoryNow]);
 
   const { restored: draftRestored, clear: clearDraft } = useDraftPersist<PageDraftSnapshot>(
-    page ? `fishtool:v3:draft:scenario-page:${page.id}` : '', draft, handleDraftRestore,
+    page ? `pg:draft:scenario-page:${page.id}` : '', draft, handleDraftRestore,
     { enabled: Boolean(page) && hydratedPageId === page?.id && !lockedByRunningSite && !sitesLoading, validate: isValidPageDraft },
   );
 
@@ -124,11 +144,15 @@ export function ScenarioPageEditorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
 
-  const patchDraft = (p: Partial<PageDraftSnapshot>, clearErr?: PageErrKey) => {
+  const patchDraft = useCallback((p: Partial<PageDraftSnapshot>, clearErr?: PageErrKey) => {
     setDraft(prev => ({ ...prev, ...p }));
     setDirty(true); commitHistory();
     if (clearErr) pageErrs.clearField(clearErr);
-  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commitHistory]);
+
+  const handleApplyAiHtml = useCallback((nextHtml: string) => patchDraft({ htmlContent: nextHtml }, 'html_content'), [patchDraft]);
+  const handleHtmlCodeChange = useCallback((v: string) => { if (!lockedByRunningSite) patchDraft({ htmlContent: v }, 'html_content'); }, [lockedByRunningSite, patchDraft]);
 
   const insertSnippet = (code: string, newline = false) => {
     if (lockedByRunningSite) return;
@@ -219,25 +243,13 @@ export function ScenarioPageEditorPage() {
   const hasCustomTracking = draft.customBehaviors || !isDefaultPageTrackingConfig(trackingConfig);
   const trackingGoalCount = trackingConfig.rules.filter(r => r.track && r.goal).length;
   const effectiveTab = activeTab === 'tracking' && !supportsHtml ? 'content' : activeTab;
-  const editorTabs: TabItem[] = [
+  const pageTypeOptions = useMemo(() => selectOpts(t, SCENARIO_PAGE_TYPES, PAGE_TYPE_KEY), [t]);
+  const scenarioPagePaths = useMemo(() => (scenarioQuery.data?.pages ?? []).map(p => p.path), [scenarioQuery.data?.pages]);
+  const editorTabs = useMemo<TabItem[]>(() => [
     { value: 'content', label: t('scenarios.pageEditor.tabContent'), icon: <FileCode2 className="h-3.5 w-3.5" /> },
     ...(supportsHtml ? [{ value: 'tracking', label: t('scenarios.pageEditor.tabTracking'), icon: <Crosshair className="h-3.5 w-3.5" />, count: trackingConfig.rules.length || undefined }] : []),
     { value: 'policy', label: t('scenarios.pageEditor.tabPolicy'), icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
-  ];
-
-  const renderPreviewIframe = (fullscreen: boolean) => (
-    <iframe
-      title={fullscreen ? 'Scenario Page Fullscreen Preview' : 'Scenario Page Preview'}
-      sandbox=""
-      referrerPolicy="no-referrer"
-      srcDoc={previewSrcDoc ? PREVIEW_CSP_POLICY + previewSrcDoc : ''}
-      className={cn(
-        'w-full rounded-lg border border-border-strong bg-white',
-        fullscreen ? 'h-[calc(94vh-220px)] min-h-[480px] shadow-sm' : 'h-[clamp(440px,calc(100vh-330px),700px)] shadow-xs',
-        previewViewport === 'mobile' ? 'max-w-[390px]' : previewViewport === 'tablet' ? 'max-w-[768px]' : '',
-      )}
-    />
-  );
+  ], [t, supportsHtml, trackingConfig.rules.length]);
 
   const routeFields = (
     <PageRouteTargetFields twoCol pageType={draft.pageType} configUrl={draft.configUrl} configSandbox={draft.configSandbox} disabled={lockedByRunningSite} error={pageErrs.errors.config_json} onUrlChange={v => patchDraft({ configUrl: v }, 'config_json')} onSandboxChange={v => patchDraft({ configSandbox: v })} />
@@ -319,7 +331,7 @@ export function ScenarioPageEditorPage() {
                       <Input value={draft.path} disabled={lockedByRunningSite} hasError={Boolean(pageErrs.errors.path)} onChange={e => patchDraft({ path: e.target.value }, 'path')} className="font-mono" />
                     </Field>
                     <Field label={t('scenarios.pageEditor.pageType')} error={pageErrs.errors.page_type} className="@3xl/page:col-span-3">
-                      <Select value={draft.pageType} disabled={lockedByRunningSite} hasError={Boolean(pageErrs.errors.page_type)} onValueChange={v => patchDraft({ pageType: v }, 'page_type')} options={selectOpts(t, SCENARIO_PAGE_TYPES, PAGE_TYPE_KEY)} />
+                      <Select value={draft.pageType} disabled={lockedByRunningSite} hasError={Boolean(pageErrs.errors.page_type)} onValueChange={v => patchDraft({ pageType: v }, 'page_type')} options={pageTypeOptions} />
                     </Field>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5 text-[11px]">
@@ -352,7 +364,7 @@ export function ScenarioPageEditorPage() {
                       themeCss={scenarioData.scenario.theme_css || ''}
                       siblingPages={siblingPages}
                       disabled={lockedByRunningSite}
-                      onApplyHtml={nextHtml => patchDraft({ htmlContent: nextHtml }, 'html_content')}
+                      onApplyHtml={handleApplyAiHtml}
                     />
                     <div className={showPreview ? 'grid gap-5 @4xl/page:grid-cols-2' : ''}>
                     <Card>
@@ -373,7 +385,7 @@ export function ScenarioPageEditorPage() {
                           {TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite} onClick={() => insertSnippet(locale === 'en-US' ? sn.en : sn.zh, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
                         </div>
                         {pageErrs.errors.html_content && <p className="border-b border-danger-border bg-danger-soft px-4 py-2 text-xs text-danger-ink" role="alert">{pageErrs.errors.html_content}</p>}
-                        <CodeEditor ref={editorRef} value={draft.htmlContent} readOnly={lockedByRunningSite} onChange={v => { if (!lockedByRunningSite) patchDraft({ htmlContent: v }, 'html_content'); }} language="html" height="clamp(440px, calc(100vh - 330px), 700px)" />
+                        <CodeEditor ref={editorRef} value={draft.htmlContent} readOnly={lockedByRunningSite} onChange={handleHtmlCodeChange} language="html" height="clamp(440px, calc(100vh - 330px), 700px)" />
                       </CardContent>
                     </Card>
                     {showPreview && (
@@ -385,7 +397,7 @@ export function ScenarioPageEditorPage() {
                             <Tooltip content={t('common.fullscreenPreview')} side="bottom"><Button size="iconSm" variant="ghost" aria-label={t('common.fullscreenPreview')} onClick={() => setFullscreenPreviewOpen(true)}><Maximize2 className="h-3.5 w-3.5" /></Button></Tooltip>
                           </div>
                         </CardHeader>
-                        <CardContent className="flex justify-center bg-surface-muted/45 p-3">{!fullscreenPreviewOpen && renderPreviewIframe(false)}</CardContent>
+                        <CardContent className="flex justify-center bg-surface-muted/45 p-3">{!fullscreenPreviewOpen && <ScenarioPreviewIframe srcDoc={previewSrcDoc} viewport={previewViewport} fullscreen={false} />}</CardContent>
                       </Card>
                     )}
                     </div>
@@ -400,7 +412,7 @@ export function ScenarioPageEditorPage() {
 
               {effectiveTab === 'tracking' && supportsHtml && (
                 <PageTrackingConfigurator
-                  htmlContent={draft.htmlContent} scenarioPagePaths={(scenarioQuery.data?.pages ?? []).map(p => p.path)} disabled={lockedByRunningSite}
+                  htmlContent={draft.htmlContent} scenarioPagePaths={scenarioPagePaths} disabled={lockedByRunningSite}
                   customBehaviors={draft.customBehaviors} selectedBehaviors={draft.selectedBehaviors} trackingConfig={trackingConfig}
                   onCustomBehaviorsChange={v => patchDraft({ customBehaviors: v })}
                   onToggleBehavior={(key: TrackBehaviorKey, checked: boolean) => patchDraft({ selectedBehaviors: checked ? (draft.selectedBehaviors.includes(key) ? draft.selectedBehaviors : [...draft.selectedBehaviors, key]) : draft.selectedBehaviors.filter(k => k !== key) })}
@@ -438,7 +450,7 @@ export function ScenarioPageEditorPage() {
               <Modal open={fullscreenPreviewOpen} onOpenChange={setFullscreenPreviewOpen} title={`${t('scenarios.pageEditor.livePreview')} · ${draft.title || draft.path}`} description={draft.path} size="xl" expandable defaultExpanded footer={<ModalFooter closeOnly />}>
                 <div className="space-y-3">
                   <div className="flex justify-end"><ViewportSegmented value={previewViewport} onChange={setPreviewViewport} includeTablet /></div>
-                  <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">{fullscreenPreviewOpen && renderPreviewIframe(true)}</div>
+                  <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">{fullscreenPreviewOpen && <ScenarioPreviewIframe srcDoc={previewSrcDoc} viewport={previewViewport} fullscreen />}</div>
                 </div>
               </Modal>
 

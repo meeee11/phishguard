@@ -1,20 +1,21 @@
 import {
-  ApiError, apiById, apiCall, apiDelById, apiDownloadBlob, apiIdBody, apiPaged, apiRequest,
-  apiVoid, apiWithBody, downloadEndpointFile, fileFormData, notifyUnauthorized,
-  resolveErrorMessage, type ErrorEnvelope,
+  apiById, apiCall, apiDelById, apiDownloadBlob, apiIdBody, apiPaged, apiRequest,
+  apiVoid, apiWithBody, downloadEndpointFile, fileFormData,
 } from './client';
 import { ENDPOINTS } from './endpoints';
-import { withAdminApiPath } from '@/lib/adminPath';
 import { streamAiSseChunks } from '@/lib/sseStream';
-import { getActiveLocale } from '@/i18n';
 import type {
   ActionOKResponse, AuditFacetsResponse, AuditLog, BatchResultResponse, CreateLLMConfigRequest,
   CreateMCPTokenRequest, DBVacuumResponse, DeletedCountResponse, DropEvent, EmailBounce,
-  FetchLLMModelsRequest, GeoIPDBFileInfo, GeoIPIntranetZone, GeoIPLocation, GeoIPStatus, LLMConfigResponse,
-  LLMGenerateResponse, LLMModelsResponse, MCPGroupsResponse, MCPRevokeResponse, MCPTokenCreatedResponse,
-  MCPTokenResponse, MillisTime, Notification, NotificationStats, NotificationWebhooksResponse,
-  PaginatedResponse, RetentionPolicy, RetentionRunResult, TestLLMRequest, UnreadCountResponse,
-  UpdateLLMConfigRequest, UpdateNotificationWebhooksRequest, VhostPortsConfig, WebhookTestRequest,
+  FetchLLMModelsRequest, GeoIPDBFileInfo, GeoIPIntranetZone, GeoIPLocation, GeoIPStatus,
+  LLMConfigResponse, LLMModelsResponse, MCPGroupCallStat, MCPGroupsResponse, MCPRevokeResponse,
+  MCPStatsResetResponse, MCPStatsResponse, MCPStatsSummary, MCPTokenCallStat,
+  MCPTokenCreatedResponse, MCPTokenResponse, MCPToolCallStat, MillisTime, Notification,
+  NotificationStats, NotificationWebhooksResponse, PaginatedResponse, RetentionPolicy,
+  RetentionRunResult, SystemUpdateApplyResult, SystemUpdateBackup, SystemUpdateManifest,
+  SystemUpdateOnlineCheck, SystemUpdatePreflight, SystemUpdateRecord, SystemUpdateStaged,
+  SystemUpdateStatus, TestLLMRequest, UnreadCountResponse, UpdateLLMConfigRequest,
+  UpdateNotificationWebhooksRequest, VhostPortsConfig, WebhookTestRequest,
 } from './generated';
 
 export const listNotifications = (page = 1, pageSize = 20, unreadOnly = false, types: string[] = []) =>
@@ -69,9 +70,6 @@ const llmBody = (prompt: string, overrides?: LlmGenerateOverrides) => ({
   max_tokens: overrides?.max_tokens || undefined,
   temperature: overrides?.temperature,
 });
-export const generateLlmContent = (prompt: string, overrides?: LlmGenerateOverrides) =>
-  apiRequest<LLMGenerateResponse>('llmGenerate', { body: llmBody(prompt, overrides), timeoutMs: 120_000 });
-
 export async function* generateLlmContentStream(
   prompt: string, signal?: AbortSignal, overrides?: LlmGenerateOverrides,
 ): AsyncGenerator<string> {
@@ -80,7 +78,6 @@ export async function* generateLlmContentStream(
     ENDPOINTS.llmGenerateStream.method,
     llmBody(prompt, overrides),
     signal,
-    async () => (await generateLlmContent(prompt, overrides)).content,
   );
 }
 
@@ -125,29 +122,18 @@ export interface AccessGuardStatus {
 export interface BlockedEmailItem { email: string; note?: string; created_at?: string }
 export interface BlockedEmailsResponse { emails: BlockedEmailItem[]; dropped: number }
 export interface MCPSettings { enabled: boolean; groups: string[]; allow_sending: boolean }
-interface MCPCallCounters { call_count: number; success_count: number; error_count: number; last_called_at: number | null }
-export interface MCPToolCallStat extends MCPCallCounters { tool_name: string; group: string; avg_duration_ms: number }
-export interface MCPGroupCallStat extends MCPCallCounters { group: string }
-export interface MCPTokenCallStat extends MCPCallCounters { token_id: string; token_name: string; revoked: boolean }
-export interface MCPStatsSummary { total_calls: number; success_calls: number; error_calls: number; active_tools: number; last_called_at: number | null }
-export interface MCPStatsResponse { summary: MCPStatsSummary; tools: MCPToolCallStat[]; groups: MCPGroupCallStat[]; tokens: MCPTokenCallStat[] }
+export type {
+  MCPGroupCallStat, MCPStatsResetResponse, MCPStatsResponse, MCPStatsSummary,
+  MCPTokenCallStat, MCPToolCallStat, SystemUpdateApplyResult, SystemUpdateBackup,
+  SystemUpdateManifest, SystemUpdateOnlineCheck, SystemUpdatePreflight, SystemUpdateRecord,
+  SystemUpdateStaged, SystemUpdateStatus,
+};
 export interface MCPStatsFilter { group?: string; token_id?: string; q?: string }
 
 export const getOperationsStatus = apiCall<OperationsStatus>('operationsStatus');
 export async function getHealthDetail(): Promise<HealthDetail> {
-  const res = await fetch(withAdminApiPath(ENDPOINTS.healthDetail.path), {
-    method: ENDPOINTS.healthDetail.method, credentials: 'same-origin', headers: { 'Accept-Language': getActiveLocale() },
-  });
-  if (res.status === 401) notifyUnauthorized();
-  const text = await res.text();
-  let parsed: unknown;
-  try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
-  if (parsed && typeof parsed === 'object' && 'checks' in parsed && (res.ok || res.status === 503)) {
-    const obj = parsed as Partial<HealthDetail>;
-    return { status: obj.status === 'ok' ? 'ok' : 'degraded', checks: obj.checks ?? {} };
-  }
-  const envelope = (parsed && typeof parsed === 'object' ? parsed : {}) as ErrorEnvelope;
-  throw new ApiError(res.status, resolveErrorMessage(res.status, envelope), envelope);
+  const res = await apiRequest<Partial<HealthDetail>>('healthDetail', { acceptStatuses: [503] });
+  return { status: res?.status === 'ok' ? 'ok' : 'degraded', checks: res?.checks ?? {} };
 }
 export const getMetricsText = apiCall<string>('metrics', { responseType: 'text' });
 
@@ -197,7 +183,7 @@ export const updateMcpSettings = apiWithBody<MCPSettings, MCPSettings>('settings
 export const listMcpGroups = apiCall<MCPGroupsResponse>('mcpGroups');
 export const getMcpStats = (filter?: MCPStatsFilter) =>
   apiRequest<MCPStatsResponse>('mcpStats', { query: { group: filter?.group, token_id: filter?.token_id, q: filter?.q } });
-export const resetMcpStats = apiCall<{ reset: boolean }>('mcpStatsReset');
+export const resetMcpStats = apiCall<MCPStatsResetResponse>('mcpStatsReset');
 export const listMcpTokens = apiCall<PaginatedResponse<MCPTokenResponse>>('mcpTokensList');
 export const createMcpToken = apiWithBody<MCPTokenCreatedResponse, CreateMCPTokenRequest>('mcpTokensCreate');
 export const revokeMcpToken = apiById<MCPRevokeResponse>('mcpTokenRevoke');
@@ -213,100 +199,6 @@ export const removeGeoipDatabase = (target: 'all' | 'v4' | 'v6' = 'all') =>
   apiRequest<GeoIPStatus>('settingsGeoipDelete', { query: { target } });
 export const lookupGeoip = (ip: string) =>
   apiRequest<{ ip: string; installed: boolean; location: GeoIPLocation }>('settingsGeoipLookup', { query: { ip } });
-
-export interface SystemUpdateManifest {
-  schema: number;
-  version: string;
-  os: string;
-  arch: string;
-  binary_name?: string;
-  binary_size: number;
-  binary_sha256: string;
-  min_version?: string;
-  built_at?: string;
-  commit?: string;
-  notes?: string;
-}
-
-export interface SystemUpdatePreflight {
-  running_campaigns: number;
-  running_sites: number;
-  running_listeners: number;
-  disk_available_bytes: number;
-  executable_writable: boolean;
-}
-
-export interface SystemUpdateStaged {
-  stage_id: string;
-  filename: string;
-  uploaded_at: string;
-  expires_at: string;
-  manifest: SystemUpdateManifest;
-  version_relation: 'upgrade' | 'same' | 'downgrade';
-  signature_valid: boolean;
-  checksum_valid: boolean;
-  preflight: SystemUpdatePreflight;
-}
-
-export interface SystemUpdateBackup {
-  name: string;
-  size_bytes: number;
-  created_at: string;
-}
-
-export interface SystemUpdateRecord {
-  from_version: string;
-  to_version: string;
-  applied_at: string;
-  backup_file?: string;
-  actor?: string;
-}
-
-export interface SystemUpdateStatus {
-  current: {
-    version: string;
-    commit?: string;
-    short_commit?: string;
-    build_time?: string;
-    dirty?: boolean;
-    go_version: string;
-    os: string;
-    arch: string;
-  };
-  started_at: string;
-  executable_path?: string;
-  can_self_update: boolean;
-  disabled_reason?: string;
-  public_key_configured: boolean;
-  public_key_source: 'embedded' | 'env' | 'setting' | 'none';
-  public_key_fingerprint?: string;
-  public_key_editable: boolean;
-  public_key?: string;
-  manifest_url?: string;
-  staged?: SystemUpdateStaged | null;
-  backups: SystemUpdateBackup[];
-  last_update?: SystemUpdateRecord | null;
-}
-
-export interface SystemUpdateOnlineCheck {
-  current_version: string;
-  latest_version: string;
-  update_available: boolean;
-  version_relation: 'upgrade' | 'same' | 'downgrade';
-  signature_valid: boolean;
-  manifest: SystemUpdateManifest;
-  download_url?: string;
-  checked_at: string;
-}
-
-export interface SystemUpdateApplyResult {
-  accepted: boolean;
-  from_version: string;
-  to_version: string;
-  backup_file?: string;
-  restarting: boolean;
-  record: SystemUpdateRecord;
-}
 
 export const getSystemUpdateStatus = apiCall<SystemUpdateStatus>('settingsUpdateStatus');
 export const saveSystemUpdateConfig = (body: { public_key: string; manifest_url: string; current_password?: string }) =>

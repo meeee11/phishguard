@@ -193,18 +193,8 @@ type scriptOptions struct {
 	TokenParam                                         string
 }
 
-func insertBeforeBodyEnd(doc, snippet string, caseInsensitive bool) string {
-	if caseInsensitive {
-		return util.InsertBeforeHTMLBodyEnd(doc, snippet)
-	}
-	idx := strings.LastIndex(doc, "</body>")
-	if idx == -1 {
-		idx = strings.LastIndex(doc, "</html>")
-	}
-	if idx == -1 {
-		return doc + snippet
-	}
-	return doc[:idx] + snippet + doc[idx:]
+func insertBeforeBodyEnd(doc, snippet string) string {
+	return util.InsertBeforeHTMLBodyEnd(doc, snippet)
 }
 
 func jsJSON(v any) string {

@@ -1,11 +1,11 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { useT } from '@/i18n';
 
 // Keep resource restrictions local to the preview. Never write the policy into a template.
 export const PREVIEW_CSP_POLICY = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
 
-export function TemplatePreviewFrame({ srcDoc, className }: { srcDoc: string; className: string }) {
+export const TemplatePreviewFrame = memo(function TemplatePreviewFrame({ srcDoc, className }: { srcDoc: string; className: string }) {
   const { t } = useT();
   const notice = useId();
   return (
@@ -24,4 +24,4 @@ export function TemplatePreviewFrame({ srcDoc, className }: { srcDoc: string; cl
       />
     </div>
   );
-}
+});

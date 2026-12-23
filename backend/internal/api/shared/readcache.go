@@ -1,10 +1,12 @@
 package shared
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -141,14 +143,31 @@ func (c *ReadCache) storeLocked(key, scope string, data []byte, epoch uint64) {
 	now, old := time.Now(), c.snap.Load()
 	next := make(map[string]readCacheEntry, 4)
 	if old != nil && old.epoch == epoch {
-		next = make(map[string]readCacheEntry, len(old.entries)+1)
+		next = make(map[string]readCacheEntry, min(len(old.entries)+1, c.maxEntries))
 		for k, v := range old.entries {
 			if len(old.entries) < c.maxEntries || now.Before(v.expiresAt) {
 				next[k] = v
 			}
 		}
 		if len(next) >= c.maxEntries {
-			next = make(map[string]readCacheEntry, 4)
+			// Evict oldest ~25% entries by expiry instead of discarding the entire cache.
+			type keyedExp struct {
+				k   string
+				exp time.Time
+			}
+			order := make([]keyedExp, 0, len(next))
+			for k, v := range next {
+				if k != key {
+					order = append(order, keyedExp{k: k, exp: v.expiresAt})
+				}
+			}
+			slices.SortFunc(order, func(a, b keyedExp) int {
+				return cmp.Or(a.exp.Compare(b.exp), cmp.Compare(a.k, b.k))
+			})
+			evictN := max(len(next)-c.maxEntries+1, c.maxEntries/4)
+			for i := 0; i < evictN && i < len(order); i++ {
+				delete(next, order[i].k)
+			}
 		}
 	}
 	next[key] = readCacheEntry{data: data, scope: scope, expiresAt: now.Add(c.ttl)}

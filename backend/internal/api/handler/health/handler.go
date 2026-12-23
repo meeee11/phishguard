@@ -22,6 +22,7 @@ import (
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/store"
 	"fishtool/internal/systemstats"
+	"fishtool/internal/util"
 	"fishtool/internal/version"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
@@ -41,8 +42,9 @@ type Handler struct {
 	dataDir, attachmentDir, shotDir string
 	siteCountFn, listenerCountFn    func() int
 	extraMetricsFn                  func() string
-	storageCacheMu, certCacheMu     sync.Mutex
-	storageCache                    struct {
+	storageCacheMu, certCacheMu sync.Mutex
+	sfStorage                   util.Singleflight[string, storageUsage]
+	storageCache                struct {
 		key     string
 		usage   storageUsage
 		expires time.Time
@@ -171,12 +173,15 @@ func (h *Handler) Operations(w http.ResponseWriter, r *http.Request) {
 			status = "degraded"
 		}
 	}
-	for i, dst := range []*int{&entities.RunningSites, &entities.RunningListeners} {
-		if n, _, err := h.runningCount(ctx, i == 0); err == nil {
-			*dst = n
-		} else {
-			*dst, status = 0, "degraded"
-		}
+	if h.liveCountFn(true) != nil {
+		entities.RunningSites = h.liveCountFn(true)()
+	} else {
+		entities.RunningSites, status = 0, "degraded"
+	}
+	if h.liveCountFn(false) != nil {
+		entities.RunningListeners = h.liveCountFn(false)()
+	} else {
+		entities.RunningListeners, status = 0, "degraded"
 	}
 	h.mu.RLock()
 	dataDir, attachDir, shotDir := h.dataDir, h.attachmentDir, h.shotDir
@@ -227,21 +232,34 @@ func (h *Handler) cachedStorageUsage(ctx context.Context, dataDir, attachDir, sh
 		return u, nil
 	}
 	h.storageCacheMu.Unlock()
-	usage, err := collectStorageUsage(ctx, dataDir, attachDir, shotDir)
-	if err == nil {
+	return h.sfStorage.Do(key, func() (storageUsage, error) {
 		h.storageCacheMu.Lock()
-		h.storageCache.key, h.storageCache.usage, h.storageCache.expires = key, usage, time.Now().Add(cacheTTL)
+		if h.storageCache.key == key && time.Now().Before(h.storageCache.expires) {
+			u := h.storageCache.usage
+			h.storageCacheMu.Unlock()
+			return u, nil
+		}
 		h.storageCacheMu.Unlock()
-	}
-	return usage, err
+		usage, err := collectStorageUsage(ctx, dataDir, attachDir, shotDir)
+		if err == nil {
+			h.storageCacheMu.Lock()
+			h.storageCache.key, h.storageCache.usage, h.storageCache.expires = key, usage, time.Now().Add(cacheTTL)
+			h.storageCacheMu.Unlock()
+		}
+		return usage, err
+	})
 }
-func (h *Handler) runningCount(ctx context.Context, sites bool) (int, int, error) {
+func (h *Handler) liveCountFn(sites bool) func() int {
 	h.mu.RLock()
 	cf := h.listenerCountFn
 	if sites {
 		cf = h.siteCountFn
 	}
 	h.mu.RUnlock()
+	return cf
+}
+func (h *Handler) runningCount(ctx context.Context, sites bool) (int, int, error) {
+	cf := h.liveCountFn(sites)
 	if cf == nil {
 		return 0, 0, fmt.Errorf("runtime counter is not configured")
 	}
@@ -350,8 +368,8 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	if stats, err := h.store.GetOperationalStats(r.Context()); err == nil {
 		runningSites := stats.Entities.RunningSites
-		if live, _, err := h.runningCount(r.Context(), true); err == nil {
-			runningSites = live
+		if cf := h.liveCountFn(true); cf != nil {
+			runningSites = cf()
 		}
 		emit(mv{"gauge", "fishtool_sites_running", runningSites}, mv{"gauge", "fishtool_sites_total", stats.Entities.SiteServices},
 			mv{"gauge", "fishtool_smtp_accounts_active", stats.Entities.ActiveSMTP}, mv{"gauge", "fishtool_queue_pending_targets", stats.Queue.PendingTargets},

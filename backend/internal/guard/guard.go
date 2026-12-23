@@ -231,8 +231,10 @@ type bucketShard struct {
 }
 
 type shardedBuckets struct {
-	shards     [bucketShards]bucketShard
-	cap, count atomic.Int64
+	shards      [bucketShards]bucketShard
+	cap, count  atomic.Int64
+	evictCursor atomic.Uint32
+	evicting    atomic.Bool
 }
 
 func newShardedBuckets(capacity int) *shardedBuckets {
@@ -255,35 +257,57 @@ func bucketKeyForRule(rule, key string) bucketKey {
 	return bucketKey{rule: rule, ip: ipKey{raw: key, kind: bucketKeyString}}
 }
 
+func (sb *shardedBuckets) evictShard(sh *bucketShard, limit int64, bounded bool, match func(*ratelimit.FixedWindow) bool) {
+	sh.mu.Lock()
+	var removed int64
+	excess := sb.count.Load() - limit
+	if excess > 0 {
+		for k, b := range sh.entries {
+			if bounded && removed >= excess {
+				break
+			}
+			if match == nil || match(b) {
+				delete(sh.entries, k)
+				removed++
+			}
+		}
+	}
+	sh.mu.Unlock()
+	if removed > 0 {
+		sb.count.Add(-removed)
+	}
+}
+
 func (sb *shardedBuckets) evict(now time.Time, start uint32) {
 	capVal := sb.cap.Load()
 	if capVal <= 0 || sb.count.Load() <= capVal {
 		return
 	}
+	// Fast path: try reclaiming idle/non-blocked entries from just the touched shard first.
+	isIdle := func(b *ratelimit.FixedWindow) bool { return !b.Blocked(now) && now.Sub(b.WindowStart) > bucketIdleTTL }
+	isUnblocked := func(b *ratelimit.FixedWindow) bool { return !b.Blocked(now) }
+	sb.evictShard(&sb.shards[start&(bucketShards-1)], capVal, false, isIdle)
+	if sb.count.Load() <= capVal {
+		return
+	}
+	// Serialize multi-shard sweeps across goroutines to prevent 64-shard lock storms under flood,
+	// and evict down to a 12.5% headroom low-watermark so subsequent inserts amortize cleanly.
+	if !sb.evicting.CompareAndSwap(false, true) {
+		sb.evictShard(&sb.shards[start&(bucketShards-1)], capVal, true, isUnblocked)
+		return
+	}
+	defer sb.evicting.Store(false)
+
+	lowWater := max(capVal-max(capVal/8, 1), 0)
+	base := sb.evictCursor.Add(1)
 	pass := func(limit int64, bounded bool, match func(*ratelimit.FixedWindow) bool) {
 		for off := uint32(0); off < bucketShards && sb.count.Load() > limit; off++ {
-			sh := &sb.shards[(start+off)&(bucketShards-1)]
-			sh.mu.Lock()
-			var removed int64
-			excess := sb.count.Load() - limit
-			for k, b := range sh.entries {
-				if bounded && removed >= excess {
-					break
-				}
-				if match == nil || match(b) {
-					delete(sh.entries, k)
-					removed++
-				}
-			}
-			sh.mu.Unlock()
-			if removed > 0 {
-				sb.count.Add(-removed)
-			}
+			sb.evictShard(&sb.shards[(base+off)&(bucketShards-1)], limit, bounded, match)
 		}
 	}
-	pass(capVal, false, func(b *ratelimit.FixedWindow) bool { return !b.Blocked(now) && now.Sub(b.WindowStart) > bucketIdleTTL })
+	pass(lowWater, false, isIdle)
 	if sb.count.Load() > capVal {
-		pass(capVal, true, func(b *ratelimit.FixedWindow) bool { return !b.Blocked(now) })
+		pass(lowWater, true, isUnblocked)
 	}
 	if hardCap := max(capVal, capVal*2); sb.count.Load() > hardCap {
 		pass(hardCap, true, nil)

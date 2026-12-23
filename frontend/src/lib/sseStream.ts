@@ -33,7 +33,6 @@ export async function* streamAiSseChunks(
   method: string,
   body: unknown,
   signal?: AbortSignal,
-  fallbackIfNoStream?: () => Promise<string | undefined>,
 ): AsyncGenerator<string> {
   const res = await fetch(withAdminApiPath(endpointPath), {
     method,
@@ -48,13 +47,7 @@ export async function* streamAiSseChunks(
     throw new ApiError(res.status, resolveErrorMessage(res.status, envelope), envelope);
   }
   const reader = res.body?.getReader();
-  if (!reader) {
-    if (fallbackIfNoStream) {
-      const content = await fallbackIfNoStream();
-      if (content) yield content;
-    }
-    return;
-  }
+  if (!reader) return;
   const onAbort = () => { void reader.cancel().catch(() => {}); };
   signal?.addEventListener('abort', onAbort, { once: true });
   const decoder = new TextDecoder();
@@ -86,4 +79,36 @@ export async function* streamAiSseChunks(
     signal?.removeEventListener('abort', onAbort);
     reader.releaseLock();
   }
+}
+
+/**
+ * Coalesces high-frequency text stream chunks into fixed-interval batches so editors
+ * and React trees do not re-render on every single token.
+ */
+export async function consumeThrottledStream(
+  stream: AsyncIterable<string>,
+  opts: { intervalMs?: number; isActive: () => boolean; onFlush: (accumulated: string) => void },
+): Promise<string> {
+  const intervalMs = opts.intervalMs ?? 80;
+  let acc = '';
+  let lastFlush = 0;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushNow = () => {
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+    if (!opts.isActive()) return;
+    lastFlush = performance.now();
+    opts.onFlush(acc);
+  };
+  try {
+    for await (const chunk of stream) {
+      if (!opts.isActive()) break;
+      acc += chunk;
+      const elapsed = performance.now() - lastFlush;
+      if (elapsed >= intervalMs) flushNow();
+      else if (flushTimer === null) flushTimer = setTimeout(flushNow, intervalMs - elapsed);
+    }
+  } finally {
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+  }
+  return acc;
 }

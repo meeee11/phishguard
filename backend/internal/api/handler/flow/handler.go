@@ -156,7 +156,6 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	sc.CompletionPath = domainflow.CanonicalPagePath(sc.CompletionPath)
 	sc.Config.Normalize()
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	sc.Config.PublishMode = domainflow.PublishModeSnapshot
 	sc.Config.PublishedVersion = 1
 	sc.Config.PublishedAt = nowStr
 	sc.Config.DraftDirty = false
@@ -198,17 +197,7 @@ func (h *Handler) GetScenario(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 	id, ctx := r.PathValue("id"), r.Context()
 	cur, ok := h.getScenario(w, r, id)
-	var patch struct {
-		Name           *string                    `json:"name"`
-		Description    *string                    `json:"description"`
-		LayoutHTML     *string                    `json:"layout_html"`
-		ThemeCSS       *string                    `json:"theme_css"`
-		EntryPageID    *string                    `json:"entry_page_id"`
-		AccessPolicy   *string                    `json:"access_policy"`
-		CompletionPath *string                    `json:"completion_path"`
-		Status         *string                    `json:"status"`
-		Config         *domainflow.ScenarioConfig `json:"config"`
-	}
+	var patch dto.UpdateScenarioRequest
 	if !ok || fail(w, r, h.requireEditable(ctx, id, true)) || fail(w, r, crud.Decode(r, &patch)) {
 		return
 	}
@@ -230,7 +219,6 @@ func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 	if patch.Config != nil {
 		cfg := *patch.Config
 		cfg.PublishedVersion, cfg.PublishedAt, cfg.DraftDirty = before.Config.PublishedVersion, before.Config.PublishedAt, before.Config.DraftDirty
-		cfg.PublishMode = before.Config.PublishMode
 		if cfg.CanvasLayout == nil {
 			cfg.CanvasLayout = before.Config.CanvasLayout
 		}
@@ -317,7 +305,11 @@ func (h *Handler) HandleScenarioStats(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) HandleScenarioCatalog(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	list, total, err := h.store.ListScenarioItems(r.Context(), q.Get("q"), q.Get("status"), page, pageSize)
+	ctx := r.Context()
+	if shared.BoolParam(r, "include_preview", false) {
+		ctx = store.WithScenarioPreview(ctx)
+	}
+	list, total, err := h.store.ListScenarioItems(ctx, q.Get("q"), q.Get("status"), page, pageSize)
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "scenario.catalog_failed")
 }
 func serveCampaignFlowSlice[T any](w http.ResponseWriter, r *http.Request, phrase string, fetch func(context.Context, string) ([]T, error)) {

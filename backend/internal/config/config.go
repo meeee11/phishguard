@@ -7,11 +7,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"fishtool/internal/guard"
 	"fishtool/internal/secret"
-	"fishtool/internal/util"
 )
 
 const (
@@ -20,8 +18,8 @@ const (
 )
 
 type Config struct {
-	AdminPath, CreatedAt, Timezone string
-	GuardMaxBuckets                int
+	AdminPath, Timezone string
+	GuardMaxBuckets     int
 }
 
 var adminPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._~-]{1,64}$`)
@@ -47,9 +45,6 @@ func LoadOrCreate(dataDir string) (Config, error) {
 		if cfg.AdminPath == "" {
 			return Config{}, fmt.Errorf("config admin_path is empty")
 		}
-		if !strings.HasPrefix(cfg.AdminPath, "/") {
-			cfg.AdminPath = "/" + cfg.AdminPath
-		}
 		if err := ValidateAdminPath(cfg.AdminPath); err != nil {
 			return Config{}, err
 		}
@@ -65,8 +60,31 @@ func LoadOrCreate(dataDir string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg := Config{AdminPath: "/manage-" + token, CreatedAt: util.Now().Format(time.RFC3339), Timezone: defaultTimezone}
+	cfg := Config{AdminPath: "/manage-" + token, Timezone: defaultTimezone}
 	return cfg, writeTOML(cfgPath, cfg)
+}
+
+func parseTOMLValue(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 2 && s[0] == '"' {
+		var b strings.Builder
+		for i := 1; i < len(s); i++ {
+			if s[i] == '\\' && i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+				continue
+			}
+			if s[i] == '"' {
+				return b.String()
+			}
+			b.WriteByte(s[i])
+		}
+		return b.String()
+	}
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
 }
 
 func parseTOML(raw string) Config {
@@ -79,12 +97,10 @@ func parseTOML(raw string) Config {
 		if !ok {
 			continue
 		}
-		val := strings.ReplaceAll(strings.ReplaceAll(strings.Trim(strings.TrimSpace(v), "\""), `\"`, `"`), `\\`, `\`)
+		val := parseTOMLValue(v)
 		switch strings.TrimSpace(k) {
 		case "admin_path":
 			cfg.AdminPath = val
-		case "created_at":
-			cfg.CreatedAt = val
 		case "timezone":
 			cfg.Timezone = val
 		case "guard_max_buckets":
@@ -109,7 +125,7 @@ func writeTOML(path string, cfg Config) error {
 		tz = defaultTimezone
 	}
 	esc := func(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) }
-	content := fmt.Sprintf("# Fishtool configuration\n# Edit admin_path, timezone (IANA name), or guard_max_buckets, then restart.\n\nadmin_path = \"%s\"\ncreated_at = \"%s\"\ntimezone = \"%s\"\n\n# 访问防护（ingress protection）限流表容量上限（留空或非数字时用默认值 4096）\nguard_max_buckets = \"%d\"\n",
-		esc(cfg.AdminPath), esc(cfg.CreatedAt), esc(tz), effectiveGuardBuckets(cfg))
+	content := fmt.Sprintf("# Fishtool configuration\n# Edit admin_path, timezone (IANA name), or guard_max_buckets, then restart.\n\nadmin_path = \"%s\"\ntimezone = \"%s\"\n\n# 访问防护（ingress protection）限流表容量上限（默认 4096）\nguard_max_buckets = %d\n",
+		esc(cfg.AdminPath), esc(tz), effectiveGuardBuckets(cfg))
 	return os.WriteFile(path, []byte(content), 0600)
 }

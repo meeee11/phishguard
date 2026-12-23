@@ -118,7 +118,7 @@ func TestActionWebhookFallbackRefsExtractRewriteRemap(t *testing.T) {
 	if !strings.Contains(remappedB, `"new-p1"`) {
 		t.Fatalf("remap webhook target_page_id failed: %s", remappedB)
 	}
-	strippedB := domainflow.StripTransitionPageIDs(string(domainflow.ActionWebhook), remappedB)
+	strippedB := domainflow.ExportTransitionActionConfig(string(domainflow.ActionWebhook), remappedB, nil)
 	if strings.Contains(strippedB, "target_page_id") {
 		t.Fatalf("strip webhook target_page_id failed: %s", strippedB)
 	}

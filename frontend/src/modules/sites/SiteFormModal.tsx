@@ -87,7 +87,7 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
       const prevIngress = editing?.config?.ingress;
       const nextIngress: SiteIngressConfig = {
         ...(prevIngress ?? {}),
-        tunnel_mode: form.tunnelMode === 'direct' ? (prevIngress?.tunnel_mode === 'reverse_proxy' ? 'reverse_proxy' : 'direct') : form.tunnelMode,
+        tunnel_mode: form.tunnelMode,
         tunnel_protocol: form.tunnelMode === 'direct' ? undefined : form.tunnelProtocol,
         tunnel_auto_start: form.tunnelMode === 'direct' ? false : form.tunnelAutoStart,
         tunnel_sync_public_url: form.tunnelMode === 'quick_tunnel' ? form.tunnelSyncPublicUrl : false,
@@ -100,7 +100,7 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
       };
       return editing
         ? updateSite(editing.id, { ...basePayload, ...(form.clearTunnelToken ? { clear_cf_tunnel_token: true } : trimmedToken ? { cf_tunnel_token: trimmedToken } : {}) })
-        : createSite({ ...basePayload, track_behaviors: '', ...(form.tunnelMode === 'named_tunnel' && trimmedToken ? { cf_tunnel_token: trimmedToken } : {}) });
+        : createSite({ ...basePayload, ...(form.tunnelMode === 'named_tunnel' && trimmedToken ? { cf_tunnel_token: trimmedToken } : {}) });
     },
     onSuccess: () => {
       fieldErrs.clearAll();

@@ -28,7 +28,7 @@ const (
 	PresetLite                = "lite"
 	metaFileName              = "meta.json"
 	MaxUploadBytes            = 150 << 20
-	lookupCacheCap            = 4096
+	lookupCacheCap            = 16384
 	downloadTimeout           = 10 * time.Minute
 	geoCacheShards            = 64
 	geoCacheShardCap          = lookupCacheCap / geoCacheShards
@@ -580,7 +580,7 @@ type Service struct {
 	closed              bool
 	downloading         bool
 	dlPreset, dlStage   string
-	dlBytes, totalBytes int64
+	dlBytes, totalBytes atomic.Int64
 	lastError           string
 	httpClient          *http.Client
 	closeCtx            context.Context
@@ -609,6 +609,8 @@ func New(dir string) *Service {
 	}
 	if strings.TrimSpace(dir) != "" {
 		s.reloadFromDisk()
+	} else {
+		s.snap.Store(&xdbSnapshot{})
 	}
 	return s
 }
@@ -635,17 +637,13 @@ func (s *Service) clearReadersLocked() {
 		oldReaders[i] = s.slots[i].r
 		s.slots[i] = dbSlot{info: DBFileInfo{IPVersion: m.ipVer}}
 	}
-	s.snap.Store(nil)
+	s.publishSnapshotLocked()
 	for _, r := range oldReaders {
 		r.close()
 	}
 }
 
 func (s *Service) publishSnapshotLocked() {
-	if s.slots[0].r == nil && s.slots[1].r == nil {
-		s.snap.Store(nil)
-		return
-	}
 	s.snap.Store(&xdbSnapshot{v4: s.slots[0].r, v6: s.slots[1].r})
 }
 
@@ -822,7 +820,7 @@ func (s *Service) Status() Status {
 		Installed: v4Info.Installed || v6Info.Installed, Preset: preset, V4: v4Info, V6: v6Info, Presets: presets,
 		IntranetZones: zones,
 		Downloading:   s.downloading, DownloadPreset: s.dlPreset, DownloadStage: s.dlStage,
-		DownloadedBytes: s.dlBytes, TotalBytes: s.totalBytes, LastError: s.lastError,
+		DownloadedBytes: s.dlBytes.Load(), TotalBytes: s.totalBytes.Load(), LastError: s.lastError,
 	}
 }
 
@@ -832,50 +830,58 @@ func (s *Service) Lookup(rawIP string) Location {
 		return Location{}
 	}
 	addr = addr.Unmap()
-	if label, matched := s.matchIntranetZone(addr); matched {
-		_, isSpecial := classifySpecialIP(addr)
-		return Location{Private: isSpecial, Zone: label, Display: label}
-	}
-	if special, matched := classifySpecialIP(addr); matched {
-		return special
-	}
 	if s == nil {
+		if special, matched := classifySpecialIP(addr); matched {
+			return special
+		}
 		return Location{}
 	}
 	snap := s.snap.Load()
-	if snap == nil {
-		return Location{}
+	if snap != nil {
+		shard := &snap.cache[geoShardIndex(addr)]
+		shard.mu.RLock()
+		if shard.items != nil {
+			if cached, found := shard.items[addr]; found {
+				shard.mu.RUnlock()
+				return cached
+			}
+		}
+		shard.mu.RUnlock()
 	}
-	reader := snap.v6
-	if addr.Is4() {
-		reader = snap.v4
-	}
-	if reader == nil {
-		return Location{}
-	}
-	shard := &snap.cache[geoShardIndex(addr)]
-	shard.mu.RLock()
-	if shard.items != nil {
-		if cached, found := shard.items[addr]; found {
-			shard.mu.RUnlock()
-			return cached
+
+	var loc Location
+	cacheable := false
+	if label, matched := s.matchIntranetZone(addr); matched {
+		_, isSpecial := classifySpecialIP(addr)
+		loc, cacheable = Location{Private: isSpecial, Zone: label, Display: label}, true
+	} else if special, matched := classifySpecialIP(addr); matched {
+		loc, cacheable = special, true
+	} else if snap != nil {
+		reader := snap.v6
+		if addr.Is4() {
+			reader = snap.v4
+		}
+		if reader != nil {
+			var err error
+			loc, err = reader.searchLocation(addr)
+			if err != nil {
+				logutil.Warnf("geoip: lookup %s failed: %v", addr.String(), err)
+				return Location{}
+			}
+			cacheable = true
 		}
 	}
-	shard.mu.RUnlock()
-
-	loc, err := reader.searchLocation(addr)
-	if err != nil {
-		logutil.Warnf("geoip: lookup %s failed: %v", addr.String(), err)
-		return Location{}
+	if cacheable && snap != nil {
+		shard := &snap.cache[geoShardIndex(addr)]
+		shard.mu.Lock()
+		if shard.items == nil {
+			shard.items = make(map[netip.Addr]Location, geoCacheShardCap)
+		} else if len(shard.items) >= geoCacheShardCap {
+			clear(shard.items)
+		}
+		shard.items[addr] = loc
+		shard.mu.Unlock()
 	}
-	shard.mu.Lock()
-	if shard.items == nil {
-		shard.items = make(map[netip.Addr]Location, geoCacheShardCap)
-	} else if len(shard.items) >= geoCacheShardCap {
-		clear(shard.items)
-	}
-	shard.items[addr] = loc
-	shard.mu.Unlock()
 	return loc
 }
 
@@ -925,7 +931,9 @@ func (s *Service) StartDownload(presetID string, includeIPv6 bool) error {
 		s.dlMu.Unlock()
 		return ErrDownloadInProgress
 	}
-	s.downloading, s.dlPreset, s.dlStage, s.dlBytes, s.totalBytes, s.lastError = true, preset.ID, "ipv4", 0, 0, ""
+	s.downloading, s.dlPreset, s.dlStage, s.lastError = true, preset.ID, "ipv4", ""
+	s.dlBytes.Store(0)
+	s.totalBytes.Store(0)
 	s.wg.Add(1)
 	s.dlMu.Unlock()
 
@@ -1005,8 +1013,10 @@ func writeTempXDB(dir, pattern string, r io.Reader, onProgress func(int64)) (str
 
 func (s *Service) downloadOne(dir, url, stage string, expectedIPVer int, presetID string) error {
 	s.dlMu.Lock()
-	s.dlStage, s.dlBytes, s.totalBytes = stage, 0, 0
+	s.dlStage = stage
 	s.dlMu.Unlock()
+	s.dlBytes.Store(0)
+	s.totalBytes.Store(0)
 
 	req, err := http.NewRequestWithContext(s.closeCtx, http.MethodGet, url, nil)
 	if err != nil {
@@ -1025,14 +1035,10 @@ func (s *Service) downloadOne(dir, url, stage string, expectedIPVer int, presetI
 		return ErrFileTooLarge
 	}
 	if resp.ContentLength > 0 {
-		s.dlMu.Lock()
-		s.totalBytes = resp.ContentLength
-		s.dlMu.Unlock()
+		s.totalBytes.Store(resp.ContentLength)
 	}
 	tmpPath, err := writeTempXDB(dir, "geoip-dl-*.tmp", resp.Body, func(n int64) {
-		s.dlMu.Lock()
-		s.dlBytes = n
-		s.dlMu.Unlock()
+		s.dlBytes.Store(n)
 	})
 	if err != nil {
 		if errors.Is(err, ErrFileTooLarge) {

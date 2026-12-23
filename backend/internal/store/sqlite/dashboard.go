@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
@@ -41,7 +42,7 @@ func (s *Store) CountEventsByDay(ctx context.Context, since doctime.Instant) ([]
 func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCampaignOverview, error) {
 	var ov DashboardCampaignOverview
 	var err error
-	if ov.TargetTotal, err = queryCount(ctx, s.cached(), `SELECT COUNT(*) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status = ? AND c.archived_at = 0`, string(domaincampaign.DrillCountedTargetState)); err != nil {
+	if ov.TargetTotal, err = queryCount(ctx, s.cached(), `SELECT COUNT(*) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status = ? AND c.archived_at IS NULL`, string(domaincampaign.DrillCountedTargetState)); err != nil {
 		return DashboardCampaignOverview{}, fmt.Errorf("count campaign targets: %w", err)
 	}
 	buckets := map[string]*int{
@@ -50,7 +51,7 @@ func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCamp
 		string(domaincampaign.StatusCompleted): &ov.CompletedCount, string(domaincampaign.StatusCancelled): &ov.CancelledCount,
 	}
 	mapped := 0
-	if err := forEachRow(ctx, s.cached(), `SELECT (archived_at > 0), status, COUNT(*) FROM campaigns GROUP BY (archived_at > 0), status`, nil, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.cached(), `SELECT (archived_at IS NOT NULL), status, COUNT(*) FROM campaigns GROUP BY (archived_at IS NOT NULL), status`, nil, func(r rowScanner) error {
 		var status string
 		var count, archived int
 		if err := r.Scan(&archived, &status, &count); err != nil {
@@ -77,7 +78,7 @@ func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCamp
 	return ov, nil
 }
 func (s *Store) GetLatestActiveCampaign(ctx context.Context) (Campaign, error) {
-	c, err := getOneCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, starts_at, ends_at, scheduled_at, created_at, updated_at FROM campaigns WHERE archived_at = 0 AND status IN ('running', 'paused') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, created_at DESC, rowid DESC LIMIT 1`, nil, func(r rowScanner) (Campaign, error) {
+	c, err := getOneCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, starts_at, ends_at, scheduled_at, created_at, updated_at FROM campaigns WHERE archived_at IS NULL AND status IN ('running', 'paused') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, created_at DESC, rowid DESC LIMIT 1`, nil, func(r rowScanner) (Campaign, error) {
 		var c Campaign
 		return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.StartsAt, &c.EndsAt, &c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt)
 	})
@@ -89,7 +90,7 @@ func (s *Store) ListLiveCampaigns(ctx context.Context, limit int) ([]Campaign, e
 		limit = 3
 	}
 	out, err := queryAllCached(ctx, s, `SELECT id, name, org_name, org_unit_id, status, starts_at, ends_at, scheduled_at, created_at, updated_at
-		FROM campaigns WHERE archived_at = 0 AND status = 'running'
+		FROM campaigns WHERE archived_at IS NULL AND status = 'running'
 		ORDER BY updated_at DESC, created_at DESC, rowid DESC LIMIT ?`, []any{limit}, func(r rowScanner) (Campaign, error) {
 		var c Campaign
 		return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.StartsAt, &c.EndsAt, &c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt)
@@ -103,11 +104,24 @@ func (s *Store) ListRecentHitEvents(ctx context.Context, campaignIDs []string, p
 		return result, nil
 	}
 	const hitTypes = `('form_submitted','file_downloaded','payload_executed','link_clicked','qr_scanned','email_opened')`
-	scanHit := func(r rowScanner) (domaindashboard.LiveHitEvent, error) {
+	const armSQL = `SELECT * FROM (SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, ''), COALESCE(t.display_name, ''), COALESCE(t.org_path_snapshot, ''), e.created_at
+		FROM campaign_events e INDEXED BY idx_perf_ce_recent_hits
+		JOIN campaign_targets t ON t.id = e.target_id AND t.status = ?
+		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN ` + hitTypes + `
+		ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?)`
+	countedState := string(domaincampaign.DrillCountedTargetState)
+	arms := make([]string, len(campaignIDs))
+	args := make([]any, 0, len(campaignIDs)*3)
+	for i, cid := range campaignIDs {
+		result[cid] = []domaindashboard.LiveHitEvent{}
+		arms[i] = armSQL
+		args = append(args, countedState, cid, perCampaign)
+	}
+	err := forEachRow(ctx, s.reader(ctx), strings.Join(arms, ` UNION ALL `), args, func(r rowScanner) error {
 		var ev domaindashboard.LiveHitEvent
 		var orgPath string
 		if err := r.Scan(&ev.ID, &ev.CampaignID, &ev.EventType, &ev.TargetEmail, &ev.TargetName, &orgPath, &ev.CreatedAt); err != nil {
-			return ev, err
+			return err
 		}
 		comp, dept := splitOrgPath(orgPath)
 		if dept != "" {
@@ -115,20 +129,10 @@ func (s *Store) ListRecentHitEvents(ctx context.Context, campaignIDs []string, p
 		} else {
 			ev.Department = comp
 		}
-		return ev, nil
-	}
-	for _, cid := range campaignIDs {
-		rows, err := queryAllCached(ctx, s, `SELECT e.id, e.campaign_id, e.event_type, COALESCE(t.address, ''), COALESCE(t.display_name, ''), COALESCE(t.org_path_snapshot, ''), e.created_at
-			FROM campaign_events e
-			JOIN campaign_targets t ON t.id = e.target_id AND t.status = ?
-			WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.event_type IN `+hitTypes+`
-			ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?`, []any{string(domaincampaign.DrillCountedTargetState), cid, perCampaign}, scanHit)
-		if err != nil {
-			return nil, wrapErr("list recent hit events", err)
-		}
-		result[cid] = rows
-	}
-	return result, nil
+		result[ev.CampaignID] = append(result[ev.CampaignID], ev)
+		return nil
+	})
+	return result, wrapErr("list recent hit events", err)
 }
 
 func roundRatePct(num, den int) float64 {
@@ -152,7 +156,7 @@ func (s *Store) GetTopRiskOrgUnits(ctx context.Context, recentCampaignLimit, top
 		topN = 3
 	}
 	campaignIDs, err := queryStrings(ctx, s.cached(), `SELECT id FROM campaigns
-		WHERE archived_at = 0 AND status IN ('running', 'paused', 'completed')
+		WHERE archived_at IS NULL AND status IN ('running', 'paused', 'completed')
 		ORDER BY created_at DESC, rowid DESC LIMIT ?`, recentCampaignLimit)
 	if err != nil {
 		return nil, wrapErr("top risk org units campaigns", err)

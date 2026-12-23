@@ -85,7 +85,9 @@ export function useSiteConfigMutation(
     onSuccess: updated => {
       qc.setQueryData(queryKeys.sites.detail(site.id), updated);
       if (extraKey) void qc.invalidateQueries({ queryKey: extraKey });
-      void qc.invalidateQueries({ queryKey: queryKeys.sites.all });
+      for (const queryKey of [queryKeys.sites.listAll, queryKeys.sites.stats, queryKeys.sites.picker]) {
+        void qc.invalidateQueries({ queryKey });
+      }
       onSaved?.(updated);
       toast.success(t(successKey));
     },

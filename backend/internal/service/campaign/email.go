@@ -125,8 +125,12 @@ type sendScope struct {
 	templateID           string
 	compiled             *compiledEmailTemplate
 	siteBase             map[string]siteBaseCache
+	relayPool            *mailer.RelayPool
 	relays               map[string]*mailer.RelaySender
 	unitPaths            map[string]string
+	bounced              map[string]string
+	bouncedLoaded        bool
+	claimedActive        map[string]struct{}
 }
 
 func emptySendScope() *sendScope {
@@ -134,10 +138,42 @@ func emptySendScope() *sendScope {
 		entries: map[string]*attachmentCacheEntry{}, senderByTarget: map[string]senderPick{},
 		retryExcludeByTarget: map[string]string{}, accounts: map[string]accountCache{},
 		siteBase: map[string]siteBaseCache{}, relays: map[string]*mailer.RelaySender{}, unitPaths: map[string]string{},
+		claimedActive: map[string]struct{}{},
 	}
 }
 
+func (sc *sendScope) markClaimedActive(targetID string) {
+	if sc == nil || targetID == "" {
+		return
+	}
+	sc.mu.Lock()
+	sc.claimedActive[targetID] = struct{}{}
+	sc.mu.Unlock()
+}
+
+func (sc *sendScope) clearClaimedActive(targetID string) {
+	if sc == nil || targetID == "" {
+		return
+	}
+	sc.mu.Lock()
+	delete(sc.claimedActive, targetID)
+	sc.mu.Unlock()
+}
+
+func (sc *sendScope) isClaimedActive(targetID string) bool {
+	if sc == nil || targetID == "" {
+		return false
+	}
+	sc.mu.RLock()
+	_, ok := sc.claimedActive[targetID]
+	sc.mu.RUnlock()
+	return ok
+}
+
 func (sc *sendScope) relaySender(acc store.SMTPAccount, password string) (*mailer.RelaySender, error) {
+	if sc.relayPool != nil {
+		return sc.relayPool.Get(acc.ID, acc.Host, acc.Port, acc.Username, password, acc.TLSMode, acc.EHLOName, acc.FromAddress)
+	}
 	sc.mu.RLock()
 	rs, ok := sc.relays[acc.ID]
 	sc.mu.RUnlock()
@@ -171,6 +207,7 @@ func (sc *sendScope) close() {
 
 func (s *Service) newSendScope(ctx context.Context, campaign store.Campaign) *sendScope {
 	scope := emptySendScope()
+	scope.relayPool = s.relayPool
 	if campaign.EmailTemplateID == "" {
 		return scope
 	}
@@ -491,17 +528,24 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 	}
 
 	// Pre-check target liveness and bounce suppression BEFORE minting tokens or compiling EXE attachments.
-	fresh, err := s.store.GetTarget(ctx, campaign.ID, target.ID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+	// Skip the redundant GetTarget read when ClaimTargetSend already proved status='active' in this batch.
+	if !scope.isClaimedActive(target.ID) {
+		fresh, err := s.store.GetTarget(ctx, campaign.ID, target.ID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return result, ErrTargetRemoved
+			}
+			return result, fmt.Errorf("verify target %s before send: %w", target.ID, err)
+		}
+		if fresh.Status != string(domaincampaign.TargetActive) {
 			return result, ErrTargetRemoved
 		}
-		return result, fmt.Errorf("verify target %s before send: %w", target.ID, err)
 	}
-	if fresh.Status != string(domaincampaign.TargetActive) {
-		return result, ErrTargetRemoved
-	}
-	if bounced, reason, berr := s.store.IsEmailBounced(ctx, target.Email); berr == nil && bounced {
+	if scope != nil && scope.bouncedLoaded {
+		if reason, bounced := scope.bounced[strings.ToLower(strings.TrimSpace(target.Email))]; bounced {
+			return result, &mailer.RecipientError{Err: fmt.Errorf("已抑制退信地址 (%s)", reason)}
+		}
+	} else if bounced, reason, berr := s.store.IsEmailBounced(ctx, target.Email); berr == nil && bounced {
 		return result, &mailer.RecipientError{Err: fmt.Errorf("已抑制退信地址 (%s)", reason)}
 	}
 

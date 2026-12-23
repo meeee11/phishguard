@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Copy, Eye, EyeOff, FileJson, PackagePlus, Paperclip, Pencil, Trash2 } from 'lucide-react';
 import type { EmailTemplate } from '@/api/generated';
 import { ActionMenu, Badge, Button, Checkbox, Switch } from '@/design-system';
@@ -215,9 +215,12 @@ export function TemplateGalleryGrid({
   onDelete,
 }: TemplateGalleryGridProps) {
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const handleToggleSelect = (id: string, checked: boolean) => {
-    onSelectionChange(checked ? Array.from(new Set([...selectedIds, id])) : selectedIds.filter(x => x !== id));
-  };
+  const selectedIdsRef = useRef(selectedIds);
+  useEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
+  const handleToggleSelect = useCallback((id: string, checked: boolean) => {
+    const cur = selectedIdsRef.current;
+    onSelectionChange(checked ? Array.from(new Set([...cur, id])) : cur.filter(x => x !== id));
+  }, [onSelectionChange]);
 
   return (
     <div className="grid gap-4 p-4 @xl/page:grid-cols-2 @5xl/page:grid-cols-3">

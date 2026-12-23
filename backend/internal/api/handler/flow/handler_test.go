@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"fishtool/internal/api/dto"
-	domainflow "fishtool/internal/domain/flow"
 	domainsite "fishtool/internal/domain/site"
 	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/store"
@@ -170,7 +169,7 @@ func TestPublishInUseGuardSandboxAndStatsSmoke(t *testing.T) {
 	h.SetRenderCacheInvalidator(func() { invalidated++ })
 	pub := doFlowReq(h.PublishScenario, http.MethodPost, "/", "", map[string]string{"id": sc.ID})
 	_ = json.Unmarshal(pub.Body.Bytes(), &pubSt)
-	if pub.Code != http.StatusOK || pubSt.PublishMode != string(domainflow.PublishModeSnapshot) || pubSt.PublishedVersion != 2 || pubSt.DraftDirty || !pubSt.EditableWhileRunning || invalidated == 0 {
+	if pub.Code != http.StatusOK || pubSt.PublishedVersion != 2 || pubSt.DraftDirty || !pubSt.EditableWhileRunning || invalidated == 0 {
 		t.Fatalf("PublishScenario = %d st=%+v inv=%d", pub.Code, pubSt, invalidated)
 	}
 	if r := doFlowReq(h.DeleteScenario, http.MethodDelete, "/", "", map[string]string{"id": sc.ID}); r.Code != http.StatusConflict {

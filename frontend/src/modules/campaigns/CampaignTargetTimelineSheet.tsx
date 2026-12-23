@@ -88,7 +88,11 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
 
   const pageLabelMap = useMemo(() => new Map((scenarioQuery.data?.pages ?? []).map(p => [p.id, p.title || p.path || p.id])), [scenarioQuery.data?.pages]);
   const resolvePageName = (pageId?: string) => (pageId ? (pageLabelMap.get(pageId) ?? pageId) : '—');
-  const events = targetEventsQuery.data?.data ?? [];
+  const events = useMemo(() => targetEventsQuery.data?.data ?? [], [targetEventsQuery.data?.data]);
+  const parsedEvents = useMemo(
+    () => events.map(ev => ({ ev, ...parseMeta(ev.metadata_json, maskSensitive) })),
+    [events, maskSensitive],
+  );
   const flow = flowStatusQuery.data;
   const journey = flowJourneyQuery.data?.data ?? [];
   const publicFlowVars = useMemo(
@@ -193,8 +197,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
           <LoadErrorAlert error={targetEventsQuery.error} onRetry={() => void targetEventsQuery.refetch()} />
         ) : (
           <div className="space-y-2.5">
-            {events.length === 0 ? <EmptyState title={t('campaign.detail.timeline.empty')} className="py-10" /> : events.map(ev => {
-              const { obj: metaObj, pretty: metaPretty } = parseMeta(ev.metadata_json, maskSensitive);
+            {parsedEvents.length === 0 ? <EmptyState title={t('campaign.detail.timeline.empty')} className="py-10" /> : parsedEvents.map(({ ev, obj: metaObj, pretty: metaPretty }) => {
               const evDisplay = getEventDisplay(ev.event_type, locale);
               const metaHref = strMeta(metaObj, 'href');
               const metaLabel = strMeta(metaObj, 'label') || strMeta(metaObj, 'file_name') || strMeta(metaObj, 'text');

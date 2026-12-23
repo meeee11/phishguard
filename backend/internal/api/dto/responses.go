@@ -59,6 +59,19 @@ type (
 	RevokeLinksResponse struct {
 		Revoked int64 `json:"revoked"`
 	}
+	TargetLinkRow struct {
+		store.TargetLinkStatus
+		URL string `json:"url,omitempty"`
+	}
+	ImportSkippedRow struct {
+		Line   int    `json:"line"`
+		Email  string `json:"email,omitempty"`
+		Reason string `json:"reason"`
+	}
+	ImportPeopleCSVResponse struct {
+		ImportPeopleResponse
+		Skipped []ImportSkippedRow `json:"skipped"`
+	}
 	FormSubmissionStep struct {
 		EventID     string            `json:"event_id"`
 		PagePath    string            `json:"page_path,omitempty"`
@@ -216,7 +229,6 @@ type (
 	}
 	ScenarioPublishStatusResponse struct {
 		ScenarioID           string   `json:"scenario_id"`
-		PublishMode          string   `json:"publish_mode"`
 		PublishedVersion     int      `json:"published_version"`
 		PublishedAt          string   `json:"published_at,omitempty"`
 		DraftDirty           bool     `json:"draft_dirty"`

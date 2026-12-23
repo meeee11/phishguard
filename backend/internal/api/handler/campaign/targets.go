@@ -202,18 +202,20 @@ func (h *Handler) CompareCampaigns(w http.ResponseWriter, r *http.Request) {
 	if failCond(w, r, condKey{raw == "" || len(ids) == 0, "batch.ids_required"}) {
 		return
 	}
-	unassigned := i18n.T(r.Context(), "stats.unassigned")
+	ctx := r.Context()
+	funnels, err := h.store.GetCampaignFunnels(ctx, ids)
+	if failInt(w, r, "compare funnel failed", err) {
+		return
+	}
+	unassigned := i18n.T(ctx, "stats.unassigned")
 	items := make([]map[string]any, 0, len(ids))
 	for _, id := range ids {
-		c, err := h.store.GetCampaign(r.Context(), id)
+		c, err := h.store.GetCampaign(ctx, id)
 		if err != nil {
 			continue
 		}
-		funnel, err := h.store.GetCampaignFunnel(r.Context(), id)
-		if failInt(w, r, "compare funnel failed", err) {
-			return
-		}
-		orgStats, err := h.store.GetCampaignOrgUnitStats(r.Context(), id)
+		funnel := funnels[id]
+		orgStats, err := h.store.GetCampaignOrgUnitStats(ctx, id)
 		if failInt(w, r, "compare org stats failed", err) {
 			return
 		}

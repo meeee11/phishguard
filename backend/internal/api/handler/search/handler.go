@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"fishtool/internal/api/handler/crud"
 	"fishtool/internal/api/response"
@@ -39,7 +40,7 @@ func mapHits[T any](items []T, err error, fn func(T) Result) ([]Result, error) {
 
 func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
+	if utf8.RuneCountInString(q) < 2 {
 		response.WriteJSON(w, http.StatusOK, map[string]any{"results": []Result{}})
 		return
 	}

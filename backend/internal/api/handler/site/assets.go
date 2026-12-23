@@ -67,6 +67,12 @@ func (h *Handler) Certificate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) invalidateSiteAssets(siteID string) {
+	if inv, ok := h.siteRunner.(interface{ InvalidateSiteAssets(string) }); ok {
+		inv.InvalidateSiteAssets(siteID)
+	}
+}
+
 func (h *Handler) Favicon(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
@@ -78,8 +84,10 @@ func (h *Handler) Favicon(w http.ResponseWriter, r *http.Request) {
 			}](r).AssetName
 			crud.ReqVal(strings.TrimSpace(name) != "", "error.validation")
 			crud.MustLookupErr(h.store.SetSiteFavicon(r.Context(), id, name), "site.favicon_asset_missing", "site.favicon_set_failed")
+			h.invalidateSiteAssets(id)
 		case http.MethodDelete:
 			crud.MustLookupErr(h.store.SetSiteFavicon(r.Context(), id, ""), "site.favicon_asset_missing", "site.favicon_clear_failed")
+			h.invalidateSiteAssets(id)
 		default:
 			response.WriteMethodNotAllowed(w, r)
 			return
@@ -139,6 +147,7 @@ func (h *Handler) UploadAsset(w http.ResponseWriter, r *http.Request) {
 			crud.Fail(apperr.NewInternal("asset upload failed", err))
 		}
 		h.removeAssetFile(previous)
+		h.invalidateSiteAssets(siteID)
 		crud.Audit(h.audit, r, "site_asset_upload", "site_asset", asset.ID, fmt.Sprintf(`{"site":%q,"name":%q,"size":%d}`, siteID, asset.Name, asset.SizeBytes))
 		response.WriteJSON(w, http.StatusCreated, asset)
 	})
@@ -150,6 +159,7 @@ func (h *Handler) DeleteAsset(w http.ResponseWriter, r *http.Request) {
 		storageName, err := h.store.DeleteSiteAsset(r.Context(), siteID, assetID)
 		crud.MustLookupErr(err, "site.asset_not_found", "asset delete failed")
 		h.removeAssetFile(storageName)
+		h.invalidateSiteAssets(siteID)
 		crud.Audit(h.audit, r, "site_asset_delete", "site_asset", assetID, "")
 		w.WriteHeader(http.StatusNoContent)
 	})

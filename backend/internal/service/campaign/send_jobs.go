@@ -59,7 +59,12 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 		}
 		return
 	}
-	if precheck, err := s.BuildPrecheck(ctx, campaign.ID); err != nil {
+	if job.Kind == string(store.JobInterval) && campaign.Status == string(store.StatusRunning) {
+		if msg, ok := s.checkIntervalBatchReady(ctx, campaign); !ok {
+			failJob(msg, "precheck not ready: "+msg)
+			return
+		}
+	} else if precheck, err := s.BuildPrecheck(ctx, campaign.ID); err != nil {
 		failJob(err.Error(), "precheck error: "+err.Error())
 		return
 	} else if !precheck.Ready {

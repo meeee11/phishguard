@@ -95,13 +95,13 @@ export function OrgUnitDetailPage() {
       person_id: assign.personId, org_unit_id: id, title: assign.title.trim(), tags: splitTokenList(assign.tags, /[,，]+/),
       valid_from: parseDateMs(assign.validFrom, false) ?? undefined, valid_to: parseDateMs(assign.validTo, true) ?? undefined, is_primary: assign.primary,
     }),
-    successToast: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
+    successToast: t('orgUnit.assignToast'), invalidate: [queryKeys.orgUnits.all, queryKeys.people.all],
     onSuccess: () => { assignErrs.clearAll(); setAssignOpen(false); setAssign(INITIAL_ASSIGN); setPickerSearch(''); setSelectedPersonOpt(null); },
     onError: err => assignErrs.setFromError(err),
   });
   const endMutation = useAppMutation({
     mutationFn: ({ orgUnitId, mid }: { orgUnitId: string; mid: string }) => endOrgUnitMembership(orgUnitId, mid),
-    successToast: t('orgUnit.endedToast'), invalidate: [queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all],
+    successToast: t('orgUnit.endedToast'), invalidate: [queryKeys.orgUnits.all, queryKeys.people.all],
   });
   const promoteMutation = useAppMutation({
     mutationFn: ({ orgUnitId, mid }: { orgUnitId: string; mid: string }) => promoteOrgUnitMembership(orgUnitId, mid),
@@ -128,7 +128,7 @@ export function OrgUnitDetailPage() {
       }
       return { succeeded, failed };
     },
-    onDone: () => { tbl.setSelectedIds([]); invalidateQueryKeys(qc, queryKeys.orgUnits.detail(id), queryKeys.orgUnits.all, queryKeys.people.all); },
+    onDone: () => { tbl.setSelectedIds([]); invalidateQueryKeys(qc, queryKeys.orgUnits.all, queryKeys.people.all); },
   });
 
   const selectedActiveIds = useMemo(() => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ApiError, apiRequest, extractFieldErrors, normalizeWirePayload,
+  ApiError, apiRequest, extractFieldErrors,
   registerApiLocaleProvider, registerServerMessageResolver,
 } from './client';
 import { setAdminPath } from '@/lib/adminPath';
@@ -13,15 +13,13 @@ afterEach(() => {
 });
 
 describe('api/client contract & boundary helpers', () => {
-  it('normalizes Go nil slices on known collection keys without mutating valid payloads', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const raw = { data: null, total: 0, page: 1, page_size: 20 };
-    const normalized = normalizeWirePayload(raw, 'campaignsList') as typeof raw;
-    expect(normalized.data).toEqual([]);
-    expect(normalized.total).toBe(0);
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-    const valid = { data: [{ id: '1' }], total: 1 };
-    expect(normalizeWirePayload(valid, 'campaignsList')).toBe(valid);
+  it('accepts configured non-2xx statuses such as 503 health detail responses', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ status: 'degraded', checks: { db: 'unavailable' } }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    ));
+    const res = await apiRequest<{ status: string; checks: Record<string, string> }>('healthDetail', { acceptStatuses: [503] });
+    expect(res).toEqual({ status: 'degraded', checks: { db: 'unavailable' } });
   });
 
   it('extracts first validation message per field from RFC 9457 422 ApiError', () => {

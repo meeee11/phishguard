@@ -16,3 +16,5 @@ func configureParentDeath(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGTERM
 }
+
+func attachParentDeath(_ *exec.Cmd) {}

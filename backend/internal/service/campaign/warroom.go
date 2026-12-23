@@ -28,15 +28,8 @@ import (
 )
 
 const (
-	warRoomStageCap = 5000
-	warRoomFeedCap  = 50
+	warRoomFeedCap = 50
 )
-
-var warRoomSignalTypes = [...]string{
-	string(domaintracking.EventEmailSent), string(domaintracking.EventEmailOpened), string(domaintracking.EventLinkClicked),
-	string(domaintracking.EventQRScanned), string(domaintracking.EventPageLinkClicked), string(domaintracking.EventFileDownloaded),
-	string(domaintracking.EventFormSubmitted), string(domaintracking.EventFlowCompleted), string(domaintracking.EventPayloadExecuted),
-}
 
 func warRoomTern[T any](cond bool, a, b T) T {
 	if cond {
@@ -75,7 +68,8 @@ type warRoomRepository interface {
 	ListCampaignSendJobs(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignSendJob, int, error)
 	GetCampaignSendJobSummary(ctx context.Context, campaignID string) (store.CampaignSendJobSummary, error)
 	GetCampaignWarRoomAggregates(ctx context.Context, campaignID string) (store.WarRoomSQLAggregates, error)
-	ListRecentCampaignEventsByType(ctx context.Context, campaignID, eventType string, limit int) ([]store.CampaignEvent, error)
+	ListWarRoomLiveFeed(ctx context.Context, campaignID string, limit int) ([]store.CampaignEvent, error)
+	GetWarRoomTimelineBuckets(ctx context.Context, campaignID string, startMs, endMs, stepMs int64) ([]store.WarRoomTimelineBucket, error)
 }
 
 // BuildWarRoom aggregates real-time campaign telemetry (funnel, risk metrics,
@@ -98,16 +92,16 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		total int
 	}
 	var (
-		orgStats    []store.OrgUnitStat
-		batches     [len(warRoomSignalTypes)][]store.CampaignEvent
-		identities  map[string]store.TargetIdentity
-		jobsRes     jobsSnap
-		jobSummary  store.CampaignSendJobSummary
-		sqlAgg      store.WarRoomSQLAggregates
-		dayCounts   []store.StageDayCount
-		dropCounts  map[string]int
-		extents     map[string]store.EventExtent
-		wg          sync.WaitGroup
+		orgStats   []store.OrgUnitStat
+		feedEvents []store.CampaignEvent
+		identities map[string]store.TargetIdentity
+		jobsRes    jobsSnap
+		jobSummary store.CampaignSendJobSummary
+		sqlAgg     store.WarRoomSQLAggregates
+		dayCounts  []store.StageDayCount
+		dropCounts map[string]int
+		extents    map[string]store.EventExtent
+		wg         sync.WaitGroup
 	)
 	sem := make(chan struct{}, 4)
 	runWarRoomQuery(&wg, sem, cid, "GetCampaignOrgUnitStats", &orgStats, nil, func() ([]store.OrgUnitStat, error) { return repo.GetCampaignOrgUnitStats(ctx, cid) })
@@ -125,21 +119,14 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	runWarRoomQuery(&wg, sem, cid, "GetCampaignWarRoomAggregates", &sqlAgg, store.WarRoomSQLAggregates{}, func() (store.WarRoomSQLAggregates, error) {
 		return repo.GetCampaignWarRoomAggregates(ctx, cid)
 	})
-	for idx, evType := range warRoomSignalTypes {
-		i, et := idx, evType
-		runWarRoomQuery(&wg, sem, cid, "ListRecentCampaignEventsByType("+et+")", &batches[i], nil, func() ([]store.CampaignEvent, error) {
-			return repo.ListRecentCampaignEventsByType(ctx, cid, et, warRoomStageCap)
-		})
-	}
+	runWarRoomQuery(&wg, sem, cid, "ListWarRoomLiveFeed", &feedEvents, nil, func() ([]store.CampaignEvent, error) {
+		return repo.ListWarRoomLiveFeed(ctx, cid, warRoomFeedCap)
+	})
 	funnel, funnelErr := repo.GetCampaignFunnel(ctx, cid)
 	wg.Wait()
 	if funnelErr != nil {
 		return domaincampaign.CampaignWarRoomResponse{}, apperr.NewInternal("war room funnel", funnelErr)
 	}
-	events := slices.Concat(batches[:]...)
-	slices.SortFunc(events, func(a, b store.CampaignEvent) int {
-		return cmp.Or(b.CreatedAt.Time.Compare(a.CreatedAt.Time), cmp.Compare(b.ID, a.ID))
-	})
 	isEN, loc, now, startedAt := i18n.Lang(ctx) == i18n.EN, util.Location(), util.Now(), extents[string(domaintracking.EventEmailSent)].First
 	if jobSummary.EarliestStartedAt.Valid() && (!startedAt.Valid() || jobSummary.EarliestStartedAt.Before(startedAt)) {
 		startedAt = jobSummary.EarliestStartedAt
@@ -164,12 +151,9 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		}
 		return s.geoIP.Lookup(ip)
 	}
-	liveFeed := make([]domaincampaign.WarRoomFeedItem, 0, warRoomFeedCap)
-	for i := range events {
-		ev := &events[i]
-		if ev.InvalidTokenSuspected != 0 || ev.EventType == string(domaintracking.EventEmailSent) {
-			continue
-		}
+	liveFeed := make([]domaincampaign.WarRoomFeedItem, 0, len(feedEvents))
+	for i := range feedEvents {
+		ev := &feedEvents[i]
 		ua := memoGet(uaCache, ev.UserAgent, parseUA)
 		locationLabel := ""
 		if ev.IP != "" {
@@ -184,9 +168,6 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 			Department:   cmp.Or(strings.TrimSpace(ident.Department), strings.TrimSpace(ident.Company)),
 			IPMasked:     maskIPAddress(ev.IP), IP: ev.IP, Location: locationLabel, OS: ua.os, Browser: ua.browser, ScannerSuspected: ev.ScannerSuspected == 1, CreatedAt: ev.CreatedAt,
 		})
-		if len(liveFeed) >= warRoomFeedCap {
-			break
-		}
 	}
 	payloadExecuted := sqlAgg.PayloadExecuted
 	scannerInEvents := sqlAgg.ScannerInEvents
@@ -195,9 +176,9 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	if len(uaList) == 0 {
 		uaList = sqlAgg.OpenFallbackUAs
 	}
-	for _, rawUA := range uaList {
-		os := memoGet(uaCache, rawUA, parseUA).os
-		osCounts[os]++
+	for _, row := range uaList {
+		os := memoGet(uaCache, row.UserAgent, parseUA).os
+		osCounts[os] += row.Count
 	}
 	for _, ipRow := range sqlAgg.IPStats {
 		gl := memoGet(geoCache, ipRow.IP, lookupGeo)
@@ -211,7 +192,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 		agg.Clicks += ipRow.Clicks
 		agg.Submits += ipRow.Submits
 	}
-	tlMode, timeline := buildWarRoomTimeline(events, dayCounts, now, loc)
+	tlMode, timeline := buildWarRoomTimeline(ctx, repo, cid, extents, dayCounts, now, loc)
 	var geoStatus geoip.Status
 	if s.geoIP != nil {
 		geoStatus = s.geoIP.Status()
@@ -316,25 +297,28 @@ func buildWarRoomShield(drops map[string]int, scannerInEvents int) domaincampaig
 
 func incTimeline(pt *domaincampaign.WarRoomTimelinePoint, kind string, delta int) {
 	switch kind {
-	case "sent", string(domaintracking.EventEmailSent):
+	case string(domaintracking.EventEmailSent):
 		pt.Sent += delta
-	case "opened", string(domaintracking.EventEmailOpened):
+	case string(domaintracking.EventEmailOpened):
 		pt.Opened += delta
-	case "clicked", string(domaintracking.EventLinkClicked), string(domaintracking.EventQRScanned):
+	case string(domaintracking.EventLinkClicked), string(domaintracking.EventQRScanned):
 		pt.Clicked += delta
-	case "submitted", string(domaintracking.EventFormSubmitted):
+	case string(domaintracking.EventFormSubmitted):
 		pt.Submitted += delta
 	}
 }
 
-func buildWarRoomTimeline(events []store.CampaignEvent, dayCounts []store.StageDayCount, now time.Time, loc *time.Location) (string, []domaincampaign.WarRoomTimelinePoint) {
+func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid string, extents map[string]store.EventExtent, dayCounts []store.StageDayCount, now time.Time, loc *time.Location) (string, []domaincampaign.WarRoomTimelinePoint) {
 	var minT, maxT time.Time
-	for _, ev := range events {
-		if ev.CreatedAt.Valid() {
-			t := ev.CreatedAt.Time.In(loc)
+	for _, ext := range extents {
+		if ext.First.Valid() {
+			t := ext.First.Time.In(loc)
 			if minT.IsZero() || t.Before(minT) {
 				minT = t
 			}
+		}
+		if ext.Last.Valid() {
+			t := ext.Last.Time.In(loc)
 			if maxT.IsZero() || t.After(maxT) {
 				maxT = t
 			}
@@ -366,10 +350,16 @@ func buildWarRoomTimeline(events []store.CampaignEvent, dayCounts []store.StageD
 		bt := start.Add(time.Duration(i) * step)
 		points[i] = domaincampaign.WarRoomTimelinePoint{Label: bt.Format("15:04"), At: doctime.New(bt)}
 	}
-	for _, ev := range events {
-		if ev.CreatedAt.Valid() && ev.ScannerSuspected == 0 && ev.InvalidTokenSuspected == 0 {
-			if idx := int(ev.CreatedAt.Time.In(loc).Truncate(step).Sub(start) / step); idx >= 0 && idx < n {
-				incTimeline(&points[idx], ev.EventType, 1)
+	if !minT.IsZero() {
+		startMs := start.UnixMilli()
+		endMs := start.Add(time.Duration(n) * step).UnixMilli()
+		if buckets, err := repo.GetWarRoomTimelineBuckets(ctx, cid, startMs, endMs, step.Milliseconds()); err != nil {
+			logutil.Warnf("war_room(%s): GetWarRoomTimelineBuckets: %v", cid, err)
+		} else {
+			for _, b := range buckets {
+				if b.BucketIndex >= 0 && b.BucketIndex < n {
+					incTimeline(&points[b.BucketIndex], b.EventType, b.Count)
+				}
 			}
 		}
 	}
@@ -411,7 +401,7 @@ func medianTimingDeltas(rows []store.WarRoomTargetTiming) (int, int) {
 
 var warRoomDetailRedactOpts = redact.Options{
 	ExactKeys:         []string{"t", "preview", "state", "ref"},
-	PathTokenPrefixes: []string{"/o/", "/r/", "/qr/", "/flow/", "/c/", "/q/", "/sso/"},
+	PathTokenPrefixes: []string{"/o/", "/r/", "/qr/", "/flow/", "/sso/"},
 	Strict:            true,
 }
 

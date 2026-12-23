@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { zhCN } from './zh-CN';
 import { enUS } from './en-US';
+import { core as zhCore } from './chunks/zh-CN/core';
+import { scenarios as zhScenarios } from './chunks/zh-CN/scenarios';
+import { campaign as zhCampaign } from './chunks/zh-CN/campaign';
+import { settings as zhSettings } from './chunks/zh-CN/settings';
+import { sites as zhSites } from './chunks/zh-CN/sites';
+import { audience as zhAudience } from './chunks/zh-CN/audience';
+import { content as zhContent } from './chunks/zh-CN/content';
+import { smtp as zhSmtp } from './chunks/zh-CN/smtp';
+import { redteam as zhRedteam } from './chunks/zh-CN/redteam';
+import { core as enCore } from './chunks/en-US/core';
+import { scenarios as enScenarios } from './chunks/en-US/scenarios';
+import { campaign as enCampaign } from './chunks/en-US/campaign';
+import { settings as enSettings } from './chunks/en-US/settings';
+import { sites as enSites } from './chunks/en-US/sites';
+import { audience as enAudience } from './chunks/en-US/audience';
+import { content as enContent } from './chunks/en-US/content';
+import { smtp as enSmtp } from './chunks/en-US/smtp';
+import { redteam as enRedteam } from './chunks/en-US/redteam';
+
+const ZH_CHUNKS: Record<string, Record<string, string>> = {
+  core: zhCore, scenarios: zhScenarios, campaign: zhCampaign, settings: zhSettings,
+  sites: zhSites, audience: zhAudience, content: zhContent, smtp: zhSmtp, redteam: zhRedteam,
+};
+
+const EN_CHUNKS: Record<string, Record<string, string>> = {
+  core: enCore, scenarios: enScenarios, campaign: enCampaign, settings: enSettings,
+  sites: enSites, audience: enAudience, content: enContent, smtp: enSmtp, redteam: enRedteam,
+};
 
 const PLACEHOLDER_RE = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
 
@@ -13,6 +41,23 @@ describe('i18n dictionary contract', () => {
     const zhKeys = Object.keys(zhCN).sort();
     const enKeys = Object.keys(enUS).sort();
     expect(enKeys).toEqual(zhKeys);
+  });
+
+  it('keeps namespace chunks disjoint and aligned across locales', () => {
+    const seen = new Map<string, string>();
+    const duplicates: string[] = [];
+    for (const [ns, dict] of Object.entries(ZH_CHUNKS)) {
+      const zhKeys = Object.keys(dict).sort();
+      const enKeys = Object.keys(EN_CHUNKS[ns]!).sort();
+      expect(enKeys).toEqual(zhKeys);
+      for (const k of zhKeys) {
+        const prev = seen.get(k);
+        if (prev) duplicates.push(`${k} (${prev}, ${ns})`);
+        seen.set(k, ns);
+      }
+    }
+    expect(duplicates).toEqual([]);
+    expect(seen.size).toBe(Object.keys(zhCN).length);
   });
 
   it('maintains matching {placeholder} tokens across both locales', () => {

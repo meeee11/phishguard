@@ -6,8 +6,9 @@ import { ENDPOINTS } from './endpoints';
 import { streamAiSseChunks } from '@/lib/sseStream';
 import type {
   ActionOKResponse, Attachment, BatchResultResponse, CanvasNodePos,
-  CreateEmailTemplateRequest, EmailTemplate,
-  PaginatedResponse, SandboxRequest, SandboxResult, Scenario,
+  CreateEmailTemplateRequest, EmailTemplate, GenerateScenarioAIRequest,
+  GenerateScenarioPageAIRequest, PageQualityIssue, PageQualityReport,
+  PaginatedResponse, SandboxRequest, SandboxResult, Scenario, ScenarioAISiblingPage,
   ScenarioBlueprintsResponse, ScenarioDetailResponse, ScenarioImportResponse, ScenarioListItem,
   ScenarioPage, ScenarioPagesOrderResponse, ScenarioPreviewResponse, ScenarioPublishStatusResponse,
   ScenarioSingleResponse, ScenarioStats, ScenarioTransition, ScenarioValidationIssue,
@@ -51,8 +52,10 @@ export type ScenarioWithPages = ScenarioDetailResponse;
 export type ScenarioValidationResult = ScenarioValidationResponse;
 export type { ScenarioValidationIssue, ScenarioImportResponse, ScenarioPreviewResponse, ScenarioSingleResponse };
 
-export const listScenarioCatalog = (page = 1, pageSize = 20, q = '', status = '') =>
-  apiRequest<PaginatedResponse<ScenarioListItem>>('scenariosCatalog', { query: { page, page_size: pageSize, q, status } });
+export const listScenarioCatalog = (page = 1, pageSize = 20, q = '', status = '', includePreview = false) =>
+  apiRequest<PaginatedResponse<ScenarioListItem>>('scenariosCatalog', {
+    query: { page, page_size: pageSize, q, status, include_preview: includePreview ? '1' : undefined },
+  });
 export const getScenarioStats = apiCall<ScenarioStats>('scenariosStats');
 export const listScenarios = apiPaged<Scenario>('scenariosList', 50);
 export const getScenario = apiById<ScenarioWithPages>('scenariosGet');
@@ -87,62 +90,12 @@ export const updateScenarioTransition = (id: string, pid: string, tid: string, b
 export const deleteScenarioTransition = (id: string, pid: string, tid: string) =>
   apiRequest<void>('scenarioTransitionDelete', { params: { id, pid, tid }, responseType: 'void' });
 
-export interface PageQualityIssue {
-  severity: 'error' | 'warning' | 'info';
-  code: string;
-  message: string;
-  params?: Record<string, string>;
-  hint?: string;
-}
-
-export interface PageQualityReport {
-  path: string;
-  title: string;
-  score: number;
-  error_count: number;
-  warning_count: number;
-  info_count: number;
-  issues: PageQualityIssue[];
-}
-
-export interface ScenarioAISiblingPage {
-  path: string;
-  title: string;
-  page_type: string;
-}
-
 export type ScenarioPageAiMode = 'generate' | 'refine' | 'polish' | 'fix';
 export type ScenarioAiStylePreset = 'corporate_portal' | 'security_notice' | 'verification_card' | 'awareness_debrief' | 'minimal_modern';
-
-export interface GenerateScenarioPageAIRequest {
-  prompt: string;
-  mode?: ScenarioPageAiMode;
-  page_type?: string;
-  page_title?: string;
-  page_path?: string;
-  submit_policy?: string;
-  style_preset?: ScenarioAiStylePreset;
-  language?: string;
-  current_html?: string;
-  quality_issues?: string[];
-  scenario_name?: string;
-  theme_css?: string;
-  sibling_pages?: ScenarioAISiblingPage[];
-  config_id?: string;
-  model?: string;
-}
-
-export interface GenerateScenarioAIRequest {
-  prompt: string;
-  theme_preset?: 'retry_verify' | 'multi_step_confirm' | 'policy_ack' | 'device_routing' | 'custom';
-  page_count?: number;
-  include_retry?: boolean;
-  include_awareness?: boolean;
-  style_preset?: 'auto' | ScenarioAiStylePreset;
-  language?: string;
-  config_id?: string;
-  model?: string;
-}
+export type {
+  GenerateScenarioAIRequest, GenerateScenarioPageAIRequest, PageQualityIssue, PageQualityReport,
+  ScenarioAISiblingPage,
+};
 
 export interface GeneratedScenarioTransition {
   trigger_type: string;

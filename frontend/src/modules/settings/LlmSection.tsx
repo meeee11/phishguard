@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
 import { CheckCircle2, Pencil, Plus, RefreshCw, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -30,13 +31,14 @@ export function LlmSection() {
   const askConfirm = useConfirmAction();
   const policySaved = useSavedFeedback();
 
-  const providerPresets = [
+  const providerPresets = useMemo(() => [
     { value: 'openai', label: t('settings.llm.presetOpenai'), base: 'https://api.openai.com/v1', format: 'openai' },
     { value: 'deepseek', label: 'DeepSeek', base: 'https://api.deepseek.com/v1', format: 'openai' },
     { value: 'anthropic', label: 'Anthropic Claude', base: 'https://api.anthropic.com', format: 'anthropic' },
     { value: 'ollama', label: t('settings.llm.presetOllama'), base: 'http://127.0.0.1:11434/v1', format: 'openai' },
     { value: 'custom', label: t('settings.llm.presetCustom'), base: '', format: 'openai' },
-  ];
+  ], [t]);
+  const providerPresetOptions = useMemo(() => providerPresets.map(p => ({ value: p.value, label: p.label })), [providerPresets]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<LLMConfigResponse | null>(null);
@@ -57,7 +59,7 @@ export function LlmSection() {
   const deleteMutation = useAppMutation({ mutationFn: (id: string) => deleteLlmConfig(id), invalidate: [queryKeys.llmConfigs.all], successToast: t('common.deleted') });
 
   const modalSessionRef = useRef(0);
-  const openModal = (cfg?: LLMConfigResponse) => {
+  const openModal = useCallback((cfg?: LLMConfigResponse) => {
     modalSessionRef.current += 1;
     setEditing(cfg ?? null);
     const next: LlmFormDraft = {
@@ -70,7 +72,8 @@ export function LlmSection() {
     setUnsavedTestRes(null);
     fieldErrs.clearAll();
     setModalOpen(true);
-  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const handleModalOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) modalSessionRef.current += 1;
     setModalOpen(nextOpen);
@@ -130,6 +133,50 @@ export function LlmSection() {
   const firstActiveId = (listQuery.data ?? []).find(c => c.status === 'active')?.id ?? '';
   const allowPrivateLlm = Boolean(policyQuery.data?.allow_private_endpoints);
   const hasAdvancedConfig = form.apiFormat !== 'openai' || form.status !== 'active' || Boolean(form.notes.trim());
+  const modelOptions = useMemo(() => form.models.map(m => ({ value: m, label: m })), [form.models]);
+
+  const llmColumns = useMemo<ColumnDef<LLMConfigResponse, unknown>[]>(() => [
+    {
+      accessorKey: 'name', header: t('settings.llm.colName'),
+      cell: ({ row }) => (
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium text-ink">{row.original.name}</span>
+            {row.original.id === firstActiveId && <Badge size="sm" tone="info">{t('settings.llm.activeDefault')}</Badge>}
+          </div>
+          <div className="max-w-xs truncate font-mono text-[11px] text-ink-muted" title={row.original.api_base}>{row.original.api_base}</div>
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'model', header: t('settings.llm.colModel'),
+      cell: ({ row }) => <div className="flex items-center gap-1.5"><Badge size="sm" tone="brand">{row.original.provider}</Badge><code className="font-mono text-xs text-ink">{row.original.model || '—'}</code></div>,
+    },
+    {
+      accessorKey: 'status', header: t('common.status'),
+      cell: ({ row }) => <Badge size="sm" tone={row.original.status === 'active' ? 'success' : 'neutral'} dot>{row.original.status === 'active' ? t('common.enabled') : t('common.disabled')}</Badge>,
+    },
+    {
+      id: 'actions', header: t('common.actions'),
+      cell: ({ row }) => (
+        <div className="flex items-center justify-end gap-1">
+          <Button size="xs" variant="secondary" loading={testMutation.isPending && testMutation.variables === row.original.id} onClick={() => testMutation.mutate(row.original.id)}>
+            <CheckCircle2 className="h-3 w-3" />{t('smtp.action.test')}
+          </Button>
+          <Button size="iconSm" variant="ghost" title={t('common.edit')} aria-label={t('common.edit')} onClick={() => openModal(row.original)}>
+            <Pencil className="h-3.5 w-3.5" />
+          </Button>
+          <IconButton
+            label={t('common.delete')}
+            onClick={() => askConfirm({ title: t('common.confirmDeleteTitle'), description: t('settings.llm.deleteConfirm', { name: row.original.name }), danger: true }, () => deleteMutation.mutate(row.original.id))}
+          >
+            <Trash2 className="h-3.5 w-3.5 text-danger" />
+          </IconButton>
+        </div>
+      ),
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [t, firstActiveId, openModal, askConfirm, testMutation.isPending, testMutation.variables]);
 
   return (
     <div className="space-y-6">
@@ -157,47 +204,7 @@ export function LlmSection() {
         <DataTable
           data={listQuery.data ?? []} rowKey={c => c.id} loading={listQuery.isLoading} error={listQuery.error} onRetry={() => void listQuery.refetch()}
           emptyState={<EmptyState icon={<Sparkles className="h-5 w-5" />} title={t('settings.llm.emptyTitle')} description={t('settings.llm.emptyDesc')} className="py-10" />}
-          columns={[
-            {
-              accessorKey: 'name', header: t('settings.llm.colName'),
-              cell: ({ row }) => (
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-medium text-ink">{row.original.name}</span>
-                    {row.original.id === firstActiveId && <Badge size="sm" tone="info">{t('settings.llm.activeDefault')}</Badge>}
-                  </div>
-                  <div className="max-w-xs truncate font-mono text-[11px] text-ink-muted" title={row.original.api_base}>{row.original.api_base}</div>
-                </div>
-              ),
-            },
-            {
-              accessorKey: 'model', header: t('settings.llm.colModel'),
-              cell: ({ row }) => <div className="flex items-center gap-1.5"><Badge size="sm" tone="brand">{row.original.provider}</Badge><code className="font-mono text-xs text-ink">{row.original.model || '—'}</code></div>,
-            },
-            {
-              accessorKey: 'status', header: t('common.status'),
-              cell: ({ row }) => <Badge size="sm" tone={row.original.status === 'active' ? 'success' : 'neutral'} dot>{row.original.status === 'active' ? t('common.enabled') : t('common.disabled')}</Badge>,
-            },
-            {
-              id: 'actions', header: t('common.actions'),
-              cell: ({ row }) => (
-                <div className="flex items-center justify-end gap-1">
-                  <Button size="xs" variant="secondary" loading={testMutation.isPending && testMutation.variables === row.original.id} onClick={() => testMutation.mutate(row.original.id)}>
-                    <CheckCircle2 className="h-3 w-3" />{t('smtp.action.test')}
-                  </Button>
-                  <Button size="iconSm" variant="ghost" title={t('common.edit')} aria-label={t('common.edit')} onClick={() => openModal(row.original)}>
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <IconButton
-                    label={t('common.delete')}
-                    onClick={() => askConfirm({ title: t('common.confirmDeleteTitle'), description: t('settings.llm.deleteConfirm', { name: row.original.name }), danger: true }, () => deleteMutation.mutate(row.original.id))}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 text-danger" />
-                  </IconButton>
-                </div>
-              ),
-            },
-          ]}
+          columns={llmColumns}
         />
       </DataSurface>
 
@@ -229,7 +236,7 @@ export function LlmSection() {
                     patchForm({ provider: v, ...(preset?.base ? { apiBase: preset.base } : {}), ...(preset ? { apiFormat: preset.format } : {}) });
                     fieldErrs.clearField('provider');
                   }}
-                  options={providerPresets.map(p => ({ value: p.value, label: p.label }))}
+                  options={providerPresetOptions}
                 />
               </Field>
             </div>
@@ -250,7 +257,7 @@ export function LlmSection() {
                 required className="sm:col-span-9" error={fieldErrs.errors.model}
               >
                 {form.models.length > 0 && !form.customModelMode ? (
-                  <Combobox value={form.model} hasError={Boolean(fieldErrs.errors.model)} searchPlaceholder={t('settings.llm.searchModels')} onValueChange={model => { patchForm({ model }); fieldErrs.clearField('model'); }} options={form.models.map(m => ({ value: m, label: m }))} />
+                  <Combobox value={form.model} hasError={Boolean(fieldErrs.errors.model)} searchPlaceholder={t('settings.llm.searchModels')} onValueChange={model => { patchForm({ model }); fieldErrs.clearField('model'); }} options={modelOptions} />
                 ) : (
                   <Input value={form.model} hasError={Boolean(fieldErrs.errors.model)} onChange={e => { patchForm({ model: e.target.value }); fieldErrs.clearField('model'); }} placeholder="gpt-4o-mini / deepseek-chat" className="font-mono" />
                 )}

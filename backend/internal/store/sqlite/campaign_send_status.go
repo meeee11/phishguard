@@ -111,7 +111,7 @@ func (s *Store) RecordTargetOutcome(ctx context.Context, in CampaignTargetOutcom
 }
 
 func (s *Store) ListFailedTargetIDs(ctx context.Context, campaignID string) ([]string, error) {
-	ids, err := queryStrings(ctx, s.executor(ctx),
+	ids, err := queryStrings(ctx, s.reader(ctx),
 		`SELECT id FROM campaign_targets WHERE campaign_id = ? AND status = 'active' AND send_status = ? ORDER BY rowid ASC`,
 		campaignID, domaincampaign.SendFailed)
 	return ids, wrapErr("list failed target ids", err)

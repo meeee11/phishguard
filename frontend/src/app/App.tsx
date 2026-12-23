@@ -133,7 +133,14 @@ function LocaleQuerySync() {
   useEffect(() => {
     if (prevLocaleRef.current === locale) return;
     prevLocaleRef.current = locale;
-    void qc.invalidateQueries();
+    // Only refetch server responses containing localized strings (precheck, kits, blueprints, ops),
+    // instead of wiping every entity cache across the app.
+    void qc.invalidateQueries({
+      predicate: query => {
+        const k = query.queryKey;
+        return k[0] === 'kits' || k[0] === 'ops' || (k[0] === 'scenarios' && k[1] === 'blueprints') || (k[0] === 'campaigns' && k[2] === 'precheck');
+      },
+    });
   }, [locale, qc]);
   return null;
 }
