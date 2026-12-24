@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/alexmullins/zip v0.0.0-20180717182244-4affb64b04d0
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/tc-hib/winres v0.3.1
 	golang.org/x/crypto v0.55.0
 	golang.org/x/image v0.12.0

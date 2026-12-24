@@ -17,7 +17,7 @@ import (
 	domainsite "fishtool/internal/domain/site"
 	domainsmtp "fishtool/internal/domain/smtp"
 	"fishtool/internal/domain/template"
-	"fishtool/internal/service/artifactbuild"
+	"fishtool/internal/payload/build"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
@@ -431,7 +431,7 @@ func (s *Service) extendDeliveryPrecheck(ctx context.Context, loaded precheckLoa
 			result.AddItem("code_attachment", lbl, "failed", t("precheck.exe.no_service"), true)
 		} else {
 			checkCtx, cancel := context.WithTimeout(ctx, exeAttachmentPrecheckTimeout)
-			rb, rerr := s.payloadBuildSvc.ResolveBuild(checkCtx, artifactbuild.BuildRequest{
+			rb, rerr := s.payloadBuildSvc.ResolveBuild(checkCtx, build.BuildRequest{
 				RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID, TargetID: "precheck", TargetLabel: "precheck@example.invalid",
 			})
 			if rerr == nil {

@@ -10,7 +10,10 @@ import (
 	"testing"
 
 	"fishtool/internal/doctime"
-	domainagent "fishtool/internal/domain/agent"
+	"crypto/sha256"
+	"encoding/hex"
+
+	"fishtool/internal/payload/model"
 	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
@@ -54,7 +57,7 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 		}
 	}
 	const payloadID = "payload-evidence-1"
-	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: payloadID, BuildID: "build-1", Status: domainagent.PayloadActive}, nil); err != nil {
+	if err := st.IssuePayload(ctx, model.IssuedPayload{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: payloadID, BuildID: "build-1", Status: model.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
 	now := doctime.Now()
@@ -64,11 +67,18 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	}}, false); err != nil {
 		t.Fatal(err)
 	}
-	evFile := filepath.Join(evidenceDir, "screenshots", payloadID, "shot.png")
+	evData := []byte("png-bytes")
+	evSum := sha256.Sum256(evData)
+	evSHA := hex.EncodeToString(evSum[:])
+	evRel := "blobs/" + evSHA[:2] + "/" + evSHA[2:4] + "/" + evSHA
+	evFile := filepath.Join(evidenceDir, filepath.FromSlash(evRel))
 	if err := os.MkdirAll(filepath.Dir(evFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(evFile, []byte("png-bytes"), 0o600); err != nil {
+	if err := os.WriteFile(evFile, evData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertEvidenceBlobAndLink(ctx, model.EvidenceBlob{SHA256: evSHA, SizeBytes: int64(len(evData)), MimeType: "image/png", RelPath: evRel}, model.EvidenceLink{ID: "ev-1", PayloadID: payloadID, CampaignID: c.ID, Category: "screenshots", Name: "shot.png", BlobSHA256: evSHA}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,7 +99,7 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 		entries[f.Name] = true
 	}
 	_ = zr.Close()
-	for _, want := range []string{"manifest.json", "campaign.json", "README.txt", "exports/campaign_events.csv", "files/evidence/screenshots/payload-evidence-1/shot.png"} {
+	for _, want := range []string{"manifest.json", "campaign.json", "README.txt", "exports/campaign_events.csv", "files/evidence/"+evRel} {
 		if !entries[want] {
 			t.Fatalf("archive missing %s", want)
 		}
@@ -188,11 +198,15 @@ func TestArchivePayloadTraversalAndManifestAliasingRejected(t *testing.T) {
 	// Evidence owned by another active campaign must NOT be deleted when c1 is archived.
 	const sharedPayload = "shared-payload-01"
 	const otherPayload = "other-payload-02"
-	sharedFile := filepath.Join(evidenceDir, "screenshots", otherPayload, "keep.png")
+	sharedData := []byte("keep-me")
+	sharedSum := sha256.Sum256(sharedData)
+	sharedSHA := hex.EncodeToString(sharedSum[:])
+	sharedRel := "blobs/" + sharedSHA[:2] + "/" + sharedSHA[2:4] + "/" + sharedSHA
+	sharedFile := filepath.Join(evidenceDir, filepath.FromSlash(sharedRel))
 	if err := os.MkdirAll(filepath.Dir(sharedFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(sharedFile, []byte("keep-me"), 0o600); err != nil {
+	if err := os.WriteFile(sharedFile, sharedData, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,13 +219,16 @@ func TestArchivePayloadTraversalAndManifestAliasingRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Inject traversal payload_id and shared payload_id into payload_builds for c1, plus shared payload_id on c2.
-	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c1.ID, PayloadID: "../../", BuildID: "b-bad", Status: domainagent.PayloadActive}, nil); err != nil {
+	if err := st.IssuePayload(ctx, model.IssuedPayload{CampaignID: c1.ID, PayloadID: "../../", BuildID: "b-bad", Status: model.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c1.ID, PayloadID: sharedPayload, BuildID: "b-s1", Status: domainagent.PayloadActive}, nil); err != nil {
+	if err := st.IssuePayload(ctx, model.IssuedPayload{CampaignID: c1.ID, PayloadID: sharedPayload, BuildID: "b-s1", Status: model.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c2.ID, PayloadID: otherPayload, BuildID: "b-s2", Status: domainagent.PayloadActive}, nil); err != nil {
+	if err := st.IssuePayload(ctx, model.IssuedPayload{CampaignID: c2.ID, PayloadID: otherPayload, BuildID: "b-s2", Status: model.PayloadActive}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertEvidenceBlobAndLink(ctx, model.EvidenceBlob{SHA256: sharedSHA, SizeBytes: int64(len(sharedData)), MimeType: "image/png", RelPath: sharedRel}, model.EvidenceLink{ID: "ev-shared", PayloadID: otherPayload, CampaignID: c2.ID, Category: "screenshots", Name: "keep.png", BlobSHA256: sharedSHA}); err != nil {
 		t.Fatal(err)
 	}
 

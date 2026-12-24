@@ -201,7 +201,7 @@ func (h *Handler) validateBuildRecipe(ctx context.Context, c *store.Campaign) er
 	if h.store == nil {
 		return nil
 	}
-	if _, err := h.store.GetBuildRecipe(ctx, id); err != nil {
+	if _, err := h.store.GetRecipe(ctx, id); err != nil {
 		return apperr.NewValidation("build_recipe_id not found")
 	}
 	c.BuildRecipeID = id

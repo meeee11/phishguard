@@ -1,0 +1,177 @@
+{
+  "$defs": {
+    "condition": {
+      "additionalProperties": false,
+      "properties": {
+        "case_insensitive": {
+          "type": "boolean"
+        },
+        "lhs": {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "literal": {}
+          },
+          "type": "object"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/condition"
+          },
+          "type": "array"
+        },
+        "op": {
+          "enum": [
+            "and",
+            "or",
+            "not",
+            "eq",
+            "neq",
+            "contains",
+            "regex",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "exists"
+          ],
+          "type": "string"
+        },
+        "rhs": {}
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://phishguard.local/schemas/v4/behavior.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "actions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "on_error": {
+            "enum": [
+              "abort",
+              "continue"
+            ],
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          },
+          "type": {
+            "enum": [
+              "cleanup",
+              "collect",
+              "exit",
+              "open_file",
+              "open_url",
+              "send",
+              "show_message",
+              "wait"
+            ],
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "custom_source": {
+      "type": "string"
+    },
+    "modules": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          },
+          "type": {
+            "enum": [
+              "custom.fields",
+              "env.get",
+              "fs.stat",
+              "process.list",
+              "registry.get",
+              "screen.capture",
+              "system.identity",
+              "system.network",
+              "system.os"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "runtime": {
+      "additionalProperties": false,
+      "properties": {
+        "anti_vm": {
+          "type": "boolean"
+        },
+        "execution_timeout_sec": {
+          "maximum": 86400,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sandbox_sleep_sec": {
+          "maximum": 3600,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wait_for_desktop": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 4,
+      "type": "integer"
+    },
+    "source_mode": {
+      "enum": [
+        "declarative",
+        "custom"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "modules",
+    "actions"
+  ],
+  "title": "BehaviorProfile v4",
+  "type": "object"
+}

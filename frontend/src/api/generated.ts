@@ -1944,30 +1944,21 @@ export interface Listener {
   bind_addr: string;
   callback_host: string;
   port: number;
+  codec_mode?: string;
   status: string;
   started_at?: MillisTime;
   created_at: MillisTime;
   updated_at: MillisTime;
 }
 
-export interface AgentProfile {
+export interface ProfileRecord {
   id: string;
+  kind: string;
   name: string;
   description: string;
   revision: number;
   schema_version: number;
-  arch: string;
-  config?: unknown;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-
-export interface DeliveryProfile {
-  id: string;
-  name: string;
-  description: string;
-  revision: number;
-  schema_version: number;
+  builtin?: boolean;
   config?: unknown;
   created_at: MillisTime;
   updated_at: MillisTime;
@@ -1978,14 +1969,9 @@ export interface BuildRecipe {
   name: string;
   description: string;
   revision: number;
-  listener_id: string;
-  callback_host: string;
-  callback_port: number;
   arch: string;
-  agent_profile_id: string;
-  agent_profile_revision: number;
-  delivery_profile_id: string;
-  delivery_profile_revision: number;
+  refs: { behavior: { id: string; revision?: number; pin: string }; packaging: { id: string; revision?: number; pin: string }; transport?: { id: string; revision?: number; pin: string } | null };
+  endpoint: { listener_id?: string; callback_host?: string; callback_port?: number };
   output_name: string;
   created_at: MillisTime;
   updated_at: MillisTime;
@@ -1995,12 +1981,10 @@ export interface BuildRecord {
   id: string;
   recipe_id: string;
   recipe_revision: number;
-  agent_profile_id: string;
-  agent_profile_revision: number;
-  delivery_profile_id: string;
-  delivery_profile_revision: number;
   arch: string;
-  build_kind: string;
+  build_kind?: string;
+  refs_json?: string;
+  endpoint_json?: string;
   campaign_id: string;
   target_id: string;
   target_label: string;
@@ -2008,6 +1992,7 @@ export interface BuildRecord {
   result: string;
   error_message: string;
   duration_ms: number;
+  hit_tier?: string;
   stage_timings_json?: string;
   snapshot_json?: string;
   output_kind: string;
@@ -2030,8 +2015,10 @@ export interface IssuedPayload {
   artifact_filename: string;
   artifact_sha256: string;
   manifest_json?: string;
-  agent_snapshot_json: string;
-  delivery_snapshot_json: string;
+  behavior_snapshot_json: string;
+  transport_snapshot_json: string;
+  packaging_snapshot_json: string;
+  recipe_snapshot_json: string;
   artifact_password?: string;
   status: string;
   revoked_at?: MillisTime;
@@ -2087,12 +2074,14 @@ export interface Evidence {
   payload_id: string;
   run_id: string;
   host_id: string;
+  campaign_id: string;
   category: string;
   name: string;
-  storage_name: string;
+  storage_name?: string;
   content_type: string;
   size_bytes: number;
   sha256: string;
+  pinned: boolean;
   received_at: MillisTime;
   created_at: MillisTime;
 }

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"fishtool/internal/doctime"
-	domainagent "fishtool/internal/domain/agent"
 	domainattachment "fishtool/internal/domain/attachment"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domaindashboard "fishtool/internal/domain/dashboard"
@@ -23,6 +22,7 @@ import (
 	domaintemplate "fishtool/internal/domain/template"
 	domaintracking "fishtool/internal/domain/tracking"
 	domainuser "fishtool/internal/domain/user"
+	"fishtool/internal/payload/model"
 )
 
 type (
@@ -33,17 +33,22 @@ type (
 	Attachment                = domainattachment.Attachment
 	Campaign                  = domaincampaign.Campaign
 	CampaignStatus            = domaincampaign.CampaignStatus
-	Listener                  = domainagent.Listener
-	AgentProfile              = domainagent.AgentProfile
-	DeliveryProfile           = domainagent.DeliveryProfile
-	BuildRecipe               = domainagent.BuildRecipe
-	BuildRecord               = domainagent.BuildRecord
-	IssuedPayload             = domainagent.IssuedPayload
-	PayloadRun                = domainagent.PayloadRun
-	Observation               = domainagent.Observation
-	Host                      = domainagent.Host
-	HostPayloadLink           = domainagent.HostPayloadLink
-	Evidence                  = domainagent.Evidence
+	Listener                  = model.Listener
+	ProfileRecord             = model.ProfileRecord
+	ResourceRevision          = model.ResourceRevision
+	BuildRecipe               = model.BuildRecipe
+	BuildRecord               = model.BuildRecord
+	IssuedPayload             = model.IssuedPayload
+	PayloadRun                = model.PayloadRun
+	Observation               = model.Observation
+	Host                      = model.Host
+	HostPayloadLink           = model.HostPayloadLink
+	Evidence                  = model.Evidence
+	HostQuery                 = model.HostQuery
+	RunQuery                  = model.RunQuery
+	ObservationQuery          = model.ObservationQuery
+	EvidenceQuery             = model.EvidenceQuery
+	EvidenceQuota             = model.EvidenceQuota
 	ScenarioListItem          = domainflow.ScenarioListItem
 	ScenarioStats             = domainflow.ScenarioStats
 	Notification              = domainnotification.Notification
@@ -237,55 +242,88 @@ type BeaconStore interface {
 	ListRunningListeners(ctx context.Context) ([]Listener, error)
 }
 
-type BuilderStore interface {
-	ListAgentProfiles(ctx context.Context, search string, page, pageSize int) ([]AgentProfile, int, error)
-	GetAgentProfile(ctx context.Context, id string) (AgentProfile, error)
-	GetAgentProfileRevision(ctx context.Context, id string, revision int) (AgentProfile, error)
-	CreateAgentProfile(ctx context.Context, p AgentProfile) (AgentProfile, error)
-	UpdateAgentProfile(ctx context.Context, p AgentProfile) (AgentProfile, error)
-	DeleteAgentProfile(ctx context.Context, id string) error
-	ListDeliveryProfiles(ctx context.Context, search string, page, pageSize int) ([]DeliveryProfile, int, error)
-	GetDeliveryProfile(ctx context.Context, id string) (DeliveryProfile, error)
-	GetDeliveryProfileRevision(ctx context.Context, id string, revision int) (DeliveryProfile, error)
-	CreateDeliveryProfile(ctx context.Context, p DeliveryProfile) (DeliveryProfile, error)
-	UpdateDeliveryProfile(ctx context.Context, p DeliveryProfile) (DeliveryProfile, error)
-	DeleteDeliveryProfile(ctx context.Context, id string) error
-	ListBuildRecipes(ctx context.Context, search string, page, pageSize int) ([]BuildRecipe, int, error)
-	GetBuildRecipe(ctx context.Context, id string) (BuildRecipe, error)
-	CreateBuildRecipe(ctx context.Context, b BuildRecipe) (BuildRecipe, error)
-	UpdateBuildRecipe(ctx context.Context, b BuildRecipe) (BuildRecipe, error)
-	DeleteBuildRecipe(ctx context.Context, id string) error
+type RevisionRepo interface {
+	ListRevisions(ctx context.Context, kind, id string, page, pageSize int) ([]ResourceRevision, int, error)
+	GetRevision(ctx context.Context, kind, id string, revision int) (ResourceRevision, error)
+	RestoreProfile(ctx context.Context, kind, id string, revision int, createdBy string) (ProfileRecord, error)
+}
+
+type ProfileRepo interface {
+	ListProfiles(ctx context.Context, kind, search string, page, pageSize int) ([]ProfileRecord, int, error)
+	GetProfile(ctx context.Context, kind, id string) (ProfileRecord, error)
+	GetProfileRevision(ctx context.Context, kind, id string, revision int) (ProfileRecord, error)
+	CreateProfile(ctx context.Context, kind string, rec ProfileRecord, note, createdBy string) (ProfileRecord, error)
+	UpdateProfile(ctx context.Context, kind string, rec ProfileRecord, expectedRevision int, note, createdBy string) (ProfileRecord, error)
+	DeleteProfile(ctx context.Context, kind, id string) error
+	SearchProfiles(ctx context.Context, kind, search string, limit int) ([]ProfileRecord, error)
+}
+
+type RecipeRepo interface {
+	ListRecipes(ctx context.Context, search string, page, pageSize int) ([]BuildRecipe, int, error)
+	SearchBuildRecipes(ctx context.Context, search string, limit int) ([]BuildRecipe, error)
+	GetRecipe(ctx context.Context, id string) (BuildRecipe, error)
+	GetRecipeRevision(ctx context.Context, id string, revision int) (BuildRecipe, error)
+	CreateRecipe(ctx context.Context, b BuildRecipe, note, createdBy string) (BuildRecipe, error)
+	UpdateRecipe(ctx context.Context, b BuildRecipe, expectedRevision int, note, createdBy string) (BuildRecipe, error)
+	DeleteRecipe(ctx context.Context, id string) error
+}
+
+type BuildRepo interface {
 	SaveBuildRecord(ctx context.Context, b BuildRecord) (BuildRecord, error)
 	GetBuildRecord(ctx context.Context, id string) (BuildRecord, error)
 	ListBuildRecords(ctx context.Context, recipeID, result, buildKind string, page, pageSize int) ([]BuildRecord, int, error)
+}
+
+type IssuedRepo interface {
 	IssuePayload(ctx context.Context, p IssuedPayload, b *BuildRecord) error
 	GetIssuedPayload(ctx context.Context, payloadID string) (IssuedPayload, error)
 	RevokeIssuedPayload(ctx context.Context, payloadID string) error
 	ListIssuedPayloads(ctx context.Context, campaignID string, page, pageSize int) ([]IssuedPayload, int, error)
 	CountActiveIssuedPayloadsByKey(ctx context.Context, keyID string) (int, error)
-	ClaimPayloadSequence(ctx context.Context, payloadID string, session []byte, seq int64) (bool, error)
+}
+
+type TelemetryRepo interface {
+	ClaimSeqWindow(ctx context.Context, payloadID string, session [8]byte, seq uint64) (model.SeqWindow, bool, bool, error)
 	GetOrCreateRun(ctx context.Context, run PayloadRun) (PayloadRun, error)
-	UpsertHost(ctx context.Context, h Host, link HostPayloadLink) (Host, HostPayloadLink, error)
 	SetRunHost(ctx context.Context, runID, hostID string) error
-	InsertObservation(ctx context.Context, o Observation) (Observation, error)
+	InsertObservation(ctx context.Context, o Observation) error
 	ListObservationsByPayload(ctx context.Context, payloadID string) ([]Observation, error)
 	ListObservationsByHost(ctx context.Context, hostID string, limit int) ([]Observation, error)
-	InsertEvidence(ctx context.Context, e Evidence) (Evidence, error)
-	ListEvidenceByPayload(ctx context.Context, payloadID string) ([]Evidence, error)
-	ListEvidenceByHost(ctx context.Context, hostID string) ([]Evidence, error)
-	PruneOldestEvidenceByPayload(ctx context.Context, payloadID, category string, maxFiles, keep int) (removed []string, kept []string, err error)
-	GetHost(ctx context.Context, id string) (Host, error)
-	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
-	ListHosts(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]Host, int, error)
-	ListHostPayloadLinks(ctx context.Context, hostID string) ([]HostPayloadLink, error)
 	ListRunsByPayload(ctx context.Context, payloadID string) ([]PayloadRun, error)
 	ListRunsByHost(ctx context.Context, hostID string, limit int) ([]PayloadRun, error)
-	SearchAgentProfiles(ctx context.Context, search string, limit int) ([]AgentProfile, error)
-	SearchDeliveryProfiles(ctx context.Context, search string, limit int) ([]DeliveryProfile, error)
-	SearchBuildRecipes(ctx context.Context, search string, limit int) ([]BuildRecipe, error)
-	SearchHosts(ctx context.Context, search string, limit int) ([]Host, error)
-	GetEvidence(ctx context.Context, id string) (Evidence, error)
+	QueryRuns(ctx context.Context, q RunQuery) ([]PayloadRun, int, error)
+	QueryObservations(ctx context.Context, q ObservationQuery) ([]Observation, int, error)
+}
+
+type HostRepo interface {
+	GetHost(ctx context.Context, id string) (Host, error)
+	GetHostByIdentity(ctx context.Context, kind, valueHash string) (Host, bool, error)
+	CreateHost(ctx context.Context, h Host) (Host, error)
+	UpdateHostSeen(ctx context.Context, id string, patch Host, now doctime.Instant) (Host, error)
+	BindHostIdentity(ctx context.Context, id model.HostIdentity) error
+	ListHostIdentityHashes(ctx context.Context, hostID, kind string) ([]string, error)
+	UpsertHostLink(ctx context.Context, link HostPayloadLink) (bool, HostPayloadLink, error)
+	RecordHostMergeConflict(ctx context.Context, c model.HostMergeConflict) error
+	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
 	DeleteHost(ctx context.Context, id string) error
+	MergeHosts(ctx context.Context, targetID, sourceID string) (Host, error)
+	ListHostPayloadLinks(ctx context.Context, hostID string) ([]HostPayloadLink, error)
+	ListHosts(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]Host, int, error)
+	QueryHosts(ctx context.Context, q HostQuery) ([]Host, int, error)
+	SearchHosts(ctx context.Context, search string, limit int) ([]Host, error)
+}
+
+type EvidenceRepo interface {
+	InsertEvidenceBlobAndLink(ctx context.Context, blob model.EvidenceBlob, link model.EvidenceLink) error
+	GetEvidence(ctx context.Context, id string) (Evidence, bool, error)
+	ListEvidenceByPayload(ctx context.Context, payloadID string) ([]Evidence, error)
+	ListEvidenceByHost(ctx context.Context, hostID string) ([]Evidence, error)
+	PruneEvidenceLinks(ctx context.Context, payloadID, category string, maxFiles, keep int, campaignID string, campaignMax, campaignKeep int) ([]string, []model.EvidenceBlob, error)
+	SetEvidencePinned(ctx context.Context, id string, pinned bool) error
+	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)
+	GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) ([]string, []model.EvidenceBlob, error)
+	QueryEvidence(ctx context.Context, q EvidenceQuery) ([]Evidence, int, error)
+	MigrateLegacyEvidenceCAS(ctx context.Context, evidenceDir string) (int, error)
 }
 
 type ScenarioStore interface {
@@ -329,7 +367,14 @@ type ReadTxRunner interface {
 type Store interface {
 	AuditStore
 	BeaconStore
-	BuilderStore
+	RevisionRepo
+	ProfileRepo
+	RecipeRepo
+	BuildRepo
+	IssuedRepo
+	TelemetryRepo
+	HostRepo
+	EvidenceRepo
 	ScenarioStore
 	TxRunner
 	ReadTxRunner

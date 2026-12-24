@@ -155,6 +155,40 @@ var builtinResources = []builtinResource{
 9. **Always validate**: Set entry_page_id via scenarios_update, run scenarios_validate (zero errors), and dry-run with scenarios_sandbox_render.
 `,
 	},
+	{
+		info: resourceInfo{
+			URI:         "phishguard://guides/builder-v4",
+			Name:        "Payload Builder v4 Contract & Workflow",
+			Description: "Authoritative v4 declarative resource model, immutable revisions, protocol status codes, cache tiers, telemetry queries and safe workflow.",
+			MimeType:    "text/markdown",
+		},
+		text: `# PHISHGUARD Payload Builder v4 (MCP Quick Reference)
+
+## 1. Resource Model (4 immutable-versioned kinds)
+- **behavior**: modules/actions/runtime; 'ConditionNode' AST with ops and/or/not/eq/neq/contains/regex/gt/gte/lt/lte/exists; absent field = null (exists/eq/contains/regex false; neq true iff rhs != null); eq/neq are type-strict; case_insensitive only for eq/neq/contains; regex RE2-compatible; depth <= 16.
+- **transport**: method POST|PUT, path, headers, user_agent, codec raw|json_b64|form_b64, response retry policy. Builtin presets are read-only: builtin-https-raw@v1, builtin-https-json@v1, builtin-https-form@v1.
+- **packaging**: metadata (icon/resources/signature attachments, strip_manifest, version_info) + delivery tree (executable/document/text/shortcut, none|zip, none|aes256, fixed|per_target password).
+- **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin=pinned (revision>=1 required) or latest; endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1 pinned r1.
+
+## 2. Workflow
+1. Call builder_catalog, builder_defaults and builder_schema_get(kind) before authoring configs.
+2. Reuse existing profiles/recipes via list tools; create only when needed. Use builder_ai_draft to stage a candidate, review 'draft'/'repaired', then create explicitly — AI draft never saves.
+3. Every save creates an immutable revision (rN). Updates take expected_revision (integer) and return 409 on conflict. Never silently repin recipe refs on update; when upgrading a pinned ref, compute diff first via builder_revision_diff, then PUT with the explicit new ref.
+4. Inspect history with builder_revisions_list / builder_revision_get / builder_revision_diff; restore by appending via builder_revision_restore (never rewrites old revisions).
+5. Validate build plan with builder_check (read-only: cache tier + historical p50 timings, no build). builder_build requires confirm=true, returns metadata (build_id/payload_id/sha256/hit_tier); download binary from console.
+6. Telemetry: use beacon_hosts_list / beacon_runs_list / beacon_observations_list / beacon_evidence_list (server-side pagination, loop while page*page_size<total), beacon_evidence_quota, beacon_evidence_pin, beacon_host_merge (source_host_id into path target). Revoking a payload is irreversible (beacon_payload_revoke).
+
+## 3. Protocol & Status Semantics (server-enforced)
+- Envelope magic 0x04: ECDH P-256 + HKDF-SHA256(info="pg-env-v4"||header) + AES-256-GCM with full header AAD.
+- Codecs: raw (<=12 MiB), json_b64/form_b64 (<=16 MiB); listener codec_mode locks codec. Request must match snapshot codec/method/path.
+- 204 committed or duplicate-in-window; 410 revoked/expired; 429/503 retry with backoff; 400/403/413 drop.
+- 64-frame sliding sequence window is committed atomically with telemetry rows.
+
+## 4. Errors & Safety
+- Errors are RFC 9457 problem JSON; branch on status/key, not prose. Deletion tools need confirm=true.
+- Only authorized security-awareness drills. Never guess IDs; always take IDs from list/get output.
+`,
+	},
 }
 
 var builtinPrompts = []promptInfo{

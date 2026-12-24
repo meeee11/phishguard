@@ -14,7 +14,7 @@
 | 2 | [agent-setup.md](agent-setup.md) | 从零把一台实例配到"可发演练"的**可执行剧本**：每一步的工具调用、断言、失败处理 |
 | 3 | [mcp.md](mcp.md) | MCP 参考：端点与鉴权、协议面、工具组清单、错误契约、硬约束、排错 |
 | 4 | [根 README 的「组织、人员与名单」章节](../README.md) | 目标身份的模型：一棵组织树（公司 → 部门）、一个人可有多条邮箱、归属是带时间范围的记录、名单可版本化并被演练绑定，以及"演练目标是加入时快照" |
-| 5 | 按需：[scheduling.md](scheduling.md) · [agent-builder.md](agent-builder.md) · [backup-restore.md](backup-restore.md) · [api-contract.md](api-contract.md) | 发送与调度（批次/暂停恢复/自愈）语义 / 声明式载荷构建、v2 回连协议与交付配置 / 备份与恢复 / HTTP API 契约（请求规则、响应类型、错误 Problem Details、幂等与并发） |
+| 5 | 按需：[scheduling.md](scheduling.md) · [agent-builder.md](agent-builder.md) · [backup-restore.md](backup-restore.md) · [api-contract.md](api-contract.md) | 发送与调度（批次/暂停恢复/自愈）语义 / 声明式载荷构建、v4 加密回连协议、遥测与交付配置 / 备份与恢复 / HTTP API 契约（请求规则、响应类型、错误 Problem Details、幂等与并发） |
 | 6 | 按需：[architecture-i18n-and-time.md](architecture-i18n-and-time.md) | 当前 i18n、错误契约、默认 UTC+8 时间表示、前后端统一类型生成与数据库结构规则 |
 
 ## 30 秒上手

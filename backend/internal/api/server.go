@@ -46,8 +46,8 @@ import (
 	"fishtool/internal/logutil"
 	mcpsvc "fishtool/internal/mcp"
 	"fishtool/internal/peutil"
-	artifactbuild "fishtool/internal/service/artifactbuild"
-	beaconservice "fishtool/internal/service/beacon"
+	payloadbuild "fishtool/internal/payload/build"
+	"fishtool/internal/telemetry"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/service/cftunnel"
 	eventservice "fishtool/internal/service/events"
@@ -98,12 +98,12 @@ type serverServices struct {
 	broker        *eventservice.Broker
 	notifSvc      *notificationservice.Service
 	mcpServer     *mcpsvc.Server
-	beaconService *beaconservice.Service
+	beaconService *telemetry.Service
 	ingressGuard  *guard.Guard
 	geoipSvc      *geoip.Service
 	updaterSvc    *updater.Service
 	cfTunnel      *cftunnel.Manager
-	artifactBuild *artifactbuild.Service
+	artifactBuild *payloadbuild.Service
 	flowEngine    *flowengine.FlowEngine
 	auditLogger   *shared.AuditLogger
 	secretSvc     *shared.SecretService
@@ -260,17 +260,23 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 }
 
 func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDir string) {
-	beaconSvc := beaconservice.New(st, evidenceDir)
+	beaconSvc := telemetry.New(st, evidenceDir)
 	s.beaconService = beaconSvc
 	beaconSvc.SetBroker(s.broker)
 	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write, evidenceDir)
 	s.beaconHandler.SetBroker(s.broker)
+	if n, merr := st.MigrateLegacyEvidenceCAS(context.Background(), evidenceDir); merr != nil {
+		logutil.Warnf("telemetry: legacy evidence CAS migration: %v", merr)
+	} else if n > 0 {
+		logutil.Infof("telemetry: migrated %d legacy evidence files into CAS", n)
+	}
 
 	peSvc := &peutil.Service{}
-	compiler := artifactbuild.NewCompiler()
-	buildSvc := artifactbuild.New(st, nil, compiler, nil)
+	compiler := payloadbuild.NewCompiler()
+	buildSvc := payloadbuild.New(st, nil, compiler, nil)
 	s.artifactBuild = buildSvc
 	buildSvc.SetAttachmentResolver(s.makeAttachmentResolver(st, attachmentDir))
+	buildSvc.SetCacheDir(filepath.Join(dataDir, "builder_cache"))
 	s.builderHandler = builderhdlr.New(builderhdlr.Options{
 		Store: st, BuildSvc: buildSvc, PE: peSvc,
 		Audit: s.auditLogger.Write, LLM: s.llmHandler.ResolveProvider,
@@ -280,6 +286,7 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		compiler.Configure(x64, x86)
 		buildSvc.InvalidateBaseCache()
 	})
+	beaconSvc.StartEvidenceGC(s.closeCtx)
 	x64, x86 := settings.ReadMinGW(context.Background(), st)
 	compiler.Configure(x64, x86)
 

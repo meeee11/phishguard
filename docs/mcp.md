@@ -72,7 +72,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 | 通知（任意方法，无 `id`；如 `notifications/initialized`） | 202 无体 |
 | `tools/list` | 列出已暴露工具组的工具（只读令牌自动隐藏写工具；`?mode=compact` 返回最多 6 个精简发现/组合入口工具），附带 `readOnlyHint` / `destructiveHint` / `idempotentHint` 标准注解 |
 | `tools/call` | 执行一次工具调用（结构化请求体工具同时支持标准 `{"body": {...}}` 与顶层扁平参数；未知键名或缺必填项报错会自动附带允许的参数清单便于 1 轮自修复） |
-| `resources/list` / `resources/read` | 读取内置权威规范文档：`phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema` |
+| `resources/list` / `resources/read` | 读取内置权威规范文档：`phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder-v4` |
 | `prompts/list` / `prompts/get` | 获取高频标准化任务提示词：`prepare_phishing_drill`、`analyze_campaign_results`、`troubleshoot_delivery` |
 | `ping` | 健康探测 |
 
@@ -86,7 +86,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 
 ---
 
-## 4. 工具组（19 个 / 243 个工具）
+## 4. 工具组（19 个 / 269 个工具）
 
 | 组 id | 覆盖 | 代表工具 |
 |---|---|---|
@@ -102,8 +102,8 @@ curl -s http://host:8080/manage-xxxx/mcp \
 | `notifications` | 应用内通知只读查看 | `notifications_list` |
 | `audit` | 审计日志检索 | `audit_logs_list` |
 | `drops` | 丢弃与排除（目标数对不上先看这） | `drop_events_list` |
-| `beacon` | v2 回连监听器、聚合主机、观测与证据元数据 | `beacon_listeners_create` `beacon_hosts_list` `beacon_host_evidence` `beacon_payload_revoke` |
-| `exetools` | 声明式载荷构建（分组键保留以兼容 19 组契约）：Agent/Delivery Profile 与配方的 CRUD、构建/校验、历史构建、签发载荷、LLM 源码生成、工具链自检；`builder_build` 返回构建元数据（产物二进制在控制台下载，MCP 二进制响应上限 256 KiB） | `builder_agent_profiles_list` `builder_recipe_create` `builder_build` `builder_check` `builder_builds_list` `builder_payloads_list` `builder_generate_source` `builder_toolchain` |
+| `beacon` | v4 回连监听器（codec_mode 锁定）、服务端身份归并主机、运行/观测/证据分页查询、证据配额与 Pin、主机合并、载荷吊销 | `beacon_listeners_create` `beacon_hosts_list` `beacon_host_merge` `beacon_host_evidence` `beacon_runs_list` `beacon_observations_list` `beacon_evidence_list` `beacon_evidence_quota` `beacon_evidence_pin` `beacon_payload_revoke` |
+| `exetools` | v4 声明式载荷构建（分组键保留以兼容 19 组契约）：Behavior/Transport/Packaging Profile 与配方的 CRUD、统一不可变修订列表/查看/Diff/Restore、Schema 查询与 AI 结构化草稿、构建/只读计划预检、历史构建、签发载荷、LLM 源码生成、工具链自检；`builder_build` 返回构建元数据（产物二进制在控制台下载，MCP 二进制响应上限 256 KiB） | `builder_catalog` `builder_schema_get` `builder_behavior_profiles_list` `builder_transport_profiles_list` `builder_packaging_profiles_list` `builder_recipe_create` `builder_revisions_list` `builder_revision_diff` `builder_ai_draft` `builder_build` `builder_check` `builder_builds_list` `builder_payloads_list` `builder_toolchain` |
 | `llm` | LLM 端点管理、无状态探活、按配置拉模型与文本生成 | `llm_configs_create` `llm_configs_probe` `llm_models_probe` `llm_generate` |
 | `settings` | 平台自身配置（全量结构化 Schema；`settings_mcp` / `settings_llm_get` / `settings_connectivity_get` / `mcp_tool_stats` 只读；含 GeoIP 内网网段地域映射、多通道 Webhook 与测试、退信抑制、拉黑邮箱、UA 过滤、Access Guard 封禁/解封与数据留存） | `settings_connectivity_get` `settings_geoip_status` `settings_geoip_zones_set` `settings_webhooks_set` `settings_webhooks_test` `settings_bounces_list` `settings_blocked_emails_add` `settings_access_guard_ban_add` `settings_retention_run` |
 | `dashboard` | 一键全景概览（`drill_overview`）、总览 KPI、就绪度、趋势 | `drill_overview` `dashboard_summary` `dashboard_readiness` `dashboard_timeseries` |
@@ -117,7 +117,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 
 > 为什么 multipart 不走 MCP：协议没有「客户端 → 服务端」的文件原语，tool arguments 就是一个 JSON 对象，二进制只在反方向存在（tool result 的 image / audio / embedded-resource blob）。唯一的带内替代是把文件 base64 后塞进字符串参数——`/mcp` 受 32 MB 请求体上限（≈24 MB 原文件），且客户端侧要把整个文件读进模型上下文（1 MB ≈ 几十万 token），大文件不可行、载荷与私钥进上下文也不安全。服务端也不接受主机路径参数（客户端与服务端通常不同机，且 agent 不得访问主机文件系统）。
 >
-> 注意**不是所有「上传」都是 multipart**：证书是 PEM 文本（`sites_certificate_set`）、人员导入有 JSON 行版本（`persons_import` / `audience_prepare_roster`）、载荷构建另有 `builder_generate_source`——这些都在工具面里。
+> 注意**不是所有「上传」都是 multipart**：证书是 PEM 文本（`sites_certificate_set`）、人员导入有 JSON 行版本（`persons_import` / `audience_prepare_roster`）、载荷构建另有 `builder_generate_source` 与 `builder_ai_draft`——这些都在工具面里。
 
 ---
 

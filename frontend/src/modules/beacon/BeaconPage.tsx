@@ -10,22 +10,22 @@ import {
 } from 'lucide-react';
 import {
   ActionMenu, Alert, Badge, Button, Card, CardHeader, CardTitle, CopyButton, DataSurface,
-  DataTable, EmptyState, IconButton, PageContainer, PageHeader, Pagination, SearchInput,
-  Segmented, Sheet, StatCard, useConfirm,
+  DataTable, EmptyState, Field, IconButton, Modal, ModalFooter, PageContainer, PageHeader,
+  Pagination, SearchInput, Segmented, Select, Sheet, StatCard, useConfirm,
 } from '@/design-system';
 import { triggerBlobDownload } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  deleteHost, deleteListener, getHost, listHosts, listListeners,
-  revokeBeaconPayload, startListener, stopListener,
-  type BeaconHost, type BeaconListener, type HostActivity,
+  deleteHost, deleteListener, getEvidenceQuota, getHost, listHosts, listListeners,
+  mergeHost, pinEvidence, revokeBeaconPayload, startListener, stopListener,
+  type BeaconHost, type BeaconListener, type Evidence, type HostActivity,
 } from '@/api/beacon';
 import { useT } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { downloadCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
+import { formatBytes, formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { EvidenceGalleryPanel } from './EvidenceGalleryPanel';
 import { HostObservationsPanel } from './HostObservationsPanel';
@@ -80,6 +80,9 @@ export function BeaconPage() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [revoked, setRevoked] = useState<ReadonlySet<string>>(new Set());
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState('');
+  const [mergeCandidates, setMergeCandidates] = useState<BeaconHost[]>([]);
 
   const errText = (e: unknown): string => (e instanceof Error ? e.message : t('beacon.listenerOpFailed'));
 
@@ -127,6 +130,11 @@ export function BeaconPage() {
     queryKey: [...queryKeys.beacon.all, 'host-detail', selectedHostId],
     queryFn: () => getHost(selectedHostId),
     enabled: Boolean(selectedHostId),
+  });
+  const quotaQuery = useQuery({
+    queryKey: [...queryKeys.beacon.all, 'evidence-quota'],
+    queryFn: getEvidenceQuota,
+    staleTime: 30_000,
   });
 
   const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
@@ -285,6 +293,45 @@ export function BeaconPage() {
     if (!detailQuery.data) return;
     const blob = new Blob([JSON.stringify(detailQuery.data, null, 2)], { type: 'application/json;charset=utf-8' });
     triggerBlobDownload(blob, `host-${detailQuery.data.host.hostname || detailQuery.data.host.id}.json`);
+  };
+
+  const openMerge = async () => {
+    if (!selectedHostId) return;
+    setMergeSourceId('');
+    try {
+      const res = await listHosts(1, 100, '', '', '');
+      setMergeCandidates(res.data.filter(h => h.id !== selectedHostId));
+      setMergeOpen(true);
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  const submitMerge = async () => {
+    if (!selectedHostId || !mergeSourceId) return;
+    setBusy('merge-host');
+    setError('');
+    try {
+      await mergeHost(selectedHostId, mergeSourceId);
+      toast.success(t('beacon.mergeHostDone'));
+      setMergeOpen(false);
+      setMergeSourceId('');
+      refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const toggleEvidencePin = async (ev: Evidence) => {
+    try {
+      await pinEvidence(ev.id, !ev.pinned);
+      void detailQuery.refetch();
+      void quotaQuery.refetch();
+    } catch (e) {
+      setError(errText(e));
+    }
   };
 
   const selectHost = (id: string) => {
@@ -858,6 +905,9 @@ export function BeaconPage() {
               ]}
             />
             <div className="flex items-center gap-1.5">
+              <Button size="xs" variant="secondary" onClick={() => void openMerge()}>
+                {t('beacon.mergeHost')}
+              </Button>
               <Button size="xs" variant="secondary" disabled={!detailQuery.data} onClick={exportHostDetailJson}>
                 <FileJson className="h-3.5 w-3.5" />{t('beacon.exportJson')}
               </Button>
@@ -878,7 +928,21 @@ export function BeaconPage() {
           )}
 
           {detailTab === 'evidence' && (
-            <EvidenceGalleryPanel evidence={detailQuery.data?.evidence ?? []} />
+            <div className="space-y-3">
+              {quotaQuery.data && (
+                <Badge size="sm" tone="neutral">
+                  {t('beacon.evidence.quota', {
+                    files: quotaQuery.data.files,
+                    pinned: quotaQuery.data.pinned_files,
+                    bytes: formatBytes(quotaQuery.data.bytes),
+                  })}
+                </Badge>
+              )}
+              <EvidenceGalleryPanel
+                evidence={detailQuery.data?.evidence ?? []}
+                onTogglePin={ev => void toggleEvidencePin(ev)}
+              />
+            </div>
           )}
 
           {detailTab === 'payloads' && (
@@ -946,6 +1010,37 @@ export function BeaconPage() {
           )}
         </div>
       </Sheet>
+      <Modal
+        open={mergeOpen}
+        onOpenChange={setMergeOpen}
+        size="md"
+        title={t('beacon.mergeHostTitle')}
+        description={t('beacon.mergeHostDesc')}
+        footer={(
+          <ModalFooter
+            onCancel={() => setMergeOpen(false)}
+            onConfirm={() => void submitMerge()}
+            confirmLabel={t('beacon.mergeHost')}
+            confirmDisabled={!mergeSourceId}
+            confirmLoading={busy === 'merge-host'}
+          />
+        )}
+      >
+        <div className="space-y-3">
+          {error && <Alert tone="danger" title={error} />}
+          <Field label={t('beacon.mergeHostSource')}>
+            <Select
+              value={mergeSourceId}
+              onValueChange={setMergeSourceId}
+              options={mergeCandidates.map(h => ({
+                value: h.id,
+                label: `${h.hostname || h.id} · ${h.fingerprint.slice(0, 24)}`,
+              }))}
+              placeholder={t('beacon.mergeHostSource')}
+            />
+          </Field>
+        </div>
+      </Modal>
     </PageContainer>
   );
 }

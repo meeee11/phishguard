@@ -3,6 +3,8 @@ package campaign
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +15,7 @@ import (
 	"testing"
 
 	"fishtool/internal/doctime"
-	domainagent "fishtool/internal/domain/agent"
+	"fishtool/internal/payload/model"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domainsite "fishtool/internal/domain/site"
 	campaignreport "fishtool/internal/service/campaign/report"
@@ -50,7 +52,7 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 	}
 	targets, _, _ := st.ListTargets(ctx, c.ID, 0, 0)
 	const pid = "payload-cjk-1"
-	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: pid, BuildID: "build-1", Status: domainagent.PayloadActive}, nil); err != nil {
+	if err := st.IssuePayload(ctx, model.IssuedPayload{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: pid, BuildID: "build-1", Status: model.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateSiteCallbackCapture(ctx, domainsite.CallbackCapture{
@@ -67,12 +69,19 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 		t.Fatal(err)
 	}
 
-	// Place beacon screenshot under Chinese category directory "截图/<pid>/screen.png" (P0-3).
-	cjkShot := filepath.Join(evidenceDir, "截图", pid, "screen.png")
+	// Store a CJK-category screenshot in the v4 evidence CAS.
+	cjkData := []byte("cjk-screenshot-bytes")
+	cjkSum := sha256.Sum256(cjkData)
+	cjkSHA := hex.EncodeToString(cjkSum[:])
+	cjkRel := "blobs/" + cjkSHA[:2] + "/" + cjkSHA[2:4] + "/" + cjkSHA
+	cjkShot := filepath.Join(evidenceDir, filepath.FromSlash(cjkRel))
 	if err := os.MkdirAll(filepath.Dir(cjkShot), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cjkShot, []byte("cjk-screenshot-bytes"), 0o600); err != nil {
+	if err := os.WriteFile(cjkShot, cjkData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertEvidenceBlobAndLink(ctx, model.EvidenceBlob{SHA256: cjkSHA, SizeBytes: int64(len(cjkData)), MimeType: "image/png", RelPath: cjkRel}, model.EvidenceLink{ID: "ev-cjk", PayloadID: pid, CampaignID: c.ID, Category: "截图", Name: "screen.png", BlobSHA256: cjkSHA}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +104,7 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 	var hasCJK, hasNDJSON, hasTokenCSV bool
 	for _, f := range zr.File {
 		switch f.Name {
-		case "files/evidence/截图/" + pid + "/screen.png":
+		case "files/evidence/" + cjkRel:
 			hasCJK = true
 		case "tables/site_callback_captures.ndjson":
 			hasNDJSON = true

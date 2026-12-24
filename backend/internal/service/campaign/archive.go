@@ -12,11 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -243,6 +241,7 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 			removeEvidencePayloadDirs(s.evidenceDir, removable)
 		}
 	}
+	s.cleanupOrphanEvidenceFiles(ctx)
 	if err := s.archiveRepo.Vacuum(ctx); err != nil {
 		logutil.Warnf("archive %s: vacuum failed (archive is valid): %v", id, err)
 	}
@@ -491,7 +490,7 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 		})
 	}
 	if err == nil {
-		err = s.writeEvidenceFiles(payloadIDs, writeStream)
+		err = s.writeEvidenceFiles(ctx, campaign.ID, writeStream)
 	}
 	if err == nil {
 		err = writeFile("README.txt", []byte(archiveReadme))
@@ -536,64 +535,58 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 	return info.Size(), counts, expected, nil
 }
 
-func (s *Service) writeEvidenceFiles(payloadIDs []string, writeStream func(string, func(io.Writer) error) error) error {
-	if s.evidenceDir == "" || len(payloadIDs) == 0 {
+func (s *Service) writeEvidenceFiles(ctx context.Context, campaignID string, writeStream func(string, func(io.Writer) error) error) error {
+	if s.evidenceDir == "" || s.archiveRepo == nil {
 		return nil
 	}
-	seen, uniqueIDs := make(map[string]bool, len(payloadIDs)), make([]string, 0, len(payloadIDs))
-	for _, id := range payloadIDs {
-		if validArchivePayloadID(id) && !seen[id] {
-			seen[id] = true
-			uniqueIDs = append(uniqueIDs, id)
-		}
-	}
-	sort.Strings(uniqueIDs)
-	cats, err := os.ReadDir(s.evidenceDir)
+	rels, err := s.archiveRepo.CampaignEvidenceRelPaths(ctx, campaignID)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
 	cleanRoot := filepath.Clean(s.evidenceDir)
-	for _, cat := range cats {
-		if !cat.IsDir() || cat.Type()&fs.ModeSymlink != 0 {
+	for _, rel := range rels {
+		cleanRel := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+		if cleanRel == "." || strings.HasPrefix(cleanRel, "../") || strings.HasPrefix(cleanRel, "/") || !filepath.IsLocal(filepath.FromSlash(cleanRel)) {
 			continue
 		}
-		for _, pid := range uniqueIDs {
-			pidDir, ok := safeEvidencePayloadDir(cleanRoot, cat.Name(), pid)
-			if !ok {
-				continue
-			}
-			err := filepath.WalkDir(pidDir, func(p string, entry fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					if errors.Is(walkErr, os.ErrNotExist) {
-						return nil
-					}
-					return walkErr
-				}
-				if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
-					return nil
-				}
-				rel, err := filepath.Rel(cleanRoot, p)
-				if err != nil || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || rel == ".." || filepath.IsAbs(rel) {
-					return fmt.Errorf("evidence path escapes root: %s", p)
-				}
-				return writeStream("files/evidence/"+filepath.ToSlash(rel), func(w io.Writer) error {
-					src, err := os.Open(p)
-					if err != nil {
-						return err
-					}
-					_, copyErr := io.Copy(w, src)
-					return firstErr(copyErr, src.Close())
-				})
-			})
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
+		srcPath := filepath.Join(cleanRoot, filepath.FromSlash(cleanRel))
+		if !strings.HasPrefix(srcPath, cleanRoot+string(os.PathSeparator)) {
+			continue
+		}
+		if _, statErr := os.Stat(srcPath); statErr != nil {
+			continue
+		}
+		entry := "files/evidence/" + cleanRel
+		if err := writeStream(entry, func(w io.Writer) error {
+			src, err := os.Open(srcPath)
+			if err != nil {
 				return err
 			}
+			_, copyErr := io.Copy(w, src)
+			return firstErr(copyErr, src.Close())
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (s *Service) cleanupOrphanEvidenceFiles(ctx context.Context) {
+	if s.evidenceDir == "" || s.archiveRepo == nil {
+		return
+	}
+	rels, err := s.archiveRepo.EmptyOrphanEvidenceBlobs(ctx)
+	if err != nil {
+		logutil.Warnf("evidence cleanup: %v", err)
+		return
+	}
+	cleanRoot := filepath.Clean(s.evidenceDir) + string(os.PathSeparator)
+	for _, rel := range rels {
+		full := filepath.Join(s.evidenceDir, filepath.FromSlash(rel))
+		if strings.HasPrefix(filepath.Clean(full), cleanRoot) {
+			_ = os.Remove(full)
+		}
+	}
 }
 
 func openVerifiedArchive(path, campaignID string, userErrors bool) (*zip.ReadCloser, archiveManifest, error) {
@@ -821,8 +814,8 @@ func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPa
 
 var canonicalArchiveTableOrder = []string{
 	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
-	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "payload_builds", "issued_payloads",
-	"host_payload_links", "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions",
+	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
+	"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
 	"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 }
 
@@ -941,10 +934,12 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 		if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
 			return rollback(fmt.Errorf("archive path escapes evidence root: %s", f.Name))
 		}
-		// Expect <category>/<payload_id>/<filename> and enforce category validity + payload_id belongs to this campaign.
-		parts := strings.Split(rel, "/")
-		if len(parts) < 3 || !validArchiveEvidenceCategory(parts[0]) || !allowedPayloads[parts[1]] {
-			return rollback(fmt.Errorf("archive evidence entry %s does not belong to restored campaign payloads", f.Name))
+		if !strings.HasPrefix(rel, "blobs/") {
+			// Legacy layout: expect <category>/<payload_id>/<filename>.
+			parts := strings.Split(rel, "/")
+			if len(parts) < 3 || !validArchiveEvidenceCategory(parts[0]) || !allowedPayloads[parts[1]] {
+				return rollback(fmt.Errorf("archive evidence entry %s does not belong to restored campaign payloads", f.Name))
+			}
 		}
 		target := filepath.Join(cleanRoot, filepath.FromSlash(rel))
 		if !strings.HasPrefix(target, rootPrefix) {

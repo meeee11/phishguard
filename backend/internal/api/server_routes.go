@@ -122,6 +122,7 @@ func (s *Server) invalidateReadCachesForPath(subPath string) {
 	case strings.HasPrefix(subPath, "/api/rosters"),
 		strings.HasPrefix(subPath, "/api/roster-versions"),
 		strings.HasPrefix(subPath, "/api/beacon/"),
+		strings.HasPrefix(subPath, "/api/telemetry/"),
 		strings.HasPrefix(subPath, "/api/email-templates"),
 		strings.HasPrefix(subPath, "/api/smtp-"):
 		// Affects dashboard summary/readiness only; WarRoom caches remain hot.
@@ -271,8 +272,9 @@ func (s *Server) registerRoutes() {
 	crud("/llm-configs", s.llmHandler.List, s.llmHandler.Create, s.llmHandler.Get, s.llmHandler.Update, s.llmHandler.Delete)
 	crud("/site-services", s.siteHandler.List, s.siteHandler.Create, s.siteHandler.Get, s.siteHandler.Update, s.siteHandler.Delete)
 	crud("/beacon/listeners", s.beaconHandler.ListListeners, s.beaconHandler.CreateListener, s.beaconHandler.GetListener, s.beaconHandler.UpdateListener, s.beaconHandler.DeleteListener)
-	crud("/builder/agent-profiles", s.builderHandler.ListAgentProfiles, s.builderHandler.CreateAgentProfile, s.builderHandler.GetAgentProfile, s.builderHandler.UpdateAgentProfile, s.builderHandler.DeleteAgentProfile)
-	crud("/builder/delivery-profiles", s.builderHandler.ListDeliveryProfiles, s.builderHandler.CreateDeliveryProfile, s.builderHandler.GetDeliveryProfile, s.builderHandler.UpdateDeliveryProfile, s.builderHandler.DeleteDeliveryProfile)
+	crud("/builder/behavior-profiles", s.builderHandler.ListProfiles, s.builderHandler.CreateProfile, s.builderHandler.GetProfile, s.builderHandler.UpdateProfile, s.builderHandler.DeleteProfile)
+	crud("/builder/transport-profiles", s.builderHandler.ListProfiles, s.builderHandler.CreateProfile, s.builderHandler.GetProfile, s.builderHandler.UpdateProfile, s.builderHandler.DeleteProfile)
+	crud("/builder/packaging-profiles", s.builderHandler.ListProfiles, s.builderHandler.CreateProfile, s.builderHandler.GetProfile, s.builderHandler.UpdateProfile, s.builderHandler.DeleteProfile)
 	crud("/builder/recipes", s.builderHandler.ListRecipes, s.builderHandler.CreateRecipe, s.builderHandler.GetRecipe, s.builderHandler.UpdateRecipe, s.builderHandler.DeleteRecipe)
 	crud("/scenarios", s.flowHandler.List, s.flowHandler.Create, s.flowHandler.GetScenario, s.flowHandler.UpdateScenario, s.flowHandler.DeleteScenario)
 
@@ -501,13 +503,20 @@ func (s *Server) registerRoutes() {
 		{"POST /beacon/listeners/{id}/start", s.beaconHandler.StartListener},
 		{"POST /beacon/listeners/{id}/stop", s.beaconHandler.StopListener},
 		{"POST /beacon/payloads/{payloadId}/revoke", s.beaconHandler.RevokePayload},
-		{"GET /beacon/hosts", s.beaconHandler.ListHosts},
-		{"GET /beacon/hosts/{id}", s.beaconHandler.GetHost},
-		{"DELETE /beacon/hosts/{id}", s.beaconHandler.DeleteHost},
-		{"GET /beacon/hosts/{id}/evidence", s.beaconHandler.HostEvidence},
-		{"GET /beacon/evidence/{id}", s.beaconHandler.DownloadEvidence},
-		{"GET /beacon/payloads/{payloadId}/evidence", s.beaconHandler.EvidenceByPayload},
+		{"GET /telemetry/hosts", s.beaconHandler.ListHosts},
+		{"GET /telemetry/hosts/{id}", s.beaconHandler.GetHost},
+		{"DELETE /telemetry/hosts/{id}", s.beaconHandler.DeleteHost},
+		{"POST /telemetry/hosts/{id}/merge", s.beaconHandler.MergeHosts},
+		{"GET /telemetry/hosts/{id}/evidence", s.beaconHandler.HostEvidence},
+		{"GET /telemetry/runs", s.beaconHandler.ListRuns},
+		{"GET /telemetry/observations", s.beaconHandler.ListObservations},
+		{"GET /telemetry/evidence", s.beaconHandler.ListEvidence},
+		{"GET /telemetry/evidence/quota", s.beaconHandler.EvidenceQuota},
+		{"POST /telemetry/evidence/{id}/pin", s.beaconHandler.PinEvidence},
+		{"GET /telemetry/evidence/{id}/content", s.beaconHandler.DownloadEvidence},
+		{"GET /telemetry/payloads/{payloadId}/evidence", s.beaconHandler.EvidenceByPayload},
 		{"GET /builder/catalog", s.builderHandler.Catalog},
+		{"GET /builder/schemas/{kind}", s.builderHandler.Schema},
 		{"GET /builder/toolchain", s.builderHandler.Toolchain},
 		{"GET /builder/defaults", s.builderHandler.Defaults},
 		{"POST /builder/build", s.builderHandler.Build},
@@ -520,6 +529,11 @@ func (s *Server) registerRoutes() {
 		{"POST /builder/pe/inspect", s.builderHandler.PEInspect},
 		{"POST /builder/pe/transform", s.builderHandler.PETransform},
 		{"POST /builder/generate-source", s.builderHandler.GenerateSource},
+		{"POST /builder/ai/draft", s.builderHandler.AIDraft},
+		{"GET /builder/{kind}/{id}/revisions", s.builderHandler.ListRevisions},
+		{"GET /builder/{kind}/{id}/revisions/{rev}", s.builderHandler.GetRevision},
+		{"GET /builder/{kind}/{id}/diff", s.builderHandler.DiffRevisions},
+		{"POST /builder/{kind}/{id}/restore", s.builderHandler.RestoreRevision},
 		{"GET /builder/keyring", s.builderHandler.ListKeyring},
 		{"POST /builder/keyring/rotate", s.builderHandler.RotateKeyring},
 		{"DELETE /builder/keyring/{keyID}", s.builderHandler.DeleteKeyringKey},

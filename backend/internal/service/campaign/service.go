@@ -11,7 +11,7 @@ import (
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/geoip"
-	"fishtool/internal/service/artifactbuild"
+	"fishtool/internal/payload/build"
 	"fishtool/internal/service/events"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/service/notification"
@@ -44,9 +44,9 @@ type MetricsRecorder interface {
 }
 
 type PayloadBuildService interface {
-	Build(ctx context.Context, req artifactbuild.BuildRequest) (*artifactbuild.BuildResult, error)
-	ResolveBuild(ctx context.Context, req artifactbuild.BuildRequest) (*artifactbuild.ResolvedBuild, error)
-	CheckResolved(ctx context.Context, rb *artifactbuild.ResolvedBuild) error
+	Build(ctx context.Context, req build.BuildRequest) (*build.BuildResult, error)
+	ResolveBuild(ctx context.Context, req build.BuildRequest) (*build.ResolvedBuild, error)
+	CheckResolved(ctx context.Context, rb *build.ResolvedBuild) error
 }
 
 type PrecheckStore interface {
@@ -86,6 +86,8 @@ type ArchiveRepository interface {
 	StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next store.ArchiveRowIter) error) error
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
 	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error
+	CampaignEvidenceRelPaths(ctx context.Context, campaignID string) ([]string, error)
+	EmptyOrphanEvidenceBlobs(ctx context.Context) ([]string, error)
 	Vacuum(ctx context.Context) error
 }
 
@@ -437,6 +439,7 @@ func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error)
 		return "", err
 	}
 	removeEvidencePayloadDirs(s.evidenceDir, payloadIDs)
+	s.cleanupOrphanEvidenceFiles(ctx)
 	if s.tokenRevoked != nil && len(targets) > 0 {
 		s.tokenRevoked(id, targetIDsOf(targets))
 	}

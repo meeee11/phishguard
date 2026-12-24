@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   getHost: vi.fn(),
   deleteHost: vi.fn(),
   revokeBeaconPayload: vi.fn(),
+  getEvidenceQuota: vi.fn(),
+  pinEvidence: vi.fn(),
+  mergeHost: vi.fn(),
 }));
 
 vi.mock('@/api/beacon', async importOriginal => {
@@ -24,6 +27,9 @@ vi.mock('@/api/beacon', async importOriginal => {
     getHost: mocks.getHost,
     deleteHost: mocks.deleteHost,
     revokeBeaconPayload: mocks.revokeBeaconPayload,
+    getEvidenceQuota: mocks.getEvidenceQuota,
+    pinEvidence: mocks.pinEvidence,
+    mergeHost: mocks.mergeHost,
   };
 });
 
@@ -90,6 +96,9 @@ describe('BeaconPage', () => {
       ],
     });
     mocks.deleteHost.mockResolvedValue(undefined);
+    mocks.getEvidenceQuota.mockResolvedValue({ files: 1, pinned_files: 0, bytes: 20480 });
+    mocks.pinEvidence.mockResolvedValue({ id: 'ev-1', pinned: true });
+    mocks.mergeHost.mockResolvedValue({});
   });
 
   it('renders structured observations, searchable process table, screenshot gallery, and URL sync', async () => {

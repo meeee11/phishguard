@@ -23,6 +23,7 @@ import (
 	"fishtool/internal/attachmentfile"
 	"fishtool/internal/logutil"
 	"fishtool/internal/secret"
+	"fishtool/internal/payload/model"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
 	"fishtool/pkg/i18n"
@@ -164,54 +165,55 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 }
 
 type attachmentRefIndex struct {
-	agentProfiles    []store.AgentProfile
-	deliveryProfiles []store.DeliveryProfile
+	profiles []store.ProfileRecord
 }
 
 func (h *Handler) loadAttachmentRefIndex(ctx context.Context) (*attachmentRefIndex, error) {
-	agentProfiles, _, err := h.store.ListAgentProfiles(ctx, "", 0, 0)
+	var profiles []store.ProfileRecord
+	for _, kind := range []string{"behavior", "transport", "packaging"} {
+		items, _, err := h.store.ListProfiles(ctx, kind, "", 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		profiles = append(profiles, items...)
+	}
+	recipes, _, err := h.store.ListRecipes(ctx, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	deliveryProfiles, _, err := h.store.ListDeliveryProfiles(ctx, "", 0, 0)
-	if err != nil {
-		return nil, err
+	seen := make(map[string]bool, len(recipes)*2)
+	for _, p := range profiles {
+		seen[p.Kind+"|"+p.ID+"@"+fmt.Sprintf("%d", p.Revision)] = true
 	}
-	// Also include pinned historical profile revisions referenced by saved build recipes
-	// so deleting an attachment cannot break a recipe locked to an older revision.
-	recipes, _, err := h.store.ListBuildRecipes(ctx, "", 0, 0)
-	if err != nil {
-		return nil, err
-	}
-	seenAgentRev := make(map[string]bool, len(agentProfiles))
-	for _, p := range agentProfiles {
-		seenAgentRev[fmt.Sprintf("%s@%d", p.ID, p.Revision)] = true
-	}
-	seenDelRev := make(map[string]bool, len(deliveryProfiles))
-	for _, p := range deliveryProfiles {
-		seenDelRev[fmt.Sprintf("%s@%d", p.ID, p.Revision)] = true
+	addRevision := func(kind string, ref model.ResourceRef) error {
+		if ref.ID == "" || ref.Pin != "pinned" || ref.Revision <= 0 {
+			return nil
+		}
+		key := kind + "|" + ref.ID + "@" + fmt.Sprintf("%d", ref.Revision)
+		if seen[key] {
+			return nil
+		}
+		seen[key] = true
+		rev, rerr := h.store.GetProfileRevision(ctx, kind, ref.ID, ref.Revision)
+		if rerr == nil {
+			profiles = append(profiles, rev)
+		}
+		return nil
 	}
 	for _, r := range recipes {
-		if r.AgentProfileID != "" && r.AgentProfileRevision > 0 {
-			k := fmt.Sprintf("%s@%d", r.AgentProfileID, r.AgentProfileRevision)
-			if !seenAgentRev[k] {
-				seenAgentRev[k] = true
-				if rev, rerr := h.store.GetAgentProfileRevision(ctx, r.AgentProfileID, r.AgentProfileRevision); rerr == nil {
-					agentProfiles = append(agentProfiles, rev)
-				}
-			}
+		if err := addRevision("behavior", r.Refs.Behavior); err != nil {
+			return nil, err
 		}
-		if r.DeliveryProfileID != "" && r.DeliveryProfileRevision > 0 {
-			k := fmt.Sprintf("%s@%d", r.DeliveryProfileID, r.DeliveryProfileRevision)
-			if !seenDelRev[k] {
-				seenDelRev[k] = true
-				if rev, rerr := h.store.GetDeliveryProfileRevision(ctx, r.DeliveryProfileID, r.DeliveryProfileRevision); rerr == nil {
-					deliveryProfiles = append(deliveryProfiles, rev)
-				}
+		if err := addRevision("packaging", r.Refs.Packaging); err != nil {
+			return nil, err
+		}
+		if r.Refs.Transport != nil {
+			if err := addRevision("transport", *r.Refs.Transport); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return &attachmentRefIndex{agentProfiles: agentProfiles, deliveryProfiles: deliveryProfiles}, nil
+	return &attachmentRefIndex{profiles: profiles}, nil
 }
 
 func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *attachmentRefIndex, sweep bool) (store.Attachment, *apperr.AppError, error) {
@@ -327,27 +329,22 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string, prelo
 	for _, name := range names {
 		add(i18n.RenderCtx(ctx, msg.M("attachment.ref_email_template", msg.Params{"name": name})))
 	}
-	var (
-		agentProfiles    []store.AgentProfile
-		deliveryProfiles []store.DeliveryProfile
-	)
-	if preloaded != nil {
-		agentProfiles, deliveryProfiles = preloaded.agentProfiles, preloaded.deliveryProfiles
-	} else {
-		idx, lerr := h.loadAttachmentRefIndex(ctx)
+	idx := preloaded
+	if idx == nil {
+		var lerr error
+		idx, lerr = h.loadAttachmentRefIndex(ctx)
 		if lerr != nil {
 			return nil, lerr
 		}
-		agentProfiles, deliveryProfiles = idx.agentProfiles, idx.deliveryProfiles
 	}
-	for _, p := range agentProfiles {
-		if jsonContainsString(p.ConfigJSON, id) {
-			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_agent_profile", msg.Params{"name": p.Name})))
+	for _, p := range idx.profiles {
+		if !jsonContainsString(p.ConfigJSON, id) {
+			continue
 		}
-	}
-	for _, p := range deliveryProfiles {
-		if jsonContainsString(p.ConfigJSON, id) {
+		if p.Kind == "packaging" {
 			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_delivery_profile", msg.Params{"name": p.Name})))
+		} else {
+			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_agent_profile", msg.Params{"name": p.Name})))
 		}
 	}
 	return refs, nil

@@ -142,18 +142,23 @@ var (
 	// live even though no line names it, and a documented test seam is live for
 	// the suite that owns it.
 	keep = map[string]string{
-		"agent.EncodeWireBody (internal/domain/agent/wire.go)": "wire codec reference implementation: the C++ codegen mirrors it and contract tests encode bodies with it",
-		"crypto.EnsureBeaconKeyPair (internal/crypto/crypto.go)": "legacy key helper retained for crypto package tests and migration diagnostics",
-		"mailer.Unwrap (internal/service/mailer/message.go)":            "error-chain hook: errors.Is/As walk it, nothing calls it by name",
-		"middleware.Unwrap (internal/api/middleware/logger.go)":         "http.ResponseController hook: the stdlib unwraps it",
-		"api.Unwrap (internal/api/server_routes.go)":                    "http.ResponseController hook: statusCaptureWriter unwraps it for SetWriteDeadline/Flush",
-		"shared.Unwrap (internal/api/shared/commandid.go)":              "http.ResponseController hook: handlers wrapped by commandRecorder unwrap it for SetWriteDeadline/Flush",
-		"sitehost.Unwrap (internal/service/sitehost/scenario_pages.go)": "http.ResponseController hook: the reverse proxy is served through statusRecorder and discovers Flush by unwrapping it",
-		"report.GlyphCount (internal/report/pdf.go)":                    "test seam: asserts one outline per glyph is shared across sizes and colours",
-		"store.UnmarshalJSON (internal/store/archive.go)":               "encoding/json hook on ArchiveCell: json.Unmarshal calls it by interface; the only by-name mention is another package's test of the same method name, so the name-based sweep sees it as test-only",
-		"dto.UnmarshalJSON (internal/api/dto/jsontext.go)":              "encoding/json hook on JSONText: json.Unmarshal calls it through json.Unmarshaler so JSON-string fields also accept native JSON objects/arrays",
-		"logutil.Default (internal/logutil/logutil.go)":                 "test seam: a capturing logger has to be restored, and SetDefault without a getter would leave every later test in the process writing into the capture",
-		"mcp.Tools (internal/mcp/server.go)":                            "test seam: the registry guard test walks the full tool list; production consumers go through tools/list, which must not become a second registry",
+		"model.EvalConditionMap (internal/payload/model/condition_eval.go)": "reference condition evaluator used to assert shared ConditionNode truth-table vectors",
+		"build.DecodeConfigBlock (internal/payload/build/program.go)":       "test/dev decoder used to verify AGCF resource round-trips and tamper detection",
+		"proto.SealRandom (internal/payload/proto/protocol.go)":             "test client envelope sealer used by telemetry/e2e contract tests",
+		"proto.EncodeArtifactBody (internal/payload/proto/protocol.go)":     "reference frame encoder mirroring the C++ runtime; exercised by contract tests",
+		"proto.EncodeInnerFrame (internal/payload/proto/protocol.go)":       "reference inner-frame encoder mirroring the C++ runtime; exercised by contract tests",
+		"crypto.BeaconPublicKeyHex (internal/crypto/crypto.go)":             "legacy RSA helper retained for crypto package tests and migration diagnostics",
+		"crypto.EnsureBeaconKeyPair (internal/crypto/crypto.go)":            "legacy key helper retained for crypto package tests and migration diagnostics",
+		"mailer.Unwrap (internal/service/mailer/message.go)":                "error-chain hook: errors.Is/As walk it, nothing calls it by name",
+		"middleware.Unwrap (internal/api/middleware/logger.go)":             "http.ResponseController hook: the stdlib unwraps it",
+		"api.Unwrap (internal/api/server_routes.go)":                        "http.ResponseController hook: statusCaptureWriter unwraps it for SetWriteDeadline/Flush",
+		"shared.Unwrap (internal/api/shared/commandid.go)":                  "http.ResponseController hook: handlers wrapped by commandRecorder unwrap it for SetWriteDeadline/Flush",
+		"sitehost.Unwrap (internal/service/sitehost/scenario_pages.go)":     "http.ResponseController hook: the reverse proxy is served through statusRecorder and discovers Flush by unwrapping it",
+		"report.GlyphCount (internal/report/pdf.go)":                        "test seam: asserts one outline per glyph is shared across sizes and colours",
+		"store.UnmarshalJSON (internal/store/archive.go)":                   "encoding/json hook on ArchiveCell: json.Unmarshal calls it by interface; the only by-name mention is another package's test of the same method name, so the name-based sweep sees it as test-only",
+		"dto.UnmarshalJSON (internal/api/dto/jsontext.go)":                  "encoding/json hook on JSONText: json.Unmarshal calls it through json.Unmarshaler so JSON-string fields also accept native JSON objects/arrays",
+		"logutil.Default (internal/logutil/logutil.go)":                     "test seam: a capturing logger has to be restored, and SetDefault without a getter would leave every later test in the process writing into the capture",
+		"mcp.Tools (internal/mcp/server.go)":                                "test seam: the registry guard test walks the full tool list; production consumers go through tools/list, which must not become a second registry",
 
 		// doctime.Instant is a codec, so UnmarshalJSON is reached by interface
 		// rather than by name.

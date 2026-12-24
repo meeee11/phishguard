@@ -8,6 +8,7 @@ export interface BeaconListener {
   bind_addr: string;
   callback_host: string;
   port: number;
+  codec_mode?: string;
   status: 'running' | 'stopped';
   started_at?: MillisTime;
   created_at: MillisTime;
@@ -18,6 +19,7 @@ export interface CreateListenerRequest {
   name: string;
   bind_addr?: string;
   callback_host?: string;
+  codec_mode?: string;
   port: number;
 }
 
@@ -25,6 +27,7 @@ export interface UpdateListenerRequest {
   name?: string;
   bind_addr?: string;
   callback_host?: string;
+  codec_mode?: string;
   port?: number;
 }
 
@@ -75,12 +78,14 @@ export interface Evidence {
   payload_id: string;
   run_id: string;
   host_id: string;
+  campaign_id?: string;
   category: string;
   name: string;
   storage_name: string;
   content_type: string;
   size_bytes: number;
   sha256: string;
+  pinned?: boolean;
   received_at: MillisTime;
   created_at: MillisTime;
 }
@@ -126,12 +131,24 @@ export const deleteListener = apiDelById('beaconListenersDelete');
 export const startListener = (id: string) => apiRequest<BeaconListener>('beaconListenersStart', { params: { id }, timeoutMs: 75_000 });
 export const stopListener = (id: string) => apiRequest<BeaconListener>('beaconListenersStop', { params: { id }, timeoutMs: 75_000 });
 
-export const listHosts = (page = 1, pageSize = 20, listenerId = '', q = '', activity: HostActivity | '' = '') =>
-  apiRequest<PaginatedResponse<BeaconHost>>('beaconHostsList', {
-    query: { page, page_size: pageSize, listener_id: listenerId, q, activity },
-  });
+export const listHosts = (
+  page = 1, pageSize = 20, listenerId = '', q = '', activity: HostActivity | '' = '', campaignId = '',
+) => apiRequest<PaginatedResponse<BeaconHost>>('beaconHostsList', {
+  query: { page, page_size: pageSize, listener_id: listenerId, q, activity, campaign_id: campaignId },
+});
 export const getHost = (id: string) => apiRequest<HostDetail>('beaconHostGet', { params: { id } });
 export const deleteHost = apiDelById('beaconHostDelete');
+export const mergeHost = (targetHostId: string, sourceHostId: string) =>
+  apiRequest<BeaconHost>('beaconHostMerge', { params: { id: targetHostId }, body: { source_host_id: sourceHostId } });
 export const revokeBeaconPayload = (payloadId: string) =>
   apiRequest<StatusResponse>('beaconPayloadRevoke', { params: { payloadId } });
 export const evidenceUrl = (id: string) => endpointUrl('beaconEvidenceFile', { id });
+
+export interface EvidenceQuota {
+  files: number;
+  pinned_files: number;
+  bytes: number;
+}
+export const getEvidenceQuota = () => apiRequest<EvidenceQuota>('beaconEvidenceQuota');
+export const pinEvidence = (id: string, pinned: boolean) =>
+  apiRequest<{ id: string; pinned: boolean }>('beaconEvidencePin', { params: { id }, body: { pinned } });

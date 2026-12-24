@@ -41,16 +41,6 @@ type SMTPAccount struct {
 	UpdatedAt         doctime.Instant   `json:"updated_at"`
 }
 
-func MinPositiveCap(caps ...int) int {
-	best := 0
-	for _, c := range caps {
-		if c > 0 && (best <= 0 || c < best) {
-			best = c
-		}
-	}
-	return best
-}
-
 type EmailBounce struct {
 	Email         string          `json:"email"`
 	Reason        string          `json:"reason"`

@@ -5,22 +5,24 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fishtool/internal/crypto"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
-	domainagent "fishtool/internal/domain/agent"
+	"fishtool/internal/crypto"
+	"fishtool/internal/payload/build"
+	"fishtool/internal/payload/model"
+	"fishtool/internal/payload/proto"
 	"fishtool/internal/peutil"
-	"fishtool/internal/service/artifactbuild"
 	llmsvc "fishtool/internal/service/llm"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
@@ -30,7 +32,7 @@ type LLMResolver func(ctx context.Context, configID, modelOverride string) (llms
 
 type Options struct {
 	Store         store.Store
-	BuildSvc      *artifactbuild.Service
+	BuildSvc      *build.Service
 	PE            *peutil.Service
 	Audit         shared.AuditFn
 	LLM           LLMResolver
@@ -59,21 +61,35 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-// ---- catalog / toolchain ----
+func auditActor(r *http.Request) string { return "" }
+
+// ---- catalog / schema / toolchain ----
 
 func (h *Handler) Catalog(w http.ResponseWriter, r *http.Request) {
 	c := h.BuildSvc.Catalog()
 	response.WriteJSON(w, http.StatusOK, map[string]any{
 		"modules":             c.StaticModules(),
 		"actions":             c.Actions(),
-		"runtime_version":     artifactbuild.RuntimeVersion,
-		"body_formats":        []string{"json", "form", "ndjson", "multipart"},
-		"wire_transports":     []string{"https_post"},
-		"wire_artifact_modes": []string{"separate", "multipart"},
+		"runtime_version":     build.RuntimeVersion,
+		"codecs":              proto.CodecIDs(),
+		"transports":          []string{"https_post"},
 		"delivery_node_types": []string{"executable", "document", "text", "shortcut"},
 		"delivery_containers": []string{"none", "zip"},
 		"zip_encryptions":     []string{"none", "aes256"},
+		"builtin_transports":  model.BuiltinTransportProfiles(),
 	})
+}
+
+func (h *Handler) Schema(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	schema, err := model.SchemaForKind(kind, h.BuildSvc.Catalog())
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(schema)
 }
 
 func (h *Handler) Toolchain(w http.ResponseWriter, r *http.Request) {
@@ -83,51 +99,141 @@ func (h *Handler) Toolchain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Defaults(w http.ResponseWriter, r *http.Request) {
-	agentExample := domainagent.AgentProfileConfig{
-		SchemaVersion: 1, Arch: domainagent.ArchX64,
-		Modules: []domainagent.ModuleInstance{
-			{ID: "identity", Type: "system.identity", Fields: []string{"hostname", "username", "domain"}},
-			{ID: "os", Type: "system.os", Fields: []string{"os_version", "os_major", "os_build", "uptime_seconds"}},
-			{ID: "network", Type: "system.network", Fields: []string{"mac_addresses", "internal_ips"}},
-			{ID: "screen", Type: "screen.capture", Params: json.RawMessage(`{"format":"jpeg","quality":75,"monitors":"all"}`)},
-		},
-		Actions: []domainagent.Action{
-			{Type: "wait", Params: json.RawMessage(`{"ms":1000}`)},
-			{Type: "collect", Params: json.RawMessage(`{"instances":["identity","os","network"]}`)},
-			{Type: "collect", Params: json.RawMessage(`{"instances":["screen"]}`)},
-			{Type: "send", Params: json.RawMessage(`{"what":"both"}`)},
-			{Type: "exit", Params: json.RawMessage(`{"code":0}`)},
-		},
-		Wire: domainagent.WireProfile{
-			Transport: "https_post", Method: "POST", Path: "/",
-			ContentType: "application/json", BodyFormat: "json",
-			Layout: json.RawMessage(`{"device":{"hostname":"$field(identity.hostname)","username":"$field(identity.username)","os":"$field(os.os_version)"},"network":{"mac":"$field(network.mac_addresses)","ip":"$field(network.internal_ips)"},"records":"$records","timestamp":"$now"}`),
-		},
+	behavior, packaging := model.DefaultProfiles()
+	transport := model.BuiltinTransportProfiles()[0]
+	recipe := model.BuildRecipe{
+		Name: "默认配方", Arch: model.ArchX64,
+		Refs:       model.RecipeRefs{Behavior: model.ResourceRef{Pin: "pinned"}, Packaging: model.ResourceRef{Pin: "pinned"}},
+		OutputName: "report.exe",
 	}
-	deliveryExample := domainagent.DeliveryProfileConfig{
-		SchemaVersion: 1, Entry: "exe",
-		Nodes: []domainagent.DeliveryNode{{ID: "exe", Type: "executable", Filename: "report.exe"}},
-	}
-	ab, _ := json.MarshalIndent(agentExample, "", "  ")
-	db, _ := json.MarshalIndent(deliveryExample, "", "  ")
+	ab, _ := json.MarshalIndent(behavior, "", "  ")
+	tb, _ := json.MarshalIndent(transport, "", "  ")
+	pb, _ := json.MarshalIndent(packaging, "", "  ")
+	rb, _ := json.MarshalIndent(recipe, "", "  ")
 	response.WriteJSON(w, http.StatusOK, map[string]any{
-		"agent_profile":    json.RawMessage(ab),
-		"delivery_profile": json.RawMessage(db),
+		"behavior_profile":   json.RawMessage(ab),
+		"transport_profile":  json.RawMessage(tb),
+		"packaging_profile":  json.RawMessage(pb),
+		"recipe":             json.RawMessage(rb),
+		"builtin_transports": model.BuiltinTransportProfiles(),
 	})
 }
 
-// ---- agent profiles ----
+// ---- profile normalization / validation ----
 
-type agentProfileRequest struct {
-	Name             string                         `json:"name"`
-	Description      string                         `json:"description"`
-	Config           domainagent.AgentProfileConfig `json:"config"`
-	ExpectedRevision int64                          `json:"expected_revision"`
+func normalizeAndValidateProfile(kind string, raw json.RawMessage) (json.RawMessage, error) {
+	if len(strings.TrimSpace(string(raw))) == 0 || string(raw) == "null" {
+		return nil, fmt.Errorf("config is required")
+	}
+	var out json.RawMessage
+	switch kind {
+	case model.KindBehavior:
+		var cfg model.BehaviorProfile
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("decode behavior profile: %w", err)
+		}
+		model.NormalizeBehaviorProfile(&cfg)
+		if err := model.ValidateBehaviorProfile(model.NewCatalog(), &cfg); err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, err
+		}
+		out = b
+	case model.KindTransport:
+		var cfg model.TransportProfile
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("decode transport profile: %w", err)
+		}
+		cfg.Builtin = false
+		model.NormalizeTransportProfile(&cfg)
+		if err := model.ValidateTransportProfile(&cfg); err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, err
+		}
+		out = b
+	case model.KindPackaging:
+		var cfg model.PackagingProfile
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, fmt.Errorf("decode packaging profile: %w", err)
+		}
+		model.NormalizePackagingProfile(&cfg)
+		if err := model.ValidatePackagingProfile(&cfg); err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(cfg)
+		if err != nil {
+			return nil, err
+		}
+		out = b
+	default:
+		return nil, fmt.Errorf("unknown profile kind %q", kind)
+	}
+	if err := model.ValidateAgainstSchema(kind, model.NewCatalog(), out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-func (h *Handler) ListAgentProfiles(w http.ResponseWriter, r *http.Request) {
+func validateRecipePayload(rec *model.BuildRecipe) error {
+	model.NormalizeRecipe(rec)
+	if err := model.ValidateRecipe(rec); err != nil {
+		return err
+	}
+	schemaInput := struct {
+		Name        string                `json:"name"`
+		Description string                `json:"description,omitempty"`
+		Arch        model.Arch            `json:"arch"`
+		Refs        model.RecipeRefs      `json:"refs"`
+		Endpoint    model.EndpointBinding `json:"endpoint"`
+		OutputName  string                `json:"output_name,omitempty"`
+	}{rec.Name, rec.Description, rec.Arch, rec.Refs, rec.Endpoint, rec.OutputName}
+	raw, err := json.Marshal(schemaInput)
+	if err != nil {
+		return err
+	}
+	return model.ValidateAgainstSchema(model.KindRecipe, model.NewCatalog(), raw)
+}
+
+func profileKindParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	kind := strings.TrimSpace(r.PathValue("kind"))
+	if kind == "" {
+		p := r.URL.Path
+		switch {
+		case strings.Contains(p, "/behavior-profiles"):
+			kind = model.KindBehavior
+		case strings.Contains(p, "/transport-profiles"):
+			kind = model.KindTransport
+		case strings.Contains(p, "/packaging-profiles"):
+			kind = model.KindPackaging
+		}
+	}
+	if kind != model.KindBehavior && kind != model.KindTransport && kind != model.KindPackaging {
+		writeErr(w, r, http.StatusNotFound, "unknown profile kind")
+		return "", false
+	}
+	return kind, true
+}
+
+type profileRequest struct {
+	Name             string          `json:"name"`
+	Description      string          `json:"description"`
+	Config           json.RawMessage `json:"config"`
+	ExpectedRevision int64           `json:"expected_revision"`
+	Note             string          `json:"note"`
+}
+
+func (h *Handler) ListProfiles(w http.ResponseWriter, r *http.Request) {
+	kind, ok := profileKindParam(w, r)
+	if !ok {
+		return
+	}
 	page, pageSize := shared.PageParams(r)
-	items, total, err := h.Store.ListAgentProfiles(r.Context(), r.URL.Query().Get("q"), page, pageSize)
+	items, total, err := h.Store.ListProfiles(r.Context(), kind, r.URL.Query().Get("q"), page, pageSize)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -135,8 +241,12 @@ func (h *Handler) ListAgentProfiles(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
 }
 
-func (h *Handler) CreateAgentProfile(w http.ResponseWriter, r *http.Request) {
-	var req agentProfileRequest
+func (h *Handler) CreateProfile(w http.ResponseWriter, r *http.Request) {
+	kind, ok := profileKindParam(w, r)
+	if !ok {
+		return
+	}
+	var req profileRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -144,55 +254,58 @@ func (h *Handler) CreateAgentProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, "name is required")
 		return
 	}
-	if err := artifactbuild.ValidateAgentProfile(req.Config); err != nil {
+	cfg, err := normalizeAndValidateProfile(kind, req.Config)
+	if err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	arch := string(req.Config.Arch)
-	if arch == "" {
-		arch = string(domainagent.ArchX64)
-	}
-	req.Config.Arch = domainagent.Arch(arch)
-	cfgJSON, _ := json.Marshal(req.Config)
-	created, err := h.Store.CreateAgentProfile(r.Context(), domainagent.AgentProfile{
-		Name: req.Name, Description: req.Description, SchemaVersion: 1, Arch: arch, ConfigJSON: string(cfgJSON),
-	})
+	created, err := h.Store.CreateProfile(r.Context(), kind, model.ProfileRecord{
+		Name: req.Name, Description: req.Description, ConfigJSON: string(cfg), SchemaVersion: model.SchemaVersion,
+	}, req.Note, auditActor(r))
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if h.Audit != nil {
-		h.Audit(r, "create", "agent_profile", created.ID, fmt.Sprintf(`{"name":%q}`, created.Name))
+		h.Audit(r, "create", kind+"_profile", created.ID, fmt.Sprintf(`{"name":%q}`, created.Name))
 	}
 	response.WriteJSON(w, http.StatusCreated, created)
 }
 
-func (h *Handler) GetAgentProfile(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetProfile(w http.ResponseWriter, r *http.Request) {
+	kind, ok := profileKindParam(w, r)
+	if !ok {
+		return
+	}
 	id := r.PathValue("id")
 	var (
-		p   domainagent.AgentProfile
+		p   model.ProfileRecord
 		err error
 	)
 	if rev, perr := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("revision"))); perr == nil && rev > 0 {
-		p, err = h.Store.GetAgentProfileRevision(r.Context(), id, rev)
+		p, err = h.Store.GetProfileRevision(r.Context(), kind, id, rev)
 	} else {
-		p, err = h.Store.GetAgentProfile(r.Context(), id)
+		p, err = h.Store.GetProfile(r.Context(), kind, id)
 	}
 	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "agent profile not found")
+		writeErr(w, r, http.StatusNotFound, kind+" profile not found")
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, p)
 }
 
-func (h *Handler) UpdateAgentProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	cur, err := h.Store.GetAgentProfile(r.Context(), id)
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "agent profile not found")
+func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
+	kind, ok := profileKindParam(w, r)
+	if !ok {
 		return
 	}
-	var req agentProfileRequest
+	id := r.PathValue("id")
+	cur, err := h.Store.GetProfile(r.Context(), kind, id)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, kind+" profile not found")
+		return
+	}
+	var req profileRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -204,205 +317,227 @@ func (h *Handler) UpdateAgentProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, "name is required")
 		return
 	}
-	if err := artifactbuild.ValidateAgentProfile(req.Config); err != nil {
+	cfg, err := normalizeAndValidateProfile(kind, req.Config)
+	if err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	arch := string(req.Config.Arch)
-	if arch == "" {
-		arch = cur.Arch
-	}
-	if arch == "" {
-		arch = string(domainagent.ArchX64)
-	}
-	req.Config.Arch = domainagent.Arch(arch)
-	cfgJSON, _ := json.Marshal(req.Config)
-	cur.Name, cur.Description, cur.Arch, cur.ConfigJSON = req.Name, req.Description, arch, string(cfgJSON)
-	updated, err := h.Store.UpdateAgentProfile(r.Context(), cur)
+	cur.Name, cur.Description, cur.ConfigJSON = req.Name, req.Description, string(cfg)
+	updated, err := h.Store.UpdateProfile(r.Context(), kind, cur, int(req.ExpectedRevision), req.Note, auditActor(r))
 	if err != nil {
-		if errors.Is(err, store.ErrRevisionConflict) {
-			writeErr(w, r, http.StatusConflict, "revision conflict: profile was modified concurrently")
-			return
+		switch {
+		case errors.Is(err, store.ErrRevisionConflict):
+			writeErr(w, r, http.StatusConflict, fmt.Sprintf("revision conflict: profile was modified concurrently (current revision is %d)", cur.Revision))
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, r, http.StatusNotFound, kind+" profile not found")
+		default:
+			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		}
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, r, http.StatusNotFound, "agent profile not found")
-			return
-		}
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if h.Audit != nil {
-		h.Audit(r, "update", "agent_profile", id, fmt.Sprintf(`{"name":%q}`, updated.Name))
+		h.Audit(r, "update", kind+"_profile", id, fmt.Sprintf(`{"name":%q,"revision":%d}`, updated.Name, updated.Revision))
 	}
 	response.WriteJSON(w, http.StatusOK, updated)
 }
 
-func (h *Handler) DeleteAgentProfile(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteProfile(w http.ResponseWriter, r *http.Request) {
+	kind, ok := profileKindParam(w, r)
+	if !ok {
+		return
+	}
 	id := r.PathValue("id")
-	if err := h.Store.DeleteAgentProfile(r.Context(), id); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, r, http.StatusNotFound, "agent profile not found")
-			return
-		}
-		if errors.Is(err, store.ErrAgentProfileInUse) {
+	if err := h.Store.DeleteProfile(r.Context(), kind, id); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, r, http.StatusNotFound, kind+" profile not found")
+		case errors.Is(err, store.ErrAgentProfileInUse), errors.Is(err, store.ErrDeliveryProfileInUse), errors.Is(err, store.ErrProfileInUse):
 			writeErr(w, r, http.StatusConflict, err.Error())
-			return
+		default:
+			if strings.Contains(strings.ToLower(err.Error()), "builtin") {
+				writeErr(w, r, http.StatusConflict, err.Error())
+				return
+			}
+			writeErr(w, r, http.StatusInternalServerError, err.Error())
 		}
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if h.Audit != nil {
-		h.Audit(r, "delete", "agent_profile", id, "{}")
+		h.Audit(r, "delete", kind+"_profile", id, "{}")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ---- delivery profiles ----
+// ---- generic revision endpoints: /builder/{kind}/{id}/... ----
 
-type deliveryProfileRequest struct {
-	Name             string                            `json:"name"`
-	Description      string                            `json:"description"`
-	Config           domainagent.DeliveryProfileConfig `json:"config"`
-	ExpectedRevision int64                             `json:"expected_revision"`
+func revisionKindParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	kind := strings.TrimSpace(r.PathValue("kind"))
+	if !model.ValidKind(kind) {
+		writeErr(w, r, http.StatusNotFound, "unknown resource kind")
+		return "", false
+	}
+	return kind, true
 }
 
-func (h *Handler) ListDeliveryProfiles(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListRevisions(w http.ResponseWriter, r *http.Request) {
+	kind, ok := revisionKindParam(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
 	page, pageSize := shared.PageParams(r)
-	items, total, err := h.Store.ListDeliveryProfiles(r.Context(), r.URL.Query().Get("q"), page, pageSize)
+	items, total, err := h.Store.ListRevisions(r.Context(), kind, id, page, pageSize)
 	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		writeErr(w, r, http.StatusNotFound, err.Error())
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
 }
 
-func (h *Handler) CreateDeliveryProfile(w http.ResponseWriter, r *http.Request) {
-	var req deliveryProfileRequest
-	if !decodeJSON(w, r, &req) {
+func (h *Handler) GetRevision(w http.ResponseWriter, r *http.Request) {
+	kind, ok := revisionKindParam(w, r)
+	if !ok {
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
-		writeErr(w, r, http.StatusUnprocessableEntity, "name is required")
+	rev, err := strconv.Atoi(strings.TrimSpace(r.PathValue("rev")))
+	if err != nil || rev < 1 {
+		writeErr(w, r, http.StatusUnprocessableEntity, "invalid revision")
 		return
 	}
-	if err := artifactbuild.ValidateDeliveryProfile(req.Config); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+	item, err := h.Store.GetRevision(r.Context(), kind, r.PathValue("id"), rev)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, "revision not found")
 		return
 	}
-	cfgJSON, _ := json.Marshal(req.Config)
-	created, err := h.Store.CreateDeliveryProfile(r.Context(), domainagent.DeliveryProfile{
-		Name: req.Name, Description: req.Description, SchemaVersion: 1, ConfigJSON: string(cfgJSON),
+	response.WriteJSON(w, http.StatusOK, item)
+}
+
+func (h *Handler) DiffRevisions(w http.ResponseWriter, r *http.Request) {
+	kind, ok := revisionKindParam(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	fromRev, ferr := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("from")))
+	toRev, terr := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("to")))
+	if ferr != nil || terr != nil || fromRev < 1 || toRev < 1 {
+		writeErr(w, r, http.StatusUnprocessableEntity, "from and to revisions are required")
+		return
+	}
+	from, err := h.Store.GetRevision(r.Context(), kind, id, fromRev)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, "from revision not found")
+		return
+	}
+	to, err := h.Store.GetRevision(r.Context(), kind, id, toRev)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, "to revision not found")
+		return
+	}
+	changes, err := model.DiffJSON([]byte(from.ConfigJSON), []byte(to.ConfigJSON))
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if changes == nil {
+		changes = nil
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{
+		"kind": kind, "id": id, "from": fromRev, "to": toRev, "changes": changes,
 	})
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if h.Audit != nil {
-		h.Audit(r, "create", "delivery_profile", created.ID, fmt.Sprintf(`{"name":%q}`, created.Name))
-	}
-	response.WriteJSON(w, http.StatusCreated, created)
 }
 
-func (h *Handler) GetDeliveryProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var (
-		p   domainagent.DeliveryProfile
-		err error
-	)
-	if rev, perr := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("revision"))); perr == nil && rev > 0 {
-		p, err = h.Store.GetDeliveryProfileRevision(r.Context(), id, rev)
-	} else {
-		p, err = h.Store.GetDeliveryProfile(r.Context(), id)
-	}
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "delivery profile not found")
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, p)
+type restoreRequest struct {
+	Revision int    `json:"revision"`
+	Note     string `json:"note"`
 }
 
-func (h *Handler) UpdateDeliveryProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	cur, err := h.Store.GetDeliveryProfile(r.Context(), id)
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "delivery profile not found")
+func (h *Handler) RestoreRevision(w http.ResponseWriter, r *http.Request) {
+	kind, ok := revisionKindParam(w, r)
+	if !ok {
 		return
 	}
-	var req deliveryProfileRequest
+	id := r.PathValue("id")
+	var req restoreRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.ExpectedRevision > 0 && req.ExpectedRevision != int64(cur.Revision) {
-		writeErr(w, r, http.StatusConflict, fmt.Sprintf("revision conflict: current revision is %d", cur.Revision))
+	if req.Revision < 1 {
+		writeErr(w, r, http.StatusUnprocessableEntity, "revision is required")
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
-		writeErr(w, r, http.StatusUnprocessableEntity, "name is required")
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		note = fmt.Sprintf("restore from r%d", req.Revision)
+	}
+	if kind == model.KindRecipe {
+		hist, err := h.Store.GetRecipeRevision(r.Context(), id, req.Revision)
+		if err != nil {
+			writeErr(w, r, http.StatusNotFound, "revision not found")
+			return
+		}
+		cur, err := h.Store.GetRecipe(r.Context(), id)
+		if err != nil {
+			writeErr(w, r, http.StatusNotFound, "recipe not found")
+			return
+		}
+		hist.ID, hist.CreatedAt, hist.Revision = cur.ID, cur.CreatedAt, cur.Revision
+		if err := validateRecipePayload(&hist); err != nil {
+			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if err := h.BuildSvc.ValidateRecipeForSave(r.Context(), hist); err != nil {
+			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		updated, err := h.Store.UpdateRecipe(r.Context(), hist, cur.Revision, note, auditActor(r))
+		if err != nil {
+			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if h.Audit != nil {
+			h.Audit(r, "restore", "recipe", id, fmt.Sprintf(`{"revision":%d}`, updated.Revision))
+		}
+		response.WriteJSON(w, http.StatusOK, updated)
 		return
 	}
-	if err := artifactbuild.ValidateDeliveryProfile(req.Config); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	cfgJSON, _ := json.Marshal(req.Config)
-	cur.Name, cur.Description, cur.ConfigJSON = req.Name, req.Description, string(cfgJSON)
-	updated, err := h.Store.UpdateDeliveryProfile(r.Context(), cur)
+	rec, err := h.Store.RestoreProfile(r.Context(), kind, id, req.Revision, auditActor(r))
 	if err != nil {
-		if errors.Is(err, store.ErrRevisionConflict) {
-			writeErr(w, r, http.StatusConflict, "revision conflict: profile was modified concurrently")
-			return
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, r, http.StatusNotFound, "revision not found")
+		default:
+			if strings.Contains(strings.ToLower(err.Error()), "builtin") {
+				writeErr(w, r, http.StatusConflict, err.Error())
+				return
+			}
+			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		}
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, r, http.StatusNotFound, "delivery profile not found")
-			return
-		}
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if h.Audit != nil {
-		h.Audit(r, "update", "delivery_profile", id, fmt.Sprintf(`{"name":%q}`, updated.Name))
+		h.Audit(r, "restore", kind+"_profile", id, fmt.Sprintf(`{"revision":%d}`, rec.Revision))
 	}
-	response.WriteJSON(w, http.StatusOK, updated)
-}
-
-func (h *Handler) DeleteDeliveryProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := h.Store.DeleteDeliveryProfile(r.Context(), id); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, r, http.StatusNotFound, "delivery profile not found")
-			return
-		}
-		if errors.Is(err, store.ErrDeliveryProfileInUse) {
-			writeErr(w, r, http.StatusConflict, err.Error())
-			return
-		}
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if h.Audit != nil {
-		h.Audit(r, "delete", "delivery_profile", id, "{}")
-	}
-	w.WriteHeader(http.StatusNoContent)
+	response.WriteJSON(w, http.StatusOK, rec)
 }
 
 // ---- recipes ----
 
 type recipeRequest struct {
-	Name              string `json:"name"`
-	Description       string `json:"description"`
-	ListenerID        string `json:"listener_id"`
-	CallbackHost      string `json:"callback_host"`
-	CallbackPort      int    `json:"callback_port"`
-	Arch              string `json:"arch"`
-	AgentProfileID    string `json:"agent_profile_id"`
-	DeliveryProfileID string `json:"delivery_profile_id"`
-	OutputName        string `json:"output_name"`
-	ExpectedRevision  int64  `json:"expected_revision"`
+	Name             string                `json:"name"`
+	Description      string                `json:"description"`
+	Revision         int                   `json:"revision,omitempty"`
+	Arch             string                `json:"arch"`
+	Refs             model.RecipeRefs      `json:"refs"`
+	Endpoint         model.EndpointBinding `json:"endpoint"`
+	OutputName       string                `json:"output_name"`
+	ExpectedRevision int64                 `json:"expected_revision"`
+	Note             string                `json:"note"`
 }
 
 func (h *Handler) ListRecipes(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
-	items, total, err := h.Store.ListBuildRecipes(r.Context(), r.URL.Query().Get("q"), page, pageSize)
+	items, total, err := h.Store.ListRecipes(r.Context(), r.URL.Query().Get("q"), page, pageSize)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -415,32 +550,19 @@ func (h *Handler) CreateRecipe(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	ap, err := h.Store.GetAgentProfile(r.Context(), req.AgentProfileID)
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "agent_profile_id not found")
+	recipe := model.BuildRecipe{
+		Name: req.Name, Description: req.Description, Arch: model.Arch(strings.TrimSpace(req.Arch)),
+		Refs: req.Refs, Endpoint: req.Endpoint, OutputName: req.OutputName,
+	}
+	if err := validateRecipePayload(&recipe); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
-	}
-	dp, err := h.Store.GetDeliveryProfile(r.Context(), req.DeliveryProfileID)
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "delivery_profile_id not found")
-		return
-	}
-	arch := req.Arch
-	if arch == "" {
-		arch = ap.Arch
-	}
-	recipe := domainagent.BuildRecipe{
-		Name: req.Name, Description: req.Description, ListenerID: req.ListenerID,
-		CallbackHost: req.CallbackHost, CallbackPort: req.CallbackPort, Arch: arch,
-		AgentProfileID: ap.ID, AgentProfileRevision: ap.Revision,
-		DeliveryProfileID: dp.ID, DeliveryProfileRevision: dp.Revision,
-		OutputName: req.OutputName,
 	}
 	if err := h.BuildSvc.ValidateRecipeForSave(r.Context(), recipe); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	created, err := h.Store.CreateBuildRecipe(r.Context(), recipe)
+	created, err := h.Store.CreateRecipe(r.Context(), recipe, req.Note, auditActor(r))
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -452,9 +574,18 @@ func (h *Handler) CreateRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) GetRecipe(w http.ResponseWriter, r *http.Request) {
-	b, err := h.Store.GetBuildRecipe(r.Context(), r.PathValue("id"))
+	b, err := h.Store.GetRecipe(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, r, http.StatusNotFound, "recipe not found")
+		return
+	}
+	if rev, perr := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("revision"))); perr == nil && rev > 0 {
+		hist, herr := h.Store.GetRecipeRevision(r.Context(), b.ID, rev)
+		if herr != nil {
+			writeErr(w, r, http.StatusNotFound, "recipe revision not found")
+			return
+		}
+		response.WriteJSON(w, http.StatusOK, hist)
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, b)
@@ -462,7 +593,7 @@ func (h *Handler) GetRecipe(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) UpdateRecipe(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	cur, err := h.Store.GetBuildRecipe(r.Context(), id)
+	cur, err := h.Store.GetRecipe(r.Context(), id)
 	if err != nil {
 		writeErr(w, r, http.StatusNotFound, "recipe not found")
 		return
@@ -475,28 +606,28 @@ func (h *Handler) UpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusConflict, fmt.Sprintf("revision conflict: current revision is %d", cur.Revision))
 		return
 	}
-	ap, err := h.Store.GetAgentProfile(r.Context(), req.AgentProfileID)
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "agent_profile_id not found")
+	// Explicitly preserve refs when omitted; never silently upgrade pins.
+	refs := req.Refs
+	if refs.Behavior.ID == "" && refs.Packaging.ID == "" && refs.Transport == nil {
+		refs = cur.Refs
+	}
+	cur.Name, cur.Description = req.Name, req.Description
+	cur.Arch = model.Arch(strings.TrimSpace(req.Arch))
+	if cur.Arch == "" {
+		cur.Arch = model.ArchX64
+	}
+	cur.Refs = refs
+	cur.Endpoint = req.Endpoint
+	cur.OutputName = req.OutputName
+	if err := validateRecipePayload(&cur); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	dp, err := h.Store.GetDeliveryProfile(r.Context(), req.DeliveryProfileID)
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "delivery_profile_id not found")
-		return
-	}
-	arch := req.Arch
-	if arch == "" {
-		arch = ap.Arch
-	}
-	cur.Name, cur.Description, cur.ListenerID, cur.CallbackHost, cur.CallbackPort = req.Name, req.Description, req.ListenerID, req.CallbackHost, req.CallbackPort
-	cur.Arch, cur.AgentProfileID, cur.AgentProfileRevision = arch, ap.ID, ap.Revision
-	cur.DeliveryProfileID, cur.DeliveryProfileRevision, cur.OutputName = dp.ID, dp.Revision, req.OutputName
 	if err := h.BuildSvc.ValidateRecipeForSave(r.Context(), cur); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	updated, err := h.Store.UpdateBuildRecipe(r.Context(), cur)
+	updated, err := h.Store.UpdateRecipe(r.Context(), cur, int(req.ExpectedRevision), req.Note, auditActor(r))
 	if err != nil {
 		if errors.Is(err, store.ErrRevisionConflict) {
 			writeErr(w, r, http.StatusConflict, "revision conflict: recipe was modified concurrently")
@@ -506,18 +637,18 @@ func (h *Handler) UpdateRecipe(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, r, http.StatusNotFound, "recipe not found")
 			return
 		}
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	if h.Audit != nil {
-		h.Audit(r, "update", "build_recipe", id, fmt.Sprintf(`{"name":%q}`, updated.Name))
+		h.Audit(r, "update", "build_recipe", id, fmt.Sprintf(`{"name":%q,"revision":%d}`, updated.Name, updated.Revision))
 	}
 	response.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *Handler) DeleteRecipe(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if err := h.Store.DeleteBuildRecipe(r.Context(), id); err != nil {
+	if err := h.Store.DeleteRecipe(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, http.StatusNotFound, "recipe not found")
 			return
@@ -557,7 +688,7 @@ func (h *Handler) Build(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	res, err := h.BuildSvc.Build(ctx, artifactbuild.BuildRequest{
+	res, err := h.BuildSvc.Build(ctx, build.BuildRequest{
 		RecipeID: req.RecipeID, ListenerID: req.ListenerID, CallbackHost: req.CallbackHost,
 		CallbackPort: req.CallbackPort, CampaignID: req.CampaignID, TargetID: req.TargetID,
 		TargetLabel: req.TargetLabel, Source: req.Source, OutputName: req.OutputName,
@@ -576,7 +707,7 @@ func (h *Handler) Build(w http.ResponseWriter, r *http.Request) {
 		artifactStored = h.persistArtifact(res.PayloadID, res.Data)
 	}
 	if h.Audit != nil {
-		h.Audit(r, "build", "artifact_build", res.BuildID, fmt.Sprintf(`{"recipe":%q,"payload_id":%q,"output":%q}`, req.RecipeID, res.PayloadID, res.Filename))
+		h.Audit(r, "build", "artifact_build", res.BuildID, fmt.Sprintf(`{"recipe":%q,"payload_id":%q,"output":%q,"hit_tier":%q}`, req.RecipeID, res.PayloadID, res.Filename, res.HitTier))
 	}
 	if r.URL.Query().Get("meta") == "1" {
 		manifest := any(json.RawMessage(res.ManifestJSON))
@@ -591,6 +722,7 @@ func (h *Handler) Build(w http.ResponseWriter, r *http.Request) {
 			"build_id": res.BuildID, "payload_id": res.PayloadID, "recipe_id": res.RecipeID,
 			"filename": res.Filename, "output_kind": res.OutputKind, "build_kind": res.BuildKind,
 			"sha256": res.SHA256, "duration_ms": res.DurationMs, "manifest": manifest,
+			"hit_tier":               res.HitTier,
 			"artifact_stored":        artifactStored,
 			"artifact_download_path": artifactPath,
 		})
@@ -603,6 +735,7 @@ func (h *Handler) Build(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Artifact-Sha256", res.SHA256)
 	w.Header().Set("X-Build-Kind", res.BuildKind)
 	w.Header().Set("X-Build-Duration-Ms", fmt.Sprintf("%d", res.DurationMs))
+	w.Header().Set("X-Build-Hit-Tier", res.HitTier)
 	w.Header().Set("X-Artifact-Filename-B64", base64.StdEncoding.EncodeToString([]byte(res.Filename)))
 	w.Header().Set("X-Deliverable-Manifest-B64", base64.StdEncoding.EncodeToString([]byte(res.ManifestJSON)))
 	if res.Password != "" {
@@ -636,13 +769,13 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if len(strings.TrimSpace(req.TargetLabel)) >= artifactbuild.SlotTargetLabelLen {
-		response.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("target_label exceeds %d-byte slot limit", artifactbuild.SlotTargetLabelLen-1)})
+	if len(strings.TrimSpace(req.TargetLabel)) > 512 {
+		response.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "target_label exceeds 512-byte limit"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	rb, err := h.BuildSvc.ResolveBuild(ctx, artifactbuild.BuildRequest{
+	rb, err := h.BuildSvc.ResolveBuild(ctx, build.BuildRequest{
 		RecipeID: req.RecipeID, ListenerID: req.ListenerID, CallbackHost: req.CallbackHost,
 		CallbackPort: req.CallbackPort, CampaignID: req.CampaignID, TargetID: req.TargetID,
 		TargetLabel: req.TargetLabel, OutputName: req.OutputName,
@@ -655,10 +788,61 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	response.WriteJSON(w, http.StatusOK, map[string]any{
+	tier := h.BuildSvc.PeekCache(rb)
+	resp := map[string]any{
 		"ok": true, "callback_host": rb.ServerHost, "callback_port": rb.ServerPort,
 		"arch": rb.Arch, "key_id": rb.KeyID, "output_name": rb.OutputName,
-	})
+		"behavior_revision": rb.BehaviorRecord.Revision, "transport_revision": rb.TransportRecord.Revision,
+		"packaging_revision": rb.PackagingRecord.Revision,
+		"recipe_revision":    rb.Recipe.Revision,
+		"cache_tier":         tier, "estimated_hit_tier": tier, "cache_warm": tier != "none",
+	}
+	p50Stages, p50Total := h.buildStageP50(r.Context(), rb.Recipe.ID)
+	resp["p50_stage_ms"] = p50Stages
+	resp["p50_total_ms"] = p50Total
+	response.WriteJSON(w, http.StatusOK, resp)
+}
+
+// buildStageP50 computes median stage durations over recent successful builds
+// of the same recipe for the read-only build-plan preview.
+func (h *Handler) buildStageP50(ctx context.Context, recipeID string) (map[string]int64, int64) {
+	recs, _, err := h.Store.ListBuildRecords(ctx, recipeID, "success", "", 1, 50)
+	if err != nil || len(recs) == 0 {
+		return map[string]int64{}, 0
+	}
+	stages := map[string][]int64{}
+	var totals []int64
+	for _, rec := range recs {
+		if rec.DurationMs > 0 {
+			totals = append(totals, rec.DurationMs)
+		}
+		var m map[string]int64
+		if json.Unmarshal([]byte(rec.StageTimingsJSON), &m) != nil {
+			continue
+		}
+		for k, v := range m {
+			if v >= 0 {
+				stages[k] = append(stages[k], v)
+			}
+		}
+	}
+	out := map[string]int64{}
+	for k, vals := range stages {
+		out[k] = medianInt64(vals)
+	}
+	return out, medianInt64(totals)
+}
+
+func medianInt64(vals []int64) int64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	sort.Slice(vals, func(i, j int) bool { return vals[i] < vals[j] })
+	n := len(vals)
+	if n%2 == 1 {
+		return vals[n/2]
+	}
+	return (vals[n/2-1] + vals[n/2]) / 2
 }
 
 // ---- builds / payloads ----
@@ -924,7 +1108,7 @@ func (h *Handler) PETransform(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out)
 }
 
-// ---- LLM source generation ----
+// ---- AI: structured profile drafts + legacy source generation ----
 
 type generateSourceRequest struct {
 	Prompt   string `json:"prompt"`
@@ -932,11 +1116,10 @@ type generateSourceRequest struct {
 	Model    string `json:"model"`
 }
 
-const generateSourcePrompt = `Generate a single C++17 source file for the PHISHGUARD agent runtime (Windows, MinGW-w64, authorized security-awareness exercises only).
-The file is compiled after an automatic #include "agent_runtime.h" and global config definitions; do NOT define g_cfg.
-The runtime provides namespace agentrt with: struct Config g_cfg; struct Sink{records,artifacts,emit,attach}; Record/Field; str_field/int_field/bool_field; helpers get_hostname/get_username/get_domain/get_os_version/get_mac_addresses/get_internal_ips/list_processes/capture_screen_jpeg/get_env/stat_path/get_registry_string; slots via agentrt::slot_value("{{PAYLOAD_ID}}"), agentrt::slot_value("{{TARGET_LABEL}}");
-framing via agentrt::send_events_frame(PAYLOAD_ID_STRING, body) and agentrt::send_pending_artifacts(PAYLOAD_ID_STRING, sink).
-Write a complete int main() implementation. No persistence, privilege escalation, credential access, lateral movement, or external scanning. Return ONLY C++ source.`
+const generateSourcePrompt = `Generate a single C++17 source file for the PHISHGUARD v4 agent runtime (Windows, MinGW-w64, authorized security-awareness exercises only).
+The file is compiled with an automatic #include "agent_runtime.h"; implement int main().
+The runtime exposes agentrt::config() (payload_id, target_label, endpoint, transport, program), agentrt::Sink/Record/Field and collector helpers.
+No persistence, privilege escalation, credential access, lateral movement, or external scanning. Return ONLY C++ source.`
 
 func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 	var req generateSourceRequest
@@ -970,7 +1153,7 @@ func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 	source = strings.TrimPrefix(source, "```")
 	source = strings.TrimSuffix(source, "```")
 	source = strings.TrimSpace(source)
-	if err := artifactbuild.ValidateSafeIncludes(source); err != nil {
+	if err := build.ValidateSafeIncludes(source); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, "generated source rejected: "+err.Error())
 		return
 	}
@@ -978,6 +1161,131 @@ func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 		h.Audit(r, "generate_source", "artifact_build", cfg.Model, fmt.Sprintf(`{"bytes":%d}`, len(source)))
 	}
 	response.WriteJSON(w, http.StatusOK, map[string]string{"source": source})
+}
+
+type aiDraftRequest struct {
+	Kind     string          `json:"kind"`
+	Prompt   string          `json:"prompt"`
+	Current  json.RawMessage `json:"current,omitempty"`
+	ConfigID string          `json:"config_id,omitempty"`
+	Model    string          `json:"model,omitempty"`
+}
+
+func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
+	var req aiDraftRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.Kind = strings.TrimSpace(req.Kind)
+	if !model.ValidKind(req.Kind) {
+		writeErr(w, r, http.StatusUnprocessableEntity, "kind must be behavior, transport, packaging or recipe")
+		return
+	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		writeErr(w, r, http.StatusUnprocessableEntity, "prompt is required")
+		return
+	}
+	if h.LLM == nil {
+		writeErr(w, r, http.StatusPreconditionFailed, "LLM resolver not configured")
+		return
+	}
+	provider, cfg, aerr := h.LLM(r.Context(), req.ConfigID, req.Model)
+	if aerr != nil {
+		writeErr(w, r, http.StatusBadRequest, aerr.Error())
+		return
+	}
+	schema, err := model.SchemaForKind(req.Kind, h.BuildSvc.Catalog())
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	catalogJSON, _ := json.Marshal(map[string]any{
+		"modules": h.BuildSvc.Catalog().StaticModules(),
+		"actions": h.BuildSvc.Catalog().Actions(),
+	})
+	system := fmt.Sprintf("You generate PHISHGUARD v4 declarative configuration JSON for kind=%s. "+
+		"Return ONLY a JSON object that validates against the provided JSON Schema. No markdown fences, no prose.\n"+
+		"JSON Schema:\n%s\nCatalog (allowed modules/actions):\n%s\n", req.Kind, string(schema), string(catalogJSON))
+	user := req.Prompt
+	if len(bytesTrim(req.Current)) > 0 {
+		user += "\n\nCurrent draft to modify:\n" + string(req.Current)
+	}
+	messages := []llmsvc.ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}}
+	repaired := false
+	var draft json.RawMessage
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		resp, cerr := provider.ChatCompletion(r.Context(), llmsvc.ChatRequest{Model: cfg.Model, Temperature: llmsvc.Float64Ptr(0.1), Messages: messages})
+		if cerr != nil {
+			writeErr(w, r, http.StatusBadGateway, cerr.Error())
+			return
+		}
+		raw := extractJSONObject(resp.Content)
+		draft = json.RawMessage(raw)
+		if req.Kind == model.KindRecipe {
+			var rec model.BuildRecipe
+			if err := json.Unmarshal(draft, &rec); err != nil {
+				lastErr = err
+			} else if err := validateRecipePayload(&rec); err != nil {
+				lastErr = err
+			} else {
+				lastErr = nil
+				draft, _ = json.Marshal(rec)
+			}
+		} else {
+			_, verr := normalizeAndValidateProfile(req.Kind, draft)
+			if verr != nil {
+				lastErr = verr
+			} else {
+				lastErr = nil
+			}
+		}
+		if lastErr == nil {
+			break
+		}
+		if attempt == 0 {
+			repaired = true
+			messages = append(messages,
+				llmsvc.ChatMessage{Role: "assistant", Content: raw},
+				llmsvc.ChatMessage{Role: "user", Content: "The JSON failed validation: " + lastErr.Error() + ". Return only the corrected JSON object."},
+			)
+		}
+	}
+	if lastErr != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, "draft validation failed: "+lastErr.Error())
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(r, "ai_draft", "builder", req.Kind, fmt.Sprintf(`{"model":%q,"repaired":%v}`, cfg.Model, repaired))
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{
+		"draft": draft, "validation_warnings": []string{}, "repaired": repaired, "model": cfg.Model,
+	})
+}
+
+func bytesTrim(raw json.RawMessage) []byte {
+	return []byte(strings.TrimSpace(string(raw)))
+}
+
+func extractJSONObject(content string) string {
+	s := strings.TrimSpace(content)
+	if idx := strings.Index(s, "```"); idx >= 0 {
+		// Strip fenced block if present.
+		rest := s[idx+3:]
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			rest = rest[nl+1:]
+		}
+		if end := strings.Index(rest, "```"); end >= 0 {
+			s = rest[:end]
+		}
+	}
+	s = strings.TrimSpace(s)
+	start := strings.IndexByte(s, '{')
+	end := strings.LastIndexByte(s, '}')
+	if start >= 0 && end > start {
+		return s[start : end+1]
+	}
+	return s
 }
 
 // ---- keyring management ----

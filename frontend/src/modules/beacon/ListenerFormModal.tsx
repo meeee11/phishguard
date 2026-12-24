@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Radio } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  Alert, Field, Input, Modal, ModalFooter, NumberInput, Switch,
+  Alert, Field, Input, Modal, ModalFooter, NumberInput, Select, Switch,
 } from '@/design-system';
 import {
   createListener, startListener, updateListener, type BeaconListener,
@@ -28,7 +28,7 @@ interface ListenerFormModalProps {
 
 export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved }: ListenerFormModalProps) {
   const { t } = useT();
-  const [form, setForm] = useState({ name: '', bind_addr: '0.0.0.0', callback_host: '', port: 443 });
+  const [form, setForm] = useState({ name: '', bind_addr: '0.0.0.0', callback_host: '', codec_mode: 'auto', port: 443 });
   const [autoStart, setAutoStart] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -41,6 +41,7 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
         name: editing.name,
         bind_addr: editing.bind_addr,
         callback_host: editing.callback_host,
+        codec_mode: editing.codec_mode || 'auto',
         port: editing.port,
       });
       setAutoStart(false);
@@ -49,6 +50,7 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
         name: preset?.name ?? '',
         bind_addr: '0.0.0.0',
         callback_host: '',
+        codec_mode: 'auto',
         port: preset?.port ?? 443,
       });
       setAutoStart(true);
@@ -66,6 +68,7 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
         name: form.name.trim(),
         bind_addr: form.bind_addr.trim() || '0.0.0.0',
         callback_host: form.callback_host.trim(),
+        codec_mode: form.codec_mode,
         port: form.port,
       };
       if (editing) {
@@ -190,6 +193,21 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
             value={form.callback_host}
             onChange={e => setForm({ ...form, callback_host: e.target.value })}
             placeholder={t('beacon.fieldCallbackHostPh')}
+          />
+        </Field>
+
+        <Field label={t('beacon.listenerCodec')}>
+          <Select
+            size="sm"
+            ariaLabel={t('beacon.listenerCodec')}
+            value={form.codec_mode}
+            onValueChange={v => setForm({ ...form, codec_mode: v })}
+            options={[
+              { value: 'auto', label: t('beacon.listenerCodecAuto') },
+              { value: 'raw', label: 'raw · application/octet-stream' },
+              { value: 'json_b64', label: 'json_b64 · application/json' },
+              { value: 'form_b64', label: 'form_b64 · application/x-www-form-urlencoded' },
+            ]}
           />
         </Field>
 

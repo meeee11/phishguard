@@ -510,13 +510,30 @@ func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
 	return s.RunInTx(ctx, func(ctx context.Context) error {
 		exec := s.executor(ctx)
 		siteID, _ := queryScalar[string](ctx, exec, `SELECT COALESCE(site_service_id, '') FROM campaigns WHERE id = ?`, id)
+		// Decrement evidence blob references before deleting links.
+		type linkRef struct {
+			sha   string
+			count int
+		}
+		refs, rerr := queryAll(ctx, exec, `SELECT blob_sha256, COUNT(*) FROM evidence_links WHERE campaign_id = ? GROUP BY blob_sha256`, []any{id}, func(r rowScanner) (linkRef, error) {
+			var lr linkRef
+			return lr, r.Scan(&lr.sha, &lr.count)
+		})
+		if rerr != nil {
+			return fmt.Errorf("delete campaign: collect evidence blobs: %w", rerr)
+		}
+		for _, lr := range refs {
+			if _, err := exec.ExecContext(ctx, `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256 = ?`, lr.count, lr.sha); err != nil {
+				return fmt.Errorf("delete campaign: decrement evidence blob: %w", err)
+			}
+		}
 		for _, table := range []string{
-			"flow_sessions", "payload_runs", "payload_observations", "beacon_evidence",
-			"payload_replay_sessions", "host_payload_links", "payload_builds", "issued_payloads",
+			"flow_sessions", "payload_runs", "payload_observations", "evidence_links",
+			"payload_seq_windows", "host_payload_links", "build_records", "issued_payloads",
 			"drop_events", "site_callback_captures",
 		} {
 			query := `DELETE FROM ` + table + ` WHERE campaign_id = ?`
-			if table == "payload_runs" || table == "payload_observations" || table == "beacon_evidence" || table == "payload_replay_sessions" {
+			if table == "payload_runs" || table == "payload_observations" || table == "payload_seq_windows" {
 				query = `DELETE FROM ` + table + ` WHERE payload_id IN (SELECT payload_id FROM issued_payloads WHERE campaign_id = ?)`
 			}
 			if _, err := exec.ExecContext(ctx, query, id); err != nil {

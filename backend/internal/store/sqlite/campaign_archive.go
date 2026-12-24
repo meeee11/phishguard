@@ -21,14 +21,14 @@ const (
 var (
 	campaignArchiveTables = []string{
 		"campaign_targets", "campaign_tracking_tokens", "campaign_events",
-		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "payload_builds", "issued_payloads",
-		"host_payload_links", "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions",
+		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
+		"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
 		"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 	}
 	campaignPruneTables = []string{
 		"campaign_events", "campaign_send_logs", "campaign_send_jobs",
-		"flow_sessions", "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions",
-		"host_payload_links", "payload_builds", "issued_payloads", "drop_events", "campaign_tracking_tokens",
+		"flow_sessions", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
+		"host_payload_links", "build_records", "issued_payloads", "drop_events", "campaign_tracking_tokens",
 		"site_callback_captures", "campaign_canary_events", "campaign_canary_tokens", "campaign_canary_targets",
 	}
 )
@@ -102,8 +102,10 @@ func archiveTableFilter(table string) string {
 	switch table {
 	case "flow_sessions":
 		return `campaign_id = ? AND target_id NOT LIKE 'canary\_%' ESCAPE '\'`
-	case "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions":
+	case "payload_runs", "payload_observations", "payload_seq_windows":
 		return `payload_id IN (SELECT payload_id FROM issued_payloads WHERE campaign_id = ?)`
+	case "evidence_links":
+		return `campaign_id = ?`
 	default:
 		return `campaign_id = ?`
 	}
@@ -209,6 +211,30 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 			}
 		}
 		for _, table := range campaignPruneTables {
+			if table == "evidence_links" {
+				type linkRef struct {
+					sha   string
+					count int
+				}
+				refs, qerr := queryAll(ctx, exec, `SELECT blob_sha256, COUNT(*) FROM evidence_links WHERE campaign_id = ? GROUP BY blob_sha256`, []any{id}, func(r rowScanner) (linkRef, error) {
+					var lr linkRef
+					return lr, r.Scan(&lr.sha, &lr.count)
+				})
+				if qerr != nil {
+					return qerr
+				}
+				cnt, err := execAffected(ctx, exec, `DELETE FROM evidence_links WHERE campaign_id = ?`, id)
+				if err != nil {
+					return fmt.Errorf("prune %s: %w", table, err)
+				}
+				deleted[table] = int(cnt)
+				for _, lr := range refs {
+					if _, uerr := exec.ExecContext(ctx, `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256 = ?`, lr.count, lr.sha); uerr != nil {
+						return uerr
+					}
+				}
+				continue
+			}
 			cnt, err := execAffected(ctx, exec, `DELETE FROM `+table+` WHERE `+archiveTableFilter(table), id)
 			if err != nil {
 				return fmt.Errorf("prune %s: %w", table, err)
@@ -277,7 +303,7 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 	}
 	quoted := make([]string, 0, len(columns))
 	campaignColIdx, targetColIdx, payloadColIdx, ownerPayloadIdx := -1, -1, -1, -1
-	payloadOwned := table == "payload_runs" || table == "payload_observations" || table == "beacon_evidence" || table == "payload_replay_sessions"
+	payloadOwned := table == "payload_runs" || table == "payload_observations" || table == "evidence_links" || table == "payload_seq_windows"
 	for i, col := range columns {
 		if !allowed[col] {
 			return fmt.Errorf("restore %s: unknown column %q", table, col)
@@ -289,7 +315,7 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 			targetColIdx = i
 		}
 		if col == "payload_id" {
-			if table == "payload_builds" || table == "issued_payloads" {
+			if table == "build_records" || table == "issued_payloads" {
 				payloadColIdx = i
 			}
 			if payloadOwned {
@@ -305,8 +331,16 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 	} else if campaignColIdx < 0 {
 		return fmt.Errorf("restore %s: manifest missing required campaign_id column", table)
 	}
+	blobIdx := -1
+	if table == "evidence_links" {
+		for i, col := range columns {
+			if col == "blob_sha256" {
+				blobIdx = i
+			}
+		}
+	}
 	verb := "INSERT INTO "
-	if table == "campaign_targets" || table == "campaign_events" {
+	if table == "campaign_targets" || table == "campaign_events" || table == "evidence_links" {
 		verb = "INSERT OR IGNORE INTO "
 	}
 	stmt, err := exec.PrepareContext(ctx, verb+table+` (`+strings.Join(quoted, ",")+`) VALUES (`+placeholders(len(quoted))+`)`)
@@ -354,8 +388,23 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		for i, cell := range row {
 			args[i] = cell.Value()
 		}
-		if _, err := stmt.ExecContext(ctx, args...); err != nil {
+		if table == "evidence_links" && blobIdx >= 0 && blobIdx < len(row) && row[blobIdx].Kind == 's' && row[blobIdx].S != "" {
+			sha := row[blobIdx].S
+			rel := "blobs/" + sha[:min(2, len(sha))] + "/" + sha[min(2, len(sha)):min(4, len(sha))] + "/" + sha
+			if _, berr := exec.ExecContext(ctx, `INSERT OR IGNORE INTO evidence_blobs (sha256, size_bytes, mime_type, rel_path, ref_count, created_at) VALUES (?, 0, 'application/octet-stream', ?, 0, ?)`, sha, rel, doctime.Now()); berr != nil {
+				return fmt.Errorf("restore %s: ensure blob: %w", table, berr)
+			}
+		}
+		res, err := stmt.ExecContext(ctx, args...)
+		if err != nil {
 			return fmt.Errorf("restore %s: %w", table, err)
+		}
+		if table == "evidence_links" && blobIdx >= 0 && blobIdx < len(row) && row[blobIdx].Kind == 's' && row[blobIdx].S != "" {
+			if n, _ := res.RowsAffected(); n > 0 {
+				if _, berr := exec.ExecContext(ctx, `UPDATE evidence_blobs SET ref_count = ref_count + 1 WHERE sha256 = ?`, row[blobIdx].S); berr != nil {
+					return fmt.Errorf("restore %s: bump blob ref: %w", table, berr)
+				}
+			}
 		}
 	}
 	return nil
@@ -396,4 +445,29 @@ func (s *Store) Vacuum(ctx context.Context) error {
 	_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
 	_, _ = s.db.ExecContext(ctx, `PRAGMA optimize`)
 	return wrapErr("wal checkpoint", err)
+}
+
+
+// CampaignEvidenceRelPaths returns distinct CAS relative paths referenced by a campaign.
+func (s *Store) CampaignEvidenceRelPaths(ctx context.Context, campaignID string) ([]string, error) {
+	return queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT b.rel_path FROM evidence_links l JOIN evidence_blobs b ON b.sha256 = l.blob_sha256 WHERE l.campaign_id = ? ORDER BY b.rel_path`, campaignID)
+}
+
+// EmptyOrphanEvidenceBlobs deletes zero-reference blob rows and returns their rel paths.
+func (s *Store) EmptyOrphanEvidenceBlobs(ctx context.Context) ([]string, error) {
+	var rels []string
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
+		exec := s.executor(txCtx)
+		var err error
+		rels, err = queryStrings(txCtx, exec, `SELECT rel_path FROM evidence_blobs WHERE ref_count <= 0`)
+		if err != nil {
+			return err
+		}
+		if len(rels) == 0 {
+			return nil
+		}
+		_, err = exec.ExecContext(txCtx, `DELETE FROM evidence_blobs WHERE ref_count <= 0`)
+		return err
+	})
+	return rels, err
 }

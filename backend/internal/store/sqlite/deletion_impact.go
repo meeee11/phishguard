@@ -12,7 +12,7 @@ func (s *Store) CampaignDeletionImpact(ctx context.Context, campaignID string) (
 		(SELECT COUNT(*) FROM campaign_send_jobs WHERE campaign_id = ?),
 		(SELECT COUNT(*) FROM campaign_tracking_tokens WHERE campaign_id = ?),
 		(SELECT COUNT(*) FROM flow_sessions WHERE campaign_id = ? AND target_id NOT LIKE 'canary\_%' ESCAPE '\'),
-		(SELECT COUNT(*) FROM payload_builds WHERE campaign_id = ?),
+		(SELECT COUNT(*) FROM build_records WHERE campaign_id = ?),
 		(SELECT COUNT(DISTINCT host_id) FROM host_payload_links WHERE campaign_id = ?)`,
 		campaignID, campaignID, campaignID, campaignID, campaignID, campaignID, campaignID, campaignID, campaignID,
 	).Scan(&out.Targets, &out.TargetsWithCredentials, &out.Events, &out.SendLogs,

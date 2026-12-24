@@ -1,0 +1,76 @@
+{
+  "$id": "https://phishguard.local/schemas/v4/transport.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "builtin": {
+      "type": "boolean"
+    },
+    "codec": {
+      "enum": [
+        "raw",
+        "json_b64",
+        "form_b64"
+      ],
+      "type": "string"
+    },
+    "headers": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "method": {
+      "enum": [
+        "POST",
+        "PUT"
+      ],
+      "type": "string"
+    },
+    "path": {
+      "pattern": "^/",
+      "type": "string"
+    },
+    "response": {
+      "additionalProperties": false,
+      "properties": {
+        "base_backoff_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jitter": {
+          "type": "boolean"
+        },
+        "max_backoff_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_retries": {
+          "maximum": 20,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 4,
+      "type": "integer"
+    },
+    "transport": {
+      "enum": [
+        "https_post"
+      ],
+      "type": "string"
+    },
+    "user_agent": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "codec"
+  ],
+  "title": "TransportProfile v4",
+  "type": "object"
+}

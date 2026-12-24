@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, FileArchive, Image as ImageIcon, ZoomIn } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, FileArchive, Image as ImageIcon, Pin, ZoomIn } from 'lucide-react';
 import {
   Badge, Button, CopyButton, EmptyState, Modal,
 } from '@/design-system';
@@ -9,9 +9,10 @@ import { formatBytes, formatDateTime } from '@/lib/format';
 
 interface EvidenceGalleryPanelProps {
   evidence: Evidence[];
+  onTogglePin?: (ev: Evidence) => void;
 }
 
-export function EvidenceGalleryPanel({ evidence }: EvidenceGalleryPanelProps) {
+export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryPanelProps) {
   const { t } = useT();
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
@@ -81,16 +82,29 @@ export function EvidenceGalleryPanel({ evidence }: EvidenceGalleryPanelProps) {
                       {formatBytes(shot.size_bytes)} · {formatDateTime(shot.received_at)}
                     </p>
                   </div>
-                  <Button size="iconSm" variant="ghost" asChild>
-                    <a
-                      href={evidenceUrl(shot.id)}
-                      download={shot.name}
-                      title={t('beacon.lightbox.download')}
-                      aria-label={t('beacon.lightbox.download')}
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </a>
-                  </Button>
+                  <div className="flex items-center gap-0.5">
+                    {onTogglePin && (
+                      <Button
+                        size="iconSm"
+                        variant="ghost"
+                        title={shot.pinned ? t('beacon.evidence.unpin') : t('beacon.evidence.pin')}
+                        aria-label={shot.pinned ? t('beacon.evidence.unpin') : t('beacon.evidence.pin')}
+                        onClick={() => onTogglePin(shot)}
+                      >
+                        <Pin className={shot.pinned ? 'h-3.5 w-3.5 fill-current text-brand' : 'h-3.5 w-3.5'} />
+                      </Button>
+                    )}
+                    <Button size="iconSm" variant="ghost" asChild>
+                      <a
+                        href={evidenceUrl(shot.id)}
+                        download={shot.name}
+                        title={t('beacon.lightbox.download')}
+                        aria-label={t('beacon.lightbox.download')}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </a>
+                    </Button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -119,11 +133,24 @@ export function EvidenceGalleryPanel({ evidence }: EvidenceGalleryPanelProps) {
                     </p>
                   )}
                 </div>
-                <Button size="xs" variant="secondary" asChild>
-                  <a href={evidenceUrl(ev.id)} target="_blank" rel="noreferrer">
-                    <Download className="h-3.5 w-3.5" />{t('beacon.evidence.download')}
-                  </a>
-                </Button>
+                <div className="flex items-center gap-1">
+                  {onTogglePin && (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      aria-label={ev.pinned ? t('beacon.evidence.unpin') : t('beacon.evidence.pin')}
+                      onClick={() => onTogglePin(ev)}
+                    >
+                      <Pin className={ev.pinned ? 'h-3 w-3 fill-current text-brand' : 'h-3 w-3'} />
+                      {ev.pinned ? t('beacon.evidence.pinned') : t('beacon.evidence.pin')}
+                    </Button>
+                  )}
+                  <Button size="xs" variant="secondary" asChild>
+                    <a href={evidenceUrl(ev.id)} target="_blank" rel="noreferrer">
+                      <Download className="h-3.5 w-3.5" />{t('beacon.evidence.download')}
+                    </a>
+                  </Button>
+                </div>
               </div>
             ))}
           </div>

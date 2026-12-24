@@ -20,7 +20,7 @@ import (
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
 	"fishtool/internal/secret"
-	"fishtool/internal/service/artifactbuild"
+	"fishtool/internal/payload/build"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
@@ -601,7 +601,7 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 			return result, err
 		}
 		buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
-		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, artifactbuild.BuildRequest{
+		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, build.BuildRequest{
 			RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID,
 			TargetID: target.ID, TargetLabel: target.Email, Source: "campaign",
 		})
@@ -648,7 +648,7 @@ func (s *Service) buildCampaignArtifact(ctx context.Context, campaign store.Camp
 	}
 	buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
 	defer cancel()
-	res, err := s.payloadBuildSvc.Build(buildCtx, artifactbuild.BuildRequest{
+	res, err := s.payloadBuildSvc.Build(buildCtx, build.BuildRequest{
 		RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID, TargetID: targetID,
 		TargetLabel: targetLabel, Source: source,
 	})

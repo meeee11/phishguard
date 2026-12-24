@@ -1,0 +1,352 @@
+package telemetry
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"fishtool/internal/crypto"
+	"fishtool/internal/payload/model"
+	"fishtool/internal/payload/proto"
+	"fishtool/internal/store/sqlite"
+)
+
+func freeTCPPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+type testEnv struct {
+	t           *testing.T
+	ctx         context.Context
+	st          *sqlite.Store
+	kr          *crypto.BeaconKeyring
+	svc         *Service
+	port        int
+	listener    model.Listener
+	evidenceDir string
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st := sqlite.New(db)
+	kr, err := crypto.EnsureBeaconKeyring(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeTCPPort(t)
+	listener, err := st.CreateListener(ctx, model.Listener{Name: "test", BindAddr: "127.0.0.1", CallbackHost: "127.0.0.1", Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidenceDir := t.TempDir()
+	svc := New(st, evidenceDir)
+	svc.SetKeyring(kr)
+	if err := svc.StartListener(ctx, listener.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	return &testEnv{t: t, ctx: ctx, st: st, kr: kr, svc: svc, port: port, listener: listener, evidenceDir: evidenceDir}
+}
+
+func (e *testEnv) issue(payloadID, codec string) {
+	e.t.Helper()
+	behavior := model.BehaviorProfile{
+		SchemaVersion: 4,
+		Modules: []model.ModuleInstance{
+			{ID: "id", Type: "system.identity", Fields: []string{"hostname", "username", "domain", "machine_id"}},
+			{ID: "net", Type: "system.network", Fields: []string{"mac_addresses", "internal_ips"}},
+		},
+	}
+	tp := model.TransportProfile{
+		SchemaVersion: 4, Transport: "https_post", Method: "POST", Path: "/api/v1/telemetry", Codec: codec,
+		Response: model.ResponsePolicy{MaxRetries: 1, BaseBackoffMs: 10, MaxBackoffMs: 100},
+	}
+	model.NormalizeTransportProfile(&tp)
+	keyID, _ := e.kr.ActiveKey()
+	bJSON, _ := json.Marshal(behavior)
+	tJSON, _ := json.Marshal(tp)
+	if err := e.st.IssuePayload(e.ctx, model.IssuedPayload{
+		PayloadID: payloadID, BuildID: "build-" + payloadID[:6], RecipeID: "recipe-1", Source: "manual",
+		KeyID: keyID, OutputKind: "exe", ArtifactFilename: "agent.exe",
+		BehaviorSnapshotJSON: string(bJSON), TransportSnapshotJSON: string(tJSON),
+		PackagingSnapshotJSON: "{}", RecipeSnapshotJSON: "{}", Status: model.PayloadActive,
+	}, nil); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *testEnv) post(payloadID, codec string, session [8]byte, seq uint64, msgType byte, body []byte) int {
+	e.t.Helper()
+	inner, err := proto.EncodeInnerFrame(&proto.InnerFrame{
+		PayloadID: payloadID, Session: session, Seq: seq, MsgType: msgType, Body: body,
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	keyID, priv := e.kr.ActiveKey()
+	if priv == nil {
+		e.t.Fatal("no active key")
+	}
+	env, err := proto.SealRandom(keyID, priv.PublicKey().Bytes(), inner, nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	c, ok := proto.CodecByID(codec)
+	if !ok {
+		e.t.Fatalf("unknown codec %s", codec)
+	}
+	ct, reqBody, err := c.Encode(env)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, Timeout: 10 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("https://127.0.0.1:%d/api/v1/telemetry", e.port), bytes.NewReader(reqBody))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", ct)
+	resp, err := client.Do(req)
+	if err != nil {
+		e.t.Fatalf("post frame: %v", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+func eventsBody(hostname, user, machineID, macs string) []byte {
+	records := []map[string]any{
+		{"module": "id", "type": "system.identity", "fields": map[string]any{
+			"hostname": hostname, "username": user, "domain": "ACME", "machine_id": machineID,
+		}},
+		{"module": "net", "type": "system.network", "fields": map[string]any{
+			"mac_addresses": macs, "internal_ips": "10.0.0.5",
+		}},
+	}
+	b, _ := json.Marshal(map[string]any{"records": records})
+	return b
+}
+
+func TestV4CallbackEndToEndReplayHostResolutionEvidenceAndRevoke(t *testing.T) {
+	e := newTestEnv(t)
+	payloadID := "0123456789abcdef0123456789abcdef"
+	e.issue(payloadID, "raw")
+	session := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+
+	if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, eventsBody("host-1", "alice", "machine-guid-1", "AA:BB:CC:DD:EE:01")); code != http.StatusNoContent {
+		t.Fatalf("first events frame status = %d", code)
+	}
+	hosts, total, err := e.st.QueryHosts(e.ctx, HostQuery{Page: 1, PageSize: 20})
+	if err != nil || total != 1 {
+		t.Fatalf("hosts total=%d err=%v", total, err)
+	}
+	host := hosts[0]
+	if host.Hostname != "host-1" || host.Username != "alice" {
+		t.Fatalf("host = %+v", host)
+	}
+	obs, _ := e.st.ListObservationsByPayload(e.ctx, payloadID)
+	if len(obs) != 2 {
+		t.Fatalf("observations = %d want 2", len(obs))
+	}
+	runs, _ := e.st.ListRunsByPayload(e.ctx, payloadID)
+	if len(runs) != 1 || runs[0].HostID != host.ID {
+		t.Fatalf("runs = %+v", runs)
+	}
+
+	// Same machine_id with changed MAC must resolve to the same host.
+	if code := e.post(payloadID, "raw", session, 2, proto.MsgTypeEvents, eventsBody("host-1", "alice", "machine-guid-1", "AA:BB:CC:DD:EE:99")); code != http.StatusNoContent {
+		t.Fatalf("second events frame status = %d", code)
+	}
+	_, total, _ = e.st.QueryHosts(e.ctx, HostQuery{Page: 1, PageSize: 20})
+	if total != 1 {
+		t.Fatalf("host identity churned after MAC change: total=%d", total)
+	}
+
+	// Duplicate sequence is idempotent 204 and must not add observations.
+	obsAfterTwo, _ := e.st.ListObservationsByPayload(e.ctx, payloadID)
+	before := len(obsAfterTwo)
+	if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, eventsBody("host-1", "alice", "machine-guid-1", "AA:BB:CC:DD:EE:01")); code != http.StatusNoContent {
+		t.Fatalf("duplicate status = %d want 204", code)
+	}
+	obs2, _ := e.st.ListObservationsByPayload(e.ctx, payloadID)
+	if len(obs2) != before {
+		t.Fatalf("duplicate added observations: %d -> %d", before, len(obs2))
+	}
+
+	// Artifact frame stores evidence in CAS and links to the run host.
+	artBody, _ := proto.EncodeArtifactBody("screenshots", "shot_test.jpg", []byte{0xFF, 0xD8, 0xFF, 0xD9})
+	if code := e.post(payloadID, "raw", session, 3, proto.MsgTypeArtifact, artBody); code != http.StatusNoContent {
+		t.Fatalf("artifact status = %d", code)
+	}
+	ev, err := e.st.ListEvidenceByPayload(e.ctx, payloadID)
+	if err != nil || len(ev) != 1 {
+		t.Fatalf("evidence = %d err=%v", len(ev), err)
+	}
+	if ev[0].Name != "shot_test.jpg" || ev[0].HostID != host.ID || ev[0].SizeBytes != 4 {
+		t.Fatalf("evidence row = %+v", ev[0])
+	}
+	if _, err := os.Stat(filepath.Join(e.evidenceDir, filepath.FromSlash(ev[0].StorageName))); err != nil {
+		t.Fatalf("evidence blob file missing: %v", err)
+	}
+	quota, err := e.st.EvidenceQuota(e.ctx)
+	if err != nil || quota.Files != 1 || quota.Bytes != 4 {
+		t.Fatalf("quota = %+v err=%v", quota, err)
+	}
+
+	// Cross-codec request is rejected before ingest.
+	e.issue("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "json_b64")
+	if code := e.post("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "raw", [8]byte{9}, 1, proto.MsgTypeEvents, eventsBody("h", "u", "m", "AA")); code != http.StatusBadRequest {
+		t.Fatalf("codec mismatch status = %d want 400", code)
+	}
+	if code := e.post("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "json_b64", [8]byte{9}, 1, proto.MsgTypeEvents, eventsBody("h", "u", "m", "AA")); code != http.StatusNoContent {
+		t.Fatalf("json_b64 status = %d want 204", code)
+	}
+
+	// Revocation causes 410 and stops ingest.
+	if err := e.st.RevokeIssuedPayload(e.ctx, payloadID); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.post(payloadID, "raw", [8]byte{7, 7, 7, 7, 7, 7, 7, 7}, 1, proto.MsgTypeEvents, eventsBody("host-1", "alice", "machine-guid-1", "AA")); code != http.StatusGone {
+		t.Fatalf("revoked status = %d want 410", code)
+	}
+	obs3, _ := e.st.ListObservationsByPayload(e.ctx, payloadID)
+	if len(obs3) != before {
+		t.Fatalf("revoked payload still accepted frames")
+	}
+}
+
+func TestHostResolverCompositeAndMachineConflict(t *testing.T) {
+	e := newTestEnv(t)
+	payloadID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	e.issue(payloadID, "raw")
+	// First host binds composite + machine identities.
+	if code := e.post(payloadID, "raw", [8]byte{1}, 1, proto.MsgTypeEvents, eventsBody("clone-a", "alice", "shared-machine-guid", "AA:BB:CC:DD:EE:01")); code != http.StatusNoContent {
+		t.Fatalf("first status = %d", code)
+	}
+	// Second host has the same cloned machine GUID but a different composite fingerprint.
+	if code := e.post(payloadID, "raw", [8]byte{2}, 1, proto.MsgTypeEvents, eventsBody("clone-b", "bob", "shared-machine-guid", "AA:BB:CC:DD:EE:02")); code != http.StatusNoContent {
+		t.Fatalf("second status = %d", code)
+	}
+	hosts, total, err := e.st.QueryHosts(e.ctx, HostQuery{Page: 1, PageSize: 20})
+	if err != nil || total != 2 {
+		t.Fatalf("cloned machine ids must not merge distinct composites: total=%d err=%v", total, err)
+	}
+	_ = hosts
+	var conflicts int
+	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM host_merge_conflicts WHERE kind = 'machine_guid_hash'`).Scan(&conflicts); err != nil || conflicts == 0 {
+		t.Fatalf("expected recorded machine id conflict, got %d err=%v", conflicts, err)
+	}
+}
+
+func TestSeqWindowAtomicityConcurrentRetryOutOfOrderAndReplayDrop(t *testing.T) {
+	e := newTestEnv(t)
+
+	// 1) Transaction rollback must also roll back the sequence window claim.
+	rollbackPID := "cccccccccccccccccccccccccccccccc"
+	e.issue(rollbackPID, "raw")
+	rollbackSession := [8]byte{9, 9, 9, 9, 9, 9, 9, 9}
+	injected := errors.New("injected failure after sequence claim")
+	err := e.st.RunInTx(e.ctx, func(txCtx context.Context) error {
+		_, fresh, ok, claimErr := e.st.ClaimSeqWindow(txCtx, rollbackPID, rollbackSession, 7)
+		if claimErr != nil {
+			return claimErr
+		}
+		if !ok || !fresh {
+			t.Fatalf("first claim inside tx: ok=%v fresh=%v", ok, fresh)
+		}
+		return injected
+	})
+	if !errors.Is(err, injected) {
+		t.Fatalf("transaction error = %v, want injected failure", err)
+	}
+	_, fresh, ok, err := e.st.ClaimSeqWindow(e.ctx, rollbackPID, rollbackSession, 7)
+	if err != nil || !ok || !fresh {
+		t.Fatalf("sequence window was not rolled back: ok=%v fresh=%v err=%v", ok, fresh, err)
+	}
+
+	// 2) Concurrent retries of the same sequence: exactly one frame is ingested,
+	// all callers receive idempotent 204, and no duplicate observations appear.
+	concurrentPID := "dddddddddddddddddddddddddddddddd"
+	e.issue(concurrentPID, "raw")
+	concurrentSession := [8]byte{5, 5, 5, 5, 5, 5, 5, 5}
+	const workers = 8
+	statuses := make(chan int, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses <- e.post(concurrentPID, "raw", concurrentSession, 1, proto.MsgTypeEvents,
+				eventsBody("concurrent-host", "alice", "machine-guid-concurrent", "AA:BB:CC:DD:EE:10"))
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	for code := range statuses {
+		if code != http.StatusNoContent {
+			t.Fatalf("concurrent retry status = %d, want 204", code)
+		}
+	}
+	concurrentObs, err := e.st.ListObservationsByPayload(e.ctx, concurrentPID)
+	if err != nil || len(concurrentObs) != 2 {
+		t.Fatalf("concurrent retries duplicated observations: count=%d err=%v", len(concurrentObs), err)
+	}
+	concurrentRuns, err := e.st.ListRunsByPayload(e.ctx, concurrentPID)
+	if err != nil || len(concurrentRuns) != 1 {
+		t.Fatalf("concurrent retries duplicated runs: count=%d err=%v", len(concurrentRuns), err)
+	}
+
+	// 3) Out-of-order accepted inside window, duplicate idempotent, out-of-window
+	// rejected with 400 and recorded as drop event without ingesting data.
+	windowPID := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	e.issue(windowPID, "raw")
+	session := [8]byte{3, 3, 3, 3, 3, 3, 3, 3}
+	post := func(seq uint64, hostname string, want int) {
+		t.Helper()
+		code := e.post(windowPID, "raw", session, seq, proto.MsgTypeEvents,
+			eventsBody(hostname, "bob", "machine-guid-window", "AA:BB:CC:DD:EE:20"))
+		if code != want {
+			t.Fatalf("seq %d status = %d, want %d", seq, code, want)
+		}
+	}
+	post(5, "window-host", http.StatusNoContent)
+	post(3, "window-host", http.StatusNoContent)
+	post(3, "window-host", http.StatusNoContent) // duplicate in window
+	post(5, "window-host", http.StatusNoContent) // duplicate in window
+	post(100, "window-host", http.StatusNoContent)
+	post(1, "window-host", http.StatusBadRequest) // 99 frames behind max_seq=100
+	post(99, "window-host", http.StatusNoContent)
+	post(1, "window-host", http.StatusBadRequest)
+	windowObs, err := e.st.ListObservationsByPayload(e.ctx, windowPID)
+	if err != nil || len(windowObs) != 8 {
+		t.Fatalf("out-of-order/duplicate observations = %d, want 8 (4 accepted frames × 2 records): %v", len(windowObs), err)
+	}
+	var drops int
+	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM drop_events WHERE kind = 'scanner_suspected' AND detail LIKE 'telemetry_replay:%'`).Scan(&drops); err != nil || drops < 1 {
+		t.Fatalf("telemetry replay drop events = %d err=%v, want >= 1", drops, err)
+	}
+}

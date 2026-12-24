@@ -9,15 +9,15 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
-	domainagent "fishtool/internal/domain/agent"
-	beaconservice "fishtool/internal/service/beacon"
+	"fishtool/internal/payload/model"
+	"fishtool/internal/payload/proto"
 	eventssvc "fishtool/internal/service/events"
 	"fishtool/internal/store"
+	"fishtool/internal/telemetry"
 )
 
 type ListenerService interface {
@@ -29,13 +29,18 @@ type ListenerService interface {
 type Handler struct {
 	store       store.Store
 	listenerSvc ListenerService
+	svc         *telemetry.Service
 	audit       shared.AuditFn
 	evidenceDir string
 	broker      *eventssvc.Broker
 }
 
-func New(st store.Store, svc ListenerService, audit shared.AuditFn, evidenceDir string) *Handler {
-	return &Handler{store: st, listenerSvc: svc, audit: audit, evidenceDir: evidenceDir}
+func New(st store.Store, svc *telemetry.Service, audit shared.AuditFn, evidenceDir string) *Handler {
+	var ls ListenerService
+	if svc != nil {
+		ls = svc
+	}
+	return &Handler{store: st, listenerSvc: ls, svc: svc, audit: audit, evidenceDir: evidenceDir}
 }
 
 func (h *Handler) SetBroker(b *eventssvc.Broker) { h.broker = b }
@@ -60,6 +65,7 @@ type listenerRequest struct {
 	CallbackHost *string `json:"callback_host"`
 	Port         int     `json:"port"`
 	Status       *string `json:"status"`
+	CodecMode    *string `json:"codec_mode"`
 }
 
 func validateListenerReq(req *listenerRequest, creating bool) error {
@@ -75,6 +81,9 @@ func validateListenerReq(req *listenerRequest, creating bool) error {
 		if strings.ContainsAny(*req.CallbackHost, "/\\ \t\r\n") {
 			return fmt.Errorf("invalid callback_host")
 		}
+	}
+	if req.CodecMode != nil && !proto.ValidCodecMode(strings.TrimSpace(*req.CodecMode)) {
+		return fmt.Errorf("invalid codec_mode (auto, raw, json_b64, form_b64)")
 	}
 	if creating || req.Port != 0 {
 		if req.Port < 1 || req.Port > 65535 {
@@ -102,9 +111,13 @@ func (h *Handler) CreateListener(w http.ResponseWriter, r *http.Request) {
 	if req.CallbackHost != nil {
 		callbackHost = strings.TrimSpace(*req.CallbackHost)
 	}
-	created, err := h.store.CreateListener(r.Context(), domainagent.Listener{
+	codecLock := "auto"
+	if req.CodecMode != nil && strings.TrimSpace(*req.CodecMode) != "" {
+		codecLock = strings.TrimSpace(*req.CodecMode)
+	}
+	created, err := h.store.CreateListener(r.Context(), model.Listener{
 		Name: req.Name, BindAddr: bind, CallbackHost: callbackHost, Port: req.Port,
-		Status: domainagent.ListenerStopped,
+		CodecMode: codecLock, Status: model.ListenerStopped,
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusConflict, err.Error())
@@ -156,8 +169,14 @@ func (h *Handler) UpdateListener(w http.ResponseWriter, r *http.Request) {
 	if req.Port != 0 {
 		cur.Port = req.Port
 	}
+	if req.CodecMode != nil {
+		cur.CodecMode = strings.TrimSpace(*req.CodecMode)
+		if cur.CodecMode == "" {
+			cur.CodecMode = "auto"
+		}
+	}
 	cb := cur.CallbackHost
-	if err := validateListenerReq(&listenerRequest{Name: cur.Name, BindAddr: cur.BindAddr, CallbackHost: &cb, Port: cur.Port}, false); err != nil {
+	if err := validateListenerReq(&listenerRequest{Name: cur.Name, BindAddr: cur.BindAddr, CallbackHost: &cb, Port: cur.Port, CodecMode: &cur.CodecMode}, false); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -227,16 +246,90 @@ func (h *Handler) toggle(w http.ResponseWriter, r *http.Request, action string, 
 	response.WriteJSON(w, http.StatusOK, l)
 }
 
-// ---- hosts / observations / evidence ----
+// ---- telemetry queries ----
+
+func (h *Handler) requireSvc(w http.ResponseWriter, r *http.Request) bool {
+	if h.svc == nil {
+		writeErr(w, r, http.StatusInternalServerError, "telemetry service unavailable")
+		return false
+	}
+	return true
+}
 
 func (h *Handler) ListHosts(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
 	search := q.Get("q")
 	if search == "" {
 		search = q.Get("search")
 	}
-	items, total, err := h.store.ListHosts(r.Context(), q.Get("listener_id"), search, q.Get("activity"), page, pageSize)
+	campaignID := q.Get("campaign_id")
+	if campaignID == "" {
+		campaignID = q.Get("campaign")
+	}
+	items, total, err := h.svc.QueryHosts(r.Context(), telemetry.HostQuery{
+		Page: page, PageSize: pageSize, CampaignID: campaignID,
+		ListenerID: q.Get("listener_id"), Search: search, Activity: q.Get("activity"), Sort: q.Get("sort"),
+	})
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	page, pageSize := shared.PageParams(r)
+	q := r.URL.Query()
+	items, total, err := h.svc.QueryRuns(r.Context(), telemetry.RunQuery{
+		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
+		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"),
+	})
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func (h *Handler) ListObservations(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	page, pageSize := shared.PageParams(r)
+	q := r.URL.Query()
+	items, total, err := h.svc.QueryObservations(r.Context(), telemetry.ObservationQuery{
+		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
+		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"), ModuleType: q.Get("module_type"),
+	})
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func (h *Handler) ListEvidence(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	page, pageSize := shared.PageParams(r)
+	q := r.URL.Query()
+	var pinned *bool
+	if raw := strings.TrimSpace(q.Get("pinned")); raw != "" {
+		v := raw == "1" || strings.EqualFold(raw, "true")
+		pinned = &v
+	}
+	items, total, err := h.svc.QueryEvidence(r.Context(), telemetry.EvidenceQuery{
+		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
+		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"), Category: q.Get("category"), Pinned: pinned,
+	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -245,44 +338,44 @@ func (h *Handler) ListHosts(w http.ResponseWriter, r *http.Request) {
 }
 
 type hostDetailResponse struct {
-	Host         domainagent.Host              `json:"host"`
-	Links        []domainagent.HostPayloadLink `json:"links"`
-	Observations []domainagent.Observation     `json:"observations"`
-	Evidence     []domainagent.Evidence        `json:"evidence"`
-	Runs         []domainagent.PayloadRun      `json:"runs"`
+	Host         model.Host              `json:"host"`
+	Links        []model.HostPayloadLink `json:"links"`
+	Observations []model.Observation     `json:"observations"`
+	Evidence     []model.Evidence        `json:"evidence"`
+	Runs         []model.PayloadRun      `json:"runs"`
 }
 
 func (h *Handler) GetHost(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	id := r.PathValue("id")
-	host, err := h.store.GetHost(r.Context(), id)
+	host, err := h.svc.GetHost(r.Context(), id)
 	if err != nil {
 		writeErr(w, r, http.StatusNotFound, "host not found")
 		return
 	}
-	links, _ := h.store.ListHostPayloadLinks(r.Context(), id)
-	evidence, _ := h.store.ListEvidenceByHost(r.Context(), id)
-	observations, _ := h.store.ListObservationsByHost(r.Context(), id, 200)
-	runs, _ := h.store.ListRunsByHost(r.Context(), id, 100)
+	links, _ := h.svc.ListHostLinks(r.Context(), id)
+	evidence, _ := h.svc.ListHostEvidence(r.Context(), id)
+	observations, _ := h.svc.ListHostObservations(r.Context(), id)
+	runs, _ := h.svc.ListHostRuns(r.Context(), id)
 	response.WriteJSON(w, http.StatusOK, hostDetailResponse{
 		Host: host, Links: links, Observations: observations, Evidence: evidence, Runs: runs,
 	})
 }
 
 func (h *Handler) DeleteHost(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	id := r.PathValue("id")
-	if _, err := h.store.GetHost(r.Context(), id); err != nil {
+	if _, err := h.svc.GetHost(r.Context(), id); err != nil {
 		writeErr(w, r, http.StatusNotFound, "host not found")
 		return
 	}
-	evidence, _ := h.store.ListEvidenceByHost(r.Context(), id)
-	if err := h.store.DeleteHost(r.Context(), id); err != nil {
+	if err := h.svc.DeleteHost(r.Context(), id); err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
-	}
-	for _, ev := range evidence {
-		if h.evidenceDir != "" {
-			_ = os.Remove(filepath.Join(h.evidenceDir, ev.Category, ev.PayloadID, ev.StorageName))
-		}
 	}
 	if h.audit != nil {
 		h.audit(r, "delete", "beacon_host", id, "{}")
@@ -290,13 +383,65 @@ func (h *Handler) DeleteHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type mergeHostRequest struct {
+	SourceHostID string `json:"source_host_id"`
+	OtherHostID  string `json:"other_host_id"`
+	HostID       string `json:"host_id"`
+}
+
+func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	targetID := r.PathValue("id")
+	var req mergeHostRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
+		return
+	}
+	sourceID := firstNonEmpty(req.SourceHostID, req.OtherHostID, req.HostID)
+	if sourceID == "" {
+		writeErr(w, r, http.StatusUnprocessableEntity, "source_host_id is required")
+		return
+	}
+	host, err := h.svc.MergeHosts(r.Context(), targetID, sourceID)
+	if err != nil {
+		if errors.Is(err, store.ErrHostMergeSame) {
+			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, http.StatusNotFound, "host not found")
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.audit != nil {
+		h.audit(r, "merge", "beacon_host", targetID, fmt.Sprintf(`{"source_host_id":%q}`, sourceID))
+	}
+	response.WriteJSON(w, http.StatusOK, host)
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 func (h *Handler) HostEvidence(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	id := r.PathValue("id")
-	if _, err := h.store.GetHost(r.Context(), id); err != nil {
+	if _, err := h.svc.GetHost(r.Context(), id); err != nil {
 		writeErr(w, r, http.StatusNotFound, "host not found")
 		return
 	}
-	items, err := h.store.ListEvidenceByHost(r.Context(), id)
+	items, err := h.svc.ListHostEvidence(r.Context(), id)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -305,34 +450,39 @@ func (h *Handler) HostEvidence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) EvidenceByPayload(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	pid := r.PathValue("payloadId")
-	items, err := h.store.ListEvidenceByPayload(r.Context(), pid)
+	items, err := h.svc.ListPayloadEvidence(r.Context(), pid)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	obs, _ := h.store.ListObservationsByPayload(r.Context(), pid)
-	runs, _ := h.store.ListRunsByPayload(r.Context(), pid)
+	obs, _ := h.svc.ListPayloadObservations(r.Context(), pid)
+	runs, _ := h.svc.ListPayloadRuns(r.Context(), pid)
 	response.WriteJSON(w, http.StatusOK, map[string]any{
 		"payload_id": pid, "evidence": items, "observations": obs, "runs": runs,
 	})
 }
 
 func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	eid := r.PathValue("id")
-	ev, err := h.store.GetEvidence(r.Context(), eid)
+	ev, ok, err := h.svc.GetEvidence(r.Context(), eid)
 	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
 		writeErr(w, r, http.StatusNotFound, "evidence not found")
 		return
 	}
-	if h.evidenceDir == "" {
-		writeErr(w, r, http.StatusNotFound, "evidence directory unavailable")
-		return
-	}
-	path := filepath.Join(h.evidenceDir, ev.Category, ev.PayloadID, ev.StorageName)
-	cleanRoot := filepath.Clean(h.evidenceDir) + string(os.PathSeparator)
-	if !strings.HasPrefix(filepath.Clean(path), cleanRoot) {
-		writeErr(w, r, http.StatusBadRequest, "invalid evidence path")
+	path := h.svc.EvidenceFilePath(ev)
+	if path == "" {
+		writeErr(w, r, http.StatusNotFound, "evidence file unavailable")
 		return
 	}
 	f, err := os.Open(path)
@@ -360,17 +510,60 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, ev.Name, info.ModTime(), f)
 }
 
+type pinEvidenceRequest struct {
+	Pinned bool `json:"pinned"`
+}
+
+func (h *Handler) PinEvidence(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	var req pinEvidenceRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
+		return
+	}
+	if err := h.svc.SetEvidencePinned(r.Context(), id, req.Pinned); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, http.StatusNotFound, "evidence not found")
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.audit != nil {
+		h.audit(r, "pin", "beacon_evidence", id, fmt.Sprintf(`{"pinned":%v}`, req.Pinned))
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "pinned": req.Pinned})
+}
+
+func (h *Handler) EvidenceQuota(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	q, err := h.svc.EvidenceQuota(r.Context())
+	if err != nil {
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, q)
+}
+
 func (h *Handler) RevokePayload(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
 	payloadID := strings.TrimSpace(r.PathValue("payloadId"))
-	if !beaconservice.ValidPayloadID(payloadID) {
+	if !proto.ValidPayloadID(payloadID) {
 		writeErr(w, r, http.StatusUnprocessableEntity, "invalid payload_id")
 		return
 	}
-	if _, err := h.store.GetIssuedPayload(r.Context(), payloadID); err != nil {
+	if _, err := h.svc.GetPayload(r.Context(), payloadID); err != nil {
 		writeErr(w, r, http.StatusNotFound, "payload not found")
 		return
 	}
-	if err := h.store.RevokeIssuedPayload(r.Context(), payloadID); err != nil {
+	if err := h.svc.RevokePayload(r.Context(), payloadID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, http.StatusConflict, "payload already revoked or expired")
 			return

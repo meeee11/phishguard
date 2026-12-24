@@ -1,0 +1,133 @@
+{
+  "$id": "https://phishguard.local/schemas/v4/recipe.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "arch": {
+      "enum": [
+        "x64",
+        "x86"
+      ],
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "endpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "callback_host": {
+          "type": "string"
+        },
+        "callback_port": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "listener_id": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "output_name": {
+      "type": "string"
+    },
+    "refs": {
+      "additionalProperties": false,
+      "properties": {
+        "behavior": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "pin": {
+              "enum": [
+                "pinned",
+                "latest"
+              ],
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "pin"
+          ],
+          "type": "object"
+        },
+        "packaging": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "pin": {
+              "enum": [
+                "pinned",
+                "latest"
+              ],
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "pin"
+          ],
+          "type": "object"
+        },
+        "transport": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "pin": {
+              "enum": [
+                "pinned",
+                "latest"
+              ],
+              "type": "string"
+            },
+            "revision": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "pin"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "behavior",
+        "packaging"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "name",
+    "arch",
+    "refs"
+  ],
+  "title": "BuildRecipe v4",
+  "type": "object"
+}

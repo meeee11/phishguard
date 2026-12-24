@@ -65,9 +65,12 @@ func seedArchiveRows(t *testing.T, st *Store, campaignID, targetID, suffix strin
 		runID, payloadID, "listener-1", hostID, "session-"+suffix, "203.0.113.10", "v2", now, now, now)
 	exec(`INSERT INTO payload_observations (id, run_id, payload_id, host_id, instance, module_type, schema_version, data_json, captured_at, created_at) VALUES (?,?,?,?,?,?,1,'{}',?,?)`,
 		"obs-"+suffix, runID, payloadID, hostID, "id", "system.identity", now, now)
-	exec(`INSERT INTO beacon_evidence (id, payload_id, run_id, host_id, category, name, storage_name, content_type, size_bytes, sha256, received_at, created_at) VALUES (?,?,?,?,?,?,?,?,4,'abc',?,?)`,
-		"ev-"+suffix, payloadID, runID, hostID, "screenshots", "shot.jpg", "shot.jpg", "image/jpeg", now, now)
-	exec(`INSERT INTO payload_replay_sessions (payload_id, session_id, max_seq, updated_at) VALUES (?,?,2,?)`,
+	sha := "abc-" + suffix
+	exec(`INSERT INTO evidence_blobs (sha256, size_bytes, mime_type, rel_path, ref_count, created_at) VALUES (?,4,'image/jpeg',?,1,?)`,
+		sha, "blobs/aa/bb/"+sha, now)
+	exec(`INSERT INTO evidence_links (id, payload_id, run_id, host_id, campaign_id, category, name, blob_sha256, pinned, received_at, created_at) VALUES (?,?,?,?,?,?,?,?,0,?,?)`,
+		"ev-"+suffix, payloadID, runID, hostID, campaignID, "screenshots", "shot.jpg", sha, now, now)
+	exec(`INSERT INTO payload_seq_windows (payload_id, session_id, max_seq, bitmap, updated_at) VALUES (?,?,2,1,?)`,
 		payloadID, []byte("12345678"), now)
 }
 
@@ -142,7 +145,7 @@ func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 	wantRows := map[string]int{
 		"campaign_targets": 1, "campaign_tracking_tokens": 1, "campaign_events": 2,
 		"campaign_send_logs": 1, "campaign_send_jobs": 1, "issued_payloads": 1, "drop_events": 1, "flow_sessions": 1,
-		"host_payload_links": 1, "payload_runs": 1, "payload_observations": 1, "beacon_evidence": 1, "payload_replay_sessions": 1,
+		"host_payload_links": 1, "payload_runs": 1, "payload_observations": 1, "evidence_links": 1, "payload_seq_windows": 1,
 	}
 	for tbl, want := range wantRows {
 		if got := len(dumps[tbl].Rows); got != want {

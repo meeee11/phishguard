@@ -35,8 +35,8 @@
 
 | 标识 | 作用 | 现状 |
 |---|---|---|
-| `expected_revision` / 版本号 | 防并发编辑互相覆盖 | 已接入 campaign/smtp/template（值=updated_at 毫秒，0=不校验）；批次排程另有 `schedule_version` |
-| `command_id` | 昂贵非幂等命令的重复提交回放 | 已接入 send / persons import(-csv) / generate-exe；进程内 TTL，重启失效（持久 exactly-once 由任务系统承担） |
+| `expected_revision` / 版本号 | 防并发编辑互相覆盖 | 已接入 campaign/smtp/template（值=updated_at 毫秒，0=不校验）、builder 四类资源（值=整数 revision，冲突返回 409）；批次排程另有 `schedule_version` |
+| `command_id` | 昂贵非幂等命令的重复提交回放 | 已接入 send / persons import(-csv) / builder build；进程内 TTL，重启失效（持久 exactly-once 由任务系统承担） |
 | `X-Request-ID` | 一次 HTTP 交换的诊断关联；不承担幂等 | 已实现（中间件生成/回显，错误体携带） |
 
 两者不混用：编辑冲突是"状态变了"，用版本号；重复提交是"同一个命令发了两次"，用
@@ -104,7 +104,7 @@ context 与日志，并出现在错误体的 `request_id`。报障时提供该 I
 ## 5. 实现入口
 
 - 请求解码与更新语义：`internal/api/handler/crud`。
-- 并发与幂等：`expected_revision` 使用资源的 `updated_at` 毫秒值；`command_id` 由 `internal/api/shared` 提供 15 分钟进程内登记，同键同指纹回放、同键异体 409、在途 409 + `Retry-After`，失败结果不缓存。
+- 并发与幂等：`expected_revision` 对 campaign/smtp/template 使用 `updated_at` 毫秒值，对 builder 声明式资源使用整数 `revision`；`command_id` 由 `internal/api/shared` 提供 15 分钟进程内登记，同键同指纹回放、同键异体 409、在途 409 + `Retry-After`，失败结果不缓存。
 - CSV：`internal/csvutil` 负责编码、分隔符、跨行引号和物理行号；`POST /api/persons/import-csv` 返回逐行诊断与跳过明细。
 - 契约生成：在 `backend/` 下运行 `go run ./cmd/genapitypes -out ../frontend/src/api/generated.ts`；Registry 显式登记生成类型，`v3_test.go` 校验漂移，另有 `internal/api/TestFrontendEndpointsMatchRoutes` 守卫 `frontend` 端点表与 Go 路由面一致。
 - 前端入口：`frontend/src/api/client.ts`（及 `endpoints.ts`）的错误解析，对应 `ApiError.problemType / requestId / serverKey / fields / precheck / rowErrors`。
@@ -115,7 +115,7 @@ context 与日志，并出现在错误体的 `request_id`。报障时提供该 I
 MCP 端点（`{adminPath}/mcp`）**不在** `/api/` 子树，因此不受本文的会话鉴权规则约束（它用 Bearer 令牌）；但它的每一次工具调用都在进程内分发到本文描述的同一批管理 API，所以：
 
 - 响应/错误信封、更新三值语义、`expected_revision` 与分页形状对工具调用**完全一致**；工具结果 `isError=true` 时，`content[0].text` 就是本文的 problem 文档。
-- **`command_id` 幂等在 MCP 层统一实现**（按令牌 + 工具名/参数指纹，见 `internal/mcp/idempotency.go`），覆盖全部变更类工具；只有 send / persons import / import-csv / generate-exe 在 API 层另有原生实现。
+- **`command_id` 幂等在 MCP 层统一实现**（按令牌 + 工具名/参数指纹，见 `internal/mcp/idempotency.go`），覆盖全部变更类工具；只有 send / persons import / import-csv / builder build 在 API 层另有原生实现。
 - 以下约束属于 MCP 侧、不属于本文契约：只读令牌（变更类工具直接拒绝）、`allow_sending` 发送开关（关闭时拒绝启动/排程/重发/重试与真发测试邮件，`smtp_accounts_test` 传 `validate_only: true` 探活除外）、删除类工具的 `confirm: true` 闸门、按工具组裁剪 `tools/list`。
 - multipart 端点（附件上传、CSV 导入、站点静态资源、EXE PE 工具）不映射为工具——JSON 工具参数无法承载文件体。
 

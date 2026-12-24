@@ -1,0 +1,176 @@
+{
+  "$id": "https://phishguard.local/schemas/v4/packaging.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "delivery": {
+      "additionalProperties": false,
+      "properties": {
+        "container": {
+          "additionalProperties": false,
+          "properties": {
+            "compression": {
+              "enum": [
+                "deflate",
+                "store"
+              ],
+              "type": "string"
+            },
+            "encryption": {
+              "enum": [
+                "none",
+                "aes256"
+              ],
+              "type": "string"
+            },
+            "filename": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string"
+            },
+            "password_mode": {
+              "enum": [
+                "none",
+                "fixed",
+                "per_target"
+              ],
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "none",
+                "zip"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "arguments": {
+                "type": "string"
+              },
+              "asset_id": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "directory": {
+                "type": "string"
+              },
+              "filename": {
+                "type": "string"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "name_transform": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "",
+                  "runtime"
+                ],
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "executable",
+                  "document",
+                  "text",
+                  "shortcut"
+                ],
+                "type": "string"
+              },
+              "working_dir": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 4,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nodes"
+      ],
+      "type": "object"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "icon_attachment_id": {
+          "type": "string"
+        },
+        "resources_attachment_id": {
+          "type": "string"
+        },
+        "signature_attachment_id": {
+          "type": "string"
+        },
+        "strip_manifest": {
+          "type": "boolean"
+        },
+        "version_info": {
+          "additionalProperties": false,
+          "properties": {
+            "company_name": {
+              "type": "string"
+            },
+            "file_description": {
+              "type": "string"
+            },
+            "file_version": {
+              "type": "string"
+            },
+            "original_filename": {
+              "type": "string"
+            },
+            "product_name": {
+              "type": "string"
+            },
+            "product_version": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 4,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "delivery"
+  ],
+  "title": "PackagingProfile v4",
+  "type": "object"
+}

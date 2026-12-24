@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/require-await, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unnecessary-type-assertion */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,16 +11,26 @@ import { BuilderPage } from './BuilderPage';
 const mocks = vi.hoisted(() => ({
   getBuilderCatalog: vi.fn(),
   getBuilderDefaults: vi.fn(),
+  getBuilderSchema: vi.fn(),
   checkMingw: vi.fn(),
+  listProfiles: vi.fn(),
   listRecipes: vi.fn(),
-  listAgentProfiles: vi.fn(),
-  listDeliveryProfiles: vi.fn(),
+  listRevisions: vi.fn(),
+  getRevision: vi.fn(),
+  diffRevisions: vi.fn(),
+  restoreRevision: vi.fn(),
   listKeyring: vi.fn(),
   listListeners: vi.fn(),
   listAttachments: vi.fn(),
   listLlmConfigs: vi.fn(),
-  updateAgentProfile: vi.fn(),
-  createDeliveryProfile: vi.fn(),
+  createProfile: vi.fn(),
+  updateProfile: vi.fn(),
+  deleteProfile: vi.fn(),
+  createRecipe: vi.fn(),
+  updateRecipe: vi.fn(),
+  deleteRecipe: vi.fn(),
+  checkBuild: vi.fn(),
+  aiDraft: vi.fn(),
 }));
 
 vi.mock('@/api/builder', async importOriginal => {
@@ -28,30 +39,57 @@ vi.mock('@/api/builder', async importOriginal => {
     ...actual,
     getBuilderCatalog: mocks.getBuilderCatalog,
     getBuilderDefaults: mocks.getBuilderDefaults,
+    getBuilderSchema: mocks.getBuilderSchema,
     checkMingw: mocks.checkMingw,
+    listProfiles: mocks.listProfiles,
     listRecipes: mocks.listRecipes,
-    listAgentProfiles: mocks.listAgentProfiles,
-    listDeliveryProfiles: mocks.listDeliveryProfiles,
+    listRevisions: mocks.listRevisions,
+    getRevision: mocks.getRevision,
+    diffRevisions: mocks.diffRevisions,
+    restoreRevision: mocks.restoreRevision,
     listKeyring: mocks.listKeyring,
-    updateAgentProfile: mocks.updateAgentProfile,
-    createDeliveryProfile: mocks.createDeliveryProfile,
+    createProfile: mocks.createProfile,
+    updateProfile: mocks.updateProfile,
+    deleteProfile: mocks.deleteProfile,
+    createRecipe: mocks.createRecipe,
+    updateRecipe: mocks.updateRecipe,
+    deleteRecipe: mocks.deleteRecipe,
+    checkBuild: mocks.checkBuild,
+    aiDraft: mocks.aiDraft,
   };
 });
-
 vi.mock('@/api/beacon', async importOriginal => {
   const actual = await importOriginal<typeof import('@/api/beacon')>();
   return { ...actual, listListeners: mocks.listListeners };
 });
-
 vi.mock('@/api/content', async importOriginal => {
   const actual = await importOriginal<typeof import('@/api/content')>();
   return { ...actual, listAttachments: mocks.listAttachments };
 });
-
 vi.mock('@/api/system', async importOriginal => {
   const actual = await importOriginal<typeof import('@/api/system')>();
   return { ...actual, listLlmConfigs: mocks.listLlmConfigs };
 });
+
+const behaviorConfig = {
+  schema_version: 4 as const,
+  modules: [{ id: 'identity', type: 'system.identity', fields: ['hostname', 'username'] }],
+  actions: [
+    { type: 'collect', params: { instances: ['identity'] } },
+    { type: 'send', params: { what: 'events' } },
+  ],
+  runtime: {},
+  source_mode: 'declarative',
+};
+const packagingConfig = {
+  schema_version: 4 as const,
+  metadata: {},
+  delivery: {
+    schema_version: 4,
+    entry: 'exe',
+    nodes: [{ id: 'exe', type: 'executable', filename: 'invoice.exe', name_transform: 'rlo:pdf' }],
+  },
+};
 
 function renderBuilder(initialUrl = '/builder') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -70,136 +108,193 @@ function renderBuilder(initialUrl = '/builder') {
   );
 }
 
-describe('BuilderPage', () => {
+describe('BuilderPage v4', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    let behaviors: Array<Record<string, unknown>> = [];
     mocks.getBuilderCatalog.mockResolvedValue({
-      modules: [
-        {
-          id: 'system.identity', label: '系统身份', description: 'identity', version: 1, sdk_version: 1,
-          fields: [
-            { key: 'hostname', label: '主机名', type: 'string', canonical: true },
-            { key: 'username', label: '用户名', type: 'string', canonical: true },
-          ],
-          params_schema: { type: 'object', properties: {} },
-        },
-      ],
+      modules: [{
+        id: 'system.identity', label: '系统身份', description: 'identity', version: 1, sdk_version: 1,
+        fields: [
+          { key: 'hostname', label: '主机名', type: 'string', canonical: true },
+          { key: 'username', label: '用户名', type: 'string', canonical: true },
+        ],
+        params_schema: { type: 'object', properties: {} },
+      }],
       actions: [
         { type: 'collect', label: '采集', description: 'collect', params_schema: { type: 'object', properties: { instances: { type: 'array', items: { type: 'string' } } } } },
         { type: 'send', label: '回传', description: 'send', params_schema: { type: 'object', properties: { what: { type: 'string', enum: ['both', 'events', 'artifacts'], default: 'both' } } } },
       ],
-      runtime_version: 'v2', body_formats: ['json', 'form'], wire_transports: ['https_post'],
-      wire_artifact_modes: ['separate', 'multipart'], delivery_node_types: ['executable', 'document', 'text', 'shortcut'],
-      delivery_containers: ['none', 'zip'], zip_encryptions: ['none', 'aes256'],
+      runtime_version: 'agent-runtime-v4.0',
+      codecs: ['raw', 'json_b64', 'form_b64'],
+      transports: ['https_post'],
+      delivery_node_types: ['executable', 'document', 'text', 'shortcut'],
+      delivery_containers: ['none', 'zip'],
+      zip_encryptions: ['none', 'aes256'],
+      builtin_transports: [{
+        schema_version: 4, builtin: true, transport: 'https_post', method: 'POST',
+        path: '/api/v1/telemetry', codec: 'raw',
+        response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
+      }],
     });
     mocks.getBuilderDefaults.mockResolvedValue({
-      agent_profile: {
-        schema_version: 1, arch: 'x64',
-        modules: [{ id: 'identity', type: 'system.identity', fields: ['hostname', 'username'] }],
-        actions: [{ type: 'collect', params: { instances: ['identity'] } }, { type: 'send', params: { what: 'both' } }],
-        wire: { transport: 'https_post', method: 'POST', path: '/', content_type: 'application/json', body_format: 'json', layout: { records: '$records' } },
+      behavior_profile: behaviorConfig,
+      transport_profile: {
+        schema_version: 4, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw',
+        response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
       },
-      delivery_profile: {
-        schema_version: 1, entry: 'exe',
-        nodes: [{ id: 'exe', type: 'executable', filename: 'report.exe', name_transform: 'rlo:pdf' }],
-        container: { type: 'zip', filename: '{{target_label}}-pkg.zip', compression: 'deflate', encryption: 'aes256', password_mode: 'per_target' },
-      },
+      packaging_profile: packagingConfig,
+      recipe: {},
+      builtin_transports: [],
     });
+    mocks.getBuilderSchema.mockImplementation(async (kind: string) => ({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      required: kind === 'behavior' ? ['schema_version', 'modules', 'actions'] : kind === 'recipe' ? ['name', 'arch', 'refs'] : kind === 'packaging' ? ['schema_version', 'delivery'] : ['schema_version', 'codec'],
+      properties: kind === 'transport' ? { codec: { enum: ['raw', 'json_b64', 'form_b64'] } } : {},
+    }));
     mocks.checkMingw.mockResolvedValue({ ok: true, error: '', compiler: 'x86_64-w64-mingw32-g++' });
+    mocks.listProfiles.mockImplementation(async (kind: string) => {
+      if (kind === 'behavior') return { data: behaviors, total: behaviors.length, page: 1, page_size: 100 };
+      if (kind === 'packaging') {
+        return {
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          total: 1, page: 1, page_size: 100,
+        };
+      }
+      return { data: [], total: 0, page: 1, page_size: 100 };
+    });
     mocks.listRecipes.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
-    mocks.listAgentProfiles.mockResolvedValue({
-      data: [{
-        id: 'ap-1', name: 'Corp Agent', description: 'desc', revision: 1, schema_version: 1, arch: 'x64',
-        config: {
-          schema_version: 1, arch: 'x64',
-          modules: [{ id: 'identity', type: 'system.identity', fields: ['hostname'] }],
-          actions: [{ type: 'collect', params: { instances: ['identity'] } }, { type: 'send', params: { what: 'both' } }],
-          wire: { transport: 'https_post', method: 'POST', path: '/', content_type: 'application/json', body_format: 'json', layout: { records: '$records' } },
-        },
-        created_at: 1, updated_at: 1,
-      }],
-      total: 1, page: 1, page_size: 100,
-    });
-    mocks.listDeliveryProfiles.mockResolvedValue({
-      data: [{
-        id: 'dp-1', name: 'Zip Bundle', description: 'zip pkg', revision: 1, schema_version: 1,
-        config: {
-          schema_version: 1, entry: 'exe',
-          nodes: [{ id: 'exe', type: 'executable', filename: 'invoice.exe', name_transform: 'rlo:pdf' }],
-          container: { type: 'zip', filename: '{{target_label}}-bundle.zip', compression: 'deflate', encryption: 'aes256', password_mode: 'per_target' },
-        },
-        created_at: 1, updated_at: 1,
-      }],
-      total: 1, page: 1, page_size: 100,
-    });
-    mocks.listKeyring.mockResolvedValue({ active_key_id: '0123456789abcdef', keys: [{ key_id: '0123456789abcdef', active: true }] });
+    mocks.listRevisions.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
+    mocks.listKeyring.mockResolvedValue({ active_key_id: 'key-active', keys: [{ key_id: 'key-active', active: true }] });
     mocks.listListeners.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
     mocks.listAttachments.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 200 });
     mocks.listLlmConfigs.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
-    mocks.createDeliveryProfile.mockResolvedValue({
-      id: 'dp-2', name: 'New Delivery', description: '', revision: 1, schema_version: 1,
-      config: { schema_version: 1, entry: 'exe', nodes: [{ id: 'exe', type: 'executable', filename: 'a.exe' }] },
-      created_at: 1, updated_at: 1,
+    mocks.createProfile.mockImplementation(async (kind: string, body: { name: string; config: unknown }) => {
+      const rec = { id: 'beh-1', kind, name: body.name, description: '', revision: 1, schema_version: 4, config: body.config, created_at: 1, updated_at: 1 };
+      if (kind === 'behavior') behaviors = [rec as Record<string, unknown>];
+      return rec;
     });
+    mocks.updateProfile.mockImplementation(async (_kind: string, id: string, body: { name: string; config: unknown }) => ({
+      id, kind: 'behavior', name: body.name, description: '', revision: 2, schema_version: 4, config: body.config, created_at: 1, updated_at: 1,
+    }));
   });
 
-  it('opens tab and applies filter from URL query params and shows RLO delivery tree preview', async () => {
-    const user = userEvent.setup();
-    renderBuilder('/builder?tab=deliveries&q=Zip');
-    const item = await screen.findByText('Zip Bundle');
-    await user.click(item);
-    expect(await screen.findByText('alice@example.test-bundle.zip')).toBeInTheDocument();
-    expect(screen.getAllByText('invoiceexe.pdf').length).toBeGreaterThanOrEqual(1);
-  });
-
-  it('resets editor kind when switching from agents tab to deliveries tab and supports visual/JSON toggle', async () => {
-    const user = userEvent.setup();
-    renderBuilder('/builder?tab=agents');
-    const agentBtn = await screen.findByText('Corp Agent');
-    await user.click(agentBtn);
-    expect(screen.getByDisplayValue('Corp Agent')).toBeInTheDocument();
-    // Visual editor shows catalog module & action pipeline
-    expect(screen.getByText('系统身份')).toBeInTheDocument();
-
-    // Switch to Advanced JSON mode and back to Visual mode
-    await user.click(screen.getByRole('radio', { name: '高级 JSON' }));
-    expect(await screen.findByText('JSON 有效')).toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: '可视化积木' }));
-    expect(await screen.findByText('系统身份')).toBeInTheDocument();
-
-    // Switch to Deliveries tab -> editor must switch to delivery mode, NOT keep ap-1
-    await user.click(screen.getByRole('tab', { name: /交付配置/ }));
-    await waitFor(() => {
-      expect(screen.queryByDisplayValue('Corp Agent')).not.toBeInTheDocument();
-    });
-    const nameInput = screen.getByLabelText(/配置名称/);
-    await user.type(nameInput, 'New Delivery');
-    await user.click(screen.getByRole('button', { name: '保存配置' }));
-    await waitFor(() => {
-      expect(mocks.createDeliveryProfile).toHaveBeenCalledTimes(1);
-    });
-    expect(mocks.updateAgentProfile).not.toHaveBeenCalled();
-  });
-
-  it('shows guided onboarding, opens quick wizard and recipe modal on Build Desk', async () => {
+  it('renders the 3-step wizard, toggles visual/JSON mode, and saves a behavior profile', async () => {
     const user = userEvent.setup();
     renderBuilder('/builder');
-    expect(await screen.findByText('快速开始：3 步完成首次载荷构建')).toBeInTheDocument();
+    expect(await screen.findByText('行为与架构')).toBeInTheDocument();
+    expect(screen.getByText('包装与传输')).toBeInTheDocument();
+    expect(screen.getByText('端点与构建计划')).toBeInTheDocument();
     expect(await screen.findByText('MinGW 就绪')).toBeInTheDocument();
 
-    // Open Quick Wizard from primary CTA and step through Step 1 -> Step 2 -> Step 3
-    const wizardBtns = screen.getAllByRole('button', { name: '向导快速创建' });
-    await user.click(wizardBtns[0]!);
-    expect(await screen.findByText('快速构建向导')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '下一步' }));
-    expect(await screen.findByText(/复用已有交付配置/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '下一步' }));
-    expect(await screen.findByText('选择反连监听节点')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '取消' }));
+    // Defaults are loaded into the visual behavior editor (catalog module label shown).
+    expect((await screen.findAllByText(/系统身份/)).length).toBeGreaterThan(0);
 
-    // Open Recipe modal from secondary CTA
-    const newRecipeBtns = screen.getAllByRole('button', { name: '新建配方' });
-    await user.click(newRecipeBtns[0]!);
-    expect(await screen.findByText('新建构建配方')).toBeInTheDocument();
+    await user.click(screen.getAllByRole('radio', { name: '高级 JSON' })[0]!);
+    expect(await screen.findByText('JSON 有效')).toBeInTheDocument();
+    await user.click(screen.getAllByRole('radio', { name: '可视化积木' })[0]!);
+    expect((await screen.findAllByText(/系统身份/)).length).toBeGreaterThan(0);
+
+    const nameInputs = screen.getAllByLabelText(/配置名称/);
+    await user.type(nameInputs[0]!, 'Corp Agent');
+    const saveButtons = screen.getAllByRole('button', { name: '保存配置' });
+    await user.click(saveButtons[0]!);
+    await waitFor(() => {
+      expect(mocks.createProfile).toHaveBeenCalledTimes(1);
+    });
+    expect(mocks.createProfile.mock.calls[0]![0]).toBe('behavior');
+    expect(mocks.createProfile.mock.calls[0]![1].name).toBe('Corp Agent');
+  });
+
+  it('loads a recipe, shows pinned upgrade hint, and saves the upgraded revision without silent repinning', async () => {
+    const user = userEvent.setup();
+    mocks.listProfiles.mockImplementation(async (kind: string) => {
+      if (kind === 'behavior') {
+        return {
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 3, schema_version: 4, config: behaviorConfig, created_at: 1, updated_at: 1 }],
+          total: 1, page: 1, page_size: 100,
+        };
+      }
+      if (kind === 'packaging') {
+        return {
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          total: 1, page: 1, page_size: 100,
+        };
+      }
+      return { data: [], total: 0, page: 1, page_size: 100 };
+    });
+    mocks.listRecipes.mockResolvedValue({
+      data: [{
+        id: 'rec-1', name: 'Prod Recipe', description: '', revision: 2, arch: 'x64',
+        refs: {
+          behavior: { id: 'beh-1', revision: 1, pin: 'pinned' },
+          packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' },
+          transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+        },
+        endpoint: { listener_id: '', callback_host: '127.0.0.1', callback_port: 443 },
+        output_name: 'report.exe', created_at: 1, updated_at: 1,
+      }],
+      total: 1, page: 1, page_size: 100,
+    });
+    mocks.updateRecipe.mockResolvedValue({
+      id: 'rec-1', name: 'Prod Recipe', description: '', revision: 3, arch: 'x64',
+      refs: {
+        behavior: { id: 'beh-1', revision: 3, pin: 'pinned' },
+        packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' },
+        transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+      },
+      endpoint: { listener_id: '', callback_host: '127.0.0.1', callback_port: 443 },
+      output_name: 'report.exe', created_at: 1, updated_at: 1,
+    });
+
+    renderBuilder('/builder');
+    expect(await screen.findByDisplayValue('Prod Recipe')).toBeInTheDocument();
+    // Upgrade hint: pinned r1 vs latest r3.
+    const upgradeBtn = await screen.findByRole('button', { name: '当前钉住 r1 · 最新 r3' });
+    await user.click(upgradeBtn);
+    await user.click(screen.getByRole('button', { name: '更新配方' }));
+    await waitFor(() => expect(mocks.updateRecipe).toHaveBeenCalledTimes(1));
+    const body = mocks.updateRecipe.mock.calls[0]![1];
+    expect(body.refs.behavior).toEqual({ id: 'beh-1', revision: 3, pin: 'pinned' });
+    expect(body.refs.packaging).toEqual({ id: 'pkg-1', revision: 1, pin: 'pinned' });
+    expect(body.expected_revision).toBe(2);
+  });
+
+  it('opens revision history drawer and shows diffs', async () => {
+    const user = userEvent.setup();
+    mocks.listProfiles.mockImplementation(async (kind: string) => {
+      if (kind === 'behavior') {
+        return {
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 4, config: behaviorConfig, created_at: 1, updated_at: 1 }],
+          total: 1, page: 1, page_size: 100,
+        };
+      }
+      if (kind === 'packaging') return { data: [], total: 0, page: 1, page_size: 100 };
+      return { data: [], total: 0, page: 1, page_size: 100 };
+    });
+    mocks.listRevisions.mockResolvedValue({
+      data: [
+        { kind: 'behavior', resource_id: 'beh-1', revision: 2, name: 'Corp Agent', description: '', content_sha256: 'bbbb', config: behaviorConfig, note: 'add username', created_at: 2 },
+        { kind: 'behavior', resource_id: 'beh-1', revision: 1, name: 'Corp Agent', description: '', content_sha256: 'aaaa', config: behaviorConfig, note: 'init', created_at: 1 },
+      ],
+      total: 2, page: 1, page_size: 100,
+    });
+    mocks.diffRevisions.mockResolvedValue({
+      kind: 'behavior', id: 'beh-1', from: 1, to: 2,
+      changes: [{ op: 'replace', path: '/modules/0/fields/1', from: 'hostname', to: 'username' }],
+    });
+
+    renderBuilder('/builder');
+    // Select the existing behavior via the trigger's accessible label then history button.
+    const rec = await screen.findByRole('combobox', { name: '选择行为配置' });
+    await user.click(rec);
+    const item = await screen.findByRole('option', { name: /Corp Agent/ });
+    await user.click(item);
+    const historyButtons = await screen.findAllByRole('button', { name: '版本历史' });
+    await user.click(historyButtons[0]!);
+    expect(await screen.findByText(/版本历史 · Corp Agent/)).toBeInTheDocument();
+    expect(await screen.findByText(/字段差异/)).toBeInTheDocument();
+    expect(await screen.findByText('/modules/0/fields/1')).toBeInTheDocument();
   });
 });

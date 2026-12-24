@@ -52,4 +52,6 @@ var (
 	ErrAgentProfileInUse         = errors.New("agent profile is still referenced by build recipes")
 	ErrDeliveryProfileInUse      = errors.New("delivery profile is still referenced by build recipes")
 	ErrBuildRecipeInUse          = errors.New("build recipe is still referenced by campaigns")
+	ErrProfileInUse              = errors.New("profile is still referenced by build recipes")
+	ErrHostMergeSame             = errors.New("cannot merge a host into itself")
 )

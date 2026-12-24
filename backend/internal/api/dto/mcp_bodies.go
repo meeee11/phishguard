@@ -3,6 +3,7 @@ package dto
 import (
 	domainflow "fishtool/internal/domain/flow"
 	"fishtool/internal/geoip"
+	"fishtool/internal/payload/model"
 )
 
 // Shared HTTP + MCP request body DTOs (single source of truth; eliminates MCP shadow DTO drift).
@@ -117,29 +118,39 @@ type (
 		Template  *PortableTemplateItem  `json:"template,omitempty" mcp:"optional;desc=Single portable template object (from templates_export)"`
 		Templates []PortableTemplateItem `json:"templates,omitempty" mcp:"optional;desc=Batch array of up to 50 portable templates"`
 	}
-	SaveAgentProfileRequest struct {
-		Name             string         `json:"name" mcp:"desc=Agent profile name"`
+	SaveProfileRequest struct {
+		Name             string         `json:"name" mcp:"desc=Profile name"`
 		Description      string         `json:"description" mcp:"optional"`
-		Config           map[string]any `json:"config" mcp:"desc=Declarative agent profile config (modules/actions/wire/runtime)"`
+		Config           map[string]any `json:"config" mcp:"desc=Profile configuration object validated against GET /api/builder/schemas/{kind}"`
 		ExpectedRevision int64          `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
-	}
-	SaveDeliveryProfileRequest struct {
-		Name             string         `json:"name" mcp:"desc=Delivery profile name"`
-		Description      string         `json:"description" mcp:"optional"`
-		Config           map[string]any `json:"config" mcp:"desc=Delivery tree config (nodes/entry/container)"`
-		ExpectedRevision int64          `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
+		Note             string         `json:"note" mcp:"optional;desc=Revision note"`
 	}
 	SaveRecipeRequest struct {
-		Name              string `json:"name" mcp:"desc=Recipe name"`
-		Description       string `json:"description" mcp:"optional"`
-		ListenerID        string `json:"listener_id" mcp:"optional"`
-		CallbackHost      string `json:"callback_host" mcp:"optional"`
-		CallbackPort      int    `json:"callback_port" mcp:"optional"`
-		Arch              string `json:"arch" mcp:"optional;enum=x64|x86"`
-		AgentProfileID    string `json:"agent_profile_id" mcp:"desc=Agent profile ID"`
-		DeliveryProfileID string `json:"delivery_profile_id" mcp:"desc=Delivery profile ID"`
-		OutputName        string `json:"output_name" mcp:"optional"`
-		ExpectedRevision  int64  `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
+		Name             string                `json:"name" mcp:"desc=Recipe name"`
+		Description      string                `json:"description" mcp:"optional"`
+		Arch             string                `json:"arch" mcp:"optional;enum=x64|x86"`
+		Refs             model.RecipeRefs      `json:"refs" mcp:"desc=Immutable behavior/packaging/transport resource references (pinned or latest)"`
+		Endpoint         model.EndpointBinding `json:"endpoint,omitempty" mcp:"optional;desc=Listener or explicit callback host/port binding"`
+		OutputName       string                `json:"output_name" mcp:"optional"`
+		ExpectedRevision int64                 `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
+		Note             string                `json:"note" mcp:"optional;desc=Revision note"`
+	}
+	BuilderRestoreRequest struct {
+		Revision int    `json:"revision" mcp:"desc=Revision number to restore as a new current revision"`
+		Note     string `json:"note" mcp:"optional;desc=Revision note (defaults to restore from rN)"`
+	}
+	BuilderMergeHostRequest struct {
+		SourceHostID string `json:"source_host_id" mcp:"desc=Source host ID to merge into the path target host"`
+	}
+	BuilderPinEvidenceRequest struct {
+		Pinned bool `json:"pinned" mcp:"desc=True to pin evidence against automatic quota pruning, false to unpin"`
+	}
+	BuilderAIDraftRequest struct {
+		Kind     string   `json:"kind" mcp:"enum=behavior|transport|packaging|recipe;desc=Resource kind to draft"`
+		Prompt   string   `json:"prompt" mcp:"desc=Natural-language description of desired configuration"`
+		Current  JSONText `json:"current" mcp:"optional;json=object;desc=Existing draft to modify"`
+		ConfigID string   `json:"config_id" mcp:"optional;desc=LLM endpoint config ID"`
+		Model    string   `json:"model" mcp:"optional;desc=Model override"`
 	}
 	BuilderBuildRequest struct {
 		RecipeID     string `json:"recipe_id" mcp:"desc=Build recipe ID"`

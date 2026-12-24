@@ -6,7 +6,7 @@ import (
 
 	"fishtool/internal/api/shared"
 	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/service/artifactbuild"
+	"fishtool/internal/payload/build"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
@@ -171,7 +171,7 @@ func (s *Service) AttachmentDistributionStatus(ctx context.Context, campaignID s
 	if strings.TrimSpace(campaign.BuildRecipeID) == "" {
 		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_no_build_recipe")}, nil
 	}
-	rb, err := s.payloadBuildSvc.ResolveBuild(ctx, artifactbuild.BuildRequest{RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID})
+	rb, err := s.payloadBuildSvc.ResolveBuild(ctx, build.BuildRequest{RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID})
 	if err != nil {
 		return AttachmentDistributionStatus{Reason: err.Error()}, nil
 	}
@@ -205,7 +205,7 @@ func (s *Service) StreamTargetAttachments(ctx context.Context, campaignID string
 	written := 0
 	for _, t := range targets {
 		buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
-		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, artifactbuild.BuildRequest{
+		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, build.BuildRequest{
 			RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID, TargetID: t.ID, TargetLabel: t.Email, Source: "distribution",
 		})
 		cancel()

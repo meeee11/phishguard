@@ -60,6 +60,12 @@ CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_account ON campaign_sender
 CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_routes(org_unit_id);`,
 		ApplyTx: applyMigrationV3CampaignSenderRoutes,
 	},
+	{
+		Version: 4,
+		Name:    "payload_v4_architecture",
+		SQL:     v4SchemaSQL,
+		ApplyTx: applyMigrationV4PayloadArchitecture,
+	},
 }
 
 func applyMigrationV3CampaignSenderRoutes(ctx context.Context, tx *sql.Tx) error {
@@ -335,6 +341,14 @@ func runPendingMigrations(ctx context.Context, db *sql.DB, pending []schemaMigra
 	db.SetMaxOpenConns(1)
 	defer db.SetMaxOpenConns(prevMax)
 
+	for _, m := range pending {
+		if m.Version == 4 {
+			if err := preflightV4Migration(ctx, db); err != nil {
+				return err
+			}
+			break
+		}
+	}
 	backupPath, err := createPreMigrationBackup(ctx, db)
 	if err != nil {
 		return fmt.Errorf("pre-migration backup failed (database untouched): %w", err)
