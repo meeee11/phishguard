@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload, type ApiRowError } from '@/api/client';
-import type { Campaign } from '@/api/generated';
+import type { Campaign, CampaignSenderRoute, CampaignSenderRouteRequest } from '@/api/generated';
 import type { useConfirm } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { splitTokenList, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
@@ -213,6 +213,37 @@ export function drillTypeLabelKey(drillType: string): TranslationKey {
 
 export function formatSenderLabel(c: Pick<Campaign, 'smtp_pool_name' | 'smtp_account_name'>): string {
   return c.smtp_pool_name || c.smtp_account_name || '';
+}
+
+export interface SenderRouteRow {
+  _key: number;
+  org_unit_id: string;
+  smtp_account_id: string;
+}
+
+let routeRowSeq = 1;
+export const nextRouteRowKey = () => routeRowSeq++;
+
+export function routesFromApi(routes?: CampaignSenderRoute[]): SenderRouteRow[] {
+  return (routes ?? []).map(r => ({
+    _key: nextRouteRowKey(),
+    org_unit_id: r.org_unit_id,
+    smtp_account_id: r.smtp_account_id,
+  }));
+}
+
+export function routesToApi(rows: SenderRouteRow[]): CampaignSenderRouteRequest[] {
+  return rows
+    .filter(r => r.org_unit_id && r.smtp_account_id)
+    .map(({ org_unit_id, smtp_account_id }) => ({ org_unit_id, smtp_account_id }));
+}
+
+export function routesSig(rows: Array<{ org_unit_id: string; smtp_account_id: string }>): string {
+  return JSON.stringify(
+    rows
+      .filter(r => r.org_unit_id || r.smtp_account_id)
+      .map(r => [r.org_unit_id, r.smtp_account_id]),
+  );
 }
 
 export function formatSiteEndpoint(publicUrl?: string, siteName?: string): string {

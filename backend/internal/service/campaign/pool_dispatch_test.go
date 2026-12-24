@@ -100,7 +100,7 @@ func TestPoolRoundRobinConcurrentCapsAndNoSerialDowngrade(t *testing.T) {
 		barrierOnce    sync.Once
 		barrierReached = make(chan struct{})
 	)
-	makeSMTP := func(label string) store.SMTPAccount {
+	makeSMTP := func(label string, capVal int) store.SMTPAccount {
 		host, port := startCaptureSMTP(t, func(rcpt, _ string) {
 			cur := inFlight.Add(1)
 			for {
@@ -125,7 +125,7 @@ func TestPoolRoundRobinConcurrentCapsAndNoSerialDowngrade(t *testing.T) {
 		})
 		acct, err := st.CreateSMTPAccount(ctx, store.SMTPAccount{
 			Name: label, Host: host, Port: port, FromAddress: label + "@corp.example",
-			TLSMode: "none", Mode: "relay", Status: "active",
+			TLSMode: "none", Mode: "relay", Status: "active", DailyCap: capVal,
 		})
 		if err != nil {
 			t.Fatalf("create acct %s: %v", label, err)
@@ -133,13 +133,13 @@ func TestPoolRoundRobinConcurrentCapsAndNoSerialDowngrade(t *testing.T) {
 		return acct
 	}
 
-	s1, s2, w1 := makeSMTP("strong1"), makeSMTP("strong2"), makeSMTP("weak1")
+	s1, s2, w1 := makeSMTP("strong1", 10), makeSMTP("strong2", 10), makeSMTP("weak1", 2)
 	pool, err := st.CreateSmtpPool(ctx, store.SmtpPool{
 		Name: "RR-Cap-Pool", Strategy: domainsmtp.PoolRoundRobin,
 		Members: []domainsmtp.PoolMember{
-			{SMTPAccountID: s1.ID, Priority: 1, Weight: 1, DailyCap: 10},
-			{SMTPAccountID: s2.ID, Priority: 2, Weight: 1, DailyCap: 10},
-			{SMTPAccountID: w1.ID, Priority: 3, Weight: 1, DailyCap: 2},
+			{SMTPAccountID: s1.ID, Priority: 1, Weight: 1},
+			{SMTPAccountID: s2.ID, Priority: 2, Weight: 1},
+			{SMTPAccountID: w1.ID, Priority: 3, Weight: 1},
 		},
 	})
 	if err != nil {
@@ -317,13 +317,23 @@ func TestPoolHourlyCapAndWarmupPersistence(t *testing.T) {
 		t.Fatalf("post-restart batch = (sent=%d failed=%d err=%v), want (0, 0, ErrNoHealthySender)", sent2, failed2, err2)
 	}
 
-	// Verify effectiveMemberInterval precedence: pool member > campaign.
+	// Verify effectiveMemberInterval floor + jitter semantics: max(account floor, campaign range).
 	c25 := store.Campaign{SendPerEmailIntervalSeconds: 25, SendPerEmailIntervalMaxSeconds: 25}
-	if d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 12}, c25); d != 12*time.Second {
-		t.Fatalf("member interval = %v, want 12s", d)
+	if d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 12}, c25); d != 25*time.Second {
+		t.Fatalf("slower campaign interval = %v, want 25s", d)
+	}
+	if d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 40}, c25); d != 40*time.Second {
+		t.Fatalf("account floor interval = %v, want 40s", d)
 	}
 	if d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 0}, c25); d != 25*time.Second {
 		t.Fatalf("fallback campaign interval = %v, want 25s", d)
+	}
+	cRange := store.Campaign{SendPerEmailIntervalSeconds: 10, SendPerEmailIntervalMaxSeconds: 30}
+	for range 20 {
+		d := effectiveMemberInterval(domainsmtp.PoolMember{MinIntervalSec: 20}, cRange)
+		if d < 20*time.Second || d > 30*time.Second {
+			t.Fatalf("clamped jitter interval = %v, want [20s, 30s]", d)
+		}
 	}
 }
 
@@ -381,11 +391,6 @@ func TestPoolStrictOrgRoutingIsolationAndConcurrentDepartments(t *testing.T) {
 			{SMTPAccountID: acctB.ID, Priority: 2, Weight: 1},
 			{SMTPAccountID: acctC.ID, Priority: 3, Weight: 1},
 		},
-		Routes: []domainsmtp.PoolRoute{
-			{OrgUnitID: deptA.ID, SMTPAccountID: acctA.ID},
-			{OrgUnitID: deptB.ID, SMTPAccountID: acctB.ID},
-			{OrgUnitID: deptC.ID, SMTPAccountID: acctC.ID},
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -393,6 +398,11 @@ func TestPoolStrictOrgRoutingIsolationAndConcurrentDepartments(t *testing.T) {
 	camp, err := st.CreateCampaign(ctx, store.Campaign{
 		Name: "OrgRouteDrill", SMTPPoolID: pool.ID, EmailTemplateID: tmpl.ID, SiteServiceID: site.ID,
 		Status: string(store.StatusRunning),
+		SenderRoutes: []store.CampaignSenderRoute{
+			{OrgUnitID: deptA.ID, SMTPAccountID: acctA.ID},
+			{OrgUnitID: deptB.ID, SMTPAccountID: acctB.ID},
+			{OrgUnitID: deptC.ID, SMTPAccountID: acctC.ID},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -516,9 +526,6 @@ func TestPoolMidBatchPreDataTripIsolatesRoutedButFailsOverUnrouted(t *testing.T)
 			{SMTPAccountID: acctBad.ID, Priority: 1, Weight: 1},
 			{SMTPAccountID: acctGood.ID, Priority: 2, Weight: 1},
 		},
-		Routes: []domainsmtp.PoolRoute{
-			{OrgUnitID: deptBad.ID, SMTPAccountID: acctBad.ID},
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -526,6 +533,9 @@ func TestPoolMidBatchPreDataTripIsolatesRoutedButFailsOverUnrouted(t *testing.T)
 	camp, err := st.CreateCampaign(ctx, store.Campaign{
 		Name: "MixedFailoverDrill", SMTPPoolID: pool.ID, EmailTemplateID: tmpl.ID, SiteServiceID: site.ID,
 		Status: string(store.StatusRunning),
+		SenderRoutes: []store.CampaignSenderRoute{
+			{OrgUnitID: deptBad.ID, SMTPAccountID: acctBad.ID},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -575,5 +585,91 @@ func TestPoolMidBatchPreDataTripIsolatesRoutedButFailsOverUnrouted(t *testing.T)
 	}
 	if len(pending) == 0 {
 		t.Fatalf("expected tripped BrokenSMTP to hold back remaining strict-routed targets as pending, got 0 pending (failed=%d)", failed)
+	}
+}
+
+func TestCampaignSingleAccountWithDepartmentRoutesAndCuratedWave(t *testing.T) {
+	ctx := context.Background()
+	st := openCampaignTestStore(t)
+	svc, tmpl, site := setupPoolCampaignFixture(t, st)
+
+	root, err := st.CreateUnit(ctx, store.OrgUnit{Name: "Corp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fin, err := st.CreateUnit(ctx, store.OrgUnit{Name: "Finance", ParentID: root.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd, err := st.CreateUnit(ctx, store.OrgUnit{Name: "RD", ParentID: root.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	got := map[string][]string{}
+	makeAcct := func(label string) store.SMTPAccount {
+		h, p := startCaptureSMTP(t, func(rcpt, _ string) {
+			mu.Lock()
+			got[label] = append(got[label], rcpt)
+			mu.Unlock()
+		})
+		a, err := st.CreateSMTPAccount(ctx, store.SMTPAccount{
+			Name: label, Host: h, Port: p, FromAddress: label + "@corp.example",
+			TLSMode: "none", Mode: "relay", Status: "active",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	defaultAcct := makeAcct("default")
+	finAcct := makeAcct("fin")
+
+	camp, err := st.CreateCampaign(ctx, store.Campaign{
+		Name: "SinglePlusRoutes", SMTPAccountID: defaultAcct.ID, EmailTemplateID: tmpl.ID, SiteServiceID: site.ID,
+		Status: string(store.StatusRunning),
+		SenderRoutes: []store.CampaignSenderRoute{
+			{OrgUnitID: fin.ID, SMTPAccountID: finAcct.ID},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	enroll := func(unitID, email string) {
+		p, err := st.CreatePerson(ctx, store.Person{
+			DisplayName: email, Status: "active",
+			Addresses: []store.PersonAddress{{Address: email, Kind: "work", IsPrimary: true}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AssignMembership(ctx, store.Membership{PersonID: p.ID, OrgUnitID: unitID, IsPrimary: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.AddTargetsByPersonIDs(ctx, camp.ID, []string{p.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enroll(fin.ID, "fin1@corp.example")
+	enroll(rd.ID, "rd1@corp.example")
+
+	targets, _, err := st.ListTargets(ctx, camp.ID, 1, 10)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("targets = (%d, %v)", len(targets), err)
+	}
+	waveIDs := []string{targets[0].ID, targets[1].ID}
+	sent, failed, err := svc.SendCampaignBatch(ctx, camp, 10, "wave-1", waveIDs)
+	if err != nil || sent != 2 || failed != 0 {
+		t.Fatalf("curated wave send = (%d, %d, %v), want (2, 0, nil)", sent, failed, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got["fin"]) != 1 || got["fin"][0] != "fin1@corp.example" {
+		t.Fatalf("finAcct got = %v, want [fin1@corp.example]", got["fin"])
+	}
+	if len(got["default"]) != 1 || got["default"][0] != "rd1@corp.example" {
+		t.Fatalf("defaultAcct got = %v, want [rd1@corp.example]", got["default"])
 	}
 }

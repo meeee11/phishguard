@@ -1,10 +1,6 @@
 package smtp
 
-import (
-	"time"
-
-	"fishtool/internal/doctime"
-)
+import "fishtool/internal/doctime"
 
 const (
 	ModeDirectMX                               = "direct_mx"
@@ -36,10 +32,6 @@ type SMTPAccount struct {
 	DKIMSelector      string            `json:"dkim_selector"`
 	DKIMPrivateKeyEnc string            `json:"-"`
 	CustomHeaders     map[string]string `json:"custom_headers,omitempty"`
-	WarmupEnabled     bool              `json:"warmup_enabled"`
-	WarmupStartCap    int               `json:"warmup_start_cap"`
-	WarmupDailyStep   int               `json:"warmup_daily_step"`
-	WarmupStartedAt   doctime.Instant   `json:"warmup_started_at"`
 	MinIntervalSec    int               `json:"min_interval_sec"`
 	DailyCap          int               `json:"daily_cap"`
 	HourlyCap         int               `json:"hourly_cap"`
@@ -57,21 +49,6 @@ func MinPositiveCap(caps ...int) int {
 		}
 	}
 	return best
-}
-
-func (a SMTPAccount) EffectiveWarmupCap(now time.Time) int {
-	if !a.WarmupEnabled || a.WarmupStartCap <= 0 {
-		return 0
-	}
-	days := 0
-	if a.WarmupStartedAt.Valid() {
-		days = max(int(now.Sub(a.WarmupStartedAt.Time).Hours()/24), 0)
-	}
-	return a.WarmupStartCap + days*max(a.WarmupDailyStep, 0)
-}
-
-func (a SMTPAccount) EffectiveDailyCap(now time.Time) int {
-	return MinPositiveCap(a.DailyCap, a.EffectiveWarmupCap(now))
 }
 
 type EmailBounce struct {
@@ -97,7 +74,6 @@ type Pool struct {
 	Strategy  string          `json:"strategy"`
 	Notes     string          `json:"notes"`
 	Members   []PoolMember    `json:"members"`
-	Routes    []PoolRoute     `json:"routes"`
 	CreatedAt doctime.Instant `json:"created_at"`
 	UpdatedAt doctime.Instant `json:"updated_at"`
 }
@@ -111,11 +87,4 @@ type PoolMember struct {
 	MinIntervalSec int    `json:"min_interval_sec"`
 	AccountName    string `json:"account_name,omitempty"`
 	FromAddress    string `json:"from_address,omitempty"`
-}
-
-type PoolRoute struct {
-	OrgUnitID     string `json:"org_unit_id"`
-	SMTPAccountID string `json:"smtp_account_id"`
-	UnitName      string `json:"unit_name,omitempty"`
-	AccountName   string `json:"account_name,omitempty"`
 }

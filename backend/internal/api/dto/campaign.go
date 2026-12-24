@@ -17,6 +17,36 @@ import (
 
 const maxEnrollAddresses = 20000
 
+type CampaignSenderRouteRequest struct {
+	OrgUnitID     string `json:"org_unit_id"`
+	SMTPAccountID string `json:"smtp_account_id"`
+}
+
+func validateCampaignSenderRoutes(ctx context.Context, v *validator.Validator, routes []CampaignSenderRouteRequest) {
+	seen := make(map[string]bool, len(routes))
+	for _, rt := range routes {
+		uid, aid := strings.TrimSpace(rt.OrgUnitID), strings.TrimSpace(rt.SMTPAccountID)
+		v.Required("sender_routes.org_unit_id", uid).Required("sender_routes.smtp_account_id", aid)
+		if uid != "" {
+			if seen[uid] {
+				valErr(ctx, v, "sender_routes", "smtp.pool_route_duplicate")
+			}
+			seen[uid] = true
+		}
+	}
+}
+
+func toStoreCampaignSenderRoutes(routes []CampaignSenderRouteRequest) []store.CampaignSenderRoute {
+	out := make([]store.CampaignSenderRoute, 0, len(routes))
+	for _, rt := range routes {
+		uid, aid := strings.TrimSpace(rt.OrgUnitID), strings.TrimSpace(rt.SMTPAccountID)
+		if uid != "" && aid != "" {
+			out = append(out, store.CampaignSenderRoute{OrgUnitID: uid, SMTPAccountID: aid})
+		}
+	}
+	return out
+}
+
 type CreateCampaignRequest struct {
 	Name                           string            `json:"name" mcp:"desc=Campaign name"`
 	OrgName                        string            `json:"org_name" mcp:"optional;desc=Organization label printed in reports and templates"`
@@ -41,7 +71,8 @@ type CreateCampaignRequest struct {
 	OrgUnitTargetID                string            `json:"org_unit_target_id,omitempty" mcp:"desc=Enroll members of this org unit as initial targets"`
 	IncludeDescendants             *bool             `json:"include_descendants,omitempty" mcp:"desc=Include child units when enrolling org_unit_target_id (default true)"`
 	PersonIDs                      []string          `json:"person_ids,omitempty" mcp:"desc=Initial person IDs to enroll as targets"`
-	CustomHeaders                  map[string]string `json:"custom_headers,omitempty" mcp:"desc=Optional custom SMTP allowlist headers"`
+	CustomHeaders                  map[string]string            `json:"custom_headers,omitempty" mcp:"desc=Optional custom SMTP allowlist headers"`
+	SenderRoutes                   []CampaignSenderRouteRequest `json:"sender_routes,omitempty" mcp:"optional;desc=Optional per-org-unit sender mailbox overrides (strict isolation: routed departments only send via their bound SMTP account)"`
 }
 
 func (r CreateCampaignRequest) Validate(ctx context.Context) *validator.Validator {
@@ -61,6 +92,7 @@ func (r CreateCampaignRequest) Validate(ctx context.Context) *validator.Validato
 		v.Email("targets", addr)
 	}
 	validateCustomHeaders(ctx, v, "custom_headers", r.CustomHeaders)
+	validateCampaignSenderRoutes(ctx, v, r.SenderRoutes)
 	return v
 }
 
@@ -79,6 +111,7 @@ func (r CreateCampaignRequest) Campaign() store.Campaign {
 		SendPerEmailIntervalSeconds: r.SendPerEmailIntervalSeconds, SendPerEmailIntervalMaxSeconds: r.SendPerEmailIntervalMaxSeconds,
 		BatchSchedule: string(r.BatchSchedule), ScheduledAt: scheduledInstant(r.ScheduledAt),
 		CustomHeaders: mailer.NormalizeCustomHeaders(r.CustomHeaders),
+		SenderRoutes:  toStoreCampaignSenderRoutes(r.SenderRoutes),
 	}
 }
 
@@ -101,7 +134,8 @@ type UpdateCampaignRequest struct {
 	SendPerEmailIntervalMaxSeconds *int               `json:"send_per_email_interval_max_seconds"`
 	BatchSchedule                  *JSONText          `json:"batch_schedule" mcp:"desc=FULL REPLACEMENT of the wave schedule (JSON array string or native JSON array); to append a wave, first read existing batch_schedule via campaigns_get and re-send all waves. On a draft it saves without arming; on an already-armed scheduled/running campaign it cancels and rebuilds all pending jobs under a new schedule version"`
 	ScheduledAt                    *string            `json:"scheduled_at" mcp:"desc=RFC3339 send time; updating a draft saves without arming until campaigns_start"`
-	CustomHeaders                  *map[string]string `json:"custom_headers,omitempty"`
+	CustomHeaders                  *map[string]string            `json:"custom_headers,omitempty"`
+	SenderRoutes                   *[]CampaignSenderRouteRequest `json:"sender_routes,omitempty" mcp:"optional;desc=FULL REPLACEMENT of per-org-unit sender overrides (omit to preserve existing routes; pass [] to clear)"`
 }
 
 func (r UpdateCampaignRequest) Validate(ctx context.Context) *validator.Validator {
@@ -118,6 +152,9 @@ func (r UpdateCampaignRequest) Validate(ctx context.Context) *validator.Validato
 	valOptRange(v, "send_per_email_interval_max_seconds", r.SendPerEmailIntervalMaxSeconds, 0, 3600)
 	if r.CustomHeaders != nil {
 		validateCustomHeaders(ctx, v, "custom_headers", *r.CustomHeaders)
+	}
+	if r.SenderRoutes != nil {
+		validateCampaignSenderRoutes(ctx, v, *r.SenderRoutes)
 	}
 	return v
 }
@@ -151,6 +188,11 @@ func (r UpdateCampaignRequest) ApplyTo(c *store.Campaign) {
 	setJSONText(&c.BatchSchedule, r.BatchSchedule)
 	if r.CustomHeaders != nil {
 		c.CustomHeaders = mailer.NormalizeCustomHeaders(*r.CustomHeaders)
+	}
+	if r.SenderRoutes != nil {
+		c.SenderRoutes = toStoreCampaignSenderRoutes(*r.SenderRoutes)
+	} else {
+		c.SenderRoutes = nil
 	}
 }
 

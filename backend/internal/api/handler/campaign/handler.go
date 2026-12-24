@@ -271,7 +271,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	emails, created := req.TargetsList(), store.Campaign{}
-	if !failInt(w, r, "create failed", func() error {
+	createErr := func() error {
 		if len(emails) == 0 && versionID == "" && targetUnitID == "" && len(req.PersonIDs) == 0 {
 			var e error
 			created, e = h.svc.CreateCampaign(ctx, c)
@@ -297,7 +297,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			}
 			return terr
 		})
-	}()) {
+	}()
+	if !failMapped(w, r, createErr, "create failed", errMap{store.ErrCampaignSenderRouteMissing, apperr.ErrValidation, "smtp.pool_route_missing"}) {
 		h.afterChange(r, "campaign_created", created.ID, "{}", true, true)
 		response.WriteJSON(w, http.StatusCreated, created)
 	}
@@ -355,7 +356,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c, err := h.svc.UpdateCampaign(r.Context(), existing, replaceJobs)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.update_failed") {
+	if failLookup(w, r, err, "campaign.not_found", "campaign.update_failed", errMap{store.ErrCampaignSenderRouteMissing, apperr.ErrValidation, "smtp.pool_route_missing"}) {
 		return
 	}
 	auditFields := func(x store.Campaign) map[string]any {

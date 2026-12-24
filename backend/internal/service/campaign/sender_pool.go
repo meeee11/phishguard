@@ -157,7 +157,7 @@ func (h *SenderHealth) Available(m domainsmtp.PoolMember, now time.Time) (bool, 
 	return true, rem
 }
 
-// Reserve atomically checks circuit-breaker and daily/hourly/warmup cap availability and
+// Reserve atomically checks circuit-breaker and daily/hourly cap availability and
 // reserves an in-flight slot so concurrent workers/campaigns cannot overshoot caps.
 func (h *SenderHealth) Reserve(m domainsmtp.PoolMember, now time.Time) bool {
 	if h == nil || m.SMTPAccountID == "" {
@@ -330,6 +330,7 @@ func (s *Service) WarmupSenderDailyCaps(ctx context.Context) error {
 
 type senderPool struct {
 	pool         store.SmtpPool
+	routedOnly   map[string]domainsmtp.PoolMember
 	routes       []routeEntry
 	accountNames map[string]string
 	health       *SenderHealth
@@ -347,83 +348,123 @@ type SenderResolution struct {
 }
 
 func effectiveMemberInterval(m domainsmtp.PoolMember, campaign store.Campaign) time.Duration {
-	if m.MinIntervalSec > 0 {
-		return time.Duration(m.MinIntervalSec) * time.Second
-	}
-	return PerEmailIntervalForCampaign(campaign)
+	return PerEmailIntervalWithFloor(campaign, m.MinIntervalSec)
 }
 
 func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (*senderPool, error) {
+	var sp *senderPool
+	memberSet := map[string]bool{}
+
 	if campaign.SMTPPoolID == "" {
 		acctID := strings.TrimSpace(campaign.SMTPAccountID)
-		if acctID == "" {
+		if acctID != "" {
+			acct, err := s.store.GetSMTPAccount(ctx, acctID)
+			if err != nil {
+				return nil, fmt.Errorf("获取SMTP配置失败: %w", err)
+			}
+			if acct.Status != "active" {
+				return nil, fmt.Errorf("发件邮箱 %s 已禁用，无法发信", acct.Name)
+			}
+			member := store.SmtpPoolMember{
+				SMTPAccountID:  acct.ID,
+				AccountName:    acct.Name,
+				Weight:         1,
+				DailyCap:       acct.DailyCap,
+				HourlyCap:      acct.HourlyCap,
+				MinIntervalSec: acct.MinIntervalSec,
+			}
+			sp = &senderPool{
+				pool: store.SmtpPool{
+					ID:       "__single:" + acct.ID,
+					Name:     acct.Name,
+					Strategy: domainsmtp.PoolRoundRobin,
+					Members:  []store.SmtpPoolMember{member},
+				},
+				routedOnly:   map[string]domainsmtp.PoolMember{},
+				accountNames: map[string]string{acct.ID: acct.Name},
+				health:       s.senderHealth,
+				rrKey:        campaign.ID + ":single:" + acct.ID,
+			}
+			memberSet[acct.ID] = true
+		}
+	} else {
+		pool, err := s.store.GetSmtpPool(ctx, campaign.SMTPPoolID)
+		if err != nil {
+			return nil, fmt.Errorf("load sender pool: %w", err)
+		}
+		sp = &senderPool{
+			pool:         pool,
+			routedOnly:   map[string]domainsmtp.PoolMember{},
+			accountNames: make(map[string]string, len(pool.Members)),
+			health:       s.senderHealth,
+			rrKey:        campaign.ID + ":" + pool.ID,
+		}
+		activeMembers := make([]store.SmtpPoolMember, 0, len(sp.pool.Members))
+		for _, m := range sp.pool.Members {
+			if m.AccountName != "" {
+				sp.accountNames[m.SMTPAccountID] = m.AccountName
+			}
+			acct, aerr := s.store.GetSMTPAccount(ctx, m.SMTPAccountID)
+			if aerr != nil {
+				continue
+			}
+			if acct.Name != "" {
+				sp.accountNames[m.SMTPAccountID] = acct.Name
+				m.AccountName = acct.Name
+			}
+			if acct.Status != "active" {
+				continue
+			}
+			m.DailyCap = acct.DailyCap
+			m.HourlyCap = acct.HourlyCap
+			m.MinIntervalSec = acct.MinIntervalSec
+			activeMembers = append(activeMembers, m)
+			memberSet[m.SMTPAccountID] = true
+		}
+		sp.pool.Members = activeMembers
+	}
+
+	routes := campaign.SenderRoutes
+	if routes == nil && campaign.ID != "" {
+		if loaded, rerr := s.store.ListCampaignSenderRoutes(ctx, campaign.ID); rerr == nil {
+			routes = loaded
+		}
+	}
+	if sp == nil {
+		if len(routes) == 0 {
 			return nil, nil
 		}
-		acct, err := s.store.GetSMTPAccount(ctx, acctID)
-		if err != nil {
-			return nil, fmt.Errorf("获取SMTP配置失败: %w", err)
-		}
-		if acct.Status != "active" {
-			return nil, fmt.Errorf("发件邮箱 %s 已禁用，无法发信", acct.Name)
-		}
-		now := util.Now()
-		member := store.SmtpPoolMember{
-			SMTPAccountID:  acct.ID,
-			AccountName:    acct.Name,
-			Weight:         1,
-			DailyCap:       acct.EffectiveDailyCap(now),
-			HourlyCap:      acct.HourlyCap,
-			MinIntervalSec: acct.MinIntervalSec,
-		}
-		return &senderPool{
-			pool: store.SmtpPool{
-				ID:       "__single:" + acct.ID,
-				Name:     acct.Name,
-				Strategy: domainsmtp.PoolRoundRobin,
-				Members:  []store.SmtpPoolMember{member},
-			},
-			accountNames: map[string]string{acct.ID: acct.Name},
+		sp = &senderPool{
+			pool:         store.SmtpPool{ID: "__routes:" + campaign.ID, Strategy: domainsmtp.PoolRoundRobin},
+			routedOnly:   map[string]domainsmtp.PoolMember{},
+			accountNames: map[string]string{},
 			health:       s.senderHealth,
-			rrKey:        campaign.ID + ":single:" + acct.ID,
-		}, nil
+			rrKey:        campaign.ID + ":routes",
+		}
 	}
-	pool, err := s.store.GetSmtpPool(ctx, campaign.SMTPPoolID)
-	if err != nil {
-		return nil, fmt.Errorf("load sender pool: %w", err)
-	}
-	sp, now := &senderPool{
-		pool:         pool,
-		accountNames: make(map[string]string, len(pool.Members)),
-		health:       s.senderHealth,
-		rrKey:        campaign.ID + ":" + pool.ID,
-	}, util.Now()
-	activeMembers := make([]store.SmtpPoolMember, 0, len(sp.pool.Members))
-	for _, m := range sp.pool.Members {
-		if m.AccountName != "" {
-			sp.accountNames[m.SMTPAccountID] = m.AccountName
+
+	for _, r := range routes {
+		if r.SMTPAccountName != "" && sp.accountNames[r.SMTPAccountID] == "" {
+			sp.accountNames[r.SMTPAccountID] = r.SMTPAccountName
 		}
-		acct, aerr := s.store.GetSMTPAccount(ctx, m.SMTPAccountID)
-		if aerr != nil {
-			continue
-		}
-		if acct.Name != "" {
-			sp.accountNames[m.SMTPAccountID] = acct.Name
-			m.AccountName = acct.Name
-		}
-		if acct.Status != "active" {
-			continue
-		}
-		m.DailyCap = domainsmtp.MinPositiveCap(m.DailyCap, acct.DailyCap, acct.EffectiveWarmupCap(now))
-		m.HourlyCap = domainsmtp.MinPositiveCap(m.HourlyCap, acct.HourlyCap)
-		if m.MinIntervalSec <= 0 && acct.MinIntervalSec > 0 {
-			m.MinIntervalSec = acct.MinIntervalSec
-		}
-		activeMembers = append(activeMembers, m)
-	}
-	sp.pool.Members = activeMembers
-	for _, r := range pool.Routes {
-		if r.AccountName != "" && sp.accountNames[r.SMTPAccountID] == "" {
-			sp.accountNames[r.SMTPAccountID] = r.AccountName
+		if !memberSet[r.SMTPAccountID] {
+			if _, seen := sp.routedOnly[r.SMTPAccountID]; !seen {
+				if acct, aerr := s.store.GetSMTPAccount(ctx, r.SMTPAccountID); aerr == nil {
+					if acct.Name != "" {
+						sp.accountNames[r.SMTPAccountID] = acct.Name
+					}
+					if acct.Status == "active" {
+						sp.routedOnly[r.SMTPAccountID] = domainsmtp.PoolMember{
+							SMTPAccountID:  acct.ID,
+							AccountName:    acct.Name,
+							Weight:         1,
+							DailyCap:       acct.DailyCap,
+							HourlyCap:      acct.HourlyCap,
+							MinIntervalSec: acct.MinIntervalSec,
+						}
+					}
+				}
+			}
 		}
 		if path, ok, err := s.store.UnitPathByID(ctx, r.OrgUnitID); err != nil {
 			return nil, err
@@ -473,6 +514,18 @@ func (sp *senderPool) memberByID(accountID string) (domainsmtp.PoolMember, bool)
 	return domainsmtp.PoolMember{}, false
 }
 
+func (sp *senderPool) memberOrRouted(accountID string) (domainsmtp.PoolMember, bool) {
+	if m, ok := sp.memberByID(accountID); ok {
+		return m, true
+	}
+	if sp != nil && sp.routedOnly != nil {
+		if m, ok := sp.routedOnly[accountID]; ok {
+			return m, true
+		}
+	}
+	return domainsmtp.PoolMember{}, false
+}
+
 func (sp *senderPool) matchRoute(targetUnitPath string) (string, bool) {
 	if sp == nil || targetUnitPath == "" || len(sp.routes) == 0 {
 		return "", false
@@ -493,7 +546,7 @@ func (sp *senderPool) matchRoute(targetUnitPath string) (string, bool) {
 // it is ONLY delivered by that routed account and NEVER falls back to another pool member.
 func (sp *senderPool) resolve(targetUnitPath string, now time.Time) (SenderResolution, error) {
 	if routedID, matched := sp.matchRoute(targetUnitPath); matched {
-		if m, ok := sp.memberByID(routedID); ok {
+		if m, ok := sp.memberOrRouted(routedID); ok {
 			if av, _ := sp.health.Available(m, now); av {
 				return SenderResolution{Account: store.SMTPAccount{ID: routedID}, Reason: senderReasonRoute}, nil
 			}
@@ -537,10 +590,13 @@ func (s *Service) ClearSenderBreaker(accountID string) {
 func (s *Service) cachedSenderPool(ctx context.Context, campaign store.Campaign, scope *sendScope) (*senderPool, error) {
 	poolKey := campaign.SMTPPoolID
 	if poolKey == "" {
-		if campaign.SMTPAccountID == "" {
+		if campaign.SMTPAccountID != "" {
+			poolKey = "single:" + campaign.SMTPAccountID
+		} else if len(campaign.SenderRoutes) > 0 {
+			poolKey = "routes:" + campaign.ID
+		} else {
 			return nil, nil
 		}
-		poolKey = "single:" + campaign.SMTPAccountID
 	}
 	if scope != nil {
 		scope.mu.RLock()

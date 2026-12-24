@@ -95,6 +95,7 @@ type Campaign struct {
 	ArchiveSize                    int64             `json:"archive_size"`
 	ArchiveSummary                 string            `json:"archive_summary,omitempty"`
 	CustomHeaders                  map[string]string `json:"custom_headers,omitempty"`
+	SenderRoutes                   []SenderRoute     `json:"sender_routes,omitempty"`
 	SMTPAccountName                string            `json:"smtp_account_name,omitempty"`
 	EmailTemplateName              string            `json:"email_template_name,omitempty"`
 	SiteServiceName                string            `json:"site_service_name,omitempty"`
@@ -107,6 +108,13 @@ type Campaign struct {
 	DownloadedCount                int               `json:"downloaded_count,omitempty"`
 	SubmittedCount                 int               `json:"submitted_count,omitempty"`
 	BeaconCount                    int               `json:"beacon_count,omitempty"`
+}
+
+type SenderRoute struct {
+	OrgUnitID       string `json:"org_unit_id"`
+	OrgUnitName     string `json:"org_unit_name,omitempty"`
+	SMTPAccountID   string `json:"smtp_account_id"`
+	SMTPAccountName string `json:"smtp_account_name,omitempty"`
 }
 
 type CampaignTarget struct {

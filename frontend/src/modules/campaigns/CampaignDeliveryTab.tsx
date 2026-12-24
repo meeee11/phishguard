@@ -4,18 +4,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import {
   AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, Clock, FileText, Layers,
-  MailCheck, Plus, RotateCcw, Save, Send, Trash2, Users, XCircle, Zap,
+  MailCheck, Plus, RotateCcw, Save, Send, Shield, Trash2, Users, XCircle, Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { listOrgUnits } from '@/api/audience';
 import { getCampaignPrecheck, listCampaignTargets, retryFailedTargets, sendCampaignEmails, updateCampaign } from '@/api/campaigns';
 import { getErrorMessage } from '@/api/client';
 import type { Campaign, CampaignFunnel, PrecheckItem } from '@/api/generated';
+import { listSmtpAccounts, listSmtpPools } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,
-  Checkbox, DateTimePicker, EmptyState, Field, Input, LoadErrorAlert, Modal, NumberInput, SearchInput, Skeleton, Switch, useConfirm,
+  Checkbox, DateTimePicker, EmptyState, Field, Input, LoadErrorAlert, Modal, NumberInput, SearchInput, Skeleton, Switch, useConfirm, type ComboboxOption,
 } from '@/design-system';
 import { useT } from '@/i18n';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatDateTime, formatPercent, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -23,13 +26,16 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { generateUUID } from '@/lib/uuid';
-import { nextWaveKey, parseBatchSchedule, serializeBatchSchedule, validateBatchWaves, type BatchWaveRow } from './campaignHelpers';
+import { toOrgOptions } from '@/modules/audience/audienceUtils';
+import { POOL_STRATEGY_KEY } from '@/modules/smtp/smtpUtils';
+import { nextWaveKey, parseBatchSchedule, routesFromApi, routesSig, routesToApi, serializeBatchSchedule, validateBatchWaves, type BatchWaveRow, type SenderRouteRow } from './campaignHelpers';
 import { CampaignCanaryCard } from './CampaignCanaryCard';
+import { CampaignSenderRoutesEditor } from './CampaignSenderRoutesEditor';
 import { CampaignTestSendModal } from './CampaignTestSendModal';
 
 type DeliveryMode = 'immediate' | 'scheduled' | 'waves';
 interface DeliveryForm {
-  mode: DeliveryMode; scheduledAt: string; waves: BatchWaveRow[];
+  mode: DeliveryMode; scheduledAt: string; waves: BatchWaveRow[]; routes: SenderRouteRow[];
   batchSize: string; intervalSec: string; perEmailMin: string; perEmailMax: string; trackPixel: boolean;
 }
 
@@ -37,6 +43,7 @@ const formFromCampaign = (c: Campaign): DeliveryForm => {
   const waves = parseBatchSchedule(c.batch_schedule);
   return {
     waves,
+    routes: routesFromApi(c.sender_routes),
     mode: waves.length > 0 ? 'waves' : c.scheduled_at ? 'scheduled' : 'immediate',
     scheduledAt: toDatetimeLocalValue(c.scheduled_at),
     batchSize: String(c.send_batch_size || 50),
@@ -51,6 +58,7 @@ const formConfigSig = (f: DeliveryForm) =>
   JSON.stringify({
     batchSize: f.batchSize, intervalSec: f.intervalSec, perEmailMin: f.perEmailMin, perEmailMax: f.perEmailMax, trackPixel: f.trackPixel,
     scheduledAt: f.mode === 'scheduled' ? f.scheduledAt : '', batchSchedule: f.mode === 'waves' ? serializeBatchSchedule(f.waves) : '',
+    senderRoutes: routesSig(f.routes),
   });
 
 const configSig = (c: Campaign) => formConfigSig(formFromCampaign(c));
@@ -64,7 +72,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
   const qc = useQueryClient();
   const { confirm } = useConfirm();
   const fieldErrs = useFieldErrors<
-    'scheduled_at' | 'batch_schedule' | 'send_batch_size' | 'send_interval_seconds' | 'send_per_email_interval_seconds' | 'send_per_email_interval_max_seconds'
+    'scheduled_at' | 'batch_schedule' | 'sender_routes' | 'send_batch_size' | 'send_interval_seconds' | 'send_per_email_interval_seconds' | 'send_per_email_interval_max_seconds'
   >();
 
   const [cfg, setCfg] = useState<DeliveryForm>(() => formFromCampaign(campaign));
@@ -83,7 +91,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
   const serverConfigSig = useMemo(
     () => configSig(campaign),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [campaign.send_batch_size, campaign.send_interval_seconds, campaign.send_per_email_interval_seconds, campaign.send_per_email_interval_max_seconds, campaign.track_pixel, campaign.scheduled_at, campaign.batch_schedule],
+    [campaign.send_batch_size, campaign.send_interval_seconds, campaign.send_per_email_interval_seconds, campaign.send_per_email_interval_max_seconds, campaign.track_pixel, campaign.scheduled_at, campaign.batch_schedule, campaign.sender_routes],
   );
   const localConfigSig = useMemo(() => formConfigSig(cfg), [cfg]);
 
@@ -100,11 +108,79 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
   }, [campaign, serverConfigSig, syncedSig, isConfigDirty]);
 
   const precheckQuery = useQuery({ queryKey: queryKeys.campaigns.precheck(campaign.id), queryFn: () => getCampaignPrecheck(campaign.id), enabled: !campaign.archived_at });
+  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: !campaign.archived_at });
+  const smtpAccountsQuery = useQuery({
+    queryKey: queryKeys.smtp.accountsPicker,
+    queryFn: () => fetchAllPages((p, s) => listSmtpAccounts(p, s), { pageSize: 100, maxPages: 20 }),
+    enabled: !campaign.archived_at,
+  });
+  const smtpPoolsQuery = useQuery({
+    queryKey: queryKeys.smtp.poolsPicker,
+    queryFn: listSmtpPools,
+    enabled: !campaign.archived_at && Boolean(campaign.smtp_pool_id),
+  });
   const waveTargetsQuery = useQuery({
     queryKey: queryKeys.campaigns.waveTargetsPicker(campaign.id, debouncedWaveTargetSearch),
     queryFn: () => listCampaignTargets(campaign.id, 1, 100, debouncedWaveTargetSearch),
     enabled: editingWaveIdx !== null, placeholderData: prev => prev,
   });
+
+  const orgOptions = useMemo<ComboboxOption[]>(
+    () => toOrgOptions(orgUnitsQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) })),
+    [orgUnitsQuery.data?.units, t],
+  );
+  const smtpOptions = useMemo<ComboboxOption[]>(() => (smtpAccountsQuery.data ?? []).map(a => {
+    const caps: string[] = [];
+    if (a.daily_cap > 0) caps.push(t('smtp.dailyCapSuffix', { cap: a.daily_cap }));
+    if (a.hourly_cap > 0) caps.push(t('smtp.hourlyCapSuffix', { cap: a.hourly_cap }));
+    if (a.min_interval_sec > 0) caps.push(t('smtp.intervalSuffix', { sec: a.min_interval_sec }));
+    const desc = caps.length > 0 ? `${a.from_address} · ${caps.join(' · ')}` : a.from_address;
+    return { value: a.id, label: a.name, description: desc, badge: t(a.mode === 'direct_mx' ? 'smtp.mode.directMx' : 'smtp.mode.relay') };
+  }), [smtpAccountsQuery.data, t]);
+
+  const boundChannel = useMemo(() => {
+    const accts = smtpAccountsQuery.data ?? [];
+    if (campaign.smtp_pool_id) {
+      const pool = (smtpPoolsQuery.data ?? []).find(p => p.id === campaign.smtp_pool_id);
+      if (!pool) return null;
+      const sk = POOL_STRATEGY_KEY[pool.strategy];
+      const memberBadges = (pool.members ?? []).map(m => {
+        const parts: string[] = [];
+        if (m.daily_cap > 0) parts.push(t('smtp.dailyCapSuffix', { cap: m.daily_cap }));
+        if (m.hourly_cap > 0) parts.push(t('smtp.hourlyCapSuffix', { cap: m.hourly_cap }));
+        if (m.min_interval_sec > 0) parts.push(t('smtp.intervalSuffix', { sec: m.min_interval_sec }));
+        return {
+          key: m.smtp_account_id,
+          label: `${m.account_name || m.smtp_account_id}${parts.length > 0 ? ` (${parts.join(' · ')})` : ''}`,
+        };
+      });
+      return {
+        kind: 'pool' as const,
+        title: t('campaign.delivery.guardrailPoolLabel', { name: pool.name, count: pool.members?.length ?? 0 }),
+        strategyLabel: sk ? t(sk) : pool.strategy,
+        badges: memberBadges,
+        floorSec: 0,
+        editUrl: '/smtp?tab=pools',
+      };
+    }
+    if (campaign.smtp_account_id) {
+      const acct = accts.find(a => a.id === campaign.smtp_account_id);
+      if (!acct) return null;
+      const badges: Array<{ key: string; label: string }> = [];
+      if (acct.daily_cap > 0) badges.push({ key: 'daily', label: t('smtp.rateLimit.badgeDaily', { cap: acct.daily_cap }) });
+      if (acct.hourly_cap > 0) badges.push({ key: 'hourly', label: t('smtp.rateLimit.badgeHourly', { cap: acct.hourly_cap }) });
+      if (acct.min_interval_sec > 0) badges.push({ key: 'interval', label: t('smtp.rateLimit.badgeInterval', { sec: acct.min_interval_sec }) });
+      return {
+        kind: 'account' as const,
+        title: t('campaign.delivery.guardrailAccountLabel', { name: acct.name }),
+        strategyLabel: '',
+        badges,
+        floorSec: acct.min_interval_sec || 0,
+        editUrl: '/smtp',
+      };
+    }
+    return null;
+  }, [campaign.smtp_pool_id, campaign.smtp_account_id, smtpAccountsQuery.data, smtpPoolsQuery.data, t]);
 
   const saveMutation = useMutation({
     mutationFn: () => {
@@ -121,6 +197,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
         track_pixel: cfg.trackPixel ? 1 : 0,
         scheduled_at: cfg.mode === 'scheduled' && cfg.scheduledAt ? toRFC3339(cfg.scheduledAt) : '',
         batch_schedule: cfg.mode === 'waves' ? serializeBatchSchedule(cfg.waves) : '',
+        sender_routes: routesToApi(cfg.routes),
       });
     },
     onSuccess: updated => {
@@ -129,6 +206,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
       setSyncedSig(configSig(updated));
       toast.success(t('common.saved'));
       void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(campaign.id) });
+      void qc.invalidateQueries({ queryKey: queryKeys.campaigns.precheck(campaign.id) });
     },
     onError: err => {
       const m = fieldErrs.setFromError(err);
@@ -253,6 +331,31 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
                 )}
               </div>
 
+              {boundChannel && !campaign.archived_at && (
+                <div className="space-y-2 rounded-xl border border-border bg-surface-muted/20 px-3.5 py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <Shield className="h-3.5 w-3.5 shrink-0 text-brand" />
+                      <span className="font-semibold text-ink">{t('campaign.delivery.guardrailTitle')}</span>
+                      <span className="text-ink-secondary">· {boundChannel.title}</span>
+                      {boundChannel.strategyLabel && <Badge size="sm" tone="brand">{boundChannel.strategyLabel}</Badge>}
+                    </div>
+                    <Button size="xs" variant="ghost" onClick={() => void navigate(boundChannel.editUrl)}>
+                      {t('campaign.delivery.guardrailEditLink')}
+                      <ArrowRight className="h-3 w-3" />
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {boundChannel.badges.length > 0 ? (
+                      boundChannel.badges.map(b => <Badge key={b.key} size="sm" tone="neutral">{b.label}</Badge>)
+                    ) : (
+                      <span className="text-[11px] text-ink-muted">{t('campaign.delivery.guardrailNone')}</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-ink-muted">{t('campaign.delivery.guardrailFormula')}</p>
+                </div>
+              )}
+
               {!isTerminal && (
                 <div className="space-y-4">
                   <Field label={t('campaign.schedule.simple')}>
@@ -345,6 +448,14 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
                     </div>
                   )}
 
+                  <CampaignSenderRoutesEditor
+                    rows={cfg.routes}
+                    onChange={routes => { patch('routes', routes); fieldErrs.clearField('sender_routes'); }}
+                    orgOptions={orgOptions}
+                    smtpOptions={smtpOptions}
+                    error={fieldErrs.errors.sender_routes}
+                  />
+
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
                     <Switch checked={cfg.trackPixel} onCheckedChange={v => patch('trackPixel', v)} label={t('campaign.schedule.trackPixel')} />
                     <Collapsible.Root open={advancedOpen} onOpenChange={setAdvancedOpen} className="w-full">
@@ -360,10 +471,25 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
                             <Input type="number" min={f.min} value={cfg[f.field]} hasError={Boolean(fieldErrs.errors[f.key])} onChange={e => { patch(f.field, e.target.value); fieldErrs.clearField(f.key); }} />
                           </Field>
                         ))}
+                        <p className="text-[11px] leading-relaxed text-ink-muted sm:col-span-2">
+                          {boundChannel && boundChannel.floorSec > 0
+                            ? t('campaign.delivery.floorHint', { sec: boundChannel.floorSec })
+                            : t('campaign.delivery.jitterHint')}
+                        </p>
                       </Collapsible.Content>
                     </Collapsible.Root>
                   </div>
                 </div>
+              )}
+
+              {isTerminal && !campaign.archived_at && cfg.routes.length > 0 && (
+                <CampaignSenderRoutesEditor
+                  rows={cfg.routes}
+                  onChange={() => {}}
+                  orgOptions={orgOptions}
+                  smtpOptions={smtpOptions}
+                  disabled
+                />
               )}
 
               {campaign.archived_at && <Alert tone="info">{t('campaign.delivery.archivedNotice', { time: formatDateTime(campaign.archived_at) })}</Alert>}

@@ -674,7 +674,7 @@ func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign,
 	accountID := pick.id
 	mat.senderReason = pick.reason
 	if accountID == "" {
-		if campaign.SMTPPoolID != "" {
+		if campaign.SMTPPoolID != "" || len(campaign.SenderRoutes) > 0 {
 			id, reason, err := s.resolveSenderForTarget(ctx, campaign, target, scope)
 			if err != nil {
 				return nil, err
@@ -685,7 +685,7 @@ func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign,
 		}
 	}
 	if sp, serr := s.cachedSenderPool(ctx, campaign, scope); serr == nil && sp != nil {
-		if m, ok := sp.memberByID(accountID); ok {
+		if m, ok := sp.memberOrRouted(accountID); ok {
 			mat.effectiveCap = m.DailyCap
 			mat.effectiveHourlyCap = m.HourlyCap
 		}

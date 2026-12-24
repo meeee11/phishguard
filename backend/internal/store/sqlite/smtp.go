@@ -14,7 +14,7 @@ import (
 type SMTPAccount = domainsmtp.SMTPAccount
 
 const (
-	smtpAccountColumns = `id, name, host, port, COALESCE(username, ''), COALESCE(password_encrypted, ''), from_name, from_address, tls_mode, mode, ehlo_name, status, is_default, last_test_at, last_test_ok, dkim_enabled, dkim_domain, dkim_selector, dkim_private_key_enc, custom_headers_json, warmup_enabled, warmup_start_cap, warmup_daily_step, warmup_started_at, min_interval_sec, daily_cap, hourly_cap, created_at, updated_at`
+	smtpAccountColumns = `id, name, host, port, COALESCE(username, ''), COALESCE(password_encrypted, ''), from_name, from_address, tls_mode, mode, ehlo_name, status, is_default, last_test_at, last_test_ok, dkim_enabled, dkim_domain, dkim_selector, dkim_private_key_enc, custom_headers_json, min_interval_sec, daily_cap, hourly_cap, created_at, updated_at`
 	smtpHealthyCond    = `(last_test_at IS NOT NULL AND last_test_ok = 1)`
 )
 
@@ -24,7 +24,7 @@ func scanSMTPAccount(r rowScanner) (SMTPAccount, error) {
 	err := r.Scan(&a.ID, &a.Name, &a.Host, &a.Port, &a.Username, &a.PasswordEncrypted, &a.FromName, &a.FromAddress,
 		&a.TLSMode, &a.Mode, &a.EHLOName, &a.Status, &a.IsDefault, &a.LastTestAt, &a.LastTestOK,
 		&a.DKIMEnabled, &a.DKIMDomain, &a.DKIMSelector, &a.DKIMPrivateKeyEnc, &headersJSON,
-		&a.WarmupEnabled, &a.WarmupStartCap, &a.WarmupDailyStep, &a.WarmupStartedAt, &a.MinIntervalSec, &a.DailyCap, &a.HourlyCap, &a.CreatedAt, &a.UpdatedAt)
+		&a.MinIntervalSec, &a.DailyCap, &a.HourlyCap, &a.CreatedAt, &a.UpdatedAt)
 	if err == nil {
 		a.CustomHeaders = decodeCustomHeadersJSON(headersJSON)
 	}
@@ -116,7 +116,7 @@ func smtpWriteArgs(a SMTPAccount) []any {
 		a.Name, a.Host, a.Port, a.Username, a.PasswordEncrypted, a.FromName, a.FromAddress,
 		a.TLSMode, a.Mode, a.EHLOName, a.Status, boolToInt(a.IsDefault), a.LastTestAt, boolToInt(a.LastTestOK),
 		boolToInt(a.DKIMEnabled), a.DKIMDomain, a.DKIMSelector, a.DKIMPrivateKeyEnc, encodeCustomHeadersJSON(a.CustomHeaders),
-		boolToInt(a.WarmupEnabled), a.WarmupStartCap, a.WarmupDailyStep, a.WarmupStartedAt, a.MinIntervalSec, a.DailyCap, a.HourlyCap,
+		a.MinIntervalSec, a.DailyCap, a.HourlyCap,
 	}
 }
 func (s *Store) CreateSMTPAccount(ctx context.Context, a SMTPAccount) (SMTPAccount, error) {
@@ -128,17 +128,17 @@ func (s *Store) CreateSMTPAccount(ctx context.Context, a SMTPAccount) (SMTPAccou
 	a.ID, a.CreatedAt, a.UpdatedAt, a.Status = id, now, now, defaultStr(a.Status, "active")
 	args := append(append([]any{a.ID}, smtpWriteArgs(a)...), a.CreatedAt, a.UpdatedAt)
 	return execRet(ctx, s.executor(ctx), a, "create smtp account",
-		`INSERT INTO smtp_accounts (id, name, host, port, username, password_encrypted, from_name, from_address, tls_mode, mode, ehlo_name, status, is_default, last_test_at, last_test_ok, dkim_enabled, dkim_domain, dkim_selector, dkim_private_key_enc, custom_headers_json, warmup_enabled, warmup_start_cap, warmup_daily_step, warmup_started_at, min_interval_sec, daily_cap, hourly_cap, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
+		`INSERT INTO smtp_accounts (id, name, host, port, username, password_encrypted, from_name, from_address, tls_mode, mode, ehlo_name, status, is_default, last_test_at, last_test_ok, dkim_enabled, dkim_domain, dkim_selector, dkim_private_key_enc, custom_headers_json, min_interval_sec, daily_cap, hourly_cap, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
 }
 func (s *Store) UpdateSMTPAccount(ctx context.Context, a SMTPAccount) (SMTPAccount, error) {
 	a.UpdatedAt = doctime.Now()
 	args := append(smtpWriteArgs(a), a.UpdatedAt, a.ID)
 	return execMustRet(ctx, s.executor(ctx), a, "update smtp account",
-		`UPDATE smtp_accounts SET name=?, host=?, port=?, username=?, password_encrypted=?, from_name=?, from_address=?, tls_mode=?, mode=?, ehlo_name=?, status=?, is_default=?, last_test_at=?, last_test_ok=?, dkim_enabled=?, dkim_domain=?, dkim_selector=?, dkim_private_key_enc=?, custom_headers_json=?, warmup_enabled=?, warmup_start_cap=?, warmup_daily_step=?, warmup_started_at=?, min_interval_sec=?, daily_cap=?, hourly_cap=?, updated_at=? WHERE id=?`, args...)
+		`UPDATE smtp_accounts SET name=?, host=?, port=?, username=?, password_encrypted=?, from_name=?, from_address=?, tls_mode=?, mode=?, ehlo_name=?, status=?, is_default=?, last_test_at=?, last_test_ok=?, dkim_enabled=?, dkim_domain=?, dkim_selector=?, dkim_private_key_enc=?, custom_headers_json=?, min_interval_sec=?, daily_cap=?, hourly_cap=?, updated_at=? WHERE id=?`, args...)
 }
 func (s *Store) DeleteSMTPAccount(ctx context.Context, id string) error {
 	n, err := execAffected(ctx, s.executor(ctx),
-		`DELETE FROM smtp_accounts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.smtp_account_id = smtp_accounts.id) AND NOT EXISTS (SELECT 1 FROM smtp_pool_members m WHERE m.smtp_account_id = smtp_accounts.id) AND NOT EXISTS (SELECT 1 FROM smtp_pool_routes rt WHERE rt.smtp_account_id = smtp_accounts.id)`, id)
+		`DELETE FROM smtp_accounts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.smtp_account_id = smtp_accounts.id) AND NOT EXISTS (SELECT 1 FROM smtp_pool_members m WHERE m.smtp_account_id = smtp_accounts.id) AND NOT EXISTS (SELECT 1 FROM campaign_sender_routes rt WHERE rt.smtp_account_id = smtp_accounts.id)`, id)
 	if err != nil {
 		return fmt.Errorf("delete smtp account: %w", err)
 	}
@@ -147,14 +147,14 @@ func (s *Store) DeleteSMTPAccount(ctx context.Context, id string) error {
 	}
 	var campaigns, pools, routes int
 	if err := s.reader(ctx).QueryRowContext(ctx,
-		`SELECT (SELECT COUNT(*) FROM campaigns WHERE smtp_account_id = ?), (SELECT COUNT(*) FROM smtp_pool_members WHERE smtp_account_id = ?), (SELECT COUNT(*) FROM smtp_pool_routes WHERE smtp_account_id = ?)`,
+		`SELECT (SELECT COUNT(*) FROM campaigns WHERE smtp_account_id = ?), (SELECT COUNT(*) FROM smtp_pool_members WHERE smtp_account_id = ?), (SELECT COUNT(*) FROM campaign_sender_routes WHERE smtp_account_id = ?)`,
 		id, id, id).Scan(&campaigns, &pools, &routes); err != nil {
 		return fmt.Errorf("delete smtp account: %w", err)
 	}
-	if campaigns > 0 {
+	if campaigns > 0 || routes > 0 {
 		return ErrSMTPAccountInUse
 	}
-	if pools > 0 || routes > 0 {
+	if pools > 0 {
 		return ErrSmtpPoolInUse
 	}
 	return ErrNotFound

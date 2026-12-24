@@ -185,13 +185,21 @@ func PerEmailIntervalRange(c store.Campaign) (int, int) {
 }
 
 func PerEmailIntervalForCampaign(c store.Campaign) time.Duration {
+	return PerEmailIntervalWithFloor(c, 0)
+}
+
+// PerEmailIntervalWithFloor enforces the SMTP account's minimum interval as a hard floor
+// while preserving the campaign's randomized jitter range above that floor.
+func PerEmailIntervalWithFloor(c store.Campaign, floorSec int) time.Duration {
 	minDelay, maxDelay := PerEmailIntervalRange(c)
-	if maxDelay <= 0 {
+	lo := max(minDelay, max(0, floorSec))
+	hi := max(maxDelay, lo)
+	if hi <= 0 {
 		return 0
 	}
-	sec := minDelay
-	if maxDelay > minDelay {
-		sec += rand.IntN(maxDelay - minDelay + 1)
+	sec := lo
+	if hi > lo {
+		sec += rand.IntN(hi - lo + 1)
 	}
 	return time.Duration(sec) * time.Second
 }

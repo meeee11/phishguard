@@ -14,20 +14,18 @@ vi.mock('@/lib/clipboard', () => ({
   copyWithToast: vi.fn().mockResolvedValue(true),
   useCopyFeedback: () => ({ copiedKey: null, setCopiedKey: vi.fn(), copy: vi.fn().mockResolvedValue(undefined) }),
 }));
-vi.mock('@/api/audience', () => ({ listOrgUnits: vi.fn() }));
 
-import { listOrgUnits } from '@/api/audience';
 import { createSmtpAccount, createSmtpPool, getSmtpAccount, getSmtpStats, listSmtpAccounts, listSmtpPools, testSmtpAccount, testSmtpPool, updateSmtpAccount } from '@/api/infra';
 
 const ACCT: SMTPAccountResponse = {
   id: 'acc-1', name: 'Corporate Relay', host: 'smtp.corp.local', port: 587, username: 'mailer@corp.local', from_name: 'IT Security',
   from_address: 'security@corp.local', tls_mode: 'starttls', mode: 'relay', ehlo_name: '', status: 'active', is_default: true,
   last_test_at: 1700000000000, last_test_ok: true, dkim_enabled: true, dkim_domain: 'corp.local', dkim_selector: 'drill2026', dkim_key_set: true,
-  dkim_dns_record: 'v=DKIM1; k=ed25519; p=AAAA1111', custom_headers: { 'X-PHISH-DRILL': 'old-token' }, warmup_enabled: false,
-  warmup_start_cap: 0, warmup_daily_step: 0, warmup_started_at: null, min_interval_sec: 0, daily_cap: 0, hourly_cap: 0, effective_daily_cap: 0, sent_count: 42, failed_count: 0, created_at: 1700000000000, updated_at: 1700000000000,
+  dkim_dns_record: 'v=DKIM1; k=ed25519; p=AAAA1111', custom_headers: { 'X-PHISH-DRILL': 'old-token' },
+  min_interval_sec: 0, daily_cap: 0, hourly_cap: 0, sent_count: 42, failed_count: 0, created_at: 1700000000000, updated_at: 1700000000000,
 };
 const POOL: SmtpPool = {
-  id: 'pool-1', name: 'Primary Pool', strategy: 'round_robin', notes: '', routes: [], created_at: 1700000000000, updated_at: 1700000000000,
+  id: 'pool-1', name: 'Primary Pool', strategy: 'round_robin', notes: '', created_at: 1700000000000, updated_at: 1700000000000,
   members: [{ smtp_account_id: 'acc-1', priority: 1, weight: 1, daily_cap: 100, hourly_cap: 0, min_interval_sec: 0, account_name: 'Corporate Relay' }],
 };
 
@@ -37,7 +35,6 @@ describe('SmtpPage', () => {
     vi.mocked(getSmtpStats).mockResolvedValue({ accounts: 1, healthy: 1, sent_total: 42, sent_month: 12 });
     vi.mocked(listSmtpAccounts).mockResolvedValue({ data: [ACCT], total: 1, page: 1, page_size: 20 });
     vi.mocked(listSmtpPools).mockResolvedValue([POOL, { ...POOL, id: 'pool-2', name: 'Backup Pool', members: [] }]);
-    vi.mocked(listOrgUnits).mockResolvedValue({ units: [] });
     vi.mocked(getSmtpAccount).mockResolvedValue(ACCT);
     vi.mocked(createSmtpAccount).mockResolvedValue({ ...ACCT, id: 'acc-163', name: '163 Drill', host: 'smtp.163.com', port: 465, tls_mode: 'tls', from_address: 'drill@163.com', username: 'drill@163.com' });
     vi.mocked(updateSmtpAccount).mockResolvedValue(ACCT);
@@ -74,11 +71,11 @@ describe('SmtpPage', () => {
     await user.type(await screen.findByPlaceholderText('主发信轮询池'), 'Drill Pool');
     await user.click(screen.getByRole('button', { name: '添加成员' }));
     expect(screen.getByText('发件池并发预估')).toBeInTheDocument();
-    expect(screen.getByText(/绝不跨账号代发/)).toBeInTheDocument();
+    expect(screen.getByText(/演练活动/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(createSmtpPool).toHaveBeenCalledWith(expect.objectContaining({
       name: 'Drill Pool',
-      members: [expect.objectContaining({ smtp_account_id: 'acc-1', daily_cap: 0, hourly_cap: 0, min_interval_sec: 0 })],
+      members: [{ smtp_account_id: 'acc-1', priority: 1, weight: 1 }],
     })));
     await user.click((await screen.findAllByRole('button', { name: '批量测试成员' }))[0]!);
     expect(testSmtpPool).not.toHaveBeenCalled();

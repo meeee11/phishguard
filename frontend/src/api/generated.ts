@@ -278,6 +278,18 @@ export interface DashboardTimeSeries {
   series: EventDayCount[];
 }
 
+export interface CampaignSenderRoute {
+  org_unit_id: string;
+  org_unit_name?: string;
+  smtp_account_id: string;
+  smtp_account_name?: string;
+}
+
+export interface CampaignSenderRouteRequest {
+  org_unit_id: string;
+  smtp_account_id: string;
+}
+
 export interface Campaign {
   id: string;
   code: string;
@@ -308,6 +320,7 @@ export interface Campaign {
   archive_size: number;
   archive_summary?: string;
   custom_headers?: Record<string, string>;
+  sender_routes?: CampaignSenderRoute[];
   smtp_account_name?: string;
   email_template_name?: string;
   site_service_name?: string;
@@ -581,6 +594,7 @@ export interface CreateCampaignRequest {
   include_descendants?: boolean | null;
   person_ids?: string[];
   custom_headers?: Record<string, string>;
+  sender_routes?: CampaignSenderRouteRequest[];
 }
 
 export interface UpdateCampaignRequest {
@@ -603,6 +617,7 @@ export interface UpdateCampaignRequest {
   batch_schedule?: string;
   scheduled_at?: string;
   custom_headers?: Record<string, string>;
+  sender_routes?: CampaignSenderRouteRequest[];
 }
 
 export interface AddCampaignTargetsRequest {
@@ -1779,14 +1794,9 @@ export interface SMTPAccountResponse {
   dkim_key_set: boolean;
   dkim_dns_record?: string;
   custom_headers?: Record<string, string>;
-  warmup_enabled: boolean;
-  warmup_start_cap: number;
-  warmup_daily_step: number;
-  warmup_started_at: MillisTime;
   min_interval_sec: number;
   daily_cap: number;
   hourly_cap: number;
-  effective_daily_cap: number;
   sent_count: number;
   failed_count: number;
   created_at: MillisTime;
@@ -1817,9 +1827,6 @@ export interface CreateSMTPAccountRequest {
   dkim_selector?: string;
   dkim_private_key?: string;
   custom_headers?: Record<string, string>;
-  warmup_enabled?: boolean;
-  warmup_start_cap?: number;
-  warmup_daily_step?: number;
   min_interval_sec?: number;
   daily_cap?: number;
   hourly_cap?: number;
@@ -1844,10 +1851,6 @@ export interface UpdateSMTPAccountRequest {
   dkim_private_key?: string;
   clear_dkim_key?: boolean;
   custom_headers?: Record<string, string>;
-  warmup_enabled?: boolean;
-  warmup_start_cap?: number;
-  warmup_daily_step?: number;
-  reset_warmup?: boolean;
   min_interval_sec?: number;
   daily_cap?: number;
   hourly_cap?: number;
@@ -1869,20 +1872,12 @@ export interface SmtpPoolMember {
   from_address?: string;
 }
 
-export interface SmtpPoolRoute {
-  org_unit_id: string;
-  smtp_account_id: string;
-  unit_name?: string;
-  account_name?: string;
-}
-
 export interface SmtpPool {
   id: string;
   name: string;
   strategy: string;
   notes: string;
   members: SmtpPoolMember[];
-  routes: SmtpPoolRoute[];
   created_at: MillisTime;
   updated_at: MillisTime;
 }
@@ -1891,14 +1886,6 @@ export interface SmtpPoolMemberRequest {
   smtp_account_id: string;
   priority: number;
   weight: number;
-  daily_cap: number;
-  hourly_cap: number;
-  min_interval_sec: number;
-}
-
-export interface SmtpPoolRouteRequest {
-  org_unit_id: string;
-  smtp_account_id: string;
 }
 
 export interface SmtpPoolRequest {
@@ -1906,7 +1893,6 @@ export interface SmtpPoolRequest {
   strategy: string;
   notes: string;
   members: SmtpPoolMemberRequest[];
-  routes: SmtpPoolRouteRequest[];
 }
 
 export interface EmailBounce {

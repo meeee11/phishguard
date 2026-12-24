@@ -68,14 +68,15 @@
 - `direct_mx` 模式约束：
   - **严禁传 `username` 或 `password`**（否则校验直接报错 `smtp.direct_mx_no_credentials`）；
   - 建议填写合法域名作为 `ehlo_name`（避免被目标邮件服务器拒收）。
-- 可选高级项：`dkim_enabled` + `dkim_domain` + `dkim_selector` + `dkim_private_key`、`custom_headers`（如白名单放行头 `{"X-PHISH-DRILL": "authorized"}`）、`warmup_enabled` + `warmup_start_cap` + `warmup_daily_step`。
+- 可选高级项：`dkim_enabled` + `dkim_domain` + `dkim_selector` + `dkim_private_key`、`custom_headers`（如白名单放行头 `{"X-PHISH-DRILL": "authorized"}`）、账号级物理风控上限 `min_interval_sec`（单封最小间隔安全下限，实际投递取 `max(账号下限, 演练随机间隔)`）、`daily_cap`（自然日上限）、`hourly_cap`（自然小时上限）。
 
 ### 2. 更新 SMTP 账号（`smtp_accounts_update`）
 - 留空或省略 `password` 会保留原已存密码，不会覆盖清空。
 
 ### 3. 发信池（`smtp_pools_create` / `smtp_pools_update`）
-- 适合多账号轮询、按收件人域名路由与自动故障转移。
+- 仅负责多账号并发调度（`round_robin` / `weighted` / `failover`），成员只需指定 `smtp_account_id`、`priority`（failover）与 `weight`（weighted）；日/小时上限与最小间隔统一在各 SMTP 账号上配置，不再在池成员重复覆盖。
 - **注意**：`smtp_pools_update` 是全量替换语义，修改前必须先 `smtp_pools_get` 读出完整配置再合并写回。
 
-### 4. 演练绑定约束
-- 演练只能绑定 `smtp_account_id` 或 `smtp_pool_id` **其中之一**（同时传入时 `smtp_pool_id` 优先并覆盖单账号）；切换时需将另一个置为 `""`（空字符串，不要传 `null`）。
+### 4. 演练绑定与按部门路由约束
+- 演练默认通道只能绑定 `smtp_account_id` 或 `smtp_pool_id` **其中之一**（同时传入时 `smtp_pool_id` 优先并覆盖单账号）；切换时需将另一个置为 `""`（空字符串，不要传 `null`）。
+- **按部门指定发信邮箱（`sender_routes`）**：在 `campaigns_create` / `campaigns_update` 上按演练独立配置 `[{"org_unit_id": "...", "smtp_account_id": "..."}]`，同时兼容单账号演练、发送池演练及多波次分批排程（`batch_schedule`）。采用**严格隔离**语义：命中部门（含子部门）的目标仅由指定邮箱发送，不跨号代发；未命中部门的目标走演练默认通道。局部更新演练时省略 `sender_routes` 保持原路由不变，传 `[]` 清空。

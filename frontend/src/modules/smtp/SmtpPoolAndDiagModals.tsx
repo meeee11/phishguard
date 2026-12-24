@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Globe, RefreshCw, Send, ShieldAlert, X, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { listOrgUnits } from '@/api/audience';
 import { getErrorMessage } from '@/api/client';
-import { SMTP_POOL_STRATEGIES, type DNSRecordCheck, type SMTPAccountResponse, type SmtpPool, type SmtpPoolMemberRequest, type SmtpPoolRouteRequest } from '@/api/generated';
+import { SMTP_POOL_STRATEGIES, type DNSRecordCheck, type SMTPAccountResponse, type SmtpPool, type SmtpPoolMemberRequest } from '@/api/generated';
 import { checkSmtpAccountDns, createSmtpPool, listSmtpAccounts, testSmtpAccount, testSmtpPool, updateSmtpPool } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, Field, IconButton, Input, Modal, ModalClose, NumberInput, Select, Textarea, type BadgeTone } from '@/design-system';
@@ -12,19 +11,17 @@ import { useT, type TranslationKey } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
-import { toOrgOptions } from '@/modules/audience/audienceUtils';
 import { ListSection, ProbeStateView } from './smtpUi';
 import { POOL_STRATEGY_KEY, useGuardedProbe } from './smtpUtils';
 
 type KeyedMember = SmtpPoolMemberRequest & { _key: number };
-type KeyedRoute = SmtpPoolRouteRequest & { _key: number };
 
 const patchRow = <T extends { _key: number }>(list: T[], key: number, p: Partial<T>) =>
   list.map(it => (it._key === key ? { ...it, ...p } : it));
 
-const ROW_CLS = 'items-center gap-2 rounded-lg border border-border/70 bg-surface-muted/25 p-2 sm:grid-cols-12 sm:border-0 sm:bg-transparent sm:p-0';
-const MEMBER_GRID_COLS = 'sm:grid-cols-[minmax(0,1.8fr)_58px_58px_74px_74px_74px_28px]';
-const MEMBER_ROW_CLS = `items-center gap-2 rounded-lg border border-border/70 bg-surface-muted/25 p-2 ${MEMBER_GRID_COLS} sm:border-0 sm:bg-transparent sm:p-0`;
+const MEMBER_GRID_SIMPLE = 'sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_28px]';
+const MEMBER_GRID_WITH_PARAM = 'sm:grid-cols-[minmax(0,1.5fr)_72px_minmax(0,1fr)_28px]';
+const MEMBER_ROW_BASE = 'items-center gap-2 rounded-lg border border-border/70 bg-surface-muted/25 p-2 sm:border-0 sm:bg-transparent sm:p-0';
 const STRATEGY_DESC_KEY: Record<string, TranslationKey> = {
   round_robin: 'smtp.strategy.desc.roundRobin',
   weighted: 'smtp.strategy.desc.weighted',
@@ -47,7 +44,7 @@ function DnsStatusIcon({ status }: { status: string }) {
 export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boolean; onOpenChange: (o: boolean) => void; editingPool: SmtpPool | null }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const poolErrs = useFieldErrors<'name' | 'strategy' | 'members' | 'routes' | 'notes'>();
+  const poolErrs = useFieldErrors<'name' | 'strategy' | 'members' | 'notes'>();
   const keySeq = useRef(1);
   const nextKey = () => keySeq.current++;
 
@@ -55,16 +52,14 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
   const [strategy, setStrategy] = useState('round_robin');
   const [notes, setNotes] = useState('');
   const [members, setMembers] = useState<KeyedMember[]>([]);
-  const [routes, setRoutes] = useState<KeyedRoute[]>([]);
   const [initialSig, setInitialSig] = useState('');
 
-  const buildPoolSig = (n: string, s: string, no: string, ms: SmtpPoolMemberRequest[], rs: SmtpPoolRouteRequest[]) =>
+  const buildPoolSig = (n: string, s: string, no: string, ms: SmtpPoolMemberRequest[]) =>
     JSON.stringify({
       name: n.trim(), strategy: s, notes: no.trim(),
-      members: ms.map(({ smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec }) => ({
-        smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec,
+      members: ms.map(({ smtp_account_id, priority, weight }) => ({
+        smtp_account_id, priority, weight,
       })),
-      routes: rs.map(({ org_unit_id, smtp_account_id }) => ({ org_unit_id, smtp_account_id })),
     });
 
   useEffect(() => {
@@ -74,15 +69,12 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
     const initNotes = editingPool?.notes ?? '';
     const initMembers = (editingPool?.members ?? []).map(m => ({
       _key: nextKey(), smtp_account_id: m.smtp_account_id, priority: m.priority, weight: m.weight,
-      daily_cap: m.daily_cap, hourly_cap: m.hourly_cap ?? 0, min_interval_sec: m.min_interval_sec ?? 0,
     }));
-    const initRoutes = (editingPool?.routes ?? []).map(r => ({ _key: nextKey(), org_unit_id: r.org_unit_id, smtp_account_id: r.smtp_account_id }));
     setName(initName);
     setStrategy(initStrategy);
     setNotes(initNotes);
     setMembers(initMembers);
-    setRoutes(initRoutes);
-    setInitialSig(buildPoolSig(initName, initStrategy, initNotes, initMembers, initRoutes));
+    setInitialSig(buildPoolSig(initName, initStrategy, initNotes, initMembers));
     poolErrs.clearAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingPool]);
@@ -92,16 +84,14 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
     queryFn: () => fetchAllPages((p, s) => listSmtpAccounts(p, s), { pageSize: 100, maxPages: 20 }),
     enabled: open,
   });
-  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: open });
 
   const savePoolMutation = useMutation({
     mutationFn: () => {
       const body = {
         name: name.trim(), strategy, notes: notes.trim(),
-        members: members.filter(m => m.smtp_account_id).map(({ smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec }) => ({
-          smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec,
+        members: members.filter(m => m.smtp_account_id).map(({ smtp_account_id, priority, weight }) => ({
+          smtp_account_id, priority, weight,
         })),
-        routes: routes.filter(r => r.org_unit_id && r.smtp_account_id).map(({ org_unit_id, smtp_account_id }) => ({ org_unit_id, smtp_account_id })),
       };
       return editingPool ? updateSmtpPool(editingPool.id, body) : createSmtpPool(body);
     },
@@ -111,9 +101,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
 
   const accountById = useMemo(() => new Map((allAccountsQuery.data ?? []).map(a => [a.id, a])), [allAccountsQuery.data]);
   const accountOptions = useMemo(() => (allAccountsQuery.data ?? []).map(a => ({ value: a.id, label: `${a.name} (${a.from_address})` })), [allAccountsQuery.data]);
-  const orgUnitOptions = useMemo(() => toOrgOptions(orgUnitsQuery.data?.units ?? []), [orgUnitsQuery.data?.units]);
   const usedMemberIds = useMemo(() => new Set(members.map(m => m.smtp_account_id)), [members]);
-  const usedRouteUnitIds = useMemo(() => new Set(routes.map(r => r.org_unit_id)), [routes]);
 
   const throughputPreview = useMemo(() => {
     const valid = members.filter(m => m.smtp_account_id);
@@ -121,7 +109,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
     const defaultIntervalSec = 25;
     const intervals = valid.map(m => {
       const acct = accountById.get(m.smtp_account_id);
-      return m.min_interval_sec > 0 ? m.min_interval_sec : acct && acct.min_interval_sec > 0 ? acct.min_interval_sec : defaultIntervalSec;
+      return acct && acct.min_interval_sec > 0 ? acct.min_interval_sec : defaultIntervalSec;
     });
     const peakRate = strategy === 'failover'
       ? 60 / Math.max(1, intervals[0] ?? defaultIntervalSec)
@@ -137,13 +125,17 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
     return { count: valid.length, rate: peakRate.toFixed(1), shares };
   }, [members, strategy, accountById]);
 
-  const isDirty = open && initialSig !== '' && buildPoolSig(name, strategy, notes, members, routes) !== initialSig;
+  const showPriority = strategy === 'failover';
+  const showWeight = strategy === 'weighted';
+  const memberGridCols = showPriority || showWeight ? MEMBER_GRID_WITH_PARAM : MEMBER_GRID_SIMPLE;
+
+  const isDirty = open && initialSig !== '' && buildPoolSig(name, strategy, notes, members) !== initialSig;
   const canSave = Boolean(name.trim() && members.length > 0);
   useSaveShortcut(Boolean(open && canSave && !savePoolMutation.isPending), () => savePoolMutation.mutate(), { active: open });
 
   return (
     <Modal
-      open={open} dirty={isDirty && !savePoolMutation.isPending} onOpenChange={onOpenChange} title={t(editingPool ? 'smtp.poolModal.editTitle' : 'smtp.poolModal.createTitle')} size="xl"
+      open={open} dirty={isDirty && !savePoolMutation.isPending} onOpenChange={onOpenChange} title={t(editingPool ? 'smtp.poolModal.editTitle' : 'smtp.poolModal.createTitle')} size="lg"
       footer={
         <>
           {isDirty && <Badge size="sm" tone="warning" className="mr-auto">{t('common.unsavedChanges')}</Badge>}
@@ -164,41 +156,54 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
         <Field label={t('common.remark')} error={poolErrs.errors.notes}><Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
 
         <ListSection
-          title={t('smtp.col.members')} addLabel={t('smtp.poolModal.addMember')} addDisabled={accountOptions.length === 0 || members.length >= accountOptions.length}
+          title={t('smtp.col.members')} hint={t('smtp.poolModal.membersCapHint')} addLabel={t('smtp.poolModal.addMember')} addDisabled={accountOptions.length === 0 || members.length >= accountOptions.length}
           error={poolErrs.errors.members} empty={members.length === 0} emptyHint={t('smtp.poolModal.emptyMembersHint')}
-          headerGridClassName={MEMBER_GRID_COLS}
+          headerGridClassName={memberGridCols}
           onAdd={() => setMembers(prev => {
             const used = new Set(prev.map(m => m.smtp_account_id));
             const nextAcct = accountOptions.find(a => !used.has(a.value))?.value ?? '';
             if (!nextAcct) return prev;
             const maxP = prev.reduce((acc, m) => Math.max(acc, m.priority), 0);
-            return [...prev, { _key: nextKey(), smtp_account_id: nextAcct, priority: prev.length === 0 ? 1 : maxP + 1, weight: 1, daily_cap: 0, hourly_cap: 0, min_interval_sec: 0 }];
+            return [...prev, { _key: nextKey(), smtp_account_id: nextAcct, priority: prev.length === 0 ? 1 : maxP + 1, weight: 1 }];
           })}
           headers={
             <>
               <span>{t('smtp.poolModal.colAccount')}</span>
-              <span>{t('smtp.poolModal.colPriority')}</span>
-              <span>{t('smtp.poolModal.colWeight')}</span>
-              <span>{t('smtp.poolModal.colDailyCapShort')}</span>
-              <span>{t('smtp.poolModal.colHourlyCapShort')}</span>
-              <span>{t('smtp.poolModal.colMinIntervalShort')}</span>
+              {showPriority && <span>{t('smtp.poolModal.colPriority')}</span>}
+              {showWeight && <span>{t('smtp.poolModal.colWeight')}</span>}
+              <span>{t('smtp.poolModal.colAccountCaps')}</span>
               <span />
             </>
           }
         >
-          {members.map(m => (
-            <div key={m._key} className={`grid grid-cols-2 ${MEMBER_ROW_CLS}`}>
-              <div className="col-span-2 sm:col-span-1">
-                <Combobox value={m.smtp_account_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchAccount')} onValueChange={v => setMembers(l => patchRow(l, m._key, { smtp_account_id: v }))} options={accountOptions.filter(o => o.value === m.smtp_account_id || !usedMemberIds.has(o.value))} />
+          {members.map(m => {
+            const acct = accountById.get(m.smtp_account_id);
+            const caps: string[] = [];
+            if (acct && acct.daily_cap > 0) caps.push(t('smtp.dailyCapSuffix', { cap: acct.daily_cap }));
+            if (acct && acct.hourly_cap > 0) caps.push(t('smtp.hourlyCapSuffix', { cap: acct.hourly_cap }));
+            if (acct && acct.min_interval_sec > 0) caps.push(t('smtp.intervalSuffix', { sec: acct.min_interval_sec }));
+            return (
+              <div key={m._key} className={`grid grid-cols-1 ${MEMBER_ROW_BASE} ${memberGridCols}`}>
+                <div>
+                  <Combobox value={m.smtp_account_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchAccount')} onValueChange={v => setMembers(l => patchRow(l, m._key, { smtp_account_id: v }))} options={accountOptions.filter(o => o.value === m.smtp_account_id || !usedMemberIds.has(o.value))} />
+                </div>
+                {showPriority && (
+                  <NumberInput min={0} fallback={0} value={m.priority} className="h-8 border-brand/60 text-xs" placeholder={t('smtp.poolModal.colPriority')} title={t('smtp.poolModal.colPriority')} onValueChange={priority => setMembers(l => patchRow(l, m._key, { priority }))} />
+                )}
+                {showWeight && (
+                  <NumberInput min={1} fallback={1} value={m.weight} className="h-8 border-brand/60 text-xs" placeholder={t('smtp.poolModal.colWeight')} title={t('smtp.poolModal.colWeight')} onValueChange={weight => setMembers(l => patchRow(l, m._key, { weight }))} />
+                )}
+                <div className="flex flex-wrap items-center gap-1">
+                  {caps.length > 0 ? (
+                    caps.map(c => <Badge key={c} size="sm" tone="neutral">{c}</Badge>)
+                  ) : (
+                    <span className="text-[11px] text-ink-muted">{t('smtp.poolModal.noAccountCap')}</span>
+                  )}
+                </div>
+                <IconButton size="icon" className="justify-self-end" label={t('common.delete')} onClick={() => setMembers(l => l.filter(it => it._key !== m._key))}><X className="h-3.5 w-3.5" /></IconButton>
               </div>
-              <NumberInput min={0} fallback={0} value={m.priority} className={`h-8 text-xs ${strategy !== 'failover' ? 'opacity-65' : 'border-brand/60'}`} placeholder={t('smtp.poolModal.colPriority')} title={t('smtp.poolModal.colPriority')} onValueChange={priority => setMembers(l => patchRow(l, m._key, { priority }))} />
-              <NumberInput min={1} fallback={1} value={m.weight} className={`h-8 text-xs ${strategy !== 'weighted' ? 'opacity-65' : 'border-brand/60'}`} placeholder={t('smtp.poolModal.colWeight')} title={t('smtp.poolModal.colWeight')} onValueChange={weight => setMembers(l => patchRow(l, m._key, { weight }))} />
-              <NumberInput min={0} fallback={0} value={m.daily_cap} className="h-8 text-xs" placeholder={t('smtp.poolModal.colDailyCapShort')} title={t('smtp.poolModal.colDailyCap')} onValueChange={daily_cap => setMembers(l => patchRow(l, m._key, { daily_cap }))} />
-              <NumberInput min={0} fallback={0} value={m.hourly_cap} className="h-8 text-xs" placeholder={t('smtp.poolModal.colHourlyCapShort')} title={t('smtp.poolModal.colHourlyCap')} onValueChange={hourly_cap => setMembers(l => patchRow(l, m._key, { hourly_cap }))} />
-              <NumberInput min={0} max={86400} fallback={0} value={m.min_interval_sec} className="h-8 text-xs" placeholder={t('smtp.poolModal.colMinIntervalShort')} title={t('smtp.poolModal.colMinInterval')} onValueChange={min_interval_sec => setMembers(l => patchRow(l, m._key, { min_interval_sec }))} />
-              <IconButton size="icon" className="justify-self-end" label={t('common.delete')} onClick={() => setMembers(l => l.filter(it => it._key !== m._key))}><X className="h-3.5 w-3.5" /></IconButton>
-            </div>
-          ))}
+            );
+          })}
         </ListSection>
 
         {throughputPreview && (
@@ -209,25 +214,9 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
           </div>
         )}
 
-        <ListSection
-          bordered emptyPad="py-3" title={t('smtp.poolModal.routesHeader')} hint={t('smtp.poolModal.routesStrictHint')} addLabel={t('smtp.poolModal.addRoute')}
-          addDisabled={orgUnitOptions.length === 0 || routes.length >= orgUnitOptions.length}
-          error={poolErrs.errors.routes} empty={routes.length === 0} emptyHint={t('smtp.poolModal.emptyRoutesHint')}
-          onAdd={() => setRoutes(prev => {
-            const used = new Set(prev.map(r => r.org_unit_id));
-            const nextUnit = orgUnitOptions.find(u => !used.has(u.value))?.value ?? '';
-            return nextUnit ? [...prev, { _key: nextKey(), org_unit_id: nextUnit, smtp_account_id: accountOptions[0]?.value ?? '' }] : prev;
-          })}
-          headers={<><span className="col-span-5">{t('smtp.poolModal.colOrg')}</span><span className="col-span-6">{t('smtp.poolModal.colAssignedAccount')}</span></>}
-        >
-          {routes.map(r => (
-            <div key={r._key} className={`grid grid-cols-1 ${ROW_CLS}`}>
-              <div className="sm:col-span-5"><Combobox value={r.org_unit_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchOrg')} onValueChange={v => setRoutes(l => patchRow(l, r._key, { org_unit_id: v }))} options={orgUnitOptions.filter(o => o.value === r.org_unit_id || !usedRouteUnitIds.has(o.value))} /></div>
-              <div className="sm:col-span-6"><Combobox value={r.smtp_account_id} size="sm" searchPlaceholder={t('smtp.poolModal.searchAccount')} onValueChange={v => setRoutes(l => patchRow(l, r._key, { smtp_account_id: v }))} options={accountOptions} /></div>
-              <IconButton size="icon" className="justify-self-end sm:col-span-1" label={t('common.delete')} onClick={() => setRoutes(l => l.filter(it => it._key !== r._key))}><X className="h-3.5 w-3.5" /></IconButton>
-            </div>
-          ))}
-        </ListSection>
+        <p className="rounded-lg border border-border/60 bg-surface-muted/25 px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
+          {t('smtp.poolModal.routesMovedHint')}
+        </p>
       </div>
     </Modal>
   );

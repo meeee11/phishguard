@@ -51,6 +51,7 @@ type PayloadBuildService interface {
 
 type PrecheckStore interface {
 	GetCampaign(ctx context.Context, id string) (store.Campaign, error)
+	ListCampaignSenderRoutes(ctx context.Context, campaignID string) ([]store.CampaignSenderRoute, error)
 	GetSMTPAccount(ctx context.Context, id string) (store.SMTPAccount, error)
 	GetSmtpPool(ctx context.Context, id string) (store.SmtpPool, error)
 	GetEmailTemplate(ctx context.Context, id string) (store.EmailTemplate, error)

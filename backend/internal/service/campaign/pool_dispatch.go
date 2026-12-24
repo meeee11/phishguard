@@ -74,7 +74,7 @@ func (s *Service) loadPoolBatchTargets(
 			return nil, uerr
 		}
 		if routedID, matched := sp.matchRoute(unitPath); matched {
-			if m, exists := sp.memberByID(routedID); exists {
+			if m, exists := sp.memberOrRouted(routedID); exists {
 				if av, _ := sp.health.Available(m, now); av {
 					bucketOrgs[routedID] = append(bucketOrgs[routedID], uid)
 					continue
@@ -239,6 +239,7 @@ func partitionUnrouted(
 type acctPipeline struct {
 	member        domainsmtp.PoolMember
 	priority      int
+	routeOnly     bool
 	routed        []queuedTarget
 	assigned      []queuedTarget
 	alive         bool
@@ -259,17 +260,23 @@ type poolBatchCoord struct {
 	wakeCh        chan struct{}
 }
 
-func newPoolBatchCoord(strategy string, healthy []domainsmtp.PoolMember) *poolBatchCoord {
+func newPoolBatchCoord(strategy string, healthy []domainsmtp.PoolMember, extraRouted []domainsmtp.PoolMember) *poolBatchCoord {
+	total := len(healthy) + len(extraRouted)
 	c := &poolBatchCoord{
 		strategy:      strategy,
-		pipelines:     make([]*acctPipeline, len(healthy)),
-		byID:          make(map[string]*acctPipeline, len(healthy)),
+		pipelines:     make([]*acctPipeline, 0, total),
+		byID:          make(map[string]*acctPipeline, total),
 		skippedRouted: map[string]int{},
 		wakeCh:        make(chan struct{}),
 	}
 	for i, m := range healthy {
 		p := &acctPipeline{member: m, priority: i, alive: true}
-		c.pipelines[i] = p
+		c.pipelines = append(c.pipelines, p)
+		c.byID[m.SMTPAccountID] = p
+	}
+	for i, m := range extraRouted {
+		p := &acctPipeline{member: m, priority: len(healthy) + i, routeOnly: true, alive: true}
+		c.pipelines = append(c.pipelines, p)
 		c.byID[m.SMTPAccountID] = p
 	}
 	return c
@@ -293,7 +300,7 @@ func (c *poolBatchCoord) recordFatal(err error, cancel context.CancelFunc) {
 func (c *poolBatchCoord) aliveCountLocked() int {
 	n := 0
 	for _, p := range c.pipelines {
-		if p.alive {
+		if p.alive && !p.routeOnly {
 			n++
 		}
 	}
@@ -303,7 +310,7 @@ func (c *poolBatchCoord) aliveCountLocked() int {
 func (c *poolBatchCoord) otherAliveCountLocked(accountID string) int {
 	n := 0
 	for _, p := range c.pipelines {
-		if p.alive && p.member.SMTPAccountID != accountID {
+		if p.alive && !p.routeOnly && p.member.SMTPAccountID != accountID {
 			n++
 		}
 	}
@@ -311,8 +318,11 @@ func (c *poolBatchCoord) otherAliveCountLocked(accountID string) int {
 }
 
 func (c *poolBatchCoord) isHighestAliveLocked(p *acctPipeline) bool {
+	if p.routeOnly {
+		return false
+	}
 	for _, other := range c.pipelines {
-		if other.alive {
+		if other.alive && !other.routeOnly {
 			return other == p
 		}
 	}
@@ -321,7 +331,7 @@ func (c *poolBatchCoord) isHighestAliveLocked(p *acctPipeline) bool {
 
 func (c *poolBatchCoord) anyAlivePeerHasWorkLocked(self *acctPipeline) bool {
 	for _, other := range c.pipelines {
-		if !other.alive || other == self {
+		if !other.alive || other == self || other.routeOnly {
 			continue
 		}
 		if len(other.routed) > 0 || len(other.assigned) > 0 {
@@ -333,7 +343,7 @@ func (c *poolBatchCoord) anyAlivePeerHasWorkLocked(self *acctPipeline) bool {
 	}
 	if c.strategy == domainsmtp.PoolFailover && len(c.failoverQueue) > 0 {
 		for _, other := range c.pipelines {
-			if other.alive && other != self {
+			if other.alive && !other.routeOnly && other != self {
 				return true
 			}
 		}
@@ -394,6 +404,9 @@ func (c *poolBatchCoord) popNext(p *acctPipeline, ctx context.Context) (qt queue
 		p.routed = p.routed[1:]
 		c.inProgress++
 		return qt, nil, false
+	}
+	if p.routeOnly {
+		return queuedTarget{}, nil, true
 	}
 	if len(p.assigned) > 0 {
 		qt = p.assigned[0]
@@ -541,11 +554,18 @@ func (s *Service) sendPoolBatch(
 	// between routed classification and pipeline construction under concurrent campaigns.
 	now := util.Now()
 	healthy := make([]domainsmtp.PoolMember, 0, len(sp.pool.Members))
-	healthyByID := make(map[string]bool, len(sp.pool.Members))
+	healthyByID := make(map[string]bool, len(sp.pool.Members)+len(sp.routedOnly))
 	for _, m := range sp.pool.Members {
 		if av, _ := sp.health.Available(m, now); av {
 			healthy = append(healthy, m)
 			healthyByID[m.SMTPAccountID] = true
+		}
+	}
+	healthyRoutedOnly := make(map[string]domainsmtp.PoolMember, len(sp.routedOnly))
+	for id, m := range sp.routedOnly {
+		if av, _ := sp.health.Available(m, now); av {
+			healthyRoutedOnly[id] = m
+			healthyByID[id] = true
 		}
 	}
 
@@ -600,11 +620,21 @@ func (s *Service) sendPoolBatch(
 		return 0, 0, nil
 	}
 
-	if len(healthy) == 0 {
+	if len(unrouted) > 0 && len(healthy) == 0 {
 		return 0, 0, noHealthy
 	}
 
-	coord := newPoolBatchCoord(sp.pool.Strategy, healthy)
+	var extraRouted []domainsmtp.PoolMember
+	for id := range routedByAcct {
+		if m, ok := healthyRoutedOnly[id]; ok {
+			extraRouted = append(extraRouted, m)
+		}
+	}
+	slices.SortFunc(extraRouted, func(a, b domainsmtp.PoolMember) int {
+		return strings.Compare(a.SMTPAccountID, b.SMTPAccountID)
+	})
+
+	coord := newPoolBatchCoord(sp.pool.Strategy, healthy, extraRouted)
 	for id, cnt := range initialSkippedRouted {
 		coord.skippedRouted[id] = cnt
 	}
@@ -638,6 +668,9 @@ func (s *Service) sendPoolBatch(
 	// and failover targets so PoolFailover and org-routed campaigns are not silently
 	// serialized to 1 worker when effective interval is 0.
 	pipeWorkEst := func(p *acctPipeline) int {
+		if p.routeOnly {
+			return len(p.routed)
+		}
 		n := len(p.assigned) + len(p.routed)
 		if sp.pool.Strategy == domainsmtp.PoolFailover {
 			n += len(coord.failoverQueue)

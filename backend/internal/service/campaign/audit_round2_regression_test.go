@@ -119,7 +119,7 @@ func TestPoolBatchCoordRecycleQueueAndWorkerExit(t *testing.T) {
 		{SMTPAccountID: "a1", Priority: 1, Weight: 1},
 		{SMTPAccountID: "a2", Priority: 2, Weight: 1},
 	}
-	coord := newPoolBatchCoord(domainsmtp.PoolRoundRobin, healthy)
+	coord := newPoolBatchCoord(domainsmtp.PoolRoundRobin, healthy, nil)
 	p1, p2 := coord.byID["a1"], coord.byID["a2"]
 	// Put an excluded item directly in recycleQueue targeting excludeID="a1", with a1 alive & idle.
 	// With our P1-1 fix, p1 must wait (not prematurely return done=true while a2 is alive),

@@ -90,7 +90,7 @@ type (
 	EmailBounce               = domainsmtp.EmailBounce
 	SmtpPool                  = domainsmtp.Pool
 	SmtpPoolMember            = domainsmtp.PoolMember
-	SmtpPoolRoute             = domainsmtp.PoolRoute
+	CampaignSenderRoute       = domaincampaign.SenderRoute
 	SMTPStats                 = domainsmtp.Stats
 	EmailTemplate             = domaintemplate.EmailTemplate
 	TrackingToken             = domaintracking.TrackingToken
@@ -360,6 +360,7 @@ type Store interface {
 	ListRecentCampaigns(ctx context.Context, limit int) ([]Campaign, error)
 	SearchCampaigns(ctx context.Context, search string, limit int) ([]Campaign, error)
 	GetCampaign(ctx context.Context, id string) (Campaign, error)
+	ListCampaignSenderRoutes(ctx context.Context, campaignID string) ([]CampaignSenderRoute, error)
 	GetCampaignStatus(ctx context.Context, id string) (string, error)
 	CreateCampaign(ctx context.Context, c Campaign) (Campaign, error)
 	UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error)

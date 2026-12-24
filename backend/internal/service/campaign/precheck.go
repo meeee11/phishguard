@@ -211,6 +211,30 @@ func buildPrecheckCore(ctx context.Context, st PrecheckStore, runner SiteStatusC
 			directMX = append(directMX, dmCheck{"smtp_direct_mx", acc})
 		}
 	}
+	if len(campaign.SenderRoutes) > 0 {
+		checkedRouteAccts := make(map[string]bool, len(campaign.SenderRoutes))
+		for i, rt := range campaign.SenderRoutes {
+			if rt.SMTPAccountID == "" || checkedRouteAccts[rt.SMTPAccountID] {
+				continue
+			}
+			checkedRouteAccts[rt.SMTPAccountID] = true
+			if _, already := loaded.accounts[rt.SMTPAccountID]; already {
+				continue
+			}
+			acc, aerr := st.GetSMTPAccount(ctx, rt.SMTPAccountID)
+			if aerr == nil {
+				loaded.accounts[acc.ID] = acc
+			}
+			name := rt.SMTPAccountName
+			if aerr == nil && acc.Name != "" {
+				name = acc.Name
+			}
+			checkOneSMTP(fmt.Sprintf("smtp_route_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp"), name), acc, aerr != nil, false)
+			if aerr == nil && acc.Status == "active" && acc.Mode == "direct_mx" {
+				directMX = append(directMX, dmCheck{fmt.Sprintf("smtp_route_%d_direct_mx", i+1), acc})
+			}
+		}
+	}
 	if len(directMX) > 0 {
 		if domains, derr := st.ListTargetDomains(ctx, campaign.ID); derr == nil && len(domains) > 0 {
 			mxCache := prefetchDirectMXHosts(ctx, directMX, domains)
@@ -485,29 +509,43 @@ func (s *Service) precheckSenderSecretsAndHealth(loaded precheckLoaded, result *
 			}
 			activeCount++
 			checkAccountSecrets(fmt.Sprintf("smtp_pool_member_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp_pool"), acc.Name), acc)
-			effCap := domainsmtp.MinPositiveCap(m.DailyCap, acc.DailyCap, acc.EffectiveWarmupCap(now))
-			effHourlyCap := domainsmtp.MinPositiveCap(m.HourlyCap, acc.HourlyCap)
 			if s.senderHealth == nil {
 				healthyCount++
-			} else if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: effCap, HourlyCap: effHourlyCap}, now); ok {
+			} else if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: acc.DailyCap, HourlyCap: acc.HourlyCap}, now); ok {
 				healthyCount++
 			}
 		}
 		if activeCount > 0 && healthyCount == 0 {
 			result.AddItem("smtp_health", t("precheck.label.smtp_pool"), "failed", "发件池内所有活跃账号当前均已熔断或达到发送上限，无法开始发信", true)
 		}
-		return
-	}
-	if campaign.SMTPAccountID != "" {
+	} else if campaign.SMTPAccountID != "" {
 		acc, ok := loaded.accounts[campaign.SMTPAccountID]
-		if !ok || acc.Status != "active" {
-			return
+		if ok && acc.Status == "active" {
+			checkAccountSecrets("smtp", t("precheck.label.smtp"), acc)
+			if s.senderHealth != nil {
+				dcap := acc.DailyCap
+				if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dcap, HourlyCap: acc.HourlyCap}, now); !ok {
+					result.AddItem("smtp_health", t("precheck.label.smtp"), "failed", fmt.Sprintf("发件邮箱 %s 当前已熔断或达到发送上限", acc.Name), true)
+				}
+			}
 		}
-		checkAccountSecrets("smtp", t("precheck.label.smtp"), acc)
-		if s.senderHealth != nil {
-			dcap := acc.EffectiveDailyCap(now)
-			if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dcap, HourlyCap: acc.HourlyCap}, now); !ok {
-				result.AddItem("smtp_health", t("precheck.label.smtp"), "failed", fmt.Sprintf("发件邮箱 %s 当前已熔断或达到发送上限", acc.Name), true)
+	}
+	if len(campaign.SenderRoutes) > 0 {
+		seen := make(map[string]bool, len(campaign.SenderRoutes))
+		for i, rt := range campaign.SenderRoutes {
+			if rt.SMTPAccountID == "" || seen[rt.SMTPAccountID] || rt.SMTPAccountID == campaign.SMTPAccountID {
+				continue
+			}
+			seen[rt.SMTPAccountID] = true
+			acc, ok := loaded.accounts[rt.SMTPAccountID]
+			if !ok || acc.Status != "active" {
+				continue
+			}
+			checkAccountSecrets(fmt.Sprintf("smtp_route_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp"), acc.Name), acc)
+			if s.senderHealth != nil {
+				if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: acc.DailyCap, HourlyCap: acc.HourlyCap}, now); !ok {
+					result.AddItem(fmt.Sprintf("smtp_route_health_%d", i+1), fmt.Sprintf("%s · %s", t("precheck.label.smtp"), acc.Name), "warning", fmt.Sprintf("部门路由邮箱 %s 当前已熔断或达到发送上限，对应部门收件人将暂留待发", acc.Name), false)
+				}
 			}
 		}
 	}
@@ -642,11 +680,9 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 				continue
 			}
 			activeCount++
-			effCap := domainsmtp.MinPositiveCap(m.DailyCap, acc.DailyCap, acc.EffectiveWarmupCap(now))
-			effHourlyCap := domainsmtp.MinPositiveCap(m.HourlyCap, acc.HourlyCap)
 			if s.senderHealth == nil {
 				healthyCount++
-			} else if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: effCap, HourlyCap: effHourlyCap}, now); ok {
+			} else if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: acc.DailyCap, HourlyCap: acc.HourlyCap}, now); ok {
 				healthyCount++
 			}
 		}
@@ -669,7 +705,7 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 		return t("precheck.smtp.inactive"), false
 	}
 	if s.senderHealth != nil {
-		dcap := acc.EffectiveDailyCap(now)
+		dcap := acc.DailyCap
 		if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dcap, HourlyCap: acc.HourlyCap}, now); !ok {
 			return fmt.Sprintf("发件邮箱 %s 当前已熔断或达到发送上限", acc.Name), false
 		}

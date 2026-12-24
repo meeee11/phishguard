@@ -254,6 +254,7 @@ export function CampaignDetailPage() {
           ];
 
           const headerCount = campaign.custom_headers ? Object.keys(campaign.custom_headers).length : 0;
+          const senderRouteCount = campaign.sender_routes?.length ?? 0;
 
           return (
             <>
@@ -304,6 +305,7 @@ export function CampaignDetailPage() {
                         {t('campaign.privacy.badge')}
                       </Badge>
                     )}
+                    {senderRouteCount > 0 && <Badge size="sm" tone="info">{t('campaign.senderRoutes.headerBadge', { count: senderRouteCount })}</Badge>}
                     {headerCount > 0 && <Badge tone="neutral">{t('campaign.headers.badge', { count: headerCount })}</Badge>}
                   </div>
                 }

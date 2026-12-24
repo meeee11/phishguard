@@ -13,7 +13,6 @@ import (
 type (
 	SmtpPool       = domainsmtp.Pool
 	SmtpPoolMember = domainsmtp.PoolMember
-	SmtpPoolRoute  = domainsmtp.PoolRoute
 )
 
 const smtpPoolColumns = `p.id, p.name, p.strategy, p.notes, p.created_at, p.updated_at`
@@ -42,13 +41,13 @@ func (s *Store) CreateSmtpPool(ctx context.Context, p SmtpPool) (SmtpPool, error
 			}
 			return fmt.Errorf("insert pool: %w", err)
 		}
-		return writePoolChildren(ctx, exec, id, p.Members, p.Routes)
+		return writePoolChildren(ctx, exec, id, p.Members)
 	}); err != nil {
 		return SmtpPool{}, err
 	}
 	return s.GetSmtpPool(ctx, id)
 }
-func writePoolChildren(ctx context.Context, exec sqlExecutor, poolID string, members []SmtpPoolMember, routes []SmtpPoolRoute) error {
+func writePoolChildren(ctx context.Context, exec sqlExecutor, poolID string, members []SmtpPoolMember) error {
 	seen := map[string]bool{}
 	for _, m := range members {
 		if m.SMTPAccountID == "" || seen[m.SMTPAccountID] {
@@ -60,27 +59,7 @@ func writePoolChildren(ctx context.Context, exec sqlExecutor, poolID string, mem
 		} else if exists == 0 {
 			return ErrSmtpPoolMemberMissing
 		}
-		if err := execOp(ctx, exec, "insert pool member", `INSERT INTO smtp_pool_members (pool_id, smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec) VALUES (?, ?, ?, ?, ?, ?, ?)`, poolID, m.SMTPAccountID, m.Priority, defaultLimit(m.Weight, 1), m.DailyCap, m.HourlyCap, m.MinIntervalSec); err != nil {
-			return err
-		}
-	}
-	seenRoute := map[string]bool{}
-	for _, r := range routes {
-		if r.OrgUnitID == "" || r.SMTPAccountID == "" || seenRoute[r.OrgUnitID] {
-			continue
-		}
-		if !seen[r.SMTPAccountID] {
-			return ErrSmtpPoolRouteMissing
-		}
-		seenRoute[r.OrgUnitID] = true
-		var acct, unit int
-		if err := exec.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM smtp_accounts WHERE id = ?), (SELECT COUNT(*) FROM org_units WHERE id = ?)`, r.SMTPAccountID, r.OrgUnitID).Scan(&acct, &unit); err != nil {
-			return fmt.Errorf("check pool route: %w", err)
-		}
-		if acct == 0 || unit == 0 {
-			return ErrSmtpPoolRouteMissing
-		}
-		if err := execOp(ctx, exec, "insert pool route", `INSERT INTO smtp_pool_routes (pool_id, org_unit_id, smtp_account_id) VALUES (?, ?, ?)`, poolID, r.OrgUnitID, r.SMTPAccountID); err != nil {
+		if err := execOp(ctx, exec, "insert pool member", `INSERT INTO smtp_pool_members (pool_id, smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec) VALUES (?, ?, ?, ?, 0, 0, 0)`, poolID, m.SMTPAccountID, m.Priority, defaultLimit(m.Weight, 1)); err != nil {
 			return err
 		}
 	}
@@ -104,11 +83,11 @@ func (s *Store) ListSmtpPools(ctx context.Context) ([]SmtpPool, error) {
 func (s *Store) loadPoolChildrenBatch(ctx context.Context, pools []SmtpPool) error {
 	exec, byID, args := s.reader(ctx), make(map[string]*SmtpPool, len(pools)), make([]any, len(pools))
 	for i := range pools {
-		pools[i].Members, pools[i].Routes, byID[pools[i].ID], args[i] = []SmtpPoolMember{}, []SmtpPoolRoute{}, &pools[i], pools[i].ID
+		pools[i].Members, byID[pools[i].ID], args[i] = []SmtpPoolMember{}, &pools[i], pools[i].ID
 	}
 	ph := placeholders(len(args))
 	if err := forEachRow(ctx, exec,
-		`SELECT m.pool_id, m.smtp_account_id, m.priority, m.weight, m.daily_cap, m.hourly_cap, m.min_interval_sec, COALESCE(a.name, ''), COALESCE(a.from_address, '') FROM smtp_pool_members m LEFT JOIN smtp_accounts a ON a.id = m.smtp_account_id WHERE m.pool_id IN (`+ph+`) ORDER BY m.priority ASC, m.smtp_account_id ASC`,
+		`SELECT m.pool_id, m.smtp_account_id, m.priority, m.weight, COALESCE(a.daily_cap, 0), COALESCE(a.hourly_cap, 0), COALESCE(a.min_interval_sec, 0), COALESCE(a.name, ''), COALESCE(a.from_address, '') FROM smtp_pool_members m LEFT JOIN smtp_accounts a ON a.id = m.smtp_account_id WHERE m.pool_id IN (`+ph+`) ORDER BY m.priority ASC, m.smtp_account_id ASC`,
 		args, func(r rowScanner) error {
 			var poolID string
 			var m SmtpPoolMember
@@ -122,19 +101,7 @@ func (s *Store) loadPoolChildrenBatch(ctx context.Context, pools []SmtpPool) err
 		}); err != nil {
 		return fmt.Errorf("batch load pool members: %w", err)
 	}
-	return wrapErr("batch load pool routes", forEachRow(ctx, exec,
-		`SELECT r.pool_id, r.org_unit_id, r.smtp_account_id, COALESCE(u.name, ''), COALESCE(a.name, '') FROM smtp_pool_routes r LEFT JOIN org_units u ON u.id = r.org_unit_id LEFT JOIN smtp_accounts a ON a.id = r.smtp_account_id WHERE r.pool_id IN (`+ph+`) ORDER BY u.path ASC`,
-		args, func(r rowScanner) error {
-			var poolID string
-			var rt SmtpPoolRoute
-			if err := r.Scan(&poolID, &rt.OrgUnitID, &rt.SMTPAccountID, &rt.UnitName, &rt.AccountName); err != nil {
-				return err
-			}
-			if p := byID[poolID]; p != nil {
-				p.Routes = append(p.Routes, rt)
-			}
-			return nil
-		}))
+	return nil
 }
 func (s *Store) UpdateSmtpPool(ctx context.Context, p SmtpPool) (SmtpPool, error) {
 	if p.Name = strings.TrimSpace(p.Name); !domainsmtp.ValidPoolStrategy(p.Strategy) {
@@ -151,10 +118,7 @@ func (s *Store) UpdateSmtpPool(ctx context.Context, p SmtpPool) (SmtpPool, error
 		if err := execOp(ctx, exec, "clear pool members", `DELETE FROM smtp_pool_members WHERE pool_id = ?`, p.ID); err != nil {
 			return err
 		}
-		if err := execOp(ctx, exec, "clear pool routes", `DELETE FROM smtp_pool_routes WHERE pool_id = ?`, p.ID); err != nil {
-			return err
-		}
-		return writePoolChildren(ctx, exec, p.ID, p.Members, p.Routes)
+		return writePoolChildren(ctx, exec, p.ID, p.Members)
 	}); err != nil {
 		return SmtpPool{}, err
 	}

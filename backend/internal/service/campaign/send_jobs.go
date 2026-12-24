@@ -597,7 +597,7 @@ func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign
 	if spErr != nil {
 		return 0, 0, spErr
 	}
-	if sp == nil || len(sp.pool.Members) == 0 {
+	if sp == nil || (len(sp.pool.Members) == 0 && len(sp.routedOnly) == 0) {
 		return 0, 0, fmt.Errorf("%w: 暂无启用中的发件邮箱，批次已暂停", ErrNoHealthySender)
 	}
 	var (

@@ -13,7 +13,8 @@ import { cn } from '@/lib/cn';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { CustomHeadersEditor } from '@/modules/smtp/CustomHeadersEditor';
 import { rowsToHeadersMap, type CustomHeaderRow } from '@/modules/smtp/customHeaders';
-import { useTargetSourceState, type SenderKind } from './campaignHelpers';
+import { routesToApi, useTargetSourceState, type SenderKind, type SenderRouteRow } from './campaignHelpers';
+import { CampaignSenderRoutesEditor } from './CampaignSenderRoutesEditor';
 import { ResourceComboField, SenderPickerBox } from './campaignUi';
 import { TargetSourceSection } from './TargetSourceSection';
 import { useCampaignResources } from './useCampaignResources';
@@ -25,12 +26,13 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
   const navigate = useNavigate();
   const qc = useQueryClient();
   const fieldErrs = useFieldErrors<
-    'name' | 'notes' | 'smtp_account_id' | 'smtp_pool_id' | 'email_template_id' | 'build_recipe_id' | 'site_service_id' | 'custom_headers' | 'targets'
+    'name' | 'notes' | 'smtp_account_id' | 'smtp_pool_id' | 'email_template_id' | 'build_recipe_id' | 'site_service_id' | 'custom_headers' | 'sender_routes' | 'targets'
   >();
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [form, setForm] = useState(INIT_FORM);
   const [headerRows, setHeaderRows] = useState<CustomHeaderRow[]>([]);
+  const [routeRows, setRouteRows] = useState<SenderRouteRow[]>([]);
   const [didAutoPickDefaultSmtp, setDidAutoPickDefaultSmtp] = useState(false);
   const ts = useTargetSourceState(true);
   const patch = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm(prev => ({ ...prev, [k]: v }));
@@ -49,12 +51,13 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
   }, [open, didAutoPickDefaultSmtp, form.smtpAccountId, res.smtpAccounts]);
 
   const reset = () => {
-    setStep(0); setForm(INIT_FORM); setHeaderRows([]); setDidAutoPickDefaultSmtp(false); ts.reset(); fieldErrs.clearAll();
+    setStep(0); setForm(INIT_FORM); setHeaderRows([]); setRouteRows([]); setDidAutoPickDefaultSmtp(false); ts.reset(); fieldErrs.clearAll();
   };
 
   const createMutation = useMutation({
     mutationFn: async () => {
       const customHeaders = rowsToHeadersMap(headerRows);
+      const senderRoutes = routesToApi(routeRows);
       return createCampaign({
         name: form.name.trim(), notes: form.notes.trim(), org_unit_id: form.orgUnitId || undefined,
         smtp_account_id: form.senderKind === 'account' ? form.smtpAccountId : '',
@@ -67,6 +70,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
         roster_version_id: ts.source === 'roster' && ts.rosterVerId ? ts.rosterVerId : undefined,
         person_ids: ts.source === 'people' && ts.pickedPeople.length > 0 ? ts.pickedPeople.map(p => p.id) : undefined,
         custom_headers: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,
+        sender_routes: senderRoutes.length > 0 ? senderRoutes : undefined,
       });
     },
     onSuccess: created => {
@@ -80,7 +84,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
       else ts.setRowErrors([]);
       const m = fieldErrs.setFromError(err);
       if (m.name || m.notes) setStep(0);
-      else if (m.smtp_account_id || m.smtp_pool_id || m.email_template_id || m.build_recipe_id || m.site_service_id || m.custom_headers) setStep(1);
+      else if (m.smtp_account_id || m.smtp_pool_id || m.email_template_id || m.build_recipe_id || m.site_service_id || m.custom_headers || m.sender_routes) setStep(1);
       toast.error(getErrorMessage(err, t('common.opFailed')));
     },
   });
@@ -110,7 +114,8 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
   })();
   const hasNoTargets = targetSummary.count === 0;
   const customHeaderKeys = Object.keys(rowsToHeadersMap(headerRows)).filter(Boolean);
-  const isDirty = Boolean(form.name.trim() || form.notes.trim() || form.orgUnitId || form.templateId || form.recipeId || form.siteId || form.redactPasswords || headerRows.length > 0 || ts.isDirty);
+  const validRouteCount = routesToApi(routeRows).length;
+  const isDirty = Boolean(form.name.trim() || form.notes.trim() || form.orgUnitId || form.templateId || form.recipeId || form.siteId || form.redactPasswords || headerRows.length > 0 || routeRows.length > 0 || ts.isDirty);
 
   return (
     <Sheet
@@ -196,6 +201,14 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
             smtpOptions={res.smtpOptions} poolOptions={res.poolOptions} emptyLabel={t('campaign.wizard.configureLater')}
             accountError={fieldErrs.errors.smtp_account_id} poolError={fieldErrs.errors.smtp_pool_id}
           />
+          <CampaignSenderRoutesEditor
+            rows={routeRows}
+            onChange={next => { setRouteRows(next); fieldErrs.clearField('sender_routes'); }}
+            orgOptions={res.orgOptions}
+            smtpOptions={res.smtpOptions}
+            defaultOpen={false}
+            error={fieldErrs.errors.sender_routes}
+          />
           <ResourceComboField label={t('campaign.wizard.emailTemplate')} error={fieldErrs.errors.email_template_id} value={form.templateId} onChange={v => { patch('templateId', v); fieldErrs.clearField('email_template_id'); }} emptyLabel={t('campaign.wizard.configureLater')} searchPlaceholder={t('campaign.wizard.searchTemplate')} options={res.templateOptions} />
           <ResourceComboField label="载荷构建配方" error={fieldErrs.errors.build_recipe_id} value={form.recipeId} onChange={v => { patch('recipeId', v); fieldErrs.clearField('build_recipe_id'); }} emptyLabel="不附带可执行载荷" searchPlaceholder="搜索构建配方" options={res.recipeOptions} />
           <ResourceComboField label={t('campaign.wizard.landingSite')} error={fieldErrs.errors.site_service_id} value={form.siteId} onChange={v => { patch('siteId', v); fieldErrs.clearField('site_service_id'); }} emptyLabel={t('campaign.wizard.configureLater')} searchPlaceholder={t('campaign.wizard.searchSite')} options={res.siteOptions} />
@@ -254,6 +267,12 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
               <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-warning-border/70 bg-warning-soft/45 px-2.5 py-1.5 text-[11px] text-warning-ink">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span>{t('campaign.wizard.siteStoppedWarn', { name: selectedSite.name })}</span>
+              </div>
+            )}
+            {validRouteCount > 0 && (
+              <div className="mt-2.5 flex items-center justify-between border-t border-border/70 pt-2 text-[11px]">
+                <span className="text-ink-muted">{t('campaign.senderRoutes.reviewRow')}</span>
+                <Badge size="sm" tone="brand">{t('campaign.senderRoutes.countBadge', { count: validRouteCount })}</Badge>
               </div>
             )}
             {customHeaderKeys.length > 0 && (

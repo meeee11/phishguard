@@ -45,7 +45,6 @@ var poolErrRules = []crud.ErrRule{
 	{Target: store.ErrSmtpPoolNameExists, Make: apperr.NewConflictKey, Key: "smtp.pool_name_exists"},
 	{Target: store.ErrSmtpPoolInUse, Make: apperr.NewConflictKey, Key: "smtp.pool_in_use"},
 	{Target: store.ErrSmtpPoolMemberMissing, Make: apperr.NewValidationKey, Key: "smtp.pool_member_missing"},
-	{Target: store.ErrSmtpPoolRouteMissing, Make: apperr.NewValidationKey, Key: "smtp.pool_route_missing"},
 }
 
 func checkPool(err error, key string) { crud.MustMappedErr(err, key, poolErrRules) }
@@ -102,7 +101,6 @@ func smtpAuditSnap(a store.SMTPAccount) map[string]any {
 		"from_name": a.FromName, "from_address": a.FromAddress, "tls_mode": a.TLSMode,
 		"ehlo_name": a.EHLOName, "status": a.Status, "dkim_enabled": a.DKIMEnabled,
 		"dkim_domain": a.DKIMDomain, "dkim_selector": a.DKIMSelector,
-		"warmup_enabled": a.WarmupEnabled, "warmup_start_cap": a.WarmupStartCap, "warmup_daily_step": a.WarmupDailyStep,
 		"min_interval_sec": a.MinIntervalSec, "daily_cap": a.DailyCap, "hourly_cap": a.HourlyCap,
 	}
 }
@@ -123,16 +121,6 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.DKIMPrivateKey != nil {
 			h.mustEncryptInto(&existing.DKIMPrivateKeyEnc, strings.TrimSpace(*req.DKIMPrivateKey), shared.LabelSMTPDKIMKey, "encrypt dkim key failed")
-		}
-		if existing.WarmupEnabled {
-			if existing.WarmupStartCap < 1 || existing.WarmupStartCap > 1000000 {
-				response.WriteValidationErrors(w, r, map[string][]string{"warmup_start_cap": {i18n.T(r.Context(), "validator.out_of_range")}})
-				return
-			}
-			if existing.WarmupDailyStep < 0 || existing.WarmupDailyStep > 1000000 {
-				response.WriteValidationErrors(w, r, map[string][]string{"warmup_daily_step": {i18n.T(r.Context(), "validator.out_of_range")}})
-				return
-			}
 		}
 		if existing.DKIMEnabled {
 			fe := map[string][]string{}

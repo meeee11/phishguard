@@ -23,7 +23,14 @@ export function useCampaignResources(open: boolean, templateMode: 'all' | 'activ
   const orgOptions = useMemo<ComboboxOption[]>(() => toOrgOptions(orgQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) })), [orgQuery.data?.units, t]);
   const templateOptions = useMemo<ComboboxOption[]>(() => (templatesQuery.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject || undefined })), [templatesQuery.data]);
   const siteOptions = useMemo<ComboboxOption[]>(() => (sitesQuery.data ?? []).map(s => ({ value: s.id, label: s.name, badge: t(s.status === 'running' ? 'sites.running' : 'sites.stopped'), description: s.public_url || `${s.bind_addr}:${s.port}` })), [sitesQuery.data, t]);
-  const smtpOptions = useMemo<ComboboxOption[]>(() => (smtpQuery.data ?? []).map(a => ({ value: a.id, label: a.name, description: a.from_address, badge: t(a.mode === 'direct_mx' ? 'smtp.mode.directMx' : 'smtp.mode.relay') })), [smtpQuery.data, t]);
+  const smtpOptions = useMemo<ComboboxOption[]>(() => (smtpQuery.data ?? []).map(a => {
+    const caps: string[] = [];
+    if (a.daily_cap > 0) caps.push(t('smtp.dailyCapSuffix', { cap: a.daily_cap }));
+    if (a.hourly_cap > 0) caps.push(t('smtp.hourlyCapSuffix', { cap: a.hourly_cap }));
+    if (a.min_interval_sec > 0) caps.push(t('smtp.intervalSuffix', { sec: a.min_interval_sec }));
+    const desc = caps.length > 0 ? `${a.from_address} · ${caps.join(' · ')}` : a.from_address;
+    return { value: a.id, label: a.name, description: desc, badge: t(a.mode === 'direct_mx' ? 'smtp.mode.directMx' : 'smtp.mode.relay') };
+  }), [smtpQuery.data, t]);
   const poolOptions = useMemo<ComboboxOption[]>(() => (poolsQuery.data ?? []).map(p => ({ value: p.id, label: p.name, description: t('campaign.wizard.poolDesc', { strategy: POOL_STRATEGY_KEY[p.strategy] ? t(POOL_STRATEGY_KEY[p.strategy]!) : p.strategy, count: p.members?.length ?? 0 }) })), [poolsQuery.data, t]);
   const recipeOptions = useMemo<ComboboxOption[]>(() => (recipesQuery.data ?? []).map(r => ({ value: r.id, label: r.name, description: `${r.arch} · ${r.output_name || 'agent.exe'}` })), [recipesQuery.data]);
 

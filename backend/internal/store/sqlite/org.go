@@ -315,6 +315,9 @@ func (s *Store) DeleteUnit(ctx context.Context, id string, purgeHistory bool) er
 				return fmt.Errorf("detach campaigns from unit: %w", err)
 			}
 		}
+		if _, err := exec.ExecContext(ctx, `DELETE FROM campaign_sender_routes WHERE org_unit_id = ?`, id); err != nil {
+			return fmt.Errorf("delete org unit campaign sender routes: %w", err)
+		}
 		if _, err := exec.ExecContext(ctx, `DELETE FROM smtp_pool_routes WHERE org_unit_id = ?`, id); err != nil {
 			return fmt.Errorf("delete org unit smtp pool routes: %w", err)
 		}

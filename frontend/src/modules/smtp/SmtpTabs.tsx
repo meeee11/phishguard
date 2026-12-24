@@ -83,8 +83,7 @@ export function SmtpAccountsTab(p: {
                 {a.status === 'disabled' && <Badge size="sm" tone="warning">{t('smtp.status.disabled')}</Badge>}
                 {a.is_default && <Badge size="sm" tone="brand">{t('smtp.col.defaultBadge')}</Badge>}
                 {a.dkim_enabled && <Badge size="sm" tone="success">{t('smtp.col.dkimBadge')}</Badge>}
-                {a.warmup_enabled && a.effective_daily_cap > 0 && <Badge size="sm" tone="warning">{t('smtp.warmup.badge', { cap: a.effective_daily_cap })}</Badge>}
-                {!a.warmup_enabled && a.daily_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeDaily', { cap: a.daily_cap })}</Badge>}
+                {a.daily_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeDaily', { cap: a.daily_cap })}</Badge>}
                 {a.hourly_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeHourly', { cap: a.hourly_cap })}</Badge>}
                 {a.min_interval_sec > 0 && <Badge size="sm" tone="neutral">{t('smtp.rateLimit.badgeInterval', { sec: a.min_interval_sec })}</Badge>}
                 {headerCount > 0 && <Badge size="sm" tone="neutral">{t('smtp.col.headersBadge', { count: headerCount })}</Badge>}
@@ -249,12 +248,6 @@ export function SmtpPoolsTab(p: {
             if (m.min_interval_sec > 0) parts.push(t('smtp.intervalSuffix', { sec: m.min_interval_sec }));
             return { key: m.smtp_account_id, label: `${m.account_name || m.smtp_account_id}${parts.length > 0 ? ` (${parts.join(' · ')})` : ''}` };
           })} />
-        ),
-      },
-      {
-        accessorKey: 'routes', header: t('smtp.poolModal.routesHeader'), enableSorting: false,
-        cell: ({ row: { original: x } }) => (
-          <OverflowBadges max={2} items={(x.routes ?? []).map(r => ({ key: `${r.org_unit_id}-${r.smtp_account_id}`, label: `${r.unit_name || r.org_unit_id} → ${r.account_name || r.smtp_account_id}` }))} />
         ),
       },
       {

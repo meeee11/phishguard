@@ -135,6 +135,9 @@ func (s *Store) ListCampaigns(ctx context.Context, search string, status string,
 	if err := s.attachCampaignBeaconCounts(ctx, list); err != nil {
 		return nil, 0, err
 	}
+	if err := s.attachCampaignSenderRoutes(ctx, list); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -240,11 +243,83 @@ func (s *Store) attachCampaignBeaconCounts(ctx context.Context, list []Campaign)
 	}))
 }
 
+func (s *Store) attachCampaignSenderRoutes(ctx context.Context, list []Campaign) error {
+	if len(list) == 0 {
+		return nil
+	}
+	idxByID, ids := campaignIndex(list)
+	return wrapErr("campaign sender routes", forEachChunked(ctx, s.reader(ctx), ids, func(ph string) string {
+		return `SELECT r.campaign_id, r.org_unit_id, COALESCE(u.name, ''), r.smtp_account_id, COALESCE(a.name, '')
+			FROM campaign_sender_routes r
+			LEFT JOIN org_units u ON u.id = r.org_unit_id
+			LEFT JOIN smtp_accounts a ON a.id = r.smtp_account_id
+			WHERE r.campaign_id IN (` + ph + `)
+			ORDER BY u.path ASC, r.org_unit_id ASC`
+	}, nil, func(r rowScanner) error {
+		var cid string
+		var rt domaincampaign.SenderRoute
+		if err := r.Scan(&cid, &rt.OrgUnitID, &rt.OrgUnitName, &rt.SMTPAccountID, &rt.SMTPAccountName); err != nil {
+			return err
+		}
+		if idx, ok := idxByID[cid]; ok {
+			list[idx].SenderRoutes = append(list[idx].SenderRoutes, rt)
+		}
+		return nil
+	}))
+}
+
+func (s *Store) ListCampaignSenderRoutes(ctx context.Context, campaignID string) ([]domaincampaign.SenderRoute, error) {
+	list, err := queryAll(ctx, s.reader(ctx),
+		`SELECT r.org_unit_id, COALESCE(u.name, ''), r.smtp_account_id, COALESCE(a.name, '')
+		FROM campaign_sender_routes r
+		LEFT JOIN org_units u ON u.id = r.org_unit_id
+		LEFT JOIN smtp_accounts a ON a.id = r.smtp_account_id
+		WHERE r.campaign_id = ?
+		ORDER BY u.path ASC, r.org_unit_id ASC`,
+		[]any{campaignID}, func(r rowScanner) (domaincampaign.SenderRoute, error) {
+			var rt domaincampaign.SenderRoute
+			return rt, r.Scan(&rt.OrgUnitID, &rt.OrgUnitName, &rt.SMTPAccountID, &rt.SMTPAccountName)
+		})
+	return list, wrapErr("list campaign sender routes", err)
+}
+
+func writeCampaignSenderRoutes(ctx context.Context, exec sqlExecutor, campaignID string, routes []domaincampaign.SenderRoute) error {
+	seen := make(map[string]bool, len(routes))
+	for _, r := range routes {
+		uid, aid := strings.TrimSpace(r.OrgUnitID), strings.TrimSpace(r.SMTPAccountID)
+		if uid == "" || aid == "" || seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		var acct, unit int
+		if err := exec.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM smtp_accounts WHERE id = ?), (SELECT COUNT(*) FROM org_units WHERE id = ?)`, aid, uid).Scan(&acct, &unit); err != nil {
+			return fmt.Errorf("check campaign sender route: %w", err)
+		}
+		if acct == 0 || unit == 0 {
+			return ErrCampaignSenderRouteMissing
+		}
+		if err := execOp(ctx, exec, "insert campaign sender route",
+			`INSERT INTO campaign_sender_routes (campaign_id, org_unit_id, smtp_account_id) VALUES (?, ?, ?)`,
+			campaignID, uid, aid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) GetCampaign(ctx context.Context, id string) (Campaign, error) {
 	c, err := getOneCached(ctx, s,
 		campaignSelectSQL(`(SELECT COUNT(*) FROM campaign_targets ct WHERE ct.campaign_id = c.id AND ct.status = 'active')`, `c.archive_summary`, ``)+` WHERE c.id = ?`,
 		[]any{id}, scanCampaign)
-	return c, wrapErr("get campaign", err)
+	if err != nil {
+		return Campaign{}, wrapErr("get campaign", err)
+	}
+	routes, rerr := s.ListCampaignSenderRoutes(ctx, id)
+	if rerr != nil {
+		return Campaign{}, rerr
+	}
+	c.SenderRoutes = routes
+	return c, nil
 }
 
 func (s *Store) GetCampaignStatus(ctx context.Context, id string) (string, error) {
@@ -260,15 +335,34 @@ func (s *Store) CreateCampaign(ctx context.Context, c Campaign) (Campaign, error
 	now := doctime.Now()
 	c.ID, c.CreatedAt, c.UpdatedAt, c.Status = id, now, now, defaultStr(c.Status, string(domaincampaign.StatusDraft))
 	c.DrillType = domaincampaign.DeriveDrillType(c.BuildRecipeID, c.SiteServiceID)
-	exec := s.executor(ctx)
-	if strings.TrimSpace(c.Code) == "" {
-		code, cerr := nextCampaignCode(ctx, exec, now)
-		if cerr != nil {
-			return Campaign{}, wrapErr("generate campaign code", cerr)
+	err = s.RunInTx(ctx, func(txCtx context.Context) error {
+		exec := s.executor(txCtx)
+		if strings.TrimSpace(c.Code) == "" {
+			code, cerr := nextCampaignCode(txCtx, exec, now)
+			if cerr != nil {
+				return wrapErr("generate campaign code", cerr)
+			}
+			c.Code = code
 		}
-		c.Code = code
+		if err := insertCampaignRow(txCtx, exec, c); err != nil {
+			return wrapErr("create campaign", err)
+		}
+		if len(c.SenderRoutes) > 0 {
+			if err := writeCampaignSenderRoutes(txCtx, exec, c.ID, c.SenderRoutes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Campaign{}, err
 	}
-	return c, wrapErr("create campaign", insertCampaignRow(ctx, exec, c))
+	if len(c.SenderRoutes) > 0 {
+		if routes, rerr := s.ListCampaignSenderRoutes(ctx, c.ID); rerr == nil {
+			c.SenderRoutes = routes
+		}
+	}
+	return c, nil
 }
 
 func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error) {
@@ -277,24 +371,41 @@ func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error
 	if statusVal != "" && !domaincampaign.CampaignStatus(statusVal).Valid() {
 		return Campaign{}, fmt.Errorf("invalid campaign status %q", statusVal)
 	}
-	err := execMustAffect(ctx, s.executor(ctx), `UPDATE campaigns SET name=?, org_name=?, org_unit_id=?,
-		status=CASE WHEN status IN ('draft','scheduled') AND ? != '' THEN ? ELSE status END,
-		smtp_account_id=?, smtp_pool_id=?, email_template_id=?, build_recipe_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
-		send_batch_size=?, send_interval_seconds=?, send_per_email_interval_seconds=?, send_per_email_interval_max_seconds=?,
-		batch_schedule=?,
-		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at IS NULL`,
-		c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.BuildRecipeID, c.SiteServiceID,
-		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
-		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion, c.ScheduleVersion,
-		encodeCustomHeadersJSON(c.CustomHeaders), c.UpdatedAt, c.ID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			var archivedAt doctime.Instant
-			if qerr := s.reader(ctx).QueryRowContext(ctx, `SELECT archived_at FROM campaigns WHERE id = ?`, c.ID).Scan(&archivedAt); qerr == nil && archivedAt.Valid() {
-				return Campaign{}, store.ErrCampaignAlreadyArchived
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
+		exec := s.executor(txCtx)
+		if err := execMustAffect(txCtx, exec, `UPDATE campaigns SET name=?, org_name=?, org_unit_id=?,
+			status=CASE WHEN status IN ('draft','scheduled') AND ? != '' THEN ? ELSE status END,
+			smtp_account_id=?, smtp_pool_id=?, email_template_id=?, build_recipe_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
+			send_batch_size=?, send_interval_seconds=?, send_per_email_interval_seconds=?, send_per_email_interval_max_seconds=?,
+			batch_schedule=?,
+			schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at IS NULL`,
+			c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.BuildRecipeID, c.SiteServiceID,
+			c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
+			c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion, c.ScheduleVersion,
+			encodeCustomHeadersJSON(c.CustomHeaders), c.UpdatedAt, c.ID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				var archivedAt doctime.Instant
+				if qerr := s.reader(txCtx).QueryRowContext(txCtx, `SELECT archived_at FROM campaigns WHERE id = ?`, c.ID).Scan(&archivedAt); qerr == nil && archivedAt.Valid() {
+					return store.ErrCampaignAlreadyArchived
+				}
+			}
+			return wrapErr("update campaign", err)
+		}
+		if c.SenderRoutes != nil {
+			if err := execOp(txCtx, exec, "clear campaign sender routes", `DELETE FROM campaign_sender_routes WHERE campaign_id = ?`, c.ID); err != nil {
+				return err
+			}
+			if err := writeCampaignSenderRoutes(txCtx, exec, c.ID, c.SenderRoutes); err != nil {
+				return err
 			}
 		}
-		return Campaign{}, wrapErr("update campaign", err)
+		return nil
+	})
+	if err != nil {
+		return Campaign{}, err
+	}
+	if routes, rerr := s.ListCampaignSenderRoutes(ctx, c.ID); rerr == nil {
+		c.SenderRoutes = routes
 	}
 	return c, nil
 }
@@ -361,6 +472,11 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 		clone.DrillType = domaincampaign.DeriveDrillType(clone.BuildRecipeID, clone.SiteServiceID)
 		if err := insertCampaignRow(ctx, exec, clone); err != nil {
 			return wrapErr("clone campaign: insert", err)
+		}
+		if len(src.SenderRoutes) > 0 {
+			if err := writeCampaignSenderRoutes(ctx, exec, newID, src.SenderRoutes); err != nil {
+				return wrapErr("clone campaign: insert routes", err)
+			}
 		}
 		for start := 0; start < len(targets); start += insertTargetsChunkSize {
 			chunk := targets[start:min(start+insertTargetsChunkSize, len(targets))]

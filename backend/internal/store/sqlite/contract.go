@@ -37,8 +37,8 @@ var (
 	ErrMembershipOverlap         = store.ErrMembershipOverlap
 	ErrMembershipWindowInvalid   = store.ErrMembershipWindowInvalid
 	ErrMembershipEnded           = store.ErrMembershipEnded
-	ErrSmtpPoolMemberMissing     = store.ErrSmtpPoolMemberMissing
-	ErrSmtpPoolRouteMissing      = store.ErrSmtpPoolRouteMissing
+	ErrSmtpPoolMemberMissing      = store.ErrSmtpPoolMemberMissing
+	ErrCampaignSenderRouteMissing = store.ErrCampaignSenderRouteMissing
 	ErrMultiplePrimaryAddresses  = store.ErrMultiplePrimaryAddresses
 	ErrRosterDiffCrossRoster     = store.ErrRosterDiffCrossRoster
 	ErrRosterDiffOrder           = store.ErrRosterDiffOrder

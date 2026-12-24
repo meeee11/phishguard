@@ -11,7 +11,8 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { CustomHeadersEditor } from '@/modules/smtp/CustomHeadersEditor';
 import { headersMapToRows, rowsToHeadersMap, type CustomHeaderRow } from '@/modules/smtp/customHeaders';
-import type { SenderKind } from './campaignHelpers';
+import { routesFromApi, routesSig, routesToApi, type SenderKind, type SenderRouteRow } from './campaignHelpers';
+import { CampaignSenderRoutesEditor } from './CampaignSenderRoutesEditor';
 import { ResourceComboField, SenderPickerBox } from './campaignUi';
 import { useCampaignResources } from './useCampaignResources';
 
@@ -20,11 +21,12 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
   const qc = useQueryClient();
   const hydratedIdRef = useRef<string | null>(null);
   const fieldErrs = useFieldErrors<
-    'name' | 'notes' | 'email_template_id' | 'build_recipe_id' | 'site_service_id' | 'smtp_account_id' | 'smtp_pool_id' | 'org_unit_id' | 'custom_headers'
+    'name' | 'notes' | 'email_template_id' | 'build_recipe_id' | 'site_service_id' | 'smtp_account_id' | 'smtp_pool_id' | 'org_unit_id' | 'custom_headers' | 'sender_routes'
   >();
 
   const [form, setForm] = useState({ name: '', notes: '', templateId: '', recipeId: '', siteId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', orgUnitId: '', redactPasswords: false });
   const [headerRows, setHeaderRows] = useState<CustomHeaderRow[]>([]);
+  const [routeRows, setRouteRows] = useState<SenderRouteRow[]>([]);
   const patch = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm(prev => ({ ...prev, [k]: v }));
 
   useEffect(() => {
@@ -38,6 +40,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
       redactPasswords: campaign.redact_passwords === 1,
     });
     setHeaderRows(headersMapToRows(campaign.custom_headers));
+    setRouteRows(routesFromApi(campaign.sender_routes));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, campaign?.id]);
 
@@ -51,12 +54,13 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
         smtp_account_id: form.senderKind === 'account' ? form.smtpAccountId : '',
         smtp_pool_id: form.senderKind === 'pool' ? form.smtpPoolId : '',
         org_unit_id: form.orgUnitId, redact_passwords: form.redactPasswords ? 1 : 0, custom_headers: rowsToHeadersMap(headerRows),
+        sender_routes: routesToApi(routeRows),
       }),
     onSuccess: () => {
       fieldErrs.clearAll();
       toast.success(t('campaign.edit.updatedToast'));
       onOpenChange(false);
-      for (const queryKey of [queryKeys.campaigns.detail(campaign?.id), queryKeys.campaigns.listAll, queryKeys.campaigns.warRoomList, queryKeys.campaigns.dropFilter, queryKeys.dashboard.summary]) {
+      for (const queryKey of [queryKeys.campaigns.detail(campaign?.id), queryKeys.campaigns.precheck(campaign?.id ?? ''), queryKeys.campaigns.listAll, queryKeys.campaigns.warRoomList, queryKeys.campaigns.dropFilter, queryKeys.dashboard.summary]) {
         void qc.invalidateQueries({ queryKey });
       }
     },
@@ -72,7 +76,8 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
       (form.senderKind === 'pool' ? form.smtpPoolId : '') !== (campaign.smtp_pool_id ?? '') ||
       form.orgUnitId !== (campaign.org_unit_id ?? '') ||
       form.redactPasswords !== (campaign.redact_passwords === 1) ||
-      JSON.stringify(rowsToHeadersMap(headerRows)) !== JSON.stringify(campaign.custom_headers ?? {})
+      JSON.stringify(rowsToHeadersMap(headerRows)) !== JSON.stringify(campaign.custom_headers ?? {}) ||
+      routesSig(routeRows) !== routesSig(campaign.sender_routes ?? [])
     ),
   );
   useSaveShortcut(Boolean(open && isDirty && form.name.trim() && campaign && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
@@ -113,6 +118,13 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
           smtpPoolId={form.smtpPoolId} onSmtpPoolChange={v => { patch('smtpPoolId', v); fieldErrs.clearField('smtp_pool_id'); }}
           smtpOptions={res.smtpOptions} poolOptions={res.poolOptions} emptyLabel={t('common.none')}
           accountError={fieldErrs.errors.smtp_account_id} poolError={fieldErrs.errors.smtp_pool_id}
+        />
+        <CampaignSenderRoutesEditor
+          rows={routeRows}
+          onChange={next => { setRouteRows(next); fieldErrs.clearField('sender_routes'); }}
+          orgOptions={res.orgOptions}
+          smtpOptions={res.smtpOptions}
+          error={fieldErrs.errors.sender_routes}
         />
         <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-muted/35 p-3.5">
           <div className="space-y-1">

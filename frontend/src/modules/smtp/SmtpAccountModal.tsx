@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Flame, Gauge, KeyRound, Send, ShieldCheck, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { Gauge, KeyRound, Send, ShieldCheck, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import type { SMTPAccountResponse } from '@/api/generated';
@@ -372,18 +372,6 @@ export function SmtpAccountModal({
             </Field>
           </div>
         </div>
-
-        <ToggleSectionCard
-          icon={<Flame className="h-3.5 w-3.5 shrink-0 text-warning" />} title={t('smtp.warmup.title')} desc={t('smtp.warmup.desc')}
-          badges={editingAccount?.warmup_enabled && editingAccount.effective_daily_cap > 0 && <Badge size="sm" tone="info">{t('smtp.warmup.effectiveCap', { cap: editingAccount.effective_daily_cap })}</Badge>}
-          checked={form.warmupEnabled} onCheckedChange={warmupEnabled => patch({ warmupEnabled })} switchLabel={t('smtp.warmup.enabled')} expanded={form.warmupEnabled}
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('smtp.warmup.startCap')}><NumberInput min={1} fallback={1} value={form.warmupStartCap} onValueChange={warmupStartCap => patch({ warmupStartCap })} className="font-mono" /></Field>
-            <Field label={t('smtp.warmup.dailyStep')}><NumberInput min={0} fallback={0} value={form.warmupDailyStep} onValueChange={warmupDailyStep => patch({ warmupDailyStep })} className="font-mono" /></Field>
-          </div>
-          {editingAccount?.warmup_enabled && <Switch checked={form.resetWarmup} onCheckedChange={resetWarmup => patch({ resetWarmup })} label={<span className="text-xs text-ink-secondary">{t('smtp.warmup.reset')}</span>} />}
-        </ToggleSectionCard>
 
         <CustomHeadersEditor rows={form.headerRows} onChange={headerRows => patch({ headerRows }, 'custom_headers')} description={t('smtp.headers.desc')} error={acctErrs.errors.custom_headers} />
 

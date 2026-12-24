@@ -47,6 +47,39 @@ var incrementalMigrations = []schemaMigration{
 CREATE INDEX IF NOT EXISTS idx_campaigns_code ON campaigns(code);`,
 		ApplyTx: applyMigrationV2CampaignCode,
 	},
+	{
+		Version: 3,
+		Name:    "campaign_sender_routes",
+		SQL: `CREATE TABLE IF NOT EXISTS campaign_sender_routes (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  org_unit_id TEXT NOT NULL,
+  smtp_account_id TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, org_unit_id)
+);
+CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_account ON campaign_sender_routes(smtp_account_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_routes(org_unit_id);`,
+		ApplyTx: applyMigrationV3CampaignSenderRoutes,
+	},
+}
+
+func applyMigrationV3CampaignSenderRoutes(ctx context.Context, tx *sql.Tx) error {
+	if err := execSQLStatements(ctx, tx, `CREATE TABLE IF NOT EXISTS campaign_sender_routes (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  org_unit_id TEXT NOT NULL,
+  smtp_account_id TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, org_unit_id)
+);
+CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_account ON campaign_sender_routes(smtp_account_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_routes(org_unit_id);`); err != nil {
+		return err
+	}
+	// Migrate any legacy smtp_pool_routes onto campaigns currently referencing those pools.
+	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO campaign_sender_routes (campaign_id, org_unit_id, smtp_account_id)
+		SELECT c.id, r.org_unit_id, r.smtp_account_id
+		FROM campaigns c
+		JOIN smtp_pool_routes r ON r.pool_id = c.smtp_pool_id
+		WHERE c.smtp_pool_id != ''`)
+	return err
 }
 
 func applyMigrationV2CampaignCode(ctx context.Context, tx *sql.Tx) error {
