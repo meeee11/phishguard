@@ -90,8 +90,13 @@ describe('CampaignDetailPage', () => {
     expect(screen.getByText('Corp SSO Flow')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '数据概览' })).toHaveAttribute('data-state', 'active');
     expect(screen.getByRole('tab', { name: '投递控制' })).toBeInTheDocument();
+
+    // Switch unified analysis tab to multi-page flow and inspect SSO Login
+    await user.click(await screen.findByRole('tab', { name: '多页流程转化与分支路径' }, { timeout: 5000 }));
     expect(await screen.findByText('SSO Login', undefined, { timeout: 5000 })).toBeInTheDocument();
 
+    // Switch unified analysis tab to link hotspots and drill into activity records
+    await user.click(screen.getByRole('tab', { name: '页内链接与下载热点榜' }));
     const hotspotBtn = await screen.findByRole('button', { name: /Security Handbook PDF/ });
     await user.click(hotspotBtn);
     await waitFor(() => {
