@@ -126,22 +126,23 @@ describe('Dashboard privacy and navigation', () => {
 });
 
 describe('Template list and preview privacy', () => {
-  it('keeps subjects out of the list markup, including hover titles, and resets on remount', async () => {
+  it('shows subjects by default, hides them from list markup and titles when toggled on, and resets on remount', async () => {
     fixtures.list.mockResolvedValue({ ...empty, data: [row], total: 1 });
     const { container, unmount } = renderWithProviders(<TemplatesPage />);
     await screen.findByText(row.name);
     const toggle = button('隐藏列表主题');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(await screen.findByTitle(row.subject)).toHaveTextContent(row.subject);
+    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    expect(container.innerHTML).not.toContain(row.subject);
+    await waitFor(() => expect(container.innerHTML).not.toContain(row.subject));
+    expect(screen.getByText('主题已隐藏')).toBeVisible();
     fireEvent.click(toggle);
     expect(await screen.findByTitle(row.subject)).toHaveTextContent(row.subject);
     fireEvent.click(toggle);
-    await waitFor(() => expect(container.innerHTML).not.toContain(row.subject));
-    fireEvent.click(toggle);
     unmount();
     renderWithProviders(<TemplatesPage />);
-    expect(await screen.findByText('主题已隐藏')).toBeVisible();
-    expect(document.body.innerHTML).not.toContain(row.subject);
+    expect(await screen.findByTitle(row.subject)).toBeVisible();
   });
 
   it('does not expose exception text or show an empty state when a list fails', async () => {
@@ -155,10 +156,11 @@ describe('Template list and preview privacy', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('keeps a stale list masked and announces a failed refresh', async () => {
+  it('keeps a stale list masked when privacy toggle is active and announces a failed refresh', async () => {
     fixtures.list.mockResolvedValueOnce({ ...empty, data: [row], total: 1 });
     const { queryClient } = renderWithProviders(<TemplatesPage />);
     expect(await screen.findByRole('table', { name: '邮件模板' })).toBeVisible();
+    fireEvent.click(button('隐藏列表主题'));
     fixtures.list.mockRejectedValueOnce(new Error('private@example.invalid'));
     await queryClient.invalidateQueries({ queryKey: queryKeys.templates.all });
     expect(await screen.findByText('邮件模板刷新失败')).toBeVisible();
@@ -171,7 +173,7 @@ describe('Template list and preview privacy', () => {
     expect(await screen.findByRole('dialog', { name: 'Placeholder' })).toBeVisible();
     expect(router.state.location.search).toBe('?status=draft&page=2&q=book');
     expect(await screen.findByText('未找到匹配结果')).toBeInTheDocument();
-    expect(button('隐藏列表主题')).toHaveAttribute('aria-pressed', 'true');
+    expect(button('隐藏列表主题')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('describes the isolated frame and places its resource policy before all content', () => {
@@ -188,10 +190,12 @@ describe('Template list and preview privacy', () => {
     expect(doc.endsWith(html)).toBe(true);
   });
 
-  it('returns focus to the opener and restores list privacy after Escape', async () => {
+  it('returns focus to the opener and preserves active list privacy after Escape', async () => {
     const user = userEvent.setup();
     fixtures.list.mockResolvedValueOnce({ ...empty, data: [row], total: 1 });
     renderWithProviders(<TemplatesPage />);
+    await screen.findByText(row.name);
+    await user.click(button('隐藏列表主题'));
     const opener = await screen.findByRole('button', { name: '预览' });
     await user.click(opener);
     const dialog = await screen.findByRole('dialog', { name: row.name });

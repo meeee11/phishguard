@@ -24,9 +24,10 @@ const tplA = {
   subject: 'Secret Subject A',
   status: 'active',
   type: 'credential',
-  html_body: '<div><h1>请更新密码</h1><p>内容 A</p></div>',
+  html_body: '<div><h1>请更新密码</h1><a href="{{.ClickURL}}">验证</a></div>',
   text_body: '',
   attachment_ids: [],
+  usage_count: 2,
   updated_at: 1700000000000,
 };
 const tplB = {
@@ -38,6 +39,7 @@ const tplB = {
   html_body: '<div><h1>考勤确认</h1><p>内容 B</p></div>',
   text_body: '',
   attachment_ids: ['att-1'],
+  usage_count: 0,
   updated_at: 1700001000000,
 };
 
@@ -48,13 +50,15 @@ describe('TemplatesPage split live preview & gallery view', () => {
     mockApi.listEmailTemplates.mockResolvedValue({ data: [tplA, tplB], total: 2, page: 1, page_size: 20 });
   });
 
-  it('renders sticky side live preview on load, updates on row click, and toggles gallery view safely', async () => {
+  it('renders sticky side live preview on load with visible subjects, supports masking, and toggles gallery view safely', async () => {
     renderWithProviders(<TemplatesPage />);
 
-    // Default split view shows table + live side preview for first template without leaking hidden subjects
+    // Default split view shows visible subjects, feature badges, and live side preview
     const aside = await screen.findByLabelText('实时预览');
     expect(aside).toHaveTextContent('预览 · 密码过期提醒');
-    expect(aside).not.toHaveTextContent('Secret Subject A');
+    expect(aside).toHaveTextContent('Secret Subject A');
+    expect(screen.getByText('追踪链接')).toBeInTheDocument();
+    expect(screen.getByText('附件 1')).toBeInTheDocument();
     const sideFrame = within(aside).getByTitle('邮件内容预览');
     expect(sideFrame).toHaveAttribute('sandbox', '');
     expect(sideFrame.getAttribute('srcdoc')).toContain('请更新密码');
@@ -64,15 +68,17 @@ describe('TemplatesPage split live preview & gallery view', () => {
     expect(aside).toHaveTextContent('预览 · 考勤核对通知');
     expect(within(aside).getByTitle('邮件内容预览').getAttribute('srcdoc')).toContain('考勤确认');
 
-    // Collapsing and expanding the right preview pane persists state cleanly
+    // Collapsing preview exposes Usage column, and expanding restores split preview
     fireEvent.click(within(aside).getByRole('button', { name: '收起预览' }));
     expect(screen.queryByLabelText('实时预览')).toBeNull();
+    expect(screen.getByText('2 场演练')).toBeInTheDocument();
     expect(window.localStorage.getItem('pg:templates:preview-open')).toBe('0');
     fireEvent.click(screen.getByRole('button', { name: '显示预览' }));
     expect(screen.getByLabelText('实时预览')).toBeInTheDocument();
     expect(window.localStorage.getItem('pg:templates:preview-open')).toBe('1');
 
-    // Switching to Gallery renders sandboxed preview cards and respects hidden subjects
+    // Enabling privacy toggle hides subjects in both split view and gallery view
+    fireEvent.click(screen.getByRole('button', { name: '隐藏列表主题' }));
     fireEvent.click(screen.getByRole('radio', { name: '画廊视图' }));
     expect(screen.queryByRole('table')).toBeNull();
     const cardFrameA = await screen.findByTitle('密码过期提醒 · 邮件内容预览');

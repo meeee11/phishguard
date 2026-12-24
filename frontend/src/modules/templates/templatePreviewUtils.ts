@@ -19,6 +19,38 @@ const FALLBACK_QR_DATA_URL = `data:image/svg+xml;charset=utf-8,${encodeURICompon
 
 export type TemplateStatus = 'active' | 'draft' | 'archived';
 
+const TRACKING_LINK_RE = /\{\{\s*\.(ClickURL|ClickToken|URL|TrackingBaseURL)\b/;
+const QR_VAR_RE = /\{\{\s*\.QRCode/;
+
+export interface TemplateFeatures {
+  hasQr: boolean;
+  hasLink: boolean;
+  labelCount: number;
+  attachCount: number;
+  hasPlainText: boolean;
+}
+
+export function extractTemplateFeatures(tpl: {
+  html_body?: string;
+  text_body?: string;
+  link_labels?: string;
+  attachment_ids?: string[];
+}): TemplateFeatures {
+  const html = tpl.html_body ?? '';
+  const text = tpl.text_body ?? '';
+  const labels = (tpl.link_labels ?? '')
+    .split(/[,，\s]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  return {
+    hasQr: QR_VAR_RE.test(html),
+    hasLink: TRACKING_LINK_RE.test(html) || TRACKING_LINK_RE.test(text),
+    labelCount: labels.length,
+    attachCount: (tpl.attachment_ids ?? []).length,
+    hasPlainText: Boolean(text.trim()),
+  };
+}
+
 export const normalizeTemplateStatus = (raw?: string): TemplateStatus =>
   raw === 'draft' || raw === 'archived' || raw === 'active' ? raw : 'active';
 

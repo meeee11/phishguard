@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import {
   BookOpen, Columns2, Copy, Download, Eye, EyeOff, FileJson, FileText, LayoutGrid,
-  Mail, Maximize2, Monitor, Moon, PackagePlus, PanelRightClose, PanelRightOpen, Paperclip, Pencil, Plus, Smartphone, Sun, Trash2, Upload,
+  Link2, Mail, Maximize2, Monitor, Moon, MoreHorizontal, PackagePlus, PanelRightClose,
+  PanelRightOpen, Paperclip, Pencil, Plus, QrCode, Smartphone, Sun, Tag, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -30,7 +31,7 @@ import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib
 import type { EmailBlueprint } from './TemplateBlueprintsModal';
 import { TemplateGalleryGrid } from './TemplateGalleryGrid';
 import { TemplatePreviewFrame } from './TemplatePreviewFrame';
-import { renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl } from './templatePreviewUtils';
+import { extractTemplateFeatures, renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl } from './templatePreviewUtils';
 
 const TemplateBlueprintsModal = lazy(() => import('./TemplateBlueprintsModal').then(m => ({ default: m.TemplateBlueprintsModal })));
 const TemplateEditorSheet = lazy(() => import('./TemplateEditorSheet').then(m => ({ default: m.TemplateEditorSheet })));
@@ -50,7 +51,7 @@ export function TemplatesPage() {
   const [page, setPage] = useUrlPageParam();
   const [pageSize, setPageSize] = usePageSize('templates', 20);
   const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
-  const [hideSubjects, setHideSubjects] = useState(true);
+  const [hideSubjects, setHideSubjects] = useState(false);
   const { viewMode, setViewMode, previewOpen, setPreviewOpen } = useSplitGalleryView(VIEW_STORAGE_KEY, PREVIEW_OPEN_STORAGE_KEY);
   const [statusFilter, setStatusFilter] = useUrlSearchParam('status', '');
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -106,7 +107,8 @@ export function TemplatesPage() {
     return rows[0] ?? null;
   }, [rows, activePreviewId]);
 
-  const qrSource = previewTarget ?? (viewMode === 'split' && previewOpen ? activePreview : null);
+  const showSidePreview = viewMode === 'split' && previewOpen && rows.length > 0 && activePreview !== null;
+  const qrSource = previewTarget ?? (showSidePreview ? activePreview : null);
   const sampleQrDataUrl = useSampleQrDataUrl(Boolean(qrSource?.html_body?.includes('{{.QRCode')));
 
   const toggleStatusMutation = useMutation({
@@ -175,17 +177,11 @@ export function TemplatesPage() {
         accessorKey: 'name',
         header: t(hideSubjects ? 'templates.name' : 'templates.col.nameSubject'),
         cell: ({ row: { original: r } }) => {
-          const isActive = previewOpen && activePreview?.id === r.id;
-          const attachCount = (r.attachment_ids ?? []).length;
+          const isActive = showSidePreview && activePreview?.id === r.id;
           return (
-            <div className={cn('min-w-0 max-w-[clamp(8rem,100cqw-10rem,18rem)] space-y-1 transition-colors', isActive && 'border-l-2 border-brand pl-2.5')}>
-              <div className="flex items-center gap-1.5">
-                <span className={cn('truncate font-medium', isActive ? 'text-brand-ink' : 'text-ink')} title={r.name}>{r.name}</span>
-                {attachCount > 0 && (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-surface-muted px-1 py-0.5 font-mono text-[10px] text-ink-muted tnum">
-                    <Paperclip className="size-2.5" aria-hidden />{attachCount}
-                  </span>
-                )}
+            <div className={cn('min-w-0 max-w-[clamp(9rem,100cqw-10rem,22rem)] space-y-1 transition-colors', isActive && 'border-l-2 border-brand pl-2.5')}>
+              <div className="truncate font-medium text-ink" title={r.name}>
+                <span className={cn(isActive && 'text-brand-ink')}>{r.name}</span>
               </div>
               {hideSubjects ? (
                 <div className="flex items-center gap-1.5 text-xs text-ink-muted">
@@ -198,6 +194,40 @@ export function TemplatesPage() {
           );
         },
       },
+      {
+        id: 'features',
+        header: t('templates.col.features'),
+        enableSorting: false,
+        cell: ({ row: { original: r } }) => {
+          const f = extractTemplateFeatures(r);
+          const hasAny = f.hasQr || f.hasLink || f.labelCount > 0 || f.attachCount > 0 || f.hasPlainText;
+          if (!hasAny) return <span className="text-xs text-ink-muted">{t('templates.feat.none')}</span>;
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              {f.hasQr && <Badge size="sm" tone="brand" className="gap-0.5"><QrCode className="size-2.5" aria-hidden />{t('templates.feat.qr')}</Badge>}
+              {f.hasLink && <Badge size="sm" tone="info" className="gap-0.5"><Link2 className="size-2.5" aria-hidden />{t('templates.feat.link')}</Badge>}
+              {f.labelCount > 0 && <Badge size="sm" tone="neutral" className="gap-0.5"><Tag className="size-2.5" aria-hidden />{t('templates.feat.multiLink', { count: f.labelCount })}</Badge>}
+              {f.attachCount > 0 && <Badge size="sm" tone="warning" className="gap-0.5"><Paperclip className="size-2.5" aria-hidden />{t('templates.feat.attachments', { count: f.attachCount })}</Badge>}
+              {!showSidePreview && f.hasPlainText && <Badge size="sm" tone="neutral">{t('templates.feat.plainText')}</Badge>}
+            </div>
+          );
+        },
+      },
+      ...(!showSidePreview
+        ? [{
+            accessorKey: 'usage_count',
+            header: t('templates.col.usage'),
+            enableSorting: false,
+            cell: ({ row: { original: r } }: { row: { original: EmailTemplate } }) => {
+              const count = r.usage_count ?? 0;
+              return count > 0 ? (
+                <Badge size="sm" tone="brand" className="tnum">{t('templates.usageCount', { count })}</Badge>
+              ) : (
+                <span className="text-xs text-ink-muted">{t('templates.usageNone')}</span>
+              );
+            },
+          } satisfies ColumnDef<EmailTemplate, unknown>]
+        : []),
       {
         accessorKey: 'status',
         header: t('templates.col.status'),
@@ -213,11 +243,15 @@ export function TemplatesPage() {
           </div>
         ),
       },
-      {
-        accessorKey: 'updated_at',
-        header: t('common.updatedAt'),
-        cell: ({ row }) => <span className="font-mono text-xs whitespace-nowrap text-ink-muted tnum">{formatDateTime(row.original.updated_at)}</span>,
-      },
+      ...(!showSidePreview
+        ? [{
+            accessorKey: 'updated_at',
+            header: t('common.updatedAt'),
+            cell: ({ row }: { row: { original: EmailTemplate } }) => (
+              <span className="font-mono text-xs whitespace-nowrap text-ink-muted tnum">{formatDateTime(row.original.updated_at)}</span>
+            ),
+          } satisfies ColumnDef<EmailTemplate, unknown>]
+        : []),
       {
         id: 'actions',
         header: t('common.actions'),
@@ -243,7 +277,7 @@ export function TemplatesPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, hideSubjects, previewOpen, activePreview?.id, toggleStatusMutation.isPending, toggleStatusMutation.variables?.id],
+    [t, hideSubjects, showSidePreview, activePreview?.id, toggleStatusMutation.isPending, toggleStatusMutation.variables?.id],
   );
 
   const sidePreviewHtml = useMemo(
@@ -259,8 +293,14 @@ export function TemplatesPage() {
     [activePreview, sampleQrDataUrl, darkPreview, t],
   );
 
+  const statusTabs = [
+    { value: '', label: t('common.all') },
+    { value: 'active', label: t('templates.status.active') },
+    { value: 'draft', label: t('templates.status.draft') },
+    { value: 'archived', label: t('templates.status.archived') },
+  ];
+
   const isPristineEmpty = !listQuery.isLoading && !listQuery.error && (listQuery.data?.total ?? 0) === 0 && !search.trim() && !statusFilter;
-  const showSidePreview = viewMode === 'split' && previewOpen && rows.length > 0 && activePreview !== null;
 
   return (
     <PageContainer>
@@ -270,54 +310,91 @@ export function TemplatesPage() {
         description={<span aria-live="polite">{t(hideSubjects ? 'templates.subtitle' : 'templates.subjectsVisible')}</span>}
         badge={<PrivacyToggle label={t('templates.hideSubject')} pressed={hideSubjects} onChange={setHideSubjects} />}
         actions={
-          <div className="grid w-full grid-cols-2 gap-2 @xl/page:flex @xl/page:flex-wrap [&>button]:h-auto [&>button]:min-h-8 [&>button]:whitespace-normal [&>button]:py-1.5 [&_svg]:shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importMutation.mutate(f); e.target.value = ''; }} />
-            <Button variant="secondary" size="sm" loading={importMutation.isPending} onClick={() => importInputRef.current?.click()}><Upload className="h-3.5 w-3.5" />{t('templates.importJson')}</Button>
-            <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('templates.guide.btn')}</Button>
-            <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}><FileText className="h-3.5 w-3.5" />{t('templates.libraryButton')}</Button>
-            <Button variant="primary" size="sm" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('templates.new')}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setBlueprintsOpen(true)}>
+              <FileText className="h-3.5 w-3.5" />{t('templates.libraryButton')}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
+              <Plus className="h-3.5 w-3.5" />{t('templates.new')}
+            </Button>
+            <ActionMenu
+              trigger={
+                <Button variant="secondary" size="icon" title={t('common.more')} aria-label={t('common.more')} loading={importMutation.isPending}>
+                  {!importMutation.isPending && <MoreHorizontal className="h-4 w-4" />}
+                </Button>
+              }
+              items={[
+                { label: t('templates.importJson'), icon: <Upload className="size-3.5" />, onSelect: () => importInputRef.current?.click() },
+                { label: t('templates.guide.btn'), icon: <BookOpen className="size-3.5" />, onSelect: () => setGuideOpen(true) },
+              ]}
+            />
           </div>
         }
       />
 
       <div className={cn('grid gap-5', showSidePreview && '@5xl/page:grid-cols-[minmax(0,1.15fr)_minmax(380px,0.85fr)] @5xl/page:items-start')}>
         <DataSurface
-          toolbar={
-            isPristineEmpty ? undefined : (
-              <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-3 py-1">
-                <SearchInput value={search} onChange={setSearch} placeholder={t('templates.searchPlaceholder')} className="w-full @2xl/page:w-64" />
-                <div className="flex w-full flex-wrap items-center justify-between gap-2 @2xl/page:w-auto">
-                  <Segmented<string>
-                    ariaLabel={t('templates.col.status')} size="sm" value={statusFilter} onChange={setStatusFilter}
-                    className="flex-1 [&>button]:flex-1 [&>button]:justify-center @2xl/page:flex-none"
-                    options={[
-                      { value: '', label: t('common.all') },
-                      { value: 'active', label: t('templates.status.active') },
-                      { value: 'draft', label: t('templates.status.draft') },
-                      { value: 'archived', label: t('templates.status.archived') },
-                    ]}
-                  />
-                  <Segmented<SplitGalleryViewMode>
-                    ariaLabel={t('templates.viewMode')}
-                    size="sm"
-                    value={viewMode}
-                    onChange={setViewMode}
-                    options={[
-                      { value: 'split', label: <span className="inline-flex items-center gap-1"><Columns2 className="size-3.5" />{t('templates.view.split')}</span> },
-                      { value: 'gallery', label: <span className="inline-flex items-center gap-1"><LayoutGrid className="size-3.5" />{t('templates.view.gallery')}</span> },
-                    ]}
-                  />
-                  {viewMode === 'split' && !previewOpen && rows.length > 0 && (
-                    <Button size="sm" variant="secondary" onClick={() => setPreviewOpen(true)}>
-                      <PanelRightOpen className="size-3.5" />{t('templates.showPreview')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )
-          }
+          className="border-border-strong/75"
           footer={listQuery.data && listQuery.data.total > 0 && <Pagination page={page} pageSize={pageSize} total={listQuery.data.total} onPageChange={setPage} onPageSizeChange={setPageSize} />}
         >
+          {!isPristineEmpty && (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/80 bg-surface px-4">
+              <div className="-mb-px flex flex-wrap items-center gap-5" role="radiogroup" aria-label={t('templates.col.status')}>
+                {statusTabs.map((tab, idx) => {
+                  const active = statusFilter === tab.value;
+                  return (
+                    <button
+                      key={tab.value || 'all'}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      tabIndex={active ? 0 : -1}
+                      onClick={() => { setStatusFilter(tab.value); setPage(1); }}
+                      onKeyDown={e => {
+                        const nextIdx =
+                          e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % statusTabs.length
+                          : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + statusTabs.length) % statusTabs.length
+                          : e.key === 'Home' ? 0
+                          : e.key === 'End' ? statusTabs.length - 1 : null;
+                        if (nextIdx === null) return;
+                        e.preventDefault();
+                        setStatusFilter(statusTabs[nextIdx]!.value);
+                        setPage(1);
+                        e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
+                      }}
+                      className={cn(
+                        'relative inline-flex items-center gap-1.5 border-b-2 py-3 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none',
+                        active ? 'border-brand font-semibold text-ink' : 'border-transparent font-medium text-ink-secondary hover:text-ink',
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex w-full flex-wrap items-center gap-2 py-2 sm:w-auto">
+                <SearchInput value={search} onChange={setSearch} placeholder={t('templates.searchPlaceholder')} className="w-full sm:w-52" />
+                <Segmented<SplitGalleryViewMode>
+                  ariaLabel={t('templates.viewMode')}
+                  size="sm"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={[
+                    { value: 'split', label: <span className="inline-flex items-center gap-1"><Columns2 className="size-3.5" />{t('templates.view.split')}</span> },
+                    { value: 'gallery', label: <span className="inline-flex items-center gap-1"><LayoutGrid className="size-3.5" />{t('templates.view.gallery')}</span> },
+                  ]}
+                />
+                {viewMode === 'split' && !previewOpen && rows.length > 0 && (
+                  <Button size="sm" variant="secondary" onClick={() => setPreviewOpen(true)}>
+                    <PanelRightOpen className="size-3.5" />{t('templates.showPreview')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
           <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
             <Button
               size="xs"
@@ -425,7 +502,7 @@ export function TemplatesPage() {
         {showSidePreview && activePreview && (
           <aside
             aria-label={t('templates.livePreviewTitle')}
-            className="flex flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-card @5xl/page:sticky @5xl/page:top-4"
+            className="flex flex-col overflow-hidden rounded-xl border border-border-strong/75 bg-surface shadow-card @5xl/page:sticky @5xl/page:top-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/30 px-4 py-3">
               <div className="min-w-0 flex-1">
