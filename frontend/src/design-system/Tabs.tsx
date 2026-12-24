@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { cn } from '@/lib/cn';
 
@@ -9,9 +9,39 @@ export interface TabItem {
 export interface PageTabsProps { value: string; onValueChange: (value: string) => void; items: TabItem[]; className?: string }
 
 export function PageTabs({ value, onValueChange, items, className }: PageTabsProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+
+  const syncEdges = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    const left = el.scrollLeft > 4;
+    const right = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
+    setEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    syncEdges(el);
+    const ro = new ResizeObserver(() => syncEdges(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncEdges, items.length]);
+
   return (
-    <TabsPrimitive.Root value={value} onValueChange={onValueChange} activationMode="manual" className={className}>
-      <TabsPrimitive.List className="flex max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <TabsPrimitive.Root value={value} onValueChange={onValueChange} activationMode="manual" className={cn('relative', className)}>
+      {edges.left && (
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-canvas via-canvas/75 to-transparent" />
+      )}
+      {edges.right && (
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-canvas via-canvas/75 to-transparent" />
+      )}
+      <TabsPrimitive.List
+        ref={listRef}
+        onScroll={e => syncEdges(e.currentTarget)}
+        className="flex max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {items.map(item => (
           <Fragment key={item.value}>
             {item.separatorBefore && <span aria-hidden className="mx-1.5 hidden h-4 w-px bg-border-strong/70 sm:inline-block" />}

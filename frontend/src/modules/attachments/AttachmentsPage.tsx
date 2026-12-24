@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
-  Copy, Download, Eye, FileArchive, FileImage, FileText, HardDrive,
+  Download, Eye, FileArchive, FileImage, FileText, HardDrive,
   Paperclip, ShieldCheck, Trash2, Upload, Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -14,18 +14,16 @@ import { getErrorMessage } from '@/api/client';
 import type { Attachment } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, DataSurface, DataTable, EmptyState, PageContainer, PageHeader, Pagination,
-  SearchInput, SelectionBar, StatCard, useConfirm, type BadgeTone,
+  Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, PageContainer, PageHeader, Pagination,
+  SearchInput, Segmented, SelectionBar, StatCard, useConfirm, type BadgeTone,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { runBatchAction } from '@/lib/batch';
-import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
-import { isPdfAttachment } from './attachmentUtils';
+import { isPreviewableAttachment } from './attachmentUtils';
 
 const AttachmentPreviewModal = lazy(() => import('./AttachmentPreviewModal').then(m => ({ default: m.AttachmentPreviewModal })));
 
@@ -44,9 +42,6 @@ const CAP_STRIP: ReadonlyArray<[typeof FileText, string, TranslationKey, Transla
   [Wrench, 'border-info-border/70 bg-info-soft text-info-ink', 'attachments.cap.payloadTitle', 'attachments.cap.payloadDesc'],
   [ShieldCheck, 'border-success-border/70 bg-success-soft text-success-ink', 'attachments.cap.integrityTitle', 'attachments.cap.integrityDesc'],
 ];
-
-const isImageMime = (mime?: string) => Boolean(mime?.toLowerCase().startsWith('image/'));
-const isPreviewableItem = (a: Attachment) => isImageMime(a.content_type) || isPdfAttachment(a);
 
 const fileExt = (name: string) => (name.includes('.') ? (name.split('.').pop()?.trim() ?? '') : '');
 
@@ -71,8 +66,10 @@ export function AttachmentsPage() {
   const [pageSize, setPageSize] = usePageSize('attachments', 20);
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
   const debouncedSearch = useDebouncedValue(search, 250);
+  const [category, setCategory] = useState<'all' | VisualKind>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number; currentName: string } | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [previewItem, setPreviewItem] = useState<Attachment | null>(null);
 
@@ -81,7 +78,7 @@ export function AttachmentsPage() {
     onDone: () => { setSelectedIds([]); void qc.invalidateQueries({ queryKey: queryKeys.attachments.all }); },
   });
 
-  useEffect(() => { setSelectedIds([]); }, [page, pageSize, search]);
+  useEffect(() => { setSelectedIds([]); }, [page, pageSize, search, category]);
   useEffect(() => {
     const q = searchParams.get('q');
     if (q !== null) { setSearch(q); setPage(1); }
@@ -99,8 +96,22 @@ export function AttachmentsPage() {
     );
     if (!valid.length) return;
     setUploading(true);
+    let okCount = 0;
+    let failed = 0;
+    let firstError: unknown = null;
     try {
-      const { succeeded: okCount, failed, firstError } = await runBatchAction(valid, uploadAttachment);
+      for (let i = 0; i < valid.length; i++) {
+        const file = valid[i]!;
+        setUploadProgress({ done: i, total: valid.length, currentName: file.name });
+        try {
+          await uploadAttachment(file);
+          okCount += 1;
+        } catch (err) {
+          failed += 1;
+          if (firstError === null) firstError = err;
+        }
+        setUploadProgress({ done: i + 1, total: valid.length, currentName: file.name });
+      }
       if (okCount > 0) void qc.invalidateQueries({ queryKey: queryKeys.attachments.all });
       if (firstError) {
         toast.warning(okCount > 0
@@ -111,6 +122,7 @@ export function AttachmentsPage() {
       }
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -175,15 +187,15 @@ export function AttachmentsPage() {
                 <div className="truncate font-medium text-ink" title={a.name}>{a.name}</div>
                 {a.sha256 && (
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
-                    <button
-                      type="button"
-                      title={a.sha256}
-                      onClick={() => void copyWithToast(a.sha256, t('common.copied'), t('common.copyFailed'))}
-                      className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-muted transition-colors hover:text-brand-ink"
-                    >
-                      <span>SHA-256: {a.sha256.slice(0, 12)}…</span>
-                      <Copy className="h-2.5 w-2.5 opacity-70" />
-                    </button>
+                    <CopyButton
+                      text={a.sha256}
+                      stopPropagation
+                      variant="ghost"
+                      size="xs"
+                      tooltip={a.sha256}
+                      label={<span className="font-mono text-[11px]">SHA-256: {a.sha256.slice(0, 12)}…</span>}
+                      className="h-auto px-1 py-0 text-ink-muted hover:text-brand-ink"
+                    />
                   </div>
                 )}
               </div>
@@ -218,7 +230,7 @@ export function AttachmentsPage() {
         enableSorting: false,
         cell: ({ row: { original: a } }) => (
           <div className="flex justify-end gap-1">
-            {isPreviewableItem(a) && (
+            {isPreviewableAttachment(a) && (
               <Button size="iconSm" variant="ghost" title={t('common.preview')} aria-label={t('common.preview')} onClick={() => setPreviewItem(a)}>
                 <Eye className="h-3.5 w-3.5" />
               </Button>
@@ -238,9 +250,50 @@ export function AttachmentsPage() {
   );
 
   const items = useMemo(() => listQuery.data?.data ?? [], [listQuery.data?.data]);
+  const visibleItems = useMemo(
+    () => (category === 'all' ? items : items.filter(a => classify(a) === category)),
+    [items, category],
+  );
+  const previewableItems = useMemo(
+    () => visibleItems.filter(isPreviewableAttachment),
+    [visibleItems],
+  );
+  const previewIdx = previewItem ? previewableItems.findIndex(a => a.id === previewItem.id) : -1;
   const total = listQuery.data?.total ?? 0;
   const isPristineEmpty = !listQuery.isLoading && !listQuery.error && total === 0 && !debouncedSearch.trim();
   const pageBytes = useMemo(() => items.reduce((acc, item) => acc + (item.size_bytes ?? 0), 0), [items]);
+  const categoryOptions = useMemo(
+    () => [
+      { value: 'all' as const, label: t('common.all') },
+      { value: 'image' as const, label: t('attachments.filter.image') },
+      { value: 'doc' as const, label: t('attachments.filter.doc') },
+      { value: 'archive' as const, label: t('attachments.filter.archive') },
+      { value: 'other' as const, label: t('attachments.filter.other') },
+    ],
+    [t],
+  );
+
+  const renderUploadProgressStrip = () => {
+    if (!uploadProgress) return null;
+    const pct = Math.max(8, Math.round((uploadProgress.done / Math.max(1, uploadProgress.total)) * 100));
+    return (
+      <div role="status" aria-live="polite" className="border-b border-brand-border/50 bg-brand-soft/35 px-4 py-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs text-brand-ink">
+          <span className="truncate font-medium">
+            {t('attachments.uploadingProgress', {
+              done: uploadProgress.done,
+              total: uploadProgress.total,
+              name: uploadProgress.currentName,
+            })}
+          </span>
+          <span className="shrink-0 font-mono text-[11px] tnum">{pct}%</span>
+        </div>
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface">
+          <div className="h-full rounded-full bg-brand transition-[width] duration-200" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    );
+  };
 
   return (
     <PageContainer>
@@ -266,6 +319,7 @@ export function AttachmentsPage() {
 
       {isPristineEmpty ? (
         <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
+          {renderUploadProgressStrip()}
           <div className="p-3">
             <div
               {...dragHandlers}
@@ -323,7 +377,10 @@ export function AttachmentsPage() {
             <DataSurface
               toolbar={
                 <>
-                  <SearchInput value={search} onChange={v => { setSearch(v); setPage(1); }} placeholder={t('attachments.searchPlaceholder')} className="w-full sm:w-64" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SearchInput value={search} onChange={v => { setSearch(v); setPage(1); }} placeholder={t('attachments.searchPlaceholder')} className="w-full sm:w-64" />
+                    <Segmented<'all' | VisualKind> size="sm" value={category} onChange={setCategory} options={categoryOptions} />
+                  </div>
                   <span className="hidden items-center gap-1.5 text-xs text-ink-muted md:inline-flex">
                     <Upload className="h-3.5 w-3.5 opacity-75" aria-hidden />
                     {t('attachments.toolbarDropHint')}
@@ -332,6 +389,7 @@ export function AttachmentsPage() {
               }
               footer={<Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />}
             >
+              {renderUploadProgressStrip()}
               <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
                 <Button size="xs" variant="dangerOutline" loading={batchDelete.pending} onClick={() => void handleBatchDelete()}>
                   <Trash2 className="h-3 w-3" />
@@ -342,8 +400,9 @@ export function AttachmentsPage() {
                 selectable
                 selectedIds={selectedIds}
                 onSelectionChange={setSelectedIds}
-                data={items}
+                data={visibleItems}
                 rowKey={a => a.id}
+                onRowClick={a => { if (isPreviewableAttachment(a)) setPreviewItem(a); }}
                 loading={listQuery.isLoading}
                 fetching={listQuery.isFetching}
                 error={listQuery.error}
@@ -353,7 +412,7 @@ export function AttachmentsPage() {
                     icon={<Paperclip className="h-5 w-5" />}
                     title={t('attachments.filteredEmptyTitle')}
                     description={t('attachments.filteredEmptyDesc')}
-                    action={<Button variant="secondary" size="sm" onClick={() => { setSearch(''); setPage(1); }}>{t('common.resetFilters')}</Button>}
+                    action={<Button variant="secondary" size="sm" onClick={() => { setSearch(''); setCategory('all'); setPage(1); }}>{t('common.resetFilters')}</Button>}
                   />
                 }
                 columns={columns}
@@ -378,6 +437,9 @@ export function AttachmentsPage() {
             item={previewItem}
             onClose={() => setPreviewItem(null)}
             onDownload={handleDownload}
+            onPrev={previewIdx > 0 ? () => setPreviewItem(previewableItems[previewIdx - 1]!) : undefined}
+            onNext={previewIdx >= 0 && previewIdx < previewableItems.length - 1 ? () => setPreviewItem(previewableItems[previewIdx + 1]!) : undefined}
+            positionLabel={previewIdx >= 0 && previewableItems.length > 1 ? `${previewIdx + 1} / ${previewableItems.length}` : undefined}
           />
         )}
       </Suspense>

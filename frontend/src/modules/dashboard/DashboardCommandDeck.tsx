@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Activity, ArrowRight, Building2, CheckCircle2, Flame, Package, Pause,
+  Activity, ArrowRight, ArrowUpRight, Building2, CheckCircle2, Flame, Package, Pause,
   Play, Plus, Radio, Send, ShieldAlert, TrendingDown, TrendingUp,
 } from 'lucide-react';
 import type { DashboardLiveHitEvent, DashboardSummary } from '@/api/generated';
@@ -19,6 +19,18 @@ const HIT_META: Record<string, { labelKey: TranslationKey; tone: 'danger' | 'war
   qr_scanned: { labelKey: 'dashboard.pulse.hitQr', tone: 'warning' },
   email_opened: { labelKey: 'dashboard.pulse.hitOpened', tone: 'info' },
 };
+
+function hitTargetUrl(campaignId: string, eventType: string): string {
+  switch (eventType) {
+    case 'form_submitted': return `/campaigns/${campaignId}?tab=forms`;
+    case 'file_downloaded': return `/campaigns/${campaignId}?tab=records&stage=downloaded`;
+    case 'link_clicked':
+    case 'qr_scanned': return `/campaigns/${campaignId}?tab=records&stage=clicked`;
+    case 'email_opened': return `/campaigns/${campaignId}?tab=records&stage=opened`;
+    case 'page_link_clicked': return `/campaigns/${campaignId}?tab=records&stage=page_linked`;
+    default: return `/campaigns/${campaignId}?tab=records`;
+  }
+}
 
 function HitEventRow({ hit, maskIdentity, onClick }: { hit: DashboardLiveHitEvent; maskIdentity: boolean; onClick: () => void }) {
   const { t, locale } = useT();
@@ -82,10 +94,10 @@ export function DashboardCommandDeck({
     const progressPct = denom > 0 ? Math.min(100, (sent / denom) * 100) : 0;
 
     const tiles = [
-      { label: t('dashboard.active.opened'), count: funnel.opened, denom: sent, cls: 'text-info-ink' },
-      { label: t('dashboard.active.clicked'), count: funnel.clicked, denom: sent, cls: 'text-warning-ink' },
-      { label: t('dashboard.active.submitted'), count: funnel.submitted, denom: sent, cls: 'text-risk-ink' },
-      { label: t('dashboard.active.interacted'), count: funnel.interacted, denom: sent, cls: 'text-brand-ink' },
+      { stage: 'opened', label: t('dashboard.active.opened'), count: funnel.opened, denom: sent, cls: 'text-info-ink' },
+      { stage: 'clicked', label: t('dashboard.active.clicked'), count: funnel.clicked, denom: sent, cls: 'text-warning-ink' },
+      { stage: 'submitted', label: t('dashboard.active.submitted'), count: funnel.submitted, denom: sent, cls: 'text-risk-ink' },
+      { stage: 'interacted', label: t('dashboard.active.interacted'), count: funnel.interacted, denom: sent, cls: 'text-brand-ink' },
     ];
 
     return (
@@ -163,15 +175,23 @@ export function DashboardCommandDeck({
 
             <div className="grid grid-cols-2 gap-2.5 @md/page:grid-cols-4">
               {tiles.map(tile => (
-                <div key={tile.label} className="rounded-lg border border-border bg-surface-muted/35 px-3 py-2">
-                  <div className="text-[11px] text-ink-muted">{tile.label}</div>
+                <button
+                  key={tile.stage}
+                  type="button"
+                  onClick={() => void navigate(`/campaigns/${campaign.id}?tab=records&stage=${tile.stage}`)}
+                  className="group/tile rounded-lg border border-border bg-surface-muted/35 px-3 py-2 text-left transition-[border-color,background-color] hover:border-brand-border hover:bg-surface-hover/70 focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-ink-muted">
+                    <span className="truncate group-hover/tile:text-ink-secondary">{tile.label}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0 text-ink-placeholder opacity-0 transition-opacity group-hover/tile:text-brand-ink group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100" aria-hidden />
+                  </div>
                   <div className={cn('mt-0.5 text-lg font-semibold tnum', tile.cls)}>
                     {formatPercent(tile.count, tile.denom)}
                   </div>
                   <div className="font-mono text-[10.5px] text-ink-muted tnum">
                     {tile.count} / {tile.denom}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -197,7 +217,7 @@ export function DashboardCommandDeck({
                     key={hit.id}
                     hit={hit}
                     maskIdentity={maskIdentity}
-                    onClick={() => void navigate(`/campaigns/${campaign.id}?tab=records`)}
+                    onClick={() => void navigate(hitTargetUrl(campaign.id, hit.event_type))}
                   />
                 ))}
               </div>

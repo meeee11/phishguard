@@ -1,23 +1,22 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen, Copy, Crosshair, Eye, EyeOff, FileCode2, Maximize2, MoreHorizontal, RotateCcw,
+  BookOpen, Crosshair, Eye, EyeOff, FileCode2, Maximize2, MoreHorizontal, Play, Rocket, RotateCcw,
   Save, ShieldCheck, SlidersHorizontal, Star, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
-import { deleteScenarioPage, getScenario, updateScenarioPage } from '@/api/content';
+import { deleteScenarioPage, getScenario, publishScenario, updateScenarioPage } from '@/api/content';
 import { SCENARIO_PAGE_TYPES } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  ActionMenu, Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor, EmptyState,
+  ActionMenu, Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor, CopyButton, EmptyState,
   Field, Input, Modal, ModalFooter, PageContainer, PageHeader, PageTabs, QueryBoundary, SectionCard, Select, Switch, Tooltip,
   useConfirm, type CodeEditorHandle, type TabItem,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { useDraftPersist } from '@/lib/useDraftPersist';
 import { useEditorHistory } from '@/lib/useEditorHistory';
@@ -37,6 +36,8 @@ import {
   BoundRunningAlert, PageDelayFields, PageRouteTargetFields, PageSubmitPolicyFields,
   UndoRedoButtons, ViewportSegmented,
 } from './scenarioUi';
+
+const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m => ({ default: m.ScenarioSandboxModal })));
 
 const PAGE_TEMPLATE_VARS = [
   '{{.target.DisplayName}}', '{{.target.Email}}', '{{.target.OrgPath}}', '{{.target.Tags}}',
@@ -90,13 +91,15 @@ export function ScenarioPageEditorPage() {
   const pageErrs = useFieldErrors<PageErrKey>();
 
   const scenarioQuery = useQuery({ queryKey: queryKeys.scenarios.detail(id), queryFn: () => getScenario(id), enabled: Boolean(id) });
-  const { sitesLoading, boundRunningSites, extraRunningSiteNames, lockedByRunningSite } = useScenarioRunningLock(id, scenarioQuery.data);
+  const { sitesLoading, boundRunningSites, extraRunningSiteNames, isSnapshotMode, lockedByRunningSite } = useScenarioRunningLock(id, scenarioQuery.data);
   const page = scenarioQuery.data?.pages.find(p => p.id === pid);
 
   const [draft, setDraft] = useState<PageDraftSnapshot>(() => emptyPageDraft());
+  const [stagedAiHtml, setStagedAiHtml] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(true);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [fullscreenPreviewOpen, setFullscreenPreviewOpen] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'content' | 'tracking' | 'policy'>('content');
   const [dirty, setDirty] = useState(false);
@@ -140,6 +143,7 @@ export function ScenarioPageEditorPage() {
     if (!switched && serverBaselineRef.current && pageDraftEquals(serverSnap, serverBaselineRef.current)) return;
     hydratedPageIdRef.current = page.id;
     pageErrs.clearAll(); serverBaselineRef.current = serverSnap;
+    setStagedAiHtml(null);
     setDraft(serverSnap); resetHistory(serverSnap); setDirty(false); setHydratedPageId(page.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
@@ -152,10 +156,10 @@ export function ScenarioPageEditorPage() {
   }, [commitHistory]);
 
   const handleApplyAiHtml = useCallback((nextHtml: string) => patchDraft({ htmlContent: nextHtml }, 'html_content'), [patchDraft]);
-  const handleHtmlCodeChange = useCallback((v: string) => { if (!lockedByRunningSite) patchDraft({ htmlContent: v }, 'html_content'); }, [lockedByRunningSite, patchDraft]);
+  const handleHtmlCodeChange = useCallback((v: string) => { if (!lockedByRunningSite && stagedAiHtml === null) patchDraft({ htmlContent: v }, 'html_content'); }, [lockedByRunningSite, stagedAiHtml, patchDraft]);
 
   const insertSnippet = (code: string, newline = false) => {
-    if (lockedByRunningSite) return;
+    if (lockedByRunningSite || stagedAiHtml !== null) return;
     if (editorRef.current) editorRef.current.insertAtCursor(code);
     else setDraft(prev => ({ ...prev, htmlContent: `${prev.htmlContent}${newline ? '\n' : ''}${code}` }));
     setDirty(true); commitHistory();
@@ -203,16 +207,44 @@ export function ScenarioPageEditorPage() {
     onError: err => toast.error(getErrorMessage(err)),
   });
 
+  const publishMutation = useMutation({
+    mutationFn: () => publishScenario(id),
+    onSuccess: res => {
+      toast.success(t('scenarios.publish.toastOk', { version: res.published_version }));
+      void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all });
+    },
+    onError: err => toast.error(getErrorMessage(err)),
+  });
+
+  const handleOpenSandbox = async () => {
+    if (dirty && !lockedByRunningSite && draft.title.trim() && draft.path.trim() && !saveMutation.isPending) {
+      const ok = await confirm({
+        title: t('scenarios.pageEditor.sandboxDirtyTitle'),
+        description: t('scenarios.pageEditor.sandboxDirtyDesc'),
+        confirmLabel: t('scenarios.pageEditor.saveAndOpenSandbox'),
+        cancelLabel: t('common.cancel'),
+      });
+      if (!ok) return;
+      try {
+        await saveMutation.mutateAsync(draft);
+      } catch {
+        return;
+      }
+    }
+    setSandboxOpen(true);
+  };
+
   useUndoRedoShortcuts({
     disabled: lockedByRunningSite, canUndo, canRedo, undo, redo, ignoreSelector: '.cm-editor, [contenteditable="true"]',
     onSave: () => { if (!lockedByRunningSite && draft.title.trim() && draft.path.trim() && !saveMutation.isPending) saveMutation.mutate(draft); },
   });
 
-  const [debouncedPreview, setDebouncedPreview] = useState({ html: draft.htmlContent, title: draft.title, path: draft.path });
+  const effectiveHtml = stagedAiHtml ?? draft.htmlContent;
+  const [debouncedPreview, setDebouncedPreview] = useState({ html: effectiveHtml, title: draft.title, path: draft.path });
   useEffect(() => {
-    const tm = window.setTimeout(() => setDebouncedPreview({ html: draft.htmlContent, title: draft.title, path: draft.path }), 250);
+    const tm = window.setTimeout(() => setDebouncedPreview({ html: effectiveHtml, title: draft.title, path: draft.path }), 250);
     return () => window.clearTimeout(tm);
-  }, [draft.htmlContent, draft.title, draft.path]);
+  }, [effectiveHtml, draft.title, draft.path]);
 
   const loadedScenario = scenarioQuery.data?.scenario;
   const pageTransitionHints = useMemo(() => {
@@ -227,6 +259,13 @@ export function ScenarioPageEditorPage() {
     }
     return { hasInlineFeedback, expectedActions };
   }, [page?.transitions]);
+
+  const pageSwitcherOptions = useMemo(
+    () => [...(scenarioQuery.data?.pages ?? [])]
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map(p => ({ value: p.id, label: `${p.title} (${p.path})` })),
+    [scenarioQuery.data?.pages],
+  );
 
   const siblingPages = useMemo(
     () => (scenarioQuery.data?.pages ?? [])
@@ -268,21 +307,37 @@ export function ScenarioPageEditorPage() {
             );
           }
 
+          const sc = scenarioData.scenario;
+          const showPublishDirty = (sc.config?.published_version ?? 0) > 0 && Boolean(sc.config?.draft_dirty);
+
           return (
             <>
               <PageHeader
                 backTo={`/scenarios/${id}`}
-                backLabel={scenarioData.scenario.name ?? t('scenarios.pageEditor.backCanvas')}
+                backLabel={sc.name ?? t('scenarios.pageEditor.backCanvas')}
                 title={draft.title || t('scenarios.pageEditor.defaultTitle')}
                 description={t('scenarios.pageEditor.desc')}
                 badge={
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge tone="neutral" size="sm" className="font-mono">{draft.path || '/'}</Badge>
                     {dirty && <Badge tone="warning" size="sm" dot>{t('scenarios.pageEditor.unsaved')}</Badge>}
+                    {showPublishDirty && (
+                      <Badge tone="warning" size="sm">{t('scenarios.publish.dirtyBadge')}</Badge>
+                    )}
                   </div>
                 }
                 actions={
                   <>
+                    {pageSwitcherOptions.length > 1 && (
+                      <Select
+                        size="sm"
+                        ariaLabel={t('scenarios.pageEditor.switchPage')}
+                        value={pid}
+                        onValueChange={nextPid => { if (nextPid && nextPid !== pid) void navigate(`/scenarios/${id}/pages/${nextPid}`); }}
+                        options={pageSwitcherOptions}
+                        className="w-48"
+                      />
+                    )}
                     <UndoRedoButtons disabled={lockedByRunningSite} canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
                     {dirty && !lockedByRunningSite && (
                       <Button
@@ -296,6 +351,14 @@ export function ScenarioPageEditorPage() {
                         }}
                       >
                         <RotateCcw className="h-3.5 w-3.5" />{t('common.discard')}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="secondary" onClick={() => void handleOpenSandbox()}>
+                      <Play className="h-3.5 w-3.5" />{t('scenarios.sandbox.action')}
+                    </Button>
+                    {showPublishDirty && (
+                      <Button size="sm" variant="secondary" loading={publishMutation.isPending} onClick={() => publishMutation.mutate()}>
+                        <Rocket className="h-3.5 w-3.5" />{t('scenarios.publish.action')}
                       </Button>
                     )}
                     <Button size="sm" variant="secondary" onClick={() => setGuideOpen(true)}><BookOpen className="h-3.5 w-3.5" />{t('scenarios.pageEditor.guide.btn')}</Button>
@@ -353,6 +416,7 @@ export function ScenarioPageEditorPage() {
                 supportsHtml ? (
                   <>
                     <ScenarioPageAiBar
+                      key={page.id}
                       htmlContent={draft.htmlContent}
                       pageType={draft.pageType}
                       pageTitle={draft.title}
@@ -365,33 +429,40 @@ export function ScenarioPageEditorPage() {
                       siblingPages={siblingPages}
                       disabled={lockedByRunningSite}
                       onApplyHtml={handleApplyAiHtml}
+                      onCandidateChange={setStagedAiHtml}
                     />
                     <div className={showPreview ? 'grid gap-5 @4xl/page:grid-cols-2' : ''}>
                     <Card>
                       <CardHeader>
-                        <CardTitle>{t('scenarios.pageEditor.htmlSource')}</CardTitle>
+                        <div className="flex items-center gap-2">
+                          <CardTitle>{t('scenarios.pageEditor.htmlSource')}</CardTitle>
+                          {stagedAiHtml !== null && <Badge size="sm" tone="brand">{t('scenarios.ai.previewBadge')}</Badge>}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Button size="xs" variant="secondary" onClick={() => setShowPreview(v => !v)}>{showPreview ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}{t(showPreview ? 'scenarios.pageEditor.hidePreview' : 'scenarios.pageEditor.showPreview')}</Button>
-                          <Button size="xs" variant="secondary" disabled={!draft.htmlContent} onClick={() => void copyWithToast(draft.htmlContent, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3 w-3" />{t('common.copy')}</Button>
+                          <CopyButton text={effectiveHtml} label={t('common.copy')} variant="secondary" size="xs" />
                         </div>
                       </CardHeader>
                       <CardContent className="p-0">
                         <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-muted/35 px-3 py-2">
                           <span className="text-[11px] font-medium text-ink-muted">{t('scenarios.pageEditor.insertVar')}:</span>
-                          {PAGE_TEMPLATE_VARS.map(tok => <button key={tok} type="button" disabled={lockedByRunningSite} onClick={() => insertSnippet(tok)} className="rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-secondary transition-colors hover:border-brand hover:text-brand-ink disabled:cursor-not-allowed disabled:opacity-50">{tok}</button>)}
+                          {PAGE_TEMPLATE_VARS.map(tok => <button key={tok} type="button" disabled={lockedByRunningSite || stagedAiHtml !== null} onClick={() => insertSnippet(tok)} className="rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-secondary transition-colors hover:border-brand hover:text-brand-ink disabled:cursor-not-allowed disabled:opacity-50">{tok}</button>)}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-muted/20 px-3 py-1.5">
                           <span className="text-[11px] font-medium text-ink-muted">{t('scenarios.tracking.insertSnippet')}</span>
-                          {TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite} onClick={() => insertSnippet(locale === 'en-US' ? sn.en : sn.zh, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
+                          {TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite || stagedAiHtml !== null} onClick={() => insertSnippet(locale === 'en-US' ? sn.en : sn.zh, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
                         </div>
                         {pageErrs.errors.html_content && <p className="border-b border-danger-border bg-danger-soft px-4 py-2 text-xs text-danger-ink" role="alert">{pageErrs.errors.html_content}</p>}
-                        <CodeEditor ref={editorRef} value={draft.htmlContent} readOnly={lockedByRunningSite} onChange={handleHtmlCodeChange} language="html" height="clamp(440px, calc(100vh - 330px), 700px)" />
+                        <CodeEditor ref={editorRef} value={effectiveHtml} readOnly={lockedByRunningSite || stagedAiHtml !== null} onChange={handleHtmlCodeChange} language="html" height="clamp(440px, calc(100vh - 330px), 700px)" />
                       </CardContent>
                     </Card>
                     {showPreview && (
                       <Card>
                         <CardHeader>
-                          <CardTitle>{t('scenarios.pageEditor.livePreview')}</CardTitle>
+                          <div className="flex items-center gap-2">
+                            <CardTitle>{t('scenarios.pageEditor.livePreview')}</CardTitle>
+                            {stagedAiHtml !== null && <Badge size="sm" tone="brand">{t('scenarios.ai.previewBadge')}</Badge>}
+                          </div>
                           <div className="flex items-center gap-2">
                             <ViewportSegmented value={previewViewport} onChange={setPreviewViewport} includeTablet />
                             <Tooltip content={t('common.fullscreenPreview')} side="bottom"><Button size="iconSm" variant="ghost" aria-label={t('common.fullscreenPreview')} onClick={() => setFullscreenPreviewOpen(true)}><Maximize2 className="h-3.5 w-3.5" /></Button></Tooltip>
@@ -477,6 +548,17 @@ export function ScenarioPageEditorPage() {
                   </div>
                 </div>
               </Modal>
+              <Suspense fallback={null}>
+                {sandboxOpen && (
+                  <ScenarioSandboxModal
+                    open
+                    onOpenChange={setSandboxOpen}
+                    scenarioId={id}
+                    scenarioName={sc.name}
+                    hasPublishedSnapshot={isSnapshotMode}
+                  />
+                )}
+              </Suspense>
             </>
           );
         }}

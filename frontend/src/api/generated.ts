@@ -194,7 +194,7 @@ export interface DropEvent {
 
 export interface OperationalStats {
   database_allocated_bytes: number;
-  entities: { campaigns: number; email_templates: number; smtp_accounts: number; active_smtp: number; site_services: number; running_sites: number; scenarios: number; attachments: number; beacon_listeners: number; running_listeners: number; beacon_victims: number };
+  entities: { campaigns: number; email_templates: number; smtp_accounts: number; active_smtp: number; site_services: number; running_sites: number; scenarios: number; attachments: number; beacon_listeners: number; running_listeners: number; hosts: number };
   queue: { pending_targets: number; pending_jobs: number; running_jobs: number; failed_jobs: number; last_failure_at?: MillisTime };
 }
 
@@ -278,6 +278,7 @@ export interface Campaign {
   smtp_pool_id: string;
   smtp_pool_name?: string;
   email_template_id: string;
+  build_recipe_id: string;
   site_service_id: string;
   notes: string;
   track_pixel: number;
@@ -501,8 +502,8 @@ export interface CampaignDeletionImpact {
   send_jobs: number;
   tracking_tokens: number;
   flow_sessions: number;
-  build_audits: number;
-  beacon_victims: number;
+  payload_builds: number;
+  hosts: number;
 }
 
 export interface PrecheckItem {
@@ -548,6 +549,7 @@ export interface CreateCampaignRequest {
   smtp_account_id: string;
   smtp_pool_id: string;
   email_template_id: string;
+  build_recipe_id: string;
   site_service_id: string;
   notes: string;
   track_pixel: number;
@@ -573,6 +575,7 @@ export interface UpdateCampaignRequest {
   smtp_account_id?: string;
   smtp_pool_id?: string;
   email_template_id?: string;
+  build_recipe_id?: string;
   site_service_id?: string;
   notes?: string;
   track_pixel?: number;
@@ -687,7 +690,7 @@ export interface CampaignTestSendResponse {
   headers_applied: number;
   inline_qr_count: number;
   attachment_count: number;
-  skipped_exe_build: boolean;
+  skipped_target_build: boolean;
 }
 
 export interface RetryFailedResponse {
@@ -1095,7 +1098,6 @@ export interface EmailTemplate {
   notes: string;
   status: string;
   attachment_ids: string[];
-  code_template_id: string;
   link_labels: string;
   created_at: MillisTime;
   updated_at: MillisTime;
@@ -1111,7 +1113,6 @@ export interface CreateEmailTemplateRequest {
   type: string;
   status: string;
   attachment_ids: string[];
-  code_template_id: string;
   link_labels: string;
 }
 
@@ -1125,7 +1126,6 @@ export interface UpdateEmailTemplateRequest {
   type?: string;
   status?: string;
   attachment_ids?: string[];
-  code_template_id?: string;
   link_labels?: string;
 }
 
@@ -1936,150 +1936,162 @@ export interface SMTPPoolTestResponse {
   results: SMTPPoolTestMemberResult[];
 }
 
-export interface ListenerResponse {
+export interface Listener {
   id: string;
   name: string;
   bind_addr: string;
+  callback_host: string;
   port: number;
   status: string;
+  started_at?: MillisTime;
   created_at: MillisTime;
   updated_at: MillisTime;
 }
 
-export interface VictimResponse {
+export interface AgentProfile {
   id: string;
+  name: string;
+  description: string;
+  revision: number;
+  schema_version: number;
+  arch: string;
+  config?: unknown;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+
+export interface DeliveryProfile {
+  id: string;
+  name: string;
+  description: string;
+  revision: number;
+  schema_version: number;
+  config?: unknown;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+
+export interface BuildRecipe {
+  id: string;
+  name: string;
+  description: string;
+  revision: number;
   listener_id: string;
-  payload_id: string;
+  callback_host: string;
+  callback_port: number;
+  arch: string;
+  agent_profile_id: string;
+  agent_profile_revision: number;
+  delivery_profile_id: string;
+  delivery_profile_revision: number;
+  output_name: string;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+
+export interface BuildRecord {
+  id: string;
+  recipe_id: string;
+  recipe_revision: number;
+  agent_profile_id: string;
+  agent_profile_revision: number;
+  delivery_profile_id: string;
+  delivery_profile_revision: number;
+  arch: string;
+  build_kind: string;
   campaign_id: string;
   target_id: string;
+  target_label: string;
+  payload_id: string;
+  result: string;
+  error_message: string;
+  duration_ms: number;
+  stage_timings_json?: string;
+  snapshot_json?: string;
+  output_kind: string;
+  artifact_filename: string;
+  artifact_sha256: string;
+  manifest_json?: string;
+  created_at: MillisTime;
+}
+
+export interface IssuedPayload {
+  payload_id: string;
+  build_id: string;
+  recipe_id: string;
+  campaign_id: string;
+  target_id: string;
+  target_label: string;
+  source: string;
+  key_id: string;
+  output_kind: string;
+  artifact_filename: string;
+  artifact_sha256: string;
+  manifest_json?: string;
+  agent_snapshot_json: string;
+  delivery_snapshot_json: string;
+  artifact_password?: string;
+  status: string;
+  revoked_at?: MillisTime;
+  expires_at?: MillisTime;
+  created_at: MillisTime;
+}
+
+export interface Host {
+  id: string;
+  fingerprint: string;
   hostname: string;
   username: string;
-  mac_address: string;
+  domain: string;
+  os_version: string;
+  mac_addresses: string;
   internal_ips: string;
   public_ip: string;
-  os_version: string;
-  uptime: string;
-  screenshot_file: string;
-  screenshot_local: string;
-  socket_source_ip: string;
-  extra_data: string;
   first_seen_at: MillisTime;
   last_seen_at: MillisTime;
+  checkin_count: number;
   created_at: MillisTime;
   updated_at: MillisTime;
 }
 
-export interface BeaconVictimActivityCounts {
-  active: number;
-  offline: number;
-  history: number;
-  last_seen_at: MillisTime;
-}
-
-export interface VictimTagGroup {
-  tag: string;
-  runs: number;
-  first_seen: MillisTime;
-  last_seen: MillisTime;
-}
-
-export interface CreateListenerRequest {
-  name: string;
-  bind_addr: string;
-  port: number;
-}
-
-export interface UpdateListenerRequest {
-  name?: string;
-  bind_addr?: string;
-  port?: number;
-}
-
-export interface CodeTemplateSummary {
+export interface PayloadRun {
   id: string;
-  name: string;
-  description: string;
-  server_ip: string;
-  server_port: number;
-  output_name: string;
-  post_process: string;
-  post_process_profile_id: string;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-
-export interface CodeTemplateResponse {
-  id: string;
-  name: string;
-  description: string;
-  code: string;
-  server_ip: string;
-  server_port: number;
-  output_name: string;
-  post_process: string;
-  post_process_profile_id: string;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-
-export interface CreateCodeTemplateRequest {
-  name: string;
-  description: string;
-  code: string;
-  server_ip: string;
-  server_port: number;
-  output_name: string;
-  post_process: string;
-  post_process_profile_id: string;
-}
-
-export interface UpdateCodeTemplateRequest {
-  name?: string;
-  description?: string;
-  code?: string;
-  server_ip?: string;
-  server_port?: number;
-  output_name?: string;
-  post_process?: string;
-  post_process_profile_id?: string;
-}
-
-export interface GenerateCodeRequest {
-  prompt: string;
-  config_id?: string;
-  model?: string;
-}
-
-export interface GenerateCodeResponse {
-  code: string;
-}
-
-export interface PostProcessProfile {
-  id: string;
-  name: string;
-  template: string;
-  config: string;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-
-export interface BuildAudit {
-  id: string;
-  code_template_id: string;
-  code_template_name?: string;
-  profile_id: string;
-  step_names: string[];
-  attachment_ids: string[];
-  output_kind: string;
-  build_kind?: string;
   payload_id: string;
-  campaign_id: string;
-  campaign_name?: string;
-  target_id: string;
-  result: string;
-  error_message?: string;
-  duration_ms: number;
-  revoked: boolean;
+  listener_id: string;
+  host_id: string;
+  session_id: string;
+  source_ip: string;
+  client_version: string;
+  started_at: MillisTime;
+  received_at: MillisTime;
+  created_at: MillisTime;
+}
+
+export interface Observation {
+  id: string;
+  run_id: string;
+  payload_id: string;
+  host_id: string;
+  instance: string;
+  module_type: string;
+  schema_version: number;
+  data_json: string;
+  captured_at: MillisTime;
+  created_at: MillisTime;
+}
+
+export interface Evidence {
+  id: string;
+  payload_id: string;
+  run_id: string;
+  host_id: string;
+  category: string;
+  name: string;
+  storage_name: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  received_at: MillisTime;
   created_at: MillisTime;
 }
 
@@ -2911,7 +2923,7 @@ export interface CanarySendResult {
   dkim_signed: boolean;
   inline_qr_count: number;
   attachment_count: number;
-  skipped_exe_build: boolean;
+  skipped_target_build: boolean;
   tracking_base_url: string;
 }
 

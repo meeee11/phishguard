@@ -24,15 +24,15 @@ interface CommandMenuProps { open: boolean; onOpenChange: (open: boolean) => voi
 
 const SEARCH_TYPE_KEY: Record<SearchResult['type'], TranslationKey> = {
   campaign: 'search.type.campaign', site: 'search.type.site', scenario: 'search.type.scenario',
-  listener: 'search.type.listener', template: 'search.type.template', code_template: 'search.type.codeTemplate',
+  listener: 'search.type.listener', template: 'search.type.template', agent_profile: 'search.type.agentProfile', build_recipe: 'search.type.buildRecipe',
   smtp: 'search.type.smtp', pool: 'search.type.pool', attachment: 'search.type.attachment',
   person: 'search.type.person', roster: 'search.type.roster', org_unit: 'search.type.orgUnit',
-  victim: 'search.type.victim', post_process_profile: 'search.type.postProcessProfile', audit_log: 'search.type.auditLog',
+  beacon_host: 'search.type.beaconHost', delivery_profile: 'search.type.deliveryProfile', audit_log: 'search.type.auditLog',
 };
 
 const RESULT_ICON: Record<SearchResult['type'], LucideIcon> = {
-  campaign: Send, site: Globe, scenario: Workflow, listener: Radio, victim: Cpu, template: Mail,
-  code_template: Wrench, post_process_profile: Layers, smtp: Server, pool: Server, attachment: Paperclip,
+  campaign: Send, site: Globe, scenario: Workflow, listener: Radio, beacon_host: Cpu, template: Mail,
+  agent_profile: Wrench, build_recipe: Wrench, delivery_profile: Layers, smtp: Server, pool: Server, attachment: Paperclip,
   person: Users, roster: Users, org_unit: Building2, audit_log: FileClock,
 };
 
@@ -49,7 +49,7 @@ const NAV_DEFS: ReadonlyArray<readonly [string, TranslationKey, string, string, 
   ['/smtp', 'nav.smtp', 'G E', 'smtp mail relay dkim pools 发信 通道 邮箱 发送池', Server],
   ['/notifications', 'nav.notifications', '', 'notifications alerts 通知 告警', Bell],
   ['/beacon', 'nav.beacon', 'G B', 'beacon c2 listeners victims hosts callback 反连 监听 受控端 回连', Radio],
-  ['/exetools', 'nav.exetools', 'G X', 'exetools exe payload builder mingw pe 构建 载荷 模板', Wrench],
+  ['/builder', 'nav.builder', 'G X', 'builder exe payload profile delivery recipe mingw pe 构建 载荷 配方 交付', Wrench],
   ['/audit', 'nav.audit', 'G A', 'audit logs drops events 审计 日志 拦截', ShieldAlert],
   ['/settings', 'nav.settings', 'G ,', 'settings security llm mcp acme mingw ops health update upgrade 设置 安全 模型 更新 升级', Settings],
 ];
@@ -66,10 +66,11 @@ function resultPath(item: SearchResult): string {
     case 'site': return `/sites/${item.id}`;
     case 'scenario': return `/scenarios/${item.id}`;
     case 'listener': return `/beacon?listener=${encodeURIComponent(item.id)}`;
-    case 'victim': return `/beacon${q}`;
+    case 'beacon_host': return `/beacon${q}`;
     case 'template': return `/templates${q}`;
-    case 'code_template': return `/exetools?tab=templates&template=${encodeURIComponent(item.id)}`;
-    case 'post_process_profile': return `/exetools?tab=postprocess${eq}`;
+    case 'agent_profile': return `/builder?tab=agents${eq}`;
+    case 'delivery_profile': return `/builder?tab=deliveries${eq}`;
+    case 'build_recipe': return `/builder?tab=build${eq}`;
     case 'smtp': return `/smtp${q}`;
     case 'pool': return `/smtp?tab=pools${eq}`;
     case 'attachment': return `/attachments${q}`;
@@ -97,6 +98,7 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
   const [searchError, setSearchError] = useState<string | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const openedUrlRef = useRef<string>('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const trimmed = open ? query.trim() : '';
@@ -197,6 +199,8 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="animate-fade-in fixed inset-0 z-50 bg-[var(--overlay)] backdrop-blur-[2px]" />
         <DialogPrimitive.Content
+          onPointerDownOutside={e => { if (e.target instanceof Element && e.target.closest('[data-sonner-toaster]')) e.preventDefault(); }}
+          onInteractOutside={e => { if (e.target instanceof Element && e.target.closest('[data-sonner-toaster]')) e.preventDefault(); }}
           onOpenAutoFocus={() => {
             if (document.activeElement instanceof HTMLElement) openerRef.current = document.activeElement;
             openedUrlRef.current = window.location.href;
@@ -215,9 +219,9 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
           <Command label={t('nav.quickSearch')} shouldFilter={false}>
             <div className="flex items-center gap-2.5 border-b border-border px-3.5">
               {searching ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-brand" aria-hidden /> : <Search className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />}
-              <Command.Input value={query} onValueChange={setQuery} placeholder={t('nav.quickSearch')} className="h-11 w-full bg-transparent text-sm text-ink placeholder:text-ink-placeholder focus:outline-none" />
+              <Command.Input ref={searchInputRef} value={query} onValueChange={setQuery} placeholder={t('nav.quickSearch')} className="h-11 w-full bg-transparent text-sm text-ink placeholder:text-ink-placeholder focus:outline-none" />
               {query && (
-                <button type="button" onClick={() => setQuery('')} title={t('a11y.clearSearch')} aria-label={t('a11y.clearSearch')} className="hit-target rounded p-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink">
+                <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => { setQuery(''); searchInputRef.current?.focus(); }} title={t('a11y.clearSearch')} aria-label={t('a11y.clearSearch')} className="hit-target rounded p-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink">
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}

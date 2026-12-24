@@ -97,6 +97,8 @@ describe('SystemUpdateSection', () => {
     fireEvent.click(screen.getByRole('button', { name: '检查在线更新' }));
     expect(await screen.findByText('发现新版本 v2.17.0（当前 v2.16.0）')).toBeInTheDocument();
     expect(screen.getByText('清单签名已验证')).toBeInTheDocument();
+    expect(screen.getByText('Added offline signed update support')).toBeInTheDocument();
+    expect(screen.getByText('28.6 MB')).toBeInTheDocument();
   });
 
   it('shows staged verification checks, requires admin password, and triggers apply + restart tracking', async () => {

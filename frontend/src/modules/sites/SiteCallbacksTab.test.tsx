@@ -110,6 +110,13 @@ describe('SiteCallbacksTab', () => {
     expect(screen.getByText('无令牌留证')).toBeInTheDocument();
     expect(screen.getByText('Body 已截断')).toBeInTheDocument();
 
+    // Save is disabled when pristine; adding a preset enables Save and Discard reverts it
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'CORS 跨域回传' }));
+    expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+
     // Add CORS preset and save
     fireEvent.click(screen.getByRole('button', { name: 'CORS 跨域回传' }));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));

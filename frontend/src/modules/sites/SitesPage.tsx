@@ -2,24 +2,25 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
-import { Activity, Cloud, Download, ExternalLink, Globe, Pencil, Play, Plus, Server, ShieldCheck, Square, Trash2 } from 'lucide-react';
+import { Activity, Cloud, Copy, Download, ExternalLink, Globe, Pencil, Play, Plus, Server, ShieldCheck, Square, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PaginatedResponse, SiteService } from '@/api/generated';
 import { batchSiteAction, getSiteStats, listSites, startSite, stopSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import { prefetchRoute } from '@/app/routeLoaders';
 import {
-  ActionMenu, Badge, Button, Combobox, DataSurface, DataTable, EmptyState,
+  ActionMenu, Badge, Button, Combobox, CopyButton, DataSurface, DataTable, EmptyState,
   PageContainer, PageHeader, Pagination, SearchInput, Segmented, SelectionBar, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
 import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime, formatNumber, formatPercent } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { usePageSize } from '@/lib/usePageSize';
 import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
-import { confirmAndDeleteSite, confirmStartSite, formatSiteAddr, toastErr, useScenarioOptions } from './siteShared';
+import { confirmAndDeleteSite, confirmStartSite, formatSiteAddr, resolveSiteUrl, toastErr, useScenarioOptions } from './siteShared';
 import { SiteStatusBadge } from './siteUi';
 
 const SiteFormModal = lazy(() => import('./SiteFormModal').then(m => ({ default: m.SiteFormModal })));
@@ -119,10 +120,21 @@ export function SitesPage() {
       accessorKey: 'name', header: t('sites.col.name'),
       cell: ({ row: { original: s } }) => {
         const addr = formatSiteAddr(s, true);
+        const siteUrl = resolveSiteUrl(s);
         return (
-          <div className="max-w-md min-w-0">
+          <div className="group/site max-w-md min-w-0">
             <div className="truncate font-medium text-ink">{s.name}</div>
-            <div className="truncate font-mono text-xs text-ink-muted" title={addr}>{addr}</div>
+            <div className="flex items-center gap-1 font-mono text-xs text-ink-muted">
+              <span className="truncate" title={addr}>{addr}</span>
+              {siteUrl && (
+                <CopyButton
+                  text={siteUrl}
+                  tooltip={t('common.copyUrl')}
+                  stopPropagation
+                  className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover/site:opacity-100 focus-visible:opacity-100"
+                />
+              )}
+            </div>
           </div>
         );
       },
@@ -161,18 +173,22 @@ export function SitesPage() {
     },
     {
       id: 'actions', header: t('common.actions'), enableSorting: false,
-      cell: ({ row: { original: s } }) => (
-        <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
-          <Button size="xs" variant={s.status === 'running' ? 'secondary' : 'soft'} loading={pendingToggleSiteId === s.id} onClick={() => void handleToggleSite(s)}>
-            {s.status === 'running' ? <><Square className="h-3 w-3" />{t('sites.stop')}</> : <><Play className="h-3 w-3" />{t('sites.start')}</>}
-          </Button>
-          <ActionMenu items={[
-            { label: t('sites.action.detailLogs'), icon: <ExternalLink className="h-3.5 w-3.5" />, onSelect: () => void navigate(`/sites/${s.id}`) },
-            { label: t('common.edit'), icon: <Pencil className="h-3.5 w-3.5" />, onSelect: () => openModal(s) },
-            { label: t('common.delete'), icon: <Trash2 className="h-3.5 w-3.5" />, tone: 'danger', separatorBefore: true, onSelect: () => void handleDelete(s) },
-          ]} />
-        </div>
-      ),
+      cell: ({ row: { original: s } }) => {
+        const siteUrl = resolveSiteUrl(s);
+        return (
+          <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+            <Button size="xs" variant={s.status === 'running' ? 'secondary' : 'soft'} loading={pendingToggleSiteId === s.id} onClick={() => void handleToggleSite(s)}>
+              {s.status === 'running' ? <><Square className="h-3 w-3" />{t('sites.stop')}</> : <><Play className="h-3 w-3" />{t('sites.start')}</>}
+            </Button>
+            <ActionMenu items={[
+              { label: t('sites.action.detailLogs'), icon: <ExternalLink className="h-3.5 w-3.5" />, onSelect: () => void navigate(`/sites/${s.id}`) },
+              ...(siteUrl ? [{ label: t('common.copyUrl'), icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => void copyWithToast(siteUrl, t('common.copied'), t('common.copyFailed')) }] : []),
+              { label: t('common.edit'), icon: <Pencil className="h-3.5 w-3.5" />, onSelect: () => openModal(s) },
+              { label: t('common.delete'), icon: <Trash2 className="h-3.5 w-3.5" />, tone: 'danger', separatorBefore: true, onSelect: () => void handleDelete(s) },
+            ]} />
+          </div>
+        );
+      },
     },
   ], [handleDelete, handleToggleSite, navigate, openModal, pendingToggleSiteId, t]);
 

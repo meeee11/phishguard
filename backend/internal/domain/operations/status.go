@@ -13,7 +13,7 @@ type EntityCounts struct {
 	Attachments      int `json:"attachments"`
 	BeaconListeners  int `json:"beacon_listeners"`
 	RunningListeners int `json:"running_listeners"`
-	BeaconVictims    int `json:"beacon_victims"`
+	Hosts            int `json:"hosts"`
 }
 
 type QueueStats struct {

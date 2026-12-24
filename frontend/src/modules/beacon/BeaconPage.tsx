@@ -1,255 +1,951 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, ArrowRight, Clock3, Download, Hammer, Pause, Play, Plus, Radio, RefreshCw, Server, ShieldAlert } from 'lucide-react';
-import { deleteVictim, downloadTagGroupsCsv, downloadVictimsZip, getVictimActivitySummary, listListeners, listVictims, type VictimShot } from '@/api/beacon';
-import type { ListenerResponse, VictimResponse, VictimTagGroup } from '@/api/generated';
-import { getAccessGuard } from '@/api/system';
+import type { ColumnDef } from '@tanstack/react-table';
+import { toast } from 'sonner';
+import {
+  Activity, Clock, Copy, Download, ExternalLink, Eye, FileJson, Filter, Hammer,
+  Monitor, PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, Radio, RefreshCw,
+  Server, Square, Trash2, User, X,
+} from 'lucide-react';
+import {
+  ActionMenu, Alert, Badge, Button, Card, CardHeader, CardTitle, CopyButton, DataSurface,
+  DataTable, EmptyState, IconButton, PageContainer, PageHeader, Pagination, SearchInput,
+  Segmented, Sheet, StatCard, useConfirm,
+} from '@/design-system';
+import { triggerBlobDownload } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, PageContainer, PageHeader, StatCard, useConfirm } from '@/design-system';
+import {
+  deleteHost, deleteListener, getHost, listHosts, listListeners,
+  revokeBeaconPayload, startListener, stopListener,
+  type BeaconHost, type BeaconListener, type HostActivity,
+} from '@/api/beacon';
 import { useT } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
+import { cn } from '@/lib/cn';
+import { downloadCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { formatDateTime, formatRelativeTime } from '@/lib/format';
-import { useLiveInvalidation } from '@/lib/sse';
-import { useAppMutation } from '@/lib/useAppMutation';
+import { formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { usePageSize } from '@/lib/usePageSize';
-import { runDownload, type VictimActivityFilter, type VictimSort, type VictimView } from './beaconUtils';
-import { SkeletonList } from './BeaconShared';
-import { ListenersSection } from './ListenersSection';
-import { VictimsSection } from './VictimsSection';
+import { EvidenceGalleryPanel } from './EvidenceGalleryPanel';
+import { HostObservationsPanel } from './HostObservationsPanel';
+import { ListenerFormModal, type ListenerPreset } from './ListenerFormModal';
 
-const loadOverlays = () => import('./BeaconOverlays');
-const ListenerFormModal = lazy(() => loadOverlays().then(m => ({ default: m.ListenerFormModal })));
-const ScreenshotLightbox = lazy(() => loadOverlays().then(m => ({ default: m.ScreenshotLightbox })));
-const TagGroupModal = lazy(() => loadOverlays().then(m => ({ default: m.TagGroupModal })));
-const VictimDetailSheet = lazy(() => loadOverlays().then(m => ({ default: m.VictimDetailSheet })));
+type DetailTab = 'observations' | 'evidence' | 'payloads' | 'raw';
+type ListenerStatusFilter = 'all' | 'running' | 'stopped';
 
-const ONBOARDING_STEPS = [
-  ['beacon.onboardingStep1Title', 'beacon.onboardingStep1Desc'],
-  ['beacon.onboardingStep2Title', 'beacon.onboardingStep2Desc'],
-  ['beacon.onboardingStep3Title', 'beacon.onboardingStep3Desc'],
-] as const;
+const VALID_ACTIVITY: ReadonlySet<string> = new Set(['active', 'offline', 'history']);
+const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
+
+function parseActivity(raw: string | null): HostActivity | '' {
+  return raw && VALID_ACTIVITY.has(raw) ? (raw as HostActivity) : '';
+}
+
+function isHostActive(lastSeenAt: number | null, nowMs: number): boolean {
+  return typeof lastSeenAt === 'number' && nowMs - lastSeenAt <= ACTIVE_WINDOW_MS;
+}
+
+function formatListenerEndpoint(l: BeaconListener): { display: string; copyAddr: string } {
+  const bind = `${l.bind_addr}:${l.port}`;
+  const cbHost = l.callback_host?.trim();
+  if (cbHost && cbHost !== l.bind_addr) {
+    const target = `${cbHost}:${l.port}`;
+    return { display: `${bind} → ${target}`, copyAddr: target };
+  }
+  return { display: bind, copyAddr: bind };
+}
 
 export function BeaconPage() {
   const { t, locale } = useT();
-  const qc = useQueryClient();
-  const navigate = useNavigate();
   const { confirm } = useConfirm();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const urlQ = searchParams.get('q') ?? '';
-  const actParam = searchParams.get('activity');
-  const activityFilter: VictimActivityFilter = actParam === 'active' || actParam === 'offline' || actParam === 'history' ? actParam : 'all';
-  const listenerFilter = searchParams.get('listener') ?? '';
-  const viewParam = searchParams.get('view');
-  const view: VictimView = viewParam === 'table' || viewParam === 'groups' ? viewParam : 'cards';
-  const sort: VictimSort = searchParams.get('sort') === 'name' ? 'name' : 'last';
+  const [q, setQ] = useState(() => searchParams.get('q') ?? '');
+  const debouncedQ = useDebouncedValue(q, 250);
+  const [activity, setActivity] = useState<HostActivity | ''>(() => parseActivity(searchParams.get('activity')));
+  const [listenerFilter, setListenerFilter] = useState(() => searchParams.get('listener') ?? '');
+  const [listenerSearch, setListenerSearch] = useState('');
+  const [listenerStatusFilter, setListenerStatusFilter] = useState<ListenerStatusFilter>('all');
+  const [listenersCollapsed, setListenersCollapsed] = useState(false);
+  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
+  const [pageSize, setPageSize] = useState(20);
+  const [selectedHostId, setSelectedHostId] = useState(() => searchParams.get('host') ?? '');
+  const [detailTab, setDetailTab] = useState<DetailTab>('observations');
 
-  const updateParams = (mutate: (sp: URLSearchParams) => void) => {
+  const [editingListener, setEditingListener] = useState<BeaconListener | null>(null);
+  const [listenerPreset, setListenerPreset] = useState<ListenerPreset | null>(null);
+  const [listenerModalOpen, setListenerModalOpen] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [revoked, setRevoked] = useState<ReadonlySet<string>>(new Set());
+
+  const errText = (e: unknown): string => (e instanceof Error ? e.message : t('beacon.listenerOpFailed'));
+
+  useEffect(() => {
+    const paramQ = searchParams.get('q') ?? '';
+    const paramAct = parseActivity(searchParams.get('activity'));
+    const paramListener = searchParams.get('listener') ?? '';
+    const paramHost = searchParams.get('host') ?? '';
+    setQ(prev => (prev === paramQ ? prev : paramQ));
+    setActivity(prev => (prev === paramAct ? prev : paramAct));
+    setListenerFilter(prev => (prev === paramListener ? prev : paramListener));
+    setSelectedHostId(prev => (prev === paramHost ? prev : paramHost));
+  }, [searchParams]);
+
+  const syncUrl = (next: { q?: string; activity?: HostActivity | ''; listener?: string; host?: string; page?: number }) => {
     const sp = new URLSearchParams(searchParams);
-    mutate(sp);
+    const nq = next.q !== undefined ? next.q : q;
+    const na = next.activity !== undefined ? next.activity : activity;
+    const nl = next.listener !== undefined ? next.listener : listenerFilter;
+    const nh = next.host !== undefined ? next.host : selectedHostId;
+    const np = next.page !== undefined ? next.page : page;
+    if (nq) sp.set('q', nq); else sp.delete('q');
+    if (na) sp.set('activity', na); else sp.delete('activity');
+    if (nl) sp.set('listener', nl); else sp.delete('listener');
+    if (nh) sp.set('host', nh); else sp.delete('host');
+    if (np > 1) sp.set('page', String(np)); else sp.delete('page');
     setSearchParams(sp, { replace: true });
   };
-  const setParam = (key: string, value: string) => updateParams(sp => (value ? sp.set(key, value) : sp.delete(key)));
 
-  const [searchInput, setSearchInput] = useState(urlQ);
-  useEffect(() => setSearchInput(urlQ), [urlQ]);
-  const debouncedSearch = useDebouncedValue(searchInput, 300);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (debouncedSearch !== urlQ) setParam('q', debouncedSearch); }, [debouncedSearch]);
-
-  const [victimPage, setVictimPage] = useState(1);
-  const [victimPageSize, setVictimPageSize] = usePageSize('beacon.victims', 20);
-  const [pollPaused, setPollPaused] = useState(false);
-  const [lastRefreshAt, setLastRefreshAt] = useState<Date | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingListener, setEditingListener] = useState<ListenerResponse | null>(null);
-  const [detail, setDetail] = useState<VictimResponse | null>(null);
-  const [tagDetail, setTagDetail] = useState<VictimTagGroup | null>(null);
-  const [lightbox, setLightbox] = useState<{ payloadId: string; shots: VictimShot[]; index: number } | null>(null);
-  const [revokedPayloads, setRevokedPayloads] = useState<ReadonlySet<string>>(new Set());
-  const [exporting, setExporting] = useState(false);
-
-  useEffect(() => setVictimPage(1), [debouncedSearch, activityFilter, listenerFilter, sort]);
-
-  const listenerOptionsQuery = useQuery({
-    queryKey: queryKeys.beacon.listenerOptions(),
-    queryFn: async () => {
-      const raw = await fetchAllPages((p, size) => listListeners(p, size, ''), { pageSize: 100, maxPages: 5 });
-      const seen = new Set<string>();
-      const items = raw.filter(l => !seen.has(l.id) && Boolean(seen.add(l.id)));
-      return { items, total: items.length };
-    },
-    staleTime: 60_000,
+  const listenersQuery = useQuery({
+    queryKey: queryKeys.beacon.listeners(''),
+    queryFn: () => listListeners(1, 100, ''),
   });
-
-  const victimSortBy = sort === 'name' ? 'hostname' : 'last_seen_at';
-  const victimSortDir: 'asc' | 'desc' = sort === 'name' ? 'asc' : 'desc';
-  const victimsQuery = useQuery({
-    queryKey: queryKeys.beacon.victims(victimPage, victimPageSize, listenerFilter, debouncedSearch, activityFilter, victimSortBy, victimSortDir),
-    queryFn: () => listVictims(victimPage, victimPageSize, listenerFilter, debouncedSearch, activityFilter === 'all' ? '' : activityFilter, victimSortBy, victimSortDir),
+  const hostsQuery = useQuery({
+    queryKey: [...queryKeys.beacon.all, 'hosts', page, pageSize, listenerFilter, debouncedQ, activity],
+    queryFn: () => listHosts(page, pageSize, listenerFilter, debouncedQ, activity),
     placeholderData: prev => prev,
   });
-  const summaryQuery = useQuery({
-    queryKey: queryKeys.beacon.activitySummary(listenerFilter, debouncedSearch),
-    queryFn: () => getVictimActivitySummary(listenerFilter, debouncedSearch),
+  const activeCountQuery = useQuery({
+    queryKey: [...queryKeys.beacon.all, 'hosts-active-count'],
+    queryFn: () => listHosts(1, 1, '', '', 'active'),
+    staleTime: 15_000,
   });
-  const guardQuery = useQuery({ queryKey: queryKeys.settings.accessGuard, queryFn: getAccessGuard, staleTime: 60_000 });
+  const detailQuery = useQuery({
+    queryKey: [...queryKeys.beacon.all, 'host-detail', selectedHostId],
+    queryFn: () => getHost(selectedHostId),
+    enabled: Boolean(selectedHostId),
+  });
 
-  const refreshLive = (events?: readonly { type: string }[]) => {
-    if (!events || events.length === 0) {
-      void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
-    } else {
-      const hasListener = events.some(e => e.type === 'beacon.listener');
-      const hasVictim = events.some(e => e.type === 'beacon.checkin' || e.type === 'beacon.payload');
-      if (hasListener) for (const k of ['listeners', 'listener-options']) void qc.invalidateQueries({ queryKey: queryKeys.beacon.sub(k) });
-      if (hasVictim || !hasListener) for (const k of ['victims', 'activity-summary', 'listener-host-counts', 'tag-groups']) void qc.invalidateQueries({ queryKey: queryKeys.beacon.sub(k) });
+  const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
+  const hosts = useMemo(() => hostsQuery.data?.data ?? [], [hostsQuery.data]);
+  const totalHosts = hostsQuery.data?.total ?? 0;
+  const activeHostsTotal = activeCountQuery.data?.total ?? 0;
+  const selectedHost = detailQuery.data?.host ?? hosts.find(h => h.id === selectedHostId) ?? null;
+
+  const runningCount = useMemo(() => listeners.filter(l => l.status === 'running').length, [listeners]);
+  const stoppedCount = listeners.length - runningCount;
+  const latestSeen = useMemo(() => hosts[0]?.last_seen_at ?? null, [hosts]);
+  const activeListenerObj = useMemo(() => listeners.find(l => l.id === listenerFilter) ?? null, [listeners, listenerFilter]);
+
+  const visibleListeners = useMemo(() => {
+    const needle = listenerSearch.trim().toLowerCase();
+    return listeners.filter(l => {
+      if (listenerStatusFilter !== 'all' && l.status !== listenerStatusFilter) return false;
+      if (!needle) return true;
+      return l.name.toLowerCase().includes(needle)
+        || l.bind_addr.toLowerCase().includes(needle)
+        || l.callback_host.toLowerCase().includes(needle)
+        || String(l.port).includes(needle);
+    });
+  }, [listeners, listenerSearch, listenerStatusFilter]);
+
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
+    setError('');
+  };
+
+  const openCreate = (preset?: ListenerPreset) => {
+    setEditingListener(null);
+    setListenerPreset(preset ?? null);
+    setListenerModalOpen(true);
+  };
+
+  const openEdit = (l: BeaconListener) => {
+    setEditingListener(l);
+    setListenerPreset(null);
+    setListenerModalOpen(true);
+  };
+
+  const toggleListener = async (l: BeaconListener, start: boolean) => {
+    setBusy(start ? `start:${l.id}` : `stop:${l.id}`);
+    setError('');
+    try {
+      if (start) await startListener(l.id);
+      else await stopListener(l.id);
+      toast.success(start ? t('beacon.listenerStartSuccess') : t('beacon.listenerStopSuccess'));
+      refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
     }
-    setLastRefreshAt(new Date());
   };
 
-  const listenerOptions = useMemo(() => listenerOptionsQuery.data?.items ?? [], [listenerOptionsQuery.data]);
-  const listenerTotal = listenerOptionsQuery.data?.total ?? 0;
-  const runningCount = listenerOptions.filter(l => l.status === 'running').length;
-  const anyRunning = runningCount > 0;
-  const connected = useLiveInvalidation({ topics: ['beacon'], refresh: refreshLive, enabled: !pollPaused, pollIntervalMs: 5_000, pollEnabled: anyRunning && !pollPaused });
-  const listenerNameById = useMemo(() => Object.fromEntries(listenerOptions.map(l => [l.id, l.name])), [listenerOptions]);
-
-  const deleteVictimMutation = useAppMutation({
-    mutationFn: (id: string) => deleteVictim(id),
-    successToast: t('beacon.hostsDeleteSuccess'),
-    errorFallback: t('beacon.hostsDeleteFailed'),
-    invalidate: [queryKeys.beacon.all],
-  });
-  const handleDeleteVictim = async (v: VictimResponse) => {
-    if (!(await confirm({ title: t('beacon.hostsDeleteTitle'), description: t('beacon.hostsDeleteConfirm', { hostname: v.hostname || '—' }), danger: true, confirmLabel: t('common.delete') }))) return;
-    try { await deleteVictimMutation.mutateAsync(v.id); if (detail?.id === v.id) setDetail(null); } catch { /* handled by mutation */ }
+  const removeListener = async (l: BeaconListener) => {
+    const ok = await confirm({
+      title: t('beacon.listenerDeleteTitle'),
+      description: t('beacon.listenerDeleteConfirm', { name: l.name }),
+      confirmLabel: t('common.delete'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(`del:${l.id}`);
+    setError('');
+    try {
+      await deleteListener(l.id);
+      if (listenerFilter === l.id) {
+        setListenerFilter('');
+        syncUrl({ listener: '', page: 1 });
+      }
+      toast.success(t('beacon.listenerDeleteSuccess'));
+      refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
   };
 
-  const openNewForm = () => { setEditingListener(null); setFormOpen(true); };
-  const openSingleScreenshot = (v: VictimResponse) => {
-    if (v.screenshot_file) setLightbox({ payloadId: v.payload_id, shots: [{ filename: v.screenshot_file, captured_at: v.last_seen_at ? String(v.last_seen_at) : '', size_bytes: 0 }], index: 0 });
+  const removeHost = async (h: BeaconHost) => {
+    const ok = await confirm({
+      title: t('beacon.hostsDeleteTitle'),
+      description: t('beacon.hostsDeleteConfirm', { hostname: h.hostname || h.id }),
+      confirmLabel: t('common.delete'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(`host:${h.id}`);
+    setError('');
+    try {
+      await deleteHost(h.id);
+      if (selectedHostId === h.id) {
+        setSelectedHostId('');
+        syncUrl({ host: '' });
+      }
+      toast.success(t('beacon.hostsDeleteSuccess'));
+      refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
   };
 
-  const counts = summaryQuery.data ?? { active: 0, offline: 0, history: 0, last_seen_at: null };
-  const allVictimsTotal = counts.active + counts.offline + counts.history;
-  const victims = victimsQuery.data?.data ?? [];
-  const victimTotal = victimsQuery.data?.total ?? 0;
-  const lastReportAt = counts.last_seen_at || victims[0]?.last_seen_at || null;
-  const hasActiveFilters = Boolean(debouncedSearch) || activityFilter !== 'all' || Boolean(listenerFilter);
-  const firstRun = !hasActiveFilters && !listenerOptionsQuery.isLoading && !listenerOptionsQuery.isError && !summaryQuery.isLoading && !summaryQuery.isError && listenerTotal === 0 && allVictimsTotal === 0;
-  const guardBlocked = guardQuery.data?.stats?.['c2_callback'] ?? 0;
-  const liveTone = pollPaused ? 'neutral' : connected ? 'success' : anyRunning ? 'info' : 'neutral';
-  const liveLabel = t(pollPaused ? 'beacon.live.paused' : connected ? 'beacon.live.live' : anyRunning ? 'beacon.live.polling' : 'beacon.live.idle');
-  const togglePollLabel = t(pollPaused ? 'beacon.live.resume' : 'beacon.live.pause');
-  const kpis = [
-    { label: t('beacon.kpi.listeners'), value: String(listenerTotal), tone: 'brand' as const, sub: t('beacon.kpi.listenersFoot', { running: runningCount, stopped: Math.max(0, listenerTotal - runningCount) }), icon: <Radio className="h-4 w-4" /> },
-    { label: t('beacon.kpi.active'), value: String(counts.active), tone: 'success' as const, sub: t('beacon.kpi.activeFoot', { time: formatRelativeTime(lastReportAt, locale) }), icon: <Activity className="h-4 w-4" /> },
-    { label: t('beacon.kpi.total'), value: String(allVictimsTotal), tone: 'info' as const, sub: t('beacon.kpi.totalFoot'), icon: <Server className="h-4 w-4" /> },
-    { label: t('beacon.kpi.lastSeen'), value: formatRelativeTime(lastReportAt, locale), tone: 'warning' as const, sub: lastReportAt ? formatDateTime(lastReportAt) : '—', icon: <Clock3 className="h-4 w-4" /> },
-  ];
+  const revoke = async (payloadId: string) => {
+    const ok = await confirm({
+      title: t('beacon.revoke.confirmTitle'),
+      description: t('beacon.revoke.confirmDesc', { payloadId }),
+      confirmLabel: t('beacon.revoke.confirmBtn'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(`rev:${payloadId}`);
+    setError('');
+    try {
+      await revokeBeaconPayload(payloadId);
+      setRevoked(prev => new Set(prev).add(payloadId));
+      toast.success(t('beacon.revoke.done'));
+      void qc.invalidateQueries({ queryKey: [...queryKeys.beacon.all, 'host-detail', selectedHostId] });
+      void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const exportHostsCsv = async () => {
+    setBusy('export-csv');
+    try {
+      const all = await fetchAllPages((p, ps) => listHosts(p, ps, listenerFilter, debouncedQ, activity), { pageSize: 100 });
+      downloadCsv(
+        `beacon-hosts-${new Date().toISOString().slice(0, 10)}.csv`,
+        [
+          t('beacon.hostsHostname'), t('beacon.hostsUsername'), t('beacon.obs.domain'),
+          t('beacon.hostsOsVersion'), t('beacon.hostsPublicIp'), t('beacon.drawer.netInternal'),
+          t('beacon.hostsMac'), t('beacon.fingerprint'), t('beacon.hostsFirstSeen'), t('beacon.hostsLastSeen'),
+        ],
+        all.map(h => [
+          h.hostname, h.username, h.domain, h.os_version, h.public_ip, h.internal_ips,
+          h.mac_addresses, h.fingerprint, formatDateTime(h.first_seen_at, true), formatDateTime(h.last_seen_at, true),
+        ]),
+      );
+      toast.success(t('beacon.exportSuccess', { count: all.length }));
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const exportHostDetailJson = () => {
+    if (!detailQuery.data) return;
+    const blob = new Blob([JSON.stringify(detailQuery.data, null, 2)], { type: 'application/json;charset=utf-8' });
+    triggerBlobDownload(blob, `host-${detailQuery.data.host.hostname || detailQuery.data.host.id}.json`);
+  };
+
+  const selectHost = (id: string) => {
+    setSelectedHostId(id);
+    setDetailTab('observations');
+    syncUrl({ host: id });
+  };
+
+  const selectListenerFilter = (id: string) => {
+    setListenerFilter(id);
+    setPage(1);
+    syncUrl({ listener: id, page: 1 });
+  };
+
+  const hasFilter = Boolean(q.trim() || activity || listenerFilter);
+  const resetFilters = () => {
+    setQ('');
+    setActivity('');
+    setListenerFilter('');
+    setPage(1);
+    syncUrl({ q: '', activity: '', listener: '', page: 1 });
+  };
+
+  const [mountNow] = useState(() => Date.now());
+  const renderNow = hostsQuery.dataUpdatedAt || mountNow;
+
+  const hostColumns = useMemo<ColumnDef<BeaconHost, unknown>[]>(() => [
+    {
+      accessorKey: 'hostname',
+      header: t('beacon.colHost'),
+      cell: ({ row: { original: h } }) => {
+        const online = isHostActive(h.last_seen_at, renderNow);
+        const identityText = [h.domain, h.username].filter(Boolean).join('\\');
+        return (
+          <div className="flex max-w-xs min-w-0 items-center gap-3">
+            <span className={cn(
+              'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border',
+              online ? 'border-success-border bg-success-soft text-success-ink' : 'border-border bg-surface-muted text-ink-secondary',
+            )} aria-hidden>
+              <Monitor className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate font-medium text-ink">{h.hostname || 'Unknown'}</span>
+                <Badge size="sm" tone={online ? 'success' : 'neutral'} dot pulse={online}>
+                  {online ? t('beacon.statusOnline') : t('beacon.statusOffline')}
+                </Badge>
+              </div>
+              <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-ink-muted">
+                <User className="h-3 w-3 shrink-0" aria-hidden />
+                <span className="truncate">{identityText || '—'}</span>
+              </div>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: 'os_version',
+      header: t('beacon.colOs'),
+      cell: ({ row: { original: h } }) => (
+        <span className="block max-w-[180px] truncate text-xs text-ink-secondary" title={h.os_version || undefined}>
+          {h.os_version || '—'}
+        </span>
+      ),
+    },
+    {
+      accessorKey: 'public_ip',
+      header: t('beacon.colNetwork'),
+      cell: ({ row: { original: h } }) => {
+        const firstInternal = h.internal_ips?.split(/[,;\n]+/)[0]?.trim() ?? '';
+        return (
+          <div className="group/net min-w-0">
+            <div className="flex items-center gap-1 font-mono text-xs text-ink">
+              <span>{h.public_ip || '—'}</span>
+              {h.public_ip && (
+                <CopyButton
+                  text={h.public_ip}
+                  stopPropagation
+                  className="h-5 w-5 opacity-0 transition-opacity group-hover/net:opacity-100 focus-visible:opacity-100"
+                />
+              )}
+            </div>
+            {firstInternal && (
+              <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">{firstInternal}</div>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: 'checkin_count',
+      header: t('beacon.colCheckins'),
+      meta: { align: 'right' },
+      cell: ({ row: { original: h } }) => (
+        <Badge size="sm" tone="neutral">{t('beacon.checkins', { count: h.checkin_count })}</Badge>
+      ),
+    },
+    {
+      accessorKey: 'last_seen_at',
+      header: t('beacon.colLastSeen'),
+      cell: ({ row: { original: h } }) => (
+        <div className="whitespace-nowrap">
+          <div className="text-xs font-medium text-ink">{formatRelativeTime(h.last_seen_at, locale)}</div>
+          <div className="font-mono text-[11px] text-ink-muted tnum">{formatDateTime(h.last_seen_at)}</div>
+        </div>
+      ),
+    },
+    {
+      id: 'actions',
+      header: t('common.actions'),
+      enableSorting: false,
+      cell: ({ row: { original: h } }) => (
+        <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+          <Button size="xs" variant="secondary" onClick={() => selectHost(h.id)}>
+            <Eye className="h-3.5 w-3.5" />
+            {t('beacon.hostsDetail')}
+          </Button>
+          <ActionMenu
+            items={[
+              {
+                label: t('beacon.copyFingerprint'),
+                icon: <Copy className="h-3.5 w-3.5" />,
+                onSelect: () => void copyWithToast(h.fingerprint, t('common.copied'), t('common.copyFailed')),
+              },
+              {
+                label: t('common.delete'),
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                tone: 'danger',
+                separatorBefore: true,
+                onSelect: () => void removeHost(h),
+              },
+            ]}
+          />
+        </div>
+      ),
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [locale, renderNow, t]);
 
   return (
     <PageContainer>
       <PageHeader
-        title={t('beacon.title')} description={t('beacon.subtitle')}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {guardBlocked > 0 && (
-              <Button variant="ghost" size="sm" className="border border-warning/40 bg-warning-soft/50 text-warning-ink" title={t('beacon.guardBlockedHint')} onClick={() => void navigate('/settings?tab=security')}>
-                <ShieldAlert className="h-3.5 w-3.5" />{t('beacon.guardBlocked', { count: guardBlocked })}
-              </Button>
-            )}
-            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-1 shadow-xs">
-              <Badge size="sm" tone={liveTone} dot pulse={!pollPaused && connected}>{liveLabel}</Badge>
-              {lastRefreshAt && <span className="hidden px-1 text-[11px] text-ink-muted sm:inline tnum" title={formatDateTime(lastRefreshAt.getTime())}>{formatRelativeTime(lastRefreshAt.getTime(), locale)}</span>}
-              <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden />
-              <Button variant="ghost" size="xs" className="hit-target" aria-pressed={pollPaused} aria-label={togglePollLabel} title={togglePollLabel} onClick={() => setPollPaused(p => !p)}>
-                {pollPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}<span className="hidden md:inline">{togglePollLabel}</span>
-              </Button>
-              <Button variant="ghost" size="xs" className="hit-target" onClick={() => refreshLive()} aria-label={t('beacon.live.refresh')} title={t('beacon.live.refresh')}><RefreshCw className="h-3 w-3" /></Button>
-            </div>
-            {!firstRun && (
-              <>
-                <Button
-                  variant="secondary" size="sm" loading={exporting} title={t(view === 'groups' ? 'beacon.exportGroupsHint' : 'beacon.exportHint')}
-                  onClick={() => void runDownload(() => { const act = activityFilter === 'all' ? '' : activityFilter; return view === 'groups' ? downloadTagGroupsCsv(debouncedSearch, act) : downloadVictimsZip(debouncedSearch, listenerFilter, act); }, t('beacon.exportFailed'), setExporting)}
-                >
-                  <Download className="h-3.5 w-3.5" />{t('beacon.exportEvidence')}
-                </Button>
-                <Button variant="primary" size="sm" onClick={openNewForm}><Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}</Button>
-              </>
-            )}
-          </div>
-        }
+        layout="responsive"
+        title={t('beacon.title')}
+        description={t('beacon.subtitle')}
+        badge={runningCount > 0 ? (
+          <Badge tone="success" dot pulse size="sm">
+            {runningCount} {t('beacon.listenerRunning')}
+          </Badge>
+        ) : undefined}
+        actions={(
+          <>
+            <Button variant="secondary" size="sm" loading={busy === 'export-csv'} disabled={totalHosts === 0} onClick={() => void exportHostsCsv()}>
+              <Download className="h-3.5 w-3.5" />{t('beacon.exportCsv')}
+            </Button>
+            <Button variant="secondary" size="sm" loading={hostsQuery.isFetching || listenersQuery.isFetching} onClick={refresh}>
+              {!(hostsQuery.isFetching || listenersQuery.isFetching) && <RefreshCw className="h-3.5 w-3.5" />}
+              {t('beacon.live.refresh')}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => openCreate()}>
+              <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
+            </Button>
+          </>
+        )}
       />
 
-      {firstRun ? (
-        <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
-          <div className="relative flex flex-col items-center justify-center bg-[radial-gradient(var(--color-border-strong)_1px,transparent_1px)] [background-size:20px_20px] px-6 py-12 text-center">
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-brand/25 bg-brand-soft text-brand-ink shadow-xs"><Radio className="h-5 w-5" /></div>
-            <h2 className="text-base font-semibold text-ink">{t('beacon.onboardingTitle')}</h2>
-            <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-ink-muted">{t('beacon.onboardingDesc')}</p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              <Button variant="primary" size="sm" onClick={openNewForm}><Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}</Button>
-              <Button variant="secondary" size="sm" onClick={() => void navigate('/exetools')}><Hammer className="h-3.5 w-3.5" />{t('beacon.goBuilder')}<ArrowRight className="h-3.5 w-3.5" /></Button>
-            </div>
-          </div>
-          <div className="grid divide-y divide-border border-t border-border bg-surface-muted/35 @2xl/page:grid-cols-3 @2xl/page:divide-x @2xl/page:divide-y-0">
-            {ONBOARDING_STEPS.map(([titleKey, descKey]) => (
-              <div key={titleKey} className="p-5"><div className="text-xs font-semibold text-ink">{t(titleKey)}</div><p className="mt-1 text-xs leading-relaxed text-ink-muted">{t(descKey)}</p></div>
-            ))}
-          </div>
+      {error && (
+        <div className="mb-4">
+          <Alert tone="danger" title={error} />
         </div>
-      ) : (
-        <>
-          {summaryQuery.isLoading || listenerOptionsQuery.isLoading ? (
-            <SkeletonList count={4} className="animate-delayed-reveal mb-4 grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-4" itemClassName="h-[88px] rounded-xl" />
-          ) : (
-            <div className="mb-4 grid gap-3 @xl/page:grid-cols-2 @4xl/page:grid-cols-4">{kpis.map(k => <StatCard key={k.label} {...k} />)}</div>
-          )}
-          <div className="grid items-stretch gap-4 @4xl/page:grid-cols-[300px_minmax(0,1fr)] @6xl/page:grid-cols-[320px_minmax(0,1fr)]">
-            <ListenersSection
-              activeListenerId={listenerFilter} allVictimsTotal={allVictimsTotal} listenerTotal={listenerTotal}
-              onEdit={l => { setEditingListener(l); setFormOpen(true); }} onSelectListener={id => setParam('listener', id)}
-            />
-            <VictimsSection
-              victims={victims} total={victimTotal} victimsLoading={victimsQuery.isLoading} victimsError={victimsQuery.isError}
-              onRetryVictims={() => void victimsQuery.refetch()} search={searchInput} debouncedSearch={debouncedSearch} onSearchChange={setSearchInput}
-              activityFilter={activityFilter} onActivityChange={v => setParam('activity', v === 'all' ? '' : v)} activityCounts={counts}
-              allVictimsTotal={allVictimsTotal} listenerFilter={listenerFilter} onClearListener={() => setParam('listener', '')}
-              sort={sort} onSortChange={s => setParam('sort', s === 'last' ? '' : s)} view={view} onViewChange={v => setParam('view', v === 'cards' ? '' : v)}
-              page={victimPage} pageSize={victimPageSize} onPageChange={setVictimPage} onPageSizeChange={setVictimPageSize} listenerNameById={listenerNameById}
-              onClearFilters={() => { setSearchInput(''); updateParams(sp => { sp.delete('q'); sp.delete('activity'); sp.delete('listener'); }); }}
-              onOpenGroupDetail={setTagDetail} onOpenDetail={setDetail} onOpenScreenshot={openSingleScreenshot}
-              onDelete={v => void handleDeleteVictim(v)} deletePending={id => deleteVictimMutation.isPending && deleteVictimMutation.variables === id}
-              anyFilterActive={debouncedSearch !== '' || activityFilter !== 'all' || listenerFilter !== ''}
-            />
-          </div>
-        </>
       )}
 
-      <Suspense fallback={null}>
-        {formOpen && <ListenerFormModal open={formOpen} editing={editingListener} onClose={() => setFormOpen(false)} onSaved={() => { setFormOpen(false); void qc.invalidateQueries({ queryKey: queryKeys.beacon.all }); }} />}
-        {detail !== null && (
-          <VictimDetailSheet
-            victim={detail} listenerNameById={listenerNameById} revokedPayloads={revokedPayloads}
-            onPayloadRevoked={id => setRevokedPayloads(prev => new Set(prev).add(id))} onClose={() => setDetail(null)}
-            onOpenScreenshot={(v, shots, index) => shots.length > 0 && setLightbox({ payloadId: v.payload_id, shots, index })}
-            onRemove={v => void handleDeleteVictim(v)} removePending={deleteVictimMutation.isPending && deleteVictimMutation.variables === detail.id}
-          />
-        )}
-        {tagDetail !== null && (
-          <TagGroupModal
-            group={tagDetail} listenerNameById={listenerNameById} onClose={() => setTagDetail(null)}
-            onOpenDetail={setDetail} onOpenScreenshot={openSingleScreenshot} onDelete={v => void handleDeleteVictim(v)}
-            deletePending={id => deleteVictimMutation.isPending && deleteVictimMutation.variables === id}
-            onFilterInList={tag => { setTagDetail(null); updateParams(sp => { sp.delete('view'); sp.set('q', tag); }); setSearchInput(tag); }}
-          />
-        )}
-        {lightbox && <ScreenshotLightbox open onClose={() => setLightbox(null)} payloadId={lightbox.payloadId} shots={lightbox.shots} index={lightbox.index} onIndexChange={index => setLightbox(prev => (prev ? { ...prev, index } : prev))} />}
-      </Suspense>
+      {/* Grouped KPI Strip */}
+      <section className="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-card @4xl/page:grid-cols-4">
+        <StatCard
+          grouped
+          label={t('beacon.kpi.listeners')}
+          value={<span>{formatNumber(runningCount)}<span className="text-base font-normal text-ink-muted"> / {formatNumber(listeners.length)}</span></span>}
+          tone={runningCount > 0 ? 'success' : 'neutral'}
+          icon={<Radio className="size-4" />}
+          sub={t('beacon.kpi.listenersFoot', { running: runningCount, stopped: stoppedCount })}
+        />
+        <StatCard
+          grouped
+          label={t('beacon.kpi.active')}
+          value={formatNumber(activeHostsTotal)}
+          tone={activeHostsTotal > 0 ? 'brand' : 'neutral'}
+          icon={<Activity className="size-4" />}
+          sub={t('beacon.kpi.activeFoot', { time: latestSeen ? formatRelativeTime(latestSeen, locale) : '—' })}
+          className={activity === 'active' ? 'bg-brand-soft/35' : undefined}
+          onClick={() => {
+            const next = activity === 'active' ? '' : 'active';
+            setActivity(next);
+            setPage(1);
+            syncUrl({ activity: next, page: 1 });
+          }}
+        />
+        <StatCard
+          grouped
+          label={t('beacon.kpi.total')}
+          value={formatNumber(totalHosts)}
+          tone="info"
+          icon={<Monitor className="size-4" />}
+          sub={t('beacon.kpi.totalFoot')}
+          onClick={() => {
+            if (activity) {
+              setActivity('');
+              setPage(1);
+              syncUrl({ activity: '', page: 1 });
+            }
+          }}
+        />
+        <StatCard
+          grouped
+          label={t('beacon.kpi.lastSeen')}
+          value={latestSeen ? formatRelativeTime(latestSeen, locale) : '—'}
+          icon={<Clock className="size-4" />}
+          sub={latestSeen ? formatDateTime(latestSeen) : t('beacon.hostsNone')}
+        />
+      </section>
+
+      {/* Onboarding Banner when 0 listeners */}
+      {!listenersQuery.isLoading && listeners.length === 0 ? (
+        <div className="space-y-5">
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+              <div>
+                <h3 className="text-sm font-semibold text-ink">{t('beacon.onboardingTitle')}</h3>
+                <p className="mt-0.5 text-xs text-ink-muted">{t('beacon.onboardingDesc')}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'HTTPS-443', port: 443 })}>
+                  <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset443')}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'Test-8443', port: 8443 })}>
+                  <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset8443')}
+                </Button>
+                <Button size="sm" variant="primary" onClick={() => openCreate()}>
+                  <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
+                </Button>
+              </div>
+            </div>
+            <div className="grid gap-3 p-4 md:grid-cols-3">
+              {[
+                { num: '01', title: t('beacon.onboardingStep1Title'), desc: t('beacon.onboardingStep1Desc'), icon: Radio },
+                { num: '02', title: t('beacon.onboardingStep2Title'), desc: t('beacon.onboardingStep2Desc'), icon: Hammer },
+                { num: '03', title: t('beacon.onboardingStep3Title'), desc: t('beacon.onboardingStep3Desc'), icon: Server },
+              ].map(step => {
+                const Icon = step.icon;
+                return (
+                  <div key={step.num} className="rounded-xl border border-border bg-surface-muted/25 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-semibold text-brand-ink">{step.num}</span>
+                      <Icon className="h-4 w-4 text-ink-muted" aria-hidden />
+                    </div>
+                    <p className="mt-2 text-xs font-semibold text-ink">{step.title}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{step.desc}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <DataSurface>
+            <EmptyState
+              icon={<Monitor className="h-5 w-5" />}
+              title={t('beacon.hostsNone')}
+              description={t('beacon.hostsNoneDesc')}
+            />
+          </DataSurface>
+        </div>
+      ) : (
+        /* Master-Detail Workspace: Collapsible Scrollable Listener Rail (Left) + Hosts DataTable (Right) */
+        <div className={cn('grid items-start gap-5', listenersCollapsed ? 'grid-cols-1' : 'xl:grid-cols-[316px_minmax(0,1fr)]')}>
+          {/* Left Rail: Listeners */}
+          {!listenersCollapsed && (
+          <Card className="xl:sticky xl:top-6">
+            <CardHeader className="px-4 py-3">
+              <div className="flex items-center gap-2">
+                <CardTitle>{t('beacon.listenersSection')}</CardTitle>
+                <Badge size="sm" tone="neutral">{listeners.length}</Badge>
+              </div>
+              <div className="flex items-center gap-1">
+                <IconButton
+                  label={t('beacon.newListener')}
+                  variant="secondary"
+                  onClick={() => openCreate()}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </IconButton>
+                <IconButton
+                  label={t('beacon.sidebar.collapse')}
+                  variant="ghost"
+                  onClick={() => setListenersCollapsed(true)}
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </IconButton>
+              </div>
+            </CardHeader>
+
+            {/* Listener search & status filter when multiple listeners exist */}
+            {listeners.length > 3 && (
+              <div className="space-y-2 border-b border-border bg-surface-muted/25 px-3 py-2.5">
+                <SearchInput
+                  placeholder={t('beacon.listenerSearch')}
+                  value={listenerSearch}
+                  onChange={setListenerSearch}
+                />
+                <Segmented<ListenerStatusFilter>
+                  size="sm"
+                  className="w-full justify-between"
+                  value={listenerStatusFilter}
+                  onChange={setListenerStatusFilter}
+                  options={[
+                    { value: 'all', label: t('beacon.activity.all'), count: listeners.length },
+                    { value: 'running', label: t('beacon.listenerRunning'), count: runningCount },
+                    { value: 'stopped', label: t('beacon.listenerStopped'), count: stoppedCount },
+                  ]}
+                />
+              </div>
+            )}
+
+            {/* Pinned "All Listeners" row */}
+            <div className="border-b border-border p-1.5">
+              <button
+                type="button"
+                onClick={() => selectListenerFilter('')}
+                className={cn(
+                  'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                  listenerFilter === ''
+                    ? 'bg-brand-soft/60 text-brand-ink'
+                    : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
+                )}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Server className="h-3.5 w-3.5" aria-hidden />
+                  {t('beacon.allListenersCard')}
+                </span>
+                <Badge size="sm" tone={listenerFilter === '' ? 'brand' : 'neutral'}>{totalHosts}</Badge>
+              </button>
+            </div>
+
+            {/* Scrollable compact listener list */}
+            <div className="max-h-[540px] divide-y divide-border/70 overflow-y-auto overscroll-contain">
+              {visibleListeners.map(l => {
+                const selected = listenerFilter === l.id;
+                const running = l.status === 'running';
+                const { display, copyAddr } = formatListenerEndpoint(l);
+                const toggling = busy === `start:${l.id}` || busy === `stop:${l.id}`;
+                return (
+                  <div
+                    key={l.id}
+                    className={cn(
+                      'group flex items-center gap-2 px-3 py-2.5 transition-colors',
+                      selected
+                        ? 'bg-brand-soft/35 shadow-[inset_3px_0_0_0_var(--brand)]'
+                        : 'hover:bg-surface-hover/55',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-label={l.name}
+                      className="min-w-0 flex-1 text-left"
+                      title={t('beacon.listenerHostsFilter')}
+                      onClick={() => selectListenerFilter(selected ? '' : l.id)}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
+                          {running && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />}
+                          <span className={cn('relative inline-flex h-2 w-2 rounded-full', running ? 'bg-success' : 'bg-ink-muted/45')} />
+                        </span>
+                        <span className={cn('truncate text-xs font-semibold', selected ? 'text-brand-ink' : 'text-ink')}>
+                          {l.name}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-ink-muted" title={display}>
+                        {display}
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconButton
+                        label={running ? t('beacon.listenerStop') : t('beacon.listenerStart')}
+                        variant="ghost"
+                        loading={toggling}
+                        onClick={() => void toggleListener(l, !running)}
+                        className={running ? 'text-success-ink hover:text-ink' : 'text-ink-muted hover:text-brand-ink'}
+                      >
+                        {running ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      </IconButton>
+                      <ActionMenu
+                        items={[
+                          {
+                            label: t('beacon.buildWithListener'),
+                            icon: <Hammer className="h-3.5 w-3.5" />,
+                            onSelect: () => void navigate(`/builder?wizard=1&listener=${encodeURIComponent(l.id)}`),
+                          },
+                          {
+                            label: t('beacon.listenerCopyAddrBtn'),
+                            icon: <Copy className="h-3.5 w-3.5" />,
+                            onSelect: () => void copyWithToast(copyAddr, t('beacon.listenerCopied'), t('common.copyFailed')),
+                          },
+                          {
+                            label: t('common.edit'),
+                            icon: <Pencil className="h-3.5 w-3.5" />,
+                            onSelect: () => openEdit(l),
+                          },
+                          {
+                            label: t('common.delete'),
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            tone: 'danger',
+                            separatorBefore: true,
+                            onSelect: () => void removeListener(l),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              {visibleListeners.length === 0 && (
+                <div className="px-4 py-8 text-center text-xs text-ink-muted">
+                  {t('common.noResults')}
+                </div>
+              )}
+            </div>
+          </Card>
+          )}
+
+          {/* Right Main Workspace: Checked-in Hosts DataTable */}
+          <DataSurface
+            toolbar={(
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {listenersCollapsed && (
+                    <Button size="xs" variant="secondary" onClick={() => setListenersCollapsed(false)}>
+                      <PanelLeftOpen className="h-3.5 w-3.5" />
+                      {t('beacon.sidebar.expand')} ({listeners.length})
+                    </Button>
+                  )}
+                  <SearchInput
+                    className="w-full sm:w-56"
+                    placeholder={t('beacon.hostsSearch')}
+                    value={q}
+                    onChange={val => { setQ(val); setPage(1); syncUrl({ q: val, page: 1 }); }}
+                  />
+                  <Segmented<HostActivity | ''>
+                    size="sm"
+                    value={activity}
+                    onChange={v => { setActivity(v); setPage(1); syncUrl({ activity: v, page: 1 }); }}
+                    options={[
+                      { value: '', label: t('beacon.activity.all') },
+                      { value: 'active', label: t('beacon.activity.active') },
+                      { value: 'offline', label: t('beacon.activity.offline') },
+                      { value: 'history', label: t('beacon.activity.history') },
+                    ]}
+                  />
+                  {activeListenerObj && (
+                    <Badge size="sm" tone="brand">
+                      <Filter className="h-3 w-3" />
+                      {activeListenerObj.name}
+                      <button
+                        type="button"
+                        aria-label={t('beacon.clearListenerFilter')}
+                        className="ml-0.5 rounded hover:bg-brand/15"
+                        onClick={() => selectListenerFilter('')}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  )}
+                  {hasFilter && (
+                    <Button size="xs" variant="ghost" onClick={resetFilters}>
+                      {t('beacon.clearFilters')}
+                    </Button>
+                  )}
+                </div>
+                <Badge size="sm" tone="neutral">{t('beacon.hostsSection')} · {totalHosts}</Badge>
+              </div>
+            )}
+            footer={(
+              <Pagination
+                page={page}
+                pageSize={pageSize}
+                total={totalHosts}
+                onPageChange={p => { setPage(p); syncUrl({ page: p }); }}
+                onPageSizeChange={ps => { setPageSize(ps); setPage(1); syncUrl({ page: 1 }); }}
+              />
+            )}
+          >
+            <DataTable
+              data={hosts}
+              columns={hostColumns}
+              rowKey={h => h.id}
+              loading={hostsQuery.isLoading}
+              fetching={hostsQuery.isFetching}
+              error={hostsQuery.error}
+              onRetry={() => void hostsQuery.refetch()}
+              onRowClick={h => selectHost(h.id)}
+              emptyState={(
+                <EmptyState
+                  icon={<Monitor className="h-5 w-5" />}
+                  title={hasFilter ? t('beacon.hostsNoMatch') : t('beacon.hostsNone')}
+                  description={hasFilter ? t('beacon.hostsNoMatchDesc') : t('beacon.hostsNoneDesc')}
+                  action={hasFilter ? (
+                    <Button size="sm" variant="secondary" onClick={resetFilters}>
+                      {t('beacon.clearFilters')}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="secondary" onClick={() => void navigate('/builder?wizard=1')}>
+                      <Hammer className="h-3.5 w-3.5" />{t('beacon.goBuilder')}
+                    </Button>
+                  )}
+                />
+              )}
+            />
+          </DataSurface>
+        </div>
+      )}
+
+      <ListenerFormModal
+        open={listenerModalOpen}
+        onOpenChange={setListenerModalOpen}
+        editing={editingListener}
+        preset={listenerPreset}
+        onSaved={refresh}
+      />
+
+      {/* Host Detail Sheet */}
+      <Sheet
+        open={Boolean(selectedHostId)}
+        onOpenChange={open => { if (!open) { setSelectedHostId(''); syncUrl({ host: '' }); } }}
+        width="xl"
+        expandable
+        title={selectedHost ? (
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>{selectedHost.hostname || selectedHost.id}</span>
+            <Badge
+              size="sm"
+              tone={isHostActive(selectedHost.last_seen_at, renderNow) ? 'success' : 'neutral'}
+              dot
+              pulse={isHostActive(selectedHost.last_seen_at, renderNow)}
+            >
+              {isHostActive(selectedHost.last_seen_at, renderNow) ? t('beacon.statusOnline') : t('beacon.statusOffline')}
+            </Badge>
+            <Badge size="sm" tone="neutral">{t('beacon.checkins', { count: selectedHost.checkin_count })}</Badge>
+          </span>
+        ) : t('beacon.hostsDetail')}
+        description={selectedHost ? (
+          <span className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span>{t('beacon.fingerprint')}: <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-ink">{selectedHost.fingerprint}</code></span>
+            <CopyButton text={selectedHost.fingerprint} className="h-4 w-4" />
+            <span>· {t('beacon.hostsFirstSeen')}: {formatDateTime(selectedHost.first_seen_at)}</span>
+            <span>· {t('beacon.hostsLastSeen')}: {formatDateTime(selectedHost.last_seen_at)}</span>
+          </span>
+        ) : undefined}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+            <Segmented<DetailTab>
+              size="sm"
+              value={detailTab}
+              onChange={setDetailTab}
+              options={[
+                { value: 'observations', label: t('beacon.drawer.tabObservations'), count: detailQuery.data?.observations?.length ?? 0 },
+                { value: 'evidence', label: t('beacon.drawer.tabShots'), count: detailQuery.data?.evidence?.length ?? 0 },
+                { value: 'payloads', label: t('beacon.drawer.tabPayloads'), count: detailQuery.data?.links?.length ?? 0 },
+                { value: 'raw', label: t('beacon.drawer.tabRaw') },
+              ]}
+            />
+            <div className="flex items-center gap-1.5">
+              <Button size="xs" variant="secondary" disabled={!detailQuery.data} onClick={exportHostDetailJson}>
+                <FileJson className="h-3.5 w-3.5" />{t('beacon.exportJson')}
+              </Button>
+              <Button size="xs" variant="secondary" loading={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>
+                {!detailQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
+                {t('beacon.live.refresh')}
+              </Button>
+            </div>
+          </div>
+
+          {detailQuery.isLoading && <p className="text-xs text-ink-muted">{t('common.loading')}</p>}
+
+          {selectedHost && detailTab === 'observations' && (
+            <HostObservationsPanel
+              host={selectedHost}
+              observations={detailQuery.data?.observations ?? []}
+            />
+          )}
+
+          {detailTab === 'evidence' && (
+            <EvidenceGalleryPanel evidence={detailQuery.data?.evidence ?? []} />
+          )}
+
+          {detailTab === 'payloads' && (
+            <div className="space-y-5">
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-semibold text-ink">
+                  {t('beacon.payloads.title', { count: detailQuery.data?.links?.length ?? 0 })}
+                </h4>
+                {detailQuery.data?.links?.length ? (
+                  <div className="space-y-2">
+                    {detailQuery.data.links.map(link => {
+                      const isRevoked = revoked.has(link.payload_id) || link.payload_status === 'revoked' || link.payload_status === 'expired';
+                      return (
+                        <div key={link.payload_id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs shadow-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-medium text-ink">{link.payload_id}</span>
+                            <CopyButton text={link.payload_id} className="h-5 w-5" />
+                            <span className="text-ink-muted">{link.target_label || link.target_id || t('beacon.payloads.manual')}</span>
+                            {link.campaign_id && (
+                              <Button size="xs" variant="ghost" onClick={() => void navigate(`/campaigns/${link.campaign_id}`)}>
+                                <ExternalLink className="h-3 w-3" />{t('beacon.drawer.goCampaign')}
+                              </Button>
+                            )}
+                            {link.payload_status && (
+                              <Badge size="sm" tone={link.payload_status === 'active' ? 'success' : 'danger'} dot>{link.payload_status}</Badge>
+                            )}
+                          </div>
+                          <Button size="xs" variant="dangerOutline" disabled={isRevoked} loading={busy === `rev:${link.payload_id}`} onClick={() => void revoke(link.payload_id)}>
+                            {isRevoked ? t('beacon.revoke.revoked') : t('beacon.revoke.action')}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : <EmptyState title={t('beacon.payloads.empty')} />}
+              </div>
+
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-semibold text-ink">
+                  {t('beacon.runs.title', { count: detailQuery.data?.runs?.length ?? 0 })}
+                </h4>
+                {detailQuery.data?.runs?.length ? (
+                  <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface text-xs">
+                    {detailQuery.data.runs.map(r => (
+                      <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-ink-secondary">
+                        <span className="font-mono text-ink">{t('beacon.runs.session')} {r.session_id}</span>
+                        <span className="font-mono text-[11px] text-ink-muted tnum">{r.source_ip} · {formatDateTime(r.received_at, true)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-xs text-ink-muted">{t('beacon.runs.empty')}</p>}
+              </div>
+            </div>
+          )}
+
+          {detailTab === 'raw' && detailQuery.data && (
+            <div className="space-y-2">
+              <div className="flex justify-end">
+                <CopyButton text={JSON.stringify(detailQuery.data, null, 2)} label={t('beacon.drawer.copyRaw')} />
+              </div>
+              <pre className="max-h-[65vh] overflow-auto rounded-xl border border-border bg-surface-muted/40 p-3.5 font-mono text-[11px] text-ink-secondary">
+                {JSON.stringify(detailQuery.data, null, 2)}
+              </pre>
+            </div>
+          )}
+        </div>
+      </Sheet>
     </PageContainer>
   );
 }

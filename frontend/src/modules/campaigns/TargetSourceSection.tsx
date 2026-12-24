@@ -142,13 +142,27 @@ export function TargetSourceSection({
     <>
       {labelSourceField ? <Field label={t('campaign.wizard.targetSource')}>{segmented}</Field> : segmented}
       {s.source === 'emails' && (
-        <Field label={emailsLabel} hint={s.parsedEmails.length > 0 ? t('campaign.detail.addModal.parsedCount', { count: s.parsedEmails.length }) : t('campaign.wizard.emailsHint')} error={errors?.emails}>
-          <Textarea
-            rows={7} className="font-mono text-xs" value={s.emails} hasError={Boolean(errors?.emails)}
-            onChange={e => { s.setEmails(e.target.value); s.setRowErrors([]); onClearError?.('emails'); }}
-            placeholder={'alice@example.com\nbob@example.com'}
-          />
-        </Field>
+        <div className="space-y-2">
+          <Field
+            label={emailsLabel}
+            hint={s.parsedEmails.length > 0 ? t('campaign.detail.addModal.parsedCount', { count: s.validEmailCount }) : t('campaign.wizard.emailsHint')}
+            error={errors?.emails}
+          >
+            <Textarea
+              rows={7} className="font-mono text-xs" value={s.emails} hasError={Boolean(errors?.emails)}
+              onChange={e => { s.setEmails(e.target.value); s.setRowErrors([]); onClearError?.('emails'); }}
+              placeholder={'alice@example.com\nbob@example.com'}
+            />
+          </Field>
+          {s.invalidEmails.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-warning-border/70 bg-warning-soft/45 px-2.5 py-1.5 text-[11px] text-warning-ink">
+              <Badge size="sm" tone="warning">{t('campaign.wizard.invalidEmailsBadge', { count: s.invalidEmails.length })}</Badge>
+              <span className="min-w-0 flex-1 truncate font-mono" title={s.invalidEmails.join(', ')}>
+                {s.invalidEmails.slice(0, 3).join(', ')}{s.invalidEmails.length > 3 ? ` +${s.invalidEmails.length - 3}` : ''}
+              </span>
+            </div>
+          )}
+        </div>
       )}
       {titledErrors && <RowErrorsAlert errors={s.rowErrors} titled />}
       {s.source === 'org' && (

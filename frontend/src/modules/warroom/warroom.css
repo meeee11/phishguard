@@ -230,7 +230,7 @@
 @keyframes wr-blip-pulse { 0%, 100% { opacity: 0.45; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
 @keyframes wr-shockwave { 0% { transform: scale(0.52); opacity: 0.9; } 100% { transform: scale(1.25); opacity: 0; } }
 @keyframes wr-photon-travel { 0% { transform: translate3d(0, 0, 0); opacity: 0; } 16%, 82% { opacity: 1; } 100% { transform: translate3d(28px, 0, 0); opacity: 0; } }
-@keyframes wr-incident-in { from { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+@keyframes wr-incident-in { from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.985); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
 @keyframes wr-incident-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 .war-room-canvas[data-motion='paused'] *,

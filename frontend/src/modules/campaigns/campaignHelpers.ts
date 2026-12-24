@@ -1,8 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload, type ApiRowError } from '@/api/client';
 import type { useConfirm } from '@/design-system';
-import type { useT } from '@/i18n';
+import { useT } from '@/i18n';
 import { splitTokenList, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
 
 export type TFunc = ReturnType<typeof useT>['t'];
@@ -19,7 +19,39 @@ export const fmtRate = (rate: number): string => (Number.isFinite(rate) ? `${rat
 export const parseEmailList = (raw: string, lowercase = false): string[] =>
   Array.from(new Set(splitTokenList(raw).map(s => (lowercase ? s.toLowerCase() : s))));
 
-export const runDownload = (p: Promise<void>): void => { void p.catch(err => toast.error(getErrorMessage(err))); };
+export function useExportAction() {
+  const { t } = useT();
+  const [activeKeys, setActiveKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlightRef = useRef<Set<string>>(new Set());
+
+  const runExport = useCallback(
+    async (key: string, fn: () => Promise<void>): Promise<boolean> => {
+      if (inFlightRef.current.has(key)) return false;
+      inFlightRef.current.add(key);
+      setActiveKeys(prev => new Set(prev).add(key));
+      const tid = toast.loading(t('common.exporting'));
+      try {
+        await fn();
+        toast.success(t('common.exported'), { id: tid });
+        return true;
+      } catch (err) {
+        toast.error(getErrorMessage(err), { id: tid });
+        return false;
+      } finally {
+        inFlightRef.current.delete(key);
+        setActiveKeys(prev => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [t],
+  );
+
+  const isExporting = useCallback((key: string) => activeKeys.has(key), [activeKeys]);
+  return { runExport, isExporting };
+}
 
 export async function runBlobDownload(
   fn: () => Promise<{ blob: Blob; filename: string }>,
@@ -82,11 +114,13 @@ export function useTargetSourceState(lowercaseCount = false) {
   }, []);
 
   const parsedEmails = parseEmailList(emails, lowercaseCount);
+  const invalidEmails = parsedEmails.filter(tok => !isValidEmailToken(tok));
+  const validEmailCount = parsedEmails.length - invalidEmails.length;
   const isDirty = Boolean(emails.trim() || orgUnitId || rosterId || pickedPeople.length > 0);
   return {
     source, setSource, emails, setEmails, orgUnitId, setOrgUnitId, includeDesc, setIncludeDesc,
     rosterId, setRosterId, rosterVerId, setRosterVerId, pickedPeople, setPickedPeople,
-    rowErrors, setRowErrors, parsedEmails, isDirty, reset,
+    rowErrors, setRowErrors, parsedEmails, invalidEmails, validEmailCount, isDirty, reset,
   };
 }
 export type TargetSourceController = ReturnType<typeof useTargetSourceState>;
@@ -132,6 +166,7 @@ export function serializeBatchSchedule(rows: BatchWaveRow[]): string {
 
 const CANARY_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const CANARY_NAMED_EMAIL_RE = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/;
+const isValidEmailToken = (token: string): boolean => CANARY_EMAIL_RE.test(token) || CANARY_NAMED_EMAIL_RE.test(token);
 
 export function parseCanaryRecipients(raw: string): { recipients: { email: string; display_name?: string }[]; invalid: string[] } {
   const tokens = splitTokenList(raw);

@@ -146,7 +146,7 @@ export function ConditionBuilder({ json, onChange, detectedFields }: { json: str
       return (
         <>
           <input value={item.field_b ?? ''} onChange={e => mutateAt(indices, r => { r.field_b = e.target.value; })} placeholder={t('scenarios.condition.compareFieldPlaceholder')} list={crossId} className={INP} />
-          <datalist id={crossId}>{VARS.map(v => <option key={v} value={v} />)}</datalist>
+          <datalist id={crossId}>{allVars.map(v => <option key={v} value={v} />)}</datalist>
         </>
       );
     }

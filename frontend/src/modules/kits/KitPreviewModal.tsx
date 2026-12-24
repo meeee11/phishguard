@@ -14,6 +14,7 @@ import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import {
   renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl,
 } from '@/modules/templates/templatePreviewUtils';
+import { ACTION_KEY, TRIGGER_KEY, labelOf } from '@/modules/scenarios/scenarioFlowUtils';
 import {
   applyPreviewAccent, composeKitScenarioPagePreview, DEFAULT_KIT_ACCENT,
   KIT_ACCENT_SWATCHES, kitCategoryLabelKey, kitChannelLabelKey,
@@ -174,7 +175,7 @@ export function KitPreviewModal({
                 <div className="rounded-lg border border-border bg-surface-muted/35 px-3 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-ink-muted">{t('kits.preview.subject')}:</span>
-                    <span className="font-medium text-ink">{substituteTemplatePreviewText(kit.email.subject)}</span>
+                    <span className="font-medium text-ink">{substituteTemplatePreviewText(kit.email.subject, true, kit.name)}</span>
                   </div>
                   {kit.email.link_labels && (
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
@@ -212,7 +213,11 @@ export function KitPreviewModal({
                   {activePage && (
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
                       {activePage.transitions?.length
-                        ? activePage.transitions.map((tr, i) => <span key={i} className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary">{tr.trigger_type} → {tr.action_type}</span>)
+                        ? activePage.transitions.map((tr, i) => (
+                          <span key={i} className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-ink-secondary">
+                            {labelOf(t, TRIGGER_KEY, tr.trigger_type)} → {labelOf(t, ACTION_KEY, tr.action_type)}
+                          </span>
+                        ))
                         : <span>{t('kits.preview.noTransitions')}</span>}
                     </div>
                   )}

@@ -146,9 +146,7 @@ export function PersonFormModal({
     ? form.name !== (editingPerson.display_name ?? '') || form.notes !== (editingPerson.notes ?? '') || form.status !== (editingPerson.status === 'disabled' ? 'disabled' : 'active') || JSON.stringify(addresses) !== initialAddressesSig
     : Boolean(form.name.trim() || form.email.trim() || form.orgUnitId || form.tagsText.trim() || form.notes.trim() || addresses.some(a => a.address.trim()));
 
-  useSaveShortcut(open, () => {
-    if (canSave && !savePersonMutation.isPending) savePersonMutation.mutate();
-  });
+  useSaveShortcut(Boolean(open && canSave && !savePersonMutation.isPending), () => savePersonMutation.mutate(), { active: open });
 
   const onEnterSubmit = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && canSave && !savePersonMutation.isPending) {

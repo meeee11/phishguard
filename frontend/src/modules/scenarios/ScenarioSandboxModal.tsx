@@ -11,7 +11,7 @@ import { Alert, Badge, Button, Input, Modal, Segmented, Select, Skeleton, Toolti
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { ACTION_KEY, labelOf, normPath } from './scenarioFlowUtils';
+import { ACTION_KEY, TRIGGER_KEY, labelOf, normPath } from './scenarioFlowUtils';
 import { ViewportSegmented } from './scenarioUi';
 
 interface PendingFeedback {
@@ -19,6 +19,18 @@ interface PendingFeedback {
 }
 interface SandboxTrackProbe {
   tracked: boolean; eventType: string; linkKind: string; label: string; href: string; goal: boolean; reason: string; internalPath?: string;
+}
+interface SandboxStepLogEntry {
+  stepNo: number;
+  pagePath: string;
+  pageTitle: string;
+  triggerLabel: string;
+  actionType: string;
+  actionMessage?: string;
+  redirectUrl?: string;
+  matchedTransition?: string;
+  trace: NonNullable<SandboxResult['trace']>;
+  probes: SandboxTrackProbe[];
 }
 type PlayStatus = 'idle' | 'playing' | 'paused' | 'completed' | 'blocked';
 type PlaySpeed = '0.75' | '1' | '2';
@@ -53,8 +65,9 @@ export function ScenarioSandboxModal({
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [sample, setSample] = useState({ email: 'alice@example.com', org: 'Engineering', tags: '' });
   const [sourceMode, setSourceMode] = useState<'draft' | 'published'>('draft');
-  const [traceOpen, setTraceOpen] = useState(true);
   const [result, setResult] = useState<SandboxResult | null>(null);
+  const [stepLog, setStepLog] = useState<SandboxStepLogEntry[]>([]);
+  const [openSteps, setOpenSteps] = useState<Record<number, boolean>>({});
   const [frameNonce, setFrameNonce] = useState(0);
   const [trackProbe, setTrackProbe] = useState<SandboxTrackProbe | null>(null);
   const debSample = useDebouncedValue(`${sample.email}\0${sample.org}\0${sample.tags}`, 400);
@@ -209,12 +222,13 @@ export function ScenarioSandboxModal({
   }, [clearPlayTimer, haltPlayback, t]);
 
   const { mutate: mutateStep, reset: resetStep, isPending, isError, error } = useMutation({
-    mutationFn: async (vars: { req: SandboxRequest; seq: number; forceRemount: boolean }) => ({
+    mutationFn: async (vars: { req: SandboxRequest; seq: number; forceRemount: boolean; recordHistory: boolean }) => ({
       res: await renderScenarioSandbox(scenarioId, vars.req),
       seq: vars.seq,
       forceRemount: vars.forceRemount,
+      recordHistory: vars.recordHistory,
     }),
-    onSuccess: ({ res, seq, forceRemount }) => {
+    onSuccess: ({ res, seq, forceRemount, recordHistory }) => {
       if (seq !== stepSeqRef.current) return;
       const prevKey = prevPageKeyRef.current;
       const nextKey = `${res.page_id}:${forceRemount ? 'remount' : 'stay'}`;
@@ -226,6 +240,32 @@ export function ScenarioSandboxModal({
 
       if (forceRemount) setFrameNonce(n => n + 1);
       setResult(res);
+      if (recordHistory) {
+        setStepLog(prev => {
+          const stepNo = prev.length + 1;
+          const triggerLabel = res.trigger_type
+            ? labelOf(t, TRIGGER_KEY, res.trigger_type)
+            : res.page_load_redirected
+              ? labelOf(t, TRIGGER_KEY, 'page_load')
+              : prev.length === 0
+                ? t('scenarios.sandbox.initialLoad')
+                : t('scenarios.sandbox.manualJump');
+          const nextEntry: SandboxStepLogEntry = {
+            stepNo,
+            pagePath: res.page_path || '/',
+            pageTitle: res.page_title || res.page_path || '/',
+            triggerLabel,
+            actionType: res.action_type || '',
+            actionMessage: res.action_message,
+            redirectUrl: res.redirect_url,
+            matchedTransition: res.matched_transition,
+            trace: res.trace ?? [],
+            probes: [],
+          };
+          setOpenSteps({ [stepNo]: true });
+          return [...prev, nextEntry];
+        });
+      }
       const isFeedback = res.action_type === 'feedback'
         && Boolean(res.action_message || res.clear_fields?.length || res.focus_field);
       if (isFeedback) {
@@ -250,7 +290,7 @@ export function ScenarioSandboxModal({
   });
 
   const runStep = useCallback(
-    (req: SandboxRequest, options?: { remountFrame?: boolean }) => {
+    (req: SandboxRequest, options?: { remountFrame?: boolean; recordHistory?: boolean }) => {
       const email = (req.sample_email ?? sample.email).trim() || 'alice@example.com';
       const org = (req.sample_org_path ?? sample.org).trim() || 'Engineering';
       const tags = (req.sample_tags ?? sample.tags).trim();
@@ -262,6 +302,7 @@ export function ScenarioSandboxModal({
       mutateStep({
         seq,
         forceRemount: Boolean(options?.remountFrame),
+        recordHistory: options?.recordHistory ?? true,
         req: { sample_email: email, sample_name: 'Alice Zhang', sample_org_path: org, sample_tags: tags || undefined, device_type: device, use_published: pub || undefined, ...req },
       });
     },
@@ -290,6 +331,8 @@ export function ScenarioSandboxModal({
       samePageAttemptsRef.current = { pageId: '', count: 0 };
       cursorPosRef.current = { x: 76, y: 76 };
       prevPageKeyRef.current = '';
+      setStepLog([]);
+      setOpenSteps({});
       setPlayCaption(t('scenarios.sandbox.autoplayStart'));
       runStep({}, { remountFrame: true });
       return;
@@ -308,6 +351,8 @@ export function ScenarioSandboxModal({
       haltPlayback('idle', '');
       prevPageKeyRef.current = '';
       setResult(null);
+      setStepLog([]);
+      setOpenSteps({});
       setTrackProbe(null);
       pendingFeedbackRef.current = null;
       resetStep();
@@ -315,6 +360,8 @@ export function ScenarioSandboxModal({
     }
     haltPlayback('idle', '');
     prevPageKeyRef.current = '';
+    setStepLog([]);
+    setOpenSteps({});
     setTrackProbe(null);
     runStep({}, { remountFrame: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -331,7 +378,7 @@ export function ScenarioSandboxModal({
     const pub = hasPublishedSnapshot && sourceMode === 'published';
     if (targetSig(email, org, tags, viewport, pub) === lastTargetRef.current) return;
     if (playStatusRef.current === 'playing') haltPlayback('paused', t('scenarios.sandbox.autoplayPaused'));
-    runStep({ page_id: result.page_id, ...carrySession(result), sample_email: email, sample_org_path: org, sample_tags: tags || undefined, device_type: viewport, use_published: pub || undefined });
+    runStep({ page_id: result.page_id, ...carrySession(result), sample_email: email, sample_org_path: org, sample_tags: tags || undefined, device_type: viewport, use_published: pub || undefined }, { recordHistory: false });
   }, [open, debSample, viewport, hasPublishedSnapshot, sourceMode, result, runStep, haltPlayback, t]);
 
   useEffect(() => {
@@ -362,7 +409,15 @@ export function ScenarioSandboxModal({
         if (playStatusRef.current === 'playing') playStepCountRef.current += 1;
         runStep({ page_id: result?.page_id, ...carrySession(result), trigger_type: 'button_click', click_path: asMsgStr(msg.path), button_action: asMsgStr(msg.action) || undefined });
       } else if (msg.type === 'pg-sandbox-track') {
-        setTrackProbe({ tracked: Boolean(msg.tracked), eventType: asMsgStr(msg.eventType, 'page_link_clicked'), linkKind: asMsgStr(msg.linkKind, 'external'), label: asMsgStr(msg.label), href: asMsgStr(msg.href), goal: Boolean(msg.goal), reason: asMsgStr(msg.reason), internalPath: asMsgStr(msg.internalPath) });
+        const probe: SandboxTrackProbe = { tracked: Boolean(msg.tracked), eventType: asMsgStr(msg.eventType, 'page_link_clicked'), linkKind: asMsgStr(msg.linkKind, 'external'), label: asMsgStr(msg.label), href: asMsgStr(msg.href), goal: Boolean(msg.goal), reason: asMsgStr(msg.reason), internalPath: asMsgStr(msg.internalPath) };
+        setTrackProbe(probe);
+        setStepLog(prev => {
+          if (prev.length === 0) return prev;
+          const next = [...prev];
+          const last = next[next.length - 1]!;
+          next[next.length - 1] = { ...last, probes: [...last.probes, probe] };
+          return next;
+        });
       }
     };
     window.addEventListener('message', onMessage);
@@ -371,7 +426,6 @@ export function ScenarioSandboxModal({
 
   const varEntries = Object.entries(result?.variables ?? {});
   const flowVarEntries = Object.entries(result?.flow_vars ?? {});
-  const traceSteps = result?.trace ?? [];
   const hasAutoTimer = Boolean(result && ((result.current_triggers ?? []).includes('auto_timer') || result.page_type === 'delay'));
 
   const actionBanner = useMemo<{ tone: AlertTone; text: string } | null>(() => {
@@ -434,6 +488,9 @@ export function ScenarioSandboxModal({
               samePageAttemptsRef.current = { pageId: '', count: 0 };
               prevPageKeyRef.current = '';
               prevHtmlRef.current = '';
+              setStepLog([]);
+              setOpenSteps({});
+              setTrackProbe(null);
               haltPlayback('idle', '');
               runStep({}, { remountFrame: true });
             }}
@@ -507,9 +564,24 @@ export function ScenarioSandboxModal({
                 options={result.pages.map(p => ({ value: p.id, label: `${p.is_entry ? '★ ' : ''}${p.title || p.path} (${p.path})` }))}
               />
             )}
-            <Input value={sample.email} onChange={e => setSample(s => ({ ...s, email: e.target.value }))} placeholder={t('scenarios.sandbox.sampleEmail')} className="h-8 w-40 bg-surface font-mono text-xs" />
-            <Input value={sample.org} onChange={e => setSample(s => ({ ...s, org: e.target.value }))} placeholder={t('scenarios.sandbox.sampleOrg')} className="h-8 w-28 bg-surface text-xs" />
-            <Input value={sample.tags} onChange={e => setSample(s => ({ ...s, tags: e.target.value }))} placeholder={t('scenarios.sandbox.sampleTags')} className="h-8 w-24 bg-surface text-xs" />
+            <Tooltip content={t('scenarios.sandbox.sampleEmail')} side="bottom">
+              <label className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+                <span>{t('scenarios.sandbox.sampleEmailLabel')}</span>
+                <Input aria-label={t('scenarios.sandbox.sampleEmail')} value={sample.email} onChange={e => setSample(s => ({ ...s, email: e.target.value }))} placeholder={t('scenarios.sandbox.sampleEmail')} className="h-8 w-40 bg-surface font-mono text-xs" />
+              </label>
+            </Tooltip>
+            <Tooltip content={t('scenarios.sandbox.sampleOrg')} side="bottom">
+              <label className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+                <span>{t('scenarios.sandbox.sampleOrgLabel')}</span>
+                <Input aria-label={t('scenarios.sandbox.sampleOrg')} value={sample.org} onChange={e => setSample(s => ({ ...s, org: e.target.value }))} placeholder={t('scenarios.sandbox.sampleOrg')} className="h-8 w-28 bg-surface text-xs" />
+              </label>
+            </Tooltip>
+            <Tooltip content={t('scenarios.sandbox.sampleTags')} side="bottom">
+              <label className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted">
+                <span>{t('scenarios.sandbox.sampleTagsLabel')}</span>
+                <Input aria-label={t('scenarios.sandbox.sampleTags')} value={sample.tags} onChange={e => setSample(s => ({ ...s, tags: e.target.value }))} placeholder={t('scenarios.sandbox.sampleTags')} className="h-8 w-24 bg-surface text-xs" />
+              </label>
+            </Tooltip>
             {hasAutoTimer ? timerBtn : <Tooltip content={t('scenarios.sandbox.triggerTimerDisabled')} side="bottom"><span className="inline-flex">{timerBtn}</span></Tooltip>}
           </div>
           <div className="flex items-center gap-2">
@@ -567,7 +639,7 @@ export function ScenarioSandboxModal({
                     dispatchAutoplayForResult(queued.res, queued.retry);
                   }
                 }}
-                className={cn('h-[min(56vh,520px)] min-h-[420px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-280px)]', viewport === 'mobile' && 'max-w-[390px]')}
+                className={cn('h-[min(56vh,520px)] min-h-[420px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/modal:h-[calc(94dvh-280px)]', viewport === 'mobile' && 'max-w-[390px]')}
               />
             )}
 
@@ -596,7 +668,7 @@ export function ScenarioSandboxModal({
               </div>
             )}
           </div>
-          <div className="flex max-h-[580px] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface-muted/30 p-3 text-xs">
+          <div className="flex max-h-[580px] flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface-muted/30 p-3 text-xs group-data-[expanded=true]/modal:max-h-[calc(94dvh-280px)]">
             <div>
               <div className="mb-1.5 font-semibold text-ink">{t('scenarios.sandbox.vars')}</div>
               {varEntries.length === 0 ? <div className="text-[11px] text-ink-muted">{t('common.empty')}</div> : renderVarList(varEntries)}
@@ -607,30 +679,84 @@ export function ScenarioSandboxModal({
                 {renderVarList(flowVarEntries, '$var.', true)}
               </div>
             )}
-            {traceSteps.length > 0 && (
+            {stepLog.length > 0 && (
               <div className="border-t border-border pt-2.5">
-                <button type="button" aria-expanded={traceOpen} onClick={() => setTraceOpen(v => !v)} className="mb-1.5 flex w-full items-center justify-between font-semibold text-ink hover:text-brand-ink">
-                  <span>{t('scenarios.sandbox.traceTitle', { count: traceSteps.length })}</span>
-                  {traceOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                </button>
-                {traceOpen && (
-                  <div className="space-y-1.5">
-                    {traceSteps.map((step, idx) => (
-                      <div key={`${step.kind}-${step.id ?? idx}-${idx}`} className="rounded-md border border-border bg-surface px-2 py-1.5 text-[11px]">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate font-mono font-medium text-ink">{step.action || step.kind}</span>
-                          <Badge size="sm" tone={step.matched ? 'success' : 'neutral'}>{t(step.matched ? 'scenarios.sandbox.matchedBadge' : 'scenarios.sandbox.skippedBadge')}</Badge>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
-                          {step.trigger && <span>{step.trigger}</span>}
-                          {typeof step.priority === 'number' && <span>P{step.priority}</span>}
-                          {step.reason && <span className="truncate">{step.reason}</span>}
-                        </div>
-                        {step.detail && <div className="mt-0.5 break-all font-mono text-[10px] text-ink-secondary">{step.detail}</div>}
+                <div className="mb-1.5 font-semibold text-ink">{t('scenarios.sandbox.historyTitle', { count: stepLog.length })}</div>
+                <div className="space-y-1.5">
+                  {[...stepLog].reverse().map(entry => {
+                    const isOpen = Boolean(openSteps[entry.stepNo]);
+                    const actionLabel = entry.actionType && entry.actionType !== 'none'
+                      ? labelOf(t, ACTION_KEY, entry.actionType)
+                      : '';
+                    return (
+                      <div key={entry.stepNo} className="overflow-hidden rounded-lg border border-border bg-surface">
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() => setOpenSteps(prev => ({ ...prev, [entry.stepNo]: !prev[entry.stepNo] }))}
+                          className="flex w-full items-center justify-between gap-1.5 px-2 py-1.5 text-left hover:bg-surface-hover/55"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="font-mono text-[10px] font-semibold text-brand-ink">{t('scenarios.sandbox.stepLabel', { step: entry.stepNo })}</span>
+                              <span className="truncate font-mono text-[11px] font-medium text-ink" title={entry.pagePath}>{entry.pagePath}</span>
+                              {actionLabel && (
+                                <Badge size="sm" tone={entry.actionType === 'feedback' ? 'warning' : entry.actionType === 'page_not_found' ? 'danger' : 'info'}>
+                                  {actionLabel}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="mt-0.5 truncate text-[10px] text-ink-muted">{entry.triggerLabel}</div>
+                          </div>
+                          {isOpen ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" />}
+                        </button>
+                        {isOpen && (
+                          <div className="space-y-1.5 border-t border-border/70 bg-surface-muted/20 px-2 py-1.5 text-[11px]">
+                            {entry.actionMessage && (
+                              <div className="rounded border border-border bg-surface px-2 py-1 text-[10px] text-ink-secondary">{entry.actionMessage}</div>
+                            )}
+                            {entry.redirectUrl && (
+                              <div className="truncate rounded border border-info-border bg-info-soft/40 px-2 py-1 font-mono text-[10px] text-info-ink" title={entry.redirectUrl}>→ {entry.redirectUrl}</div>
+                            )}
+                            {entry.probes.length > 0 && (
+                              <div className="space-y-1">
+                                {entry.probes.map((probe, pi) => (
+                                  <div key={pi} className="rounded border border-border bg-surface px-2 py-1 text-[10px]">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <Badge size="sm" tone={probe.tracked ? 'success' : 'neutral'}>{t(probe.tracked ? 'scenarios.sandbox.trackProbeTracked' : 'scenarios.sandbox.trackProbeIgnored')}</Badge>
+                                      <span className="truncate font-medium text-ink">{probe.label || probe.eventType}</span>
+                                      {probe.goal && <Star className="h-2.5 w-2.5 fill-warning text-warning" aria-hidden />}
+                                    </div>
+                                    {probe.href && <div className="mt-0.5 truncate font-mono text-ink-muted">{probe.href}</div>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {entry.trace.length > 0 && (
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-medium text-ink-muted">{t('scenarios.sandbox.traceTitle', { count: entry.trace.length })}</div>
+                                {entry.trace.map((step, idx) => (
+                                  <div key={`${step.kind}-${step.id ?? idx}-${idx}`} className="rounded-md border border-border bg-surface px-2 py-1 text-[10px]">
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <span className="truncate font-mono font-medium text-ink">{step.action || step.kind}</span>
+                                      <Badge size="sm" tone={step.matched ? 'success' : 'neutral'}>{t(step.matched ? 'scenarios.sandbox.matchedBadge' : 'scenarios.sandbox.skippedBadge')}</Badge>
+                                    </div>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-ink-muted">
+                                      {step.trigger && <span>{step.trigger}</span>}
+                                      {typeof step.priority === 'number' && <span>P{step.priority}</span>}
+                                      {step.reason && <span className="truncate">{step.reason}</span>}
+                                    </div>
+                                    {step.detail && <div className="mt-0.5 break-all font-mono text-ink-secondary">{step.detail}</div>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

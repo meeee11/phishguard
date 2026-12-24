@@ -21,6 +21,7 @@ vi.mock('@/api/audience', () => ({
   resolvePeopleByAddresses: vi.fn().mockResolvedValue({ matched: {}, unmatched: [] }),
 }));
 vi.mock('@/api/content', () => ({ listEmailTemplates: mockListEmailTemplates }));
+vi.mock('@/api/builder', () => ({ listRecipes: vi.fn().mockResolvedValue({ data: [], total: 0, page: 1, page_size: 50 }) }));
 vi.mock('@/api/infra', () => ({
   listSites: mockListSites,
   listSmtpAccounts: mockListSmtpAccounts,
@@ -72,9 +73,16 @@ describe('CampaignWizardModal', () => {
     // Review card shows auto-selected default SMTP account
     expect(await screen.findByText('主发信账号')).toBeInTheDocument();
 
-    // Enter target emails with duplicate
+    // Enter target emails with duplicate and an invalid entry, verify live warning
     const emailBox = screen.getByRole('textbox');
+    await user.type(emailBox, 'alice@example.com\nbob@example.com\nalice@example.com\nnot-an-email');
+    expect(screen.getByText('1 条格式异常')).toBeInTheDocument();
+    expect(screen.getByText('已识别 2 个去重邮箱')).toBeInTheDocument();
+
+    // Fix invalid entry and submit campaign creation
+    await user.clear(emailBox);
     await user.type(emailBox, 'alice@example.com\nbob@example.com\nalice@example.com');
+    expect(screen.getByText('2 个目标')).toBeInTheDocument();
 
     // Submit campaign creation
     await user.click(screen.getByRole('button', { name: zhCN['common.create'] }));
@@ -83,7 +91,7 @@ describe('CampaignWizardModal', () => {
         name: 'Q1 安全意识演练',
         smtp_account_id: 'smtp-def',
         smtp_pool_id: '',
-        targets: ['alice@example.com', 'bob@example.com', 'alice@example.com'],
+        targets: ['alice@example.com', 'bob@example.com'],
       }));
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);

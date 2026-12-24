@@ -15,8 +15,8 @@ const ARCHIVE_COUNT_DEFS: ReadonlyArray<readonly [TranslationKey, (s: Record<str
   ['campaign.archive.count.logs', s => s.campaign_send_logs ?? 0],
   ['campaign.archive.count.jobs', s => s.campaign_send_jobs ?? 0],
   ['campaign.archive.count.flow', s => s.flow_sessions ?? 0],
-  ['campaign.archive.count.audits', s => s.build_audits ?? 0],
-  ['campaign.archive.count.beacons', s => s.beacon_victims ?? 0],
+  ['campaign.archive.count.audits', s => s.payload_builds ?? 0],
+  ['campaign.archive.count.issued', s => s.issued_payloads ?? 0],
   ['campaign.archive.count.drops', s => s.drop_events ?? 0],
   ['campaign.archive.count.payloads', s => s.payloads ?? 0],
 ];

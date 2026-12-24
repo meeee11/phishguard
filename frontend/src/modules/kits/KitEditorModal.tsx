@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Upload } from 'lucide-react';
 import { toast } from 'sonner';
@@ -12,6 +12,7 @@ import {
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, Field, Input, Modal, ModalClose, Segmented, Select, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
+import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { splitTokenList } from '@/lib/format';
 import { readJsonFile } from '@/lib/jsonFile';
@@ -80,9 +81,11 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
   const { t } = useT();
   const qc = useQueryClient();
   const scenarioJsonInputRef = useRef<HTMLInputElement>(null);
+  const scenarioDragDepthRef = useRef(0);
   const hydratedKeyRef = useRef<string | null>(null);
   const [f, setF] = useState<KitFormState>(EMPTY_FORM);
   const [initialSig, setInitialSig] = useState('');
+  const [scenarioDragActive, setScenarioDragActive] = useState(false);
   const patch = (next: Partial<KitFormState>) => setF(prev => ({ ...prev, ...next }));
 
   const emailsQuery = useQuery({
@@ -176,8 +179,41 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
   const hasEmailContent = Boolean(f.fromCampaignId) || (showEmail && ((f.emailMode === 'existing' && Boolean(f.fromEmailId)) || (f.emailMode === 'manual' && Boolean(f.emailSubject.trim())) || Boolean(editing?.has_email && f.emailMode === 'existing' && !f.fromEmailId)));
   const hasScenarioContent = Boolean(f.fromCampaignId) || (showScenario && (Boolean(f.fromScenarioId) || Boolean(f.uploadedScenario) || Boolean(editing?.has_scenario)));
   const canSubmit = Boolean(f.name.trim()) && (Boolean(f.fromCampaignId) || (f.kind === 'bundle' ? hasEmailContent && hasScenarioContent : f.kind === 'email' ? hasEmailContent : hasScenarioContent));
+  const missingFields = useMemo(() => {
+    const missing: string[] = [];
+    if (!f.name.trim()) missing.push(t('kits.editor.missingName'));
+    if (showEmail && !hasEmailContent) missing.push(t('kits.editor.missingEmail'));
+    if (showScenario && !hasScenarioContent) missing.push(t('kits.editor.missingScenario'));
+    return missing;
+  }, [f.name, showEmail, hasEmailContent, showScenario, hasScenarioContent, t]);
   const isDirty = useMemo(() => Boolean(open && initialSig && JSON.stringify(f) !== initialSig), [open, initialSig, f]);
-  useSaveShortcut(Boolean(open && canSubmit && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(open && canSubmit && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
+
+  const scenarioDragHandlers = {
+    onDragEnter: (e: DragEvent<HTMLDivElement>) => {
+      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+      e.preventDefault();
+      scenarioDragDepthRef.current += 1;
+      setScenarioDragActive(true);
+    },
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+      e.preventDefault();
+      if (!scenarioDragActive) setScenarioDragActive(true);
+    },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      scenarioDragDepthRef.current = Math.max(0, scenarioDragDepthRef.current - 1);
+      if (scenarioDragDepthRef.current === 0) setScenarioDragActive(false);
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      scenarioDragDepthRef.current = 0;
+      setScenarioDragActive(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file) void handleUploadScenarioJson(file);
+    },
+  };
 
   return (
     <Modal
@@ -188,8 +224,15 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
       description={t('kits.editor.desc')}
       size="lg"
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
-          <div>{isDirty && <Badge size="sm" tone="warning">{t('common.unsavedChanges')}</Badge>}</div>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {isDirty && <Badge size="sm" tone="warning">{t('common.unsavedChanges')}</Badge>}
+            {!canSubmit && missingFields.length > 0 && (
+              <span className="text-[11px] text-ink-muted">
+                {t('kits.editor.missingFieldsHint', { fields: missingFields.join(' · ') })}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
             <Button variant="primary" size="sm" disabled={!canSubmit} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>{t('common.save')}</Button>
@@ -240,7 +283,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
               <Segmented<'existing' | 'manual'> size="sm" value={f.emailMode} onChange={emailMode => patch({ emailMode })} options={[{ value: 'existing', label: t('kits.editor.emailSourceExisting') }, { value: 'manual', label: t('kits.editor.emailSourceManual') }]} />
             </div>
             {f.emailMode === 'existing' ? (
-              <Field label={t('kits.editor.selectEmail')}>
+              <Field label={t('kits.editor.selectEmail')} required={!editing?.has_email}>
                 <Combobox value={f.fromEmailId} onValueChange={fromEmailId => patch({ fromEmailId })} allowEmpty searchPlaceholder={t('kits.editor.searchEmail')} options={(emailsQuery.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject }))} />
               </Field>
             ) : (
@@ -257,7 +300,13 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
         )}
 
         {showScenario && (
-          <div className="space-y-3 rounded-xl border border-border bg-surface-muted/25 p-4">
+          <div
+            {...scenarioDragHandlers}
+            className={cn(
+              'space-y-3 rounded-xl border p-4 transition-colors',
+              scenarioDragActive ? 'border-brand border-dashed bg-brand-soft/35 ring-2 ring-brand/15' : 'border-border bg-surface-muted/25',
+            )}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-ink">{t('kits.editor.scenarioSection')}</div>
               <div>
@@ -275,7 +324,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
                 })}
               </Badge>
             )}
-            <Field label={t('kits.editor.selectScenario')}>
+            <Field label={t('kits.editor.selectScenario')} required={!f.uploadedScenario && !editing?.has_scenario}>
               <Combobox
                 value={f.fromScenarioId}
                 onValueChange={fromScenarioId => patch({ fromScenarioId, ...(fromScenarioId ? { uploadedScenario: null } : {}) })}
@@ -284,6 +333,7 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
                 options={(scenariosQuery.data ?? []).map(sc => ({ value: sc.id, label: sc.name, badge: `${sc.page_count}p`, description: sc.description || sc.entry_path || undefined }))}
               />
             </Field>
+            <p className="text-[11px] text-ink-muted">{t('kits.editor.scenarioDropHint')}</p>
           </div>
         )}
       </div>

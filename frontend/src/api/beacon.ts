@@ -1,47 +1,137 @@
-import { apiBatchIds, apiById, apiCall, apiDelById, apiIdBody, apiPaged, apiRequest, apiVoid, apiWithBody, downloadEndpointFile, endpointUrl } from './client';
-import type {
-  BeaconVictimActivityCounts, CreateListenerRequest, DeletedCountResponse, ListenerResponse,
-  PaginatedResponse, StatusResponse, UpdateListenerRequest, VictimResponse, VictimTagGroup,
-} from './generated';
+import { apiDelById, apiIdBody, apiPaged, apiRequest, apiWithBody, endpointUrl } from './client';
 
-export type { BeaconVictimActivityCounts, CreateListenerRequest, ListenerResponse, UpdateListenerRequest, VictimResponse, VictimTagGroup };
-export type VictimActivity = 'active' | 'offline' | 'history';
-export interface VictimShot { filename: string; captured_at: string; size_bytes: number }
-export interface VictimScreenshotsResponse { payload_id: string; data: VictimShot[]; total: number }
+export type MillisTime = number | null;
 
-const LISTENER_CTRL_TIMEOUT_MS = 75_000;
+export interface BeaconListener {
+  id: string;
+  name: string;
+  bind_addr: string;
+  callback_host: string;
+  port: number;
+  status: 'running' | 'stopped';
+  started_at?: MillisTime;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
 
-export const listListeners = apiPaged<ListenerResponse>('beaconListenersList');
-export const createListener = apiWithBody<ListenerResponse, CreateListenerRequest>('beaconListenersCreate');
-export const updateListener = apiIdBody<ListenerResponse, UpdateListenerRequest>('beaconListenersUpdate');
+export interface CreateListenerRequest {
+  name: string;
+  bind_addr?: string;
+  callback_host?: string;
+  port: number;
+}
+
+export interface UpdateListenerRequest {
+  name?: string;
+  bind_addr?: string;
+  callback_host?: string;
+  port?: number;
+}
+
+export interface BeaconHost {
+  id: string;
+  fingerprint: string;
+  hostname: string;
+  username: string;
+  domain: string;
+  os_version: string;
+  mac_addresses: string;
+  internal_ips: string;
+  public_ip: string;
+  first_seen_at: MillisTime;
+  last_seen_at: MillisTime;
+  checkin_count: number;
+  created_at: MillisTime;
+  updated_at: MillisTime;
+}
+
+export interface HostPayloadLink {
+  host_id: string;
+  payload_id: string;
+  campaign_id: string;
+  target_id: string;
+  target_label: string;
+  payload_status?: string;
+  first_seen_at: MillisTime;
+  last_seen_at: MillisTime;
+  checkin_count: number;
+}
+
+export interface Observation {
+  id: string;
+  run_id: string;
+  payload_id: string;
+  host_id: string;
+  instance: string;
+  module_type: string;
+  schema_version: number;
+  data_json: string;
+  captured_at: MillisTime;
+  created_at: MillisTime;
+}
+
+export interface Evidence {
+  id: string;
+  payload_id: string;
+  run_id: string;
+  host_id: string;
+  category: string;
+  name: string;
+  storage_name: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  received_at: MillisTime;
+  created_at: MillisTime;
+}
+
+export interface PayloadRun {
+  id: string;
+  payload_id: string;
+  listener_id: string;
+  host_id: string;
+  session_id: string;
+  source_ip: string;
+  client_version: string;
+  started_at: MillisTime;
+  received_at: MillisTime;
+  created_at: MillisTime;
+}
+
+export interface HostDetail {
+  host: BeaconHost;
+  links: HostPayloadLink[];
+  observations: Observation[];
+  evidence: Evidence[];
+  runs: PayloadRun[];
+}
+
+export interface PayloadEvidenceResponse {
+  payload_id: string;
+  evidence: Evidence[];
+  observations: Observation[];
+  runs: PayloadRun[];
+}
+
+export interface DeletedCountResponse { deleted: number }
+export interface StatusResponse { status: string }
+export interface PaginatedResponse<T> { data: T[]; total: number; page: number; page_size: number }
+
+export type HostActivity = 'active' | 'offline' | 'history';
+
+export const listListeners = apiPaged<BeaconListener>('beaconListenersList');
+export const createListener = apiWithBody<BeaconListener, CreateListenerRequest>('beaconListenersCreate');
+export const updateListener = apiIdBody<BeaconListener, UpdateListenerRequest>('beaconListenersUpdate');
 export const deleteListener = apiDelById('beaconListenersDelete');
-export const startListener = apiById<ListenerResponse>('beaconListenersStart', { timeoutMs: LISTENER_CTRL_TIMEOUT_MS });
-export const stopListener = apiById<ListenerResponse>('beaconListenersStop', { timeoutMs: LISTENER_CTRL_TIMEOUT_MS });
+export const startListener = (id: string) => apiRequest<BeaconListener>('beaconListenersStart', { params: { id }, timeoutMs: 75_000 });
+export const stopListener = (id: string) => apiRequest<BeaconListener>('beaconListenersStop', { params: { id }, timeoutMs: 75_000 });
 
-export const listVictims = (
-  page = 1, pageSize = 20, listenerId = '', search = '',
-  activity: VictimActivity | '' = '', sortBy = '', sortDir: 'asc' | 'desc' | '' = '',
-) => apiRequest<PaginatedResponse<VictimResponse>>('beaconVictimsList', {
-  query: { page, page_size: pageSize, listener_id: listenerId, search, activity, sort_by: sortBy, sort_dir: sortDir },
-});
-export const getVictimActivitySummary = (listenerId = '', search = '') =>
-  apiRequest<BeaconVictimActivityCounts>('beaconVictimsActivitySummary', { query: { listener_id: listenerId, search } });
-export const deleteVictim = apiDelById('beaconVictimDelete');
-export const deleteVictimsBatch = apiBatchIds<DeletedCountResponse>('beaconVictimsBulkDelete');
-export const deleteAllVictims = apiVoid('beaconVictimsDeleteAll');
-export const getListenerHostCounts = apiCall<Record<string, number>>('beaconListenerHostCounts');
-export const listVictimTagGroups = (page = 1, pageSize = 20, search = '', activity: VictimActivity | '' = '') =>
-  apiRequest<PaginatedResponse<VictimTagGroup>>('beaconVictimsTagGroups', { query: { page, page_size: pageSize, search, activity } });
-export const listVictimsByTag = (tag: string, page = 1, pageSize = 20) =>
-  apiRequest<PaginatedResponse<VictimResponse>>('beaconVictimsByTag', { query: { tag, page, page_size: pageSize } });
-export const listVictimScreenshots = apiById<VictimScreenshotsResponse>('beaconVictimScreenshots');
+export const listHosts = (page = 1, pageSize = 20, listenerId = '', q = '', activity: HostActivity | '' = '') =>
+  apiRequest<PaginatedResponse<BeaconHost>>('beaconHostsList', {
+    query: { page, page_size: pageSize, listener_id: listenerId, q, activity },
+  });
+export const getHost = (id: string) => apiRequest<HostDetail>('beaconHostGet', { params: { id } });
+export const deleteHost = apiDelById('beaconHostDelete');
 export const revokeBeaconPayload = (payloadId: string) =>
   apiRequest<StatusResponse>('beaconPayloadRevoke', { params: { payloadId } });
-export const downloadVictimsZip = (search = '', listenerId = '', activity: VictimActivity | '' = '') =>
-  downloadEndpointFile('beaconExportVictims', { query: { search, listener_id: listenerId, activity }, fallbackFilename: 'beacon-victims.zip' });
-export const downloadVictimsByTagZip = (tag: string) =>
-  downloadEndpointFile('beaconVictimsExportByTag', { query: { tag }, fallbackFilename: `beacon-${tag || 'tag'}.zip` });
-export const downloadTagGroupsCsv = (search = '', activity: VictimActivity | '' = '') =>
-  downloadEndpointFile('beaconVictimsExportTagGroups', { query: { search, activity }, fallbackFilename: 'beacon-tag-groups.csv' });
-export const screenshotUrl = (payloadId: string, filename: string) =>
-  endpointUrl('beaconScreenshotFile', { payloadId, filename });
+export const evidenceUrl = (id: string) => endpointUrl('beaconEvidenceFile', { id });

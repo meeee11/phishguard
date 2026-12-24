@@ -454,7 +454,7 @@ export const settings = {
   "settings.int.mcpGroup.audit": 'Audit trail',
   "settings.int.mcpGroup.drops": 'Drops & exclusions',
   "settings.int.mcpGroup.beacon": 'C2 beacon',
-  "settings.int.mcpGroup.exetools": 'EXE toolchain',
+  "settings.int.mcpGroup.exetools": 'Payload Builder',
   "settings.int.mcpGroup.llm": 'LLM endpoints',
   "settings.int.mcpGroup.settings": 'System settings',
   "settings.int.mcpGroup.dashboard": 'Dashboard',
@@ -548,4 +548,8 @@ export const settings = {
   "settings.network.connectivityEnabledBadge": 'Private & Public Allowed',
   "settings.network.connectivityDisabledBadge": 'Public Only',
   "settings.network.connectivitySavedToast": 'Connectivity probe policy updated',
+  "settings.sec.geoipDropTitle": 'Drop .xdb database file to upload',
+  "settings.sec.geoipDropDesc": 'Drop an IPv4 or IPv6 ip2region .xdb file here to install',
+  "settings.sec.geoipDropHint": 'Click "Upload Local .xdb" above or drag and drop an .xdb file onto this card',
+  "settings.sec.geoipInvalidExt": 'Only .xdb offline GeoIP database files are supported',
 } as const;

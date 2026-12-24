@@ -93,6 +93,10 @@ export function LoginPage() {
   const { user, loading, login } = useAuth();
   const { t } = useT();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    document.title = `${t('auth.title')} · ${t('app.name')}`;
+  }, [t]);
   const location = useLocation();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');

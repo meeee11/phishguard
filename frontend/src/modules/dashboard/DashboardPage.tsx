@@ -30,6 +30,9 @@ const TrendChart = lazy(loadTrendChart);
 
 type RangeDays = '7' | '30' | '90';
 const ONBOARDING_KEY = 'pg:onboarding:collapsed';
+const TREND_DAYS_KEY = 'pg:dashboard:trendDays';
+const parseRangeDays = (saved: string | null): RangeDays => (saved === '30' || saved === '90' ? saved : '7');
+const serializeRangeDays = (v: RangeDays) => v;
 const readOnboardingCollapsed = (saved: string | null) =>
   saved === null ? window.matchMedia('(max-width: 639px)').matches : saved === '1';
 const serializeOnboardingCollapsed = (v: boolean) => (v ? '1' : '0');
@@ -52,8 +55,13 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { confirm } = useConfirm();
-  const [rangeParam, setRangeParam] = useUrlSearchParam('days', '7');
-  const range: RangeDays = rangeParam === '30' || rangeParam === '90' ? rangeParam : '7';
+  const [savedRange, setSavedRange] = useLocalStorageState<RangeDays>(TREND_DAYS_KEY, parseRangeDays, serializeRangeDays);
+  const [rangeParam, setRangeParam] = useUrlSearchParam('days', '');
+  const range: RangeDays = rangeParam === '7' || rangeParam === '30' || rangeParam === '90' ? rangeParam : savedRange;
+  const handleRangeChange = (next: RangeDays) => {
+    setSavedRange(next);
+    setRangeParam(next === '7' ? '' : next);
+  };
   const [onboardingCollapsed, setOnboardingCollapsed] = useLocalStorageState(ONBOARDING_KEY, readOnboardingCollapsed, serializeOnboardingCollapsed);
   const [maskIdentity, setMaskIdentity] = useState(true);
   const checklistId = useId();
@@ -264,7 +272,7 @@ export function DashboardPage() {
               <Card>
                 <CardHeader>
                   <div><CardTitle>{t('dashboard.trend.title')}</CardTitle><CardDescription>{t('dashboard.trend.subtitle')}</CardDescription></div>
-                  <Segmented<RangeDays> ariaLabel={t('dashboard.trend.range')} value={range} onChange={setRangeParam} size="sm" options={[{ value: '7', label: t('dashboard.trend.days7') }, { value: '30', label: t('dashboard.trend.days30') }, { value: '90', label: t('dashboard.trend.days90') }]} />
+                  <Segmented<RangeDays> ariaLabel={t('dashboard.trend.range')} value={range} onChange={handleRangeChange} size="sm" options={[{ value: '7', label: t('dashboard.trend.days7') }, { value: '30', label: t('dashboard.trend.days30') }, { value: '90', label: t('dashboard.trend.days90') }]} />
                 </CardHeader>
                 <CardContent className="min-w-0 p-3 @md/page:p-5">
                   {timeseriesQuery.isError ? (

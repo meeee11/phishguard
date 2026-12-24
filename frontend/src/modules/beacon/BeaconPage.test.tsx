@@ -1,80 +1,119 @@
-import { screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderWithProviders } from '@/test/renderWithProviders';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { ConfirmProvider } from '@/design-system';
+import { I18nProvider } from '@/i18n';
 import { BeaconPage } from './BeaconPage';
 
-vi.mock('@/api/beacon', () => ({
-  ...Object.fromEntries([
-    'listListeners', 'createListener', 'updateListener', 'deleteListener', 'startListener', 'stopListener',
-    'listVictims', 'getVictimActivitySummary', 'getListenerHostCounts', 'listVictimTagGroups', 'listVictimsByTag',
-    'listVictimScreenshots', 'deleteVictim', 'deleteVictimsBatch', 'deleteAllVictims', 'revokeBeaconPayload',
-  ].map(k => [k, vi.fn()])),
-  downloadVictimsZip: vi.fn(() => Promise.resolve()), downloadVictimsByTagZip: vi.fn(() => Promise.resolve()),
-  downloadTagGroupsCsv: vi.fn(() => Promise.resolve()), screenshotUrl: vi.fn(() => '/api/beacon/screenshots/p/shot.png'),
+const mocks = vi.hoisted(() => ({
+  listListeners: vi.fn(),
+  listHosts: vi.fn(),
+  getHost: vi.fn(),
+  deleteHost: vi.fn(),
+  revokeBeaconPayload: vi.fn(),
 }));
-vi.mock('@/api/infra', () => ({ listNetworkInterfaces: vi.fn(() => Promise.resolve([])), checkPortAvailable: vi.fn(() => Promise.resolve({ available: true, message: '' })) }));
-vi.mock('@/api/system', () => ({ getAccessGuard: vi.fn(() => Promise.resolve({ enabled: false, stats: { c2_callback: 0 } })) }));
 
-import * as beaconApi from '@/api/beacon';
-import { checkPortAvailable } from '@/api/infra';
+vi.mock('@/api/beacon', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/api/beacon')>();
+  return {
+    ...actual,
+    listListeners: mocks.listListeners,
+    listHosts: mocks.listHosts,
+    getHost: mocks.getHost,
+    deleteHost: mocks.deleteHost,
+    revokeBeaconPayload: mocks.revokeBeaconPayload,
+  };
+});
 
-const NOW = 1_700_000_000_000;
-const listener = { id: 'l-1', name: 'office-c2', bind_addr: '0.0.0.0', port: 9090, status: 'stopped', created_at: NOW - 9e6, updated_at: NOW - 6e4 };
-const host = {
-  id: 'v-1', listener_id: 'l-1', payload_id: 'aa1100000000000000000000000000ff', campaign_id: '', target_id: 't-1',
-  hostname: 'WIN-TEST-01', username: 'alice', mac_address: '', internal_ips: '[08:00:27:aa:bb:cc] 10.0.0.5',
-  public_ip: '203.0.113.9', os_version: 'Windows 11', uptime: '2 hours', screenshot_file: 'shot-1.png', screenshot_local: 'C:\\shot-1.png',
-  socket_source_ip: '203.0.113.9', extra_data: '', first_seen_at: NOW - 12e4, last_seen_at: NOW - 3e4, created_at: NOW - 12e4, updated_at: NOW - 3e4,
-};
+function renderBeacon(initialUrl = '/beacon') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <I18nProvider>
+      <ConfirmProvider>
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={[initialUrl]}>
+            <Routes>
+              <Route path="/beacon" element={<BeaconPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ConfirmProvider>
+    </I18nProvider>,
+  );
+}
 
 describe('BeaconPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(Date, 'now').mockReturnValue(NOW);
-    vi.mocked(beaconApi.listListeners).mockResolvedValue({ data: [listener], total: 1, page: 1, page_size: 20 });
-    vi.mocked(beaconApi.listVictims).mockResolvedValue({ data: [host], total: 1, page: 1, page_size: 20 });
-    vi.mocked(beaconApi.listVictimTagGroups).mockResolvedValue({ data: [], total: 0, page: 1, page_size: 20 });
-    vi.mocked(beaconApi.getVictimActivitySummary).mockResolvedValue({ active: 1, offline: 2, history: 3, last_seen_at: null });
-    vi.mocked(beaconApi.getListenerHostCounts).mockResolvedValue({ 'l-1': 1 });
+    mocks.listListeners.mockResolvedValue({
+      data: [{
+        id: 'lis-1', name: 'Office C2', bind_addr: '0.0.0.0', callback_host: 'c2.corp.test',
+        port: 443, status: 'running', created_at: 1000, updated_at: 1000,
+      }],
+      total: 1, page: 1, page_size: 100,
+    });
+    mocks.listHosts.mockResolvedValue({
+      data: [{
+        id: 'host-1', fingerprint: 'ws-fin-01|AA:BB:CC:DD:EE:FF', hostname: 'WS-FIN-01',
+        username: 'alice', domain: 'CORP', os_version: 'Windows 11 Build 22631',
+        mac_addresses: 'AA:BB:CC:DD:EE:FF', internal_ips: '10.10.2.5', public_ip: '203.0.113.10',
+        first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
+        created_at: Date.now() - 60_000, updated_at: Date.now() - 10_000,
+      }],
+      total: 1, page: 1, page_size: 20,
+    });
+    mocks.getHost.mockResolvedValue({
+      host: {
+        id: 'host-1', fingerprint: 'ws-fin-01|AA:BB:CC:DD:EE:FF', hostname: 'WS-FIN-01',
+        username: 'alice', domain: 'CORP', os_version: 'Windows 11 Build 22631',
+        mac_addresses: 'AA:BB:CC:DD:EE:FF', internal_ips: '10.10.2.5', public_ip: '203.0.113.10',
+        first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
+        created_at: Date.now() - 60_000, updated_at: Date.now() - 10_000,
+      },
+      links: [{
+        host_id: 'host-1', payload_id: '0123456789abcdef0123456789abcdef',
+        campaign_id: 'camp-1', target_id: 't-1', target_label: 'alice@corp.test',
+        payload_status: 'active', first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
+      }],
+      observations: [
+        { id: 'o1', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'id', module_type: 'system.identity', schema_version: 1, data_json: '{"hostname":"WS-FIN-01","username":"alice","is_admin":true}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o2', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'procs', module_type: 'process.list', schema_version: 1, data_json: '{"name":"explorer.exe","pid":1200,"exe_path":"C:\\\\Windows\\\\explorer.exe"}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o3', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'procs', module_type: 'process.list', schema_version: 1, data_json: '{"name":"notepad.exe","pid":4242,"exe_path":"C:\\\\Windows\\\\notepad.exe"}', captured_at: Date.now(), created_at: Date.now() },
+      ],
+      evidence: [
+        { id: 'ev-1', payload_id: '0123456789abcdef0123456789abcdef', run_id: 'r1', host_id: 'host-1', category: 'screenshots', name: 'shot_01.jpg', storage_name: 'shot_01.jpg', content_type: 'image/jpeg', size_bytes: 20480, sha256: 'deadbeef', received_at: Date.now(), created_at: Date.now() },
+      ],
+      runs: [
+        { id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1', session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v2', started_at: Date.now(), received_at: Date.now(), created_at: Date.now() },
+      ],
+    });
+    mocks.deleteHost.mockResolvedValue(undefined);
   });
-  afterEach(() => vi.restoreAllMocks());
 
-  it('renders listeners, victims, KPIs and starts/creates listeners', async () => {
+  it('renders structured observations, searchable process table, screenshot gallery, and URL sync', async () => {
     const user = userEvent.setup();
-    vi.mocked(beaconApi.startListener).mockResolvedValue({ ...listener, status: 'running' });
-    vi.mocked(beaconApi.createListener).mockResolvedValue({ ...listener, id: 'l-2' });
-    renderWithProviders(<BeaconPage />, { routePath: '/beacon', initialEntries: ['/beacon'] });
-    expect(await screen.findByRole('heading', { name: '反连管理' })).toBeInTheDocument();
-    expect(await screen.findByText('WIN-TEST-01')).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: /启动/ }));
-    await waitFor(() => expect(beaconApi.startListener).toHaveBeenCalledWith('l-1'));
-    await user.click(screen.getByRole('button', { name: /新建监听器/ }));
-    await user.type(await screen.findByPlaceholderText(/办公网回连/), 'branch-c2');
-    await user.click(screen.getByRole('button', { name: /检测端口/ }));
-    await waitFor(() => expect(checkPortAvailable).toHaveBeenCalledWith('0.0.0.0', 9090));
-    await user.click(screen.getByRole('button', { name: '新建' }));
-    await waitFor(() => expect(beaconApi.createListener).toHaveBeenCalledWith({ name: 'branch-c2', bind_addr: '0.0.0.0', port: 9090 }));
-  });
+    renderBeacon('/beacon?listener=lis-1');
+    expect(await screen.findByRole('button', { name: 'Office C2' })).toBeInTheDocument();
+    expect(await screen.findByText('WS-FIN-01')).toBeInTheDocument();
 
-  it('switches filters/views, exports, and revokes credential in detail sheet', async () => {
-    const user = userEvent.setup();
-    vi.mocked(beaconApi.revokeBeaconPayload).mockResolvedValue({ status: 'revoked' });
-    renderWithProviders(<BeaconPage />, { routePath: '/beacon', initialEntries: ['/beacon'] });
-    await screen.findByText('WIN-TEST-01');
-    await user.click(screen.getByRole('radio', { name: /离线/ }));
-    await waitFor(() => expect(beaconApi.listVictims).toHaveBeenCalledWith(1, 20, '', '', 'offline', 'last_seen_at', 'desc'));
-    await user.click(screen.getByRole('radio', { name: /表格/ }));
-    await user.click(await screen.findByRole('checkbox', { name: /选择 WIN-TEST-01/ }));
-    expect(await screen.findByRole('button', { name: /删除 1 条/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: /标签分组/ }));
-    expect(screen.getByPlaceholderText(/搜索主机名/)).toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: /卡片/ }));
-    await user.click(screen.getByRole('button', { name: /导出取证/ }));
-    await waitFor(() => expect(beaconApi.downloadVictimsZip).toHaveBeenCalledWith('', '', 'offline'));
-    await user.click(await screen.findByRole('button', { name: /详情/ }));
-    await user.click(await screen.findByRole('button', { name: /吊销载荷凭证/ }));
-    await user.click(await screen.findByRole('button', { name: '确认吊销' }));
-    await waitFor(() => expect(beaconApi.revokeBeaconPayload).toHaveBeenCalledWith(host.payload_id));
+    // Open host detail Sheet
+    await user.click(screen.getByRole('button', { name: '详情' }));
+    expect(await screen.findByText('管理员权限')).toBeInTheDocument();
+    expect(screen.getByText('explorer.exe')).toBeInTheDocument();
+    expect(screen.getByText('notepad.exe')).toBeInTheDocument();
+
+    // Filter process table
+    const procSearch = screen.getByPlaceholderText('搜索进程名 / PID / 路径…');
+    await user.type(procSearch, 'notepad');
+    await waitFor(() => {
+      expect(screen.queryByText('explorer.exe')).not.toBeInTheDocument();
+      expect(screen.getByText('notepad.exe')).toBeInTheDocument();
+    });
+
+    // Switch to Screenshots tab and verify thumbnail rendered
+    await user.click(screen.getByRole('radio', { name: /截图/ }));
+    expect(await screen.findByAltText('shot_01.jpg')).toBeInTheDocument();
   });
 });

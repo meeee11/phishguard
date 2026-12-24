@@ -96,8 +96,8 @@ export type {
   ScenarioAIGeneratedResponse, ScenarioAISiblingPage, ScenarioImportRequest,
 };
 
-export const generateScenarioAi = (body: GenerateScenarioAIRequest) =>
-  apiRequest<ScenarioAIGeneratedResponse>('scenariosAiGenerate', { body, timeoutMs: 130_000 });
+export const generateScenarioAi = (body: GenerateScenarioAIRequest, signal?: AbortSignal) =>
+  apiRequest<ScenarioAIGeneratedResponse>('scenariosAiGenerate', { body, signal, timeoutMs: 130_000 });
 
 export async function* generateScenarioPageAiStream(
   body: GenerateScenarioPageAIRequest,

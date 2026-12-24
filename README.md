@@ -49,7 +49,7 @@
 | **可编程落地站点** | 独立端口 HTTP/HTTPS + 可配共享域名虚拟主机、可自定义入口链接格式、**严格隔离的 Cookie / URL 会话传输**、自定义前缀/子路径挂载/响应头/兜底、白名单回调捕获（CORS/CSRF/OAuth）、CIDR/GeoIP/时间窗围栏、策略仿真器、Cloudflare Quick/Named Tunnel |
 | **预检、金丝雀与投递** | 排程保存与启动上膛分离、结构化发前预检、**隔离式金丝雀测试（Canary）实时链路验收**、At-Most-Once 四阶段投递、点名/池子双模式分批波次、SMTP 发送池路由与中继连接复用 |
 | **态势、报告与归档** | 1920×1080 120fps SOC 实时作战指挥大屏（抗心跳洪水聚合）、PDF / 自包含 HTML / Word (`.docx`) / JSON 四格式原生报告（严格隐藏明文口令）、SHA-256 可验证冷存储 ZIP 归档与恢复 |
-| **附件与信标联动** | 静态附件库、MinGW 基座 + 微秒级逐目标槽位补丁 EXE 构建、可组合后处理管线、多端口自签 TLS + RSA/AES-GCM 防重放回连归因 |
+| **声明式载荷构建与回连** | 模块/字段采集、动作序列、自定义回传布局、EXE/LNK/ZIP（AES-256 密码）交付树、MinGW 基座槽位补丁构建、固定 v2 加密封装 + 密钥环轮换 + 持久化防重放、逐目标载荷归因 |
 | **AI 自动化与运维** | 内置 Streamable HTTP MCP 服务端（19 工具组 / 240+ 工具、`?mode=compact` 精简发现）、配套 Agent Skill、Ed25519 签名 `.pgupdate` 离线原地升级 |
 
 ---
@@ -291,10 +291,11 @@ sequenceDiagram
 - **四格式原生报告**：同一数据源生成 **PDF**、**独立自包含 HTML**（支持控制台内联沙箱预览）、**Word（`.docx`，纯 Go OOXML）**与 **JSON**，含图表、页内链接/下载热点与 ATT&CK 映射，所有格式均严格隐藏明文口令。
 - **可验证冷存储归档**：已结束演练一键打包为含 `manifest.json`、PDF 报告、逐表 CSV、证据文件与逐文件 SHA-256 校验和的 ZIP 归档包，校验通过后剪枝重表并执行 `VACUUM`；支持防 ZIP 炸弹校验恢复，恢复后历史追踪令牌保持撤销态。
 
-### 6. EXE 载荷两阶段构建与加密信标归因
+### 6. 声明式载荷构建、交付树与加密回连归因
 
-- **两阶段高速构建**：首次使用 MinGW 编译模板基座二进制，后续对每个目标微秒级写入专属槽位补丁（不满足槽位契约自动回退完整编译）；内置可控私网策略的 TCP 连通测试。
-- **可组合后处理与加密回连**：支持反虚拟机、载荷加密、PDF 捆绑、PE 图标/资源/Manifest 修改、RLO、代码签名与 ZIP 打包；多端口自签 TLS 监听器采用 **TLS + RSA 会话密钥封装 + AES-GCM 加密帧** 与 `session/seq` 防重放，回连主机与截图经构建审计精准归因至 `(演练, 目标)`。
+- **声明式 Agent Profile**：按需选择采集模块/字段（身份、系统、网络、进程、截图、环境变量、文件、注册表、自定义字段）、运行后动作序列（等待/采集/发送/打开文件/提示/跳转/清理/退出）与回传布局（JSON / form / NDJSON / multipart 的字段映射）；版本化配置可经 MCP 或控制台管理，并保留自定义 C++ 源码逃生口。
+- **交付树与两阶段构建**：Delivery Profile 支持可执行文件、文档、文本、LNK 快捷方式目录树、RLO 文件名与 ZIP + AES-256 固定/逐目标密码；MinGW 基座只编译一次，逐目标槽位补丁，缺失槽位或自定义源码自动回退完整编译。
+- **固定 v2 加密回连**：外层 `0x03` 信封采用 TLS + RSA-2048 会话密钥封装 + AES-256-GCM，内层携带 `payload_id`、会话随机数与严格递增序号；密钥环按 `key_id` 轮换，重放会话持久化入库，主机/观测/证据（含截图）精准归因至 `(演练, 目标)`。
 
 ### 7. 内置 MCP 服务与 Agent Skill
 
@@ -416,7 +417,7 @@ location / {
 │   │   ├── api/               # 管理路由、中间件、DTO 与资源 handler
 │   │   ├── mcp/               # 内置 MCP（JSON-RPC、19 组 / 240+ 工具、compact 发现）
 │   │   ├── service/           # campaign / mailer / sitehost / flow (含嵌入 runtime.js) /
-│   │   │                      #   beacon / exebuild / exetools / notification / events / llm
+│   │   │                      #   beacon / artifactbuild / notification / events / llm
 │   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 统一 schema.sql & 印章校验）
 │   │   ├── updater/           # 签名离线更新校验、备份与原子替换
 │   │   ├── domain/            # 领域模型与状态不变量
@@ -457,8 +458,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API 约定（RFC 9457 错误信封、幂等键、乐观锁并发） |
 | [docs/backup-restore.md](docs/backup-restore.md) | 备份、恢复、迁移与冷存储归档包规范 |
 | [docs/architecture-i18n-and-time.md](docs/architecture-i18n-and-time.md) | 架构约定、双语 i18n、默认 UTC+8 时间模型与契约生成 |
-| [docs/custom-cpp-template.md](docs/custom-cpp-template.md) | 自定义 C++ 载荷模板编写规范 |
-| [docs/postprocess-step-guide.md](docs/postprocess-step-guide.md) | EXE 后处理步骤扩展指南 |
+| [docs/agent-builder.md](docs/agent-builder.md) | 声明式载荷构建、v2 回连协议与交付配置 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [SECURITY.md](SECURITY.md) | 安全策略、漏洞反馈与部署安全基线 |
 

@@ -162,17 +162,19 @@ func mergeStringMap(dst *map[string]string, src map[string]string) {
 }
 
 type emailRenderInput struct {
-	campaign    store.Campaign
-	tmpl        store.EmailTemplate
-	compiled    *compiledEmailTemplate
-	fromAddress string
-	email          string
-	displayName    string
-	target         trackingTarget
-	openRaw        string
-	clickRaw       string
-	labelRawFor    func(string) string
-	qrRawFor       func(label, suffix string) string
+	campaign         store.Campaign
+	tmpl             store.EmailTemplate
+	compiled         *compiledEmailTemplate
+	fromAddress      string
+	email            string
+	displayName      string
+	target           trackingTarget
+	openRaw          string
+	clickRaw         string
+	labelRawFor      func(string) string
+	qrRawFor         func(label, suffix string) string
+	artifactName     string
+	artifactPassword string
 }
 
 func renderEmailContent(in emailRenderInput) (*personalizedEmail, error) {
@@ -216,6 +218,8 @@ func renderEmailContent(in emailRenderInput) (*personalizedEmail, error) {
 	put("DisplayName", in.displayName, true, true)
 	put("OrgName", campaign.OrgName, true, true)
 	put("CampaignName", campaign.Name, true, true)
+	put("AttachmentName", in.artifactName, true, true)
+	put("AttachmentPassword", in.artifactPassword, true, true)
 	put("OpenToken", in.openRaw, false, false)
 	put("ClickToken", in.clickRaw, false, false)
 	put("ClickURL", entryLinkURLForToken(target, in.clickRaw), true, true)

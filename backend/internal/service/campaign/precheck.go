@@ -17,7 +17,7 @@ import (
 	domainsite "fishtool/internal/domain/site"
 	domainsmtp "fishtool/internal/domain/smtp"
 	"fishtool/internal/domain/template"
-	"fishtool/internal/service/exebuild"
+	"fishtool/internal/service/artifactbuild"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
@@ -401,18 +401,21 @@ func (s *Service) extendDeliveryPrecheck(ctx context.Context, loaded precheckLoa
 	if len(tmpl.AttachmentIDs) > 0 {
 		s.precheckTemplateAttachments(ctx, tmpl, result, t, tf)
 	}
-	if strings.TrimSpace(tmpl.CodeTemplateID) != "" {
+	if strings.TrimSpace(campaign.BuildRecipeID) != "" {
 		lbl := t("precheck.label.code_attachment")
-		if s.exeBuildSvc == nil {
+		if s.payloadBuildSvc == nil {
 			result.AddItem("code_attachment", lbl, "failed", t("precheck.exe.no_service"), true)
 		} else {
 			checkCtx, cancel := context.WithTimeout(ctx, exeAttachmentPrecheckTimeout)
-			err := s.exeBuildSvc.CheckCampaignAttachment(checkCtx, exebuild.CampaignAttachmentRequest{
-				CodeTemplateID: tmpl.CodeTemplateID, CampaignID: campaign.ID, TargetID: "precheck", TargetLabel: "precheck@example.invalid", TrackingToken: "precheck",
+			rb, rerr := s.payloadBuildSvc.ResolveBuild(checkCtx, artifactbuild.BuildRequest{
+				RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID, TargetID: "precheck", TargetLabel: "precheck@example.invalid",
 			})
+			if rerr == nil {
+				rerr = s.payloadBuildSvc.CheckResolved(checkCtx, rb)
+			}
 			cancel()
-			if err != nil {
-				result.AddItem("code_attachment", lbl, "failed", tf(contract.PrecheckExeFailed, msg.Params{"reason": err}), true)
+			if rerr != nil {
+				result.AddItem("code_attachment", lbl, "failed", tf(contract.PrecheckExeFailed, msg.Params{"reason": rerr}), true)
 			} else {
 				result.AddItem("code_attachment", lbl, "passed", t("precheck.exe.passed"), false)
 			}

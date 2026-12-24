@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ChevronRight, Download, Eye, EyeOff, FileText, Layers, ShieldCheck } from 'lucide-react';
+import { Activity, ChevronRight, Download, Eye, EyeOff, FileText, Layers, ShieldCheck } from 'lucide-react';
 import { campaignDownloads, getFormSubmissions, type FormSubmissionMode } from '@/api/campaigns';
-import type { FormSubmissionPageSummary, FormSubmissionRow, FormSubmissionStep } from '@/api/generated';
+import type { FormSubmissionPageSummary, FormSubmissionRow, FormSubmissionStep, TargetStats } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, Sheet, useConfirm } from '@/design-system';
+import { Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, Sheet, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
 import { useTableState } from '@/lib/useTableState';
-import { runDownload } from './campaignHelpers';
+import { useExportAction } from './campaignHelpers';
 import { CopyIconButton, MonoTimeCell, TargetCell } from './campaignUi';
 import { isSensitiveFormField, parseRedactedPasswordLen } from './sensitiveFields';
 import { SubmissionClientMeta } from './SubmissionClientMeta';
@@ -21,9 +21,10 @@ const COLLAPSED_INLINE_FIELDS = 3;
 const EMPTY_SUBMISSIONS: FormSubmissionRow[] = [];
 const submissionRowKey = (r: FormSubmissionRow) => r.event_id || `${r.target_id}-${String(r.submitted_at ?? '')}`;
 
-export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
+export function CampaignFormsTab({ campaignId, onInspectTarget }: { campaignId: string; onInspectTarget?: (target: TargetStats) => void }) {
   const { t } = useT();
   const { confirm } = useConfirm();
+  const exp = useExportAction();
   const [mode, setMode] = useState<FormSubmissionMode>('target');
   const [selectedPagePath, setSelectedPagePath] = useState('');
   const tbl = useTableState('campaign-forms', 20, { resetKey: `${mode}:${selectedPagePath}` });
@@ -52,7 +53,10 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
     confirm({ title: t('campaign.stats.sensitiveExportWarnTitle'), description: t('campaign.stats.sensitiveExportWarnDesc'), confirmLabel: t('campaign.detail.forms.exportCsv'), danger: true });
 
   const handleExportAll = async () => {
-    if (await confirmSensitiveExport()) runDownload(campaignDownloads.formSubmissionsCsv(campaignId, tbl.debouncedSearch, mode, selectedPagePath));
+    if (exp.isExporting('forms')) return;
+    if (await confirmSensitiveExport()) {
+      void exp.runExport('forms', () => campaignDownloads.formSubmissionsCsv(campaignId, tbl.debouncedSearch, mode, selectedPagePath));
+    }
   };
 
   const handleExportSelected = async () => {
@@ -139,6 +143,10 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
 
   const toggleFieldReveal = (key: string) => setRevealedKeys(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const totalAcrossPages = useMemo(() => pages.reduce((sum, p) => sum + p.submissions, 0), [pages]);
+  const rows = submissionsQuery.data?.submissions ?? EMPTY_SUBMISSIONS;
+  const hasFilter = Boolean(tbl.search.trim() || selectedPagePath);
+  const filteredEmpty = hasFilter && !submissionsQuery.isLoading && rows.length === 0;
+  const resetFilters = () => { tbl.setSearch(''); setSelectedPagePath(''); tbl.setPage(1); };
   const pillCls = (active: boolean) => cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors', active ? 'border-brand-border bg-brand-soft text-brand-ink' : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink');
 
   return (
@@ -150,13 +158,17 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
               <Segmented size="sm" value={mode} onChange={v => { setMode(v); tbl.setPage(1); }} options={[{ value: 'target', label: t('campaign.detail.forms.modeTarget') }, { value: 'entry', label: t('campaign.detail.forms.modeEntry') }]} />
               <Badge size="sm" tone="neutral">{t('campaign.detail.forms.countBadge', { count: submissionsQuery.data?.total ?? 0 })}</Badge>
               <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.forms.searchPlaceholder')} className="w-full sm:w-56" />
+              {hasFilter && !filteredEmpty && <Button size="sm" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant={maskSensitive ? 'secondary' : 'soft'} aria-pressed={!maskSensitive} onClick={() => setMaskSensitive(m => !m)}>
                 {maskSensitive ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                 {t(maskSensitive ? 'campaign.detail.forms.revealSensitive' : 'campaign.detail.forms.maskSensitive')}
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => void handleExportAll()}><Download className="h-3.5 w-3.5" />{t('campaign.detail.forms.exportCsv')}</Button>
+              <Button size="sm" variant="secondary" loading={exp.isExporting('forms')} onClick={() => void handleExportAll()}>
+                {!exp.isExporting('forms') && <Download className="h-3.5 w-3.5" />}
+                {t('campaign.detail.forms.exportCsv')}
+              </Button>
             </div>
           </>
         }
@@ -183,13 +195,13 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
         </SelectionBar>
         <DataTable
           selectable selectedIds={tbl.selectedIds} onSelectionChange={tbl.setSelectedIds}
-          data={submissionsQuery.data?.submissions ?? EMPTY_SUBMISSIONS} rowKey={submissionRowKey}
+          data={rows} rowKey={submissionRowKey}
           loading={submissionsQuery.isLoading} fetching={submissionsQuery.isFetching} error={submissionsQuery.error} onRetry={() => void submissionsQuery.refetch()}
           onRowClick={setInspectForm}
           emptyState={
             <EmptyState
               title={t(tbl.debouncedSearch || selectedPagePath ? 'campaign.detail.forms.emptyMatch' : 'campaign.detail.forms.empty')}
-              action={(tbl.search.trim() || selectedPagePath) ? <Button size="sm" variant="secondary" onClick={() => { tbl.setSearch(''); setSelectedPagePath(''); tbl.setPage(1); }}>{t('common.resetFilters')}</Button> : undefined}
+              action={hasFilter ? <Button size="sm" variant="secondary" onClick={resetFilters}>{t('common.resetFilters')}</Button> : undefined}
               className="py-10"
             />
           }
@@ -210,16 +222,61 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
                 <Badge size="sm" tone="info">{t('campaign.detail.forms.submitCount', { count: inspectSteps.length })}</Badge>
                 <span className="font-mono text-[11px] text-ink-muted tnum">{formatDateTime(inspectForm.submitted_at, true)}</span>
               </div>
-              <Button size="xs" variant="ghost" onClick={() => setMaskSensitive(m => !m)}>
-                {maskSensitive ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                {t(maskSensitive ? 'campaign.detail.forms.revealSensitive' : 'campaign.detail.forms.maskSensitive')}
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onInspectTarget && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      const row = inspectForm;
+                      setInspectForm(null);
+                      onInspectTarget({
+                        target_id: row.target_id,
+                        email: row.email,
+                        display_name: row.display_name,
+                        company: '',
+                        department: '',
+                        email_sent: 1,
+                        email_opened: 0,
+                        link_clicked: 0,
+                        qr_scanned: 0,
+                        fields_touched: 0,
+                        dwell_ms: 0,
+                        page_link_clicked: 0,
+                        file_downloaded: 0,
+                        form_submitted: row.submission_count ?? inspectSteps.length,
+                        opened_at: null,
+                        clicked_at: null,
+                        downloaded_at: null,
+                        submitted_at: null,
+                      });
+                    }}
+                  >
+                    <Activity className="h-3 w-3" />
+                    {t('campaign.detail.timeline.inspectBtn')}
+                  </Button>
+                )}
+                <Button size="xs" variant="ghost" onClick={() => setMaskSensitive(m => !m)}>
+                  {maskSensitive ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  {t(maskSensitive ? 'campaign.detail.forms.revealSensitive' : 'campaign.detail.forms.maskSensitive')}
+                </Button>
+              </div>
             </div>
             <div className="space-y-3">
               {inspectSteps.map((step, idx) => {
                 const stepId = step.event_id || `step-${idx}`;
                 const entries = Object.entries(step.fields ?? {});
                 const pageTitle = formatPageLabel(step.page_path, step.page_title);
+                const copyPayload = Object.fromEntries(
+                  entries.map(([k, v]) => {
+                    const cellKey = `${stepId}:${k}`;
+                    const redactedLen = parseRedactedPasswordLen(v);
+                    const sensitive = isSensitiveFormField(k);
+                    const revealed = redactedLen !== null || !maskSensitive || !sensitive || revealedKeys.has(cellKey);
+                    return [k, v ? (revealed ? v : '••••••••') : ''];
+                  }),
+                );
+                const stepJsonText = entries.length > 0 ? JSON.stringify(copyPayload, null, 2) : '';
                 return (
                   <div key={stepId} className="overflow-hidden rounded-xl border border-border bg-surface">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/35 px-3.5 py-2">
@@ -229,7 +286,10 @@ export function CampaignFormsTab({ campaignId }: { campaignId: string }) {
                         <span className="truncate font-medium text-ink">{pageTitle}</span>
                         {step.page_path && step.page_path !== pageTitle && <span className="truncate font-mono text-[10px] text-ink-muted">{step.page_path}</span>}
                       </div>
-                      <span className="font-mono text-[11px] whitespace-nowrap text-ink-muted tnum">{formatDateTime(step.submitted_at, true)}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {stepJsonText && <CopyButton text={stepJsonText} label={t('common.copyJson')} size="xs" variant="ghost" />}
+                        <span className="font-mono text-[11px] whitespace-nowrap text-ink-muted tnum">{formatDateTime(step.submitted_at, true)}</span>
+                      </div>
                     </div>
                     <SubmissionClientMeta meta={step} onNavigateSettings={() => setInspectForm(null)} />
                     <div className="divide-y divide-border">

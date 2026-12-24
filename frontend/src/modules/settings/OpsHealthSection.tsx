@@ -193,7 +193,7 @@ export function OpsSection() {
           { label: t('settings.ops.entScenarios'), val: formatNumber(ops.entities.scenarios), to: '/scenarios' },
           { label: t('settings.ops.entAttachments'), val: formatNumber(ops.entities.attachments), to: '/attachments' },
           { label: t('settings.ops.entListeners'), val: formatNumber(ops.entities.beacon_listeners), sub: t('settings.ops.runningCount', { count: ops.entities.running_listeners }), to: '/beacon' },
-          { label: t('settings.ops.entHosts'), val: formatNumber(ops.entities.beacon_victims), to: '/beacon' },
+          { label: t('settings.ops.entHosts'), val: formatNumber(ops.entities.hosts), to: '/beacon' },
         ];
 
         return (
@@ -234,7 +234,7 @@ export function OpsSection() {
               summary={t('settings.ux.entitiesSummary', {
                 total: formatNumber(
                   ops.entities.campaigns + ops.entities.email_templates + ops.entities.smtp_accounts + ops.entities.site_services
-                    + ops.entities.scenarios + ops.entities.attachments + ops.entities.beacon_listeners + ops.entities.beacon_victims,
+                    + ops.entities.scenarios + ops.entities.attachments + ops.entities.beacon_listeners + ops.entities.hosts,
                 ),
               })}
               badge={

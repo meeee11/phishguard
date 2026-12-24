@@ -58,7 +58,7 @@ func TestSchemaReflectionAndEnums(t *testing.T) {
 		t.Fatalf("action_config schema = %v, want oneOf[string, object]", acSchema)
 	}
 	// Outbound probe / paid LLM / audit-writing tools must NOT be read-safe.
-	for _, name := range []string{"exetools_generate_code", "llm_configs_probe", "llm_models_probe", "exetools_check_connectivity"} {
+	for _, name := range []string{"builder_generate_source", "llm_configs_probe", "llm_models_probe", "builder_build"} {
 		if deriveReadOnly(byName[name]) {
 			t.Fatalf("%s must not be read-only", name)
 		}

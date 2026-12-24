@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity, Archive, ArchiveRestore, BarChart3, Check, ChevronDown, Code2, Copy,
@@ -21,12 +21,12 @@ import { queryKeys } from '@/api/queryKeys';
 import { prefetchRoute } from '@/app/routeLoaders';
 import {
   ActionMenu, Alert, Badge, Button, Modal, PageContainer, PageHeader, PageTabs,
-  QueryBoundary, Segmented, Skeleton, Spinner, useConfirm,
+  QueryBoundary, Segmented, Skeleton, Spinner, Tooltip, useConfirm,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatPercent } from '@/lib/format';
-import { campaignTopic, siteTopic, useLiveInvalidation } from '@/lib/sse';
+import { campaignTopic, reconnectSseNow, siteTopic, useLiveInvalidation } from '@/lib/sse';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { confirmArchiveAction, confirmDeleteWithImpact, confirmStartCampaign, runBlobDownload } from './campaignHelpers';
 import { CampaignPipelineTopology } from './CampaignPipelineTopology';
@@ -65,11 +65,13 @@ export function CampaignDetailPage() {
 
   const rawTab = searchParams.get('tab') ?? '';
   const explicitTab: DetailTab | null = VALID_TABS.includes(rawTab as DetailTab) ? (rawTab as DetailTab) : null;
-  const updateParams = (tab: string, stage?: string) => {
+  const updateParams = (tab: string, opts?: { stage?: string; targetStatus?: string; push?: boolean }) => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', tab);
-    if (tab === 'records' && stage && stage !== 'all') next.set('stage', stage); else next.delete('stage');
-    setSearchParams(next, { replace: true });
+    if (tab === 'records' && opts?.stage && opts.stage !== 'all') next.set('stage', opts.stage); else next.delete('stage');
+    if (tab === 'targets' && opts?.targetStatus) next.set('ts', opts.targetStatus); else next.delete('ts');
+    next.delete('page');
+    setSearchParams(next, { replace: !opts?.push });
   };
 
   const [report, setReport] = useState({ open: false, mode: 'pdf' as 'pdf' | 'html', img: 'loading' as 'loading' | 'loaded' | 'error', zoom: 100, nonce: 0 });
@@ -77,7 +79,13 @@ export function CampaignDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [saveKitOpen, setSaveKitOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<TargetStats | null>(null);
+  const [livePulse, setLivePulse] = useState(false);
+  const pulseTimerRef = useRef<number | null>(null);
   const openReportPreview = () => setReport(r => ({ open: true, mode: 'pdf', img: 'loading', zoom: 100, nonce: r.nonce + 1 }));
+
+  useEffect(() => () => {
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+  }, []);
 
   useEffect(() => {
     setReport({ open: false, mode: 'pdf', img: 'loading', zoom: 100, nonce: 0 });
@@ -131,6 +139,12 @@ export function CampaignDetailPage() {
         if (siteId) void qc.invalidateQueries({ queryKey: queryKeys.sites.detail(siteId) });
         return;
       }
+      setLivePulse(true);
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = window.setTimeout(() => {
+        setLivePulse(false);
+        pulseTimerRef.current = null;
+      }, 1800);
       const has = (tp: string) => events.some(e => e.type === tp);
       const [s, p, a, siteEv, siteVisit, canaryEv] = [has('campaign.status'), has('campaign.progress'), has('campaign.activity'), has('site.status'), has('site.visit'), has('campaign.canary')];
       if (canaryEv) {
@@ -251,7 +265,33 @@ export function CampaignDetailPage() {
                 badge={
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CampaignStatusBadge status={campaign.status} />
-                    {liveConnected && !isArchived && <Badge size="sm" tone="info" dot pulse>{t('common.live')}</Badge>}
+                    {!isArchived && (liveConnected ? (
+                      <Badge
+                        size="sm"
+                        tone={livePulse ? 'brand' : 'info'}
+                        dot
+                        pulse
+                        className={cn('transition-colors duration-300', livePulse && 'ring-1 ring-brand/40')}
+                      >
+                        {livePulse ? t('warRoom.ssePulseJustNow') : t('common.live')}
+                      </Badge>
+                    ) : !isFinished ? (
+                      <Tooltip content={t('common.reconnectingTip')} side="bottom">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            reconnectSseNow?.();
+                            void qc.invalidateQueries({ queryKey: queryKeys.campaigns.detail(id) });
+                          }}
+                          aria-label={t('common.reconnectingTip')}
+                          className="inline-flex rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                        >
+                          <Badge size="sm" tone="warning" dot className="cursor-pointer transition-opacity hover:opacity-85">
+                            {campaign.status === 'running' ? t('warRoom.ssePolling') : t('common.reconnecting')}
+                          </Badge>
+                        </button>
+                      </Tooltip>
+                    ) : null)}
                     {isArchived && <Badge tone="neutral">{t('campaign.status.archived')}</Badge>}
                     {campaign.redact_passwords === 1 && (
                       <Badge size="sm" tone="success" title={t('campaign.privacy.redactPasswordsHint')}>
@@ -378,11 +418,19 @@ export function CampaignDetailPage() {
 
               <Suspense fallback={<div className="animate-delayed-reveal"><Skeleton className="h-64 w-full rounded-xl" /></div>}>
                 {effectiveTab === 'archive' && <CampaignArchivePanel key={id} campaign={campaign} />}
-                {effectiveTab === 'stats' && <CampaignStatsTab key={id} campaignId={id} funnel={funnelQuery.data} onSelectStage={st => updateParams('records', st)} />}
-                {effectiveTab === 'delivery' && <CampaignDeliveryTab key={id} campaign={campaign} funnel={funnelQuery.data} onOpenLogs={() => updateParams('logs')} />}
+                {effectiveTab === 'stats' && (
+                  <CampaignStatsTab
+                    key={id}
+                    campaignId={id}
+                    funnel={funnelQuery.data}
+                    onSelectStage={st => updateParams('records', { stage: st, push: true })}
+                    onSelectTargetStatus={ts => updateParams('targets', { targetStatus: ts, push: true })}
+                  />
+                )}
+                {effectiveTab === 'delivery' && <CampaignDeliveryTab key={id} campaign={campaign} funnel={funnelQuery.data} onOpenLogs={() => updateParams('logs', { push: true })} />}
                 {effectiveTab === 'logs' && <CampaignLogsTab key={id} campaignId={id} />}
                 {effectiveTab === 'records' && <CampaignRecordsTab key={id} campaignId={id} onInspectTarget={setInspectTarget} />}
-                {effectiveTab === 'forms' && <CampaignFormsTab key={id} campaignId={id} />}
+                {effectiveTab === 'forms' && <CampaignFormsTab key={id} campaignId={id} onInspectTarget={setInspectTarget} />}
                 {effectiveTab === 'targets' && <CampaignTargetsTab key={id} campaignId={id} campaignStatus={campaign.status} isArchived={isArchived} funnel={funnelQuery.data} onInspectTarget={setInspectTarget} />}
                 {effectiveTab === 'distribution' && <CampaignDistributionTab key={id} campaignId={id} />}
               </Suspense>

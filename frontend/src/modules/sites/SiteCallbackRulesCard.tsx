@@ -1,9 +1,8 @@
-import { Copy, Plus, Save, Trash2, Webhook } from 'lucide-react';
+import { Plus, RotateCcw, Save, Trash2, Webhook } from 'lucide-react';
 import {
-  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, Switch,
+  Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CopyButton, Field, Input, Switch,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import type { RuleDraft } from './siteCallbackUtils';
 
@@ -26,12 +25,13 @@ export interface SiteCallbackRulesCardProps {
   isDirty: boolean;
   saving: boolean;
   onSave: () => void;
+  onDiscard?: () => void;
 }
 
 export function SiteCallbackRulesCard({
   enabled, onEnabledChange, maxPerMin, onMaxPerMinChange, redactKeysText, onRedactKeysTextChange,
   rules, onAddPreset, onAddRule, onRemoveRule, onPatchRule, onToggleMethod,
-  siteBaseUrl, isDirty, saving, onSave,
+  siteBaseUrl, isDirty, saving, onSave, onDiscard,
 }: SiteCallbackRulesCardProps) {
   const { t } = useT();
 
@@ -55,7 +55,13 @@ export function SiteCallbackRulesCard({
             onCheckedChange={onEnabledChange}
             label={t('sites.callbacks.enableSwitch')}
           />
-          <Button size="sm" variant="primary" loading={saving} onClick={onSave}>
+          {isDirty && onDiscard && (
+            <Button size="sm" variant="secondary" disabled={saving} onClick={onDiscard}>
+              <RotateCcw className="h-3.5 w-3.5" />
+              {t('common.discard')}
+            </Button>
+          )}
+          <Button size="sm" variant="primary" disabled={!isDirty} loading={saving} onClick={onSave}>
             <Save className="h-3.5 w-3.5" />
             {t('common.save')}
           </Button>
@@ -110,16 +116,7 @@ export function SiteCallbackRulesCard({
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <Badge size="sm" tone="neutral">#{idx + 1}</Badge>
                       <code className="truncate font-mono text-[11px] text-brand-ink" title={sampleUrl}>{sampleUrl}</code>
-                      <Button
-                        type="button"
-                        size="iconSm"
-                        variant="ghost"
-                        title={t('common.copy')}
-                        aria-label={t('common.copy')}
-                        onClick={() => void copyWithToast(sampleUrl, t('common.copied'), t('common.copyFailed'))}
-                      >
-                        <Copy className="h-3 w-3" />
-                      </Button>
+                      <CopyButton text={sampleUrl} />
                     </div>
                     <Button type="button" size="xs" variant="ghost" onClick={() => onRemoveRule(idx)}>
                       <Trash2 className="h-3.5 w-3.5 text-danger" />

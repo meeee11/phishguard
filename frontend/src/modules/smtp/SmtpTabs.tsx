@@ -7,7 +7,7 @@ import { getErrorMessage } from '@/api/client';
 import type { PaginatedResponse, SMTPAccountResponse, SmtpPool } from '@/api/generated';
 import { batchDeleteSmtpAccounts, clearSmtpDefault, deleteSmtpAccount, deleteSmtpPool, listSmtpAccounts, setSmtpDefault } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, DataSurface, DataTable, EmptyState, IconButton, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
+import { Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, IconButton, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
@@ -77,7 +77,7 @@ export function SmtpAccountsTab(p: {
         cell: ({ row: { original: a } }) => {
           const headerCount = a.custom_headers ? Object.keys(a.custom_headers).length : 0;
           return (
-            <div>
+            <div className="group/addr min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium text-ink">{a.name}</span>
                 {a.status === 'disabled' && <Badge size="sm" tone="warning">{t('smtp.status.disabled')}</Badge>}
@@ -89,7 +89,17 @@ export function SmtpAccountsTab(p: {
                 {a.min_interval_sec > 0 && <Badge size="sm" tone="neutral">{t('smtp.rateLimit.badgeInterval', { sec: a.min_interval_sec })}</Badge>}
                 {headerCount > 0 && <Badge size="sm" tone="neutral">{t('smtp.col.headersBadge', { count: headerCount })}</Badge>}
               </div>
-              <div className="font-mono text-xs text-ink-muted">{a.from_name ? `${a.from_name} <${a.from_address}>` : a.from_address}</div>
+              <div className="flex items-center gap-1 font-mono text-xs text-ink-muted">
+                <span className="truncate">{a.from_name ? `${a.from_name} <${a.from_address}>` : a.from_address}</span>
+                {a.from_address && (
+                  <CopyButton
+                    text={a.from_address}
+                    tooltip={t('common.copyAddress')}
+                    stopPropagation
+                    className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover/addr:opacity-100 focus-visible:opacity-100"
+                  />
+                )}
+              </div>
             </div>
           );
         },

@@ -360,15 +360,15 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 		t.Fatalf("settings_bounces_remove failed: %v", out)
 	}
 
-	// Read-only token blocks mutations (including exetools_generate_code) & command_id idempotency deduplicates creates.
+	// Read-only token blocks mutations (including builder_generate_source) & command_id idempotency deduplicates creates.
 	ro := env.createToken(t, "ro", true)
 	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"org_units_create","arguments":{"body":{"name":"nope"}}}}`)
 	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
 		t.Fatalf("read-only token write: %v", out)
 	}
-	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{"name":"exetools_generate_code","arguments":{"prompt":"hello"}}}`)
+	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{"name":"builder_generate_source","arguments":{"prompt":"hello"}}}`)
 	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
-		t.Fatalf("read-only token should block exetools_generate_code: %v", out)
+		t.Fatalf("read-only token should block builder_generate_source: %v", out)
 	}
 	_, first := env.rpc(env.token, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"org_units_create","arguments":{"command_id":"c1","body":{"name":"UnitA"}}}}`)
 	_, second := env.rpc(env.token, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"org_units_create","arguments":{"command_id":"c1","body":{"name":"UnitA"}}}}`)

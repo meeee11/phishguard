@@ -117,15 +117,41 @@ type (
 		Template  *PortableTemplateItem  `json:"template,omitempty" mcp:"optional;desc=Single portable template object (from templates_export)"`
 		Templates []PortableTemplateItem `json:"templates,omitempty" mcp:"optional;desc=Batch array of up to 50 portable templates"`
 	}
-	CreatePostProcessProfileRequest struct {
-		Name     string `json:"name" mcp:"desc=Profile name"`
-		Template string `json:"template" mcp:"optional;desc=Template kind (default fire_and_forget)"`
-		Config   string `json:"config" mcp:"optional;desc=Serialized JSON array of post-processing step configs"`
+	SaveAgentProfileRequest struct {
+		Name             string         `json:"name" mcp:"desc=Agent profile name"`
+		Description      string         `json:"description" mcp:"optional"`
+		Config           map[string]any `json:"config" mcp:"desc=Declarative agent profile config (modules/actions/wire/runtime)"`
+		ExpectedRevision int64          `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
 	}
-	UpdatePostProcessProfileRequest struct {
-		Name     *string `json:"name,omitempty" mcp:"optional"`
-		Template *string `json:"template,omitempty" mcp:"optional"`
-		Config   *string `json:"config,omitempty" mcp:"optional;desc=Serialized JSON array of post-processing step configs"`
+	SaveDeliveryProfileRequest struct {
+		Name             string         `json:"name" mcp:"desc=Delivery profile name"`
+		Description      string         `json:"description" mcp:"optional"`
+		Config           map[string]any `json:"config" mcp:"desc=Delivery tree config (nodes/entry/container)"`
+		ExpectedRevision int64          `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
+	}
+	SaveRecipeRequest struct {
+		Name              string `json:"name" mcp:"desc=Recipe name"`
+		Description       string `json:"description" mcp:"optional"`
+		ListenerID        string `json:"listener_id" mcp:"optional"`
+		CallbackHost      string `json:"callback_host" mcp:"optional"`
+		CallbackPort      int    `json:"callback_port" mcp:"optional"`
+		Arch              string `json:"arch" mcp:"optional;enum=x64|x86"`
+		AgentProfileID    string `json:"agent_profile_id" mcp:"desc=Agent profile ID"`
+		DeliveryProfileID string `json:"delivery_profile_id" mcp:"desc=Delivery profile ID"`
+		OutputName        string `json:"output_name" mcp:"optional"`
+		ExpectedRevision  int64  `json:"expected_revision" mcp:"optional;desc=Optimistic concurrency revision for updates"`
+	}
+	BuilderBuildRequest struct {
+		RecipeID     string `json:"recipe_id" mcp:"desc=Build recipe ID"`
+		ListenerID   string `json:"listener_id" mcp:"optional"`
+		CallbackHost string `json:"callback_host" mcp:"optional"`
+		CallbackPort int    `json:"callback_port" mcp:"optional"`
+		CampaignID   string `json:"campaign_id" mcp:"optional"`
+		TargetID     string `json:"target_id" mcp:"optional"`
+		TargetLabel  string `json:"target_label" mcp:"optional"`
+		Source       string `json:"source" mcp:"optional;enum=manual|campaign|distribution"`
+		OutputName   string `json:"output_name" mcp:"optional"`
+		ExpiresInSec int    `json:"expires_in_sec" mcp:"optional;desc=Payload credential TTL in seconds (0 = no expiry)"`
 	}
 	NotificationSettingsRequest struct {
 		CredentialAlertOnce bool `json:"credential_alert_once" mcp:"desc=Emit only one submission alert per target per campaign"`

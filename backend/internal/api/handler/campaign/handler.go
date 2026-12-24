@@ -192,6 +192,22 @@ func normalizeCampaign(ctx context.Context, c *store.Campaign) error {
 	}
 	return nil
 }
+func (h *Handler) validateBuildRecipe(ctx context.Context, c *store.Campaign) error {
+	id := strings.TrimSpace(c.BuildRecipeID)
+	if id == "" {
+		c.BuildRecipeID = ""
+		return nil
+	}
+	if h.store == nil {
+		return nil
+	}
+	if _, err := h.store.GetBuildRecipe(ctx, id); err != nil {
+		return apperr.NewValidation("build_recipe_id not found")
+	}
+	c.BuildRecipeID = id
+	return nil
+}
+
 func (h *Handler) resolveOrgUnit(w http.ResponseWriter, r *http.Request, rawID string) (store.OrgUnit, bool) {
 	id := strings.TrimSpace(rawID)
 	if id == "" {
@@ -229,6 +245,9 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fail(w, r, normalizeCampaign(ctx, &c)) {
+		return
+	}
+	if fail(w, r, h.validateBuildRecipe(ctx, &c)) {
 		return
 	}
 	orgUnit, ok := h.resolveOrgUnit(w, r, req.OrgUnitID)
@@ -317,6 +336,9 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	if fail(w, r, normalizeCampaign(r.Context(), &existing)) {
 		return
 	}
+	if fail(w, r, h.validateBuildRecipe(r.Context(), &existing)) {
+		return
+	}
 	scheduleChanged := !existing.ScheduledAt.Equal(before.ScheduledAt) || existing.BatchSchedule != before.BatchSchedule
 	cadenceChanged := (existing.SendBatchSize != before.SendBatchSize || existing.SendIntervalSeconds != before.SendIntervalSeconds) &&
 		existing.ScheduledAt.Valid() && existing.BatchSchedule == ""
@@ -334,7 +356,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditFields := func(x store.Campaign) map[string]any {
-		return map[string]any{"name": x.Name, "org_name": x.OrgName, "org_unit_id": x.OrgUnitID, "smtp_account_id": x.SMTPAccountID, "smtp_pool_id": x.SMTPPoolID, "email_template_id": x.EmailTemplateID, "site_service_id": x.SiteServiceID, "send_batch_size": x.SendBatchSize, "send_interval_seconds": x.SendIntervalSeconds, "scheduled_at": x.ScheduledAt.UnixMilli(), "batch_schedule": x.BatchSchedule, "track_pixel": x.TrackPixel, "redact_passwords": x.RedactPasswords}
+		return map[string]any{"name": x.Name, "org_name": x.OrgName, "org_unit_id": x.OrgUnitID, "smtp_account_id": x.SMTPAccountID, "smtp_pool_id": x.SMTPPoolID, "email_template_id": x.EmailTemplateID, "build_recipe_id": x.BuildRecipeID, "site_service_id": x.SiteServiceID, "send_batch_size": x.SendBatchSize, "send_interval_seconds": x.SendIntervalSeconds, "scheduled_at": x.ScheduledAt.UnixMilli(), "batch_schedule": x.BatchSchedule, "track_pixel": x.TrackPixel, "redact_passwords": x.RedactPasswords}
 	}
 	h.afterChange(r, "campaign_updated", c.ID, shared.AuditChangeDiff(c.Name, auditFields(before), auditFields(c)), true, true)
 	response.WriteJSON(w, http.StatusOK, c)

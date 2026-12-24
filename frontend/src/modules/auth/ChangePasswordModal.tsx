@@ -4,8 +4,9 @@ import { KeyRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { changePassword } from '@/api/auth';
 import { getErrorMessage } from '@/api/client';
-import { Alert, Button, Field, Input, Modal, ModalClose } from '@/design-system';
+import { Alert, Button, Field, Modal, ModalClose, PasswordInput } from '@/design-system';
 import { useT } from '@/i18n';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
 
 export function ChangePasswordModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useT();
@@ -45,6 +46,8 @@ export function ChangePasswordModal({ open, onOpenChange }: { open: boolean; onO
   ];
 
   const isDirty = Boolean(form.cur || form.next || form.confirm);
+  const canSubmit = Boolean(form.cur && form.next && form.confirm && !mutation.isPending);
+  useSaveShortcut(open && canSubmit, () => submit(), { active: open });
 
   return (
     <Modal
@@ -67,7 +70,7 @@ export function ChangePasswordModal({ open, onOpenChange }: { open: boolean; onO
         {error && <Alert tone="danger">{error}</Alert>}
         {fields.map(f => (
           <Field key={f.k} label={f.label} hint={f.hint} required>
-            <Input type="password" autoComplete={f.ac} autoFocus={f.autoFocus} value={form[f.k]} onChange={e => { setForm(prev => ({ ...prev, [f.k]: e.target.value })); if (error) setError(null); }} />
+            <PasswordInput showCapsLockHint autoComplete={f.ac} autoFocus={f.autoFocus} value={form[f.k]} onChange={e => { setForm(prev => ({ ...prev, [f.k]: e.target.value })); if (error) setError(null); }} />
           </Field>
         ))}
       </form>

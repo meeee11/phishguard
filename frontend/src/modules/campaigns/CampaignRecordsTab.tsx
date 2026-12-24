@@ -11,7 +11,7 @@ import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime, formatDwellMs } from '@/lib/format';
 import { useTableState } from '@/lib/useTableState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
-import { runDownload } from './campaignHelpers';
+import { useExportAction } from './campaignHelpers';
 import { MonoTimeCell, TargetCell } from './campaignUi';
 
 const VALID_STAGES = new Set(['sent', 'opened', 'clicked', 'page_linked', 'downloaded', 'interacted', 'submitted']);
@@ -21,6 +21,7 @@ const statsRowKey = (r: TargetStats) => r.target_id;
 export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId: string; onInspectTarget: (target: TargetStats) => void }) {
   const { t, locale } = useT();
   const { confirm } = useConfirm();
+  const exp = useExportAction();
   const [rawStage, setStage] = useUrlSearchParam('stage');
   const stage = VALID_STAGES.has(rawStage) ? rawStage : '';
   const tbl = useTableState('campaign-stats', 20, { resetKey: stage });
@@ -49,19 +50,22 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
       {
         id: 'journey', header: t('campaign.records.journeyCol'), enableSorting: false,
         cell: ({ row: { original: r } }) => {
+          const notTrig = t('campaign.records.notTriggered');
+          const fmtTip = (name: string, on: boolean, at?: number | string | null) =>
+            on ? (at ? `${name} · ${formatDateTime(at, true)}` : name) : `${name} · ${notTrig}`;
           const steps = [
-            { k: 's', lbl: t('campaign.records.stepSent'), on: r.email_sent > 0, cls: 'border-border-strong bg-surface-muted text-ink' },
-            { k: 'o', lbl: t('campaign.records.stepOpened'), on: r.email_opened > 0, cls: 'border-info-border bg-info-soft text-info-ink' },
-            { k: 'c', lbl: t('campaign.records.stepClicked'), on: r.link_clicked > 0 || r.qr_scanned > 0 || r.page_link_clicked > 0, cls: 'border-warning-border bg-warning-soft text-warning-ink' },
-            { k: 'd', lbl: t('campaign.records.stepDownloaded'), on: r.file_downloaded > 0, cls: 'border-danger-border bg-danger-soft text-danger-ink' },
-            { k: 'f', lbl: t('campaign.records.stepSubmitted'), on: r.form_submitted > 0, cls: 'border-risk-border bg-risk-soft text-risk-ink' },
+            { k: 's', lbl: t('campaign.records.stepSent'), tip: fmtTip(t('campaign.detail.funnel.sent'), r.email_sent > 0), on: r.email_sent > 0, cls: 'border-border-strong bg-surface-muted text-ink' },
+            { k: 'o', lbl: t('campaign.records.stepOpened'), tip: fmtTip(t('campaign.detail.funnel.opened'), r.email_opened > 0, r.opened_at), on: r.email_opened > 0, cls: 'border-info-border bg-info-soft text-info-ink' },
+            { k: 'c', lbl: t('campaign.records.stepClicked'), tip: fmtTip(t('campaign.detail.funnel.clicked'), r.link_clicked > 0 || r.qr_scanned > 0 || r.page_link_clicked > 0, r.clicked_at), on: r.link_clicked > 0 || r.qr_scanned > 0 || r.page_link_clicked > 0, cls: 'border-warning-border bg-warning-soft text-warning-ink' },
+            { k: 'd', lbl: t('campaign.records.stepDownloaded'), tip: fmtTip(t('campaign.detail.funnel.downloaded'), r.file_downloaded > 0, r.downloaded_at), on: r.file_downloaded > 0, cls: 'border-danger-border bg-danger-soft text-danger-ink' },
+            { k: 'f', lbl: t('campaign.records.stepSubmitted'), tip: fmtTip(t('campaign.detail.funnel.submitted'), r.form_submitted > 0, r.submitted_at), on: r.form_submitted > 0, cls: 'border-risk-border bg-risk-soft text-risk-ink' },
           ];
           return (
             <div className="inline-flex items-center">
               {steps.map((s, idx) => (
                 <div key={s.k} className="inline-flex items-center">
                   {idx > 0 && <span className={`h-px w-2 ${s.on ? 'bg-border-strong' : 'bg-border/60'}`} aria-hidden />}
-                  <span className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded border px-1 text-[10px] font-semibold ${s.on ? s.cls : 'border-border/60 bg-surface text-ink-muted/45'}`}>{s.lbl}</span>
+                  <span title={s.tip} className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded border px-1 text-[10px] font-semibold ${s.on ? s.cls : 'border-border/60 bg-surface text-ink-muted/45'}`}>{s.lbl}</span>
                 </div>
               ))}
             </div>
@@ -106,7 +110,10 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
       {
         accessorKey: 'dwell_ms', header: t('campaign.records.col.dwell'),
         cell: ({ row: { original: r } }) => (
-          <span className={`font-mono text-xs tnum ${r.dwell_ms > 0 ? 'text-ink-secondary' : 'text-ink-muted'}`}>
+          <span
+            className={`font-mono text-xs tnum ${r.dwell_ms > 0 ? 'text-ink-secondary' : 'text-ink-muted'}`}
+            title={r.dwell_ms > 0 ? `${(r.dwell_ms / 1000).toFixed(1)}s (${r.dwell_ms} ms)` : undefined}
+          >
             {formatDwellMs(r.dwell_ms, locale)}
           </span>
         ),
@@ -117,7 +124,10 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
     [t, locale],
   );
 
+  const rows = statsQuery.data?.data ?? EMPTY_STATS;
   const hasFilter = Boolean(tbl.search.trim() || stage);
+  const filteredEmpty = hasFilter && !statsQuery.isLoading && rows.length === 0;
+  const resetFilters = () => { tbl.setSearch(''); setStage(''); tbl.setPage(1); };
 
   return (
     <DataSurface
@@ -131,23 +141,34 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
                 { value: '', label: t('common.all') }, { value: 'sent', label: t('campaign.detail.funnel.sent') },
                 { value: 'opened', label: t('campaign.detail.funnel.opened') }, { value: 'clicked', label: t('campaign.detail.funnel.clicked') },
                 { value: 'page_linked', label: t('campaign.records.stagePageLinked') }, { value: 'downloaded', label: t('campaign.records.stageDownloaded') },
-                { value: 'submitted', label: t('campaign.detail.stats.stageSubmitted') },
+                { value: 'interacted', label: t('campaign.overview.interactedLabel') }, { value: 'submitted', label: t('campaign.detail.stats.stageSubmitted') },
               ]}
             />
+            {hasFilter && !filteredEmpty && <Button size="sm" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.statsCsv(campaignId))}><Download className="h-3.5 w-3.5" />{t('campaign.detail.stats.exportStatsCsv')}</Button>
             <Button
               size="sm"
               variant="secondary"
+              loading={exp.isExporting('stats')}
+              onClick={() => void exp.runExport('stats', () => campaignDownloads.statsCsv(campaignId))}
+            >
+              {!exp.isExporting('stats') && <Download className="h-3.5 w-3.5" />}
+              {t('campaign.detail.stats.exportStatsCsv')}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={exp.isExporting('events')}
               onClick={() => void confirm({
                 title: t('campaign.stats.sensitiveExportWarnTitle'),
                 description: t('campaign.stats.sensitiveExportWarnDesc'),
                 confirmLabel: t('campaign.detail.stats.exportEventsCsv'),
                 danger: true,
-              }).then(ok => { if (ok) runDownload(campaignDownloads.eventsCsv(campaignId)); })}
+              }).then(ok => { if (ok) void exp.runExport('events', () => campaignDownloads.eventsCsv(campaignId)); })}
             >
-              <Download className="h-3.5 w-3.5" />{t('campaign.detail.stats.exportEventsCsv')}
+              {!exp.isExporting('events') && <Download className="h-3.5 w-3.5" />}
+              {t('campaign.detail.stats.exportEventsCsv')}
             </Button>
           </div>
         </>
@@ -159,13 +180,13 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
       </SelectionBar>
       <DataTable
         selectable selectedIds={tbl.selectedIds} onSelectionChange={tbl.setSelectedIds}
-        data={statsQuery.data?.data ?? EMPTY_STATS} rowKey={statsRowKey}
+        data={rows} rowKey={statsRowKey}
         loading={statsQuery.isLoading} fetching={statsQuery.isFetching} error={statsQuery.error} onRetry={() => void statsQuery.refetch()}
         onRowClick={onInspectTarget}
         emptyState={
           <EmptyState
             title={hasFilter ? t('common.noResults') : t('campaign.detail.stats.empty')}
-            action={hasFilter ? <Button size="sm" variant="secondary" onClick={() => { tbl.setSearch(''); setStage(''); tbl.setPage(1); }}>{t('common.resetFilters')}</Button> : undefined}
+            action={hasFilter ? <Button size="sm" variant="secondary" onClick={resetFilters}>{t('common.resetFilters')}</Button> : undefined}
             className="py-10"
           />
         }

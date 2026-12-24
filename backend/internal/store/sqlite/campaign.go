@@ -18,7 +18,7 @@ type CampaignTarget = domaincampaign.CampaignTarget
 type CampaignSendLog = domaincampaign.CampaignSendLog
 
 func campaignSelectSQL(targetCountExpr, summaryExpr, extraJoin string) string {
-	return `SELECT c.id, c.name, c.org_name, c.org_unit_id, c.status, c.smtp_account_id, c.smtp_pool_id, c.email_template_id,
+	return `SELECT c.id, c.name, c.org_name, c.org_unit_id, c.status, c.smtp_account_id, c.smtp_pool_id, c.email_template_id, c.build_recipe_id,
 		c.site_service_id, c.notes, c.track_pixel, c.redact_passwords, c.send_batch_size, c.send_interval_seconds,
 		c.send_per_email_interval_seconds, c.send_per_email_interval_max_seconds, c.batch_schedule,
 		c.scheduled_at, c.created_at, c.updated_at,
@@ -32,7 +32,7 @@ func campaignSelectSQL(targetCountExpr, summaryExpr, extraJoin string) string {
 func scanCampaign(r rowScanner) (Campaign, error) {
 	var c Campaign
 	var headersJSON string
-	err := r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.SMTPAccountID, &c.SMTPPoolID, &c.EmailTemplateID,
+	err := r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.SMTPAccountID, &c.SMTPPoolID, &c.EmailTemplateID, &c.BuildRecipeID,
 		&c.SiteServiceID, &c.Notes, &c.TrackPixel, &c.RedactPasswords, &c.SendBatchSize, &c.SendIntervalSeconds,
 		&c.SendPerEmailIntervalSeconds, &c.SendPerEmailIntervalMaxSeconds, &c.BatchSchedule,
 		&c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt, &c.SMTPAccountName, &c.EmailTemplateName,
@@ -45,9 +45,9 @@ func scanCampaign(r rowScanner) (Campaign, error) {
 
 func insertCampaignRow(ctx context.Context, exec sqlExecutor, c Campaign) error {
 	_, err := exec.ExecContext(ctx, `INSERT INTO campaigns
-		(id, name, org_name, org_unit_id, status, smtp_account_id, smtp_pool_id, email_template_id, site_service_id, scheduled_at, notes, track_pixel, redact_passwords, send_batch_size, send_interval_seconds, send_per_email_interval_seconds, send_per_email_interval_max_seconds, batch_schedule, schedule_version, custom_headers_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, c.OrgName, c.OrgUnitID, c.Status, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
+		(id, name, org_name, org_unit_id, status, smtp_account_id, smtp_pool_id, email_template_id, build_recipe_id, site_service_id, scheduled_at, notes, track_pixel, redact_passwords, send_batch_size, send_interval_seconds, send_per_email_interval_seconds, send_per_email_interval_max_seconds, batch_schedule, schedule_version, custom_headers_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, c.OrgName, c.OrgUnitID, c.Status, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.BuildRecipeID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
 		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.CreatedAt, c.UpdatedAt)
@@ -206,11 +206,11 @@ func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error
 	}
 	err := execMustAffect(ctx, s.executor(ctx), `UPDATE campaigns SET name=?, org_name=?, org_unit_id=?,
 		status=CASE WHEN status IN ('draft','scheduled') AND ? != '' THEN ? ELSE status END,
-		smtp_account_id=?, smtp_pool_id=?, email_template_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
+		smtp_account_id=?, smtp_pool_id=?, email_template_id=?, build_recipe_id=?, site_service_id=?, scheduled_at=?, notes=?, track_pixel=?, redact_passwords=?,
 		send_batch_size=?, send_interval_seconds=?, send_per_email_interval_seconds=?, send_per_email_interval_max_seconds=?,
 		batch_schedule=?,
 		schedule_version=CASE WHEN ? > schedule_version THEN ? ELSE schedule_version END, custom_headers_json=?, updated_at=? WHERE id=? AND archived_at IS NULL`,
-		c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.SiteServiceID,
+		c.Name, c.OrgName, c.OrgUnitID, statusVal, statusVal, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.BuildRecipeID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
 		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.UpdatedAt, c.ID)
@@ -315,8 +315,16 @@ func (s *Store) DeleteCampaign(ctx context.Context, id string) error {
 	return s.RunInTx(ctx, func(ctx context.Context) error {
 		exec := s.executor(ctx)
 		siteID, _ := queryScalar[string](ctx, exec, `SELECT COALESCE(site_service_id, '') FROM campaigns WHERE id = ?`, id)
-		for _, table := range []string{"flow_sessions", "build_audits", "beacon_victims", "drop_events", "site_callback_captures"} {
-			if _, err := exec.ExecContext(ctx, `DELETE FROM `+table+` WHERE campaign_id = ?`, id); err != nil {
+		for _, table := range []string{
+			"flow_sessions", "payload_runs", "payload_observations", "beacon_evidence",
+			"payload_replay_sessions", "host_payload_links", "payload_builds", "issued_payloads",
+			"drop_events", "site_callback_captures",
+		} {
+			query := `DELETE FROM ` + table + ` WHERE campaign_id = ?`
+			if table == "payload_runs" || table == "payload_observations" || table == "beacon_evidence" || table == "payload_replay_sessions" {
+				query = `DELETE FROM ` + table + ` WHERE payload_id IN (SELECT payload_id FROM issued_payloads WHERE campaign_id = ?)`
+			}
+			if _, err := exec.ExecContext(ctx, query, id); err != nil {
 				return fmt.Errorf("delete campaign: clean %s: %w", table, err)
 			}
 		}

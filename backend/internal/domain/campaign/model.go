@@ -58,6 +58,7 @@ type Campaign struct {
 	SMTPPoolID                     string            `json:"smtp_pool_id"`
 	SMTPPoolName                   string            `json:"smtp_pool_name,omitempty"`
 	EmailTemplateID                string            `json:"email_template_id"`
+	BuildRecipeID                  string            `json:"build_recipe_id"`
 	SiteServiceID                  string            `json:"site_service_id"`
 	Notes                          string            `json:"notes"`
 	TrackPixel                     int               `json:"track_pixel"`
@@ -176,8 +177,8 @@ type DeletionImpact struct {
 	SendJobs               int `json:"send_jobs"`
 	TrackingTokens         int `json:"tracking_tokens"`
 	FlowSessions           int `json:"flow_sessions"`
-	BuildAudits            int `json:"build_audits"`
-	BeaconVictims          int `json:"beacon_victims"`
+	PayloadBuilds          int `json:"payload_builds"`
+	Hosts                  int `json:"hosts"`
 }
 
 func ParseBatchSchedule(raw string) ([]BatchEntry, error) {

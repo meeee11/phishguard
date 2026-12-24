@@ -32,8 +32,8 @@ export function SettingsCard({ title, description, icon, badges, dirty, dirtyLab
             : null;
 
   return (
-    <Card className={cn(dirty && 'border-warning-border/80')}>
-      <CardHeader>
+    <Card className={cn(dirty && 'overflow-clip border-warning-border/80')}>
+      <CardHeader className={cn(dirty && actions && 'sticky top-2 z-20 rounded-t-[11px] border-warning-border/60 bg-surface/95 shadow-sm backdrop-blur-sm')}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             {icon}

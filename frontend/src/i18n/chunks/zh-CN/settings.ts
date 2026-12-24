@@ -454,7 +454,7 @@ export const settings = {
   "settings.int.mcpGroup.audit": '审计日志',
   "settings.int.mcpGroup.drops": '丢弃与排除',
   "settings.int.mcpGroup.beacon": 'C2 信标',
-  "settings.int.mcpGroup.exetools": 'EXE 工具链',
+  "settings.int.mcpGroup.exetools": '载荷构建',
   "settings.int.mcpGroup.llm": 'LLM 端点',
   "settings.int.mcpGroup.settings": '系统设置',
   "settings.int.mcpGroup.dashboard": '控制台概览',
@@ -548,4 +548,8 @@ export const settings = {
   "settings.network.connectivityEnabledBadge": '允许内网与公网',
   "settings.network.connectivityDisabledBadge": '仅允许公网地址',
   "settings.network.connectivitySavedToast": '连通探测私网策略已更新',
+  "settings.sec.geoipDropTitle": '松开鼠标即可上传 .xdb 离线库',
+  "settings.sec.geoipDropDesc": '支持直接拖入 IPv4 / IPv6 ip2region .xdb 离线库文件',
+  "settings.sec.geoipDropHint": '支持点击上方「上传本地 .xdb」或直接将 .xdb 文件拖拽至此卡片安装',
+  "settings.sec.geoipInvalidExt": '仅支持上传 .xdb 格式的离线 IP 归属地库文件',
 } as const;

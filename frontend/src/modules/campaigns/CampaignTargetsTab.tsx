@@ -20,6 +20,26 @@ import { sendStatusKey, sendStatusTone } from './statusMeta';
 
 const EMPTY_TARGETS: CampaignTarget[] = [];
 const targetRowKey = (r: CampaignTarget) => r.id;
+const toTargetStats = (r: CampaignTarget): TargetStats => ({
+  target_id: r.id,
+  email: r.email,
+  display_name: r.display_name,
+  company: '',
+  department: r.org_path_snapshot,
+  email_sent: r.send_status === 'sent' ? 1 : 0,
+  email_opened: 0,
+  link_clicked: 0,
+  qr_scanned: 0,
+  fields_touched: 0,
+  dwell_ms: (r as CampaignTarget & { dwell_ms?: number }).dwell_ms ?? 0,
+  page_link_clicked: 0,
+  file_downloaded: 0,
+  form_submitted: 0,
+  opened_at: null,
+  clicked_at: null,
+  downloaded_at: null,
+  submitted_at: null,
+});
 
 export function CampaignTargetsTab({
   campaignId, campaignStatus, isArchived, funnel, onInspectTarget,
@@ -100,7 +120,7 @@ export function CampaignTargetsTab({
         cell: ({ row: { original: r } }) => (
           <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
             {canInspectTarget && onInspectTarget && (
-              <Button size="iconSm" variant="ghost" title={t('campaign.detail.timeline.inspectBtn')} aria-label={t('campaign.detail.timeline.inspectBtn')} onClick={() => onInspectTarget({ target_id: r.id, email: r.email, display_name: r.display_name, company: '', department: r.org_path_snapshot, email_sent: r.send_status === 'sent' ? 1 : 0, email_opened: 0, link_clicked: 0, qr_scanned: 0, fields_touched: 0, dwell_ms: 0, page_link_clicked: 0, file_downloaded: 0, form_submitted: 0, opened_at: null, clicked_at: null, downloaded_at: null, submitted_at: null })}>
+              <Button size="iconSm" variant="ghost" title={t('campaign.detail.timeline.inspectBtn')} aria-label={t('campaign.detail.timeline.inspectBtn')} onClick={() => onInspectTarget(toTargetStats(r))}>
                 <Activity className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -122,11 +142,11 @@ export function CampaignTargetsTab({
   );
 
   const selectStatusFilter = (next: string) => { setStatus(status === next && next !== '' ? '' : next); tbl.setPage(1); };
+  const targetRows = targetsQuery.data?.data ?? EMPTY_TARGETS;
   const hasFilter = Boolean(tbl.search.trim() || status);
+  const filteredEmpty = hasFilter && !targetsQuery.isLoading && targetRows.length === 0;
   const resetFilters = () => { tbl.setSearch(''); setStatus(''); tbl.setPage(1); };
-  const openTimeline = canInspectTarget && onInspectTarget
-    ? (r: CampaignTarget) => onInspectTarget({ target_id: r.id, email: r.email, display_name: r.display_name, company: '', department: r.org_path_snapshot, email_sent: r.send_status === 'sent' ? 1 : 0, email_opened: 0, link_clicked: 0, qr_scanned: 0, fields_touched: 0, dwell_ms: 0, page_link_clicked: 0, file_downloaded: 0, form_submitted: 0, opened_at: null, clicked_at: null, downloaded_at: null, submitted_at: null })
-    : undefined;
+  const openTimeline = canInspectTarget && onInspectTarget ? (r: CampaignTarget) => onInspectTarget(toTargetStats(r)) : undefined;
   const idleDefault = 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover/40';
   const kpiCards = funnel
     ? [
@@ -168,6 +188,7 @@ export function CampaignTargetsTab({
                   { value: 'failed', label: t('campaign.detail.targets.failed') },
                 ]}
               />
+              {hasFilter && !filteredEmpty && <Button size="sm" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
             </div>
             {!isLocked && <Button size="sm" variant="soft" onClick={() => setAddTargetsOpen(true)}><Plus className="h-3.5 w-3.5" />{t('campaign.detail.targets.add')}</Button>}
           </>
@@ -185,7 +206,7 @@ export function CampaignTargetsTab({
         </SelectionBar>
         <DataTable
           selectable selectedIds={tbl.selectedIds} onSelectionChange={tbl.setSelectedIds}
-          data={targetsQuery.data?.data ?? EMPTY_TARGETS} rowKey={targetRowKey}
+          data={targetRows} rowKey={targetRowKey}
           loading={targetsQuery.isLoading} fetching={targetsQuery.isFetching} error={targetsQuery.error} onRetry={() => void targetsQuery.refetch()}
           onRowClick={openTimeline}
           emptyState={

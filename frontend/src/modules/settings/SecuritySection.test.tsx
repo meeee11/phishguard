@@ -12,8 +12,8 @@ vi.mock('@/api/system', () => ({
   getGeoipStatus: vi.fn(), startGeoipDownload: vi.fn(), uploadGeoipDatabase: vi.fn(), removeGeoipDatabase: vi.fn(),
   lookupGeoip: vi.fn(), getAcmeSettings: vi.fn(), updateAcmeSettings: vi.fn(), getMingwSettings: vi.fn(), updateMingwSettings: vi.fn(),
 }));
-vi.mock('@/api/exetools', () => ({ checkMingw: vi.fn() }));
-import { checkMingw } from '@/api/exetools';
+vi.mock('@/api/builder', () => ({ checkMingw: vi.fn() }));
+import { checkMingw } from '@/api/builder';
 import { getAccessGuard, getAcmeSettings, getConnectivityPolicySettings, getGeoipStatus, getMingwSettings, getTrustedProxies, getVhostPorts, updateAccessGuard, updateConnectivityPolicySettings, updateTrustedProxies } from '@/api/system';
 
 describe('Security, Network & SettingsPage smoke', () => {

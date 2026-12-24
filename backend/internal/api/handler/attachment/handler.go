@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -163,20 +164,54 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 }
 
 type attachmentRefIndex struct {
-	codeTemplates []store.CodeTemplate
-	profiles      []store.PostProcessProfile
+	agentProfiles    []store.AgentProfile
+	deliveryProfiles []store.DeliveryProfile
 }
 
 func (h *Handler) loadAttachmentRefIndex(ctx context.Context) (*attachmentRefIndex, error) {
-	codeTemplates, _, err := h.store.ListCodeTemplates(ctx, "", 0, 0)
+	agentProfiles, _, err := h.store.ListAgentProfiles(ctx, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	profiles, _, err := h.store.ListProfiles(ctx, "", 0, 0)
+	deliveryProfiles, _, err := h.store.ListDeliveryProfiles(ctx, "", 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	return &attachmentRefIndex{codeTemplates: codeTemplates, profiles: profiles}, nil
+	// Also include pinned historical profile revisions referenced by saved build recipes
+	// so deleting an attachment cannot break a recipe locked to an older revision.
+	recipes, _, err := h.store.ListBuildRecipes(ctx, "", 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	seenAgentRev := make(map[string]bool, len(agentProfiles))
+	for _, p := range agentProfiles {
+		seenAgentRev[fmt.Sprintf("%s@%d", p.ID, p.Revision)] = true
+	}
+	seenDelRev := make(map[string]bool, len(deliveryProfiles))
+	for _, p := range deliveryProfiles {
+		seenDelRev[fmt.Sprintf("%s@%d", p.ID, p.Revision)] = true
+	}
+	for _, r := range recipes {
+		if r.AgentProfileID != "" && r.AgentProfileRevision > 0 {
+			k := fmt.Sprintf("%s@%d", r.AgentProfileID, r.AgentProfileRevision)
+			if !seenAgentRev[k] {
+				seenAgentRev[k] = true
+				if rev, rerr := h.store.GetAgentProfileRevision(ctx, r.AgentProfileID, r.AgentProfileRevision); rerr == nil {
+					agentProfiles = append(agentProfiles, rev)
+				}
+			}
+		}
+		if r.DeliveryProfileID != "" && r.DeliveryProfileRevision > 0 {
+			k := fmt.Sprintf("%s@%d", r.DeliveryProfileID, r.DeliveryProfileRevision)
+			if !seenDelRev[k] {
+				seenDelRev[k] = true
+				if rev, rerr := h.store.GetDeliveryProfileRevision(ctx, r.DeliveryProfileID, r.DeliveryProfileRevision); rerr == nil {
+					deliveryProfiles = append(deliveryProfiles, rev)
+				}
+			}
+		}
+	}
+	return &attachmentRefIndex{agentProfiles: agentProfiles, deliveryProfiles: deliveryProfiles}, nil
 }
 
 func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *attachmentRefIndex, sweep bool) (store.Attachment, *apperr.AppError, error) {
@@ -293,29 +328,26 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string, prelo
 		add(i18n.RenderCtx(ctx, msg.M("attachment.ref_email_template", msg.Params{"name": name})))
 	}
 	var (
-		codeTemplates []store.CodeTemplate
-		profiles      []store.PostProcessProfile
+		agentProfiles    []store.AgentProfile
+		deliveryProfiles []store.DeliveryProfile
 	)
 	if preloaded != nil {
-		codeTemplates, profiles = preloaded.codeTemplates, preloaded.profiles
+		agentProfiles, deliveryProfiles = preloaded.agentProfiles, preloaded.deliveryProfiles
 	} else {
-		codeTemplates, _, err = h.store.ListCodeTemplates(ctx, "", 0, 0)
-		if err != nil {
-			return nil, err
+		idx, lerr := h.loadAttachmentRefIndex(ctx)
+		if lerr != nil {
+			return nil, lerr
 		}
-		profiles, _, err = h.store.ListProfiles(ctx, "", 0, 0)
-		if err != nil {
-			return nil, err
+		agentProfiles, deliveryProfiles = idx.agentProfiles, idx.deliveryProfiles
+	}
+	for _, p := range agentProfiles {
+		if jsonContainsString(p.ConfigJSON, id) {
+			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_agent_profile", msg.Params{"name": p.Name})))
 		}
 	}
-	for _, tmpl := range codeTemplates {
-		if jsonContainsString(tmpl.PostProcess, id) {
-			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_code_template", msg.Params{"name": tmpl.Name})))
-		}
-	}
-	for _, profile := range profiles {
-		if jsonContainsString(profile.Config, id) {
-			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_postprocess_profile", msg.Params{"name": profile.Name})))
+	for _, p := range deliveryProfiles {
+		if jsonContainsString(p.ConfigJSON, id) {
+			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_delivery_profile", msg.Params{"name": p.Name})))
 		}
 	}
 	return refs, nil

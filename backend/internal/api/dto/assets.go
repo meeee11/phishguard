@@ -3,11 +3,9 @@ package dto
 import (
 	"context"
 	"strings"
-	"unicode"
 
 	"fishtool/internal/doctime"
 	"fishtool/internal/domain/template"
-	"fishtool/internal/service/exebuild"
 	"fishtool/internal/store"
 	"fishtool/pkg/msg"
 	"fishtool/pkg/validator"
@@ -22,7 +20,6 @@ type CreateEmailTemplateRequest struct {
 	Type           string   `json:"type" mcp:"optional"`
 	Status         string   `json:"status" mcp:"optional;enum=active|draft|archived;desc=Template status (default active)"`
 	AttachmentIDs  []string `json:"attachment_ids" mcp:"optional;desc=Attachment IDs from attachments_list"`
-	CodeTemplateID string   `json:"code_template_id" mcp:"optional;desc=Optional EXE code template ID"`
 	LinkLabels     string   `json:"link_labels" mcp:"optional;desc=Comma-separated labels required before using {{.ClickToken_<label>}} or {{.QRCode_<label>}}"`
 }
 
@@ -33,7 +30,7 @@ func (r CreateEmailTemplateRequest) Validate(ctx context.Context) *validator.Val
 func (r CreateEmailTemplateRequest) EmailTemplate() store.EmailTemplate {
 	return store.EmailTemplate{
 		Name: r.Name, Subject: r.Subject, HTMLBody: r.HTMLBody, TextBody: r.TextBody, Notes: r.Notes,
-		Type: r.Type, Status: r.Status, AttachmentIDs: r.AttachmentIDs, CodeTemplateID: r.CodeTemplateID, LinkLabels: r.LinkLabels,
+		Type: r.Type, Status: r.Status, AttachmentIDs: r.AttachmentIDs, LinkLabels: r.LinkLabels,
 	}
 }
 
@@ -47,7 +44,6 @@ type UpdateEmailTemplateRequest struct {
 	Type             *string   `json:"type"`
 	Status           *string   `json:"status" mcp:"enum=active|draft|archived"`
 	AttachmentIDs    *[]string `json:"attachment_ids"`
-	CodeTemplateID   *string   `json:"code_template_id"`
 	LinkLabels       *string   `json:"link_labels"`
 }
 
@@ -67,7 +63,6 @@ func (r UpdateEmailTemplateRequest) ApplyTo(t *store.EmailTemplate) {
 	setPtr(&t.Type, r.Type)
 	setPtr(&t.Status, r.Status)
 	setPtr(&t.AttachmentIDs, r.AttachmentIDs)
-	setPtr(&t.CodeTemplateID, r.CodeTemplateID)
 	setPtr(&t.LinkLabels, r.LinkLabels)
 }
 
@@ -267,256 +262,6 @@ func LLMConfigResponseFromStore(c store.LLMConfig) LLMConfigResponse {
 
 func LLMConfigResponsesFromStore(configs []store.LLMConfig) []LLMConfigResponse {
 	return mapSlice(configs, LLMConfigResponseFromStore)
-}
-
-type CreateCodeTemplateRequest struct {
-	Name                 string   `json:"name" mcp:"desc=Code template name"`
-	Description          string   `json:"description" mcp:"optional"`
-	Code                 string   `json:"code" mcp:"optional;desc=C++ beacon source code"`
-	ServerIP             string   `json:"server_ip" mcp:"desc=C2 callback host or IP"`
-	ServerPort           int      `json:"server_port" mcp:"desc=C2 callback port 1-65535"`
-	OutputName           string   `json:"output_name" mcp:"optional;desc=Output executable filename"`
-	PostProcess          JSONText `json:"post_process" mcp:"optional;desc=JSON array string (or native JSON array) of {step, params}"`
-	PostProcessProfileID string   `json:"post_process_profile_id" mcp:"optional;desc=Saved post-process profile ID"`
-}
-
-func (r CreateCodeTemplateRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	valName(v, r.Name, 0)
-	v.Required("server_ip", r.ServerIP)
-	v.Range("server_port", r.ServerPort, 1, 65535)
-	validateOutputName(v, r.OutputName)
-	validatePostProcessJSON(v, string(r.PostProcess))
-	return v
-}
-
-func (r CreateCodeTemplateRequest) CodeTemplate() store.CodeTemplate {
-	return store.CodeTemplate{
-		Name: r.Name, Description: r.Description, Code: r.Code, ServerIP: r.ServerIP, ServerPort: r.ServerPort,
-		OutputName: r.OutputName, PostProcess: string(r.PostProcess), PostProcessProfileID: r.PostProcessProfileID,
-	}
-}
-
-type UpdateCodeTemplateRequest struct {
-	Name                 *string   `json:"name"`
-	Description          *string   `json:"description"`
-	Code                 *string   `json:"code"`
-	ServerIP             *string   `json:"server_ip"`
-	ServerPort           *int      `json:"server_port"`
-	OutputName           *string   `json:"output_name"`
-	PostProcess          *JSONText `json:"post_process" mcp:"desc=JSON array string (or native JSON array) of {step, params}"`
-	PostProcessProfileID *string   `json:"post_process_profile_id"`
-}
-
-func (r UpdateCodeTemplateRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	valOptName(v, r.Name, 0)
-	valOptReq(v, "server_ip", r.ServerIP)
-	valOptRange(v, "server_port", r.ServerPort, 1, 65535)
-	if r.OutputName != nil {
-		validateOutputName(v, *r.OutputName)
-	}
-	if r.PostProcess != nil {
-		validatePostProcessJSON(v, string(*r.PostProcess))
-	}
-	return v
-}
-
-func (r UpdateCodeTemplateRequest) ApplyTo(c *store.CodeTemplate) {
-	setPtr(&c.Name, r.Name)
-	setPtr(&c.Description, r.Description)
-	setPtr(&c.Code, r.Code)
-	setPtr(&c.ServerIP, r.ServerIP)
-	setPtr(&c.ServerPort, r.ServerPort)
-	setPtr(&c.OutputName, r.OutputName)
-	setJSONText(&c.PostProcess, r.PostProcess)
-	setPtr(&c.PostProcessProfileID, r.PostProcessProfileID)
-}
-
-func validateOutputName(v *validator.Validator, value string) {
-	value = strings.TrimSpace(value)
-	switch {
-	case value == "":
-	case len([]rune(value)) > 128:
-		v.CustomKey("output_name", "validator.max_length", msg.Params{"max": 128})
-	case strings.ContainsAny(value, `/\:"<>|`):
-		v.CustomKey("output_name", "validator.no_path_chars", nil)
-	default:
-		for _, r := range value {
-			if unicode.IsControl(r) {
-				v.CustomKey("output_name", "validator.no_control_chars", nil)
-				return
-			}
-		}
-	}
-}
-
-func validatePostProcessJSON(v *validator.Validator, raw string) {
-	if _, err := exebuild.ParseStepConfigs(raw); err != nil {
-		v.CustomKey("post_process", "validator.post_process_json", nil)
-	}
-}
-
-type CodeTemplateSummary struct {
-	ID                   string          `json:"id"`
-	Name                 string          `json:"name"`
-	Description          string          `json:"description"`
-	ServerIP             string          `json:"server_ip"`
-	ServerPort           int             `json:"server_port"`
-	OutputName           string          `json:"output_name"`
-	PostProcess          string          `json:"post_process"`
-	PostProcessProfileID string          `json:"post_process_profile_id"`
-	CreatedAt            doctime.Instant `json:"created_at"`
-	UpdatedAt            doctime.Instant `json:"updated_at"`
-}
-
-func CodeTemplateSummaryFromStore(c store.CodeTemplate) CodeTemplateSummary {
-	return CodeTemplateSummary{
-		ID: c.ID, Name: c.Name, Description: c.Description, ServerIP: c.ServerIP, ServerPort: c.ServerPort,
-		OutputName: c.OutputName, PostProcess: c.PostProcess, PostProcessProfileID: c.PostProcessProfileID,
-		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
-	}
-}
-
-func CodeTemplateSummariesFromStore(templates []store.CodeTemplate) []CodeTemplateSummary {
-	return mapSlice(templates, CodeTemplateSummaryFromStore)
-}
-
-type CodeTemplateResponse struct {
-	ID                   string          `json:"id"`
-	Name                 string          `json:"name"`
-	Description          string          `json:"description"`
-	Code                 string          `json:"code"`
-	ServerIP             string          `json:"server_ip"`
-	ServerPort           int             `json:"server_port"`
-	OutputName           string          `json:"output_name"`
-	PostProcess          string          `json:"post_process"`
-	PostProcessProfileID string          `json:"post_process_profile_id"`
-	CreatedAt            doctime.Instant `json:"created_at"`
-	UpdatedAt            doctime.Instant `json:"updated_at"`
-}
-
-func CodeTemplateResponseFromStore(c store.CodeTemplate) CodeTemplateResponse {
-	return CodeTemplateResponse{
-		ID: c.ID, Name: c.Name, Description: c.Description, Code: c.Code, ServerIP: c.ServerIP, ServerPort: c.ServerPort,
-		OutputName: c.OutputName, PostProcess: c.PostProcess, PostProcessProfileID: c.PostProcessProfileID,
-		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
-	}
-}
-
-type GenerateCodeRequest struct {
-	Prompt   string `json:"prompt" mcp:"desc=Natural-language specification of the C++ beacon behavior to generate via LLM"`
-	ConfigID string `json:"config_id,omitempty" mcp:"optional;desc=Optional specific LLM config ID (defaults to first active config)"`
-	Model    string `json:"model,omitempty" mcp:"optional;desc=Optional model name override"`
-}
-
-func (r GenerateCodeRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	v.Required("prompt", r.Prompt)
-	return v
-}
-
-type GenerateCodeResponse struct {
-	Code string `json:"code"`
-}
-
-type CreateListenerRequest struct {
-	Name     string `json:"name" mcp:"desc=Listener display name"`
-	BindAddr string `json:"bind_addr" mcp:"optional;desc=Listen IP address (default 0.0.0.0)"`
-	Port     int    `json:"port" mcp:"desc=Listen port 1-65535"`
-}
-
-func (r CreateListenerRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	valName(v, r.Name, 0)
-	v.Range("port", r.Port, 1, 65535)
-	validateBindAddr(v, r.BindAddr)
-	return v
-}
-
-func (r CreateListenerRequest) Listener() store.BeaconListener {
-	bindAddr := r.BindAddr
-	if bindAddr == "" {
-		bindAddr = "0.0.0.0"
-	}
-	return store.BeaconListener{Name: r.Name, BindAddr: bindAddr, Port: r.Port}
-}
-
-type UpdateListenerRequest struct {
-	Name     *string `json:"name"`
-	BindAddr *string `json:"bind_addr"`
-	Port     *int    `json:"port"`
-}
-
-func (r UpdateListenerRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	valOptName(v, r.Name, 0)
-	valOptRange(v, "port", r.Port, 1, 65535)
-	if r.BindAddr != nil {
-		validateBindAddr(v, *r.BindAddr)
-	}
-	return v
-}
-
-func (r UpdateListenerRequest) ApplyTo(l *store.BeaconListener) {
-	setPtr(&l.Name, r.Name)
-	setPtr(&l.BindAddr, r.BindAddr)
-	setPtr(&l.Port, r.Port)
-}
-
-type ListenerResponse struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	BindAddr  string          `json:"bind_addr"`
-	Port      int             `json:"port"`
-	Status    string          `json:"status"`
-	CreatedAt doctime.Instant `json:"created_at"`
-	UpdatedAt doctime.Instant `json:"updated_at"`
-}
-
-func ListenerResponseFromStore(l store.BeaconListener) ListenerResponse {
-	return ListenerResponse{ID: l.ID, Name: l.Name, BindAddr: l.BindAddr, Port: l.Port, Status: l.Status, CreatedAt: l.CreatedAt, UpdatedAt: l.UpdatedAt}
-}
-
-func ListenerResponsesFromStore(listeners []store.BeaconListener) []ListenerResponse {
-	return mapSlice(listeners, ListenerResponseFromStore)
-}
-
-type VictimResponse struct {
-	ID              string          `json:"id"`
-	ListenerID      string          `json:"listener_id"`
-	PayloadID       string          `json:"payload_id"`
-	CampaignID      string          `json:"campaign_id"`
-	TargetID        string          `json:"target_id"`
-	Hostname        string          `json:"hostname"`
-	Username        string          `json:"username"`
-	MACAddress      string          `json:"mac_address"`
-	InternalIPs     string          `json:"internal_ips"`
-	PublicIP        string          `json:"public_ip"`
-	OSVersion       string          `json:"os_version"`
-	Uptime          string          `json:"uptime"`
-	ScreenshotFile  string          `json:"screenshot_file"`
-	ScreenshotLocal string          `json:"screenshot_local"`
-	SocketSourceIP  string          `json:"socket_source_ip"`
-	ExtraJSON       string          `json:"extra_data"`
-	FirstSeenAt     doctime.Instant `json:"first_seen_at"`
-	LastSeenAt      doctime.Instant `json:"last_seen_at"`
-	CreatedAt       doctime.Instant `json:"created_at"`
-	UpdatedAt       doctime.Instant `json:"updated_at"`
-}
-
-func VictimResponseFromStore(v store.BeaconVictim) VictimResponse {
-	return VictimResponse{
-		ID: v.ID, ListenerID: v.ListenerID, PayloadID: v.PayloadID, CampaignID: v.CampaignID, TargetID: v.TargetID,
-		Hostname: v.Hostname, Username: v.Username, MACAddress: v.MACAddress, InternalIPs: v.InternalIPs,
-		PublicIP: v.PublicIP, OSVersion: v.OSVersion, Uptime: v.Uptime, ScreenshotFile: v.ScreenshotFile,
-		ScreenshotLocal: v.ScreenshotLocal, SocketSourceIP: v.SocketSourceIP, ExtraJSON: v.ExtraJSON,
-		FirstSeenAt: v.FirstSeenAt, LastSeenAt: v.LastSeenAt, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
-	}
-}
-
-func VictimResponsesFromStore(victims []store.BeaconVictim) []VictimResponse {
-	return mapSlice(victims, VictimResponseFromStore)
 }
 
 type CreateMCPTokenRequest struct {

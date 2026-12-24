@@ -102,8 +102,8 @@ curl -s http://host:8080/manage-xxxx/mcp \
 | `notifications` | 应用内通知只读查看 | `notifications_list` |
 | `audit` | 审计日志检索 | `audit_logs_list` |
 | `drops` | 丢弃与排除（目标数对不上先看这） | `drop_events_list` |
-| `beacon` | C2 监听器、回连主机、证据元数据 | `beacon_listeners_create` `beacon_victims_list` `beacon_payload_revoke` |
-| `exetools` | 代码模板、LLM 源码生成、编译环境自检、后处理方案 CRUD、构建审计 | `exetools_templates_list` `exetools_generate_code` `exetools_mingw_check` `exetools_postprocess_profile_create` `exetools_build_audits` |
+| `beacon` | v2 回连监听器、聚合主机、观测与证据元数据 | `beacon_listeners_create` `beacon_hosts_list` `beacon_host_evidence` `beacon_payload_revoke` |
+| `exetools` | 声明式载荷构建（分组键保留以兼容 19 组契约）：Agent/Delivery Profile 与配方的 CRUD、构建/校验、历史构建、签发载荷、LLM 源码生成、工具链自检；`builder_build` 返回构建元数据（产物二进制在控制台下载，MCP 二进制响应上限 256 KiB） | `builder_agent_profiles_list` `builder_recipe_create` `builder_build` `builder_check` `builder_builds_list` `builder_payloads_list` `builder_generate_source` `builder_toolchain` |
 | `llm` | LLM 端点管理、无状态探活、按配置拉模型与文本生成 | `llm_configs_create` `llm_configs_probe` `llm_models_probe` `llm_generate` |
 | `settings` | 平台自身配置（全量结构化 Schema；`settings_mcp` / `settings_llm_get` / `settings_connectivity_get` / `mcp_tool_stats` 只读；含 GeoIP 内网网段地域映射、多通道 Webhook 与测试、退信抑制、拉黑邮箱、UA 过滤、Access Guard 封禁/解封与数据留存） | `settings_connectivity_get` `settings_geoip_status` `settings_geoip_zones_set` `settings_webhooks_set` `settings_webhooks_test` `settings_bounces_list` `settings_blocked_emails_add` `settings_access_guard_ban_add` `settings_retention_run` |
 | `dashboard` | 一键全景概览（`drill_overview`）、总览 KPI、就绪度、趋势 | `drill_overview` `dashboard_summary` `dashboard_readiness` `dashboard_timeseries` |
@@ -113,11 +113,11 @@ curl -s http://host:8080/manage-xxxx/mcp \
 **刻意不暴露的端点**：
 - **Multipart 文件上传与静态资产维护**：附件上传、CSV 导入、站点静态资源上传/Favicon 绑定、GeoIP 上传、EXE PE 二进制处理工具（签名 / 图标 / 资源 / Manifest）。
 - **大体积二进制 / 冗余批量 CSV / SVG 导出**：PDF / Word / SVG 报告、EXE/ZIP 载荷、附件原字节及大段原始 CSV（避免撑爆 LLM 上下文，请在控制台下载；AI 请使用 `campaign_debrief`、`campaigns_report_json` 与分页结构化 JSON）。
-- **宿主机基础设施与全局安全红线写操作**：修改 MCP 开关、放宽 LLM/连通性内网访问策略、ACME 证书配置、反向代理信任 IP、共享虚拟主机端口、MinGW 编译器路径、SQLite VACUUM 以及全量清空回连记录（`DELETE /api/beacon-victims`）。
+- **宿主机基础设施与全局安全红线写操作**：修改 MCP 开关、放宽 LLM/连通性内网访问策略、ACME 证书配置、反向代理信任 IP、共享虚拟主机端口、MinGW 编译器路径、SQLite VACUUM 以及删除聚合主机/证据与轮换回连密钥等破坏性操作。
 
 > 为什么 multipart 不走 MCP：协议没有「客户端 → 服务端」的文件原语，tool arguments 就是一个 JSON 对象，二进制只在反方向存在（tool result 的 image / audio / embedded-resource blob）。唯一的带内替代是把文件 base64 后塞进字符串参数——`/mcp` 受 32 MB 请求体上限（≈24 MB 原文件），且客户端侧要把整个文件读进模型上下文（1 MB ≈ 几十万 token），大文件不可行、载荷与私钥进上下文也不安全。服务端也不接受主机路径参数（客户端与服务端通常不同机，且 agent 不得访问主机文件系统）。
 >
-> 注意**不是所有「上传」都是 multipart**：证书是 PEM 文本（`sites_certificate_set`）、人员导入有 JSON 行版本（`persons_import` / `audience_prepare_roster`）、PE 工具另有 `exetools_generate_code`——这些都在工具面里。
+> 注意**不是所有「上传」都是 multipart**：证书是 PEM 文本（`sites_certificate_set`）、人员导入有 JSON 行版本（`persons_import` / `audience_prepare_roster`）、载荷构建另有 `builder_generate_source`——这些都在工具面里。
 
 ---
 

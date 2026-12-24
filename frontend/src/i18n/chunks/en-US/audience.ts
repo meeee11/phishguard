@@ -244,4 +244,9 @@ export const audience = {
   "audience.roster.addressSelect": 'Target Email Address',
   "audience.roster.batchRemoveConfirm": 'Remove {count} selected member(s) from this version?',
   "audience.roster.noDraftVersionHint": 'This roster has no editable draft version yet. Create a draft version on the Roster Detail page first.',
+  "audience.csv.previewRows": '{count} rows',
+  "audience.csv.previewRowsApprox": '~{count} rows',
+  "audience.csv.previewSampleNote": 'First {count} rows',
+  "audience.csv.previewNoEmailWarn": 'No "email" column header detected. Make sure the first row includes an email column.',
+  "audience.csv.previewEncodingWarn": 'Replacement characters detected (likely GBK / Excel encoding). The server auto-detects GB18030, or re-save as UTF-8 CSV.',
 } as const;

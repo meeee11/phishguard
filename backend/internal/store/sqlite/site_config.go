@@ -74,6 +74,7 @@ func uniqueNonEmpty(in []string) []string {
 	}
 	return out
 }
+
 type normalizableConfig interface {
 	IsDefault() bool
 }

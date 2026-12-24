@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"fishtool/internal/doctime"
+	domainagent "fishtool/internal/domain/agent"
 	domaincampaign "fishtool/internal/domain/campaign"
-	domainexetools "fishtool/internal/domain/exetools"
 	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
 	"fishtool/pkg/i18n"
@@ -54,7 +54,7 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 		}
 	}
 	const payloadID = "payload-evidence-1"
-	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: payloadID, Result: "success"}); err != nil {
+	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: payloadID, BuildID: "build-1", Status: domainagent.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
 	now := doctime.Now()
@@ -185,9 +185,10 @@ func TestArchivePayloadTraversalAndManifestAliasingRejected(t *testing.T) {
 	if err := os.WriteFile(outsideSecret, []byte("top-secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Shared payload referenced by another active campaign must NOT be deleted when c1 is archived.
+	// Evidence owned by another active campaign must NOT be deleted when c1 is archived.
 	const sharedPayload = "shared-payload-01"
-	sharedFile := filepath.Join(evidenceDir, "screenshots", sharedPayload, "keep.png")
+	const otherPayload = "other-payload-02"
+	sharedFile := filepath.Join(evidenceDir, "screenshots", otherPayload, "keep.png")
 	if err := os.MkdirAll(filepath.Dir(sharedFile), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -203,14 +204,14 @@ func TestArchivePayloadTraversalAndManifestAliasingRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Inject traversal payload_id and shared payload_id into build_audits for c1, plus shared payload_id on c2.
-	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c1.ID, PayloadID: "../../", Result: "success"}); err != nil {
+	// Inject traversal payload_id and shared payload_id into payload_builds for c1, plus shared payload_id on c2.
+	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c1.ID, PayloadID: "../../", BuildID: "b-bad", Status: domainagent.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c1.ID, PayloadID: sharedPayload, Result: "success"}); err != nil {
+	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c1.ID, PayloadID: sharedPayload, BuildID: "b-s1", Status: domainagent.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c2.ID, PayloadID: sharedPayload, Result: "success"}); err != nil {
+	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c2.ID, PayloadID: otherPayload, BuildID: "b-s2", Status: domainagent.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
 

@@ -118,4 +118,29 @@ describe('NotificationsPage', () => {
       expect(mockSysApi.markAllNotificationsRead).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('keeps linkless unread notifications non-clickable on body and toggles unread filter via StatCard', async () => {
+    const user = userEvent.setup();
+    const linklessUnread: Notification = {
+      id: 'n-linkless', type: 'test', level: 'info', title: '无链接未读通知',
+      body: '可自由选中复制的纯文本通知', link: '', read: false, created_at: Date.now() - 120_000,
+    };
+    mockSysApi.listNotifications.mockResolvedValue({
+      data: [unreadNotice, linklessUnread], total: 2, page: 1, page_size: 20,
+    });
+    renderWithProviders(<NotificationsPage />, { initialEntries: ['/notifications'], routePath: '/notifications' });
+
+    expect(await screen.findByText('无链接未读通知')).toBeInTheDocument();
+    expect(screen.getByText(zhCN['notifications.viewLinked'])).toBeInTheDocument();
+
+    // Clicking text of linkless unread notification should NOT mark it read
+    await user.click(screen.getByText('可自由选中复制的纯文本通知'));
+    expect(mockSysApi.markNotificationRead).not.toHaveBeenCalled();
+
+    // Clicking Unread Alerts StatCard toggles unreadOnly
+    await user.click(screen.getByRole('button', { name: new RegExp(zhCN['notifications.stat.unread']) }));
+    await waitFor(() => {
+      expect(mockSysApi.listNotifications).toHaveBeenLastCalledWith(1, 20, true, []);
+    });
+  });
 });

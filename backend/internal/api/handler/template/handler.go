@@ -281,7 +281,7 @@ func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 		created, err := h.store.CreateEmailTemplate(r.Context(), store.EmailTemplate{
 			Name: cmp.Or(strings.TrimSpace(req.Name), src.Name+i18n.T(r.Context(), "template.copy_suffix")), Type: src.Type, Subject: src.Subject,
 			HTMLBody: src.HTMLBody, TextBody: src.TextBody, Notes: src.Notes, Status: src.Status,
-			AttachmentIDs: append([]string{}, src.AttachmentIDs...), CodeTemplateID: src.CodeTemplateID, LinkLabels: src.LinkLabels,
+			AttachmentIDs: append([]string{}, src.AttachmentIDs...), LinkLabels: src.LinkLabels,
 		})
 		crud.CheckInt(err, "clone template failed")
 		crud.Audit(h.audit, r, "email_template_cloned", "email_template", created.ID, fmt.Sprintf(`{"source_id":%q,"name":%q}`, src.ID, created.Name))

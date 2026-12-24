@@ -133,31 +133,11 @@ export const queryKeys = {
   },
   beacon: {
     all: ['beacon'] as const,
-    sub: (k: string) => ['beacon', k] as const,
     listeners: (...args: unknown[]) => ['beacon', 'listeners', ...args] as const,
-    listenerOptions: (scope?: string) =>
-      (scope ? ['beacon', 'listener-options', scope] : ['beacon', 'listener-options']) as readonly unknown[],
-    listenerHostCounts: ['beacon', 'listener-host-counts'] as const,
-    victims: (...args: unknown[]) => ['beacon', 'victims', ...args] as const,
-    victimsByTag: (...args: unknown[]) => ['beacon', 'victims-by-tag', ...args] as const,
-    victimScreenshots: (id: string | undefined) => ['beacon', 'victim-screenshots', id] as const,
-    activitySummary: (...args: unknown[]) => ['beacon', 'activity-summary', ...args] as const,
-    tagGroups: (...args: unknown[]) => ['beacon', 'tag-groups', ...args] as const,
   },
-  exetools: {
-    all: ['exetools'] as const,
-    codeTemplatesAll: ['exetools', 'code-templates'] as const,
-    codeTemplates: (...args: unknown[]) => ['exetools', 'code-templates', ...args] as const,
-    codeTemplate: (id: string | undefined) => ['exetools', 'code-template', id] as const,
-    codeTemplateOptions: (scope?: string) =>
-      (scope ? ['exetools', 'code-template-options', scope] : ['exetools', 'code-template-options']) as readonly unknown[],
-    profilesAll: ['exetools', 'profiles'] as const,
-    profiles: (...args: unknown[]) => ['exetools', 'profiles', ...args] as const,
-    profileOptions: ['exetools', 'profile-options'] as const,
-    buildAuditsAll: ['exetools', 'build-audits'] as const,
-    buildAudits: (...args: unknown[]) => ['exetools', 'build-audits', ...args] as const,
-    mingw: ['exetools', 'mingw'] as const,
-    steps: ['exetools', 'steps'] as const,
+  builder: {
+    all: ['builder'] as const,
+    mingw: ['builder', 'toolchain'] as const,
   },
   auditLogs: {
     all: ['audit-logs'] as const,

@@ -1,10 +1,12 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { EditorState, Compartment, Transaction, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, placeholder as cmPlaceholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { Lock, WrapText } from 'lucide-react';
+import { useT } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { cn } from '@/lib/cn';
 
@@ -13,6 +15,7 @@ export interface CodeEditorHandle { insertAtCursor: (text: string) => void; focu
 export interface CodeEditorProps {
   value: string; onChange: (value: string) => void; language?: CodeLanguage;
   readOnly?: boolean; placeholder?: string; height?: string; className?: string;
+  lineWrapping?: boolean;
 }
 
 const lightTheme = EditorView.theme({
@@ -44,16 +47,22 @@ async function loadLanguageExtension(language: CodeLanguage): Promise<Extension>
 }
 
 const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditorInner(
-  { value, onChange, language = 'plain', readOnly = false, placeholder, height = '380px', className },
+  { value, onChange, language = 'plain', readOnly = false, placeholder, height = '380px', className, lineWrapping },
   ref,
 ) {
+  const { t } = useT();
   const { resolvedTheme } = useAppearance();
+  const [wrapEnabled, setWrapEnabled] = useState(() => lineWrapping ?? language !== 'cpp');
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const lastEmittedDocRef = useRef<string>(value);
-  const compsRef = useRef<{ theme: Compartment; lang: Compartment; ro: Compartment; placeholder: Compartment } | null>(null);
-  compsRef.current ??= { theme: new Compartment(), lang: new Compartment(), ro: new Compartment(), placeholder: new Compartment() };
+  const compsRef = useRef<{ theme: Compartment; lang: Compartment; ro: Compartment; placeholder: Compartment; wrap: Compartment } | null>(null);
+  compsRef.current ??= { theme: new Compartment(), lang: new Compartment(), ro: new Compartment(), placeholder: new Compartment(), wrap: new Compartment() };
+
+  useEffect(() => {
+    if (lineWrapping !== undefined) setWrapEnabled(lineWrapping);
+  }, [lineWrapping]);
 
   useImperativeHandle(ref, () => ({
     insertAtCursor(text: string) {
@@ -71,7 +80,7 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const { theme: themeComp, lang: langComp, ro: roComp, placeholder: placeholderComp } = compsRef.current!;
+    const { theme: themeComp, lang: langComp, ro: roComp, placeholder: placeholderComp, wrap: wrapComp } = compsRef.current!;
     lastEmittedDocRef.current = value;
     const view = new EditorView({
       parent: host,
@@ -85,7 +94,8 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
           placeholderComp.of(placeholder ? cmPlaceholder(placeholder) : []),
           langComp.of([]),
           themeComp.of(resolvedTheme === 'dark' ? darkBaseTheme : lightTheme),
-          roComp.of(EditorState.readOnly.of(readOnly)),
+          roComp.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+          wrapComp.of(wrapEnabled ? EditorView.lineWrapping : []),
           EditorView.updateListener.of(u => {
             if (u.docChanged) {
               const next = u.state.doc.toString();
@@ -133,8 +143,12 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
   }, [language]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: compsRef.current!.ro.reconfigure(EditorState.readOnly.of(readOnly)) });
+    viewRef.current?.dispatch({ effects: compsRef.current!.ro.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });
   }, [readOnly]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: compsRef.current!.wrap.reconfigure(wrapEnabled ? EditorView.lineWrapping : []) });
+  }, [wrapEnabled]);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: compsRef.current!.placeholder.reconfigure(placeholder ? cmPlaceholder(placeholder) : []) });
@@ -142,9 +156,40 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
 
   return (
     <div
-      ref={hostRef} style={{ height }}
-      className={cn('w-full overflow-hidden rounded-lg border border-border-strong bg-surface [&_.cm-editor]:h-full [&_.cm-scroller]:overflow-auto [&_.cm-scroller]:overscroll-contain', className)}
-    />
+      style={{ height }}
+      className={cn(
+        'group/editor relative w-full overflow-hidden rounded-lg border border-border-strong bg-surface transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15',
+        readOnly && 'bg-surface-muted/45 [&_.cm-content]:opacity-85',
+        className,
+      )}
+    >
+      <div
+        ref={hostRef}
+        className="h-full w-full [&_.cm-editor]:h-full [&_.cm-scroller]:overflow-auto [&_.cm-scroller]:overscroll-contain"
+      />
+      <div className="pointer-events-none absolute right-2 bottom-2 z-10 flex items-center gap-1">
+        {readOnly && (
+          <span className="inline-flex items-center gap-1 rounded border border-border bg-surface/90 px-1.5 py-0.5 text-[10px] font-medium text-ink-muted shadow-xs backdrop-blur-xs">
+            <Lock className="h-2.5 w-2.5" aria-hidden />{t('common.readOnly')}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-pressed={wrapEnabled}
+          title={t('common.codeWrap')}
+          aria-label={t('common.codeWrap')}
+          onClick={() => setWrapEnabled(w => !w)}
+          className={cn(
+            'pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded border shadow-xs backdrop-blur-xs transition-all',
+            wrapEnabled
+              ? 'border-brand-border/80 bg-brand-soft/90 text-brand-ink opacity-75 hover:opacity-100'
+              : 'border-border bg-surface/90 text-ink-muted opacity-60 hover:bg-surface-hover hover:text-ink hover:opacity-100',
+          )}
+        >
+          <WrapText className="h-3 w-3" aria-hidden />
+        </button>
+      </div>
+    </div>
   );
 });
 

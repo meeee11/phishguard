@@ -102,7 +102,15 @@ export function SmtpPage() {
         />
       )}
       <Suspense fallback={null}>
-        {modal?.kind === 'acct' && <SmtpAccountModal open onOpenChange={o => !o && closeModal()} editingAccount={modal.edit} cloneSource={modal.clone} />}
+        {modal?.kind === 'acct' && (
+          <SmtpAccountModal
+            open
+            onOpenChange={o => !o && closeModal()}
+            editingAccount={modal.edit}
+            cloneSource={modal.clone}
+            onSavedAndTest={saved => setModal({ kind: 'test', target: saved })}
+          />
+        )}
         {modal?.kind === 'pool' && <SmtpPoolModal open onOpenChange={o => !o && closeModal()} editingPool={modal.edit} />}
         {modal?.kind === 'test' && <SmtpTestModal target={modal.target} onClose={closeModal} />}
         {modal?.kind === 'dns' && <SmtpDnsCheckModal account={modal.target} onClose={closeModal} />}

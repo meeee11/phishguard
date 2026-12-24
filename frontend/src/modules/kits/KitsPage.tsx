@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Mail, Package, Plus, Upload, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
@@ -7,15 +7,17 @@ import { cloneDrillKit, deleteDrillKit, exportDrillKit, importDrillKit, listDril
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Button, EmptyState, PageContainer, PageHeader, SearchInput,
-  Segmented, Skeleton, StatCard, useConfirm,
+  Segmented, Select, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
-import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useUrlSearchParam } from '@/lib/useUrlSearchState';
+import { useDebouncedUrlSearch, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { KitCard } from './KitCard';
-import { KIT_CHANNELS, kitChannelLabelKey } from './kitMeta';
+import {
+  KIT_CATEGORIES, KIT_CHANNELS, KIT_DIFFICULTIES,
+  kitCategoryLabelKey, kitChannelLabelKey, kitDifficultyLabelKey,
+} from './kitMeta';
 
 const KitEditorModal = lazy(() => import('./KitEditorModal').then(m => ({ default: m.KitEditorModal })));
 const KitPreviewModal = lazy(() => import('./KitPreviewModal').then(m => ({ default: m.KitPreviewModal })));
@@ -27,12 +29,16 @@ export function KitsPage() {
   const qc = useQueryClient();
   const { confirm } = useConfirm();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
 
   const [source, setSource] = useUrlSearchParam('source', '');
   const [kind, setKind] = useUrlSearchParam('kind', '');
   const [channel, setChannel] = useUrlSearchParam('channel', '');
-  const [search, setSearch] = useState('');
-  const debouncedSearch = useDebouncedValue(search, 250);
+  const [category, setCategory] = useUrlSearchParam('category', '');
+  const [difficulty, setDifficulty] = useUrlSearchParam('difficulty', '');
+  const [sortBy, setSortBy] = useUrlSearchParam('sort', 'default');
+  const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
+  const [dragActive, setDragActive] = useState(false);
   const [previewKit, setPreviewKit] = useState<DrillKit | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingKit, setEditingKit] = useState<DrillKit | null>(null);
@@ -42,8 +48,8 @@ export function KitsPage() {
   const onOpError = useCallback((err: unknown) => { toast.error(getErrorMessage(err, t('common.opFailed'))); }, [t]);
 
   const kitsQuery = useQuery({
-    queryKey: queryKeys.kits.list(locale, source, kind, channel, debouncedSearch),
-    queryFn: () => listDrillKits({ source, kind, channel, q: debouncedSearch, locale }),
+    queryKey: queryKeys.kits.list(locale, source, kind, channel, category, difficulty, debouncedSearch),
+    queryFn: () => listDrillKits({ source, kind, channel, category, difficulty, q: debouncedSearch, locale }),
     placeholderData: prev => prev,
   });
   const cloneMutation = useMutation({
@@ -86,9 +92,74 @@ export function KitsPage() {
   const handleDeleteKit = useCallback((k: DrillKit) => { void handleDelete(k); }, [handleDelete]);
 
   const counts = kitsQuery.data?.counts ?? EMPTY_COUNTS;
-  const items = kitsQuery.data?.items ?? [];
-  const hasFilter = Boolean(source || kind || channel || search.trim());
+  const rawItems = useMemo(() => kitsQuery.data?.items ?? [], [kitsQuery.data?.items]);
+  const items = useMemo(() => {
+    if (sortBy === 'newest') {
+      return [...rawItems].sort((a, b) => (b.updated_at || b.created_at || 0) - (a.updated_at || a.created_at || 0));
+    }
+    if (sortBy === 'name_asc') {
+      return [...rawItems].sort((a, b) => a.name.localeCompare(b.name, locale));
+    }
+    if (sortBy === 'pages_desc') {
+      return [...rawItems].sort((a, b) => (b.page_count ?? 0) - (a.page_count ?? 0));
+    }
+    return rawItems;
+  }, [rawItems, sortBy, locale]);
+
+  const hasFilter = Boolean(source || kind || channel || category || difficulty || search.trim());
   const toggleKind = (k: string) => setKind(kind === k ? '' : k);
+
+  const dragHandlers = {
+    onDragEnter: (e: DragEvent<HTMLDivElement>) => {
+      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+      e.preventDefault();
+      if (!importMutation.isPending) {
+        dragDepthRef.current += 1;
+        setDragActive(true);
+      }
+    },
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+      e.preventDefault();
+      if (!importMutation.isPending && !dragActive) setDragActive(true);
+    },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDragActive(false);
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setDragActive(false);
+      if (importMutation.isPending) return;
+      const file = e.dataTransfer.files?.[0];
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.json') && file.type !== 'application/json') {
+        toast.error(t('kits.importFailed'));
+        return;
+      }
+      importMutation.mutate(file);
+    },
+  };
+
+  const categoryOptions = useMemo(
+    () => KIT_CATEGORIES.map(c => ({ value: c, label: t(kitCategoryLabelKey(c)) })),
+    [t],
+  );
+  const difficultyOptions = useMemo(
+    () => KIT_DIFFICULTIES.map(d => ({ value: d, label: t(kitDifficultyLabelKey(d)) })),
+    [t],
+  );
+  const sortOptions = useMemo(
+    () => [
+      { value: 'default', label: t('kits.sort.default') },
+      { value: 'newest', label: t('kits.sort.newest') },
+      { value: 'name_asc', label: t('kits.sort.nameAsc') },
+      { value: 'pages_desc', label: t('kits.sort.pagesDesc') },
+    ],
+    [t],
+  );
 
   const statCards = [
     { label: t('kits.stat.total'), value: counts.total, sub: t('kits.stat.totalSub', { builtin: counts.builtin, custom: counts.custom }), icon: <Package className="h-4 w-4" />, tone: 'brand' as const, onClick: () => setKind('') },
@@ -123,74 +194,93 @@ export function KitsPage() {
           : statCards.map(card => <StatCard key={card.label} {...card} />)}
       </div>
 
-      <div className="mb-5 space-y-3 rounded-xl border border-border bg-surface p-3.5 shadow-card">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <SearchInput value={search} onChange={setSearch} placeholder={t('kits.searchPlaceholder')} className="w-full sm:w-64 lg:w-72" />
-          <Segmented<string> size="sm" value={source} onChange={setSource} options={[{ value: '', label: t('kits.source.all') }, { value: 'builtin', label: t('kits.source.builtin') }, { value: 'custom', label: t('kits.source.custom') }]} />
-          <Segmented<string> size="sm" value={kind} onChange={setKind} options={[{ value: '', label: t('kits.kind.all') }, { value: 'bundle', label: t('kits.kind.bundle') }, { value: 'email', label: t('kits.kind.email') }, { value: 'scenario', label: t('kits.kind.scenario') }]} />
+      <div className="relative" {...dragHandlers}>
+        <div className="mb-5 space-y-3 rounded-xl border border-border bg-surface p-3.5 shadow-card">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SearchInput value={search} onChange={setSearch} placeholder={t('kits.searchPlaceholder')} className="w-full sm:w-64 lg:w-72" />
+            <Segmented<string> size="sm" value={source} onChange={setSource} options={[{ value: '', label: t('kits.source.all') }, { value: 'builtin', label: t('kits.source.builtin') }, { value: 'custom', label: t('kits.source.custom') }]} />
+            <Segmented<string> size="sm" value={kind} onChange={setKind} options={[{ value: '', label: t('kits.kind.all') }, { value: 'bundle', label: t('kits.kind.bundle') }, { value: 'email', label: t('kits.kind.email') }, { value: 'scenario', label: t('kits.kind.scenario') }]} />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t('kits.editor.channelLabel')}>
+              {channelOptions.map((ch, idx) => (
+                <button
+                  key={ch || 'all'}
+                  type="button"
+                  role="radio"
+                  aria-checked={channel === ch}
+                  tabIndex={channel === ch ? 0 : -1}
+                  onClick={() => setChannel(ch)}
+                  onKeyDown={e => {
+                    const nextIdx =
+                      e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % channelOptions.length
+                      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + channelOptions.length) % channelOptions.length
+                      : e.key === 'Home' ? 0
+                      : e.key === 'End' ? channelOptions.length - 1 : null;
+                    if (nextIdx === null) return;
+                    e.preventDefault();
+                    setChannel(channelOptions[nextIdx]!);
+                    e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
+                  }}
+                  className={cn(
+                    'inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                    channel === ch ? 'border-brand bg-brand-soft text-brand-ink' : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:bg-surface-hover hover:text-ink',
+                  )}
+                >
+                  {ch ? t(kitChannelLabelKey(ch)) : t('kits.channel.all')}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select size="sm" value={category} onValueChange={setCategory} allowEmpty emptyLabel={t('kits.category.all')} ariaLabel={t('kits.editor.categoryLabel')} options={categoryOptions} className="w-36" />
+              <Select size="sm" value={difficulty} onValueChange={setDifficulty} allowEmpty emptyLabel={t('kits.difficulty.all')} ariaLabel={t('kits.editor.difficultyLabel')} options={difficultyOptions} className="w-32" />
+              <Select size="sm" value={sortBy} onValueChange={setSortBy} ariaLabel={t('kits.sort.label')} options={sortOptions} className="w-36" />
+            </div>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t('kits.editor.channelLabel')}>
-          {channelOptions.map((ch, idx) => (
-            <button
-              key={ch || 'all'}
-              type="button"
-              role="radio"
-              aria-checked={channel === ch}
-              tabIndex={channel === ch ? 0 : -1}
-              onClick={() => setChannel(ch)}
-              onKeyDown={e => {
-                const nextIdx =
-                  e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % channelOptions.length
-                  : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + channelOptions.length) % channelOptions.length
-                  : e.key === 'Home' ? 0
-                  : e.key === 'End' ? channelOptions.length - 1 : null;
-                if (nextIdx === null) return;
-                e.preventDefault();
-                setChannel(channelOptions[nextIdx]!);
-                e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
-              }}
-              className={cn(
-                'inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                channel === ch ? 'border-brand bg-brand-soft text-brand-ink' : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:bg-surface-hover hover:text-ink',
-              )}
-            >
-              {ch ? t(kitChannelLabelKey(ch)) : t('kits.channel.all')}
-            </button>
-          ))}
-        </div>
-      </div>
 
-      {kitsQuery.isLoading ? (
-        <div className="animate-delayed-reveal grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
-          {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-56 w-full rounded-xl" />)}
-        </div>
-      ) : kitsQuery.isError ? (
-        <Alert tone="danger" title={t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={() => void kitsQuery.refetch()}>{t('common.retry')}</Button>}>
-          {getErrorMessage(kitsQuery.error)}
-        </Alert>
-      ) : items.length === 0 ? (
-        <div className="rounded-xl border border-border bg-surface py-12 shadow-card">
-          {hasFilter ? (
-            <EmptyState title={t('common.noResults')} action={<Button size="sm" variant="secondary" onClick={() => { setSource(''); setKind(''); setChannel(''); setSearch(''); }}>{t('common.resetFilters')}</Button>} />
-          ) : (
-            <EmptyState title={t('kits.emptyTitle')} description={t('kits.emptyDesc')} action={<Button size="sm" variant="primary" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('kits.newBtn')}</Button>} />
-          )}
-        </div>
-      ) : (
-        <div className="grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
-          {items.map(item => (
-            <KitCard
-              key={item.id}
-              item={item}
-              onPreview={setPreviewKit}
-              onClone={handleCloneKit}
-              onExport={handleExportKit}
-              onEdit={openEditor}
-              onDelete={handleDeleteKit}
-            />
-          ))}
-        </div>
-      )}
+        {kitsQuery.isLoading ? (
+          <div className="animate-delayed-reveal grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
+            {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-56 w-full rounded-xl" />)}
+          </div>
+        ) : kitsQuery.isError ? (
+          <Alert tone="danger" title={t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={() => void kitsQuery.refetch()}>{t('common.retry')}</Button>}>
+            {getErrorMessage(kitsQuery.error)}
+          </Alert>
+        ) : items.length === 0 ? (
+          <div className="rounded-xl border border-border bg-surface py-12 shadow-card">
+            {hasFilter ? (
+              <EmptyState title={t('common.noResults')} action={<Button size="sm" variant="secondary" onClick={() => { setSource(''); setKind(''); setChannel(''); setCategory(''); setDifficulty(''); commitSearch(''); }}>{t('common.resetFilters')}</Button>} />
+            ) : (
+              <EmptyState title={t('kits.emptyTitle')} description={t('kits.emptyDesc')} action={<Button size="sm" variant="primary" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('kits.newBtn')}</Button>} />
+            )}
+          </div>
+        ) : (
+          <div className="grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
+            {items.map(item => (
+              <KitCard
+                key={item.id}
+                item={item}
+                onPreview={setPreviewKit}
+                onClone={handleCloneKit}
+                onExport={handleExportKit}
+                onEdit={openEditor}
+                onDelete={handleDeleteKit}
+              />
+            ))}
+          </div>
+        )}
+
+        {dragActive && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-brand bg-surface/92 backdrop-blur-xs">
+            <div className="flex flex-col items-center text-center">
+              <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-brand text-on-brand shadow-primary"><Upload className="h-5 w-5" /></div>
+              <div className="text-sm font-semibold text-ink">{t('kits.dropImportTitle')}</div>
+              <div className="mt-1 text-xs text-ink-secondary">{t('kits.dropImportDesc')}</div>
+            </div>
+          </div>
+        )}
+      </div>
 
       <Suspense fallback={null}>
         {previewKit !== null && (

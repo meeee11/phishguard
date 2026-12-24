@@ -50,18 +50,31 @@ func seedArchiveRows(t *testing.T, st *Store, campaignID, targetID, suffix strin
 		"log-"+suffix, campaignID, targetID, "victim@example.test", now)
 	exec(`INSERT INTO campaign_send_jobs (id, campaign_id, kind, run_at, status, created_at, updated_at) VALUES (?,?, 'immediate', ?, 'succeeded', ?, ?)`,
 		"job-"+suffix, campaignID, now, now, now)
-	exec(`INSERT INTO build_audits (id, campaign_id, target_id, payload_id, result, created_at) VALUES (?,?,?,?, 'success', ?)`,
-		"audit-"+suffix, campaignID, targetID, "payload-"+suffix, now)
+	exec(`INSERT INTO issued_payloads (payload_id, build_id, campaign_id, target_id, status, created_at) VALUES (?,?,?,?, 'active', ?)`,
+		"payload-"+suffix, "build-"+suffix, campaignID, targetID, now)
 	exec(`INSERT INTO drop_events (id, kind, campaign_id, target_id, email, channel, detail, created_at) VALUES (?, 'duplicate_submit', ?,?,?, 'web', '', ?)`,
 		"drop-"+suffix, campaignID, targetID, "victim@example.test", now)
 	exec(`INSERT INTO flow_sessions (id, page_token_hash, scenario_id, campaign_id, target_id, current_page_id, started_at, last_active_at) VALUES (?,?,?,?,?, 'page-1', ?, ?)`,
 		"flow-"+suffix, "flow-hash-"+suffix, "scenario-1", campaignID, targetID, now, now)
+	hostID, runID, payloadID := "host-"+suffix, "run-"+suffix, "payload-"+suffix
+	exec(`INSERT INTO beacon_hosts (id, fingerprint, hostname, first_seen_at, last_seen_at, checkin_count, created_at, updated_at) VALUES (?,?,?,?,?,1,?,?)`,
+		hostID, "fp-"+suffix, "host-"+suffix, now, now, now, now)
+	exec(`INSERT INTO host_payload_links (host_id, payload_id, campaign_id, target_id, target_label, first_seen_at, last_seen_at, checkin_count) VALUES (?,?,?,?,?,?,?,1)`,
+		hostID, payloadID, campaignID, targetID, "victim@example.test", now, now)
+	exec(`INSERT INTO payload_runs (id, payload_id, listener_id, host_id, session_id, source_ip, client_version, started_at, received_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		runID, payloadID, "listener-1", hostID, "session-"+suffix, "203.0.113.10", "v2", now, now, now)
+	exec(`INSERT INTO payload_observations (id, run_id, payload_id, host_id, instance, module_type, schema_version, data_json, captured_at, created_at) VALUES (?,?,?,?,?,?,1,'{}',?,?)`,
+		"obs-"+suffix, runID, payloadID, hostID, "id", "system.identity", now, now)
+	exec(`INSERT INTO beacon_evidence (id, payload_id, run_id, host_id, category, name, storage_name, content_type, size_bytes, sha256, received_at, created_at) VALUES (?,?,?,?,?,?,?,?,4,'abc',?,?)`,
+		"ev-"+suffix, payloadID, runID, hostID, "screenshots", "shot.jpg", "shot.jpg", "image/jpeg", now, now)
+	exec(`INSERT INTO payload_replay_sessions (payload_id, session_id, max_seq, updated_at) VALUES (?,?,2,?)`,
+		payloadID, []byte("12345678"), now)
 }
 
 func testTableCount(t *testing.T, st *Store, table, campaignID string) int {
 	t.Helper()
 	var n int
-	mustOK(t, st.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE campaign_id = ?`, campaignID).Scan(&n))
+	mustOK(t, st.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE `+archiveTableFilter(table), campaignID).Scan(&n))
 	return n
 }
 
@@ -128,7 +141,8 @@ func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 	mustOK(t, err)
 	wantRows := map[string]int{
 		"campaign_targets": 1, "campaign_tracking_tokens": 1, "campaign_events": 2,
-		"campaign_send_logs": 1, "campaign_send_jobs": 1, "build_audits": 1, "drop_events": 1, "flow_sessions": 1,
+		"campaign_send_logs": 1, "campaign_send_jobs": 1, "issued_payloads": 1, "drop_events": 1, "flow_sessions": 1,
+		"host_payload_links": 1, "payload_runs": 1, "payload_observations": 1, "beacon_evidence": 1, "payload_replay_sessions": 1,
 	}
 	for tbl, want := range wantRows {
 		if got := len(dumps[tbl].Rows); got != want {

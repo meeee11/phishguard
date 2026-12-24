@@ -10,6 +10,7 @@ import { Badge, Button, Tooltip, TooltipProvider } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useBooleanStorage } from '@/lib/useLocalStorageState';
+import { reconnectSseNow } from '@/lib/sse';
 import { useAuth } from '@/modules/auth/AuthContext';
 import { APP_VERSION } from '@/version';
 import { AppearanceMenu } from './AppearanceMenu';
@@ -64,7 +65,7 @@ const NAV_SECTIONS: NavSection[] = [
   ] },
   { id: 'redteam', labelKey: 'nav.group.redteam', collapsible: true, items: [
     { to: '/beacon', labelKey: 'nav.beacon', icon: <Radio className="h-4 w-4" /> },
-    { to: '/exetools', labelKey: 'nav.exetools', icon: <Wrench className="h-4 w-4" /> },
+    { to: '/builder', labelKey: 'nav.builder', icon: <Wrench className="h-4 w-4" /> },
   ] },
   { id: 'system', labelKey: 'nav.group.system', items: [
     { to: '/audit', labelKey: 'nav.audit', icon: <ShieldAlert className="h-4 w-4" /> },
@@ -74,7 +75,7 @@ const NAV_SECTIONS: NavSection[] = [
 
 const G_ROUTES: Record<string, string> = {
   d: '/dashboard', c: '/campaigns', k: '/kits', t: '/targets', m: '/templates', f: '/scenarios',
-  s: '/sites', e: '/smtp', b: '/beacon', x: '/exetools', a: '/audit', ',': '/settings',
+  s: '/sites', e: '/smtp', b: '/beacon', x: '/builder', a: '/audit', ',': '/settings',
 };
 
 const SIDEBAR_COLLAPSED_KEY = 'pg:sidebar-collapsed';
@@ -95,10 +96,15 @@ function resolveBreadcrumb(pathname: string, t: (k: TranslationKey) => string) {
   return null;
 }
 
-function isEditableTarget(el: EventTarget | null): boolean {
+function isTextInputTarget(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   const tag = el.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable || Boolean(el.closest('[contenteditable="true"], [role="dialog"]'));
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable || Boolean(el.closest('[contenteditable="true"]'));
+}
+
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (isTextInputTarget(el)) return true;
+  return el instanceof HTMLElement && Boolean(el.closest('[role="dialog"], [role="alertdialog"]'));
 }
 
 function IconTipButton({ label, side, icon, onClick }: { label: string; side: 'top' | 'right'; icon: ReactNode; onClick: () => void }) {
@@ -144,8 +150,20 @@ export function AppShell() {
       setChordActive(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmdOpen(p => !p); return; }
-      if (e.metaKey || e.ctrlKey || e.altKey || cmdOpen || passwordOpen || isEditableTarget(e.target)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!cmdOpen && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+        e.preventDefault();
+        setCmdOpen(p => !p);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || cmdOpen || passwordOpen || legalOpen) return;
+      if (e.key === '?' && shortcutsOpen && !isTextInputTarget(e.target)) {
+        clearChord();
+        e.preventDefault();
+        setShortcutsOpen(false);
+        return;
+      }
+      if (shortcutsOpen || isEditableTarget(e.target)) return;
       const key = e.key, lower = key.toLowerCase(), now = Date.now(), pending = chordPrefixRef.current;
       if (pending?.key === 'g' && now - pending.ts < 1200) {
         clearChord();
@@ -163,7 +181,7 @@ export function AppShell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => { window.removeEventListener('keydown', onKeyDown); window.clearTimeout(chordTimerRef.current); };
-  }, [cmdOpen, passwordOpen, navigate]);
+  }, [cmdOpen, passwordOpen, legalOpen, shortcutsOpen, navigate]);
 
   const toggleSidebarCollapsed = () => setSidebarCollapsed(prev => !prev);
   const toggleRedteamOpen = () => setRedteamOpen(prev => !prev);
@@ -365,7 +383,20 @@ export function AppShell() {
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {!online ? <Badge tone="danger" size="sm"><WifiOff className="h-3 w-3" />{t('common.offline')}</Badge>
-                : !sseConnected && sseBadgeArmed ? <Badge tone="warning" size="sm" dot>{t('common.reconnecting')}</Badge> : null}
+                : !sseConnected && sseBadgeArmed ? (
+                  <Tooltip content={t('common.reconnectingTip')} side="bottom">
+                    <button
+                      type="button"
+                      onClick={() => reconnectSseNow()}
+                      aria-label={t('common.reconnectingTip')}
+                      className="inline-flex rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    >
+                      <Badge tone="warning" size="sm" dot className="cursor-pointer transition-opacity hover:opacity-85">
+                        {t('common.reconnecting')}
+                      </Badge>
+                    </button>
+                  </Tooltip>
+                ) : null}
               <button
                 type="button" onMouseEnter={() => { void loadCommandMenu(); }} onFocus={() => { void loadCommandMenu(); }} onClick={() => setCmdOpen(true)}
                 className="hidden h-8 w-56 items-center justify-between gap-2 rounded-lg border border-border-strong/85 bg-canvas/80 px-2.5 text-xs text-ink-muted shadow-xs transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:flex"

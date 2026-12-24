@@ -26,6 +26,7 @@ type CreateCampaignRequest struct {
 	SMTPAccountID                  string            `json:"smtp_account_id" mcp:"optional;desc=Single SMTP account ID (mutually exclusive with smtp_pool_id; if both are passed smtp_pool_id wins)"`
 	SMTPPoolID                     string            `json:"smtp_pool_id" mcp:"optional;desc=Sender pool ID (mutually exclusive with smtp_account_id; takes precedence if both are provided)"`
 	EmailTemplateID                string            `json:"email_template_id" mcp:"optional;desc=Bound email template ID"`
+	BuildRecipeID                  string            `json:"build_recipe_id" mcp:"optional;desc=Bound EXE build recipe ID"`
 	SiteServiceID                  string            `json:"site_service_id" mcp:"optional;desc=Bound landing site service ID"`
 	Notes                          string            `json:"notes" mcp:"optional"`
 	TrackPixel                     int               `json:"track_pixel" mcp:"optional;desc=1 injects an open-tracking pixel automatically at send time; 0 disables"`
@@ -72,7 +73,7 @@ func (r CreateCampaignRequest) Campaign() store.Campaign {
 	}
 	return store.Campaign{
 		Name: r.Name, OrgName: r.OrgName, OrgUnitID: r.OrgUnitID, Status: r.Status,
-		SMTPAccountID: acct, SMTPPoolID: r.SMTPPoolID, EmailTemplateID: r.EmailTemplateID,
+		SMTPAccountID: acct, SMTPPoolID: r.SMTPPoolID, EmailTemplateID: r.EmailTemplateID, BuildRecipeID: r.BuildRecipeID,
 		SiteServiceID: r.SiteServiceID, Notes: r.Notes, TrackPixel: r.TrackPixel, RedactPasswords: r.RedactPasswords,
 		SendBatchSize: r.SendBatchSize, SendIntervalSeconds: r.SendIntervalSeconds,
 		SendPerEmailIntervalSeconds: r.SendPerEmailIntervalSeconds, SendPerEmailIntervalMaxSeconds: r.SendPerEmailIntervalMaxSeconds,
@@ -89,6 +90,7 @@ type UpdateCampaignRequest struct {
 	SMTPAccountID                  *string            `json:"smtp_account_id" mcp:"desc=Mutually exclusive with smtp_pool_id; if both are non-empty smtp_pool_id takes precedence"`
 	SMTPPoolID                     *string            `json:"smtp_pool_id" mcp:"desc=Mutually exclusive with smtp_account_id; takes precedence if both are non-empty"`
 	EmailTemplateID                *string            `json:"email_template_id"`
+	BuildRecipeID                  *string            `json:"build_recipe_id"`
 	SiteServiceID                  *string            `json:"site_service_id"`
 	Notes                          *string            `json:"notes"`
 	TrackPixel                     *int               `json:"track_pixel"`
@@ -140,6 +142,7 @@ func (r UpdateCampaignRequest) ApplyTo(c *store.Campaign) {
 		c.SMTPPoolID = ""
 	}
 	setPtr(&c.EmailTemplateID, r.EmailTemplateID)
+	setPtr(&c.BuildRecipeID, r.BuildRecipeID)
 	setPtr(&c.SiteServiceID, r.SiteServiceID)
 	setPtr(&c.Notes, r.Notes)
 	if r.ScheduledAt != nil {
@@ -276,14 +279,14 @@ type CampaignCanaryClearResponse struct {
 
 type (
 	CampaignTestSendResponse struct {
-		Success         bool   `json:"success"`
-		Message         string `json:"message"`
-		SMTPAccountName string `json:"smtp_account_name,omitempty"`
-		DKIMSigned      bool   `json:"dkim_signed"`
-		HeadersApplied  int    `json:"headers_applied"`
-		InlineQRCount   int    `json:"inline_qr_count"`
-		AttachmentCount int    `json:"attachment_count"`
-		SkippedEXEBuild bool   `json:"skipped_exe_build"`
+		Success            bool   `json:"success"`
+		Message            string `json:"message"`
+		SMTPAccountName    string `json:"smtp_account_name,omitempty"`
+		DKIMSigned         bool   `json:"dkim_signed"`
+		HeadersApplied     int    `json:"headers_applied"`
+		InlineQRCount      int    `json:"inline_qr_count"`
+		AttachmentCount    int    `json:"attachment_count"`
+		SkippedTargetBuild bool   `json:"skipped_target_build"`
 	}
 	CampaignLinkStatsSummary struct {
 		TotalClicks     int `json:"total_clicks"`

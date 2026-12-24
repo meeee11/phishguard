@@ -142,7 +142,8 @@ var (
 	// live even though no line names it, and a documented test seam is live for
 	// the suite that owns it.
 	keep = map[string]string{
-		"exebuild.Unwrap (internal/service/exebuild/errors.go)":         "error-chain hook: errors.Is/As walk it, nothing calls it by name",
+		"agent.EncodeWireBody (internal/domain/agent/wire.go)": "wire codec reference implementation: the C++ codegen mirrors it and contract tests encode bodies with it",
+		"crypto.EnsureBeaconKeyPair (internal/crypto/crypto.go)": "legacy key helper retained for crypto package tests and migration diagnostics",
 		"mailer.Unwrap (internal/service/mailer/message.go)":            "error-chain hook: errors.Is/As walk it, nothing calls it by name",
 		"middleware.Unwrap (internal/api/middleware/logger.go)":         "http.ResponseController hook: the stdlib unwraps it",
 		"api.Unwrap (internal/api/server_routes.go)":                    "http.ResponseController hook: statusCaptureWriter unwraps it for SetWriteDeadline/Flush",

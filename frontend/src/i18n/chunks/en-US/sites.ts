@@ -408,4 +408,7 @@ export const sites = {
   "sites.csv.publicUrl": 'Public URL',
   "sites.csv.bindAddr": 'Bind Address',
   "sites.csv.port": 'Port',
+  "sites.detail.assetsDropTitle": 'Drop files to upload static assets',
+  "sites.detail.assetsDropDesc": 'Supports multi-file upload, up to 10 MB per file',
+  "sites.config.entryLinkPreview": 'Preview:',
 } as const;

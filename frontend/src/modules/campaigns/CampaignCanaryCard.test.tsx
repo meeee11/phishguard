@@ -18,6 +18,7 @@ import { clearCampaignCanary, getCampaignCanary, sendCampaignCanary } from '@/ap
 const baseCampaign = (over: Partial<Campaign> = {}): Campaign => ({
   id: 'cmp-1', name: 'Q4 Drill', org_name: 'HQ', org_unit_id: '', status: 'draft',
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
+  build_recipe_id: '',
   notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
   send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0, batch_schedule: '',
   scheduled_at: 0, schedule_version: 1,
@@ -76,7 +77,7 @@ describe('CampaignCanaryCard', () => {
     });
     vi.mocked(sendCampaignCanary).mockResolvedValue({
       status: sentStatus, attempted: 2, sent: 2, failed: 0,
-      dkim_signed: true, inline_qr_count: 0, attachment_count: 0, skipped_exe_build: false,
+      dkim_signed: true, inline_qr_count: 0, attachment_count: 0, skipped_target_build: false,
       tracking_base_url: 'https://sso.canary.test',
     });
 
@@ -126,5 +127,11 @@ describe('CampaignCanaryCard', () => {
     const launchBtn = screen.getByRole('button', { name: '试跑通过 · 立即正式投递' });
     await user.click(launchBtn);
     expect(onLaunchOfficial).toHaveBeenCalledTimes(1);
+
+    // One-click fill last test emails & CopyButton on tracking endpoint
+    expect(screen.getByRole('button', { name: '复制地址' })).toBeInTheDocument();
+    const fillBtn = screen.getByRole('button', { name: '填入上次测试邮箱 (1)' });
+    await user.click(fillBtn);
+    expect(screen.getByPlaceholderText(/qa1@company\.com/)).toHaveValue('QA 1 <qa1@corp.test>');
   });
 });

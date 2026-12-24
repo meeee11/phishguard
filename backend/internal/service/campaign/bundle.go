@@ -86,15 +86,14 @@ type BundleManifest struct {
 }
 
 type bundleEmailTemplate struct {
-	Name            string   `json:"name"`
-	Type            string   `json:"type"`
-	Subject         string   `json:"subject"`
-	HTMLBody        string   `json:"html_body"`
-	TextBody        string   `json:"text_body"`
-	Notes           string   `json:"notes,omitempty"`
-	LinkLabels      string   `json:"link_labels,omitempty"`
-	AttachmentRefs  []string `json:"attachment_refs,omitempty"`
-	HasCodeTemplate bool     `json:"has_code_template,omitempty"`
+	Name           string   `json:"name"`
+	Type           string   `json:"type"`
+	Subject        string   `json:"subject"`
+	HTMLBody       string   `json:"html_body"`
+	TextBody       string   `json:"text_body"`
+	Notes          string   `json:"notes,omitempty"`
+	LinkLabels     string   `json:"link_labels,omitempty"`
+	AttachmentRefs []string `json:"attachment_refs,omitempty"`
 }
 
 type bundleAttachmentEntry struct {
@@ -259,11 +258,7 @@ func (s *Service) ExportCampaignBundleFile(ctx context.Context, campaignID strin
 				Name: tpl.Name, Type: tpl.Type, Subject: tpl.Subject,
 				HTMLBody: tpl.HTMLBody, TextBody: tpl.TextBody,
 				Notes: tpl.Notes, LinkLabels: tpl.LinkLabels,
-				AttachmentRefs:  attRefs,
-				HasCodeTemplate: strings.TrimSpace(tpl.CodeTemplateID) != "",
-			}
-			if btpl.HasCodeTemplate {
-				exportWarnings = append(exportWarnings, "dynamic EXE code template reference was excluded from the portable bundle; rebind in template settings if needed")
+				AttachmentRefs: attRefs,
 			}
 			if err := writeJSON("email_template.json", btpl); err != nil {
 				return abort(apperr.NewInternal("write bundle email template", err))
@@ -371,6 +366,9 @@ func (s *Service) ExportCampaignBundleFile(ctx context.Context, campaignID strin
 
 	trackPixel := camp.TrackPixel
 	redactPw := camp.RedactPasswords
+	if strings.TrimSpace(camp.BuildRecipeID) != "" {
+		exportWarnings = append(exportWarnings, "campaign build_recipe_id binding is server-local and is not included in bundles; reselect a build recipe after import")
+	}
 	manifest := BundleManifest{
 		Format:          BundleFormatID,
 		FormatVersion:   BundleFormatVersion,
@@ -382,7 +380,7 @@ func (s *Service) ExportCampaignBundleFile(ctx context.Context, campaignID strin
 		RedactPasswords: &redactPw,
 		Sanitized:       true,
 		StrippedFields: []string{
-			"targets", "audiences", "smtp_credentials", "passwords",
+			"targets", "audiences", "smtp_credentials", "passwords", "build_recipe_id",
 			"events", "submissions", "tls_private_keys", "tunnel_tokens",
 			"visit_logs", "callback_captures",
 		},

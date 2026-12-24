@@ -74,6 +74,18 @@ describe('AttachmentsPage', () => {
     fireEvent.click(previewButtons[0]!);
     await waitFor(() => expect(mockApi.fetchAttachmentBlob).toHaveBeenCalledWith('att-pdf-1'));
 
+    // Next/prev navigation inside preview modal moves to the image attachment
+    fireEvent.click(await screen.findByRole('button', { name: '下一个' }));
+    await waitFor(() => expect(mockApi.fetchAttachmentBlob).toHaveBeenCalledWith('att-img-1'));
+
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭' })[0]!);
+
+    // Category filter narrows list to images only
+    fireEvent.click(screen.getByRole('radio', { name: '图片' }));
+    expect(screen.queryByText('VPN_Guide.pdf')).not.toBeInTheDocument();
+    expect(screen.getByText('corp-logo.png')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
+
     const downloadButtons = screen.getAllByRole('button', { name: '下载' });
     fireEvent.click(downloadButtons[0]!);
     expect(mockApi.downloadAttachmentFile).toHaveBeenCalledWith('att-pdf-1', 'VPN_Guide.pdf');

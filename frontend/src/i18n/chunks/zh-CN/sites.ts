@@ -408,4 +408,7 @@ export const sites = {
   "sites.csv.publicUrl": '公开访问地址',
   "sites.csv.bindAddr": '监听地址',
   "sites.csv.port": '端口',
+  "sites.detail.assetsDropTitle": '松开鼠标即可上传静态资源',
+  "sites.detail.assetsDropDesc": '支持多文件拖拽上传，单文件上限 10 MB',
+  "sites.config.entryLinkPreview": '预览：',
 } as const;

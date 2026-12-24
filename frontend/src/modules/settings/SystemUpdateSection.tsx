@@ -12,11 +12,13 @@ import {
   type SystemUpdateApplyResult, type SystemUpdateOnlineCheck, type SystemUpdateStatus,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, DisclosurePanel, Field, Input } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, DisclosurePanel, Field, Input, PasswordInput } from '@/design-system';
 import { useT } from '@/i18n';
 import { useCopyFeedback } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
+import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback } from './settingsHooks';
 import { CopyButton, MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
 
@@ -143,6 +145,13 @@ export function SystemUpdateSection() {
     },
     onError: err => toast.error(getErrorMessage(err)),
   });
+
+  useUnsavedTabGuard(configDirty && !configMutation.isPending);
+  useSaveShortcut(
+    Boolean(configDirty && (!pubkeyDirty || configPassword) && !configMutation.isPending),
+    () => configMutation.mutate(),
+    { ignoreInDialog: true },
+  );
 
   const checkOnlineMutation = useMutation({
     mutationFn: () => checkSystemUpdateOnline(manifestUrlVal.trim()),
@@ -480,13 +489,14 @@ export function SystemUpdateSection() {
                 {/* Password verification & confirm */}
                 <div className="space-y-3 border-t border-border pt-3">
                   <Field label={t('settings.update.passwordLabel')} required>
-                    <Input
-                      type="password"
+                    <PasswordInput
+                      showCapsLockHint
                       autoComplete="current-password"
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       placeholder={t('settings.update.passwordPh')}
-                      className="max-w-sm bg-surface"
+                      wrapperClassName="max-w-sm"
+                      className="bg-surface"
                     />
                   </Field>
 
@@ -555,13 +565,14 @@ export function SystemUpdateSection() {
             </Field>
             {pubkeyDirty && (
               <Field label={t('settings.update.passwordLabel')} required>
-                <Input
-                  type="password"
+                <PasswordInput
+                  showCapsLockHint
                   autoComplete="current-password"
                   value={configPassword}
                   onChange={e => setConfigPassword(e.target.value)}
                   placeholder={t('settings.update.passwordPh')}
-                  className="max-w-sm text-xs"
+                  wrapperClassName="max-w-sm"
+                  className="text-xs"
                 />
               </Field>
             )}
@@ -589,30 +600,45 @@ export function SystemUpdateSection() {
             </div>
 
             {onlineResult && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/35 px-3.5 py-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge size="sm" tone={onlineResult.update_available ? 'brand' : 'success'}>
-                    {onlineResult.update_available
-                      ? t('settings.update.onlineAvailable', { version: onlineResult.latest_version, current: onlineResult.current_version })
-                      : t('settings.update.onlineUpToDate', { version: onlineResult.latest_version })}
-                  </Badge>
-                  <Badge size="sm" tone={onlineResult.signature_valid ? 'success' : 'neutral'}>
-                    {t(onlineResult.signature_valid ? 'settings.update.onlineSigVerified' : 'settings.update.onlineSigUnverified')}
-                  </Badge>
+              <div className="space-y-2.5 rounded-lg border border-border bg-surface-muted/35 px-3.5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge size="sm" tone={onlineResult.update_available ? 'brand' : 'success'}>
+                      {onlineResult.update_available
+                        ? t('settings.update.onlineAvailable', { version: onlineResult.latest_version, current: onlineResult.current_version })
+                        : t('settings.update.onlineUpToDate', { version: onlineResult.latest_version })}
+                    </Badge>
+                    <Badge size="sm" tone={onlineResult.signature_valid ? 'success' : 'neutral'}>
+                      {t(onlineResult.signature_valid ? 'settings.update.onlineSigVerified' : 'settings.update.onlineSigUnverified')}
+                    </Badge>
+                    {onlineResult.manifest?.binary_size > 0 && (
+                      <span className="font-mono text-[11px] text-ink-muted tnum">
+                        {formatBytes(onlineResult.manifest.binary_size)}
+                      </span>
+                    )}
+                  </div>
+                  {(() => {
+                    const safeDownloadUrl = safeHttpUrl(onlineResult.download_url);
+                    return safeDownloadUrl ? (
+                      <a
+                        href={safeDownloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline"
+                      >
+                        {t('settings.update.onlineDownloadLink')}<ExternalLink className="size-3" />
+                      </a>
+                    ) : null;
+                  })()}
                 </div>
-                {(() => {
-                  const safeDownloadUrl = safeHttpUrl(onlineResult.download_url);
-                  return safeDownloadUrl ? (
-                    <a
-                      href={safeDownloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline"
-                    >
-                      {t('settings.update.onlineDownloadLink')}<ExternalLink className="size-3" />
-                    </a>
-                  ) : null;
-                })()}
+                {onlineResult.manifest?.notes && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-ink-secondary">{t('settings.update.notesLabel')}</div>
+                    <pre className="max-h-40 overflow-y-auto rounded-md border border-border bg-surface p-2.5 font-sans text-xs leading-relaxed whitespace-pre-wrap text-ink">
+                      {onlineResult.manifest.notes}
+                    </pre>
+                  </div>
+                )}
               </div>
             )}
 

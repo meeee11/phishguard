@@ -244,4 +244,9 @@ export const audience = {
   "audience.roster.addressSelect": '投递邮箱地址',
   "audience.roster.batchRemoveConfirm": '确认从当前版本移除选中的 {count} 名成员？',
   "audience.roster.noDraftVersionHint": '该名单暂无可编辑的草稿版本，请先到名单详情页新建草稿版本。',
+  "audience.csv.previewRows": '共 {count} 行数据',
+  "audience.csv.previewRowsApprox": '约 {count} 行数据',
+  "audience.csv.previewSampleNote": '前 {count} 行预览',
+  "audience.csv.previewNoEmailWarn": '未检测到 email 列头，请确认首行包含 email 列（否则导入将失败）。',
+  "audience.csv.previewEncodingWarn": '检测到替换字符（疑似 GBK / Excel 编码），服务端会自动识别 GB18030，也可另存为 UTF-8 CSV。',
 } as const;

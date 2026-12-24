@@ -26,14 +26,12 @@ const mockContentApi = vi.hoisted(() => ({
   spamCheckEmailTemplate: vi.fn(),
   fetchSampleQrBlob: vi.fn(),
 }));
-const mockExetoolsApi = vi.hoisted(() => ({ listCodeTemplates: vi.fn() }));
 const mockSystemApi = vi.hoisted(() => ({
   listLlmConfigs: vi.fn(),
   generateLlmContentStream: vi.fn(),
 }));
 
 vi.mock('@/api/content', () => mockContentApi);
-vi.mock('@/api/exetools', () => mockExetoolsApi);
 vi.mock('@/api/system', () => mockSystemApi);
 vi.mock('./TemplateBlueprintsModal', () => ({ TemplateBlueprintsModal: () => null }));
 vi.mock('./TemplateGuideModal', () => ({ TemplateGuideModal: () => null }));
@@ -49,7 +47,6 @@ const existingTpl: EmailTemplate = {
   link_labels: '',
   status: 'active',
   attachment_ids: [],
-  code_template_id: '',
   usage_count: 0,
   created_at: 1700000000000,
   updated_at: 1700000500000,
@@ -59,7 +56,6 @@ describe('TemplateEditorSheet', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockContentApi.listAttachments.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
-    mockExetoolsApi.listCodeTemplates.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
     mockSystemApi.listLlmConfigs.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
     mockContentApi.createEmailTemplate.mockResolvedValue({ ...existingTpl, id: 'tpl-new' });
     mockContentApi.updateEmailTemplate.mockResolvedValue(existingTpl);
@@ -110,14 +106,16 @@ describe('TemplateEditorSheet', () => {
     expect(screen.getByDisplayValue('安全巡检通知')).toBeInTheDocument();
     expect(screen.getByDisplayValue('账号安全检查')).toBeInTheDocument();
 
-    // Run spam check panel
+    // Run spam check panel and verify stale badge appears when template is subsequently edited
     await user.click(screen.getByRole('button', { name: zhCN['templates.spam.action'] }));
     expect(await screen.findByText(zhCN['templates.spam.clean'])).toBeInTheDocument();
+    expect(screen.queryByText(zhCN['templates.spam.staleHint'])).not.toBeInTheDocument();
 
-    // Switch to plain-text tab and extract text from HTML
+    // Switch to plain-text tab, extract text from HTML, and verify spam panel marks result stale + text variable insertion works
     await user.click(screen.getByRole('radio', { name: zhCN['templates.tab.text'] }));
     await user.click(screen.getByRole('button', { name: zhCN['templates.extractTextFromHtml'] }));
     expect(screen.getByPlaceholderText(zhCN['templates.textPlaceholder'])).toHaveValue('你好 {{.DisplayName}}\n确认');
+    expect(screen.getByText(zhCN['templates.spam.staleHint'])).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: zhCN['common.save'] }));
     await waitFor(() => {

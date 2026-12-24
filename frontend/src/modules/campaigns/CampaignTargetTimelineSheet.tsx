@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Clock, Download, ExternalLink, Eye, EyeOff, Filter, GitBranch, MousePointerClick, ShieldCheck, Star } from 'lucide-react';
 import { campaignDownloads, getFlowJourneyByTarget, getFlowStatusByTarget, getTargetEvents } from '@/api/campaigns';
 import { ApiError } from '@/api/client';
 import { getScenario } from '@/api/content';
-import type { TargetStats } from '@/api/generated';
+import type { PaginatedResponse, TargetStats } from '@/api/generated';
 import { getUaFilters } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, LoadErrorAlert, Pagination, Sheet, Skeleton, Switch, useConfirm, type BadgeTone } from '@/design-system';
+import { Badge, Button, CopyButton, EmptyState, LoadErrorAlert, Pagination, Sheet, Skeleton, Switch, useConfirm, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
 import { formatDateTime, formatDwellMs } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue, parseRedactedPasswordLen } from './sensitiveFields';
-import { runDownload } from './campaignHelpers';
+import { useExportAction } from './campaignHelpers';
+
+const NOISY_TIMELINE_EVENTS = new Set(['page_heartbeat', 'input_focused', 'input_blurred', 'page_left']);
 
 const EVENT_LABELS: Record<string, [string, string, BadgeTone]> = {
   email_queued: ['邮件入队', 'Email Queued', 'neutral'], email_sent: ['邮件发送', 'Email Sent', 'success'],
@@ -52,10 +54,13 @@ const ignore404 = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
 
 export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { campaignId: string; target: TargetStats | null; onClose: () => void }) {
   const { t, locale } = useT();
+  const qc = useQueryClient();
   const { confirm } = useConfirm();
+  const exp = useExportAction();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [applyUaFilter, setApplyUaFilter] = useState(true);
+  const [keyEventsOnly, setKeyEventsOnly] = useState(false);
   const [showAllJourney, setShowAllJourney] = useState(false);
   const [maskSensitive, setMaskSensitive] = useState(true);
 
@@ -93,6 +98,20 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
     () => events.map(ev => ({ ev, ...parseMeta(ev.metadata_json, maskSensitive) })),
     [events, maskSensitive],
   );
+  const visibleEvents = useMemo(
+    () => (keyEventsOnly ? parsedEvents.filter(item => !NOISY_TIMELINE_EVENTS.has(item.ev.event_type)) : parsedEvents),
+    [parsedEvents, keyEventsOnly],
+  );
+  const effectiveDwellMs = useMemo(() => {
+    if (!target) return 0;
+    if (target.dwell_ms > 0) return target.dwell_ms;
+    const cachedPages = qc.getQueriesData<PaginatedResponse<TargetStats>>({ queryKey: queryKeys.campaigns.sub(campaignId, 'stats') });
+    for (const [, pageData] of cachedPages) {
+      const hit = pageData?.data?.find(r => r.target_id === target.target_id);
+      if (hit && hit.dwell_ms > 0) return hit.dwell_ms;
+    }
+    return events.reduce((max, ev) => (ev.duration_ms > max ? ev.duration_ms : max), 0);
+  }, [target, qc, campaignId, events]);
   const flow = flowStatusQuery.data;
   const journey = flowJourneyQuery.data?.data ?? [];
   const publicFlowVars = useMemo(
@@ -101,14 +120,14 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
   );
 
   const handleExportTargetEvents = async () => {
-    if (!target) return;
+    if (!target || exp.isExporting('target-events')) return;
     const ok = await confirm({
       title: t('campaign.stats.sensitiveExportWarnTitle'),
       description: t('campaign.stats.sensitiveExportWarnDesc'),
       confirmLabel: t('campaign.detail.timeline.exportCsv'),
       danger: true,
     });
-    if (ok) runDownload(campaignDownloads.targetEventsCsv(campaignId, target.target_id, uaFilterParam));
+    if (ok) void exp.runExport('target-events', () => campaignDownloads.targetEventsCsv(campaignId, target.target_id, uaFilterParam));
   };
 
   return (
@@ -118,7 +137,14 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
       title={target?.email ?? ''}
       description={t('campaign.detail.timeline.desc')}
       width="lg"
-      footer={target && <Button size="sm" variant="secondary" onClick={() => void handleExportTargetEvents()}><Download className="h-3.5 w-3.5" />{t('campaign.detail.timeline.exportCsv')}</Button>}
+      footer={
+        target && (
+          <Button size="sm" variant="secondary" loading={exp.isExporting('target-events')} onClick={() => void handleExportTargetEvents()}>
+            {!exp.isExporting('target-events') && <Download className="h-3.5 w-3.5" />}
+            {t('campaign.detail.timeline.exportCsv')}
+          </Button>
+        )
+      }
     >
       <div className="space-y-4">
         {flow && (
@@ -176,13 +202,14 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/30 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 text-ink-secondary">
-            {target && target.dwell_ms > 0 && (
-              <Badge size="sm" tone="neutral" className="gap-1 font-mono tnum">
+          <div className="flex flex-wrap items-center gap-2.5 text-ink-secondary">
+            {effectiveDwellMs > 0 && (
+              <Badge size="sm" tone="neutral" className="gap-1 font-mono tnum" title={`${(effectiveDwellMs / 1000).toFixed(1)}s (${effectiveDwellMs} ms)`}>
                 <Clock className="h-3 w-3 text-ink-muted" aria-hidden />
-                {t('campaign.records.col.dwell')}: {formatDwellMs(target.dwell_ms, locale)}
+                {t('campaign.records.col.dwell')}: {formatDwellMs(effectiveDwellMs, locale)}
               </Badge>
             )}
+            <Switch checked={keyEventsOnly} onCheckedChange={setKeyEventsOnly} label={t('campaign.detail.timeline.keyEventsOnly')} />
             {activeUaPatterns.length > 0 && (
               <>
                 <Filter className="h-3.5 w-3.5 text-ink-muted" />
@@ -203,7 +230,15 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
           <LoadErrorAlert error={targetEventsQuery.error} onRetry={() => void targetEventsQuery.refetch()} />
         ) : (
           <div className="space-y-2.5">
-            {parsedEvents.length === 0 ? <EmptyState title={t('campaign.detail.timeline.empty')} className="py-10" /> : parsedEvents.map(({ ev, obj: metaObj, pretty: metaPretty }) => {
+            {visibleEvents.length === 0 ? (
+              keyEventsOnly && parsedEvents.length > 0 ? (
+                <EmptyState
+                  title={t('campaign.detail.timeline.noKeyEventsOnPage')}
+                  action={<Button size="xs" variant="secondary" onClick={() => setKeyEventsOnly(false)}>{t('common.showAll')}</Button>}
+                  className="py-10"
+                />
+              ) : <EmptyState title={t('campaign.detail.timeline.empty')} className="py-10" />
+            ) : visibleEvents.map(({ ev, obj: metaObj, pretty: metaPretty }) => {
               const evDisplay = getEventDisplay(ev.event_type, locale);
               const metaHref = strMeta(metaObj, 'href');
               const metaLabel = strMeta(metaObj, 'label') || strMeta(metaObj, 'file_name') || strMeta(metaObj, 'text');
@@ -247,10 +282,23 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
                     </div>
                   )}
                   <div className="mt-1.5 font-mono text-[11px] text-ink-secondary">
-                    IP: {ev.ip || '—'} · {t('campaign.detail.forms.colPage')}: {resolvePageName(ev.page_id)}{ev.duration_ms > 0 ? ` · ${ev.duration_ms}ms` : ''}
+                    IP: {ev.ip || '—'} · {t('campaign.detail.forms.colPage')}: {resolvePageName(ev.page_id)}
+                    {ev.duration_ms > 0 && (
+                      <>
+                        {' · '}
+                        <span title={`${ev.duration_ms} ms`}>{formatDwellMs(ev.duration_ms, locale)}</span>
+                      </>
+                    )}
                   </div>
                   {ev.user_agent && <div className="mt-1 break-all text-[11px] text-ink-muted">UA: {ev.user_agent}</div>}
-                  {metaPretty && <pre className="mt-2 max-h-32 overflow-auto overscroll-contain rounded-md border border-border/70 bg-surface p-2 font-mono text-[10px] leading-relaxed text-ink-secondary">{metaPretty}</pre>}
+                  {metaPretty && (
+                    <div className="mt-2 overflow-hidden rounded-md border border-border/70 bg-surface">
+                      <div className="flex items-center justify-end border-b border-border/60 bg-surface-muted/35 px-2 py-1">
+                        <CopyButton text={metaPretty} label={t('common.copyJson')} size="xs" variant="ghost" className="h-6 px-1.5 text-[10.5px]" />
+                      </div>
+                      <pre className="max-h-32 overflow-auto overscroll-contain p-2 font-mono text-[10px] leading-relaxed text-ink-secondary">{metaPretty}</pre>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -21,12 +21,14 @@ const (
 var (
 	campaignArchiveTables = []string{
 		"campaign_targets", "campaign_tracking_tokens", "campaign_events",
-		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_audits", "beacon_victims", "drop_events",
-		"site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
+		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "payload_builds", "issued_payloads",
+		"host_payload_links", "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions",
+		"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 	}
 	campaignPruneTables = []string{
 		"campaign_events", "campaign_send_logs", "campaign_send_jobs",
-		"flow_sessions", "build_audits", "beacon_victims", "drop_events", "campaign_tracking_tokens",
+		"flow_sessions", "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions",
+		"host_payload_links", "payload_builds", "issued_payloads", "drop_events", "campaign_tracking_tokens",
 		"site_callback_captures", "campaign_canary_events", "campaign_canary_tokens", "campaign_canary_targets",
 	}
 )
@@ -54,7 +56,7 @@ func (s *Store) GetCampaignArchive(ctx context.Context, id string) (store.Campai
 }
 
 func (s *Store) CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]string, error) {
-	raw, err := queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT payload_id FROM build_audits WHERE campaign_id = ? AND payload_id != ''`, id)
+	raw, err := queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT payload_id FROM issued_payloads WHERE campaign_id = ? AND payload_id != ''`, id)
 	if err != nil {
 		return nil, wrapErr("campaign payload ids", err)
 	}
@@ -74,7 +76,7 @@ func (s *Store) FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []s
 	referenced := make(map[string]bool)
 	err := chunkStrings(payloadIDs, 400, func(chunk []string) error {
 		found, qerr := queryStrings(ctx, s.reader(ctx),
-			`SELECT DISTINCT payload_id FROM build_audits WHERE payload_id IN (`+placeholders(len(chunk))+`)`,
+			`SELECT DISTINCT payload_id FROM issued_payloads WHERE payload_id IN (`+placeholders(len(chunk))+`)`,
 			toAnySlice(chunk)...)
 		if qerr != nil {
 			return qerr
@@ -97,10 +99,14 @@ func (s *Store) FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []s
 }
 
 func archiveTableFilter(table string) string {
-	if table == "flow_sessions" {
+	switch table {
+	case "flow_sessions":
 		return `campaign_id = ? AND target_id NOT LIKE 'canary\_%' ESCAPE '\'`
+	case "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions":
+		return `payload_id IN (SELECT payload_id FROM issued_payloads WHERE campaign_id = ?)`
+	default:
+		return `campaign_id = ?`
 	}
-	return `campaign_id = ?`
 }
 
 func (s *Store) StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next store.ArchiveRowIter) error) error {
@@ -203,7 +209,7 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 			}
 		}
 		for _, table := range campaignPruneTables {
-			cnt, err := execAffected(ctx, exec, `DELETE FROM `+table+` WHERE campaign_id = ?`, id)
+			cnt, err := execAffected(ctx, exec, `DELETE FROM `+table+` WHERE `+archiveTableFilter(table), id)
 			if err != nil {
 				return fmt.Errorf("prune %s: %w", table, err)
 			}
@@ -270,7 +276,8 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		return fmt.Errorf("restore %s: manifest has no columns", table)
 	}
 	quoted := make([]string, 0, len(columns))
-	campaignColIdx, targetColIdx, payloadColIdx := -1, -1, -1
+	campaignColIdx, targetColIdx, payloadColIdx, ownerPayloadIdx := -1, -1, -1, -1
+	payloadOwned := table == "payload_runs" || table == "payload_observations" || table == "beacon_evidence" || table == "payload_replay_sessions"
 	for i, col := range columns {
 		if !allowed[col] {
 			return fmt.Errorf("restore %s: unknown column %q", table, col)
@@ -281,12 +288,21 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if col == "target_id" {
 			targetColIdx = i
 		}
-		if col == "payload_id" && (table == "build_audits" || table == "beacon_victims") {
-			payloadColIdx = i
+		if col == "payload_id" {
+			if table == "payload_builds" || table == "issued_payloads" {
+				payloadColIdx = i
+			}
+			if payloadOwned {
+				ownerPayloadIdx = i
+			}
 		}
 		quoted = append(quoted, `"`+col+`"`)
 	}
-	if campaignColIdx < 0 {
+	if payloadOwned {
+		if ownerPayloadIdx < 0 {
+			return fmt.Errorf("restore %s: manifest missing required payload_id column", table)
+		}
+	} else if campaignColIdx < 0 {
 		return fmt.Errorf("restore %s: manifest missing required campaign_id column", table)
 	}
 	verb := "INSERT INTO "
@@ -310,12 +326,27 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if len(row) != len(columns) {
 			return fmt.Errorf("restore %s: row has %d cells for %d columns", table, len(row), len(columns))
 		}
-		cidCell := row[campaignColIdx]
-		if cidCell.Kind != 's' || cidCell.S != expectedCampaignID {
-			return fmt.Errorf("restore %s: row campaign_id mismatch (expected %q)", table, expectedCampaignID)
+		if campaignColIdx >= 0 {
+			cidCell := row[campaignColIdx]
+			if cidCell.Kind != 's' || cidCell.S != expectedCampaignID {
+				return fmt.Errorf("restore %s: row campaign_id mismatch (expected %q)", table, expectedCampaignID)
+			}
 		}
 		if payloadColIdx >= 0 && row[payloadColIdx].Kind == 's' && row[payloadColIdx].S != "" && !validArchivePayloadID(row[payloadColIdx].S) {
 			return fmt.Errorf("restore %s: invalid payload_id %q", table, row[payloadColIdx].S)
+		}
+		if payloadOwned {
+			pidCell := row[ownerPayloadIdx]
+			if pidCell.Kind != 's' || !validArchivePayloadID(pidCell.S) {
+				return fmt.Errorf("restore %s: invalid or missing payload_id", table)
+			}
+			var exists int
+			if err := exec.QueryRowContext(ctx, `SELECT COUNT(*) FROM issued_payloads WHERE payload_id=? AND campaign_id=?`, pidCell.S, expectedCampaignID).Scan(&exists); err != nil {
+				return fmt.Errorf("restore %s: verify payload ownership: %w", table, err)
+			}
+			if exists == 0 {
+				return fmt.Errorf("restore %s: payload %q does not belong to campaign %q", table, pidCell.S, expectedCampaignID)
+			}
 		}
 		if table == "flow_sessions" && targetColIdx >= 0 && row[targetColIdx].Kind == 's' && strings.HasPrefix(row[targetColIdx].S, "canary_") {
 			continue

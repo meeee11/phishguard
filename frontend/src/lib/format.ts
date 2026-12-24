@@ -35,13 +35,6 @@ export function formatShortTime(value: TimeLike): string {
   return `${pad2(p.hours)}:${pad2(p.minutes)}:${pad2(p.seconds)}`;
 }
 
-export function formatDate(value: TimeLike): string {
-  const d = toDate(value);
-  if (!d) return '—';
-  const p = getUtc8Parts(d);
-  return `${p.year}/${pad2(p.month)}/${pad2(p.day)}`;
-}
-
 export function formatShortDate(value: TimeLike): string {
   const d = toDate(value);
   if (!d) return '—';

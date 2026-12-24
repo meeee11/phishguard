@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/renderWithProviders';
 import { ScenarioEditorPage } from './ScenarioEditorPage';
-import { composeScenarioPreviewHtml, isPageTargetAction } from './scenarioFlowUtils';
+import { composeScenarioPreviewHtml, countTransitionAdvanced, isPageTargetAction, newTransitionDraft } from './scenarioFlowUtils';
 
 vi.mock('@xyflow/react', () => ({
   ReactFlow: ({ children, nodes, edges, onNodesChange, onNodeDragStop }: {
@@ -116,5 +116,13 @@ describe('ScenarioEditorPage', () => {
     );
     expect(html).toContain('<style>body{color:navy}</style></head>');
     expect(html).toContain('<p>Alice Zhang</p>');
+  });
+
+  it('treats default transition priority 10 and 0 as non-custom in countTransitionAdvanced', () => {
+    const fresh = newTransitionDraft('page-1', '/done', 'page-2');
+    expect(countTransitionAdvanced(fresh)).toBe(0);
+    expect(countTransitionAdvanced({ ...fresh, priority: 0 })).toBe(0);
+    expect(countTransitionAdvanced({ ...fresh, priority: 25 })).toBe(1);
+    expect(countTransitionAdvanced({ ...fresh, priority: 10, delay_ms: 500 })).toBe(1);
   });
 });

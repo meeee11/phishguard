@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, Building2, Cpu, Globe, Radio, Shield, Zap } from 'lucide-react';
+import { Activity, ArrowUp, Building2, Cpu, Globe, Lock, Pause, Play, Radio, Shield, Zap } from 'lucide-react';
 import type {
   CampaignFunnel, WarRoomDepartmentRow, WarRoomFeedItem, WarRoomGeoRegion,
   WarRoomMetrics, WarRoomShield, WarRoomWaves,
@@ -312,48 +312,148 @@ const FILTER_DEFS: ReadonlyArray<{ id: FeedFilter; labelKey: 'warRoom.feedFilter
 ];
 
 export const LiveEventFeed = memo(function LiveEventFeed({
-  items, privacyMasked, freshIds,
-}: { items: WarRoomFeedItem[]; privacyMasked: boolean; freshIds: ReadonlySet<string> }) {
+  items, privacyMasked, freshIds, campaignId = '',
+}: { items: WarRoomFeedItem[]; privacyMasked: boolean; freshIds: ReadonlySet<string>; campaignId?: string }) {
   const { t } = useT();
   const [filter, setFilter] = useState<FeedFilter>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [manualFrozen, setManualFrozen] = useState(false);
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const [snapshot, setSnapshot] = useState<WarRoomFeedItem[]>(items);
 
   useEffect(() => startVisibleInterval(() => setNowMs(Date.now()), 15_000), []);
+  useEffect(() => {
+    setManualFrozen(false);
+    setHoverPaused(false);
+  }, [campaignId]);
 
-  const counts = useMemo(() => {
-    const acc = { all: items.length, submit: 0, click: 0, open: 0 };
-    for (const it of items) { const g = getEventFilterGroup(it.event_type); if (g) acc[g]++; }
-    return acc;
+  const isFrozen = manualFrozen || hoverPaused;
+  const displayedItems = isFrozen ? snapshot : items;
+
+  const snapshotIds = useMemo(() => new Set(snapshot.map(it => it.id)), [snapshot]);
+  const bufferedNewCount = useMemo(
+    () => (isFrozen ? items.filter(it => !snapshotIds.has(it.id)).length : 0),
+    [isFrozen, items, snapshotIds],
+  );
+
+  const toggleManualFreeze = useCallback(() => {
+    if (manualFrozen) {
+      setManualFrozen(false);
+      setSnapshot(items);
+    } else {
+      setSnapshot(items);
+      setManualFrozen(true);
+    }
+  }, [manualFrozen, items]);
+
+  const flushAndResume = useCallback(() => {
+    setSnapshot(items);
+    setManualFrozen(false);
   }, [items]);
 
-  const filtered = useMemo(() => (filter === 'all' ? items : items.filter(it => getEventFilterGroup(it.event_type) === filter)), [items, filter]);
+  const handleMouseEnter = useCallback(() => {
+    if (!manualFrozen && !hoverPaused) setSnapshot(items);
+    setHoverPaused(true);
+  }, [manualFrozen, hoverPaused, items]);
+
+  const handleMouseLeave = useCallback(() => {
+    setHoverPaused(false);
+  }, []);
+
+  const counts = useMemo(() => {
+    const acc = { all: displayedItems.length, submit: 0, click: 0, open: 0 };
+    for (const it of displayedItems) { const g = getEventFilterGroup(it.event_type); if (g) acc[g]++; }
+    return acc;
+  }, [displayedItems]);
+
+  const filtered = useMemo(
+    () => (filter === 'all' ? displayedItems : displayedItems.filter(it => getEventFilterGroup(it.event_type) === filter)),
+    [displayedItems, filter],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-2.5 grid grid-cols-4 gap-1 rounded-md border border-sky-500/15 bg-slate-950/75 p-1">
-        {FILTER_DEFS.map(tab => {
-          const label = t(tab.labelKey), count = counts[tab.id];
-          return (
-            <button key={tab.id} type="button" aria-pressed={filter === tab.id} onClick={() => setFilter(tab.id)} aria-label={label} className={cn('flex items-center justify-center gap-1 rounded-xs px-1.5 py-1 text-[11px] font-medium transition-colors', filter === tab.id ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40' : 'text-slate-400 hover:text-slate-200')}>
-              <span>{label}</span>
-              {count > 0 && <span className="font-mono text-[9.5px] opacity-75 tnum">{count}</span>}
-            </button>
-          );
-        })}
+      <div className="mb-2 flex items-center gap-1.5">
+        <div className="grid min-w-0 flex-1 grid-cols-4 gap-1 rounded-md border border-sky-500/15 bg-slate-950/75 p-1">
+          {FILTER_DEFS.map(tab => {
+            const label = t(tab.labelKey), count = counts[tab.id];
+            return (
+              <button key={tab.id} type="button" aria-pressed={filter === tab.id} onClick={() => setFilter(tab.id)} aria-label={label} className={cn('flex items-center justify-center gap-1 rounded-xs px-1.5 py-1 text-[11px] font-medium transition-colors', filter === tab.id ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40' : 'text-slate-400 hover:text-slate-200')}>
+                <span>{label}</span>
+                {count > 0 && <span className="font-mono text-[9.5px] opacity-75 tnum">{count}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          aria-pressed={manualFrozen}
+          title={manualFrozen ? t('warRoom.feedResume') : t('warRoom.feedFreeze')}
+          aria-label={manualFrozen ? t('warRoom.feedResume') : t('warRoom.feedFreeze')}
+          onClick={toggleManualFreeze}
+          className={cn(
+            'inline-flex h-[32px] shrink-0 items-center gap-1 rounded-md border px-2 font-mono text-[10px] font-medium transition-colors',
+            manualFrozen
+              ? 'border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+              : 'border-sky-500/20 bg-slate-950/75 text-slate-400 hover:border-sky-400/45 hover:text-slate-200',
+          )}
+        >
+          {manualFrozen ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+        </button>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-xs leading-relaxed text-slate-500">
-          <Activity className="h-5 w-5 animate-pulse text-sky-500/50" />
-          <span>{t('warRoom.feedEmpty')}</span>
+      {manualFrozen && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-mono text-[10px] text-amber-200">
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="h-3 w-3 shrink-0 text-amber-300" aria-hidden />
+            <span>{t('warRoom.feedFrozen')}</span>
+          </span>
+          <button
+            type="button"
+            onClick={flushAndResume}
+            className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-100 transition-colors hover:bg-amber-500/35"
+          >
+            {bufferedNewCount > 0 ? (
+              <>
+                <ArrowUp className="h-2.5 w-2.5" aria-hidden />
+                <span>{t('warRoom.feedNewCount', { count: bufferedNewCount })}</span>
+              </>
+            ) : (
+              <span>{t('warRoom.feedResume')}</span>
+            )}
+          </button>
         </div>
-      ) : (
-        <VirtualScrollList
-          items={filtered}
-          estimateRowHeight={82}
-          renderRow={item => <LiveEventFeedCard key={item.id} item={item} isFresh={freshIds.has(item.id)} privacyMasked={privacyMasked} nowMs={nowMs} />}
-        />
       )}
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {!manualFrozen && bufferedNewCount > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 top-1.5 z-10 flex justify-center">
+            <button
+              type="button"
+              onClick={flushAndResume}
+              className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-cyan-400/60 bg-slate-950/95 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-cyan-200 shadow-lg backdrop-blur-sm transition-colors hover:border-cyan-300 hover:bg-cyan-500/20 hover:text-white tnum"
+            >
+              <ArrowUp className="h-3 w-3" aria-hidden />
+              <span>{t('warRoom.feedNewCount', { count: bufferedNewCount })}</span>
+            </button>
+          </div>
+        )}
+
+        {filtered.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-xs leading-relaxed text-slate-500">
+            <Activity className="h-5 w-5 animate-pulse text-sky-500/50" />
+            <span>{t('warRoom.feedEmpty')}</span>
+          </div>
+        ) : (
+          <VirtualScrollList
+            items={filtered}
+            estimateRowHeight={82}
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            renderRow={item => <LiveEventFeedCard key={item.id} item={item} isFresh={freshIds.has(item.id)} privacyMasked={privacyMasked} nowMs={nowMs} />}
+          />
+        )}
+      </div>
     </div>
   );
 });

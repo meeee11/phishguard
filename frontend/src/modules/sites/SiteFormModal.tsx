@@ -49,7 +49,6 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
 
   const [form, setForm] = useState(() => initialForm(editing));
   const [portCheckMsg, setPortCheckMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [showTunnelToken, setShowTunnelToken] = useState(false);
   const hydratedKeyRef = useRef<string | null>(null);
 
   const patch = (p: Partial<typeof form>) => setForm(prev => ({ ...prev, ...p }));
@@ -63,7 +62,6 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
     hydratedKeyRef.current = nextKey;
     setForm(initialForm(editing));
     setPortCheckMsg(null);
-    setShowTunnelToken(false);
     fieldErrs.clearAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing?.id]);
@@ -123,7 +121,7 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
     ? JSON.stringify({ ...form, portInput: String(port), cfTunnelToken: form.cfTunnelToken.trim() }) !== editingInitialSig
     : Boolean(form.name.trim() || form.hostnamesText.trim() || form.publicUrl.trim() || form.scenarioId || form.tunnelMode !== 'direct' || form.cfTunnelToken.trim())), [editing, form, port, editingInitialSig]);
   const canSave = Boolean(form.name.trim()) && (form.servingMode !== 'port' || (port >= 1 && port <= 65535));
-  useSaveShortcut(Boolean(open && canSave && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(open && canSave && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
 
   const hasSavedToken = Boolean(editing?.has_cf_tunnel_token);
   const ifaceIps = useMemo(() => Array.from(new Set(['0.0.0.0', ...(netIfacesQuery.data ?? []).flatMap(ni => ni.ips ?? [])])).slice(0, 7), [netIfacesQuery.data]);
@@ -222,7 +220,6 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
                   <SecretTokenInput
                     value={form.cfTunnelToken} disabled={form.clearTunnelToken} hasError={Boolean(fieldErrs.errors.cf_tunnel_token)}
                     placeholder={t(hasSavedToken ? 'sites.modal.tunnelTokenPlaceholderKeep' : 'sites.tunnel.tokenPlaceholder')}
-                    show={showTunnelToken} onToggleShow={() => setShowTunnelToken(p => !p)}
                     onChange={cfTunnelToken => { patch({ cfTunnelToken }); fieldErrs.clearField('cf_tunnel_token'); }}
                     extra={hasSavedToken && (
                       <Button type="button" size="xs" variant={form.clearTunnelToken ? 'secondary' : 'dangerOutline'} onClick={() => patch({ clearTunnelToken: !form.clearTunnelToken, cfTunnelToken: '' })}>

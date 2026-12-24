@@ -121,7 +121,7 @@ func (s *Server) invalidateReadCachesForPath(subPath string) {
 		invalidateWarRoom("")
 	case strings.HasPrefix(subPath, "/api/rosters"),
 		strings.HasPrefix(subPath, "/api/roster-versions"),
-		strings.HasPrefix(subPath, "/api/beacon-"),
+		strings.HasPrefix(subPath, "/api/beacon/"),
 		strings.HasPrefix(subPath, "/api/email-templates"),
 		strings.HasPrefix(subPath, "/api/smtp-"):
 		// Affects dashboard summary/readiness only; WarRoom caches remain hot.
@@ -130,7 +130,7 @@ func (s *Server) invalidateReadCachesForPath(subPath string) {
 		strings.HasPrefix(subPath, "/api/attachments"),
 		strings.HasPrefix(subPath, "/api/kits"),
 		strings.HasPrefix(subPath, "/api/llm"),
-		strings.HasPrefix(subPath, "/api/exetools"),
+		strings.HasPrefix(subPath, "/api/builder"),
 		strings.HasPrefix(subPath, "/api/mcp"),
 		strings.HasPrefix(subPath, "/api/notifications"),
 		strings.HasPrefix(subPath, "/api/auth/"):
@@ -143,7 +143,7 @@ func (s *Server) invalidateReadCachesForPath(subPath string) {
 
 func isCachePreservingMutation(subPath string) bool {
 	switch subPath {
-	case "/api/check-port", "/api/email-templates/spam-check", "/api/exetools/check-signature",
+	case "/api/check-port", "/api/email-templates/spam-check", "/api/builder/check",
 		"/api/persons/resolve", "/api/llm/test", "/api/notifications/read-all":
 		return true
 	}
@@ -270,8 +270,10 @@ func (s *Server) registerRoutes() {
 	crud("/campaigns", s.campaignHandler.List, s.campaignHandler.Create, s.campaignHandler.Get, s.campaignHandler.Update, s.campaignHandler.Delete)
 	crud("/llm-configs", s.llmHandler.List, s.llmHandler.Create, s.llmHandler.Get, s.llmHandler.Update, s.llmHandler.Delete)
 	crud("/site-services", s.siteHandler.List, s.siteHandler.Create, s.siteHandler.Get, s.siteHandler.Update, s.siteHandler.Delete)
-	crud("/beacon-listeners", s.beaconHandler.ListListeners, s.beaconHandler.CreateListener, s.beaconHandler.GetListener, s.beaconHandler.UpdateListener, s.beaconHandler.DeleteListener)
-	crud("/exetools/code-templates", s.exeToolsHandler.ListCodeTemplates, s.exeToolsHandler.CreateCodeTemplate, s.exeToolsHandler.GetCodeTemplate, s.exeToolsHandler.UpdateCodeTemplate, s.exeToolsHandler.DeleteCodeTemplate)
+	crud("/beacon/listeners", s.beaconHandler.ListListeners, s.beaconHandler.CreateListener, s.beaconHandler.GetListener, s.beaconHandler.UpdateListener, s.beaconHandler.DeleteListener)
+	crud("/builder/agent-profiles", s.builderHandler.ListAgentProfiles, s.builderHandler.CreateAgentProfile, s.builderHandler.GetAgentProfile, s.builderHandler.UpdateAgentProfile, s.builderHandler.DeleteAgentProfile)
+	crud("/builder/delivery-profiles", s.builderHandler.ListDeliveryProfiles, s.builderHandler.CreateDeliveryProfile, s.builderHandler.GetDeliveryProfile, s.builderHandler.UpdateDeliveryProfile, s.builderHandler.DeleteDeliveryProfile)
+	crud("/builder/recipes", s.builderHandler.ListRecipes, s.builderHandler.CreateRecipe, s.builderHandler.GetRecipe, s.builderHandler.UpdateRecipe, s.builderHandler.DeleteRecipe)
 	crud("/scenarios", s.flowHandler.List, s.flowHandler.Create, s.flowHandler.GetScenario, s.flowHandler.UpdateScenario, s.flowHandler.DeleteScenario)
 
 	type route struct {
@@ -496,44 +498,31 @@ func (s *Server) registerRoutes() {
 		{"GET /audit-logs/facets", s.auditHandler.ListAuditLogFacets},
 		{"GET /audit-logs/export", s.auditHandler.ExportAuditLogs},
 		{"POST /check-port", s.auditHandler.CheckPort},
-		{"POST /beacon-listeners/{id}/start", s.beaconHandler.StartListener},
-		{"POST /beacon-listeners/{id}/stop", s.beaconHandler.StopListener},
-		{"POST /beacon-payloads/{payloadId}/revoke", s.beaconHandler.HandleRevokePayload},
-		{"GET /beacon-victims", s.beaconHandler.ListVictims},
-		{"DELETE /beacon-victims", s.beaconHandler.DeleteAllVictims},
-		{"GET /beacon-victims/activity-summary", s.beaconHandler.HandleVictimActivitySummary},
-		{"GET /beacon-victims/tag-groups", s.beaconHandler.HandleVictimTagGroups},
-		{"GET /beacon-victims/by-tag", s.beaconHandler.HandleVictimsByTag},
-		{"GET /beacon-victims/export-by-tag", s.beaconHandler.HandleExportVictimsByTag},
-		{"GET /beacon-victims/export-tag-groups", s.beaconHandler.HandleExportTagGroups},
-		{"POST /beacon-victims/bulk-delete", s.beaconHandler.DeleteVictimsBatch},
-		{"GET /beacon-victims/{id}/screenshots", s.beaconHandler.VictimScreenshots},
-		{"GET /beacon-victims/{id}", s.beaconHandler.GetVictim},
-		{"DELETE /beacon-victims/{id}", s.beaconHandler.DeleteVictim},
-		{"GET /beacon/listener-host-counts", s.beaconHandler.HandleListenerHostCounts},
-		{"GET /beacon/export-victims", s.beaconHandler.HandleExportVictims},
-		{"GET /beacon/screenshots/", s.beaconHandler.HandleScreenshot},
-		{"POST /exetools/check-signature", s.exeToolsHandler.HandleCheckSignature},
-		{"POST /exetools/extract-signature", s.exeToolsHandler.HandleExtractSignature},
-		{"POST /exetools/remove-signature", s.exeToolsHandler.HandleRemoveSignature},
-		{"POST /exetools/copy-signature", s.exeToolsHandler.HandleCopySignature},
-		{"POST /exetools/add-signature", s.exeToolsHandler.HandleAddSignature},
-		{"POST /exetools/replace-icon", s.exeToolsHandler.HandleReplaceIcon},
-		{"POST /exetools/copy-resources", s.exeToolsHandler.HandleCopyResources},
-		{"POST /exetools/strip-manifest", s.exeToolsHandler.HandleStripManifest},
-		{"POST /exetools/full-process", s.exeToolsHandler.HandleFullProcess},
-		{"POST /exetools/generate-exe", s.exeToolsHandler.HandleGenerateEXE},
-		{"POST /exetools/generate-code", s.exeToolsHandler.HandleGenerateCode},
-		{"GET /exetools/mingw-check", s.exeToolsHandler.HandleMinGWCheck},
-		{"POST /exetools/check-connectivity", s.exeToolsHandler.HandleCheckConnectivity},
-		{"GET /exetools/default-template", s.exeToolsHandler.HandleDefaultTemplate},
-		{"GET /exetools/post-process-steps", s.exeToolsHandler.HandlePostProcessSteps},
-		{"GET /exetools/post-process-profiles", s.exeToolsHandler.HandlePostProcessProfiles},
-		{"POST /exetools/post-process-profiles", s.exeToolsHandler.HandlePostProcessProfiles},
-		{"GET /exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
-		{"PUT /exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
-		{"DELETE /exetools/post-process-profiles/{id}", s.exeToolsHandler.HandlePostProcessProfileByID},
-		{"GET /exetools/build-audits", s.exeToolsHandler.HandleBuildAudits},
+		{"POST /beacon/listeners/{id}/start", s.beaconHandler.StartListener},
+		{"POST /beacon/listeners/{id}/stop", s.beaconHandler.StopListener},
+		{"POST /beacon/payloads/{payloadId}/revoke", s.beaconHandler.RevokePayload},
+		{"GET /beacon/hosts", s.beaconHandler.ListHosts},
+		{"GET /beacon/hosts/{id}", s.beaconHandler.GetHost},
+		{"DELETE /beacon/hosts/{id}", s.beaconHandler.DeleteHost},
+		{"GET /beacon/hosts/{id}/evidence", s.beaconHandler.HostEvidence},
+		{"GET /beacon/evidence/{id}", s.beaconHandler.DownloadEvidence},
+		{"GET /beacon/payloads/{payloadId}/evidence", s.beaconHandler.EvidenceByPayload},
+		{"GET /builder/catalog", s.builderHandler.Catalog},
+		{"GET /builder/toolchain", s.builderHandler.Toolchain},
+		{"GET /builder/defaults", s.builderHandler.Defaults},
+		{"POST /builder/build", s.builderHandler.Build},
+		{"POST /builder/check", s.builderHandler.Check},
+		{"GET /builder/builds", s.builderHandler.ListBuilds},
+		{"GET /builder/builds/{id}", s.builderHandler.GetBuild},
+		{"GET /builder/payloads", s.builderHandler.ListPayloads},
+		{"GET /builder/payloads/{payloadId}", s.builderHandler.GetPayload},
+		{"GET /builder/payloads/{payloadId}/artifact", s.builderHandler.DownloadPayloadArtifact},
+		{"POST /builder/pe/inspect", s.builderHandler.PEInspect},
+		{"POST /builder/pe/transform", s.builderHandler.PETransform},
+		{"POST /builder/generate-source", s.builderHandler.GenerateSource},
+		{"GET /builder/keyring", s.builderHandler.ListKeyring},
+		{"POST /builder/keyring/rotate", s.builderHandler.RotateKeyring},
+		{"DELETE /builder/keyring/{keyID}", s.builderHandler.DeleteKeyringKey},
 		{"POST /scenarios/batch-delete", s.flowHandler.BatchDeleteScenarios},
 		{"POST /scenarios/import", s.flowHandler.HandleScenarioImport},
 		{"GET /scenarios/stats", s.flowHandler.HandleScenarioStats},

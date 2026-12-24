@@ -494,8 +494,8 @@ func TestPoolMidBatchPreDataTripIsolatesRoutedButFailsOverUnrouted(t *testing.T)
 		t.Fatal(err)
 	}
 	var (
-		mu         sync.Mutex
-		goodRcpts  []string
+		mu        sync.Mutex
+		goodRcpts []string
 	)
 	goodHost, goodPort := startCaptureSMTP(t, func(rcpt, _ string) {
 		mu.Lock()

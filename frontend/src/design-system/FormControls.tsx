@@ -1,5 +1,5 @@
-import { forwardRef, useId, useMemo, useState, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react';
-import { AlertCircle, Search, X } from 'lucide-react';
+import { forwardRef, useId, useMemo, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from 'react';
+import { AlertCircle, Eye, EyeOff, Search, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { FieldContext, useFieldContext } from './fieldContext';
@@ -160,21 +160,83 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   );
 });
 
+export interface PasswordInputProps extends Omit<InputProps, 'type' | 'rightSlot'> {
+  showCapsLockHint?: boolean;
+}
+
+export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(function PasswordInput(
+  { showCapsLockHint = false, onKeyDown, onKeyUp, onBlur, ...props },
+  ref,
+) {
+  const { t } = useT();
+  const [visible, setVisible] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
+
+  const syncCapsLock = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (showCapsLockHint && typeof e.getModifierState === 'function') {
+      setCapsLock(e.getModifierState('CapsLock'));
+    }
+  };
+
+  const toggleLabel = visible ? t('auth.hidePassword') : t('auth.showPassword');
+  const inputEl = (
+    <Input
+      ref={ref}
+      type={visible ? 'text' : 'password'}
+      onKeyDown={e => { syncCapsLock(e); onKeyDown?.(e); }}
+      onKeyUp={e => { syncCapsLock(e); onKeyUp?.(e); }}
+      onBlur={e => { if (capsLock) setCapsLock(false); onBlur?.(e); }}
+      rightSlot={(
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-pressed={visible}
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => setVisible(v => !v)}
+          className="hit-target rounded p-1 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+        >
+          {visible ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
+        </button>
+      )}
+      {...props}
+    />
+  );
+
+  if (!showCapsLockHint || !capsLock) return inputEl;
+  return (
+    <div className="space-y-1">
+      {inputEl}
+      <p className="text-[11px] font-medium text-warning-ink" role="status">{t('auth.capsLockOn')}</p>
+    </div>
+  );
+});
+
 export interface SearchInputProps {
   value: string; onChange: (value: string) => void; placeholder?: string; className?: string; ariaLabel?: string;
 }
 
 export function SearchInput({ value, onChange, placeholder, className, ariaLabel }: SearchInputProps) {
   const { t } = useT();
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
     <Input
+      ref={inputRef}
       value={value}
       onChange={e => onChange(e.target.value)}
       onKeyDown={e => { if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); } }}
       placeholder={placeholder} aria-label={ariaLabel ?? placeholder}
       leftIcon={<Search className="h-3.5 w-3.5" />}
       rightSlot={value ? (
-        <button type="button" onClick={() => onChange('')} title={t('a11y.clearSearch')} aria-label={t('a11y.clearSearch')} className="hit-target rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-brand">
+        <button
+          type="button"
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => { onChange(''); inputRef.current?.focus(); }}
+          title={t('a11y.clearSearch')}
+          aria-label={t('a11y.clearSearch')}
+          className="hit-target rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+        >
           <X className="h-3.5 w-3.5" />
         </button>
       ) : null}

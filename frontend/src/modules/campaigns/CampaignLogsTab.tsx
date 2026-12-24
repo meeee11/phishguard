@@ -12,7 +12,7 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
 import { useTableState } from '@/lib/useTableState';
 import { useVirtualWindow } from '@/lib/useVirtualWindow';
-import { runDownload } from './campaignHelpers';
+import { useExportAction } from './campaignHelpers';
 import { MonoTimeCell } from './campaignUi';
 
 const EMPTY_LOGS: CampaignSendLog[] = [];
@@ -47,6 +47,7 @@ const recipientStatusMeta = (item: CampaignJobTargetItem): { tone: BadgeTone; la
 
 export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const { t } = useT();
+  const exp = useExportAction();
   const [jobsPage, setJobsPage] = useState(1);
   const [jobsPageSize, setJobsPageSize] = usePageSize('campaign-jobs', 10);
   const [logsStatus, setLogsStatus] = useState('');
@@ -122,7 +123,10 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
     : jobTargetsQuery.data?.allocation_mode === 'pool_preview' ? t('campaign.delivery.jobsDrawer.emptyPool')
     : jobTargetsQuery.data?.allocation_mode === 'executed_logs' ? t('campaign.delivery.jobsDrawer.emptyExecuted')
     : t('campaign.delivery.jobsDrawer.emptyGeneric');
+  const logRows = logsQuery.data?.data ?? EMPTY_LOGS;
   const hasLogFilter = Boolean(logsTbl.search.trim() || logsStatus);
+  const logsFilteredEmpty = hasLogFilter && !logsQuery.isLoading && logRows.length === 0;
+  const resetLogFilters = () => { logsTbl.setSearch(''); setLogsStatus(''); logsTbl.setPage(1); };
 
   return (
     <div className="space-y-5">
@@ -133,15 +137,24 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
               <span className="text-xs font-semibold text-ink">{t('campaign.delivery.logsTitle')}</span>
               <SearchInput value={logsTbl.search} onChange={logsTbl.setSearchReset} placeholder={t('campaign.delivery.logsSearchPlaceholder')} className="w-full sm:w-56" />
               <Segmented<string> size="sm" value={logsStatus} onChange={v => { setLogsStatus(v); logsTbl.setPage(1); }} options={[{ value: '', label: t('common.all') }, { value: 'sent', label: t('campaign.logStatus.sent') }, { value: 'failed', label: t('campaign.logStatus.failed') }]} />
+              {hasLogFilter && !logsFilteredEmpty && <Button size="sm" variant="ghost" onClick={resetLogFilters}>{t('common.resetFilters')}</Button>}
             </div>
-            <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.logsCsv(campaignId))}><Download className="h-3.5 w-3.5" />{t('campaign.delivery.logsExport')}</Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={exp.isExporting('logs')}
+              onClick={() => void exp.runExport('logs', () => campaignDownloads.logsCsv(campaignId))}
+            >
+              {!exp.isExporting('logs') && <Download className="h-3.5 w-3.5" />}
+              {t('campaign.delivery.logsExport')}
+            </Button>
           </div>
         }
         footer={<Pagination page={logsTbl.page} pageSize={logsTbl.pageSize} total={logsQuery.data?.total ?? 0} onPageChange={logsTbl.setPage} onPageSizeChange={logsTbl.setPageSize} />}
       >
         <DataTable
-          data={logsQuery.data?.data ?? EMPTY_LOGS} rowKey={idRowKey} loading={logsQuery.isLoading} fetching={logsQuery.isFetching} error={logsQuery.error} onRetry={() => void logsQuery.refetch()}
-          emptyState={<EmptyState title={hasLogFilter ? t('common.noResults') : t('campaign.delivery.logsEmpty')} action={hasLogFilter ? <Button size="xs" variant="secondary" onClick={() => { logsTbl.setSearch(''); setLogsStatus(''); logsTbl.setPage(1); }}>{t('common.resetFilters')}</Button> : undefined} className="py-10" />}
+          data={logRows} rowKey={idRowKey} loading={logsQuery.isLoading} fetching={logsQuery.isFetching} error={logsQuery.error} onRetry={() => void logsQuery.refetch()}
+          emptyState={<EmptyState title={hasLogFilter ? t('common.noResults') : t('campaign.delivery.logsEmpty')} action={hasLogFilter ? <Button size="xs" variant="secondary" onClick={resetLogFilters}>{t('common.resetFilters')}</Button> : undefined} className="py-10" />}
           columns={logsColumns}
         />
       </DataSurface>

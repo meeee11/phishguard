@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Check } from 'lucide-react';
+import { ArrowUpRight, Bell, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import type { Notification, PaginatedResponse } from '@/api/generated';
@@ -10,7 +10,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { Button, Popover, PopoverContent, PopoverTrigger, Skeleton, Tooltip } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatRelativeTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
 import { prefetchRoute } from './routeLoaders';
 
@@ -23,7 +23,7 @@ const severityDotClass = (level: string) =>
 export const NotificationsPopover = memo(function NotificationsPopover({
   onSseStatusChange,
 }: { onSseStatusChange?: (connected: boolean) => void }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -127,8 +127,8 @@ export const NotificationsPopover = memo(function NotificationsPopover({
           ) : items.map(n => (
             <div key={n.id} className={cn('group relative flex items-stretch transition-colors hover:bg-surface-hover', !n.read && 'bg-brand-soft/35')}>
               <button
-                type="button" onMouseEnter={() => { if (n.link) prefetchRoute(n.link); }}
-                onClick={() => { setOpen(false); if (!n.read) markOneMutation.mutate(n.id); if (n.link) void navigate(n.link); }}
+                type="button" onMouseEnter={() => prefetchRoute(n.link || '/notifications')}
+                onClick={() => { setOpen(false); if (!n.read) markOneMutation.mutate(n.id); void navigate(n.link || '/notifications'); }}
                 className="flex min-w-0 flex-1 flex-col gap-0.5 px-3.5 py-2.5 text-left"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -136,10 +136,13 @@ export const NotificationsPopover = memo(function NotificationsPopover({
                     <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', severityDotClass(n.level))} />
                     <span className="truncate text-xs font-medium text-ink" title={n.title}>{n.title}</span>
                   </span>
-                  {!n.read && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand group-hover:opacity-0" />}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {n.link && <ArrowUpRight className="h-3 w-3 text-ink-muted transition-colors group-hover:text-brand-ink" aria-hidden />}
+                    {!n.read && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand group-hover:opacity-0" />}
+                  </span>
                 </div>
                 {n.body && <p className="line-clamp-2 whitespace-pre-line text-[11px] text-ink-secondary">{n.body}</p>}
-                <span className="text-[10px] text-ink-muted tnum">{formatDateTime(n.created_at)}</span>
+                <span className="text-[10px] text-ink-muted tnum" title={formatDateTime(n.created_at, true)}>{formatRelativeTime(n.created_at, locale)}</span>
               </button>
               {!n.read && (
                 <button

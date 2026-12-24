@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, KeyRound, Send, Trash2, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
-import { checkMingw } from '@/api/exetools';
+import { checkMingw } from '@/api/builder';
 import type { NotificationWebhooksResponse, UpdateNotificationWebhooksRequest } from '@/api/generated';
 import { getAcmeSettings, getMingwSettings, getNotificationSettings, getNotificationWebhooks, testNotificationWebhook, updateAcmeSettings, updateMingwSettings, updateNotificationSettings, updateNotificationWebhooks } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, Input, Skeleton, Switch } from '@/design-system';
+import { Badge, Button, Field, PasswordInput, Skeleton, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -202,8 +202,11 @@ export function NotificationsWebhooksSection() {
                         {meta.supportsSecret && (
                           <Field label={t('settings.int.signingSecret')}>
                             <div className="flex items-center gap-2">
-                              <Input
-                                type="password" value={ch.secret} className="font-mono text-xs"
+                              <PasswordInput
+                                value={ch.secret}
+                                autoComplete="new-password"
+                                wrapperClassName="min-w-0 flex-1"
+                                className="font-mono text-xs"
                                 onChange={e => updateChannel(meta.key, { secret: e.target.value, clearSecret: e.target.value.trim() ? false : ch.clearSecret })}
                                 placeholder={ch.secretSet && !ch.clearSecret ? t('settings.int.secretKeepPlaceholder') : t('settings.int.signingSecretPlaceholder')}
                               />
@@ -337,7 +340,7 @@ function MingwCard({
   const { t } = useT();
   const savedFeedback = useSavedFeedback();
   const mingwQuery = useQuery({ queryKey: queryKeys.settings.mingw, queryFn: getMingwSettings });
-  const mingwCheckQuery = useQuery({ queryKey: queryKeys.exetools.mingw, queryFn: checkMingw, staleTime: 60_000, retry: 0 });
+  const mingwCheckQuery = useQuery({ queryKey: queryKeys.builder.mingw, queryFn: checkMingw, staleTime: 60_000, retry: 0 });
   const mingw = useSyncedDraft(mingwQuery.data, toMingwDraft, mingwSig);
   const mingwErrs = useFieldErrors<'x64' | 'x86'>();
   const x64 = mingw.draft?.x64 ?? '';
@@ -350,7 +353,7 @@ function MingwCard({
 
   const saveMutation = useAppMutation({
     mutationFn: () => updateMingwSettings({ x64: x64.trim(), x86: x86.trim() }),
-    invalidate: [queryKeys.settings.mingw, queryKeys.exetools.mingw], fieldErrors: mingwErrs, successToast: t('settings.int.mingwSavedToast'),
+    invalidate: [queryKeys.settings.mingw, queryKeys.builder.mingw], fieldErrors: mingwErrs, successToast: t('settings.int.mingwSavedToast'),
     onSuccess: saved => { mingw.syncFrom(saved); savedFeedback.markSaved(); },
   });
 

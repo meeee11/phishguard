@@ -64,7 +64,7 @@ func TestScheduleVersionBumpCarriesForwardSucceededBatchJobs(t *testing.T) {
 	})
 	camp, err := st.CreateCampaign(ctx, store.Campaign{
 		Name: "r2-batch-carry", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, SiteServiceID: site.ID,
-		Status: string(store.StatusRunning),
+		Status:        string(store.StatusRunning),
 		BatchSchedule: string(schedV1), ScheduleVersion: 1,
 	})
 	if err != nil {

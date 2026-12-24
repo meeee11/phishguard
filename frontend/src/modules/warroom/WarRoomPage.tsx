@@ -12,7 +12,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { formatDurationSeconds, formatNumber, formatUtc8Clock } from '@/lib/format';
+import { formatDateTime, formatDurationSeconds, formatNumber, formatRelativeTime, formatUtc8Clock } from '@/lib/format';
 import { campaignTopic, useLiveInvalidation } from '@/lib/sse';
 import { campaignStatusKey } from '@/modules/campaigns/statusMeta';
 import { WarRoomAmbientField, type WarRoomPosture } from './WarRoomAmbientField';
@@ -143,6 +143,24 @@ const WarRoomElapsed = memo(function WarRoomElapsed({ startedAt, running }: { st
   );
 });
 
+const LastSyncedReadout = memo(function LastSyncedReadout({ updatedAt }: { updatedAt: number }) {
+  const { t, locale } = useT();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (updatedAt <= 0) return;
+    setNowMs(Date.now());
+    return startVisibleInterval(() => setNowMs(Date.now()), 5000);
+  }, [updatedAt]);
+  if (updatedAt <= 0) return null;
+  const sec = Math.max(0, Math.floor((nowMs - updatedAt) / 1000));
+  const label = sec < 60 ? formatDurationSeconds(sec, locale) : formatRelativeTime(updatedAt, locale, nowMs);
+  return (
+    <span className="hidden border-l border-current/25 pl-1.5 text-[10px] opacity-80 tnum 2xl:inline">
+      {t('warRoom.lastSynced', { time: label })}
+    </span>
+  );
+});
+
 function PanelHeader({ index, title, badge, right }: { index: string; title: string; badge?: ReactNode; right?: ReactNode }) {
   return (
     <div className="mb-2 flex shrink-0 items-center justify-between gap-2 border-b border-sky-500/15 pb-1.5">
@@ -216,7 +234,19 @@ export function WarRoomPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [liveFx, setLiveFx] = useState<WarRoomLiveFx>(INITIAL_LIVE_FX);
   const [visibleSeries, setVisibleSeries] = useState({ open: true, click: true, submit: true });
+  const toggleVisibleSeries = useCallback((key: 'open' | 'click' | 'submit') => {
+    setVisibleSeries(prev => {
+      if (prev[key] && Number(prev.open) + Number(prev.click) + Number(prev.submit) <= 1) return prev;
+      return { ...prev, [key]: !prev[key] };
+    });
+  }, []);
   const { livePulseFlash, burstSeq, freshIds, activeStageKey, highlightedDepts, liveIncident, kpiFlash } = liveFx;
+
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = `${t('warRoom.title')} · ${t('app.name')}`;
+    return () => { document.title = prevTitle; };
+  }, [t]);
 
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
   const prevSubmittedRef = useRef<number | null>(null);
@@ -357,8 +387,22 @@ export function WarRoomPage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        e.defaultPrevented ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        e.metaKey || e.ctrlKey || e.altKey
+      ) return;
       const key = e.key.toLowerCase();
+      if (key === 'escape') {
+        if (!document.fullscreenElement && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+          e.preventDefault();
+          void navigate(activeCampaignId ? `/campaigns/${activeCampaignId}` : '/campaigns');
+        }
+        return;
+      }
       if (key === 'f') { e.preventDefault(); toggleFullscreen(); }
       else if (key === 'p') { e.preventDefault(); setPrivacyMasked(v => !v); }
       else if (key === 'm') { e.preventDefault(); const next = !soundEnabledRef.current; setSoundEnabled(next); if (next) playTacticalChime(); }
@@ -367,7 +411,7 @@ export function WarRoomPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleFullscreen]);
+  }, [toggleFullscreen, navigate, activeCampaignId]);
 
   const funnelStages = useMemo<FunnelStage[]>(() => {
     if (!data) return [];
@@ -456,9 +500,13 @@ export function WarRoomPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-1.5 xl:col-span-4 xl:py-1.5">
-            <div className={cn('inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10.5px] font-medium transition-[border-color,background-color,color] duration-300', livePulseFlash ? 'war-room-pulse-flash border-sky-400/75 bg-sky-500/20 text-sky-100' : sseConnected ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/35 bg-amber-500/10 text-amber-300')}>
+            <div
+              title={warRoomQuery.dataUpdatedAt > 0 ? t('warRoom.lastSynced', { time: formatDateTime(warRoomQuery.dataUpdatedAt, true) }) : undefined}
+              className={cn('inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10.5px] font-medium transition-[border-color,background-color,color] duration-300', livePulseFlash ? 'war-room-pulse-flash border-sky-400/75 bg-sky-500/20 text-sky-100' : sseConnected ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/35 bg-amber-500/10 text-amber-300')}
+            >
               {sseConnected ? <SignalEqualizer toneClass={livePulseFlash ? 'bg-sky-300' : 'bg-emerald-400'} /> : <Radio className="h-3 w-3" />}
               <span>{livePulseFlash ? t('warRoom.ssePulseJustNow') : sseConnected ? t('warRoom.sseLive') : t('warRoom.ssePolling')}</span>
+              <LastSyncedReadout updatedAt={warRoomQuery.dataUpdatedAt} />
             </div>
             <WarRoomClock />
             <button type="button" aria-pressed={privacyMasked} title={t('warRoom.privacyTooltip')} onClick={() => setPrivacyMasked(v => !v)} className={cn('inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors', privacyMasked ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20' : 'border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20')}>
@@ -480,6 +528,22 @@ export function WarRoomPage() {
           </div>
         </header>
 
+        {warRoomQuery.isError && data && (
+          <div role="alert" className="flex shrink-0 items-center justify-between gap-2.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+            <div className="flex min-w-0 items-center gap-2">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden />
+              <span className="truncate font-medium">{t('warRoom.syncStale')}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void warRoomQuery.refetch()}
+              className="shrink-0 rounded border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/25"
+            >
+              {t('common.retry')}
+            </button>
+          </div>
+        )}
+
         {!activeCampaignId && campaignsQuery.isError ? (
           <div className="war-room-hud war-room-hud-danger flex flex-1 flex-col items-center justify-center gap-3 rounded-lg p-10 text-center">
             <ShieldAlert className="h-8 w-8 text-rose-400" />
@@ -495,7 +559,7 @@ export function WarRoomPage() {
             </div>
             <button type="button" onClick={() => void navigate('/campaigns')} className="rounded-md bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400">{t('warRoom.goCampaigns')}</button>
           </div>
-        ) : warRoomQuery.isError ? (
+        ) : warRoomQuery.isError && !data ? (
           <div className="war-room-hud war-room-hud-danger flex flex-1 flex-col items-center justify-center gap-3 rounded-lg p-10 text-center">
             <ShieldAlert className="h-8 w-8 text-rose-400" />
             <p className="text-sm font-medium text-rose-200">{getErrorMessage(warRoomQuery.error)}</p>
@@ -581,7 +645,7 @@ export function WarRoomPage() {
               <div className="flex min-h-0 flex-col gap-2.5 xl:col-span-6">
                 <section className={cn('war-room-hud war-room-hud-hero relative flex shrink-0 flex-col overflow-hidden rounded-lg p-3.5', isCriticalPosture && 'war-room-hud-danger')}>
                   {liveIncident && (
-                    <div key={liveIncident.id} role="status" className={cn('war-room-incident-banner pointer-events-none absolute top-2.5 right-3 z-20 max-w-[75%] overflow-hidden rounded-md border px-2.5 py-1.5 font-mono text-[10.5px] shadow-2xl', liveIncident.critical ? 'border-rose-400/60 bg-rose-950/95 text-rose-100' : 'border-sky-400/55 bg-slate-950/95 text-sky-100')}>
+                    <div key={liveIncident.id} role="status" className={cn('war-room-incident-banner pointer-events-none absolute right-3 bottom-2.5 z-20 max-w-[78%] overflow-hidden rounded-md border px-2.5 py-1.5 font-mono text-[10.5px] shadow-2xl', liveIncident.critical ? 'border-rose-400/60 bg-rose-950/95 text-rose-100' : 'border-sky-400/55 bg-slate-950/95 text-sky-100')}>
                       <div className="flex items-center gap-1.5">
                         <Zap className={cn('h-3 w-3 shrink-0 animate-pulse', liveIncident.critical ? 'text-rose-300' : 'text-cyan-300')} />
                         <span className="font-bold tracking-wider">{t('warRoom.incidentCaptured')}</span>
@@ -607,7 +671,7 @@ export function WarRoomPage() {
                         {PULSE_SERIES_LEGEND.map(s => {
                           const on = visibleSeries[s.key], label = t(s.labelKey);
                           return (
-                            <button key={s.key} type="button" aria-pressed={on} aria-label={`${t('warRoom.pulseTitle')}: ${label}`} onClick={() => setVisibleSeries(p => ({ ...p, [s.key]: !p[s.key] }))} className={cn('inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5 transition-colors', on ? 'border-sky-500/25 bg-slate-900/90 text-slate-200' : 'border-slate-800 bg-slate-950/50 text-slate-500 line-through')}>
+                            <button key={s.key} type="button" aria-pressed={on} aria-label={`${t('warRoom.pulseTitle')}: ${label}`} onClick={() => toggleVisibleSeries(s.key)} className={cn('inline-flex items-center gap-1 rounded-xs border px-1.5 py-0.5 transition-colors', on ? 'border-sky-500/25 bg-slate-900/90 text-slate-200' : 'border-slate-800 bg-slate-950/50 text-slate-500 line-through')}>
                               <span className={cn('h-2 w-2 rounded-full', s.dot, !on && 'opacity-30')} />{label}
                             </button>
                           );
@@ -623,7 +687,7 @@ export function WarRoomPage() {
                 <PanelHeader index="05" title={t('warRoom.feedTitle')} badge={<span className="rounded-xs border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-200 tnum">{data.live_feed.length}</span>}
                   right={<span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] text-cyan-300/90"><SignalEqualizer toneClass="bg-cyan-400" /><span>{t('warRoom.feedStreaming')}</span></span>}
                 />
-                <LiveEventFeed items={data.live_feed} privacyMasked={privacyMasked} freshIds={freshIds} />
+                <LiveEventFeed items={data.live_feed} privacyMasked={privacyMasked} freshIds={freshIds} campaignId={data.campaign.id} />
               </section>
             </main>
 

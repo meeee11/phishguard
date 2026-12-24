@@ -334,6 +334,12 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
         isDirty={isDirty}
         saving={saveConfigMutation.isPending}
         onSave={() => saveConfigMutation.mutate()}
+        onDiscard={() => {
+          setEnabled(Boolean(serverCb?.enabled));
+          setMaxPerMin(String(serverCb?.max_per_minute || 120));
+          setRedactKeysText((serverCb?.redact_keys ?? []).join(', '));
+          setRules((serverCb?.rules ?? []).map(ruleToDraft));
+        }}
       />
 
       <div className="grid gap-4 @xl/page:grid-cols-3">

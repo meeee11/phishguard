@@ -18,6 +18,7 @@ vi.mock('@/api/infra', () => ({
 vi.mock('@/lib/sse', () => ({ siteTopic: (id: string) => `site:${id}`, useLiveInvalidation: vi.fn(() => true) }));
 vi.mock('@/lib/clipboard', () => ({
   copyWithToast: vi.fn(() => Promise.resolve(true)),
+  useCopyFeedback: () => ({ copiedKey: null, setCopiedKey: vi.fn(), copy: vi.fn(() => Promise.resolve(undefined)) }),
 }));
 
 import { listScenarios } from '@/api/content';

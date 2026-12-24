@@ -8,10 +8,10 @@ import (
 )
 
 var allKeys = []msg.Key{
-	BulkDeleteLimit, CampaignEnrollLimit, CampaignReportTooMany, CampaignExportTooManyTargets,
+	CampaignEnrollLimit, CampaignReportTooMany, CampaignExportTooManyTargets,
 	RosterVersionFull, ScenarioInUseSites, SMTPInUseCampaigns, TemplateInUseCampaigns,
 	CampaignAttachmentBuildFailed, DropUnknownKind, ErrorImportRow, ErrorQueryFailedFor,
-	TemplateNotFoundNamed, ExeToolsInvalidPostProcess, ExeToolsMissingField, ExeToolsProfileInvalidConfig,
+	TemplateNotFoundNamed,
 	CompilerPathInvalid, SettingsInvalidTrustedProxies, SettingsMCPUnknownGroup, PersonResolveLimit,
 	FlowActionPathRequired, FlowActionCompletePathRequired, FlowFieldJSONInvalid, FlowPagePathReserved,
 	FlowTransitionTargetMissing, PrecheckErrorSummary, PrecheckAttachmentMissing, PrecheckAttachmentInvalidPath,

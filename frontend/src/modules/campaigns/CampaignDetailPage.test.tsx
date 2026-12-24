@@ -24,7 +24,7 @@ vi.mock('@/api/campaigns', () => ({
 }));
 vi.mock('@/api/infra', () => ({ getSite: vi.fn() }));
 vi.mock('@/api/audience', () => ({ getRoster: vi.fn(), listOrgUnits: vi.fn(), listPeople: vi.fn(), listRosters: vi.fn(), resolvePeopleByAddresses: vi.fn() }));
-vi.mock('@/lib/sse', () => ({ campaignTopic: (id: string) => `campaign:${id}`, siteTopic: (id: string) => `site:${id}`, useLiveInvalidation: vi.fn(() => true) }));
+vi.mock('@/lib/sse', () => ({ campaignTopic: (id: string) => `campaign:${id}`, siteTopic: (id: string) => `site:${id}`, reconnectSseNow: vi.fn(), useLiveInvalidation: vi.fn(() => true) }));
 vi.mock('./CampaignDeliveryTab', () => ({ CampaignDeliveryTab: () => <div data-testid="delivery-tab" /> }));
 
 import {
@@ -37,6 +37,7 @@ import { getSite } from '@/api/infra';
 const makeCampaign = (over: Partial<Campaign> = {}): Campaign => ({
   id: 'cmp-1', name: 'Q4 Security Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
+  build_recipe_id: '',
   notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
   send_per_email_interval_seconds: 2, send_per_email_interval_max_seconds: 5, batch_schedule: '',
   scheduled_at: 0, schedule_version: 1,
@@ -137,5 +138,27 @@ describe('CampaignDetailPage', () => {
     const btns = screen.getAllByRole('button', { name: '从归档恢复' });
     await user.click(btns[btns.length - 1]!);
     expect(restoreCampaign).toHaveBeenCalledWith('cmp-1', zipFile);
+  });
+
+  it('drills interacted and pending counters from overview and shows polling badge when SSE disconnects', async () => {
+    const user = userEvent.setup();
+    const { useLiveInvalidation } = await import('@/lib/sse');
+    vi.mocked(useLiveInvalidation).mockReturnValueOnce(false).mockReturnValue(false);
+    vi.mocked(getCampaignFunnel).mockResolvedValue({
+      target_total: 10, pending: 4, sent: 6, failed: 1, opened: 5, clicked: 3, qr_scanned: 0,
+      interacted: 2, downloaded: 1, submitted: 1, delivery_rate: 60, open_rate: 83, click_rate: 50, download_rate: 16, submit_rate: 16,
+    });
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1'], routePath: '/campaigns/:id' });
+
+    expect(await screen.findByText('轮询兜底中')).toBeInTheDocument();
+    expect(await screen.findByText('页面交互')).toBeInTheDocument();
+
+    // Click pending counter -> targets tab filtered to pending
+    const pendingRow = screen.getByText('待发送').parentElement!;
+    await user.click(pendingRow.querySelector('button')!);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /目标名单/ })).toHaveAttribute('data-state', 'active');
+      expect(listCampaignTargets).toHaveBeenCalledWith('cmp-1', 1, 20, '', 'pending');
+    }, { timeout: 5000 });
   });
 });

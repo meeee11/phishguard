@@ -6,7 +6,7 @@ import (
 
 	"fishtool/internal/api/shared"
 	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/service/exebuild"
+	"fishtool/internal/service/artifactbuild"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
 	"fishtool/pkg/apperr"
@@ -31,6 +31,7 @@ type TargetAttachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type"`
 	PayloadID   string `json:"payload_id"`
+	Password    string `json:"password,omitempty"`
 	Data        []byte `json:"-"`
 }
 
@@ -164,16 +165,18 @@ func (s *Service) AttachmentDistributionStatus(ctx context.Context, campaignID s
 	if err != nil {
 		return AttachmentDistributionStatus{}, err
 	}
-	if s.exeBuildSvc == nil {
-		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_exebuild_not_configured")}, nil
+	if s.payloadBuildSvc == nil {
+		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_build_service_not_configured")}, nil
 	}
-	if campaign.EmailTemplateID == "" {
-		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_no_template")}, nil
+	if strings.TrimSpace(campaign.BuildRecipeID) == "" {
+		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_no_build_recipe")}, nil
 	}
-	if tmpl, err := s.store.GetEmailTemplate(ctx, campaign.EmailTemplateID); err != nil {
-		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_template_missing")}, nil
-	} else if tmpl.CodeTemplateID == "" {
-		return AttachmentDistributionStatus{Reason: i18n.T(ctx, "campaign.dist_no_code_template")}, nil
+	rb, err := s.payloadBuildSvc.ResolveBuild(ctx, artifactbuild.BuildRequest{RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID})
+	if err != nil {
+		return AttachmentDistributionStatus{Reason: err.Error()}, nil
+	}
+	if err := s.payloadBuildSvc.CheckResolved(ctx, rb); err != nil {
+		return AttachmentDistributionStatus{Reason: err.Error()}, nil
 	}
 	return AttachmentDistributionStatus{Enabled: true}, nil
 }
@@ -186,17 +189,10 @@ func (s *Service) StreamTargetAttachments(ctx context.Context, campaignID string
 	if campaign.Status == string(store.StatusCompleted) || campaign.Status == string(store.StatusCancelled) {
 		return 0, apperr.NewPreconditionKey(msg.M("campaign.finished_cannot_send", nil))
 	}
-	if s.exeBuildSvc == nil {
-		return 0, apperr.NewValidationKey(msg.M("campaign.exebuild_missing", nil))
+	if s.payloadBuildSvc == nil {
+		return 0, apperr.NewValidationKey(msg.M("campaign.build_service_missing", nil))
 	}
-	if campaign.EmailTemplateID == "" {
-		return 0, apperr.NewValidationKey(msg.M("campaign.no_email_template", nil))
-	}
-	tmpl, err := s.store.GetEmailTemplate(ctx, campaign.EmailTemplateID)
-	if err != nil {
-		return 0, apperr.NewNotFoundKey(msg.M("template.not_found", nil)).WithCause(err)
-	}
-	if tmpl.CodeTemplateID == "" {
+	if strings.TrimSpace(campaign.BuildRecipeID) == "" {
 		return 0, apperr.NewValidationKey(msg.M("campaign.template_without_code", nil))
 	}
 	targets, err := s.resolveTargets(ctx, campaignID, targetIDs, allTargets, "campaign.no_attachment_targets")
@@ -209,8 +205,8 @@ func (s *Service) StreamTargetAttachments(ctx context.Context, campaignID string
 	written := 0
 	for _, t := range targets {
 		buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
-		artifact, berr := s.exeBuildSvc.BuildCampaignAttachment(buildCtx, exebuild.CampaignAttachmentRequest{
-			CodeTemplateID: tmpl.CodeTemplateID, CampaignID: campaign.ID, TargetID: t.ID, TargetLabel: t.Email,
+		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, artifactbuild.BuildRequest{
+			RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID, TargetID: t.ID, TargetLabel: t.Email, Source: "distribution",
 		})
 		cancel()
 		if berr != nil {
@@ -218,7 +214,8 @@ func (s *Service) StreamTargetAttachments(ctx context.Context, campaignID string
 		}
 		if err := onAttachment(TargetAttachment{
 			TargetID: t.ID, Email: t.Email, DisplayName: t.DisplayName,
-			Filename: artifact.Filename, ContentType: artifact.ContentType, PayloadID: artifact.Metadata.PayloadID, Data: artifact.Data,
+			Filename: buildRes.Filename, ContentType: attachmentContentType(buildRes.OutputKind, buildRes.Filename),
+			PayloadID: buildRes.PayloadID, Password: buildRes.Password, Data: buildRes.Data,
 		}); err != nil {
 			return written, err
 		}

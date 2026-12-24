@@ -276,7 +276,7 @@ export const PulseAreaChart = memo(function PulseAreaChart({
         if (safePoints.length === 0) return;
         if (e.key === 'ArrowRight') { e.preventDefault(); setHoverIdx(p => (p === null ? 0 : Math.min(safePoints.length - 1, p + 1))); }
         else if (e.key === 'ArrowLeft') { e.preventDefault(); setHoverIdx(p => (p === null ? safePoints.length - 1 : Math.max(0, p - 1))); }
-        else if (e.key === 'Escape') setHoverIdx(null);
+        else if (e.key === 'Escape' && hoverIdx !== null) { e.preventDefault(); setHoverIdx(null); }
       }}
       onBlur={() => setHoverIdx(null)}
       className="relative h-full min-h-[175px] w-full overflow-hidden outline-none focus-visible:ring-1 focus-visible:ring-sky-400/50"

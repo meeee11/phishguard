@@ -48,7 +48,7 @@ Running a serious enterprise security-awareness drill requires far more than sen
 | **Programmable Landing Sites** | Dedicated-port HTTP/HTTPS + rebindable shared domain vhost, configurable entry-link formats, **strictly isolated Cookie / URL session transport**, custom prefixes/mounts/headers/fallback, allowlisted callback capture (CORS/CSRF/OAuth), CIDR/GeoIP/time-window access fence, policy simulator, Cloudflare Quick/Named Tunnels |
 | **Precheck, Canary & Delivery** | Draft schedule persistence decoupled from campaign arming, structured prechecks, **isolated pre-launch Canary test with real-time link telemetry**, at-most-once 4-stage pipeline, curated/pool batched waves, SMTP pool routing & connection reuse |
 | **War Room, Reports & Archives** | 1920×1080 120fps Live SOC War Room (heartbeat-flood-immune aggregation), native PDF / self-contained HTML / Word (`.docx`) / JSON reports (strictly redacting plaintext passwords), SHA-256 verifiable ZIP cold archiving & restore |
-| **Attachments & Beacons** | Static attachment library, MinGW reusable base + microsecond per-target slot-patched EXE builds, composable post-processing pipeline, multi-port self-signed TLS + RSA/AES-GCM replay-protected beacon attribution |
+| **Declarative Payload Builder & Callbacks** | Module/field collection, action sequences, custom wire layouts, EXE/LNK/ZIP (AES-256 password) delivery trees, MinGW base + per-target slot patching, fixed v2 crypto envelope + keyring rotation + persistent replay protection, per-target attribution |
 | **AI Ops & Self-Update** | Built-in Streamable HTTP MCP server (19 tool groups / 240+ tools, `?mode=compact` discovery), companion Agent Skill, Ed25519-signed `.pgupdate` offline upgrades with automatic SQLite backup |
 
 ---
@@ -290,10 +290,11 @@ sequenceDiagram
 - **Quad-format native reports**: Single-source generation of **PDF**, **standalone HTML** (previewable inline in a sandboxed console iframe), **Word (`.docx`, pure-Go OOXML)**, and **JSON** with charts, link/download hotspot rankings, and ATT&CK mappings—strictly hiding plaintext password fields.
 - **Verifiable cold archives**: One-click ZIP archive containing `manifest.json`, PDF report, per-table CSVs, evidence files, and per-file SHA-256 checksums, followed by heavy-table pruning and `VACUUM`; supports ZIP-bomb-hardened restore while keeping historical tracking tokens revoked.
 
-### 6. Two-Stage EXE Payload Builds and Encrypted Beacon Attribution
+### 6. Declarative Payload Builds, Delivery Trees and Encrypted Callback Attribution
 
-- **High-speed two-stage builds**: Compiles a reusable MinGW base once per template and patches per-target slots in microseconds (falling back to full compile if slot markers are absent), paired with policy-controlled TCP connectivity probing.
-- **Composable post-processing & encrypted callbacks**: Supports anti-VM, encryption, PDF bundling, PE icon/resource/manifest patching, RLO, code signing, and ZIP packaging; multi-port self-signed TLS beacon listeners use **TLS + RSA-wrapped session keys + AES-GCM framing** with `session/seq` anti-replay, mapping every host and screenshot back to `(campaign, target)`.
+- **Declarative Agent Profiles**: Choose collection modules/fields (identity, OS, network, processes, screenshot, environment, filesystem, registry, custom fields), post-execution action sequences (wait/collect/send/open/show/open URL/cleanup/exit), and wire layouts (JSON / form / NDJSON / multipart field mappings); versioned profiles are managed through the console or MCP, with a custom C++ source escape hatch.
+- **Delivery trees and two-stage builds**: Delivery Profiles describe executable/document/text/LNK trees, RLO transforms, and ZIP with AES-256 fixed or per-target passwords; MinGW bases compile once and are patched per target, falling back to full compilation when slots are missing or custom source is used.
+- **Fixed v2 encrypted callbacks**: Outer `0x03` envelopes use TLS + RSA-2048 wrapped session keys + AES-256-GCM; inner frames carry `payload_id`, a session nonce and strictly increasing sequence numbers. Keyrings rotate by `key_id`, replay sessions persist in SQLite, and hosts/observations/evidence (including screenshots) attribute precisely to `(campaign, target)`.
 
 ### 7. Built-in MCP Server and Agent Skill
 
@@ -415,7 +416,7 @@ location / {
 │   │   ├── api/               # Admin router, middleware, DTOs & resource handlers
 │   │   ├── mcp/               # Built-in MCP (JSON-RPC, 19 groups / 240+ tools, compact discovery)
 │   │   ├── service/           # campaign / mailer / sitehost / flow (incl. embedded runtime.js) /
-│   │   │                      #   beacon / exebuild / exetools / notification / events / llm
+│   │   │                      #   beacon / artifactbuild / notification / events / llm
 │   │   ├── store/             # SQLite layer (WAL reader pool + tx stmtCache + unified schema.sql & stamp guard)
 │   │   ├── updater/           # Signed offline update verification, backup & atomic swap
 │   │   ├── domain/            # Domain models and state invariants
@@ -458,8 +459,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API conventions (RFC 9457 problem details, idempotency keys, optimistic locking) |
 | [docs/backup-restore.md](docs/backup-restore.md) | Backup, restore, migration, and cold-archive bundle specification |
 | [docs/architecture-i18n-and-time.md](docs/architecture-i18n-and-time.md) | Architecture conventions, bilingual i18n, default UTC+8 time model, and contract generation |
-| [docs/custom-cpp-template.md](docs/custom-cpp-template.md) | Guide for authoring custom C++ payload templates |
-| [docs/postprocess-step-guide.md](docs/postprocess-step-guide.md) | Guide for extending EXE post-processing pipeline steps |
+| [docs/agent-builder.md](docs/agent-builder.md) | Declarative payload builder, v2 callback protocol, and delivery configuration |
 | [CHANGELOG.md](CHANGELOG.md) | Release changelog |
 | [SECURITY.md](SECURITY.md) | Security policy, vulnerability reporting, and deployment security baseline |
 

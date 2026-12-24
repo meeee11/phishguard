@@ -256,9 +256,7 @@ export function OrgUnitFormModal({
     ? name !== editingUnit.name || notes !== (editingUnit.notes ?? '')
     : Boolean(name.trim() || parentId !== initialParentId || notes.trim());
 
-  useSaveShortcut(open, () => {
-    if (name.trim() && !saveUnitMutation.isPending) saveUnitMutation.mutate();
-  });
+  useSaveShortcut(Boolean(open && name.trim() && !saveUnitMutation.isPending), () => saveUnitMutation.mutate(), { active: open });
 
   return (
     <Modal

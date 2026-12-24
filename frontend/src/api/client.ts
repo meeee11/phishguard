@@ -213,6 +213,19 @@ export function apiDownloadBlob(
   });
 }
 
+export interface BinaryApiResult extends BlobDownloadResult { headers: Headers }
+
+export function apiBinaryResponse(
+  endpointKey: EndpointKey,
+  options: Omit<RequestOptions, 'responseType'> & { fallbackFilename?: string } = {},
+): Promise<BinaryApiResult> {
+  return withEndpointFetch(endpointKey, options, 5 * 60_000, true, async res => {
+    const blob = await res.blob();
+    const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), options.fallbackFilename ?? 'download.bin');
+    return { blob, filename, headers: res.headers };
+  });
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -221,7 +234,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
 export async function downloadEndpointFile(

@@ -7,7 +7,7 @@ import { getErrorMessage } from '@/api/client';
 import type { LLMConfigResponse } from '@/api/generated';
 import { createLlmConfig, deleteLlmConfig, fetchLlmModels, getLlmPolicySettings, listLlmConfigs, testLlmConfig, testLlmUnsaved, updateLlmConfig, updateLlmPolicySettings } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, DataSurface, DataTable, DisclosurePanel, EmptyState, Field, IconButton, Input, Modal, ModalClose, Select, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Combobox, DataSurface, DataTable, DisclosurePanel, EmptyState, Field, IconButton, Input, Modal, ModalClose, PasswordInput, Select, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -241,7 +241,16 @@ export function LlmSection() {
               </Field>
             </div>
             <TextField label="API Base URL" required error={fieldErrs.errors.api_base} value={form.apiBase} onChange={v => { patchForm({ apiBase: v }); fieldErrs.clearField('api_base'); }} placeholder="https://api.openai.com/v1" className="font-mono" />
-            <TextField label={editing ? t('settings.llm.apiKeyKeep') : 'API Key'} type="password" error={fieldErrs.errors.api_key} value={form.apiKey} onChange={v => { patchForm({ apiKey: v }); fieldErrs.clearField('api_key'); }} placeholder="sk-..." className="font-mono" />
+            <Field label={editing ? t('settings.llm.apiKeyKeep') : 'API Key'} error={fieldErrs.errors.api_key}>
+              <PasswordInput
+                value={form.apiKey}
+                hasError={Boolean(fieldErrs.errors.api_key)}
+                autoComplete="new-password"
+                onChange={e => { patchForm({ apiKey: e.target.value }); fieldErrs.clearField('api_key'); }}
+                placeholder="sk-..."
+                className="font-mono"
+              />
+            </Field>
             <div className="grid items-start gap-3 sm:grid-cols-12">
               <Field
                 label={

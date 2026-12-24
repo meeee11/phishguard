@@ -1,6 +1,6 @@
 import { ShieldCheck, UserCheck } from 'lucide-react';
 import type { SiteCallbackCapture } from '@/api/infra';
-import { Alert, Badge, Sheet } from '@/design-system';
+import { Alert, Badge, CopyButton, Sheet } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 
@@ -22,6 +22,9 @@ export function SiteCallbackInspectSheet({
   onClose: () => void;
 }) {
   const { t } = useT();
+  const queryText = item ? prettyJsonText(item.query_json) : '{}';
+  const headersText = item?.headers_json && item.headers_json !== '{}' ? prettyJsonText(item.headers_json) : '';
+  const bodyText = item?.body_preview ? prettyJsonText(item.body_preview) : '';
 
   return (
     <Sheet
@@ -84,29 +87,38 @@ export function SiteCallbackInspectSheet({
           )}
 
           <div className="space-y-1.5">
-            <div className="font-semibold text-ink">{t('sites.callbacks.detailQueryParams')}</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-ink">{t('sites.callbacks.detailQueryParams')}</span>
+              <CopyButton text={queryText} label={t('common.copyJson')} />
+            </div>
             <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-surface-muted/45 p-3 font-mono text-[11px] leading-relaxed text-ink">
-              {prettyJsonText(item.query_json)}
+              {queryText}
             </pre>
           </div>
 
-          {item.headers_json && item.headers_json !== '{}' && (
+          {headersText && (
             <div className="space-y-1.5">
-              <div className="font-semibold text-ink">{t('sites.callbacks.detailHeaders')}</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">{t('sites.callbacks.detailHeaders')}</span>
+                <CopyButton text={headersText} label={t('common.copyJson')} />
+              </div>
               <pre className="max-h-44 overflow-auto rounded-lg border border-border bg-surface-muted/45 p-3 font-mono text-[11px] leading-relaxed text-ink">
-                {prettyJsonText(item.headers_json)}
+                {headersText}
               </pre>
             </div>
           )}
 
-          {item.body_preview && (
+          {bodyText && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-ink">{t('sites.callbacks.detailBodyPreview', { bytes: item.body_bytes })}</span>
-                {item.content_type && <span className="font-mono text-[11px] text-ink-muted">{item.content_type}</span>}
+                <div className="flex items-center gap-2">
+                  {item.content_type && <span className="font-mono text-[11px] text-ink-muted">{item.content_type}</span>}
+                  <CopyButton text={bodyText} label={t('common.copy')} />
+                </div>
               </div>
               <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-surface-muted/45 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink">
-                {prettyJsonText(item.body_preview)}
+                {bodyText}
               </pre>
             </div>
           )}

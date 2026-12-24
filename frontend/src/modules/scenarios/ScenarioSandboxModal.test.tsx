@@ -141,6 +141,11 @@ describe('ScenarioSandboxModal interactive auto-play director', () => {
 
     expect(await screen.findByText('整套场景播放完成（共 2 步）')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '从头重播' })).toBeInTheDocument();
+    // Cumulative execution history preserves all 3 hops (initial load + retry feedback + terminal landing)
+    expect(screen.getByText('执行历史 (3)')).toBeInTheDocument();
+    expect(screen.getByText('第 1 步')).toBeInTheDocument();
+    expect(screen.getByText('第 2 步')).toBeInTheDocument();
+    expect(screen.getByText('第 3 步')).toBeInTheDocument();
   });
 
   it('pauses immediately when user manually interacts inside iframe and stops cleanly', async () => {

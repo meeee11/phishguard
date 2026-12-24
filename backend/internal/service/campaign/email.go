@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +20,7 @@ import (
 	domaintracking "fishtool/internal/domain/tracking"
 	"fishtool/internal/logutil"
 	"fishtool/internal/secret"
-	"fishtool/internal/service/exebuild"
+	"fishtool/internal/service/artifactbuild"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/store"
 	"fishtool/internal/util"
@@ -50,17 +52,18 @@ type EmailSendResult struct {
 	OpenTokenID, ClickTokenID, ClickTokenHash string
 	retryRaws                                 *tokenRaws
 	retryAttachments                          []mailer.AttachmentData
+	retryArtifactName, retryArtifactPassword  string
 	SMTPAccountID, SenderReason               string
 }
 
 type PreviewSendResult struct {
-	SMTPAccountName string
-	DKIMSigned      bool
-	HeadersApplied  int
-	InlineQRCount   int
-	AttachmentCount int
-	SkippedEXEBuild bool
-	TrackingBaseURL string
+	SMTPAccountName    string
+	DKIMSigned         bool
+	HeadersApplied     int
+	InlineQRCount      int
+	AttachmentCount    int
+	SkippedTargetBuild bool
+	TrackingBaseURL    string
 }
 
 type ManualResendOutcome struct {
@@ -525,6 +528,9 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 		cachedExtra = reuse.retryAttachments
 	}
 	result := EmailSendResult{retryRaws: raws, retryAttachments: cachedExtra}
+	if reuse != nil {
+		result.retryArtifactName, result.retryArtifactPassword = reuse.retryArtifactName, reuse.retryArtifactPassword
+	}
 	if s == nil || s.store == nil {
 		return result, fmt.Errorf("活动发送服务未初始化")
 	}
@@ -587,31 +593,72 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 		}()
 	}
 
-	p, err := s.personalizeEmail(ctx, campaign, target, mat, raws)
-	if err != nil {
-		return result, err
-	}
-	result.OpenTokenID, result.ClickTokenID, result.ClickTokenHash = p.openTokenID, p.clickTokenID, p.clickTokenHash
-
 	extra := cachedExtra
-	if len(extra) == 0 && mat.tmpl.CodeTemplateID != "" && s.exeBuildSvc != nil {
+	artifactName, artifactPassword := result.retryArtifactName, result.retryArtifactPassword
+	if len(extra) == 0 && campaign.BuildRecipeID != "" {
+		if s.payloadBuildSvc == nil {
+			err = fmt.Errorf("构建服务未就绪，无法生成演练附件")
+			return result, err
+		}
 		buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
-		artifact, berr := s.exeBuildSvc.BuildCampaignAttachment(buildCtx, exebuild.CampaignAttachmentRequest{
-			CodeTemplateID: mat.tmpl.CodeTemplateID, CampaignID: campaign.ID,
-			TargetID: target.ID, TargetLabel: target.Email, TrackingToken: raws.open,
+		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, artifactbuild.BuildRequest{
+			RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID,
+			TargetID: target.ID, TargetLabel: target.Email, Source: "campaign",
 		})
 		cancel()
 		if berr != nil {
 			err = fmt.Errorf("EXE构建失败: %w", berr)
 			return result, err
 		}
-		extra = []mailer.AttachmentData{{Name: artifact.Filename, ContentType: artifact.ContentType, Data: artifact.Data}}
+		extra = []mailer.AttachmentData{{Name: buildRes.Filename, ContentType: attachmentContentType(buildRes.OutputKind, buildRes.Filename), Data: buildRes.Data}}
 		result.retryAttachments = extra
+		artifactName, artifactPassword = buildRes.Filename, buildRes.Password
+		result.retryArtifactName, result.retryArtifactPassword = artifactName, artifactPassword
 	}
+	p, err := s.personalizeEmail(ctx, campaign, target, mat, raws, artifactName, artifactPassword)
+	if err != nil {
+		return result, err
+	}
+	result.OpenTokenID, result.ClickTokenID, result.ClickTokenHash = p.openTokenID, p.clickTokenID, p.clickTokenHash
 	if err = s.deliverEmail(ctx, campaign, target, mat, p, extra, scope); err != nil {
 		return result, err
 	}
 	return result, nil
+}
+
+func attachmentContentType(kind, filename string) string {
+	if kind == "zip" {
+		return "application/zip"
+	}
+	if ct := mime.TypeByExtension(filepath.Ext(filename)); ct != "" {
+		return ct
+	}
+	if kind == "exe" {
+		return "application/vnd.microsoft.portable-executable"
+	}
+	return "application/octet-stream"
+}
+
+func (s *Service) buildCampaignArtifact(ctx context.Context, campaign store.Campaign, targetID, targetLabel, source string) (mailer.AttachmentData, string, string, error) {
+	if strings.TrimSpace(campaign.BuildRecipeID) == "" {
+		return mailer.AttachmentData{}, "", "", nil
+	}
+	if s.payloadBuildSvc == nil {
+		return mailer.AttachmentData{}, "", "", fmt.Errorf("构建服务未就绪，无法生成演练附件")
+	}
+	buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
+	defer cancel()
+	res, err := s.payloadBuildSvc.Build(buildCtx, artifactbuild.BuildRequest{
+		RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID, TargetID: targetID,
+		TargetLabel: targetLabel, Source: source,
+	})
+	if err != nil {
+		return mailer.AttachmentData{}, "", "", fmt.Errorf("EXE构建失败: %w", err)
+	}
+	att := mailer.AttachmentData{
+		Name: res.Filename, ContentType: attachmentContentType(res.OutputKind, res.Filename), Data: res.Data,
+	}
+	return att, res.Filename, res.Password, nil
 }
 
 func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, scope *sendScope) (*sendMaterial, error) {
@@ -663,7 +710,7 @@ func (s *Service) loadSendMaterial(ctx context.Context, campaign store.Campaign,
 	return mat, nil
 }
 
-func (s *Service) personalizeEmail(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, mat *sendMaterial, raws *tokenRaws) (*personalizedEmail, error) {
+func (s *Service) personalizeEmail(ctx context.Context, campaign store.Campaign, target store.CampaignTarget, mat *sendMaterial, raws *tokenRaws, artifactName, artifactPassword string) (*personalizedEmail, error) {
 	if campaign.SiteServiceID == "" {
 		return nil, fmt.Errorf("未关联站点服务")
 	}
@@ -682,6 +729,7 @@ func (s *Service) personalizeEmail(ctx context.Context, campaign store.Campaign,
 		fromAddress: mat.account.FromAddress, email: target.Email, displayName: target.DisplayName,
 		target: mat.target, openRaw: raws.open, clickRaw: raws.click,
 		labelRawFor: raws.label, qrRawFor: func(_, suffix string) string { return raws.qr(suffix) },
+		artifactName: artifactName, artifactPassword: artifactPassword,
 	})
 	if err != nil {
 		return nil, err
@@ -799,7 +847,15 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 	if err != nil {
 		return res, err
 	}
-	res.SkippedEXEBuild = strings.TrimSpace(tmpl.CodeTemplateID) != ""
+	artifactName, artifactPassword := "", ""
+	if campaign.BuildRecipeID != "" {
+		att, name, password, berr := s.buildCampaignArtifact(ctx, campaign, "", recipientEmail, "campaign_preview")
+		if berr != nil {
+			return res, berr
+		}
+		attachments = append(attachments, att)
+		artifactName, artifactPassword = name, password
+	}
 
 	target := trackingTarget{base: "https://preview.invalid", prefixes: (domainsite.Config{}).EffectivePrefixes()}
 	if strings.TrimSpace(campaign.SiteServiceID) != "" {
@@ -825,6 +881,7 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 		fromAddress: ac.account.FromAddress, email: recipientEmail, displayName: displayName,
 		target: target, openRaw: previewTok("preview-open-", "open|"+campaign.ID+"|"+recipientEmail),
 		clickRaw: previewClickRaw, labelRawFor: previewLabelFor, qrRawFor: previewQRFor,
+		artifactName: artifactName, artifactPassword: artifactPassword,
 	})
 	if err != nil {
 		return res, err

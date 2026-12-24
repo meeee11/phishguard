@@ -16,11 +16,11 @@ import (
 	"fishtool/internal/api/handler/audit"
 	"fishtool/internal/api/handler/auth"
 	beaconhdlr "fishtool/internal/api/handler/beacon"
+	builderhdlr "fishtool/internal/api/handler/builder"
 	campaignhdlr "fishtool/internal/api/handler/campaign"
 	"fishtool/internal/api/handler/dashboard"
 	"fishtool/internal/api/handler/drop"
 	eventshdlr "fishtool/internal/api/handler/events"
-	exetoolshdlr "fishtool/internal/api/handler/exetools"
 	flowhdlr "fishtool/internal/api/handler/flow"
 	"fishtool/internal/api/handler/health"
 	kithdlr "fishtool/internal/api/handler/kit"
@@ -45,26 +45,15 @@ import (
 	"fishtool/internal/guard"
 	"fishtool/internal/logutil"
 	mcpsvc "fishtool/internal/mcp"
+	"fishtool/internal/peutil"
+	artifactbuild "fishtool/internal/service/artifactbuild"
 	beaconservice "fishtool/internal/service/beacon"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/service/cftunnel"
 	eventservice "fishtool/internal/service/events"
-	"fishtool/internal/service/exebuild"
-	"fishtool/internal/service/exebuild/steps/anti_vm"
-	"fishtool/internal/service/exebuild/steps/icon"
-	"fishtool/internal/service/exebuild/steps/manifest"
-	"fishtool/internal/service/exebuild/steps/payload_encrypt"
-	"fishtool/internal/service/exebuild/steps/pdf_bundle"
-	"fishtool/internal/service/exebuild/steps/resources"
-	"fishtool/internal/service/exebuild/steps/rlo"
-	"fishtool/internal/service/exebuild/steps/sign"
-	"fishtool/internal/service/exebuild/steps/zip"
-	exetoolsservice "fishtool/internal/service/exetools"
 	flowengine "fishtool/internal/service/flow"
 	"fishtool/internal/service/mailer"
 	notificationservice "fishtool/internal/service/notification"
-	"fishtool/internal/service/postprocess"
-	_ "fishtool/internal/service/postprocess/templates"
 	"fishtool/internal/service/sitehost"
 	"fishtool/internal/store"
 	"fishtool/internal/updater"
@@ -95,7 +84,7 @@ type serverHandlers struct {
 	orgHandler        *orghdlr.Handler
 	rosterHandler     *rosterhdlr.Handler
 	beaconHandler     *beaconhdlr.Handler
-	exeToolsHandler   *exetoolshdlr.Handler
+	builderHandler    *builderhdlr.Handler
 	flowHandler       *flowhdlr.Handler
 	mcpAdminHandler   *mcphdlr.Handler
 }
@@ -114,9 +103,7 @@ type serverServices struct {
 	geoipSvc      *geoip.Service
 	updaterSvc    *updater.Service
 	cfTunnel      *cftunnel.Manager
-	exeToolsSvc   *exetoolsservice.Service
-	exeBuildSvc   *exebuild.Service
-	exeGen        *beaconservice.EXEGenerator
+	artifactBuild *artifactbuild.Service
 	flowEngine    *flowengine.FlowEngine
 	auditLogger   *shared.AuditLogger
 	secretSvc     *shared.SecretService
@@ -274,45 +261,27 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 
 func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDir string) {
 	beaconSvc := beaconservice.New(st, evidenceDir)
-	exeToolsSvc, err := exetoolsservice.New()
-	if err != nil {
-		logutil.Warnf("exetools: %v", err)
-	}
-	exeGen := beaconservice.NewEXEGenerator()
-	s.exeGen, s.beaconService, s.exeToolsSvc = exeGen, beaconSvc, exeToolsSvc
+	s.beaconService = beaconSvc
 	beaconSvc.SetBroker(s.broker)
 	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write, evidenceDir)
 	s.beaconHandler.SetBroker(s.broker)
-	s.exeToolsHandler = exetoolshdlr.NewWithOptions(exeToolsSvc, exetoolshdlr.Options{
-		Store: st, EXEGenerator: exeGen, LLMResolver: s.llmHandler.ResolveProvider,
-		Audit: s.auditLogger.Write,
-	})
 
-	buildSvc := exebuild.New(exeGen)
-	buildSvc.SetCodeTemplateStore(st)
-	buildSvc.SetProfileStore(st)
-	buildSvc.SetListenerStore(st)
-	buildSvc.SetAuditStore(st)
-	buildSvc.SetBroker(s.broker)
-	if exeToolsSvc != nil {
-		buildSvc.SetPEProcessor(exeToolsSvc)
-	}
-	for _, reg := range []func(*exebuild.Service){
-		anti_vm.RegisterInto, payload_encrypt.RegisterInto, pdf_bundle.RegisterInto,
-		resources.RegisterInto, icon.RegisterInto, manifest.RegisterInto,
-		rlo.RegisterInto, sign.RegisterInto, zip.RegisterInto,
-	} {
-		reg(buildSvc)
-	}
-	if builtin := postprocess.FireAndForgetTemplate; builtin != nil {
-		tmpl := builtin()
-		buildSvc.RegisterTemplate(exebuild.Template{
-			Name: tmpl.Name, Label: tmpl.Label, Description: tmpl.Description,
-			InjectionPoints: exebuild.AllInjectPoints(), Source: tmpl.Source,
-		})
-	}
-	s.exeBuildSvc = buildSvc
-	s.exeToolsHandler.SetBuildService(buildSvc)
+	peSvc := &peutil.Service{}
+	compiler := artifactbuild.NewCompiler()
+	buildSvc := artifactbuild.New(st, nil, compiler, nil)
+	s.artifactBuild = buildSvc
+	buildSvc.SetAttachmentResolver(s.makeAttachmentResolver(st, attachmentDir))
+	s.builderHandler = builderhdlr.New(builderhdlr.Options{
+		Store: st, BuildSvc: buildSvc, PE: peSvc,
+		Audit: s.auditLogger.Write, LLM: s.llmHandler.ResolveProvider,
+		AttachmentDir: attachmentDir, ArtifactDir: filepath.Join(dataDir, "payload_artifacts"),
+	})
+	s.settingsHandler.SetApplyMinGW(func(x64, x86 string) {
+		compiler.Configure(x64, x86)
+		buildSvc.InvalidateBaseCache()
+	})
+	x64, x86 := settings.ReadMinGW(context.Background(), st)
+	compiler.Configure(x64, x86)
 
 	s.flowEngine = flowengine.NewFlowEngine(st)
 	s.flowHandler = flowhdlr.New(st, s.flowEngine)
@@ -353,7 +322,6 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	if len(s.masterKey) == 32 {
 		s.campaign.SetSecretCipher(s.secretSvc.Encrypt)
 	}
-	buildSvc.SetAttachmentResolver(s.makeAttachmentResolver(st, attachmentDir))
 	s.scheduler = campaignservice.NewScheduler(s.campaign)
 	s.campaign.SetMetrics(s.scheduler)
 	if err := s.campaign.WarmupSenderDailyCaps(context.Background()); err != nil {
@@ -506,15 +474,8 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	}
 	s.settingsHandler.SetApplyConnectivity(mailer.SetAllowPrivateRelay)
 	mailer.SetAllowPrivateRelay(shared.ReadBoolSetting(ctx, st, "connectivity", "allow_private_targets", true))
-	s.settingsHandler.SetApplyMinGW(s.exeGen.Configure)
-	s.exeGen.Configure(settings.ReadMinGW(ctx, st))
 	if st != nil {
 		s.authHandler.SetRetentionPolicy(settings.ReadRetentionPolicy(ctx, st))
-		if postprocess.FireAndForgetTemplate != nil {
-			if err := st.EnsureDefaultTemplate(ctx, postprocess.FireAndForgetTemplate().Source); err != nil {
-				logutil.Warnf("seed default code template: %v", err)
-			}
-		}
 	}
 }
 
@@ -539,7 +500,7 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
-		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" || p == ap+"/api/settings/update/stage" || p == ap+"/api/exetools/generate-exe" || p == ap+"/api/campaigns/bundle/import" ||
+		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" || p == ap+"/api/settings/update/stage" || p == ap+"/api/builder/build" || p == ap+"/api/campaigns/bundle/import" ||
 			(strings.HasPrefix(p, prefix) && strings.HasSuffix(p, "/restore")))
 	}
 }
@@ -547,8 +508,7 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
 	sitePrefix := ap + "/api/site-services/"
-	beaconExportPrefix := ap + "/api/beacon/export-"
-	beaconVictimsExportPrefix := ap + "/api/beacon-victims/export-"
+	beaconExportPrefix := ap + "/api/beacon/export"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
 		if r.Method == http.MethodPost {
@@ -556,7 +516,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			case ap + "/api/settings/db/backup", ap + "/api/settings/db/vacuum",
 				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload",
 				ap + "/api/settings/update/stage", ap + "/api/settings/update/apply", ap + "/api/settings/update/check",
-				ap + "/api/exetools/generate-exe", ap + "/api/exetools/generate-code":
+				ap + "/api/builder/build", ap + "/api/builder/generate-source":
 				return true
 			}
 			if strings.HasPrefix(p, ap+"/api/smtp-pools/") && strings.HasSuffix(p, "/test") {
@@ -564,7 +524,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			}
 		}
 		if r.Method == http.MethodGet {
-			if strings.HasSuffix(p, "/export") || strings.HasPrefix(p, beaconExportPrefix) || strings.HasPrefix(p, beaconVictimsExportPrefix) {
+			if strings.HasSuffix(p, "/export") || strings.HasPrefix(p, beaconExportPrefix) {
 				return true
 			}
 			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" && strings.HasSuffix(p, "/timeline") {
@@ -618,12 +578,11 @@ func (s *Server) InitBeaconKeys() {
 	if wired {
 		return
 	}
-	priv, err := crypto.EnsureBeaconKeyPair(s.dataDir)
+	kr, err := crypto.EnsureBeaconKeyring(s.dataDir)
 	if err != nil {
-		logutil.Warnf("beacon: key pair unavailable: %v (callback encryption disabled)", err)
+		logutil.Warnf("beacon: keyring unavailable: %v (callback encryption disabled)", err)
 		return
 	}
-	nHex, eHex := crypto.BeaconPublicKeyHex(&priv.PublicKey)
 	s.mu.Lock()
 	if s.beaconKeyWired {
 		s.mu.Unlock()
@@ -631,14 +590,14 @@ func (s *Server) InitBeaconKeys() {
 	}
 	s.beaconKeyWired = true
 	s.mu.Unlock()
-	if s.exeBuildSvc != nil {
-		s.exeBuildSvc.SetBeaconPublicKey(nHex, eHex)
+	if s.artifactBuild != nil {
+		s.artifactBuild.SetKeyring(kr)
 	}
-	if s.exeGen != nil {
-		s.exeGen.SetBeaconPublicKey(nHex, eHex)
+	if s.builderHandler != nil {
+		s.builderHandler.SetKeyring(kr)
 	}
 	if s.beaconService != nil {
-		s.beaconService.SetDecryptionKey(priv)
+		s.beaconService.SetKeyring(kr)
 		if cert, err := crypto.EnsureBeaconTLSCert(s.dataDir); err != nil {
 			logutil.Warnf("beacon: TLS certificate unavailable: %v (listeners will use an ephemeral one)", err)
 		} else {
@@ -646,7 +605,8 @@ func (s *Server) InitBeaconKeys() {
 			logutil.Infof("beacon: HTTPS listener certificate ready (%s)", filepath.Join(s.dataDir, "beacon_tls.pem"))
 		}
 	}
-	logutil.Infof("beacon: callback encryption ready (key pair at %s)", filepath.Join(s.dataDir, "beacon_rsa.pem"))
+	active, _ := kr.ActiveKey()
+	logutil.Infof("beacon: callback v2 keyring ready (active key_id=%s dir=%s)", active, filepath.Join(s.dataDir, "beacon_keys"))
 }
 
 func (s *Server) RestoreBeaconListeners(ctx context.Context) error {

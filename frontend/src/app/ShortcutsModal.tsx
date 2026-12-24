@@ -4,13 +4,14 @@ import { useT, type TranslationKey } from '@/i18n';
 const CHORD_ROWS: ReadonlyArray<readonly [string, TranslationKey]> = [
   ['D', 'nav.dashboard'], ['C', 'nav.campaigns'], ['K', 'nav.kits'], ['T', 'nav.audience'],
   ['M', 'nav.templates'], ['F', 'nav.scenarios'], ['S', 'nav.sites'], ['E', 'nav.smtp'],
-  ['B', 'nav.beacon'], ['X', 'nav.exetools'], ['A', 'nav.audit'], [',', 'nav.settings'],
+  ['B', 'nav.beacon'], ['X', 'nav.builder'], ['A', 'nav.audit'], [',', 'nav.settings'],
 ];
 
 export function ShortcutsModal({ open, onOpenChange, isMac }: { open: boolean; onOpenChange: (open: boolean) => void; isMac: boolean }) {
   const { t } = useT();
   const rows: Array<{ keys: string[]; label: string }> = [
     { keys: [isMac ? '⌘' : 'Ctrl', 'K'], label: t('nav.quickSearch') },
+    { keys: [isMac ? '⌘' : 'Ctrl', 'S'], label: t('common.save') },
     { keys: ['?'], label: t('nav.shortcutsTitle') },
     { keys: ['N'], label: t('campaign.new') },
     ...CHORD_ROWS.map(([k, key]) => ({ keys: ['G', k], label: t(key) })),

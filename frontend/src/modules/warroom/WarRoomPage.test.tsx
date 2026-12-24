@@ -12,6 +12,7 @@ import { getCampaignWarRoom, listCampaigns } from '@/api/campaigns';
 const MOCK_CAMPAIGNS: Campaign[] = [{
   id: 'camp-live', name: '2026 Q4 全员钓鱼意识演练', org_name: 'ACME 科技', org_unit_id: '', notes: '', status: 'running',
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1', track_pixel: 1, redact_passwords: 0,
+  build_recipe_id: '',
   send_interval_seconds: 0, send_batch_size: 0, send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0,
   batch_schedule: '', scheduled_at: null, schedule_version: 1, archived_at: null,
   archive_size: 0, target_count: 100, created_at: 1_760_000_000_000, updated_at: 1_760_000_000_000,
@@ -43,6 +44,8 @@ const renderWarRoom = () => renderWithProviders(
   <Routes>
     <Route path="/war-room" element={<WarRoomPage />} />
     <Route path="/campaigns/:id/war-room" element={<WarRoomPage />} />
+    <Route path="/campaigns/:id" element={<div data-testid="campaign-detail-route" />} />
+    <Route path="/campaigns" element={<div data-testid="campaigns-list-route" />} />
   </Routes>,
   { initialEntries: ['/war-room'] },
 );
@@ -120,5 +123,51 @@ describe('WarRoomPage', () => {
     expect(await screen.findByText('实时捕获')).toBeInTheDocument();
     expect(screen.getByText('王*')).toBeInTheDocument();
     expect(screen.queryByText('王五')).not.toBeInTheDocument();
+  });
+
+  it('sets document.title, preserves live UI on transient refresh error, protects last visible series, freezes feed, and exits on Escape', async () => {
+    const user = userEvent.setup();
+    renderWarRoom();
+
+    expect(await screen.findByText('综合暴露风险指数')).toBeInTheDocument();
+    expect(document.title).toBe('演练实时战况大屏 · PHISHGUARD');
+
+    // Protect last visible series toggle
+    const openToggle = screen.getByRole('button', { name: '实时态势脉冲: 打开' });
+    const clickToggle = screen.getByRole('button', { name: '实时态势脉冲: 点击' });
+    const submitToggle = screen.getByRole('button', { name: '实时态势脉冲: 提交' });
+    await user.click(openToggle);
+    await user.click(clickToggle);
+    expect(openToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(clickToggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(submitToggle);
+    expect(submitToggle).toHaveAttribute('aria-pressed', 'true');
+
+    // Freeze live feed, buffer a new event, then flush via pill
+    await user.click(screen.getByRole('button', { name: '锁定滚动' }));
+    expect(screen.getByText('滚动已锁定')).toBeInTheDocument();
+    vi.mocked(getCampaignWarRoom).mockResolvedValueOnce({
+      ...MOCK_WAR_ROOM,
+      live_feed: [
+        { id: 'ev-buf-1', event_type: 'link_clicked', target_masked: '赵*', target_label: '赵六', department: '市场部', ip_masked: '1.2.*.*', ip: '1.2.3.4', location: '北京', os: 'Windows', browser: 'Edge', scanner_suspected: false, created_at: Date.now() },
+        ...MOCK_WAR_ROOM.live_feed,
+      ],
+    });
+    await user.keyboard('r');
+    const newCountBtn = await screen.findByRole('button', { name: '1 条新动态' });
+    expect(screen.queryByText('赵*')).not.toBeInTheDocument();
+    await user.click(newCountBtn);
+    expect(await screen.findByText('赵*')).toBeInTheDocument();
+
+    // Transient refresh error keeps live UI and shows slim warning strip
+    vi.mocked(getCampaignWarRoom).mockRejectedValueOnce(new Error('transient timeout'));
+    await user.keyboard('r');
+    expect(await screen.findByText('后台刷新失败，当前保留上次快照')).toBeInTheDocument();
+    expect(screen.getByText('综合暴露风险指数')).toBeInTheDocument();
+
+    // Escape exits back to campaign detail page
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    await user.keyboard('{Escape}');
+    expect(await screen.findByTestId('campaign-detail-route')).toBeInTheDocument();
   });
 });

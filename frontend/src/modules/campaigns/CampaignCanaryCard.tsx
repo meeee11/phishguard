@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import {
   ArrowRight, CheckCircle2, ChevronDown, FlaskConical, Globe, MailCheck,
-  MousePointerClick, RefreshCw, Rocket, Send, ShieldCheck, Trash2, XCircle,
+  MousePointerClick, RefreshCw, Rocket, RotateCcw, Send, ShieldCheck, Trash2, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -16,7 +16,7 @@ import type { Campaign, MillisTime } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle,
-  Checkbox, Field, LoadErrorAlert, Skeleton, Textarea, useConfirm,
+  Checkbox, CopyButton, Field, LoadErrorAlert, Skeleton, Textarea, useConfirm,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -130,10 +130,14 @@ export function CampaignCanaryCard({
   });
 
   const data = canaryQuery.data;
-  const targets = data?.targets ?? [];
+  const targets = useMemo(() => data?.targets ?? [], [data?.targets]);
   const events = data?.events ?? [];
   const hasRecords = targets.length > 0;
   const expanded = userExpanded ?? (isDraftOrScheduled || hasRecords);
+  const lastTargetLines = useMemo(
+    () => targets.map(tgt => (tgt.display_name ? `${tgt.display_name} <${tgt.email}>` : tgt.email)).join('\n'),
+    [targets],
+  );
 
   const parsed = useMemo(() => parseCanaryRecipients(rawInput), [rawInput]);
   const hasSender = Boolean(campaign.smtp_account_id || campaign.smtp_pool_id);
@@ -358,6 +362,16 @@ export function CampaignCanaryCard({
                           ? t('campaign.canary.sendBtnCount', { count: parsed.recipients.length })
                           : t('campaign.canary.sendBtn')}
                       </Button>
+                      {hasRecords && !rawInput.trim() && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setRawInput(lastTargetLines)}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {t('campaign.canary.fillLastBtn', { count: targets.length })}
+                        </Button>
+                      )}
                     </div>
                     <p className="text-[11px] leading-relaxed text-ink-muted">{t('campaign.canary.footnote')}</p>
                   </div>
@@ -390,7 +404,8 @@ export function CampaignCanaryCard({
                       <div className="flex min-w-0 items-center gap-1.5 text-ink-secondary">
                         <Globe className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
                         <span className="shrink-0">{t('campaign.canary.endpointLabel')}:</span>
-                        <span className="truncate font-mono text-ink">{data.tracking_base_url}</span>
+                        <span className="truncate font-mono text-ink" title={data.tracking_base_url}>{data.tracking_base_url}</span>
+                        <CopyButton text={data.tracking_base_url} tooltip={t('common.copyUrl')} size="iconSm" className="h-6 w-6 shrink-0" />
                       </div>
                       {(data.summary.sent > 0 && !data.full_chain_verified && !isTerminal) && (
                         <span className="inline-flex shrink-0 items-center gap-1.5 text-brand-ink">

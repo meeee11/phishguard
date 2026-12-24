@@ -48,18 +48,18 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 	}
 
 	var (
-		funnel                        store.CampaignFunnel
-		directClicks                  int
-		units                         []store.OrgUnitStat
-		linkStats                     []store.PageLinkStat
-		labels                        map[string]map[string]int
-		extents                       map[string]store.EventExtent
-		daily                         []store.StageDayCount
-		drops                         map[string]int
-		subEvents                     []store.CampaignEvent
-		prev                          *campaignreport.Comparison
-		funnelErr, directErr, subErr  error
-		wg                            sync.WaitGroup
+		funnel                       store.CampaignFunnel
+		directClicks                 int
+		units                        []store.OrgUnitStat
+		linkStats                    []store.PageLinkStat
+		labels                       map[string]map[string]int
+		extents                      map[string]store.EventExtent
+		daily                        []store.StageDayCount
+		drops                        map[string]int
+		subEvents                    []store.CampaignEvent
+		prev                         *campaignreport.Comparison
+		funnelErr, directErr, subErr error
+		wg                           sync.WaitGroup
 	)
 	sem := make(chan struct{}, 4)
 	spawn := func(fn func()) {

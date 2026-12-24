@@ -1,16 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Background, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesState, type Connection } from '@xyflow/react';
+import { Background, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesState, type Connection, type ReactFlowInstance } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './scenario-flow.css';
 import { CheckCircle2, Download, Eye, Layers, LayoutGrid, MoreHorizontal, Play, Plus, Rocket, Settings2, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
-import { exportScenario, getScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult, type ScenarioWithPages } from '@/api/content';
+import { deleteScenarioPage, deleteScenarioTransition, exportScenario, getScenario, publishScenario, updateScenarioLayout, validateScenario, type ScenarioValidationResult, type ScenarioWithPages } from '@/api/content';
 import type { ScenarioPage, ScenarioTransition } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { ActionMenu, Alert, Badge, Button, EmptyState, PageContainer, PageHeader, QueryBoundary } from '@/design-system';
+import { ActionMenu, Alert, Badge, Button, EmptyState, PageContainer, PageHeader, QueryBoundary, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { downloadJsonFile } from '@/lib/jsonFile';
@@ -42,6 +42,8 @@ export function ScenarioEditorPage() {
   const { resolvedTheme } = useAppearance();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { confirm } = useConfirm();
+  const rfInstanceRef = useRef<ReactFlowInstance<ScenarioFlowNode, ScenarioFlowEdgeType> | null>(null);
 
   const scenarioQuery = useQuery({ queryKey: queryKeys.scenarios.detail(id), queryFn: () => getScenario(id), enabled: Boolean(id), gcTime: 60_000 });
   const scenario = scenarioQuery.data?.scenario;
@@ -117,8 +119,16 @@ export function ScenarioEditorPage() {
     return { pagesById: byId, pagesByPath: byPath };
   }, [pages]);
 
-  const openNewTransition = useCallback((fromPageId: string, defaultTargetPath = '') => {
+  const openNewTransition = useCallback((fromPageId: string, defaultTargetPath = '', opts?: { selfLoop?: boolean }) => {
     if (lockedByRunningSite) { toast.warning(t('scenarios.editor.boundRunningTitle')); return; }
+    if (opts?.selfLoop) {
+      setTransitionDraft({
+        ...newTransitionDraft(fromPageId, '', ''),
+        action_type: 'feedback',
+        feedback_mode: 'inline',
+      });
+      return;
+    }
     const targetPath = defaultTargetPath || pages.find(p => p.id !== fromPageId)?.path || '';
     setTransitionDraft(newTransitionDraft(fromPageId, targetPath, (targetPath ? pagesByPath.get(targetPath)?.id : '') ?? ''));
   }, [pages, pagesByPath, lockedByRunningSite, t]);
@@ -164,15 +174,89 @@ export function ScenarioEditorPage() {
     const nextPositions: PositionMap = {};
     for (const n of flowNodes) nextPositions[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
     const sig = `${id}:${pages.map(p => p.id).sort().join(',')}`;
-    if (forceAutoLayout) { persistLayout(nextPositions); commitLayoutNow(nextPositions); lastLayoutSigRef.current = sig; }
-    else if (lastLayoutSigRef.current !== sig) { lastLayoutSigRef.current = sig; resetLayoutHistory(nextPositions); }
+    if (forceAutoLayout) {
+      persistLayout(nextPositions);
+      commitLayoutNow(nextPositions);
+      lastLayoutSigRef.current = sig;
+      window.requestAnimationFrame(() => {
+        void rfInstanceRef.current?.fitView({ padding: 0.25, duration: 250 });
+      });
+    } else if (lastLayoutSigRef.current !== sig) {
+      lastLayoutSigRef.current = sig;
+      resetLayoutHistory(nextPositions);
+    }
   }, [scenarioId, entryPageId, pages, id, handleEditCode, handleAddTransitionNode, handleEditEdgeTransition, t, setNodes, setEdges, persistLayout, commitLayoutNow, resetLayoutHistory]);
 
   useEffect(() => { rebuildGraph(false); }, [rebuildGraph]);
 
   const handleConnect = useCallback((conn: Connection) => {
-    if (conn.source && conn.target) openNewTransition(conn.source, pages.find(p => p.id === conn.target)?.path ?? '');
+    if (!conn.source || !conn.target) return;
+    if (conn.source === conn.target) {
+      openNewTransition(conn.source, '', { selfLoop: true });
+      return;
+    }
+    openNewTransition(conn.source, pages.find(p => p.id === conn.target)?.path ?? '');
   }, [pages, openNewTransition]);
+
+  const handleBeforeDelete = useCallback(async ({
+    nodes: delNodes,
+    edges: delEdges,
+  }: { nodes: ScenarioFlowNode[]; edges: ScenarioFlowEdgeType[] }): Promise<boolean> => {
+    if (lockedByRunningSite) return false;
+    const nodeIds = new Set(delNodes.map(n => n.id));
+    const uniqueTransitions = new Map<string, ScenarioTransition>();
+    for (const edge of delEdges) {
+      if (delNodes.length > 0 && !edge.selected) continue;
+      const tr = edge.data?.transition;
+      if (!tr || nodeIds.has(tr.from_page_id)) continue;
+      uniqueTransitions.set(tr.id, tr);
+    }
+    const transitions = Array.from(uniqueTransitions.values());
+    if (delNodes.length === 0 && transitions.length === 0) return false;
+
+    let title: string;
+    let description: string;
+    if (delNodes.length === 1 && transitions.length === 0) {
+      const p = delNodes[0]!.data.page;
+      title = t('scenarios.editor.deletePageTitle');
+      description = t('scenarios.editor.deletePageConfirm', { title: p.title, path: p.path });
+    } else if (delNodes.length === 0 && transitions.length === 1) {
+      title = t('scenarios.editor.deleteRule');
+      description = t('scenarios.editor.deleteRuleConfirm');
+    } else if (delNodes.length === 0) {
+      title = t('scenarios.editor.deleteRule');
+      description = t('scenarios.editor.deleteRulesConfirm', { count: transitions.length });
+    } else {
+      title = t('common.confirmDeleteTitle');
+      description = t('scenarios.editor.deleteSelectionConfirm', { pages: delNodes.length, transitions: transitions.length });
+    }
+
+    const ok = await confirm({ title, description, confirmLabel: t('common.delete'), danger: true });
+    if (!ok) return false;
+
+    let deletedAny = false;
+    try {
+      for (const tr of transitions) {
+        await deleteScenarioTransition(id, tr.from_page_id, tr.id);
+        deletedAny = true;
+      }
+      for (const node of delNodes) {
+        await deleteScenarioPage(id, node.id);
+        deletedAny = true;
+      }
+      toast.success(
+        delNodes.length === 0 && transitions.length > 0
+          ? t('scenarios.editor.transDeletedToast')
+          : t('common.deleted'),
+      );
+      void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all });
+      return true;
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+      if (deletedAny) void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all });
+      return false;
+    }
+  }, [lockedByRunningSite, id, confirm, t, qc]);
 
   const validateMutation = useMutation({
     mutationFn: () => validateScenario(id),
@@ -291,7 +375,11 @@ export function ScenarioEditorPage() {
               ) : (
                 <ReactFlow
                   colorMode={resolvedTheme} nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
-                  nodesConnectable={!lockedByRunningSite} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={handleConnect}
+                  onInit={inst => { rfInstanceRef.current = inst; }}
+                  nodesConnectable={!lockedByRunningSite}
+                  deleteKeyCode={lockedByRunningSite ? null : ['Backspace', 'Delete']}
+                  onBeforeDelete={handleBeforeDelete}
+                  onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={handleConnect}
                   onNodeDragStop={(_e, node) => { const next = capturePositions(); next[node.id] = { x: Math.round(node.position.x), y: Math.round(node.position.y) }; persistLayout(next); commitLayoutNow(next); }}
                   onEdgeClick={(_e, edge) => {
                     if (lockedByRunningSite) { toast.warning(t('scenarios.editor.boundRunningTitle')); return; }

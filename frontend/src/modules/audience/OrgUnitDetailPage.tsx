@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import { ChevronRight, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import {
   assignOrgUnitMembership, batchEndOrgUnitMemberships, endOrgUnitMembership,
   getOrgUnit, listOrgUnitMemberships, listOrgUnits, listPeople, promoteOrgUnitMembership,
@@ -200,10 +200,33 @@ export function OrgUnitDetailPage() {
   return (
     <PageContainer>
       <QueryBoundary isLoading={unitQuery.isLoading} error={unitQuery.error} data={unitQuery.data} onRetry={() => void unitQuery.refetch()}>
-        {unit => (
+        {unit => {
+          const pathIds = (unit.path ?? '').split('/').filter(Boolean);
+          const pathNames = (unit.name_path ?? '').split(' / ').filter(Boolean);
+          const hasBreadcrumbs = pathIds.length > 1 && pathIds.length === pathNames.length;
+          const headerDescription = hasBreadcrumbs ? (
+            <span className="inline-flex flex-wrap items-center gap-1">
+              {pathIds.map((segId, idx) => (
+                <Fragment key={segId}>
+                  {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-ink-placeholder" aria-hidden />}
+                  {idx < pathIds.length - 1 ? (
+                    <Link to={`/org/${segId}`} className="transition-colors hover:text-brand-ink hover:underline">
+                      {pathNames[idx]}
+                    </Link>
+                  ) : (
+                    <span className="font-medium text-ink">{pathNames[idx]}</span>
+                  )}
+                </Fragment>
+              ))}
+            </span>
+          ) : (
+            unit.name_path || unit.notes || t('orgUnit.subtitle')
+          );
+
+          return (
           <>
             <PageHeader
-              backTo="/targets?tab=org" backLabel={t('audience.tab.org')} title={unit.name} description={unit.name_path || unit.notes || t('orgUnit.subtitle')}
+              backTo="/targets?tab=org" backLabel={t('audience.tab.org')} title={unit.name} description={headerDescription}
               badge={
                 <Badge tone={unit.kind === 'company' ? 'brand' : 'neutral'}>
                   {t('orgUnit.memberBadge', { kind: unit.kind === 'company' ? t('audience.org.company') : t('audience.org.department'), count: unit.member_count })}
@@ -304,7 +327,8 @@ export function OrgUnitDetailPage() {
             <OrgUnitFormModal open={editOpen} onOpenChange={setEditOpen} editingUnit={unit} initialParentId={unit.parent_id} orderedUnits={allUnitsQuery.data?.units ?? []} />
             <OrgPurgeDeleteModal target={orgDelete.purgeTarget} onClose={orgDelete.closePurge} checked={orgDelete.purgeChecked} onCheckedChange={orgDelete.setPurgeChecked} purging={orgDelete.purging} onConfirm={() => void orgDelete.confirmPurge()} />
           </>
-        )}
+          );
+        }}
       </QueryBoundary>
     </PageContainer>
   );

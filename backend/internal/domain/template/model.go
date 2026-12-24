@@ -20,7 +20,6 @@ type EmailTemplate struct {
 	Notes          string          `json:"notes"`
 	Status         string          `json:"status"`
 	AttachmentIDs  []string        `json:"attachment_ids"`
-	CodeTemplateID string          `json:"code_template_id"`
 	LinkLabels     string          `json:"link_labels"`
 	CreatedAt      doctime.Instant `json:"created_at"`
 	UpdatedAt      doctime.Instant `json:"updated_at"`
@@ -31,6 +30,7 @@ var (
 	StaticVars = []string{
 		"Email", "DisplayName", "OrgName", "CampaignName", "OpenToken",
 		"ClickToken", "ClickURL", "TrackingPixel", "TrackingBaseURL", "QRCode", "QRCodeURL",
+		"AttachmentName", "AttachmentPassword",
 	}
 	LabeledVarPrefixes = []string{"ClickToken_", "ClickURL_", "QRCode_", "QRCodeURL_"}
 	placeholderToken   = regexp.MustCompile(`\{\{\s*\.?\s*([A-Za-z0-9_.\-\x{4e00}-\x{9fff}:]+)\s*\}\}`)

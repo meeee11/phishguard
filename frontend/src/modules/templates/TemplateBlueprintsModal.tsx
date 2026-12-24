@@ -14,7 +14,7 @@ export interface EmailBlueprint { id: string; subject: string; htmlBody: string;
 
 export function TemplateBlueprintsModal({
   open, onOpenChange, onApply,
-}: { open: boolean; onOpenChange: (open: boolean) => void; onApply: (bp: EmailBlueprint, title: string) => void }) {
+}: { open: boolean; onOpenChange: (open: boolean) => void; onApply: (bp: EmailBlueprint, title: string) => boolean | Promise<boolean> | void }) {
   const { t, locale } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -32,9 +32,10 @@ export function TemplateBlueprintsModal({
   });
 
   const items = kitsQuery.data?.items ?? [];
-  const handleApply = (item: DrillKit) => {
+  const handleApply = async (item: DrillKit) => {
     if (!item.email) return;
-    onApply({ id: item.id, subject: item.email.subject, htmlBody: item.email.html_body, textBody: item.email.text_body }, item.name);
+    const applied = await onApply({ id: item.id, subject: item.email.subject, htmlBody: item.email.html_body, textBody: item.email.text_body }, item.name);
+    if (applied === false) return;
     if (alsoScenario && item.has_scenario) instantiateScenarioMutation.mutate(item);
     onOpenChange(false);
   };
@@ -97,7 +98,7 @@ export function TemplateBlueprintsModal({
                   </div>
                 )}
               </div>
-              <Button size="xs" variant="secondary" onClick={() => handleApply(item)}>
+              <Button size="xs" variant="secondary" onClick={() => void handleApply(item)}>
                 <Sparkles className="h-3 w-3" />{t('kits.picker.applyToEditor')}
               </Button>
             </div>

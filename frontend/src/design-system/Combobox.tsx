@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { Command } from 'cmdk';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
@@ -33,6 +33,7 @@ export function Combobox({
   const resolvedEmptyLabel = emptyLabel ?? t('common.all');
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const handleSearchChange = (next: string) => {
     setSearch(next);
     onSearchChange?.(next);
@@ -99,11 +100,24 @@ export function Combobox({
             <div className="flex items-center gap-2 border-b border-border px-2.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
               <Command.Input
+                ref={searchInputRef}
                 value={search}
                 onValueChange={handleSearchChange}
                 placeholder={searchPlaceholder ?? t('common.searchOptions')}
                 className="h-9 w-full bg-transparent text-xs text-ink placeholder:text-ink-placeholder focus:outline-none"
               />
+              {search && (
+                <button
+                  type="button"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => { handleSearchChange(''); searchInputRef.current?.focus(); }}
+                  title={t('a11y.clearSearch')}
+                  aria-label={t('a11y.clearSearch')}
+                  className="hit-target shrink-0 rounded p-0.5 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-brand"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
             <Command.List onWheel={e => e.stopPropagation()} onTouchMove={e => e.stopPropagation()} className="max-h-60 overflow-y-auto overscroll-contain p-1">
               <Command.Empty className="py-6 text-center text-xs text-ink-muted">{emptyText ?? t('common.noMatches')}</Command.Empty>

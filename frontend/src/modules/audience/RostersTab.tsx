@@ -149,9 +149,7 @@ export function RosterFormModal({
     ? name !== editingRoster.name || orgId !== (editingRoster.org_unit_id ?? '') || notes !== (editingRoster.notes ?? '')
     : Boolean(name.trim() || orgId || notes.trim());
 
-  useSaveShortcut(open, () => {
-    if (name.trim() && !saveRosterMutation.isPending) saveRosterMutation.mutate();
-  });
+  useSaveShortcut(Boolean(open && name.trim() && !saveRosterMutation.isPending), () => saveRosterMutation.mutate(), { active: open });
 
   return (
     <Modal

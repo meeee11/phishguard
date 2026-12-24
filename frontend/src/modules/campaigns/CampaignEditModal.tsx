@@ -20,10 +20,10 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
   const qc = useQueryClient();
   const hydratedIdRef = useRef<string | null>(null);
   const fieldErrs = useFieldErrors<
-    'name' | 'notes' | 'email_template_id' | 'site_service_id' | 'smtp_account_id' | 'smtp_pool_id' | 'org_unit_id' | 'custom_headers'
+    'name' | 'notes' | 'email_template_id' | 'build_recipe_id' | 'site_service_id' | 'smtp_account_id' | 'smtp_pool_id' | 'org_unit_id' | 'custom_headers'
   >();
 
-  const [form, setForm] = useState({ name: '', notes: '', templateId: '', siteId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', orgUnitId: '', redactPasswords: false });
+  const [form, setForm] = useState({ name: '', notes: '', templateId: '', recipeId: '', siteId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', orgUnitId: '', redactPasswords: false });
   const [headerRows, setHeaderRows] = useState<CustomHeaderRow[]>([]);
   const patch = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm(prev => ({ ...prev, [k]: v }));
 
@@ -33,7 +33,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
     hydratedIdRef.current = campaign.id;
     fieldErrs.clearAll();
     setForm({
-      name: campaign.name, notes: campaign.notes ?? '', templateId: campaign.email_template_id ?? '', siteId: campaign.site_service_id ?? '',
+      name: campaign.name, notes: campaign.notes ?? '', templateId: campaign.email_template_id ?? '', recipeId: campaign.build_recipe_id ?? '', siteId: campaign.site_service_id ?? '',
       senderKind: campaign.smtp_pool_id ? 'pool' : 'account', smtpAccountId: campaign.smtp_account_id ?? '', smtpPoolId: campaign.smtp_pool_id ?? '', orgUnitId: campaign.org_unit_id ?? '',
       redactPasswords: campaign.redact_passwords === 1,
     });
@@ -47,7 +47,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
     mutationFn: () =>
       updateCampaign(campaign!.id, {
         expected_revision: campaign!.updated_at ?? undefined,
-        name: form.name.trim(), notes: form.notes.trim(), email_template_id: form.templateId, site_service_id: form.siteId,
+        name: form.name.trim(), notes: form.notes.trim(), email_template_id: form.templateId, build_recipe_id: form.recipeId, site_service_id: form.siteId,
         smtp_account_id: form.senderKind === 'account' ? form.smtpAccountId : '',
         smtp_pool_id: form.senderKind === 'pool' ? form.smtpPoolId : '',
         org_unit_id: form.orgUnitId, redact_passwords: form.redactPasswords ? 1 : 0, custom_headers: rowsToHeadersMap(headerRows),
@@ -66,6 +66,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
   const isDirty = Boolean(
     campaign && (
       form.name !== campaign.name || form.notes !== (campaign.notes ?? '') || form.templateId !== (campaign.email_template_id ?? '') ||
+      form.recipeId !== (campaign.build_recipe_id ?? '') ||
       form.siteId !== (campaign.site_service_id ?? '') ||
       (form.senderKind === 'account' ? form.smtpAccountId : '') !== (campaign.smtp_account_id ?? '') ||
       (form.senderKind === 'pool' ? form.smtpPoolId : '') !== (campaign.smtp_pool_id ?? '') ||
@@ -74,7 +75,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
       JSON.stringify(rowsToHeadersMap(headerRows)) !== JSON.stringify(campaign.custom_headers ?? {})
     ),
   );
-  useSaveShortcut(Boolean(open && isDirty && form.name.trim() && campaign && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(open && isDirty && form.name.trim() && campaign && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
 
   return (
     <Modal
@@ -103,6 +104,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <ResourceComboField label={t('campaign.wizard.emailTemplate')} error={fieldErrs.errors.email_template_id} value={form.templateId} onChange={v => { patch('templateId', v); fieldErrs.clearField('email_template_id'); }} emptyLabel={t('common.none')} searchPlaceholder={t('campaign.wizard.searchTemplate')} options={res.templateOptions} />
+          <ResourceComboField label="载荷构建配方" error={fieldErrs.errors.build_recipe_id} value={form.recipeId} onChange={v => { patch('recipeId', v); fieldErrs.clearField('build_recipe_id'); }} emptyLabel="不附带可执行载荷" searchPlaceholder="搜索构建配方" options={res.recipeOptions} />
           <ResourceComboField label={t('campaign.wizard.landingSite')} error={fieldErrs.errors.site_service_id} value={form.siteId} onChange={v => { patch('siteId', v); fieldErrs.clearField('site_service_id'); }} emptyLabel={t('common.none')} searchPlaceholder={t('campaign.wizard.searchSite')} options={res.siteOptions} />
         </div>
         <SenderPickerBox

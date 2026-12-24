@@ -13,14 +13,15 @@ import (
 
 type EmailTemplate = domaintemplate.EmailTemplate
 
-const emailTemplateCols = `id, name, type, subject, html_body, text_body, notes, status, code_template_id, link_labels, created_at, updated_at`
+const emailTemplateCols = `id, name, type, subject, html_body, text_body, notes, status, link_labels, created_at, updated_at`
 
 func scanEmailTemplate(r rowScanner) (EmailTemplate, error) {
 	var t EmailTemplate
-	err := r.Scan(&t.ID, &t.Name, &t.Type, &t.Subject, &t.HTMLBody, &t.TextBody, &t.Notes, &t.Status, &t.CodeTemplateID, &t.LinkLabels, &t.CreatedAt, &t.UpdatedAt)
+	err := r.Scan(&t.ID, &t.Name, &t.Type, &t.Subject, &t.HTMLBody, &t.TextBody, &t.Notes, &t.Status, &t.LinkLabels, &t.CreatedAt, &t.UpdatedAt)
 	t.AttachmentIDs = []string{}
 	return t, err
 }
+
 // SearchEmailTemplates performs a lightweight metadata search without fetching
 // HTML/Text bodies, attachment mappings, usage counts, or COUNT(*).
 func (s *Store) SearchEmailTemplates(ctx context.Context, search string, limit int) ([]EmailTemplate, error) {
@@ -102,8 +103,8 @@ func (s *Store) CreateEmailTemplate(ctx context.Context, t EmailTemplate) (Email
 	t.ID, t.CreatedAt, t.UpdatedAt, t.Status = id, now, now, defaultStr(t.Status, string(domaincampaign.StatusDraft))
 	err = RunInTx(ctx, s.db, func(txCtx context.Context) error {
 		if err := execOp(txCtx, s.executor(txCtx), "create email template",
-			`INSERT INTO email_templates (`+emailTemplateCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.Name, t.Type, t.Subject, t.HTMLBody, t.TextBody, t.Notes, t.Status, t.CodeTemplateID, t.LinkLabels, t.CreatedAt, t.UpdatedAt); err != nil {
+			`INSERT INTO email_templates (`+emailTemplateCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.Name, t.Type, t.Subject, t.HTMLBody, t.TextBody, t.Notes, t.Status, t.LinkLabels, t.CreatedAt, t.UpdatedAt); err != nil {
 			return err
 		}
 		if len(t.AttachmentIDs) > 0 {
@@ -121,8 +122,8 @@ func (s *Store) UpdateEmailTemplate(ctx context.Context, t EmailTemplate) (Email
 	t.Status = defaultStr(t.Status, string(domaincampaign.StatusDraft))
 	err := RunInTx(ctx, s.db, func(txCtx context.Context) error {
 		if err := execMustAffect(txCtx, s.executor(txCtx),
-			`UPDATE email_templates SET name=?, type=?, subject=?, html_body=?, text_body=?, notes=?, status=?, code_template_id=?, link_labels=?, updated_at=? WHERE id=?`,
-			t.Name, t.Type, t.Subject, t.HTMLBody, t.TextBody, t.Notes, t.Status, t.CodeTemplateID, t.LinkLabels, t.UpdatedAt, t.ID); err != nil {
+			`UPDATE email_templates SET name=?, type=?, subject=?, html_body=?, text_body=?, notes=?, status=?, link_labels=?, updated_at=? WHERE id=?`,
+			t.Name, t.Type, t.Subject, t.HTMLBody, t.TextBody, t.Notes, t.Status, t.LinkLabels, t.UpdatedAt, t.ID); err != nil {
 			return wrapErr("update email template", err)
 		}
 		return wrapErr("update email template attachments", s.setTemplateAttachments(txCtx, t.ID, t.AttachmentIDs))

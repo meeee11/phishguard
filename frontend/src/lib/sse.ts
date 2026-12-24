@@ -34,6 +34,7 @@ type BusMessage =
   | { kind: 'event'; from: string; ev: StreamEvent }
   | { kind: 'status'; from: string; connected: boolean }
   | { kind: 'reconnect'; from: string }
+  | { kind: 'nudge'; from: string }
   | { kind: 'unauthorized'; from: string };
 
 interface LeaseRecord { id: string; ts: number }
@@ -62,6 +63,17 @@ class SSEHub {
   private followerWatchdogTimer = 0;
   private followerTopics = new Map<string, { topics: SSETopicParam[]; ts: number }>();
   private unloadBound = false;
+  private networkBound = false;
+
+  private readonly handleOnline = () => {
+    if (this.subscribers.size > 0 && !this.connected) this.reconnectNow();
+  };
+
+  private readonly handleVisibility = () => {
+    if (document.visibilityState === 'visible' && this.subscribers.size > 0 && !this.connected && this.retryTimer) {
+      this.reconnectNow();
+    }
+  };
 
   private readonly handleUnload = () => {
     if (this.role === 'leader') {
@@ -74,6 +86,11 @@ class SSEHub {
 
   subscribe(sub: Subscriber): () => void {
     this.subscribers.add(sub);
+    if (!this.networkBound) {
+      this.networkBound = true;
+      window.addEventListener('online', this.handleOnline);
+      document.addEventListener('visibilitychange', this.handleVisibility);
+    }
     sub.onStatus(this.connected);
     this.scheduleSync();
     return () => {
@@ -81,6 +98,24 @@ class SSEHub {
       if (this.subscribers.size === 0) this.teardown();
       else this.scheduleSync();
     };
+  }
+
+  reconnectNow(): void {
+    if (typeof EventSource === 'undefined' || this.subscribers.size === 0) return;
+    if (this.role === 'follower') {
+      this.postBus({ kind: 'nudge', from: this.tabId });
+      return;
+    }
+    const desired = this.desiredTopicsKey();
+    if (!desired) return;
+    this.activeTopicsKey = desired;
+    this.authCheckAbort?.abort();
+    this.authCheckAbort = null;
+    this.authCheckInFlight = false;
+    this.closeSource();
+    this.retryDelay = 1000;
+    this.consecutiveClosedErrors = 0;
+    this.openSource(desired);
   }
 
   private scopeSuffix(): string {
@@ -303,6 +338,11 @@ class SSEHub {
           for (const sub of this.subscribers) sub.onReconnect();
         }
         break;
+      case 'nudge':
+        if (this.role === 'leader' && !this.connected) {
+          this.reconnectNow();
+        }
+        break;
       case 'unauthorized':
         if (this.role === 'follower') {
           this.teardown();
@@ -340,6 +380,11 @@ class SSEHub {
   private teardown(): void {
     window.clearTimeout(this.syncTimer);
     this.syncTimer = 0;
+    if (this.networkBound) {
+      this.networkBound = false;
+      window.removeEventListener('online', this.handleOnline);
+      document.removeEventListener('visibilitychange', this.handleVisibility);
+    }
     if (this.role === 'leader') {
       this.clearOwnLease();
       this.postBus({ kind: 'resign', from: this.tabId });
@@ -483,6 +528,10 @@ class SSEHub {
 }
 
 const sseHub = new SSEHub();
+
+export function reconnectSseNow(): void {
+  sseHub.reconnectNow();
+}
 
 function useEventStream({ topics, enabled = true, onReconnect, onEvent }: {
   topics: readonly SSETopicParam[]; enabled?: boolean; onReconnect?: () => void; onEvent: (event: StreamEvent) => void;

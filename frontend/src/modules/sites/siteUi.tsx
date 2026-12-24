@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
-import { Copy, ExternalLink, Eye, EyeOff } from 'lucide-react';
-import { Badge, Button, Input, Segmented } from '@/design-system';
+import { ExternalLink } from 'lucide-react';
+import { Badge, Button, CopyButton, PasswordInput, Segmented } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { safeHttpUrl } from '@/lib/format';
 
@@ -28,18 +27,23 @@ export function ProtocolSegmented({ value, onChange }: { value: 'http2' | 'quic'
   );
 }
 
-export function SecretTokenInput({ value, onChange, disabled, hasError, placeholder, show, onToggleShow, extra }: {
+export function SecretTokenInput({ value, onChange, disabled, hasError, placeholder, extra }: {
   value: string; onChange: (value: string) => void; disabled?: boolean; hasError?: boolean;
-  placeholder: string; show: boolean; onToggleShow: () => void; extra?: ReactNode;
+  placeholder: string; extra?: ReactNode;
 }) {
-  const { t } = useT();
-  const label = t(show ? 'sites.tunnel.hideToken' : 'sites.tunnel.showToken');
   return (
     <div className="flex items-center gap-2">
-      <Input type={show ? 'text' : 'password'} value={value} disabled={disabled} hasError={hasError} autoComplete="off" spellCheck={false} placeholder={placeholder} onChange={e => onChange(e.target.value)} className="h-8 font-mono text-xs" />
-      <Button type="button" size="iconSm" variant="secondary" disabled={disabled} aria-label={label} title={label} onClick={onToggleShow}>
-        {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-      </Button>
+      <PasswordInput
+        value={value}
+        disabled={disabled}
+        hasError={hasError}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        onChange={e => onChange(e.target.value)}
+        wrapperClassName="min-w-0 flex-1"
+        className="h-8 font-mono text-xs"
+      />
       {extra}
     </div>
   );
@@ -58,7 +62,7 @@ export function UrlActions({ url, extra }: { url: string; extra?: ReactNode }) {
   const safeHref = safeHttpUrl(url);
   return (
     <div className="flex items-center gap-1.5">
-      <Button size="xs" variant="secondary" onClick={() => void copyWithToast(url, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3 w-3" />{t('common.copy')}</Button>
+      <CopyButton text={url} label={t('common.copy')} variant="secondary" size="xs" />
       {safeHref && (
         <Button size="xs" variant="soft" asChild>
           <a href={safeHref} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-3 w-3" />{t('sites.detail.openLink')}</a>

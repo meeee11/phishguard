@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Flame, Gauge, KeyRound, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { Flame, Gauge, KeyRound, Send, ShieldCheck, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import type { SMTPAccountResponse } from '@/api/generated';
 import { getSmtpAccount } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, Input, Modal, ModalClose, NumberInput, Segmented, Select, Skeleton, Switch, Textarea } from '@/design-system';
-import { useT } from '@/i18n';
-import { copyWithToast, useCopyFeedback } from '@/lib/clipboard';
+import { Badge, Button, CopyButton, Field, Input, Modal, ModalClose, NumberInput, PasswordInput, Segmented, Select, Skeleton, Switch, Textarea } from '@/design-system';
+import { useT, type TranslationKey } from '@/i18n';
+import { copyWithToast } from '@/lib/clipboard';
+import { cn } from '@/lib/cn';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { CustomHeadersEditor } from './CustomHeadersEditor';
@@ -17,17 +18,44 @@ import { accountFormSig, domainFromEmail, initAccountForm, parsePort, submitAcco
 
 type StringFormKey = { [K in keyof AccountForm]: AccountForm[K] extends string ? K : never }[keyof AccountForm];
 
+interface SmtpProviderPreset {
+  id: string;
+  labelKey: TranslationKey;
+  host: string;
+  port: string;
+  tlsMode: 'tls' | 'starttls';
+  securityTag: string;
+  domains: readonly string[];
+  dailyQuotaKey?: TranslationKey;
+}
+
+const SMTP_PROVIDER_PRESETS: readonly SmtpProviderPreset[] = [
+  { id: 'qq', labelKey: 'smtp.preset.qq', host: 'smtp.qq.com', port: '465', tlsMode: 'tls', securityTag: 'SSL', domains: ['qq.com', 'foxmail.com'], dailyQuotaKey: 'smtp.preset.quotaQq' },
+  { id: '163', labelKey: 'smtp.preset.163', host: 'smtp.163.com', port: '465', tlsMode: 'tls', securityTag: 'SSL', domains: ['163.com', '126.com', 'yeah.net'], dailyQuotaKey: 'smtp.preset.quota163' },
+  { id: 'exmail', labelKey: 'smtp.preset.exmail', host: 'smtp.exmail.qq.com', port: '465', tlsMode: 'tls', securityTag: 'SSL', domains: ['exmail.qq.com'] },
+  { id: 'aliyun', labelKey: 'smtp.preset.aliyun', host: 'smtp.qiye.aliyun.com', port: '465', tlsMode: 'tls', securityTag: 'SSL', domains: ['aliyun.com'] },
+  { id: 'gmail', labelKey: 'smtp.preset.gmail', host: 'smtp.gmail.com', port: '465', tlsMode: 'tls', securityTag: 'SSL', domains: ['gmail.com', 'googlemail.com'] },
+  { id: 'outlook', labelKey: 'smtp.preset.outlook', host: 'smtp.office365.com', port: '587', tlsMode: 'starttls', securityTag: 'STARTTLS', domains: ['outlook.com', 'hotmail.com', 'live.com', 'office365.com'] },
+];
+
+const QUOTA_REFERENCE_PRESETS = SMTP_PROVIDER_PRESETS.filter(
+  (p): p is SmtpProviderPreset & { dailyQuotaKey: TranslationKey } => Boolean(p.dailyQuotaKey),
+);
+
 export function SmtpAccountModal({
-  open, onOpenChange, editingAccount, cloneSource = null,
+  open, onOpenChange, editingAccount, cloneSource = null, onSavedAndTest,
 }: {
-  open: boolean; onOpenChange: (open: boolean) => void; editingAccount: SMTPAccountResponse | null; cloneSource?: SMTPAccountResponse | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  editingAccount: SMTPAccountResponse | null;
+  cloneSource?: SMTPAccountResponse | null;
+  onSavedAndTest?: (saved: SMTPAccountResponse) => void;
 }) {
   const { t } = useT();
   const qc = useQueryClient();
   const acctErrs = useFieldErrors<AcctErrKey>();
   const [form, setForm] = useState<AccountForm>(() => initAccountForm(null, null));
   const [initialSig, setInitialSig] = useState('');
-  const { copiedKey: copiedField, setCopiedKey: setCopiedField, copy } = useCopyFeedback();
 
   const detailQuery = useQuery({
     queryKey: queryKeys.smtp.account(editingAccount?.id),
@@ -38,7 +66,7 @@ export function SmtpAccountModal({
   useEffect(() => {
     if (!open) return;
     const next = initAccountForm(editingAccount, cloneSource);
-    setForm(next); setInitialSig(accountFormSig(next)); setCopiedField(null);
+    setForm(next); setInitialSig(accountFormSig(next));
     acctErrs.clearAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingAccount, cloneSource]);
@@ -46,6 +74,18 @@ export function SmtpAccountModal({
   const patch = (p: Partial<AccountForm>, errKey?: AcctErrKey) => {
     setForm(f => ({ ...f, ...p }));
     if (errKey) acctErrs.clearField(errKey);
+  };
+
+  const applyPreset = (preset: SmtpProviderPreset) => {
+    setForm(f => ({
+      ...f,
+      host: preset.host,
+      portInput: preset.port,
+      tlsMode: preset.tlsMode,
+      ...(!f.username.trim() && f.fromAddr.trim() ? { username: f.fromAddr.trim() } : {}),
+    }));
+    acctErrs.clearField('host');
+    acctErrs.clearField('port');
   };
 
   const handleToggleDkim = (checked: boolean) => {
@@ -60,8 +100,8 @@ export function SmtpAccountModal({
   };
 
   const saveMutation = useMutation({
-    mutationFn: () => submitAccountForm(editingAccount, form),
-    onSuccess: saved => {
+    mutationFn: async (andTest: boolean) => ({ saved: await submitAccountForm(editingAccount, form), andTest }),
+    onSuccess: ({ saved, andTest }) => {
       acctErrs.clearAll();
       if (saved?.dkim_dns_record && form.dkimPrivateKey.trim()) {
         const record = saved.dkim_dns_record;
@@ -70,8 +110,12 @@ export function SmtpAccountModal({
           action: { label: t('smtp.dkim.copyTxtShort'), onClick: () => { void copyWithToast(record, t('common.copied'), t('common.copyFailed')); } },
         });
       } else toast.success(t('common.saved'));
-      onOpenChange(false);
       void qc.invalidateQueries({ queryKey: queryKeys.smtp.all });
+      if (andTest && saved && onSavedAndTest) {
+        onSavedAndTest(saved);
+      } else {
+        onOpenChange(false);
+      }
     },
     onError: err => { acctErrs.setFromError(err); toast.error(getErrorMessage(err)); },
   });
@@ -81,6 +125,13 @@ export function SmtpAccountModal({
   const effDomain = form.dkimDomain.trim() || domainFromEmail(form.fromAddr);
   const dnsHost = form.dkimSelector.trim() && effDomain ? `${form.dkimSelector.trim()}._domainkey.${effDomain}` : '';
   const showDkimFields = form.dkimEnabled || hasSavedKey || Boolean(form.dkimDomain.trim() || form.dkimSelector.trim() || form.dkimPrivateKey.trim() || acctErrs.errors.dkim_domain || acctErrs.errors.dkim_selector || acctErrs.errors.dkim_private_key);
+
+  const normalizedHost = form.host.trim().toLowerCase();
+  const activePresetId = SMTP_PROVIDER_PRESETS.find(p => p.host === normalizedHost)?.id ?? null;
+  const fromDomain = domainFromEmail(form.fromAddr);
+  const suggestedPreset = !normalizedHost && fromDomain
+    ? SMTP_PROVIDER_PRESETS.find(p => p.domains.includes(fromDomain)) ?? null
+    : null;
 
   const textField = (
     key: StringFormKey, errKey: AcctErrKey, label: string,
@@ -95,15 +146,9 @@ export function SmtpAccountModal({
     </Field>
   );
 
-  const copyBtn = (kind: 'host' | 'txt', text: string, label: string, variant: 'secondary' | 'ghost') => (
-    <Button type="button" size="xs" variant={variant} onClick={() => { if (text) void copy(text, t('common.copied'), kind); }}>
-      {copiedField === kind ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}{label}
-    </Button>
-  );
-
   const isDirty = open && initialSig !== '' && accountFormSig(form) !== initialSig;
-  const canSave = Boolean(form.name.trim() && form.fromAddr.trim());
-  useSaveShortcut(Boolean(open && canSave && !saveMutation.isPending), () => saveMutation.mutate());
+  const canSave = Boolean(form.name.trim() && form.fromAddr.trim() && (form.mode === 'direct_mx' || form.host.trim()));
+  useSaveShortcut(Boolean(open && canSave && !saveMutation.isPending), () => saveMutation.mutate(false), { active: open });
 
   return (
     <Modal
@@ -113,7 +158,27 @@ export function SmtpAccountModal({
         <>
           {isDirty && <Badge size="sm" tone="warning" className="mr-auto">{t('common.unsavedChanges')}</Badge>}
           <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
-          <Button variant="primary" size="sm" disabled={!canSave} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>{t('common.save')}</Button>
+          {onSavedAndTest && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!canSave || saveMutation.isPending}
+              loading={saveMutation.isPending && saveMutation.variables === true}
+              onClick={() => saveMutation.mutate(true)}
+            >
+              <Send className="h-3.5 w-3.5" />
+              {t('smtp.acctModal.saveAndTest')}
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!canSave || saveMutation.isPending}
+            loading={saveMutation.isPending && saveMutation.variables !== true}
+            onClick={() => saveMutation.mutate(false)}
+          >
+            {t('common.save')}
+          </Button>
         </>
       }
     >
@@ -136,6 +201,75 @@ export function SmtpAccountModal({
 
         {form.mode === 'relay' && (
           <>
+            <div className="space-y-2 rounded-xl border border-border bg-surface-muted/30 p-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-0.5 text-[11px] font-medium text-ink-muted">{t('smtp.preset.label')}</span>
+                {SMTP_PROVIDER_PRESETS.map(p => {
+                  const isActive = activePresetId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => applyPreset(p)}
+                      className={cn(
+                        'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand',
+                        isActive
+                          ? 'border-brand bg-brand-soft text-brand-ink'
+                          : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink',
+                      )}
+                    >
+                      {t(p.labelKey)}
+                    </button>
+                  );
+                })}
+                {suggestedPreset && (
+                  <button
+                    type="button"
+                    onClick={() => applyPreset(suggestedPreset)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-full border border-brand-border bg-brand-soft/75 px-2.5 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:bg-brand-soft"
+                  >
+                    <Sparkles className="h-3 w-3 shrink-0" aria-hidden />
+                    {t('smtp.preset.autoFillHint', { provider: t(suggestedPreset.labelKey) })}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-1.5 rounded-lg border border-border/80 bg-surface-muted/45 px-2.5 py-2 sm:grid-cols-2 sm:gap-2">
+                {QUOTA_REFERENCE_PRESETS.map(p => {
+                  const isActive = activePresetId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyPreset(p)}
+                      title={t('smtp.preset.clickToFill', { provider: t(p.labelKey) })}
+                      className={cn(
+                        'group flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-brand',
+                        isActive
+                          ? 'border-brand-border bg-brand-soft/50 text-ink'
+                          : 'border-transparent bg-surface/85 text-ink-secondary hover:border-border-strong hover:bg-surface',
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <span className={cn('shrink-0 font-medium', isActive ? 'text-brand-ink' : 'text-ink')}>{t(p.labelKey)}</span>
+                        <span className="text-ink-placeholder" aria-hidden>·</span>
+                        <code className="truncate font-mono text-[10.5px] text-ink-muted group-hover:text-ink-secondary">
+                          {p.host}:{p.port}
+                        </code>
+                        <span className="shrink-0 rounded bg-surface-muted px-1 py-px font-mono text-[9.5px] text-ink-muted">
+                          {p.securityTag}
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 text-[10.5px] font-medium text-ink-secondary tnum">
+                        {t(p.dailyQuotaKey)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid gap-3 sm:grid-cols-12">
               {textField('host', 'host', t('smtp.acctModal.host'), { required: true, className: 'sm:col-span-6', placeholder: 'smtp.example.com', mono: true })}
               {textField('portInput', 'port', t('smtp.acctModal.port'), { type: 'text', inputMode: 'numeric', className: 'sm:col-span-2', placeholder: '587', mono: true, transform: v => v.replace(/\D/g, '').slice(0, 5) })}
@@ -145,7 +279,14 @@ export function SmtpAccountModal({
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {textField('username', 'username', t('smtp.acctModal.username'), { mono: true })}
-              {textField('password', 'password', t(editingAccount ? 'smtp.acctModal.passwordKeep' : 'smtp.acctModal.password'), { type: 'password' })}
+              <Field label={t(editingAccount ? 'smtp.acctModal.passwordKeep' : 'smtp.acctModal.password')} error={acctErrs.errors.password}>
+                <PasswordInput
+                  value={form.password}
+                  hasError={Boolean(acctErrs.errors.password)}
+                  autoComplete="new-password"
+                  onChange={e => patch({ password: e.target.value }, 'password')}
+                />
+              </Field>
             </div>
           </>
         )}
@@ -190,13 +331,13 @@ export function SmtpAccountModal({
                     <span className="text-xs font-semibold text-ink">{t('smtp.dkim.dnsTitle')}</span>
                     <Badge size="sm" tone="neutral">TXT</Badge>
                   </div>
-                  {copyBtn('txt', dnsRecord, t('smtp.dkim.copyTxt'), 'secondary')}
+                  <CopyButton text={dnsRecord} label={t('smtp.dkim.copyTxt')} variant="secondary" size="xs" />
                 </div>
                 <p className="text-[11px] text-ink-muted">{t('smtp.dkim.dnsHint')}</p>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-ink-muted">{t('smtp.dkim.dnsHost')}</span>
-                    {dnsHost && copyBtn('host', dnsHost, t('smtp.dkim.copyHost'), 'ghost')}
+                    {dnsHost && <CopyButton text={dnsHost} label={t('smtp.dkim.copyHost')} variant="ghost" size="xs" />}
                   </div>
                   <div className="rounded-md border border-border bg-surface-muted/60 px-2.5 py-1.5 font-mono text-[11px] break-all text-ink select-all">{dnsHost || '<selector>._domainkey.<domain>'}</div>
                 </div>

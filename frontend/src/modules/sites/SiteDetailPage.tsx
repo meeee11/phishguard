@@ -7,7 +7,7 @@ import { getScenario } from '@/api/content';
 import type { SiteService } from '@/api/generated';
 import { createSitePreviewLink, getSite, listSiteAssets, startSite, stopSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { ActionMenu, Badge, Button, Card, CardContent, PageContainer, PageHeader, PageTabs, QueryBoundary, Skeleton, useConfirm } from '@/design-system';
+import { ActionMenu, Badge, Button, Card, CardContent, CopyButton, PageContainer, PageHeader, PageTabs, QueryBoundary, Skeleton, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
@@ -101,7 +101,15 @@ export function SiteDetailPage() {
           return (
             <>
               <PageHeader
-                backTo="/sites" backLabel={t('sites.title')} title={site.name} description={formatSiteAddr(site, true)}
+                backTo="/sites"
+                backLabel={t('sites.title')}
+                title={site.name}
+                description={
+                  <span className="inline-flex max-w-full items-center gap-1.5">
+                    <span className="truncate font-mono">{formatSiteAddr(site, true)}</span>
+                    {siteUrl && <CopyButton text={siteUrl} tooltip={t('sites.detail.copyUrl')} className="h-6 w-6 shrink-0" />}
+                  </span>
+                }
                 badge={
                   <div className="flex items-center gap-1.5">
                     <SiteStatusBadge status={site.status} />

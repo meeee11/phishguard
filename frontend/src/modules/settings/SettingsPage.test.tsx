@@ -38,7 +38,7 @@ const status: OperationsStatus = {
   },
   entities: {
     campaigns: 0, email_templates: 0, smtp_accounts: 0, active_smtp: 0, site_services: 0,
-    running_sites: 0, scenarios: 0, attachments: 0, beacon_listeners: 0, running_listeners: 0, beacon_victims: 0,
+    running_sites: 0, scenarios: 0, attachments: 0, beacon_listeners: 0, running_listeners: 0, hosts: 0,
   },
 };
 

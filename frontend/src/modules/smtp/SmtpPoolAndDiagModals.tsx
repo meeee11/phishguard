@@ -139,7 +139,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
 
   const isDirty = open && initialSig !== '' && buildPoolSig(name, strategy, notes, members, routes) !== initialSig;
   const canSave = Boolean(name.trim() && members.length > 0);
-  useSaveShortcut(Boolean(open && canSave && !savePoolMutation.isPending), () => savePoolMutation.mutate());
+  useSaveShortcut(Boolean(open && canSave && !savePoolMutation.isPending), () => savePoolMutation.mutate(), { active: open });
 
   return (
     <Modal

@@ -71,10 +71,10 @@ export interface DataSurfaceProps { toolbar?: ReactNode; footer?: ReactNode; chi
 
 export function DataSurface({ toolbar, footer, children, className }: DataSurfaceProps) {
   return (
-    <div className={cn('overflow-hidden rounded-xl border border-border bg-surface shadow-card', className)}>
-      {toolbar && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-muted/35 px-4 py-2.5 [&>*]:min-w-0">{toolbar}</div>}
+    <div className={cn('overflow-x-clip rounded-xl border border-border bg-surface shadow-card', className)}>
+      {toolbar && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-t-[11px] border-b border-border bg-surface-muted/35 px-4 py-2.5 [&>*]:min-w-0">{toolbar}</div>}
       <div className="min-w-0">{children}</div>
-      {footer && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-muted/40 px-4 py-2.5 empty:hidden">{footer}</div>}
+      {footer && <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-[11px] border-t border-border bg-surface-muted/40 px-4 py-2.5 empty:hidden">{footer}</div>}
     </div>
   );
 }

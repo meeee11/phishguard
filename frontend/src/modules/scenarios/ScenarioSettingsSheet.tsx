@@ -69,7 +69,7 @@ export function ScenarioSettingsSheet({
   });
 
   const isDirty = useMemo(() => Boolean(open && initialSig && JSON.stringify(form) !== initialSig), [open, initialSig, form]);
-  useSaveShortcut(Boolean(open && isDirty && form.name.trim() && !lockedByRunningSite && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(open && isDirty && form.name.trim() && !lockedByRunningSite && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
 
   return (
     <Sheet

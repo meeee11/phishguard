@@ -203,7 +203,7 @@ func (h *Handler) TestSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta := map[string]any{"recipient": req.Email, "smtp_account": res.SMTPAccountName, "success": err == nil}
-	out := dto.CampaignTestSendResponse{Success: err == nil, SMTPAccountName: res.SMTPAccountName, DKIMSigned: res.DKIMSigned, HeadersApplied: res.HeadersApplied, InlineQRCount: res.InlineQRCount, AttachmentCount: res.AttachmentCount, SkippedEXEBuild: res.SkippedEXEBuild}
+	out := dto.CampaignTestSendResponse{Success: err == nil, SMTPAccountName: res.SMTPAccountName, DKIMSigned: res.DKIMSigned, HeadersApplied: res.HeadersApplied, InlineQRCount: res.InlineQRCount, AttachmentCount: res.AttachmentCount, SkippedTargetBuild: res.SkippedTargetBuild}
 	if err != nil {
 		out.Message = i18n.RenderCtx(r.Context(), msg.M("campaign.test_send_failed", msg.Params{"error": err.Error()}))
 	} else {
@@ -456,10 +456,10 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var (
-			zw            *zip.Writer
-			headersSent   bool
-			used          = make(map[string]bool)
-			writeFailed   bool
+			zw          *zip.Writer
+			headersSent bool
+			used        = make(map[string]bool)
+			writeFailed bool
 		)
 		count, err := h.svc.StreamTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent, func(att campaignservice.TargetAttachment) error {
 			if !headersSent {

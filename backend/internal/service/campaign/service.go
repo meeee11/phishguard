@@ -11,8 +11,8 @@ import (
 	"fishtool/internal/doctime"
 	domaincampaign "fishtool/internal/domain/campaign"
 	"fishtool/internal/geoip"
+	"fishtool/internal/service/artifactbuild"
 	"fishtool/internal/service/events"
-	"fishtool/internal/service/exebuild"
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/service/notification"
 	"fishtool/internal/store"
@@ -43,9 +43,10 @@ type MetricsRecorder interface {
 	RecordLoopRun(err error)
 }
 
-type EXEBuildService interface {
-	BuildCampaignAttachment(ctx context.Context, req exebuild.CampaignAttachmentRequest) (*exebuild.Artifact, error)
-	CheckCampaignAttachment(ctx context.Context, req exebuild.CampaignAttachmentRequest) error
+type PayloadBuildService interface {
+	Build(ctx context.Context, req artifactbuild.BuildRequest) (*artifactbuild.BuildResult, error)
+	ResolveBuild(ctx context.Context, req artifactbuild.BuildRequest) (*artifactbuild.ResolvedBuild, error)
+	CheckResolved(ctx context.Context, rb *artifactbuild.ResolvedBuild) error
 }
 
 type PrecheckStore interface {
@@ -167,7 +168,7 @@ type Service struct {
 	archiveRepo                                           ArchiveRepository
 	bundleRepo                                            BundleRepository
 	canaryRepo                                            CanaryRepository
-	exeBuildSvc                                           EXEBuildService
+	payloadBuildSvc                                       PayloadBuildService
 	notifier                                              notification.Notifier
 	geoIP                                                 geoIPStatusProvider
 	senderHealth                                          *SenderHealth
@@ -208,12 +209,12 @@ func (s *Service) EvictRelayAccount(accountID string) {
 	}
 }
 
-func (s *Service) SetBuildService(svc EXEBuildService)                       { s.exeBuildSvc = svc }
-func (s *Service) SetSecretCipher(c SecretCipher)                            { s.secretCipher = c }
-func (s *Service) SetNotifier(n notification.Notifier)                       { s.notifier = n }
-func (s *Service) SetTokenRevocationHook(fn TokenRevocationHook)             { s.tokenRevoked = fn }
-func (s *Service) SetCanaryClearHook(fn func(string, []string))              { s.canaryClearHook = fn }
-func (s *Service) SetCampaignSiteInvalidationHook(fn func(string))           { s.campaignSiteInvalidated = fn }
+func (s *Service) SetBuildService(svc PayloadBuildService)         { s.payloadBuildSvc = svc }
+func (s *Service) SetSecretCipher(c SecretCipher)                  { s.secretCipher = c }
+func (s *Service) SetNotifier(n notification.Notifier)             { s.notifier = n }
+func (s *Service) SetTokenRevocationHook(fn TokenRevocationHook)   { s.tokenRevoked = fn }
+func (s *Service) SetCanaryClearHook(fn func(string, []string))    { s.canaryClearHook = fn }
+func (s *Service) SetCampaignSiteInvalidationHook(fn func(string)) { s.campaignSiteInvalidated = fn }
 func (s *Service) SetAttachmentDir(dir string)                     { s.attachmentDir = dir }
 func (s *Service) SetSiteAssetsDir(dir string)                     { s.siteAssetsDir = dir }
 func (s *Service) SetArchiveDirs(archiveDir, evidenceDir string) {
@@ -427,9 +428,14 @@ func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error)
 		return "", err
 	}
 	canaryHashes, _ := s.store.ListCanarySessionHashes(ctx, id)
+	var payloadIDs []string
+	if s.archiveRepo != nil {
+		payloadIDs, _ = s.archiveRepo.CampaignEvidencePayloadIDs(ctx, id)
+	}
 	if err := s.store.DeleteCampaign(ctx, id); err != nil {
 		return "", err
 	}
+	removeEvidencePayloadDirs(s.evidenceDir, payloadIDs)
 	if s.tokenRevoked != nil && len(targets) > 0 {
 		s.tokenRevoked(id, targetIDsOf(targets))
 	}

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listOrgUnits } from '@/api/audience';
 import { listEmailTemplates } from '@/api/content';
 import { listSites, listSmtpAccounts, listSmtpPools } from '@/api/infra';
+import { listRecipes } from '@/api/builder';
 import { queryKeys } from '@/api/queryKeys';
 import type { ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
@@ -17,12 +18,14 @@ export function useCampaignResources(open: boolean, templateMode: 'all' | 'activ
   const sitesQuery = useQuery({ queryKey: queryKeys.sites.picker, queryFn: () => fetchAllPages((page, pageSize) => listSites(page, pageSize)), enabled: open });
   const smtpQuery = useQuery({ queryKey: queryKeys.smtp.accountsPicker, queryFn: () => fetchAllPages((page, pageSize) => listSmtpAccounts(page, pageSize)), enabled: open });
   const poolsQuery = useQuery({ queryKey: queryKeys.smtp.poolsPicker, queryFn: listSmtpPools, enabled: open });
+  const recipesQuery = useQuery({ queryKey: ['builder', 'recipes', 'picker'], queryFn: () => fetchAllPages((page, pageSize) => listRecipes(page, pageSize, '')), enabled: open });
 
   const orgOptions = useMemo<ComboboxOption[]>(() => toOrgOptions(orgQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) })), [orgQuery.data?.units, t]);
   const templateOptions = useMemo<ComboboxOption[]>(() => (templatesQuery.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject || undefined })), [templatesQuery.data]);
   const siteOptions = useMemo<ComboboxOption[]>(() => (sitesQuery.data ?? []).map(s => ({ value: s.id, label: s.name, badge: t(s.status === 'running' ? 'sites.running' : 'sites.stopped'), description: s.public_url || `${s.bind_addr}:${s.port}` })), [sitesQuery.data, t]);
   const smtpOptions = useMemo<ComboboxOption[]>(() => (smtpQuery.data ?? []).map(a => ({ value: a.id, label: a.name, description: a.from_address, badge: t(a.mode === 'direct_mx' ? 'smtp.mode.directMx' : 'smtp.mode.relay') })), [smtpQuery.data, t]);
   const poolOptions = useMemo<ComboboxOption[]>(() => (poolsQuery.data ?? []).map(p => ({ value: p.id, label: p.name, description: t('campaign.wizard.poolDesc', { strategy: POOL_STRATEGY_KEY[p.strategy] ? t(POOL_STRATEGY_KEY[p.strategy]!) : p.strategy, count: p.members?.length ?? 0 }) })), [poolsQuery.data, t]);
+  const recipeOptions = useMemo<ComboboxOption[]>(() => (recipesQuery.data ?? []).map(r => ({ value: r.id, label: r.name, description: `${r.arch} · ${r.output_name || 'agent.exe'}` })), [recipesQuery.data]);
 
-  return { orgOptions, templateOptions, siteOptions, smtpOptions, poolOptions, smtpAccounts: smtpQuery.data ?? [], pools: poolsQuery.data ?? [], templates: templatesQuery.data ?? [], sites: sitesQuery.data ?? [] };
+  return { orgOptions, templateOptions, siteOptions, smtpOptions, poolOptions, recipeOptions, orgUnits: orgQuery.data?.units ?? [], smtpAccounts: smtpQuery.data ?? [], pools: poolsQuery.data ?? [], templates: templatesQuery.data ?? [], sites: sitesQuery.data ?? [], recipes: recipesQuery.data ?? [] };
 }

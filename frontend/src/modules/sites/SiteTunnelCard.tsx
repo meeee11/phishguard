@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, ChevronRight, Cloud, Copy, Download, ExternalLink, KeyRound, Play, ServerCog, Settings2, Square } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Cloud, Download, ExternalLink, KeyRound, Play, ServerCog, Settings2, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SiteService } from '@/api/generated';
 import { createSiteTunnelPreviewLink, getSiteTunnelStatus, installCloudflaredBinary, startSiteTunnel, stopSiteTunnel } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Card, CardContent, Field, Segmented, Switch } from '@/design-system';
+import { Alert, Badge, Button, Card, CardContent, CopyButton, Field, Segmented, Switch } from '@/design-system';
 import { useT } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
 import { formatBytes } from '@/lib/format';
@@ -32,7 +32,6 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
   const [protocol, setProtocol] = useState<'http2' | 'quic'>(() => (ingress?.tunnel_protocol === 'quic' ? 'quic' : 'http2'));
   const [syncPublicUrl, setSyncPublicUrl] = useState(() => Boolean(ingress?.tunnel_sync_public_url));
   const [tunnelToken, setTunnelToken] = useState('');
-  const [showToken, setShowToken] = useState(false);
   const [proxyOpen, setProxyOpen] = useState(false);
   const [proxyKind, setProxyKind] = useState<ProxySnippetKind>('nginx');
 
@@ -40,7 +39,7 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
     setTunnelMode(ingress?.tunnel_mode === 'named_tunnel' ? 'named' : 'quick');
     setProtocol(ingress?.tunnel_protocol === 'quic' ? 'quic' : 'http2');
     setSyncPublicUrl(Boolean(ingress?.tunnel_sync_public_url));
-    setTunnelToken(''); setShowToken(false);
+    setTunnelToken('');
   }, [siteId, ingress?.tunnel_mode, ingress?.tunnel_protocol, ingress?.tunnel_sync_public_url]);
 
   const tunnelQuery = useQuery({
@@ -70,7 +69,7 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
         ? startSiteTunnel(siteId, { mode: 'named', protocol, ...(tunnelToken.trim() ? { tunnel_token: tunnelToken.trim() } : {}) })
         : startSiteTunnel(siteId, { mode: 'quick', protocol, sync_public_url: syncPublicUrl }),
     onSuccess: next => {
-      setTunnelToken(''); setShowToken(false);
+      setTunnelToken('');
       qc.setQueryData(queryKeys.sites.tunnel(siteId), next);
       void qc.invalidateQueries({ queryKey: queryKeys.sites.all });
       toast.success(t('sites.tunnel.startedToast'));
@@ -176,7 +175,7 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
                   <Switch checked={syncPublicUrl} disabled={isStarting} onCheckedChange={setSyncPublicUrl} label={t('sites.tunnel.syncPublicUrl')} className="text-xs text-ink-secondary" />
                 ) : (
                   <Field label={t('sites.tunnel.tokenLabel')} hint={t(hasSavedToken ? 'sites.tunnel.tokenSavedHint' : 'sites.tunnel.tokenHint')}>
-                    <SecretTokenInput value={tunnelToken} disabled={isStarting} placeholder={t(hasSavedToken ? 'sites.tunnel.tokenOverridePlaceholder' : 'sites.tunnel.tokenPlaceholder')} show={showToken} onToggleShow={() => setShowToken(p => !p)} onChange={setTunnelToken} />
+                    <SecretTokenInput value={tunnelToken} disabled={isStarting} placeholder={t(hasSavedToken ? 'sites.tunnel.tokenOverridePlaceholder' : 'sites.tunnel.tokenPlaceholder')} onChange={setTunnelToken} />
                   </Field>
                 )}
               </>
@@ -208,7 +207,7 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
             <div className="mt-2.5 space-y-2 rounded-lg border border-border bg-surface-muted/35 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Segmented<ProxySnippetKind> size="sm" value={proxyKind} onChange={setProxyKind} options={[{ value: 'nginx', label: 'Nginx' }, { value: 'caddy', label: 'Caddy' }]} />
-                <Button size="xs" variant="secondary" onClick={() => void copyWithToast(proxySnippet, t('common.copied'), t('common.copyFailed'))}><Copy className="h-3 w-3" />{t('sites.tunnel.proxyCopySnippet')}</Button>
+                <CopyButton text={proxySnippet} label={t('sites.tunnel.proxyCopySnippet')} variant="secondary" size="xs" />
               </div>
               <p className="text-[11px] leading-relaxed text-ink-muted">{t('sites.tunnel.proxyGenDesc')}</p>
               <pre className="overflow-x-auto rounded-md border border-border bg-surface p-2.5 font-mono text-[11px] leading-relaxed text-ink">{proxySnippet}</pre>

@@ -15,6 +15,7 @@ import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Checkbox, DisclosurePanel, EmptyState, Field, Input, Modal, ModalFooter, NumberInput, Select, Textarea, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { splitTokenList } from '@/lib/format';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
@@ -279,7 +280,37 @@ export function TransitionEditorModal({
   ];
 
   const isDraftDirty = Boolean(draft && initialDraftSig && JSON.stringify(draft) !== initialDraftSig);
-  useSaveShortcut(Boolean(draft && isDraftDirty && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(draft && isDraftDirty && !saveMutation.isPending), () => saveMutation.mutate(), { active: Boolean(draft) });
+
+  const toggleClearField = (fieldName: string) => {
+    if (!draft) return;
+    const current = splitTokenList(draft.clear_fields, /[,，]/);
+    const exists = current.includes(fieldName);
+    const next = exists ? current.filter(f => f !== fieldName) : [...current, fieldName];
+    patchDraft({ clear_fields: next.join(', ') });
+  };
+
+  const appendFieldCondition = (fieldName: string) => {
+    if (!draft) return;
+    const fieldVar = `$input.${fieldName}`;
+    try {
+      const parsed = JSON.parse(draft.conditions_json || '{}') as { logic?: string; rules?: Array<Record<string, unknown>>; field?: string; op?: string };
+      if (parsed && typeof parsed === 'object' && parsed.logic && Array.isArray(parsed.rules) && parsed.rules.length > 0) {
+        patchDraft({ conditions_json: JSON.stringify({ ...parsed, rules: [...parsed.rules, { field: fieldVar, op: 'eq', value: '' }] }) }, 'conditions_json');
+        return;
+      }
+      if (parsed && typeof parsed === 'object' && parsed.field && parsed.op) {
+        patchDraft({ conditions_json: JSON.stringify({ logic: 'and', rules: [parsed, { field: fieldVar, op: 'eq', value: '' }] }) }, 'conditions_json');
+        return;
+      }
+    } catch { /* fall through */ }
+    patchDraft({ conditions_json: JSON.stringify({ logic: 'and', rules: [{ field: fieldVar, op: 'is_not_empty' }] }) }, 'conditions_json');
+  };
+
+  const quickChipCls = (active: boolean) => cn(
+    'rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors',
+    active ? 'border-brand bg-brand-soft text-brand-ink' : 'border-border bg-surface-muted/60 text-ink-secondary hover:border-brand hover:text-brand-ink',
+  );
 
   return (
     <Modal
@@ -409,6 +440,14 @@ export function TransitionEditorModal({
           </div>
 
           <DisclosurePanel open={conditionsOpen} onOpenChange={setConditionsOpen} icon={<GitBranch className="h-4 w-4 shrink-0 text-brand" aria-hidden />} title={t('scenarios.trans.conditionsTitle')} badge={hasConditions ? <Badge size="sm" tone="brand">{t('scenarios.trans.conditionsActiveBadge')}</Badge> : undefined} summary={detected.fields.length ? t('scenarios.editor.detectedFieldsHint', { fields: detected.fields.join(', ') }) : t('scenarios.trans.conditionsHint')} bodyClassName="space-y-3.5 bg-surface p-4">
+            {detected.fields.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-ink-muted">{t('scenarios.editor.detectedQuickFill')}</span>
+                {detected.fields.map(f => (
+                  <button key={f} type="button" onClick={() => appendFieldCondition(f)} className={quickChipCls(false)}>+$input.{f}</button>
+                ))}
+              </div>
+            )}
             <Field error={errs.errors.conditions_json}>
               <ConditionBuilder json={draft.conditions_json || '{}'} detectedFields={detected.fields} onChange={conditions_json => patchDraft({ conditions_json }, 'conditions_json')} />
             </Field>
@@ -426,13 +465,29 @@ export function TransitionEditorModal({
               )}
             </div>
             {draft.trigger_type === 'form_submit' && (
-              <Field label={t('scenarios.trigger.formId')} hint={detected.formIds.length ? `${t('scenarios.trigger.formIdHint')} (${detected.formIds.join(', ')})` : t('scenarios.trigger.formIdHint')} error={errs.errors.trigger_config}>
+              <Field label={t('scenarios.trigger.formId')} hint={t('scenarios.trigger.formIdHint')} error={errs.errors.trigger_config}>
                 <Input value={draft.form_id} onChange={e => patchDraft({ form_id: e.target.value })} placeholder="verify-form" className="font-mono" />
+                {detected.formIds.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-ink-muted">{t('scenarios.editor.detectedQuickFill')}</span>
+                    {detected.formIds.map(fid => (
+                      <button key={fid} type="button" onClick={() => patchDraft({ form_id: draft.form_id === fid ? '' : fid }, 'trigger_config')} className={quickChipCls(draft.form_id === fid)}>{fid}</button>
+                    ))}
+                  </div>
+                )}
               </Field>
             )}
             {draft.trigger_type === 'button_click' && (
-              <Field label={t('scenarios.trigger.buttonAction')} hint={detected.actions.length ? `${t('scenarios.trigger.buttonActionHint')} (${detected.actions.join(', ')})` : t('scenarios.trigger.buttonActionHint')} error={errs.errors.trigger_config}>
+              <Field label={t('scenarios.trigger.buttonAction')} hint={t('scenarios.trigger.buttonActionHint')} error={errs.errors.trigger_config}>
                 <Input value={draft.button_action} onChange={e => patchDraft({ button_action: e.target.value })} placeholder="ack" className="font-mono" />
+                {detected.actions.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-ink-muted">{t('scenarios.editor.detectedQuickFill')}</span>
+                    {detected.actions.map(act => (
+                      <button key={act} type="button" onClick={() => patchDraft({ button_action: draft.button_action === act ? '' : act }, 'trigger_config')} className={quickChipCls(draft.button_action === act)}>{act}</button>
+                    ))}
+                  </div>
+                )}
               </Field>
             )}
             {draft.trigger_type === 'auto_timer' && <Checkbox checked={draft.silent} onCheckedChange={v => patchDraft({ silent: Boolean(v) })} label={t('scenarios.trigger.timerSilent')} />}
@@ -447,11 +502,28 @@ export function TransitionEditorModal({
                   <Select value={draft.feedback_mode || 'inline'} onValueChange={v => patchDraft({ feedback_mode: v })} options={selectOpts(t, SCENARIO_FEEDBACK_MODES, FEEDBACK_MODE_KEY)} />
                 </Field>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {feedbackExtraFields.map(([key, label, placeholder]) => (
-                    <Field key={key} label={label}>
-                      <Input value={draft[key]} onChange={e => patchDraft({ [key]: e.target.value })} placeholder={placeholder} className="font-mono text-xs" />
-                    </Field>
-                  ))}
+                  {feedbackExtraFields.map(([key, label, placeholder]) => {
+                    const selectedClearFields = key === 'clear_fields' ? new Set(splitTokenList(draft.clear_fields, /[,，]/)) : null;
+                    return (
+                      <Field key={key} label={label}>
+                        <Input value={draft[key]} onChange={e => patchDraft({ [key]: e.target.value })} placeholder={placeholder} className="font-mono text-xs" />
+                        {(key === 'clear_fields' || key === 'focus_field') && detected.fields.length > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {detected.fields.map(f => (
+                              <button
+                                key={f}
+                                type="button"
+                                onClick={() => key === 'clear_fields' ? toggleClearField(f) : patchDraft({ focus_field: draft.focus_field === f ? '' : f })}
+                                className={quickChipCls(key === 'clear_fields' ? Boolean(selectedClearFields?.has(f)) : draft.focus_field === f)}
+                              >
+                                {f}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </Field>
+                    );
+                  })}
                 </div>
               </div>
             )}

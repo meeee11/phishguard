@@ -89,15 +89,15 @@ type CanaryStatus struct {
 }
 
 type CanarySendResult struct {
-	Status          CanaryStatus `json:"status"`
-	Attempted       int          `json:"attempted"`
-	Sent            int          `json:"sent"`
-	Failed          int          `json:"failed"`
-	DKIMSigned      bool         `json:"dkim_signed"`
-	InlineQRCount   int          `json:"inline_qr_count"`
-	AttachmentCount int          `json:"attachment_count"`
-	SkippedEXEBuild bool         `json:"skipped_exe_build"`
-	TrackingBaseURL string       `json:"tracking_base_url"`
+	Status             CanaryStatus `json:"status"`
+	Attempted          int          `json:"attempted"`
+	Sent               int          `json:"sent"`
+	Failed             int          `json:"failed"`
+	DKIMSigned         bool         `json:"dkim_signed"`
+	InlineQRCount      int          `json:"inline_qr_count"`
+	AttachmentCount    int          `json:"attachment_count"`
+	SkippedTargetBuild bool         `json:"skipped_target_build"`
+	TrackingBaseURL    string       `json:"tracking_base_url"`
 }
 
 func normalizeCanaryRecipients(in []CanaryRecipientInput) ([]CanaryRecipientInput, error) {
@@ -365,7 +365,6 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 	if err != nil {
 		return res, err
 	}
-	res.SkippedEXEBuild = strings.TrimSpace(tmpl.CodeTemplateID) != ""
 
 	sp, err := s.loadSenderPool(ctx, c)
 	if err != nil {
@@ -424,12 +423,25 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 			res.Failed++
 			continue
 		}
+		rcptAttachments := append([]mailer.AttachmentData(nil), attachments...)
+		artifactName, artifactPassword := "", ""
+		if c.BuildRecipeID != "" {
+			att, name, password, berr := s.buildCampaignArtifact(ctx, c, "", rcpt.Email, "campaign_canary")
+			if berr != nil {
+				_ = s.canaryRepo.UpdateCanaryTargetSendResult(ctx, ctRow.ID, ac.account.ID, ac.account.Name, "failed", berr.Error(), doctime.Instant{})
+				res.Failed++
+				continue
+			}
+			rcptAttachments = append(rcptAttachments, att)
+			artifactName, artifactPassword = name, password
+		}
 
 		rendered, rerr := renderEmailContent(emailRenderInput{
 			campaign: c, tmpl: tmpl, compiled: ct,
 			fromAddress: ac.account.FromAddress, email: rcpt.Email, displayName: rcpt.DisplayName,
 			target: trackTarget, openRaw: raws.open, clickRaw: raws.click,
 			labelRawFor: raws.label, qrRawFor: func(_, suffix string) string { return raws.qr(suffix) },
+			artifactName: artifactName, artifactPassword: artifactPassword,
 		})
 		if rerr != nil {
 			_ = s.canaryRepo.UpdateCanaryTargetSendResult(ctx, ctRow.ID, ac.account.ID, ac.account.Name, "failed", rerr.Error(), doctime.Instant{})
@@ -437,7 +449,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 			continue
 		}
 
-		res.AttachmentCount = len(attachments)
+		res.AttachmentCount = len(rcptAttachments)
 		res.InlineQRCount = len(rendered.inlineImages)
 
 		headers := maps.Clone(ac.mergedHeaders)
@@ -450,7 +462,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 		sendErr := sendSMTPWire(sendCtx, ac, rcpt.Email, mailer.Message{
 			From: ac.fromAddr, To: rcpt.Email, Subject: rendered.subject,
 			HTMLBody: rendered.htmlBody, TextBody: rendered.textBody,
-			Attachments: attachments, InlineImages: rendered.inlineImages, Headers: headers, DKIM: ac.dkim,
+			Attachments: rcptAttachments, InlineImages: rendered.inlineImages, Headers: headers, DKIM: ac.dkim,
 		}, scope)
 		cancel()
 

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
-  ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, ShieldCheck, Sparkles, Wand2, Workflow,
+  ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, ShieldCheck, Sparkles, Square, Wand2, Workflow,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -53,35 +53,81 @@ export function ScenarioAiGenerateModal({
   const [draftDesc, setDraftDesc] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const abortedByUserRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (abortRef.current) {
+        abortedByUserRef.current = true;
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+      return;
+    }
     setLanguage(locale.startsWith('en') ? 'en-US' : 'zh-CN');
   }, [open, locale]);
+
+  useEffect(() => () => {
+    if (abortRef.current) {
+      abortedByUserRef.current = true;
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+  }, []);
 
   const { options: llmConfigOptions } = useLlmConfigOptions(open);
 
   const generateMutation = useMutation({
-    mutationFn: () => generateScenarioAi({
-      prompt: prompt.trim(),
-      theme_preset: themePreset,
-      style_preset: stylePreset,
-      page_count: Number(pageCount) || 3,
-      include_retry: includeRetry,
-      include_awareness: includeAwareness,
-      language,
-      config_id: configId || undefined,
-      model: model.trim() || undefined,
-    }),
+    mutationFn: () => {
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      abortedByUserRef.current = false;
+      return generateScenarioAi({
+        prompt: prompt.trim(),
+        theme_preset: themePreset,
+        style_preset: stylePreset,
+        page_count: Number(pageCount) || 3,
+        include_retry: includeRetry,
+        include_awareness: includeAwareness,
+        language,
+        config_id: configId || undefined,
+        model: model.trim() || undefined,
+      }, ctrl.signal);
+    },
     onSuccess: res => {
+      abortRef.current = null;
       setResult(res);
       setDraftName(res.scenario.name || '');
       setDraftDesc(res.scenario.description || '');
       setSelectedIdx(0);
       toast.success(t('scenarios.aiModal.generatedToast', { pages: res.scenario.pages.length, score: res.average_score }));
     },
-    onError: err => toast.error(getErrorMessage(err)),
+    onError: err => {
+      const wasAborted = abortedByUserRef.current || (err as { name?: string })?.name === 'AbortError';
+      abortRef.current = null;
+      if (!wasAborted) toast.error(getErrorMessage(err));
+    },
   });
+
+  useEffect(() => {
+    if (!generateMutation.isPending) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
+    const id = window.setInterval(() => setElapsedSec(s => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [generateMutation.isPending]);
+
+  const handleStopGeneration = () => {
+    abortedByUserRef.current = true;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    toast.info(t('scenarios.aiModal.stoppedToast'));
+  };
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -122,12 +168,13 @@ export function ScenarioAiGenerateModal({
   const scoreTone = (score: number): 'success' | 'warning' | 'danger' =>
     score >= 85 ? 'success' : score >= 60 ? 'warning' : 'danger';
 
-  const isDirty = Boolean((prompt.trim() || result) && !createMutation.isPending);
+  const isDirty = Boolean((prompt.trim() || result) && !generateMutation.isPending && !createMutation.isPending);
 
   return (
     <Modal
       open={open}
       dirty={isDirty}
+      dismissible={!generateMutation.isPending && !createMutation.isPending}
       onOpenChange={next => { if (!next && !generateMutation.isPending && !createMutation.isPending) onOpenChange(false); }}
       title={t('scenarios.aiModal.title')}
       description={t('scenarios.aiModal.desc')}
@@ -145,7 +192,13 @@ export function ScenarioAiGenerateModal({
               </Button>
             </div>
             <div className="flex items-center gap-2">
-              <ModalClose asChild><Button variant="secondary" size="sm" disabled={createMutation.isPending}>{t('common.cancel')}</Button></ModalClose>
+              {generateMutation.isPending ? (
+                <Button variant="dangerOutline" size="sm" onClick={handleStopGeneration}>
+                  <Square className="h-3 w-3 fill-current" />{t('scenarios.aiModal.stopBtn')}
+                </Button>
+              ) : (
+                <ModalClose asChild><Button variant="secondary" size="sm" disabled={createMutation.isPending}>{t('common.cancel')}</Button></ModalClose>
+              )}
               <Button variant="primary" size="sm" loading={createMutation.isPending} disabled={!draftName.trim() || generateMutation.isPending} onClick={() => createMutation.mutate()}>
                 <Workflow className="h-3.5 w-3.5" />{t('scenarios.aiModal.createAndOpen')}
               </Button>
@@ -153,7 +206,13 @@ export function ScenarioAiGenerateModal({
           </div>
         ) : (
           <div className="flex w-full items-center justify-end gap-2">
-            <ModalClose asChild><Button variant="secondary" size="sm" disabled={generateMutation.isPending}>{t('common.cancel')}</Button></ModalClose>
+            {generateMutation.isPending ? (
+              <Button variant="dangerOutline" size="sm" onClick={handleStopGeneration}>
+                <Square className="h-3 w-3 fill-current" />{t('scenarios.aiModal.stopBtn')}
+              </Button>
+            ) : (
+              <ModalClose asChild><Button variant="secondary" size="sm">{t('common.cancel')}</Button></ModalClose>
+            )}
             <Button variant="primary" size="sm" loading={generateMutation.isPending} disabled={!prompt.trim()} onClick={() => generateMutation.mutate()}>
               <Sparkles className="h-3.5 w-3.5" />{generateMutation.isPending ? t('scenarios.aiModal.generating') : t('scenarios.aiModal.generateBtn')}
             </Button>
@@ -260,7 +319,15 @@ export function ScenarioAiGenerateModal({
           )}
 
           {generateMutation.isPending && (
-            <Alert tone="info" title={t('scenarios.aiModal.generatingTitle')}>
+            <Alert
+              tone="info"
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>{t('scenarios.aiModal.generatingTitle')}</span>
+                  <Badge size="sm" tone="info" className="font-mono tnum">{t('scenarios.aiModal.elapsedSec', { seconds: elapsedSec })}</Badge>
+                </span>
+              }
+            >
               {t('scenarios.aiModal.generatingDesc')}
             </Alert>
           )}

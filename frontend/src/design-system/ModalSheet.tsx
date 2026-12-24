@@ -72,6 +72,13 @@ function DialogShell({
 
   useEffect(() => { if (!open) setExpanded(defaultExpanded); }, [open, defaultExpanded]);
 
+  useEffect(() => {
+    if (!open || !dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [open, dirty]);
+
   const handleOpenChange = (next: boolean) => {
     if (!next) {
       if (!dismissible) return;
@@ -92,7 +99,13 @@ function DialogShell({
     onOpenChange(next);
   };
 
-  const prevent = dismissible ? undefined : (e: Event) => e.preventDefault();
+  const handleOutsideInteract = (e: Event) => {
+    if (!dismissible) { e.preventDefault(); return; }
+    if (e.target instanceof Element && e.target.closest('[data-sonner-toaster]')) {
+      e.preventDefault();
+    }
+  };
+  const preventEscape = dismissible ? undefined : (e: Event) => e.preventDefault();
   const toggleLabel = expanded ? t('common.exitFullscreen') : t('common.expandFullscreen');
 
   return (
@@ -109,7 +122,7 @@ function DialogShell({
             }
             opener.current = null;
           }}
-          onPointerDownOutside={prevent} onInteractOutside={prevent} onEscapeKeyDown={prevent}
+          onPointerDownOutside={handleOutsideInteract} onInteractOutside={handleOutsideInteract} onEscapeKeyDown={preventEscape}
           className={contentClassName(expanded)}
         >
           <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-4 py-3 sm:gap-4 sm:px-5 sm:py-4">

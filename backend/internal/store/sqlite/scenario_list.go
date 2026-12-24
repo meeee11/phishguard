@@ -14,8 +14,8 @@ type (
 )
 
 const (
-	listScenarioEntryJoin = ` LEFT JOIN scenario_pages ep ON ep.id = COALESCE(NULLIF(s.entry_page_id, ''), (SELECT p.id FROM scenario_pages p WHERE p.scenario_id = s.id ORDER BY p.sort_order ASC, p.created_at ASC, p.rowid ASC LIMIT 1))`
-	listScenarioSelectBase = `SELECT s.id, s.name, s.description, s.layout_html, s.theme_css, s.entry_page_id, s.access_policy, s.completion_path, s.status, s.config_json, s.created_at, s.updated_at, (SELECT COUNT(*) FROM scenario_pages p WHERE p.scenario_id = s.id) AS page_count, (SELECT COUNT(*) FROM scenario_transitions t WHERE t.scenario_id = s.id) AS transition_count, COALESCE(ep.path, '') AS entry_path`
+	listScenarioEntryJoin     = ` LEFT JOIN scenario_pages ep ON ep.id = COALESCE(NULLIF(s.entry_page_id, ''), (SELECT p.id FROM scenario_pages p WHERE p.scenario_id = s.id ORDER BY p.sort_order ASC, p.created_at ASC, p.rowid ASC LIMIT 1))`
+	listScenarioSelectBase    = `SELECT s.id, s.name, s.description, s.layout_html, s.theme_css, s.entry_page_id, s.access_policy, s.completion_path, s.status, s.config_json, s.created_at, s.updated_at, (SELECT COUNT(*) FROM scenario_pages p WHERE p.scenario_id = s.id) AS page_count, (SELECT COUNT(*) FROM scenario_transitions t WHERE t.scenario_id = s.id) AS transition_count, COALESCE(ep.path, '') AS entry_path`
 	listScenarioSelect        = listScenarioSelectBase + `, '' AS entry_html FROM scenarios s` + listScenarioEntryJoin
 	listScenarioSelectPreview = listScenarioSelectBase + `, COALESCE(ep.html_content, '') AS entry_html FROM scenarios s` + listScenarioEntryJoin
 )

@@ -1,11 +1,12 @@
 export { Button, IconButton, type ButtonProps, type IconButtonProps } from './Button';
+export { CopyButton, type CopyButtonProps } from './CopyButton';
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, SectionCard, StatCard, type CardProps, type SectionCardProps, type StatCardProps, type StatTone } from './Card';
 export { DisclosurePanel, type DisclosurePanelProps } from './DisclosurePanel';
 export { PageContainer, PageHeader, PrivacyToggle, DataSurface, type PageContainerProps, type PageWidthVariant, type PageHeaderProps, type DataSurfaceProps } from './PageLayout';
 export { PageTabs, type TabItem, type PageTabsProps } from './Tabs';
 export { Segmented, type SegmentedOption, type SegmentedProps } from './Segmented';
-export { Field, Input, NumberInput, Textarea, SearchInput, type FieldProps, type InputProps, type NumberInputProps, type TextareaProps, type SearchInputProps } from './FormControls';
+export { Field, Input, PasswordInput, NumberInput, Textarea, SearchInput, type FieldProps, type InputProps, type PasswordInputProps, type NumberInputProps, type TextareaProps, type SearchInputProps } from './FormControls';
 export { Checkbox, type CheckboxProps } from './Checkbox';
 export { Switch, type SwitchProps } from './Switch';
 export { Select, type SelectOption, type SelectProps } from './Select';

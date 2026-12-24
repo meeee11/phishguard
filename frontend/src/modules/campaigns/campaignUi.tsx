@@ -1,20 +1,13 @@
-import { Copy } from 'lucide-react';
 import type { ApiRowError } from '@/api/client';
-import { Alert, Badge, Button, Combobox, Field, Segmented, type ComboboxOption } from '@/design-system';
+import { Alert, Badge, Combobox, CopyButton, Field, Segmented, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatRelativeTime, toDate } from '@/lib/format';
 import type { SenderKind } from './campaignHelpers';
 import { campaignStatusKey, campaignStatusTone } from './statusMeta';
 
-export function CopyIconButton({ value, iconClass = 'h-3.5 w-3.5' }: { value: string; iconClass?: string }) {
-  const { t } = useT();
-  return (
-    <Button size="iconSm" variant="ghost" title={t('common.copy')} aria-label={t('common.copy')} onClick={() => void copyWithToast(value, t('common.copied'), t('common.copyFailed'))}>
-      <Copy className={iconClass} />
-    </Button>
-  );
+export function CopyIconButton({ value, iconClass }: { value: string; iconClass?: string }) {
+  return <CopyButton text={value} size="iconSm" variant="ghost" stopPropagation className={iconClass ? 'h-6 w-6' : undefined} />;
 }
 
 export function CampaignStatusBadge({ status, size, className }: { status: string; size?: 'sm' | 'md'; className?: string }) {
@@ -36,7 +29,9 @@ export function TargetCell({ email, sub, truncateEmail }: { email: string; sub?:
 }
 
 export function MonoTimeCell({ value, withSeconds, className }: { value: number | string | null | undefined; withSeconds?: boolean; className?: string }) {
-  return <span className={cn('font-mono text-xs whitespace-nowrap text-ink-muted tnum', className)}>{formatDateTime(value, withSeconds)}</span>;
+  const { locale } = useT();
+  const tooltip = toDate(value) ? `${formatDateTime(value, true)} (${formatRelativeTime(value, locale)})` : undefined;
+  return <span className={cn('font-mono text-xs whitespace-nowrap text-ink-muted tnum', className)} title={tooltip}>{formatDateTime(value, withSeconds)}</span>;
 }
 
 export function StackedBar({ layers, heightClass = 'h-1.5' }: { layers: Array<{ pct: number; cls: string }>; heightClass?: string }) {

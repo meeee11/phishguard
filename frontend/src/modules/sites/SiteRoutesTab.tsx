@@ -7,11 +7,12 @@ import { getSiteRoutes } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Combobox, DataSurface, DataTable, EmptyState, Field, IconButton, Input, NumberInput, SectionCard, Segmented, Select, Switch, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { cn } from '@/lib/cn';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { buildEntryLinkPatch, extractEntryLinkDraft, type EntryLinkDraft, validateEntryLinkDraft } from './entryLinkDraft';
 import { EntryLinkSection } from './EntryLinkSection';
-import { useScenarioOptions, useSiteConfigMutation } from './siteShared';
+import { resolveSiteUrl, useScenarioOptions, useSiteConfigMutation } from './siteShared';
 import { DashedNotice } from './siteUi';
 
 const MAX_HEADERS = 32;
@@ -175,6 +176,13 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
 
   const fallbackHtmlBytes = useMemo(() => new TextEncoder().encode(fallback.html).length, [fallback.html]);
   const hasRobotsMount = mounts.some(m => m.path_prefix.trim().toLowerCase() === '/robots.txt');
+  const siteBaseUrl = resolveSiteUrl(site);
+  const sampleEntryPath = useMemo(() => {
+    const scenarioRoute = (routesQuery.data ?? []).find(r => r.type === 'scenario_page' && r.path.trim())?.path.trim();
+    if (scenarioRoute) return scenarioRoute;
+    const scenarioMount = mounts.find(m => m.kind === 'scenario' && m.path_prefix.trim())?.path_prefix.trim();
+    return scenarioMount || '/portal';
+  }, [routesQuery.data, mounts]);
 
   const addMount = (preset?: Partial<SiteRouteMount>) => {
     if (mounts.length >= MAX_MOUNTS) return;
@@ -210,7 +218,14 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-xs">
+      <div
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3 transition-shadow',
+          isDirty
+            ? 'sticky top-2 z-20 border-warning-border/80 bg-surface/95 shadow-md backdrop-blur-sm'
+            : 'border-border shadow-xs',
+        )}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <Route className="h-4 w-4 text-brand" />
           <span className="text-sm font-semibold text-ink">{t('sites.detail.tab.routes')}</span>
@@ -278,6 +293,8 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
         value={draft.entryLink}
         validation={entryLinkValidation}
         onChange={setEntryLink}
+        siteBaseUrl={siteBaseUrl}
+        sampleEntryPath={sampleEntryPath}
       />
 
       <SectionCard

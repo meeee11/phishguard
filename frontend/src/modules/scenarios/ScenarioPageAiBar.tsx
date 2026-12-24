@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Square, Undo2, Wand2, Wrench,
+  AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Square, Undo2, Wand2, Wrench, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -9,6 +9,7 @@ import {
 } from '@/api/content';
 import { Badge, Button, Input, Segmented, Select } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
+import { cn } from '@/lib/cn';
 import { consumeThrottledStream } from '@/lib/sseStream';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
@@ -86,11 +87,12 @@ export interface ScenarioPageAiBarProps {
   siblingPages: ScenarioAISiblingPage[];
   disabled: boolean;
   onApplyHtml: (nextHtml: string) => void;
+  onCandidateChange?: (candidateHtml: string | null) => void;
 }
 
 export function ScenarioPageAiBar({
   htmlContent, pageType, pageTitle, pagePath, submitPolicy, hasInlineFeedback,
-  expectedActions, scenarioName, themeCss, siblingPages, disabled, onApplyHtml,
+  expectedActions, scenarioName, themeCss, siblingPages, disabled, onApplyHtml, onCandidateChange,
 }: ScenarioPageAiBarProps) {
   const { t, locale } = useT();
   const [aiOpen, setAiOpen] = useState(false);
@@ -103,14 +105,22 @@ export function ScenarioPageAiBar({
   const [configId, setConfigId] = useState('');
   const [model, setModel] = useState('');
   const [streaming, setStreaming] = useState(false);
+  const [staged, setStaged] = useState<{ html: string; stopped: boolean } | null>(null);
   const [prevHtml, setPrevHtml] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stagedAccRef = useRef('');
+  const onCandidateChangeRef = useRef(onCandidateChange);
+  useEffect(() => { onCandidateChangeRef.current = onCandidateChange; }, [onCandidateChange]);
 
-  useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    onCandidateChangeRef.current?.(null);
+  }, []);
 
   const { options: llmConfigOptions } = useLlmConfigOptions(aiOpen);
 
-  const debouncedQualityHtml = useDebouncedValue(htmlContent, 250);
+  const effectiveHtml = staged?.html ?? htmlContent;
+  const debouncedQualityHtml = useDebouncedValue(effectiveHtml, 250);
   const quality = useMemo(
     () => analyzePageQuality({ pageType, htmlContent: debouncedQualityHtml, submitPolicy, hasInlineFeedback, expectedActions }),
     [pageType, debouncedQualityHtml, submitPolicy, hasInlineFeedback, expectedActions],
@@ -136,7 +146,9 @@ export function ScenarioPageAiBar({
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    setPrevHtml(htmlContent);
+    stagedAccRef.current = '';
+    setStaged({ html: '', stopped: false });
+    onCandidateChangeRef.current?.('');
     setStreaming(true);
     try {
       const stream = generateScenarioPageAiStream({
@@ -158,15 +170,37 @@ export function ScenarioPageAiBar({
       }, ctrl.signal);
       const acc = await consumeThrottledStream(stream, {
         isActive: () => abortRef.current === ctrl && !ctrl.signal.aborted,
-        onFlush: onApplyHtml,
+        onFlush: raw => {
+          stagedAccRef.current = raw;
+          const cleaned = stripHtmlCodeFence(raw);
+          setStaged({ html: cleaned, stopped: false });
+          onCandidateChangeRef.current?.(cleaned);
+        },
       });
-      if (abortRef.current === ctrl && !ctrl.signal.aborted && acc) {
+      if (abortRef.current === ctrl && !ctrl.signal.aborted) {
         const cleaned = stripHtmlCodeFence(acc);
-        onApplyHtml(cleaned);
-        toast.success(t('scenarios.ai.pageGeneratedToast'));
+        if (cleaned.trim()) {
+          stagedAccRef.current = cleaned;
+          setStaged({ html: cleaned, stopped: false });
+          onCandidateChangeRef.current?.(cleaned);
+          toast.success(t('scenarios.ai.pageGeneratedToast'));
+        } else {
+          setStaged(null);
+          onCandidateChangeRef.current?.(null);
+        }
       }
     } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError' && abortRef.current === ctrl) toast.error(getErrorMessage(err));
+      if ((err as { name?: string })?.name !== 'AbortError' && abortRef.current === ctrl) {
+        toast.error(getErrorMessage(err));
+        const partial = stripHtmlCodeFence(stagedAccRef.current);
+        if (partial.trim()) {
+          setStaged({ html: partial, stopped: true });
+          onCandidateChangeRef.current?.(partial);
+        } else {
+          setStaged(null);
+          onCandidateChangeRef.current?.(null);
+        }
+      }
     } finally {
       if (abortRef.current === ctrl) {
         abortRef.current = null;
@@ -175,8 +209,38 @@ export function ScenarioPageAiBar({
     }
   };
 
+  const handleStopStream = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    const partial = stripHtmlCodeFence(stagedAccRef.current);
+    if (partial.trim()) {
+      setStaged({ html: partial, stopped: true });
+      onCandidateChangeRef.current?.(partial);
+    } else {
+      setStaged(null);
+      onCandidateChangeRef.current?.(null);
+    }
+    toast.info(t('templates.aiStoppedToast'));
+  };
+
+  const handleAcceptCandidate = () => {
+    if (!staged) return;
+    setPrevHtml(htmlContent);
+    onApplyHtml(staged.html);
+    stagedAccRef.current = '';
+    setStaged(null);
+    onCandidateChangeRef.current?.(null);
+  };
+
+  const handleDiscardCandidate = () => {
+    stagedAccRef.current = '';
+    setStaged(null);
+    onCandidateChangeRef.current?.(null);
+  };
+
   const handleQuickFix = (code: PageQualityIssueCode) => {
-    if (disabled) return;
+    if (disabled || streaming || staged !== null) return;
     const next = code === 'missing_viewport'
       ? applyQuickFixViewport(htmlContent)
       : code === 'retry_missing_error_slot'
@@ -298,16 +362,7 @@ export function ScenarioPageAiBar({
               className="h-8 min-w-[220px] flex-1 bg-surface text-xs"
             />
             {streaming ? (
-              <Button
-                size="sm"
-                variant="dangerOutline"
-                onClick={() => {
-                  abortRef.current?.abort();
-                  abortRef.current = null;
-                  setStreaming(false);
-                  toast.info(t('templates.aiStoppedToast'));
-                }}
-              >
+              <Button size="sm" variant="dangerOutline" onClick={handleStopStream}>
                 <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
               </Button>
             ) : (
@@ -356,7 +411,7 @@ export function ScenarioPageAiBar({
             )}
           </div>
 
-          {prevHtml !== null && !streaming && (
+          {prevHtml !== null && !streaming && staged === null && (
             <div className="flex items-center justify-between gap-2 border-t border-brand-border/40 pt-2 text-xs text-ink-secondary">
               <span>{t('scenarios.ai.replacedHint')}</span>
               <Button size="xs" variant="ghost" onClick={() => { onApplyHtml(prevHtml); setPrevHtml(null); }}>
@@ -364,6 +419,54 @@ export function ScenarioPageAiBar({
               </Button>
             </div>
           )}
+        </div>
+      )}
+
+      {(streaming || staged !== null) && !disabled && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-2xs',
+            streaming
+              ? 'border-brand-border bg-brand-soft/45 text-brand-ink'
+              : staged?.stopped
+                ? 'border-warning-border bg-warning-soft/55 text-warning-ink'
+                : 'border-success-border bg-success-soft/55 text-success-ink',
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {streaming ? (
+              <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-brand" aria-hidden />
+            ) : staged?.stopped ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
+            )}
+            <span className="font-medium">
+              {streaming
+                ? t('scenarios.ai.streamingPreviewBanner')
+                : staged?.stopped
+                  ? t('scenarios.ai.stagedStoppedBanner')
+                  : t('scenarios.ai.stagedReadyBanner')}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {streaming ? (
+              <Button size="xs" variant="dangerOutline" onClick={handleStopStream}>
+                <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
+              </Button>
+            ) : (
+              <>
+                <Button size="xs" variant="secondary" onClick={handleDiscardCandidate}>
+                  <X className="h-3 w-3" />{t('scenarios.ai.discardCandidate')}
+                </Button>
+                <Button size="xs" variant="primary" disabled={!staged?.html.trim()} onClick={handleAcceptCandidate}>
+                  <Check className="h-3 w-3" />{t('scenarios.ai.acceptCandidate')}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

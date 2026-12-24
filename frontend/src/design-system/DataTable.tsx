@@ -131,6 +131,7 @@ export interface DataTableProps<T> {
   selectedIds?: string[];
   onSelectionChange?: (ids: string[]) => void;
   manualSorting?: boolean;
+  sortable?: boolean;
   sorting?: SortingState;
   onSortingChange?: (next: SortingState) => void;
   virtualizeThreshold?: number;
@@ -141,12 +142,13 @@ export interface DataTableProps<T> {
 export function DataTable<T>({
   columns, data, rowKey, loading = false, fetching = false, error, errorFallback, onRetry, skeletonRows = 6,
   emptyState, onRowClick, onRowMouseEnter, selectable = false, selectedIds, onSelectionChange,
-  manualSorting = false, sorting: controlledSorting, onSortingChange: onControlledSortingChange,
+  manualSorting = false, sortable, sorting: controlledSorting, onSortingChange: onControlledSortingChange,
   virtualizeThreshold = 40, estimateRowHeight = 49, className, ariaLabel,
 }: DataTableProps<T>) {
   const { t } = useT();
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
   const sorting = controlledSorting ?? internalSorting;
+  const sortingEnabled = sortable ?? manualSorting;
 
   const selectedSet = useMemo(() => (selectedIds?.length ? new Set(selectedIds) : EMPTY_SET), [selectedIds]);
   const selectedSetRef = useRef(selectedSet);
@@ -216,14 +218,14 @@ export function DataTable<T>({
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
-    data, columns, state: { sorting }, manualSorting,
+    data, columns, state: { sorting }, manualSorting, enableSorting: sortingEnabled,
     onSortingChange: updater => {
       const next = typeof updater === 'function' ? updater(sorting) : updater;
       if (onControlledSortingChange) onControlledSortingChange(next);
       else setInternalSorting(next);
     },
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: manualSorting ? undefined : getSortedRowModel(),
+    getSortedRowModel: manualSorting || !sortingEnabled ? undefined : getSortedRowModel(),
     getRowId: stableGetRowId,
   });
 
@@ -233,15 +235,20 @@ export function DataTable<T>({
   const { containerRef, virtualized, startIndex, endIndex, topSpacerHeight, bottomSpacerHeight, onScroll } =
     useVirtualWindow<HTMLDivElement>({ itemCount: rows.length, estimateRowHeight, overscan: 8, threshold: virtualizeThreshold, fallbackViewportHeight: 600 });
 
-  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false, overflowX: false });
   const lastScrollLeftRef = useRef(0);
   const syncScrollEdges = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     lastScrollLeftRef.current = el.scrollLeft;
     const maxScroll = el.scrollWidth - el.clientWidth;
+    const nextOverflowX = maxScroll > 4;
     const nextLeft = el.scrollLeft > 4;
-    const nextRight = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
-    setScrollEdges(prev => (prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight }));
+    const nextRight = nextOverflowX && el.scrollLeft < maxScroll - 4;
+    setScrollEdges(prev => (
+      prev.left === nextLeft && prev.right === nextRight && prev.overflowX === nextOverflowX
+        ? prev
+        : { left: nextLeft, right: nextRight, overflowX: nextOverflowX }
+    ));
   }, []);
 
   useEffect(() => {
@@ -305,11 +312,18 @@ export function DataTable<T>({
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className={cn('w-full overflow-x-auto overscroll-x-contain', virtualized && 'max-h-[72vh] overflow-y-auto overscroll-y-contain')}
+        className={cn(
+          'w-full',
+          virtualized
+            ? 'max-h-[72vh] overflow-x-auto overflow-y-auto overscroll-contain'
+            : scrollEdges.overflowX
+              ? 'overflow-x-auto overscroll-x-contain'
+              : 'overflow-x-clip',
+        )}
       >
       {errorBanner && <div className="border-b border-border px-4 py-2.5">{errorBanner}</div>}
       <table aria-label={ariaLabel} className="w-full border-collapse text-left text-sm" aria-rowcount={virtualized ? rows.length + 1 : undefined}>
-        <thead className={virtualized ? 'sticky top-0 z-10 bg-surface' : undefined}>
+        <thead className="sticky top-0 z-10 bg-surface shadow-[inset_0_-1px_0_0_var(--border)]">
           {table.getHeaderGroups().map(group => (
             <tr key={group.id} className="border-b border-border bg-surface-muted/65">
               {selectable && (

@@ -26,7 +26,7 @@ export const loadSitesPage = withI18n(['sites'], () => import('@/modules/sites/S
 export const loadSiteDetailPage = withI18n(['sites'], () => import('@/modules/sites/SiteDetailPage').then(m => ({ default: m.SiteDetailPage })));
 export const loadSmtpPage = withI18n(['smtp'], () => import('@/modules/smtp/SmtpPage').then(m => ({ default: m.SmtpPage })));
 export const loadBeaconPage = withI18n(['redteam'], () => import('@/modules/beacon/BeaconPage').then(m => ({ default: m.BeaconPage })));
-export const loadExeToolsPage = withI18n(['redteam'], () => import('@/modules/exetools/ExeToolsPage').then(m => ({ default: m.ExeToolsPage })));
+export const loadBuilderPage = withI18n(['redteam'], () => import('@/modules/builder/BuilderPage').then(m => ({ default: m.BuilderPage })));
 export const loadAuditPage = () => import('@/modules/audit/AuditPage').then(m => ({ default: m.AuditPage }));
 export const loadNotificationsPage = () => import('@/modules/notifications/NotificationsPage').then(m => ({ default: m.NotificationsPage }));
 export const loadSettingsPage = withI18n(['settings', 'smtp', 'redteam'], () => import('@/modules/settings/SettingsPage').then(m => ({ default: m.SettingsPage })));
@@ -39,7 +39,7 @@ const ROUTE_PREFETCH_MAP: Record<string, ModuleLoader> = {
   '/kits': loadKitsPage as ModuleLoader, '/templates': loadTemplatesPage as ModuleLoader,
   '/scenarios': loadScenarioListPage as ModuleLoader, '/attachments': loadAttachmentsPage as ModuleLoader,
   '/sites': loadSitesPage as ModuleLoader, '/smtp': loadSmtpPage as ModuleLoader,
-  '/beacon': loadBeaconPage as ModuleLoader, '/exetools': loadExeToolsPage as ModuleLoader,
+  '/beacon': loadBeaconPage as ModuleLoader, '/builder': loadBuilderPage as ModuleLoader,
   '/audit': loadAuditPage as ModuleLoader, '/notifications': loadNotificationsPage as ModuleLoader,
   '/settings': loadSettingsPage as ModuleLoader,
 };

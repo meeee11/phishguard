@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"fishtool/internal/doctime"
+	domainagent "fishtool/internal/domain/agent"
 	domaincampaign "fishtool/internal/domain/campaign"
-	domainexetools "fishtool/internal/domain/exetools"
 	domainsite "fishtool/internal/domain/site"
 	campaignreport "fishtool/internal/service/campaign/report"
 	"fishtool/internal/store"
@@ -50,7 +50,7 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 	}
 	targets, _, _ := st.ListTargets(ctx, c.ID, 0, 0)
 	const pid = "payload-cjk-1"
-	if err := st.WriteBuildAudit(ctx, domainexetools.BuildAudit{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: pid, Result: "success"}); err != nil {
+	if err := st.IssuePayload(ctx, domainagent.IssuedPayload{CampaignID: c.ID, TargetID: targets[0].ID, PayloadID: pid, BuildID: "build-1", Status: domainagent.PayloadActive}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateSiteCallbackCapture(ctx, domainsite.CallbackCapture{

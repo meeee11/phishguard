@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Copy, Eye, EyeOff, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
 import {
   assignPersonMembership, endOrgUnitMembership, getPersonRisk, listPersonMemberships,
   listPersonRosters, listPersonSubmissions, promoteOrgUnitMembership,
@@ -9,10 +9,9 @@ import {
 import type { OrgUnitResponse, PersonResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, Combobox, EmptyState, Field, IconButton, Pagination, QueryBoundary, Segmented, Sheet, Switch,
+  Badge, Button, Combobox, CopyButton, EmptyState, Field, IconButton, Pagination, QueryBoundary, Segmented, Sheet, Switch,
 } from '@/design-system';
 import { useT } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -84,7 +83,19 @@ export function PersonRiskSheet({
   const goTo = (path: string) => { onClose(); void navigate(path); };
 
   return (
-    <Sheet open={person !== null} onOpenChange={open => { if (!open) onClose(); }} title={person?.display_name || person?.primary_address || ''} description={person?.primary_address}>
+    <Sheet
+      open={person !== null}
+      onOpenChange={open => { if (!open) onClose(); }}
+      title={person?.display_name || person?.primary_address || ''}
+      description={
+        person?.primary_address ? (
+          <span className="inline-flex max-w-full items-center gap-1.5 font-mono">
+            <span className="truncate">{person.primary_address}</span>
+            <CopyButton text={person.primary_address} tooltip={t('common.copyAddress')} className="h-5 w-5 shrink-0" />
+          </span>
+        ) : undefined
+      }
+    >
       <QueryBoundary isLoading={riskQuery.isLoading} error={riskQuery.error} data={riskQuery.data} onRetry={() => void riskQuery.refetch()}>
         {risk => {
           const levelMeta = risk.risk_level === 'high' ? { tone: 'risk' as const, label: t('audience.risk.level.high') }
@@ -194,9 +205,7 @@ export function PersonRiskSheet({
                                             </IconButton>
                                           )}
                                           {v && revealed && (
-                                            <IconButton label={t('common.copy')} onClick={() => void copyWithToast(v, t('common.copied'), t('common.copyFailed'))}>
-                                              <Copy className="h-3.5 w-3.5" />
-                                            </IconButton>
+                                            <CopyButton text={v} />
                                           )}
                                         </div>
                                       )}

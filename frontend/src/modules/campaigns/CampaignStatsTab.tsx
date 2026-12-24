@@ -38,7 +38,11 @@ function DeptRateCell({ count, sent, tone, barClass }: { count: number; sent: nu
   );
 }
 
-export function CampaignStatsTab({ campaignId, funnel, onSelectStage }: { campaignId: string; funnel?: CampaignFunnel; onSelectStage: (stage: string) => void }) {
+export function CampaignStatsTab({
+  campaignId, funnel, onSelectStage, onSelectTargetStatus,
+}: {
+  campaignId: string; funnel?: CampaignFunnel; onSelectStage: (stage: string) => void; onSelectTargetStatus: (status: string) => void;
+}) {
   const { t } = useT();
   const navigate = useNavigate();
   const enabled = Boolean(campaignId);
@@ -173,15 +177,32 @@ export function CampaignStatsTab({ campaignId, funnel, onSelectStage }: { campai
               <div className="space-y-2 border-t border-border pt-3.5 text-xs">
                 <div className="flex items-center justify-between"><span className="text-ink-muted">{t('campaign.overview.openRateLabel')}</span><span className="font-mono font-medium text-info-ink tnum">{riskPosture.openPct}%</span></div>
                 <div className="flex items-center justify-between"><span className="text-ink-muted">{t('campaign.overview.clickRateLabel')}</span><span className="font-mono font-medium text-warning-ink tnum">{riskPosture.clickPct}%</span></div>
-                <div className="flex items-center justify-between"><span className="text-ink-muted">{t('campaign.overview.interactedLabel')}</span><span className="font-mono font-medium text-ink tnum">{formatNumber(funnel.interacted)}</span></div>
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-muted">{t('campaign.overview.interactedLabel')}</span>
+                  <button type="button" onClick={() => onSelectStage('interacted')} className={cn('font-mono font-medium transition-colors hover:underline tnum', funnel.interacted > 0 ? 'text-ink hover:text-brand-ink' : 'text-ink-secondary')}>
+                    {formatNumber(funnel.interacted)}
+                  </button>
+                </div>
                 <div className="flex items-center justify-between">
                   <span className="text-ink-muted">{t('campaign.overview.downloadedLabel')}</span>
-                  <button type="button" onClick={() => onSelectStage('downloaded')} className={cn('font-mono font-medium transition-colors tnum', funnel.downloaded > 0 ? 'text-risk-ink hover:underline' : 'text-ink-secondary')}>
+                  <button type="button" onClick={() => onSelectStage('downloaded')} className={cn('font-mono font-medium transition-colors hover:underline tnum', funnel.downloaded > 0 ? 'text-risk-ink' : 'text-ink-secondary')}>
                     {formatNumber(funnel.downloaded)}{funnel.sent > 0 && funnel.downloaded > 0 ? ` (${formatPercent(funnel.downloaded, funnel.sent)})` : ''}
                   </button>
                 </div>
-                <div className="flex items-center justify-between"><span className="text-ink-muted">{t('campaign.overview.pendingLabel')}</span><span className="font-mono text-ink-secondary tnum">{formatNumber(funnel.pending)}</span></div>
-                {funnel.failed > 0 && <div className="flex items-center justify-between"><span className="text-danger-ink">{t('campaign.overview.failedLabel')}</span><span className="font-mono font-semibold text-danger-ink tnum">{formatNumber(funnel.failed)}</span></div>}
+                <div className="flex items-center justify-between">
+                  <span className="text-ink-muted">{t('campaign.overview.pendingLabel')}</span>
+                  <button type="button" onClick={() => onSelectTargetStatus('pending')} className={cn('font-mono transition-colors hover:underline tnum', funnel.pending > 0 ? 'font-medium text-ink-secondary hover:text-brand-ink' : 'text-ink-secondary')}>
+                    {formatNumber(funnel.pending)}
+                  </button>
+                </div>
+                {funnel.failed > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-danger-ink">{t('campaign.overview.failedLabel')}</span>
+                    <button type="button" onClick={() => onSelectTargetStatus('failed')} className="font-mono font-semibold text-danger-ink hover:underline tnum">
+                      {formatNumber(funnel.failed)}
+                    </button>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

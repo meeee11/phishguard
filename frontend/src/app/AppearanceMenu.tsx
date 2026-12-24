@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import { Languages, Monitor, Moon, Palette, SlidersHorizontal, Sun, Type } from 'lucide-react';
-import { Button, Popover, PopoverContent, PopoverTrigger, Segmented } from '@/design-system';
+import { Button, Popover, PopoverContent, PopoverTrigger, Segmented, Tooltip } from '@/design-system';
 import { ACCENT_OPTIONS, FONT_SIZE_OPTIONS, useAppearance, type AccentTheme, type FontSizeScale, type ThemeMode } from '@/lib/appearance';
 import { cn } from '@/lib/cn';
 import { useT, type Locale } from '@/i18n';
@@ -24,11 +24,13 @@ export const AppearanceMenu = memo(function AppearanceMenu() {
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" title={t('appearance.title')} aria-label={t('appearance.title')} className="h-8 gap-1.5 px-2.5 text-ink-secondary hover:text-ink">
-          {themeIcon}<SlidersHorizontal className="h-3.5 w-3.5 opacity-70" aria-hidden />
-        </Button>
-      </PopoverTrigger>
+      <Tooltip content={t('appearance.title')} side="bottom">
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="sm" aria-label={t('appearance.title')} className="h-8 gap-1.5 px-2.5 text-ink-secondary hover:text-ink">
+            {themeIcon}<SlidersHorizontal className="h-3.5 w-3.5 opacity-70" aria-hidden />
+          </Button>
+        </PopoverTrigger>
+      </Tooltip>
       <PopoverContent className="w-76 max-w-[calc(100vw-1.5rem)] space-y-4 p-4">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-ink">{t('appearance.title')}</span>
@@ -36,7 +38,7 @@ export const AppearanceMenu = memo(function AppearanceMenu() {
         </div>
         <Section icon={themeIcon} label={t('appearance.theme')}>
           <Segmented<ThemeMode>
-            size="sm" value={theme} onChange={setTheme} className={SEG_CLS}
+            size="sm" value={theme} onChange={setTheme} ariaLabel={t('appearance.theme')} className={SEG_CLS}
             options={[
               { value: 'light', label: t('appearance.theme.light'), icon: <Sun className="h-3.5 w-3.5" /> },
               { value: 'dark', label: t('appearance.theme.dark'), icon: <Moon className="h-3.5 w-3.5" /> },
@@ -46,7 +48,7 @@ export const AppearanceMenu = memo(function AppearanceMenu() {
         </Section>
         <Section icon={<Palette className="h-3.5 w-3.5" />} label={t('appearance.accent')}>
           <Segmented<AccentTheme>
-            size="sm" value={accent} onChange={setAccent} className={SEG_CLS}
+            size="sm" value={accent} onChange={setAccent} ariaLabel={t('appearance.accent')} className={SEG_CLS}
             options={ACCENT_OPTIONS.map(opt => ({
               value: opt.value, label: t(opt.labelKey),
               icon: <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-border-strong', opt.swatchClass)} />,
@@ -55,12 +57,12 @@ export const AppearanceMenu = memo(function AppearanceMenu() {
         </Section>
         <Section icon={<Type className="h-3.5 w-3.5" />} label={t('appearance.fontSize')}>
           <Segmented<FontSizeScale>
-            size="sm" value={fontSize} onChange={setFontSize} className={SEG_CLS}
+            size="sm" value={fontSize} onChange={setFontSize} ariaLabel={t('appearance.fontSize')} className={SEG_CLS}
             options={FONT_SIZE_OPTIONS.map(opt => ({ value: opt.value, label: t(opt.labelKey) }))}
           />
         </Section>
         <Section icon={<Languages className="h-3.5 w-3.5" />} label={t('appearance.language')} borderTop>
-          <Segmented<Locale> size="sm" value={locale} onChange={setLocale} className={SEG_CLS} options={[{ value: 'zh-CN', label: '简体中文' }, { value: 'en-US', label: 'English' }]} />
+          <Segmented<Locale> size="sm" value={locale} onChange={setLocale} ariaLabel={t('appearance.language')} className={SEG_CLS} options={[{ value: 'zh-CN', label: '简体中文' }, { value: 'en-US', label: 'English' }]} />
         </Section>
       </PopoverContent>
     </Popover>

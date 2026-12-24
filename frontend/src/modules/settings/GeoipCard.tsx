@@ -31,8 +31,10 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
   const qc = useQueryClient();
   const askConfirm = useConfirmAction();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef(0);
   const wasDownloadingRef = useRef(false);
 
+  const [draggingXdb, setDraggingXdb] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<'full' | 'lite'>('full');
   const [includeIpv6, setIncludeIpv6] = useState(false);
   const [testIp, setTestIp] = useState('');
@@ -120,7 +122,40 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
     if (samples.length > 0) setZonesDraft([...base, ...samples]);
   };
 
+  const handleXdbFile = (file: File | null | undefined) => {
+    if (!file || status?.downloading || uploadMutation.isPending) return;
+    if (!file.name.toLowerCase().endsWith('.xdb')) {
+      toast.error(t('settings.sec.geoipInvalidExt'));
+      return;
+    }
+    uploadMutation.mutate(file);
+  };
+
   return (
+    <div
+      className="relative"
+      onDragEnter={e => {
+        if (!e.dataTransfer?.types?.includes('Files') || status?.downloading || uploadMutation.isPending) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setDraggingXdb(true);
+      }}
+      onDragOver={e => {
+        if (!e.dataTransfer?.types?.includes('Files') || status?.downloading || uploadMutation.isPending) return;
+        e.preventDefault();
+        if (!draggingXdb) setDraggingXdb(true);
+      }}
+      onDragLeave={() => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDraggingXdb(false);
+      }}
+      onDrop={e => {
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setDraggingXdb(false);
+        handleXdbFile(e.dataTransfer?.files?.[0]);
+      }}
+    >
     <SettingsCard
       title={t('settings.sec.geoipTitle')} description={t('settings.sec.geoipDesc')} contentClassName="space-y-4"
       badges={status ? (
@@ -135,7 +170,7 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
       ) : undefined}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <input ref={fileInputRef} type="file" accept=".xdb" className="hidden" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) uploadMutation.mutate(file); }} />
+          <input ref={fileInputRef} type="file" accept=".xdb" className="hidden" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; handleXdbFile(file); }} />
           <Button size="sm" variant="secondary" disabled={Boolean(status?.downloading) || uploadMutation.isPending} loading={uploadMutation.isPending} onClick={() => fileInputRef.current?.click()}>
             <Upload className="h-3.5 w-3.5" />{t('settings.sec.geoipUploadBtn')}
           </Button>
@@ -212,6 +247,7 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
                   <Download className="h-3.5 w-3.5" />{status.installed ? t('settings.sec.geoipRedownloadBtn') : t('settings.sec.geoipDownloadBtn')}
                 </Button>
               </div>
+              <p className="text-[11px] text-ink-muted">{t('settings.sec.geoipDropHint')}</p>
             </DisclosurePanel>
 
             <DisclosurePanel
@@ -316,5 +352,15 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
         )}
       </QueryBody>
     </SettingsCard>
+    {draggingXdb && (
+      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-brand bg-brand-soft/85 px-6 text-center backdrop-blur-[2px]">
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-border bg-surface text-brand-ink shadow-xs">
+          <Upload className="h-5 w-5" aria-hidden />
+        </span>
+        <p className="text-sm font-semibold text-brand-ink">{t('settings.sec.geoipDropTitle')}</p>
+        <p className="text-xs text-ink-secondary">{t('settings.sec.geoipDropDesc')}</p>
+      </div>
+    )}
+    </div>
   );
 }

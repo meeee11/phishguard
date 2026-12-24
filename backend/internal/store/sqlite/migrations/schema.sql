@@ -40,52 +40,176 @@ CREATE TABLE "beacon_listeners" (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   bind_addr TEXT NOT NULL DEFAULT '0.0.0.0',
+  callback_host TEXT NOT NULL DEFAULT '',
   port INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('running', 'stopped')),
+  started_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
-CREATE TABLE "beacon_victims" (
+CREATE TABLE "agent_profiles" (
   id TEXT PRIMARY KEY,
-  listener_id TEXT NOT NULL,
-  hostname TEXT NOT NULL DEFAULT 'Unknown',
-  username TEXT NOT NULL DEFAULT 'Unknown',
-  mac_address TEXT NOT NULL DEFAULT '',
-  internal_ips TEXT NOT NULL DEFAULT '',
-  public_ip TEXT NOT NULL DEFAULT '',
-  os_version TEXT NOT NULL DEFAULT 'Unknown',
-  uptime TEXT NOT NULL DEFAULT '',
-  screenshot_file TEXT NOT NULL DEFAULT '',
-  screenshot_local TEXT NOT NULL DEFAULT '',
-  socket_source_ip TEXT NOT NULL DEFAULT '',
-  first_seen_at INTEGER NOT NULL,
-  last_seen_at INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  arch TEXT NOT NULL DEFAULT 'x64' CHECK (arch IN ('x64', 'x86')),
+  config_json TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  payload_id TEXT NOT NULL DEFAULT '',
-  extra_data TEXT NOT NULL DEFAULT '',
-  campaign_id TEXT NOT NULL DEFAULT '',
-  target_id TEXT NOT NULL DEFAULT ''
-  -- listener_id is a logical reference (not a hard FK): DeleteListener still
-  -- removes live victims in one transaction, while avoiding hard FK failure
-  -- when restoring an archived campaign whose old listener was later deleted.
-);
-CREATE TABLE "build_audits" (
+  updated_at INTEGER NOT NULL);
+CREATE TABLE "agent_profile_revisions" (
+  profile_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  arch TEXT NOT NULL DEFAULT 'x64',
+  config_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, revision));
+CREATE TABLE "delivery_profiles" (
   id TEXT PRIMARY KEY,
-  code_template_id TEXT NOT NULL DEFAULT '',
-  profile_id TEXT NOT NULL DEFAULT '',
-  step_names TEXT NOT NULL DEFAULT '[]',
-  attachment_ids TEXT NOT NULL DEFAULT '[]',
-  output_kind TEXT NOT NULL DEFAULT '',
-  payload_id TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  config_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL);
+CREATE TABLE "delivery_profile_revisions" (
+  profile_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  config_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (profile_id, revision));
+CREATE TABLE "build_recipes" (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  listener_id TEXT NOT NULL DEFAULT '',
+  callback_host TEXT NOT NULL DEFAULT '',
+  callback_port INTEGER NOT NULL DEFAULT 0,
+  arch TEXT NOT NULL DEFAULT 'x64' CHECK (arch IN ('x64', 'x86')),
+  agent_profile_id TEXT NOT NULL DEFAULT '',
+  agent_profile_revision INTEGER NOT NULL DEFAULT 0,
+  delivery_profile_id TEXT NOT NULL DEFAULT '',
+  delivery_profile_revision INTEGER NOT NULL DEFAULT 0,
+  output_name TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL);
+CREATE TABLE "payload_builds" (
+  id TEXT PRIMARY KEY,
+  recipe_id TEXT NOT NULL DEFAULT '',
+  recipe_revision INTEGER NOT NULL DEFAULT 0,
+  agent_profile_id TEXT NOT NULL DEFAULT '',
+  agent_profile_revision INTEGER NOT NULL DEFAULT 0,
+  delivery_profile_id TEXT NOT NULL DEFAULT '',
+  delivery_profile_revision INTEGER NOT NULL DEFAULT 0,
+  arch TEXT NOT NULL DEFAULT 'x64',
+  build_kind TEXT NOT NULL DEFAULT 'full' CHECK (build_kind IN ('base','full','target')),
   campaign_id TEXT NOT NULL DEFAULT '',
   target_id TEXT NOT NULL DEFAULT '',
-  result TEXT NOT NULL DEFAULT '',
+  target_label TEXT NOT NULL DEFAULT '',
+  payload_id TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT 'success',
   error_message TEXT NOT NULL DEFAULT '',
   duration_ms INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER,
-  build_kind TEXT NOT NULL DEFAULT '',
-  revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1))
-, last_session BLOB NOT NULL DEFAULT x'', last_seq INTEGER NOT NULL DEFAULT 0);
+  stage_timings_json TEXT NOT NULL DEFAULT '{}',
+  snapshot_json TEXT NOT NULL DEFAULT '{}',
+  output_kind TEXT NOT NULL DEFAULT '',
+  artifact_filename TEXT NOT NULL DEFAULT '',
+  artifact_sha256 TEXT NOT NULL DEFAULT '',
+  manifest_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL);
+CREATE TABLE "issued_payloads" (
+  payload_id TEXT PRIMARY KEY,
+  build_id TEXT NOT NULL DEFAULT '',
+  recipe_id TEXT NOT NULL DEFAULT '',
+  campaign_id TEXT NOT NULL DEFAULT '',
+  target_id TEXT NOT NULL DEFAULT '',
+  target_label TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'manual',
+  key_id TEXT NOT NULL DEFAULT '',
+  output_kind TEXT NOT NULL DEFAULT '',
+  artifact_filename TEXT NOT NULL DEFAULT '',
+  artifact_sha256 TEXT NOT NULL DEFAULT '',
+  manifest_json TEXT NOT NULL DEFAULT '{}',
+  agent_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  delivery_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  artifact_password TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked','expired')),
+  revoked_at INTEGER,
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL);
+CREATE TABLE "payload_replay_sessions" (
+  payload_id TEXT NOT NULL,
+  session_id BLOB NOT NULL,
+  max_seq INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (payload_id, session_id));
+CREATE TABLE "payload_runs" (
+  id TEXT PRIMARY KEY,
+  payload_id TEXT NOT NULL,
+  listener_id TEXT NOT NULL DEFAULT '',
+  host_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  source_ip TEXT NOT NULL DEFAULT '',
+  client_version TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL);
+CREATE TABLE "payload_observations" (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL DEFAULT '',
+  payload_id TEXT NOT NULL,
+  host_id TEXT NOT NULL DEFAULT '',
+  instance TEXT NOT NULL DEFAULT '',
+  module_type TEXT NOT NULL DEFAULT '',
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  data_json TEXT NOT NULL DEFAULT '{}',
+  captured_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL);
+CREATE TABLE "beacon_hosts" (
+  id TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL UNIQUE,
+  hostname TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL DEFAULT '',
+  domain TEXT NOT NULL DEFAULT '',
+  os_version TEXT NOT NULL DEFAULT '',
+  mac_addresses TEXT NOT NULL DEFAULT '',
+  internal_ips TEXT NOT NULL DEFAULT '',
+  public_ip TEXT NOT NULL DEFAULT '',
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  checkin_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL);
+CREATE TABLE "host_payload_links" (
+  host_id TEXT NOT NULL,
+  payload_id TEXT NOT NULL,
+  campaign_id TEXT NOT NULL DEFAULT '',
+  target_id TEXT NOT NULL DEFAULT '',
+  target_label TEXT NOT NULL DEFAULT '',
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  checkin_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (host_id, payload_id));
+CREATE TABLE "beacon_evidence" (
+  id TEXT PRIMARY KEY,
+  payload_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  host_id TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'evidence',
+  name TEXT NOT NULL,
+  storage_name TEXT NOT NULL,
+  content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  sha256 TEXT NOT NULL DEFAULT '',
+  received_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL);
 CREATE TABLE "campaign_events" (
   id TEXT PRIMARY KEY,
   campaign_id TEXT NOT NULL,
@@ -258,6 +382,7 @@ CREATE TABLE "campaigns" (
   -- the two is set on a sendable campaign; precheck enforces it.
   smtp_pool_id TEXT NOT NULL DEFAULT '',
   email_template_id TEXT NOT NULL DEFAULT '',
+  build_recipe_id TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   org_name TEXT NOT NULL DEFAULT '',
   track_pixel INTEGER NOT NULL DEFAULT 1 CHECK (track_pixel IN (0, 1)),
@@ -282,18 +407,6 @@ CREATE TABLE "campaigns" (
   archive_summary TEXT NOT NULL DEFAULT '',
   custom_headers_json TEXT NOT NULL DEFAULT '',
   CHECK (NOT (smtp_account_id != '' AND smtp_pool_id != '')));
-CREATE TABLE "code_templates" (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  code TEXT NOT NULL DEFAULT '',
-  server_ip TEXT NOT NULL DEFAULT '',
-  server_port INTEGER NOT NULL DEFAULT 4444,
-  output_name TEXT NOT NULL DEFAULT '',
-  post_process TEXT NOT NULL DEFAULT '[]',
-  post_process_profile_id TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL);
 CREATE TABLE "drop_events" (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN (
@@ -323,7 +436,6 @@ CREATE TABLE "email_templates" (
   text_body TEXT NOT NULL DEFAULT '',
   type TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
-  code_template_id TEXT NOT NULL DEFAULT '',
   link_labels TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
@@ -424,13 +536,6 @@ CREATE TABLE "persons" (
   display_name TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL CHECK (status IN ('active', 'disabled')),
   notes TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL);
-CREATE TABLE "post_process_profiles" (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  template TEXT NOT NULL DEFAULT 'beacon_fire_and_forget',
-  config TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
 CREATE TABLE roster_members (
@@ -671,16 +776,23 @@ CREATE TABLE "users" (
 CREATE INDEX idx_attachments_created_at
   ON attachments(created_at);
 CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at);
-CREATE INDEX idx_beacon_listeners_status
-  ON beacon_listeners(status);
-CREATE INDEX idx_beacon_victims_campaign ON beacon_victims(campaign_id);
-CREATE INDEX idx_beacon_victims_listener ON beacon_victims(listener_id, last_seen_at);
-CREATE INDEX idx_beacon_victims_target ON beacon_victims(target_id);
-CREATE INDEX idx_build_audits_campaign ON build_audits(campaign_id);
-CREATE INDEX idx_build_audits_created ON build_audits(created_at);
-CREATE INDEX idx_build_audits_payload
-    ON build_audits(payload_id, result, created_at);
-CREATE INDEX idx_build_audits_template ON build_audits(code_template_id);
+CREATE INDEX idx_beacon_listeners_status ON beacon_listeners(status);
+CREATE INDEX idx_build_recipes_listener ON build_recipes(listener_id);
+CREATE INDEX idx_payload_builds_recipe ON payload_builds(recipe_id, created_at DESC);
+CREATE INDEX idx_payload_builds_campaign ON payload_builds(campaign_id, created_at DESC);
+CREATE INDEX idx_payload_builds_payload ON payload_builds(payload_id);
+CREATE INDEX idx_issued_payloads_campaign ON issued_payloads(campaign_id, target_id);
+CREATE INDEX idx_issued_payloads_recipe ON issued_payloads(recipe_id);
+CREATE INDEX idx_issued_payloads_status ON issued_payloads(status, created_at DESC);
+CREATE UNIQUE INDEX idx_payload_runs_session ON payload_runs(payload_id, session_id);
+CREATE INDEX idx_payload_runs_payload ON payload_runs(payload_id, received_at DESC);
+CREATE INDEX idx_payload_runs_host ON payload_runs(host_id, received_at DESC);
+CREATE INDEX idx_payload_observations_run ON payload_observations(run_id);
+CREATE INDEX idx_payload_observations_payload ON payload_observations(payload_id, created_at DESC);
+CREATE INDEX idx_beacon_hosts_last_seen ON beacon_hosts(last_seen_at DESC, id DESC);
+CREATE INDEX idx_host_payload_links_payload ON host_payload_links(payload_id);
+CREATE INDEX idx_beacon_evidence_payload ON beacon_evidence(payload_id, received_at DESC);
+CREATE INDEX idx_beacon_evidence_host ON beacon_evidence(host_id, received_at DESC);
 CREATE INDEX idx_campaign_events_campaign_created ON campaign_events(campaign_id, created_at);
 CREATE INDEX idx_campaign_events_target_created ON campaign_events(target_id, created_at);
 CREATE INDEX idx_campaign_send_jobs_campaign
@@ -905,10 +1017,6 @@ CREATE INDEX idx_perf_campaigns_email_template
 CREATE INDEX idx_perf_ce_form_sub
   ON campaign_events(campaign_id, created_at, target_id)
   WHERE event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0;
-CREATE INDEX idx_beacon_victims_last_seen
-  ON beacon_victims(last_seen_at DESC, id DESC);
-CREATE INDEX idx_beacon_victims_payload
-  ON beacon_victims(payload_id) WHERE payload_id != '';
 CREATE INDEX idx_scenario_transitions_scenario
   ON scenario_transitions(scenario_id, priority DESC);
 CREATE INDEX idx_perf_csl_status_created

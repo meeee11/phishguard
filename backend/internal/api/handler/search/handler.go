@@ -76,7 +76,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		},
 		func(c context.Context) ([]Result, error) {
 			xs, e := h.store.SearchBeaconListeners(c, q, limit)
-			return mapHits(xs, e, func(l store.BeaconListener) Result {
+			return mapHits(xs, e, func(l store.Listener) Result {
 				return Result{"listener", l.ID, l.Name, fmt.Sprintf("%s:%d", l.BindAddr, l.Port), l.Status}
 			})
 		},
@@ -85,9 +85,21 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			return mapHits(xs, e, func(t store.EmailTemplate) Result { return Result{"template", t.ID, t.Name, t.Type, t.Status} })
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, e := h.store.SearchCodeTemplates(c, q, limit)
-			return mapHits(xs, e, func(t store.CodeTemplate) Result {
-				return Result{"code_template", t.ID, t.Name, fmt.Sprintf("%s:%d", t.ServerIP, t.ServerPort), ""}
+			xs, e := h.store.SearchAgentProfiles(c, q, limit)
+			return mapHits(xs, e, func(p store.AgentProfile) Result {
+				return Result{"agent_profile", p.ID, p.Name, p.Arch, ""}
+			})
+		},
+		func(c context.Context) ([]Result, error) {
+			xs, e := h.store.SearchDeliveryProfiles(c, q, limit)
+			return mapHits(xs, e, func(p store.DeliveryProfile) Result {
+				return Result{"delivery_profile", p.ID, p.Name, p.Description, ""}
+			})
+		},
+		func(c context.Context) ([]Result, error) {
+			xs, e := h.store.SearchBuildRecipes(c, q, limit)
+			return mapHits(xs, e, func(r store.BuildRecipe) Result {
+				return Result{"build_recipe", r.ID, r.Name, r.OutputName, r.Arch}
 			})
 		},
 		func(c context.Context) ([]Result, error) {
@@ -123,15 +135,9 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			})
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, _, e := h.store.ListVictims(c, "", q, "", 1, limit)
-			return mapHits(xs, e, func(v store.BeaconVictim) Result {
-				return Result{"victim", v.ID, cmp.Or(v.Hostname, v.Username, v.PublicIP), strings.Trim(strings.TrimSpace(v.Username+" · "+v.PublicIP), "· "), ""}
-			})
-		},
-		func(c context.Context) ([]Result, error) {
-			xs, e := h.store.SearchPostProcessProfiles(c, q, limit)
-			return mapHits(xs, e, func(p store.PostProcessProfile) Result {
-				return Result{"post_process_profile", p.ID, p.Name, p.Template, ""}
+			xs, e := h.store.SearchHosts(c, q, limit)
+			return mapHits(xs, e, func(v store.Host) Result {
+				return Result{"beacon_host", v.ID, cmp.Or(v.Hostname, v.Username, v.PublicIP), strings.Trim(strings.TrimSpace(v.Username+" · "+v.PublicIP), "· "), ""}
 			})
 		},
 		func(c context.Context) ([]Result, error) {

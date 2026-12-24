@@ -104,14 +104,14 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 }
 
 type archiveManifest struct {
-	FormatVersion  int                        `json:"format_version"`
-	AppVersion     string                     `json:"app_version"`
-	ArchivedAt     int64                      `json:"archived_at"`
-	CampaignID     string                     `json:"campaign_id"`
-	CampaignStatus string                     `json:"campaign_status"`
-	Counts         map[string]int             `json:"counts"`
-	ReportIncluded bool                       `json:"report_included"`
-	ReportError    string                     `json:"report_error,omitempty"`
+	FormatVersion  int                   `json:"format_version"`
+	AppVersion     string                `json:"app_version"`
+	ArchivedAt     int64                 `json:"archived_at"`
+	CampaignID     string                `json:"campaign_id"`
+	CampaignStatus string                `json:"campaign_status"`
+	Counts         map[string]int        `json:"counts"`
+	ReportIncluded bool                  `json:"report_included"`
+	ReportError    string                `json:"report_error,omitempty"`
 	Files          []archiveManifestFile `json:"files"`
 	TableOrder     []string              `json:"table_order,omitempty"`
 	TableFiles     map[string]string     `json:"table_files,omitempty"`
@@ -240,17 +240,7 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 		if err != nil {
 			logutil.Warnf("archive %s: filter unreferenced payloads failed: %v", id, err)
 		} else if len(removable) > 0 {
-			if cats, err := os.ReadDir(s.evidenceDir); err == nil {
-				for _, cat := range cats {
-					if cat.IsDir() {
-						for _, pid := range removable {
-							if target, ok := safeEvidencePayloadDir(s.evidenceDir, cat.Name(), pid); ok {
-								_ = os.RemoveAll(target)
-							}
-						}
-					}
-				}
-			}
+			removeEvidencePayloadDirs(s.evidenceDir, removable)
 		}
 	}
 	if err := s.archiveRepo.Vacuum(ctx); err != nil {
@@ -269,6 +259,76 @@ func (s *Service) buildArchiveReport(ctx context.Context, id, actor string) ([]b
 	}
 	result, err := campaignreport.Build(ctx, data, campaignreport.FormatPDF)
 	return result.Bytes, err
+}
+
+func redactArchiveJSONPasswords(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return raw
+	}
+	var root any
+	if err := json.Unmarshal([]byte(raw), &root); err != nil {
+		return raw
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, vv := range x {
+				if strings.EqualFold(k, "password") {
+					x[k] = "[REDACTED]"
+				} else {
+					walk(vv)
+				}
+			}
+		case []any:
+			for _, vv := range x {
+				walk(vv)
+			}
+		}
+	}
+	walk(root)
+	out, err := json.Marshal(root)
+	if err != nil {
+		return raw
+	}
+	return string(out)
+}
+
+func redactArchiveRow(table string, columns []string, row []store.ArchiveCell) []store.ArchiveCell {
+	out := make([]store.ArchiveCell, len(row))
+	copy(out, row)
+	for i, col := range columns {
+		if i >= len(out) || out[i].Kind != 's' {
+			continue
+		}
+		switch {
+		case table == "issued_payloads" && col == "artifact_password":
+			out[i] = store.StringCell("")
+		case col == "snapshot_json" || col == "delivery_snapshot_json" || col == "agent_snapshot_json":
+			out[i] = store.StringCell(redactArchiveJSONPasswords(out[i].S))
+		}
+	}
+	return out
+}
+
+func removeEvidencePayloadDirs(evidenceDir string, payloadIDs []string) {
+	if strings.TrimSpace(evidenceDir) == "" || len(payloadIDs) == 0 {
+		return
+	}
+	cats, err := os.ReadDir(evidenceDir)
+	if err != nil {
+		return
+	}
+	for _, cat := range cats {
+		if !cat.IsDir() {
+			continue
+		}
+		for _, pid := range payloadIDs {
+			if target, ok := safeEvidencePayloadDir(evidenceDir, cat.Name(), pid); ok {
+				_ = os.RemoveAll(target)
+			}
+		}
+	}
 }
 
 func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, campaign store.Campaign, at doctime.Instant, reportBytes []byte, reportErr error, payloadIDs []string) (int64, map[string]int, map[string]int, error) {
@@ -362,6 +422,7 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 					if !ok {
 						break
 					}
+					row = redactArchiveRow(table, columns, row)
 					if err := enc.Encode(row); err != nil {
 						return err
 					}
@@ -379,6 +440,9 @@ func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, cam
 						outCols := make([]string, 0, len(columns))
 						for i, col := range columns {
 							if table == "campaign_tracking_tokens" && col == "secret_enc" {
+								continue
+							}
+							if table == "issued_payloads" && col == "artifact_password" {
 								continue
 							}
 							keepIdx = append(keepIdx, i)
@@ -757,8 +821,9 @@ func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPa
 
 var canonicalArchiveTableOrder = []string{
 	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
-	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_audits", "beacon_victims", "drop_events",
-	"site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
+	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "payload_builds", "issued_payloads",
+	"host_payload_links", "payload_runs", "payload_observations", "beacon_evidence", "payload_replay_sessions",
+	"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 }
 
 func (s *Service) restoreArchiveTables(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
@@ -826,7 +891,7 @@ func allowedEvidencePayloads(reader *zip.Reader, manifest archiveManifest, campa
 		}
 		return nil
 	}
-	entryPath, ok := manifest.TableFiles["build_audits"]
+	entryPath, ok := manifest.TableFiles["issued_payloads"]
 	if !ok || entryPath == "" {
 		return allowed, nil
 	}

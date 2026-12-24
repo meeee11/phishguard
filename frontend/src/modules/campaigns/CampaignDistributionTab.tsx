@@ -19,13 +19,14 @@ import { copyWithToast } from '@/lib/clipboard';
 import { exportSelectedCsv } from '@/lib/csv';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useTableState } from '@/lib/useTableState';
-import { runBlobDownload, runDownload } from './campaignHelpers';
+import { runBlobDownload, useExportAction } from './campaignHelpers';
 import { CopyIconButton, TargetCell } from './campaignUi';
 
 export function CampaignDistributionTab({ campaignId }: { campaignId: string }) {
   const { t } = useT();
   const navigate = useNavigate();
   const { confirm } = useConfirm();
+  const exp = useExportAction();
   const tbl = useTableState('campaign-links', 20);
   const [markSent, setMarkSent] = useState(false);
   const [exportingZip, setExportingZip] = useState<'all' | 'selected' | null>(null);
@@ -156,7 +157,7 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => void navigate('/templates')}>{t('campaign.detail.dist.goTemplates')}</Button>
-                <Button size="sm" variant="secondary" onClick={() => void navigate('/exetools')}>{t('campaign.detail.dist.goExetools')}</Button>
+                <Button size="sm" variant="secondary" onClick={() => void navigate('/builder')}>{t('campaign.detail.dist.goBuilder')}</Button>
               </div>
             )}
           </CardHeader>
@@ -166,10 +167,23 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
       <DataSurface
         toolbar={
           <>
-            <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.dist.searchPlaceholder')} className="w-full sm:w-56" />
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+              <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.dist.searchPlaceholder')} className="w-full sm:w-56" />
+              {tbl.search.trim() && !(!linksQuery.isLoading && (linksQuery.data?.data.length ?? 0) === 0) && (
+                <Button size="sm" variant="ghost" onClick={() => { tbl.setSearch(''); tbl.setPage(1); }}>{t('common.resetFilters')}</Button>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <Checkbox checked={markSent} onCheckedChange={setMarkSent} label={t('campaign.detail.dist.markSent')} />
-              <Button size="sm" variant="secondary" onClick={() => runDownload(campaignDownloads.linksCsv(campaignId, tbl.search))}><Download className="h-3.5 w-3.5" />{t('campaign.detail.dist.exportLinksCsv')}</Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={exp.isExporting('links')}
+                onClick={() => void exp.runExport('links', () => campaignDownloads.linksCsv(campaignId, tbl.debouncedSearch))}
+              >
+                {!exp.isExporting('links') && <Download className="h-3.5 w-3.5" />}
+                {t('campaign.detail.dist.exportLinksCsv')}
+              </Button>
               <Button size="sm" variant="soft" loading={generateAll.isPending} onClick={() => void handleGenerate(true)}><Link2 className="h-3.5 w-3.5" />{t('campaign.detail.dist.generateAll')}</Button>
             </div>
           </>
@@ -186,7 +200,13 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
           selectable selectedIds={tbl.selectedIds} onSelectionChange={tbl.setSelectedIds}
           data={linksQuery.data?.data ?? []} rowKey={r => r.target_id}
           loading={linksQuery.isLoading} error={linksQuery.error} onRetry={() => void linksQuery.refetch()}
-          emptyState={<EmptyState title={t('campaign.detail.dist.emptyLinks')} className="py-10" />}
+          emptyState={
+            <EmptyState
+              title={tbl.search.trim() ? t('common.noResults') : t('campaign.detail.dist.emptyLinks')}
+              action={tbl.search.trim() ? <Button size="sm" variant="secondary" onClick={() => { tbl.setSearch(''); tbl.setPage(1); }}>{t('common.resetFilters')}</Button> : undefined}
+              className="py-10"
+            />
+          }
           columns={linkColumns}
         />
       </DataSurface>

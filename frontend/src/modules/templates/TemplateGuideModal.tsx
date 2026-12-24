@@ -1,8 +1,7 @@
-import { Copy, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge, Button, Modal } from '@/design-system';
+import { Badge, Button, CopyButton, Modal } from '@/design-system';
 import { useT, type Locale, type TranslationKey } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 
 const GUIDE_STEPS: ReadonlyArray<[TranslationKey, TranslationKey]> = [
   ['templates.guide.step1Title', 'templates.guide.step1Desc'],
@@ -41,12 +40,10 @@ export function TemplateGuideModal({
   open, onOpenChange, onInsert,
 }: { open: boolean; onOpenChange: (open: boolean) => void; onInsert?: (snippet: string) => void }) {
   const { t, locale } = useT();
-  const handleCopy = (text: string) =>
-    void copyWithToast(text, t('common.copied'), t('common.copyFailed'));
   const handleInsert = (text: string) => {
     if (!onInsert) return;
     onInsert(text);
-    toast.success(t('common.copied'));
+    toast.success(t('common.inserted'));
     onOpenChange(false);
   };
 
@@ -93,7 +90,7 @@ export function TemplateGuideModal({
                     <td className="px-3 py-2 align-top text-ink-secondary">{t(descKey)}</td>
                     <td className="px-3 py-2 align-top text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
-                        <Button size="xs" variant="ghost" onClick={() => handleCopy(tag)} aria-label={t('common.copy')}><Copy className="h-3 w-3" /></Button>
+                        <CopyButton text={tag} size="xs" variant="ghost" aria-label={t('common.copy')} />
                         {onInsert && insertable && (
                           <Button size="xs" variant="secondary" onClick={() => handleInsert(tag)}><Plus className="h-3 w-3" />{t('common.insertCode')}</Button>
                         )}
@@ -114,7 +111,7 @@ export function TemplateGuideModal({
                 <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-3 py-1.5">
                   <span className="font-medium text-ink">{t(titleKey)}</span>
                   <div className="flex items-center gap-1.5">
-                    <Button size="xs" variant="ghost" onClick={() => handleCopy(code)}><Copy className="h-3 w-3" />{t('common.copy')}</Button>
+                    <CopyButton text={code} label={t('common.copy')} size="xs" variant="ghost" />
                     {onInsert && <Button size="xs" variant="secondary" onClick={() => handleInsert(code)}><Plus className="h-3 w-3" />{t('common.insertCode')}</Button>}
                   </div>
                 </div>

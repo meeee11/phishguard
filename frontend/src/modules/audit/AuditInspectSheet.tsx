@@ -1,10 +1,9 @@
 import { useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Copy, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import type { AuditLog, DropEvent } from '@/api/generated';
-import { Button, Sheet } from '@/design-system';
+import { Button, CopyButton, Sheet } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { isSensitiveFormField, maskSensitiveValue } from '@/modules/campaigns/sensitiveFields';
 import { getAuditActionLabel, getAuditResourceLabel, maskActorLabel, maskIpLabel } from './auditLabels';
@@ -126,9 +125,7 @@ export function AuditInspectSheet({ log, maskSensitive = false, onClose }: { log
           <div>
             <div className="mb-1 flex items-center justify-between">
               <span className="font-medium text-ink">{t('audit.drawer.metadata')}</span>
-              <Button size="xs" variant="ghost" onClick={() => void copyWithToast(metadataDisplay, t('common.copied'), t('common.copyFailed'))}>
-                <Copy className="h-3 w-3" />{t('common.copy')}
-              </Button>
+              <CopyButton text={metadataDisplay} label={t('common.copyJson')} />
             </div>
             <pre className="max-h-96 overflow-auto overscroll-contain rounded-lg border border-border bg-surface-muted/35 p-3 font-mono text-[11px] text-ink">{metadataDisplay}</pre>
           </div>
@@ -170,7 +167,10 @@ export function DropInspectSheet({ drop, dropKindKey, onClose }: { drop: DropEve
             ]}
           />
           <div>
-            <div className="mb-1 font-medium text-ink">{t('audit.drops.col.detail')}</div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="font-medium text-ink">{t('audit.drops.col.detail')}</span>
+              {drop.detail && <CopyButton text={drop.detail} label={t('common.copy')} />}
+            </div>
             <pre className="max-h-96 overflow-auto overscroll-contain whitespace-pre-wrap break-all rounded-lg border border-border bg-surface-muted/35 p-3 font-mono text-[11px] text-ink">{drop.detail || '—'}</pre>
           </div>
         </div>

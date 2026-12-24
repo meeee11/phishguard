@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { AlertTriangle, Bell, BellRing, Check, CheckCheck, Clock, Play, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Bell, BellRing, Check, CheckCheck, Clock, Play, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import type { Notification, NotificationStats, PaginatedResponse } from '@/api/generated';
@@ -16,7 +16,7 @@ import {
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import { formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { usePageSize } from '@/lib/usePageSize';
 import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
@@ -40,7 +40,7 @@ type SnapCtx = {
 };
 
 export function NotificationsPage() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { confirm } = useConfirm();
@@ -154,7 +154,11 @@ export function NotificationsPage() {
   const unreadSelectedIds = rows.filter(n => selectedSet.has(n.id) && !n.read).map(n => n.id);
   const toggleOne = (id: string, checked: boolean) =>
     setSelectedIds(prev => { const s = new Set(prev); if (checked) s.add(id); else s.delete(id); return Array.from(s); });
-  const openNotification = (n: Notification) => { if (!n.read) markReadMutation.mutate(n.id); if (n.link) void navigate(n.link); };
+  const openNotification = (n: Notification) => {
+    if (!n.link) return;
+    if (!n.read) markReadMutation.mutate(n.id);
+    void navigate(n.link);
+  };
 
   return (
     <PageContainer>
@@ -193,7 +197,15 @@ export function NotificationsPage() {
         </div>
       ) : stats && (
         <div className="mb-6 grid gap-4 @xl/page:grid-cols-2 @4xl/page:grid-cols-4">
-          <StatCard label={t('notifications.stat.unread')} value={formatNumber(stats.unread)} sub={t('notifications.stat.totalSub', { count: stats.total })} icon={<BellRing className="h-4 w-4" />} tone="brand" />
+          <StatCard
+            label={t('notifications.stat.unread')}
+            value={formatNumber(stats.unread)}
+            sub={t('notifications.stat.totalSub', { count: stats.total })}
+            icon={<BellRing className="h-4 w-4" />}
+            tone="brand"
+            onClick={() => setUnreadParam(unreadOnly ? '' : '1')}
+            className={cn(unreadOnly && 'border-brand ring-1 ring-brand/30')}
+          />
           <StatCard label={t('notifications.stat.today')} value={formatNumber(stats.today)} sub={t('notifications.stat.sseSub')} icon={<Clock className="h-4 w-4" />} tone="info" />
           <StatCard label={t('notifications.stat.abnormal')} value={formatNumber(stats.abnormal)} sub={t('notifications.stat.abnormalSub')} icon={<AlertTriangle className="h-4 w-4" />} tone="danger" />
           <div
@@ -296,22 +308,45 @@ export function NotificationsPage() {
                     onCheckedChange={c => toggleOne(n.id, c)}
                   />
                 </div>
-                <div
-                  role={n.link || !n.read ? 'button' : undefined}
-                  tabIndex={n.link || !n.read ? 0 : undefined}
-                  className={cn('min-w-0 flex-1 rounded-md focus-visible:outline-2 focus-visible:outline-brand', n.link && 'cursor-pointer')}
-                  onClick={() => openNotification(n)}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNotification(n); } }}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!n.read && <span className="h-2 w-2 rounded-full bg-brand" />}
-                    <span className="text-sm font-medium text-ink">{n.title}</span>
-                    <Badge size="sm" tone={levelTone(n.level)}>{LEVEL_KEY[n.level] ? t(LEVEL_KEY[n.level]!) : n.level}</Badge>
-                    <Badge size="sm" tone="neutral">{TYPE_KEY[n.type] ? t(TYPE_KEY[n.type]!) : n.type}</Badge>
+                {n.link ? (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className="group/item min-w-0 flex-1 cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-brand"
+                    onClick={() => openNotification(n)}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNotification(n); } }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!n.read && <span className="h-2 w-2 rounded-full bg-brand" />}
+                      <span className="text-sm font-medium text-ink transition-colors group-hover/item:text-brand-ink">{n.title}</span>
+                      <Badge size="sm" tone={levelTone(n.level)}>{LEVEL_KEY[n.level] ? t(LEVEL_KEY[n.level]!) : n.level}</Badge>
+                      <Badge size="sm" tone="neutral">{TYPE_KEY[n.type] ? t(TYPE_KEY[n.type]!) : n.type}</Badge>
+                    </div>
+                    {n.body && <p className="mt-1 whitespace-pre-line text-xs text-ink-secondary">{n.body}</p>}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="font-mono text-[11px] text-ink-muted tnum" title={formatDateTime(n.created_at, true)}>
+                        {formatRelativeTime(n.created_at, locale)}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-brand-ink opacity-85 transition-opacity group-hover/item:opacity-100">
+                        {t('notifications.viewLinked')}
+                        <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden />
+                      </span>
+                    </div>
                   </div>
-                  {n.body && <p className="mt-1 whitespace-pre-line text-xs text-ink-secondary">{n.body}</p>}
-                  <div className="mt-1.5 font-mono text-[11px] text-ink-muted tnum">{formatDateTime(n.created_at, true)}</div>
-                </div>
+                ) : (
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!n.read && <span className="h-2 w-2 rounded-full bg-brand" />}
+                      <span className="text-sm font-medium text-ink">{n.title}</span>
+                      <Badge size="sm" tone={levelTone(n.level)}>{LEVEL_KEY[n.level] ? t(LEVEL_KEY[n.level]!) : n.level}</Badge>
+                      <Badge size="sm" tone="neutral">{TYPE_KEY[n.type] ? t(TYPE_KEY[n.type]!) : n.type}</Badge>
+                    </div>
+                    {n.body && <p className="mt-1 whitespace-pre-line text-xs text-ink-secondary">{n.body}</p>}
+                    <div className="mt-1.5 font-mono text-[11px] text-ink-muted tnum" title={formatDateTime(n.created_at, true)}>
+                      {formatRelativeTime(n.created_at, locale)}
+                    </div>
+                  </div>
+                )}
                 <div className="flex shrink-0 items-center gap-1">
                   {!n.read && (
                     <Button size="iconSm" variant="ghost" title={t('notifications.markRead')} aria-label={t('notifications.markRead')} onClick={() => markReadMutation.mutate(n.id)}>

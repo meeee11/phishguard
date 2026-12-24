@@ -170,7 +170,7 @@ export function transitionToDraft(tr: ScenarioTransition): TransitionDraft {
 
 export function countTransitionAdvanced(d: TransitionDraft | null): number {
   if (!d) return 0;
-  let n = Number(d.priority !== 0) + Number(d.delay_ms > 0) +
+  let n = Number(d.priority !== 10 && d.priority !== 0) + Number(d.delay_ms > 0) +
     Number(d.trigger_type === 'form_submit' && Boolean(d.form_id.trim())) +
     Number(d.trigger_type === 'button_click' && Boolean(d.button_action.trim())) +
     Number(d.trigger_type === 'auto_timer' && d.silent) +

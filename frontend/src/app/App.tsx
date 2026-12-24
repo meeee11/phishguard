@@ -31,7 +31,7 @@ const SitesPage = lazy(L.loadSitesPage);
 const SiteDetailPage = lazy(L.loadSiteDetailPage);
 const SmtpPage = lazy(L.loadSmtpPage);
 const BeaconPage = lazy(L.loadBeaconPage);
-const ExeToolsPage = lazy(L.loadExeToolsPage);
+const BuilderPage = lazy(L.loadBuilderPage);
 const AuditPage = lazy(L.loadAuditPage);
 const NotificationsPage = lazy(L.loadNotificationsPage);
 const SettingsPage = lazy(L.loadSettingsPage);
@@ -90,7 +90,7 @@ const SHELL_ROUTES: ReadonlyArray<readonly [string, ReactNode]> = [
   ['/sites/:id', <SiteDetailPage />],
   ['/smtp', <SmtpPage />],
   ['/beacon', <BeaconPage />],
-  ['/exetools', <ExeToolsPage />],
+  ['/builder', <BuilderPage />],
   ['/audit', <AuditPage />],
   ['/notifications', <NotificationsPage />],
   ['/settings', <SettingsPage />],

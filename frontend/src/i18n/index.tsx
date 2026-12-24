@@ -114,11 +114,8 @@ function lookupTemplate(dict: PartialDict, key: string): string | undefined {
   return fromActive !== undefined ? fromActive : dictCache.get('zh-CN')?.[key];
 }
 
-function syncDocumentMeta(locale: Locale, dict: PartialDict) {
+function syncDocumentLang(locale: Locale) {
   document.documentElement.lang = locale;
-  const appName = dict['app.name'];
-  const appSub = dict['app.subtitle'];
-  if (appName && appSub) document.title = `${appName} · ${appSub}`;
 }
 
 registerApiLocaleProvider(() => activeLocaleSnapshot);
@@ -139,7 +136,12 @@ export async function initI18n(): Promise<void> {
   activeLocaleSnapshot = locale;
   const dict = await loadNamespacesForLocale(locale, activeNamespaces);
   activeDictSnapshot = dict;
-  syncDocumentMeta(locale, dict);
+  syncDocumentLang(locale);
+  if (!document.title) {
+    const appName = dict['app.name'];
+    const appSub = dict['app.subtitle'];
+    if (appName && appSub) document.title = `${appName} · ${appSub}`;
+  }
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -177,7 +179,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     const apply = (loaded: PartialDict) => {
       activeDictSnapshot = loaded;
       setDict(loaded);
-      syncDocumentMeta(locale, loaded);
+      syncDocumentLang(locale);
     };
     void loadNamespacesForLocale(locale, activeNamespaces).then(loaded => { if (!cancelled) apply(loaded); });
     return () => { cancelled = true; };
@@ -192,7 +194,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       try { localStorage.setItem(LOCALE_STORAGE_KEY, next); } catch { /* ignore */ }
       activeDictSnapshot = loaded;
       setDict(loaded);
-      syncDocumentMeta(next, loaded);
+      syncDocumentLang(next);
       setLocaleState(next);
     }).catch(() => {});
   }, []);

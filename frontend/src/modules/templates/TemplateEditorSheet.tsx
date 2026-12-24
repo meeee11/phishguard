@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen, Check, FileText, Maximize2, Monitor, Moon, Paperclip,
@@ -8,13 +7,12 @@ import {
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { createEmailTemplate, listAttachments, updateEmailTemplate } from '@/api/content';
-import { listCodeTemplates } from '@/api/exetools';
 import type { EmailTemplate } from '@/api/generated';
 import { generateLlmContentStream } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, CodeEditor, Combobox, Field, Input, Modal, ModalClose, Segmented, Select,
-  Sheet, Switch, Textarea, type CodeEditorHandle,
+  Badge, Button, CodeEditor, Field, Input, Modal, ModalClose, Segmented, Select,
+  Sheet, Switch, Textarea, useConfirm, type CodeEditorHandle,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
@@ -29,7 +27,7 @@ import { TemplateBlueprintsModal, type EmailBlueprint } from './TemplateBlueprin
 import { TemplateGuideModal } from './TemplateGuideModal';
 import { TemplateSpamPanel } from './TemplateSpamPanel';
 import {
-  normalizeTemplateStatus, renderTemplatePreviewHtml, useSampleQrDataUrl, type TemplateStatus,
+  normalizeTemplateStatus, renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl, type TemplateStatus,
 } from './templatePreviewUtils';
 import { TemplatePreviewFrame } from './TemplatePreviewFrame';
 
@@ -37,15 +35,16 @@ const TEMPLATE_VARS = [
   '{{.DisplayName}}', '{{.Email}}', '{{.OrgName}}', '{{.CampaignName}}', '{{.ClickURL}}',
   '{{.TrackingBaseURL}}', '{{.ClickToken}}', '{{.OpenToken}}', '{{.QRCode}}', '{{.QRCodeURL}}',
 ];
+const TEXT_TEMPLATE_VARS = TEMPLATE_VARS.filter(v => !v.startsWith('{{.QRCode'));
 const SUBJECT_VARS = ['{{.DisplayName}}', '{{.OrgName}}', '{{.CampaignName}}'] as const;
 
 interface TemplateForm {
   name: string; subject: string; htmlBody: string; textBody: string; notes: string;
-  linkLabels: string; status: TemplateStatus; attachmentIds: string[]; codeTemplateId: string;
+  linkLabels: string; status: TemplateStatus; attachmentIds: string[];
 }
 const EMPTY_FORM: TemplateForm = {
   name: '', subject: '', htmlBody: '', textBody: '', notes: '',
-  linkLabels: '', status: 'active', attachmentIds: [], codeTemplateId: '',
+  linkLabels: '', status: 'active', attachmentIds: [],
 };
 
 const EMAIL_AI_SYSTEM_PROMPT = `You are a Principal Email Design Engineer crafting internal enterprise security-awareness drill email templates for PHISHGUARD.
@@ -81,7 +80,7 @@ function buildLinkLabelVars(raw: string): string[] {
 const formsEqual = (a: TemplateForm, b: TemplateForm) =>
   a.name === b.name && a.subject === b.subject && a.htmlBody === b.htmlBody && a.textBody === b.textBody &&
   a.notes === b.notes && a.linkLabels === b.linkLabels && a.status === b.status &&
-  a.codeTemplateId === b.codeTemplateId && a.attachmentIds.length === b.attachmentIds.length &&
+  a.attachmentIds.length === b.attachmentIds.length &&
   a.attachmentIds.every((id, i) => id === b.attachmentIds[i]);
 
 export function TemplateEditorSheet({
@@ -92,7 +91,7 @@ export function TemplateEditorSheet({
 }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const navigate = useNavigate();
+  const { confirm } = useConfirm();
 
   const [form, setForm] = useState<TemplateForm>(EMPTY_FORM);
   const [initialSnapshot, setInitialSnapshot] = useState<TemplateForm | null>(null);
@@ -102,6 +101,8 @@ export function TemplateEditorSheet({
   const [ai, setAi] = useState({ prompt: '', configId: '', model: '', streaming: false, prevHtml: null as string | null });
   const aiAbortRef = useRef<AbortController | null>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
+  const subjectInputRef = useRef<HTMLInputElement>(null);
+  const textAreaRef = useRef<HTMLTextAreaElement>(null);
 
   const [editorTab, setEditorTab] = useState<'code' | 'split' | 'preview' | 'text'>('code');
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
@@ -136,7 +137,6 @@ export function TemplateEditorSheet({
       linkLabels: editing?.link_labels ?? '',
       status: normalizeTemplateStatus(editing?.status),
       attachmentIds: editing?.attachment_ids ?? [],
-      codeTemplateId: editing?.code_template_id ?? '',
     };
     setForm(snap);
     setInitialSnapshot(snap);
@@ -155,14 +155,9 @@ export function TemplateEditorSheet({
   const sampleQrDataUrl = useSampleQrDataUrl(needsSampleQr, debouncedQrText);
 
   const attachmentsQuery = useQuery({ queryKey: queryKeys.attachments.picker, queryFn: () => fetchAllPages((page, pageSize) => listAttachments(page, pageSize)), enabled: open });
-  const codeTemplatesQuery = useQuery({ queryKey: queryKeys.exetools.codeTemplateOptions('email-picker'), queryFn: () => fetchAllPages((page, pageSize) => listCodeTemplates(page, pageSize)), enabled: open, staleTime: 2 * 60_000 });
   const { options: llmConfigOptions } = useLlmConfigOptions(open);
 
   const customLinkVars = useMemo(() => buildLinkLabelVars(form.linkLabels), [form.linkLabels]);
-  const codeTemplateOptions = useMemo(
-    () => (codeTemplatesQuery.data ?? []).map(ct => ({ value: ct.id, label: ct.name, description: `${ct.server_ip}:${ct.server_port}` })),
-    [codeTemplatesQuery.data],
-  );
   const statusOptions = useMemo(
     () => [
       { value: 'active', label: t('templates.status.active') },
@@ -194,8 +189,41 @@ export function TemplateEditorSheet({
       }),
     [debouncedHtmlBody, debouncedTextBody, previewSampleData, sampleQrDataUrl, debouncedName, darkPreview, t],
   );
+  const previewSubject = useMemo(
+    () => substituteTemplatePreviewText(form.subject.trim(), previewSampleData, form.name.trim() || undefined),
+    [form.subject, previewSampleData, form.name],
+  );
 
-  const insertHtmlVar = (token: string) => {
+  const insertIntoTextControl = useCallback((
+    el: HTMLInputElement | HTMLTextAreaElement | null,
+    fieldKey: 'subject' | 'textBody',
+    token: string,
+  ) => {
+    const start = el?.selectionStart;
+    const end = el?.selectionEnd;
+    let caretPos: number | null = null;
+    setForm(prev => {
+      const current = prev[fieldKey];
+      const s = typeof start === 'number' ? start : current.length;
+      const e = typeof end === 'number' ? end : s;
+      caretPos = s + token.length;
+      return { ...prev, [fieldKey]: `${current.slice(0, s)}${token}${current.slice(e)}` };
+    });
+    if (el && caretPos !== null) {
+      const pos = caretPos;
+      window.requestAnimationFrame(() => {
+        el.focus();
+        try { el.setSelectionRange(pos, pos); } catch { /* ignore */ }
+      });
+    }
+  }, []);
+
+  const insertBodyVar = (token: string) => {
+    if (editorTab === 'text') {
+      insertIntoTextControl(textAreaRef.current, 'textBody', token);
+      formErrs.clearField('text_body');
+      return;
+    }
     if (editorRef.current && (editorTab === 'code' || editorTab === 'split')) {
       editorRef.current.insertAtCursor(token);
       return;
@@ -209,7 +237,7 @@ export function TemplateEditorSheet({
       const payload = {
         name: form.name.trim(), subject: form.subject.trim(), html_body: form.htmlBody,
         text_body: form.textBody, notes: form.notes.trim(), link_labels: form.linkLabels.trim(),
-        status: form.status, attachment_ids: form.attachmentIds, code_template_id: form.codeTemplateId,
+        status: form.status, attachment_ids: form.attachmentIds,
       };
       return editing
         ? updateEmailTemplate(editing.id, { ...payload, expected_revision: editing.updated_at ?? undefined })
@@ -224,7 +252,7 @@ export function TemplateEditorSheet({
     onError: err => { formErrs.setFromError(err); toast.error(getErrorMessage(err)); },
   });
 
-  useSaveShortcut(Boolean(open && form.name.trim() && form.subject.trim() && !saveMutation.isPending), () => saveMutation.mutate());
+  useSaveShortcut(Boolean(open && form.name.trim() && form.subject.trim() && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
 
   const handleAiStream = async () => {
     const prompt = ai.prompt.trim();
@@ -278,10 +306,44 @@ export function TemplateEditorSheet({
 
   const renderVarChips = (vars: readonly string[]) =>
     vars.map(v => (
-      <button key={v} type="button" onClick={() => insertHtmlVar(v)} className="rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-brand-ink transition-colors hover:border-brand">
+      <button key={v} type="button" onMouseDown={e => e.preventDefault()} onClick={() => insertBodyVar(v)} className="rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-brand-ink transition-colors hover:border-brand">
         {v}
       </button>
     ));
+
+  const renderPreviewSubjectStrip = () =>
+    previewSubject ? (
+      <div className="mb-2 flex items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs">
+        <span className="shrink-0 text-[11px] font-medium text-ink-muted">{t('templates.previewSubjectLabel')}:</span>
+        <span className="min-w-0 truncate font-medium text-ink" title={previewSubject}>{previewSubject}</span>
+      </div>
+    ) : null;
+
+  const handleApplyBlueprint = async (bp: EmailBlueprint, title: string): Promise<boolean> => {
+    const defaultHtml = t('templates.defaultHtml').trim();
+    const hasCustomContent = Boolean(
+      form.subject.trim() ||
+      form.textBody.trim() ||
+      (form.htmlBody.trim() && form.htmlBody.trim() !== defaultHtml),
+    );
+    if (hasCustomContent) {
+      const ok = await confirm({
+        title: t('templates.blueprints.overwriteConfirmTitle'),
+        description: t('templates.blueprints.overwriteConfirmDesc'),
+        confirmLabel: t('templates.blueprints.overwriteConfirmBtn'),
+        danger: true,
+      });
+      if (!ok) return false;
+    }
+    setForm(prev => ({
+      ...prev,
+      name: prev.name.trim() ? prev.name : title,
+      subject: bp.subject,
+      htmlBody: bp.htmlBody,
+      textBody: bp.textBody,
+    }));
+    return true;
+  };
 
   return (
     <>
@@ -290,7 +352,7 @@ export function TemplateEditorSheet({
         onOpenChange={onOpenChange}
         title={editing ? t('templates.edit') : t('templates.new')}
         description={t('templates.editorDesc')}
-        width="xl"
+        width={editorTab === 'split' ? 'full' : 'xl'}
         expandable
         dirty={isDirty}
         footer={
@@ -310,10 +372,10 @@ export function TemplateEditorSheet({
             </Field>
             <Field label={t('templates.subject')} required error={formErrs.errors.subject}>
               <div className="space-y-1.5">
-                <Input value={form.subject} hasError={Boolean(formErrs.errors.subject)} onChange={e => { patch({ subject: e.target.value }); formErrs.clearField('subject'); }} placeholder={t('templates.subjectPlaceholder')} />
+                <Input ref={subjectInputRef} value={form.subject} hasError={Boolean(formErrs.errors.subject)} onChange={e => { patch({ subject: e.target.value }); formErrs.clearField('subject'); }} placeholder={t('templates.subjectPlaceholder')} />
                 <div className="flex flex-wrap items-center gap-1">
                   {SUBJECT_VARS.map(v => (
-                    <button key={v} type="button" onClick={() => setForm(prev => ({ ...prev, subject: `${prev.subject}${v}` }))} className="rounded border border-border bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors hover:border-brand hover:text-brand-ink">+{v}</button>
+                    <button key={v} type="button" onMouseDown={e => e.preventDefault()} onClick={() => { insertIntoTextControl(subjectInputRef.current, 'subject', v); formErrs.clearField('subject'); }} className="rounded border border-border bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary transition-colors hover:border-brand hover:text-brand-ink">+{v}</button>
                   ))}
                 </div>
               </div>
@@ -370,7 +432,7 @@ export function TemplateEditorSheet({
                   {sampleQrDataUrl && form.htmlBody.includes('{{.QRCode') && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success-ink"><QrCode className="h-3 w-3" />{t('templates.qrPreviewActive')}</span>
                   )}
-                  {renderPreviewControls(editorTab === 'preview')}
+                  {renderPreviewControls(true)}
                 </>
               )}
             </div>
@@ -391,12 +453,17 @@ export function TemplateEditorSheet({
               </div>
               <div className={editorTab === 'split' ? 'grid gap-3 lg:grid-cols-2' : ''}>
                 <Field label={t('templates.htmlBody')} error={formErrs.errors.html_body}>
-                  <CodeEditor ref={editorRef} value={form.htmlBody} onChange={htmlBody => { patch({ htmlBody }); formErrs.clearField('html_body'); }} language="html" height="320px" />
+                  <div className="h-[320px] group-data-[expanded=true]/sheet:h-[52vh]">
+                    <CodeEditor ref={editorRef} value={form.htmlBody} onChange={htmlBody => { patch({ htmlBody }); formErrs.clearField('html_body'); }} language="html" height="100%" />
+                  </div>
                 </Field>
                 {editorTab === 'split' && !fullscreenPreviewOpen && (
                   <Field label={t('templates.tab.preview')}>
                     <div className="overflow-hidden rounded-xl border border-border bg-surface-muted/45 p-2">
-                      <TemplatePreviewFrame srcDoc={previewSrcDoc} className="h-[320px] w-full rounded-lg border border-border-strong bg-white shadow-xs group-data-[expanded=true]/sheet:h-[52vh]" />
+                      {renderPreviewSubjectStrip()}
+                      <div className="flex justify-center">
+                        <TemplatePreviewFrame srcDoc={previewSrcDoc} className={`h-[320px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/sheet:h-[52vh] ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
+                      </div>
                     </div>
                   </Field>
                 )}
@@ -405,20 +472,27 @@ export function TemplateEditorSheet({
           )}
 
           {editorTab === 'preview' && !fullscreenPreviewOpen && (
-            <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
-              <TemplatePreviewFrame srcDoc={previewSrcDoc} className={`h-[380px] w-full rounded-lg border border-border-strong bg-white shadow-xs group-data-[expanded=true]/sheet:h-[60vh] ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
+            <div className="rounded-xl border border-border bg-surface-muted/45 p-3">
+              {renderPreviewSubjectStrip()}
+              <div className="flex justify-center">
+                <TemplatePreviewFrame srcDoc={previewSrcDoc} className={`h-[380px] w-full rounded-lg border border-border-strong bg-white shadow-xs transition-[max-width] duration-200 group-data-[expanded=true]/sheet:h-[60vh] ${previewViewport === 'mobile' ? 'max-w-[390px]' : ''}`} />
+              </div>
             </div>
           )}
 
           {editorTab === 'text' && (
-            <div className="space-y-2">
-              <div className="flex justify-end">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-ink-muted">{t('templates.insertVariable')}</span>
+                  {renderVarChips(TEXT_TEMPLATE_VARS)}
+                </div>
                 <Button size="xs" variant="secondary" disabled={!form.htmlBody.trim()} onClick={() => { patch({ textBody: htmlToPlainText(form.htmlBody) }); formErrs.clearField('text_body'); }}>
                   <FileText className="h-3 w-3" />{t('templates.extractTextFromHtml')}
                 </Button>
               </div>
               <Field label={t('templates.textBody')} error={formErrs.errors.text_body}>
-                <Textarea rows={8} value={form.textBody} hasError={Boolean(formErrs.errors.text_body)} onChange={e => { patch({ textBody: e.target.value }); formErrs.clearField('text_body'); }} placeholder={t('templates.textPlaceholder')} />
+                <Textarea ref={textAreaRef} rows={8} value={form.textBody} hasError={Boolean(formErrs.errors.text_body)} onChange={e => { patch({ textBody: e.target.value }); formErrs.clearField('text_body'); }} placeholder={t('templates.textPlaceholder')} />
               </Field>
             </div>
           )}
@@ -462,17 +536,6 @@ export function TemplateEditorSheet({
               </Field>
             )}
 
-            <Field label={t('templates.codeTemplateBinding')} hint={t('templates.codeTemplateHint')}>
-              {(codeTemplatesQuery.data ?? []).length > 0 ? (
-                <Combobox value={form.codeTemplateId} onValueChange={codeTemplateId => patch({ codeTemplateId })} allowEmpty emptyLabel={t('templates.codeTemplateNone')} searchPlaceholder={t('templates.codeTemplateSearch')} options={codeTemplateOptions} />
-              ) : (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                  {t('templates.codeTemplateEmpty')}
-                  <Button variant="secondary" size="xs" onClick={() => { onOpenChange(false); void navigate('/exetools?tab=templates'); }}>{t('templates.codeTemplateGoCreate')}</Button>
-                </div>
-              )}
-            </Field>
-
             <Field label={t('templates.col.status')}>
               <Select value={form.status} onValueChange={v => patch({ status: normalizeTemplateStatus(v) })} options={statusOptions} />
             </Field>
@@ -483,15 +546,15 @@ export function TemplateEditorSheet({
       <TemplateBlueprintsModal
         open={blueprintsOpen}
         onOpenChange={setBlueprintsOpen}
-        onApply={(bp, title) => setForm(prev => ({ ...prev, name: prev.name.trim() ? prev.name : title, subject: bp.subject, htmlBody: bp.htmlBody, textBody: bp.textBody }))}
+        onApply={handleApplyBlueprint}
       />
-      <TemplateGuideModal open={guideOpen} onOpenChange={setGuideOpen} onInsert={insertHtmlVar} />
+      <TemplateGuideModal open={guideOpen} onOpenChange={setGuideOpen} onInsert={insertBodyVar} />
 
       <Modal
         open={fullscreenPreviewOpen}
         onOpenChange={setFullscreenPreviewOpen}
         title={`${t('common.fullscreenPreview')} · ${form.name.trim() || t('templates.new')}`}
-        description={form.subject.trim() || undefined}
+        description={substituteTemplatePreviewText(form.subject, previewSampleData, form.name).trim() || undefined}
         size="xl"
         expandable
         defaultExpanded

@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { DashboardSummary } from '@/api/generated';
 import { renderWithProviders } from '@/test/renderWithProviders';
@@ -29,6 +30,7 @@ describe('DashboardCommandDeck', () => {
         campaign: {
           id: 'cmp-live', name: 'Q4 VPN Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
           smtp_account_id: 's1', smtp_pool_id: '', email_template_id: 't1', site_service_id: 'site1',
+          build_recipe_id: '',
           notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
           send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0, batch_schedule: '',
           scheduled_at: 0, schedule_version: 1,
@@ -78,5 +80,43 @@ describe('DashboardCommandDeck', () => {
     expect(screen.getByText('历史中招率走势')).toBeInTheDocument();
     expect(screen.getByText('Q3 Drill')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '导入素材包' })).toBeInTheDocument();
+  });
+
+  it('drills live rate tiles and hit rows to matching campaign tab and stage', async () => {
+    const user = userEvent.setup();
+    function LocationProbe() {
+      const loc = useLocation();
+      return <div data-testid="loc">{`${loc.pathname}${loc.search}`}</div>;
+    }
+    const summary = baseSummary({
+      status_counts: { draft: 0, scheduled: 0, running: 1, paused: 0, completed: 0, cancelled: 0 },
+      live_campaigns: [{
+        campaign: {
+          id: 'cmp-live', name: 'Q4 VPN Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
+          smtp_account_id: 's1', smtp_pool_id: '', email_template_id: 't1', site_service_id: 'site1',
+          build_recipe_id: '',
+          notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
+          send_per_email_interval_seconds: 0, send_per_email_interval_max_seconds: 0, batch_schedule: '',
+          scheduled_at: 0, schedule_version: 1,
+          created_at: 1700000000000, updated_at: 1700000000000, archived_at: 0, archive_size: 0, target_count: 50,
+        },
+        funnel: { ...emptyFunnel, target_total: 50, sent: 40, opened: 22, clicked: 12, submitted: 5, interacted: 8 },
+        recent_hits: [{
+          id: 'ev-1', campaign_id: 'cmp-live', event_type: 'form_submitted',
+          target_email: 'alice@corp.local', target_name: 'Alice', department: 'Finance', created_at: Date.now() - 60_000,
+        }],
+      }],
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/" element={<DashboardCommandDeck summary={summary} maskIdentity={false} readinessReady actionPending={false} onPause={vi.fn()} onResume={vi.fn()} />} />
+        <Route path="/campaigns/:id" element={<LocationProbe />} />
+      </Routes>,
+      { initialEntries: ['/'] },
+    );
+
+    await user.click(screen.getByRole('button', { name: /交互率/ }));
+    expect(await screen.findByTestId('loc')).toHaveTextContent('/campaigns/cmp-live?tab=records&stage=interacted');
   });
 });

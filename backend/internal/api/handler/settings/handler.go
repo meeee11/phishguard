@@ -27,7 +27,7 @@ import (
 	"fishtool/internal/logutil"
 	mcpsvc "fishtool/internal/mcp"
 	"fishtool/internal/secret"
-	beaconservice "fishtool/internal/service/beacon"
+	"fishtool/internal/service/artifactbuild"
 	"fishtool/internal/service/notification"
 	"fishtool/internal/store"
 	"fishtool/internal/updater"
@@ -310,7 +310,7 @@ func (h *Handler) HandleMinGW(w http.ResponseWriter, r *http.Request) {
 		validate: func(v *mingwSettings) error {
 			v.X64, v.X86 = strings.TrimSpace(v.X64), strings.TrimSpace(v.X86)
 			for _, p := range [][2]string{{"x64", v.X64}, {"x86", v.X86}} {
-				if p[1] != "" && beaconservice.ValidateCompilerPath(p[1]) != nil {
+				if p[1] != "" && artifactbuild.ValidateCompilerPath(p[1]) != nil {
 					return apperr.NewValidationKey(msg.M(contract.CompilerPathInvalid, msg.Params{"arch": p[0], "path": p[1]}))
 				}
 			}

@@ -96,7 +96,7 @@ export interface OperationsStatus {
   entities: {
     campaigns: number; email_templates: number; smtp_accounts: number; active_smtp: number;
     site_services: number; running_sites: number; scenarios: number; attachments: number;
-    beacon_listeners: number; running_listeners: number; beacon_victims: number;
+    beacon_listeners: number; running_listeners: number; hosts: number;
   };
   scheduler: {
     running: boolean; started_at?: string; jobs_processed: number; emails_sent: number; emails_failed: number;

@@ -17,7 +17,7 @@ vi.mock('@/lib/clipboard', () => ({
 vi.mock('@/api/audience', () => ({ listOrgUnits: vi.fn() }));
 
 import { listOrgUnits } from '@/api/audience';
-import { createSmtpPool, getSmtpAccount, getSmtpStats, listSmtpAccounts, listSmtpPools, testSmtpAccount, testSmtpPool, updateSmtpAccount } from '@/api/infra';
+import { createSmtpAccount, createSmtpPool, getSmtpAccount, getSmtpStats, listSmtpAccounts, listSmtpPools, testSmtpAccount, testSmtpPool, updateSmtpAccount } from '@/api/infra';
 
 const ACCT: SMTPAccountResponse = {
   id: 'acc-1', name: 'Corporate Relay', host: 'smtp.corp.local', port: 587, username: 'mailer@corp.local', from_name: 'IT Security',
@@ -39,6 +39,7 @@ describe('SmtpPage', () => {
     vi.mocked(listSmtpPools).mockResolvedValue([POOL, { ...POOL, id: 'pool-2', name: 'Backup Pool', members: [] }]);
     vi.mocked(listOrgUnits).mockResolvedValue({ units: [] });
     vi.mocked(getSmtpAccount).mockResolvedValue(ACCT);
+    vi.mocked(createSmtpAccount).mockResolvedValue({ ...ACCT, id: 'acc-163', name: '163 Drill', host: 'smtp.163.com', port: 465, tls_mode: 'tls', from_address: 'drill@163.com', username: 'drill@163.com' });
     vi.mocked(updateSmtpAccount).mockResolvedValue(ACCT);
     vi.mocked(testSmtpAccount).mockResolvedValue({ success: true, message: 'OK' });
     vi.mocked(createSmtpPool).mockResolvedValue({ ...POOL, id: 'pool-3', name: 'Drill Pool' });
@@ -85,5 +86,43 @@ describe('SmtpPage', () => {
     await user.click(screen.getByRole('button', { name: '开始测试' }));
     await waitFor(() => expect(testSmtpPool).toHaveBeenCalledWith('pool-1', 'probe@corp.local'));
     expect(await screen.findByText('共 1 个成员：成功 1，失败 0')).toBeInTheDocument();
+  });
+
+  it('shows QQ/163 preset quota reference, fills SMTP fields on click, requires host in relay mode, and supports Save & Test', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SmtpPage />, { initialEntries: ['/smtp'] });
+    expect(await screen.findByText('Corporate Relay')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '新建发信账号' }));
+    expect(await screen.findByText('smtp.qq.com:465')).toBeInTheDocument();
+    expect(screen.getByText('约 40 封/天')).toBeInTheDocument();
+    expect(screen.getByText('smtp.163.com:465')).toBeInTheDocument();
+    expect(screen.getByText('约 300 封/天')).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText('如：IT 通知发信通道'), '163 Drill');
+    await user.type(screen.getByPlaceholderText('notice@company.com'), 'drill@163.com');
+    // Host is required in relay mode
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '保存并测试' })).toBeDisabled();
+
+    // Auto-detected 163 quick-fill chip appears and fills host/port/TLS/username
+    await user.click(screen.getByRole('button', { name: '填入 163 邮箱' }));
+    expect(screen.getByDisplayValue('smtp.163.com')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('465')).toBeInTheDocument();
+    expect(screen.getByLabelText('认证用户名')).toHaveValue('drill@163.com');
+
+    const saveAndTestBtn = screen.getByRole('button', { name: '保存并测试' });
+    expect(saveAndTestBtn).toBeEnabled();
+    await user.click(saveAndTestBtn);
+    await waitFor(() => expect(createSmtpAccount).toHaveBeenCalledWith(expect.objectContaining({
+      name: '163 Drill',
+      host: 'smtp.163.com',
+      port: 465,
+      tls_mode: 'tls',
+      from_address: 'drill@163.com',
+      username: 'drill@163.com',
+    })));
+    // Transitions directly into test modal for the newly saved account
+    expect(await screen.findByText('测试发信：163 Drill')).toBeInTheDocument();
   });
 });

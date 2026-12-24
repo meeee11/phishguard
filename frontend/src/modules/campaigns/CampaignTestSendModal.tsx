@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { MailCheck, Send, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -11,6 +11,7 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 
 export function CampaignTestSendModal({ campaign, open, onOpenChange }: { campaign: Campaign; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useT();
+  const formId = useId();
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [result, setResult] = useState<CampaignTestSendResponse | null>(null);
@@ -24,6 +25,7 @@ export function CampaignTestSendModal({ campaign, open, onOpenChange }: { campai
 
   const sendMutation = useMutation({
     mutationFn: () => testSendCampaign(campaign.id, { email: email.trim(), display_name: displayName.trim() || undefined }),
+    onMutate: () => { setResult(null); },
     onSuccess: res => {
       fieldErrs.clearAll(); setResult(res);
       if (res.success) toast.success(res.message); else toast.error(res.message);
@@ -41,16 +43,17 @@ export function CampaignTestSendModal({ campaign, open, onOpenChange }: { campai
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>{t('common.close')}</Button>
-          <Button variant="primary" size="sm" disabled={!prereqsReady || !email.trim()} loading={sendMutation.isPending} onClick={() => sendMutation.mutate()}>
-            <Send className="h-3.5 w-3.5" />{t('campaign.testSend.submit')}
+          <Button type="submit" form={formId} variant="primary" size="sm" disabled={!prereqsReady || !email.trim()} loading={sendMutation.isPending}>
+            {!sendMutation.isPending && <Send className="h-3.5 w-3.5" />}
+            {t('campaign.testSend.submit')}
           </Button>
         </>
       }
     >
-      <form onSubmit={e => { e.preventDefault(); if (prereqsReady && email.trim() && !sendMutation.isPending) sendMutation.mutate(); }} className="space-y-4">
+      <form id={formId} onSubmit={e => { e.preventDefault(); if (prereqsReady && email.trim() && !sendMutation.isPending) sendMutation.mutate(); }} className="space-y-4">
         {!prereqsReady && <Alert tone="warning">{t('campaign.testSend.missingPrereq')}</Alert>}
         <Field label={t('campaign.testSend.emailLabel')} required error={fieldErrs.errors.email}>
-          <Input type="email" value={email} hasError={Boolean(fieldErrs.errors.email)} onChange={e => { setEmail(e.target.value); fieldErrs.clearField('email'); }} placeholder={t('campaign.testSend.emailPlaceholder')} className="font-mono text-xs" autoFocus />
+          <Input type="email" required value={email} hasError={Boolean(fieldErrs.errors.email)} onChange={e => { setEmail(e.target.value); fieldErrs.clearField('email'); }} placeholder={t('campaign.testSend.emailPlaceholder')} className="font-mono text-xs" autoFocus />
         </Field>
         <Field label={t('campaign.testSend.nameLabel')} error={fieldErrs.errors.display_name}>
           <Input value={displayName} hasError={Boolean(fieldErrs.errors.display_name)} onChange={e => { setDisplayName(e.target.value); fieldErrs.clearField('display_name'); }} placeholder={t('campaign.testSend.namePlaceholder')} />
@@ -69,7 +72,7 @@ export function CampaignTestSendModal({ campaign, open, onOpenChange }: { campai
                 {result.inline_qr_count > 0 && <Badge tone="info" size="sm">{t('campaign.testSend.qrBadge', { count: result.inline_qr_count })}</Badge>}
                 {result.attachment_count > 0 && <Badge tone="neutral" size="sm">{t('campaign.testSend.attachmentsBadge', { count: result.attachment_count })}</Badge>}
               </div>
-              {result.skipped_exe_build && <p className="text-[11px] opacity-90">{t('campaign.testSend.exeSkippedNote')}</p>}
+              {result.skipped_target_build && <p className="text-[11px] opacity-90">{t('campaign.testSend.targetBuildSkippedNote')}</p>}
             </div>
           </Alert>
         )}

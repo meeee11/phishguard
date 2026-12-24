@@ -5,7 +5,7 @@ import { renderWithProviders } from '@/test/renderWithProviders';
 import { AppShell } from './AppShell';
 
 vi.mock('@/modules/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', username: 'admin' }, logout: vi.fn() }) }));
-vi.mock('@/lib/sse', () => ({ useLiveInvalidation: vi.fn() }));
+vi.mock('@/lib/sse', () => ({ useLiveInvalidation: vi.fn(), reconnectSseNow: vi.fn() }));
 vi.mock('@/api/system', () => ({
   getUnreadNotificationCount: vi.fn().mockResolvedValue({ count: 0 }),
   listNotifications: vi.fn().mockResolvedValue({ data: [], total: 0, page: 1, page_size: 6 }),

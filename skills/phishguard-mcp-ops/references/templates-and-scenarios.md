@@ -14,7 +14,7 @@
 - `status`：仅限 **`active`** | **`draft`** | **`archived`**（严禁传 `inactive`）
 - `link_labels`：逗号分隔的多链接标签列表，例如 `"立即核对,查看详情"`（仅在正文使用带标签变量时需要声明）
 - `attachment_ids`：字符串数组，引用已在控制台上传的附件 ID（可用 `attachments_list` 查询）
-- `code_template_id`：绑定 EXE 载荷代码模板 ID（可选，从 `exetools_templates_list` 查询）
+- `build_recipe_id`：绑定载荷构建配方 ID（可选，从 `builder_recipes_list` 查询）
 
 ### 2. 合法模板变量白名单（区分大小写，严禁自造变量！）
 

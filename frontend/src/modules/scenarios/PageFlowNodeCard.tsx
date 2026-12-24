@@ -14,7 +14,7 @@ export interface PageNodeData extends Record<string, unknown> {
 export type ScenarioFlowNode = Node<PageNodeData, 'pageNode'>;
 const HANDLE_CLS = '!h-2.5 !w-2.5 !border-2 !border-surface !bg-brand';
 
-export const PageFlowNodeCard = memo(function PageFlowNodeCard({ data }: NodeProps<ScenarioFlowNode>) {
+export const PageFlowNodeCard = memo(function PageFlowNodeCard({ data, selected }: NodeProps<ScenarioFlowNode>) {
   const { t } = useT();
   const { page, isEntry, onEditCode, onAddTransition } = data;
   const { trackingCfg, hasCustomTracking, trackingGoalCount } = useMemo(() => {
@@ -27,7 +27,10 @@ export const PageFlowNodeCard = memo(function PageFlowNodeCard({ data }: NodePro
   }, [page.config_json, page.track_behaviors]);
 
   return (
-    <div className={cn('w-64 rounded-xl border bg-surface p-3.5 shadow-card transition-shadow hover:shadow-card-hover', isEntry ? 'border-brand ring-2 ring-brand/20' : 'border-border-strong')}>
+    <div className={cn(
+      'w-64 rounded-xl border bg-surface p-3.5 shadow-card transition-shadow hover:shadow-card-hover',
+      selected ? 'ring-2 ring-brand border-brand shadow-md' : isEntry ? 'border-brand ring-2 ring-brand/20' : 'border-border-strong',
+    )}>
       <Handle type="target" position={Position.Left} className={HANDLE_CLS} />
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-1.5">

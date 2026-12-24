@@ -5,11 +5,10 @@ import (
 	"time"
 
 	"fishtool/internal/doctime"
+	domainagent "fishtool/internal/domain/agent"
 	domainattachment "fishtool/internal/domain/attachment"
-	domainbeacon "fishtool/internal/domain/beacon"
 	domaincampaign "fishtool/internal/domain/campaign"
 	domaindashboard "fishtool/internal/domain/dashboard"
-	domainexetools "fishtool/internal/domain/exetools"
 	domainflow "fishtool/internal/domain/flow"
 	domainkit "fishtool/internal/domain/kit"
 	domainllm "fishtool/internal/domain/llm"
@@ -27,87 +26,91 @@ import (
 )
 
 type (
-	User                       = domainuser.User
-	Session                    = domainuser.Session
-	AuditLog                   = domainuser.AuditLog
-	AuditLogFilter             = domainuser.AuditLogFilter
-	Attachment                 = domainattachment.Attachment
-	Campaign                   = domaincampaign.Campaign
-	CampaignStatus             = domaincampaign.CampaignStatus
-	BeaconListener             = domainbeacon.Listener
-	BeaconVictim               = domainbeacon.Victim
-	BeaconVictimActivityCounts = domainbeacon.VictimActivityCounts
-	VictimTagGroup             = domainbeacon.VictimTagGroup
-	ScenarioListItem           = domainflow.ScenarioListItem
-	ScenarioStats              = domainflow.ScenarioStats
-	Notification               = domainnotification.Notification
-	NotificationStats          = domainnotification.NotificationStats
-	CodeTemplate               = domainexetools.CodeTemplate
-	PostProcessProfile         = domainexetools.PostProcessProfile
-	BuildAudit                 = domainexetools.BuildAudit
-	CampaignTarget             = domaincampaign.CampaignTarget
-	CampaignTargetOutcome      = domaincampaign.TargetOutcome
-	OrgUnitStat                = domaincampaign.OrgUnitStat
-	Person                     = domainperson.Person
-	PersonAddress              = domainperson.Address
-	PersonSearchRow            = domainperson.SearchRow
-	PersonRiskProfile          = domainperson.PersonRiskProfile
-	PersonCampaignRisk         = domainperson.PersonCampaignRisk
-	PersonFilter               = domainperson.Filter
-	PersonImportRow            = domainperson.ImportRow
-	PersonImportResult         = domainperson.ImportResult
-	OrgUnit                    = domainorg.Unit
-	Membership                 = domainorg.Membership
-	OrgStats                   = domainorg.Stats
-	OrgDeletionImpact          = domainorg.DeletionImpact
-	OrgRiskTrendPoint          = domainorg.RiskTrendPoint
-	Roster                     = domainroster.Roster
-	RosterVersion              = domainroster.Version
-	RosterVersionUsage         = domainroster.VersionUsage
-	PersonRosterRef            = domainroster.PersonRef
-	RosterMember               = domainroster.Member
-	SiteAsset                  = domainsite.SiteAsset
-	CampaignSendLog            = domaincampaign.CampaignSendLog
-	CampaignSendJob            = domaincampaign.CampaignSendJob
-	CanaryTarget               = domaincampaign.CanaryTarget
-	CanaryToken                = domaincampaign.CanaryToken
-	CanaryEvent                = domaincampaign.CanaryEvent
-	BatchEntry                 = domaincampaign.BatchEntry
-	DashboardCampaignOverview  = domaindashboard.CampaignOverview
-	EventDayCount              = domaindashboard.EventDayCount
-	LLMConfig                  = domainllm.LLMConfig
-	MCPToken                   = domainmcp.Token
-	MCPToolCallStatRow         = domainmcp.ToolCallStatRow
-	SiteService                = domainsite.SiteService
-	SiteStats                  = domainsite.Stats
-	SiteTimelineItem           = domainsite.TimelineItem
-	SiteVisitLog               = domainsite.SiteVisitLog
-	SiteCallbackCapture        = domainsite.CallbackCapture
-	SMTPAccount                = domainsmtp.SMTPAccount
-	EmailBounce                = domainsmtp.EmailBounce
-	SmtpPool                   = domainsmtp.Pool
-	SmtpPoolMember             = domainsmtp.PoolMember
-	SmtpPoolRoute              = domainsmtp.PoolRoute
-	SMTPStats                  = domainsmtp.Stats
-	EmailTemplate              = domaintemplate.EmailTemplate
-	TrackingToken              = domaintracking.TrackingToken
-	TargetLinkStatus           = domaintracking.TargetLinkStatus
-	CampaignEvent              = domaintracking.CampaignEvent
-	DropEvent                  = domaintracking.DropEvent
-	EventExtent                = domaintracking.EventExtent
-	StageDayCount              = domaintracking.StageDayCount
-	CampaignDeletionImpact     = domaincampaign.DeletionImpact
-	SiteDeletionImpact         = domainsite.DeletionImpact
-	SiteDashboardSummary       = domainsite.DashboardSummary
-	TargetStats                = domaintracking.TargetStats
-	PageLinkStat               = domaintracking.PageLinkStat
-	CampaignFunnel             = domaintracking.CampaignFunnel
-	OperationalStats           = domainoperations.Stats
-	Scenario                   = domainflow.Scenario
-	ScenarioPublishedSnapshot  = domainflow.ScenarioPublishedSnapshot
-	ScenarioPage               = domainflow.ScenarioPage
-	ScenarioTransition         = domainflow.ScenarioTransition
-	FlowSession                = domainflow.FlowSession
+	User                      = domainuser.User
+	Session                   = domainuser.Session
+	AuditLog                  = domainuser.AuditLog
+	AuditLogFilter            = domainuser.AuditLogFilter
+	Attachment                = domainattachment.Attachment
+	Campaign                  = domaincampaign.Campaign
+	CampaignStatus            = domaincampaign.CampaignStatus
+	Listener                  = domainagent.Listener
+	AgentProfile              = domainagent.AgentProfile
+	DeliveryProfile           = domainagent.DeliveryProfile
+	BuildRecipe               = domainagent.BuildRecipe
+	BuildRecord               = domainagent.BuildRecord
+	IssuedPayload             = domainagent.IssuedPayload
+	PayloadRun                = domainagent.PayloadRun
+	Observation               = domainagent.Observation
+	Host                      = domainagent.Host
+	HostPayloadLink           = domainagent.HostPayloadLink
+	Evidence                  = domainagent.Evidence
+	ScenarioListItem          = domainflow.ScenarioListItem
+	ScenarioStats             = domainflow.ScenarioStats
+	Notification              = domainnotification.Notification
+	NotificationStats         = domainnotification.NotificationStats
+	CampaignTarget            = domaincampaign.CampaignTarget
+	CampaignTargetOutcome     = domaincampaign.TargetOutcome
+	OrgUnitStat               = domaincampaign.OrgUnitStat
+	Person                    = domainperson.Person
+	PersonAddress             = domainperson.Address
+	PersonSearchRow           = domainperson.SearchRow
+	PersonRiskProfile         = domainperson.PersonRiskProfile
+	PersonCampaignRisk        = domainperson.PersonCampaignRisk
+	PersonFilter              = domainperson.Filter
+	PersonImportRow           = domainperson.ImportRow
+	PersonImportResult        = domainperson.ImportResult
+	OrgUnit                   = domainorg.Unit
+	Membership                = domainorg.Membership
+	OrgStats                  = domainorg.Stats
+	OrgDeletionImpact         = domainorg.DeletionImpact
+	OrgRiskTrendPoint         = domainorg.RiskTrendPoint
+	Roster                    = domainroster.Roster
+	RosterVersion             = domainroster.Version
+	RosterVersionUsage        = domainroster.VersionUsage
+	PersonRosterRef           = domainroster.PersonRef
+	RosterMember              = domainroster.Member
+	SiteAsset                 = domainsite.SiteAsset
+	CampaignSendLog           = domaincampaign.CampaignSendLog
+	CampaignSendJob           = domaincampaign.CampaignSendJob
+	CanaryTarget              = domaincampaign.CanaryTarget
+	CanaryToken               = domaincampaign.CanaryToken
+	CanaryEvent               = domaincampaign.CanaryEvent
+	BatchEntry                = domaincampaign.BatchEntry
+	DashboardCampaignOverview = domaindashboard.CampaignOverview
+	EventDayCount             = domaindashboard.EventDayCount
+	LLMConfig                 = domainllm.LLMConfig
+	MCPToken                  = domainmcp.Token
+	MCPToolCallStatRow        = domainmcp.ToolCallStatRow
+	SiteService               = domainsite.SiteService
+	SiteStats                 = domainsite.Stats
+	SiteTimelineItem          = domainsite.TimelineItem
+	SiteVisitLog              = domainsite.SiteVisitLog
+	SiteCallbackCapture       = domainsite.CallbackCapture
+	SMTPAccount               = domainsmtp.SMTPAccount
+	EmailBounce               = domainsmtp.EmailBounce
+	SmtpPool                  = domainsmtp.Pool
+	SmtpPoolMember            = domainsmtp.PoolMember
+	SmtpPoolRoute             = domainsmtp.PoolRoute
+	SMTPStats                 = domainsmtp.Stats
+	EmailTemplate             = domaintemplate.EmailTemplate
+	TrackingToken             = domaintracking.TrackingToken
+	TargetLinkStatus          = domaintracking.TargetLinkStatus
+	CampaignEvent             = domaintracking.CampaignEvent
+	DropEvent                 = domaintracking.DropEvent
+	EventExtent               = domaintracking.EventExtent
+	StageDayCount             = domaintracking.StageDayCount
+	CampaignDeletionImpact    = domaincampaign.DeletionImpact
+	SiteDeletionImpact        = domainsite.DeletionImpact
+	SiteDashboardSummary      = domainsite.DashboardSummary
+	TargetStats               = domaintracking.TargetStats
+	PageLinkStat              = domaintracking.PageLinkStat
+	CampaignFunnel            = domaintracking.CampaignFunnel
+	OperationalStats          = domainoperations.Stats
+	Scenario                  = domainflow.Scenario
+	ScenarioPublishedSnapshot = domainflow.ScenarioPublishedSnapshot
+	ScenarioPage              = domainflow.ScenarioPage
+	ScenarioTransition        = domainflow.ScenarioTransition
+	FlowSession               = domainflow.FlowSession
 )
 
 type PaginatedResponse[T any] struct {
@@ -224,33 +227,65 @@ type AuditStore interface {
 }
 
 type BeaconStore interface {
-	ListListeners(ctx context.Context, search string, page, pageSize int) ([]BeaconListener, int, error)
-	SearchBeaconListeners(ctx context.Context, search string, limit int) ([]BeaconListener, error)
-	GetListener(ctx context.Context, id string) (BeaconListener, error)
-	CreateListener(ctx context.Context, l BeaconListener) (BeaconListener, error)
-	UpdateListener(ctx context.Context, l BeaconListener) (BeaconListener, error)
+	ListListeners(ctx context.Context, search string, page, pageSize int) ([]Listener, int, error)
+	SearchBeaconListeners(ctx context.Context, search string, limit int) ([]Listener, error)
+	GetListener(ctx context.Context, id string) (Listener, error)
+	CreateListener(ctx context.Context, l Listener) (Listener, error)
+	UpdateListener(ctx context.Context, l Listener) (Listener, error)
 	DeleteListener(ctx context.Context, id string) error
 	SetListenerStatus(ctx context.Context, id, status string) error
-	ListRunningListeners(ctx context.Context) ([]BeaconListener, error)
-	ListVictims(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]BeaconVictim, int, error)
-	CountVictimActivity(ctx context.Context, listenerID, search string) (BeaconVictimActivityCounts, error)
-	ListenerHostCounts(ctx context.Context) (map[string]int, error)
-	ListVictimTagGroups(ctx context.Context, search, activity string, page, pageSize int) ([]VictimTagGroup, int, error)
-	ListVictimsByTag(ctx context.Context, tag string, page, pageSize int) ([]BeaconVictim, int, error)
-	GetVictim(ctx context.Context, id string) (BeaconVictim, error)
-	CreateVictim(ctx context.Context, v BeaconVictim) (BeaconVictim, error)
-	DeleteVictim(ctx context.Context, id string) ([]string, error)
-	DeleteAllVictims(ctx context.Context) ([]string, error)
-	DeleteVictimsByIDs(ctx context.Context, ids []string) ([]string, int, error)
-	ListReferencedScreenshotFiles(ctx context.Context) (map[string]struct{}, error)
+	ListRunningListeners(ctx context.Context) ([]Listener, error)
 }
 
-type BuildAuditStore interface {
-	WriteBuildAudit(ctx context.Context, a BuildAudit) error
-	ListBuildAudits(ctx context.Context, codeTemplateID, result, q string, page, pageSize int) ([]BuildAudit, int, error)
-	GetBuildAuditByPayloadID(ctx context.Context, payloadID string) (BuildAudit, error)
-	RevokeBuildAudit(ctx context.Context, payloadID string) error
+type BuilderStore interface {
+	ListAgentProfiles(ctx context.Context, search string, page, pageSize int) ([]AgentProfile, int, error)
+	GetAgentProfile(ctx context.Context, id string) (AgentProfile, error)
+	GetAgentProfileRevision(ctx context.Context, id string, revision int) (AgentProfile, error)
+	CreateAgentProfile(ctx context.Context, p AgentProfile) (AgentProfile, error)
+	UpdateAgentProfile(ctx context.Context, p AgentProfile) (AgentProfile, error)
+	DeleteAgentProfile(ctx context.Context, id string) error
+	ListDeliveryProfiles(ctx context.Context, search string, page, pageSize int) ([]DeliveryProfile, int, error)
+	GetDeliveryProfile(ctx context.Context, id string) (DeliveryProfile, error)
+	GetDeliveryProfileRevision(ctx context.Context, id string, revision int) (DeliveryProfile, error)
+	CreateDeliveryProfile(ctx context.Context, p DeliveryProfile) (DeliveryProfile, error)
+	UpdateDeliveryProfile(ctx context.Context, p DeliveryProfile) (DeliveryProfile, error)
+	DeleteDeliveryProfile(ctx context.Context, id string) error
+	ListBuildRecipes(ctx context.Context, search string, page, pageSize int) ([]BuildRecipe, int, error)
+	GetBuildRecipe(ctx context.Context, id string) (BuildRecipe, error)
+	CreateBuildRecipe(ctx context.Context, b BuildRecipe) (BuildRecipe, error)
+	UpdateBuildRecipe(ctx context.Context, b BuildRecipe) (BuildRecipe, error)
+	DeleteBuildRecipe(ctx context.Context, id string) error
+	SaveBuildRecord(ctx context.Context, b BuildRecord) (BuildRecord, error)
+	GetBuildRecord(ctx context.Context, id string) (BuildRecord, error)
+	ListBuildRecords(ctx context.Context, recipeID, result, buildKind string, page, pageSize int) ([]BuildRecord, int, error)
+	IssuePayload(ctx context.Context, p IssuedPayload, b *BuildRecord) error
+	GetIssuedPayload(ctx context.Context, payloadID string) (IssuedPayload, error)
+	RevokeIssuedPayload(ctx context.Context, payloadID string) error
+	ListIssuedPayloads(ctx context.Context, campaignID string, page, pageSize int) ([]IssuedPayload, int, error)
+	CountActiveIssuedPayloadsByKey(ctx context.Context, keyID string) (int, error)
 	ClaimPayloadSequence(ctx context.Context, payloadID string, session []byte, seq int64) (bool, error)
+	GetOrCreateRun(ctx context.Context, run PayloadRun) (PayloadRun, error)
+	UpsertHost(ctx context.Context, h Host, link HostPayloadLink) (Host, HostPayloadLink, error)
+	SetRunHost(ctx context.Context, runID, hostID string) error
+	InsertObservation(ctx context.Context, o Observation) (Observation, error)
+	ListObservationsByPayload(ctx context.Context, payloadID string) ([]Observation, error)
+	ListObservationsByHost(ctx context.Context, hostID string, limit int) ([]Observation, error)
+	InsertEvidence(ctx context.Context, e Evidence) (Evidence, error)
+	ListEvidenceByPayload(ctx context.Context, payloadID string) ([]Evidence, error)
+	ListEvidenceByHost(ctx context.Context, hostID string) ([]Evidence, error)
+	PruneOldestEvidenceByPayload(ctx context.Context, payloadID, category string, maxFiles, keep int) (removed []string, kept []string, err error)
+	GetHost(ctx context.Context, id string) (Host, error)
+	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
+	ListHosts(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]Host, int, error)
+	ListHostPayloadLinks(ctx context.Context, hostID string) ([]HostPayloadLink, error)
+	ListRunsByPayload(ctx context.Context, payloadID string) ([]PayloadRun, error)
+	ListRunsByHost(ctx context.Context, hostID string, limit int) ([]PayloadRun, error)
+	SearchAgentProfiles(ctx context.Context, search string, limit int) ([]AgentProfile, error)
+	SearchDeliveryProfiles(ctx context.Context, search string, limit int) ([]DeliveryProfile, error)
+	SearchBuildRecipes(ctx context.Context, search string, limit int) ([]BuildRecipe, error)
+	SearchHosts(ctx context.Context, search string, limit int) ([]Host, error)
+	GetEvidence(ctx context.Context, id string) (Evidence, error)
+	DeleteHost(ctx context.Context, id string) error
 }
 
 type ScenarioStore interface {
@@ -294,7 +329,7 @@ type ReadTxRunner interface {
 type Store interface {
 	AuditStore
 	BeaconStore
-	BuildAuditStore
+	BuilderStore
 	ScenarioStore
 	TxRunner
 	ReadTxRunner
@@ -618,21 +653,6 @@ type Store interface {
 	GetSystemSetting(ctx context.Context, key string) (string, bool, error)
 	DeleteSystemSetting(ctx context.Context, key string) error
 	SetSystemSetting(ctx context.Context, key, valueJSON string) error
-
-	ListCodeTemplates(ctx context.Context, search string, page, pageSize int) ([]CodeTemplate, int, error)
-	SearchCodeTemplates(ctx context.Context, search string, limit int) ([]CodeTemplate, error)
-	GetCodeTemplate(ctx context.Context, id string) (CodeTemplate, error)
-	CreateCodeTemplate(ctx context.Context, t CodeTemplate) (CodeTemplate, error)
-	UpdateCodeTemplate(ctx context.Context, t CodeTemplate) (CodeTemplate, error)
-	DeleteCodeTemplate(ctx context.Context, id string) error
-	EnsureDefaultTemplate(ctx context.Context, defaultCode string) error
-
-	ListProfiles(ctx context.Context, template string, page, pageSize int) ([]PostProcessProfile, int, error)
-	SearchPostProcessProfiles(ctx context.Context, search string, limit int) ([]PostProcessProfile, error)
-	GetProfile(ctx context.Context, id string) (PostProcessProfile, error)
-	CreateProfile(ctx context.Context, p PostProcessProfile) (PostProcessProfile, error)
-	UpdateProfile(ctx context.Context, p PostProcessProfile) (PostProcessProfile, error)
-	DeleteProfile(ctx context.Context, id string) error
 
 	ListDrillKits(ctx context.Context, f domainkit.Filter) ([]domainkit.DrillKit, error)
 	GetDrillKit(ctx context.Context, id string) (domainkit.DrillKit, error)
