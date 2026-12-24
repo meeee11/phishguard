@@ -10,6 +10,7 @@ vi.mock('@/api/campaigns', () => ({
   getCampaignOrgUnitStats: vi.fn(), getCampaignLinkStats: vi.fn(), getFormSubmissions: vi.fn(),
   getFlowFunnel: vi.fn(), getFlowBranches: vi.fn(), getFlowStatusByTarget: vi.fn(),
   getTargetEvents: vi.fn(), listCampaignTargets: vi.fn(), listTargetLinks: vi.fn(),
+  listCampaignSendLogs: vi.fn(), listCampaignJobs: vi.fn(), getCampaignJobTargets: vi.fn(),
   getAttachmentDistStatus: vi.fn(), addCampaignTargets: vi.fn(), archiveCampaign: vi.fn(),
   batchRemoveCampaignTargets: vi.fn(), batchResendCampaignTargets: vi.fn(), cloneCampaign: vi.fn(), deleteCampaign: vi.fn(),
   downloadCampaignArchiveZip: vi.fn(), downloadCampaignBundle: vi.fn(), downloadCampaignReportDocx: vi.fn(),
@@ -28,9 +29,9 @@ vi.mock('@/lib/sse', () => ({ campaignTopic: (id: string) => `campaign:${id}`, s
 vi.mock('./CampaignDeliveryTab', () => ({ CampaignDeliveryTab: () => <div data-testid="delivery-tab" /> }));
 
 import {
-  downloadCampaignReportDocx, getCampaign, getCampaignFunnel, getCampaignLinkStats,
+  downloadCampaignReportDocx, getCampaign, getCampaignFunnel, getCampaignJobTargets, getCampaignLinkStats,
   getCampaignOrgUnitStats, getCampaignPrecheck, getCampaignStats, getFlowBranches, getFlowFunnel,
-  getFormSubmissions, listCampaignTargets, restoreCampaign,
+  getFormSubmissions, listCampaignJobs, listCampaignSendLogs, listCampaignTargets, restoreCampaign,
 } from '@/api/campaigns';
 import { getSite } from '@/api/infra';
 
@@ -249,5 +250,45 @@ describe('CampaignDetailPage', () => {
     await waitFor(() => {
       expect(listCampaignTargets).toHaveBeenCalledWith('cmp-1', 1, 20, '', 'failed');
     });
+  });
+
+  it('unifies send logs and scheduled jobs into tabs inside CampaignLogsTab and opens job drawer', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCampaignSendLogs).mockResolvedValue({
+      data: [{
+        id: 'log-1', campaign_id: 'cmp-1', target_id: 't-1', email: 'alice@demo.test',
+        smtp_account_id: 'smtp-1', smtp_account_name: '主发信网关', action: 'send', status: 'sent',
+        message: '250 2.0.0 OK', open_token_id: '', click_token_id: '', click_token_hash: '', created_at: 1700000000000,
+      }],
+      total: 1, page: 1, page_size: 20,
+    });
+    vi.mocked(listCampaignJobs).mockResolvedValue({
+      data: [{
+        id: 'job-1', campaign_id: 'cmp-1', kind: 'batch_schedule', batch_no: 1, batch_size: 16,
+        run_at: 1700000000000, status: 'succeeded', attempts: 1, locked_at: 0,
+        started_at: 1700000000000, finished_at: 1700000060000, sent_count: 16, failed_count: 0,
+        last_error: '', schedule_version: 1, created_at: 1700000000000, updated_at: 1700000060000,
+      }],
+      total: 1, page: 1, page_size: 10,
+    });
+    vi.mocked(getCampaignJobTargets).mockResolvedValue({
+      job_id: 'job-1', kind: 'batch_schedule', status: 'succeeded', batch_no: 1,
+      allocation_mode: 'executed_logs', batch_size: 16, total: 1, truncated: false,
+      targets: [{
+        target_id: 't-1', email: 'alice@demo.test', display_name: 'Alice', org_path: '研发中心',
+        send_status: 'sent', log_status: 'sent', log_message: '250 OK', smtp_account_name: '主发信网关', sent_at: 1700000005000,
+      }],
+    });
+
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1?tab=logs'], routePath: '/campaigns/:id' });
+
+    expect(await screen.findByText('alice@demo.test')).toBeInTheDocument();
+    expect(screen.getByText('主发信网关')).toBeInTheDocument();
+    expect(screen.getByText('250 2.0.0 OK')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: '排程任务队列' }));
+    expect(await screen.findByText('波次计划 #1')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /查看名单/ }));
+    expect(await screen.findByText('实际投递记录')).toBeInTheDocument();
   });
 });

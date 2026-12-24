@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ChevronRight, Download, Users } from 'lucide-react';
+import { AlertCircle, ChevronRight, Download, Layers, ScrollText, Server, Users } from 'lucide-react';
 import { campaignDownloads, getCampaignJobTargets, listCampaignJobs, listCampaignSendLogs } from '@/api/campaigns';
 import type { CampaignJobTargetItem, CampaignSendJob, CampaignSendLog } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, DataSurface, DataTable, EmptyState, LoadErrorAlert, Pagination, SearchInput, Segmented, Sheet, Skeleton, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, LoadErrorAlert, Pagination, SearchInput, Segmented, Sheet, Skeleton, type BadgeTone } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/cn';
+import { formatDateTime, formatNumber } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
 import { useTableState } from '@/lib/useTableState';
@@ -48,6 +49,7 @@ const recipientStatusMeta = (item: CampaignJobTargetItem): { tone: BadgeTone; la
 export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const { t } = useT();
   const exp = useExportAction();
+  const [activeSubTab, setActiveSubTab] = useState<'logs' | 'jobs'>('logs');
   const [jobsPage, setJobsPage] = useState(1);
   const [jobsPageSize, setJobsPageSize] = usePageSize('campaign-jobs', 10);
   const [logsStatus, setLogsStatus] = useState('');
@@ -70,7 +72,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const jobsColumns = useMemo<ColumnDef<CampaignSendJob, unknown>[]>(
     () => [
       { accessorKey: 'kind', header: t('campaign.delivery.jobsCol.kind'), cell: ({ row: { original: r } }) => <span className="text-xs font-medium text-ink">{JOB_KIND_KEY[r.kind] ? t(JOB_KIND_KEY[r.kind]!) : r.kind}{r.batch_no > 0 ? ` #${r.batch_no}` : ''}</span> },
-      { accessorKey: 'status', header: t('campaign.delivery.jobsCol.status'), cell: ({ row: { original: r } }) => <Badge size="sm" tone={JOB_TONES[r.status] ?? 'neutral'}>{JOB_STATUS_KEY[r.status] ? t(JOB_STATUS_KEY[r.status]!) : r.status}</Badge> },
+      { accessorKey: 'status', header: t('campaign.delivery.jobsCol.status'), cell: ({ row: { original: r } }) => <Badge size="sm" tone={JOB_TONES[r.status] ?? 'neutral'} dot pulse={r.status === 'running'}>{JOB_STATUS_KEY[r.status] ? t(JOB_STATUS_KEY[r.status]!) : r.status}</Badge> },
       { accessorKey: 'batch_size', header: t('campaign.delivery.jobsCol.batchSize'), meta: { align: 'right' }, cell: ({ row: { original: r } }) => <span className="font-mono text-xs whitespace-nowrap text-ink-secondary tnum">{r.batch_size > 0 ? t('campaign.delivery.jobsBatchSizePeople', { count: r.batch_size }) : '—'}</span> },
       {
         accessorKey: 'sent_count', header: t('campaign.delivery.jobsCol.result'), meta: { align: 'right' },
@@ -94,14 +96,51 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
       {
         accessorKey: 'email', header: t('campaign.delivery.logsCol.recipient'),
         cell: ({ row: { original: r } }) => (
-          <div className="min-w-0">
-            <div className="truncate font-mono text-xs font-medium text-ink" title={r.email}>{r.email}</div>
-            {r.message && r.status !== 'sent' && <div className="mt-0.5 text-[11px] break-all text-danger-ink" title={r.message}>{r.message}</div>}
+          <div className="group/logemail min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-mono text-xs font-medium text-ink" title={r.email}>{r.email}</span>
+              {r.action === 'resend' && <Badge size="sm" tone="info" className="shrink-0">{t('campaign.delivery.logsActionResend')}</Badge>}
+              <CopyButton
+                text={r.email}
+                tooltip={t('common.copyAddress')}
+                stopPropagation
+                className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover/logemail:opacity-100 focus-visible:opacity-100"
+              />
+            </div>
+            {r.message && r.status !== 'sent' && (
+              <div className="mt-0.5 flex items-center gap-1 text-[11px] break-all text-danger-ink" title={r.message}>
+                <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />
+                <span className="truncate">{r.message}</span>
+              </div>
+            )}
           </div>
         ),
       },
-      { accessorKey: 'status', header: t('campaign.delivery.logsCol.result'), cell: ({ row: { original: r } }) => <Badge size="sm" tone={r.status === 'sent' ? 'success' : r.status === 'pending' ? 'neutral' : 'danger'}>{LOG_STATUS_KEY[r.status] ? t(LOG_STATUS_KEY[r.status]!) : r.status}</Badge> },
-      { accessorKey: 'smtp_account_name', header: t('campaign.delivery.logsCol.smtp'), cell: ({ row }) => <span className="truncate text-xs text-ink-secondary">{row.original.smtp_account_name || '—'}</span> },
+      {
+        accessorKey: 'status', header: t('campaign.delivery.logsCol.result'),
+        cell: ({ row: { original: r } }) => (
+          <div className="min-w-0 space-y-0.5">
+            <Badge size="sm" tone={r.status === 'sent' ? 'success' : r.status === 'pending' ? 'neutral' : 'danger'} dot>
+              {LOG_STATUS_KEY[r.status] ? t(LOG_STATUS_KEY[r.status]!) : r.status}
+            </Badge>
+            {r.status === 'sent' && r.message && (
+              <div className="max-w-[200px] truncate font-mono text-[10.5px] text-ink-muted" title={r.message}>{r.message}</div>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'smtp_account_name', header: t('campaign.delivery.logsCol.smtp'),
+        cell: ({ row: { original: r } }) =>
+          r.smtp_account_name ? (
+            <span className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md border border-border/80 bg-surface-muted/45 px-2 py-0.5 text-xs text-ink-secondary" title={r.smtp_account_name}>
+              <Server className="h-3 w-3 shrink-0 text-ink-muted" aria-hidden />
+              <span className="truncate">{r.smtp_account_name}</span>
+            </span>
+          ) : (
+            <span className="text-xs text-ink-muted">—</span>
+          ),
+      },
       { accessorKey: 'created_at', header: t('campaign.delivery.logsCol.time'), cell: ({ row }) => <MonoTimeCell value={row.original.created_at} withSeconds /> },
     ],
     [t],
@@ -123,55 +162,141 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
     : jobTargetsQuery.data?.allocation_mode === 'pool_preview' ? t('campaign.delivery.jobsDrawer.emptyPool')
     : jobTargetsQuery.data?.allocation_mode === 'executed_logs' ? t('campaign.delivery.jobsDrawer.emptyExecuted')
     : t('campaign.delivery.jobsDrawer.emptyGeneric');
+
   const logRows = logsQuery.data?.data ?? EMPTY_LOGS;
+  const jobRows = jobsQuery.data?.data ?? EMPTY_JOBS;
+  const logsTotal = logsQuery.data?.total ?? 0;
+  const jobsTotal = jobsQuery.data?.total ?? 0;
+  const hasRunningJob = jobRows.some(j => j.status === 'running');
+  const hasFailedJob = jobRows.some(j => j.status === 'failed');
+
   const hasLogFilter = Boolean(logsTbl.search.trim() || logsStatus);
   const logsFilteredEmpty = hasLogFilter && !logsQuery.isLoading && logRows.length === 0;
   const resetLogFilters = () => { logsTbl.setSearch(''); setLogsStatus(''); logsTbl.setPage(1); };
 
-  return (
-    <div className="space-y-5">
-      <DataSurface
-        toolbar={
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-xs font-semibold text-ink">{t('campaign.delivery.logsTitle')}</span>
-              <SearchInput value={logsTbl.search} onChange={logsTbl.setSearchReset} placeholder={t('campaign.delivery.logsSearchPlaceholder')} className="w-full sm:w-56" />
-              <Segmented<string> size="sm" value={logsStatus} onChange={v => { setLogsStatus(v); logsTbl.setPage(1); }} options={[{ value: '', label: t('common.all') }, { value: 'sent', label: t('campaign.logStatus.sent') }, { value: 'failed', label: t('campaign.logStatus.failed') }]} />
-              {hasLogFilter && !logsFilteredEmpty && <Button size="sm" variant="ghost" onClick={resetLogFilters}>{t('common.resetFilters')}</Button>}
-            </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={exp.isExporting('logs')}
-              onClick={() => void exp.runExport('logs', () => campaignDownloads.logsCsv(campaignId))}
-            >
-              {!exp.isExporting('logs') && <Download className="h-3.5 w-3.5" />}
-              {t('campaign.delivery.logsExport')}
-            </Button>
-          </div>
-        }
-        footer={<Pagination page={logsTbl.page} pageSize={logsTbl.pageSize} total={logsQuery.data?.total ?? 0} onPageChange={logsTbl.setPage} onPageSizeChange={logsTbl.setPageSize} />}
-      >
-        <DataTable
-          data={logRows} rowKey={idRowKey} loading={logsQuery.isLoading} fetching={logsQuery.isFetching} error={logsQuery.error} onRetry={() => void logsQuery.refetch()}
-          emptyState={<EmptyState title={hasLogFilter ? t('common.noResults') : t('campaign.delivery.logsEmpty')} action={hasLogFilter ? <Button size="xs" variant="secondary" onClick={resetLogFilters}>{t('common.resetFilters')}</Button> : undefined} className="py-10" />}
-          columns={logsColumns}
-        />
-      </DataSurface>
+  const subTabs = [
+    { key: 'logs' as const, label: t('campaign.delivery.logsTitle'), count: logsTotal, Icon: ScrollText, dotCls: '' },
+    {
+      key: 'jobs' as const,
+      label: t('campaign.delivery.jobsTitle'),
+      count: jobsTotal,
+      Icon: Layers,
+      dotCls: hasRunningJob ? 'bg-info animate-pulse' : hasFailedJob ? 'bg-danger' : '',
+    },
+  ];
 
+  return (
+    <div>
       <DataSurface
-        toolbar={
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-ink">{t('campaign.delivery.jobsTitle')}</span>
-              <Badge size="sm" tone="neutral">{jobsQuery.data?.total ?? 0}</Badge>
-            </div>
-            <span className="text-[11px] text-ink-muted">{t('campaign.delivery.jobsHint')}</span>
-          </div>
+        className="border-border-strong/75"
+        footer={
+          activeSubTab === 'logs' ? (
+            <Pagination page={logsTbl.page} pageSize={logsTbl.pageSize} total={logsTotal} onPageChange={logsTbl.setPage} onPageSizeChange={logsTbl.setPageSize} />
+          ) : (
+            <Pagination page={jobsPage} pageSize={jobsPageSize} total={jobsTotal} onPageChange={setJobsPage} onPageSizeChange={setJobsPageSize} />
+          )
         }
-        footer={<Pagination page={jobsPage} pageSize={jobsPageSize} total={jobsQuery.data?.total ?? 0} onPageChange={setJobsPage} onPageSizeChange={setJobsPageSize} />}
       >
-        <DataTable data={jobsQuery.data?.data ?? EMPTY_JOBS} rowKey={idRowKey} loading={jobsQuery.isLoading} fetching={jobsQuery.isFetching} error={jobsQuery.error} onRetry={() => void jobsQuery.refetch()} onRowClick={openJobDrawer} emptyState={<EmptyState title={t('campaign.delivery.jobsEmpty')} className="py-8" />} columns={jobsColumns} />
+        {/* Single unified top bar: flush underline Logs / Jobs tabs + contextual right controls */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/80 bg-surface px-4">
+          <div className="-mb-px flex flex-wrap items-center gap-5" role="tablist" aria-label={t('campaign.delivery.logsTitle')}>
+            {subTabs.map(tab => {
+              const Icon = tab.Icon;
+              const active = activeSubTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveSubTab(tab.key)}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 border-b-2 py-3 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none',
+                    active ? 'border-brand font-semibold text-ink' : 'border-transparent font-medium text-ink-secondary hover:text-ink',
+                  )}
+                >
+                  <Icon className={cn('h-3.5 w-3.5', active ? 'text-brand-ink' : 'text-ink-muted')} aria-hidden />
+                  <span>{tab.label}</span>
+                  <span aria-hidden className={cn('font-mono text-xs font-medium tnum', active ? 'text-brand-ink' : 'text-ink-muted')}>
+                    {formatNumber(tab.count)}
+                  </span>
+                  {tab.dotCls && <span className={cn('h-1.5 w-1.5 rounded-full', tab.dotCls)} aria-hidden />}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeSubTab === 'logs' ? (
+            <div className="flex w-full flex-wrap items-center gap-2 py-2 sm:w-auto">
+              <SearchInput value={logsTbl.search} onChange={logsTbl.setSearchReset} placeholder={t('campaign.delivery.logsSearchPlaceholder')} className="w-full sm:w-52" />
+              <Segmented<string>
+                size="sm"
+                value={logsStatus}
+                onChange={v => { setLogsStatus(v); logsTbl.setPage(1); }}
+                options={[
+                  { value: '', label: t('common.all') },
+                  { value: 'sent', label: t('campaign.logStatus.sent') },
+                  { value: 'failed', label: t('campaign.logStatus.failed') },
+                ]}
+              />
+              {hasLogFilter && !logsFilteredEmpty && <Button size="sm" variant="ghost" onClick={resetLogFilters}>{t('common.resetFilters')}</Button>}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={logsTotal === 0}
+                loading={exp.isExporting('logs')}
+                onClick={() => void exp.runExport('logs', () => campaignDownloads.logsCsv(campaignId))}
+              >
+                {!exp.isExporting('logs') && <Download className="h-3.5 w-3.5" />}
+                {t('campaign.delivery.logsExport')}
+              </Button>
+            </div>
+          ) : (
+            <div className="py-2 text-[11px] text-ink-muted">
+              {t('campaign.delivery.jobsHint')}
+            </div>
+          )}
+        </div>
+
+        {activeSubTab === 'logs' ? (
+          <DataTable
+            data={logRows}
+            rowKey={idRowKey}
+            loading={logsQuery.isLoading}
+            fetching={logsQuery.isFetching}
+            error={logsQuery.error}
+            onRetry={() => void logsQuery.refetch()}
+            emptyState={
+              <EmptyState
+                icon={<ScrollText className="h-5 w-5" />}
+                title={hasLogFilter ? t('common.noResults') : t('campaign.delivery.logsEmpty')}
+                description={hasLogFilter ? undefined : t('campaign.delivery.logsEmptyDesc')}
+                action={hasLogFilter ? <Button size="xs" variant="secondary" onClick={resetLogFilters}>{t('common.resetFilters')}</Button> : undefined}
+                className="py-12"
+              />
+            }
+            columns={logsColumns}
+          />
+        ) : (
+          <DataTable
+            data={jobRows}
+            rowKey={idRowKey}
+            loading={jobsQuery.isLoading}
+            fetching={jobsQuery.isFetching}
+            error={jobsQuery.error}
+            onRetry={() => void jobsQuery.refetch()}
+            onRowClick={openJobDrawer}
+            emptyState={
+              <EmptyState
+                icon={<Layers className="h-5 w-5" />}
+                title={t('campaign.delivery.jobsEmpty')}
+                description={t('campaign.delivery.jobsEmptyDesc')}
+                className="py-12"
+              />
+            }
+            columns={jobsColumns}
+          />
+        )}
       </DataSurface>
 
       <Sheet
