@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -313,4 +314,42 @@ func TestSeqWindow(t *testing.T) {
 		t.Fatal("old sequence after reset must be rejected")
 	}
 	_ = sha256.New
+}
+
+func TestTransportCodecStrictDecode(t *testing.T) {
+	env := []byte{0xfb, 0xff, 0xfe, 0x01}
+	jsonCodec, _ := CodecByID("json_b64")
+	formCodec, _ := CodecByID("form_b64")
+	validURL := base64.RawURLEncoding.EncodeToString(env)
+	badBodies := []string{
+		`{"data":"` + base64.URLEncoding.EncodeToString(env) + `"}`,    // padded base64
+		`{"data":"` + base64.RawStdEncoding.EncodeToString(env) + `"}`, // standard +/ alphabet
+		`{"data":"` + validURL + `","extra":1}`,                        // unknown field
+		`{"data":"` + validURL + `"} {"data":"x"}`,                     // trailing JSON
+		`{"data":""}`, // empty data
+	}
+	for _, body := range badBodies {
+		if _, err := jsonCodec.Decode(http.Header{}, []byte(body)); err == nil {
+			t.Fatalf("json_b64 accepted invalid body %q", body)
+		}
+	}
+	valid, err := jsonCodec.Decode(http.Header{}, []byte(`{"data":"`+validURL+`"}`))
+	if err != nil || !bytes.Equal(valid, env) {
+		t.Fatalf("json_b64 valid body failed: %v %x", err, valid)
+	}
+	for _, body := range []string{
+		"data=" + base64.URLEncoding.EncodeToString(env),
+		"data=" + base64.RawStdEncoding.EncodeToString(env),
+		"data=" + validURL + "&x=1",
+		"data=" + validURL + "&data=" + validURL,
+		"x=1",
+	} {
+		if _, err := formCodec.Decode(http.Header{}, []byte(body)); err == nil {
+			t.Fatalf("form_b64 accepted invalid body %q", body)
+		}
+	}
+	validForm, err := formCodec.Decode(http.Header{}, []byte("data="+validURL))
+	if err != nil || !bytes.Equal(validForm, env) {
+		t.Fatalf("form_b64 valid body failed: %v %x", err, validForm)
+	}
 }

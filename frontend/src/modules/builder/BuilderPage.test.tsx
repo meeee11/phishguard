@@ -298,3 +298,45 @@ describe('BuilderPage v4', () => {
     expect(await screen.findByText('/modules/0/fields/1')).toBeInTheDocument();
   });
 });
+
+
+  it('honors listener deep link and deduplicates builtin transport options', async () => {
+    const user = userEvent.setup();
+    mocks.listListeners.mockResolvedValue({
+      data: [{
+        id: 'lis-deep', name: 'Deep C2', bind_addr: '0.0.0.0', callback_host: 'c2.deep.test',
+        port: 9443, codec_mode: 'auto', status: 'running', created_at: 1, updated_at: 1,
+      }],
+      total: 1, page: 1, page_size: 100,
+    });
+    const transportBase = {
+      schema_version: 4 as const, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw' as const,
+      response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
+    };
+    mocks.listProfiles.mockImplementation(async (kind: string) => {
+      if (kind === 'transport') {
+        return {
+          data: [
+            { id: 'builtin-https-raw@v1', kind: 'transport', name: '内置 HTTPS (raw)', description: '', revision: 1, builtin: true, schema_version: 4, config: transportBase, created_at: 1, updated_at: 1 },
+            { id: 'custom-tr', kind: 'transport', name: 'Custom Transport', description: '', revision: 2, builtin: false, schema_version: 4, config: transportBase, created_at: 1, updated_at: 1 },
+          ],
+          total: 2, page: 1, page_size: 100,
+        };
+      }
+      if (kind === 'behavior') return { data: [], total: 0, page: 1, page_size: 100 };
+      if (kind === 'packaging') return { data: [], total: 0, page: 1, page_size: 100 };
+      return { data: [], total: 0, page: 1, page_size: 100 };
+    });
+    renderBuilder('/builder?listener=lis-deep');
+    expect(await screen.findByText(/Deep C2/)).toBeInTheDocument();
+    await user.click(await screen.findByText('传输配置（默认内置 HTTPS raw）'));
+    const combo = await screen.findByRole('combobox', { name: '选择传输配置' });
+    await user.click(combo);
+    const options = await screen.findAllByRole('option');
+    expect(options.filter(o => /内置默认 HTTPS · raw/.test(o.textContent ?? '')).length).toBe(1);
+    expect(options.some(o => /Custom Transport/.test(o.textContent ?? ''))).toBe(true);
+    // Selecting a builtin preset must never expose the custom editor/save action.
+    await user.click(options.find(o => /内置默认 HTTPS · raw/.test(o.textContent ?? ''))!);
+    expect(screen.queryByRole('button', { name: '保存传输配置' })).not.toBeInTheDocument();
+  
+});

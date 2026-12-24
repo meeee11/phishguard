@@ -572,7 +572,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		return nil, err
 	}
 	stageTimings["l1_ms"] = time.Since(t1).Milliseconds()
-	stageTimings["compile_ms"] += l1BuildMs
+	stageTimings["l1_package_ms"] = l1BuildMs
 	if l1Hit {
 		hitTier = "L1"
 	}

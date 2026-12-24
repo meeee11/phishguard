@@ -41,7 +41,7 @@ type Store interface {
 	UpsertHostLink(ctx context.Context, link model.HostPayloadLink) (bool, model.HostPayloadLink, error)
 	RecordHostMergeConflict(ctx context.Context, c model.HostMergeConflict) error
 	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
-	DeleteHost(ctx context.Context, id string) error
+	DeleteHost(ctx context.Context, id string) ([]string, error)
 	MergeHosts(ctx context.Context, targetID, sourceID string) (model.Host, error)
 	ListHostPayloadLinks(ctx context.Context, hostID string) ([]model.HostPayloadLink, error)
 	ListRunsByHost(ctx context.Context, hostID string, limit int) ([]model.PayloadRun, error)
@@ -61,6 +61,7 @@ type Store interface {
 	SetEvidencePinned(ctx context.Context, id string, pinned bool) error
 	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)
 	GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) (removedLinks []string, orphanBlobs []model.EvidenceBlob, err error)
+	ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error)
 
 	// Paginated queries
 	QueryHosts(ctx context.Context, q HostQuery) ([]model.Host, int, error)

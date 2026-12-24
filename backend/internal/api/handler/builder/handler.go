@@ -61,7 +61,15 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func auditActor(r *http.Request) string { return "" }
+func auditActor(r *http.Request) string {
+	if user, ok := shared.ActorFromContext(r.Context()); ok && strings.TrimSpace(user.Username) != "" {
+		return strings.TrimSpace(user.Username)
+	}
+	if user, ok := shared.InternalActorFromContext(r.Context()); ok && strings.TrimSpace(user.Username) != "" {
+		return strings.TrimSpace(user.Username)
+	}
+	return ""
+}
 
 // ---- catalog / schema / toolchain ----
 
@@ -440,7 +448,7 @@ func (h *Handler) DiffRevisions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changes == nil {
-		changes = nil
+		changes = []model.JSONChange{}
 	}
 	response.WriteJSON(w, http.StatusOK, map[string]any{
 		"kind": kind, "id": id, "from": fromRev, "to": toRev, "changes": changes,
@@ -606,10 +614,17 @@ func (h *Handler) UpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusConflict, fmt.Sprintf("revision conflict: current revision is %d", cur.Revision))
 		return
 	}
-	// Explicitly preserve refs when omitted; never silently upgrade pins.
-	refs := req.Refs
-	if refs.Behavior.ID == "" && refs.Packaging.ID == "" && refs.Transport == nil {
-		refs = cur.Refs
+	// Explicitly preserve each omitted ref field; never silently upgrade pins
+	// or drop a custom transport when only other refs are provided.
+	refs := cur.Refs
+	if strings.TrimSpace(req.Refs.Behavior.ID) != "" {
+		refs.Behavior = req.Refs.Behavior
+	}
+	if strings.TrimSpace(req.Refs.Packaging.ID) != "" {
+		refs.Packaging = req.Refs.Packaging
+	}
+	if req.Refs.Transport != nil {
+		refs.Transport = req.Refs.Transport
 	}
 	cur.Name, cur.Description = req.Name, req.Description
 	cur.Arch = model.Arch(strings.TrimSpace(req.Arch))

@@ -114,7 +114,10 @@ export function BeaconPage() {
 
   const listenersQuery = useQuery({
     queryKey: queryKeys.beacon.listeners(''),
-    queryFn: () => listListeners(1, 100, ''),
+    queryFn: async () => {
+      const data = await fetchAllPages((p, ps) => listListeners(p, ps, ''), { pageSize: 100 });
+      return { data, total: data.length, page: 1, page_size: data.length };
+    },
   });
   const hostsQuery = useQuery({
     queryKey: [...queryKeys.beacon.all, 'hosts', page, pageSize, listenerFilter, debouncedQ, activity],
@@ -299,8 +302,8 @@ export function BeaconPage() {
     if (!selectedHostId) return;
     setMergeSourceId('');
     try {
-      const res = await listHosts(1, 100, '', '', '');
-      setMergeCandidates(res.data.filter(h => h.id !== selectedHostId));
+      const all = await fetchAllPages((p, ps) => listHosts(p, ps, '', '', ''), { pageSize: 100 });
+      setMergeCandidates(all.filter(h => h.id !== selectedHostId));
       setMergeOpen(true);
     } catch (e) {
       setError(errText(e));

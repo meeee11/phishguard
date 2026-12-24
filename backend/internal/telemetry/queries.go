@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"os"
 
 	"fishtool/internal/payload/model"
 )
@@ -31,7 +32,16 @@ func (s *Service) MergeHosts(ctx context.Context, targetID, sourceID string) (mo
 }
 
 func (s *Service) DeleteHost(ctx context.Context, id string) error {
-	return s.store.DeleteHost(ctx, id)
+	rels, err := s.store.DeleteHost(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, rel := range rels {
+		if p := s.safeEvidencePath(rel); p != "" {
+			_ = os.Remove(p)
+		}
+	}
+	return nil
 }
 
 func (s *Service) ListHostLinks(ctx context.Context, hostID string) ([]model.HostPayloadLink, error) {

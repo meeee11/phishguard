@@ -1,9 +1,11 @@
 package proto
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -53,8 +55,13 @@ func (jsonB64Codec) Decode(_ http.Header, body []byte) ([]byte, error) {
 	var payload struct {
 		Data string `json:"data"`
 	}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&payload); err != nil {
 		return nil, fmt.Errorf("decode json_b64: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("decode json_b64: trailing JSON content")
 	}
 	if payload.Data == "" {
 		return nil, fmt.Errorf("decode json_b64: missing data field")
@@ -78,6 +85,9 @@ func (formB64Codec) Decode(_ http.Header, body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode form_b64: %w", err)
 	}
+	if len(vals) != 1 || len(vals[codecDataField]) != 1 {
+		return nil, fmt.Errorf("decode form_b64: body must contain exactly one %s field", codecDataField)
+	}
 	raw := vals.Get(codecDataField)
 	if raw == "" {
 		return nil, fmt.Errorf("decode form_b64: missing data field")
@@ -86,13 +96,14 @@ func (formB64Codec) Decode(_ http.Header, body []byte) ([]byte, error) {
 }
 
 func decodeBase64URL(s string) ([]byte, error) {
-	if b, err := base64.RawURLEncoding.DecodeString(s); err == nil {
-		return b, nil
+	if s == "" {
+		return nil, fmt.Errorf("empty base64url payload")
 	}
-	if b, err := base64.URLEncoding.DecodeString(s); err == nil {
-		return b, nil
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	if err != nil {
+		return nil, fmt.Errorf("decode base64url (unpadded RFC 4648 §5): %w", err)
 	}
-	return base64.StdEncoding.DecodeString(s)
+	return b, nil
 }
 
 var codecRegistry = map[string]TransportCodec{

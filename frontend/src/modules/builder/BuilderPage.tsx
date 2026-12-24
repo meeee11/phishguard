@@ -22,6 +22,7 @@ import { triggerBlobDownload } from '@/api/client';
 import { listListeners } from '@/api/beacon';
 import { listAttachments } from '@/api/content';
 import { queryKeys } from '@/api/queryKeys';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useT } from '@/i18n';
 import { AiDraftModal } from './AiDraftModal';
 import { BehaviorEditor } from './BehaviorEditor';
@@ -78,18 +79,40 @@ export function BuilderPage() {
 
   const behaviorsQuery = useQuery({
     queryKey: ['builder', 'profiles', 'behavior', q],
-    queryFn: () => listProfiles<BehaviorProfileConfig>('behavior', 1, 100, q),
+    queryFn: async () => {
+      const data = await fetchAllPages((p, ps) => listProfiles<BehaviorProfileConfig>('behavior', p, ps, q), { pageSize: 100 });
+      return { data, total: data.length, page: 1, page_size: data.length };
+    },
   });
   const packagingsQuery = useQuery({
     queryKey: ['builder', 'profiles', 'packaging', q],
-    queryFn: () => listProfiles<PackagingProfileConfig>('packaging', 1, 100, q),
+    queryFn: async () => {
+      const data = await fetchAllPages((p, ps) => listProfiles<PackagingProfileConfig>('packaging', p, ps, q), { pageSize: 100 });
+      return { data, total: data.length, page: 1, page_size: data.length };
+    },
   });
   const transportsQuery = useQuery({
     queryKey: ['builder', 'profiles', 'transport', q],
-    queryFn: () => listProfiles<TransportProfileConfig>('transport', 1, 100, q),
+    queryFn: async () => {
+      const data = await fetchAllPages((p, ps) => listProfiles<TransportProfileConfig>('transport', p, ps, q), { pageSize: 100 });
+      return { data, total: data.length, page: 1, page_size: data.length };
+    },
   });
-  const recipesQuery = useQuery({ queryKey: ['builder', 'recipes'], queryFn: () => listRecipes(1, 100, '') });
-  const listenersQuery = useQuery({ queryKey: ['builder', 'listeners'], queryFn: () => listListeners(1, 100, ''), staleTime: 30_000 });
+  const recipesQuery = useQuery({
+    queryKey: ['builder', 'recipes'],
+    queryFn: async () => {
+      const data = await fetchAllPages((p, ps) => listRecipes(p, ps, ''), { pageSize: 100 });
+      return { data, total: data.length, page: 1, page_size: data.length };
+    },
+  });
+  const listenersQuery = useQuery({
+    queryKey: ['builder', 'listeners'],
+    queryFn: async () => {
+      const data = await fetchAllPages((p, ps) => listListeners(p, ps, ''), { pageSize: 100 });
+      return { data, total: data.length, page: 1, page_size: data.length };
+    },
+    staleTime: 30_000,
+  });
   const keyringQuery = useQuery({ queryKey: ['builder', 'keyring'], queryFn: listKeyring, staleTime: 15_000 });
   const attachmentsQuery = useQuery({
     queryKey: queryKeys.attachments.picker,
@@ -147,7 +170,8 @@ export function BuilderPage() {
   const [recipeArch, setRecipeArch] = useState<'x64' | 'x86'>('x64');
   const [recipeOutput, setRecipeOutput] = useState('report.exe');
   const [recipeRefs, setRecipeRefs] = useState<RecipeRefsDraft>(defaultRefs);
-  const [listenerId, setListenerId] = useState('');
+  const [listenerDeepLink] = useState(() => searchParams.get('listener') ?? '');
+  const [listenerId, setListenerId] = useState(listenerDeepLink);
   const [callbackHost, setCallbackHost] = useState('');
   const [callbackPort, setCallbackPort] = useState(0);
   const [targetLabel, setTargetLabel] = useState('test@example.test');
@@ -233,7 +257,7 @@ export function BuilderPage() {
       packaging: recipe.refs.packaging,
       transport: recipe.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
     });
-    setListenerId(recipe.endpoint.listener_id ?? '');
+    setListenerId(listenerDeepLink || (recipe.endpoint.listener_id ?? ''));
     setCallbackHost(recipe.endpoint.callback_host ?? '');
     setCallbackPort(recipe.endpoint.callback_port ?? 0);
     setCheckResult(null);
@@ -243,7 +267,14 @@ export function BuilderPage() {
     const packaging = packagings.find(p => p.id === recipe.refs.packaging.id);
     if (packaging) openPackaging(packaging, false);
     const transport = transports.find(p => p.id === recipe.refs.transport?.id);
-    if (transport) openTransport(transport);
+    if (transport && !transport.builtin) {
+      openTransport(transport);
+    } else if (transport) {
+      setTransportEditId('');
+      setTransportRevision(undefined);
+      setTransportCustomize(false);
+      setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...transport.config, builtin: true });
+    }
   };
 
   useEffect(() => {
@@ -532,11 +563,18 @@ export function BuilderPage() {
 
   const allTransports = useMemo(() => {
     const options: Array<{ id: string; name: string; revision: number; builtin: boolean }> = [];
+    const seen = new Set<string>();
     for (const bt of builtinTransports) {
       const id = bt.codec === 'json_b64' ? 'builtin-https-json@v1' : bt.codec === 'form_b64' ? 'builtin-https-form@v1' : 'builtin-https-raw@v1';
+      if (seen.has(id)) continue;
+      seen.add(id);
       options.push({ id, name: `内置默认 HTTPS · ${bt.codec}`, revision: 1, builtin: true });
     }
-    for (const tp of transports) options.push({ id: tp.id, name: tp.name, revision: tp.revision, builtin: Boolean(tp.builtin) });
+    for (const tp of transports) {
+      if (seen.has(tp.id)) continue;
+      seen.add(tp.id);
+      options.push({ id: tp.id, name: tp.name, revision: tp.revision, builtin: Boolean(tp.builtin) });
+    }
     return options;
   }, [builtinTransports, transports]);
 
@@ -925,16 +963,21 @@ export function BuilderPage() {
                       value={selectedTransportId}
                       onValueChange={id => {
                         const opt = allTransports.find(x => x.id === id);
-                        const rec = transports.find(x => x.id === id);
+                        const rec = transports.find(x => x.id === id && !x.builtin);
                         setRecipeRefs(prev => ({ ...prev, transport: { id, revision: opt?.revision ?? 1, pin: 'pinned' } }));
-                        if (rec) openTransport(rec);
-                        else {
-                          const preset = builtinTransports.find(bt => {
-                            const key = bt.codec === 'json_b64' ? 'builtin-https-json@v1' : bt.codec === 'form_b64' ? 'builtin-https-form@v1' : 'builtin-https-raw@v1';
-                            return key === id;
-                          });
+                        if (opt?.builtin) {
+                          setTransportEditId('');
+                          setTransportRevision(undefined);
                           setTransportCustomize(false);
+                          const keyOf = (codec: string) => codec === 'json_b64' ? 'builtin-https-json@v1' : codec === 'form_b64' ? 'builtin-https-form@v1' : 'builtin-https-raw@v1';
+                          const preset = builtinTransports.find(bt => keyOf(bt.codec) === id);
                           if (preset) setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...preset, builtin: true } as TransportProfileConfig);
+                          else {
+                            const builtinRec = transports.find(x => x.id === id);
+                            if (builtinRec) setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...builtinRec.config, builtin: true });
+                          }
+                        } else if (rec) {
+                          openTransport(rec);
                         }
                       }}
                       options={allTransports.map(tp => ({

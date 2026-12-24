@@ -305,7 +305,7 @@ type HostRepo interface {
 	UpsertHostLink(ctx context.Context, link HostPayloadLink) (bool, HostPayloadLink, error)
 	RecordHostMergeConflict(ctx context.Context, c model.HostMergeConflict) error
 	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
-	DeleteHost(ctx context.Context, id string) error
+	DeleteHost(ctx context.Context, id string) ([]string, error)
 	MergeHosts(ctx context.Context, targetID, sourceID string) (Host, error)
 	ListHostPayloadLinks(ctx context.Context, hostID string) ([]HostPayloadLink, error)
 	ListHosts(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]Host, int, error)
@@ -322,6 +322,7 @@ type EvidenceRepo interface {
 	SetEvidencePinned(ctx context.Context, id string, pinned bool) error
 	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)
 	GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) ([]string, []model.EvidenceBlob, error)
+	ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error)
 	QueryEvidence(ctx context.Context, q EvidenceQuery) ([]Evidence, int, error)
 	MigrateLegacyEvidenceCAS(ctx context.Context, evidenceDir string) (int, error)
 }

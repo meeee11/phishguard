@@ -149,15 +149,15 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
         {fromRev !== null && toRev !== null && fromRev !== toRev && (
           <div className="space-y-1.5">
             <h4 className="font-semibold text-ink">
-              r{fromRev} → r{toRev} · {t('builder.v4.changes', { count: diffQuery.data?.changes.length ?? 0 })}
+              r{fromRev} → r{toRev} · {t('builder.v4.changes', { count: (diffQuery.data?.changes ?? []).length })}
             </h4>
             {diffQuery.isLoading && <p className="text-ink-muted">…</p>}
-            {diffQuery.data && diffQuery.data.changes.length === 0 && (
+            {diffQuery.data && (diffQuery.data.changes ?? []).length === 0 && (
               <Alert tone="info" title={t('builder.v4.noChanges')} />
             )}
-            {diffQuery.data && diffQuery.data.changes.length > 0 && (
+            {diffQuery.data && (diffQuery.data.changes ?? []).length > 0 && (
               <div className="max-h-80 space-y-1.5 overflow-auto rounded-lg border border-border bg-surface-muted/30 p-3 font-mono text-[11px]">
-                {diffQuery.data.changes.map((c, i) => (
+                {(diffQuery.data.changes ?? []).map((c, i) => (
                   <div key={i} className="space-y-0.5 border-b border-border/60 pb-1.5 last:border-0 last:pb-0">
                     <div className="flex items-center gap-1.5">
                       <Badge size="sm" tone={c.op === 'remove' ? 'danger' : c.op === 'add' ? 'success' : 'warning'}>{c.op}</Badge>

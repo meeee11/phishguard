@@ -546,16 +546,47 @@ func (g *Guard) allowIP(rule string, r Rule, dropIdx int, ip string) bool {
 	return allowed
 }
 
-func (g *Guard) AllowC2IP(ip string) bool {
-	return g == nil || g.allowIP(RuleC2IP, g.loadConfig().C2.IP, dropC2, ip)
+func c2RetryAfter(r Rule) time.Duration {
+	if r.BlockSec > 0 {
+		return time.Duration(r.BlockSec) * time.Second
+	}
+	if r.WindowSec > 0 {
+		return time.Duration(r.WindowSec) * time.Second
+	}
+	return 5 * time.Second
 }
 
-func (g *Guard) AllowC2Payload(payloadID string) bool {
-	if g == nil {
-		return true
+// CheckC2IP returns whether an IP may reach C2, the retry delay when rate
+// limited, and whether the block is an explicit manual ban (403 vs 429).
+func (g *Guard) CheckC2IP(ip string) (allowed bool, retryAfter time.Duration, banned bool) {
+	if g == nil || ip == "" {
+		return true, 0, false
 	}
-	allowed, _, _ := g.allowKey(RuleC2Payload, g.loadConfig().C2.Payload, dropC2, DimPayload, payloadID)
-	return allowed
+	pip := parseIPFast(ip)
+	if g.manualBlockedParsed(pip) {
+		g.drops[dropC2].Add(1)
+		return false, 0, true
+	}
+	rule := g.loadConfig().C2.IP
+	ok, _, _ := g.allowSharded(bucketKey{rule: RuleC2IP, ip: pip.key}, RuleC2IP, rule, dropC2, DimIP, "", &pip)
+	if ok {
+		return true, 0, false
+	}
+	return false, c2RetryAfter(rule), false
+}
+
+// CheckC2Payload returns whether a payload may call back and the retry delay
+// when its credential rate limit is tripped.
+func (g *Guard) CheckC2Payload(payloadID string) (allowed bool, retryAfter time.Duration, banned bool) {
+	if g == nil {
+		return true, 0, false
+	}
+	rule := g.loadConfig().C2.Payload
+	ok, _, _ := g.allowKey(RuleC2Payload, rule, dropC2, DimPayload, payloadID)
+	if ok {
+		return true, 0, false
+	}
+	return false, c2RetryAfter(rule), false
 }
 
 func (g *Guard) AllowAnonVisitLog(ip string) bool {

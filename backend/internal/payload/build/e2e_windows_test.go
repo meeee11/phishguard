@@ -252,6 +252,48 @@ func TestGeneratedAgentV4CallbackEndToEndAndCacheTiers(t *testing.T) {
 		t.Fatalf("delivery change not applied: kind=%s password=%q", resPkg.OutputKind, resPkg.Password)
 	}
 
+	// Changing PE appearance metadata (strip_manifest) must miss L1 and repackage
+	// from the warm L0 base while compile_ms stays 0 (packaging time is tracked
+	// separately as l1_package_ms).
+	pkg3 := pkg2
+	pkg3.Metadata.StripManifest = true
+	pkg3JSON, _ := json.Marshal(pkg3)
+	curPkg, err = st.GetProfile(ctx, model.KindPackaging, dpRec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curPkg.ConfigJSON = string(pkg3JSON)
+	dpRec3, err := st.UpdateProfile(ctx, model.KindPackaging, curPkg, curPkg.Revision, "metadata mutation", "test")
+	if err != nil {
+		t.Fatalf("update packaging metadata: %v", err)
+	}
+	curRecipe.Refs.Packaging.Revision = dpRec3.Revision
+	curRecipe, err = st.UpdateRecipe(ctx, curRecipe, curRecipe.Revision, "pin metadata packaging", "test")
+	if err != nil {
+		t.Fatalf("update recipe for metadata packaging: %v", err)
+	}
+	resL0, err := bsvc.Build(ctx, build.BuildRequest{RecipeID: recipe.ID, TargetLabel: "cache-l0-repack"})
+	if err != nil {
+		t.Fatalf("build after L1 metadata change: %v", err)
+	}
+	if resL0.HitTier != "L0" {
+		t.Fatalf("metadata-only change should hit L0 (repackage only): hit=%q", resL0.HitTier)
+	}
+	recL0, err := st.GetBuildRecord(ctx, resL0.BuildID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l0Timings map[string]int64
+	if err := json.Unmarshal([]byte(recL0.StageTimingsJSON), &l0Timings); err != nil {
+		t.Fatalf("decode L0 stage timings: %v", err)
+	}
+	if l0Timings["compile_ms"] != 0 {
+		t.Fatalf("L0 repackage polluted compile_ms: %v", l0Timings)
+	}
+	if _, ok := l0Timings["l1_package_ms"]; !ok {
+		t.Fatalf("L0 repackage did not record l1_package_ms: %v", l0Timings)
+	}
+
 	svc := telemetry.New(st, evidenceDir)
 	svc.SetKeyring(kr)
 	if err := svc.StartListener(ctx, listener.ID); err != nil {

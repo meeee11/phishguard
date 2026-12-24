@@ -42,20 +42,36 @@ func newTestGuard(max, windowSec, blockSec int) *Guard {
 	return g
 }
 
+func c2PayloadAllowed(g *Guard, payloadID string) bool {
+	if g == nil {
+		return true
+	}
+	ok, _, _ := g.CheckC2Payload(payloadID)
+	return ok
+}
+
+func c2IPAllowed(g *Guard, ip string) bool {
+	if g == nil {
+		return true
+	}
+	ok, _, _ := g.CheckC2IP(ip)
+	return ok
+}
+
 func TestRateLimitTripUnbanAndWindowReset(t *testing.T) {
 	g := newTestGuard(2, 60, 3600)
-	if !g.AllowC2Payload("p1") || !g.AllowC2Payload("p1") || g.AllowC2Payload("p1") || g.AllowC2Payload("p1") {
+	if !c2PayloadAllowed(g, "p1") || !c2PayloadAllowed(g, "p1") || c2PayloadAllowed(g, "p1") || c2PayloadAllowed(g, "p1") {
 		t.Fatal("expected trip on 3rd hit and continued block on 4th")
 	}
-	if !g.AllowC2Payload("other") || len(g.Events()) != 1 || g.Stats()[EntryC2Callback] != 2 {
+	if !c2PayloadAllowed(g, "other") || len(g.Events()) != 1 || g.Stats()[EntryC2Callback] != 2 {
 		t.Fatalf("unexpected isolation/event/stats: events=%+v stats=%+v", g.Events(), g.Stats())
 	}
-	if !g.Unban(RuleC2Payload, "p1") || !g.AllowC2Payload("p1") || g.Unban(RuleC2Payload, "p1") {
+	if !g.Unban(RuleC2Payload, "p1") || !c2PayloadAllowed(g, "p1") || g.Unban(RuleC2Payload, "p1") {
 		t.Fatal("Unban semantics failed")
 	}
 	b, _ := g.buckets.Load().Get(RuleC2Payload + "|p1")
 	b.WindowStart = time.Now().Add(-2 * time.Minute)
-	if !g.AllowC2Payload("p1") {
+	if !c2PayloadAllowed(g, "p1") {
 		t.Fatal("expired window must reset")
 	}
 }
@@ -63,13 +79,13 @@ func TestRateLimitTripUnbanAndWindowReset(t *testing.T) {
 func TestManualBanIPv6FormSubmitAndBlocklist(t *testing.T) {
 	g := newTestGuard(2, 60, 60)
 	g.AddManualBan("2001:db8:1:2::10", "abuse", 0) // 0 clamped to 30d
-	if g.AllowC2IP("2001:db8:1:2::10") || g.AllowAnonVisitLog("2001:db8:1:2::ffff:1") || !g.AllowC2IP("2001:db8:1:3::1") {
+	if c2IPAllowed(g, "2001:db8:1:2::10") || g.AllowAnonVisitLog("2001:db8:1:2::ffff:1") || !c2IPAllowed(g, "2001:db8:1:3::1") {
 		t.Fatal("IPv6 /64 manual ban matching failed")
 	}
 	if bans := g.ManualBans(); len(bans) != 1 || time.Until(bans[0].Until) <= 29*24*time.Hour {
 		t.Fatalf("manual ban clamp failed: %+v", bans)
 	}
-	if !g.RemoveManualBan("2001:db8:1:2::10") || !g.AllowC2IP("2001:db8:1:2::10") {
+	if !g.RemoveManualBan("2001:db8:1:2::10") || !c2IPAllowed(g, "2001:db8:1:2::10") {
 		t.Fatal("RemoveManualBan failed")
 	}
 
@@ -109,10 +125,10 @@ func TestConfigValidateBoundsAndNilSafety(t *testing.T) {
 
 	g := newTestGuard(1, 60, 60)
 	g.SetMaxBuckets(64)
-	g.AllowC2Payload("blocked")
-	g.AllowC2Payload("blocked")
+	c2PayloadAllowed(g, "blocked")
+	c2PayloadAllowed(g, "blocked")
 	for i := 0; i < 500; i++ {
-		g.AllowC2Payload("flood-" + strconv.Itoa(i))
+		c2PayloadAllowed(g, "flood-"+strconv.Itoa(i))
 	}
 	if got := int(g.buckets.Load().count.Load()); got > 64 {
 		t.Fatalf("bucket count %d > cap 64", got)
@@ -124,7 +140,26 @@ func TestConfigValidateBoundsAndNilSafety(t *testing.T) {
 		t.Fatal("zero-value Guard must use DefaultMaxBuckets")
 	}
 	var nilG *Guard
-	if !nilG.AllowC2IP("1.1.1.1") || !nilG.AllowC2Payload("p") || !nilG.AllowAnonVisitLog("1.1.1.1") || nilG.EmailBlocked("a@b") || nilG.Unban(RuleC2IP, "x") {
+	if !c2IPAllowed(nilG, "1.1.1.1") || !c2PayloadAllowed(nilG, "p") || !nilG.AllowAnonVisitLog("1.1.1.1") || nilG.EmailBlocked("a@b") || nilG.Unban(RuleC2IP, "x") {
 		t.Fatal("nil Guard contract violated")
+	}
+}
+
+func TestCheckC2DecisionDistinguishesRateLimitAndManualBan(t *testing.T) {
+	g := newTestGuard(2, 60, 60)
+	if ok, _, _ := g.CheckC2Payload("p-check"); !ok {
+		t.Fatal("first payload hit should be allowed")
+	}
+	if ok, _, _ := g.CheckC2Payload("p-check"); !ok {
+		t.Fatal("second payload hit should be allowed")
+	}
+	allowed, retry, banned := g.CheckC2Payload("p-check")
+	if allowed || banned || retry != 60*time.Second {
+		t.Fatalf("rate limited payload decision = allowed=%v retry=%v banned=%v", allowed, retry, banned)
+	}
+	g.AddManualBan("198.51.100.77", "test", 1)
+	allowed, _, banned = g.CheckC2IP("198.51.100.77")
+	if allowed || !banned {
+		t.Fatalf("manual ban decision = allowed=%v banned=%v", allowed, banned)
 	}
 }

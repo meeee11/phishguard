@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"fishtool/internal/api/shared"
 	"fishtool/internal/crypto"
 	"fishtool/internal/payload/build"
 	"fishtool/internal/payload/model"
 	"fishtool/internal/peutil"
+	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
 )
 
@@ -217,5 +220,143 @@ func TestProfileOptimisticLockInUseAndRecipePinPreservation(t *testing.T) {
 	h.DeleteProfile(delRec, delReq)
 	if delRec.Code != http.StatusConflict {
 		t.Fatalf("delete in-use status = %d want 409 (%s)", delRec.Code, delRec.Body.String())
+	}
+}
+
+func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testing.T) {
+	h, st := newTestBuilderHandler(t)
+	ctx := context.Background()
+	withActor := func(req *http.Request, username string) *http.Request {
+		return req.WithContext(shared.WithActor(req.Context(), store.User{Username: username}))
+	}
+	do := func(method, path string, body any, actor string) *httptest.ResponseRecorder {
+		t.Helper()
+		var reader *bytes.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			reader = bytes.NewReader(raw)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.URL.Path = strings.SplitN(path, "?", 2)[0]
+		if actor != "" {
+			req = withActor(req, actor)
+		}
+		rec := httptest.NewRecorder()
+		switch {
+		case method == http.MethodPost && strings.HasSuffix(path, "/behavior-profiles"):
+			h.CreateProfile(rec, req)
+		case method == http.MethodPut && strings.Contains(path, "/behavior-profiles/"):
+			req.SetPathValue("id", strings.TrimPrefix(path, "/api/builder/behavior-profiles/"))
+			h.UpdateProfile(rec, req)
+		case method == http.MethodPost && strings.HasSuffix(path, "/packaging-profiles"):
+			h.CreateProfile(rec, req)
+		case method == http.MethodPost && strings.HasSuffix(path, "/transport-profiles"):
+			h.CreateProfile(rec, req)
+		case method == http.MethodPost && path == "/api/builder/recipes":
+			h.CreateRecipe(rec, req)
+		case method == http.MethodPut && strings.HasPrefix(path, "/api/builder/recipes/"):
+			req.SetPathValue("id", strings.TrimPrefix(path, "/api/builder/recipes/"))
+			h.UpdateRecipe(rec, req)
+		default:
+			t.Fatalf("unsupported route %s %s", method, path)
+		}
+		return rec
+	}
+
+	behavior := model.BehaviorProfile{
+		SchemaVersion: 4,
+		Modules:       []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname"}}},
+		Actions:       []model.ActionStep{{Type: "collect", Params: json.RawMessage(`{"instances":["id"]}`)}, {Type: "send", Params: json.RawMessage(`{"what":"events"}`)}},
+	}
+	rec := do(http.MethodPost, "/api/builder/behavior-profiles", map[string]any{"name": "beh", "config": behavior}, "alice")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create behavior = %d %s", rec.Code, rec.Body.String())
+	}
+	var beh model.ProfileRecord
+	_ = json.Unmarshal(rec.Body.Bytes(), &beh)
+
+	pkg := model.PackagingProfile{SchemaVersion: 4, Delivery: model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}}}
+	rec = do(http.MethodPost, "/api/builder/packaging-profiles", map[string]any{"name": "pkg", "config": pkg}, "alice")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create packaging = %d %s", rec.Code, rec.Body.String())
+	}
+	var pack model.ProfileRecord
+	_ = json.Unmarshal(rec.Body.Bytes(), &pack)
+
+	transportCfg := model.TransportProfile{SchemaVersion: 4, Transport: "https_post", Method: "PUT", Path: "/custom/telemetry", Codec: "json_b64", Response: model.ResponsePolicy{MaxRetries: 2, BaseBackoffMs: 100, MaxBackoffMs: 1000, Jitter: true}}
+	rec = do(http.MethodPost, "/api/builder/transport-profiles", map[string]any{"name": "custom-transport", "config": transportCfg}, "alice")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create transport = %d %s", rec.Code, rec.Body.String())
+	}
+	var tr model.ProfileRecord
+	_ = json.Unmarshal(rec.Body.Bytes(), &tr)
+
+	recipeBody := map[string]any{
+		"name": "partial-refs", "arch": "x64",
+		"refs": map[string]any{
+			"behavior":  map[string]any{"id": beh.ID, "revision": 1, "pin": "pinned"},
+			"packaging": map[string]any{"id": pack.ID, "revision": 1, "pin": "pinned"},
+			"transport": map[string]any{"id": tr.ID, "revision": 1, "pin": "pinned"},
+		},
+		"endpoint":    map[string]any{"callback_host": "127.0.0.1", "callback_port": 443},
+		"output_name": "a.exe",
+	}
+	rec = do(http.MethodPost, "/api/builder/recipes", recipeBody, "alice")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create recipe = %d %s", rec.Code, rec.Body.String())
+	}
+	var recipe model.BuildRecipe
+	_ = json.Unmarshal(rec.Body.Bytes(), &recipe)
+
+	// Publish behavior revision 2, then update recipe with refs.behavior only.
+	behaviorV2 := behavior
+	behaviorV2.Modules = []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname", "username"}}}
+	rec = do(http.MethodPut, "/api/builder/behavior-profiles/"+beh.ID, map[string]any{"name": "beh-v2", "config": behaviorV2, "expected_revision": 1}, "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update behavior = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodPut, "/api/builder/recipes/"+recipe.ID, map[string]any{
+		"name": "partial-refs", "arch": "x64",
+		"refs":        map[string]any{"behavior": map[string]any{"id": beh.ID, "revision": 2, "pin": "pinned"}},
+		"endpoint":    map[string]any{"callback_host": "127.0.0.1", "callback_port": 443},
+		"output_name": "a.exe",
+	}, "bob")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial recipe update = %d %s", rec.Code, rec.Body.String())
+	}
+	var updated model.BuildRecipe
+	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
+	if updated.Refs.Behavior.Revision != 2 {
+		t.Fatalf("behavior ref not updated: %+v", updated.Refs.Behavior)
+	}
+	if updated.Refs.Packaging.ID != pack.ID || updated.Refs.Packaging.Revision != 1 {
+		t.Fatalf("omitted packaging ref was dropped: %+v", updated.Refs.Packaging)
+	}
+	if updated.Refs.Transport == nil || updated.Refs.Transport.ID != tr.ID || updated.Refs.Transport.Revision != 1 {
+		t.Fatalf("omitted custom transport ref was dropped: %+v", updated.Refs.Transport)
+	}
+
+	rev1, err := st.GetRevision(ctx, model.KindRecipe, recipe.ID, 1)
+	if err != nil || rev1.CreatedBy != "alice" {
+		t.Fatalf("recipe r1 created_by = %q err=%v", rev1.CreatedBy, err)
+	}
+	rev2, err := st.GetRevision(ctx, model.KindRecipe, recipe.ID, 2)
+	if err != nil || rev2.CreatedBy != "bob" {
+		t.Fatalf("recipe r2 created_by = %q err=%v", rev2.CreatedBy, err)
+	}
+
+	// Same-revision diff must return [] rather than null.
+	diffReq := httptest.NewRequest(http.MethodGet, "/api/builder/recipe/"+recipe.ID+"/diff?from=1&to=1", nil)
+	diffReq.SetPathValue("kind", "recipe")
+	diffReq.SetPathValue("id", recipe.ID)
+	diffRec := httptest.NewRecorder()
+	h.DiffRevisions(diffRec, diffReq)
+	if diffRec.Code != http.StatusOK {
+		t.Fatalf("same revision diff = %d %s", diffRec.Code, diffRec.Body.String())
+	}
+	if !strings.Contains(diffRec.Body.String(), `"changes":[]`) {
+		t.Fatalf("same revision diff must serialize changes as [] not null: %s", diffRec.Body.String())
 	}
 }

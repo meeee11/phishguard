@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"fishtool/internal/crypto"
+	"fishtool/internal/guard"
 	"fishtool/internal/payload/model"
 	"fishtool/internal/payload/proto"
 	"fishtool/internal/store/sqlite"
@@ -101,6 +103,12 @@ func (e *testEnv) issue(payloadID, codec string) {
 
 func (e *testEnv) post(payloadID, codec string, session [8]byte, seq uint64, msgType byte, body []byte) int {
 	e.t.Helper()
+	code, _ := e.postDetailed(payloadID, codec, session, seq, msgType, body)
+	return code
+}
+
+func (e *testEnv) postDetailed(payloadID, codec string, session [8]byte, seq uint64, msgType byte, body []byte) (int, http.Header) {
+	e.t.Helper()
 	inner, err := proto.EncodeInnerFrame(&proto.InnerFrame{
 		PayloadID: payloadID, Session: session, Seq: seq, MsgType: msgType, Body: body,
 	})
@@ -135,7 +143,7 @@ func (e *testEnv) post(payloadID, codec string, session [8]byte, seq uint64, msg
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode
+	return resp.StatusCode, resp.Header.Clone()
 }
 
 func eventsBody(hostname, user, machineID, macs string) []byte {
@@ -348,5 +356,117 @@ func TestSeqWindowAtomicityConcurrentRetryOutOfOrderAndReplayDrop(t *testing.T) 
 	var drops int
 	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM drop_events WHERE kind = 'scanner_suspected' AND detail LIKE 'telemetry_replay:%'`).Scan(&drops); err != nil || drops < 1 {
 		t.Fatalf("telemetry replay drop events = %d err=%v, want >= 1", drops, err)
+	}
+}
+
+func TestInvalidPayloadReturns400AndRollsBackSequence(t *testing.T) {
+	e := newTestEnv(t)
+	payloadID := "abababababababababababababababab"
+	e.issue(payloadID, "raw")
+	session := [8]byte{4, 4, 4, 4, 4, 4, 4, 4}
+
+	if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, []byte("{not-json")); code != http.StatusBadRequest {
+		t.Fatalf("malformed events status = %d, want 400", code)
+	}
+	// The rejected frame must have rolled back its sequence claim, so seq 1 can
+	// be retried successfully with a valid body.
+	if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, eventsBody("valid-host", "alice", "machine-valid", "AA:BB:CC:DD:EE:31")); code != http.StatusNoContent {
+		t.Fatalf("retry valid seq 1 status = %d, want 204", code)
+	}
+	badArt, _ := proto.EncodeArtifactBody("screenshots", "malware.exe", []byte{1, 2, 3})
+	if code := e.post(payloadID, "raw", session, 2, proto.MsgTypeArtifact, badArt); code != http.StatusBadRequest {
+		t.Fatalf("invalid artifact extension status = %d, want 400", code)
+	}
+	if code := e.post(payloadID, "raw", session, 2, proto.MsgTypeEvents, eventsBody("valid-host", "alice", "machine-valid", "AA:BB:CC:DD:EE:31")); code != http.StatusNoContent {
+		t.Fatalf("seq 2 after artifact rollback status = %d, want 204", code)
+	}
+	obs, err := e.st.ListObservationsByPayload(e.ctx, payloadID)
+	if err != nil || len(obs) != 4 {
+		t.Fatalf("observations after two valid frames = %d err=%v, want 4", len(obs), err)
+	}
+	oversized, _ := proto.EncodeArtifactBody("screenshots", "big.jpg", bytes.Repeat([]byte{7}, maxEvidenceBytes+1))
+	if _, err := e.svc.prepareArtifact(oversized); !errors.Is(err, ErrInvalidPayload) {
+		t.Fatalf("oversized artifact error = %v, want ErrInvalidPayload", err)
+	}
+}
+
+func TestHostDeleteRemovesEvidenceBlobAndOrphanSweep(t *testing.T) {
+	e := newTestEnv(t)
+	payloadID := "acacacacacacacacacacacacacacacac"
+	e.issue(payloadID, "raw")
+	session := [8]byte{6, 6, 6, 6, 6, 6, 6, 6}
+	if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, eventsBody("delete-host", "alice", "machine-delete", "AA:BB:CC:DD:EE:41")); code != http.StatusNoContent {
+		t.Fatalf("events status = %d", code)
+	}
+	art, _ := proto.EncodeArtifactBody("screenshots", "shot.jpg", []byte{0xFF, 0xD8, 0xFF, 0xD9})
+	if code := e.post(payloadID, "raw", session, 2, proto.MsgTypeArtifact, art); code != http.StatusNoContent {
+		t.Fatalf("artifact status = %d", code)
+	}
+	evs, err := e.st.ListEvidenceByPayload(e.ctx, payloadID)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("evidence = %+v err=%v", evs, err)
+	}
+	blobPath := filepath.Join(e.evidenceDir, filepath.FromSlash(evs[0].StorageName))
+	if _, err := os.Stat(blobPath); err != nil {
+		t.Fatalf("blob file missing: %v", err)
+	}
+	hosts, _, err := e.st.QueryHosts(e.ctx, HostQuery{Page: 1, PageSize: 20})
+	if err != nil || len(hosts) == 0 {
+		t.Fatalf("host missing: %v %v", hosts, err)
+	}
+	if err := e.svc.DeleteHost(e.ctx, hosts[0].ID); err != nil {
+		t.Fatalf("delete host: %v", err)
+	}
+	if _, ok, err := e.st.GetEvidence(e.ctx, evs[0].ID); err != nil || ok {
+		t.Fatalf("evidence link survived host delete: ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(blobPath); !os.IsNotExist(err) {
+		t.Fatalf("host delete left evidence blob on disk: %v", err)
+	}
+
+	// Orphan CAS files older than the 1h grace period are swept by GC.
+	orphanRel := "blobs/ff/ee/" + strings.Repeat("f", 64)
+	orphanPath := filepath.Join(e.evidenceDir, filepath.FromSlash(orphanRel))
+	if err := os.MkdirAll(filepath.Dir(orphanPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orphanPath, []byte("orphan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(orphanPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.RunEvidenceGC(e.ctx)
+	if _, err := os.Stat(orphanPath); !os.IsNotExist(err) {
+		t.Fatalf("orphan disk file was not swept by GC: %v", err)
+	}
+}
+
+func TestC2RateLimitReturns429WithRetryAfter(t *testing.T) {
+	e := newTestEnv(t)
+	cfg := guard.DefaultConfig()
+	cfg.C2.Payload = guard.Rule{Enabled: true, Max: 10, WindowSec: 60, BlockSec: 60}
+	cfg.C2.IP = guard.Rule{Enabled: true, Max: 1000, WindowSec: 60, BlockSec: 60}
+	g := guard.New()
+	if err := g.UpdateConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.SetGuard(g)
+	payloadID := "adadadadadadadadadadadadadadadad"
+	e.issue(payloadID, "raw")
+	session := [8]byte{8, 8, 8, 8, 8, 8, 8, 8}
+	body := eventsBody("rl-host", "alice", "machine-rl", "AA:BB:CC:DD:EE:51")
+	for i := 0; i < 10; i++ {
+		if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, body); code != http.StatusNoContent {
+			t.Fatalf("request %d status = %d, want 204", i+1, code)
+		}
+	}
+	code, hdr := e.postDetailed(payloadID, "raw", session, 1, proto.MsgTypeEvents, body)
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("rate limited status = %d, want 429", code)
+	}
+	if hdr.Get("Retry-After") != "60" {
+		t.Fatalf("Retry-After = %q, want 60", hdr.Get("Retry-After"))
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"fishtool/internal/doctime"
 	"fishtool/internal/payload/model"
+	"fishtool/internal/secret"
 	"fishtool/internal/store"
 )
 
@@ -508,30 +509,45 @@ func (s *Store) MergeHosts(ctx context.Context, targetID, sourceID string) (mode
 }
 
 func randomMergeID() string {
-	return fmt.Sprintf("merge-%d", time.Now().UnixNano())
+	id, err := secret.Token(128)
+	if err != nil {
+		return fmt.Sprintf("merge-%d", time.Now().UnixNano())
+	}
+	return "merge-" + id
 }
 
-func (s *Store) DeleteHost(ctx context.Context, id string) error {
-	return s.RunInTx(ctx, func(txCtx context.Context) error {
+func (s *Store) DeleteHost(ctx context.Context, id string) ([]string, error) {
+	var rels []string
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
 		if _, err := getOne(txCtx, exec, `SELECT id FROM beacon_hosts WHERE id=?`, []any{id}, scanString); err != nil {
 			return ErrNotFound
 		}
-		// Decrement blob references for links owned by the host.
-		blobs, err := queryStrings(txCtx, exec, `SELECT blob_sha256 FROM evidence_links WHERE host_id=?`, id)
+		type refCount struct {
+			sha   string
+			count int
+		}
+		refs, err := queryAll(txCtx, exec, `SELECT blob_sha256, COUNT(*) FROM evidence_links WHERE host_id=? GROUP BY blob_sha256`, []any{id}, func(r rowScanner) (refCount, error) {
+			var rc refCount
+			return rc, r.Scan(&rc.sha, &rc.count)
+		})
 		if err != nil {
 			return err
 		}
-		for _, sha := range blobs {
-			if _, err := exec.ExecContext(txCtx, `UPDATE evidence_blobs SET ref_count = ref_count - 1 WHERE sha256 = ?`, sha); err != nil {
+		for _, rc := range refs {
+			if _, err := exec.ExecContext(txCtx, `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256 = ?`, rc.count, rc.sha); err != nil {
 				return err
 			}
 		}
 		if _, err := exec.ExecContext(txCtx, `DELETE FROM evidence_links WHERE host_id=?`, id); err != nil {
 			return err
 		}
-		if _, err := exec.ExecContext(txCtx, `DELETE FROM evidence_blobs WHERE ref_count <= 0`); err != nil {
+		orphans, err := collectZeroRefBlobsTx(txCtx, exec)
+		if err != nil {
 			return err
+		}
+		for _, b := range orphans {
+			rels = append(rels, b.RelPath)
 		}
 		if _, err := exec.ExecContext(txCtx, `DELETE FROM host_payload_links WHERE host_id=?`, id); err != nil {
 			return err
@@ -550,8 +566,26 @@ func (s *Store) DeleteHost(ctx context.Context, id string) error {
 		}
 		return nil
 	})
+	return rels, err
 }
 
+func collectZeroRefBlobsTx(ctx context.Context, exec sqlExecutor) ([]model.EvidenceBlob, error) {
+	blobs, err := queryAll(ctx, exec, `SELECT sha256, size_bytes, mime_type, rel_path, ref_count, created_at FROM evidence_blobs WHERE ref_count <= 0 ORDER BY sha256`, nil, func(r rowScanner) (model.EvidenceBlob, error) {
+		var b model.EvidenceBlob
+		err := r.Scan(&b.SHA256, &b.SizeBytes, &b.MimeType, &b.RelPath, &b.RefCount, &b.CreatedAt)
+		return b, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(blobs) == 0 {
+		return nil, nil
+	}
+	if _, err := exec.ExecContext(ctx, `DELETE FROM evidence_blobs WHERE ref_count <= 0`); err != nil {
+		return nil, err
+	}
+	return blobs, nil
+}
 func (s *Store) ListHostPayloadLinks(ctx context.Context, hostID string) ([]model.HostPayloadLink, error) {
 	return queryAll(ctx, s.reader(ctx), `SELECT hl.host_id, hl.payload_id, hl.campaign_id, hl.target_id, hl.target_label, COALESCE(ip.status,''), hl.first_seen_at, hl.last_seen_at, hl.checkin_count FROM host_payload_links hl LEFT JOIN issued_payloads ip ON ip.payload_id = hl.payload_id WHERE hl.host_id=? ORDER BY hl.last_seen_at DESC`, []any{hostID}, func(r rowScanner) (model.HostPayloadLink, error) {
 		var l model.HostPayloadLink
@@ -625,8 +659,53 @@ func (s *Store) ListEvidenceByHost(ctx context.Context, hostID string) ([]model.
 	return queryAll(ctx, s.reader(ctx), evidenceSelect+` WHERE l.host_id=? ORDER BY l.received_at DESC, l.rowid DESC`, []any{hostID}, scanEvidence)
 }
 
+const (
+	maxPinnedPerCampaignFiles = 50
+	maxPinnedPerCampaignBytes = int64(512 << 20)
+	maxPinnedGlobalFiles      = 500
+	maxPinnedGlobalBytes      = int64(4 << 30)
+)
+
 func (s *Store) SetEvidencePinned(ctx context.Context, id string, pinned bool) error {
-	return wrapErr("pin evidence", execMustAffect(ctx, s.executor(ctx), `UPDATE evidence_links SET pinned=? WHERE id=?`, boolInt(pinned), id))
+	return s.RunInTx(ctx, func(txCtx context.Context) error {
+		exec := s.executor(txCtx)
+		var campaignID string
+		var sizeBytes int64
+		var currentlyPinned int
+		err := exec.QueryRowContext(txCtx,
+			`SELECT l.campaign_id, b.size_bytes, l.pinned FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.id=?`,
+			id).Scan(&campaignID, &sizeBytes, &currentlyPinned)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if (currentlyPinned != 0) == pinned {
+			return nil
+		}
+		if pinned {
+			var gFiles int
+			var gBytes int64
+			if err := exec.QueryRowContext(txCtx, `SELECT COUNT(*), COALESCE(SUM(b.size_bytes),0) FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.pinned=1`).Scan(&gFiles, &gBytes); err != nil {
+				return err
+			}
+			if gFiles+1 > maxPinnedGlobalFiles || gBytes+sizeBytes > maxPinnedGlobalBytes {
+				return store.ErrEvidencePinnedLimit
+			}
+			if campaignID != "" {
+				var cFiles int
+				var cBytes int64
+				if err := exec.QueryRowContext(txCtx, `SELECT COUNT(*), COALESCE(SUM(b.size_bytes),0) FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.pinned=1 AND l.campaign_id=?`, campaignID).Scan(&cFiles, &cBytes); err != nil {
+					return err
+				}
+				if cFiles+1 > maxPinnedPerCampaignFiles || cBytes+sizeBytes > maxPinnedPerCampaignBytes {
+					return store.ErrEvidencePinnedLimit
+				}
+			}
+		}
+		return execMustAffect(txCtx, exec, `UPDATE evidence_links SET pinned=? WHERE id=?`, boolInt(pinned), id)
+	})
 }
 
 func (s *Store) EvidenceQuota(ctx context.Context) (model.EvidenceQuota, error) {
@@ -686,13 +765,13 @@ func pruneEvidenceGroup(ctx context.Context, exec sqlExecutor, where string, arg
 		return nil, nil, nil
 	}
 	var dropIDs []string
-	touched := map[string]bool{}
+	touched := map[string]int{}
 	for i := keep; i < len(rows); i++ {
 		if rows[i].pinned != 0 {
 			continue
 		}
 		dropIDs = append(dropIDs, rows[i].id)
-		touched[rows[i].sha] = true
+		touched[rows[i].sha]++
 	}
 	if len(dropIDs) == 0 {
 		return nil, nil, nil
@@ -702,28 +781,14 @@ func pruneEvidenceGroup(ctx context.Context, exec sqlExecutor, where string, arg
 	}); err != nil {
 		return nil, nil, err
 	}
-	for sha := range touched {
-		if err := execOp(ctx, exec, "decrement evidence blob", `UPDATE evidence_blobs SET ref_count = ref_count - 1 WHERE sha256=?`, sha); err != nil {
+	for sha, count := range touched {
+		if err := execOp(ctx, exec, "decrement evidence blob", `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256=?`, count, sha); err != nil {
 			return nil, nil, err
 		}
 	}
-	var orphans []model.EvidenceBlob
-	for sha := range touched {
-		b, err := getOne(ctx, exec, `SELECT sha256, size_bytes, mime_type, rel_path, ref_count, created_at FROM evidence_blobs WHERE sha256=? AND ref_count <= 0`, []any{sha}, func(r rowScanner) (model.EvidenceBlob, error) {
-			var b model.EvidenceBlob
-			err := r.Scan(&b.SHA256, &b.SizeBytes, &b.MimeType, &b.RelPath, &b.RefCount, &b.CreatedAt)
-			return b, err
-		})
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-			return nil, nil, err
-		}
-		if err := execOp(ctx, exec, "delete orphan evidence blob", `DELETE FROM evidence_blobs WHERE sha256=?`, sha); err != nil {
-			return nil, nil, err
-		}
-		orphans = append(orphans, b)
+	orphans, err := collectZeroRefBlobsTx(ctx, exec)
+	if err != nil {
+		return nil, nil, err
 	}
 	var removed []string
 	for _, b := range orphans {
@@ -733,7 +798,6 @@ func pruneEvidenceGroup(ctx context.Context, exec sqlExecutor, where string, arg
 }
 
 func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) ([]string, []model.EvidenceBlob, error) {
-	var removed []string
 	var orphans []model.EvidenceBlob
 	err := s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
@@ -742,44 +806,24 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 			var l linkRow
 			return l, r.Scan(&l.id, &l.sha)
 		}
+		// 1) TTL expiry for unpinned links.
 		rows, err := queryAll(txCtx, exec, `SELECT id, blob_sha256 FROM evidence_links WHERE pinned = 0 AND received_at < ? ORDER BY received_at ASC, rowid ASC LIMIT 10000`, []any{before}, scanLink)
 		if err != nil {
 			return err
 		}
-		touched := map[string]bool{}
+		counts := map[string]int{}
 		for _, l := range rows {
 			if err := execOp(txCtx, exec, "gc evidence link", `DELETE FROM evidence_links WHERE id=?`, l.id); err != nil {
 				return err
 			}
-			if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = ref_count - 1 WHERE sha256=?`, l.sha); err != nil {
+			counts[l.sha]++
+		}
+		for sha, count := range counts {
+			if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256=?`, count, sha); err != nil {
 				return err
 			}
-			touched[l.sha] = true
 		}
-		collectOrphans := func(touched map[string]bool) error {
-			for sha := range touched {
-				b, err := getOne(txCtx, exec, `SELECT sha256, size_bytes, mime_type, rel_path, ref_count, created_at FROM evidence_blobs WHERE sha256=? AND ref_count <= 0`, []any{sha}, func(r rowScanner) (model.EvidenceBlob, error) {
-					var b model.EvidenceBlob
-					err := r.Scan(&b.SHA256, &b.SizeBytes, &b.MimeType, &b.RelPath, &b.RefCount, &b.CreatedAt)
-					return b, err
-				})
-				if err != nil {
-					if errors.Is(err, ErrNotFound) {
-						continue
-					}
-					return err
-				}
-				if err := execOp(txCtx, exec, "gc delete blob", `DELETE FROM evidence_blobs WHERE sha256=?`, sha); err != nil {
-					return err
-				}
-				orphans = append(orphans, b)
-			}
-			return nil
-		}
-		if err := collectOrphans(touched); err != nil {
-			return err
-		}
-		// Global bytes quota: evict oldest unpinned links until under budget.
+		// 2) Global bytes quota: evict oldest unpinned links until under budget.
 		if maxBytes > 0 {
 			var total int64
 			if err := exec.QueryRowContext(txCtx, `SELECT COALESCE(SUM(size_bytes),0) FROM evidence_blobs WHERE ref_count > 0`).Scan(&total); err != nil {
@@ -790,7 +834,6 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 				if err != nil {
 					return err
 				}
-				touched = map[string]bool{}
 				for _, l := range rows {
 					if total <= maxBytes {
 						break
@@ -804,25 +847,33 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 					if err := execOp(txCtx, exec, "gc evidence link", `DELETE FROM evidence_links WHERE id=?`, l.id); err != nil {
 						return err
 					}
-					if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = ref_count - 1 WHERE sha256=?`, l.sha); err != nil {
+					if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - 1) WHERE sha256=?`, l.sha); err != nil {
 						return err
 					}
-					touched[l.sha] = true
 					if refs <= 1 {
 						total -= size
 					}
 				}
-				if err := collectOrphans(touched); err != nil {
-					return err
-				}
 			}
 		}
+		// 3) Always reclaim every zero-reference blob globally (including rows
+		// orphaned by campaign/payload deletions outside this GC pass).
+		zero, err := collectZeroRefBlobsTx(txCtx, exec)
+		if err != nil {
+			return err
+		}
+		orphans = append(orphans, zero...)
 		return nil
 	})
+	var removed []string
 	for _, b := range orphans {
 		removed = append(removed, b.RelPath)
 	}
 	return removed, orphans, err
+}
+
+func (s *Store) ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error) {
+	return queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT rel_path FROM evidence_blobs ORDER BY rel_path`)
 }
 
 // ---- Paginated queries ----

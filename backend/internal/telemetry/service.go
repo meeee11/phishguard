@@ -53,6 +53,7 @@ const (
 var (
 	ErrDuplicateFrame = errors.New("duplicate frame")
 	ErrSeqRejected    = errors.New("sequence rejected")
+	ErrInvalidPayload = errors.New("invalid payload")
 )
 
 type managedListener struct {
@@ -292,15 +293,22 @@ func (s *Service) Close() {
 func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g := s.guard.Load()
-		if g != nil && !g.AllowC2IP(shared.ClientIPKey(r)) {
-			w.WriteHeader(http.StatusForbidden)
-			return
+		if g != nil {
+			allowed, retry, banned := g.CheckC2IP(shared.ClientIPKey(r))
+			if !allowed {
+				if banned {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				writeRetryAfter(w, http.StatusTooManyRequests, retry)
+				return
+			}
 		}
 		select {
 		case s.connSlots <- struct{}{}:
 			defer func() { <-s.connSlots }()
 		default:
-			http.Error(w, "busy", http.StatusServiceUnavailable)
+			writeRetryAfter(w, http.StatusServiceUnavailable, 1*time.Second)
 			return
 		}
 		codec, err := proto.SelectCodec(cfg.CodecMode, r.Header)
@@ -338,13 +346,13 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			case s.largeSlots <- struct{}{}:
 				defer func() { <-s.largeSlots }()
 			default:
-				http.Error(w, "busy", http.StatusServiceUnavailable)
+				writeRetryAfter(w, http.StatusServiceUnavailable, 2*time.Second)
 				return
 			}
 		}
 		kr := s.keyring.Load()
 		if kr == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			writeRetryAfter(w, http.StatusServiceUnavailable, 5*time.Second)
 			return
 		}
 		priv := kr.GetPrivate(env.KeyID)
@@ -396,19 +404,39 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 				return
 			}
 		}
-		if g != nil && !g.AllowC2Payload(frame.PayloadID) {
-			w.WriteHeader(http.StatusForbidden)
-			return
+		if g != nil {
+			allowed, retry, _ := g.CheckC2Payload(frame.PayloadID)
+			if !allowed {
+				writeRetryAfter(w, http.StatusTooManyRequests, retry)
+				return
+			}
 		}
 		if s.targetEmailBlocked(r.Context(), issued) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		var art *preparedArtifact
+		if frame.MsgType == proto.MsgTypeArtifact {
+			art, err = s.prepareArtifact(frame.Body)
+			if err != nil {
+				if errors.Is(err, ErrInvalidPayload) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				logutil.Warnf("telemetry: prepare artifact: %v", err)
+				writeRetryAfter(w, http.StatusServiceUnavailable, 5*time.Second)
+				return
+			}
+		}
 		sourceIP := remoteHost(r.RemoteAddr)
-		effects, err := s.ingestFrame(context.WithoutCancel(r.Context()), cfg, issued, frame, sourceIP)
+		effects, err := s.ingestFrame(context.WithoutCancel(r.Context()), cfg, issued, frame, sourceIP, art)
 		if err != nil {
 			if errors.Is(err, ErrDuplicateFrame) {
 				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if errors.Is(err, ErrInvalidPayload) {
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			if errors.Is(err, ErrSeqRejected) {
@@ -443,7 +471,7 @@ type ingestEffects struct {
 	removedBlobs    []model.EvidenceBlob
 }
 
-func (s *Service) ingestFrame(ctx context.Context, listener model.Listener, issued model.IssuedPayload, frame *proto.InnerFrame, sourceIP string) (ingestEffects, error) {
+func (s *Service) ingestFrame(ctx context.Context, listener model.Listener, issued model.IssuedPayload, frame *proto.InnerFrame, sourceIP string, art *preparedArtifact) (ingestEffects, error) {
 	var effects ingestEffects
 	err := s.store.RunInTx(ctx, func(txCtx context.Context) error {
 		_, fresh, ok, err := s.store.ClaimSeqWindow(txCtx, frame.PayloadID, frame.Session, frame.Seq)
@@ -467,7 +495,10 @@ func (s *Service) ingestFrame(ctx context.Context, listener model.Listener, issu
 		case proto.MsgTypeEvents:
 			return s.processEventsTx(txCtx, issued, &run, frame.Body, sourceIP, &effects)
 		case proto.MsgTypeArtifact:
-			return s.processArtifactTx(txCtx, issued, &run, frame.Body, sourceIP, &effects)
+			if art == nil {
+				return ErrInvalidPayload
+			}
+			return s.processArtifactTx(txCtx, issued, &run, art, sourceIP, &effects)
 		}
 		return nil
 	})
@@ -512,7 +543,7 @@ func (s *Service) processEventsTx(ctx context.Context, issued model.IssuedPayloa
 		} `json:"records"`
 	}
 	if err := json.Unmarshal(body, &eb); err != nil {
-		return nil
+		return ErrInvalidPayload
 	}
 	if len(eb.Records) == 0 {
 		return nil
@@ -574,13 +605,22 @@ func (s *Service) processEventsTx(ctx context.Context, issued model.IssuedPayloa
 	return nil
 }
 
-func (s *Service) processArtifactTx(ctx context.Context, issued model.IssuedPayload, run *model.PayloadRun, body []byte, sourceIP string, effects *ingestEffects) error {
+type preparedArtifact struct {
+	Category  string
+	Name      string
+	MimeType  string
+	SHA256    string
+	RelPath   string
+	SizeBytes int64
+}
+
+func (s *Service) prepareArtifact(body []byte) (*preparedArtifact, error) {
 	art, err := proto.ParseArtifactBody(body)
 	if err != nil {
-		return nil
+		return nil, ErrInvalidPayload
 	}
 	if len(art.Data) > maxEvidenceBytes {
-		return nil
+		return nil, ErrInvalidPayload
 	}
 	cat := strings.TrimSpace(art.Category)
 	switch cat {
@@ -590,13 +630,28 @@ func (s *Service) processArtifactTx(ctx context.Context, issued model.IssuedPayl
 	}
 	safeName, err := attachmentfile.SafeStorageName(art.Name)
 	if err != nil || safeName == "" {
-		return nil
+		return nil, ErrInvalidPayload
 	}
 	safeName = filepath.Base(strings.ReplaceAll(safeName, "\\", "_"))
 	ext := strings.ToLower(filepath.Ext(safeName))
 	if !allowedEvidenceExtensions[ext] {
-		return nil
+		return nil, ErrInvalidPayload
 	}
+	sum := sha256.Sum256(art.Data)
+	shaHex := hex.EncodeToString(sum[:])
+	relPath := blobRelPath(shaHex)
+	if s.evidenceDir != "" {
+		if err := s.writeBlobFile(relPath, art.Data); err != nil {
+			return nil, fmt.Errorf("write evidence blob: %w", err)
+		}
+	}
+	return &preparedArtifact{
+		Category: cat, Name: safeName, MimeType: contentTypeForExt(ext),
+		SHA256: shaHex, RelPath: relPath, SizeBytes: int64(len(art.Data)),
+	}, nil
+}
+
+func (s *Service) processArtifactTx(ctx context.Context, issued model.IssuedPayload, run *model.PayloadRun, art *preparedArtifact, sourceIP string, effects *ingestEffects) error {
 	hostID := run.HostID
 	if hostID == "" {
 		signals := hostSignals{PublicIP: sourceIP}
@@ -609,29 +664,21 @@ func (s *Service) processArtifactTx(ctx context.Context, issued model.IssuedPayl
 			return err
 		}
 	}
-	sum := sha256.Sum256(art.Data)
-	shaHex := hex.EncodeToString(sum[:])
-	relPath := blobRelPath(shaHex)
-	if s.evidenceDir != "" {
-		if err := s.writeBlobFile(relPath, art.Data); err != nil {
-			return fmt.Errorf("write evidence blob: %w", err)
-		}
-	}
 	now := doctime.Now()
 	blob := model.EvidenceBlob{
-		SHA256: shaHex, SizeBytes: int64(len(art.Data)), MimeType: contentTypeForExt(ext),
-		RelPath: relPath, CreatedAt: now,
+		SHA256: art.SHA256, SizeBytes: art.SizeBytes, MimeType: art.MimeType,
+		RelPath: art.RelPath, CreatedAt: now,
 	}
 	linkID, _ := shortToken()
 	link := model.EvidenceLink{
 		ID: linkID, PayloadID: issued.PayloadID, RunID: run.ID, HostID: hostID,
-		CampaignID: issued.CampaignID, Category: cat, Name: safeName,
-		BlobSHA256: shaHex, ReceivedAt: now, CreatedAt: now,
+		CampaignID: issued.CampaignID, Category: art.Category, Name: art.Name,
+		BlobSHA256: art.SHA256, ReceivedAt: now, CreatedAt: now,
 	}
 	if err := s.store.InsertEvidenceBlobAndLink(ctx, blob, link); err != nil {
 		return fmt.Errorf("store evidence: %w", err)
 	}
-	removedLinks, orphanBlobs, perr := s.store.PruneEvidenceLinks(ctx, issued.PayloadID, cat,
+	removedLinks, orphanBlobs, perr := s.store.PruneEvidenceLinks(ctx, issued.PayloadID, art.Category,
 		evidenceMaxFiles, evidenceKeepFiles, issued.CampaignID, evidenceCampaignMax, evidenceCampaignKeep)
 	if perr != nil {
 		return perr
@@ -701,6 +748,15 @@ func (s *Service) writeBlobFile(relPath string, data []byte) error {
 	return nil
 }
 
+func writeRetryAfter(w http.ResponseWriter, status int, retry time.Duration) {
+	secs := int(retry.Seconds())
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", fmt.Sprintf("%d", secs))
+	w.WriteHeader(status)
+}
+
 // StartEvidenceGC runs periodic TTL + global quota cleanup.
 func (s *Service) StartEvidenceGC(ctx context.Context) {
 	go func() {
@@ -734,6 +790,46 @@ func (s *Service) RunEvidenceGC(ctx context.Context) {
 			_ = os.Remove(p)
 		}
 	}
+	s.sweepOrphanEvidenceFiles(ctx)
+}
+
+// sweepOrphanEvidenceFiles removes CAS files under evidenceDir/blobs that are
+// not referenced by any evidence_blobs row and are older than a 1-hour grace
+// period (covers crashed transactions and deleted campaigns/hosts).
+func (s *Service) sweepOrphanEvidenceFiles(ctx context.Context) {
+	if s.evidenceDir == "" {
+		return
+	}
+	refs, err := s.store.ReferencedEvidenceRelPaths(ctx)
+	if err != nil {
+		logutil.Warnf("telemetry: list referenced evidence blobs: %v", err)
+		return
+	}
+	referenced := make(map[string]bool, len(refs))
+	for _, rel := range refs {
+		referenced[strings.TrimPrefix(filepath.ToSlash(rel), "/")] = true
+	}
+	root := filepath.Join(s.evidenceDir, "blobs")
+	cutoff := time.Now().Add(-time.Hour)
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d == nil || d.IsDir() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(s.evidenceDir, path)
+		if rerr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if referenced[rel] {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil || info.ModTime().After(cutoff) {
+			return nil
+		}
+		_ = os.Remove(path)
+		return nil
+	})
 }
 
 func contentTypeForExt(ext string) string {
