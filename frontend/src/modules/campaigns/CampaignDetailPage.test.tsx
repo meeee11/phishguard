@@ -161,4 +161,53 @@ describe('CampaignDetailPage', () => {
       expect(listCampaignTargets).toHaveBeenCalledWith('cmp-1', 1, 20, '', 'pending');
     }, { timeout: 5000 });
   });
+
+  it('renders pre-launch overview for 0-sent drafts with expanded topology and no giant empty analytics', async () => {
+    const user = userEvent.setup();
+    vi.mocked(getCampaign).mockResolvedValue(makeCampaign({
+      status: 'draft', site_service_id: '', email_template_name: 'IT 维护通知模板', target_count: 14,
+    }));
+    vi.mocked(getCampaignFunnel).mockResolvedValue({
+      target_total: 14, pending: 14, sent: 0, failed: 0, opened: 0, clicked: 0, qr_scanned: 0,
+      interacted: 0, downloaded: 0, submitted: 0, delivery_rate: 0, open_rate: 0, click_rate: 0, download_rate: 0, submit_rate: 0,
+    });
+    vi.mocked(getCampaignPrecheck).mockResolvedValue({
+      ready: false, blockers: 1, warnings: 0,
+      items: [
+        { key: 'smtp', label: 'SMTP', status: 'passed', message: 'ok', blocking: false, owner: 'smtp' },
+        { key: 'email_template', label: 'Template', status: 'passed', message: 'ok', blocking: false, owner: 'templates' },
+        { key: 'site', label: 'Site', status: 'failed', message: '未关联站点服务', blocking: true, owner: 'sites' },
+      ],
+    });
+    vi.mocked(getCampaignOrgUnitStats).mockResolvedValue({
+      departments: [{ org_unit_id: 'org-1', company: 'HQ', department: '研发中心', path: '星云科技集团 / 研发中心', targets: 14, sent: 0, opened: 0, clicked: 0, submitted: 0 }],
+    });
+    vi.mocked(getCampaignLinkStats).mockResolvedValue({
+      items: [], summary: { total_clicks: 0, link_clicks: 0, download_clicks: 0, goal_clicks: 0, distinct_links: 0, downloaded_count: 0 },
+    });
+    vi.mocked(getFlowFunnel).mockResolvedValue([]);
+    vi.mocked(getFlowBranches).mockResolvedValue([]);
+
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1?tab=stats'], routePath: '/campaigns/:id' });
+
+    // Topology is auto-expanded for drafts/blockers and displays dedicated Email Template node
+    expect(await screen.findByText('演练尚未发起投递')).toBeInTheDocument();
+    expect(screen.getByText('邮件模板')).toBeInTheDocument();
+    expect(screen.getByText('IT 维护通知模板')).toBeInTheDocument();
+    expect(screen.getByText('参演受众与部门构成')).toBeInTheDocument();
+
+    // No zero-funnel, no misleading "零提交" badge, and no giant empty link/flow cards
+    expect(screen.queryByText('演练转化漏斗')).not.toBeInTheDocument();
+    expect(screen.queryByText(/零提交/)).not.toBeInTheDocument();
+    expect(screen.queryByText('暂无页内链接或下载记录')).not.toBeInTheDocument();
+    expect(screen.queryByText('暂无多页流程访问记录')).not.toBeInTheDocument();
+
+    // Collapsing topology hides the 5-node grid cleanly
+    await user.click(screen.getByRole('button', { name: '收起' }));
+    expect(screen.queryByText('未关联站点服务')).not.toBeInTheDocument();
+
+    // CTA navigates straight to Delivery tab
+    await user.click(screen.getByRole('button', { name: '前往投递控制 / 先导试跑' }));
+    expect(await screen.findByTestId('delivery-tab')).toBeInTheDocument();
+  });
 });

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Activity, Archive, ArchiveRestore, BarChart3, Check, ChevronDown, Code2, Copy,
+  Activity, Archive, ArchiveRestore, BarChart3, ChevronDown, Code2, Copy,
   Download, ExternalLink, FileCode2, FileSpreadsheet, FileText, KeyRound, Link2,
   MoreHorizontal, Package, PackagePlus, Pause, Pencil, Play, Radio, RefreshCw, ScrollText, Send, ShieldCheck, Trash2,
   Users, ZoomIn, ZoomOut,
@@ -25,7 +25,7 @@ import {
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { formatDateTime, formatPercent } from '@/lib/format';
+import { formatDateTime } from '@/lib/format';
 import { campaignTopic, reconnectSseNow, siteTopic, useLiveInvalidation } from '@/lib/sse';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { confirmArchiveAction, confirmDeleteWithImpact, confirmStartCampaign, runBlobDownload } from './campaignHelpers';
@@ -227,32 +227,10 @@ export function CampaignDetailPage() {
             </Button>
           );
 
-          const [hasSender, hasTemplate, hasSite] = [Boolean(campaign.smtp_pool_id || campaign.smtp_account_id), Boolean(campaign.email_template_id), Boolean(campaign.site_service_id)];
-          const readyResourceCount = Number(hasSender) + Number(hasTemplate) + Number(hasSite);
-          const totalTargets = funnelQuery.data?.target_total ?? campaign.target_count ?? 0;
+          const [hasTemplate, hasSite] = [Boolean(campaign.email_template_id), Boolean(campaign.site_service_id)];
           const sentTargets = funnelQuery.data?.sent ?? 0;
-          const clickedTargets = funnelQuery.data?.clicked ?? 0;
-          const downloadedTargets = funnelQuery.data?.downloaded ?? 0;
-          const submittedTargets = funnelQuery.data?.submitted ?? 0;
-          const stage1Done = readyResourceCount === 3 && totalTargets > 0;
-          const stage2Done = !isArchived && ((totalTargets > 0 && sentTargets >= totalTargets) || campaign.status === 'completed');
-
-          const lifecycleSteps = [
-            { key: 'prepare', num: 1, title: t('campaign.lifecycle.step1'), sub: t('campaign.lifecycle.resourcesReady', { ready: readyResourceCount, targets: totalTargets }), done: stage1Done, active: !isArchived && !stage1Done, onClick: () => (!isArchived && readyResourceCount < 3 ? setEditOpen(true) : updateParams('targets')) },
-            { key: 'dispatch', num: 2, title: t('campaign.lifecycle.step2'), sub: sentTargets > 0 ? t('campaign.lifecycle.dispatchSub', { sent: sentTargets, total: totalTargets }) : t('campaign.lifecycle.dispatchPending'), done: stage2Done || isArchived, active: !isArchived && !stage2Done && (campaign.status === 'scheduled' || (campaign.status === 'running' && sentTargets < totalTargets) || (campaign.status === 'draft' && stage1Done)), onClick: () => { if (!isArchived) updateParams('delivery'); } },
-            {
-              key: 'monitor', num: 3, title: t('campaign.lifecycle.step3'),
-              sub: sentTargets > 0
-                ? downloadedTargets > 0
-                  ? t('campaign.lifecycle.monitorSubWithDownload', { click: formatPercent(clickedTargets, sentTargets), download: formatPercent(downloadedTargets, sentTargets), submit: formatPercent(submittedTargets, sentTargets) })
-                  : t('campaign.lifecycle.monitorSub', { click: formatPercent(clickedTargets, sentTargets), submit: formatPercent(submittedTargets, sentTargets) })
-                : t('campaign.lifecycle.monitorWaiting'),
-              done: campaign.status === 'completed' || isArchived, active: !isArchived && (campaign.status === 'running' || campaign.status === 'paused'),
-              onClick: () => { if (!isArchived) updateParams('stats'); },
-            },
-            { key: 'report', num: 4, title: t('campaign.lifecycle.step4'), sub: t(isArchived ? 'campaign.lifecycle.reportDone' : 'campaign.lifecycle.reportReady'), done: isArchived, active: !isArchived && campaign.status === 'completed', onClick: () => (isArchived ? updateParams('archive') : openReportPreview()) },
-          ];
-
+          const showWarRoomPrimary = !isArchived && (campaign.status !== 'draft' || sentTargets > 0);
+          const showLiveIndicator = !isArchived && !isFinished && campaign.status !== 'draft';
           const headerCount = campaign.custom_headers ? Object.keys(campaign.custom_headers).length : 0;
           const senderRouteCount = campaign.sender_routes?.length ?? 0;
 
@@ -271,7 +249,7 @@ export function CampaignDetailPage() {
                       </span>
                     )}
                     <CampaignStatusBadge status={campaign.status} />
-                    {!isArchived && (liveConnected ? (
+                    {showLiveIndicator && (liveConnected ? (
                       <Badge
                         size="sm"
                         tone={livePulse ? 'brand' : 'info'}
@@ -281,7 +259,7 @@ export function CampaignDetailPage() {
                       >
                         {livePulse ? t('warRoom.ssePulseJustNow') : t('common.live')}
                       </Badge>
-                    ) : !isFinished ? (
+                    ) : (
                       <Tooltip content={t('common.reconnectingTip')} side="bottom">
                         <button
                           type="button"
@@ -297,7 +275,7 @@ export function CampaignDetailPage() {
                           </Badge>
                         </button>
                       </Tooltip>
-                    ) : null)}
+                    ))}
                     {isArchived && <Badge tone="neutral">{t('campaign.status.archived')}</Badge>}
                     {campaign.redact_passwords === 1 && (
                       <Badge size="sm" tone="success" title={t('campaign.privacy.redactPasswordsHint')}>
@@ -311,7 +289,7 @@ export function CampaignDetailPage() {
                 }
                 actions={
                   <>
-                    {!isArchived && (
+                    {showWarRoomPrimary && (
                       <Button size="sm" variant="secondary" onMouseEnter={() => prefetchRoute('/war-room')} onFocus={() => prefetchRoute('/war-room')} onClick={() => void navigate(`/campaigns/${campaign.id}/war-room`)}>
                         <Radio className="h-3.5 w-3.5 text-brand" />{t('warRoom.openBtn')}
                       </Button>
@@ -339,6 +317,7 @@ export function CampaignDetailPage() {
                     <ActionMenu
                       trigger={<Button variant="secondary" size="icon" title={t('common.more')} aria-label={t('common.more')}><MoreHorizontal className="h-4 w-4" /></Button>}
                       items={[
+                        ...(!isArchived && !showWarRoomPrimary ? [{ label: t('warRoom.openBtn'), icon: <Radio className="h-3.5 w-3.5 text-brand" />, onSelect: () => void navigate(`/campaigns/${campaign.id}/war-room`) }] : []),
                         ...(!isArchived && campaign.status === 'draft' ? [{ label: t('campaign.action.reportPreview'), icon: <FileText className="h-3.5 w-3.5" />, onSelect: openReportPreview }] : []),
                         { label: t('campaign.action.clone'), icon: <Copy className="h-3.5 w-3.5" />, onSelect: () => cloneMutation.mutate() },
                         ...(!isArchived && (hasTemplate || hasSite) ? [
@@ -374,20 +353,6 @@ export function CampaignDetailPage() {
                 }
               />
 
-              <div className="mb-4 grid gap-2.5 @xl/page:grid-cols-2 @4xl/page:grid-cols-4">
-                {lifecycleSteps.map(st => (
-                  <button key={st.key} type="button" onClick={st.onClick} className={cn('group flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-[border-color,background-color,box-shadow]', st.active ? 'border-brand/50 bg-brand-soft/45 shadow-xs' : st.done ? 'border-success-border/70 bg-surface hover:border-success-border hover:bg-success-soft/20' : 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover/50')}>
-                    <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors', st.done ? 'bg-success text-on-brand' : st.active ? 'bg-brand text-on-brand' : 'bg-surface-muted text-ink-muted')}>
-                      {st.done ? <Check className="h-3.5 w-3.5" /> : st.num}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-semibold text-ink group-hover:text-brand-ink">{st.title}</div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted tnum">{st.sub}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-
               {!isArchived && (
                 <CampaignPipelineTopology
                   campaign={campaign}
@@ -407,7 +372,7 @@ export function CampaignDetailPage() {
               <PageTabs
                 value={effectiveTab}
                 onValueChange={v => updateParams(v)}
-                className="mb-6"
+                className="mb-5"
                 items={
                   isArchived
                     ? [{ value: 'archive', label: t('campaign.tab.archive'), icon: <Archive className="h-3.5 w-3.5" /> }, { value: 'targets', label: t('campaign.tab.targets'), icon: <Users className="h-3.5 w-3.5" />, count: campaign.target_count }]
@@ -428,10 +393,14 @@ export function CampaignDetailPage() {
                 {effectiveTab === 'stats' && (
                   <CampaignStatsTab
                     key={id}
-                    campaignId={id}
+                    campaign={campaign}
                     funnel={funnelQuery.data}
+                    precheck={precheckQuery.data}
                     onSelectStage={st => updateParams('records', { stage: st, push: true })}
                     onSelectTargetStatus={ts => updateParams('targets', { targetStatus: ts, push: true })}
+                    onOpenDelivery={() => updateParams('delivery', { push: true })}
+                    onOpenTargets={() => updateParams('targets', { push: true })}
+                    onEditResources={() => setEditOpen(true)}
                   />
                 )}
                 {effectiveTab === 'delivery' && <CampaignDeliveryTab key={id} campaign={campaign} funnel={funnelQuery.data} onOpenLogs={() => updateParams('logs', { push: true })} />}
