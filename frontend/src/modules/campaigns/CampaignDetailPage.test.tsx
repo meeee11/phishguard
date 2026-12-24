@@ -215,4 +215,39 @@ describe('CampaignDetailPage', () => {
     await user.click(screen.getByRole('button', { name: '前往投递控制 / 先导试跑' }));
     expect(await screen.findByTestId('delivery-tab')).toBeInTheDocument();
   });
+
+  it('renders unified targets status tabs with separate org & sent-time columns and inline failure details', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listCampaignTargets).mockResolvedValue({
+      data: [
+        {
+          id: 't-1', campaign_id: 'cmp-1', person_id: 'p-1', roster_version_id: '', org_unit_id: 'org-1',
+          email: 'wu.tao@demo.example.test', display_name: '吴涛', org_path_snapshot: '星云科技集团 / 研发中心',
+          tags: '', status: 'active', send_status: 'sent', send_error: '',
+          first_sent_at: 1700000000000, last_sent_at: 1700000000000, created_at: 1700000000000, updated_at: 1700000000000,
+        },
+        {
+          id: 't-2', campaign_id: 'cmp-1', person_id: 'p-2', roster_version_id: '', org_unit_id: 'org-2',
+          email: 'bad@demo.example.test', display_name: '周敏', org_path_snapshot: '星云科技集团 / 财务部',
+          tags: '', status: 'active', send_status: 'failed', send_error: '550 mailbox unavailable',
+          first_sent_at: 0, last_sent_at: 0, created_at: 1700000000000, updated_at: 1700000000000,
+        },
+      ],
+      total: 2, page: 1, page_size: 20,
+    });
+
+    renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1?tab=targets'], routePath: '/campaigns/:id' });
+
+    expect(await screen.findByText('wu.tao@demo.example.test')).toBeInTheDocument();
+    expect(screen.getByText('星云科技集团 / 研发中心')).toBeInTheDocument();
+    expect(screen.getByText('550 mailbox unavailable')).toBeInTheDocument();
+    expect(screen.getByText('投递时间')).toBeInTheDocument();
+    expect(screen.queryByText('异常说明')).not.toBeInTheDocument();
+
+    // Switching underline status tab filters targets query
+    await user.click(screen.getByRole('radio', { name: '失败' }));
+    await waitFor(() => {
+      expect(listCampaignTargets).toHaveBeenCalledWith('cmp-1', 1, 20, '', 'failed');
+    });
+  });
 });

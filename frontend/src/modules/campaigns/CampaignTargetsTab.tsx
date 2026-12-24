@@ -1,21 +1,22 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Activity, Download, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Activity, AlertCircle, Building2, Download, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { batchRemoveCampaignTargets, batchResendCampaignTargets, listCampaignTargets, removeCampaignTarget, resendTargetEmail } from '@/api/campaigns';
 import { getErrorMessage } from '@/api/client';
 import type { CampaignFunnel, CampaignTarget, TargetStats } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, DataSurface, DataTable, EmptyState, Pagination, SearchInput, Segmented, SelectionBar, useConfirm } from '@/design-system';
+import { Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, Pagination, SearchInput, SelectionBar, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
+import { cn } from '@/lib/cn';
 import { exportSelectedCsv } from '@/lib/csv';
-import { formatPercent } from '@/lib/format';
+import { formatNumber, formatPercent } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useTableState } from '@/lib/useTableState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { CampaignAddTargetsModal } from './CampaignAddTargetsModal';
-import { TargetCell } from './campaignUi';
+import { MonoTimeCell } from './campaignUi';
 import { sendStatusKey, sendStatusTone } from './statusMeta';
 
 const EMPTY_TARGETS: CampaignTarget[] = [];
@@ -112,9 +113,62 @@ export function CampaignTargetsTab({
 
   const columns = useMemo<ColumnDef<CampaignTarget, unknown>[]>(
     () => [
-      { accessorKey: 'email', header: t('campaign.detail.targets.col.email'), cell: ({ row: { original: r } }) => <TargetCell email={r.email} sub={`${r.display_name || '—'}${r.org_path_snapshot ? ` · ${r.org_path_snapshot}` : ''}`} /> },
-      { accessorKey: 'send_status', header: t('campaign.detail.targets.col.sendStatus'), cell: ({ row: { original: r } }) => <Badge size="sm" tone={sendStatusTone(r.send_status)}>{t(sendStatusKey(r.send_status))}</Badge> },
-      { accessorKey: 'send_error', header: t('campaign.detail.targets.col.error'), cell: ({ row: { original: r } }) => r.send_error ? <span className="inline-block max-w-xs truncate text-xs text-danger-ink" title={r.send_error}>{r.send_error}</span> : <span className="text-xs text-ink-muted">—</span> },
+      {
+        accessorKey: 'email',
+        header: t('campaign.detail.targets.col.target'),
+        cell: ({ row: { original: r } }) => (
+          <div className="group/email min-w-0">
+            <div className="flex items-center gap-1">
+              <span className="truncate font-mono text-xs font-medium text-ink" title={r.email}>{r.email}</span>
+              <CopyButton
+                text={r.email}
+                tooltip={t('common.copyAddress')}
+                stopPropagation
+                className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover/email:opacity-100 focus-visible:opacity-100"
+              />
+            </div>
+            {r.display_name && <div className="truncate text-[11px] text-ink-secondary">{r.display_name}</div>}
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'org_path_snapshot',
+        header: t('audience.people.col.org'),
+        cell: ({ row: { original: r } }) =>
+          r.org_path_snapshot ? (
+            <div className="inline-flex max-w-[260px] items-center gap-1.5 text-xs text-ink-secondary" title={r.org_path_snapshot}>
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
+              <span className="truncate">{r.org_path_snapshot}</span>
+            </div>
+          ) : (
+            <span className="text-xs text-ink-muted">—</span>
+          ),
+      },
+      {
+        accessorKey: 'send_status',
+        header: t('campaign.detail.targets.col.sendStatus'),
+        cell: ({ row: { original: r } }) => (
+          <div className="min-w-0 space-y-1">
+            <Badge size="sm" tone={sendStatusTone(r.send_status)} dot>
+              {t(sendStatusKey(r.send_status))}
+            </Badge>
+            {r.send_error && (
+              <div className="flex max-w-xs items-center gap-1 text-[11px] text-danger-ink" title={r.send_error}>
+                <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />
+                <span className="truncate">{r.send_error}</span>
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'last_sent_at',
+        header: t('campaign.detail.targets.col.sentAt'),
+        cell: ({ row: { original: r } }) => {
+          const ts = r.last_sent_at || r.first_sent_at;
+          return ts ? <MonoTimeCell value={ts} /> : <span className="font-mono text-xs text-ink-muted">—</span>;
+        },
+      },
       {
         id: 'actions', header: t('common.actions'), enableSorting: false,
         cell: ({ row: { original: r } }) => (
@@ -141,60 +195,94 @@ export function CampaignTargetsTab({
     [canInspectTarget, confirm, isLocked, onInspectTarget, pendingRemoveTargetId, pendingResendId, removeTargetMutate, resendMutate, t],
   );
 
-  const selectStatusFilter = (next: string) => { setStatus(status === next && next !== '' ? '' : next); tbl.setPage(1); };
+  const selectStatusFilter = (next: string) => { setStatus(next); tbl.setPage(1); };
   const targetRows = targetsQuery.data?.data ?? EMPTY_TARGETS;
   const hasFilter = Boolean(tbl.search.trim() || status);
   const filteredEmpty = hasFilter && !targetsQuery.isLoading && targetRows.length === 0;
   const resetFilters = () => { tbl.setSearch(''); setStatus(''); tbl.setPage(1); };
   const openTimeline = canInspectTarget && onInspectTarget ? (r: CampaignTarget) => onInspectTarget(toTargetStats(r)) : undefined;
-  const idleDefault = 'border-border bg-surface hover:border-border-strong hover:bg-surface-hover/40';
-  const kpiCards = funnel
-    ? [
-        { k: '', label: t('campaign.detail.funnel.total'), val: funnel.target_total, activeCls: 'border-brand/60 bg-brand-soft/30 ring-1 ring-brand/20', idleCls: idleDefault, dotCls: 'bg-ink-muted/40' },
-        { k: 'pending', label: t('campaign.detail.targets.pending'), val: funnel.pending, activeCls: 'border-info-border bg-info-soft/45 ring-1 ring-info/25', idleCls: idleDefault, dotCls: 'bg-info' },
-        { k: 'sent', label: t('campaign.detail.funnel.sent'), val: funnel.sent, extra: formatPercent(funnel.sent, funnel.target_total), activeCls: 'border-success-border bg-success-soft/45 ring-1 ring-success/25', idleCls: idleDefault, dotCls: 'bg-success' },
-        { k: 'failed', label: t('campaign.detail.targets.failed'), val: funnel.failed, activeCls: 'border-danger-border bg-danger-soft/45 ring-1 ring-danger/25', idleCls: funnel.failed > 0 ? 'border-danger-border/60 bg-danger-soft/15 hover:border-danger-border' : idleDefault, valCls: funnel.failed > 0 ? 'text-danger-ink' : 'text-ink', dotCls: funnel.failed > 0 ? 'bg-danger' : 'bg-ink-muted/30' },
-      ]
-    : null;
+
+  const statusTabs = [
+    { value: '', label: t('common.all'), count: funnel?.target_total ?? targetsQuery.data?.total },
+    { value: 'pending', label: t('campaign.detail.targets.pending'), count: funnel?.pending },
+    { value: 'claimed', label: t('campaign.sendStatus.claimed'), count: undefined as number | undefined },
+    {
+      value: 'sent',
+      label: t('campaign.detail.funnel.sent'),
+      count: funnel?.sent,
+      extra: funnel && funnel.target_total > 0 && funnel.sent > 0 ? formatPercent(funnel.sent, funnel.target_total) : undefined,
+    },
+    { value: 'failed', label: t('campaign.detail.targets.failed'), count: funnel?.failed, danger: Boolean(funnel && funnel.failed > 0) },
+  ];
 
   return (
-    <div className="space-y-4">
-      {kpiCards && (
-        <div className="grid grid-cols-2 gap-2.5 @2xl/page:grid-cols-4">
-          {kpiCards.map(c => (
-            <button key={c.k || 'all'} type="button" aria-pressed={status === c.k} onClick={() => selectStatusFilter(c.k)} className={`group flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-[border-color,background-color,box-shadow] duration-150 ${status === c.k ? c.activeCls : c.idleCls}`}>
-              <div>
-                <div className="text-[11px] font-medium text-ink-muted">{c.label}</div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className={`text-lg font-semibold tnum ${c.valCls ?? 'text-ink'}`}>{c.val.toLocaleString()}</span>
-                  {c.extra && <span className="text-[11px] text-ink-muted tnum">{c.extra}</span>}
-                </div>
-              </div>
-              <span className={`h-2 w-2 rounded-full ${c.dotCls}`} aria-hidden />
-            </button>
-          ))}
-        </div>
-      )}
+    <div>
       <DataSurface
-        toolbar={
-          <>
-            <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto">
-              <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.targets.searchPlaceholder')} className="w-full sm:w-56" />
-              <Segmented<string>
-                size="sm" value={status} onChange={v => { setStatus(v); tbl.setPage(1); }}
-                options={[
-                  { value: '', label: t('common.all') }, { value: 'pending', label: t('campaign.detail.targets.pending') },
-                  { value: 'claimed', label: t('campaign.sendStatus.claimed') }, { value: 'sent', label: t('campaign.detail.funnel.sent') },
-                  { value: 'failed', label: t('campaign.detail.targets.failed') },
-                ]}
-              />
-              {hasFilter && !filteredEmpty && <Button size="sm" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
-            </div>
-            {!isLocked && <Button size="sm" variant="soft" onClick={() => setAddTargetsOpen(true)}><Plus className="h-3.5 w-3.5" />{t('campaign.detail.targets.add')}</Button>}
-          </>
-        }
+        className="border-border-strong/75"
         footer={<Pagination page={tbl.page} pageSize={tbl.pageSize} total={targetsQuery.data?.total ?? 0} onPageChange={tbl.setPage} onPageSizeChange={tbl.setPageSize} />}
       >
+        {/* Single-row integrated toolbar: flush underline status tabs + right search & add action */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/80 bg-surface px-4">
+          <div className="-mb-px flex flex-wrap items-center gap-5" role="radiogroup" aria-label={t('campaign.detail.targets.col.sendStatus')}>
+            {statusTabs.map((tab, idx) => {
+              const active = status === tab.value;
+              return (
+                <button
+                  key={tab.value || 'all'}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => selectStatusFilter(tab.value)}
+                  onKeyDown={e => {
+                    const nextIdx =
+                      e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % statusTabs.length
+                      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + statusTabs.length) % statusTabs.length
+                      : e.key === 'Home' ? 0
+                      : e.key === 'End' ? statusTabs.length - 1 : null;
+                    if (nextIdx === null) return;
+                    e.preventDefault();
+                    selectStatusFilter(statusTabs[nextIdx]!.value);
+                    e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
+                  }}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 border-b-2 py-3 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none',
+                    active ? 'border-brand font-semibold text-ink' : 'border-transparent font-medium text-ink-secondary hover:text-ink',
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'font-mono text-xs font-medium tnum',
+                        tab.danger ? 'font-semibold text-danger-ink' : active ? 'text-brand-ink' : 'text-ink-muted',
+                      )}
+                    >
+                      {formatNumber(tab.count)}
+                    </span>
+                  )}
+                  {tab.extra && (
+                    <span aria-hidden className="hidden rounded bg-success-soft/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-success-ink tnum sm:inline-block">
+                      {tab.extra}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex w-full flex-wrap items-center gap-2 py-2 sm:w-auto">
+            <SearchInput value={tbl.search} onChange={tbl.setSearchReset} placeholder={t('campaign.detail.targets.searchPlaceholder')} className="w-full sm:w-56" />
+            {hasFilter && !filteredEmpty && <Button size="sm" variant="ghost" onClick={resetFilters}>{t('common.resetFilters')}</Button>}
+            {!isLocked && (
+              <Button size="sm" variant={funnel && funnel.target_total === 0 ? 'primary' : 'soft'} onClick={() => setAddTargetsOpen(true)}>
+                <Plus className="h-3.5 w-3.5" />{t('campaign.detail.targets.add')}
+              </Button>
+            )}
+          </div>
+        </div>
+
         <SelectionBar count={tbl.selectedIds.length} onClear={() => tbl.setSelectedIds([])}>
           <Button size="xs" variant="secondary" onClick={handleExportSelected}><Download className="h-3 w-3" />{t('common.exportSelectedCsv')}</Button>
           {!isLocked && (
