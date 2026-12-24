@@ -171,6 +171,7 @@ export const content = {
   "kits.card.tabEmail": '邮件',
   "kits.card.noPreview": '暂无可渲染预览',
   "kits.card.pageCountPill": '{count} 页',
+  "kits.card.pageCountWithRouter": '{count} 页 · 含分流',
   "kits.emptyTitle": '暂无匹配的模板条目',
   "kits.emptyDesc": '尝试调整筛选条件，或点击「新建自定义条目」沉淀团队专属演练方案。',
   "kits.deleteConfirm": '确定删除自定义条目「{name}」吗？此操作不影响已实例化生成的邮件模板或场景。',

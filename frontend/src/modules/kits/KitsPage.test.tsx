@@ -140,4 +140,35 @@ describe('KitsPage', () => {
       expect(mockKitsApi.deleteDrillKit).toHaveBeenCalledWith('kit-custom-1');
     });
   });
+
+  it('skips router stub entry pages in card preview and surfaces channel badges on cards', async () => {
+    const routerKit: DrillKit = {
+      ...builtinBundleKit,
+      id: 'kit-router-1',
+      name: '二维码双端分流套件',
+      channel: 'qr',
+      page_count: 3,
+      scenario: {
+        name: '分流流程',
+        entry_page_path: '/router',
+        pages: [
+          { path: '/router', title: '分流页', page_type: 'static', html_content: '<p>正在根据终端类型自动分流视图…</p>', config_json: '{}', sort_order: 0, transitions: [] },
+          { path: '/desktop', title: '桌面登录页', page_type: 'form', html_content: '<main><form><input name="email"/><button>提交</button></form></main>', config_json: '{}', sort_order: 1, transitions: [] },
+        ],
+      },
+    };
+    mockKitsApi.listDrillKits.mockResolvedValue({
+      items: [routerKit],
+      counts: { total: 1, builtin: 1, custom: 0, bundle: 1, email: 0, scenario: 0 },
+    });
+
+    renderWithProviders(<KitsPage />, { initialEntries: ['/kits'], routePath: '/kits' });
+
+    const card = await screen.findByRole('article');
+    expect(within(card).getByText('二维码双端分流套件')).toBeInTheDocument();
+    expect(within(card).getByText(zhCN['kits.channel.qr'])).toBeInTheDocument();
+    // Auto-skips the /router stub and shows /desktop in the browser bar with the router page pill
+    expect(within(card).getByText('/desktop')).toBeInTheDocument();
+    expect(within(card).getByText('3 页 · 含分流')).toBeInTheDocument();
+  });
 });

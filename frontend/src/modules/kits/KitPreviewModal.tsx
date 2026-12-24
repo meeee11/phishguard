@@ -18,7 +18,7 @@ import { ACTION_KEY, TRIGGER_KEY, labelOf } from '@/modules/scenarios/scenarioFl
 import {
   applyPreviewAccent, composeKitScenarioPagePreview, DEFAULT_KIT_ACCENT,
   KIT_ACCENT_SWATCHES, kitCategoryLabelKey, kitChannelLabelKey,
-  kitDifficultyLabelKey, kitKindLabelKey, kitKindTone,
+  kitDifficultyLabelKey, kitKindLabelKey, kitKindTone, pickScenarioPreviewPage,
 } from './kitMeta';
 
 interface KitPreviewModalProps {
@@ -52,7 +52,7 @@ export function KitPreviewModal({
     if (!kit || !open) return;
     setPreviewTab(kit.has_email ? 'email' : 'scenario');
     setViewport('desktop');
-    setPageIdx(0);
+    setPageIdx(pickScenarioPreviewPage(kit.scenario).index);
     setNamePrefix('');
     setAccentColor(kit.accent_color || DEFAULT_KIT_ACCENT);
     setCreateEmail(kit.has_email);

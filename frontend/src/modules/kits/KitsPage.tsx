@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, Mail, Package, Plus, Upload, Workflow } from 'lucide-react';
+import { ExternalLink, Link2, Paperclip, Plus, QrCode, RotateCcw, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { cloneDrillKit, deleteDrillKit, exportDrillKit, importDrillKit, listDrillKits, type DrillKit } from '@/api/kits';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Alert, Button, EmptyState, PageContainer, PageHeader, SearchInput,
-  Segmented, Select, Skeleton, StatCard, useConfirm,
+  Alert, Badge, Button, EmptyState, PageContainer, PageHeader, SearchInput,
+  Segmented, Select, Skeleton, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -23,6 +23,15 @@ const KitEditorModal = lazy(() => import('./KitEditorModal').then(m => ({ defaul
 const KitPreviewModal = lazy(() => import('./KitPreviewModal').then(m => ({ default: m.KitPreviewModal })));
 
 const EMPTY_COUNTS = { total: 0, builtin: 0, custom: 0, bundle: 0, email: 0, scenario: 0 };
+
+function ChannelPillIcon({ channel, active }: { channel: string; active: boolean }) {
+  const cls = cn('size-3 shrink-0', active ? 'text-brand-ink' : 'text-ink-muted');
+  if (channel === 'qr') return <QrCode className={cls} aria-hidden />;
+  if (channel === 'multi_link') return <ExternalLink className={cls} aria-hidden />;
+  if (channel === 'attachment') return <Paperclip className={cls} aria-hidden />;
+  if (channel === 'link') return <Link2 className={cls} aria-hidden />;
+  return null;
+}
 
 export function KitsPage() {
   const { t, locale } = useT();
@@ -107,7 +116,14 @@ export function KitsPage() {
   }, [rawItems, sortBy, locale]);
 
   const hasFilter = Boolean(source || kind || channel || category || difficulty || search.trim());
-  const toggleKind = (k: string) => setKind(kind === k ? '' : k);
+  const resetFilters = () => {
+    setSource('');
+    setKind('');
+    setChannel('');
+    setCategory('');
+    setDifficulty('');
+    commitSearch('');
+  };
 
   const dragHandlers = {
     onDragEnter: (e: DragEvent<HTMLDivElement>) => {
@@ -161,11 +177,11 @@ export function KitsPage() {
     [t],
   );
 
-  const statCards = [
-    { label: t('kits.stat.total'), value: counts.total, sub: t('kits.stat.totalSub', { builtin: counts.builtin, custom: counts.custom }), icon: <Package className="h-4 w-4" />, tone: 'brand' as const, onClick: () => setKind('') },
-    { label: t('kits.stat.bundles'), value: counts.bundle, sub: t('kits.stat.bundlesSub'), icon: <Layers className="h-4 w-4" />, tone: 'success' as const, onClick: () => toggleKind('bundle') },
-    { label: t('kits.stat.emails'), value: counts.email, sub: t('kits.stat.emailsSub'), icon: <Mail className="h-4 w-4" />, tone: 'info' as const, onClick: () => toggleKind('email') },
-    { label: t('kits.stat.scenarios'), value: counts.scenario, sub: t('kits.stat.scenariosSub'), icon: <Workflow className="h-4 w-4" />, tone: 'warning' as const, onClick: () => toggleKind('scenario') },
+  const kindTabs = [
+    { value: '', label: t('kits.kind.all'), count: counts.total },
+    { value: 'bundle', label: t('kits.kind.bundle'), count: counts.bundle },
+    { value: 'email', label: t('kits.kind.email'), count: counts.email },
+    { value: 'scenario', label: t('kits.kind.scenario'), count: counts.scenario },
   ];
 
   const channelOptions = ['', ...KIT_CHANNELS] as const;
@@ -175,6 +191,13 @@ export function KitsPage() {
       <PageHeader
         title={t('kits.title')}
         description={t('kits.subtitle')}
+        badge={
+          !kitsQuery.isLoading ? (
+            <Badge size="sm" tone="neutral" className="font-mono tnum">
+              {t('kits.stat.totalSub', { builtin: counts.builtin, custom: counts.custom })}
+            </Badge>
+          ) : undefined
+        }
         actions={
           <>
             <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importMutation.mutate(f); e.target.value = ''; }} />
@@ -188,60 +211,118 @@ export function KitsPage() {
         }
       />
 
-      <div className="mb-5 grid gap-4 @xl/page:grid-cols-2 @4xl/page:grid-cols-4">
-        {kitsQuery.isLoading
-          ? Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[98px] rounded-xl" />)
-          : statCards.map(card => <StatCard key={card.label} {...card} />)}
-      </div>
-
       <div className="relative" {...dragHandlers}>
-        <div className="mb-5 space-y-3 rounded-xl border border-border bg-surface p-3.5 shadow-card">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <SearchInput value={search} onChange={setSearch} placeholder={t('kits.searchPlaceholder')} className="w-full sm:w-64 lg:w-72" />
-            <Segmented<string> size="sm" value={source} onChange={setSource} options={[{ value: '', label: t('kits.source.all') }, { value: 'builtin', label: t('kits.source.builtin') }, { value: 'custom', label: t('kits.source.custom') }]} />
-            <Segmented<string> size="sm" value={kind} onChange={setKind} options={[{ value: '', label: t('kits.kind.all') }, { value: 'bundle', label: t('kits.kind.bundle') }, { value: 'email', label: t('kits.kind.email') }, { value: 'scenario', label: t('kits.kind.scenario') }]} />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t('kits.editor.channelLabel')}>
-              {channelOptions.map((ch, idx) => (
-                <button
-                  key={ch || 'all'}
-                  type="button"
-                  role="radio"
-                  aria-checked={channel === ch}
-                  tabIndex={channel === ch ? 0 : -1}
-                  onClick={() => setChannel(ch)}
-                  onKeyDown={e => {
-                    const nextIdx =
-                      e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % channelOptions.length
-                      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + channelOptions.length) % channelOptions.length
-                      : e.key === 'Home' ? 0
-                      : e.key === 'End' ? channelOptions.length - 1 : null;
-                    if (nextIdx === null) return;
-                    e.preventDefault();
-                    setChannel(channelOptions[nextIdx]!);
-                    e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
-                  }}
-                  className={cn(
-                    'inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                    channel === ch ? 'border-brand bg-brand-soft text-brand-ink' : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:bg-surface-hover hover:text-ink',
-                  )}
-                >
-                  {ch ? t(kitChannelLabelKey(ch)) : t('kits.channel.all')}
-                </button>
-              ))}
+        {/* Compact unified filter bar: flush underline kind tabs + search/source + slim channel/meta row */}
+        <div className="mb-5 overflow-hidden rounded-xl border border-border-strong/75 bg-surface shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/80 px-4">
+            <div className="-mb-px flex flex-wrap items-center gap-5" role="radiogroup" aria-label={t('kits.editor.kindLabel')}>
+              {kindTabs.map((tab, idx) => {
+                const active = kind === tab.value;
+                return (
+                  <button
+                    key={tab.value || 'all'}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => setKind(tab.value)}
+                    onKeyDown={e => {
+                      const nextIdx =
+                        e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % kindTabs.length
+                        : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + kindTabs.length) % kindTabs.length
+                        : e.key === 'Home' ? 0
+                        : e.key === 'End' ? kindTabs.length - 1 : null;
+                      if (nextIdx === null) return;
+                      e.preventDefault();
+                      setKind(kindTabs[nextIdx]!.value);
+                      e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
+                    }}
+                    className={cn(
+                      'relative inline-flex items-center gap-1.5 border-b-2 py-3 text-[13px] whitespace-nowrap transition-colors focus-visible:outline-none',
+                      active
+                        ? 'border-brand font-semibold text-ink'
+                        : 'border-transparent font-medium text-ink-secondary hover:text-ink',
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    {!kitsQuery.isLoading && (
+                      <span aria-hidden className={cn('font-mono text-xs font-medium tnum', active ? 'text-brand-ink' : 'text-ink-muted')}>
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
+
+            <div className="flex flex-wrap items-center gap-2 py-2">
+              <SearchInput value={search} onChange={setSearch} placeholder={t('kits.searchPlaceholder')} className="w-full sm:w-56 lg:w-64" />
+              <Segmented<string>
+                size="sm"
+                value={source}
+                onChange={setSource}
+                options={[
+                  { value: '', label: t('kits.source.all') },
+                  { value: 'builtin', label: t('kits.source.builtin') },
+                  { value: 'custom', label: t('kits.source.custom') },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 bg-surface-muted/35 px-4 py-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t('kits.editor.channelLabel')}>
+              {channelOptions.map((ch, idx) => {
+                const active = channel === ch;
+                return (
+                  <button
+                    key={ch || 'all'}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => setChannel(ch)}
+                    onKeyDown={e => {
+                      const nextIdx =
+                        e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (idx + 1) % channelOptions.length
+                        : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (idx - 1 + channelOptions.length) % channelOptions.length
+                        : e.key === 'Home' ? 0
+                        : e.key === 'End' ? channelOptions.length - 1 : null;
+                      if (nextIdx === null) return;
+                      e.preventDefault();
+                      setChannel(channelOptions[nextIdx]!);
+                      e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')?.[nextIdx]?.focus();
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                      active
+                        ? 'border-brand/60 bg-brand-soft font-semibold text-brand-ink shadow-2xs'
+                        : 'border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink',
+                    )}
+                  >
+                    <ChannelPillIcon channel={ch} active={active} />
+                    <span>{ch ? t(kitChannelLabelKey(ch)) : t('kits.channel.all')}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex flex-wrap items-center gap-2">
-              <Select size="sm" value={category} onValueChange={setCategory} allowEmpty emptyLabel={t('kits.category.all')} ariaLabel={t('kits.editor.categoryLabel')} options={categoryOptions} className="w-36" />
-              <Select size="sm" value={difficulty} onValueChange={setDifficulty} allowEmpty emptyLabel={t('kits.difficulty.all')} ariaLabel={t('kits.editor.difficultyLabel')} options={difficultyOptions} className="w-32" />
-              <Select size="sm" value={sortBy} onValueChange={setSortBy} ariaLabel={t('kits.sort.label')} options={sortOptions} className="w-36" />
+              <Select size="sm" value={category} onValueChange={setCategory} allowEmpty emptyLabel={t('kits.category.all')} ariaLabel={t('kits.editor.categoryLabel')} options={categoryOptions} className="w-32" />
+              <Select size="sm" value={difficulty} onValueChange={setDifficulty} allowEmpty emptyLabel={t('kits.difficulty.all')} ariaLabel={t('kits.editor.difficultyLabel')} options={difficultyOptions} className="w-28" />
+              <Select size="sm" value={sortBy} onValueChange={setSortBy} ariaLabel={t('kits.sort.label')} options={sortOptions} className="w-32" />
+              {hasFilter && (
+                <Button size="xs" variant="ghost" onClick={resetFilters}>
+                  <RotateCcw className="h-3 w-3" />{t('common.resetFilters')}
+                </Button>
+              )}
             </div>
           </div>
         </div>
 
         {kitsQuery.isLoading ? (
-          <div className="animate-delayed-reveal grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
-            {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-56 w-full rounded-xl" />)}
+          <div className="animate-delayed-reveal grid gap-5 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
+            {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-72 w-full rounded-xl" />)}
           </div>
         ) : kitsQuery.isError ? (
           <Alert tone="danger" title={t('common.loadFailed')} action={<Button size="xs" variant="secondary" onClick={() => void kitsQuery.refetch()}>{t('common.retry')}</Button>}>
@@ -250,13 +331,13 @@ export function KitsPage() {
         ) : items.length === 0 ? (
           <div className="rounded-xl border border-border bg-surface py-12 shadow-card">
             {hasFilter ? (
-              <EmptyState title={t('common.noResults')} action={<Button size="sm" variant="secondary" onClick={() => { setSource(''); setKind(''); setChannel(''); setCategory(''); setDifficulty(''); commitSearch(''); }}>{t('common.resetFilters')}</Button>} />
+              <EmptyState title={t('common.noResults')} action={<Button size="sm" variant="secondary" onClick={resetFilters}>{t('common.resetFilters')}</Button>} />
             ) : (
               <EmptyState title={t('kits.emptyTitle')} description={t('kits.emptyDesc')} action={<Button size="sm" variant="primary" onClick={() => openEditor(null)}><Plus className="h-3.5 w-3.5" />{t('kits.newBtn')}</Button>} />
             )}
           </div>
         ) : (
-          <div className="grid gap-4 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
+          <div className="grid gap-5 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
             {items.map(item => (
               <KitCard
                 key={item.id}

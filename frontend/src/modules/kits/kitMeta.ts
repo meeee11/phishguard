@@ -1,4 +1,4 @@
-import type { DrillKitKind } from '@/api/kits';
+import type { DrillKitKind, ScenarioPageSnapshot, ScenarioSnapshot } from '@/api/kits';
 import type { BadgeTone } from '@/design-system';
 import type { TranslationKey } from '@/i18n';
 import { composeHtmlDocument } from '@/lib/htmlUtils';
@@ -42,6 +42,38 @@ const SCENARIO_SAMPLES: ReadonlyArray<[string, string]> = [
   ['{{.target.OrgPath}}', 'Demo Dept'], ['{{.flow.email}}', 'alice@example.test'],
   ['{{.var.stage}}', 'demo_confirmed'],
 ];
+
+const ROUTER_PATH_RE = /(^|\/)(router|redirect|dispatch|split|gate)(\/|$)/i;
+
+function isStubPreviewPage(page: ScenarioPageSnapshot): boolean {
+  if (page.page_type === 'redirect' || page.page_type === 'delay') return true;
+  if (ROUTER_PATH_RE.test(page.path || '')) return true;
+  const html = page.html_content || '';
+  if (/<(form|input|button|table|svg|img)\b/i.test(html)) return false;
+  const plainText = html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return plainText.length < 90;
+}
+
+export function pickScenarioPreviewPage(scenario?: ScenarioSnapshot | null): {
+  page: ScenarioPageSnapshot | null;
+  index: number;
+  skippedStub: boolean;
+} {
+  const pages = scenario?.pages ?? [];
+  if (pages.length === 0) return { page: null, index: 0, skippedStub: false };
+  const ep = scenario?.entry_page_path;
+  const entryIdx = ep ? pages.findIndex(p => p.path === ep) : 0;
+  const safeEntryIdx = entryIdx >= 0 ? entryIdx : 0;
+  const entryPage = pages[safeEntryIdx]!;
+  if (pages.length === 1 || !isStubPreviewPage(entryPage)) {
+    return { page: entryPage, index: safeEntryIdx, skippedStub: false };
+  }
+  const formIdx = pages.findIndex((p, i) => i !== safeEntryIdx && p.page_type === 'form' && !isStubPreviewPage(p));
+  if (formIdx >= 0) return { page: pages[formIdx]!, index: formIdx, skippedStub: true };
+  const richIdx = pages.findIndex((p, i) => i !== safeEntryIdx && !isStubPreviewPage(p));
+  if (richIdx >= 0) return { page: pages[richIdx]!, index: richIdx, skippedStub: true };
+  return { page: entryPage, index: safeEntryIdx, skippedStub: false };
+}
 
 export function composeKitScenarioPagePreview(
   pageHtml: string, themeCss: string, layoutHtml: string, originalAccent: string, nextAccent: string,

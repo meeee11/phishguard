@@ -171,6 +171,7 @@ export const content = {
   "kits.card.tabEmail": 'Email',
   "kits.card.noPreview": 'No preview available',
   "kits.card.pageCountPill": '{count} pages',
+  "kits.card.pageCountWithRouter": '{count} pages · router',
   "kits.emptyTitle": 'No matching library items',
   "kits.emptyDesc": 'Adjust your filters or add a custom bundle, email template, or scenario to reuse across drills.',
   "kits.deleteConfirm": 'Delete custom library item "{name}"? Previously instantiated templates and scenarios remain untouched.',
