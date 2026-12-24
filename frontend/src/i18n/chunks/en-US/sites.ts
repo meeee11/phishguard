@@ -232,7 +232,7 @@ export const sites = {
   "sites.config.prefixEvent": 'Behavior Event Prefix',
   "sites.config.prefixAssets": 'Static Assets Prefix',
   "sites.config.hideHealthz": 'Hide /healthz probe endpoint (returns fallback or 404)',
-  "sites.config.clickUrlTip": 'Email Template Tip: Use {{.ClickURL}} (or {{.ClickURL_<label>}}) instead of hardcoding /r/ so outgoing emails automatically follow custom click prefixes.',
+  "sites.config.clickUrlTip": 'Email Template Tip: Use {{.ClickURL}} (or {{.ClickURL_<label>}}) instead of hardcoding /r/. When Entry Link Formats below are enabled with a "default" format, {{.ClickURL}} uses that entry format first, while open/QR/flow/event/assets paths continue using the custom prefixes above.',
   "sites.config.entryLinkTitle": 'Entry Link Formats (email first hop)',
   "sites.config.entryLinkDesc": 'Customize what {{.ClickURL}} looks like and how the session is carried after the first hit: a URL parameter or a Cookie.',
   "sites.config.entryLinkEnable": 'Enable entry link formats (replace /r/{token})',
@@ -411,4 +411,6 @@ export const sites = {
   "sites.detail.assetsDropTitle": 'Drop files to upload static assets',
   "sites.detail.assetsDropDesc": 'Supports multi-file upload, up to 10 MB per file',
   "sites.config.entryLinkPreview": 'Preview:',
+  "sites.config.entryLinkEmailVar": 'Email var:',
+  "sites.config.entryLinkCopyVar": 'Copy email template variable',
 } as const;

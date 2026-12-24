@@ -5,7 +5,9 @@ const QR_TAG_RE = /\{\{\.QRCode(?:_[^}]*)?\}\}/g;
 const QR_URL_RE = /\{\{\.QRCodeURL(?:_[^}]*)?\}\}/g;
 const QR_IN_SRC_RE = /(\bsrc\s*=\s*["'])\{\{\.QRCode(?:URL)?(?:_[^}]*)?\}\}(["'])/gi;
 const NAMED_CLICK_RE = /\{\{\.ClickToken_([^}]+)\}\}/g;
-const NAMED_CLICK_URL_RE = /\{\{\.ClickURL_([^}]+)\}\}/g;
+const NAMED_CLICK_URL_FMT_RE = /\{\{\.ClickURL_([^:}]+):([^}]+)\}\}/g;
+const NAMED_CLICK_URL_RE = /\{\{\.ClickURL_([^:}]+)\}\}/g;
+const CLICK_URL_FMT_RE = /\{\{\.ClickURL:([^}]+)\}\}/g;
 
 // Crisp crisp-edges inline SVG placeholder QR (data: URI, 100% CSP img-src data: compliant, zero network calls)
 const FALLBACK_QR_SVG =
@@ -19,7 +21,7 @@ const FALLBACK_QR_DATA_URL = `data:image/svg+xml;charset=utf-8,${encodeURICompon
 
 export type TemplateStatus = 'active' | 'draft' | 'archived';
 
-const TRACKING_LINK_RE = /\{\{\s*\.(ClickURL|ClickToken|URL|TrackingBaseURL)\b/;
+const TRACKING_LINK_RE = /\{\{\s*\.(ClickURL(?:_[A-Za-z0-9_\u4e00-\u9fff]+)?(?::[A-Za-z0-9_.-]+)?|ClickToken(?:_[A-Za-z0-9_\u4e00-\u9fff]+)?|TrackingBaseURL)\s*\}\}/;
 const QR_VAR_RE = /\{\{\s*\.QRCode/;
 
 export interface TemplateFeatures {
@@ -61,6 +63,7 @@ export function substituteTemplatePreviewText(raw: string, withSamples = true, f
   const samples: ReadonlyArray<[string, string]> = [
     ['{{.DisplayName}}', 'Alice Zhang'], ['{{.Email}}', 'alice@example.com'],
     ['{{.OrgName}}', 'Acme Corp'], ['{{.CampaignName}}', fallbackCampaign?.trim() || 'Q4 Security Drill'],
+    ['{{.AttachmentName}}', 'VPN-Security-Update.zip'], ['{{.AttachmentPassword}}', 'Pg!8492'],
     ['{{.TrackingBaseURL}}', 'https://portal.example.com'],
     ['{{.ClickURL}}', 'https://portal.example.com/r/sample-click-token'],
     ['{{.ClickToken}}', 'sample-click-token'], ['{{.OpenToken}}', 'sample-open-token'],
@@ -68,7 +71,9 @@ export function substituteTemplatePreviewText(raw: string, withSamples = true, f
   return samples
     .reduce((acc, [k, v]) => acc.split(k).join(v), raw)
     .replace(NAMED_CLICK_RE, (_m, lbl: string) => `sample-click-${lbl}`)
-    .replace(NAMED_CLICK_URL_RE, (_m, lbl: string) => `https://portal.example.com/r/sample-click-${lbl}`);
+    .replace(NAMED_CLICK_URL_FMT_RE, (_m, lbl: string, fmt: string) => `https://portal.example.com/${fmt.trim()}/sample-click-${lbl}`)
+    .replace(NAMED_CLICK_URL_RE, (_m, lbl: string) => `https://portal.example.com/r/sample-click-${lbl}`)
+    .replace(CLICK_URL_FMT_RE, (_m, fmt: string) => `https://portal.example.com/${fmt.trim()}/sample-click-token`);
 }
 
 export function renderTemplatePreviewHtml(

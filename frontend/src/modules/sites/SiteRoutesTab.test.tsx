@@ -73,6 +73,8 @@ describe('SiteRoutesTab — EntryLinkSection', () => {
     expect(nameInputs).toHaveLength(2);
     expect(await screen.findByText('https://portal.corp.example/login?state=k8m2p9x4')).toBeInTheDocument();
     expect(screen.getByText('https://portal.corp.example/sso/k8m2p9x4')).toBeInTheDocument();
+    expect(screen.getByText('{{.ClickURL}}')).toBeInTheDocument();
+    expect(screen.getByText('{{.ClickURL:path}}')).toBeInTheDocument();
 
     // Switch to Cookie mode -> URL param input hides and url_param is omitted from patch
     fireEvent.click(screen.getByRole('radio', { name: 'Cookie' }));

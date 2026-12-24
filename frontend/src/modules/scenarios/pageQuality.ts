@@ -48,7 +48,7 @@ const VALID_FIXED_VARS = new Set([
   '.page.Title', '.page.Path',
   '.target.DisplayName', '.target.Email', '.target.OrgPath', '.target.Tags',
   '.campaign.OrgName', '.campaign.Name',
-  '.content', '.Content',
+  '.content',
 ]);
 const DYNAMIC_VAR_RE = /^\.(?:flow|var)\.[A-Za-z0-9_]+$/;
 

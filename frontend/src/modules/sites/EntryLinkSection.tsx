@@ -97,6 +97,7 @@ export function EntryLinkSection({
               const previewUrl = name && tpl && !isDup
                 ? buildEntryLinkPreview(tpl, siteBaseUrl, sampleEntryPath || '/portal')
                 : '';
+              const emailVarTag = name === 'default' ? '{{.ClickURL}}' : `{{.ClickURL:${name}}}`;
               return (
                 <div key={row._key} className="space-y-1.5">
                   <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)_auto] items-center gap-2">
@@ -119,12 +120,17 @@ export function EntryLinkSection({
                     <IconButton label={t('common.delete')} onClick={() => removeFormat(row._key)}><X className="h-3.5 w-3.5 text-ink-muted" /></IconButton>
                   </div>
                   {previewUrl && (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-muted/35 px-2.5 py-1 text-[11px]">
-                      <div className="flex min-w-0 items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-muted/35 px-2.5 py-1 text-[11px]">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
                         <span className="shrink-0 text-ink-muted">{t('sites.config.entryLinkPreview')}</span>
                         <code className="truncate font-mono text-ink-secondary" title={previewUrl}>{previewUrl}</code>
+                        <CopyButton text={previewUrl} tooltip={t('common.copyUrl')} className="h-6 w-6 shrink-0" />
                       </div>
-                      <CopyButton text={previewUrl} tooltip={t('common.copyUrl')} className="h-6 w-6 shrink-0" />
+                      <div className="flex shrink-0 items-center gap-1.5 border-l border-border/70 pl-2">
+                        <span className="text-ink-muted">{t('sites.config.entryLinkEmailVar')}</span>
+                        <code className="rounded bg-brand-soft/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-brand-ink">{emailVarTag}</code>
+                        <CopyButton text={emailVarTag} tooltip={t('sites.config.entryLinkCopyVar')} className="h-6 w-6 shrink-0" />
+                      </div>
                     </div>
                   )}
                 </div>

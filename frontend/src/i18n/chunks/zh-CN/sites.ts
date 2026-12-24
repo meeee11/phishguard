@@ -232,7 +232,7 @@ export const sites = {
   "sites.config.prefixEvent": '行为上报前缀',
   "sites.config.prefixAssets": '静态资源前缀',
   "sites.config.hideHealthz": '隐藏 /healthz 探针接口（对外按兜底策略或 404 返回）',
-  "sites.config.clickUrlTip": '邮件模板提示：请在邮件模板中使用 {{.ClickURL}}（或多链接 {{.ClickURL_标签}}）替代手写 /r/，修改自定义前缀后邮件链接将自动同步适配。',
+  "sites.config.clickUrlTip": '邮件模板提示：请使用 {{.ClickURL}}（或多链接 {{.ClickURL_标签}}）替代手写 /r/。若下方启用了「入口链接格式」并配置 default，{{.ClickURL}} 将优先使用入口链接格式；开信、扫码、流程、行为上报与静态资源仍按此处前缀生效。',
   "sites.config.entryLinkTitle": '入口链接格式（邮件首跳）',
   "sites.config.entryLinkDesc": '自定义 {{.ClickURL}} 的链接外观与会话传递方式：首跳通过 URL 中的 click token 进入，之后用 URL 参数或 Cookie 维持会话。',
   "sites.config.entryLinkEnable": '启用入口链接格式（替代 /r/{token}）',
@@ -411,4 +411,6 @@ export const sites = {
   "sites.detail.assetsDropTitle": '松开鼠标即可上传静态资源',
   "sites.detail.assetsDropDesc": '支持多文件拖拽上传，单文件上限 10 MB',
   "sites.config.entryLinkPreview": '预览：',
+  "sites.config.entryLinkEmailVar": '邮件变量：',
+  "sites.config.entryLinkCopyVar": '复制邮件模板变量',
 } as const;

@@ -17,21 +17,27 @@ const GUIDE_VARS: ReadonlyArray<[string, TranslationKey, TranslationKey, boolean
   ['{{.OrgName}}', 'templates.guide.scopeAll', 'templates.guide.varOrgName', true],
   ['{{.CampaignName}}', 'templates.guide.scopeAll', 'templates.guide.varCampaignName', true],
   ['{{.ClickURL}}', 'templates.guide.scopeBody', 'templates.guide.varClickUrl', true],
+  ['{{.ClickURL:<format>}}', 'templates.guide.scopeBody', 'templates.guide.varClickUrlFormat', false],
+  ['{{.ClickURL_<label>}}', 'templates.guide.scopeBody', 'templates.guide.varLabeledClickUrl', false],
+  ['{{.ClickURL_<label>:<format>}}', 'templates.guide.scopeBody', 'templates.guide.varLabeledClickUrlFormat', false],
   ['{{.TrackingBaseURL}}', 'templates.guide.scopeBody', 'templates.guide.varTrackingBase', true],
   ['{{.ClickToken}}', 'templates.guide.scopeBody', 'templates.guide.varClickToken', true],
-  ['{{.OpenToken}}', 'templates.guide.scopeBody', 'templates.guide.varOpenToken', false],
+  ['{{.ClickToken_<label>}}', 'templates.guide.scopeBody', 'templates.guide.varLabeledClick', false],
   ['{{.QRCode}}', 'templates.guide.scopeHtml', 'templates.guide.varQrCode', true],
   ['{{.QRCodeURL}}', 'templates.guide.scopeHtml', 'templates.guide.varQrCodeUrl', true],
-  ['{{.ClickURL_<label>}}', 'templates.guide.scopeBody', 'templates.guide.varLabeledClickUrl', false],
-  ['{{.ClickToken_<label>}}', 'templates.guide.scopeBody', 'templates.guide.varLabeledClick', false],
   ['{{.QRCode_<label>}} / {{.QRCodeURL_<label>}}', 'templates.guide.scopeHtml', 'templates.guide.varLabeledQr', false],
+  ['{{.AttachmentName}}', 'templates.guide.scopeAll', 'templates.guide.varAttachmentName', true],
+  ['{{.AttachmentPassword}}', 'templates.guide.scopeAll', 'templates.guide.varAttachmentPassword', true],
+  ['{{.OpenToken}}', 'templates.guide.scopeBody', 'templates.guide.varOpenToken', false],
 ];
 
 function buildHtmlSnippets(locale: Locale): ReadonlyArray<[TranslationKey, string]> {
   const en = locale === 'en-US';
   return [
-    ['templates.guide.snipCtaTitle', `<p style="margin:20px 0">\n  <a href="{{.ClickURL}}"\n     style="display:inline-block;padding:11px 22px;background:hsl(221 83% 53%);color:white;text-decoration:none;border-radius:6px;font-weight:600">\n    ${en ? 'Verify Account Security Now' : '立即验证账号安全'}\n  </a>\n</p>`],
-    ['templates.guide.snipQrTitle', `<div style="margin:20px 0;padding:16px;border:1px solid hsl(214 32% 91%);border-radius:8px;text-align:center">\n  <p style="margin:0 0 10px;font-size:13px;color:hsl(215 16% 47%)">${en ? 'Scan with your phone to complete security verification:' : '请使用手机扫码完成安全核验：'}</p>\n  {{.QRCode}}\n</div>`],
+    ['templates.guide.snipCtaTitle', `<p style="margin:20px 0">\n  <a href="{{.ClickURL}}"\n     style="display:inline-block;padding:11px 22px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600">\n    ${en ? 'Review Account Security' : '查看账号安全通知'}\n  </a>\n</p>`],
+    ['templates.guide.snipEntryFmtTitle', `<p style="margin:16px 0;font-size:14px;color:#334155">\n  ${en ? 'If the button above does not open, use the direct portal link:' : '如按钮无法打开，请使用直达门户链接：'}\n  <a href="{{.ClickURL:path}}" style="color:#2563eb;text-decoration:underline">{{.ClickURL:path}}</a>\n</p>`],
+    ['templates.guide.snipQrTitle', `<div style="margin:20px 0;padding:16px;border:1px solid #e2e8f0;border-radius:8px;text-align:center">\n  <p style="margin:0 0 10px;font-size:13px;color:#475569">${en ? 'Scan with your phone to complete security verification:' : '请使用手机扫码完成安全核验：'}</p>\n  {{.QRCode}}\n</div>`],
+    ['templates.guide.snipPayloadTitle', `<div style="margin:18px 0;padding:14px 16px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-size:13px;color:#334155">\n  <p style="margin:0 0 6px"><strong>${en ? 'Attachment:' : '安全更新附件：'}</strong> {{.AttachmentName}}</p>\n  <p style="margin:0"><strong>${en ? 'Archive Password:' : '专属解压密码：'}</strong> <code style="padding:2px 6px;border-radius:4px;background:#e2e8f0;font-family:monospace">{{.AttachmentPassword}}</code></p>\n</div>`],
     ['templates.guide.snipMultiTitle', `<p>\n  <a href="{{.ClickURL_top}}">${en ? 'Primary Confirmation' : '主按钮确认'}</a>\n  &nbsp;|&nbsp;\n  <a href="{{.ClickURL_footer}}">${en ? 'View Details' : '查看详情说明'}</a>\n</p>`],
   ];
 }

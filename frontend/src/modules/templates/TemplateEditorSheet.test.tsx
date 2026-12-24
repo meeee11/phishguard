@@ -76,10 +76,12 @@ describe('TemplateEditorSheet', () => {
     await user.click(screen.getByRole('button', { name: '+{{.DisplayName}}' }));
     expect(saveBtn).toBeEnabled();
 
-    // Insert HTML variable token via CodeEditor ref
+    // Insert HTML variable tokens via CodeEditor ref — default HTML already uses {{.ClickURL}}, not broken {{.URL}}
     const editor = await screen.findByLabelText('html-code-editor');
     expect(editor).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '{{.ClickURL}}' }));
+    expect((editor as HTMLTextAreaElement).value).toContain('{{.ClickURL}}');
+    expect((editor as HTMLTextAreaElement).value).not.toContain('{{.URL}}');
+    await user.click(screen.getByRole('button', { name: '{{.AttachmentPassword}}' }));
 
     await user.click(saveBtn);
     await waitFor(() => {
@@ -94,7 +96,41 @@ describe('TemplateEditorSheet', () => {
       subject: '重要通知 {{.DisplayName}}',
     });
     expect(createdPayload.html_body).toContain('{{.ClickURL}}');
+    expect(createdPayload.html_body).toContain('{{.AttachmentPassword}}');
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('streams AI candidate without overwriting original HTML until accepted, and supports undo', async () => {
+    const user = userEvent.setup();
+    async function* fakeStream() {
+      await Promise.resolve();
+      yield '<p>AI 候选正文 <a href="{{.ClickURL}}">确认</a></p>';
+    }
+    mockSystemApi.generateLlmContentStream.mockReturnValue(fakeStream());
+
+    renderWithProviders(<TemplateEditorSheet open onOpenChange={vi.fn()} editing={existingTpl} />);
+
+    // AI Studio is collapsed by default
+    expect(screen.queryByPlaceholderText(zhCN['templates.aiPromptPlaceholder'])).not.toBeInTheDocument();
+
+    // Open AI Studio, enter prompt, and stream candidate
+    await user.click(screen.getByRole('button', { name: zhCN['templates.ai.studioToggle'] }));
+    await user.type(screen.getByPlaceholderText(zhCN['templates.aiPromptPlaceholder']), '季度 VPN 安全通知');
+    await user.click(screen.getByRole('button', { name: zhCN['templates.aiGenerate'] }));
+
+    // Staged candidate banner appears and Save is disabled while staged
+    expect(await screen.findByText(zhCN['templates.ai.stagedReadyBanner'])).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: zhCN['common.save'] })).toBeDisabled();
+
+    // Accept candidate -> updates HTML editor and enables Undo
+    await user.click(screen.getByRole('button', { name: zhCN['templates.ai.acceptCandidate'] }));
+    const editor = await screen.findByLabelText('html-code-editor');
+    expect(editor).toHaveValue('<p>AI 候选正文 <a href="{{.ClickURL}}">确认</a></p>');
+    expect(screen.getByRole('button', { name: zhCN['common.save'] })).toBeEnabled();
+
+    // Undo restores previous HTML
+    await user.click(screen.getByRole('button', { name: zhCN['templates.aiUndo'] }));
+    expect(editor).toHaveValue(existingTpl.html_body);
   });
 
   it('hydrates an existing template, extracts plain text, runs spam check, and updates with expected_revision', async () => {

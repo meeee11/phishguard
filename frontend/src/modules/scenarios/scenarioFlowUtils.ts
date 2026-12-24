@@ -574,7 +574,7 @@ export function composeScenarioPreviewHtml(
       '{{.target.DisplayName}}': 'Alice Zhang', '{{.target.Email}}': 'alice@example.com', '{{.target.OrgPath}}': 'Engineering',
       '{{.target.Tags}}': 'staff', '{{.campaign.Name}}': escapeHtmlText(scenario.name || 'Security Drill'), '{{.campaign.OrgName}}': 'Acme Corp',
       '{{.page.Title}}': safeTitle, '{{.page.Path}}': escapeHtmlText(page.path || '/'), '{{.flow.username}}': 'alice@example.com',
-      '{{.flow.email}}': 'alice@example.com', '{{.flow.page_submit_count}}': '1', '{{.var.stage}}': 'verified',
+      '{{.flow.email}}': 'alice@example.com', '{{.flow.page_submit_count}}': '1', '{{.flow.total_submit_count}}': '1', '{{.var.stage}}': 'verified',
     };
     for (const [k, v] of Object.entries(vars)) content = content.split(k).join(v);
   }

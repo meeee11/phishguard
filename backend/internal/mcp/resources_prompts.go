@@ -95,11 +95,13 @@ var builtinResources = []builtinResource{
 - {{.CampaignName}} — campaign name
 - {{.ClickURL}} — primary tracked click URL (auto-adapts to site custom click prefix; preferred)
 - {{.ClickURL:<Format>}} — a named entry-link format configured on the site (e.g. {{.ClickURL:path}}); the site's "default" format is used by {{.ClickURL}}. After the email first hop, in-site sessions strictly follow the site's entry_link.session_mode ("cookie": HttpOnly sid cookie only; "url": URL parameter/path token only)
-- {{.ClickURL_<Label>}} — labeled tracked click URL (must declare <Label> in comma-separated link_labels)
+- {{.ClickURL_<Label>}} / {{.ClickURL_<Label>:<Format>}} — labeled tracked click URL (must declare <Label> in comma-separated link_labels; optionally combined with a named site entry-link format)
 - {{.TrackingBaseURL}} / {{.ClickToken}} / {{.ClickToken_<Label>}} — low-level components; manual natural links such as {{.TrackingBaseURL}}/sso/login?state={{.ClickToken}} or {{.TrackingBaseURL}}/sso/{{.ClickToken}} also work when the site enables entry links
 - {{.QRCode}} — inline <img src="cid:..." /> tracked QR tag (HTML body only; scans record qr_scanned)
 - {{.QRCodeURL}} — raw cid:... URL for custom <img> styling
 - {{.QRCode_<Label>}} / {{.QRCodeURL_<Label>}} — labeled tracked QR codes (declare <Label> in link_labels)
+- {{.AttachmentName}} — per-target generated payload filename when the campaign binds a Build Recipe (e.g. VPN-Security-Update.zip)
+- {{.AttachmentPassword}} — per-target random AES-256 ZIP password when the campaign binds an encrypted archive Build Recipe
 - {{.OpenToken}} — open-tracking token (rarely needed manually)
 
 ## Hard Rules
@@ -132,17 +134,25 @@ var builtinResources = []builtinResource{
 1. **Priority order**: HIGHER integer runs FIRST (e.g. conditional retry rule priority=20, unconditional fallback priority=10).
 2. **Form capture**: Every input to capture MUST have a name attribute. Use distinct field names across multi-page forms (e.g. username/password on /login, otp_code on /mfa) so per-target tables show all steps cleanly.
 3. **No custom submit JS**: Do NOT write fetch/XHR submit handlers or hardcode /flow/{token}/submit. Standard <form method="post"> is intercepted automatically by the runtime script.
-4. **Button navigation**: Add data-flow-navigate="/target-path" on elements and pair with a button_click transition.
-5. **JSON fields**: config_json, track_behaviors, trigger_config, conditions_json, and action_config accept either native JSON objects/arrays OR serialized JSON strings.
-6. **Common action_config shapes**:
+4. **Runtime HTML attributes**:
+   - Inline retry error slot: <div data-flow-error role="alert" style="display:none"></div> (required for allow_retry / inline feedback)
+   - Delay countdown holder: <span data-flow-countdown>5</span> (auto-updated on delay / auto_timer pages)
+   - Button triggers: data-flow-action="<action>" or data-flow-navigate="/target-path" paired with button_click transitions (never wrap static action buttons inside <form>)
+   - Multi-form selector: data-flow-form="<form_id>"
+   - Fine-grained tracking: data-track-label="...", data-track-goal="1", data-no-track
+5. **Page template variables & shared layout**:
+   - Allowed page variables: {{.target.DisplayName}}, {{.target.Email}}, {{.target.OrgPath}}, {{.target.Tags}}, {{.campaign.OrgName}}, {{.campaign.Name}}, {{.page.Title}}, {{.page.Path}}, {{.flow.<field>}}, {{.flow.page_submit_count}}, {{.flow.total_submit_count}}, {{.var.<key>}}
+   - Shared layout_html must use {{.content}} and {{.page.Title}} (never {{CONTENT}}); theme_css is auto-injected into <head> (never write {{.theme_css}}).
+6. **JSON fields**: config_json, track_behaviors, trigger_config, conditions_json, and action_config accept either native JSON objects/arrays OR serialized JSON strings.
+7. **Common action_config shapes**:
    - navigate / landing / end_flow: {"path": "/next-page"}
    - redirect: {"url": "https://example.com"}
    - feedback: {"message": "Invalid credentials, please try again", "feedback_mode": "inline"}
    - pipeline: {"steps": [{"type": "feedback", "message": "Verifying...", "feedback_mode": "inline"}, {"type": "navigate", "path": "/mfa"}]}
-7. **Common conditions_json shapes**:
+8. **Common conditions_json shapes**:
    - {"logic": "and", "rules": [{"field": "$flow.page_submit_count", "op": "eq", "value": "1"}]}
    - {"field": "otp_code", "op": "regex", "value": "^[0-9]{6}$"}
-8. **Always validate**: Set entry_page_id via scenarios_update, run scenarios_validate (zero errors), and dry-run with scenarios_sandbox_render.
+9. **Always validate**: Set entry_page_id via scenarios_update, run scenarios_validate (zero errors), and dry-run with scenarios_sandbox_render.
 `,
 	},
 }

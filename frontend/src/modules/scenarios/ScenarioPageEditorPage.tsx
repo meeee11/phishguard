@@ -42,20 +42,39 @@ const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m 
 const PAGE_TEMPLATE_VARS = [
   '{{.target.DisplayName}}', '{{.target.Email}}', '{{.target.OrgPath}}', '{{.target.Tags}}',
   '{{.campaign.Name}}', '{{.campaign.OrgName}}', '{{.page.Title}}', '{{.page.Path}}',
-  '{{.flow.email}}', '{{.flow.username}}', '{{.flow.page_submit_count}}', '{{.var.stage}}',
+  '{{.flow.email}}', '{{.flow.username}}', '{{.flow.page_submit_count}}', '{{.flow.total_submit_count}}', '{{.var.stage}}',
 ] as const;
 
 const TRACKING_SNIPPETS: ReadonlyArray<{ id: string; labelKey: TranslationKey; zh: string; en: string }> = [
+  { id: 'err', labelKey: 'scenarios.tracking.snippetErrorSlot', zh: '<div data-flow-error role="alert" style="display:none"></div>', en: '<div data-flow-error role="alert" style="display:none"></div>' },
+  { id: 'act', labelKey: 'scenarios.tracking.snippetFlowAction', zh: '<button type="button" data-flow-action="confirm">确认继续</button>', en: '<button type="button" data-flow-action="confirm">Confirm & Continue</button>' },
   { id: 'ext', labelKey: 'scenarios.tracking.snippetExternal', zh: '<a href="https://example.com" data-track-label="查看详情">查看详情</a>', en: '<a href="https://example.com" data-track-label="View Details">View Details</a>' },
   { id: 'dl', labelKey: 'scenarios.tracking.snippetDownload', zh: '<a href="/assets/notice.pdf" download data-track-label="下载附件">下载附件</a>', en: '<a href="/assets/notice.pdf" download data-track-label="Download Attachment">Download Attachment</a>' },
   { id: 'goal', labelKey: 'scenarios.tracking.snippetGoal', zh: '<a href="https://example.com" data-track-goal="1" data-track-label="立即确认">立即确认</a>', en: '<a href="https://example.com" data-track-goal="1" data-track-label="Confirm Now">Confirm Now</a>' },
 ];
 
 const GUIDE_VARS: ReadonlyArray<readonly [string, TranslationKey]> = [
-  ['{{.target.DisplayName}}', 'scenarios.pageEditor.guide.varTargetName'], ['{{.target.Email}}', 'scenarios.pageEditor.guide.varTargetEmail'],
-  ['{{.campaign.Name}}', 'scenarios.pageEditor.guide.varCampaignName'], ['{{.campaign.OrgName}}', 'scenarios.pageEditor.guide.varCampaignOrg'],
-  ['{{.page.Title}}', 'scenarios.pageEditor.guide.varPageTitle'], ['{{.page.Path}}', 'scenarios.pageEditor.guide.varPagePath'],
-  ['{{.flow.username}}', 'scenarios.pageEditor.guide.varFlowInput'],
+  ['{{.target.DisplayName}}', 'scenarios.pageEditor.guide.varTargetName'],
+  ['{{.target.Email}}', 'scenarios.pageEditor.guide.varTargetEmail'],
+  ['{{.target.OrgPath}}', 'scenarios.pageEditor.guide.varTargetOrg'],
+  ['{{.target.Tags}}', 'scenarios.pageEditor.guide.varTargetTags'],
+  ['{{.campaign.Name}}', 'scenarios.pageEditor.guide.varCampaignName'],
+  ['{{.campaign.OrgName}}', 'scenarios.pageEditor.guide.varCampaignOrg'],
+  ['{{.page.Title}}', 'scenarios.pageEditor.guide.varPageTitle'],
+  ['{{.page.Path}}', 'scenarios.pageEditor.guide.varPagePath'],
+  ['{{.flow.email}}', 'scenarios.pageEditor.guide.varFlowInput'],
+  ['{{.flow.page_submit_count}}', 'scenarios.pageEditor.guide.varFlowPageCount'],
+  ['{{.flow.total_submit_count}}', 'scenarios.pageEditor.guide.varFlowTotalCount'],
+  ['{{.var.stage}}', 'scenarios.pageEditor.guide.varCustomVar'],
+];
+
+const GUIDE_ATTRS: ReadonlyArray<readonly [string, string, TranslationKey]> = [
+  ['data-flow-error', '<div data-flow-error role="alert" style="display:none"></div>', 'scenarios.pageEditor.guide.attrError'],
+  ['data-flow-countdown', '<span data-flow-countdown>5</span>', 'scenarios.pageEditor.guide.attrCountdown'],
+  ['data-flow-action="..."', '<button type="button" data-flow-action="confirm">确认继续</button>', 'scenarios.pageEditor.guide.attrAction'],
+  ['data-flow-navigate="/..."', '<button type="button" data-flow-navigate="/next">下一步</button>', 'scenarios.pageEditor.guide.attrNavigate'],
+  ['data-flow-form="..."', 'data-flow-form="verify"', 'scenarios.pageEditor.guide.attrForm'],
+  ['data-track-label / data-track-goal / data-no-track', 'data-track-goal="1" data-track-label="关键动作"', 'scenarios.pageEditor.guide.attrTrack'],
 ];
 
 const CHIP_CLS = 'inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted/45 px-2.5 py-0.5 font-medium text-ink-secondary transition-colors hover:border-brand-border hover:bg-brand-soft/45 hover:text-brand-ink';
@@ -525,12 +544,13 @@ export function ScenarioPageEditorPage() {
                 </div>
               </Modal>
 
-              <Modal open={guideOpen} onOpenChange={setGuideOpen} title={t('scenarios.pageEditor.guide.title')} description={t('scenarios.pageEditor.guide.desc')} size="lg" footer={<ModalFooter closeOnly />}>
+              <Modal open={guideOpen} onOpenChange={setGuideOpen} title={t('scenarios.pageEditor.guide.title')} description={t('scenarios.pageEditor.guide.desc')} size="xl" expandable footer={<ModalFooter closeOnly />}>
                 <div className="space-y-4 text-xs leading-relaxed text-ink-secondary">
                   <div className="space-y-1.5 rounded-lg border border-border bg-surface-muted/35 p-3">
                     <div className="font-semibold text-ink">{t('scenarios.pageEditor.guide.howTitle')}</div>
                     <p>{t('scenarios.pageEditor.guide.how1')}</p><p>{t('scenarios.pageEditor.guide.how2')}</p>
                     <p>{t('scenarios.pageEditor.guide.how3')}</p><p>{t('scenarios.pageEditor.guide.how4')}</p>
+                    <p>{t('scenarios.pageEditor.guide.how5')}</p>
                   </div>
                   <div className="space-y-2">
                     <div className="font-semibold text-ink">{t('scenarios.pageEditor.guide.varsTitle')}</div>
@@ -542,6 +562,20 @@ export function ScenarioPageEditorPage() {
                             <div className="mt-0.5 text-[11px] text-ink-muted">{t(descKey)}</div>
                           </div>
                           <Button size="xs" variant="secondary" disabled={lockedByRunningSite} onClick={() => { insertSnippet(tag); setGuideOpen(false); }}>{t('common.insertCode')}</Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="font-semibold text-ink">{t('scenarios.pageEditor.guide.attrsTitle')}</div>
+                    <div className="divide-y divide-border rounded-lg border border-border">
+                      {GUIDE_ATTRS.map(([label, snippet, descKey]) => (
+                        <div key={label} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                          <div className="min-w-0 flex-1">
+                            <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-brand-ink">{label}</code>
+                            <div className="mt-0.5 text-[11px] text-ink-muted">{t(descKey)}</div>
+                          </div>
+                          <Button size="xs" variant="secondary" disabled={lockedByRunningSite} onClick={() => { insertSnippet(snippet, true); setGuideOpen(false); }}>{t('common.insertCode')}</Button>
                         </div>
                       ))}
                     </div>

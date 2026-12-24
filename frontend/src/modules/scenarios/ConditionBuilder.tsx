@@ -10,18 +10,21 @@ interface ExprRule {
 }
 
 const VARS = [
-  '$input.email', '$input.username', '$input.confirm_code', '$flow.page_submit_count', '$flow.total_submit_count',
-  '$flow.visited_count', '$flow.elapsed_seconds', '$flow.current_page', '$flow.current_path', '$target.email',
-  '$target.display_name', '$target.org_path', '$target.tags', '$target.status', '$campaign.org_name', '$campaign.name',
-  '$campaign.status', '$env.device_type', '$env.os', '$env.browser', '$env.lang', '$env.hour', '$var.stage',
-  '$check.ok', '$check.status', '$check.route',
+  '$input.email', '$input.username', '$input.confirm_code',
+  '$flow.page_submit_count', '$flow.total_submit_count', '$flow.visited_count', '$flow.elapsed_seconds',
+  '$flow.current_page', '$flow.current_path', '$flow.last_trigger', '$flow.form_id', '$flow.button_action',
+  '$target.email', '$target.display_name', '$target.org_path', '$target.tags', '$target.status',
+  '$campaign.org_name', '$campaign.name', '$campaign.status',
+  '$env.device_type', '$env.os', '$env.browser', '$env.lang', '$env.hour', '$env.ip', '$env.user_agent', '$env.referer',
+  '$var.stage',
+  '$check.ok', '$check.status', '$check.error', '$check.route',
 ] as const;
 
 const OPERATORS: ReadonlyArray<readonly [string, string, string]> = [
   ['eq', '等于', 'equals'], ['neq', '不等于', 'not equals'], ['contains', '包含', 'contains'],
   ['not_contains', '不包含', 'not contains'], ['starts_with', '开头是', 'starts with'],
   ['ends_with', '结尾是', 'ends with'], ['is_empty', '为空', 'is empty'], ['is_not_empty', '非空', 'is not empty'],
-  ['length_gt', '长度 >', 'length >'], ['length_lt', '长度 <', 'length <'],
+  ['length_eq', '长度 =', 'length ='], ['length_gt', '长度 >', 'length >'], ['length_lt', '长度 <', 'length <'],
   ['length_gte', '长度 >=', 'length >='], ['length_lte', '长度 <=', 'length <='],
   ['gt', '大于', '>'], ['lt', '小于', '<'], ['gte', '大于等于', '>='], ['lte', '小于等于', '<='],
   ['between', '介于', 'between'], ['in', '属于列表', 'in list'], ['not_in', '不属于列表', 'not in list'],
