@@ -16,7 +16,7 @@ vi.mock('@/api/campaigns', () => ({
 import { clearCampaignCanary, getCampaignCanary, sendCampaignCanary } from '@/api/campaigns';
 
 const baseCampaign = (over: Partial<Campaign> = {}): Campaign => ({
-  id: 'cmp-1', name: 'Q4 Drill', org_name: 'HQ', org_unit_id: '', status: 'draft',
+  id: 'cmp-1', code: 'PG-2026-001', name: 'Q4 Drill', org_name: 'HQ', org_unit_id: '', status: 'draft',
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
   build_recipe_id: '',
   notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,

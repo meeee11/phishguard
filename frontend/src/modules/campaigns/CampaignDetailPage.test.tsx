@@ -35,7 +35,7 @@ import {
 import { getSite } from '@/api/infra';
 
 const makeCampaign = (over: Partial<Campaign> = {}): Campaign => ({
-  id: 'cmp-1', name: 'Q4 Security Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
+  id: 'cmp-1', code: 'PG-2026-001', name: 'Q4 Security Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
   smtp_account_id: 'smtp-1', smtp_pool_id: '', email_template_id: 'tpl-1', site_service_id: 'site-1',
   build_recipe_id: '',
   notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,

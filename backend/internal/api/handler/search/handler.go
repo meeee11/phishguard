@@ -61,7 +61,15 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 				if v.ArchivedAt.Valid() {
 					st = "archived"
 				}
-				return Result{"campaign", v.ID, v.Name, v.OrgName, st}
+				sub := v.OrgName
+				if v.Code != "" {
+					if sub != "" {
+						sub = v.Code + " · " + sub
+					} else {
+						sub = v.Code
+					}
+				}
+				return Result{"campaign", v.ID, v.Name, sub, st}
 			})
 		},
 		func(c context.Context) ([]Result, error) {

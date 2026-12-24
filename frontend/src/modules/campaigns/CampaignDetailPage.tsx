@@ -264,6 +264,11 @@ export function CampaignDetailPage() {
                 description={campaign.notes || t('campaign.detail.createdAt', { time: formatDateTime(campaign.created_at) })}
                 badge={
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {campaign.code && (
+                      <span className="rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-medium text-ink-secondary tnum">
+                        {campaign.code}
+                      </span>
+                    )}
                     <CampaignStatusBadge status={campaign.status} />
                     {!isArchived && (liveConnected ? (
                       <Badge

@@ -7,15 +7,24 @@ import (
 )
 
 type CampaignOverview struct {
-	CampaignTotal  int `json:"campaign_total"`
-	ArchivedCount  int `json:"archived_count"`
-	DraftCount     int `json:"draft_count"`
-	ScheduledCount int `json:"scheduled_count"`
-	RunningCount   int `json:"running_count"`
-	PausedCount    int `json:"paused_count"`
-	CompletedCount int `json:"completed_count"`
-	CancelledCount int `json:"cancelled_count"`
-	TargetTotal    int `json:"target_total"`
+	CampaignTotal        int             `json:"campaign_total"`
+	ArchivedCount        int             `json:"archived_count"`
+	DraftCount           int             `json:"draft_count"`
+	ScheduledCount       int             `json:"scheduled_count"`
+	RunningCount         int             `json:"running_count"`
+	PausedCount          int             `json:"paused_count"`
+	CompletedCount       int             `json:"completed_count"`
+	CancelledCount       int             `json:"cancelled_count"`
+	TargetTotal          int             `json:"target_total"`
+	UniqueTargetsCovered int             `json:"unique_targets_covered"`
+	OrgPeopleTotal       int             `json:"org_people_total"`
+	SmtpAccountTotal     int             `json:"smtp_account_total"`
+	SmtpPoolTotal        int             `json:"smtp_pool_total"`
+	BeaconHostTotal      int             `json:"beacon_host_total"`
+	CampaignBeaconHits   int             `json:"campaign_beacon_hits"`
+	PendingJobs          int             `json:"pending_jobs"`
+	RunningJobs          int             `json:"running_jobs"`
+	NextScheduledAt      doctime.Instant `json:"next_scheduled_at,omitempty"`
 }
 
 type EventDayCount struct {

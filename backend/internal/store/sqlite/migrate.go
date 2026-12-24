@@ -39,7 +39,55 @@ type schemaMigration struct {
 
 // incrementalMigrations holds append-only schema upgrades starting at version 2.
 // Version 1 is the embedded baseline migrations/schema.sql.
-var incrementalMigrations []schemaMigration
+var incrementalMigrations = []schemaMigration{
+	{
+		Version: 2,
+		Name:    "campaign_code",
+		SQL: `ALTER TABLE campaigns ADD COLUMN code TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_campaigns_code ON campaigns(code);`,
+		ApplyTx: applyMigrationV2CampaignCode,
+	},
+}
+
+func applyMigrationV2CampaignCode(ctx context.Context, tx *sql.Tx) error {
+	if err := execSQLStatements(ctx, tx, `ALTER TABLE campaigns ADD COLUMN code TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_campaigns_code ON campaigns(code);`); err != nil {
+		return err
+	}
+	type row struct {
+		id        string
+		createdAt doctime.Instant
+	}
+	var rows []row
+	qRows, err := tx.QueryContext(ctx, `SELECT id, created_at FROM campaigns WHERE code = '' ORDER BY created_at ASC, rowid ASC`)
+	if err != nil {
+		return err
+	}
+	defer qRows.Close()
+	for qRows.Next() {
+		var r row
+		if err := qRows.Scan(&r.id, &r.createdAt); err != nil {
+			return err
+		}
+		rows = append(rows, r)
+	}
+	if err := qRows.Err(); err != nil {
+		return err
+	}
+	seqByYear := make(map[int]int)
+	for _, r := range rows {
+		year := time.Now().In(doctime.Location()).Year()
+		if r.createdAt.Valid() {
+			year = r.createdAt.In(doctime.Location()).Year()
+		}
+		seqByYear[year]++
+		code := fmt.Sprintf("PG-%04d-%03d", year, seqByYear[year])
+		if _, err := tx.ExecContext(ctx, `UPDATE campaigns SET code = ? WHERE id = ?`, code, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func schemaChecksum(sqlText string) string {
 	sum := sha256.Sum256([]byte(sqlText))
@@ -146,6 +194,13 @@ func applyFreshSchema(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("apply schema: record baseline: %w", err)
 		}
 		for _, m := range incrementalMigrations {
+			if m.ApplyTx != nil {
+				if err := m.ApplyTx(ctx, tx); err != nil {
+					return fmt.Errorf("apply schema: run migration %d: %w", m.Version, err)
+				}
+			} else if err := execSQLStatements(ctx, tx, m.SQL); err != nil {
+				return fmt.Errorf("apply schema: run migration %d: %w", m.Version, err)
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
 				m.Version, m.Name, schemaChecksum(m.SQL), now); err != nil {
 				return fmt.Errorf("apply schema: record migration %d: %w", m.Version, err)

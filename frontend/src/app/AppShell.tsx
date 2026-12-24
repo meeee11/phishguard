@@ -2,11 +2,11 @@ import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type Re
 import { NavigationType, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useIsFetching } from '@tanstack/react-query';
 import {
-  ChevronDown, ChevronRight, Globe, KeyRound, Keyboard, LayoutDashboard, LogOut, Mail, Menu,
+  ChevronDown, ChevronRight, ChevronsUpDown, Globe, KeyRound, Keyboard, LayoutDashboard, LogOut, Mail, Menu,
   Package, PanelLeftClose, PanelLeftOpen, Paperclip, Radio, Scale, Search, Send, Server,
   Settings, ShieldAlert, Users, WifiOff, Workflow, Wrench, X,
 } from 'lucide-react';
-import { Badge, Button, Tooltip, TooltipProvider } from '@/design-system';
+import { Badge, Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useBooleanStorage } from '@/lib/useLocalStorageState';
@@ -45,7 +45,7 @@ const TopFetchBar = memo(function TopFetchBar() {
 });
 
 interface NavEntry { to: string; labelKey: TranslationKey; icon: ReactNode; matchPrefixes?: string[] }
-interface NavSection { id: string; labelKey: TranslationKey; collapsible?: boolean; items: NavEntry[] }
+interface NavSection { id: string; labelKey: TranslationKey; items: NavEntry[] }
 
 const NAV_SECTIONS: NavSection[] = [
   { id: 'core', labelKey: 'nav.group.core', items: [
@@ -63,7 +63,7 @@ const NAV_SECTIONS: NavSection[] = [
     { to: '/sites', labelKey: 'nav.sites', icon: <Globe className="h-4 w-4" /> },
     { to: '/smtp', labelKey: 'nav.smtp', icon: <Server className="h-4 w-4" /> },
   ] },
-  { id: 'redteam', labelKey: 'nav.group.redteam', collapsible: true, items: [
+  { id: 'redteam', labelKey: 'nav.group.redteam', items: [
     { to: '/beacon', labelKey: 'nav.beacon', icon: <Radio className="h-4 w-4" /> },
     { to: '/builder', labelKey: 'nav.builder', icon: <Wrench className="h-4 w-4" /> },
   ] },
@@ -80,7 +80,21 @@ const G_ROUTES: Record<string, string> = {
 
 const SIDEBAR_COLLAPSED_KEY = 'pg:sidebar-collapsed';
 const REDTEAM_OPEN_KEY = 'pg:redteam-open';
+const NAV_GROUP_PREFIX = 'pg:nav-group:';
 const matchesPath = (pathname: string, prefixes: string[]) => prefixes.some(p => pathname === p || pathname.startsWith(`${p}/`));
+
+function readNavGroupState(): Record<string, boolean> {
+  const initial: Record<string, boolean> = {};
+  for (const s of NAV_SECTIONS) {
+    if (s.id === 'redteam') continue;
+    try {
+      initial[s.id] = window.localStorage.getItem(`${NAV_GROUP_PREFIX}${s.id}`) !== '0';
+    } catch {
+      initial[s.id] = true;
+    }
+  }
+  return initial;
+}
 
 function resolveBreadcrumb(pathname: string, t: (k: TranslationKey) => string) {
   if (pathname.startsWith('/notifications')) {
@@ -129,6 +143,8 @@ export function AppShell() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useBooleanStorage(SIDEBAR_COLLAPSED_KEY, false);
   const [redteamOpen, setRedteamOpen] = useBooleanStorage(REDTEAM_OPEN_KEY, true);
+  const [groupOpenMap, setGroupOpenMap] = useState<Record<string, boolean>>(readNavGroupState);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [sseConnected, setSseConnected] = useState(true);
   const [sseBadgeArmed, setSseBadgeArmed] = useState(false);
@@ -184,7 +200,17 @@ export function AppShell() {
   }, [cmdOpen, passwordOpen, legalOpen, shortcutsOpen, navigate]);
 
   const toggleSidebarCollapsed = () => setSidebarCollapsed(prev => !prev);
-  const toggleRedteamOpen = () => setRedteamOpen(prev => !prev);
+  const toggleSectionOpen = (id: string) => {
+    if (id === 'redteam') {
+      setRedteamOpen(prev => !prev);
+      return;
+    }
+    setGroupOpenMap(prev => {
+      const next = !(prev[id] ?? true);
+      try { window.localStorage.setItem(`${NAV_GROUP_PREFIX}${id}`, next ? '1' : '0'); } catch { /* ignore */ }
+      return { ...prev, [id]: next };
+    });
+  };
 
   const handleMainScroll = useCallback((e: React.UIEvent<HTMLElement>) => {
     const map = scrollPositionsRef.current;
@@ -285,21 +311,21 @@ export function AppShell() {
             </ul>
           );
           if (collapsed) return <div key={section.id} className={cn(idx > 0 && 'border-t border-border/60 pt-3')}>{itemsNode}</div>;
-          if (section.collapsible) {
-            return (
-              <div key={section.id}>
-                <button type="button" aria-expanded={redteamOpen} onClick={toggleRedteamOpen} className="flex w-full items-center justify-between px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ink-muted uppercase transition-colors hover:text-ink">
-                  <span>{t(section.labelKey)}</span>
-                  {redteamOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                </button>
-                {redteamOpen && itemsNode}
-              </div>
-            );
-          }
+          const isOpen = section.id === 'redteam' ? redteamOpen : (groupOpenMap[section.id] ?? true);
           return (
             <div key={section.id}>
-              <div className="px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ink-muted uppercase">{t(section.labelKey)}</div>
-              {itemsNode}
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => toggleSectionOpen(section.id)}
+                className="group flex w-full items-center justify-between rounded-md px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ink-secondary/90 uppercase transition-colors hover:text-ink"
+              >
+                <span>{t(section.labelKey)}</span>
+                {isOpen
+                  ? <ChevronDown className="h-3.5 w-3.5 opacity-75 transition-opacity group-hover:opacity-100" />
+                  : <ChevronRight className="h-3.5 w-3.5 opacity-75 transition-opacity group-hover:opacity-100" />}
+              </button>
+              {isOpen && itemsNode}
             </div>
           );
         })}
@@ -317,19 +343,48 @@ export function AppShell() {
           </div>
         ) : (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/85 bg-surface/80 px-2.5 py-2 shadow-xs">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-brand-border/70 bg-brand-soft text-xs font-semibold text-brand-ink">{avatarInitial}</div>
-                <div className="min-w-0">
+            <Popover open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={username}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/85 bg-surface/85 px-2.5 py-2 text-left shadow-xs transition-colors hover:border-border-strong hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-brand-border/70 bg-brand-soft text-xs font-semibold text-brand-ink">{avatarInitial}</div>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-ink" title={username}>{username}</div>
+                      <div className="text-[11px] text-ink-muted">{t('nav.adminRole')}</div>
+                    </div>
+                  </div>
+                  <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" sideOffset={8} className="w-[214px] p-1.5">
+                <div className="border-b border-border px-2.5 py-2">
                   <div className="truncate text-xs font-semibold text-ink" title={username}>{username}</div>
                   <div className="text-[11px] text-ink-muted">{t('nav.adminRole')}</div>
                 </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-0.5">
-                <IconTipButton label={t('auth.changePasswordTitle')} side="top" icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setPasswordOpen(true)} />
-                <IconTipButton label={t('nav.logout')} side="top" icon={<LogOut className="h-3.5 w-3.5" />} onClick={() => { void logout(); }} />
-              </div>
-            </div>
+                <div className="mt-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => { setAccountMenuOpen(false); setPasswordOpen(true); }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-ink-muted" />
+                    <span>{t('auth.changePasswordTitle')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAccountMenuOpen(false); void logout(); }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-danger-ink transition-colors hover:bg-danger-soft"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{t('nav.logout')}</span>
+                  </button>
+                </div>
+              </PopoverContent>
+            </Popover>
             <button type="button" onClick={() => setLegalOpen(true)} className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11px] text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-secondary">
               <span className="inline-flex items-center gap-1.5 truncate"><Scale className="h-3 w-3 shrink-0" /><span className="truncate">{t('legal.sidebarTrigger')}</span></span>
               <span className="shrink-0 font-mono text-[10px] opacity-80">AGPL-3.0</span>

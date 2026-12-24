@@ -10,6 +10,7 @@ type queryOptKey int
 const (
 	optKeySort queryOptKey = iota + 1
 	optKeySkipCount
+	optKeyCampaignType
 )
 
 type SortOrder struct {
@@ -57,5 +58,18 @@ func WithSkipCount(ctx context.Context) context.Context {
 
 func SkipCountFromContext(ctx context.Context) bool {
 	v, _ := ctxValue[bool](ctx, optKeySkipCount)
+	return v
+}
+
+func WithCampaignType(ctx context.Context, drillType string) context.Context {
+	t := strings.ToLower(strings.TrimSpace(drillType))
+	if t == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, optKeyCampaignType, t)
+}
+
+func CampaignTypeFromContext(ctx context.Context) string {
+	v, _ := ctxValue[string](ctx, optKeyCampaignType)
 	return v
 }

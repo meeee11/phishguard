@@ -41,9 +41,23 @@ func (s *Store) CountEventsByDay(ctx context.Context, since doctime.Instant) ([]
 }
 func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCampaignOverview, error) {
 	var ov DashboardCampaignOverview
-	var err error
-	if ov.TargetTotal, err = queryCount(ctx, s.cached(), `SELECT COUNT(*) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status = ? AND c.archived_at IS NULL`, string(domaincampaign.DrillCountedTargetState)); err != nil {
-		return DashboardCampaignOverview{}, fmt.Errorf("count campaign targets: %w", err)
+	countedState := string(domaincampaign.DrillCountedTargetState)
+	if err := s.cachedQueryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status = ? AND c.archived_at IS NULL),
+		(SELECT COUNT(DISTINCT CASE WHEN t.person_id != '' THEN t.person_id ELSE LOWER(t.address) END) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.status = ? AND c.archived_at IS NULL),
+		(SELECT COUNT(*) FROM persons),
+		(SELECT COUNT(*) FROM smtp_accounts),
+		(SELECT COUNT(*) FROM smtp_pools),
+		(SELECT COUNT(*) FROM beacon_hosts),
+		(SELECT COUNT(DISTINCT COALESCE(NULLIF(pr.host_id, ''), pr.payload_id)) FROM payload_runs pr JOIN issued_payloads ip ON ip.payload_id = pr.payload_id JOIN campaigns c ON c.id = ip.campaign_id WHERE c.archived_at IS NULL),
+		(SELECT COUNT(*) FROM campaign_send_jobs WHERE status = 'pending'),
+		(SELECT COUNT(*) FROM campaign_send_jobs WHERE status = 'running'),
+		(SELECT MIN(scheduled_at) FROM campaigns WHERE archived_at IS NULL AND status = 'scheduled' AND scheduled_at IS NOT NULL)`,
+		countedState, countedState).Scan(
+		&ov.TargetTotal, &ov.UniqueTargetsCovered, &ov.OrgPeopleTotal,
+		&ov.SmtpAccountTotal, &ov.SmtpPoolTotal, &ov.BeaconHostTotal, &ov.CampaignBeaconHits,
+		&ov.PendingJobs, &ov.RunningJobs, &ov.NextScheduledAt); err != nil {
+		return DashboardCampaignOverview{}, fmt.Errorf("dashboard overview counters: %w", err)
 	}
 	buckets := map[string]*int{
 		string(domaincampaign.StatusDraft): &ov.DraftCount, string(domaincampaign.StatusScheduled): &ov.ScheduledCount,

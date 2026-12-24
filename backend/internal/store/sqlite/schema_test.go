@@ -83,29 +83,30 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 	}
 	mustOK(t, db2.Close())
 
-	// Simulated future v2 incremental migration creates a hot backup and records version 2.
+	// Simulated future incremental migration creates a hot backup and records next version.
 	orig := incrementalMigrations
 	t.Cleanup(func() { incrementalMigrations = orig })
-	incrementalMigrations = []schemaMigration{{
-		Version: 2,
+	nextVer := latestMigrationVersion() + 1
+	incrementalMigrations = append(append([]schemaMigration(nil), orig...), schemaMigration{
+		Version: nextVer,
 		Name:    "test_future_note_idx",
 		SQL:     `CREATE INDEX IF NOT EXISTS idx_test_future_audit_ip ON audit_logs(ip);`,
-	}}
+	})
 	db3, err := OpenSQLiteAndMigrate(ctx, path)
 	mustOK(t, err)
 	baks, _ := filepath.Glob(path + ".pre-migrate-*.bak")
 	if len(baks) != 1 {
-		t.Fatalf("expected 1 pre-migrate backup on v2 upgrade, got %v", baks)
+		t.Fatalf("expected 1 pre-migrate backup on v%d upgrade, got %v", nextVer, baks)
 	}
 	var idxCnt int
 	mustOK(t, db3.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_test_future_audit_ip'`).Scan(&idxCnt))
 	if idxCnt != 1 {
-		t.Fatal("v2 incremental migration index not created")
+		t.Fatalf("v%d incremental migration index not created", nextVer)
 	}
 	mustOK(t, db3.Close())
 	incrementalMigrations = orig
 
-	// Refuses downgrade when DB has v2 but build only knows v1.
+	// Refuses downgrade when DB has v(next) but build only knows current max.
 	if _, err = OpenSQLiteAndMigrate(ctx, path); err == nil || !strings.Contains(err.Error(), "refusing to downgrade") {
 		t.Fatalf("downgrade err = %v, want refusing to downgrade", err)
 	}

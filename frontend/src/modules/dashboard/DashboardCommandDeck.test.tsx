@@ -13,7 +13,11 @@ const emptyFunnel = {
 };
 
 const baseSummary = (over: Partial<DashboardSummary> = {}): DashboardSummary => ({
-  campaign_total: 4, archived_total: 0, target_total: 120, site_total: 2, running_site_total: 1,
+  campaign_total: 4, archived_total: 0, target_total: 120,
+  unique_targets_covered: 80, org_people_total: 120, smtp_account_total: 1, smtp_pool_total: 0,
+  beacon_host_total: 0, campaign_beacon_hits: 0, pending_jobs: 0, running_jobs: 0,
+  workspace_funnel: emptyFunnel,
+  site_total: 2, running_site_total: 1,
   status_counts: { draft: 1, scheduled: 0, running: 0, paused: 0, completed: 3, cancelled: 0 },
   recent_campaigns: [], recent_funnels: {}, recent_sites: [],
   live_campaigns: [], top_risk_org_units: [], recent_campaign_trend: [],
@@ -28,7 +32,7 @@ describe('DashboardCommandDeck', () => {
       status_counts: { draft: 0, scheduled: 0, running: 1, paused: 0, completed: 3, cancelled: 0 },
       live_campaigns: [{
         campaign: {
-          id: 'cmp-live', name: 'Q4 VPN Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
+          id: 'cmp-live', code: 'PG-2026-001', name: 'Q4 VPN Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
           smtp_account_id: 's1', smtp_pool_id: '', email_template_id: 't1', site_service_id: 'site1',
           build_recipe_id: '',
           notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,
@@ -92,7 +96,7 @@ describe('DashboardCommandDeck', () => {
       status_counts: { draft: 0, scheduled: 0, running: 1, paused: 0, completed: 0, cancelled: 0 },
       live_campaigns: [{
         campaign: {
-          id: 'cmp-live', name: 'Q4 VPN Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
+          id: 'cmp-live', code: 'PG-2026-001', name: 'Q4 VPN Drill', org_name: 'HQ', org_unit_id: '', status: 'running',
           smtp_account_id: 's1', smtp_pool_id: '', email_template_id: 't1', site_service_id: 'site1',
           build_recipe_id: '',
           notes: '', track_pixel: 1, redact_passwords: 0, send_batch_size: 20, send_interval_seconds: 60,

@@ -38,8 +38,12 @@ const downloadReport = (id: string, ext: string, format?: string) => apiDownload
   params: { id }, query: format ? { format } : undefined, timeoutMs: ARTIFACT_TIMEOUT_MS, fallbackFilename: `campaign-report-${id}.${ext}`,
 });
 
-export const listCampaigns = (page = 1, pageSize = 20, q = '', status = '', sortBy = '', sortDir: 'asc' | 'desc' | '' = '') =>
-  apiRequest<PaginatedResponse<Campaign>>('campaignsList', { query: { page, page_size: pageSize, q, status, sort_by: sortBy, sort_dir: sortDir } });
+export const listCampaigns = (
+  page = 1, pageSize = 20, q = '', status = '', sortBy = '', sortDir: 'asc' | 'desc' | '' = '', drillType = '',
+) =>
+  apiRequest<PaginatedResponse<Campaign>>('campaignsList', {
+    query: { page, page_size: pageSize, q, status, sort_by: sortBy, sort_dir: sortDir, type: drillType || undefined },
+  });
 export const batchDeleteCampaigns = apiBatchIds<BatchResultResponse>('campaignsBatchDelete');
 export const compareCampaigns = (ids: string[]) =>
   apiRequest<{ campaigns: CampaignCompareItem[] }>('analyticsCampaignsCompare', { query: { ids: ids.join(',') } });

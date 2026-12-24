@@ -44,6 +44,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 	h.cache.ServeJSON(w, r, "summary", "", "encode summary failed", func(ctx context.Context) (any, error) {
 		var (
 			ov                        store.DashboardCampaignOverview
+			workspaceFunnel           store.CampaignFunnel
 			recentAll                 []store.Campaign
 			liveRaw                   []store.Campaign
 			topRisk                   []domaindashboard.RiskOrgUnit
@@ -52,10 +53,18 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 			ovErr, recErr, sErr, lErr error
 			wg                        sync.WaitGroup
 		)
-		wg.Add(5)
+		wg.Add(6)
 		go func() { defer wg.Done(); recentAll, recErr = h.store.ListRecentCampaigns(ctx, 10) }()
 		go func() { defer wg.Done(); siteSum, sErr = h.store.GetSiteDashboardSummary(ctx) }()
 		go func() { defer wg.Done(); latest, lErr = h.store.GetLatestActiveCampaign(ctx) }()
+		go func() {
+			defer wg.Done()
+			if f, err := h.store.GetWorkspaceFunnel(ctx); err != nil {
+				logutil.Warnf("dashboard: workspace funnel: %v", err)
+			} else {
+				workspaceFunnel = f
+			}
+		}()
 		go func() {
 			defer wg.Done()
 			if rows, err := h.store.ListLiveCampaigns(ctx, 3); err != nil {
@@ -156,7 +165,12 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		})
 		return dto.DashboardSummaryResponse{
 			CampaignTotal: ov.CampaignTotal, ArchivedTotal: ov.ArchivedCount, TargetTotal: ov.TargetTotal,
-			SiteTotal: siteSum.Total, RunningSiteTotal: siteSum.RunningTotal,
+			UniqueTargetsCovered: ov.UniqueTargetsCovered, OrgPeopleTotal: ov.OrgPeopleTotal,
+			SmtpAccountTotal: ov.SmtpAccountTotal, SmtpPoolTotal: ov.SmtpPoolTotal,
+			BeaconHostTotal: ov.BeaconHostTotal, CampaignBeaconHits: ov.CampaignBeaconHits,
+			PendingJobs: ov.PendingJobs, RunningJobs: ov.RunningJobs, NextScheduledAt: ov.NextScheduledAt,
+			WorkspaceFunnel: workspaceFunnel,
+			SiteTotal:       siteSum.Total, RunningSiteTotal: siteSum.RunningTotal,
 			StatusCounts: map[string]int{
 				string(store.StatusDraft): ov.DraftCount, string(store.StatusScheduled): ov.ScheduledCount,
 				string(store.StatusRunning): ov.RunningCount, string(store.StatusPaused): ov.PausedCount,

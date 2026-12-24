@@ -31,7 +31,7 @@ export function TargetCell({ email, sub, truncateEmail }: { email: string; sub?:
 export function MonoTimeCell({ value, withSeconds, className }: { value: number | string | null | undefined; withSeconds?: boolean; className?: string }) {
   const { locale } = useT();
   const tooltip = toDate(value) ? `${formatDateTime(value, true)} (${formatRelativeTime(value, locale)})` : undefined;
-  return <span className={cn('font-mono text-xs whitespace-nowrap text-ink-muted tnum', className)} title={tooltip}>{formatDateTime(value, withSeconds)}</span>;
+  return <span className={cn('font-mono text-xs whitespace-nowrap text-ink-secondary tnum', className)} title={tooltip}>{formatDateTime(value, withSeconds)}</span>;
 }
 
 export function StackedBar({ layers, heightClass = 'h-1.5' }: { layers: Array<{ pct: number; cls: string }>; heightClass?: string }) {

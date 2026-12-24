@@ -24,6 +24,9 @@ type (
 const (
 	StatusDraft, StatusScheduled, StatusRunning    CampaignStatus = "draft", "scheduled", "running"
 	StatusPaused, StatusCompleted, StatusCancelled CampaignStatus = "paused", "completed", "cancelled"
+	DrillTypeCredential                            string         = "credential"
+	DrillTypeBeacon                                string         = "beacon"
+	DrillTypeClick                                 string         = "click"
 	TargetActive, TargetRemoved                    TargetStatus   = "active", "removed"
 	SendPending, SendClaimed, SendSent, SendFailed SendStatus     = "pending", "claimed", "sent", "failed"
 	ClaimSend, ClaimResend                         ClaimAction    = "send", "resend"
@@ -48,9 +51,25 @@ func (s CampaignStatus) CanTransitionTo(to CampaignStatus) bool {
 	return s == to || slices.Contains(campaignTransitions[s], to)
 }
 
+func DeriveDrillType(buildRecipeID, siteServiceID string) string {
+	if strings.TrimSpace(buildRecipeID) != "" {
+		return DrillTypeBeacon
+	}
+	if strings.TrimSpace(siteServiceID) != "" {
+		return DrillTypeCredential
+	}
+	return DrillTypeClick
+}
+
+func ValidDrillType(t string) bool {
+	return t == DrillTypeCredential || t == DrillTypeBeacon || t == DrillTypeClick
+}
+
 type Campaign struct {
 	ID                             string            `json:"id"`
+	Code                           string            `json:"code"`
 	Name                           string            `json:"name"`
+	DrillType                      string            `json:"drill_type,omitempty"`
 	OrgName                        string            `json:"org_name"`
 	OrgUnitID                      string            `json:"org_unit_id"`
 	Status                         string            `json:"status"`
@@ -79,11 +98,15 @@ type Campaign struct {
 	SMTPAccountName                string            `json:"smtp_account_name,omitempty"`
 	EmailTemplateName              string            `json:"email_template_name,omitempty"`
 	SiteServiceName                string            `json:"site_service_name,omitempty"`
+	SitePublicURL                  string            `json:"site_public_url,omitempty"`
 	TargetCount                    int               `json:"target_count"`
 	SentCount                      int               `json:"sent_count,omitempty"`
+	FailedCount                    int               `json:"failed_count,omitempty"`
 	OpenedCount                    int               `json:"opened_count,omitempty"`
 	ClickedCount                   int               `json:"clicked_count,omitempty"`
+	DownloadedCount                int               `json:"downloaded_count,omitempty"`
 	SubmittedCount                 int               `json:"submitted_count,omitempty"`
+	BeaconCount                    int               `json:"beacon_count,omitempty"`
 }
 
 type CampaignTarget struct {

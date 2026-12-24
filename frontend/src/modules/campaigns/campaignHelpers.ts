@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { getErrorMessage, triggerBlobDownload, type ApiRowError } from '@/api/client';
+import type { Campaign } from '@/api/generated';
 import type { useConfirm } from '@/design-system';
-import { useT } from '@/i18n';
+import { useT, type TranslationKey } from '@/i18n';
 import { splitTokenList, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
 
 export type TFunc = ReturnType<typeof useT>['t'];
@@ -193,4 +194,36 @@ export function parseCanaryRecipients(raw: string): { recipients: { email: strin
     recipients.push(displayName ? { email, display_name: displayName } : { email });
   }
   return { recipients, invalid };
+}
+
+export type DrillTypeFilter = '' | 'credential' | 'beacon' | 'click';
+
+export function resolveDrillType(c: Pick<Campaign, 'drill_type' | 'build_recipe_id' | 'site_service_id'>): Exclude<DrillTypeFilter, ''> {
+  if (c.drill_type === 'beacon' || c.drill_type === 'credential' || c.drill_type === 'click') return c.drill_type;
+  if (c.build_recipe_id) return 'beacon';
+  if (c.site_service_id) return 'credential';
+  return 'click';
+}
+
+export function drillTypeLabelKey(drillType: string): TranslationKey {
+  if (drillType === 'beacon') return 'campaign.list.typeBeacon';
+  if (drillType === 'credential') return 'campaign.list.typeCredential';
+  return 'campaign.list.typeClick';
+}
+
+export function formatSenderLabel(c: Pick<Campaign, 'smtp_pool_name' | 'smtp_account_name'>): string {
+  return c.smtp_pool_name || c.smtp_account_name || '';
+}
+
+export function formatSiteEndpoint(publicUrl?: string, siteName?: string): string {
+  const raw = (publicUrl ?? '').trim();
+  if (raw) {
+    try {
+      const u = new URL(raw);
+      return u.host || siteName || raw;
+    } catch {
+      return raw.replace(/^https?:\/\//i, '').replace(/\/.*$/, '') || siteName || '';
+    }
+  }
+  return siteName ?? '';
 }

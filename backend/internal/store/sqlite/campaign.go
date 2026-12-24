@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -18,11 +19,11 @@ type CampaignTarget = domaincampaign.CampaignTarget
 type CampaignSendLog = domaincampaign.CampaignSendLog
 
 func campaignSelectSQL(targetCountExpr, summaryExpr, extraJoin string) string {
-	return `SELECT c.id, c.name, c.org_name, c.org_unit_id, c.status, c.smtp_account_id, c.smtp_pool_id, c.email_template_id, c.build_recipe_id,
+	return `SELECT c.id, c.code, c.name, c.org_name, c.org_unit_id, c.status, c.smtp_account_id, c.smtp_pool_id, c.email_template_id, c.build_recipe_id,
 		c.site_service_id, c.notes, c.track_pixel, c.redact_passwords, c.send_batch_size, c.send_interval_seconds,
 		c.send_per_email_interval_seconds, c.send_per_email_interval_max_seconds, c.batch_schedule,
 		c.scheduled_at, c.created_at, c.updated_at,
-		COALESCE(s.name,''), COALESCE(e.name,''), COALESCE(ss.name,''),
+		COALESCE(s.name,''), COALESCE(e.name,''), COALESCE(ss.name,''), COALESCE(ss.public_url,''),
 		` + targetCountExpr + `, c.schedule_version, COALESCE(sp.name,''), c.archived_at, c.archive_size, ` + summaryExpr + `, c.custom_headers_json
 		FROM campaigns c` + extraJoin + `
 		LEFT JOIN smtp_accounts s ON s.id = c.smtp_account_id LEFT JOIN smtp_pools sp ON sp.id = c.smtp_pool_id
@@ -32,22 +33,45 @@ func campaignSelectSQL(targetCountExpr, summaryExpr, extraJoin string) string {
 func scanCampaign(r rowScanner) (Campaign, error) {
 	var c Campaign
 	var headersJSON string
-	err := r.Scan(&c.ID, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.SMTPAccountID, &c.SMTPPoolID, &c.EmailTemplateID, &c.BuildRecipeID,
+	err := r.Scan(&c.ID, &c.Code, &c.Name, &c.OrgName, &c.OrgUnitID, &c.Status, &c.SMTPAccountID, &c.SMTPPoolID, &c.EmailTemplateID, &c.BuildRecipeID,
 		&c.SiteServiceID, &c.Notes, &c.TrackPixel, &c.RedactPasswords, &c.SendBatchSize, &c.SendIntervalSeconds,
 		&c.SendPerEmailIntervalSeconds, &c.SendPerEmailIntervalMaxSeconds, &c.BatchSchedule,
 		&c.ScheduledAt, &c.CreatedAt, &c.UpdatedAt, &c.SMTPAccountName, &c.EmailTemplateName,
-		&c.SiteServiceName, &c.TargetCount, &c.ScheduleVersion, &c.SMTPPoolName, &c.ArchivedAt, &c.ArchiveSize, &c.ArchiveSummary, &headersJSON)
+		&c.SiteServiceName, &c.SitePublicURL, &c.TargetCount, &c.ScheduleVersion, &c.SMTPPoolName, &c.ArchivedAt, &c.ArchiveSize, &c.ArchiveSummary, &headersJSON)
 	if err == nil {
 		c.CustomHeaders = decodeCustomHeadersJSON(headersJSON)
+		c.DrillType = domaincampaign.DeriveDrillType(c.BuildRecipeID, c.SiteServiceID)
 	}
 	return c, err
 }
 
+func nextCampaignCode(ctx context.Context, exec sqlExecutor, at doctime.Instant) (string, error) {
+	t := at
+	if !t.Valid() {
+		t = doctime.Now()
+	}
+	year := t.In(doctime.Location()).Year()
+	prefix := fmt.Sprintf("PG-%04d-", year)
+	latest, err := queryScalar[string](ctx, exec,
+		`SELECT COALESCE((SELECT code FROM campaigns WHERE code LIKE ? ORDER BY length(code) DESC, code DESC LIMIT 1), '')`,
+		prefix+"%")
+	if err != nil {
+		return "", err
+	}
+	seq := 0
+	if strings.HasPrefix(latest, prefix) {
+		if n, perr := strconv.Atoi(strings.TrimPrefix(latest, prefix)); perr == nil && n > 0 {
+			seq = n
+		}
+	}
+	return fmt.Sprintf("%s%03d", prefix, seq+1), nil
+}
+
 func insertCampaignRow(ctx context.Context, exec sqlExecutor, c Campaign) error {
 	_, err := exec.ExecContext(ctx, `INSERT INTO campaigns
-		(id, name, org_name, org_unit_id, status, smtp_account_id, smtp_pool_id, email_template_id, build_recipe_id, site_service_id, scheduled_at, notes, track_pixel, redact_passwords, send_batch_size, send_interval_seconds, send_per_email_interval_seconds, send_per_email_interval_max_seconds, batch_schedule, schedule_version, custom_headers_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, c.OrgName, c.OrgUnitID, c.Status, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.BuildRecipeID, c.SiteServiceID,
+		(id, code, name, org_name, org_unit_id, status, smtp_account_id, smtp_pool_id, email_template_id, build_recipe_id, site_service_id, scheduled_at, notes, track_pixel, redact_passwords, send_batch_size, send_interval_seconds, send_per_email_interval_seconds, send_per_email_interval_max_seconds, batch_schedule, schedule_version, custom_headers_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Code, c.Name, c.OrgName, c.OrgUnitID, c.Status, c.SMTPAccountID, c.SMTPPoolID, c.EmailTemplateID, c.BuildRecipeID, c.SiteServiceID,
 		c.ScheduledAt, c.Notes, c.TrackPixel, c.RedactPasswords, c.SendBatchSize, c.SendIntervalSeconds, c.SendPerEmailIntervalSeconds,
 		c.SendPerEmailIntervalMaxSeconds, c.BatchSchedule, c.ScheduleVersion,
 		encodeCustomHeadersJSON(c.CustomHeaders), c.CreatedAt, c.UpdatedAt)
@@ -69,16 +93,24 @@ func (s *Store) CountCampaignsByStatus(ctx context.Context) (map[string]int, err
 
 func (s *Store) ListCampaigns(ctx context.Context, search string, status string, page, pageSize int) ([]Campaign, int, error) {
 	var w whereBuilder
-	w.like(search, "c.name")
+	w.like(search, "c.name", "c.code", "c.org_name")
 	if status == "archived" {
 		w.add(`c.archived_at IS NOT NULL`)
 	} else {
 		w.add(`c.archived_at IS NULL`)
 		w.eq("c.status", status)
 	}
+	switch store.CampaignTypeFromContext(ctx) {
+	case domaincampaign.DrillTypeBeacon:
+		w.add(`c.build_recipe_id != ''`)
+	case domaincampaign.DrillTypeCredential:
+		w.add(`c.build_recipe_id = '' AND c.site_service_id != ''`)
+	case domaincampaign.DrillTypeClick:
+		w.add(`c.build_recipe_id = '' AND c.site_service_id = ''`)
+	}
 	where := w.sql()
 	orderBy := resolveOrderBy(ctx, map[string]string{
-		"name": "c.name", "status": "c.status", "created_at": "c.created_at",
+		"name": "c.name", "code": "c.code", "status": "c.status", "created_at": "c.created_at",
 		"updated_at": "c.updated_at", "scheduled_at": "c.scheduled_at", "target_count": "COALESCE(tc.n, 0)",
 	}, "c.rowid", "c.created_at DESC, c.rowid DESC")
 
@@ -98,6 +130,9 @@ func (s *Store) ListCampaigns(ctx context.Context, search string, status string,
 		}
 	}
 	if err := s.attachCampaignFunnelSummaries(ctx, list); err != nil {
+		return nil, 0, err
+	}
+	if err := s.attachCampaignBeaconCounts(ctx, list); err != nil {
 		return nil, 0, err
 	}
 	return list, total, nil
@@ -126,13 +161,13 @@ func (s *Store) ListRecentCampaigns(ctx context.Context, limit int) ([]Campaign,
 // archived campaigns without computing target-count or funnel aggregations.
 func (s *Store) SearchCampaigns(ctx context.Context, search string, limit int) ([]Campaign, error) {
 	var w whereBuilder
-	w.like(search, "c.name", "c.org_name")
+	w.like(search, "c.name", "c.code", "c.org_name")
 	args := append(append([]any{}, w.args...), defaultLimit(limit, 8))
 	list, err := queryAll(ctx, s.reader(ctx),
-		`SELECT c.id, c.name, c.org_name, c.status, c.archived_at FROM campaigns c`+w.sql()+` ORDER BY (c.archived_at IS NOT NULL) ASC, c.created_at DESC, c.rowid DESC LIMIT ?`,
+		`SELECT c.id, c.code, c.name, c.org_name, c.status, c.archived_at FROM campaigns c`+w.sql()+` ORDER BY (c.archived_at IS NOT NULL) ASC, c.created_at DESC, c.rowid DESC LIMIT ?`,
 		args, func(r rowScanner) (Campaign, error) {
 			var c Campaign
-			return c, r.Scan(&c.ID, &c.Name, &c.OrgName, &c.Status, &c.ArchivedAt)
+			return c, r.Scan(&c.ID, &c.Code, &c.Name, &c.OrgName, &c.Status, &c.ArchivedAt)
 		})
 	return list, wrapErr("search campaigns", err)
 }
@@ -169,11 +204,40 @@ func (s *Store) attachCampaignFunnelSummaries(ctx context.Context, list []Campai
 		}
 		for cid, f := range funnels {
 			if idx, ok := idxByID[cid]; ok {
-				list[idx].SentCount, list[idx].OpenedCount, list[idx].ClickedCount, list[idx].SubmittedCount = f.Sent, f.Opened, f.Clicked, f.Submitted
+				list[idx].SentCount = f.Sent
+				list[idx].FailedCount = f.Failed
+				list[idx].OpenedCount = f.Opened
+				list[idx].ClickedCount = f.Clicked
+				list[idx].DownloadedCount = f.Downloaded
+				list[idx].SubmittedCount = f.Submitted
 			}
 		}
 		return nil
 	})
+}
+
+func (s *Store) attachCampaignBeaconCounts(ctx context.Context, list []Campaign) error {
+	if len(list) == 0 {
+		return nil
+	}
+	idxByID, ids := campaignIndex(list)
+	return wrapErr("campaign beacon counts", forEachChunked(ctx, s.reader(ctx), ids, func(ph string) string {
+		return `SELECT ip.campaign_id, COUNT(DISTINCT COALESCE(NULLIF(pr.host_id, ''), pr.payload_id))
+			FROM issued_payloads ip
+			JOIN payload_runs pr ON pr.payload_id = ip.payload_id
+			WHERE ip.campaign_id IN (` + ph + `)
+			GROUP BY ip.campaign_id`
+	}, nil, func(r rowScanner) error {
+		var cid string
+		var n int
+		if err := r.Scan(&cid, &n); err != nil {
+			return err
+		}
+		if idx, ok := idxByID[cid]; ok {
+			list[idx].BeaconCount = n
+		}
+		return nil
+	}))
 }
 
 func (s *Store) GetCampaign(ctx context.Context, id string) (Campaign, error) {
@@ -195,7 +259,16 @@ func (s *Store) CreateCampaign(ctx context.Context, c Campaign) (Campaign, error
 	}
 	now := doctime.Now()
 	c.ID, c.CreatedAt, c.UpdatedAt, c.Status = id, now, now, defaultStr(c.Status, string(domaincampaign.StatusDraft))
-	return c, wrapErr("create campaign", insertCampaignRow(ctx, s.executor(ctx), c))
+	c.DrillType = domaincampaign.DeriveDrillType(c.BuildRecipeID, c.SiteServiceID)
+	exec := s.executor(ctx)
+	if strings.TrimSpace(c.Code) == "" {
+		code, cerr := nextCampaignCode(ctx, exec, now)
+		if cerr != nil {
+			return Campaign{}, wrapErr("generate campaign code", cerr)
+		}
+		c.Code = code
+	}
+	return c, wrapErr("create campaign", insertCampaignRow(ctx, exec, c))
 }
 
 func (s *Store) UpdateCampaign(ctx context.Context, c Campaign) (Campaign, error) {
@@ -280,6 +353,12 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 		clone.CreatedAt, clone.UpdatedAt = now, now
 
 		exec := s.executor(ctx)
+		code, cerr := nextCampaignCode(ctx, exec, now)
+		if cerr != nil {
+			return wrapErr("clone campaign: generate code", cerr)
+		}
+		clone.Code = code
+		clone.DrillType = domaincampaign.DeriveDrillType(clone.BuildRecipeID, clone.SiteServiceID)
 		if err := insertCampaignRow(ctx, exec, clone); err != nil {
 			return wrapErr("clone campaign: insert", err)
 		}

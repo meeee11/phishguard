@@ -368,19 +368,29 @@ type (
 		Failed    []BatchItemError `json:"failed"`
 	}
 	DashboardSummaryResponse struct {
-		CampaignTotal       int                                  `json:"campaign_total"`
-		ArchivedTotal       int                                  `json:"archived_total"`
-		TargetTotal         int                                  `json:"target_total"`
-		SiteTotal           int                                  `json:"site_total"`
-		RunningSiteTotal    int                                  `json:"running_site_total"`
-		StatusCounts        map[string]int                       `json:"status_counts"`
-		RecentCampaigns     []store.Campaign                     `json:"recent_campaigns"`
-		RecentFunnels       map[string]store.CampaignFunnel      `json:"recent_funnels"`
-		RecentSites         []store.SiteService                  `json:"recent_sites"`
-		ActiveCampaign      *store.Campaign                      `json:"active_campaign,omitempty"`
-		LiveCampaigns       []domaindashboard.LiveCampaign       `json:"live_campaigns"`
-		TopRiskOrgUnits     []domaindashboard.RiskOrgUnit        `json:"top_risk_org_units"`
-		RecentCampaignTrend []domaindashboard.CampaignTrendPoint `json:"recent_campaign_trend"`
+		CampaignTotal        int                                  `json:"campaign_total"`
+		ArchivedTotal        int                                  `json:"archived_total"`
+		TargetTotal          int                                  `json:"target_total"`
+		UniqueTargetsCovered int                                  `json:"unique_targets_covered"`
+		OrgPeopleTotal       int                                  `json:"org_people_total"`
+		SmtpAccountTotal     int                                  `json:"smtp_account_total"`
+		SmtpPoolTotal        int                                  `json:"smtp_pool_total"`
+		BeaconHostTotal      int                                  `json:"beacon_host_total"`
+		CampaignBeaconHits   int                                  `json:"campaign_beacon_hits"`
+		PendingJobs          int                                  `json:"pending_jobs"`
+		RunningJobs          int                                  `json:"running_jobs"`
+		NextScheduledAt      doctime.Instant                      `json:"next_scheduled_at,omitempty"`
+		WorkspaceFunnel      store.CampaignFunnel                 `json:"workspace_funnel"`
+		SiteTotal            int                                  `json:"site_total"`
+		RunningSiteTotal     int                                  `json:"running_site_total"`
+		StatusCounts         map[string]int                       `json:"status_counts"`
+		RecentCampaigns      []store.Campaign                     `json:"recent_campaigns"`
+		RecentFunnels        map[string]store.CampaignFunnel      `json:"recent_funnels"`
+		RecentSites          []store.SiteService                  `json:"recent_sites"`
+		ActiveCampaign       *store.Campaign                      `json:"active_campaign,omitempty"`
+		LiveCampaigns        []domaindashboard.LiveCampaign       `json:"live_campaigns"`
+		TopRiskOrgUnits      []domaindashboard.RiskOrgUnit        `json:"top_risk_org_units"`
+		RecentCampaignTrend  []domaindashboard.CampaignTrendPoint `json:"recent_campaign_trend"`
 	}
 	DashboardTimeSeriesResponse struct {
 		Days   int                   `json:"days"`

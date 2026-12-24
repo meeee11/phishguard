@@ -221,11 +221,14 @@ func (h *Handler) resolveOrgUnit(w http.ResponseWriter, r *http.Request, rawID s
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	search, status := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("status"))
-	if failCond(w, r, condKey{status != "" && status != "archived" && !store.CampaignStatus(status).Valid(), "campaign.invalid_status_filter"}) {
+	search, status, drillType := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("status")), strings.ToLower(strings.TrimSpace(q.Get("type")))
+	if failCond(w, r,
+		condKey{status != "" && status != "archived" && !store.CampaignStatus(status).Valid(), "campaign.invalid_status_filter"},
+		condKey{drillType != "" && !domaincampaign.ValidDrillType(drillType), "campaign.invalid_status_filter"},
+	) {
 		return
 	}
-	list, total, err := h.store.ListCampaigns(shared.SortContext(r), search, status, page, pageSize)
+	list, total, err := h.store.ListCampaigns(store.WithCampaignType(shared.SortContext(r), drillType), search, status, page, pageSize)
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "campaign.query_failed")
 }
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {

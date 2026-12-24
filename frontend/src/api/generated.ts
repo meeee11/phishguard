@@ -251,6 +251,16 @@ export interface DashboardSummary {
   campaign_total: number;
   archived_total: number;
   target_total: number;
+  unique_targets_covered: number;
+  org_people_total: number;
+  smtp_account_total: number;
+  smtp_pool_total: number;
+  beacon_host_total: number;
+  campaign_beacon_hits: number;
+  pending_jobs: number;
+  running_jobs: number;
+  next_scheduled_at?: MillisTime;
+  workspace_funnel: CampaignFunnel;
   site_total: number;
   running_site_total: number;
   status_counts: Record<string, number>;
@@ -270,7 +280,9 @@ export interface DashboardTimeSeries {
 
 export interface Campaign {
   id: string;
+  code: string;
   name: string;
+  drill_type?: string;
   org_name: string;
   org_unit_id: string;
   status: string;
@@ -299,11 +311,15 @@ export interface Campaign {
   smtp_account_name?: string;
   email_template_name?: string;
   site_service_name?: string;
+  site_public_url?: string;
   target_count: number;
   sent_count?: number;
+  failed_count?: number;
   opened_count?: number;
   clicked_count?: number;
+  downloaded_count?: number;
   submitted_count?: number;
+  beacon_count?: number;
 }
 
 export interface CampaignTarget {
