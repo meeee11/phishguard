@@ -1,27 +1,122 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useRef } from 'react';
+import { ArrowDown, ArrowUp, Plus, Sliders, Sparkles, Trash2 } from 'lucide-react';
 import {
-  Badge, Button, Checkbox, Field, Input, Select, Textarea,
+  Badge, Button, Checkbox, CodeEditor, DisclosurePanel, Field, Input, Select,
 } from '@/design-system';
 import type { BehaviorProfileConfig, CatalogResponse } from '@/api/builder';
 import { useT } from '@/i18n';
 import { ConditionEditor } from './ConditionEditor';
 import { DEFAULT_BEHAVIOR_FALLBACK } from './builderShared';
-import { JsonTextarea } from './JsonTextarea';
+import { SchemaParamsForm, type InstanceOption } from './SchemaParamsForm';
+
+const QUICK_PRESETS: Record<'identity' | 'screen' | 'audit', BehaviorProfileConfig> = {
+  identity: {
+    schema_version: 4,
+    source_mode: 'declarative',
+    modules: [
+      { id: 'identity', type: 'system.identity', fields: ['hostname', 'username', 'domain', 'machine_id'] },
+      { id: 'os', type: 'system.os', fields: ['os_version', 'os_build'] },
+      { id: 'network', type: 'system.network', fields: ['mac_addresses', 'internal_ips'] },
+    ],
+    actions: [
+      { type: 'collect', params: { instances: ['identity', 'os', 'network'] } },
+      { type: 'send', params: { what: 'events' } },
+      { type: 'exit', params: { code: 0 } },
+    ],
+    runtime: {},
+  },
+  screen: {
+    schema_version: 4,
+    source_mode: 'declarative',
+    modules: [
+      { id: 'identity', type: 'system.identity', fields: ['hostname', 'username', 'domain', 'machine_id'] },
+      { id: 'os', type: 'system.os', fields: ['os_version', 'os_build'] },
+      { id: 'screen', type: 'screen.capture', params: { format: 'jpeg', quality: 75, monitors: 'all' } },
+    ],
+    actions: [
+      { type: 'wait', params: { ms: 1000 } },
+      { type: 'collect', params: { instances: ['identity', 'os', 'screen'] } },
+      { type: 'send', params: { what: 'both' } },
+      { type: 'exit', params: { code: 0 } },
+    ],
+    runtime: { wait_for_desktop: true },
+  },
+  audit: {
+    schema_version: 4,
+    source_mode: 'declarative',
+    modules: [
+      { id: 'identity', type: 'system.identity', fields: ['hostname', 'username', 'domain', 'is_admin', 'machine_id'] },
+      { id: 'network', type: 'system.network', fields: ['mac_addresses', 'internal_ips', 'gateway'] },
+      { id: 'procs', type: 'process.list', params: { limit: 200, include_path: true } },
+    ],
+    actions: [
+      { type: 'collect', params: { instances: ['identity', 'network', 'procs'] } },
+      { type: 'send', params: { what: 'events' } },
+      { type: 'exit', params: { code: 0 } },
+    ],
+    runtime: {},
+  },
+};
 
 interface BehaviorEditorProps {
   value: BehaviorProfileConfig;
   onChange: (next: BehaviorProfileConfig) => void;
+  onInvalidJsonChange?: (hasInvalid: boolean) => void;
   catalog?: CatalogResponse;
   schema?: unknown;
 }
 
-export function BehaviorEditor({ value, onChange, catalog, schema }: BehaviorEditorProps) {
+const BUILTIN_CONDITION_FIELDS = [
+  'env.has_desktop',
+  'env.is_admin',
+  'os.major',
+  'os.minor',
+  'os.build',
+  'os.uptime',
+];
+
+export function BehaviorEditor({ value, onChange, onInvalidJsonChange, catalog, schema }: BehaviorEditorProps) {
   const { t } = useT();
-  const modules = catalog?.modules ?? [];
+  const invalidKeysRef = useRef<Set<string>>(new Set());
+  const reportValidity = (key: string, valid: boolean) => {
+    const set = invalidKeysRef.current;
+    const prev = set.size > 0;
+    if (valid) set.delete(key); else set.add(key);
+    const next = set.size > 0;
+    if (prev !== next) onInvalidJsonChange?.(next);
+  };
+  const modules = useMemo(() => catalog?.modules ?? [], [catalog?.modules]);
   const actions = catalog?.actions ?? [];
   const cfg: BehaviorProfileConfig = { ...DEFAULT_BEHAVIOR_FALLBACK, ...value };
   const set = (patch: Partial<BehaviorProfileConfig>) => onChange({ ...cfg, ...patch });
   const sourceMode = cfg.source_mode || 'declarative';
+
+  const fieldSuggestions = useMemo(() => {
+    const out = new Set<string>(BUILTIN_CONDITION_FIELDS);
+    for (const m of cfg.modules ?? []) {
+      if (!m.id) continue;
+      const spec = modules.find(x => x.id === m.type);
+      const keys = m.fields && m.fields.length > 0 ? m.fields : (spec?.fields ?? []).map(f => f.key);
+      for (const k of keys) out.add(`${m.id}.${k}`);
+    }
+    return Array.from(out);
+  }, [cfg.modules, modules]);
+
+  const instanceOptions = useMemo<InstanceOption[]>(() => (
+    (cfg.modules ?? [])
+      .filter(m => m.id)
+      .map(m => {
+        const spec = modules.find(x => x.id === m.type);
+        return { id: m.id, label: spec ? `${spec.label} (${m.id})` : m.id };
+      })
+  ), [cfg.modules, modules]);
+
+  const runtimeActiveCount = [
+    cfg.runtime?.anti_vm,
+    cfg.runtime?.wait_for_desktop,
+    (cfg.runtime?.sandbox_sleep_sec ?? 0) > 0,
+    (cfg.runtime?.execution_timeout_sec ?? 0) > 0,
+  ].filter(Boolean).length;
 
   const addModule = () => {
     const first = modules[0];
@@ -61,15 +156,31 @@ export function BehaviorEditor({ value, onChange, catalog, schema }: BehaviorEdi
 
       {sourceMode === 'custom' ? (
         <Field label={t('builder.agent.customSource')}>
-          <Textarea
-            rows={10}
-            className="font-mono text-xs"
+          <CodeEditor
+            language="cpp"
+            height="320px"
             value={cfg.custom_source ?? ''}
-            onChange={e => set({ custom_source: e.target.value })}
+            onChange={src => set({ custom_source: src })}
           />
         </Field>
       ) : (
         <>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface-muted/20 px-3 py-2 text-xs">
+            <span className="inline-flex items-center gap-1 font-medium text-ink-muted">
+              <Sparkles className="h-3.5 w-3.5 text-brand" aria-hidden />
+              {t('builder.v4.presetsTitle')}
+            </span>
+            {(['identity', 'screen', 'audit'] as const).map(key => (
+              <Button
+                key={key}
+                size="xs"
+                variant="secondary"
+                onClick={() => onChange(QUICK_PRESETS[key])}
+              >
+                {t(`builder.v4.preset.${key}`)}
+              </Button>
+            ))}
+          </div>
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h4 className="text-xs font-semibold text-ink">
@@ -147,17 +258,17 @@ export function BehaviorEditor({ value, onChange, catalog, schema }: BehaviorEdi
                     </div>
                   )}
                   {Boolean(spec?.params_schema && Object.keys((spec.params_schema as { properties?: object }).properties ?? {}).length > 0) && (
-                    <Field label={t('builder.v4.moduleParams')}>
-                      <JsonTextarea
-                        rows={2}
-                        value={m.params ?? {}}
-                        onChange={params => {
-                          const mods = [...(cfg.modules ?? [])];
-                          mods[idx] = { ...m, params: params as Record<string, unknown> };
-                          set({ modules: mods });
-                        }}
-                      />
-                    </Field>
+                    <SchemaParamsForm
+                      label={t('builder.v4.moduleParams')}
+                      schema={spec?.params_schema}
+                      value={m.params ?? {}}
+                      onValidityChange={valid => reportValidity(`mod:${idx}`, valid)}
+                      onChange={params => {
+                        const mods = [...(cfg.modules ?? [])];
+                        mods[idx] = { ...m, params };
+                        set({ modules: mods });
+                      }}
+                    />
                   )}
                 </div>
               );
@@ -230,12 +341,18 @@ export function BehaviorEditor({ value, onChange, catalog, schema }: BehaviorEdi
                       </Button>
                     </div>
                   </div>
-                  <Field label={t('builder.v4.actionParams')}>
-                    <JsonTextarea rows={2} value={act.params ?? {}} onChange={params => patch({ ...act, params: params as Record<string, unknown> })} />
-                  </Field>
+                  <SchemaParamsForm
+                    label={t('builder.v4.actionParams')}
+                    schema={actions.find(a => a.type === act.type)?.params_schema}
+                    value={act.params ?? {}}
+                    instanceOptions={instanceOptions}
+                    onValidityChange={valid => reportValidity(`act:${idx}`, valid)}
+                    onChange={params => patch({ ...act, params })}
+                  />
                   <Field label={t('builder.v4.conditions')} hint={t('builder.v4.noCondition')}>
                     <ConditionEditor
                       value={act.when}
+                      fieldSuggestions={fieldSuggestions}
                       onChange={when => patch({ ...act, when })}
                     />
                   </Field>
@@ -246,9 +363,12 @@ export function BehaviorEditor({ value, onChange, catalog, schema }: BehaviorEdi
         </>
       )}
 
-      <section className="space-y-2.5">
-        <h4 className="text-xs font-semibold text-ink">{t('builder.v4.runtime')}</h4>
-        <div className="grid gap-3 rounded-xl border border-border bg-surface-muted/25 p-3 sm:grid-cols-2">
+      <DisclosurePanel
+        title={t('builder.v4.runtime')}
+        summary={runtimeActiveCount > 0 ? t('builder.v4.versionInfoConfigured', { count: runtimeActiveCount }) : t('builder.agent.runtimeSummaryDefault')}
+        icon={<Sliders className="h-3.5 w-3.5" />}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex items-center gap-2 text-xs text-ink">
             <Checkbox
               checked={Boolean(cfg.runtime?.anti_vm)}
@@ -282,7 +402,7 @@ export function BehaviorEditor({ value, onChange, catalog, schema }: BehaviorEdi
             />
           </Field>
         </div>
-      </section>
+      </DisclosurePanel>
     </div>
   );
 }

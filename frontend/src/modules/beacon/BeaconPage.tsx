@@ -9,9 +9,9 @@ import {
   Server, Square, Trash2, User, X,
 } from 'lucide-react';
 import {
-  ActionMenu, Alert, Badge, Button, Card, CardHeader, CardTitle, CopyButton, DataSurface,
+  ActionMenu, Alert, Badge, Button, Card, CardHeader, CardTitle, Combobox, CopyButton, DataSurface,
   DataTable, EmptyState, Field, IconButton, Modal, ModalFooter, PageContainer, PageHeader,
-  Pagination, SearchInput, Segmented, Select, Sheet, StatCard, useConfirm,
+  Pagination, SearchInput, Segmented, Sheet, StatCard, useConfirm,
 } from '@/design-system';
 import { triggerBlobDownload } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
@@ -710,6 +710,11 @@ export function BeaconPage() {
                         <span className={cn('truncate text-xs font-semibold', selected ? 'text-brand-ink' : 'text-ink')}>
                           {l.name}
                         </span>
+                        {l.codec_mode && l.codec_mode !== 'auto' && (
+                          <Badge size="sm" tone="info" className="shrink-0 font-mono text-[10px]">
+                            {l.codec_mode}
+                          </Badge>
+                        )}
                       </div>
                       <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-ink-muted" title={display}>
                         {display}
@@ -932,15 +937,33 @@ export function BeaconPage() {
 
           {detailTab === 'evidence' && (
             <div className="space-y-3">
-              {quotaQuery.data && (
-                <Badge size="sm" tone="neutral">
-                  {t('beacon.evidence.quota', {
-                    files: quotaQuery.data.files,
-                    pinned: quotaQuery.data.pinned_files,
-                    bytes: formatBytes(quotaQuery.data.bytes),
-                  })}
-                </Badge>
-              )}
+              {quotaQuery.data && (() => {
+                const capBytes = 2 * 1024 * 1024 * 1024;
+                const pct = Math.min(100, Math.round((quotaQuery.data.bytes / capBytes) * 100));
+                return (
+                  <div className="space-y-1.5 rounded-xl border border-border bg-surface-muted/25 px-3.5 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-ink">
+                        {t('beacon.evidence.quota', {
+                          files: quotaQuery.data.files,
+                          pinned: quotaQuery.data.pinned_files,
+                          bytes: formatBytes(quotaQuery.data.bytes),
+                        })}
+                      </span>
+                      <span className="font-mono text-[11px] text-ink-muted tnum">{pct}% / 2 GiB</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                      <div
+                        className={cn(
+                          'h-full rounded-full transition-all',
+                          pct >= 85 ? 'bg-danger' : pct >= 60 ? 'bg-warning' : 'bg-brand',
+                        )}
+                        style={{ width: `${Math.max(quotaQuery.data.bytes > 0 ? 2 : 0, pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
               <EvidenceGalleryPanel
                 evidence={detailQuery.data?.evidence ?? []}
                 onTogglePin={ev => void toggleEvidencePin(ev)}
@@ -1032,14 +1055,18 @@ export function BeaconPage() {
         <div className="space-y-3">
           {error && <Alert tone="danger" title={error} />}
           <Field label={t('beacon.mergeHostSource')}>
-            <Select
+            <Combobox
               value={mergeSourceId}
               onValueChange={setMergeSourceId}
               options={mergeCandidates.map(h => ({
                 value: h.id,
-                label: `${h.hostname || h.id} · ${h.fingerprint.slice(0, 24)}`,
+                label: h.hostname || h.id,
+                description: `${[h.domain, h.username].filter(Boolean).join('\\') || h.public_ip || ''} · ${h.fingerprint.slice(0, 20)}`,
+                badge: `${h.checkin_count}`,
+                keywords: [h.hostname, h.username, h.domain, h.public_ip, h.internal_ips, h.fingerprint].filter(Boolean),
               }))}
               placeholder={t('beacon.mergeHostSource')}
+              searchPlaceholder={t('beacon.hostsSearch')}
             />
           </Field>
         </div>

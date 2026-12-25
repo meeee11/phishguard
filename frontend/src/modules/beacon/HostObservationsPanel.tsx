@@ -54,6 +54,7 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
       username: asStr(idObs.username) || host.username,
       domain: asStr(idObs.domain) || host.domain,
       arch: asStr(idObs.arch),
+      machineIdHash: asStr(idObs.machine_id_hash),
       isAdmin: typeof idObs.is_admin === 'boolean' ? idObs.is_admin : (idObs.is_admin === 'true' ? true : idObs.is_admin === 'false' ? false : null),
       osVersion: asStr(osObs.os_version) || host.os_version,
       osBuild: asStr(osObs.os_build),
@@ -153,6 +154,15 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
               <>
                 <dt className="text-ink-muted">{t('beacon.obs.arch')}</dt>
                 <dd className="font-mono text-ink">{identity.arch}</dd>
+              </>
+            )}
+            {identity.machineIdHash && (
+              <>
+                <dt className="text-ink-muted">{t('beacon.obs.machineIdHash')}</dt>
+                <dd className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-ink">
+                  <span className="truncate" title={identity.machineIdHash}>{identity.machineIdHash.slice(0, 16)}…</span>
+                  <CopyButton text={identity.machineIdHash} className="h-4 w-4 shrink-0" />
+                </dd>
               </>
             )}
             {identity.uptimeSec !== null && (

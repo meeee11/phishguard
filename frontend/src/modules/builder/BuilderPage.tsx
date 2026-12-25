@@ -1,14 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertTriangle, CheckCircle2, History, Plus, RefreshCw, Save, Sparkles, Trash2,
-} from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, KeyRound, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, DisclosurePanel,
-  Field, Input, PageContainer, PageHeader, PageTabs, Popover, PopoverContent, PopoverTrigger,
-  Segmented, Select, Textarea, useConfirm,
+  Alert, Badge, Button, CopyButton, PageContainer, PageHeader, PageTabs,
+  Popover, PopoverContent, PopoverTrigger, useConfirm,
 } from '@/design-system';
 import {
   buildArtifact, checkBuild, checkMingw, createProfile, createRecipe, deleteProfile,
@@ -16,7 +13,7 @@ import {
   listProfiles, listRecipes, updateProfile, updateRecipe,
   type BehaviorProfileConfig, type BuildCheckResponse, type BuildRecipe,
   type PackagingProfileConfig, type ProfileKind, type ProfileRecord, type ResourceKind,
-  type ResourceRef, type SaveRecipeRequest, type TransportProfileConfig, type TransportPreset,
+  type SaveRecipeRequest, type TransportProfileConfig, type TransportPreset,
 } from '@/api/builder';
 import { triggerBlobDownload } from '@/api/client';
 import { listListeners } from '@/api/beacon';
@@ -24,26 +21,23 @@ import { listAttachments } from '@/api/content';
 import { queryKeys } from '@/api/queryKeys';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useT } from '@/i18n';
+import { cn } from '@/lib/cn';
 import { AiDraftModal } from './AiDraftModal';
-import { BehaviorEditor } from './BehaviorEditor';
 import { BuilderHistoryTab } from './BuilderHistoryTab';
+import { BuilderKeyringModal } from './BuilderKeyringModal';
+import { BuilderLiveDeck } from './BuilderLiveDeck';
 import { BuilderPayloadsTab } from './BuilderPayloadsTab';
 import { BuilderPeToolsTab } from './BuilderPeToolsTab';
-import { PackagingEditor } from './PackagingEditor';
+import { BuilderStepBehaviorCard, type BuilderEditorMode } from './BuilderStepBehaviorCard';
+import { BuilderStepPackagingCard } from './BuilderStepPackagingCard';
+import {
+  BuilderStepRecipeCard, type BuildResultSummary, type RecipeRefsDraft,
+} from './BuilderStepRecipeCard';
 import { RevisionDrawer } from './RevisionDrawer';
-import { TransportEditor } from './TransportEditor';
 import {
   DEFAULT_BEHAVIOR_FALLBACK, DEFAULT_PACKAGING_FALLBACK, DEFAULT_TRANSPORT_FALLBACK,
   missingRequiredFields, schemaValidationErrors, parseBuilderTab, prettyJson, type BuilderTab,
 } from './builderShared';
-
-type EditorMode = 'visual' | 'json';
-
-interface RecipeRefsDraft {
-  behavior: ResourceRef;
-  packaging: ResourceRef;
-  transport: ResourceRef;
-}
 
 function safeParse<T>(text: string): T | null {
   try { return JSON.parse(text) as T; } catch { return null; }
@@ -138,16 +132,17 @@ export function BuilderPage() {
   };
 
   // ---- Step 1: Behavior ----
-  const [behaviorMode, setBehaviorMode] = useState<EditorMode>('visual');
+  const [behaviorMode, setBehaviorMode] = useState<BuilderEditorMode>('visual');
   const [behaviorEditId, setBehaviorEditId] = useState('');
   const [behaviorRevision, setBehaviorRevision] = useState<number | undefined>(undefined);
   const [behaviorName, setBehaviorName] = useState('');
   const [behaviorDesc, setBehaviorDesc] = useState('');
   const [behaviorDraft, setBehaviorDraft] = useState<BehaviorProfileConfig>(DEFAULT_BEHAVIOR_FALLBACK);
   const [behaviorText, setBehaviorText] = useState(() => prettyJson(DEFAULT_BEHAVIOR_FALLBACK));
+  const [behaviorInlineInvalid, setBehaviorInlineInvalid] = useState(false);
 
   // ---- Step 2: Packaging + Transport ----
-  const [packagingMode, setPackagingMode] = useState<EditorMode>('visual');
+  const [packagingMode, setPackagingMode] = useState<BuilderEditorMode>('visual');
   const [packagingEditId, setPackagingEditId] = useState('');
   const [packagingRevision, setPackagingRevision] = useState<number | undefined>(undefined);
   const [packagingName, setPackagingName] = useState('');
@@ -161,6 +156,7 @@ export function BuilderPage() {
   const [transportDesc, setTransportDesc] = useState('');
   const [transportDraft, setTransportDraft] = useState<TransportProfileConfig>(DEFAULT_TRANSPORT_FALLBACK);
   const [transportCustomize, setTransportCustomize] = useState(false);
+  const [transportInlineInvalid, setTransportInlineInvalid] = useState(false);
 
   // ---- Step 3: Recipe / build plan ----
   const [recipeId, setRecipeId] = useState('');
@@ -170,25 +166,27 @@ export function BuilderPage() {
   const [recipeArch, setRecipeArch] = useState<'x64' | 'x86'>('x64');
   const [recipeOutput, setRecipeOutput] = useState('report.exe');
   const [recipeRefs, setRecipeRefs] = useState<RecipeRefsDraft>(defaultRefs);
-  const [listenerDeepLink] = useState(() => searchParams.get('listener') ?? '');
-  const [listenerId, setListenerId] = useState(listenerDeepLink);
+  const initialListenerParam = searchParams.get('listener') ?? '';
+  const deepLinkListenerRef = useRef(initialListenerParam);
+  const [listenerId, setListenerId] = useState(initialListenerParam);
   const [callbackHost, setCallbackHost] = useState('');
   const [callbackPort, setCallbackPort] = useState(0);
   const [targetLabel, setTargetLabel] = useState('test@example.test');
   const [expiresInSec, setExpiresInSec] = useState(0);
   const [checkResult, setCheckResult] = useState<BuildCheckResponse | null>(null);
-  const [buildResult, setBuildResult] = useState<{
-    filename: string; payloadId: string; sha256: string; hitTier: string; durationMs: number; password: string;
-  } | null>(null);
+  const [buildResult, setBuildResult] = useState<BuildResultSummary | null>(null);
 
-  // ---- Modal / drawer state ----
+  // ---- Modal / drawer / layout state ----
   const [revDrawer, setRevDrawer] = useState<{ open: boolean; kind: ResourceKind; id: string; name: string }>({
     open: false, kind: 'behavior', id: '', name: '',
   });
   const [aiState, setAiState] = useState<{ open: boolean; kind: ResourceKind }>({ open: false, kind: 'behavior' });
+  const [keyringOpen, setKeyringOpen] = useState(false);
+  const [collapsedSteps, setCollapsedSteps] = useState<{ 1: boolean; 2: boolean; 3: boolean }>({ 1: false, 2: false, 3: false });
 
   const openBehavior = (rec?: ProfileRecord<BehaviorProfileConfig>, syncRef = true) => {
     setBehaviorMode('visual');
+    setBehaviorInlineInvalid(false);
     setBehaviorEditId(rec?.id ?? '');
     setBehaviorRevision(rec?.revision);
     setBehaviorName(rec?.name ?? '');
@@ -221,7 +219,9 @@ export function BuilderPage() {
 
   const openTransport = (rec?: ProfileRecord<TransportProfileConfig>, preset?: TransportPreset) => {
     setTransportEditId(rec?.id ?? '');
-    setTransportRevision(rec?.revision);
+    setTransportRevision(undefined);
+    setTransportInlineInvalid(false);
+    if (rec) setTransportRevision(rec.revision);
     setTransportName(rec?.name ?? (preset ? `${preset.codec} 传输` : ''));
     setTransportDesc(rec?.description ?? '');
     const cfg = rec?.config ?? preset ?? defaultsQuery.data?.transport_profile ?? DEFAULT_TRANSPORT_FALLBACK;
@@ -245,7 +245,7 @@ export function BuilderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultsQuery.data, behaviors.length, packagings.length]);
 
-  const loadRecipe = (recipe: BuildRecipe) => {
+  const loadRecipe = (recipe: BuildRecipe, applyDeepLink = false) => {
     setRecipeId(recipe.id);
     setRecipeRevision(recipe.revision);
     setRecipeName(recipe.name);
@@ -257,7 +257,9 @@ export function BuilderPage() {
       packaging: recipe.refs.packaging,
       transport: recipe.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
     });
-    setListenerId(listenerDeepLink || (recipe.endpoint.listener_id ?? ''));
+    const deepLink = applyDeepLink ? deepLinkListenerRef.current : '';
+    deepLinkListenerRef.current = '';
+    setListenerId(deepLink || (recipe.endpoint.listener_id ?? ''));
     setCallbackHost(recipe.endpoint.callback_host ?? '');
     setCallbackPort(recipe.endpoint.callback_port ?? 0);
     setCheckResult(null);
@@ -273,18 +275,20 @@ export function BuilderPage() {
       setTransportEditId('');
       setTransportRevision(undefined);
       setTransportCustomize(false);
+      setTransportInlineInvalid(false);
       setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...transport.config, builtin: true });
     }
   };
 
   useEffect(() => {
     if (!recipeId && recipes.length > 0 && !recipeName) {
-      loadRecipe(recipes[0]!);
+      loadRecipe(recipes[0]!, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recipes, behaviors, packagings, transports]);
 
   const newRecipe = () => {
+    deepLinkListenerRef.current = '';
     setRecipeId('');
     setRecipeRevision(undefined);
     setRecipeName('');
@@ -307,6 +311,9 @@ export function BuilderPage() {
     setError('');
     try {
       if (!behaviorName.trim()) throw new Error(t('builder.v4.nameRequired'));
+      if (behaviorMode === 'visual' && behaviorInlineInvalid) {
+        throw new Error(t('builder.v4.inlineJsonInvalid'));
+      }
       const cfg = behaviorMode === 'json' ? safeParse<BehaviorProfileConfig>(behaviorText) : behaviorDraft;
       if (!cfg) throw new Error(t('builder.v4.jsonInvalid'));
       const missing = missingRequiredFields(schemaBehavior.data, cfg);
@@ -381,6 +388,7 @@ export function BuilderPage() {
     setError('');
     try {
       if (!transportName.trim()) throw new Error(t('builder.v4.nameRequired'));
+      if (transportInlineInvalid) throw new Error(t('builder.v4.inlineJsonInvalid'));
       const missing = missingRequiredFields(schemaTransport.data, transportDraft);
       if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
       const schemaErrors = schemaValidationErrors(schemaTransport.data, transportDraft);
@@ -638,87 +646,131 @@ export function BuilderPage() {
     <Badge tone="neutral" size="sm">{t('builder.mingwChecking')}</Badge>
   );
 
-  const behaviorRefRow = (() => {
-    const rec = behaviors.find(p => p.id === recipeRefs.behavior.id);
-    const ref = recipeRefs.behavior;
-    if (!ref.id) return null;
-    return (
-      <div className="space-y-1.5 rounded-lg border border-border bg-surface-muted/25 p-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-ink">{t('builder.v4.behaviorRef')} · {rec?.name ?? ref.id}</span>
-          <div className="flex items-center gap-1.5">
-            {rec && ref.pin === 'pinned' && rec.revision > (ref.revision ?? 0) && (
-              <Button size="xs" variant="secondary" onClick={() => setRecipeRefs(prev => ({ ...prev, behavior: { ...prev.behavior, revision: rec.revision } }))}>
-                {t('builder.v4.pinnedHint', { rev: ref.revision ?? 0, latest: rec.revision })}
-              </Button>
-            )}
-            {rec && ref.pin === 'latest' && (
-              <Badge size="sm" tone="info">{t('builder.v4.latestIs', { rev: rec.revision })}</Badge>
-            )}
-            <Select
-              size="sm"
-              className="w-28"
-              value={ref.pin}
-              onValueChange={pin => setRecipeRefs(prev => ({
-                ...prev,
-                behavior: { ...prev.behavior, pin: pin as 'pinned' | 'latest', revision: pin === 'latest' ? 0 : (rec?.revision ?? prev.behavior.revision) },
-              }))}
-              options={[
-                { value: 'pinned', label: t('builder.v4.pinPinned') },
-                { value: 'latest', label: t('builder.v4.pinLatest') },
-              ]}
-            />
-          </div>
-        </div>
-      </div>
-    );
-  })();
+  const handleSelectTransport = (id: string) => {
+    const opt = allTransports.find(x => x.id === id);
+    const rec = transports.find(x => x.id === id && !x.builtin);
+    setRecipeRefs(prev => ({ ...prev, transport: { id, revision: opt?.revision ?? 1, pin: 'pinned' } }));
+    if (opt?.builtin) {
+      setTransportEditId('');
+      setTransportRevision(undefined);
+      setTransportCustomize(false);
+      setTransportInlineInvalid(false);
+      const keyOf = (codec: string) => (codec === 'json_b64' ? 'builtin-https-json@v1' : codec === 'form_b64' ? 'builtin-https-form@v1' : 'builtin-https-raw@v1');
+      const preset = builtinTransports.find(bt => keyOf(bt.codec) === id);
+      if (preset) setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...preset, builtin: true } as TransportProfileConfig);
+      else {
+        const builtinRec = transports.find(x => x.id === id);
+        if (builtinRec) setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...builtinRec.config, builtin: true });
+      }
+    } else if (rec) {
+      openTransport(rec);
+    }
+  };
 
-  const packagingRefRow = (() => {
-    const rec = packagings.find(p => p.id === recipeRefs.packaging.id);
-    const ref = recipeRefs.packaging;
-    if (!ref.id) return null;
-    return (
-      <div className="space-y-1.5 rounded-lg border border-border bg-surface-muted/25 p-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-ink">{t('builder.v4.packagingRef')} · {rec?.name ?? ref.id}</span>
-          <div className="flex items-center gap-1.5">
-            {rec && ref.pin === 'pinned' && rec.revision > (ref.revision ?? 0) && (
-              <Button size="xs" variant="secondary" onClick={() => setRecipeRefs(prev => ({ ...prev, packaging: { ...prev.packaging, revision: rec.revision } }))}>
-                {t('builder.v4.pinnedHint', { rev: ref.revision ?? 0, latest: rec.revision })}
-              </Button>
-            )}
-            <Select
-              size="sm"
-              className="w-28"
-              value={ref.pin}
-              onValueChange={pin => setRecipeRefs(prev => ({
-                ...prev,
-                packaging: { ...prev.packaging, pin: pin as 'pinned' | 'latest', revision: pin === 'latest' ? 0 : (rec?.revision ?? prev.packaging.revision) },
-              }))}
-              options={[
-                { value: 'pinned', label: t('builder.v4.pinPinned') },
-                { value: 'latest', label: t('builder.v4.pinLatest') },
-              ]}
-            />
-          </div>
-        </div>
-      </div>
-    );
-  })();
+  const behaviorDirty = useMemo(() => {
+    const saved = behaviors.find(b => b.id === behaviorEditId);
+    if (!saved) return Boolean(behaviorName.trim());
+    const curCfg = behaviorMode === 'json' ? safeParse<BehaviorProfileConfig>(behaviorText) : behaviorDraft;
+    return saved.name !== behaviorName || saved.description !== behaviorDesc
+      || JSON.stringify(saved.config) !== JSON.stringify(curCfg);
+  }, [behaviors, behaviorEditId, behaviorName, behaviorDesc, behaviorMode, behaviorText, behaviorDraft]);
+
+  const packagingDirty = useMemo(() => {
+    const saved = packagings.find(p => p.id === packagingEditId);
+    if (!saved) return Boolean(packagingName.trim());
+    const curCfg = packagingMode === 'json' ? safeParse<PackagingProfileConfig>(packagingText) : packagingDraft;
+    return saved.name !== packagingName || saved.description !== packagingDesc
+      || JSON.stringify({ ...DEFAULT_PACKAGING_FALLBACK, ...saved.config }) !== JSON.stringify(curCfg);
+  }, [packagings, packagingEditId, packagingName, packagingDesc, packagingMode, packagingText, packagingDraft]);
+
+  const recipeDirty = useMemo(() => {
+    const saved = recipes.find(r => r.id === recipeId);
+    if (!saved) return Boolean(recipeName.trim());
+    return saved.name !== recipeName
+      || saved.description !== recipeDesc
+      || saved.arch !== recipeArch
+      || (saved.output_name || 'report.exe') !== recipeOutput
+      || (saved.endpoint.listener_id ?? '') !== listenerId
+      || (saved.endpoint.callback_host ?? '') !== callbackHost
+      || (saved.endpoint.callback_port ?? 0) !== callbackPort
+      || JSON.stringify(saved.refs.behavior) !== JSON.stringify(recipeRefs.behavior)
+      || JSON.stringify(saved.refs.packaging) !== JSON.stringify(recipeRefs.packaging)
+      || (saved.refs.transport?.id ?? 'builtin-https-raw@v1') !== selectedTransportId;
+  }, [recipes, recipeId, recipeName, recipeDesc, recipeArch, recipeOutput, listenerId, callbackHost, callbackPort, recipeRefs, selectedTransportId]);
+
+  const allCollapsed = collapsedSteps[1] && collapsedSteps[2] && collapsedSteps[3];
+  const toggleStep = (step: 1 | 2 | 3) => setCollapsedSteps(prev => ({ ...prev, [step]: !prev[step] }));
+  const focusStep = (step: 1 | 2 | 3) => {
+    setCollapsedSteps(prev => ({ ...prev, [step]: false }));
+    document.getElementById(`builder-step-${step}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const selectedListenerObj = listeners.find(l => l.id === listenerId);
+  const endpointReady = Boolean(listenerId || (callbackHost.trim() && callbackPort > 0));
+  const endpointDetail = selectedListenerObj
+    ? `${selectedListenerObj.name} :${selectedListenerObj.port}`
+    : (callbackHost.trim() ? `${callbackHost.trim()}:${callbackPort || 443}` : t('builder.v4.statusPending'));
+
+  const readinessItems = [
+    {
+      key: 'behavior',
+      label: t('builder.v4.readyBehavior'),
+      ready: Boolean(behaviorEditId),
+      dirty: behaviorDirty,
+      detail: behaviorEditId ? `${behaviorName || behaviorEditId} r${behaviorRevision ?? 1}` : t('builder.v4.statusPending'),
+      onClick: () => focusStep(1),
+    },
+    {
+      key: 'packaging',
+      label: t('builder.v4.readyPackaging'),
+      ready: Boolean(packagingEditId),
+      dirty: packagingDirty,
+      detail: packagingEditId ? `${packagingName || packagingEditId} r${packagingRevision ?? 1}` : t('builder.v4.statusPending'),
+      onClick: () => focusStep(2),
+    },
+    {
+      key: 'recipe',
+      label: t('builder.v4.readyRecipe'),
+      ready: Boolean(recipeId),
+      dirty: recipeDirty,
+      detail: recipeId ? `${recipeName || recipeId} r${recipeRevision ?? 1}` : t('builder.v4.statusPending'),
+      onClick: () => focusStep(3),
+    },
+    {
+      key: 'endpoint',
+      label: t('builder.v4.readyEndpoint'),
+      ready: endpointReady,
+      detail: endpointDetail,
+      onClick: () => focusStep(3),
+    },
+    {
+      key: 'toolchain',
+      label: t('builder.v4.readyToolchain'),
+      ready: Boolean(toolchainQuery.data?.ok),
+      detail: toolchainQuery.data?.ok ? t('builder.v4.statusReady') : t('builder.mingwUnavailable'),
+    },
+  ];
 
   return (
-    <PageContainer>
+    <PageContainer variant="full" className="max-w-[1480px]">
       <PageHeader
         layout="responsive"
         title={t('builder.title')}
         description={t('builder.subtitle')}
         badge={toolchainBadge}
         actions={(
-          <Button size="sm" variant="secondary" loading={recipesQuery.isFetching} onClick={refresh}>
-            {!recipesQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
-            {t('builder.refresh')}
-          </Button>
+          <>
+            {keyringQuery.data && (
+              <Button size="sm" variant="secondary" onClick={() => setKeyringOpen(true)}>
+                <KeyRound className="h-3.5 w-3.5" />
+                {t('builder.v4.keyringManage')}
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" loading={recipesQuery.isFetching} onClick={refresh}>
+              {!recipesQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
+              {t('builder.refresh')}
+            </Button>
+          </>
         )}
       />
 
@@ -743,479 +795,223 @@ export function BuilderPage() {
       />
 
       {tab === 'build' && (
-        <div className="space-y-5">
-          {/* Step 1: Behavior + arch */}
-          <Card>
-            <CardHeader className="flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-on-brand">1</span>
-                <CardTitle>{t('builder.v4.step1')}</CardTitle>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Select
-                  size="sm"
-                  className="w-56"
-                  ariaLabel={t('builder.v4.selectBehavior')}
-                  value={behaviorEditId}
-                  onValueChange={id => {
-                    const rec = behaviors.find(b => b.id === id);
-                    if (rec) openBehavior(rec);
-                    else openBehavior();
-                  }}
-                  options={[
-                    ...(behaviorEditId ? [] : [{ value: '', label: t('builder.v4.newProfile') }]),
-                    ...behaviors.map(b => ({ value: b.id, label: `${b.name} (r${b.revision})` })),
-                  ]}
-                  allowEmpty
-                />
-                <Button size="xs" variant="secondary" onClick={() => openBehavior()}>
-                  <Plus className="h-3 w-3" />
-                  {t('builder.profile.new')}
-                </Button>
-                <Button size="xs" variant="secondary" disabled={!behaviorEditId} onClick={() => setRevDrawer({ open: true, kind: 'behavior', id: behaviorEditId, name: behaviorName })}>
-                  <History className="h-3 w-3" />
-                  {t('builder.v4.revisionHistory')}
-                </Button>
-                <Button size="xs" variant="secondary" onClick={() => setAiState({ open: true, kind: 'behavior' })}>
-                  <Sparkles className="h-3 w-3" />
-                  {t('builder.v4.aiDraft')}
-                </Button>
-                <Button size="iconSm" variant="ghost" disabled={!behaviorEditId || busy === `del:${behaviorEditId}`} title={t('common.delete')} aria-label={t('common.delete')} onClick={() => void removeProfile('behavior', behaviorEditId, behaviorName)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t('builder.profile.name')} required>
-                  <Input value={behaviorName} onChange={e => setBehaviorName(e.target.value)} />
-                </Field>
-                <Field label={t('builder.profile.desc')}>
-                  <Input value={behaviorDesc} onChange={e => setBehaviorDesc(e.target.value)} />
-                </Field>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Segmented<EditorMode>
-                  size="sm"
-                  ariaLabel={t('builder.profile.modeVisual')}
-                  value={behaviorMode}
-                  onChange={mode => {
-                    if (mode === behaviorMode) return;
-                    if (mode === 'json') {
-                      setBehaviorText(prettyJson(behaviorDraft));
-                      setBehaviorMode('json');
-                    } else {
-                      const parsed = safeParse<BehaviorProfileConfig>(behaviorText);
-                      if (!parsed) { setError(t('builder.v4.jsonInvalid')); return; }
-                      setBehaviorDraft(parsed);
-                      setBehaviorMode('visual');
-                    }
-                  }}
-                  options={[
-                    { value: 'visual', label: t('builder.profile.modeVisual') },
-                    { value: 'json', label: t('builder.profile.modeJson') },
-                  ]}
-                />
-                <div className="flex items-center gap-2">
-                  <Segmented<'x64' | 'x86'>
-                    size="sm"
-                    ariaLabel={t('builder.recipe.arch')}
-                    value={recipeArch}
-                    onChange={setRecipeArch}
-                    options={[{ value: 'x64', label: 'x64' }, { value: 'x86', label: 'x86' }]}
-                  />
-                  {behaviorMode === 'json' ? (
-                    <Badge size="sm" tone={safeParse(behaviorText) ? 'success' : 'danger'}>
-                      {safeParse(behaviorText) ? t('builder.profile.jsonValid') : t('builder.profile.jsonError')}
-                    </Badge>
-                  ) : (
-                    <Badge size="sm" tone="neutral">{behaviorRevision ? `r${behaviorRevision}` : t('builder.v4.unsaved')}</Badge>
+        <div className="space-y-4">
+          {/* Guided 3-step quick stepper bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-2 shadow-xs">
+            <div className="grid flex-1 grid-cols-1 gap-1.5 sm:grid-cols-3">
+              {([
+                {
+                  step: 1 as const,
+                  title: behaviorName || t('builder.v4.newProfile'),
+                  ready: Boolean(behaviorEditId),
+                  dirty: behaviorDirty,
+                  sub: `${behaviorRevision ? `r${behaviorRevision}` : t('builder.v4.unsaved')} · ${(behaviorDraft.modules ?? []).length}M / ${(behaviorDraft.actions ?? []).length}A`,
+                },
+                {
+                  step: 2 as const,
+                  title: packagingName || t('builder.v4.newProfile'),
+                  ready: Boolean(packagingEditId),
+                  dirty: packagingDirty,
+                  sub: `${packagingRevision ? `r${packagingRevision}` : t('builder.v4.unsaved')} · ${packagingDraft.delivery.container?.type === 'zip' ? 'ZIP' : 'EXE'}`,
+                },
+                {
+                  step: 3 as const,
+                  title: recipeName || t('builder.v4.newRecipe'),
+                  ready: Boolean(recipeId),
+                  dirty: recipeDirty,
+                  sub: `${recipeRevision ? `r${recipeRevision}` : t('builder.v4.unsaved')} · ${recipeArch}`,
+                },
+              ]).map(s => (
+                <button
+                  key={s.step}
+                  type="button"
+                  onClick={() => focusStep(s.step)}
+                  className={cn(
+                    'flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors',
+                    !collapsedSteps[s.step]
+                      ? 'border-brand-border/60 bg-brand-soft/20'
+                      : 'border-transparent bg-surface-muted/30 hover:bg-surface-hover',
                   )}
-                  <Button size="xs" variant="primary" loading={busy === 'save-behavior'} onClick={() => void saveBehavior()}>
-                    <Save className="h-3 w-3" />
-                    {t('builder.profile.save')}
-                  </Button>
-                </div>
-              </div>
-              {behaviorMode === 'json' ? (
-                <Textarea
-                  rows={14}
-                  className="font-mono text-xs"
-                  value={behaviorText}
-                  onChange={e => setBehaviorText(e.target.value)}
-                />
-              ) : (
-                <BehaviorEditor
-                  value={behaviorDraft}
-                  onChange={setBehaviorDraft}
-                  catalog={catalog}
-                  schema={schemaBehavior.data}
-                />
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Step 2: Packaging + Transport */}
-          <Card>
-            <CardHeader className="flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-on-brand">2</span>
-                <CardTitle>{t('builder.v4.step2')}</CardTitle>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Select
-                  size="sm"
-                  className="w-56"
-                  ariaLabel={t('builder.v4.selectPackaging')}
-                  value={packagingEditId}
-                  onValueChange={id => {
-                    const rec = packagings.find(p => p.id === id);
-                    if (rec) openPackaging(rec);
-                    else openPackaging();
-                  }}
-                  options={[
-                    ...(packagingEditId ? [] : [{ value: '', label: t('builder.v4.newProfile') }]),
-                    ...packagings.map(p => ({ value: p.id, label: `${p.name} (r${p.revision})` })),
-                  ]}
-                  allowEmpty
-                />
-                <Button size="xs" variant="secondary" onClick={() => openPackaging()}>
-                  <Plus className="h-3 w-3" />
-                  {t('builder.profile.new')}
-                </Button>
-                <Button size="xs" variant="secondary" disabled={!packagingEditId} onClick={() => setRevDrawer({ open: true, kind: 'packaging', id: packagingEditId, name: packagingName })}>
-                  <History className="h-3 w-3" />
-                  {t('builder.v4.revisionHistory')}
-                </Button>
-                <Button size="xs" variant="secondary" onClick={() => setAiState({ open: true, kind: 'packaging' })}>
-                  <Sparkles className="h-3 w-3" />
-                  {t('builder.v4.aiDraft')}
-                </Button>
-                <Button size="iconSm" variant="ghost" disabled={!packagingEditId} title={t('common.delete')} aria-label={t('common.delete')} onClick={() => void removeProfile('packaging', packagingEditId, packagingName)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t('builder.profile.name')} required>
-                  <Input value={packagingName} onChange={e => setPackagingName(e.target.value)} />
-                </Field>
-                <Field label={t('builder.profile.desc')}>
-                  <Input value={packagingDesc} onChange={e => setPackagingDesc(e.target.value)} />
-                </Field>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Segmented<EditorMode>
-                  size="sm"
-                  ariaLabel={t('builder.profile.modeVisual')}
-                  value={packagingMode}
-                  onChange={mode => {
-                    if (mode === packagingMode) return;
-                    if (mode === 'json') {
-                      setPackagingText(prettyJson(packagingDraft));
-                      setPackagingMode('json');
-                    } else {
-                      const parsed = safeParse<PackagingProfileConfig>(packagingText);
-                      if (!parsed) { setError(t('builder.v4.jsonInvalid')); return; }
-                      setPackagingDraft(parsed);
-                      setPackagingMode('visual');
-                    }
-                  }}
-                  options={[
-                    { value: 'visual', label: t('builder.profile.modeVisual') },
-                    { value: 'json', label: t('builder.profile.modeJson') },
-                  ]}
-                />
-                <div className="flex items-center gap-2">
-                  {packagingMode === 'json' && (
-                    <Badge size="sm" tone={safeParse(packagingText) ? 'success' : 'danger'}>
-                      {safeParse(packagingText) ? t('builder.profile.jsonValid') : t('builder.profile.jsonError')}
-                    </Badge>
-                  )}
-                  <Button size="xs" variant="primary" loading={busy === 'save-packaging'} onClick={() => void savePackaging()}>
-                    <Save className="h-3 w-3" />
-                    {t('builder.profile.save')}
-                  </Button>
-                </div>
-              </div>
-              {packagingMode === 'json' ? (
-                <Textarea rows={12} className="font-mono text-xs" value={packagingText} onChange={e => setPackagingText(e.target.value)} />
-              ) : (
-                <PackagingEditor
-                  value={packagingDraft}
-                  onChange={setPackagingDraft}
-                  catalog={catalog}
-                  attachments={attachments}
-                  schema={schemaPackaging.data}
-                />
-              )}
-
-              <DisclosurePanel
-                title={t('builder.v4.transportTitle')}
-                summary={`${selectedTransportId} · r${recipeRefs.transport.revision || 1} · ${recipeRefs.transport.pin}`}
-                icon={<Sparkles className="h-3.5 w-3.5" />}
-              >
-                <div className="space-y-3">
-                  <Field label={t('builder.v4.selectTransport')}>
-                    <Select
-                      size="sm"
-                      value={selectedTransportId}
-                      onValueChange={id => {
-                        const opt = allTransports.find(x => x.id === id);
-                        const rec = transports.find(x => x.id === id && !x.builtin);
-                        setRecipeRefs(prev => ({ ...prev, transport: { id, revision: opt?.revision ?? 1, pin: 'pinned' } }));
-                        if (opt?.builtin) {
-                          setTransportEditId('');
-                          setTransportRevision(undefined);
-                          setTransportCustomize(false);
-                          const keyOf = (codec: string) => codec === 'json_b64' ? 'builtin-https-json@v1' : codec === 'form_b64' ? 'builtin-https-form@v1' : 'builtin-https-raw@v1';
-                          const preset = builtinTransports.find(bt => keyOf(bt.codec) === id);
-                          if (preset) setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...preset, builtin: true } as TransportProfileConfig);
-                          else {
-                            const builtinRec = transports.find(x => x.id === id);
-                            if (builtinRec) setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...builtinRec.config, builtin: true });
-                          }
-                        } else if (rec) {
-                          openTransport(rec);
-                        }
-                      }}
-                      options={allTransports.map(tp => ({
-                        value: tp.id,
-                        label: tp.builtin ? `${tp.name}` : `${tp.name} (r${tp.revision})`,
-                      }))}
-                    />
-                  </Field>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button size="xs" variant="secondary" onClick={() => openTransport(undefined, builtinTransports.find(bt => bt.codec === 'raw'))}>
-                      <Plus className="h-3 w-3" />
-                      {t('builder.v4.newTransport')}
-                    </Button>
-                    <Button size="xs" variant="secondary" disabled={!transportEditId} onClick={() => setRevDrawer({ open: true, kind: 'transport', id: transportEditId, name: transportName })}>
-                      <History className="h-3 w-3" />
-                      {t('builder.v4.revisionHistory')}
-                    </Button>
-                    <Button size="xs" variant="secondary" onClick={() => setAiState({ open: true, kind: 'transport' })}>
-                      <Sparkles className="h-3 w-3" />
-                      {t('builder.v4.aiDraft')}
-                    </Button>
-                    <Badge size="sm" tone="neutral">Draft 2020-12 schema</Badge>
-                  </div>
-                  {transportCustomize && (
-                    <div className="space-y-3 rounded-xl border border-border bg-surface p-3">
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <Field label={t('builder.v4.transportName')} required>
-                          <Input value={transportName} onChange={e => setTransportName(e.target.value)} />
-                        </Field>
-                        <Field label={t('builder.profile.desc')}>
-                          <Input value={transportDesc} onChange={e => setTransportDesc(e.target.value)} />
-                        </Field>
-                      </div>
-                      <TransportEditor value={transportDraft} onChange={setTransportDraft} schema={schemaTransport.data} />
-                      <div className="flex justify-end">
-                        <Button size="xs" variant="primary" loading={busy === 'save-transport'} onClick={() => void saveTransport()}>
-                          <Save className="h-3 w-3" />
-                          {t('builder.v4.saveTransport')}
-                        </Button>
-                      </div>
+                >
+                  <span className={cn(
+                    'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+                    s.ready ? 'bg-success text-white' : 'bg-brand text-on-brand',
+                  )}>
+                    {s.step}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <span className="truncate">{s.title}</span>
+                      {s.dirty && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />}
                     </div>
-                  )}
-                </div>
-              </DisclosurePanel>
-            </CardContent>
-          </Card>
-
-          {/* Step 3: Recipe + build plan */}
-          <Card>
-            <CardHeader className="flex-wrap gap-2">
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-on-brand">3</span>
-                <CardTitle>{t('builder.v4.step3')}</CardTitle>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Select
-                  size="sm"
-                  className="w-56"
-                  ariaLabel={t('builder.v4.recipeSelect')}
-                  value={recipeId}
-                  onValueChange={id => {
-                    const rec = recipes.find(r => r.id === id);
-                    if (rec) loadRecipe(rec);
-                  }}
-                  options={[
-                    ...(recipeId ? [] : [{ value: '', label: t('builder.v4.newRecipe') }]),
-                    ...recipes.map(r => ({ value: r.id, label: `${r.name} (r${r.revision})` })),
-                  ]}
-                  allowEmpty
-                />
-                <Button size="xs" variant="secondary" onClick={newRecipe}>
-                  <Plus className="h-3 w-3" />
-                  {t('builder.v4.newRecipe')}
-                </Button>
-                <Button size="xs" variant="secondary" disabled={!recipeId} onClick={() => setRevDrawer({ open: true, kind: 'recipe', id: recipeId, name: recipeName })}>
-                  <History className="h-3 w-3" />
-                  {t('builder.v4.revisionHistory')}
-                </Button>
-                <Button size="xs" variant="secondary" onClick={() => setAiState({ open: true, kind: 'recipe' })}>
-                  <Sparkles className="h-3 w-3" />
-                  {t('builder.v4.aiDraft')}
-                </Button>
-                <Button size="iconSm" variant="ghost" disabled={!recipeId} title={t('common.delete')} aria-label={t('common.delete')} onClick={() => void deleteCurrentRecipe()}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Field label={t('builder.recipe.name')} required>
-                  <Input value={recipeName} onChange={e => setRecipeName(e.target.value)} />
-                </Field>
-                <Field label={t('builder.recipe.desc')}>
-                  <Input value={recipeDesc} onChange={e => setRecipeDesc(e.target.value)} />
-                </Field>
-                <Field label={t('builder.recipe.outputName')}>
-                  <Input value={recipeOutput} onChange={e => setRecipeOutput(e.target.value)} />
-                </Field>
-                <Field label={t('builder.recipe.arch')}>
-                  <Segmented<'x64' | 'x86'>
-                    size="sm"
-                    ariaLabel={t('builder.recipe.arch')}
-                    value={recipeArch}
-                    onChange={setRecipeArch}
-                    options={[{ value: 'x64', label: 'x64' }, { value: 'x86', label: 'x86' }]}
-                  />
-                </Field>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Field label={t('builder.recipe.listener')}>
-                  <Select
-                    size="sm"
-                    value={listenerId}
-                    onValueChange={setListenerId}
-                    options={[
-                      { value: '', label: t('builder.recipe.listenerNone') },
-                      ...listeners.map(l => ({ value: l.id, label: `${l.name} · ${l.bind_addr}:${l.port}` })),
-                    ]}
-                    allowEmpty
-                  />
-                </Field>
-                <Field label={t('builder.recipe.callbackHost')}>
-                  <Input value={callbackHost} onChange={e => setCallbackHost(e.target.value)} placeholder={t('builder.recipe.callbackHostPh')} />
-                </Field>
-                <Field label={t('builder.recipe.callbackPort')}>
-                  <Input type="number" min={0} max={65535} value={String(callbackPort || '')} onChange={e => setCallbackPort(Number(e.target.value) || 0)} />
-                </Field>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold text-ink">{t('builder.v4.refs')}</h4>
-                  <Button size="xs" variant="primary" loading={busy === 'save-recipe'} onClick={() => void saveRecipe()}>
-                    <Save className="h-3 w-3" />
-                    {recipeId ? t('builder.recipe.update') : t('builder.recipe.create')}
-                  </Button>
-                </div>
-                {behaviorRefRow}
-                {packagingRefRow}
-                <div className="rounded-lg border border-border bg-surface-muted/25 p-2.5 text-xs text-ink-secondary">
-                  {t('builder.v4.transportRef')} · {selectedTransportId} · r{recipeRefs.transport.revision || 1} · {recipeRefs.transport.pin}
-                </div>
-              </div>
-
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-3 rounded-xl border border-border bg-surface-muted/25 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold text-ink">{t('builder.v4.buildPlan')}</h4>
-                    <div className="flex items-center gap-1.5">
-                      {checkResult?.ok && (
-                        <Badge size="sm" tone={checkResult.cache_tier === 'L1' ? 'success' : checkResult.cache_tier === 'L0' ? 'info' : 'neutral'}>
-                          {checkResult.cache_tier === 'L1' || checkResult.cache_tier === 'L0'
-                            ? `${t('builder.v4.estimatedTier')} ${checkResult.cache_tier}`
-                            : (checkResult.cache_warm ? t('builder.v4.cacheWarm') : t('builder.v4.cacheCold'))}
-                        </Badge>
-                      )}
-                      <Button size="xs" variant="secondary" loading={busy === 'check'} onClick={() => void precheck()}>
-                        <CheckCircle2 className="h-3 w-3" />
-                        {t('builder.build.check')}
-                      </Button>
-                    </div>
+                    <div className="truncate text-[11px] text-ink-muted">{s.sub}</div>
                   </div>
-                  <div className="space-y-1 font-mono text-[11px] text-ink-secondary">
-                    {(packagingDraft.delivery.nodes ?? []).map(n => (
-                      <div key={n.id} className={n.id === (packagingDraft.delivery.entry || packagingDraft.delivery.nodes[0]?.id) ? 'text-brand-ink' : ''}>
-                        {n.directory ? `${n.directory}/` : ''}{n.filename || n.id}
-                      </div>
-                    ))}
-                    {packagingDraft.delivery.container?.type === 'zip' && (
-                      <div className="text-ink-muted">+ {packagingDraft.delivery.container.filename || 'package.zip'} ({packagingDraft.delivery.container.encryption || 'none'})</div>
-                    )}
-                  </div>
-                  {checkResult?.ok && (
-                    <div className="space-y-1 text-[11px] text-ink-muted">
-                      <div>
-                        {checkResult.callback_host}:{checkResult.callback_port} · {checkResult.arch} · key {checkResult.key_id}
-                      </div>
-                      {(checkResult.p50_total_ms ?? 0) > 0 && (
-                        <div>
-                          {t('builder.v4.p50Total', { ms: checkResult.p50_total_ms ?? 0 })}
-                          {checkResult.p50_stage_ms && Object.keys(checkResult.p50_stage_ms).length > 0 && (
-                            <span className="ml-2 font-mono">
-                              {Object.entries(checkResult.p50_stage_ms).map(([k, v]) => `${k}=${v}ms`).join(' · ')}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {checkResult && !checkResult.ok && (
-                    <Alert tone="warning" title={checkResult.error ?? ''} />
-                  )}
-                </div>
-
-                <div className="space-y-3 rounded-xl border border-border bg-surface-muted/25 p-3">
-                  <h4 className="text-xs font-semibold text-ink">{t('builder.build.title')}</h4>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label={t('builder.build.targetLabel')}>
-                      <Input value={targetLabel} onChange={e => setTargetLabel(e.target.value)} />
-                    </Field>
-                    <Field label={t('builder.build.expiresInSec')}>
-                      <Input type="number" min={0} value={String(expiresInSec)} onChange={e => setExpiresInSec(Number(e.target.value) || 0)} />
-                    </Field>
-                  </div>
-                  <Button size="sm" variant="primary" loading={busy === 'build'} disabled={!recipeId} onClick={() => void runBuild()}>
-                    {busy === 'build' ? t('builder.v4.building') : t('builder.build.action')}
-                  </Button>
-                  {buildResult && (
-                    <div className="space-y-1.5 rounded-lg border border-success/40 bg-success-soft/30 p-2.5 text-[11px]">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge size="sm" tone="success" dot>{t('builder.v4.buildResult')}</Badge>
-                        <Badge size="sm" tone="neutral">{buildResult.hitTier || 'none'}</Badge>
-                        <span className="font-mono text-ink-muted">{buildResult.durationMs} ms</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 font-medium text-ink">
-                        <span className="truncate">{buildResult.filename}</span>
-                        <Badge size="sm" tone="info">{t('builder.v4.hitTier')} {buildResult.hitTier || 'none'}</Badge>
-                      </div>
-                      <div className="flex items-center gap-1 font-mono text-ink-secondary">
-                        <span className="truncate">{buildResult.payloadId}</span>
-                        <CopyButton text={buildResult.payloadId} className="h-4 w-4" />
-                      </div>
-                      {buildResult.password && (
-                        <div className="text-ink-secondary">{t('builder.build.password')}: <code>{buildResult.password}</code></div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          {keyringQuery.data && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
-              {t('builder.keyring.desc')} <code className="font-mono">{keyringQuery.data.active_key_id}</code>
+                </button>
+              ))}
             </div>
-          )}
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => setCollapsedSteps({ 1: !allCollapsed, 2: !allCollapsed, 3: !allCollapsed })}
+            >
+              {allCollapsed ? <ChevronsUpDown className="h-3.5 w-3.5" /> : <ChevronsDownUp className="h-3.5 w-3.5" />}
+              {allCollapsed ? t('builder.section.expandAll') : t('builder.section.collapseAll')}
+            </Button>
+          </div>
+
+          {/* 2-column Studio Workspace: 3 Collapsible Step Cards (Left) + Sticky Build Deck (Right) */}
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_356px]">
+            <div className="space-y-4">
+              <BuilderStepBehaviorCard
+                behaviors={behaviors}
+                catalog={catalog}
+                schema={schemaBehavior.data}
+                mode={behaviorMode}
+                editId={behaviorEditId}
+                revision={behaviorRevision}
+                name={behaviorName}
+                desc={behaviorDesc}
+                draft={behaviorDraft}
+                text={behaviorText}
+                dirty={behaviorDirty}
+                collapsed={collapsedSteps[1]}
+                busy={busy}
+                onToggleCollapse={() => toggleStep(1)}
+                onSelectProfile={rec => openBehavior(rec)}
+                onOpenHistory={() => setRevDrawer({ open: true, kind: 'behavior', id: behaviorEditId, name: behaviorName })}
+                onOpenAi={() => setAiState({ open: true, kind: 'behavior' })}
+                onDelete={() => void removeProfile('behavior', behaviorEditId, behaviorName)}
+                onNameChange={setBehaviorName}
+                onDescChange={setBehaviorDesc}
+                onModeChange={mode => {
+                  if (mode === behaviorMode) return;
+                  if (mode === 'json') {
+                    setBehaviorText(prettyJson(behaviorDraft));
+                    setBehaviorMode('json');
+                  } else {
+                    const parsed = safeParse<BehaviorProfileConfig>(behaviorText);
+                    if (!parsed) { setError(t('builder.v4.jsonInvalid')); return; }
+                    setBehaviorDraft(parsed);
+                    setBehaviorMode('visual');
+                  }
+                }}
+                onDraftChange={setBehaviorDraft}
+                onTextChange={setBehaviorText}
+                onInvalidJsonChange={setBehaviorInlineInvalid}
+                onSave={() => void saveBehavior()}
+              />
+
+              <BuilderStepPackagingCard
+                packagings={packagings}
+                allTransports={allTransports}
+                attachments={attachments}
+                catalog={catalog}
+                schemaPackaging={schemaPackaging.data}
+                schemaTransport={schemaTransport.data}
+                mode={packagingMode}
+                editId={packagingEditId}
+                revision={packagingRevision}
+                name={packagingName}
+                desc={packagingDesc}
+                draft={packagingDraft}
+                text={packagingText}
+                dirty={packagingDirty}
+                collapsed={collapsedSteps[2]}
+                selectedTransportId={selectedTransportId}
+                transportRef={recipeRefs.transport}
+                transportEditId={transportEditId}
+                transportName={transportName}
+                transportDesc={transportDesc}
+                transportDraft={transportDraft}
+                transportCustomize={transportCustomize}
+                busy={busy}
+                onToggleCollapse={() => toggleStep(2)}
+                onSelectPackaging={rec => openPackaging(rec)}
+                onOpenPackagingHistory={() => setRevDrawer({ open: true, kind: 'packaging', id: packagingEditId, name: packagingName })}
+                onOpenPackagingAi={() => setAiState({ open: true, kind: 'packaging' })}
+                onDeletePackaging={() => void removeProfile('packaging', packagingEditId, packagingName)}
+                onNameChange={setPackagingName}
+                onDescChange={setPackagingDesc}
+                onModeChange={mode => {
+                  if (mode === packagingMode) return;
+                  if (mode === 'json') {
+                    setPackagingText(prettyJson(packagingDraft));
+                    setPackagingMode('json');
+                  } else {
+                    const parsed = safeParse<PackagingProfileConfig>(packagingText);
+                    if (!parsed) { setError(t('builder.v4.jsonInvalid')); return; }
+                    setPackagingDraft(parsed);
+                    setPackagingMode('visual');
+                  }
+                }}
+                onDraftChange={setPackagingDraft}
+                onTextChange={setPackagingText}
+                onSavePackaging={() => void savePackaging()}
+                onSelectTransport={handleSelectTransport}
+                onNewTransport={() => openTransport(undefined, builtinTransports.find(bt => bt.codec === 'raw'))}
+                onOpenTransportHistory={() => setRevDrawer({ open: true, kind: 'transport', id: transportEditId, name: transportName })}
+                onOpenTransportAi={() => setAiState({ open: true, kind: 'transport' })}
+                onTransportNameChange={setTransportName}
+                onTransportDescChange={setTransportDesc}
+                onTransportDraftChange={setTransportDraft}
+                onTransportInvalidJsonChange={setTransportInlineInvalid}
+                onSaveTransport={() => void saveTransport()}
+              />
+
+              <BuilderStepRecipeCard
+                recipes={recipes}
+                behaviors={behaviors}
+                packagings={packagings}
+                listeners={listeners}
+                recipeId={recipeId}
+                recipeRevision={recipeRevision}
+                recipeName={recipeName}
+                recipeDesc={recipeDesc}
+                recipeArch={recipeArch}
+                recipeOutput={recipeOutput}
+                recipeRefs={recipeRefs}
+                selectedTransportId={selectedTransportId}
+                listenerId={listenerId}
+                callbackHost={callbackHost}
+                callbackPort={callbackPort}
+                dirty={recipeDirty}
+                collapsed={collapsedSteps[3]}
+                busy={busy}
+                onToggleCollapse={() => toggleStep(3)}
+                onSelectRecipe={rec => loadRecipe(rec, false)}
+                onNewRecipe={newRecipe}
+                onOpenHistory={() => setRevDrawer({ open: true, kind: 'recipe', id: recipeId, name: recipeName })}
+                onOpenAi={() => setAiState({ open: true, kind: 'recipe' })}
+                onDeleteRecipe={() => void deleteCurrentRecipe()}
+                onNameChange={setRecipeName}
+                onDescChange={setRecipeDesc}
+                onOutputChange={setRecipeOutput}
+                onArchChange={setRecipeArch}
+                onListenerChange={setListenerId}
+                onCallbackHostChange={setCallbackHost}
+                onCallbackPortChange={setCallbackPort}
+                onRefsChange={setRecipeRefs}
+                onSaveRecipe={() => void saveRecipe()}
+              />
+            </div>
+
+            <BuilderLiveDeck
+              readiness={readinessItems}
+              packagingDraft={packagingDraft}
+              recipeId={recipeId}
+              targetLabel={targetLabel}
+              expiresInSec={expiresInSec}
+              checkResult={checkResult}
+              buildResult={buildResult}
+              keyring={keyringQuery.data}
+              busy={busy}
+              onTargetLabelChange={setTargetLabel}
+              onExpiresInSecChange={setExpiresInSec}
+              onPrecheck={() => void precheck()}
+              onRunBuild={() => void runBuild()}
+              onOpenKeyring={() => setKeyringOpen(true)}
+            />
+          </div>
         </div>
       )}
 
@@ -1242,6 +1038,12 @@ export function BuilderPage() {
                 : undefined
         }
         onAdopt={draft => adoptAiDraft(aiState.kind, draft)}
+      />
+      <BuilderKeyringModal
+        open={keyringOpen}
+        onOpenChange={setKeyringOpen}
+        keyring={keyringQuery.data}
+        onChanged={refresh}
       />
     </PageContainer>
   );

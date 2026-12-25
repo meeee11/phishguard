@@ -1,10 +1,12 @@
-import { Plus, Trash2 } from 'lucide-react';
+import { FileText, Plus, Trash2 } from 'lucide-react';
 import {
-  Badge, Button, Checkbox, Field, Input, Select, Textarea,
+  Badge, Button, Checkbox, DisclosurePanel, Field, Input, Select, Textarea,
 } from '@/design-system';
 import type { CatalogResponse, DeliveryProfileConfig, PackagingProfileConfig } from '@/api/builder';
 import { useT } from '@/i18n';
 import { DEFAULT_PACKAGING_FALLBACK, sampleDeliveryPath } from './builderShared';
+
+type VersionInfo = NonNullable<PackagingProfileConfig['metadata']['version_info']>;
 
 interface PackagingEditorProps {
   value: PackagingProfileConfig;
@@ -20,6 +22,15 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
   const delivery: DeliveryProfileConfig = { ...DEFAULT_PACKAGING_FALLBACK.delivery, ...(cfg.delivery ?? {}) };
   const setMeta = (patch: Partial<PackagingProfileConfig['metadata']>) =>
     onChange({ ...cfg, metadata: { ...(cfg.metadata ?? {}), ...patch } });
+  const versionInfo: VersionInfo = cfg.metadata?.version_info ?? {};
+  const setVersionInfoField = (field: keyof VersionInfo, val: string) => {
+    const next: VersionInfo = { ...versionInfo, [field]: val };
+    const cleaned = Object.fromEntries(
+      Object.entries(next).filter(([, v]) => typeof v === 'string' && v.trim() !== ''),
+    ) as VersionInfo;
+    setMeta({ version_info: Object.keys(cleaned).length > 0 ? cleaned : undefined });
+  };
+  const versionInfoCount = Object.values(versionInfo).filter(v => typeof v === 'string' && v.trim() !== '').length;
   const setDelivery = (patch: Partial<DeliveryProfileConfig>) =>
     onChange({ ...cfg, delivery: { ...delivery, ...patch } });
   const nodes = delivery.nodes ?? [];
@@ -86,6 +97,32 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
             {t('builder.agent.stripManifest')}
           </label>
         </div>
+        <DisclosurePanel
+          title={t('builder.v4.versionInfo')}
+          summary={versionInfoCount > 0 ? t('builder.v4.versionInfoConfigured', { count: versionInfoCount }) : t('builder.v4.versionInfoSummary')}
+          icon={<FileText className="h-3.5 w-3.5" />}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('builder.v4.viFileDescription')}>
+              <Input value={versionInfo.file_description ?? ''} onChange={e => setVersionInfoField('file_description', e.target.value)} />
+            </Field>
+            <Field label={t('builder.v4.viProductName')}>
+              <Input value={versionInfo.product_name ?? ''} onChange={e => setVersionInfoField('product_name', e.target.value)} />
+            </Field>
+            <Field label={t('builder.v4.viCompanyName')}>
+              <Input value={versionInfo.company_name ?? ''} onChange={e => setVersionInfoField('company_name', e.target.value)} />
+            </Field>
+            <Field label={t('builder.v4.viOriginalFilename')}>
+              <Input value={versionInfo.original_filename ?? ''} onChange={e => setVersionInfoField('original_filename', e.target.value)} />
+            </Field>
+            <Field label={t('builder.v4.viFileVersion')}>
+              <Input value={versionInfo.file_version ?? ''} placeholder="1.0.0.0" onChange={e => setVersionInfoField('file_version', e.target.value)} />
+            </Field>
+            <Field label={t('builder.v4.viProductVersion')}>
+              <Input value={versionInfo.product_version ?? ''} placeholder="1.0.0.0" onChange={e => setVersionInfoField('product_version', e.target.value)} />
+            </Field>
+          </div>
+        </DisclosurePanel>
       </section>
 
       <section className="space-y-2.5">

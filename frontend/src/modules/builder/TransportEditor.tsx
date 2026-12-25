@@ -1,4 +1,4 @@
-import { Badge, Field, Input, Select } from '@/design-system';
+import { Checkbox, Field, Input, Select } from '@/design-system';
 import type { TransportProfileConfig } from '@/api/builder';
 import { useT } from '@/i18n';
 import { JsonTextarea } from './JsonTextarea';
@@ -7,6 +7,7 @@ import { DEFAULT_TRANSPORT_FALLBACK } from './builderShared';
 interface TransportEditorProps {
   value: TransportProfileConfig;
   onChange: (next: TransportProfileConfig) => void;
+  onInvalidJsonChange?: (hasInvalid: boolean) => void;
   schema?: unknown;
 }
 
@@ -17,7 +18,7 @@ function schemaCodecs(schema: unknown): string[] {
   return ['raw', 'json_b64', 'form_b64'];
 }
 
-export function TransportEditor({ value, onChange, schema }: TransportEditorProps) {
+export function TransportEditor({ value, onChange, onInvalidJsonChange, schema }: TransportEditorProps) {
   const { t } = useT();
   const cfg: TransportProfileConfig = { ...DEFAULT_TRANSPORT_FALLBACK, ...value };
   const set = (patch: Partial<TransportProfileConfig>) => onChange({ ...cfg, ...patch });
@@ -51,7 +52,12 @@ export function TransportEditor({ value, onChange, schema }: TransportEditorProp
         </Field>
       </div>
       <Field label={t('builder.agent.wireHeaders')}>
-        <JsonTextarea rows={2} value={cfg.headers ?? {}} onChange={headers => set({ headers: headers as Record<string, string> })} />
+        <JsonTextarea
+          rows={2}
+          value={cfg.headers ?? {}}
+          onValidityChange={valid => onInvalidJsonChange?.(!valid)}
+          onChange={headers => set({ headers: headers as Record<string, string> })}
+        />
       </Field>
       <div className="grid gap-3 rounded-xl border border-border bg-surface-muted/25 p-3 sm:grid-cols-4">
         <Field label={t('builder.v4.maxRetries')}>
@@ -79,9 +85,13 @@ export function TransportEditor({ value, onChange, schema }: TransportEditorProp
             onChange={e => setResp({ max_backoff_ms: Number(e.target.value) || 0 })}
           />
         </Field>
-        <div className="flex items-end pb-2">
-          <Badge size="sm" tone="neutral">retry policy</Badge>
-        </div>
+        <label className="flex items-end gap-2 pb-2 text-xs text-ink">
+          <Checkbox
+            checked={Boolean(resp.jitter)}
+            onCheckedChange={checked => setResp({ jitter: checked })}
+          />
+          {t('builder.v4.jitter')}
+        </label>
       </div>
     </div>
   );

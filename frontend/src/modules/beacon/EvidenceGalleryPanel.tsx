@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, FileArchive, Image as ImageIcon, Pin, ZoomIn } from 'lucide-react';
 import {
-  Badge, Button, CopyButton, EmptyState, Modal,
+  Badge, Button, CopyButton, EmptyState, Modal, Segmented,
 } from '@/design-system';
 import { evidenceUrl, type Evidence } from '@/api/beacon';
 import { useT } from '@/i18n';
 import { formatBytes, formatDateTime } from '@/lib/format';
+
+type EvidenceFilter = 'all' | 'shots' | 'files' | 'pinned';
 
 interface EvidenceGalleryPanelProps {
   evidence: Evidence[];
@@ -14,16 +16,23 @@ interface EvidenceGalleryPanelProps {
 
 export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryPanelProps) {
   const { t } = useT();
+  const [filter, setFilter] = useState<EvidenceFilter>('all');
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
-  const screenshots = useMemo(
-    () => evidence.filter(ev => ev.content_type?.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(ev.name)),
-    [evidence],
-  );
-  const otherFiles = useMemo(
-    () => evidence.filter(ev => !(ev.content_type?.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(ev.name))),
-    [evidence],
-  );
+  const isImage = (ev: Evidence) => Boolean(ev.content_type?.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(ev.name));
+  const pinnedCount = useMemo(() => evidence.filter(ev => ev.pinned).length, [evidence]);
+  const allShotsCount = useMemo(() => evidence.filter(isImage).length, [evidence]);
+  const allFilesCount = evidence.length - allShotsCount;
+
+  const filtered = useMemo(() => {
+    if (filter === 'pinned') return evidence.filter(ev => ev.pinned);
+    if (filter === 'shots') return evidence.filter(isImage);
+    if (filter === 'files') return evidence.filter(ev => !isImage(ev));
+    return evidence;
+  }, [evidence, filter]);
+
+  const screenshots = useMemo(() => filtered.filter(isImage), [filtered]);
+  const otherFiles = useMemo(() => filtered.filter(ev => !isImage(ev)), [filtered]);
 
   const activeShot = lightboxIdx !== null ? screenshots[lightboxIdx] ?? null : null;
 
@@ -42,7 +51,23 @@ export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryP
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented<EvidenceFilter>
+          size="sm"
+          value={filter}
+          onChange={v => { setFilter(v); setLightboxIdx(null); }}
+          options={[
+            { value: 'all', label: t('beacon.evidence.filterAll'), count: evidence.length },
+            { value: 'shots', label: t('beacon.evidence.filterShots'), count: allShotsCount },
+            { value: 'files', label: t('beacon.evidence.filterFiles'), count: allFilesCount },
+            { value: 'pinned', label: t('beacon.evidence.filterPinned'), count: pinnedCount },
+          ]}
+        />
+      </div>
+      {filtered.length === 0 && (
+        <EmptyState icon={<ImageIcon className="h-5 w-5" />} title={t('common.noResults')} />
+      )}
       {screenshots.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">

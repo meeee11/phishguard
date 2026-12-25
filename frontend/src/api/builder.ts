@@ -53,6 +53,7 @@ export interface ConditionNode {
   op: string;
   lhs?: ConditionValueRef;
   rhs?: unknown;
+  case_insensitive?: boolean;
   nodes?: ConditionNode[];
 }
 export interface BehaviorProfileConfig {
@@ -401,3 +402,7 @@ export const aiDraft = (body: AIDraftRequest) =>
   apiRequest<AIDraftResponse>('builderAiDraft', { body, timeoutMs: 180_000 });
 
 export const listKeyring = apiCall<KeyringResponse>('builderKeyringList');
+export const rotateKeyring = () =>
+  apiRequest<{ active_key_id: string }>('builderKeyringRotate', { body: {} });
+export const deleteKeyringKey = (keyID: string) =>
+  apiRequest<void>('builderKeyringDelete', { params: { keyID }, responseType: 'void' });

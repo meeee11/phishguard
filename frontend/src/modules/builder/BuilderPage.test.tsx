@@ -297,8 +297,6 @@ describe('BuilderPage v4', () => {
     expect(await screen.findByText(/字段差异/)).toBeInTheDocument();
     expect(await screen.findByText('/modules/0/fields/1')).toBeInTheDocument();
   });
-});
-
 
   it('honors listener deep link and deduplicates builtin transport options', async () => {
     const user = userEvent.setup();
@@ -328,7 +326,9 @@ describe('BuilderPage v4', () => {
       return { data: [], total: 0, page: 1, page_size: 100 };
     });
     renderBuilder('/builder?listener=lis-deep');
-    expect(await screen.findByText(/Deep C2/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Deep C2/);
+    });
     await user.click(await screen.findByText('传输配置（默认内置 HTTPS raw）'));
     const combo = await screen.findByRole('combobox', { name: '选择传输配置' });
     await user.click(combo);
@@ -338,5 +338,97 @@ describe('BuilderPage v4', () => {
     // Selecting a builtin preset must never expose the custom editor/save action.
     await user.click(options.find(o => /内置默认 HTTPS · raw/.test(o.textContent ?? ''))!);
     expect(screen.queryByRole('button', { name: '保存传输配置' })).not.toBeInTheDocument();
-  
+  });
+
+  it('applies listener deep link only once and does not overwrite listener when switching recipes', async () => {
+    const user = userEvent.setup();
+    mocks.listListeners.mockResolvedValue({
+      data: [
+        { id: 'lis-deep', name: 'Deep C2', bind_addr: '0.0.0.0', callback_host: 'c2.deep.test', port: 9443, codec_mode: 'auto', status: 'running', created_at: 1, updated_at: 1 },
+        { id: 'lis-two', name: 'Second C2', bind_addr: '0.0.0.0', callback_host: 'c2.two.test', port: 8443, codec_mode: 'auto', status: 'running', created_at: 2, updated_at: 2 },
+      ],
+      total: 2, page: 1, page_size: 100,
+    });
+    mocks.listRecipes.mockResolvedValue({
+      data: [
+        {
+          id: 'rec-1', name: 'Recipe One', description: '', revision: 1, arch: 'x64',
+          refs: { behavior: { id: 'beh-1', revision: 1, pin: 'pinned' }, packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' }, transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' } },
+          endpoint: { listener_id: '', callback_host: '', callback_port: 0 }, output_name: 'one.exe', created_at: 1, updated_at: 1,
+        },
+        {
+          id: 'rec-2', name: 'Recipe Two', description: '', revision: 1, arch: 'x64',
+          refs: { behavior: { id: 'beh-1', revision: 1, pin: 'pinned' }, packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' }, transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' } },
+          endpoint: { listener_id: 'lis-two', callback_host: '', callback_port: 0 }, output_name: 'two.exe', created_at: 2, updated_at: 2,
+        },
+      ],
+      total: 2, page: 1, page_size: 100,
+    });
+    renderBuilder('/builder?listener=lis-deep');
+    expect(await screen.findByDisplayValue('Recipe One')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Deep C2/);
+    });
+
+    // Switching to Recipe Two must display its own listener (lis-two), not lis-deep.
+    const recipeCombo = screen.getByRole('combobox', { name: '选择已有配方' });
+    await user.click(recipeCombo);
+    await user.click(await screen.findByRole('option', { name: /Recipe Two/ }));
+    expect(await screen.findByDisplayValue('Recipe Two')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Second C2/);
+    });
+  });
+
+  it('produces typed ConditionNode values, saves PE version_info, and blocks invalid inline JSON', async () => {
+    const user = userEvent.setup();
+    renderBuilder('/builder');
+    expect(await screen.findByText('行为与架构')).toBeInTheDocument();
+    expect((await screen.findAllByText(/系统身份/)).length).toBeGreaterThan(0);
+
+    // 1) Add default condition on first action -> must emit boolean true (not string "true").
+    const addCondBtns = screen.getAllByRole('button', { name: '添加条件' });
+    await user.click(addCondBtns[0]!);
+    const nameInputs = screen.getAllByLabelText(/配置名称/);
+    await user.type(nameInputs[0]!, 'Typed Condition Agent');
+    const saveButtons = screen.getAllByRole('button', { name: '保存配置' });
+    await user.click(saveButtons[0]!);
+    await waitFor(() => expect(mocks.createProfile).toHaveBeenCalledTimes(1));
+    const savedCfg = mocks.createProfile.mock.calls[0]![1].config as {
+      actions: Array<{ when?: { op: string; lhs?: { field?: string }; rhs?: unknown } }>;
+    };
+    expect(savedCfg.actions[0]!.when).toEqual({
+      op: 'eq',
+      lhs: { field: 'env.has_desktop' },
+      rhs: true,
+    });
+
+    // 2) Visual SchemaParamsForm renders module checkboxes & send scope controls,
+    // and toggling "原始 JSON" lets us verify malformed inline JSON blocks saving.
+    expect(screen.getByRole('checkbox', { name: /系统身份 \(identity\)/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: '仅结构化事件' })).toBeInTheDocument();
+    const rawJsonToggles = screen.getAllByRole('button', { name: '原始 JSON' });
+    await user.click(rawJsonToggles[0]!);
+    const actionParamBoxes = screen.getAllByLabelText(/动作参数/);
+    await user.clear(actionParamBoxes[0]!);
+    await user.type(actionParamBoxes[0]!, '{{bad json');
+    await user.click(saveButtons[0]!);
+    expect(await screen.findByText('存在语法错误的内联 JSON 参数，请先修正后再保存')).toBeInTheDocument();
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+
+    // 3) Expand PE version_info in PackagingEditor, fill product_name, and save packaging.
+    await user.click(await screen.findByText('PE 版本信息'));
+    await user.type(screen.getByLabelText('产品名称'), 'Acme Telemetry Suite');
+    await user.type(nameInputs[1]!, 'Branded Package');
+    await user.click(saveButtons[1]!);
+    await waitFor(() => expect(mocks.createProfile).toHaveBeenCalledTimes(2));
+    const pkgCall = mocks.createProfile.mock.calls[1]!;
+    expect(pkgCall[0]).toBe('packaging');
+    expect(pkgCall[1].config.metadata.version_info).toEqual({ product_name: 'Acme Telemetry Suite' });
+
+    // 4) Open Keyring management modal from the header/deck and inspect active key.
+    await user.click(screen.getAllByRole('button', { name: '密钥环管理' })[0]!);
+    expect(await screen.findByText('信封加密密钥环 (ECDH P-256)')).toBeInTheDocument();
+    expect(screen.getAllByText('key-active').length).toBeGreaterThan(0);
+  });
 });

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Clock, Eye, FileCode2, History } from 'lucide-react';
+import { Clock, Eye, FileCode2, History, Zap } from 'lucide-react';
 import {
   Alert, Badge, Button, CopyButton, DataSurface, DataTable, EmptyState,
   Pagination, Segmented, Select, Sheet,
@@ -10,6 +10,25 @@ import { listBuildRecords, type BuildRecipe, type BuildRecord } from '@/api/buil
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { parseJsonOrRaw, prettyJson } from './builderShared';
+
+function parseStageTimings(raw: string | undefined): Array<[string, number]> {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+    return Object.entries(parsed as Record<string, unknown>)
+      .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
+      .map(([k, v]) => [k, v as number]);
+  } catch {
+    return [];
+  }
+}
+
+function hitTierTone(tier?: string): 'success' | 'info' | 'neutral' {
+  if (tier === 'L1') return 'success';
+  if (tier === 'L0') return 'info';
+  return 'neutral';
+}
 
 interface BuilderHistoryTabProps {
   recipes: BuildRecipe[];
@@ -77,6 +96,12 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge size="sm" tone="neutral">{b.build_kind}</Badge>
           {b.arch && <Badge size="sm" tone="info">{b.arch}</Badge>}
+          {b.hit_tier && (
+            <Badge size="sm" tone={hitTierTone(b.hit_tier)}>
+              <Zap className="h-3 w-3" />
+              {b.hit_tier}
+            </Badge>
+          )}
         </div>
       ),
     },
@@ -227,10 +252,19 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
               </div>
               <div className="space-y-1">
                 <dt className="text-[11px] font-medium text-ink-muted">{t('builder.build.kind')}</dt>
-                <dd className="flex items-center gap-1.5">
+                <dd className="flex flex-wrap items-center gap-1.5">
                   <Badge size="sm" tone={selected.result === 'success' ? 'success' : 'danger'} dot>{selected.result}</Badge>
                   <Badge size="sm" tone="neutral">{selected.build_kind}</Badge>
                   <Badge size="sm" tone="info">{selected.arch}</Badge>
+                  {selected.hit_tier && (
+                    <Badge size="sm" tone={hitTierTone(selected.hit_tier)}>
+                      {selected.hit_tier === 'L1'
+                        ? t('builder.v4.hitTierL1')
+                        : selected.hit_tier === 'L0'
+                          ? t('builder.v4.hitTierL0')
+                          : t('builder.v4.hitTierNone')}
+                    </Badge>
+                  )}
                 </dd>
               </div>
               <div className="space-y-1 sm:col-span-2">
@@ -241,6 +275,36 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
                 </dd>
               </div>
             </dl>
+
+            {(() => {
+              const timings = parseStageTimings(selected.stage_timings_json);
+              if (timings.length === 0) return null;
+              const maxMs = Math.max(1, selected.duration_ms, ...timings.map(([, v]) => v));
+              return (
+                <div className="space-y-2 rounded-xl border border-border bg-surface-muted/25 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-semibold text-ink">{t('builder.v4.stageTimings')}</h4>
+                    <span className="font-mono text-[11px] text-ink-muted tnum">{selected.duration_ms} ms</span>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {timings.map(([stage, ms]) => (
+                      <div key={stage} className="space-y-1">
+                        <div className="flex items-center justify-between font-mono text-[11px]">
+                          <span className="text-ink-secondary">{stage}</span>
+                          <span className="text-ink tnum">{ms} ms</span>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                          <div
+                            className="h-full rounded-full bg-brand transition-all"
+                            style={{ width: `${Math.max(ms > 0 ? 4 : 0, Math.min(100, Math.round((ms / maxMs) * 100)))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
