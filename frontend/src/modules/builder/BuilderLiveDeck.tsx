@@ -10,7 +10,7 @@ import type {
 } from '@/api/builder';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
-import type { BuildResultSummary } from './BuilderStepRecipeCard';
+import type { BuildResultSummary } from './BuilderRecipePanel';
 import { sampleDeliveryPath } from './builderShared';
 
 interface ReadinessItem {

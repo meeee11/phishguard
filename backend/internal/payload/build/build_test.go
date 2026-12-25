@@ -195,3 +195,56 @@ func TestL0CompileFailureRecordedInBuildRecords(t *testing.T) {
 		t.Fatalf("expected L0 failure recorded in build_records: total=%d recs=%+v err=%v", total, recs, err)
 	}
 }
+
+func TestCustomSourceL0CacheKeyIsolationAndPeek(t *testing.T) {
+	svc := New(nil, nil, NewCompiler(), nil)
+	rbA := &ResolvedBuild{
+		Arch: model.ArchX64,
+		Behavior: model.BehaviorProfile{
+			SchemaVersion: 4,
+			SourceMode:    "custom",
+			CustomSource:  "int main() { return 0; }\n",
+		},
+	}
+	rbB := &ResolvedBuild{
+		Arch: model.ArchX64,
+		Behavior: model.BehaviorProfile{
+			SchemaVersion: 4,
+			SourceMode:    "custom",
+			CustomSource:  "int main() { return 1; }\n",
+		},
+	}
+	rbDecl := &ResolvedBuild{
+		Arch:     model.ArchX64,
+		Behavior: model.BehaviorProfile{SchemaVersion: 4, SourceMode: "declarative"},
+	}
+
+	keyA := svc.l0CacheKey(rbA)
+	keyB := svc.l0CacheKey(rbB)
+	keyDecl := svc.l0CacheKey(rbDecl)
+	if keyA == keyB || keyA == keyDecl || keyB == keyDecl {
+		t.Fatalf("expected distinct L0 cache keys, got A=%s B=%s decl=%s", keyA, keyB, keyDecl)
+	}
+	if got := svc.PeekCache(rbA); got != "none" {
+		t.Fatalf("expected cold cache, got %q", got)
+	}
+	svc.cacheMu.Lock()
+	svc.putLocked(keyA, []byte("stub-l0"))
+	svc.cacheMu.Unlock()
+	if got := svc.PeekCache(rbA); got != "L0" {
+		t.Fatalf("expected L0 hit for custom source, got %q", got)
+	}
+	l1Key, err := svc.l1CacheKey(keyA, rbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.cacheMu.Lock()
+	svc.putLocked(l1Key, []byte("stub-l1"))
+	svc.cacheMu.Unlock()
+	if got := svc.PeekCache(rbA); got != "L1" {
+		t.Fatalf("expected L1 hit for custom source, got %q", got)
+	}
+	if got := svc.PeekCache(rbB); got != "none" {
+		t.Fatalf("expected different custom source to miss cache, got %q", got)
+	}
+}

@@ -57,6 +57,7 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const lastEmittedDocRef = useRef<string>(value);
+  const syncingRef = useRef(false);
   const compsRef = useRef<{ theme: Compartment; lang: Compartment; ro: Compartment; placeholder: Compartment; wrap: Compartment } | null>(null);
   compsRef.current ??= { theme: new Compartment(), lang: new Compartment(), ro: new Compartment(), placeholder: new Compartment(), wrap: new Compartment() };
 
@@ -97,7 +98,7 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
           roComp.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
           wrapComp.of(wrapEnabled ? EditorView.lineWrapping : []),
           EditorView.updateListener.of(u => {
-            if (u.docChanged) {
+            if (u.docChanged && !syncingRef.current) {
               const next = u.state.doc.toString();
               lastEmittedDocRef.current = next;
               onChangeRef.current(next);
@@ -117,7 +118,12 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
     const current = view.state.doc.toString();
     lastEmittedDocRef.current = value;
     if (value !== current) {
-      view.dispatch({ changes: { from: 0, to: current.length, insert: value }, annotations: Transaction.addToHistory.of(false) });
+      syncingRef.current = true;
+      try {
+        view.dispatch({ changes: { from: 0, to: current.length, insert: value }, annotations: Transaction.addToHistory.of(false) });
+      } finally {
+        syncingRef.current = false;
+      }
     }
   }, [value]);
 

@@ -3,9 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  Alert, Badge, Button, Field, Modal, ModalFooter, Select, Textarea,
+  Alert, Badge, Button, CodeEditor, Field, Modal, ModalFooter, Select, Textarea,
 } from '@/design-system';
-import { aiDraft, type AIDraftResponse, type ResourceKind } from '@/api/builder';
+import {
+  aiDraft, generateSource, type AIDraftResponse, type BehaviorProfileConfig, type ResourceKind,
+} from '@/api/builder';
 import { listLlmConfigs } from '@/api/system';
 import { useT } from '@/i18n';
 import { prettyJson } from './builderShared';
@@ -20,16 +22,19 @@ interface AiDraftModalProps {
 
 export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiDraftModalProps) {
   const { t } = useT();
+  const isCppMode = kind === 'behavior';
   const [prompt, setPrompt] = useState('');
   const [configId, setConfigId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<AIDraftResponse | null>(null);
+  const [cppSource, setCppSource] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setError('');
     setResult(null);
+    setCppSource(null);
   }, [open, kind]);
 
   const llmQuery = useQuery({
@@ -40,17 +45,28 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
   });
   const configs = llmQuery.data?.data ?? [];
 
+  const hasCandidate = isCppMode ? cppSource !== null : result !== null;
+
   const generate = async () => {
     if (!prompt.trim()) return;
     setBusy(true);
     setError('');
     setResult(null);
+    setCppSource(null);
     try {
-      const res = await aiDraft({
-        kind, prompt: prompt.trim(), current,
-        ...(configId ? { config_id: configId } : {}),
-      });
-      setResult(res);
+      if (isCppMode) {
+        const res = await generateSource({
+          prompt: prompt.trim(),
+          ...(configId ? { config_id: configId } : {}),
+        });
+        setCppSource(res.source);
+      } else {
+        const res = await aiDraft({
+          kind, prompt: prompt.trim(), current,
+          ...(configId ? { config_id: configId } : {}),
+        });
+        setResult(res);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : t('builder.opFailed'));
     } finally {
@@ -59,6 +75,21 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
   };
 
   const adopt = () => {
+    if (isCppMode) {
+      if (cppSource === null) return;
+      const draft: BehaviorProfileConfig = {
+        schema_version: 4,
+        source_mode: 'custom',
+        custom_source: cppSource,
+        modules: [],
+        actions: [],
+        runtime: {},
+      };
+      onAdopt(draft);
+      toast.success(t('builder.v4.aiAdopted'));
+      onOpenChange(false);
+      return;
+    }
     if (!result) return;
     onAdopt(result.draft);
     toast.success(t('builder.v4.aiAdopted'));
@@ -70,22 +101,22 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
       open={open}
       onOpenChange={onOpenChange}
       size="xl"
-      title={t('builder.v4.aiDraft')}
-      description={t('builder.v4.aiDraftDesc')}
+      title={isCppMode ? t('builder.v4.aiCppTitle') : t('builder.v4.aiDraft')}
+      description={isCppMode ? t('builder.v4.aiCppDesc') : t('builder.v4.aiDraftDesc')}
       footer={(
         <ModalFooter
           onCancel={() => onOpenChange(false)}
-          onConfirm={() => (result ? adopt() : void generate())}
-          confirmLabel={result ? t('builder.v4.aiAdopt') : t('builder.v4.aiGenerate')}
+          onConfirm={() => (hasCandidate ? adopt() : void generate())}
+          confirmLabel={hasCandidate ? t('builder.v4.aiAdopt') : t('builder.v4.aiGenerate')}
           confirmLoading={busy}
-          confirmDisabled={!result && !prompt.trim()}
+          confirmDisabled={!hasCandidate && !prompt.trim()}
         />
       )}
     >
       <div className="space-y-4">
         {error && <Alert tone="danger" title={error} />}
         <div className="flex flex-wrap items-center gap-2">
-          <Badge size="sm" tone="info">{kind}</Badge>
+          <Badge size="sm" tone="info">{isCppMode ? 'C++17' : kind}</Badge>
           {result && (
             <Badge size="sm" tone={result.repaired ? 'warning' : 'success'}>
               {result.repaired ? 'repaired' : 'valid'} · {result.model}
@@ -108,10 +139,26 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
             rows={4}
             value={prompt}
             onChange={e => setPrompt(e.target.value)}
-            placeholder={t('builder.v4.aiPromptPh')}
+            placeholder={isCppMode ? t('builder.ai.promptPh') : t('builder.v4.aiPromptPh')}
           />
         </Field>
-        {result && (
+        {isCppMode && (
+          <p className="rounded-lg border border-border bg-surface-muted/30 px-3 py-2 text-[11px] leading-relaxed text-ink-secondary">
+            {t('builder.v4.cppGuideAiHint')}
+          </p>
+        )}
+        {isCppMode && cppSource !== null && (
+          <div className="space-y-2 rounded-xl border border-border bg-surface-muted/25 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-ink">{t('builder.v4.aiCandidate')}</span>
+              <Button size="xs" variant="ghost" onClick={() => setCppSource(null)}>
+                {t('builder.v4.aiDiscard')}
+              </Button>
+            </div>
+            <CodeEditor language="cpp" height="300px" value={cppSource} onChange={() => {}} readOnly />
+          </div>
+        )}
+        {!isCppMode && result && (
           <div className="space-y-2 rounded-xl border border-border bg-surface-muted/25 p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-ink">{t('builder.v4.aiCandidate')}</span>
@@ -127,7 +174,7 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
             </pre>
           </div>
         )}
-        {!result && (
+        {!hasCandidate && (
           <p className="flex items-center gap-1.5 text-xs text-ink-muted">
             <Sparkles className="h-3.5 w-3.5" aria-hidden />
             {t('builder.v4.aiStageHint')}

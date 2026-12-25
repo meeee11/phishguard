@@ -90,14 +90,12 @@ func (s *Service) PeekCache(rb *ResolvedBuild) string {
 	if rb == nil {
 		return "none"
 	}
-	l0Key := s.l0CacheKey(rb.Arch)
+	l0Key := s.l0CacheKey(rb)
 	if !s.hasCache(l0Key) {
 		return "none"
 	}
-	if rb.Behavior.SourceMode != "custom" {
-		if l1Key, err := s.l1CacheKey(l0Key, rb); err == nil && s.hasCache(l1Key) {
-			return "L1"
-		}
+	if l1Key, err := s.l1CacheKey(l0Key, rb); err == nil && s.hasCache(l1Key) {
+		return "L1"
 	}
 	return "L0"
 }
@@ -516,36 +514,10 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 	padded := make([]byte, ConfigCapacity)
 	copy(padded, cfgBlock)
 
-	if rb.Behavior.SourceMode == "custom" {
-		t0 := time.Now()
-		exe, err := s.compileCustom(ctx, rb)
-		if err != nil {
-			s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, "none")
-			return nil, err
-		}
-		exe, err = s.applyPackaging(exe, rb)
-		if err != nil {
-			s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, "none")
-			return nil, err
-		}
-		exe, err = s.injectAndSign(exe, padded, rb)
-		if err != nil {
-			s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, "none")
-			return nil, err
-		}
-		stageTimings["l2_ms"] = time.Since(t0).Milliseconds()
-		stageTimings["compile_ms"] = stageTimings["l2_ms"]
-		res, err := finalize(exe, model.BuildKindFull)
-		if err != nil {
-			s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, "none")
-			return nil, err
-		}
-		return res, nil
-	}
-
-	// L0 RuntimeBase
+	// L0 RuntimeBase (shared across declarative profiles, content-addressed by
+	// custom_source sha256 for custom C++ profiles so repeat builds hit L0/L1).
 	t0 := time.Now()
-	l0Key := s.l0CacheKey(rb.Arch)
+	l0Key := s.l0CacheKey(rb)
 	base, l0Hit, compileMs, err := s.getOrBuildCached(ctx, l0Key, func(buildCtx context.Context) ([]byte, error) {
 		return s.buildRuntimeBase(buildCtx, rb)
 	})
@@ -589,7 +561,11 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		return nil, err
 	}
 	stageTimings["l2_ms"] = time.Since(t2).Milliseconds()
-	res, err := finalize(exe, model.BuildKindTarget)
+	buildKind := model.BuildKindTarget
+	if !l0Hit && rb.Behavior.SourceMode == "custom" {
+		buildKind = model.BuildKindFull
+	}
+	res, err := finalize(exe, buildKind)
 	if err != nil {
 		s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
 		return nil, err
@@ -597,13 +573,16 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 	return res, nil
 }
 
-func (s *Service) compileCustom(ctx context.Context, rb *ResolvedBuild) ([]byte, error) {
-	if err := ValidateSafeIncludes(rb.Behavior.CustomSource); err != nil {
-		return nil, err
-	}
-	src := rb.Behavior.CustomSource
-	if !strings.Contains(src, "agent_runtime.h") {
-		src = "#include \"agent_runtime.h\"\n" + src
+func (s *Service) buildRuntimeBase(ctx context.Context, rb *ResolvedBuild) ([]byte, error) {
+	src := genericAgentSource
+	if rb.Behavior.SourceMode == "custom" {
+		if err := ValidateSafeIncludes(rb.Behavior.CustomSource); err != nil {
+			return nil, err
+		}
+		src = rb.Behavior.CustomSource
+		if !strings.Contains(src, "agent_runtime.h") {
+			src = "#include \"agent_runtime.h\"\n" + src
+		}
 	}
 	exe, err := s.compiler.Compile(ctx, rb.Arch, src)
 	if err != nil {
@@ -615,30 +594,8 @@ func (s *Service) compileCustom(ctx context.Context, rb *ResolvedBuild) ([]byte,
 		placeholder[5] = 4
 		exe, err = peutil.AddRCDATAResource(exe, "AGENTCFG", placeholder)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("inject AGENTCFG resource: %w", err)
 		}
-	}
-	return exe, nil
-}
-
-func (s *Service) buildRuntimeBase(ctx context.Context, rb *ResolvedBuild) ([]byte, error) {
-	src := genericAgentSource
-	if rb.Behavior.SourceMode == "custom" {
-		src = rb.Behavior.CustomSource
-		if !strings.Contains(src, "agent_runtime.h") {
-			src = "#include \"agent_runtime.h\"\n" + src
-		}
-	}
-	exe, err := s.compiler.Compile(ctx, rb.Arch, src)
-	if err != nil {
-		return nil, err
-	}
-	placeholder := make([]byte, ConfigCapacity)
-	copy(placeholder, []byte("AGCF"))
-	placeholder[5] = 4
-	exe, err = peutil.AddRCDATAResource(exe, "AGENTCFG", placeholder)
-	if err != nil {
-		return nil, fmt.Errorf("inject AGENTCFG resource: %w", err)
 	}
 	if _, size, ok := peutil.FindResourceData(exe, "AGENTCFG"); !ok || size != ConfigCapacity {
 		return nil, fmt.Errorf("AGENTCFG resource verification failed")
@@ -646,9 +603,22 @@ func (s *Service) buildRuntimeBase(ctx context.Context, rb *ResolvedBuild) ([]by
 	return exe, nil
 }
 
-func (s *Service) l0CacheKey(arch model.Arch) string {
+func (s *Service) l0CacheKey(rb *ResolvedBuild) string {
 	h := sha256.New()
-	for _, part := range []string{"runtime", RuntimeVersion, "arch", string(arch), "toolchain", s.compiler.Fingerprint(arch), "flags", "-std=c++17 -static -mwindows -O2 -s", "feature", "full"} {
+	parts := []string{
+		"runtime", RuntimeVersion,
+		"arch", string(rb.Arch),
+		"toolchain", s.compiler.Fingerprint(rb.Arch),
+		"flags", "-std=c++17 -static -mwindows -O2 -s",
+		"feature", "full",
+	}
+	if rb.Behavior.SourceMode == "custom" {
+		srcSum := sha256.Sum256([]byte(rb.Behavior.CustomSource))
+		parts = append(parts, "mode", "custom", "src", hex.EncodeToString(srcSum[:]))
+	} else {
+		parts = append(parts, "mode", "declarative")
+	}
+	for _, part := range parts {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
 	}

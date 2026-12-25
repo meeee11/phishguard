@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   deleteRecipe: vi.fn(),
   checkBuild: vi.fn(),
   aiDraft: vi.fn(),
+  generateSource: vi.fn(),
 }));
 
 vi.mock('@/api/builder', async importOriginal => {
@@ -56,6 +57,7 @@ vi.mock('@/api/builder', async importOriginal => {
     deleteRecipe: mocks.deleteRecipe,
     checkBuild: mocks.checkBuild,
     aiDraft: mocks.aiDraft,
+    generateSource: mocks.generateSource,
   };
 });
 vi.mock('@/api/beacon', async importOriginal => {
@@ -71,15 +73,13 @@ vi.mock('@/api/system', async importOriginal => {
   return { ...actual, listLlmConfigs: mocks.listLlmConfigs };
 });
 
-const behaviorConfig = {
+const customBehaviorConfig = {
   schema_version: 4 as const,
-  modules: [{ id: 'identity', type: 'system.identity', fields: ['hostname', 'username'] }],
-  actions: [
-    { type: 'collect', params: { instances: ['identity'] } },
-    { type: 'send', params: { what: 'events' } },
-  ],
+  modules: [],
+  actions: [],
   runtime: {},
-  source_mode: 'declarative',
+  source_mode: 'custom' as const,
+  custom_source: '#include "agent_runtime.h"\nint main() { return 0; }\n',
 };
 const packagingConfig = {
   schema_version: 4 as const,
@@ -113,18 +113,8 @@ describe('BuilderPage v4', () => {
     vi.clearAllMocks();
     let behaviors: Array<Record<string, unknown>> = [];
     mocks.getBuilderCatalog.mockResolvedValue({
-      modules: [{
-        id: 'system.identity', label: '系统身份', description: 'identity', version: 1, sdk_version: 1,
-        fields: [
-          { key: 'hostname', label: '主机名', type: 'string', canonical: true },
-          { key: 'username', label: '用户名', type: 'string', canonical: true },
-        ],
-        params_schema: { type: 'object', properties: {} },
-      }],
-      actions: [
-        { type: 'collect', label: '采集', description: 'collect', params_schema: { type: 'object', properties: { instances: { type: 'array', items: { type: 'string' } } } } },
-        { type: 'send', label: '回传', description: 'send', params_schema: { type: 'object', properties: { what: { type: 'string', enum: ['both', 'events', 'artifacts'], default: 'both' } } } },
-      ],
+      modules: [],
+      actions: [],
       runtime_version: 'agent-runtime-v4.0',
       codecs: ['raw', 'json_b64', 'form_b64'],
       transports: ['https_post'],
@@ -138,7 +128,7 @@ describe('BuilderPage v4', () => {
       }],
     });
     mocks.getBuilderDefaults.mockResolvedValue({
-      behavior_profile: behaviorConfig,
+      behavior_profile: customBehaviorConfig,
       transport_profile: {
         schema_version: 4, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw',
         response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
@@ -178,33 +168,34 @@ describe('BuilderPage v4', () => {
     mocks.updateProfile.mockImplementation(async (_kind: string, id: string, body: { name: string; config: unknown }) => ({
       id, kind: 'behavior', name: body.name, description: '', revision: 2, schema_version: 4, config: body.config, created_at: 1, updated_at: 1,
     }));
+    mocks.generateSource.mockResolvedValue({
+      source: '#include "agent_runtime.h"\nint main() { if (!agentrt::load_config()) return 11; return 0; }\n',
+    });
   });
 
-  it('renders the 3-step wizard, toggles visual/JSON mode, and saves a behavior profile', async () => {
+  it('renders dedicated tabs and saves a custom C++ behavior profile', async () => {
     const user = userEvent.setup();
     renderBuilder('/builder');
-    expect(await screen.findByText('行为与架构')).toBeInTheDocument();
-    expect(screen.getByText('包装与传输')).toBeInTheDocument();
-    expect(screen.getByText('端点与构建计划')).toBeInTheDocument();
     expect(await screen.findByText('MinGW 就绪')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /配方与构建/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /行为配置/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /外观包装/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /传输配置/ })).toBeInTheDocument();
 
-    // Defaults are loaded into the visual behavior editor (catalog module label shown).
-    expect((await screen.findAllByText(/系统身份/)).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('tab', { name: /行为配置/ }));
+    expect(await screen.findByText('自定义 C++17 源码')).toBeInTheDocument();
+    // Declarative block builder toggle is removed from Behavior tab.
+    expect(screen.queryByRole('radio', { name: '可视化积木' })).not.toBeInTheDocument();
 
-    await user.click(screen.getAllByRole('radio', { name: '高级 JSON' })[0]!);
-    expect(await screen.findByText('JSON 有效')).toBeInTheDocument();
-    await user.click(screen.getAllByRole('radio', { name: '可视化积木' })[0]!);
-    expect((await screen.findAllByText(/系统身份/)).length).toBeGreaterThan(0);
-
-    const nameInputs = screen.getAllByLabelText(/配置名称/);
-    await user.type(nameInputs[0]!, 'Corp Agent');
-    const saveButtons = screen.getAllByRole('button', { name: '保存配置' });
-    await user.click(saveButtons[0]!);
+    await user.type(screen.getByLabelText(/配置名称/), 'Corp Cpp Agent');
+    await user.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => {
       expect(mocks.createProfile).toHaveBeenCalledTimes(1);
     });
     expect(mocks.createProfile.mock.calls[0]![0]).toBe('behavior');
-    expect(mocks.createProfile.mock.calls[0]![1].name).toBe('Corp Agent');
+    expect(mocks.createProfile.mock.calls[0]![1].name).toBe('Corp Cpp Agent');
+    expect(mocks.createProfile.mock.calls[0]![1].config.source_mode).toBe('custom');
+    expect(mocks.createProfile.mock.calls[0]![1].config.custom_source).toContain('agentrt::load_config');
   });
 
   it('loads a recipe, shows pinned upgrade hint, and saves the upgraded revision without silent repinning', async () => {
@@ -212,7 +203,7 @@ describe('BuilderPage v4', () => {
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
         return {
-          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 3, schema_version: 4, config: behaviorConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 3, schema_version: 4, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -250,7 +241,6 @@ describe('BuilderPage v4', () => {
 
     renderBuilder('/builder');
     expect(await screen.findByDisplayValue('Prod Recipe')).toBeInTheDocument();
-    // Upgrade hint: pinned r1 vs latest r3.
     const upgradeBtn = await screen.findByRole('button', { name: '当前钉住 r1 · 最新 r3' });
     await user.click(upgradeBtn);
     await user.click(screen.getByRole('button', { name: '更新配方' }));
@@ -261,12 +251,12 @@ describe('BuilderPage v4', () => {
     expect(body.expected_revision).toBe(2);
   });
 
-  it('opens revision history drawer and shows diffs', async () => {
+  it('opens revision history drawer from Behavior tab and shows diffs', async () => {
     const user = userEvent.setup();
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
         return {
-          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 4, config: behaviorConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 4, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -275,30 +265,25 @@ describe('BuilderPage v4', () => {
     });
     mocks.listRevisions.mockResolvedValue({
       data: [
-        { kind: 'behavior', resource_id: 'beh-1', revision: 2, name: 'Corp Agent', description: '', content_sha256: 'bbbb', config: behaviorConfig, note: 'add username', created_at: 2 },
-        { kind: 'behavior', resource_id: 'beh-1', revision: 1, name: 'Corp Agent', description: '', content_sha256: 'aaaa', config: behaviorConfig, note: 'init', created_at: 1 },
+        { kind: 'behavior', resource_id: 'beh-1', revision: 2, name: 'Corp Agent', description: '', content_sha256: 'bbbb', config: customBehaviorConfig, note: 'update cpp', created_at: 2 },
+        { kind: 'behavior', resource_id: 'beh-1', revision: 1, name: 'Corp Agent', description: '', content_sha256: 'aaaa', config: customBehaviorConfig, note: 'init', created_at: 1 },
       ],
       total: 2, page: 1, page_size: 100,
     });
     mocks.diffRevisions.mockResolvedValue({
       kind: 'behavior', id: 'beh-1', from: 1, to: 2,
-      changes: [{ op: 'replace', path: '/modules/0/fields/1', from: 'hostname', to: 'username' }],
+      changes: [{ op: 'replace', path: '/custom_source', from: 'old', to: 'new' }],
     });
 
-    renderBuilder('/builder');
-    // Select the existing behavior via the trigger's accessible label then history button.
-    const rec = await screen.findByRole('combobox', { name: '选择行为配置' });
-    await user.click(rec);
-    const item = await screen.findByRole('option', { name: /Corp Agent/ });
-    await user.click(item);
-    const historyButtons = await screen.findAllByRole('button', { name: '版本历史' });
-    await user.click(historyButtons[0]!);
+    renderBuilder('/builder?tab=agents');
+    expect(await screen.findByDisplayValue('Corp Agent')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '版本历史' }));
     expect(await screen.findByText(/版本历史 · Corp Agent/)).toBeInTheDocument();
     expect(await screen.findByText(/字段差异/)).toBeInTheDocument();
-    expect(await screen.findByText('/modules/0/fields/1')).toBeInTheDocument();
+    expect(await screen.findByText('/custom_source')).toBeInTheDocument();
   });
 
-  it('honors listener deep link and deduplicates builtin transport options', async () => {
+  it('honors listener deep link and deduplicates builtin transport options across Recipe and Transport tabs', async () => {
     const user = userEvent.setup();
     mocks.listListeners.mockResolvedValue({
       data: [{
@@ -329,15 +314,19 @@ describe('BuilderPage v4', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Deep C2/);
     });
-    await user.click(await screen.findByText('传输配置（默认内置 HTTPS raw）'));
+
     const combo = await screen.findByRole('combobox', { name: '选择传输配置' });
     await user.click(combo);
     const options = await screen.findAllByRole('option');
     expect(options.filter(o => /内置默认 HTTPS · raw/.test(o.textContent ?? '')).length).toBe(1);
     expect(options.some(o => /Custom Transport/.test(o.textContent ?? ''))).toBe(true);
-    // Selecting a builtin preset must never expose the custom editor/save action.
     await user.click(options.find(o => /内置默认 HTTPS · raw/.test(o.textContent ?? ''))!);
+
+    await user.click(screen.getByRole('tab', { name: /传输配置/ }));
+    expect(await screen.findByRole('button', { name: '基于此预设新建自定义配置' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '保存传输配置' })).not.toBeInTheDocument();
+    await user.click(screen.getByText('Custom Transport'));
+    expect(await screen.findByRole('button', { name: '保存传输配置' })).toBeInTheDocument();
   });
 
   it('applies listener deep link only once and does not overwrite listener when switching recipes', async () => {
@@ -370,7 +359,6 @@ describe('BuilderPage v4', () => {
       expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Deep C2/);
     });
 
-    // Switching to Recipe Two must display its own listener (lis-two), not lis-deep.
     const recipeCombo = screen.getByRole('combobox', { name: '选择已有配方' });
     await user.click(recipeCombo);
     await user.click(await screen.findByRole('option', { name: /Recipe Two/ }));
@@ -380,55 +368,53 @@ describe('BuilderPage v4', () => {
     });
   });
 
-  it('produces typed ConditionNode values, saves PE version_info, and blocks invalid inline JSON', async () => {
+  it('generates C++ source via AI modal, shows legacy notice, saves PE version_info, and opens Keyring modal', async () => {
     const user = userEvent.setup();
-    renderBuilder('/builder');
-    expect(await screen.findByText('行为与架构')).toBeInTheDocument();
-    expect((await screen.findAllByText(/系统身份/)).length).toBeGreaterThan(0);
-
-    // 1) Add default condition on first action -> must emit boolean true (not string "true").
-    const addCondBtns = screen.getAllByRole('button', { name: '添加条件' });
-    await user.click(addCondBtns[0]!);
-    const nameInputs = screen.getAllByLabelText(/配置名称/);
-    await user.type(nameInputs[0]!, 'Typed Condition Agent');
-    const saveButtons = screen.getAllByRole('button', { name: '保存配置' });
-    await user.click(saveButtons[0]!);
-    await waitFor(() => expect(mocks.createProfile).toHaveBeenCalledTimes(1));
-    const savedCfg = mocks.createProfile.mock.calls[0]![1].config as {
-      actions: Array<{ when?: { op: string; lhs?: { field?: string }; rhs?: unknown } }>;
-    };
-    expect(savedCfg.actions[0]!.when).toEqual({
-      op: 'eq',
-      lhs: { field: 'env.has_desktop' },
-      rhs: true,
+    mocks.listProfiles.mockImplementation(async (kind: string) => {
+      if (kind === 'behavior') {
+        return {
+          data: [{
+            id: 'beh-legacy', kind: 'behavior', name: 'Old Declarative', description: '', revision: 1, schema_version: 4,
+            config: { schema_version: 4, source_mode: 'declarative', modules: [], actions: [] }, created_at: 1, updated_at: 1,
+          }],
+          total: 1, page: 1, page_size: 100,
+        };
+      }
+      if (kind === 'packaging') {
+        return {
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          total: 1, page: 1, page_size: 100,
+        };
+      }
+      return { data: [], total: 0, page: 1, page_size: 100 };
     });
 
-    // 2) Visual SchemaParamsForm renders module checkboxes & send scope controls,
-    // and toggling "原始 JSON" lets us verify malformed inline JSON blocks saving.
-    expect(screen.getByRole('checkbox', { name: /系统身份 \(identity\)/ })).toBeChecked();
-    expect(screen.getByRole('radio', { name: '仅结构化事件' })).toBeInTheDocument();
-    const rawJsonToggles = screen.getAllByRole('button', { name: '原始 JSON' });
-    await user.click(rawJsonToggles[0]!);
-    const actionParamBoxes = screen.getAllByLabelText(/动作参数/);
-    await user.clear(actionParamBoxes[0]!);
-    await user.type(actionParamBoxes[0]!, '{{bad json');
-    await user.click(saveButtons[0]!);
-    expect(await screen.findByText('存在语法错误的内联 JSON 参数，请先修正后再保存')).toBeInTheDocument();
-    expect(mocks.updateProfile).not.toHaveBeenCalled();
+    renderBuilder('/builder?tab=behavior');
+    expect(await screen.findByText(/当前配置为历史声明式格式/)).toBeInTheDocument();
 
-    // 3) Expand PE version_info in PackagingEditor, fill product_name, and save packaging.
+    // 1) Open AI C++ generator modal, generate and adopt candidate source.
+    await user.click(screen.getByRole('button', { name: 'AI 生成 C++ 源码' }));
+    const promptBox = await screen.findByLabelText(/配置需求描述/);
+    await user.type(promptBox, 'minimal config load check');
+    await user.click(screen.getByRole('button', { name: '生成草稿' }));
+    await waitFor(() => expect(mocks.generateSource).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole('button', { name: '采纳替换' }));
+
+    // 2) Switch to Packaging tab, expand PE version_info, fill product_name, and save.
+    await user.click(screen.getByRole('tab', { name: /外观包装/ }));
     await user.click(await screen.findByText('PE 版本信息'));
-    await user.type(screen.getByLabelText('产品名称'), 'Acme Telemetry Suite');
-    await user.type(nameInputs[1]!, 'Branded Package');
-    await user.click(saveButtons[1]!);
-    await waitFor(() => expect(mocks.createProfile).toHaveBeenCalledTimes(2));
-    const pkgCall = mocks.createProfile.mock.calls[1]!;
-    expect(pkgCall[0]).toBe('packaging');
-    expect(pkgCall[1].config.metadata.version_info).toEqual({ product_name: 'Acme Telemetry Suite' });
+    const productInput = await screen.findByLabelText('产品名称');
+    await user.type(productInput, 'Acme Reader');
+    await user.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
+    const savedPkg = mocks.updateProfile.mock.calls[0]![2].config as {
+      metadata?: { version_info?: { product_name?: string } };
+    };
+    expect(savedPkg.metadata?.version_info?.product_name).toBe('Acme Reader');
 
-    // 4) Open Keyring management modal from the header/deck and inspect active key.
-    await user.click(screen.getAllByRole('button', { name: '密钥环管理' })[0]!);
+    // 3) Open Keyring management modal from header.
+    await user.click(screen.getByRole('button', { name: '密钥环管理' }));
     expect(await screen.findByText('信封加密密钥环 (ECDH P-256)')).toBeInTheDocument();
-    expect(screen.getAllByText('key-active').length).toBeGreaterThan(0);
+    expect(screen.getByText('key-active')).toBeInTheDocument();
   });
 });

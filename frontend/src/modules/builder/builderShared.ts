@@ -4,14 +4,24 @@ import type {
   BehaviorProfileConfig, PackagingProfileConfig, TransportProfileConfig,
 } from '@/api/builder';
 
-export type BuilderTab = 'build' | 'history' | 'payloads' | 'petools';
+export type BuilderEditorMode = 'visual' | 'json';
+
+export type BuilderTab =
+  | 'build'
+  | 'behavior'
+  | 'packaging'
+  | 'transport'
+  | 'history'
+  | 'payloads'
+  | 'petools';
 
 const VALID_BUILDER_TABS: ReadonlySet<string> = new Set([
-  'build', 'history', 'payloads', 'petools',
+  'build', 'behavior', 'packaging', 'transport', 'history', 'payloads', 'petools',
 ]);
 
 export function parseBuilderTab(raw: string | null): BuilderTab {
-  if (raw === 'agents' || raw === 'deliveries') return 'build';
+  if (raw === 'agents') return 'behavior';
+  if (raw === 'deliveries') return 'packaging';
   return raw && VALID_BUILDER_TABS.has(raw) ? (raw as BuilderTab) : 'build';
 }
 
@@ -32,8 +42,19 @@ export function parseJsonOrRaw(raw: string | undefined): unknown {
   }
 }
 
+export const DEFAULT_CPP_SKELETON = `#include "agent_runtime.h"
+
+int main() {
+    if (!agentrt::load_config()) return 11;
+    // Read injected endpoint/transport from agentrt::config() and emit telemetry via agentrt::Sink.
+    return 0;
+}
+`;
+
 export const DEFAULT_BEHAVIOR_FALLBACK: BehaviorProfileConfig = {
   schema_version: 4,
+  source_mode: 'custom',
+  custom_source: DEFAULT_CPP_SKELETON,
   modules: [],
   actions: [],
   runtime: {},

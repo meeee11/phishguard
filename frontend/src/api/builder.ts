@@ -266,6 +266,14 @@ export interface AIDraftResponse {
   repaired: boolean;
   model: string;
 }
+export interface GenerateSourceRequest {
+  prompt: string;
+  config_id?: string;
+  model?: string;
+}
+export interface GenerateSourceResponse {
+  source: string;
+}
 
 const PROFILE_ENDPOINTS: Record<ProfileKind, { list: EndpointKey; create: EndpointKey; update: EndpointKey; delete: EndpointKey }> = {
   behavior: {
@@ -400,6 +408,8 @@ export const peTransform = (action: PeTransformAction, file: File, extra?: { ico
 };
 export const aiDraft = (body: AIDraftRequest) =>
   apiRequest<AIDraftResponse>('builderAiDraft', { body, timeoutMs: 180_000 });
+export const generateSource = (body: GenerateSourceRequest) =>
+  apiRequest<GenerateSourceResponse>('builderGenerateSource', { body, timeoutMs: 180_000 });
 
 export const listKeyring = apiCall<KeyringResponse>('builderKeyringList');
 export const rotateKeyring = () =>
