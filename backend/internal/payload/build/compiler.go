@@ -30,17 +30,19 @@ type ToolchainStatus struct {
 }
 
 type Compiler struct {
-	mu         sync.Mutex
-	configured map[model.Arch]string
-	resolved   map[model.Arch]string
-	sem        chan struct{}
+	mu           sync.Mutex
+	configured   map[model.Arch]string
+	resolved     map[model.Arch]string
+	fingerprints map[model.Arch]string
+	sem          chan struct{}
 }
 
 func NewCompiler() *Compiler {
 	return &Compiler{
-		configured: map[model.Arch]string{},
-		resolved:   map[model.Arch]string{},
-		sem:        make(chan struct{}, 2),
+		configured:   map[model.Arch]string{},
+		resolved:     map[model.Arch]string{},
+		fingerprints: map[model.Arch]string{},
+		sem:          make(chan struct{}, 2),
 	}
 }
 
@@ -52,6 +54,7 @@ func (c *Compiler) Configure(x64, x86 string) {
 		model.ArchX86: strings.TrimSpace(x86),
 	}
 	c.resolved = map[model.Arch]string{}
+	c.fingerprints = map[model.Arch]string{}
 }
 
 func compilerCandidates(arch model.Arch) []string {
@@ -169,8 +172,16 @@ func compilerFlags() []string {
 }
 
 // Fingerprint returns sha256(compiler --version output | target triple | normalized flags)
-// as required for reproducible L0 cache keys.
+// as required for reproducible L0 cache keys. Results are cached per arch until
+// Configure invalidates them so precheck requests do not spawn g++ --version repeatedly.
 func (c *Compiler) Fingerprint(arch model.Arch) string {
+	c.mu.Lock()
+	if fp, ok := c.fingerprints[arch]; ok {
+		c.mu.Unlock()
+		return fp
+	}
+	c.mu.Unlock()
+
 	p, err := c.resolve(arch)
 	if err != nil {
 		sum := sha256.Sum256([]byte("missing|" + string(arch)))
@@ -183,7 +194,23 @@ func (c *Compiler) Fingerprint(arch model.Arch) string {
 	}
 	flags := "-ffile-prefix-map=<tmp>=. " + strings.Join(compilerFlags(), " ")
 	sum := sha256.Sum256([]byte(strings.TrimSpace(string(ver)) + "|" + triple + "|" + flags))
-	return hex.EncodeToString(sum[:])
+	fp := hex.EncodeToString(sum[:])
+
+	c.mu.Lock()
+	// Re-check resolved path matches before caching in case Configure raced.
+	if c.resolved[arch] == p {
+		c.fingerprints[arch] = fp
+	}
+	c.mu.Unlock()
+	return fp
+}
+
+func buildCompileArgs(tmpDir, srcPath, rsrcPath, exePath string) []string {
+	args := []string{srcPath, rsrcPath, "-o", exePath, "-ffile-prefix-map=" + tmpDir + "=."}
+	if slash := filepath.ToSlash(tmpDir); slash != tmpDir {
+		args = append(args, "-ffile-prefix-map="+slash+"=.")
+	}
+	return append(args, compilerFlags()...)
 }
 
 func (c *Compiler) Compile(ctx context.Context, arch model.Arch, source string) ([]byte, error) {
@@ -234,7 +261,7 @@ func (c *Compiler) Compile(ctx context.Context, arch model.Arch, source string) 
 	case <-ctx.Done():
 		return nil, fmt.Errorf("compile cancelled: %w", ctx.Err())
 	}
-	args := append([]string{srcPath, rsrcPath, "-o", exePath}, compilerFlags()...)
+	args := buildCompileArgs(tmpDir, srcPath, rsrcPath, exePath)
 	cmd := exec.CommandContext(ctx, compilerPath, args...)
 	cmd.Dir = tmpDir
 	output, err := cmd.CombinedOutput()

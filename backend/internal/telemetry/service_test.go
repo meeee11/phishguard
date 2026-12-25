@@ -3,7 +3,9 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -468,5 +470,73 @@ func TestC2RateLimitReturns429WithRetryAfter(t *testing.T) {
 	}
 	if hdr.Get("Retry-After") != "60" {
 		t.Fatalf("Retry-After = %q, want 60", hdr.Get("Retry-After"))
+	}
+}
+
+func TestEvidenceBlobWriteRefreshesMtimeAndBlocksConcurrentUnlink(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "cas-race.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := sqlite.New(db)
+	evDir := t.TempDir()
+	svc := New(st, evDir)
+
+	data := []byte("shared-png-bytes")
+	sum := sha256.Sum256(data)
+	shaHex := hex.EncodeToString(sum[:])
+	rel := blobRelPath(shaHex)
+	full := filepath.Join(evDir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate file to simulate an older orphan outside the 1h sweep window.
+	oldTime := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(full, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	// Reusing the CAS file must refresh mtime so sweepOrphanEvidenceFiles leaves it intact.
+	if err := svc.writeBlobFile(rel, data); err != nil {
+		t.Fatalf("writeBlobFile reuse: %v", err)
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(info.ModTime()) > time.Minute {
+		t.Fatalf("expected writeBlobFile to refresh mtime, got %v", info.ModTime())
+	}
+	svc.sweepOrphanEvidenceFiles(ctx)
+	if _, err := os.Stat(full); err != nil {
+		t.Fatalf("sweep deleted recently refreshed blob: %v", err)
+	}
+
+	// Once referenced in DB, a stale removeUnreferencedBlobs call must NOT delete the file.
+	host, err := st.CreateHost(ctx, model.Host{Fingerprint: "fp-cas", Hostname: "WS-CAS"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertEvidenceBlobAndLink(ctx,
+		model.EvidenceBlob{SHA256: shaHex, SizeBytes: int64(len(data)), MimeType: "image/png", RelPath: rel},
+		model.EvidenceLink{ID: "ev-race-1", PayloadID: "p-race", HostID: host.ID, Category: "screenshots", Name: "shot.png", BlobSHA256: shaHex},
+	); err != nil {
+		t.Fatal(err)
+	}
+	svc.removeUnreferencedBlobs(ctx, []string{rel})
+	if _, err := os.Stat(full); err != nil {
+		t.Fatalf("referenced blob was wrongly unlinked by stale deleter: %v", err)
+	}
+
+	// Deleting the host drops ref_count to 0 and cleanly removes the disk file.
+	if err := svc.DeleteHost(ctx, host.ID); err != nil {
+		t.Fatalf("DeleteHost: %v", err)
+	}
+	if _, err := os.Stat(full); !os.IsNotExist(err) {
+		t.Fatalf("unreferenced blob survived DeleteHost: %v", err)
 	}
 }

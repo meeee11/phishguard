@@ -85,4 +85,24 @@ func TestConditionEvaluatorEdgeCases(t *testing.T) {
 			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+
+	// Legacy parser bare boolean/numeric literal semantics.
+	for _, tc := range []struct {
+		expr string
+		want bool
+	}{
+		{"true", true},
+		{"false", false},
+		{"1", true},
+		{"0", false},
+		{"!false", true},
+	} {
+		node, err := ParseLegacyCondition(tc.expr)
+		if err != nil {
+			t.Fatalf("ParseLegacyCondition(%q): %v", tc.expr, err)
+		}
+		if got := EvalConditionMap(node, fields); got != tc.want {
+			t.Errorf("ParseLegacyCondition(%q) evaluated to %v, want %v (node=%+v)", tc.expr, got, tc.want, node)
+		}
+	}
 }

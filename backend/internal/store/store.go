@@ -245,7 +245,7 @@ type BeaconStore interface {
 type RevisionRepo interface {
 	ListRevisions(ctx context.Context, kind, id string, page, pageSize int) ([]ResourceRevision, int, error)
 	GetRevision(ctx context.Context, kind, id string, revision int) (ResourceRevision, error)
-	RestoreProfile(ctx context.Context, kind, id string, revision int, createdBy string) (ProfileRecord, error)
+	RestoreProfile(ctx context.Context, kind, id string, revision int, note, createdBy string) (ProfileRecord, error)
 }
 
 type ProfileRepo interface {
@@ -323,6 +323,7 @@ type EvidenceRepo interface {
 	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)
 	GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) ([]string, []model.EvidenceBlob, error)
 	ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error)
+	IsEvidenceBlobReferenced(ctx context.Context, relPath string) (bool, error)
 	QueryEvidence(ctx context.Context, q EvidenceQuery) ([]Evidence, int, error)
 	MigrateLegacyEvidenceCAS(ctx context.Context, evidenceDir string) (int, error)
 }

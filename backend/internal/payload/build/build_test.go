@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"fishtool/internal/crypto"
 	"fishtool/internal/payload/model"
 	"fishtool/internal/peutil"
+	"fishtool/internal/store/sqlite"
 )
 
 func dummyServerPub() string {
@@ -101,5 +104,94 @@ func TestGenericRuntimeCompilesAndInjectsAGCF(t *testing.T) {
 	readBack, err := DecodeConfigBlock(patched[off2 : off2+size2])
 	if err != nil || readBack.Transport.Codec != "json_b64" {
 		t.Fatalf("patched block decode: %v %+v", err, readBack)
+	}
+}
+
+func TestBuildCompileArgsPrefixMapAndFingerprintCache(t *testing.T) {
+	tmpDir := filepath.Join("C:", "temp", "fishtool-agentbuild-123")
+	args := buildCompileArgs(tmpDir, filepath.Join(tmpDir, "agent.cpp"), filepath.Join(tmpDir, "rsrc_stub.s"), filepath.Join(tmpDir, "agent.exe"))
+	foundPrefix := false
+	for _, a := range args {
+		if a == "-ffile-prefix-map="+tmpDir+"=." {
+			foundPrefix = true
+		}
+	}
+	if !foundPrefix {
+		t.Fatalf("expected -ffile-prefix-map in compile args: %v", args)
+	}
+
+	comp := NewCompiler()
+	fp1 := comp.Fingerprint(model.ArchX64)
+	fp2 := comp.Fingerprint(model.ArchX64)
+	if fp1 == "" || fp1 != fp2 {
+		t.Fatalf("fingerprint unstable: %q vs %q", fp1, fp2)
+	}
+	comp.Configure("", "")
+	if len(comp.fingerprints) != 0 {
+		t.Fatalf("Configure must clear cached fingerprints, got %v", comp.fingerprints)
+	}
+}
+
+func TestL0CompileFailureRecordedInBuildRecords(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "l0-fail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := sqlite.New(db)
+	kr, err := crypto.EnsureBeaconKeyring(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bJSON, _ := json.Marshal(model.BehaviorProfile{
+		SchemaVersion: 4,
+		Modules:       []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname"}}},
+		Actions:       []model.ActionStep{{Type: "collect", Params: json.RawMessage(`{"instances":["id"]}`)}, {Type: "send", Params: json.RawMessage(`{"what":"events"}`)}},
+	})
+	ap, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "beh", ConfigJSON: string(bJSON), SchemaVersion: 4}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pJSON, _ := json.Marshal(model.PackagingProfile{
+		SchemaVersion: 4,
+		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
+	})
+	dp, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "pkg", ConfigJSON: string(pJSON), SchemaVersion: 4}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := st.CreateRecipe(ctx, model.BuildRecipe{
+		Name: "l0-fail-rec", Arch: model.ArchX64,
+		Refs: model.RecipeRefs{
+			Behavior:  model.ResourceRef{ID: ap.ID, Revision: 1, Pin: "pinned"},
+			Packaging: model.ResourceRef{ID: dp.ID, Revision: 1, Pin: "pinned"},
+		},
+		Endpoint:   model.EndpointBinding{CallbackHost: "127.0.0.1", CallbackPort: 443},
+		OutputName: "a.exe",
+	}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := NewCompiler()
+	// Force compiler resolution failure by pointing at a non-existent MinGW binary
+	// and cancelling context so even PATH fallback cannot succeed.
+	comp.Configure(filepath.Join(t.TempDir(), "x86_64-w64-mingw32-g++.exe"), "")
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	svc := New(st, kr, comp, nil)
+	if _, err := svc.Build(cancelCtx, BuildRequest{RecipeID: recipe.ID, TargetLabel: "fail@example.test"}); err == nil {
+		t.Fatal("expected L0 build failure under cancelled context")
+	}
+	// Query with fresh background ctx (recordFailure uses caller ctx, so verify non-cancelled failure path).
+	badComp := NewCompiler()
+	badComp.resolved[model.ArchX64] = filepath.Join(t.TempDir(), "missing-mingw-g++.exe")
+	svc2 := New(st, kr, badComp, nil)
+	if _, err := svc2.Build(ctx, BuildRequest{RecipeID: recipe.ID, TargetLabel: "fail@example.test"}); err == nil {
+		t.Fatal("expected L0 compile failure with missing compiler")
+	}
+	recs, total, err := st.ListBuildRecords(ctx, recipe.ID, "failure", "", 1, 10)
+	if err != nil || total < 1 || len(recs) < 1 {
+		t.Fatalf("expected L0 failure recorded in build_records: total=%d recs=%+v err=%v", total, recs, err)
 	}
 }

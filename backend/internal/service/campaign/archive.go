@@ -727,7 +727,12 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 		_ = rc.Close()
 		return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_invalid", nil)).WithCause(err)
 	}
-	createdEvidence, err := s.extractEvidence(&rc.Reader, manifest, allowedPayloads)
+	allowedBlobs, err := allowedEvidenceBlobs(&rc.Reader, manifest, id, allowedPayloads)
+	if err != nil {
+		_ = rc.Close()
+		return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_invalid", nil)).WithCause(err)
+	}
+	createdEvidence, err := s.extractEvidence(&rc.Reader, manifest, allowedPayloads, allowedBlobs)
 	if err != nil {
 		_ = rc.Close()
 		return store.Campaign{}, apperr.NewInternal("restore evidence", err)
@@ -815,7 +820,7 @@ func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPa
 var canonicalArchiveTableOrder = []string{
 	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
 	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
-	"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
+	"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
 	"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 }
 
@@ -896,6 +901,63 @@ func allowedEvidencePayloads(reader *zip.Reader, manifest archiveManifest, campa
 	return allowed, firstErr(err, closeFn())
 }
 
+func validArchiveBlobSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func allowedEvidenceBlobs(reader *zip.Reader, manifest archiveManifest, campaignID string, allowedPayloads map[string]bool) (map[string]bool, error) {
+	allowed := map[string]bool{}
+	entryPath, ok := manifest.TableFiles["evidence_links"]
+	if !ok || entryPath == "" {
+		return allowed, nil
+	}
+	cols, next, closeFn, err := openNDJSONTableStream(reader, manifest, entryPath)
+	if err != nil {
+		return nil, err
+	}
+	pidIdx, cidIdx, shaIdx := -1, -1, -1
+	for i, col := range cols {
+		switch col {
+		case "payload_id":
+			pidIdx = i
+		case "campaign_id":
+			cidIdx = i
+		case "blob_sha256":
+			shaIdx = i
+		}
+	}
+	if pidIdx < 0 || cidIdx < 0 || shaIdx < 0 {
+		return allowed, closeFn()
+	}
+	for {
+		row, ok, rerr := next()
+		if rerr != nil {
+			return nil, firstErr(rerr, closeFn())
+		}
+		if !ok {
+			break
+		}
+		if len(row) <= pidIdx || len(row) <= cidIdx || len(row) <= shaIdx {
+			continue
+		}
+		if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID &&
+			row[pidIdx].Kind == 's' && allowedPayloads[row[pidIdx].S] &&
+			row[shaIdx].Kind == 's' && validArchiveBlobSHA256(row[shaIdx].S) {
+			allowed[row[shaIdx].S] = true
+		}
+	}
+	return allowed, closeFn()
+}
+
 func fileSHA256Hex(filePath string) (string, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -909,7 +971,7 @@ func fileSHA256Hex(filePath string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool) ([]string, error) {
+func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool, allowedBlobs map[string]bool) ([]string, error) {
 	if s.evidenceDir == "" {
 		return nil, nil
 	}
@@ -934,7 +996,17 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 		if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
 			return rollback(fmt.Errorf("archive path escapes evidence root: %s", f.Name))
 		}
-		if !strings.HasPrefix(rel, "blobs/") {
+		expectedBlobSHA := ""
+		if strings.HasPrefix(rel, "blobs/") {
+			parts := strings.Split(rel, "/")
+			if len(parts) != 4 || !validArchiveBlobSHA256(parts[3]) || parts[1] != parts[3][:2] || parts[2] != parts[3][2:4] {
+				return rollback(fmt.Errorf("archive CAS evidence path is malformed: %s", f.Name))
+			}
+			if !allowedBlobs[parts[3]] {
+				return rollback(fmt.Errorf("archive CAS evidence entry %s does not belong to restored campaign links", f.Name))
+			}
+			expectedBlobSHA = parts[3]
+		} else {
 			// Legacy layout: expect <category>/<payload_id>/<filename>.
 			parts := strings.Split(rel, "/")
 			if len(parts) < 3 || !validArchiveEvidenceCategory(parts[0]) || !allowedPayloads[parts[1]] {
@@ -951,8 +1023,12 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 		if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
 			// Skip pre-existing identical evidence files (e.g., payload shared with another active campaign)
 			// without failing on EEXIST and without tracking them in created so rollback leaves them intact.
-			if mf.SHA256 != "" {
-				if existingHash, herr := fileSHA256Hex(target); herr == nil && strings.EqualFold(existingHash, mf.SHA256) {
+			wantExistingHash := mf.SHA256
+			if expectedBlobSHA != "" {
+				wantExistingHash = expectedBlobSHA
+			}
+			if wantExistingHash != "" {
+				if existingHash, herr := fileSHA256Hex(target); herr == nil && strings.EqualFold(existingHash, wantExistingHash) {
 					continue
 				}
 			}
@@ -962,12 +1038,18 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 			return rollback(fmt.Errorf("create evidence file %s: %w", f.Name, err))
 		}
 		created = append(created, target)
-		n, copyErr := copyZipEntryLimited(f, dst, wantSize+1)
+		hasher := sha256.New()
+		n, copyErr := copyZipEntryLimited(f, io.MultiWriter(dst, hasher), wantSize+1)
 		if err := firstErr(copyErr, dst.Close()); err != nil {
 			return rollback(err)
 		}
 		if n != wantSize {
 			return rollback(fmt.Errorf("archive evidence %s size mismatch (%d != %d)", f.Name, n, wantSize))
+		}
+		if expectedBlobSHA != "" {
+			if actualSHA := hex.EncodeToString(hasher.Sum(nil)); actualSHA != expectedBlobSHA {
+				return rollback(fmt.Errorf("archive CAS evidence %s digest mismatch (%s != %s)", f.Name, actualSHA, expectedBlobSHA))
+			}
 		}
 	}
 	return created, nil

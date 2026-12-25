@@ -249,7 +249,10 @@ func (p *condParser) parseComparison() (*ConditionNode, error) {
 		return &ConditionNode{Op: "eq", LHS: lhs, RHS: true}, nil
 	}
 	if lhs.Literal != nil {
-		return &ConditionNode{Op: "eq", LHS: lhs, RHS: lhs.Literal}, nil
+		if isNum {
+			return &ConditionNode{Op: "neq", LHS: lhs, RHS: 0}, nil
+		}
+		return &ConditionNode{Op: "eq", LHS: lhs, RHS: true}, nil
 	}
 	return nil, fmt.Errorf("condition: empty expression")
 }

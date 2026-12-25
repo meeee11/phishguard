@@ -32,6 +32,7 @@ import (
 	"fishtool/internal/payload/proto"
 	eventssvc "fishtool/internal/service/events"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 )
 
 const (
@@ -69,6 +70,7 @@ type Service struct {
 	closed      bool
 	opMu        sync.Mutex
 	opLocks     map[string]*sync.Mutex
+	blobLocks   util.KeyedLock
 	listeners   map[string]*managedListener
 	evidenceDir string
 	connSlots   chan struct{}
@@ -416,6 +418,7 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			return
 		}
 		var art *preparedArtifact
+		var unlockBlob func()
 		if frame.MsgType == proto.MsgTypeArtifact {
 			art, err = s.prepareArtifact(frame.Body)
 			if err != nil {
@@ -427,9 +430,25 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 				writeRetryAfter(w, http.StatusServiceUnavailable, 5*time.Second)
 				return
 			}
+			// Lock this CAS relPath across disk write + DB commit so concurrent
+			// DeleteHost/Prune/GC cannot unlink the blob before our link commits.
+			// Lock order is strictly blobLock -> SQLite tx, never the reverse.
+			unlockBlob = s.blobLocks.Lock(art.RelPath)
+			if s.evidenceDir != "" {
+				if werr := s.writeBlobFile(art.RelPath, art.Data); werr != nil {
+					unlockBlob()
+					logutil.Warnf("telemetry: write evidence blob: %v", werr)
+					writeRetryAfter(w, http.StatusServiceUnavailable, 5*time.Second)
+					return
+				}
+			}
+			art.Data = nil
 		}
 		sourceIP := remoteHost(r.RemoteAddr)
 		effects, err := s.ingestFrame(context.WithoutCancel(r.Context()), cfg, issued, frame, sourceIP, art)
+		if unlockBlob != nil {
+			unlockBlob()
+		}
 		if err != nil {
 			if errors.Is(err, ErrDuplicateFrame) {
 				w.WriteHeader(http.StatusNoContent)
@@ -522,16 +541,12 @@ func (s *Service) applySideEffects(ctx context.Context, issued model.IssuedPaylo
 			})
 		}
 	}
-	for _, rel := range effects.removedEvidence {
-		if p := s.safeEvidencePath(rel); p != "" {
-			_ = os.Remove(p)
-		}
-	}
+	rels := make([]string, 0, len(effects.removedEvidence)+len(effects.removedBlobs))
+	rels = append(rels, effects.removedEvidence...)
 	for _, blob := range effects.removedBlobs {
-		if p := s.safeEvidencePath(blob.RelPath); p != "" {
-			_ = os.Remove(p)
-		}
+		rels = append(rels, blob.RelPath)
 	}
+	s.removeUnreferencedBlobs(ctx, rels)
 }
 
 func (s *Service) processEventsTx(ctx context.Context, issued model.IssuedPayload, run *model.PayloadRun, body []byte, sourceIP string, effects *ingestEffects) error {
@@ -612,6 +627,7 @@ type preparedArtifact struct {
 	SHA256    string
 	RelPath   string
 	SizeBytes int64
+	Data      []byte
 }
 
 func (s *Service) prepareArtifact(body []byte) (*preparedArtifact, error) {
@@ -640,14 +656,9 @@ func (s *Service) prepareArtifact(body []byte) (*preparedArtifact, error) {
 	sum := sha256.Sum256(art.Data)
 	shaHex := hex.EncodeToString(sum[:])
 	relPath := blobRelPath(shaHex)
-	if s.evidenceDir != "" {
-		if err := s.writeBlobFile(relPath, art.Data); err != nil {
-			return nil, fmt.Errorf("write evidence blob: %w", err)
-		}
-	}
 	return &preparedArtifact{
 		Category: cat, Name: safeName, MimeType: contentTypeForExt(ext),
-		SHA256: shaHex, RelPath: relPath, SizeBytes: int64(len(art.Data)),
+		SHA256: shaHex, RelPath: relPath, SizeBytes: int64(len(art.Data)), Data: art.Data,
 	}, nil
 }
 
@@ -722,7 +733,11 @@ func (s *Service) writeBlobFile(relPath string, data []byte) error {
 		return fmt.Errorf("invalid evidence path")
 	}
 	if _, err := os.Stat(full); err == nil {
-		return nil // content-addressed blob already exists
+		// Refresh mtime so orphan file sweep respects the grace window even
+		// when reusing a previously orphaned on-disk CAS file.
+		now := time.Now()
+		_ = os.Chtimes(full, now, now)
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 		return err
@@ -746,6 +761,32 @@ func (s *Service) writeBlobFile(relPath string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// removeUnreferencedBlobs deletes CAS files only after verifying under the
+// per-blob lock that no active evidence_blobs row references the path.
+func (s *Service) removeUnreferencedBlobs(ctx context.Context, relPaths []string) {
+	if s.evidenceDir == "" || len(relPaths) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(relPaths))
+	for _, raw := range relPaths {
+		rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(raw)), "/")
+		if rel == "" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		p := s.safeEvidencePath(rel)
+		if p == "" {
+			continue
+		}
+		unlock := s.blobLocks.Lock(rel)
+		referenced, err := s.store.IsEvidenceBlobReferenced(ctx, rel)
+		if err == nil && !referenced {
+			_ = os.Remove(p)
+		}
+		unlock()
+	}
 }
 
 func writeRetryAfter(w http.ResponseWriter, status int, retry time.Duration) {
@@ -780,16 +821,12 @@ func (s *Service) RunEvidenceGC(ctx context.Context) {
 		logutil.Warnf("telemetry: evidence gc: %v", err)
 		return
 	}
-	for _, rel := range removedLinks {
-		if p := s.safeEvidencePath(rel); p != "" {
-			_ = os.Remove(p)
-		}
-	}
+	rels := make([]string, 0, len(removedLinks)+len(orphanBlobs))
+	rels = append(rels, removedLinks...)
 	for _, b := range orphanBlobs {
-		if p := s.safeEvidencePath(b.RelPath); p != "" {
-			_ = os.Remove(p)
-		}
+		rels = append(rels, b.RelPath)
 	}
+	s.removeUnreferencedBlobs(ctx, rels)
 	s.sweepOrphanEvidenceFiles(ctx)
 }
 
@@ -827,7 +864,17 @@ func (s *Service) sweepOrphanEvidenceFiles(ctx context.Context) {
 		if ierr != nil || info.ModTime().After(cutoff) {
 			return nil
 		}
-		_ = os.Remove(path)
+		unlock := s.blobLocks.Lock(rel)
+		defer unlock()
+		// Re-verify mtime and DB reference under lock in case a concurrent
+		// artifact upload reused this CAS path after our initial snapshot.
+		curInfo, serr := os.Stat(path)
+		if serr != nil || curInfo.ModTime().After(cutoff) {
+			return nil
+		}
+		if ref, rerr := s.store.IsEvidenceBlobReferenced(ctx, rel); rerr == nil && !ref {
+			_ = os.Remove(path)
+		}
 		return nil
 	})
 }

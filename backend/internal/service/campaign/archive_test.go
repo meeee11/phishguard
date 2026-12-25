@@ -139,8 +139,63 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	if got, err := os.ReadFile(evFile); err != nil || string(got) != "png-bytes" {
 		t.Fatalf("evidence after restore = %q (%v)", got, err)
 	}
+	// Restored CAS evidence must preserve original size_bytes and mime_type rather than 0 / octet-stream.
+	restoredEvs, evTotal, err := st.QueryEvidence(ctx, model.EvidenceQuery{Page: 1, PageSize: 20, CampaignID: c.ID})
+	if err != nil || evTotal != 1 || len(restoredEvs) != 1 {
+		t.Fatalf("QueryEvidence after restore: total=%d rows=%+v err=%v", evTotal, restoredEvs, err)
+	}
+	if restoredEvs[0].SizeBytes != int64(len(evData)) || restoredEvs[0].ContentType != "image/png" {
+		t.Fatalf("restored evidence blob metadata lost: size=%d (want %d) ct=%q (want image/png)",
+			restoredEvs[0].SizeBytes, len(evData), restoredEvs[0].ContentType)
+	}
 	if err := verifyArchiveFiles(&zip.Reader{}, archiveManifest{Files: []archiveManifestFile{{Path: "bomb", Size: maxArchiveEntryBytes + 1}}}); err == nil {
 		t.Fatal("expected oversized archive entry rejection")
+	}
+
+	// Regression: extractEvidence must reject forged/unowned/digest-mismatched CAS blob entries.
+	writeSingleZip := func(entryName string, content []byte) *zip.ReadCloser {
+		t.Helper()
+		zp := filepath.Join(t.TempDir(), "cas-check.zip")
+		zf, zerr := os.Create(zp)
+		if zerr != nil {
+			t.Fatal(zerr)
+		}
+		zw := zip.NewWriter(zf)
+		w, werr := zw.Create(entryName)
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		_, _ = w.Write(content)
+		_ = zw.Close()
+		_ = zf.Close()
+		zr, oerr := zip.OpenReader(zp)
+		if oerr != nil {
+			t.Fatal(oerr)
+		}
+		t.Cleanup(func() { _ = zr.Close() })
+		return zr
+	}
+	casTargetDir := t.TempDir()
+	casSvc := New(st, nil, nil, nil)
+	casSvc.SetArchiveDirs(archiveDir, casTargetDir)
+	unownedSHA := strings.Repeat("a", 64)
+	unownedEntry := "files/evidence/blobs/aa/aa/" + unownedSHA
+	if _, err := casSvc.extractEvidence(&writeSingleZip(unownedEntry, []byte("x")).Reader,
+		archiveManifest{Files: []archiveManifestFile{{Path: unownedEntry, Size: 1}}},
+		map[string]bool{payloadID: true}, map[string]bool{evSHA: true}); err == nil {
+		t.Fatal("expected extractEvidence to reject unowned CAS blob")
+	}
+	malformedEntry := "files/evidence/blobs/not/hex/evil.png"
+	if _, err := casSvc.extractEvidence(&writeSingleZip(malformedEntry, []byte("x")).Reader,
+		archiveManifest{Files: []archiveManifestFile{{Path: malformedEntry, Size: 1}}},
+		map[string]bool{payloadID: true}, map[string]bool{evSHA: true}); err == nil {
+		t.Fatal("expected extractEvidence to reject malformed CAS blob path")
+	}
+	tamperedEntry := "files/evidence/" + evRel
+	if _, err := casSvc.extractEvidence(&writeSingleZip(tamperedEntry, []byte("tampered!")).Reader,
+		archiveManifest{Files: []archiveManifestFile{{Path: tamperedEntry, Size: 9}}},
+		map[string]bool{payloadID: true}, map[string]bool{evSHA: true}); err == nil {
+		t.Fatal("expected extractEvidence to reject digest-mismatched CAS blob")
 	}
 
 	// Regression: extractEvidence must reject path-traversal entries even if prefix matches an allowed payloadID.
@@ -167,7 +222,7 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	testSvc := New(st, nil, nil, nil)
 	testSvc.SetArchiveDirs(archiveDir, targetDir)
 	manifest := archiveManifest{Files: []archiveManifestFile{{Path: evilPath, Size: 4}}}
-	if _, err := testSvc.extractEvidence(&mzr.Reader, manifest, map[string]bool{payloadID: true}); err == nil {
+	if _, err := testSvc.extractEvidence(&mzr.Reader, manifest, map[string]bool{payloadID: true}, nil); err == nil {
 		t.Fatal("expected extractEvidence to reject traversal entry outside allowed payload scope")
 	}
 	if _, err := os.Stat(filepath.Join(targetDir, "other", "other", "evil.png")); !errors.Is(err, os.ErrNotExist) {

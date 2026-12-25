@@ -22,7 +22,7 @@ var (
 	campaignArchiveTables = []string{
 		"campaign_targets", "campaign_tracking_tokens", "campaign_events",
 		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
-		"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
+		"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
 		"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
 	}
 	campaignPruneTables = []string{
@@ -106,6 +106,8 @@ func archiveTableFilter(table string) string {
 		return `payload_id IN (SELECT payload_id FROM issued_payloads WHERE campaign_id = ?)`
 	case "evidence_links":
 		return `campaign_id = ?`
+	case "evidence_blobs":
+		return `sha256 IN (SELECT DISTINCT blob_sha256 FROM evidence_links WHERE campaign_id = ?)`
 	default:
 		return `campaign_id = ?`
 	}
@@ -301,6 +303,9 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 	if len(columns) == 0 {
 		return fmt.Errorf("restore %s: manifest has no columns", table)
 	}
+	if table == "evidence_blobs" {
+		return restoreEvidenceBlobsStream(ctx, exec, expectedCampaignID, columns, allowed, next)
+	}
 	quoted := make([]string, 0, len(columns))
 	campaignColIdx, targetColIdx, payloadColIdx, ownerPayloadIdx := -1, -1, -1, -1
 	payloadOwned := table == "payload_runs" || table == "payload_observations" || table == "evidence_links" || table == "payload_seq_windows"
@@ -331,11 +336,13 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 	} else if campaignColIdx < 0 {
 		return fmt.Errorf("restore %s: manifest missing required campaign_id column", table)
 	}
-	blobIdx := -1
+	blobIdx, nameIdx := -1, -1
 	if table == "evidence_links" {
 		for i, col := range columns {
 			if col == "blob_sha256" {
 				blobIdx = i
+			} else if col == "name" {
+				nameIdx = i
 			}
 		}
 	}
@@ -391,7 +398,11 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		if table == "evidence_links" && blobIdx >= 0 && blobIdx < len(row) && row[blobIdx].Kind == 's' && row[blobIdx].S != "" {
 			sha := row[blobIdx].S
 			rel := "blobs/" + sha[:min(2, len(sha))] + "/" + sha[min(2, len(sha)):min(4, len(sha))] + "/" + sha
-			if _, berr := exec.ExecContext(ctx, `INSERT OR IGNORE INTO evidence_blobs (sha256, size_bytes, mime_type, rel_path, ref_count, created_at) VALUES (?, 0, 'application/octet-stream', ?, 0, ?)`, sha, rel, doctime.Now()); berr != nil {
+			mimeType := "application/octet-stream"
+			if nameIdx >= 0 && nameIdx < len(row) && row[nameIdx].Kind == 's' {
+				mimeType = inferArchiveEvidenceMIME(row[nameIdx].S)
+			}
+			if _, berr := exec.ExecContext(ctx, `INSERT OR IGNORE INTO evidence_blobs (sha256, size_bytes, mime_type, rel_path, ref_count, created_at) VALUES (?, 0, ?, ?, 0, ?)`, sha, mimeType, rel, doctime.Now()); berr != nil {
 				return fmt.Errorf("restore %s: ensure blob: %w", table, berr)
 			}
 		}
@@ -405,6 +416,94 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 					return fmt.Errorf("restore %s: bump blob ref: %w", table, berr)
 				}
 			}
+		}
+	}
+	return nil
+}
+
+func inferArchiveEvidenceMIME(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
+		return "image/jpeg"
+	case strings.HasSuffix(lower, ".png"):
+		return "image/png"
+	case strings.HasSuffix(lower, ".gif"):
+		return "image/gif"
+	case strings.HasSuffix(lower, ".webp"):
+		return "image/webp"
+	case strings.HasSuffix(lower, ".bmp"):
+		return "image/bmp"
+	case strings.HasSuffix(lower, ".txt"), strings.HasSuffix(lower, ".log"):
+		return "text/plain; charset=utf-8"
+	case strings.HasSuffix(lower, ".json"):
+		return "application/json"
+	case strings.HasSuffix(lower, ".csv"):
+		return "text/csv; charset=utf-8"
+	case strings.HasSuffix(lower, ".pdf"):
+		return "application/pdf"
+	case strings.HasSuffix(lower, ".zip"):
+		return "application/zip"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+// restoreEvidenceBlobsStream restores archived blob size/mime metadata for
+// blobs owned by the restored campaign's evidence_links without touching
+// ref_count or rel_path.
+func restoreEvidenceBlobsStream(ctx context.Context, exec sqlExecutor, expectedCampaignID string, columns []string, allowed map[string]bool, next store.ArchiveRowIter) error {
+	shaIdx, sizeIdx, mimeIdx := -1, -1, -1
+	for i, col := range columns {
+		if !allowed[col] {
+			return fmt.Errorf("restore evidence_blobs: unknown column %q", col)
+		}
+		switch col {
+		case "sha256":
+			shaIdx = i
+		case "size_bytes":
+			sizeIdx = i
+		case "mime_type":
+			mimeIdx = i
+		}
+	}
+	if shaIdx < 0 || sizeIdx < 0 || mimeIdx < 0 {
+		return fmt.Errorf("restore evidence_blobs: manifest missing required sha256/size_bytes/mime_type columns")
+	}
+	for {
+		row, ok, err := next()
+		if err != nil {
+			return fmt.Errorf("restore evidence_blobs read: %w", err)
+		}
+		if !ok {
+			break
+		}
+		if len(row) != len(columns) {
+			return fmt.Errorf("restore evidence_blobs: row has %d cells for %d columns", len(row), len(columns))
+		}
+		if row[shaIdx].Kind != 's' || row[shaIdx].S == "" {
+			return fmt.Errorf("restore evidence_blobs: invalid sha256")
+		}
+		sha := row[shaIdx].S
+		if row[sizeIdx].Kind != 'i' || row[sizeIdx].I < 0 {
+			return fmt.Errorf("restore evidence_blobs: invalid size_bytes for %q", sha)
+		}
+		mimeType := "application/octet-stream"
+		if row[mimeIdx].Kind == 's' && strings.TrimSpace(row[mimeIdx].S) != "" {
+			mimeType = strings.TrimSpace(row[mimeIdx].S)
+		}
+		var owned int
+		if err := exec.QueryRowContext(ctx, `SELECT COUNT(*) FROM evidence_links WHERE campaign_id = ? AND blob_sha256 = ?`, expectedCampaignID, sha).Scan(&owned); err != nil {
+			return fmt.Errorf("restore evidence_blobs: verify ownership: %w", err)
+		}
+		if owned == 0 {
+			return fmt.Errorf("restore evidence_blobs: blob %q does not belong to campaign %q", sha, expectedCampaignID)
+		}
+		if _, err := exec.ExecContext(ctx, `UPDATE evidence_blobs SET
+			size_bytes = CASE WHEN size_bytes = 0 THEN ? ELSE size_bytes END,
+			mime_type = CASE WHEN mime_type = '' OR mime_type = 'application/octet-stream' THEN ? ELSE mime_type END
+			WHERE sha256 = ?`, row[sizeIdx].I, mimeType, sha); err != nil {
+			return fmt.Errorf("restore evidence_blobs: update metadata: %w", err)
 		}
 	}
 	return nil

@@ -62,6 +62,7 @@ type Store interface {
 	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)
 	GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) (removedLinks []string, orphanBlobs []model.EvidenceBlob, err error)
 	ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error)
+	IsEvidenceBlobReferenced(ctx context.Context, relPath string) (bool, error)
 
 	// Paginated queries
 	QueryHosts(ctx context.Context, q HostQuery) ([]model.Host, int, error)

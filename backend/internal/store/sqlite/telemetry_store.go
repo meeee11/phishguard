@@ -873,7 +873,16 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 }
 
 func (s *Store) ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error) {
-	return queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT rel_path FROM evidence_blobs ORDER BY rel_path`)
+	return queryStrings(ctx, s.reader(ctx), `SELECT DISTINCT rel_path FROM evidence_blobs WHERE ref_count > 0 ORDER BY rel_path`)
+}
+
+func (s *Store) IsEvidenceBlobReferenced(ctx context.Context, relPath string) (bool, error) {
+	rel := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if rel == "" {
+		return false, nil
+	}
+	n, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM evidence_blobs WHERE rel_path = ? AND ref_count > 0`, rel)
+	return n > 0, err
 }
 
 // ---- Paginated queries ----

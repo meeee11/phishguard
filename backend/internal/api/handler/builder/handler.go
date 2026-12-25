@@ -396,7 +396,11 @@ func (h *Handler) ListRevisions(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	items, total, err := h.Store.ListRevisions(r.Context(), kind, id, page, pageSize)
 	if err != nil {
-		writeErr(w, r, http.StatusNotFound, err.Error())
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, http.StatusNotFound, err.Error())
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
@@ -500,6 +504,10 @@ func (h *Handler) RestoreRevision(w http.ResponseWriter, r *http.Request) {
 		}
 		updated, err := h.Store.UpdateRecipe(r.Context(), hist, cur.Revision, note, auditActor(r))
 		if err != nil {
+			if errors.Is(err, store.ErrRevisionConflict) {
+				writeErr(w, r, http.StatusConflict, "revision conflict: recipe was modified concurrently")
+				return
+			}
 			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -509,11 +517,13 @@ func (h *Handler) RestoreRevision(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, http.StatusOK, updated)
 		return
 	}
-	rec, err := h.Store.RestoreProfile(r.Context(), kind, id, req.Revision, auditActor(r))
+	rec, err := h.Store.RestoreProfile(r.Context(), kind, id, req.Revision, note, auditActor(r))
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, r, http.StatusNotFound, "revision not found")
+		case errors.Is(err, store.ErrRevisionConflict):
+			writeErr(w, r, http.StatusConflict, "revision conflict: profile was modified concurrently")
 		default:
 			if strings.Contains(strings.ToLower(err.Error()), "builtin") {
 				writeErr(w, r, http.StatusConflict, err.Error())

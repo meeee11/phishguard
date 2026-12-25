@@ -550,6 +550,8 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		return s.buildRuntimeBase(buildCtx, rb)
 	})
 	if err != nil {
+		stageTimings["l0_ms"] = time.Since(t0).Milliseconds()
+		s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
 		return nil, err
 	}
 	stageTimings["l0_ms"] = time.Since(t0).Milliseconds()
@@ -562,6 +564,8 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 	t1 := time.Now()
 	l1Key, err := s.l1CacheKey(l0Key, rb)
 	if err != nil {
+		stageTimings["l1_ms"] = time.Since(t1).Milliseconds()
+		s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
 		return nil, err
 	}
 	packaged, l1Hit, l1BuildMs, err := s.getOrBuildCached(ctx, l1Key, func(buildCtx context.Context) ([]byte, error) {

@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"os"
 
 	"fishtool/internal/payload/model"
 )
@@ -36,11 +35,7 @@ func (s *Service) DeleteHost(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	for _, rel := range rels {
-		if p := s.safeEvidencePath(rel); p != "" {
-			_ = os.Remove(p)
-		}
-	}
+	s.removeUnreferencedBlobs(ctx, rels)
 	return nil
 }
 

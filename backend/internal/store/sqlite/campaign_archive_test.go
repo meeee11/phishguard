@@ -198,6 +198,13 @@ func TestArchiveDumpPruneRestoreRoundTrip(t *testing.T) {
 			t.Fatalf("%s restored %d, want %d", tbl, got, want)
 		}
 	}
+	var restoredSize int64
+	var restoredMime string
+	var restoredRefs int
+	mustOK(t, st.db.QueryRow(`SELECT size_bytes, mime_type, ref_count FROM evidence_blobs WHERE sha256 = ?`, "abc-a").Scan(&restoredSize, &restoredMime, &restoredRefs))
+	if restoredSize != 4 || restoredMime != "image/jpeg" || restoredRefs != 1 {
+		t.Fatalf("restored evidence_blobs = (%d, %q, ref=%d), want (4, image/jpeg, ref=1)", restoredSize, restoredMime, restoredRefs)
+	}
 	if arch, err := st.GetCampaignArchive(ctx, campaignID); err != nil || arch.ArchivedAt.Valid() || arch.File != "" {
 		t.Fatalf("stamp survived restore: %+v, err=%v", arch, err)
 	}

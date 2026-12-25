@@ -359,4 +359,19 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 	if !strings.Contains(diffRec.Body.String(), `"changes":[]`) {
 		t.Fatalf("same revision diff must serialize changes as [] not null: %s", diffRec.Body.String())
 	}
+
+	// RestoreRevision on a profile must preserve the caller's custom note.
+	restoreBody, _ := json.Marshal(map[string]any{"revision": 1, "note": "rollback after QA"})
+	restoreReq := withActor(httptest.NewRequest(http.MethodPost, "/api/builder/behavior/"+beh.ID+"/restore", bytes.NewReader(restoreBody)), "carol")
+	restoreReq.SetPathValue("kind", "behavior")
+	restoreReq.SetPathValue("id", beh.ID)
+	restoreRec := httptest.NewRecorder()
+	h.RestoreRevision(restoreRec, restoreReq)
+	if restoreRec.Code != http.StatusOK {
+		t.Fatalf("restore profile = %d %s", restoreRec.Code, restoreRec.Body.String())
+	}
+	rev3, err := st.GetRevision(ctx, model.KindBehavior, beh.ID, 3)
+	if err != nil || rev3.Note != "rollback after QA" || rev3.CreatedBy != "carol" {
+		t.Fatalf("restored profile revision metadata = %+v err=%v", rev3, err)
+	}
 }

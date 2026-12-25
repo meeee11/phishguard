@@ -395,7 +395,7 @@ func (s *Store) GetRevision(ctx context.Context, kind, id string, revision int) 
 	return rev, nil
 }
 
-func (s *Store) RestoreProfile(ctx context.Context, kind, id string, revision int, createdBy string) (model.ProfileRecord, error) {
+func (s *Store) RestoreProfile(ctx context.Context, kind, id string, revision int, note, createdBy string) (model.ProfileRecord, error) {
 	if kind == model.KindTransport {
 		p, err := s.GetProfile(ctx, kind, id)
 		if err != nil {
@@ -413,8 +413,12 @@ func (s *Store) RestoreProfile(ctx context.Context, kind, id string, revision in
 	if err != nil {
 		return model.ProfileRecord{}, err
 	}
+	note = strings.TrimSpace(note)
+	if note == "" {
+		note = fmt.Sprintf("restore from r%d", revision)
+	}
 	cur.Name, cur.Description, cur.ConfigJSON = rev.Name, rev.Description, rev.ConfigJSON
-	return s.UpdateProfile(ctx, kind, cur, 0, fmt.Sprintf("restore from r%d", revision), createdBy)
+	return s.UpdateProfile(ctx, kind, cur, cur.Revision, note, createdBy)
 }
 
 // ---- Recipes ----
