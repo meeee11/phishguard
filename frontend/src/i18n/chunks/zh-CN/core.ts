@@ -142,7 +142,7 @@ export const core = {
   "auth.noticeRequired": '请先勾选授权使用声明',
   "auth.noticeBanner": '仅限授权企业安全意识培训与渗透演练使用，所有操作均会写入审计日志。',
   "legal.modalTitle": '合规声明与开源许可',
-  "legal.modalDesc": '使用 PHISHGUARD（fishtool）前请认真阅读以下授权前提、数据合规说明与开源协议',
+  "legal.modalDesc": '使用 PHISHGUARD前请认真阅读以下授权前提、数据合规说明与开源协议',
   "legal.tabTerms": '免责声明与使用条款',
   "legal.tabPrivacy": '数据与隐私说明',
   "legal.tabLicense": '开源许可 (AGPL-3.0)',

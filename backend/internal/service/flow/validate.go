@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	domainflow "fishtool/internal/domain/flow"
-	"fishtool/internal/store"
+	domainflow "phishguard/internal/domain/flow"
+	"phishguard/internal/store"
 )
 
 // ValidationIssue describes a single graph or configuration diagnostic produced

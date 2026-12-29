@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	domainsite "fishtool/internal/domain/site"
-	domainsmtp "fishtool/internal/domain/smtp"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	domainsite "phishguard/internal/domain/site"
+	domainsmtp "phishguard/internal/domain/smtp"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 // startPreDataRejectSMTP starts a local SMTP stub that rejects MAIL FROM with 421,

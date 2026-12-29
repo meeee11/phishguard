@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
 )
 
 const (

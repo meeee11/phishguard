@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainflow "fishtool/internal/domain/flow"
+	"phishguard/internal/doctime"
+	domainflow "phishguard/internal/domain/flow"
 )
 
 type (

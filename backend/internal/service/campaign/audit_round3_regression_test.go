@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/store"
 )
 
 // R3-07: RetryFailedTargets with 0 failed targets on a paused scheduled campaign

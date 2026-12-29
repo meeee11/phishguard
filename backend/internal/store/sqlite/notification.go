@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"fishtool/internal/doctime"
-	domainnotification "fishtool/internal/domain/notification"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	domainnotification "phishguard/internal/domain/notification"
+	"phishguard/internal/util"
 )
 
 type (

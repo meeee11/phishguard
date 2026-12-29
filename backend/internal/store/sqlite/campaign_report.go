@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
 )
 
 func (s *Store) CampaignEventExtents(ctx context.Context, campaignID string) (map[string]EventExtent, error) {

@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainsite "fishtool/internal/domain/site"
+	"phishguard/internal/doctime"
+	domainsite "phishguard/internal/domain/site"
 )
 
 func execOp(ctx context.Context, exec sqlExecutor, op, q string, args ...any) error {

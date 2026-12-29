@@ -17,28 +17,28 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/geoip"
-	"fishtool/internal/guard"
-	"fishtool/internal/logutil"
-	mcpsvc "fishtool/internal/mcp"
-	"fishtool/internal/secret"
-	payloadbuild "fishtool/internal/payload/build"
-	"fishtool/internal/service/notification"
-	"fishtool/internal/store"
-	"fishtool/internal/updater"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/proxytrust"
-	"fishtool/pkg/safeweb"
-	"fishtool/pkg/validator"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/geoip"
+	"phishguard/internal/guard"
+	"phishguard/internal/logutil"
+	mcpsvc "phishguard/internal/mcp"
+	"phishguard/internal/secret"
+	payloadbuild "phishguard/internal/payload/build"
+	"phishguard/internal/service/notification"
+	"phishguard/internal/store"
+	"phishguard/internal/updater"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/proxytrust"
+	"phishguard/pkg/safeweb"
+	"phishguard/pkg/validator"
 )
 
 const (
@@ -965,14 +965,14 @@ func (h *Handler) HandleDBBackup(w http.ResponseWriter, r *http.Request) {
 			stageBase = filepath.Join(h.dataDir, "backups")
 			crud.CheckInt(os.MkdirAll(stageBase, 0o700), "prepare backup directory")
 		}
-		tmpDir := crud.Must(os.MkdirTemp(stageBase, "fishtool-backup-*"))
+		tmpDir := crud.Must(os.MkdirTemp(stageBase, "phishguard-backup-*"))
 		defer os.RemoveAll(tmpDir)
 		tmpPath := filepath.Join(tmpDir, "snapshot.db")
 		crud.CheckInt(h.store.BackupTo(r.Context(), tmpPath), "backup database")
 		f := crud.Must(os.Open(tmpPath))
 		defer f.Close()
 		stat := crud.Must(f.Stat())
-		filename := fmt.Sprintf("fishtool-backup-%s.db", util.Now().Format("20060102-150405"))
+		filename := fmt.Sprintf("phishguard-backup-%s.db", util.Now().Format("20060102-150405"))
 		response.WriteDownloadHeaders(w, "application/octet-stream", filename, stat.Size())
 		w.WriteHeader(http.StatusOK)
 		written, copyErr := io.Copy(w, f)

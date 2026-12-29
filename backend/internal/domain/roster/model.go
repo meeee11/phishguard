@@ -1,6 +1,6 @@
 package roster
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 const StatusDraft, StatusPublished = "draft", "published"
 

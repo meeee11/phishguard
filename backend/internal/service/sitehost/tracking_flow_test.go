@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/guard"
-	"fishtool/internal/secret"
-	"fishtool/internal/service/events"
-	notification "fishtool/internal/service/notification"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/guard"
+	"phishguard/internal/secret"
+	"phishguard/internal/service/events"
+	notification "phishguard/internal/service/notification"
+	"phishguard/internal/store"
 )
 
 type spyNotifier struct {

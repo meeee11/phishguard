@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/mcp"
-	"fishtool/internal/store"
+	"phishguard/internal/mcp"
+	"phishguard/internal/store"
 )
 
 func probeArgs(t mcp.Tool) map[string]any {

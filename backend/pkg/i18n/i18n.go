@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"fishtool/pkg/msg"
+	"phishguard/pkg/msg"
 )
 
 //go:embed translations/*.json

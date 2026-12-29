@@ -6,9 +6,9 @@ import (
 	"net/mail"
 	"strings"
 
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 type Validator struct {

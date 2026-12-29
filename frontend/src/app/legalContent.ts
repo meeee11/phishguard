@@ -8,7 +8,7 @@ const ZH_DOCS: Record<LegalTab, LegalDocument> = {
   terms: {
     bannerTone: 'warning',
     bannerTitle: '授权演练专用 · 严禁未授权使用',
-    bannerBody: 'PHISHGUARD（fishtool）为自托管企业安全意识培训与授权钓鱼演练平台，仅限已获得目标组织明确书面授权的合法演练、培训及安全评估活动。',
+    bannerBody: 'PHISHGUARD为自托管企业安全意识培训与授权钓鱼演练平台，仅限已获得目标组织明确书面授权的合法演练、培训及安全评估活动。',
     clauses: [
       { heading: '一、书面授权前提', body: '使用本系统发起任何钓鱼演练、落地站点托管、测试邮件投递或载荷验证前，操作者必须已取得目标组织及相关资产所有方的明确书面授权，并严格限定在授权的域名、邮箱、主机与时间窗口内执行。' },
       { heading: '二、法律法规与内部合规审批', body: '使用者须严格遵守所在国家与地区的网络安全、数据保护、个人信息保护及反电信网络诈骗等相关法律法规，并在演练启动前完成必要的企业内部审批（如信息安全、法务、人力资源或管理层备案）。' },
@@ -34,7 +34,7 @@ const ZH_DOCS: Record<LegalTab, LegalDocument> = {
   license: {
     bannerTone: 'info',
     bannerTitle: 'GNU Affero General Public License v3.0 (AGPL-3.0)',
-    bannerBody: 'Copyright © 2026 meeee11 · PHISHGUARD (fishtool). 本软件依据 GNU AGPL-3.0 开源许可证发布。',
+    bannerBody: 'Copyright © 2026 meeee11 · PHISHGUARD. 本软件依据 GNU AGPL-3.0 开源许可证发布。',
     clauses: [
       { heading: '一、使用、修改与分发权限', body: '在遵守 AGPL-3.0 协议条款的前提下，你可以自由运行、学习、修改和再分发本软件的源代码或编译产物。' },
       { heading: '二、网络服务开源义务（Affero 条款）', body: '若你对外分发修改后的版本，或通过网络向他人提供修改后的版本作为在线服务（SaaS / 远程控制台访问），须依照 AGPL-3.0 第 13 条以相同许可证向用户提供对应完整源代码，并保留原有版权与许可声明。' },
@@ -49,7 +49,7 @@ const EN_DOCS: Record<LegalTab, LegalDocument> = {
   terms: {
     bannerTone: 'warning',
     bannerTitle: 'Authorized Security Drills Only · Unauthorized Use Prohibited',
-    bannerBody: 'PHISHGUARD (fishtool) is a self-hosted enterprise security-awareness training and phishing simulation platform intended solely for authorized internal drills, training, and penetration assessments with explicit prior written permission.',
+    bannerBody: 'PHISHGUARD is a self-hosted enterprise security-awareness training and phishing simulation platform intended solely for authorized internal drills, training, and penetration assessments with explicit prior written permission.',
     clauses: [
       { heading: '1. Prior Written Authorization Required', body: 'Before launching any phishing campaign, landing site, test email, or payload validation, operators must hold explicit written authorization from the target organization and asset owners, and stay strictly within the approved domains, recipients, hosts, and schedule.' },
       { heading: '2. Legal & Organizational Compliance', body: 'Operators are solely responsible for complying with all applicable cybersecurity, data-protection, privacy, and anti-fraud laws in their jurisdiction, as well as obtaining required internal sign-off (Security, Legal, HR, or executive leadership).' },
@@ -75,7 +75,7 @@ const EN_DOCS: Record<LegalTab, LegalDocument> = {
   license: {
     bannerTone: 'info',
     bannerTitle: 'GNU Affero General Public License v3.0 (AGPL-3.0)',
-    bannerBody: 'Copyright © 2026 meeee11 · PHISHGUARD (fishtool). Licensed under the GNU Affero General Public License v3.0.',
+    bannerBody: 'Copyright © 2026 meeee11 · PHISHGUARD. Licensed under the GNU Affero General Public License v3.0.',
     clauses: [
       { heading: '1. Freedoms to Use, Modify & Distribute', body: 'Subject to the terms of AGPL-3.0, you may freely run, inspect, modify, and redistribute the source code or compiled binaries of this software.' },
       { heading: '2. Network Interaction Copyleft (Section 13)', body: 'If you distribute a modified version or allow users to interact with a modified version remotely over a computer network, you must make the Corresponding Source available under AGPL-3.0 and preserve copyright and license notices.' },

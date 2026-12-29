@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/pkg/safeweb"
+	"phishguard/pkg/safeweb"
 )
 
 var allowPrivateRelay atomic.Bool

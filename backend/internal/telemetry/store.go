@@ -3,9 +3,9 @@ package telemetry
 import (
 	"context"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
 )
 
 // Query request/response types are shared with the store package via model.

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	domainflow "fishtool/internal/domain/flow"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
+	domainflow "phishguard/internal/domain/flow"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
 )
 
 //go:embed runtime.js

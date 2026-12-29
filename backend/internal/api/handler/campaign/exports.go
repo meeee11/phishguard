@@ -11,17 +11,17 @@ import (
 	"strconv"
 	"strings"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/doctime"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/geoip"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/doctime"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/geoip"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
 )
 
 func (h *Handler) SendLogs(w http.ResponseWriter, r *http.Request) {

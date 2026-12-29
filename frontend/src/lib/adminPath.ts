@@ -1,5 +1,5 @@
 declare global {
-  interface Window { __FISHTOOL_ADMIN_PATH__?: string }
+  interface Window { __PHISHGUARD_ADMIN_PATH__?: string }
 }
 
 let cachedAdminPath = '';
@@ -10,7 +10,7 @@ const normalizePrefix = (value: string): string => {
 
 export const setAdminPath = (path: string): void => { cachedAdminPath = normalizePrefix(path); };
 export function getAdminPath(): string {
-  if (!cachedAdminPath) cachedAdminPath = normalizePrefix(window.__FISHTOOL_ADMIN_PATH__ ?? '');
+  if (!cachedAdminPath) cachedAdminPath = normalizePrefix(window.__PHISHGUARD_ADMIN_PATH__ ?? '');
   return cachedAdminPath;
 }
 export const withAdminApiPath = (apiPath: string): string => `${getAdminPath()}/api${apiPath.startsWith('/') ? apiPath : `/${apiPath}`}`;

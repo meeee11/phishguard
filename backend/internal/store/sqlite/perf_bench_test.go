@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/domain/campaign"
-	"fishtool/internal/domain/tracking"
-	"fishtool/internal/redact"
-	"fishtool/internal/secret"
-	"fishtool/pkg/qrcode"
+	"phishguard/internal/doctime"
+	"phishguard/internal/domain/campaign"
+	"phishguard/internal/domain/tracking"
+	"phishguard/internal/redact"
+	"phishguard/internal/secret"
+	"phishguard/pkg/qrcode"
 )
 
 // BenchmarkScaleAnalytics measures post-optimization query latency on a realistic

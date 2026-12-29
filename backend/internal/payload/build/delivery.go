@@ -13,8 +13,8 @@ import (
 
 	"github.com/alexmullins/zip"
 
-	"fishtool/internal/payload/model"
-	"fishtool/internal/secret"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/secret"
 )
 
 // AttachmentResolver resolves an attachment ID to its bytes and display name.

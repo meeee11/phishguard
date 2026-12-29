@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
 )
 
 // ---- Sequence window ----

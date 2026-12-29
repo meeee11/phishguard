@@ -13,21 +13,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/auth"
-	"fishtool/internal/doctime"
-	"fishtool/internal/logutil"
-	"fishtool/internal/ratelimit"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/auth"
+	"phishguard/internal/doctime"
+	"phishguard/internal/logutil"
+	"phishguard/internal/ratelimit"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
 )
 
 const (
-	SessionCookieName         = "fishtool_session"
+	SessionCookieName         = "phishguard_session"
 	sessionTTL                = 12 * time.Hour
 	sessionCleanupInterval    = time.Hour
 	sessionCleanupGrace       = 24 * time.Hour

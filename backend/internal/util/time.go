@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 var ChinaLoc = time.FixedZone("CST", 8*3600)

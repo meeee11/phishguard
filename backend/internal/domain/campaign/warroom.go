@@ -1,8 +1,8 @@
 package campaign
 
 import (
-	"fishtool/internal/doctime"
-	domaintracking "fishtool/internal/domain/tracking"
+	"phishguard/internal/doctime"
+	domaintracking "phishguard/internal/domain/tracking"
 )
 
 type (

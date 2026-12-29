@@ -1,4 +1,4 @@
-# PHISHGUARD（fishtool）
+# PHISHGUARD
 
 **自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Enterprise Phishing Drill & Security Awareness Platform
 
@@ -40,7 +40,7 @@
 
 真实的企业安全意识演练不仅要“发出一批邮件”，还要系统性解决**防重复发信、人事变动不污染历史报表、安全网关预扫降噪、多步骤交互流程还原、合规脱敏归档**等工程难题。
 
-**PHISHGUARD（fishtool）** 将完整的演练闭环打包为单个纯 Go 二进制（通过 `go:embed` 内嵌预压缩 React 19 控制台，底层采用纯 Go SQLite，零外部数据库或中间件依赖）：
+**PHISHGUARD** 将完整的演练闭环打包为单个纯 Go 二进制（通过 `go:embed` 内嵌预压缩 React 19 控制台，底层采用纯 Go SQLite，零外部数据库或中间件依赖）：
 
 | 模块 | 核心能力 |
 | :--- | :--- |
@@ -88,17 +88,17 @@
 
 ### 方式一：下载 GitHub Release 开箱即用包（推荐）
 
-前往 [GitHub Releases](https://github.com/meeee11/fishtool/releases) 下载对应平台压缩包（Windows 为 `.zip`，Linux `amd64`/`arm64` 为 `.tar.gz`），包内已自带单文件二进制、`START-HERE.txt`、完整中英文文档（`README` / `docs/`）、MCP Agent Skill（`skills/`）与离线改密脚本，解压即可运行：
+前往 [GitHub Releases](https://github.com/meeee11/phishguard/releases) 下载对应平台压缩包（Windows 为 `.zip`，Linux `amd64`/`arm64` 为 `.tar.gz`），包内已自带单文件二进制、`START-HERE.txt`、完整中英文文档（`README` / `docs/`）、MCP Agent Skill（`skills/`）与离线改密脚本，解压即可运行：
 
 ```bash
 # Linux（amd64 / arm64）
-tar xzf fishtool-v2.18.0-linux-amd64.tar.gz
-cd fishtool-v2.18.0-linux-amd64
-./fishtool
+tar xzf phishguard-v2.18.0-linux-amd64.tar.gz
+cd phishguard-v2.18.0-linux-amd64
+./phishguard
 
-# Windows PowerShell（或直接双击解压目录中的 fishtool.exe）
-Expand-Archive fishtool-v2.18.0-windows-amd64.zip -DestinationPath .
-.\fishtool-v2.18.0-windows-amd64\fishtool.exe
+# Windows PowerShell（或直接双击解压目录中的 phishguard.exe）
+Expand-Archive phishguard-v2.18.0-windows-amd64.zip -DestinationPath .
+.\phishguard-v2.18.0-windows-amd64\phishguard.exe
 ```
 
 > 首次启动会自动初始化 `data/` 目录，并在终端横幅打印随机管理路径（`/manage-xxxx/`）与一次性管理员账号密码；Windows 下按回车可隐藏终端窗口继续后台运行。
@@ -110,7 +110,7 @@ Expand-Archive fishtool-v2.18.0-windows-amd64.zip -DestinationPath .
 ```bash
 # Linux / macOS（自动构建并内嵌 frontend，产物输出至 dist/）
 bash deploy/scripts/build.sh
-bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
+bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/phishguard-linux
 
 # Windows PowerShell
 .\deploy\scripts\build.ps1
@@ -121,8 +121,8 @@ bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 
 ```bash
 # 完整镜像（含 MinGW，支持在线构建 EXE，默认 TZ=Asia/Shanghai）
-docker build -f deploy/Dockerfile -t fishtool .
-docker run -d -p 8080:8080 -v fishtool-data:/data fishtool
+docker build -f deploy/Dockerfile -t phishguard .
+docker run -d -p 8080:8080 -v phishguard-data:/data phishguard
 
 # 生产推荐：只读根文件系统 + 能力裁剪 + 资源上限
 docker compose -f deploy/docker-compose.yml up -d --build
@@ -134,7 +134,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 ```bash
 # 1. 启动后端（首次运行自动建库并在 stderr 打印随机管理路径与初始凭据，仅显示一次）
-cd backend && go run ./cmd/fishtool
+cd backend && go run ./cmd/phishguard
 
 # 2. 启动前端控制台（Vite :5174 自动代理 /api 至 :8080）
 cd frontend && npm install && npm run dev
@@ -309,7 +309,7 @@ PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context
 ```jsonc
 {
   "mcpServers": {
-    "fishtool": {
+    "phishguard": {
       "type": "http",
       "url": "http://127.0.0.1:8080/manage-xxxx/mcp?mode=compact",
       "headers": { "Authorization": "Bearer <创建令牌时生成的明文>" }
@@ -328,7 +328,7 @@ PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context
 | 层面 | 核心机制 |
 | :--- | :--- |
 | **SQLite 与存储** | WAL 读写分离连接池（Reader 上限 `max(4, min(8, NumCPU))`，页缓存 `16/6 MiB` 稳态 ~40–64 MiB）、512 条全局 + 事务级 `stmtCache`、统一 `schema.sql` 与 `schema_stamp` 守卫、8 ms 微批异步写入 |
-| **零堆冗余与内存护栏** | 离线 `ip2region` 采用 512 KiB VectorIndex + `file.ReadAt`（消除 ~118 MiB 堆驻留）；PDF 字体流式 `ReaderAt`；EXE 基座缓存 48 MiB LRU 硬顶；默认 `GOMEMLIMIT=512MiB`（可通过 `FISHTOOL_MEM_LIMIT` 调整） |
+| **零堆冗余与内存护栏** | 离线 `ip2region` 采用 512 KiB VectorIndex + `file.ReadAt`（消除 ~118 MiB 堆驻留）；PDF 字体流式 `ReaderAt`；EXE 基座缓存 48 MiB LRU 硬顶；默认 `GOMEMLIMIT=512MiB`（可通过 `PHISHGUARD_MEM_LIMIT` 调整） |
 | **演练与管理热路径** | 分片低争用限流器、Aho-Corasick DFA 扫描器匹配、令牌正负双缓存、池化 Gzip-4 响应、静态资源 ETag 前置短路、War Room / Dashboard `singleflight` 读缓存、O(1) 内存流式 CSV 导出 |
 | **零堆拷贝预压缩前端** | Vite 8（Rolldown）按需拆包，构建期预压 `.br`/`.gz` 直接从 `embed.FS` `.rodata` 流式直出（0 MiB 额外堆副本）；作战大屏全 GPU 合成 + 后台休眠 + 虚拟滚动 |
 
@@ -341,7 +341,7 @@ PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context
 | **管理面防护与合规** | 随机管理路径（`/manage-<random>`）、首次启动凭据仅打印一次至 stderr、登录强制授权勾选与双语法律声明弹窗、IP + 账号双档限流、严格 CSP（脚本 SHA-256 哈希白名单）、`X-Frame-Options`、原生 TLS（自动启用 `Secure` Cookie 与 HSTS） |
 | **站内会话与 CSRF** | 彻底消除 HTML 内联令牌；Cookie 模式采用 `HttpOnly; SameSite=Lax` Cookie + `Sec-Fetch-Site`/`Origin`/`Referer` 同源防护，与 URL 模式严格隔离 |
 | **出站 SSRF 防护（`safeweb`）** | Webhook / 反向代理 / 通知通道共享拨号时 DNS 重解析直连校验，阻断 DNS Rebinding 及环回/私网/云元数据/CGNAT/NAT64/IPv4-mapped IPv6（LLM 与载荷连通测试默认允许靶场内网，支持一键收紧为仅公网） |
-| **主密钥与敏感凭据** | SMTP 密码、LLM Key、DKIM 私钥、Webhook 密钥与 Cloudflare 固定隧道 Token 均以本地 `master.key`（AES-256-GCM）加密存储；提供离线 `fishtool rotate-master-key` 原子轮换 |
+| **主密钥与敏感凭据** | SMTP 密码、LLM Key、DKIM 私钥、Webhook 密钥与 Cloudflare 固定隧道 Token 均以本地 `master.key`（AES-256-GCM）加密存储；提供离线 `phishguard rotate-master-key` 原子轮换 |
 | **反代信任与时间模型** | 默认不信任转发头，仅对 `-trusted-proxies` 或系统设置中显式声明的可信网段采信 `X-Forwarded-For`；底层持久化与调度统一为 UTC 毫秒整数，展示与日配额重置默认 `Asia/Shanghai`（可在 `data/config.toml` 配置 `timezone`） |
 | **数据留存与审计** | 默认不开启自动删库与密码脱敏；全量 CSV 导出自动防公式注入；站点配置与业务变更记录字段级审计日志 |
 
@@ -352,28 +352,28 @@ PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context
 ### 命令行入口
 
 ```text
-fishtool [-addr 0.0.0.0:8080] [-data-dir data] [-db-path ""] [-dev]
+phishguard [-addr 0.0.0.0:8080] [-data-dir data] [-db-path ""] [-dev]
          [-log-level info] [-trusted-proxies ""] [-tls-cert ""] [-tls-key ""] [-version]
-fishtool version
-fishtool rotate-master-key --data-dir <数据目录>
+phishguard version
+phishguard rotate-master-key --data-dir <数据目录>
 
 # 离线签名更新包打包/验签工具（开发/发布侧）
 go run ./cmd/packupdate -gen-key
-go run ./cmd/packupdate -binary <fishtool二进制> -priv-key <私钥> -out fishtool.pgupdate
-go run ./cmd/packupdate -verify fishtool.pgupdate -pub-key <公钥>
+go run ./cmd/packupdate -binary <phishguard二进制> -priv-key <私钥> -out phishguard.pgupdate
+go run ./cmd/packupdate -verify phishguard.pgupdate -pub-key <公钥>
 ```
 
 | 参数 / 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `-addr` | `0.0.0.0:8080` | 管理面监听地址 |
 | `-data-dir` | `data` | 运行时数据目录（库、主密钥、附件、证据、归档、证书、GeoIP、按日滚动日志） |
-| `-db-path` | `<data-dir>/fishtool.db` | 自定义 SQLite 数据库路径 |
+| `-db-path` | `<data-dir>/phishguard.db` | 自定义 SQLite 数据库路径 |
 | `-dev` | `false` | 开发模式（不托管内嵌前端） |
 | `-log-level` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
 | `-trusted-proxies` | 空 | 可信反向代理 IP/CIDR 列表（系统设置热更新优先于启动参数） |
 | `-tls-cert` / `-tls-key` | 空 | 管理面原生 TLS 证书与私钥（成对提供） |
 | `-version` / `version` | `false` | 打印版本、Commit、构建时间与平台信息后退出 |
-| `FISHTOOL_MEM_LIMIT` | `512MiB` | Go 运行时软内存上限（遵循 `GOMEMLIMIT`，支持 `512MiB` / `1GiB` / `off`） |
+| `PHISHGUARD_MEM_LIMIT` | `512MiB` | Go 运行时软内存上限（遵循 `GOMEMLIMIT`，支持 `512MiB` / `1GiB` / `off`） |
 
 ### Nginx 反向代理参考
 
@@ -395,7 +395,7 @@ location / {
   # 在线改密模式（旧会话缓存存在至多 30 秒窗口）：
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **备份与升级**：数据目录 `data/` 包含 `fishtool.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；数据库采用统一 `schema.sql` 与 `schema_stamp` 完整性印章守卫，详见 [docs/backup-restore.md](docs/backup-restore.md)。
+- **备份与升级**：数据目录 `data/` 包含 `phishguard.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；数据库采用统一 `schema.sql` 与 `schema_stamp` 完整性印章守卫，详见 [docs/backup-restore.md](docs/backup-restore.md)。
 
 ---
 
@@ -412,7 +412,7 @@ location / {
 ├── LICENSE                    # GNU AGPL-3.0 开源协议
 ├── SECURITY.md                # 安全漏洞反馈与授权使用边界
 ├── backend/
-│   ├── cmd/fishtool/          # 主服务 CLI（含 version / rotate-master-key）
+│   ├── cmd/phishguard/          # 主服务 CLI（含 version / rotate-master-key）
 │   ├── cmd/genapitypes/       # Go wire 类型 → TypeScript 契约生成器
 │   ├── cmd/packupdate/        # Ed25519 签名 .pgupdate 离线更新打包/验签工具
 │   ├── internal/
@@ -469,7 +469,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 
 ## 合规与免责声明 / Compliance & Disclaimer
 
-本项目（PHISHGUARD / fishtool）为双用途安全评估工具，定位与 GoPhish 等企业安全意识演练平台一致，**仅用于经明确书面授权的**企业安全意识培训、内部钓鱼演练、红队评估及安全研究。
+本项目（PHISHGUARD）为双用途安全评估工具，定位与 GoPhish 等企业安全意识演练平台一致，**仅用于经明确书面授权的**企业安全意识培训、内部钓鱼演练、红队评估及安全研究。
 
 使用本软件前，使用者必须确认并遵守以下条款：
 
@@ -478,7 +478,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 - **内部审批与最小影响**：演练前完成必要的内部合规审批（如安全、法务、HR 部门），妥善保管演练数据，严禁用于任何未授权攻击、凭据窃取或恶意传播；
 - **风险自担**：本软件按“现状（AS IS）”提供，不附带任何明示或暗示的担保。因未授权使用、违规部署或滥用本软件引发的一切法律责任与直接/间接损失，均由使用者自行承担，项目作者与贡献者不承担任何责任。
 
-> **English Notice**: PHISHGUARD (fishtool) is a dual-use security awareness and phishing simulation platform intended **solely for authorized** enterprise security training, internal drills, and penetration testing with explicit prior written authorization. Users are solely responsible for complying with all applicable laws, regulations, and organizational policies. The software is provided "AS IS" without warranty of any kind; the authors and contributors assume no liability for any unauthorized use, misuse, or resulting damages.
+> **English Notice**: PHISHGUARD is a dual-use security awareness and phishing simulation platform intended **solely for authorized** enterprise security training, internal drills, and penetration testing with explicit prior written authorization. Users are solely responsible for complying with all applicable laws, regulations, and organizational policies. The software is provided "AS IS" without warranty of any kind; the authors and contributors assume no liability for any unauthorized use, misuse, or resulting damages.
 
 安全漏洞反馈请参见 [SECURITY.md](SECURITY.md)。
 
@@ -486,7 +486,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 
 ## 贡献者 / Contributors
 
-感谢所有为 PHISHGUARD 做出贡献的开发者（完整统计见 [GitHub Contributors](https://github.com/meeee11/fishtool/graphs/contributors)）：
+感谢所有为 PHISHGUARD 做出贡献的开发者（完整统计见 [GitHub Contributors](https://github.com/meeee11/phishguard/graphs/contributors)）：
 
 - [@meeee11](https://github.com/meeee11)
 - [@liuzx012](https://github.com/liuzx012)

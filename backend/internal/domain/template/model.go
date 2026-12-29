@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 type EmailTemplate struct {

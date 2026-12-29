@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"fishtool/internal/doctime"
-	domainsmtp "fishtool/internal/domain/smtp"
+	"phishguard/internal/doctime"
+	domainsmtp "phishguard/internal/domain/smtp"
 )
 
 type EmailBounce = domainsmtp.EmailBounce

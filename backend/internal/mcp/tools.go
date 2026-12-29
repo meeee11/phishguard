@@ -4,10 +4,10 @@ import (
 	"net/url"
 	"reflect"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/guard"
-	"fishtool/internal/service/cftunnel"
-	flowsvc "fishtool/internal/service/flow"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/guard"
+	"phishguard/internal/service/cftunnel"
+	flowsvc "phishguard/internal/service/flow"
 )
 
 func registerTools() []Tool {

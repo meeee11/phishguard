@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/secret"
+	"phishguard/internal/secret"
 )
 
 const defaultChunkSize = 500

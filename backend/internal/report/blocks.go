@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"fishtool/internal/util"
+	"phishguard/internal/util"
 )
 
 type nullCanvas struct{}

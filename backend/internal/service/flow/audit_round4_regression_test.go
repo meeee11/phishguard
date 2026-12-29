@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 // Regression test: ProcessSubmit runs submit steps inside RunInTx, then invokes

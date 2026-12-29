@@ -6,17 +6,17 @@ import (
 	"net/http"
 	"strings"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/builtin"
-	domainflow "fishtool/internal/domain/flow"
-	domainkit "fishtool/internal/domain/kit"
-	flowservice "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/builtin"
+	domainflow "phishguard/internal/domain/flow"
+	domainkit "phishguard/internal/domain/kit"
+	flowservice "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 func transReqToStore(t dto.CreateScenarioTransitionRequest, sid, pid, status string) store.ScenarioTransition {

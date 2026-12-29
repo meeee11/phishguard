@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domainsmtp "fishtool/internal/domain/smtp"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domainsmtp "phishguard/internal/domain/smtp"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/store"
 )
 
 func TestBounceClassificationIgnoresRecipientAddressSubstrings(t *testing.T) {

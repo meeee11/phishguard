@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"strings"
 
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/store"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/validator"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/store"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/validator"
 )
 
 type CreateSiteServiceRequest struct {

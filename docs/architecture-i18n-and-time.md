@@ -26,7 +26,7 @@ type Message struct {
 
 ```json
 {
-  "type": "urn:fishtool:problem:campaign-resume-has-unplanned",
+  "type": "urn:phishguard:problem:campaign-resume-has-unplanned",
   "title": "Conflict",
   "status": 409,
   "detail": "人类可读说明",

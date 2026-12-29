@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/logutil"
-	"fishtool/internal/service/notification"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/logutil"
+	"phishguard/internal/service/notification"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 func (s *Service) RunSendJob(ctx context.Context, jobID string) {

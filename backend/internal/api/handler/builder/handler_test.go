@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/api/shared"
-	"fishtool/internal/crypto"
-	"fishtool/internal/payload/build"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/crypto"
+	"phishguard/internal/payload/build"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func newTestBuilderHandler(t *testing.T) (*Handler, *sqlite.Store) {

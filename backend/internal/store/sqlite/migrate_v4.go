@@ -13,9 +13,9 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/logutil"
-	"fishtool/internal/payload/model"
+	"phishguard/internal/doctime"
+	"phishguard/internal/logutil"
+	"phishguard/internal/payload/model"
 )
 
 const v4SchemaSQL = `

@@ -156,7 +156,7 @@ export const getRetentionPolicy = apiCall<RetentionPolicy>('settingsRetentionGet
 export const updateRetentionPolicy = apiWithBody<RetentionPolicy, RetentionPolicy>('settingsRetentionPut');
 export const runRetentionNow = apiCall<RetentionRunResult>('settingsRetentionRun', { timeoutMs: 5 * 60_000 });
 export const downloadDbBackup = () => apiDownloadBlob('settingsDbBackup', {
-  timeoutMs: 10 * 60_000, fallbackFilename: `fishtool-backup-${new Date().toISOString().slice(0, 10)}.db`,
+  timeoutMs: 10 * 60_000, fallbackFilename: `phishguard-backup-${new Date().toISOString().slice(0, 10)}.db`,
 });
 export const vacuumDatabase = apiCall<DBVacuumResponse>('settingsDbVacuum', { timeoutMs: 10 * 60_000 });
 export const getTrustedProxies = apiCall<{ spec: string }>('settingsTrustedProxiesGet');

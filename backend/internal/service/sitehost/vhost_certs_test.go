@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/store"
+	"phishguard/internal/store"
 )
 
 func genTestCertPEM(t *testing.T, hostname string, notAfter time.Time) (string, string) {

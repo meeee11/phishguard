@@ -6,9 +6,9 @@ import (
 	"net/url"
 	"strings"
 
-	"fishtool/internal/api/response"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/response"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
 )
 
 const maxInternalCaptureBytes = (4 << 20) + 1

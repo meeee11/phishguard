@@ -15,15 +15,15 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/crypto"
-	"fishtool/internal/payload/build"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/payload/proto"
-	llmsvc "fishtool/internal/service/llm"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/crypto"
+	"phishguard/internal/payload/build"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/payload/proto"
+	llmsvc "phishguard/internal/service/llm"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
 )
 
 type LLMResolver func(ctx context.Context, configID, modelOverride string) (llmsvc.Provider, store.LLMConfig, *apperr.AppError)

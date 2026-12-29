@@ -42,7 +42,7 @@
 // Claude Code / Cursor 的 mcpServers（写入各自的配置）
 {
   "mcpServers": {
-    "fishtool": {
+    "phishguard": {
       "type": "http",
       "url": "http://host:8080/manage-xxxx/mcp?mode=compact",
       "headers": { "Authorization": "Bearer <创建令牌时得到的明文>" }

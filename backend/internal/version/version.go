@@ -89,5 +89,5 @@ func (i Info) CLIString() string {
 		parts = append(parts, "built "+i.BuildTime)
 	}
 	parts = append(parts, fmt.Sprintf("%s %s/%s", i.GoVersion, i.OS, i.Arch))
-	return fmt.Sprintf("fishtool %s (%s)", i.Version, strings.Join(parts, ", "))
+	return fmt.Sprintf("phishguard %s (%s)", i.Version, strings.Join(parts, ", "))
 }

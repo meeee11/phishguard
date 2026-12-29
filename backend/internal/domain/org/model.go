@@ -1,6 +1,6 @@
 package org
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 const (
 	KindCompany, KindDepartment            = "company", "department"

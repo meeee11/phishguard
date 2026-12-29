@@ -2039,6 +2039,7 @@ export interface Host {
   first_seen_at: MillisTime;
   last_seen_at: MillisTime;
   checkin_count: number;
+  target_labels?: string[];
   created_at: MillisTime;
   updated_at: MillisTime;
 }
@@ -2054,6 +2055,15 @@ export interface PayloadRun {
   started_at: MillisTime;
   received_at: MillisTime;
   created_at: MillisTime;
+  hostname?: string;
+  username?: string;
+  domain?: string;
+  os_version?: string;
+  target_label?: string;
+  campaign_id?: string;
+  artifact_filename?: string;
+  observation_count?: number;
+  evidence_count?: number;
 }
 
 export interface Observation {

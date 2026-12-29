@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/store"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/validator"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/store"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/validator"
 )
 
 const maxEnrollAddresses = 20000

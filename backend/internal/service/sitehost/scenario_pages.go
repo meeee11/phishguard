@@ -24,17 +24,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/api/shared"
-	"fishtool/internal/attachmentfile"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/logutil"
-	"fishtool/internal/redact"
-	"fishtool/internal/secret"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/attachmentfile"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/logutil"
+	"phishguard/internal/redact"
+	"phishguard/internal/secret"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/safeweb"
 )
 
 const proxyCacheCap = 64
@@ -1325,7 +1325,7 @@ func (sc siteCtx) pageConfigError(w http.ResponseWriter, r *http.Request, page s
 		html.EscapeString(page.Title), html.EscapeString(kind), html.EscapeString(reason))
 }
 
-const adminSessionCookieName = "fishtool_session"
+const adminSessionCookieName = "phishguard_session"
 
 func (sr *Runner) proxyForURL(rawURL string, tokenQueryKeys []string, cookieMode bool) (*httputil.ReverseProxy, error) {
 	trimmed := strings.TrimSpace(rawURL)

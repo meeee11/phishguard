@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	domainflow "fishtool/internal/domain/flow"
-	"fishtool/internal/redact"
-	"fishtool/internal/store"
+	domainflow "phishguard/internal/domain/flow"
+	"phishguard/internal/redact"
+	"phishguard/internal/store"
 )
 
 // R3-06: emailBlocked must suppress writeEvent, decision_http, ProcessTrigger, and RenderPage page_load.

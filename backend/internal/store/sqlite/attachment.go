@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainattachment "fishtool/internal/domain/attachment"
+	"phishguard/internal/doctime"
+	domainattachment "phishguard/internal/domain/attachment"
 )
 
 type Attachment = domainattachment.Attachment

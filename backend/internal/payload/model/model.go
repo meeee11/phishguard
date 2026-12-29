@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 const SchemaVersion = 4

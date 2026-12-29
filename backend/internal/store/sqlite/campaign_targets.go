@@ -7,10 +7,10 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
 )
 
 type OrgUnitStat = domaincampaign.OrgUnitStat

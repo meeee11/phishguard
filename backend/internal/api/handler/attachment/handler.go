@@ -17,17 +17,17 @@ import (
 	"sync"
 	"unicode"
 
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/attachmentfile"
-	"fishtool/internal/logutil"
-	"fishtool/internal/secret"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/attachmentfile"
+	"phishguard/internal/logutil"
+	"phishguard/internal/secret"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 const MaxAttachmentBytes int64 = 25 << 20

@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 	"crypto/sha256"
 	"encoding/hex"
 
-	"fishtool/internal/payload/model"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/payload/model"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {

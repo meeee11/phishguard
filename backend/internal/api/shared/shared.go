@@ -15,13 +15,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/logutil"
-	"fishtool/internal/service/events"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/proxytrust"
+	"phishguard/internal/api/response"
+	"phishguard/internal/logutil"
+	"phishguard/internal/service/events"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/proxytrust"
 )
 
 const (

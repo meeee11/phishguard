@@ -8,15 +8,15 @@ import (
 	"slices"
 	"strings"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/doctime"
-	mcpsvc "fishtool/internal/mcp"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/doctime"
+	mcpsvc "phishguard/internal/mcp"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
 )
 
 type Handler struct {

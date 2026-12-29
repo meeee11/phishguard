@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/attachmentfile"
-	"fishtool/internal/doctime"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/secret"
+	"phishguard/internal/attachmentfile"
+	"phishguard/internal/doctime"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/secret"
 )
 
 type SiteAsset = domainsite.SiteAsset

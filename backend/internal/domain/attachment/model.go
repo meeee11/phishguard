@@ -1,6 +1,6 @@
 package attachment
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 type Attachment struct {
 	ID          string          `json:"id"`

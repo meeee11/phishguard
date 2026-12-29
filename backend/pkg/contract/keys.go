@@ -1,7 +1,7 @@
 // Package contract declares catalog message keys shared across backend layers.
 package contract
 
-import "fishtool/pkg/msg"
+import "phishguard/pkg/msg"
 
 const (
 	CampaignEnrollLimit            = msg.Key("campaign.enroll_limit")

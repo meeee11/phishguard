@@ -26,10 +26,10 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/logutil"
-	"fishtool/internal/systemstats"
-	"fishtool/internal/version"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/logutil"
+	"phishguard/internal/systemstats"
+	"phishguard/internal/version"
+	"phishguard/pkg/safeweb"
 )
 
 const (
@@ -49,7 +49,7 @@ const (
 )
 
 // PublicKeyBase64 can be embedded at build time via:
-//   -ldflags "-X fishtool/internal/updater.PublicKeyBase64=<base64-ed25519-pubkey>"
+//   -ldflags "-X phishguard/internal/updater.PublicKeyBase64=<base64-ed25519-pubkey>"
 var PublicKeyBase64 = ""
 
 // ErrorCode classifies update validation/runtime failures for clean API mapping.
@@ -298,7 +298,7 @@ func (s *Service) resolvePublicKeyLocked() (ed25519.PublicKey, string, string, b
 			return pk, "embedded", raw, false
 		}
 	}
-	if raw := strings.TrimSpace(os.Getenv("FISHTOOL_UPDATE_PUBKEY")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("PHISHGUARD_UPDATE_PUBKEY")); raw != "" {
 		if pk, err := ParsePublicKey(raw); err == nil {
 			return pk, "env", raw, false
 		}
@@ -379,7 +379,7 @@ func checkDirWritable(dir string) bool {
 	if strings.TrimSpace(dir) == "" {
 		return false
 	}
-	f, err := os.CreateTemp(dir, ".fishtool-writecheck-*")
+	f, err := os.CreateTemp(dir, ".phishguard-writecheck-*")
 	if err != nil {
 		return false
 	}
@@ -394,8 +394,8 @@ func (s *Service) selfUpdateCapabilityLocked() (exePath string, canUpdate bool, 
 	if err != nil {
 		return "", false, "executable_unresolved"
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("FISHTOOL_DISABLE_SELF_UPDATE")), "1") ||
-		strings.EqualFold(strings.TrimSpace(os.Getenv("FISHTOOL_DISABLE_SELF_UPDATE")), "true") {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PHISHGUARD_DISABLE_SELF_UPDATE")), "1") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("PHISHGUARD_DISABLE_SELF_UPDATE")), "true") {
 		return exe, false, "env_disabled"
 	}
 	if s.exePathOverride == "" && isRunningInContainer() {
@@ -475,7 +475,7 @@ func CleanupStaleFiles() {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if (strings.HasPrefix(name, ".fishtool-update-") && strings.HasSuffix(name, ".tmp")) ||
+		if (strings.HasPrefix(name, ".phishguard-update-") && strings.HasSuffix(name, ".tmp")) ||
 			name == oldPrefix || strings.HasPrefix(name, oldPrefix+".") {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
@@ -551,7 +551,7 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 	rel := versionRelation(curVer.Version, manifest.Version)
 	stageID := randomID()
 	exeDir := filepath.Dir(exePath)
-	stagedBinPath := filepath.Join(exeDir, fmt.Sprintf(".fishtool-update-%s.tmp", stageID))
+	stagedBinPath := filepath.Join(exeDir, fmt.Sprintf(".phishguard-update-%s.tmp", stageID))
 	if err := extractAndVerifyBinary(binZF, stagedBinPath, manifest.BinarySize, manifest.BinarySHA256); err != nil {
 		_ = os.Remove(stagedBinPath)
 		return StagedSummary{}, err

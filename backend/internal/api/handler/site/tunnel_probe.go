@@ -14,17 +14,17 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/logutil"
-	"fishtool/internal/service/cftunnel"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/logutil"
+	"phishguard/internal/service/cftunnel"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/safeweb"
 )
 
 func (h *Handler) saveSiteCFTunnelToken(ctx context.Context, siteID, plainToken string) error {

@@ -1,9 +1,9 @@
 package dashboard
 
 import (
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
 )
 
 type CampaignOverview struct {

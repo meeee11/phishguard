@@ -14,8 +14,8 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/payload/model"
-	"fishtool/internal/peutil"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/peutil"
 )
 
 func baseSystemLibraries() []string {
@@ -224,7 +224,7 @@ func (c *Compiler) CompileWorkspace(ctx context.Context, arch model.Arch, source
 	if err != nil {
 		return nil, err
 	}
-	tmpDir, err := os.MkdirTemp("", "fishtool-agentbuild-*")
+	tmpDir, err := os.MkdirTemp("", "phishguard-agentbuild-*")
 	if err != nil {
 		return nil, fmt.Errorf("create build temp dir: %w", err)
 	}

@@ -38,7 +38,7 @@ function parsePrometheusText(raw: string): Map<string, number> {
 function extractCampaignStatusCounts(metrics: Map<string, number>) {
   const rows: Array<{ status: string; count: number }> = [];
   for (const [k, v] of metrics.entries()) {
-    const m = /^fishtool_campaigns_total\{status="([^"]+)"\}$/.exec(k);
+    const m = /^phishguard_campaigns_total\{status="([^"]+)"\}$/.exec(k);
     if (m?.[1]) rows.push({ status: m[1], count: v });
   }
   return rows.sort((a, b) => b.count - a.count);
@@ -274,7 +274,7 @@ export function HealthSection() {
   const metricsQuery = useQuery({ queryKey: queryKeys.ops.metricsText, queryFn: getMetricsText, refetchInterval: 30_000, gcTime: 30_000 });
   const parsedMetrics = useMemo(() => (metricsQuery.data ? parsePrometheusText(metricsQuery.data) : new Map<string, number>()), [metricsQuery.data]);
   const campaignCounts = useMemo(() => extractCampaignStatusCounts(parsedMetrics), [parsedMetrics]);
-  const failedEmails = parsedMetrics.get('fishtool_scheduler_emails_failed_total') ?? 0;
+  const failedEmails = parsedMetrics.get('phishguard_scheduler_emails_failed_total') ?? 0;
   const rawMetricsLineCount = useMemo(() => (metricsQuery.data ? metricsQuery.data.trim().split('\n').length : 0), [metricsQuery.data]);
 
   return (
@@ -329,11 +329,11 @@ export function HealthSection() {
           skeleton={<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-20 rounded-lg" />)}</div>}
         >
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <MetricTile label={t('settings.ops.jobsProcessed')} value={formatNumber(parsedMetrics.get('fishtool_scheduler_jobs_processed_total') ?? 0)} />
-            <MetricTile label={t('settings.health.emailsSent')} value={formatNumber(parsedMetrics.get('fishtool_scheduler_emails_sent_total') ?? 0)} valueClassName="text-success-ink" />
+            <MetricTile label={t('settings.ops.jobsProcessed')} value={formatNumber(parsedMetrics.get('phishguard_scheduler_jobs_processed_total') ?? 0)} />
+            <MetricTile label={t('settings.health.emailsSent')} value={formatNumber(parsedMetrics.get('phishguard_scheduler_emails_sent_total') ?? 0)} valueClassName="text-success-ink" />
             <MetricTile label={t('settings.health.emailsFailed')} value={formatNumber(failedEmails)} valueClassName={failedEmails > 0 ? 'text-danger-ink' : 'text-ink'} />
-            <MetricTile label={t('settings.ops.entSites')} value={`${formatNumber(parsedMetrics.get('fishtool_sites_running') ?? 0)} / ${formatNumber(parsedMetrics.get('fishtool_sites_total') ?? 0)}`} />
-            <MetricTile label={t('settings.health.activeSmtp')} value={formatNumber(parsedMetrics.get('fishtool_smtp_accounts_active') ?? 0)} />
+            <MetricTile label={t('settings.ops.entSites')} value={`${formatNumber(parsedMetrics.get('phishguard_sites_running') ?? 0)} / ${formatNumber(parsedMetrics.get('phishguard_sites_total') ?? 0)}`} />
+            <MetricTile label={t('settings.health.activeSmtp')} value={formatNumber(parsedMetrics.get('phishguard_smtp_accounts_active') ?? 0)} />
           </div>
           {campaignCounts.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-muted/25 px-3.5 py-2.5 text-xs">

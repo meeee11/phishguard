@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	domainflow "fishtool/internal/domain/flow"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	domainflow "phishguard/internal/domain/flow"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func openAuditRound2FlowEnv(t *testing.T) (*FlowEngine, *sqlite.Store) {

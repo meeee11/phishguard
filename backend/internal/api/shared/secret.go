@@ -32,9 +32,9 @@ var (
 		{"site_services", "cf_tunnel_token_enc", LabelSiteCFTunnelToken},
 	}
 	secretAADMap = map[string][]byte{
-		LabelSMTPPassword: []byte("fishtool:" + LabelSMTPPassword), LabelSMTPDKIMKey: []byte("fishtool:" + LabelSMTPDKIMKey),
-		LabelLLMAPIKey: []byte("fishtool:" + LabelLLMAPIKey), LabelTrackingToken: []byte("fishtool:" + LabelTrackingToken),
-		LabelNotificationWebhook: []byte("fishtool:" + LabelNotificationWebhook), LabelSiteCFTunnelToken: []byte("fishtool:" + LabelSiteCFTunnelToken),
+		LabelSMTPPassword: []byte("phishguard:" + LabelSMTPPassword), LabelSMTPDKIMKey: []byte("phishguard:" + LabelSMTPDKIMKey),
+		LabelLLMAPIKey: []byte("phishguard:" + LabelLLMAPIKey), LabelTrackingToken: []byte("phishguard:" + LabelTrackingToken),
+		LabelNotificationWebhook: []byte("phishguard:" + LabelNotificationWebhook), LabelSiteCFTunnelToken: []byte("phishguard:" + LabelSiteCFTunnelToken),
 	}
 	secretScratchPool      = sync.Pool{New: func() any { return new(secretScratch) }}
 	errInvalidAESKeyLength = errors.New("key must be 32 bytes for AES-256")
@@ -46,7 +46,7 @@ func secretAAD(label string) []byte {
 	if b, ok := secretAADMap[label]; ok {
 		return b
 	}
-	return []byte("fishtool:" + label)
+	return []byte("phishguard:" + label)
 }
 
 type secretScratch struct {
@@ -152,9 +152,13 @@ func (s *SecretService) Decrypt(ciphertext, label string) (string, error) {
 	if len(buf) < nonceSize {
 		return "", fmt.Errorf("decrypt failed: ciphertext too short")
 	}
-	plain, err := s.aead.Open(buf[nonceSize:nonceSize], buf[:nonceSize], buf[nonceSize:], aad)
+	plain, err := s.aead.Open(nil, buf[:nonceSize], buf[nonceSize:], aad)
 	if err != nil {
-		return "", fmt.Errorf("decrypt failed: decrypt: %w", err)
+		// Backward compatibility for ciphertexts encrypted before the PHISHGUARD rename.
+		plain, err = s.aead.Open(nil, buf[:nonceSize], buf[nonceSize:], []byte("fishtool:"+label))
+		if err != nil {
+			return "", fmt.Errorf("decrypt failed: decrypt: %w", err)
+		}
 	}
 	return string(plain), nil
 }

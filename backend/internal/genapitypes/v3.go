@@ -7,24 +7,24 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/dto"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaindashboard "fishtool/internal/domain/dashboard"
-	domainflow "fishtool/internal/domain/flow"
-	domainkit "fishtool/internal/domain/kit"
-	domainsite "fishtool/internal/domain/site"
-	domainsmtp "fishtool/internal/domain/smtp"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/geoip"
-	"fishtool/internal/mcp"
-	campaignservice "fishtool/internal/service/campaign"
-	"fishtool/internal/service/cftunnel"
-	eventssvc "fishtool/internal/service/events"
-	flowsvc "fishtool/internal/service/flow"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
-	"fishtool/internal/updater"
-	"fishtool/internal/version"
+	"phishguard/internal/api/dto"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaindashboard "phishguard/internal/domain/dashboard"
+	domainflow "phishguard/internal/domain/flow"
+	domainkit "phishguard/internal/domain/kit"
+	domainsite "phishguard/internal/domain/site"
+	domainsmtp "phishguard/internal/domain/smtp"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/geoip"
+	"phishguard/internal/mcp"
+	campaignservice "phishguard/internal/service/campaign"
+	"phishguard/internal/service/cftunnel"
+	eventssvc "phishguard/internal/service/events"
+	flowsvc "phishguard/internal/service/flow"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
+	"phishguard/internal/updater"
+	"phishguard/internal/version"
 )
 
 type entry struct {
@@ -208,7 +208,7 @@ func v3StructFields(t reflect.Type, namedStructs, namedEnums map[reflect.Type]st
 
 func v3TSType(t reflect.Type, namedStructs, namedEnums map[reflect.Type]string) (string, error) {
 	switch {
-	case t.PkgPath() == "fishtool/internal/doctime" && t.Name() == "Instant":
+	case t.PkgPath() == "phishguard/internal/doctime" && t.Name() == "Instant":
 		return "MillisTime", nil
 	case t == timeType:
 		return "string", nil

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
 )
 
 func TestArchiveCampaignRedactsV4PackagingAndRecipePasswords(t *testing.T) {

@@ -1,6 +1,6 @@
 package notification
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 const (
 	LevelInfo, LevelWarning, LevelCritical        = "info", "warning", "critical"

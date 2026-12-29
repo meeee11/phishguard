@@ -1,6 +1,6 @@
 package campaign
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 type CanaryTarget struct {
 	ID              string          `json:"id"`

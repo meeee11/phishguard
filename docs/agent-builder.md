@@ -45,7 +45,7 @@
 ```
 
 - 主行为源码 `custom_source` 编译为 `agent.cpp`（≤ 8 MiB，必须实现 `int main()`），编译时自动补前置 `#include "agent_runtime.h"` 与 `#include "agent_workspace.h"`（已包含则不重复）。
-- 自定义源码的 `#include` 由编译器按 C++ 预处理器规则解析，**不做 `#include` 或内联汇编白名单拦截**；编译器子进程运行在 **fishtool 服务器本机**，因此拥有构建权限的控制台账号 / MCP 写令牌应视为具备编译任意代码的高权限主体。
+- 自定义源码的 `#include` 由编译器按 C++ 预处理器规则解析，**不做 `#include` 或内联汇编白名单拦截**；编译器子进程运行在 **phishguard 服务器本机**，因此拥有构建权限的控制台账号 / MCP 写令牌应视为具备编译任意代码的高权限主体。
 - 内置只读头文件共 5 个（会显示在控制台「头文件与 API」内置列表，并在编译时自动写入编译临时目录）：
   - `agent_runtime.h`：固定传输/加密/配置能力，`agentrt::load_config()` / `agentrt::config()`、`agentrt::Sink`/`Record`/`Field`、`records_json()`、`send_events_frame()`、`send_pending_artifacts()`，以及 `agent_win.h` 中的主机/系统/进程/网络/截图辅助函数（自动前置包含）；
   - `agent_win.h` / `agent_crypto.h` / `agent_json.h`：Win32 采集工具、BCrypt 加密与编码、轻量 JSON DOM；

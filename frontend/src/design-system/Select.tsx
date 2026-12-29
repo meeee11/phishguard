@@ -6,7 +6,7 @@ import { useFieldContext } from './fieldContext';
 
 const SELECT_TRIGGER_BASE =
   'w-full rounded-lg border border-border-strong bg-surface text-sm text-ink placeholder:text-ink-placeholder shadow-xs transition-colors hover:border-ink-placeholder/65 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15 disabled:cursor-not-allowed disabled:opacity-55';
-const EMPTY_SENTINEL = '__fishtool_empty__';
+const EMPTY_SENTINEL = '__phishguard_empty__';
 
 export interface SelectOption { value: string; label: string; description?: string; disabled?: boolean }
 export interface SelectProps {

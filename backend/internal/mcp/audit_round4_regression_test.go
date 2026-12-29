@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/doctime"
-	domainmcp "fishtool/internal/domain/mcp"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domainmcp "phishguard/internal/domain/mcp"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
 )
 
 func TestIdempotencyOverflowBlocksDuplicateReplay(t *testing.T) {

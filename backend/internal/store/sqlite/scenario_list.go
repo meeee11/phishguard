@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	domainflow "fishtool/internal/domain/flow"
+	domainflow "phishguard/internal/domain/flow"
 )
 
 type (

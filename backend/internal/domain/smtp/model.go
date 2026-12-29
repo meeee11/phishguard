@@ -1,6 +1,6 @@
 package smtp
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 const (
 	ModeDirectMX                               = "direct_mx"

@@ -8,17 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domainorg "fishtool/internal/domain/org"
-	domainperson "fishtool/internal/domain/person"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/redact"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domainorg "phishguard/internal/domain/org"
+	domainperson "phishguard/internal/domain/person"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/redact"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
 )
 
 func openViewsAuditStore(t *testing.T) (*sqlite.Store, *sql.DB) {

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 type ErrorCode string

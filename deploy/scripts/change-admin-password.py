@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reset the single administrator password directly in SQLite.
 
-Offline by default; --online explicitly permits use while fishtool is running.
+Offline by default; --online explicitly permits use while phishguard is running.
 Python 3 standard library only; no web/API endpoint is involved and the
 plaintext password is never accepted as an argument.
 """
@@ -28,22 +28,22 @@ MAX_PASSWORD_CHARS = 1_024
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Password reset for the single fishtool administrator, offline by default."
+        description="Password reset for the single phishguard administrator, offline by default."
     )
     location = parser.add_mutually_exclusive_group()
     location.add_argument(
         "--data-dir",
-        help="fishtool data directory (default: data)",
+        help="phishguard data directory (default: data)",
     )
     location.add_argument(
         "--db-path",
-        help="direct path to fishtool.db; overrides the default data directory",
+        help="direct path to phishguard.db; overrides the default data directory",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
         "--confirm-stopped",
         action="store_true",
-        help="confirm that the fishtool service/container is stopped",
+        help="confirm that the phishguard service/container is stopped",
     )
     mode.add_argument(
         "--online",
@@ -56,7 +56,7 @@ def parse_args() -> argparse.Namespace:
         help="read one password line from stdin instead of an interactive hidden prompt",
     )
     args = parser.parse_args()
-    args.db = Path(args.db_path) if args.db_path else Path(args.data_dir or "data") / "fishtool.db"
+    args.db = Path(args.db_path) if args.db_path else Path(args.data_dir or "data") / "phishguard.db"
     if not args.db.is_file():
         parser.error(f"database not found: {args.db}")
     return args
@@ -198,9 +198,9 @@ def main() -> int:
     print(f"Database backup: {backup}")
     if args.online:
         print("Warning: cached sessions may remain usable for up to 30 seconds; in-flight logins can also race the update.")
-        print("Sign in with the new password; stop and restart fishtool if immediate session invalidation is required.")
+        print("Sign in with the new password; stop and restart phishguard if immediate session invalidation is required.")
     else:
-        print("Start fishtool again and sign in with the new password.")
+        print("Start phishguard again and sign in with the new password.")
     return 0
 
 

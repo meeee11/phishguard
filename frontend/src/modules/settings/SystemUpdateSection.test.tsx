@@ -24,7 +24,7 @@ const baseStatus: SystemUpdateStatus = {
     arch: 'amd64',
   },
   started_at: '2026-12-20T01:00:00Z',
-  executable_path: 'D:\\deploy\\fishtool.exe',
+  executable_path: 'D:\\deploy\\phishguard.exe',
   can_self_update: true,
   public_key_configured: true,
   public_key_source: 'setting',
@@ -41,7 +41,7 @@ const baseStatus: SystemUpdateStatus = {
 
 const stagedSample: SystemUpdateStaged = {
   stage_id: 'stg-123',
-  filename: 'fishtool-v2.17.0-windows-amd64.pgupdate',
+  filename: 'phishguard-v2.17.0-windows-amd64.pgupdate',
   uploaded_at: '2026-12-20T02:00:00Z',
   expires_at: '2026-12-20T02:30:00Z',
   manifest: {
@@ -83,7 +83,7 @@ describe('SystemUpdateSection', () => {
       version_relation: 'upgrade',
       signature_valid: true,
       manifest: stagedSample.manifest,
-      download_url: 'https://mirror.internal/fishtool-v2.17.0.pgupdate',
+      download_url: 'https://mirror.internal/phishguard-v2.17.0.pgupdate',
       checked_at: '2026-12-20T02:05:00Z',
     });
 

@@ -6,13 +6,13 @@ import (
 	"net/http"
 	"strings"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	domainflow "fishtool/internal/domain/flow"
-	flowservice "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	domainflow "phishguard/internal/domain/flow"
+	flowservice "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
 )
 
 func failPageStore(w http.ResponseWriter, r *http.Request, err error, phrase string) bool {

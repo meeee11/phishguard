@@ -9,15 +9,15 @@ import (
 	"strings"
 	"time"
 
-	domainflow "fishtool/internal/domain/flow"
-	domainkit "fishtool/internal/domain/kit"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/safeweb"
+	domainflow "phishguard/internal/domain/flow"
+	domainkit "phishguard/internal/domain/kit"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/safeweb"
 )
 
 type ScenarioTransferStore interface {

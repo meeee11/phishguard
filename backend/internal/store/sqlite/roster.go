@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainroster "fishtool/internal/domain/roster"
+	"phishguard/internal/doctime"
+	domainroster "phishguard/internal/domain/roster"
 )
 
 type (

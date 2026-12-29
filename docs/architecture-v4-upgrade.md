@@ -444,7 +444,7 @@ CREATE TABLE evidence_links (
 
 ### 阶段 0：安全基线（实施前）
 - 确认 `git status` 中上一轮「邮件模板 / 场景 / 站点指南与 AI 升级」所有测试与门禁全绿，提交至 Git 形成回滚基线；
-- 备份现有演示库 `backend/data/fishtool.db` 作为迁移演练样本。
+- 备份现有演示库 `backend/data/phishguard.db` 作为迁移演练样本。
 
 ### 阶段 1：契约模型 + 协议 v4 + 构建内核（不破坏现有线上链路）
 - **交付范围**：

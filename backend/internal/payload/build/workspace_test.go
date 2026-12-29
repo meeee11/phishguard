@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/crypto"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/peutil"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/crypto"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/peutil"
+	"phishguard/internal/store/sqlite"
 )
 
 func TestWorkspaceCacheKeyBoundaries(t *testing.T) {

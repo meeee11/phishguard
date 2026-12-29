@@ -3,9 +3,9 @@ package sqlite
 import (
 	"context"
 
-	"fishtool/internal/doctime"
-	domainmcp "fishtool/internal/domain/mcp"
-	"fishtool/internal/secret"
+	"phishguard/internal/doctime"
+	domainmcp "phishguard/internal/domain/mcp"
+	"phishguard/internal/secret"
 )
 
 type MCPToken = domainmcp.Token

@@ -1,12 +1,12 @@
-# 备份与恢复（fishtool）
+# 备份与恢复（phishguard）
 
-fishtool 的全部运行时状态都在一个数据目录里（默认 `data/`，可用 `-data-dir` 改）。本文说明如何备份、迁移与恢复。
+phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`，可用 `-data-dir` 改）。本文说明如何备份、迁移与恢复。
 
 ## 数据目录内容
 
 | 文件 / 目录 | 作用 | 丢失后果 |
 |---|---|---|
-| `fishtool.db`（+ `-wal` / `-shm`） | SQLite 主库：活动、目标、模板、场景、人员库、审计日志、会话 | **全部业务数据丢失** |
+| `phishguard.db`（+ `-wal` / `-shm`） | SQLite 主库：活动、目标、模板、场景、人员库、审计日志、会话 | **全部业务数据丢失** |
 | `master.key` | 敏感字段加密主密钥（SMTP 密码、DKIM 私钥、LLM API Key、Webhook 密钥、Cloudflare 固定隧道 Token） | 已存的上述加密凭据**无法解密**，需重新录入 |
 | `beacon_rsa.pem` | 信标回连加密的服务端 RSA 私钥 | 已分发载荷的加密回连失效（新构建不受影响） |
 | `config.toml` | 管理路径、时区配置（默认 `Asia/Shanghai` / UTC+8） | 管理路径变化（管理端 URL 改变） |
@@ -18,7 +18,7 @@ fishtool 的全部运行时状态都在一个数据目录里（默认 `data/`，
 | `geoip/` | 离线 IP 归属地数据库（ip2region `.xdb` 文件） | 归属地解析降级（可在控制台重新下载或离线上传） |
 | `tools/` | 平台托管的辅助二进制工具（如按需安装的 `cloudflared`） | Cloudflare Quick / Named Tunnel 不可用（可在控制台重新下载安装） |
 | `beacon_tls.pem` | 信标监听器自签 TLS 证书 | 自动重建（在途回连短暂中断） |
-| `fishtool-*.log` | 运行日志（滚动保留 30 天） | 仅排障历史丢失 |
+| `phishguard-*.log` | 运行日志（滚动保留 30 天） | 仅排障历史丢失 |
 
 **关键点**：`master.key` 与数据库必须来自同一次备份。只恢复数据库而换了主密钥，所有加密字段（SMTP 密码、DKIM 私钥、LLM Key、Webhook 密钥与 Cloudflare 固定隧道 Token）将解密失败。
 
@@ -27,15 +27,15 @@ fishtool 的全部运行时状态都在一个数据目录里（默认 `data/`，
 1. **停机备份（最简单、最安全）**：
    ```bash
    # 优雅停机（Ctrl+C 或信号），确认进程退出后：
-   tar czf fishtool-backup-$(date +%Y%m%d).tar.gz data/
+   tar czf phishguard-backup-$(date +%Y%m%d).tar.gz data/
    # Docker 部署：数据在卷里
-   docker run --rm -v fishtool-data:/data -v $PWD:/backup alpine \
-     tar czf /backup/fishtool-backup.tar.gz /data
+   docker run --rm -v phishguard-data:/data -v $PWD:/backup alpine \
+     tar czf /backup/phishguard-backup.tar.gz /data
    ```
 
-2. **在线备份（不能停机时）**：SQLite 处于 WAL 模式，直接拷贝 `fishtool.db` 可能拿到不一致快照。可直接在控制台「系统设置 → 运行概览」一键下载一致性 SQLite 数据库快照（`POST /api/settings/db/backup`），或在服务器使用 SQLite 自带的备份接口：
+2. **在线备份（不能停机时）**：SQLite 处于 WAL 模式，直接拷贝 `phishguard.db` 可能拿到不一致快照。可直接在控制台「系统设置 → 运行概览」一键下载一致性 SQLite 数据库快照（`POST /api/settings/db/backup`），或在服务器使用 SQLite 自带的备份接口：
    ```bash
-   sqlite3 data/fishtool.db ".backup 'fishtool.db.backup'"
+   sqlite3 data/phishguard.db ".backup 'phishguard.db.backup'"
    ```
    控制台运维面板同时支持配置审计日志/访问日志/事件归档/通知的数据留存天数（`auto_cleanup` **默认关闭**，绝不静默删除业务数据，后台默认仅执行无损 `PRAGMA optimize` / `incremental_vacuum` 与过期登录会话清理），并可按需手动执行留存清理与 `VACUUM` 压缩。
    再连同 `master.key`、`beacon_rsa.pem`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一起打包（这些均为静态文件，可直接在线拷贝）。
@@ -43,10 +43,10 @@ fishtool 的全部运行时状态都在一个数据目录里（默认 `data/`，
 ## 恢复步骤
 
 1. 在目标机器准备空的 `data/` 目录（或全新部署后停机）；
-2. 把备份解压 / 拷贝回 `data/`——**必须完整包含 `fishtool.db` + `master.key`**（建议连 `beacon_rsa.pem`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一并恢复）；
+2. 把备份解压 / 拷贝回 `data/`——**必须完整包含 `phishguard.db` + `master.key`**（建议连 `beacon_rsa.pem`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一并恢复）；
 3. 启动服务：
    ```bash
-   ./fishtool -data-dir data
+   ./phishguard -data-dir data
    ```
 4. 验证：用备份前的管理员凭据登录（管理路径也在备份的 `config.toml` 里）；抽查一条 SMTP 配置能否正常测试发送（验证主密钥配对）。
 
@@ -69,7 +69,7 @@ fishtool 的全部运行时状态都在一个数据目录里（默认 `data/`，
 
 已登录管理员可直接在控制台侧栏点击「修改登录密码」（`POST /api/auth/change-password`），验证当前密码后更新哈希、签发新会话并撤销其他浏览器中的历史会话。MCP 不暴露改密工具。
 
-若遗忘当前密码或需要服务器离线操作，由服务器操作员运行 Python 3 脚本（默认采用离线模式，先停止 fishtool 服务或容器）：
+若遗忘当前密码或需要服务器离线操作，由服务器操作员运行 Python 3 脚本（默认采用离线模式，先停止 phishguard 服务或容器）：
 
 ```bash
 python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --confirm-stopped
@@ -81,9 +81,9 @@ python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --confi
 python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
 ```
 
-也可以用 `--db-path /path/to/fishtool.db` 直接指定数据库。脚本只使用 Python 标准库，交互输入不会回显，新密码至少 12 个字符；自动化运行可增加 `--password-stdin`，从标准输入读取一行密码。
+也可以用 `--db-path /path/to/phishguard.db` 直接指定数据库。脚本只使用 Python 标准库，交互输入不会回显，新密码至少 12 个字符；自动化运行可增加 `--password-stdin`，从标准输入读取一行密码。
 
-脚本会在修改前通过 SQLite 备份接口在数据库旁创建 `fishtool.db.password-backup-<时间戳>`，随后在一个事务中更新密码哈希并撤销该管理员的全部活动会话。它不改变管理员用户名或状态，也不修改 `master.key` 和 schema 印章。离线和在线操作分别写入 `auth_password_changed_offline` / `auth_password_changed_online` 审计记录。
+脚本会在修改前通过 SQLite 备份接口在数据库旁创建 `phishguard.db.password-backup-<时间戳>`，随后在一个事务中更新密码哈希并撤销该管理员的全部活动会话。它不改变管理员用户名或状态，也不修改 `master.key` 和 schema 印章。离线和在线操作分别写入 `auth_password_changed_offline` / `auth_password_changed_online` 审计记录。
 
 在线模式下，新密码立即用于后续登录；但已经进入进程缓存的旧会话可能继续使用最多 30 秒，正在进行的旧密码登录也可能与修改产生竞态。需要立即阻断全部旧会话时，必须使用离线模式。离线修改完成后重新启动服务，使用新密码登录。
 

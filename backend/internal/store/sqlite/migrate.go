@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/logutil"
+	"phishguard/internal/doctime"
+	"phishguard/internal/logutil"
 )
 
 //go:embed migrations/schema.sql
@@ -373,7 +373,7 @@ func verifyOrUpgrade(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if !hasMigrations {
-		return errors.New("this database has tables but no schema_migrations bookkeeping — it was not created by this build. Move the file aside (e.g. rename fishtool.db to fishtool.db.old) and start again")
+		return errors.New("this database has tables but no schema_migrations bookkeeping — it was not created by this build. Move the file aside (e.g. rename phishguard.db to phishguard.db.old) and start again")
 	}
 
 	applied, maxApplied, err := loadAppliedMigrations(ctx, db)

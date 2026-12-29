@@ -1,6 +1,6 @@
 package user
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 const StatusActive = "active"
 

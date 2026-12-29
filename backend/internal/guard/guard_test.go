@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/ratelimit"
+	"phishguard/internal/ratelimit"
 )
 
 func (sb *shardedBuckets) Get(composite string) (*ratelimit.FixedWindow, bool) {

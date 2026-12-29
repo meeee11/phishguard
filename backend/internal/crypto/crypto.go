@@ -18,7 +18,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"fishtool/internal/secret"
+	"phishguard/internal/secret"
 )
 
 const (

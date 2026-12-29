@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"fishtool/internal/guard"
-	"fishtool/internal/secret"
+	"phishguard/internal/guard"
+	"phishguard/internal/secret"
 )
 
 const (
@@ -125,7 +125,7 @@ func writeTOML(path string, cfg Config) error {
 		tz = defaultTimezone
 	}
 	esc := func(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) }
-	content := fmt.Sprintf("# Fishtool configuration\n# Edit admin_path, timezone (IANA name), or guard_max_buckets, then restart.\n\nadmin_path = \"%s\"\ntimezone = \"%s\"\n\n# 访问防护（ingress protection）限流表容量上限（默认 4096）\nguard_max_buckets = %d\n",
+	content := fmt.Sprintf("# PhishGuard configuration\n# Edit admin_path, timezone (IANA name), or guard_max_buckets, then restart.\n\nadmin_path = \"%s\"\ntimezone = \"%s\"\n\n# 访问防护（ingress protection）限流表容量上限（默认 4096）\nguard_max_buckets = %d\n",
 		esc(cfg.AdminPath), esc(tz), effectiveGuardBuckets(cfg))
 	return os.WriteFile(path, []byte(content), 0600)
 }

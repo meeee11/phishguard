@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	domainsite "fishtool/internal/domain/site"
+	domainsite "phishguard/internal/domain/site"
 )
 
 func TestAuditWave2_CompletedDebriefRenderAndScannerSubmitAndInvalidUATokenPreserve(t *testing.T) {

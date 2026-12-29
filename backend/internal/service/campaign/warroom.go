@@ -14,17 +14,17 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/geoip"
-	"fishtool/internal/logutil"
-	"fishtool/internal/redact"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/geoip"
+	"phishguard/internal/logutil"
+	"phishguard/internal/redact"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 const (

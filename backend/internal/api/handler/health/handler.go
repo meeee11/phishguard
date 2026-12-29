@@ -14,19 +14,19 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/response"
-	"fishtool/internal/domain/operations"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/logutil"
-	campaignservice "fishtool/internal/service/campaign"
-	"fishtool/internal/store"
-	"fishtool/internal/systemstats"
-	"fishtool/internal/util"
-	"fishtool/internal/version"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/response"
+	"phishguard/internal/domain/operations"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/logutil"
+	campaignservice "phishguard/internal/service/campaign"
+	"phishguard/internal/store"
+	"phishguard/internal/systemstats"
+	"phishguard/internal/util"
+	"phishguard/internal/version"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 type storageUsage struct{ dataBytes, attachmentBytes, screenshotBytes int64 }
@@ -357,9 +357,9 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if counts, err := h.store.CountCampaignsByStatus(r.Context()); err == nil {
-		b.WriteString("# TYPE fishtool_campaigns_total gauge\n")
+		b.WriteString("# TYPE phishguard_campaigns_total gauge\n")
 		for _, s := range slices.Sorted(maps.Keys(counts)) {
-			fmt.Fprintf(&b, "fishtool_campaigns_total{status=%q} %d\n", s, counts[s])
+			fmt.Fprintf(&b, "phishguard_campaigns_total{status=%q} %d\n", s, counts[s])
 		}
 	}
 	if h.schedulerStats != nil {
@@ -367,17 +367,17 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 		if s.Running {
 			run = 1
 		}
-		emit(mv{"gauge", "fishtool_scheduler_running", run}, mv{"counter", "fishtool_scheduler_jobs_processed_total", s.JobsProcessed},
-			mv{"counter", "fishtool_scheduler_emails_sent_total", s.EmailsSent}, mv{"counter", "fishtool_scheduler_emails_failed_total", s.EmailsFailed})
+		emit(mv{"gauge", "phishguard_scheduler_running", run}, mv{"counter", "phishguard_scheduler_jobs_processed_total", s.JobsProcessed},
+			mv{"counter", "phishguard_scheduler_emails_sent_total", s.EmailsSent}, mv{"counter", "phishguard_scheduler_emails_failed_total", s.EmailsFailed})
 	}
 	if stats, err := h.store.GetOperationalStats(r.Context()); err == nil {
 		runningSites := stats.Entities.RunningSites
 		if cf := h.liveCountFn(true); cf != nil {
 			runningSites = cf()
 		}
-		emit(mv{"gauge", "fishtool_sites_running", runningSites}, mv{"gauge", "fishtool_sites_total", stats.Entities.SiteServices},
-			mv{"gauge", "fishtool_smtp_accounts_active", stats.Entities.ActiveSMTP}, mv{"gauge", "fishtool_queue_pending_targets", stats.Queue.PendingTargets},
-			mv{"gauge", "fishtool_queue_pending_jobs", stats.Queue.PendingJobs}, mv{"gauge", "fishtool_queue_failed_jobs", stats.Queue.FailedJobs})
+		emit(mv{"gauge", "phishguard_sites_running", runningSites}, mv{"gauge", "phishguard_sites_total", stats.Entities.SiteServices},
+			mv{"gauge", "phishguard_smtp_accounts_active", stats.Entities.ActiveSMTP}, mv{"gauge", "phishguard_queue_pending_targets", stats.Queue.PendingTargets},
+			mv{"gauge", "phishguard_queue_pending_jobs", stats.Queue.PendingJobs}, mv{"gauge", "phishguard_queue_failed_jobs", stats.Queue.FailedJobs})
 	}
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/memory/classes/heap/unused:bytes"}, {Name: "/memory/classes/total:bytes"}, {Name: "/gc/cycles/total:gc-cycles"}}
 	metrics.Read(samples)
@@ -387,8 +387,8 @@ func (h *Handler) Metrics(w http.ResponseWriter, r *http.Request) {
 			v[i] = s.Value.Uint64()
 		}
 	}
-	emit(mv{"gauge", "fishtool_go_heap_inuse_bytes", v[0] + v[1]}, mv{"gauge", "fishtool_go_heap_alloc_bytes", v[0]},
-		mv{"gauge", "fishtool_go_sys_bytes", v[2]}, mv{"gauge", "fishtool_go_goroutines", runtime.NumGoroutine()}, mv{"counter", "fishtool_go_gc_cycles_total", v[3]})
+	emit(mv{"gauge", "phishguard_go_heap_inuse_bytes", v[0] + v[1]}, mv{"gauge", "phishguard_go_heap_alloc_bytes", v[0]},
+		mv{"gauge", "phishguard_go_sys_bytes", v[2]}, mv{"gauge", "phishguard_go_goroutines", runtime.NumGoroutine()}, mv{"counter", "phishguard_go_gc_cycles_total", v[3]})
 	h.mu.RLock()
 	extraFn := h.extraMetricsFn
 	h.mu.RUnlock()

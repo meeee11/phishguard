@@ -18,14 +18,14 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/api/shared"
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domainsite "fishtool/internal/domain/site"
-	domainsmtp "fishtool/internal/domain/smtp"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domainsite "phishguard/internal/domain/site"
+	domainsmtp "phishguard/internal/domain/smtp"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 type fakeSiteRunner struct{ runningID string }

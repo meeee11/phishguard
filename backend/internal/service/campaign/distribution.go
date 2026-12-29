@@ -4,15 +4,15 @@ import (
 	"context"
 	"strings"
 
-	"fishtool/internal/api/shared"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/payload/build"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/shared"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/payload/build"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 const MaxExportTargets = 200

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainkit "fishtool/internal/domain/kit"
+	"phishguard/internal/doctime"
+	domainkit "phishguard/internal/domain/kit"
 )
 
 type (

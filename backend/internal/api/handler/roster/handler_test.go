@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func newTestHandler(t *testing.T) (*Handler, store.Store) {

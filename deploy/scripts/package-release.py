@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform GitHub Release packager for PHISHGUARD (fishtool).
+"""Cross-platform GitHub Release packager for PHISHGUARD.
 
 Builds the embedded React frontend once, cross-compiles pure-Go binaries
 (CGO_ENABLED=0) for target platforms, and packages each binary alongside
@@ -70,8 +70,8 @@ def git_info(repo_root: Path) -> tuple[str, str]:
 
 
 def make_quickstart(version: str, goos: str) -> bytes:
-    bin_name = "fishtool.exe" if goos == "windows" else "./fishtool"
-    text = f"""PHISHGUARD (fishtool) {version} — 快速上手 / Quick Start
+    bin_name = "phishguard.exe" if goos == "windows" else "./phishguard"
+    text = f"""PHISHGUARD {version} — 快速上手 / Quick Start
 =====================================================================
 
 ⚠️ 授权使用声明 / AUTHORIZED USE ONLY
@@ -112,7 +112,7 @@ Windows 下服务启动后按回车可隐藏终端窗口并在后台继续运行
   - 详细部署、反向代理、HTTPS 与首次演练 8 步流程：请阅读 README.md
   - 备份、恢复与忘记密码处理：请阅读 docs/backup-restore.md
   - 接入 Claude / Cursor / Antigravity MCP：请阅读 docs/mcp.md 与 docs/agent-setup.md
-  - 问题反馈与最新版本：https://github.com/meeee11/fishtool/releases
+  - 问题反馈与最新版本：https://github.com/meeee11/phishguard/releases
 """
     return text.encode("utf-8")
 
@@ -222,12 +222,12 @@ def main() -> None:
     ldflags_parts = [
         "-s",
         "-w",
-        f"-X fishtool/internal/version.Version={app_version}",
-        f"-X fishtool/internal/version.BuildTime={build_time}",
+        f"-X phishguard/internal/version.Version={app_version}",
+        f"-X phishguard/internal/version.BuildTime={build_time}",
     ]
     if commit:
-        ldflags_parts.append(f"-X fishtool/internal/version.Commit={commit}")
-    ldflags_parts.append(f"-X fishtool/internal/version.Dirty={dirty}")
+        ldflags_parts.append(f"-X phishguard/internal/version.Commit={commit}")
+    ldflags_parts.append(f"-X phishguard/internal/version.Dirty={dirty}")
     ldflags = " ".join(ldflags_parts)
 
     doc_entries = collect_bundle_files(repo_root)
@@ -235,8 +235,8 @@ def main() -> None:
 
     for goos, goarch in DEFAULT_TARGETS:
         ext = ".exe" if goos == "windows" else ""
-        bin_name = f"fishtool{ext}"
-        bin_out = bin_tmp_dir / f"fishtool-{goos}-{goarch}{ext}"
+        bin_name = f"phishguard{ext}"
+        bin_out = bin_tmp_dir / f"phishguard-{goos}-{goarch}{ext}"
 
         env = os.environ.copy()
         env["CGO_ENABLED"] = "0"
@@ -245,12 +245,12 @@ def main() -> None:
         env["GOCACHE"] = str(repo_root / ".gocache")
 
         run(
-            ["go", "build", "-trimpath", "-ldflags", ldflags, "-o", str(bin_out), "./cmd/fishtool"],
+            ["go", "build", "-trimpath", "-ldflags", ldflags, "-o", str(bin_out), "./cmd/phishguard"],
             cwd=repo_root / "backend",
             env=env,
         )
 
-        folder = f"fishtool-{app_version}-{goos}-{goarch}"
+        folder = f"phishguard-{app_version}-{goos}-{goarch}"
         quickstart = make_quickstart(app_version, goos)
         if goos == "windows":
             archive_path = out_dir / f"{folder}.zip"

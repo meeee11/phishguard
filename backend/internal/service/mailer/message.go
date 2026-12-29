@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
 )
 
 var (

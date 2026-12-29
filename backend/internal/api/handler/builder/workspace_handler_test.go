@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 func TestBehaviorWorkspaceListStrippingDetailAndBodyLimit(t *testing.T) {

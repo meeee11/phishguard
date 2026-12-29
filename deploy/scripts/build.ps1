@@ -65,7 +65,7 @@ if ([string]::IsNullOrWhiteSpace($Output)) {
     if ($TargetOS -eq "windows") {
         $ext = ".exe"
     }
-    $Output = Join-Path $repoRoot "dist/fishtool-$TargetOS-$TargetArch-$stamp$ext"
+    $Output = Join-Path $repoRoot "dist/phishguard-$TargetOS-$TargetArch-$stamp$ext"
 }
 elseif (-not [System.IO.Path]::IsPathRooted($Output)) {
     $Output = Join-Path $repoRoot $Output
@@ -102,22 +102,22 @@ $commitHint = if ($gitCommit.Length -ge 7) { " ($($gitCommit.Substring(0, 7)))" 
 Write-Host "Version: $appVersion$commitHint"
 Write-Host "Target: $TargetOS/$TargetArch"
 
-$ldflags = "-s -w -X fishtool/internal/version.Version=$appVersion -X fishtool/internal/version.BuildTime=$buildTime"
+$ldflags = "-s -w -X phishguard/internal/version.Version=$appVersion -X phishguard/internal/version.BuildTime=$buildTime"
 if (-not [string]::IsNullOrWhiteSpace($gitCommit)) {
-    $ldflags += " -X fishtool/internal/version.Commit=$gitCommit"
+    $ldflags += " -X phishguard/internal/version.Commit=$gitCommit"
 }
 if (-not [string]::IsNullOrWhiteSpace($gitDirty)) {
-    $ldflags += " -X fishtool/internal/version.Dirty=$gitDirty"
+    $ldflags += " -X phishguard/internal/version.Dirty=$gitDirty"
 }
 $resolvedUpdatePubKey = $UpdatePubKey.Trim()
-if ([string]::IsNullOrWhiteSpace($resolvedUpdatePubKey) -and -not [string]::IsNullOrWhiteSpace($env:FISHTOOL_UPDATE_PUBKEY)) {
-    $resolvedUpdatePubKey = $env:FISHTOOL_UPDATE_PUBKEY.Trim()
+if ([string]::IsNullOrWhiteSpace($resolvedUpdatePubKey) -and -not [string]::IsNullOrWhiteSpace($env:PHISHGUARD_UPDATE_PUBKEY)) {
+    $resolvedUpdatePubKey = $env:PHISHGUARD_UPDATE_PUBKEY.Trim()
 }
 if (-not [string]::IsNullOrWhiteSpace($resolvedUpdatePubKey)) {
     if (Test-Path $resolvedUpdatePubKey) {
         $resolvedUpdatePubKey = (Get-Content -Raw -Path $resolvedUpdatePubKey).Trim()
     }
-    $ldflags += " -X fishtool/internal/updater.PublicKeyBase64=$resolvedUpdatePubKey"
+    $ldflags += " -X phishguard/internal/updater.PublicKeyBase64=$resolvedUpdatePubKey"
 }
 
 # go build must run from inside the backend module
@@ -130,7 +130,7 @@ try {
     $env:CGO_ENABLED = "0"
     $env:GOOS = $TargetOS
     $env:GOARCH = $TargetArch
-    go build -trimpath -ldflags="$ldflags" -o $Output ./cmd/fishtool/
+    go build -trimpath -ldflags="$ldflags" -o $Output ./cmd/phishguard/
     if ($LASTEXITCODE -ne 0) {
         throw "go build failed with exit code $LASTEXITCODE"
     }
@@ -158,13 +158,13 @@ Write-Host "Built $Output"
 
 if ($PackageUpdate -or -not [string]::IsNullOrWhiteSpace($UpdatePrivKey)) {
     $privArg = $UpdatePrivKey.Trim()
-    if ([string]::IsNullOrWhiteSpace($privArg) -and -not [string]::IsNullOrWhiteSpace($env:FISHTOOL_UPDATE_PRIVKEY)) {
-        $privArg = $env:FISHTOOL_UPDATE_PRIVKEY.Trim()
+    if ([string]::IsNullOrWhiteSpace($privArg) -and -not [string]::IsNullOrWhiteSpace($env:PHISHGUARD_UPDATE_PRIVKEY)) {
+        $privArg = $env:PHISHGUARD_UPDATE_PRIVKEY.Trim()
     }
     if ([string]::IsNullOrWhiteSpace($privArg)) {
-        throw "PackageUpdate requested but neither -UpdatePrivKey nor FISHTOOL_UPDATE_PRIVKEY is set"
+        throw "PackageUpdate requested but neither -UpdatePrivKey nor PHISHGUARD_UPDATE_PRIVKEY is set"
     }
-    $pkgOut = Join-Path (Split-Path -Parent $Output) "fishtool-$appVersion-$TargetOS-$TargetArch.pgupdate"
+    $pkgOut = Join-Path (Split-Path -Parent $Output) "phishguard-$appVersion-$TargetOS-$TargetArch.pgupdate"
     Push-Location (Join-Path $repoRoot "backend")
     try {
         Remove-Item Env:GOOS -ErrorAction SilentlyContinue
@@ -224,20 +224,20 @@ Write-Host ""
 Write-Host ""
 # The instructions name the file that was actually produced: the artifact
 # carries a platform/arch/stamp suffix, so telling operators to run
-# .\fishtool.exe sent them looking for a binary that does not exist.
+# .\phishguard.exe sent them looking for a binary that does not exist.
 $serverName = Split-Path -Leaf $Output
 Write-Host "部署说明（产物在 dist 目录）："
 Write-Host ""
 if ($TargetOS -eq "windows") {
     Write-Host "  控制台（内嵌前端，单文件部署）:"
-    Write-Host "    mkdir deploy-dir; copy dist\$serverName deploy-dir\fishtool.exe; cd deploy-dir"
-    Write-Host "    .\fishtool.exe -addr 127.0.0.1:8080"
+    Write-Host "    mkdir deploy-dir; copy dist\$serverName deploy-dir\phishguard.exe; cd deploy-dir"
+    Write-Host "    .\phishguard.exe -addr 127.0.0.1:8080"
     Write-Host "    首次运行会在 .\data\ 自动创建配置、密钥和数据库。"
 }
 else {
     Write-Host "  控制台（内嵌前端，单文件部署）:"
-    Write-Host "    mkdir -p deploy-dir && cp dist/$serverName deploy-dir/fishtool && cd deploy-dir"
-    Write-Host "    ./fishtool -addr 127.0.0.1:8080"
+    Write-Host "    mkdir -p deploy-dir && cp dist/$serverName deploy-dir/phishguard && cd deploy-dir"
+    Write-Host "    ./phishguard -addr 127.0.0.1:8080"
     Write-Host "    首次运行会在 ./data/ 自动创建配置、密钥和数据库。"
 }
 Write-Host ""

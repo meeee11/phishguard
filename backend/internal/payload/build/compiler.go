@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 //go:embed assets/*
@@ -156,9 +156,9 @@ func compilerCandidates(arch model.Arch) []string {
 
 func compilerEnv(arch model.Arch) []string {
 	if arch == model.ArchX86 {
-		return []string{"FISHTOOL_MINGW_X86", "MINGW_X86_CXX"}
+		return []string{"PHISHGUARD_MINGW_X86", "MINGW_X86_CXX"}
 	}
-	return []string{"FISHTOOL_MINGW_X64", "MINGW_X64_CXX"}
+	return []string{"PHISHGUARD_MINGW_X64", "MINGW_X64_CXX"}
 }
 
 func isAllowedCompilerName(path string) bool {

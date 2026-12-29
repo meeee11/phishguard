@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"hash/crc32"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 const RuntimeVersion = "agent-runtime-v4.0"

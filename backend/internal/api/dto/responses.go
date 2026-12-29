@@ -1,12 +1,12 @@
 package dto
 
 import (
-	"fishtool/internal/doctime"
-	domaindashboard "fishtool/internal/domain/dashboard"
-	domainflow "fishtool/internal/domain/flow"
-	domainkit "fishtool/internal/domain/kit"
-	domaintemplate "fishtool/internal/domain/template"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaindashboard "phishguard/internal/domain/dashboard"
+	domainflow "phishguard/internal/domain/flow"
+	domainkit "phishguard/internal/domain/kit"
+	domaintemplate "phishguard/internal/domain/template"
+	"phishguard/internal/store"
 )
 
 type (

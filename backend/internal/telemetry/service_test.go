@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/crypto"
-	"fishtool/internal/guard"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/payload/proto"
-	eventssvc "fishtool/internal/service/events"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/crypto"
+	"phishguard/internal/guard"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/payload/proto"
+	eventssvc "phishguard/internal/service/events"
+	"phishguard/internal/store/sqlite"
 )
 
 func freeTCPPort(t *testing.T) int {

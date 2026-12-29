@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/payload/model"
-	"fishtool/internal/peutil"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/peutil"
 )
 
 func TestAgentPdfBuiltinHeaderExtractAndOpenPaths(t *testing.T) {

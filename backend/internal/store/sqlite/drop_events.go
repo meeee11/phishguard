@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/secret"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	"phishguard/internal/secret"
+	"phishguard/internal/util"
 )
 
 const (

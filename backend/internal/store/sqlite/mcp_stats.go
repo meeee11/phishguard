@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainmcp "fishtool/internal/domain/mcp"
+	"phishguard/internal/doctime"
+	domainmcp "phishguard/internal/domain/mcp"
 )
 
 type (

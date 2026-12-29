@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	domainflow "fishtool/internal/domain/flow"
-	"fishtool/pkg/validator"
+	domainflow "phishguard/internal/domain/flow"
+	"phishguard/pkg/validator"
 )
 
 type ScenarioAISiblingPage struct {

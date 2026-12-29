@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 type vectorFile struct {

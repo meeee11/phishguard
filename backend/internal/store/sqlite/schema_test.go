@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/store"
+	"phishguard/internal/store"
 )
 
 func openTestStore(t *testing.T) *Store {
@@ -30,7 +30,7 @@ func mustOK(t *testing.T, err error) {
 
 func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "fishtool.db")
+	path := filepath.Join(t.TempDir(), "phishguard.db")
 	db, err := OpenSQLiteAndMigrate(ctx, path)
 	mustOK(t, err)
 

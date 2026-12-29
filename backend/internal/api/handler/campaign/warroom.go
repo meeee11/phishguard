@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"fishtool/pkg/i18n"
+	"phishguard/pkg/i18n"
 )
 
 func (h *Handler) WarRoom(w http.ResponseWriter, r *http.Request) {

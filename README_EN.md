@@ -1,4 +1,4 @@
-# PHISHGUARD (fishtool)
+# PHISHGUARD
 
 **Self-hosted Enterprise Phishing Drill & Security Awareness Platform**
 
@@ -39,7 +39,7 @@
 
 Running a serious enterprise security-awareness drill requires far more than sending a batch of emails. Teams immediately face hard engineering problems: **preventing duplicate sends, keeping historical reports intact across HR churn, filtering security-gateway prefetch noise, modeling realistic multi-step user journeys, and archiving redacted compliance evidence**.
 
-**PHISHGUARD (fishtool)** packages the complete drill lifecycle into a single pure-Go binary with an embedded precompressed React 19 console (`go:embed`) and pure-Go SQLite—zero external databases or runtime services required:
+**PHISHGUARD** packages the complete drill lifecycle into a single pure-Go binary with an embedded precompressed React 19 console (`go:embed`) and pure-Go SQLite—zero external databases or runtime services required:
 
 | Area | Capabilities |
 | :--- | :--- |
@@ -87,17 +87,17 @@ Running a serious enterprise security-awareness drill requires far more than sen
 
 ### Option 1: Download Pre-Built GitHub Release Bundle (Recommended)
 
-Download the archive for your platform from [GitHub Releases](https://github.com/meeee11/fishtool/releases) (`.zip` for Windows, `.tar.gz` for Linux `amd64`/`arm64`). Every bundle includes the single-file binary, `START-HERE.txt`, full bilingual docs (`README` & `docs/`), the MCP Agent Skill (`skills/`), and the offline password-reset script:
+Download the archive for your platform from [GitHub Releases](https://github.com/meeee11/phishguard/releases) (`.zip` for Windows, `.tar.gz` for Linux `amd64`/`arm64`). Every bundle includes the single-file binary, `START-HERE.txt`, full bilingual docs (`README` & `docs/`), the MCP Agent Skill (`skills/`), and the offline password-reset script:
 
 ```bash
 # Linux (amd64 / arm64)
-tar xzf fishtool-v2.18.0-linux-amd64.tar.gz
-cd fishtool-v2.18.0-linux-amd64
-./fishtool
+tar xzf phishguard-v2.18.0-linux-amd64.tar.gz
+cd phishguard-v2.18.0-linux-amd64
+./phishguard
 
-# Windows PowerShell (or double-click fishtool.exe inside the extracted folder)
-Expand-Archive fishtool-v2.18.0-windows-amd64.zip -DestinationPath .
-.\fishtool-v2.18.0-windows-amd64\fishtool.exe
+# Windows PowerShell (or double-click phishguard.exe inside the extracted folder)
+Expand-Archive phishguard-v2.18.0-windows-amd64.zip -DestinationPath .
+.\phishguard-v2.18.0-windows-amd64\phishguard.exe
 ```
 
 > On first launch, PHISHGUARD initializes `data/` and prints the random admin path (`/manage-xxxx/`) and one-time initial credentials in the startup banner. On Windows, press Enter to hide the console window while keeping the server running in the background.
@@ -109,7 +109,7 @@ Pure Go (no CGO required) with out-of-the-box cross-compilation for `linux/amd64
 ```bash
 # Linux / macOS (builds and embeds frontend automatically; outputs to dist/)
 bash deploy/scripts/build.sh
-bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
+bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/phishguard-linux
 
 # Windows PowerShell
 .\deploy\scripts\build.ps1
@@ -120,8 +120,8 @@ bash deploy/scripts/build.sh --goos linux --goarch amd64 -o dist/fishtool-linux
 
 ```bash
 # Full image (embeds frontend + MinGW for online EXE compilation, default TZ=Asia/Shanghai)
-docker build -f deploy/Dockerfile -t fishtool .
-docker run -d -p 8080:8080 -v fishtool-data:/data fishtool
+docker build -f deploy/Dockerfile -t phishguard .
+docker run -d -p 8080:8080 -v phishguard-data:/data phishguard
 
 # Production recommended: read-only rootfs + dropped capabilities + resource limits
 docker compose -f deploy/docker-compose.yml up -d --build
@@ -133,7 +133,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 ```bash
 # 1. Start the backend (initializes SQLite and prints the random admin path & initial credentials once to stderr)
-cd backend && go run ./cmd/fishtool
+cd backend && go run ./cmd/phishguard
 
 # 2. Start the frontend console (Vite :5174 proxies /api to :8080)
 cd frontend && npm install && npm run dev
@@ -307,7 +307,7 @@ PHISHGUARD embeds a Streamable HTTP + JSON-RPC 2.0 **MCP server** (supporting `2
 ```jsonc
 {
   "mcpServers": {
-    "fishtool": {
+    "phishguard": {
       "type": "http",
       "url": "http://127.0.0.1:8080/manage-xxxx/mcp?mode=compact",
       "headers": { "Authorization": "Bearer <plaintext-token-shown-on-creation>" }
@@ -326,7 +326,7 @@ Companion resources: [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-
 | Layer | Key Mechanisms |
 | :--- | :--- |
 | **SQLite & storage** | Separated WAL reader pool (`max(4, min(8, NumCPU))`, `16/6 MiB` page cache, ~40–64 MiB steady-state RSS), 512 global + per-tx `stmtCache`, unified `schema.sql` + `schema_stamp` guard, 8 ms micro-batched async writer |
-| **Zero-heap I/O & memory cap** | Offline `ip2region` via 512 KiB VectorIndex + `file.ReadAt` (eliminating ~118 MiB heap pinning); streaming `sfnt.ParseReaderAt` fonts; 48 MiB LRU EXE base cap; default `GOMEMLIMIT=512MiB` (`FISHTOOL_MEM_LIMIT`) |
+| **Zero-heap I/O & memory cap** | Offline `ip2region` via 512 KiB VectorIndex + `file.ReadAt` (eliminating ~118 MiB heap pinning); streaming `sfnt.ParseReaderAt` fonts; 48 MiB LRU EXE base cap; default `GOMEMLIMIT=512MiB` (`PHISHGUARD_MEM_LIMIT`) |
 | **Ingress & management hot paths** | Sharded rate limiters, Aho-Corasick DFA scanner detection, positive+negative token cache, pooled Gzip-4 HTML, ETag-before-disk assets, `singleflight` War Room/Dashboard read cache, O(1)-RAM streaming CSV exports |
 | **Zero-heap precompressed SPA** | Vite 8 (Rolldown) chunking with build-time `.br`/`.gz` precompression streamed directly from `embed.FS` `.rodata` (0 MiB heap copy); GPU-composited War Room with hidden-tab pause & virtual scrolling |
 
@@ -339,7 +339,7 @@ Companion resources: [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-
 | **Management hardening & compliance** | Random `/manage-<random>` path, one-time initial credentials printed to stderr only, mandatory login authorization checkbox & built-in bilingual legal modals, dual IP + account login rate limits, strict CSP (SHA-256 script hashes), `X-Frame-Options`, native TLS (auto `Secure` cookies & HSTS) |
 | **In-site session & CSRF** | Zero inline tokens in HTML; Cookie mode enforces `HttpOnly; SameSite=Lax` + `Sec-Fetch-Site`/`Origin`/`Referer` same-origin checks and strict isolation from URL mode |
 | **Outbound SSRF defense (`safeweb`)** | Shared dial-time DNS re-resolution validator across webhooks, reverse proxies, and alerts—blocking DNS rebinding, loopback, private ranges, cloud metadata, CGNAT, NAT64, and IPv4-mapped IPv6 (LLM & payload connectivity probes allow intranet labs by default and can be toggled to public-only) |
-| **Secrets & master key** | SMTP passwords, LLM keys, DKIM private keys, webhook secrets, and Cloudflare Named Tunnel tokens encrypted at rest via `master.key` (AES-256-GCM); offline `fishtool rotate-master-key` rotates and re-verifies all secrets atomically |
+| **Secrets & master key** | SMTP passwords, LLM keys, DKIM private keys, webhook secrets, and Cloudflare Named Tunnel tokens encrypted at rest via `master.key` (AES-256-GCM); offline `phishguard rotate-master-key` rotates and re-verifies all secrets atomically |
 | **Proxy trust & time model** | Forwarded headers untrusted by default (`X-Forwarded-For` honored only for explicit `-trusted-proxies` / System Settings CIDRs); all stored timestamps and schedules are UTC epoch milliseconds; UI and daily quota resets default to `Asia/Shanghai` (`timezone` in `data/config.toml`) |
 | **Retention & auditing** | Auto-cleanup and password redaction default to off; CSV exports escape formula-injection prefixes; field-level audit logs capture site and drill configuration changes |
 
@@ -350,28 +350,28 @@ Companion resources: [skills/phishguard-mcp-ops/SKILL.md](skills/phishguard-mcp-
 ### CLI Entrypoints
 
 ```text
-fishtool [-addr 0.0.0.0:8080] [-data-dir data] [-db-path ""] [-dev]
+phishguard [-addr 0.0.0.0:8080] [-data-dir data] [-db-path ""] [-dev]
          [-log-level info] [-trusted-proxies ""] [-tls-cert ""] [-tls-key ""] [-version]
-fishtool version
-fishtool rotate-master-key --data-dir <data-dir>
+phishguard version
+phishguard rotate-master-key --data-dir <data-dir>
 
 # Signed offline .pgupdate packaging & verification tool
 go run ./cmd/packupdate -gen-key
-go run ./cmd/packupdate -binary <fishtool-binary> -priv-key <private-key> -out fishtool.pgupdate
-go run ./cmd/packupdate -verify fishtool.pgupdate -pub-key <public-key>
+go run ./cmd/packupdate -binary <phishguard-binary> -priv-key <private-key> -out phishguard.pgupdate
+go run ./cmd/packupdate -verify phishguard.pgupdate -pub-key <public-key>
 ```
 
 | Flag / Env Var | Default | Description |
 | :--- | :--- | :--- |
 | `-addr` | `0.0.0.0:8080` | Management plane listen address |
 | `-data-dir` | `data` | Runtime data directory (DB, `master.key`, attachments, evidence, archives, certs, GeoIP, rotating logs) |
-| `-db-path` | `<data-dir>/fishtool.db` | Custom SQLite file path |
+| `-db-path` | `<data-dir>/phishguard.db` | Custom SQLite file path |
 | `-dev` | `false` | Development mode (disables embedded frontend) |
 | `-log-level` | `info` | Log level: `debug` / `info` / `warn` / `error` |
 | `-trusted-proxies` | empty | Trusted reverse proxy IP/CIDR list (System Settings takes precedence when set) |
 | `-tls-cert` / `-tls-key` | empty | Management plane native TLS certificate and private key (must be paired) |
 | `-version` / `version` | `false` | Print version, commit, build time, and platform info, then exit |
-| `FISHTOOL_MEM_LIMIT` | `512MiB` | Go runtime soft memory limit (respects `GOMEMLIMIT`; accepts `512MiB`, `1GiB`, or `off`) |
+| `PHISHGUARD_MEM_LIMIT` | `512MiB` | Go runtime soft memory limit (respects `GOMEMLIMIT`; accepts `512MiB`, `1GiB`, or `off`) |
 
 ### Nginx Reverse Proxy Reference
 
@@ -393,7 +393,7 @@ location / {
   # Online mode (existing cached sessions may remain valid for up to 30 seconds):
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **Backups & upgrades**: `data/` contains `fishtool.db`, `master.key`, `config.toml`, `attachments/`, `evidence/`, `archives/`, `site_assets/`, `certs/`, `geoip/`, and `tools/`. Download consistent snapshots under **Settings → Runtime Overview** or apply signed `.pgupdate` packages under **Settings → System Update**; the database is initialized from a single unified `schema.sql` guarded by `schema_stamp` integrity verification (see [docs/backup-restore.md](docs/backup-restore.md)).
+- **Backups & upgrades**: `data/` contains `phishguard.db`, `master.key`, `config.toml`, `attachments/`, `evidence/`, `archives/`, `site_assets/`, `certs/`, `geoip/`, and `tools/`. Download consistent snapshots under **Settings → Runtime Overview** or apply signed `.pgupdate` packages under **Settings → System Update**; the database is initialized from a single unified `schema.sql` guarded by `schema_stamp` integrity verification (see [docs/backup-restore.md](docs/backup-restore.md)).
 
 ---
 
@@ -410,7 +410,7 @@ location / {
 ├── LICENSE                    # GNU AGPL-3.0 license
 ├── SECURITY.md                # Vulnerability reporting & authorized-use boundaries
 ├── backend/
-│   ├── cmd/fishtool/          # Server CLI (including version / rotate-master-key)
+│   ├── cmd/phishguard/          # Server CLI (including version / rotate-master-key)
 │   ├── cmd/genapitypes/       # Go wire types → TypeScript contract generator
 │   ├── cmd/packupdate/        # Ed25519-signed .pgupdate packager & verifier
 │   ├── internal/
@@ -468,7 +468,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 
 ## Compliance and Disclaimer
 
-PHISHGUARD (fishtool) is a dual-use security awareness and phishing simulation platform—comparable in purpose to GoPhish—intended **solely for explicitly authorized** enterprise security training, internal phishing drills, red-team exercises, and security research.
+PHISHGUARD is a dual-use security awareness and phishing simulation platform—comparable in purpose to GoPhish—intended **solely for explicitly authorized** enterprise security training, internal phishing drills, red-team exercises, and security research.
 
 Before deploying or operating this software, you must confirm and comply with the following terms:
 
@@ -483,7 +483,7 @@ To report security vulnerabilities, please refer to [SECURITY.md](SECURITY.md).
 
 ## Contributors
 
-Thanks to all developers contributing to PHISHGUARD (see [GitHub Contributors](https://github.com/meeee11/fishtool/graphs/contributors)):
+Thanks to all developers contributing to PHISHGUARD (see [GitHub Contributors](https://github.com/meeee11/phishguard/graphs/contributors)):
 
 - [@meeee11](https://github.com/meeee11)
 - [@liuzx012](https://github.com/liuzx012)

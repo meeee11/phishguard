@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/api/shared"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/geoip"
-	"fishtool/internal/guard"
-	"fishtool/internal/store"
+	"phishguard/internal/api/shared"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/geoip"
+	"phishguard/internal/guard"
+	"phishguard/internal/store"
 )
 
 type memStore struct {

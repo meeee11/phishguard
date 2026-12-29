@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"fishtool/internal/store"
+	"phishguard/internal/store"
 )
 
 func TestSendCanaryTestDeliveryIsolationAndReset(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 func TestValidatorRulesAndChaining(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	eventssvc "fishtool/internal/service/events"
+	eventssvc "phishguard/internal/service/events"
 )
 
 type syncStreamRecorder struct {

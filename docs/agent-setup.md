@@ -31,7 +31,7 @@ initialize            { "protocolVersion": "2025-06-18" }
 drill_overview        {}     // 1 次调用拿齐 readiness / ops / mcp(含 allow_sending) / 资产清单 / 近期演练
 ```
 
-断言：`initialize` 返回 `serverInfo.name == "fishtool"`。`dashboard_readiness` 的未完成项就是后面的待办清单。
+断言：`initialize` 返回 `serverInfo.name == "phishguard"`。`dashboard_readiness` 的未完成项就是后面的待办清单。
 
 ## 步骤 1 · 机器自身配置（全新实例只需一次）
 

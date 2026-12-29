@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"fishtool/internal/store"
+	"phishguard/internal/store"
 )
 
 const maxPage = 1_000_000

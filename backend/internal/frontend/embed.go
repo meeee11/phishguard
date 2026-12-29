@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/util"
+	"phishguard/internal/util"
 )
 
 //go:embed frontend_dist
@@ -329,7 +329,7 @@ func Handler(adminPath string) http.HandlerFunc {
 
 func adminPathScriptBody(adminPath string) string {
 	script, _ := json.Marshal(adminPath)
-	return `window.__FISHTOOL_ADMIN_PATH__=` + string(script)
+	return `window.__PHISHGUARD_ADMIN_PATH__=` + string(script)
 }
 
 func CSPScriptSources(adminPath string) []string {

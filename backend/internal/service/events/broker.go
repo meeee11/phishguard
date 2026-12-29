@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/logutil"
+	"phishguard/internal/logutil"
 )
 
 const (

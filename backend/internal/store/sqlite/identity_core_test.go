@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	domainorg "fishtool/internal/domain/org"
-	domainperson "fishtool/internal/domain/person"
+	"phishguard/internal/doctime"
+	domainorg "phishguard/internal/domain/org"
+	domainperson "phishguard/internal/domain/person"
 )
 
 func TestOrgTreeCRUDMoveCycleAndDeleteGuards(t *testing.T) {

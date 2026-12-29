@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/domain/template"
-	"fishtool/internal/store"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/validator"
+	"phishguard/internal/doctime"
+	"phishguard/internal/domain/template"
+	"phishguard/internal/store"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/validator"
 )
 
 type CreateEmailTemplateRequest struct {

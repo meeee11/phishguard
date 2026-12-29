@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 func copyFileForTest(t *testing.T, src, dst string) {
@@ -35,15 +35,15 @@ func copyFileForTest(t *testing.T, src, dst string) {
 
 func demoDBMigrationPath(t *testing.T) string {
 	t.Helper()
-	if env := strings.TrimSpace(os.Getenv("FISHTOOL_DEMO_DB")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("PHISHGUARD_DEMO_DB")); env != "" {
 		return env
 	}
 	dataDir := filepath.Join("..", "..", "..", "data")
 	// Stage-0 backups (pre-v4) are the intended migration drill source. Pick the
 	// newest backup which has not applied schema version 4 yet.
-	backups, _ := filepath.Glob(filepath.Join(dataDir, "fishtool.db.pre-migrate-*.bak"))
+	backups, _ := filepath.Glob(filepath.Join(dataDir, "phishguard.db.pre-migrate-*.bak"))
 	sort.Sort(sort.Reverse(sort.StringSlice(backups)))
-	candidates := append(backups, filepath.Join(dataDir, "fishtool.db"))
+	candidates := append(backups, filepath.Join(dataDir, "phishguard.db"))
 	for _, cand := range candidates {
 		if _, err := os.Stat(cand); err != nil {
 			continue

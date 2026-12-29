@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	domainflow "fishtool/internal/domain/flow"
-	domainkit "fishtool/internal/domain/kit"
+	domainflow "phishguard/internal/domain/flow"
+	domainkit "phishguard/internal/domain/kit"
 )
 
 //go:embed data

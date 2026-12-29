@@ -10,9 +10,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/store"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/store"
 )
 
 type Result struct {

@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/validator"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/validator"
 )
 
 type JSONText string

@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	domainflow "fishtool/internal/domain/flow"
-	"fishtool/internal/logutil"
-	"fishtool/internal/redact"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
+	domainflow "phishguard/internal/domain/flow"
+	"phishguard/internal/logutil"
+	"phishguard/internal/redact"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
 )
 
 const regexPatternLimit, flowScriptCacheCap, anonRenderCacheCap = 1000, 1024, 512

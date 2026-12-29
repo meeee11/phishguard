@@ -11,15 +11,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/attachmentfile"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/validator"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/attachmentfile"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/validator"
 )
 
 func (h *Handler) Certificate(w http.ResponseWriter, r *http.Request) {

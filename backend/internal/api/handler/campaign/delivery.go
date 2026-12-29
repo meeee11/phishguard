@@ -15,17 +15,17 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
-	campaignservice "fishtool/internal/service/campaign"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/logutil"
+	campaignservice "phishguard/internal/service/campaign"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 const (
@@ -354,7 +354,7 @@ func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(
 		return "", noop, errKey(apperr.ErrValidation, "campaign.archive_upload_missing")
 	}
 	defer file.Close()
-	tmp, err := os.CreateTemp("", "fishtool-restore-*.zip")
+	tmp, err := os.CreateTemp("", "phishguard-restore-*.zip")
 	if err != nil {
 		return "", noop, apperr.NewInternal("create restore file", err)
 	}

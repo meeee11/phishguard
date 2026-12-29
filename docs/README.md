@@ -1,6 +1,6 @@
-# fishtool 文档 / 外部模型入口
+# phishguard 文档 / 外部模型入口
 
-本目录是 fishtool 的**全部文档**，也是**外部大模型（Claude / Cursor / agent 框架）操作本系统的唯一入口**。部署与运维说明、MCP 参考、面向自动化模型的配置剧本都在这里，无需到仓库其它位置再找。
+本目录是 phishguard 的**全部文档**，也是**外部大模型（Claude / Cursor / agent 框架）操作本系统的唯一入口**。部署与运维说明、MCP 参考、面向自动化模型的配置剧本都在这里，无需到仓库其它位置再找。
 
 > 产品功能与截图见仓库根目录 [README.md](../README.md)；若使用支持 Agent Skills 规范的 AI 客户端（Antigravity / Claude Code / Codex / Cursor 等），也可直接安装根目录 [skills/phishguard-mcp-ops/](../skills/phishguard-mcp-ops/SKILL.md)（见 [skills/README.md](../skills/README.md)）。本文档目录有意做成自包含：把这一整个目录连同**一个 MCP 访问令牌**交给模型，它就能完成配置与操作。
 
@@ -24,12 +24,12 @@
 ```bash
 # 1. 握手 + 看工具面（URL = 首启横幅里的 http://<host>:<port>/manage-<random> + /mcp）
 curl -s http://127.0.0.1:8080/manage-xxxxxxxx/mcp \
-  -H "Authorization: Bearer $FISHTOOL_MCP_TOKEN" \
+  -H "Authorization: Bearer $PHISHGUARD_MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
 
 curl -s http://127.0.0.1:8080/manage-xxxxxxxx/mcp \
-  -H "Authorization: Bearer $FISHTOOL_MCP_TOKEN" \
+  -H "Authorization: Bearer $PHISHGUARD_MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | jq '.result.tools[].name'
 

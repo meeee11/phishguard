@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func newTestStore(t *testing.T) (store.Store, *sql.DB) {
@@ -36,7 +36,7 @@ func loginAsAdmin(t *testing.T, srv *Server, st store.Store) *http.Cookie {
 	resp := rr.Result()
 	defer resp.Body.Close()
 	for _, c := range resp.Cookies() {
-		if c.Name == "fishtool_session" {
+		if c.Name == "phishguard_session" {
 			return c
 		}
 	}

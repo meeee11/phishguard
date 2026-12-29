@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
 )
 
 type hostSignals struct {

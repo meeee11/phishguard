@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	domainsite "fishtool/internal/domain/site"
-	domainsmtp "fishtool/internal/domain/smtp"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/doctime"
+	domainsite "phishguard/internal/domain/site"
+	domainsmtp "phishguard/internal/domain/smtp"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 type stubRunningSiteChecker struct{}

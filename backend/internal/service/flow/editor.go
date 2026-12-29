@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"slices"
 
-	"fishtool/internal/domain/flow"
-	"fishtool/internal/store"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/domain/flow"
+	"phishguard/internal/store"
+	"phishguard/pkg/i18n"
 )
 
 type Editor struct{ store editorStore }

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	domainsite "fishtool/internal/domain/site"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
+	domainsite "phishguard/internal/domain/site"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
 )
 
 func entryLinkFixture(t *testing.T, env *testEnv, ss store.SiteService, el domainsite.EntryLinkConfig) (store.SiteService, http.Handler) {

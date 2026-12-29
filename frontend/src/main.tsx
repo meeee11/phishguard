@@ -11,7 +11,7 @@ import { primeInitialAuth } from '@/modules/auth/AuthContext';
 const rootEl = document.getElementById('root');
 if (!rootEl) throw new Error('Root element #root not found');
 
-const adminPath = window.__FISHTOOL_ADMIN_PATH__ || '';
+const adminPath = window.__PHISHGUARD_ADMIN_PATH__ || '';
 setAdminPath(adminPath);
 
 const i18nReady = initI18n();

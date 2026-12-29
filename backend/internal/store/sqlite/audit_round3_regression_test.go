@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 // R3-01 [P0]: CampaignFirstTouchByDay and all 4 queries of GetCampaignWarRoomAggregates

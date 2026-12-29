@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/version"
+	"phishguard/internal/version"
 )
 
 func genTestKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey, string) {
@@ -35,7 +35,7 @@ func makeTestService(t *testing.T, pubB64 string) (*Service, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
-	exePath := filepath.Join(root, "fishtool-test.bin")
+	exePath := filepath.Join(root, "phishguard-test.bin")
 	if err := os.WriteFile(exePath, []byte("OLD-BINARY-v2.16.0"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +60,11 @@ func TestPackStageVerifyAndApplyLifecycle(t *testing.T) {
 	pub, priv, pubB64 := genTestKeys(t)
 	svc, dataDir, exePath := makeTestService(t, pubB64)
 
-	newBinSrc := filepath.Join(t.TempDir(), "fishtool-new.bin")
+	newBinSrc := filepath.Join(t.TempDir(), "phishguard-new.bin")
 	if err := os.WriteFile(newBinSrc, []byte("NEW-BINARY-v2.17.0-PAYLOAD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pkgPath := filepath.Join(t.TempDir(), "fishtool-v2.17.0.pgupdate")
+	pkgPath := filepath.Join(t.TempDir(), "phishguard-v2.17.0.pgupdate")
 	packed, err := PackPackage(newBinSrc, Manifest{
 		Version: "v2.17.0",
 		OS:      runtime.GOOS,
@@ -92,7 +92,7 @@ func TestPackStageVerifyAndApplyLifecycle(t *testing.T) {
 	}
 	defer f.Close()
 
-	staged, err := svc.StagePackage(context.Background(), "fishtool-v2.17.0.pgupdate", f)
+	staged, err := svc.StagePackage(context.Background(), "phishguard-v2.17.0.pgupdate", f)
 	if err != nil {
 		t.Fatalf("StagePackage: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestCheckOnlineSignedManifest(t *testing.T) {
 		"arch":         runtime.GOARCH,
 		"binary_size":  1024,
 		"binary_sha256": strings.Repeat("a", 64),
-		"download_url": "https://mirror.internal/fishtool-v2.18.0.pgupdate",
+		"download_url": "https://mirror.internal/phishguard-v2.18.0.pgupdate",
 		"notes":        "New release",
 	})
 	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, manifestBytes))
@@ -248,7 +248,7 @@ func TestStageDoesNotExecuteBinaryProbeDeferredToApply(t *testing.T) {
 	})
 	svc.SetRestartCallback(func(string) {})
 
-	newBin := filepath.Join(t.TempDir(), "fishtool-next.bin")
+	newBin := filepath.Join(t.TempDir(), "phishguard-next.bin")
 	if err := os.WriteFile(newBin, []byte("NEW-BINARY-DEFERRED-PROBE"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestProductionServiceRunsVerifyBinaryHeader(t *testing.T) {
 	_, priv, pubB64 := genTestKeys(t)
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
-	exePath := filepath.Join(root, "fishtool-prod.bin")
+	exePath := filepath.Join(root, "phishguard-prod.bin")
 	if err := os.WriteFile(exePath, []byte("OLD-BINARY"), 0o755); err != nil {
 		t.Fatal(err)
 	}

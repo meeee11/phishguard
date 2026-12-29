@@ -19,13 +19,13 @@ import (
 	"sync"
 	"time"
 
-	domainnotification "fishtool/internal/domain/notification"
-	"fishtool/internal/logutil"
-	"fishtool/internal/service/events"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/safeweb"
+	domainnotification "phishguard/internal/domain/notification"
+	"phishguard/internal/logutil"
+	"phishguard/internal/service/events"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/safeweb"
 )
 
 const (

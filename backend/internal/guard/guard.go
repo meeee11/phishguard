@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/api/shared"
-	"fishtool/internal/ratelimit"
-	"fishtool/internal/secret"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/ratelimit"
+	"phishguard/internal/secret"
 )
 
 const (

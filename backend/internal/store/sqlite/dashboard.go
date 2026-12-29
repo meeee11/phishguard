@@ -7,10 +7,10 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaindashboard "fishtool/internal/domain/dashboard"
-	"fishtool/internal/logutil"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaindashboard "phishguard/internal/domain/dashboard"
+	"phishguard/internal/logutil"
 )
 
 type (

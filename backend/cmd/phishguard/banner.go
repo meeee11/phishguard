@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"fishtool/internal/util"
-	"fishtool/internal/version"
+	"phishguard/internal/util"
+	"phishguard/internal/version"
 )
 
 type bannerOptions struct {

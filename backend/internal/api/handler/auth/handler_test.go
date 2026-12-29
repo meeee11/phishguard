@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func newAuthTestEnv(t *testing.T) (*Handler, store.Store, string, string) {

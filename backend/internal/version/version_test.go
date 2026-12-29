@@ -26,7 +26,7 @@ func TestNormalizeAndInfoFormatting(t *testing.T) {
 		BuildTime: "2026-11-20T01:55:00Z", GoVersion: "go1.25.0", OS: "linux", Arch: "amd64",
 	}
 	if clean.BannerLabel() != "v2.12.0 (abcdef1)" ||
-		clean.CLIString() != "fishtool v2.12.0 (commit abcdef1, built 2026-11-20T01:55:00Z, go1.25.0 linux/amd64)" {
+		clean.CLIString() != "phishguard v2.12.0 (commit abcdef1, built 2026-11-20T01:55:00Z, go1.25.0 linux/amd64)" {
 		t.Fatalf("clean format mismatch: %q / %q", clean.BannerLabel(), clean.CLIString())
 	}
 	dirty := clean
@@ -35,7 +35,7 @@ func TestNormalizeAndInfoFormatting(t *testing.T) {
 		t.Fatalf("dirty format mismatch: %q / %q", dirty.BannerLabel(), dirty.CLIString())
 	}
 	minimal := Info{Version: "v2.12.0", GoVersion: "go1.25.0", OS: "windows", Arch: "amd64"}
-	if minimal.BannerLabel() != "v2.12.0" || minimal.CLIString() != "fishtool v2.12.0 (go1.25.0 windows/amd64)" {
+	if minimal.BannerLabel() != "v2.12.0" || minimal.CLIString() != "phishguard v2.12.0 (go1.25.0 windows/amd64)" {
 		t.Fatalf("minimal format mismatch: %q / %q", minimal.BannerLabel(), minimal.CLIString())
 	}
 }

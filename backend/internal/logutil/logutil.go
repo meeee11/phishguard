@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/util"
+	"phishguard/internal/util"
 )
 
 type Level int

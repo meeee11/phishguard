@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	domainmcp "fishtool/internal/domain/mcp"
+	domainmcp "phishguard/internal/domain/mcp"
 )
 
 const (

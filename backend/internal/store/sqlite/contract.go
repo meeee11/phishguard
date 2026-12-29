@@ -1,11 +1,11 @@
 package sqlite
 
 import (
-	domaincampaign "fishtool/internal/domain/campaign"
-	domainperson "fishtool/internal/domain/person"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domainperson "phishguard/internal/domain/person"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
 )
 
 var _ store.Store = (*Store)(nil)

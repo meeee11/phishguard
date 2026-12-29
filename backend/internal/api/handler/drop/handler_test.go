@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func TestListDropEventsAcceptsAllSevenKinds(t *testing.T) {

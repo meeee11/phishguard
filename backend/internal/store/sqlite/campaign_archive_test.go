@@ -6,9 +6,9 @@ import (
 	"errors"
 	"testing"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/store"
 )
 
 func archiveFixture(t *testing.T) (*Store, string, string) {

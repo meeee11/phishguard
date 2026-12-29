@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/updater"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/updater"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
 )
 
 const SystemUpdateSettingKey = "system_update"

@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"fishtool/internal/api/shared"
-	"fishtool/internal/crypto"
-	"fishtool/internal/secret"
-	"fishtool/internal/service/notification"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/crypto"
+	"phishguard/internal/secret"
+	"phishguard/internal/service/notification"
+	"phishguard/internal/store/sqlite"
 
 	_ "modernc.org/sqlite"
 )
@@ -23,7 +23,7 @@ import (
 func runRotateMasterKey(args []string) int {
 	fs := flag.NewFlagSet("rotate-master-key", flag.ExitOnError)
 	dataDir := fs.String("data-dir", "data", "directory holding master.key and the database")
-	dbPath := fs.String("db-path", "", "SQLite database path; defaults to <data-dir>/fishtool.db")
+	dbPath := fs.String("db-path", "", "SQLite database path; defaults to <data-dir>/phishguard.db")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(os.Stderr, "参数错误: %v\n", err)
 		return 2
@@ -35,7 +35,7 @@ func runRotateMasterKey(args []string) int {
 
 	resolvedDB := *dbPath
 	if resolvedDB == "" {
-		resolvedDB = filepath.Join(*dataDir, "fishtool.db")
+		resolvedDB = filepath.Join(*dataDir, "phishguard.db")
 	}
 	fmt.Printf("轮换 master key\n数据目录: %s\n数据库:   %s\n", filepath.Clean(*dataDir), filepath.Clean(resolvedDB))
 
@@ -51,7 +51,7 @@ func runRotateMasterKey(args []string) int {
 	defer os.Remove(lockPath)
 	if _, err := os.Stat(resolvedDB + "-wal"); err == nil {
 		if walInfo, serr := os.Stat(resolvedDB + "-wal"); serr == nil && walInfo.Size() > 0 {
-			fmt.Fprintln(os.Stderr, "警告: 检测到非空 SQLite WAL 文件，请确认 fishtool 主服务已完全停止后再执行轮换。")
+			fmt.Fprintln(os.Stderr, "警告: 检测到非空 SQLite WAL 文件，请确认 phishguard 主服务已完全停止后再执行轮换。")
 		}
 	}
 
@@ -78,13 +78,13 @@ func runRotateMasterKey(args []string) int {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`PRAGMA locking_mode = EXCLUSIVE`); err != nil {
-		return failUnchanged("无法获取数据库独占锁（请确认 fishtool 主服务已完全停止）: %v", err)
+		return failUnchanged("无法获取数据库独占锁（请确认 phishguard 主服务已完全停止）: %v", err)
 	}
 	// PRAGMA locking_mode = EXCLUSIVE only sets an in-memory flag until the first
 	// transaction; probe with BEGIN EXCLUSIVE now so active service contention
 	// surfaces immediately with a clear operator message.
 	if _, err := db.Exec(`BEGIN EXCLUSIVE`); err != nil {
-		return failUnchanged("无法获取数据库独占锁（请确认 fishtool 主服务已完全停止）: %v", err)
+		return failUnchanged("无法获取数据库独占锁（请确认 phishguard 主服务已完全停止）: %v", err)
 	}
 	_, _ = db.Exec(`ROLLBACK`)
 	if err := sqlite.Migrate(context.Background(), db); err != nil {

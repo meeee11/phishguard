@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/store"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/store"
+	"phishguard/pkg/i18n"
 )
 
 // R3-30 & R3-31: English department finding must print "clicked of denom" (not inverted),

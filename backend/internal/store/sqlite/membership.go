@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainorg "fishtool/internal/domain/org"
+	"phishguard/internal/doctime"
+	domainorg "phishguard/internal/domain/org"
 )
 
 type Membership = domainorg.Membership

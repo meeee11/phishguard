@@ -7,9 +7,9 @@ import (
 	"errors"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/secret"
+	"phishguard/internal/doctime"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/secret"
 )
 
 type TrackingToken = domaintracking.TrackingToken

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"fishtool/internal/util"
+	"phishguard/internal/util"
 )
 
 // Embed the same artwork as frontend/src/assets/phishguard-icon.svg for offline reports.

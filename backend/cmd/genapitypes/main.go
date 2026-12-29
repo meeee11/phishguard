@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"fishtool/internal/genapitypes"
+	"phishguard/internal/genapitypes"
 )
 
 func main() {

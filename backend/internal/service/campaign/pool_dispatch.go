@@ -10,12 +10,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	domaincampaign "fishtool/internal/domain/campaign"
-	domainsmtp "fishtool/internal/domain/smtp"
-	"fishtool/internal/logutil"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domainsmtp "phishguard/internal/domain/smtp"
+	"phishguard/internal/logutil"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 type queuedTarget struct {

@@ -15,13 +15,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fishtool/internal/api/shared"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/logutil"
-	"fishtool/internal/redact"
-	"fishtool/internal/service/events"
-	"fishtool/internal/store"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/api/shared"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/logutil"
+	"phishguard/internal/redact"
+	"phishguard/internal/service/events"
+	"phishguard/internal/store"
+	"phishguard/pkg/safeweb"
 )
 
 type callbackRateWindow struct {

@@ -36,7 +36,7 @@ const AuditPage = lazy(L.loadAuditPage);
 const NotificationsPage = lazy(L.loadNotificationsPage);
 const SettingsPage = lazy(L.loadSettingsPage);
 
-setAdminPath(window.__FISHTOOL_ADMIN_PATH__ || '');
+setAdminPath(window.__PHISHGUARD_ADMIN_PATH__ || '');
 
 const queryClient = new QueryClient({
   defaultOptions: {

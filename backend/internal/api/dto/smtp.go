@@ -5,10 +5,10 @@ import (
 	"errors"
 	"strings"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/store"
-	"fishtool/pkg/validator"
+	"phishguard/internal/doctime"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/store"
+	"phishguard/pkg/validator"
 )
 
 type CreateSMTPAccountRequest struct {

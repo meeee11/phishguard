@@ -33,7 +33,7 @@ interface McpDraft { enabled: boolean; allowSending: boolean; groups: string[]; 
 const toMcpDraft = (d: { enabled: boolean; allow_sending: boolean; groups?: string[] }): McpDraft => ({ enabled: d.enabled, allowSending: d.allow_sending, groups: d.groups ?? [] });
 const mcpSig = (d: McpDraft) => JSON.stringify({ enabled: d.enabled, allow_sending: d.allowSending, groups: [...d.groups].sort() });
 const buildClientSnippet = (endpoint: string, token: string) =>
-  JSON.stringify({ mcpServers: { fishtool: { type: 'http', url: endpoint, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
+  JSON.stringify({ mcpServers: { phishguard: { type: 'http', url: endpoint, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
 
 export function McpSection() {
   const { t } = useT();

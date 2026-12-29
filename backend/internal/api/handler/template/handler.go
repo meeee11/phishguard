@@ -12,17 +12,17 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/qrcode"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/qrcode"
 )
 
 type Handler struct {

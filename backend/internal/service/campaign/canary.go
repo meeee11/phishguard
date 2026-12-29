@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/secret"
-	"fishtool/internal/service/events"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/secret"
+	"phishguard/internal/service/events"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/store"
 )
 
 const (

@@ -10,15 +10,15 @@ import (
 	"net/http"
 	"strings"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/validator"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/validator"
 )
 
 func NonNil[T any](s []T) []T {

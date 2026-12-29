@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/geoip"
-	campaignservice "fishtool/internal/service/campaign"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/geoip"
+	campaignservice "phishguard/internal/service/campaign"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 func newCampaignTestHarness(t *testing.T) (*Handler, store.Store, *campaignservice.Service) {

@@ -62,7 +62,7 @@ command_id。浏览器超时不证明命令未执行，客户端不得自动用�
 
 ```json
 {
-  "type": "urn:fishtool:problem:roster-version-in-use",
+  "type": "urn:phishguard:problem:roster-version-in-use",
   "title": "Conflict",
   "status": 409,
   "detail": "该版本已被 3 个活动目标登记引用…",
@@ -75,7 +75,7 @@ command_id。浏览器超时不证明命令未执行，客户端不得自动用�
 
 | 字段 | 契约 |
 |---|---|
-| `type` | 稳定问题身份。**派生而非手工维护**：有 `key` 时取 key，否则取 `code`，kebab-case 化为 `urn:fishtool:problem:<slug>`。只维护一个标识，URI 永远与它一致 |
+| `type` | 稳定问题身份。**派生而非手工维护**：有 `key` 时取 key，否则取 `code`，kebab-case 化为 `urn:phishguard:problem:<slug>`。只维护一个标识，URI 永远与它一致 |
 | `title` | 每类问题固定不变（HTTP 状态文本），locale 无关；不要按实例拼 |
 | `status` | 与 HTTP 状态一致；客户端分支判断用 HTTP 状态 |
 | `detail` | 安全、本次实例化的人类可读说明；不用于程序分支 |

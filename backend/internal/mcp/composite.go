@@ -12,7 +12,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"fishtool/internal/redact"
+	"phishguard/internal/redact"
 )
 
 func callJSON(ctx context.Context, call InternalCaller, method, path string, q url.Values, body any, expectedRoute string) (any, int, string) {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/pkg/msg"
+	"phishguard/pkg/msg"
 )
 
 var (

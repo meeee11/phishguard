@@ -17,14 +17,14 @@ import (
 	"time"
 	"unicode"
 
-	"fishtool/internal/api/shared"
-	"fishtool/internal/doctime"
-	domainmcp "fishtool/internal/domain/mcp"
-	"fishtool/internal/logutil"
-	"fishtool/internal/ratelimit"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
-	"fishtool/internal/version"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/doctime"
+	domainmcp "phishguard/internal/domain/mcp"
+	"phishguard/internal/logutil"
+	"phishguard/internal/ratelimit"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
+	"phishguard/internal/version"
 )
 
 const (
@@ -251,7 +251,7 @@ func (s *Server) rateLimited(tokenID string) bool {
 }
 
 func rejectBearer(w http.ResponseWriter, msg string) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="fishtool-mcp"`)
+	w.Header().Set("WWW-Authenticate", `Bearer realm="phishguard-mcp"`)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
@@ -290,7 +290,7 @@ func (s *Server) serveMessage(w http.ResponseWriter, r *http.Request, settings S
 				"resources": map[string]any{"subscribe": false, "listChanged": false},
 				"prompts":   map[string]any{"listChanged": false},
 			},
-			"serverInfo": map[string]any{"name": "fishtool", "version": version.Version},
+			"serverInfo": map[string]any{"name": "phishguard", "version": version.Version},
 			"instructions": "PHISHGUARD security-awareness training platform MCP server.\n" +
 				"- High-leverage composite tools: start with drill_overview (1 call for readiness, ops, MCP settings, and asset inventory), use audience_prepare_roster (1 call to import people + org paths + published roster), campaign_summary (config + precheck + funnel + jobs), and campaign_debrief (1-call JSON report + auto-masked form submissions).\n" +
 				"- In compact mode (?mode=compact, recommended), use mcp_search_tools (supports EN/ZH keywords) and mcp_invoke_tool to discover and call any enabled tool.\n" +

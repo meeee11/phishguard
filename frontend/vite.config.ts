@@ -85,8 +85,8 @@ async function precompressAssetsDir(outDir: string): Promise<void> {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const defaultConfigPath = path.resolve(import.meta.dirname, '../backend/data/config.toml');
-  const configuredPath = env.VITE_FISHTOOL_CONFIG
-    ? path.resolve(process.cwd(), env.VITE_FISHTOOL_CONFIG)
+  const configuredPath = env.VITE_PHISHGUARD_CONFIG
+    ? path.resolve(process.cwd(), env.VITE_PHISHGUARD_CONFIG)
     : defaultConfigPath;
   const envAdminPath = normalizeAdminPath(env.VITE_ADMIN_PATH);
   const configAdminPath = readAdminPath(configuredPath);
@@ -107,19 +107,19 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       react(),
       {
-        name: 'fishtool-appearance-prepaint',
+        name: 'phishguard-appearance-prepaint',
         transformIndexHtml(html: string) {
           return html.replace(APPEARANCE_PREPAINT_MARKER, appearancePrePaintScript());
         },
       },
       {
-        name: 'fishtool-dev-admin-path',
+        name: 'phishguard-dev-admin-path',
         apply: 'serve' as const,
         transformIndexHtml() {
           return [
             {
               tag: 'script',
-              children: `window.__FISHTOOL_ADMIN_PATH__=${JSON.stringify(devAdminPath)}`,
+              children: `window.__PHISHGUARD_ADMIN_PATH__=${JSON.stringify(devAdminPath)}`,
               injectTo: 'head-prepend' as const,
             },
           ];
@@ -128,7 +128,7 @@ export default defineConfig(({ mode }) => {
       ...(embedMode
         ? [
             {
-              name: 'fishtool-embed-precompress',
+              name: 'phishguard-embed-precompress',
               apply: 'build' as const,
               async closeBundle() {
                 await precompressAssetsDir(

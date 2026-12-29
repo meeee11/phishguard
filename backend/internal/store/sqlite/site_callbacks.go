@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainsite "fishtool/internal/domain/site"
+	"phishguard/internal/doctime"
+	domainsite "phishguard/internal/domain/site"
 )
 
 type SiteCallbackCapture = domainsite.CallbackCapture

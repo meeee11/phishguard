@@ -16,9 +16,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/response"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
 )
 
 var (

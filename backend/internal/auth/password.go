@@ -50,7 +50,7 @@ func VerifyPassword(password, encoded string) bool {
 
 // dummyHash ensures unknown-user login attempts burn the same PBKDF2 cost as wrong passwords.
 var dummyHash = func() string {
-	hash, err := HashPassword("fishtool-dummy-login-burn\x5a\xd4\x9f\x11\xc3\x6e\x8b\x02")
+	hash, err := HashPassword("phishguard-dummy-login-burn\x5a\xd4\x9f\x11\xc3\x6e\x8b\x02")
 	if err != nil {
 		panic("auth: generate dummy login hash: " + err.Error())
 	}

@@ -7,15 +7,15 @@ import (
 	"net/http"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	domainflow "fishtool/internal/domain/flow"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	domainflow "phishguard/internal/domain/flow"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 func (h *Handler) runningSitesForScenario(ctx context.Context, sid string) ([]string, error) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	domainoperations "fishtool/internal/domain/operations"
+	domainoperations "phishguard/internal/domain/operations"
 )
 
 func (s *Store) GetOperationalStats(ctx context.Context) (domainoperations.Stats, error) {

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/crypto"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/peutil"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/crypto"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/peutil"
+	"phishguard/internal/store/sqlite"
 )
 
 func dummyServerPub() string {
@@ -93,7 +93,7 @@ func TestCustomSourceCompilesAndInjectsAGCF(t *testing.T) {
 }
 
 func TestBuildCompileArgsPrefixMapAndFingerprintCache(t *testing.T) {
-	tmpDir := filepath.Join("C:", "temp", "fishtool-agentbuild-123")
+	tmpDir := filepath.Join("C:", "temp", "phishguard-agentbuild-123")
 	args := buildCompileArgs(tmpDir, filepath.Join(tmpDir, "agent.cpp"), filepath.Join(tmpDir, "rsrc_stub.s"), filepath.Join(tmpDir, "agent.exe"))
 	foundPrefix := false
 	for _, a := range args {

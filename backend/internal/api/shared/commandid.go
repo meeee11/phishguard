@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/logutil"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/response"
+	"phishguard/internal/logutil"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
 )
 
 const (

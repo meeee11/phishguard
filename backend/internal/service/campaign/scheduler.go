@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 const (

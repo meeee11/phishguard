@@ -24,10 +24,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
-	"fishtool/pkg/safeweb"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
+	"phishguard/pkg/safeweb"
 )
 
 const (
@@ -337,7 +337,7 @@ func (m *Manager) fetchReleaseAsset(assetName string) (downloadURL, shaHex strin
 	if err != nil {
 		return "", "", err
 	}
-	req.Header.Set("User-Agent", "fishtool-cloudflared-fetch")
+	req.Header.Set("User-Agent", "phishguard-cloudflared-fetch")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
@@ -404,7 +404,7 @@ func (m *Manager) runBinaryDownload(toolsDir, fallbackURL string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "fishtool-cloudflared-fetch")
+	req.Header.Set("User-Agent", "phishguard-cloudflared-fetch")
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("download cloudflared: %w", err)

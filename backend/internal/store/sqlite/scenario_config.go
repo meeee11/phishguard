@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"fishtool/internal/doctime"
-	domainflow "fishtool/internal/domain/flow"
+	"phishguard/internal/doctime"
+	domainflow "phishguard/internal/domain/flow"
 )
 
 func encodeScenarioConfig(cfg domainflow.ScenarioConfig) (string, error) {

@@ -7,11 +7,11 @@ import (
 	"math"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 type CampaignSendJob = domaincampaign.CampaignSendJob

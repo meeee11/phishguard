@@ -8,10 +8,10 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainflow "fishtool/internal/domain/flow"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domainflow "phishguard/internal/domain/flow"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/store"
 )
 
 type (

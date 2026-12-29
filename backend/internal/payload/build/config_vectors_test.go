@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 type configVectors struct {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainllm "fishtool/internal/domain/llm"
-	"fishtool/internal/secret"
+	"phishguard/internal/doctime"
+	domainllm "phishguard/internal/domain/llm"
+	"phishguard/internal/secret"
 )
 
 type LLMConfig = domainllm.LLMConfig

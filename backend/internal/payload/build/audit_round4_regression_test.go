@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 func TestArchX86RuntimeCompilesWithStdcallCallback(t *testing.T) {

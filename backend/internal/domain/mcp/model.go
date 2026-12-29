@@ -1,6 +1,6 @@
 package mcp
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 type Token struct {
 	ID         string          `json:"id"`

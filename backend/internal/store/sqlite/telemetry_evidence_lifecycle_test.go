@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store"
 )
 
 func TestEvidencePruneDedupCountsAndGlobalZeroRefGC(t *testing.T) {

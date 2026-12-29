@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"fishtool/internal/doctime"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/doctime"
+	"phishguard/pkg/safeweb"
 )
 
 type (

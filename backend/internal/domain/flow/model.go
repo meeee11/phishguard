@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/redact"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/doctime"
+	"phishguard/internal/redact"
+	"phishguard/pkg/safeweb"
 )
 
 type (

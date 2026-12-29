@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
 )
 
 func TestRunInTxInsideRunInReadTxReturnsError(t *testing.T) {

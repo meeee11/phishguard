@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fishtool/internal/doctime"
-	domainorg "fishtool/internal/domain/org"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	domainorg "phishguard/internal/domain/org"
+	"phishguard/internal/util"
 )
 
 type (

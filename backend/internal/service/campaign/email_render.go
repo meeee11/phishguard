@@ -9,14 +9,14 @@ import (
 	"strconv"
 	"strings"
 
-	domainflow "fishtool/internal/domain/flow"
-	domainsite "fishtool/internal/domain/site"
-	domaintpl "fishtool/internal/domain/template"
-	"fishtool/internal/secret"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/qrcode"
+	domainflow "phishguard/internal/domain/flow"
+	domainsite "phishguard/internal/domain/site"
+	domaintpl "phishguard/internal/domain/template"
+	"phishguard/internal/secret"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/qrcode"
 )
 
 type tmplSegment struct{ literal, rawToken, varKey string }

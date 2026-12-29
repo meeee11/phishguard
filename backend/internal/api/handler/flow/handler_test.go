@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/api/dto"
-	domainsite "fishtool/internal/domain/site"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/api/dto"
+	domainsite "phishguard/internal/domain/site"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 func newFlowTestHarness(t *testing.T) (*Handler, *sqlite.Store) {

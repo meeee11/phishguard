@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
-	"fishtool/internal/secret"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/logutil"
+	"phishguard/internal/secret"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
 )
 
 type Middleware func(http.Handler) http.Handler

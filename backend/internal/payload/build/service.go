@@ -17,12 +17,12 @@ import (
 
 	"github.com/tc-hib/winres/version"
 
-	"fishtool/internal/crypto"
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/payload/proto"
-	"fishtool/internal/peutil"
-	"fishtool/internal/secret"
+	"phishguard/internal/crypto"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/payload/proto"
+	"phishguard/internal/peutil"
+	"phishguard/internal/secret"
 )
 
 // Store is the narrow persistence surface needed by the build orchestrator.

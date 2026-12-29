@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/doctime"
-	domainflow "fishtool/internal/domain/flow"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/secret"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	domainflow "phishguard/internal/domain/flow"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/secret"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 func openSitehostTestStore(t *testing.T) *sqlite.Store {

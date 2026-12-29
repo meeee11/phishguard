@@ -10,13 +10,13 @@ import (
 	"slices"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainflow "fishtool/internal/domain/flow"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/dropevent"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	domainflow "phishguard/internal/domain/flow"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/dropevent"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
 )
 
 type SandboxRequest struct {

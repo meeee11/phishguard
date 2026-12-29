@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/shared"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/redact"
-	"fishtool/internal/store"
+	"phishguard/internal/api/shared"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/redact"
+	"phishguard/internal/store"
 )
 
 // siteCtx binds a Runner to a single site's ID, immutable site metadata, and pre-compiled

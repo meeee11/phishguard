@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/util"
+	"phishguard/internal/util"
 )
 
 const (

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 // TestCppClientSharedVectorConformance compiles the real Windows client

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/api/dto"
-	llmsvc "fishtool/internal/service/llm"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/dto"
+	llmsvc "phishguard/internal/service/llm"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
 )
 
 type stubLLMProvider struct {

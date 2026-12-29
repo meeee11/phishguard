@@ -14,7 +14,7 @@ func isJSONTextType(t reflect.Type) bool {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return t != nil && t.PkgPath() == "fishtool/internal/api/dto" && t.Name() == "JSONText"
+	return t != nil && t.PkgPath() == "phishguard/internal/api/dto" && t.Name() == "JSONText"
 }
 
 func jsonTextSchema(kind string) map[string]any {
@@ -63,7 +63,7 @@ func typeSchema(t reflect.Type, visiting map[reflect.Type]bool, depth int) map[s
 }
 
 func structSchema(t reflect.Type, visiting map[reflect.Type]bool, depth int) map[string]any {
-	if t.PkgPath() == "fishtool/internal/doctime" {
+	if t.PkgPath() == "phishguard/internal/doctime" {
 		return map[string]any{"type": "number", "description": "UTC milliseconds since epoch"}
 	}
 	if visiting[t] {

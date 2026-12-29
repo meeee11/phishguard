@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/store"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/store"
 )
 
 func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
@@ -44,10 +44,10 @@ func TestRenderEmailContentPixelInsertionAndContentIDDomain(t *testing.T) {
 		if len(p.inlineImages) != 1 {
 			t.Fatalf("expected 1 inline QR image, got %d", len(p.inlineImages))
 		}
-		if cid := p.inlineImages[0].ContentID; !strings.HasSuffix(cid, "@acme.example") || strings.Contains(cid, "fishtool") {
+		if cid := p.inlineImages[0].ContentID; !strings.HasSuffix(cid, "@acme.example") || strings.Contains(cid, "phishguard") {
 			t.Fatalf("unexpected inline Content-ID: %q", cid)
 		}
-		if strings.Contains(p.htmlBody, "fishtool") {
+		if strings.Contains(p.htmlBody, "phishguard") {
 			t.Fatalf("rendered HTML leaked project name: %s", p.htmlBody)
 		}
 	})

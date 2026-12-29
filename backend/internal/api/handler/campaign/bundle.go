@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
-	campaignservice "fishtool/internal/service/campaign"
-	"fishtool/internal/service/events"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/logutil"
+	campaignservice "phishguard/internal/service/campaign"
+	"phishguard/internal/service/events"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
 )
 
 func (h *Handler) ExportBundle(w http.ResponseWriter, r *http.Request) {

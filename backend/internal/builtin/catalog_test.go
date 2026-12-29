@@ -3,7 +3,7 @@ package builtin
 import (
 	"testing"
 
-	domainflow "fishtool/internal/domain/flow"
+	domainflow "phishguard/internal/domain/flow"
 )
 
 func TestBuiltInBlueprintsQualityAndIntegrity(t *testing.T) {

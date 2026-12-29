@@ -15,7 +15,7 @@ func TestUpdaterApplyRejectsKeyRotationAndTamperedStagedFile(t *testing.T) {
 	_, priv1, pub1B64 := genTestKeys(t)
 	_, _, pub2B64 := genTestKeys(t)
 
-	binSrc := filepath.Join(t.TempDir(), "fishtool-new.bin")
+	binSrc := filepath.Join(t.TempDir(), "phishguard-new.bin")
 	if err := os.WriteFile(binSrc, []byte("NEW-BINARY-v2.17.0-PAYLOAD"), 0o755); err != nil {
 		t.Fatal(err)
 	}

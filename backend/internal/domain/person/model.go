@@ -1,6 +1,6 @@
 package person
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 type RiskLevel string
 

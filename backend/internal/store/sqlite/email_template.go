@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintemplate "fishtool/internal/domain/template"
-	"fishtool/internal/secret"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintemplate "phishguard/internal/domain/template"
+	"phishguard/internal/secret"
 )
 
 type EmailTemplate = domaintemplate.EmailTemplate

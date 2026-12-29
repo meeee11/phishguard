@@ -20,7 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fishtool/internal/logutil"
+	"phishguard/internal/logutil"
 )
 
 const (
@@ -1012,7 +1012,7 @@ func (s *Service) downloadOne(dir, url, stage string, expectedIPVer int, presetI
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "fishtool-geoip-fetch")
+	req.Header.Set("User-Agent", "phishguard-geoip-fetch")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("fetch %s: %w", stage, err)

@@ -105,7 +105,7 @@ func TestVarsSanitizeAndMIMELayouts(t *testing.T) {
 	if err := writeMIMEMessage(&buf, Message{From: "invalid", To: "u@example.com", Subject: "Sub", TextBody: "Hi"}); err != nil {
 		t.Fatalf("writeMIMEMessage fallback domain: %v", err)
 	}
-	if out := buf.String(); strings.Contains(out, "fishtool") || !strings.Contains(out, "@localhost.localdomain>") {
+	if out := buf.String(); strings.Contains(out, "phishguard") || !strings.Contains(out, "@localhost.localdomain>") {
 		t.Fatalf("unexpected Message-ID domain in MIME headers: %s", strings.Split(out, "\r\n\r\n")[0])
 	}
 }

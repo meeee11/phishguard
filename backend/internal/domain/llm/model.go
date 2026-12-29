@@ -1,6 +1,6 @@
 package llm
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 type LLMConfig struct {
 	ID              string          `json:"id"`

@@ -12,14 +12,14 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/attachmentfile"
-	domainflow "fishtool/internal/domain/flow"
-	domainkit "fishtool/internal/domain/kit"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/attachmentfile"
+	domainflow "phishguard/internal/domain/flow"
+	domainkit "phishguard/internal/domain/kit"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 func (s *Service) exportCampaignBundle(ctx context.Context, campaignID string) (string, []byte, error) {

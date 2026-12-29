@@ -7,16 +7,16 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/domain/tracking"
-	"fishtool/internal/logutil"
-	campaignreport "fishtool/internal/service/campaign/report"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/doctime"
+	"phishguard/internal/domain/tracking"
+	"phishguard/internal/logutil"
+	campaignreport "phishguard/internal/service/campaign/report"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 const maxReportTargets = 100_000

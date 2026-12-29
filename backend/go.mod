@@ -1,4 +1,4 @@
-module fishtool
+module phishguard
 
 go 1.25.0
 

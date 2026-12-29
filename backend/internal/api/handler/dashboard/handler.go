@@ -11,15 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/doctime"
-	domaindashboard "fishtool/internal/domain/dashboard"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/doctime"
+	domaindashboard "phishguard/internal/domain/dashboard"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
 )
 
 type Handler struct {

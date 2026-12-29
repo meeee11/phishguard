@@ -1,9 +1,9 @@
 package dto
 
 import (
-	domainflow "fishtool/internal/domain/flow"
-	"fishtool/internal/geoip"
-	"fishtool/internal/payload/model"
+	domainflow "phishguard/internal/domain/flow"
+	"phishguard/internal/geoip"
+	"phishguard/internal/payload/model"
 )
 
 // Shared HTTP + MCP request body DTOs (single source of truth; eliminates MCP shadow DTO drift).

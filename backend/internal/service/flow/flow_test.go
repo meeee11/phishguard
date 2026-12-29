@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	domainflow "fishtool/internal/domain/flow"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
+	domainflow "phishguard/internal/domain/flow"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
 )
 
 func TestCompiledExpressionsAndHelpers(t *testing.T) {

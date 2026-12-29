@@ -8,17 +8,17 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/geoip"
-	"fishtool/internal/payload/build"
-	"fishtool/internal/service/events"
-	"fishtool/internal/service/mailer"
-	"fishtool/internal/service/notification"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/geoip"
+	"phishguard/internal/payload/build"
+	"phishguard/internal/service/events"
+	"phishguard/internal/service/mailer"
+	"phishguard/internal/service/notification"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 var (

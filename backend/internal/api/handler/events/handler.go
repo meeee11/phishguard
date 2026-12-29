@@ -11,12 +11,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/api/handler/auth"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/secret"
-	eventssvc "fishtool/internal/service/events"
-	"fishtool/pkg/apperr"
+	"phishguard/internal/api/handler/auth"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/secret"
+	eventssvc "phishguard/internal/service/events"
+	"phishguard/pkg/apperr"
 )
 
 const (

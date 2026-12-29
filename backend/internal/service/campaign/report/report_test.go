@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/store"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	"phishguard/internal/store"
+	"phishguard/pkg/i18n"
 )
 
 func TestMain(m *testing.M) {

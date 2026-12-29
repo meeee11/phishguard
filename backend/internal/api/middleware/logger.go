@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"fishtool/internal/logutil"
+	"phishguard/internal/logutil"
 )
 
 type responseWriter struct {

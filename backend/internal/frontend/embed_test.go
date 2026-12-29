@@ -13,7 +13,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"fishtool/internal/util"
+	"phishguard/internal/util"
 )
 
 func ensureTestBundle(t *testing.T) string {

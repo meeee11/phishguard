@@ -142,7 +142,7 @@ export const core = {
   "auth.noticeRequired": 'Please acknowledge the authorized-use notice first',
   "auth.noticeBanner": 'Authorized enterprise security training & drills only. All actions are audited.',
   "legal.modalTitle": 'Compliance, Legal & License',
-  "legal.modalDesc": 'Review the authorized-use disclaimer, self-hosted data privacy notice, and open-source license for PHISHGUARD (fishtool)',
+  "legal.modalDesc": 'Review the authorized-use disclaimer, self-hosted data privacy notice, and open-source license for PHISHGUARD',
   "legal.tabTerms": 'Disclaimer & Terms',
   "legal.tabPrivacy": 'Data & Privacy',
   "legal.tabLicense": 'License (AGPL-3.0)',

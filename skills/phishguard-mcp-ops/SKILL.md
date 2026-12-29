@@ -2,7 +2,7 @@
 name: phishguard-mcp-ops
 description: >-
   Standard operating procedure and strict engineering conventions for operating
-  the PHISHGUARD (fishtool) phishing-drill platform via its MCP server. Use this
+  the PHISHGUARD phishing-drill platform via its MCP server. Use this
   skill whenever an AI agent creates, modifies, inspects, validates, launches,
   or analyzes phishing drills, scenarios, landing sites, email templates, SMTP
   senders, audiences, or reports through PHISHGUARD MCP tools.

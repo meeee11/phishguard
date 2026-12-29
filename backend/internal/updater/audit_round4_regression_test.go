@@ -21,7 +21,7 @@ func TestCheckOnlineClearsDownloadURLWhenUnsignedOrUnsafe(t *testing.T) {
 	_, priv, pubB64 := genTestKeys(t)
 
 	// Case 1: Unsigned manifest with https download_url -> DownloadURL must be cleared.
-	manifestUnsigned := []byte(`{"schema":1,"version":"v9.9.9","os":"` + runtime.GOOS + `","arch":"` + runtime.GOARCH + `","download_url":"https://releases.example.com/fishtool.pgupdate"}`)
+	manifestUnsigned := []byte(`{"schema":1,"version":"v9.9.9","os":"` + runtime.GOOS + `","arch":"` + runtime.GOARCH + `","download_url":"https://releases.example.com/phishguard.pgupdate"}`)
 	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/manifest.json" {
 			_, _ = w.Write(manifestUnsigned)

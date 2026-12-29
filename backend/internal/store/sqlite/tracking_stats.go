@@ -7,10 +7,10 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
 )
 
 type TargetStats = domaintracking.TargetStats

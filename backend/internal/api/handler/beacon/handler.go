@@ -12,14 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
-	"fishtool/internal/payload/model"
-	"fishtool/internal/payload/proto"
-	eventssvc "fishtool/internal/service/events"
-	"fishtool/internal/store"
-	"fishtool/internal/telemetry"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/logutil"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/payload/proto"
+	eventssvc "phishguard/internal/service/events"
+	"phishguard/internal/store"
+	"phishguard/internal/telemetry"
 )
 
 type ListenerService interface {

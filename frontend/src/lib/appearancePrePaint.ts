@@ -1,4 +1,4 @@
-export const APPEARANCE_PREPAINT_MARKER = '<!-- fishtool:appearance-prepaint -->';
+export const APPEARANCE_PREPAINT_MARKER = '<!-- phishguard:appearance-prepaint -->';
 export const THEME_STORAGE_KEY = 'pg:theme';
 export const ACCENT_STORAGE_KEY = 'pg:accent';
 export const FONT_SIZE_STORAGE_KEY = 'pg:font-size';

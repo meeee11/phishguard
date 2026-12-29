@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
 )
 
 func doNowMilli() int64 { return doctime.Now().UnixMilli() }

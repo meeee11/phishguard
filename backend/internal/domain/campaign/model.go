@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	"phishguard/internal/util"
 )
 
 type (

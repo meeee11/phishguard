@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	domainflow "fishtool/internal/domain/flow"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	domainflow "phishguard/internal/domain/flow"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 func noErr(t *testing.T, err error) {

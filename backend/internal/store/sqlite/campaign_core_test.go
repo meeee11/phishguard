@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
 )
 
 func TestCampaignDeliveryStateMachine(t *testing.T) {

@@ -13,17 +13,17 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	domainflow "fishtool/internal/domain/flow"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/validator"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	domainflow "phishguard/internal/domain/flow"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/validator"
 )
 
 func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {

@@ -10,17 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/api/handler/crud"
-	llmhandler "fishtool/internal/api/handler/llm"
-	"fishtool/internal/api/response"
-	domainflow "fishtool/internal/domain/flow"
-	flowservice "fishtool/internal/service/flow"
-	llmsvc "fishtool/internal/service/llm"
-	"fishtool/internal/store"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
+	llmhandler "phishguard/internal/api/handler/llm"
+	"phishguard/internal/api/response"
+	domainflow "phishguard/internal/domain/flow"
+	flowservice "phishguard/internal/service/flow"
+	llmsvc "phishguard/internal/service/llm"
+	"phishguard/internal/store"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 type LLMProviderResolver func(ctx context.Context, configID, modelOverride string) (llmsvc.Provider, store.LLMConfig, *apperr.AppError)

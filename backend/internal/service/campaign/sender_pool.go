@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/doctime"
-	domainsmtp "fishtool/internal/domain/smtp"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
+	"phishguard/internal/doctime"
+	domainsmtp "phishguard/internal/domain/smtp"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 var (

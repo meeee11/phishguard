@@ -5,13 +5,13 @@ import (
 	"sort"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainperson "fishtool/internal/domain/person"
-	"fishtool/internal/store"
-	"fishtool/pkg/contract"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
-	"fishtool/pkg/validator"
+	"phishguard/internal/doctime"
+	domainperson "phishguard/internal/domain/person"
+	"phishguard/internal/store"
+	"phishguard/pkg/contract"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
+	"phishguard/pkg/validator"
 )
 
 type CreateOrgUnitRequest struct {

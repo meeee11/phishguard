@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store/sqlite"
-	"fishtool/internal/telemetry"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store/sqlite"
+	"phishguard/internal/telemetry"
 )
 
 func TestGetHostIsolatesObservationsAndRunsByHost(t *testing.T) {

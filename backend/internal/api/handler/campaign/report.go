@@ -8,15 +8,15 @@ import (
 	"net/http"
 	"strings"
 
-	"fishtool/internal/api/handler/crud"
-	"fishtool/internal/api/response"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/logutil"
-	"fishtool/internal/report"
-	campaignservice "fishtool/internal/service/campaign"
-	campaignreport "fishtool/internal/service/campaign/report"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
+	"phishguard/internal/api/handler/crud"
+	"phishguard/internal/api/response"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/logutil"
+	"phishguard/internal/report"
+	campaignservice "phishguard/internal/service/campaign"
+	campaignreport "phishguard/internal/service/campaign/report"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {

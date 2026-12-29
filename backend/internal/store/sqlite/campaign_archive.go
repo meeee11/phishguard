@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
 )
 
 const (

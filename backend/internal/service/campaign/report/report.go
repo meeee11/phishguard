@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/redact"
-	"fishtool/internal/report"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	"phishguard/internal/redact"
+	"phishguard/internal/report"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/pkg/i18n"
 )
 
 type Format int

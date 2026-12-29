@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 type (

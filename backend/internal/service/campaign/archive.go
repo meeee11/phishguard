@@ -22,16 +22,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fishtool/internal/csvutil"
-	"fishtool/internal/doctime"
-	"fishtool/internal/logutil"
-	"fishtool/internal/secret"
-	campaignreport "fishtool/internal/service/campaign/report"
-	"fishtool/internal/store"
-	"fishtool/internal/util"
-	"fishtool/internal/version"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/msg"
+	"phishguard/internal/csvutil"
+	"phishguard/internal/doctime"
+	"phishguard/internal/logutil"
+	"phishguard/internal/secret"
+	campaignreport "phishguard/internal/service/campaign/report"
+	"phishguard/internal/store"
+	"phishguard/internal/util"
+	"phishguard/internal/version"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/msg"
 )
 
 const (

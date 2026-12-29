@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domainsmtp "fishtool/internal/domain/smtp"
-	"fishtool/internal/secret"
+	"phishguard/internal/doctime"
+	domainsmtp "phishguard/internal/domain/smtp"
+	"phishguard/internal/secret"
 )
 
 type (

@@ -1,4 +1,4 @@
-# Production-ish deployment for the fishtool console.
+# Production-ish deployment for the phishguard console.
 #
 #   docker compose -f deploy/docker-compose.yml up -d --build
 #
@@ -7,7 +7,7 @@
 # a few are load-bearing.
 
 services:
-  fishtool:
+  phishguard:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -16,8 +16,8 @@ services:
       # built elsewhere (or not at all) — in exchange the container carries no
       # compiler, which is the largest attack surface in the default image.
       # target: runtime-slim
-    image: fishtool:local
-    container_name: fishtool
+    image: phishguard:local
+    container_name: phishguard
     restart: unless-stopped
     ports:
       # Admin console. Either terminate TLS in front of it (see note 2
@@ -35,7 +35,7 @@ services:
       # Every piece of runtime state lives here: the SQLite database, uploaded
       # attachments, site assets, issued certificates, evidence, the master key
       # and the admin path. Back it up — see docs/backup-restore.md.
-      - fishtool-data:/data
+      - phishguard-data:/data
     environment:
       # The image has no $HOME for the unprivileged user and the root filesystem
       # is read-only, so point anything that writes to a scratch dir at the
@@ -71,14 +71,14 @@ services:
         max-file: "5"
 
 volumes:
-  fishtool-data:
+  phishguard-data:
 
 # Two operational constraints worth knowing:
 #
 # 1. SQLite is single-writer and schema initialization/verification runs at
 #    startup with no cross-process lock. Do NOT run two containers against the
 #    same /data volume — concurrent startup can race schema initialization.
-#    `docker compose up --scale fishtool=2` is not supported.
+#    `docker compose up --scale phishguard=2` is not supported.
 #
 # 2. Put TLS in front (or inside). By default the console speaks plain HTTP,
 #    and the admin session cookie is issued without the Secure flag unless the
@@ -96,7 +96,7 @@ volumes:
 #       (mind the read-only root: mount under /data or another volume):
 #
 #         volumes:
-#           - fishtool-data:/data
+#           - phishguard-data:/data
 #           - ./console.crt:/data/console.crt:ro
 #           - ./console.key:/data/console.key:ro
 #         command: ["-addr", "0.0.0.0:8443", "-data-dir", "/data",

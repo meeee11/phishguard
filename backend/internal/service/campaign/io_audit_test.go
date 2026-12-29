@@ -14,14 +14,14 @@ import (
 	"strings"
 	"testing"
 
-	"fishtool/internal/doctime"
-	"fishtool/internal/payload/model"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domainsite "fishtool/internal/domain/site"
-	campaignreport "fishtool/internal/service/campaign/report"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	"phishguard/internal/payload/model"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domainsite "phishguard/internal/domain/site"
+	campaignreport "phishguard/internal/service/campaign/report"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/pkg/i18n"
 )
 
 func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testing.T) {

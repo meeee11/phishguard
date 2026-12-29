@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unified single-source version manager for PHISHGUARD (fishtool).
+ * Unified single-source version manager for PHISHGUARD.
  *
  * Canonical source of truth: <repo-root>/VERSION (bare SemVer, e.g. "2.12.0").
  *

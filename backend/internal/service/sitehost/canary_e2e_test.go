@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
-	domainsite "fishtool/internal/domain/site"
-	domaintracking "fishtool/internal/domain/tracking"
-	"fishtool/internal/secret"
-	"fishtool/internal/service/events"
-	"fishtool/internal/store"
+	"phishguard/internal/doctime"
+	domainsite "phishguard/internal/domain/site"
+	domaintracking "phishguard/internal/domain/tracking"
+	"phishguard/internal/secret"
+	"phishguard/internal/service/events"
+	"phishguard/internal/store"
 )
 
 func TestCanaryEndToEndFlowAndZeroProductionPollution(t *testing.T) {

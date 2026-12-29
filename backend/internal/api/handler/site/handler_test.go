@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/api/dto"
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/service/sitehost"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/api/dto"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/service/sitehost"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 type fakeRunner struct {

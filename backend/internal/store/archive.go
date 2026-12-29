@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 type CampaignArchive struct {

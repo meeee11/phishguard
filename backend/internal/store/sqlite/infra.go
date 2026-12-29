@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 
 	_ "modernc.org/sqlite"
 )

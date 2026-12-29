@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"fishtool/internal/payload/model"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/payload/model"
+	"phishguard/internal/store/sqlite"
 )
 
 type stubListenerService struct {

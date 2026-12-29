@@ -86,7 +86,7 @@ if [[ -z "$output" ]]; then
   if [[ "$target_os" == "windows" ]]; then
     ext=".exe"
   fi
-  output="$repo_root/dist/fishtool-$target_os-$target_arch-$stamp$ext"
+  output="$repo_root/dist/phishguard-$target_os-$target_arch-$stamp$ext"
 elif [[ "$output" != /* ]]; then
   output="$repo_root/$output"
 fi
@@ -119,12 +119,12 @@ build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Version: $app_version${git_commit:+ (${git_commit:0:7}${git_dirty:+/dirty=$git_dirty})}"
 echo "Target: $target_os/$target_arch"
 
-ldflags="-s -w -X fishtool/internal/version.Version=$app_version -X fishtool/internal/version.BuildTime=$build_time"
+ldflags="-s -w -X phishguard/internal/version.Version=$app_version -X phishguard/internal/version.BuildTime=$build_time"
 if [[ -n "$git_commit" ]]; then
-  ldflags="$ldflags -X fishtool/internal/version.Commit=$git_commit"
+  ldflags="$ldflags -X phishguard/internal/version.Commit=$git_commit"
 fi
 if [[ -n "$git_dirty" ]]; then
-  ldflags="$ldflags -X fishtool/internal/version.Dirty=$git_dirty"
+  ldflags="$ldflags -X phishguard/internal/version.Dirty=$git_dirty"
 fi
 
 (
@@ -135,7 +135,7 @@ fi
   # both leaks the build machine and makes builds non-reproducible.
   CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
     go build -trimpath -ldflags="$ldflags" \
-    -o "$output" ./cmd/fishtool/
+    -o "$output" ./cmd/phishguard/
 )
 
 if [[ "$target_os" == "windows" ]]; then

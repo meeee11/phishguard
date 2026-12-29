@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"fishtool/internal/csvutil"
-	"fishtool/internal/doctime"
-	"fishtool/internal/logutil"
-	"fishtool/internal/util"
-	"fishtool/pkg/apperr"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/msg"
+	"phishguard/internal/csvutil"
+	"phishguard/internal/doctime"
+	"phishguard/internal/logutil"
+	"phishguard/internal/util"
+	"phishguard/pkg/apperr"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 const (
@@ -110,7 +110,7 @@ func problemType(key string, code apperr.ErrorCode) string {
 	if slug == "" {
 		slug = string(code)
 	}
-	return "urn:fishtool:problem:" + strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(slug))
+	return "urn:phishguard:problem:" + strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(slug))
 }
 
 func NewEnvelope(w http.ResponseWriter, status int, code apperr.ErrorCode, key, detail string) ErrorResponse {

@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/auth"
-	"fishtool/internal/doctime"
-	domainuser "fishtool/internal/domain/user"
-	"fishtool/internal/secret"
-	"fishtool/internal/util"
+	"phishguard/internal/auth"
+	"phishguard/internal/doctime"
+	domainuser "phishguard/internal/domain/user"
+	"phishguard/internal/secret"
+	"phishguard/internal/util"
 )
 
 type (

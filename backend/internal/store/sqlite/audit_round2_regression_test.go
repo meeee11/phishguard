@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/doctime"
+	"phishguard/internal/doctime"
 )
 
 // P1-16: A membership with a future valid_to is active across queries, promotion, delete guards, and EndMembership.

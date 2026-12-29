@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	domainsite "fishtool/internal/domain/site"
-	"fishtool/internal/service/events"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	domainsite "phishguard/internal/domain/site"
+	"phishguard/internal/service/events"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 type testEnv struct {

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	domainsite "fishtool/internal/domain/site"
-	flowengine "fishtool/internal/service/flow"
-	"fishtool/internal/store"
+	domainsite "phishguard/internal/domain/site"
+	flowengine "phishguard/internal/service/flow"
+	"phishguard/internal/store"
 )
 
 // P1-10: ConfigureACME must pre-build and reuse acmeHTTPHandler (activating HTTP-01) and clear it on disable.

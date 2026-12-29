@@ -3,8 +3,8 @@ package dropevent
 import (
 	"context"
 
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
 )
 
 type Store interface {

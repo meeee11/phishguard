@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"fishtool/internal/logutil"
-	"fishtool/pkg/safeweb"
+	"phishguard/internal/logutil"
+	"phishguard/pkg/safeweb"
 )
 
 const (

@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/doctime"
-	domainperson "fishtool/internal/domain/person"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/doctime"
+	domainperson "phishguard/internal/domain/person"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
 )
 
 func TestDashboardSummaryCommandCenterTelemetry(t *testing.T) {

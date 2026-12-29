@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
 )
 
 func TestTrackingFunnelScannerStatsStageAndEvents(t *testing.T) {

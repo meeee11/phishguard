@@ -3,7 +3,7 @@ package telemetry
 import (
 	"context"
 
-	"fishtool/internal/payload/model"
+	"phishguard/internal/payload/model"
 )
 
 func (s *Service) QueryHosts(ctx context.Context, q HostQuery) ([]model.Host, int, error) {

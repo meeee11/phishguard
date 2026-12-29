@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	"fishtool/internal/secret"
-	"fishtool/internal/store"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	"phishguard/internal/secret"
+	"phishguard/internal/store"
+	"phishguard/pkg/i18n"
 )
 
 type Campaign = domaincampaign.Campaign

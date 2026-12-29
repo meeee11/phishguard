@@ -19,19 +19,19 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"fishtool/internal/api"
-	"fishtool/internal/api/shared"
-	"fishtool/internal/config"
-	"fishtool/internal/crypto"
-	"fishtool/internal/graceful"
-	"fishtool/internal/logutil"
-	"fishtool/internal/store"
-	"fishtool/internal/store/sqlite"
-	"fishtool/internal/updater"
-	"fishtool/internal/util"
-	"fishtool/internal/version"
-	"fishtool/pkg/i18n"
-	"fishtool/pkg/proxytrust"
+	"phishguard/internal/api"
+	"phishguard/internal/api/shared"
+	"phishguard/internal/config"
+	"phishguard/internal/crypto"
+	"phishguard/internal/graceful"
+	"phishguard/internal/logutil"
+	"phishguard/internal/store"
+	"phishguard/internal/store/sqlite"
+	"phishguard/internal/updater"
+	"phishguard/internal/util"
+	"phishguard/internal/version"
+	"phishguard/pkg/i18n"
+	"phishguard/pkg/proxytrust"
 )
 
 var logger *logutil.Logger
@@ -55,7 +55,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version information and exit")
 	addr := flag.String("addr", "0.0.0.0:8080", "HTTP listen address")
 	dataDir := flag.String("data-dir", "data", "directory for runtime state")
-	dbPath := flag.String("db-path", "", "SQLite database path; defaults to <data-dir>/fishtool.db")
+	dbPath := flag.String("db-path", "", "SQLite database path; defaults to <data-dir>/phishguard.db")
 	dev := flag.Bool("dev", false, "dev mode: do not serve embedded frontend")
 	logLevel := flag.String("log-level", "info", "log level: debug, info, warn, error")
 	trustedProxies := flag.String("trusted-proxies", "", "comma-separated IPs/CIDRs of trusted reverse proxies")
@@ -79,7 +79,7 @@ func main() {
 	serveHTTPS, err := resolveTLS(*tlsCert, *tlsKey)
 	mustStd("tls", err)
 	mustStd("create data dir", os.MkdirAll(*dataDir, 0700))
-	rw, err := logutil.NewRotatingWriter(*dataDir, "fishtool", 30)
+	rw, err := logutil.NewRotatingWriter(*dataDir, "phishguard", 30)
 	mustStd("open log", err)
 	logger = logutil.New(logutil.ParseLevel(*logLevel), rw)
 	logutil.SetDefault(logger)
@@ -103,7 +103,14 @@ func main() {
 
 	resolvedDBPath := *dbPath
 	if resolvedDBPath == "" {
-		resolvedDBPath = filepath.Join(*dataDir, "fishtool.db")
+		resolvedDBPath = filepath.Join(*dataDir, "phishguard.db")
+		if _, err := os.Stat(resolvedDBPath); os.IsNotExist(err) {
+			legacyDB := filepath.Join(*dataDir, "fishtool.db")
+			if _, lerr := os.Stat(legacyDB); lerr == nil {
+				resolvedDBPath = legacyDB
+				logger.Infof("using existing legacy database %s (rename to phishguard.db when convenient)", legacyDB)
+			}
+		}
 	}
 	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), resolvedDBPath)
 	mustLog("database migration", err)
@@ -244,7 +251,7 @@ waitLoop:
 		logger.Errorf("graceful shutdown: %v", err)
 	}
 	_ = rw.Close()
-	if restartExe != "" && strings.TrimSpace(os.Getenv("FISHTOOL_EXTERNAL_SUPERVISOR")) == "" {
+	if restartExe != "" && strings.TrimSpace(os.Getenv("PHISHGUARD_EXTERNAL_SUPERVISOR")) == "" {
 		if err := updater.SpawnReplacement(restartExe, os.Args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "self-update: failed to spawn %s: %v\n", restartExe, err)
 			os.Exit(1)
@@ -279,14 +286,14 @@ func isLoopbackHost(host string) bool {
 // applySoftMemoryLimit configures Go's soft memory ceiling so transient peaks
 // (PDF exports, EXE builds, bulk CSV) are returned to the OS promptly without
 // starving normal workloads. Respects GOMEMLIMIT if set by the operator;
-// FISHTOOL_MEM_LIMIT accepts byte counts or suffixes (e.g. 512MiB, 1GiB, off).
+// PHISHGUARD_MEM_LIMIT accepts byte counts or suffixes (e.g. 512MiB, 1GiB, off).
 func applySoftMemoryLimit() {
 	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) != "" {
 		return
 	}
 	const defaultLimit int64 = 512 << 20 // 512 MiB
 	const minLimit int64 = 64 << 20      // 64 MiB floor to avoid GC thrash
-	raw := strings.TrimSpace(os.Getenv("FISHTOOL_MEM_LIMIT"))
+	raw := strings.TrimSpace(os.Getenv("PHISHGUARD_MEM_LIMIT"))
 	if raw == "" {
 		debug.SetMemoryLimit(defaultLimit)
 		return
@@ -296,7 +303,7 @@ func applySoftMemoryLimit() {
 	}
 	limit, err := parseByteLimit(raw)
 	if err != nil || limit < minLimit {
-		logger.Warnf("invalid FISHTOOL_MEM_LIMIT=%q (need >=64MiB or off); using default 512MiB", raw)
+		logger.Warnf("invalid PHISHGUARD_MEM_LIMIT=%q (need >=64MiB or off); using default 512MiB", raw)
 		debug.SetMemoryLimit(defaultLimit)
 		return
 	}

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"fishtool/internal/updater"
-	"fishtool/internal/version"
+	"phishguard/internal/updater"
+	"phishguard/internal/version"
 )
 
 func main() {
@@ -22,7 +22,7 @@ func main() {
 	verifyPath := flag.String("verify", "", "verify an existing .pgupdate package")
 	pubKeyArg := flag.String("pub-key", "", "Ed25519 public key (file path or base64/hex string)")
 
-	binPath := flag.String("binary", "", "path to compiled fishtool executable to pack")
+	binPath := flag.String("binary", "", "path to compiled phishguard executable to pack")
 	verStr := flag.String("version", "", "release semver (defaults to root VERSION / embedded version)")
 	targetOS := flag.String("os", "", "target GOOS (windows / linux / darwin)")
 	targetArch := flag.String("arch", "", "target GOARCH (amd64 / arm64)")
@@ -30,7 +30,7 @@ func main() {
 	commit := flag.String("commit", "", "optional git commit hash")
 	notes := flag.String("notes", "", "inline release notes")
 	notesFile := flag.String("notes-file", "", "path to UTF-8 release notes file")
-	privKeyArg := flag.String("priv-key", "", "Ed25519 private key (file path, base64/hex string, or FISHTOOL_UPDATE_PRIVKEY env)")
+	privKeyArg := flag.String("priv-key", "", "Ed25519 private key (file path, base64/hex string, or PHISHGUARD_UPDATE_PRIVKEY env)")
 	outPath := flag.String("out", "", "output .pgupdate package path")
 	flag.Parse()
 
@@ -51,12 +51,12 @@ func main() {
 		fmt.Printf("Public key saved:  %s\n", *pubOut)
 		fmt.Printf("Public key (base64): %s\n", pubB64)
 		fmt.Printf("Fingerprint: %s\n", updater.PublicKeyFingerprint(pub))
-		fmt.Printf("Embed at build time with:\n  -ldflags \"-X fishtool/internal/updater.PublicKeyBase64=%s\"\n", pubB64)
+		fmt.Printf("Embed at build time with:\n  -ldflags \"-X phishguard/internal/updater.PublicKeyBase64=%s\"\n", pubB64)
 		return
 	}
 
 	if *verifyPath != "" {
-		rawPub := readKeyOrLiteral(*pubKeyArg, "FISHTOOL_UPDATE_PUBKEY")
+		rawPub := readKeyOrLiteral(*pubKeyArg, "PHISHGUARD_UPDATE_PUBKEY")
 		pk, err := updater.ParsePublicKey(rawPub)
 		if err != nil {
 			fatalf("parse public key: %v", err)
@@ -74,10 +74,10 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	rawPriv := readKeyOrLiteral(*privKeyArg, "FISHTOOL_UPDATE_PRIVKEY")
+	rawPriv := readKeyOrLiteral(*privKeyArg, "PHISHGUARD_UPDATE_PRIVKEY")
 	priv, err := updater.ParsePrivateKey(rawPriv)
 	if err != nil {
-		fatalf("load private key (-priv-key or FISHTOOL_UPDATE_PRIVKEY): %v", err)
+		fatalf("load private key (-priv-key or PHISHGUARD_UPDATE_PRIVKEY): %v", err)
 	}
 
 	ver := strings.TrimSpace(*verStr)
@@ -105,7 +105,7 @@ func main() {
 	}
 	out := strings.TrimSpace(*outPath)
 	if out == "" {
-		out = filepath.Join(filepath.Dir(*binPath), fmt.Sprintf("fishtool-%s-%s-%s.pgupdate", version.Normalize(ver), goos, goarch))
+		out = filepath.Join(filepath.Dir(*binPath), fmt.Sprintf("phishguard-%s-%s-%s.pgupdate", version.Normalize(ver), goos, goarch))
 	}
 
 	m, err := updater.PackPackage(*binPath, updater.Manifest{

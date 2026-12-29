@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"fishtool/internal/api/dto"
-	"fishtool/internal/doctime"
-	domaincampaign "fishtool/internal/domain/campaign"
-	domaintracking "fishtool/internal/domain/tracking"
-	eventservice "fishtool/internal/service/events"
-	"fishtool/internal/store"
-	"fishtool/pkg/i18n"
+	"phishguard/internal/api/dto"
+	"phishguard/internal/doctime"
+	domaincampaign "phishguard/internal/domain/campaign"
+	domaintracking "phishguard/internal/domain/tracking"
+	eventservice "phishguard/internal/service/events"
+	"phishguard/internal/store"
+	"phishguard/pkg/i18n"
 )
 
 func TestReadCacheInvalidatesImmediatelyOnWritesAndBrokerEvents(t *testing.T) {

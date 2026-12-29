@@ -1,6 +1,6 @@
 package operations
 
-import "fishtool/internal/doctime"
+import "phishguard/internal/doctime"
 
 type EntityCounts struct {
 	Campaigns        int `json:"campaigns"`

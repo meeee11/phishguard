@@ -3,7 +3,7 @@ package dto
 import (
 	"testing"
 
-	"fishtool/internal/store"
+	"phishguard/internal/store"
 )
 
 func TestUpdateCampaignRequestApplyToPoolPrecedence(t *testing.T) {
