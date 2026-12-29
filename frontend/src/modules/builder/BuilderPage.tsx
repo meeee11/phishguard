@@ -1200,7 +1200,7 @@ export function BuilderPage() {
             </div>
           </div>
           <div className="grid gap-3 p-4 md:grid-cols-3">
-            {[
+            {([
               {
                 num: '01',
                 title: t('builder.guide.step1Title'),
@@ -1208,7 +1208,7 @@ export function BuilderPage() {
                 done: behaviors.length > 0,
                 statusText: behaviors.length > 0 ? t('builder.guide.stepCount', { count: behaviors.length }) : t('builder.guide.stepPending'),
                 cta: t('builder.guide.goBehavior'),
-                onAction: () => jumpToProfile('behavior', recipeRefs.behavior.id),
+                action: 'behavior',
               },
               {
                 num: '02',
@@ -1217,7 +1217,7 @@ export function BuilderPage() {
                 done: packagings.length > 0,
                 statusText: packagings.length > 0 ? t('builder.guide.stepCount', { count: packagings.length }) : t('builder.guide.stepPending'),
                 cta: t('builder.guide.goPackaging'),
-                onAction: () => jumpToProfile('packaging', recipeRefs.packaging.id),
+                action: 'packaging',
               },
               {
                 num: '03',
@@ -1226,12 +1226,9 @@ export function BuilderPage() {
                 done: recipes.length > 0 && endpointReady,
                 statusText: recipes.length > 0 && endpointReady ? t('builder.guide.stepReady') : t('builder.guide.stepPending'),
                 cta: listeners.length === 0 ? t('builder.guide.goListener') : t('builder.tab.build'),
-                onAction: () => {
-                  if (listeners.length === 0) void navigate('/beacon');
-                  else switchTab('build');
-                },
+                action: 'build',
               },
-            ].map(step => (
+            ] as const).map(step => (
               <div key={step.num} className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface-muted/25 p-3.5">
                 <div>
                   <div className="flex items-center justify-between gap-2">
@@ -1245,7 +1242,16 @@ export function BuilderPage() {
                   <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{step.desc}</p>
                 </div>
                 <div>
-                  <Button size="xs" variant="secondary" onClick={step.onAction}>
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      if (step.action === 'behavior') jumpToProfile('behavior', recipeRefs.behavior.id);
+                      else if (step.action === 'packaging') jumpToProfile('packaging', recipeRefs.packaging.id);
+                      else if (listeners.length === 0) void navigate('/beacon');
+                      else switchTab('build');
+                    }}
+                  >
                     {step.cta}
                     <ArrowRight className="h-3 w-3" />
                   </Button>

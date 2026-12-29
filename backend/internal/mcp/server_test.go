@@ -58,14 +58,26 @@ func TestSchemaReflectionAndEnums(t *testing.T) {
 		t.Fatalf("action_config schema = %v, want oneOf[string, object]", acSchema)
 	}
 	// Outbound probe / paid LLM / audit-writing tools must NOT be read-safe.
-	for _, name := range []string{"builder_generate_source", "llm_configs_probe", "llm_models_probe", "builder_build"} {
+	for _, name := range []string{
+		"builder_generate_source", "llm_configs_probe", "llm_models_probe", "builder_build",
+		"builder_header_create", "builder_header_update", "builder_header_delete",
+		"builder_keyring_rotate", "builder_keyring_delete",
+	} {
 		if deriveReadOnly(byName[name]) {
 			t.Fatalf("%s must not be read-only", name)
 		}
 	}
-	// scenarios_sandbox_render MUST be read-safe.
-	if !deriveReadOnly(byName["scenarios_sandbox_render"]) {
-		t.Fatal("scenarios_sandbox_render should be read-only")
+	// Read-only builder/beacon query tools MUST be read-safe.
+	for _, name := range []string{"scenarios_sandbox_render", "builder_headers_list", "builder_keyring_list", "beacon_runs_get"} {
+		if !deriveReadOnly(byName[name]) {
+			t.Fatalf("%s should be read-only", name)
+		}
+	}
+	// Destructive builder header/keyring mutations MUST require confirm=true.
+	for _, name := range []string{"builder_header_delete", "builder_keyring_rotate", "builder_keyring_delete"} {
+		if !byName[name].RequiresConfirm {
+			t.Fatalf("%s must require confirm=true", name)
+		}
 	}
 }
 
@@ -167,6 +179,9 @@ func TestMaskSensitiveFieldsAndBilingualSearch(t *testing.T) {
 		{"创建受众名单", "audience_prepare_roster"},
 		{"垃圾邮件检测", "templates_spam_check"},
 		{"内网网段", "settings_geoip_zones_set"},
+		{"头文件", "builder_headers_list"},
+		{"密钥轮换", "builder_keyring_rotate"},
+		{"反连回调", "beacon_runs_get"},
 	} {
 		if !hasMatch(tc.query, tc.want) {
 			t.Errorf("bilingual search %q did not match expected tool %q", tc.query, tc.want)
@@ -307,5 +322,45 @@ func TestMCPRateLimiterDoesNotSelfEvictAtCapacity(t *testing.T) {
 	}
 	if !tokHitLimit {
 		t.Fatal("rateLimited failed to enforce limit when map was at capacity (self-eviction regression)")
+	}
+}
+
+func TestBeaconAndBuilderExtensionRequestBuilding(t *testing.T) {
+	byName := map[string]Tool{}
+	for _, tool := range registerTools() {
+		byName[tool.Name] = tool
+	}
+	// beacon_runs_list forwards listener_id and q query parameters.
+	runsReq, err := byName["beacon_runs_list"].Build(Args{
+		"campaign_id": "c1", "listener_id": "lis-1", "payload_id": "p1", "host_id": "h1", "q": "WS-01",
+	})
+	if err != nil {
+		t.Fatalf("beacon_runs_list build: %v", err)
+	}
+	if runsReq.Query.Get("listener_id") != "lis-1" || runsReq.Query.Get("q") != "WS-01" {
+		t.Fatalf("beacon_runs_list query = %v", runsReq.Query)
+	}
+	// beacon_observations_list and beacon_evidence_list forward run_id.
+	obsReq, err := byName["beacon_observations_list"].Build(Args{"run_id": "run-1"})
+	if err != nil || obsReq.Query.Get("run_id") != "run-1" {
+		t.Fatalf("beacon_observations_list build = (%v, %v)", obsReq.Query, err)
+	}
+	evReq, err := byName["beacon_evidence_list"].Build(Args{"run_id": "run-1"})
+	if err != nil || evReq.Query.Get("run_id") != "run-1" {
+		t.Fatalf("beacon_evidence_list build = (%v, %v)", evReq.Query, err)
+	}
+	// builder_header_update preserves explicit empty description for clearing.
+	updReq, err := byName["builder_header_update"].Build(Args{
+		"name": "custom_util.h", "description": "", "content": "#pragma once\n",
+	})
+	if err != nil {
+		t.Fatalf("builder_header_update build: %v", err)
+	}
+	if updReq.Method != http.MethodPut || updReq.Path != "/api/builder/headers/custom_util.h" {
+		t.Fatalf("builder_header_update target = %s %s", updReq.Method, updReq.Path)
+	}
+	body, _ := updReq.Body.(map[string]any)
+	if desc, exists := body["description"]; !exists || desc != "" || body["content"] != "#pragma once\n" {
+		t.Fatalf("builder_header_update body = %#v", body)
 	}
 }

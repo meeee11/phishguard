@@ -165,18 +165,18 @@ var builtinResources = []builtinResource{
 		text: `# PHISHGUARD Payload Builder v4 (MCP Quick Reference)
 
 ## 1. Resource Model (4 immutable-versioned kinds)
-- **behavior**: {schema_version: 4, custom_source: "<C++17 source>"}; source is compiled with MinGW-w64 and must implement int main(); agent_runtime.h is auto-included and exposes config(), Sink/Record/Field, records_json(), send_events_frame() and send_pending_artifacts().
+- **behavior**: {schema_version: 4, custom_source: "<C++17 source>", files?: [...], compile?: {...}}; compiled with MinGW-w64 and must implement int main(). Built-in read-only headers (inspect full source via builder_headers_list): agent_runtime.h (auto-included: config(), Sink/Record/Field, records_json(), send_events_frame(), send_pending_artifacts()), agent_win.h, agent_crypto.h, agent_json.h, and opt-in agent_pdf.h (agentpdf::open_workspace / open_relative). Workspace files under resources/ are embedded as PE RT_RCDATA and accessible via auto-generated agent_workspace.h (agentws::read / drop_temp / exists); user-defined shared headers can be managed via builder_header_create / update / delete.
 - **transport**: method POST|PUT, path, headers, user_agent, codec raw|json_b64|form_b64, response retry policy. Builtin presets are read-only: builtin-https-raw@v1, builtin-https-json@v1, builtin-https-form@v1.
 - **packaging**: metadata (icon/resources/signature attachments, strip_manifest, version_info) + delivery tree (executable/document/text/shortcut, none|zip, none|aes256, fixed|per_target password).
-- **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin=pinned (revision>=1 required) or latest; endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1 pinned r1.
+- **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin=latest (default streamlined flow) or pinned (revision>=1 required); endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1.
 
 ## 2. Workflow
-1. Call builder_catalog, builder_defaults and builder_schema_get(kind) before authoring configs.
+1. Call builder_catalog, builder_defaults, builder_headers_list, and builder_schema_get(kind) before authoring configs or C++ behavior code.
 2. Reuse existing profiles/recipes via list tools; create only when needed. Use builder_generate_source for behavior C++ candidates and builder_ai_draft for transport/packaging/recipe; review the result, then create explicitly — AI generation never saves.
 3. Every save creates an immutable revision (rN). Updates take expected_revision (integer) and return 409 on conflict. Never silently repin recipe refs on update; when upgrading a pinned ref, compute diff first via builder_revision_diff, then PUT with the explicit new ref.
 4. Inspect history with builder_revisions_list / builder_revision_get / builder_revision_diff; restore by appending via builder_revision_restore (never rewrites old revisions).
-5. Validate build plan with builder_check (read-only: cache tier + historical p50 timings, no build). builder_build requires confirm=true, returns metadata (build_id/payload_id/sha256/hit_tier); download binary from console.
-6. Telemetry: use beacon_hosts_list / beacon_runs_list / beacon_observations_list / beacon_evidence_list (server-side pagination, loop while page*page_size<total), beacon_evidence_quota, beacon_evidence_pin, beacon_host_merge (source_host_id into path target). Revoking a payload is irreversible (beacon_payload_revoke).
+5. Validate build plan with builder_check (read-only: cache tier + historical p50 timings, no build). builder_build requires confirm=true, returns metadata (build_id/payload_id/sha256/hit_tier); download binary from console. Inspect or rotate ECDH keys via builder_keyring_list / builder_keyring_rotate (confirm=true) / builder_keyring_delete (confirm=true).
+6. Telemetry: use beacon_hosts_list / beacon_runs_list (supports listener_id & q) / beacon_runs_get(run_id) / beacon_observations_list (supports run_id) / beacon_evidence_list (supports run_id) (server-side pagination, loop while page*page_size<total), beacon_evidence_quota, beacon_evidence_pin, beacon_host_merge (source_host_id into path target). Revoking a payload is irreversible (beacon_payload_revoke).
 
 ## 3. Protocol & Status Semantics (server-enforced)
 - Envelope magic 0x04: ECDH P-256 + HKDF-SHA256(info="pg-env-v4"||header) + AES-256-GCM with full header AAD.

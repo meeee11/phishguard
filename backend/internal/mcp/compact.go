@@ -124,7 +124,7 @@ var searchSynonyms = map[string][]string{
 	// Sites / tunnels / callbacks / certs
 	"site": {"landing", "vhost", "route"}, "landing": {"site", "scenario"}, "站点": {"site", "landing"}, "落地页": {"site", "scenario", "page"},
 	"tunnel": {"cloudflare"}, "隧道": {"tunnel"}, "证书": {"certificate"}, "cert": {"certificate"},
-	"callback": {"cors", "csrf", "redirect", "oauth"}, "回调": {"callback"},
+	"callback": {"cors", "csrf", "redirect", "oauth", "beacon", "run"}, "回调": {"callback", "beacon", "run"},
 	"port": {"check_port", "bind"}, "端口": {"port", "check_port"},
 	// Scenarios / flows
 	"scenario": {"flow", "page", "transition", "blueprint"}, "flow": {"scenario", "funnel", "branch", "journey"},
@@ -150,8 +150,11 @@ var searchSynonyms = map[string][]string{
 	"audit": {"log"}, "审计": {"audit"}, "日志": {"log", "audit"},
 	"设置": {"settings"}, "保留": {"retention"}, "清理": {"retention", "clear", "delete"},
 	// Beacon / exetools / LLM
-	"beacon": {"listener", "victim", "payload"}, "回连": {"beacon", "victim", "listener"}, "载荷": {"beacon", "exetools", "payload"},
-	"木马": {"beacon", "exetools"}, "编译": {"exetools", "mingw"},
+	"beacon": {"listener", "victim", "payload", "run", "host", "evidence"}, "回连": {"beacon", "victim", "listener", "run", "host"}, "反连": {"beacon", "listener", "run", "host"},
+	"载荷": {"beacon", "exetools", "payload", "builder"}, "构建": {"builder", "build", "recipe", "exetools"},
+	"木马": {"beacon", "exetools"}, "编译": {"exetools", "mingw", "builder", "header"},
+	"header": {"headers", "runtime", "builder"}, "头文件": {"header", "headers", "builder"},
+	"keyring": {"key", "rotate", "builder"}, "密钥环": {"keyring", "key", "rotate"}, "密钥": {"keyring", "key", "rotate"}, "轮换": {"rotate", "keyring"},
 	"llm": {"ai", "model", "generate"}, "ai": {"llm", "generate"}, "模型": {"llm", "model"},
 	// Common actions
 	"create": {"add", "import", "generate", "prepare", "instantiate"}, "新建": {"create", "add", "prepare"}, "创建": {"create", "add", "prepare"},

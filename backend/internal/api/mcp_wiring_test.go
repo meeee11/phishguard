@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"phishguard/internal/mcp"
+	"phishguard/internal/payload/model"
 	"phishguard/internal/store"
 )
 
@@ -515,5 +517,138 @@ func TestSecurityAuditRegressions(t *testing.T) {
 	}
 	if _, hasSMTP := ovPayload["smtp_accounts"]; hasSMTP {
 		t.Fatalf("drill_overview leaked disabled group 'smtp_accounts' under ?groups=dashboard: %v", ovPayload)
+	}
+}
+
+func TestMCPBeaconAndBuilderExtensionsEndToEnd(t *testing.T) {
+	env := newMCPEnv(t)
+	env.srv.InitBeaconKeys()
+	ro := env.createToken(t, "ro-ext", true)
+
+	// 1. Runtime headers: list built-in headers, then create / update / delete custom header.
+	_, out := env.rpc(env.token, `{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{"name":"builder_headers_list","arguments":{}}}`)
+	if toolIsError(out) {
+		t.Fatalf("builder_headers_list failed: %v", out)
+	}
+	if !strings.Contains(toolText(out), "agent_runtime.h") || !strings.Contains(toolText(out), "agent_pdf.h") {
+		t.Fatalf("builder_headers_list missing built-in headers: %s", toolText(out))
+	}
+	// Read-only token must be refused on mutating header tools.
+	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":302,"method":"tools/call","params":{"name":"builder_header_create","arguments":{"name":"ro_block.h","content":"#pragma once\n"}}}`)
+	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
+		t.Fatalf("read-only token should block builder_header_create: %v", out)
+	}
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":303,"method":"tools/call","params":{"name":"builder_header_create","arguments":{"name":"mcp_helper.h","description":"v1","content":"#pragma once\ninline int pg_helper(){return 1;}\n"}}}`)
+	if toolIsError(out) || !strings.Contains(toolText(out), "mcp_helper.h") {
+		t.Fatalf("builder_header_create failed: %v", out)
+	}
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":304,"method":"tools/call","params":{"name":"builder_header_update","arguments":{"name":"mcp_helper.h","description":"","content":"#pragma once\ninline int pg_helper(){return 2;}\n"}}}`)
+	if toolIsError(out) || !strings.Contains(toolText(out), "return 2;") {
+		t.Fatalf("builder_header_update failed: %v", out)
+	}
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":305,"method":"tools/call","params":{"name":"builder_header_delete","arguments":{"name":"mcp_helper.h"}}}`)
+	if !toolIsError(out) {
+		t.Fatalf("builder_header_delete without confirm=true should fail: %v", out)
+	}
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":306,"method":"tools/call","params":{"name":"builder_header_delete","arguments":{"name":"mcp_helper.h","confirm":true}}}`)
+	if toolIsError(out) {
+		t.Fatalf("builder_header_delete failed: %v", out)
+	}
+
+	// 2. Beacon keyring: list, rotate (confirm-gated), delete previous inactive key (confirm-gated).
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":310,"method":"tools/call","params":{"name":"builder_keyring_list","arguments":{}}}`)
+	if toolIsError(out) {
+		t.Fatalf("builder_keyring_list failed: %v", out)
+	}
+	var krList struct {
+		ActiveKeyID string `json:"active_key_id"`
+	}
+	if err := json.Unmarshal([]byte(toolText(out)), &krList); err != nil || krList.ActiveKeyID == "" {
+		t.Fatalf("builder_keyring_list unexpected payload: %s", toolText(out))
+	}
+	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":311,"method":"tools/call","params":{"name":"builder_keyring_rotate","arguments":{"confirm":true}}}`)
+	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
+		t.Fatalf("read-only token should block builder_keyring_rotate: %v", out)
+	}
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":312,"method":"tools/call","params":{"name":"builder_keyring_rotate","arguments":{}}}`)
+	if !toolIsError(out) {
+		t.Fatalf("builder_keyring_rotate without confirm=true should fail: %v", out)
+	}
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":313,"method":"tools/call","params":{"name":"builder_keyring_rotate","arguments":{"confirm":true}}}`)
+	if toolIsError(out) {
+		t.Fatalf("builder_keyring_rotate failed: %v", out)
+	}
+	var krRot struct {
+		ActiveKeyID string `json:"active_key_id"`
+	}
+	if err := json.Unmarshal([]byte(toolText(out)), &krRot); err != nil || krRot.ActiveKeyID == "" || krRot.ActiveKeyID == krList.ActiveKeyID {
+		t.Fatalf("builder_keyring_rotate did not activate new key: old=%q new=%q", krList.ActiveKeyID, krRot.ActiveKeyID)
+	}
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":314,"method":"tools/call","params":{"name":"builder_keyring_delete","arguments":{"key_id":%q,"confirm":true}}}`, krList.ActiveKeyID))
+	if toolIsError(out) {
+		t.Fatalf("builder_keyring_delete failed: %v", out)
+	}
+
+	// 3. Beacon per-callback run detail and run_id / listener_id / q filtering.
+	ctx := context.Background()
+	host, err := env.st.CreateHost(ctx, model.Host{Fingerprint: "composite:mcp-run", Hostname: "WS-MCP-01", Username: "alice", Domain: "CORP"})
+	if err != nil {
+		t.Fatalf("create host: %v", err)
+	}
+	r1, err := env.st.GetOrCreateRun(ctx, model.PayloadRun{PayloadID: "aaaa1111aaaa1111aaaa1111aaaa1111", ListenerID: "lis-mcp-1", HostID: host.ID, SessionID: "1111222233334444", SourceIP: "10.0.1.1"})
+	if err != nil {
+		t.Fatalf("create run 1: %v", err)
+	}
+	r2, err := env.st.GetOrCreateRun(ctx, model.PayloadRun{PayloadID: "bbbb2222bbbb2222bbbb2222bbbb2222", ListenerID: "lis-mcp-2", HostID: host.ID, SessionID: "5555666677778888", SourceIP: "10.0.1.2"})
+	if err != nil {
+		t.Fatalf("create run 2: %v", err)
+	}
+	if err := env.st.InsertObservation(ctx, model.Observation{RunID: r1.ID, PayloadID: r1.PayloadID, HostID: host.ID, Instance: "id", ModuleType: "system.identity", DataJSON: `{"hostname":"WS-MCP-01"}`}); err != nil {
+		t.Fatalf("insert obs 1: %v", err)
+	}
+	if err := env.st.InsertObservation(ctx, model.Observation{RunID: r2.ID, PayloadID: r2.PayloadID, HostID: host.ID, Instance: "id", ModuleType: "system.identity", DataJSON: `{"hostname":"WS-MCP-01"}`}); err != nil {
+		t.Fatalf("insert obs 2: %v", err)
+	}
+	if err := env.st.InsertEvidenceBlobAndLink(ctx,
+		model.EvidenceBlob{SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SizeBytes: 12, MimeType: "image/jpeg", RelPath: "blobs/aa/aa/a"},
+		model.EvidenceLink{ID: "ev-mcp-r1", PayloadID: r1.PayloadID, RunID: r1.ID, HostID: host.ID, Category: "screenshots", Name: "r1.jpg", BlobSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+	); err != nil {
+		t.Fatalf("insert evidence: %v", err)
+	}
+
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":320,"method":"tools/call","params":{"name":"beacon_runs_list","arguments":{"listener_id":"lis-mcp-1","q":"WS-MCP-01"}}}`)
+	if toolIsError(out) {
+		t.Fatalf("beacon_runs_list failed: %v", out)
+	}
+	var runsResp struct {
+		Data  []model.PayloadRun `json:"data"`
+		Total int                `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(toolText(out)), &runsResp); err != nil || runsResp.Total != 1 || len(runsResp.Data) != 1 || runsResp.Data[0].ID != r1.ID {
+		t.Fatalf("beacon_runs_list filtered mismatch: %s", toolText(out))
+	}
+
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":321,"method":"tools/call","params":{"name":"beacon_runs_get","arguments":{"run_id":%q}}}`, r1.ID))
+	if toolIsError(out) {
+		t.Fatalf("beacon_runs_get failed: %v", out)
+	}
+	var runDetail struct {
+		Run          model.PayloadRun    `json:"run"`
+		Host         *model.Host         `json:"host"`
+		Observations []model.Observation `json:"observations"`
+		Evidence     []model.Evidence    `json:"evidence"`
+	}
+	if err := json.Unmarshal([]byte(toolText(out)), &runDetail); err != nil || runDetail.Run.ID != r1.ID || runDetail.Host == nil || len(runDetail.Observations) != 1 || len(runDetail.Evidence) != 1 {
+		t.Fatalf("beacon_runs_get mismatch: %s", toolText(out))
+	}
+
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":322,"method":"tools/call","params":{"name":"beacon_observations_list","arguments":{"run_id":%q}}}`, r1.ID))
+	if toolIsError(out) || !strings.Contains(toolText(out), `"total":1`) {
+		t.Fatalf("beacon_observations_list run_id filter mismatch: %s", toolText(out))
+	}
+
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":323,"method":"tools/call","params":{"name":"beacon_evidence_list","arguments":{"run_id":%q}}}`, r1.ID))
+	if toolIsError(out) || !strings.Contains(toolText(out), `"total":1`) || !strings.Contains(toolText(out), "ev-mcp-r1") {
+		t.Fatalf("beacon_evidence_list run_id filter mismatch: %s", toolText(out))
 	}
 }
