@@ -71,21 +71,26 @@ func TestGeneratedAgentV4CallbackEndToEndAndCacheTiers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	behavior := model.BehaviorProfile{
-		SchemaVersion: 4,
-		Modules: []model.ModuleInstance{
-			{ID: "id", Type: "system.identity", Fields: []string{"hostname", "username"}},
-			{ID: "os", Type: "system.os", Fields: []string{"os_version"}},
-			{ID: "net", Type: "system.network", Fields: []string{"mac_addresses"}},
-		},
-		Actions: []model.ActionStep{
-			{Type: "collect", Params: json.RawMessage(`{"instances":["id","os","net"]}`)},
-			{Type: "send", Params: json.RawMessage(`{"what":"events"}`), When: &model.ConditionNode{
-				Op: "exists", LHS: &model.ValueRef{Field: "id.hostname"},
-			}},
-			{Type: "exit"},
-		},
-	}
+	const e2eBehaviorSource = `#include "agent_runtime.h"
+int main() {
+    if (!agentrt::load_config()) return 11;
+    const agentrt::ConfigPayload& cfg = agentrt::config();
+    if (cfg.expires_at > 0 && (long long)time(NULL) > cfg.expires_at) return 0;
+    agentrt::Sink sink;
+    agentrt::Record id; id.module = "id"; id.type = "system.identity";
+    id.fields.push_back(agentrt::str_field("hostname", agentrt::get_hostname()));
+    id.fields.push_back(agentrt::str_field("username", agentrt::get_username()));
+    sink.emit(id);
+    agentrt::Record os; os.module = "os"; os.type = "system.os";
+    os.fields.push_back(agentrt::str_field("os_version", agentrt::get_os_version()));
+    sink.emit(os);
+    agentrt::Record net; net.module = "net"; net.type = "system.network";
+    net.fields.push_back(agentrt::str_field("mac_addresses", agentrt::get_mac_addresses()));
+    sink.emit(net);
+    return agentrt::send_events_frame(cfg.payload_id, agentrt::records_json(sink.records)) ? 0 : 1;
+}
+`
+	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: e2eBehaviorSource}
 	bJSON, _ := json.Marshal(behavior)
 	apRec, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "e2e-behavior", ConfigJSON: string(bJSON), SchemaVersion: 4}, "", "")
 	if err != nil {
@@ -139,11 +144,10 @@ func TestGeneratedAgentV4CallbackEndToEndAndCacheTiers(t *testing.T) {
 	}
 	requireBuildZeroCompile(t, ctx, st, res2.BuildID, "identical rebuild")
 
-	// Every following mutation must stay on the L1 cache path (compile_ms == 0):
-	// BehaviorProfile, TransportProfile, Endpoint, KeyID and packaging delivery password/tree.
+	// Behavior source changes require a fresh L0 compile; transport, endpoint,
+	// key id and packaging mutations stay on the L1 cache path (compile_ms == 0).
 	behaviorV2 := behavior
-	behaviorV2.Modules = append([]model.ModuleInstance{}, behavior.Modules...)
-	behaviorV2.Modules[0].Fields = []string{"hostname", "username", "machine_id"}
+	behaviorV2.CustomSource = e2eBehaviorSource + "// v2\n"
 	b2JSON, _ := json.Marshal(behaviorV2)
 	curBehavior, err := st.GetProfile(ctx, model.KindBehavior, apRec.ID)
 	if err != nil {
@@ -167,7 +171,9 @@ func TestGeneratedAgentV4CallbackEndToEndAndCacheTiers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build after behavior change: %v", err)
 	}
-	requireBuildZeroCompile(t, ctx, st, resBeh.BuildID, "BehaviorProfile change")
+	if resBeh.HitTier != "none" {
+		t.Fatalf("behavior source change should recompile at L0, got hit tier %q", resBeh.HitTier)
+	}
 
 	rawRec, err := st.GetProfile(ctx, model.KindTransport, model.BuiltinTransportRawID)
 	if err != nil {

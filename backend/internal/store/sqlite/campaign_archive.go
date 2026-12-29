@@ -237,6 +237,16 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 				}
 				continue
 			}
+			if table == "flow_sessions" {
+				// Prune all flow sessions for the archived campaign including canary sessions
+				// (which are excluded from the archive export but must not linger orphaned).
+				cnt, err := execAffected(ctx, exec, `DELETE FROM flow_sessions WHERE campaign_id = ?`, id)
+				if err != nil {
+					return fmt.Errorf("prune %s: %w", table, err)
+				}
+				deleted[table] = int(cnt)
+				continue
+			}
 			cnt, err := execAffected(ctx, exec, `DELETE FROM `+table+` WHERE `+archiveTableFilter(table), id)
 			if err != nil {
 				return fmt.Errorf("prune %s: %w", table, err)

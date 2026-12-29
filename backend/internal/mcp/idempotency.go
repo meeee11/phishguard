@@ -22,11 +22,13 @@ const (
 	idemReplay
 	idemConflict
 	idemInFlight
+	idemOverflowed
 )
 
 type idemEntry struct {
 	fingerprint string
 	result      callToolResult
+	overflowed  bool
 	at          time.Time
 }
 
@@ -75,6 +77,8 @@ func (r *idemRegistry) begin(key, fp string) (callToolResult, idemStatus) {
 			delete(r.entries, key)
 		case e.fingerprint != fp:
 			return callToolResult{}, idemConflict
+		case e.overflowed:
+			return callToolResult{}, idemOverflowed
 		default:
 			return e.result, idemReplay
 		}
@@ -103,7 +107,7 @@ func (r *idemRegistry) finish(key, fp string, result callToolResult) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.inflight, key)
-	if result.IsError || resultApproxBytes(result) > idemMaxResultBytes {
+	if result.IsError {
 		return
 	}
 	if len(r.entries) >= idemMaxItems {
@@ -115,6 +119,10 @@ func (r *idemRegistry) finish(key, fp string, result callToolResult) {
 			}
 		}
 		delete(r.entries, oldestKey)
+	}
+	if resultApproxBytes(result) > idemMaxResultBytes {
+		r.entries[key] = idemEntry{fingerprint: fp, overflowed: true, at: time.Now()}
+		return
 	}
 	r.entries[key] = idemEntry{fingerprint: fp, result: result, at: time.Now()}
 }

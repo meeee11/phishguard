@@ -223,8 +223,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	search, status, drillType := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("status")), strings.ToLower(strings.TrimSpace(q.Get("type")))
 	if failCond(w, r,
-		condKey{status != "" && status != "archived" && !store.CampaignStatus(status).Valid(), "campaign.invalid_status_filter"},
-		condKey{drillType != "" && !domaincampaign.ValidDrillType(drillType), "campaign.invalid_status_filter"},
+		condKey{Bad: status != "" && status != "archived" && !store.CampaignStatus(status).Valid(), Key: "campaign.invalid_status_filter"},
+		condKey{Bad: drillType != "" && !domaincampaign.ValidDrillType(drillType), Key: "campaign.invalid_status_filter"},
 	) {
 		return
 	}
@@ -298,7 +298,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			return terr
 		})
 	}()
-	if !failMapped(w, r, createErr, "create failed", errMap{store.ErrCampaignSenderRouteMissing, apperr.ErrValidation, "smtp.pool_route_missing"}) {
+	if !failMapped(w, r, createErr, "create failed", errMap{Target: store.ErrCampaignSenderRouteMissing, Code: apperr.ErrValidation, Key: "smtp.pool_route_missing"}) {
 		h.afterChange(r, "campaign_created", created.ID, "{}", true, true)
 		response.WriteJSON(w, http.StatusCreated, created)
 	}
@@ -356,7 +356,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c, err := h.svc.UpdateCampaign(r.Context(), existing, replaceJobs)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.update_failed", errMap{store.ErrCampaignSenderRouteMissing, apperr.ErrValidation, "smtp.pool_route_missing"}) {
+	if failLookup(w, r, err, "campaign.not_found", "campaign.update_failed", errMap{Target: store.ErrCampaignSenderRouteMissing, Code: apperr.ErrValidation, Key: "smtp.pool_route_missing"}) {
 		return
 	}
 	auditFields := func(x store.Campaign) map[string]any {
@@ -395,9 +395,12 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 var statusActionMap = map[string]string{"start": string(store.StatusRunning), "pause": string(store.StatusPaused), "complete": string(store.StatusCompleted), "cancel": string(store.StatusCancelled)}
 
 func (h *Handler) setCampaignStatus(w http.ResponseWriter, r *http.Request, id, action string) {
+	if action == "start" && h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	campaign, ok := h.getMutableCampaign(w, r, id)
 	targetStatus := statusActionMap[action]
-	if !ok || failCond(w, r, condKey{(action == "complete" || action == "cancel") && campaign.Status == string(store.StatusDraft), "campaign.draft_cannot_finish"}) {
+	if !ok || failCond(w, r, condKey{Bad: (action == "complete" || action == "cancel") && campaign.Status == string(store.StatusDraft), Key: "campaign.draft_cannot_finish"}) {
 		return
 	}
 	if !campaignservice.CanTransitionCampaign(campaign.Status, targetStatus) {
@@ -415,7 +418,7 @@ func (h *Handler) setCampaignStatus(w http.ResponseWriter, r *http.Request, id, 
 		}
 	}
 	updated, err := h.svc.SetCampaignStatusAndSyncJobs(r.Context(), id, targetStatus)
-	if !failMapped(w, r, err, "status change failed", errMap{campaignservice.ErrInvalidCampaignTransition, apperr.ErrConflict, "campaign.status_not_allowed"}, errMap{campaignservice.ErrResumeUncoveredTargets, apperr.ErrPrecondition, "campaign.resume_has_unplanned"}) {
+	if !failMapped(w, r, err, "status change failed", errMap{Target: campaignservice.ErrInvalidCampaignTransition, Code: apperr.ErrConflict, Key: "campaign.status_not_allowed"}, errMap{Target: campaignservice.ErrResumeUncoveredTargets, Code: apperr.ErrPrecondition, Key: "campaign.resume_has_unplanned"}) {
 		h.afterChange(r, "campaign_"+action, id, "{}", true, true)
 		response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: updated.Status})
 	}

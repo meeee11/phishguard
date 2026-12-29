@@ -124,7 +124,8 @@ func (s *Server) invalidateReadCachesForPath(subPath string) {
 		strings.HasPrefix(subPath, "/api/beacon/"),
 		strings.HasPrefix(subPath, "/api/telemetry/"),
 		strings.HasPrefix(subPath, "/api/email-templates"),
-		strings.HasPrefix(subPath, "/api/smtp-"):
+		strings.HasPrefix(subPath, "/api/smtp-"),
+		strings.HasPrefix(subPath, "/api/kits/") && strings.HasSuffix(subPath, "/instantiate"):
 		// Affects dashboard summary/readiness only; WarRoom caches remain hot.
 		invalidateDashboard()
 	case strings.HasPrefix(subPath, "/api/settings/"),
@@ -526,8 +527,6 @@ func (s *Server) registerRoutes() {
 		{"GET /builder/payloads", s.builderHandler.ListPayloads},
 		{"GET /builder/payloads/{payloadId}", s.builderHandler.GetPayload},
 		{"GET /builder/payloads/{payloadId}/artifact", s.builderHandler.DownloadPayloadArtifact},
-		{"POST /builder/pe/inspect", s.builderHandler.PEInspect},
-		{"POST /builder/pe/transform", s.builderHandler.PETransform},
 		{"POST /builder/generate-source", s.builderHandler.GenerateSource},
 		{"POST /builder/ai/draft", s.builderHandler.AIDraft},
 		{"GET /builder/{kind}/{id}/revisions", s.builderHandler.ListRevisions},
@@ -537,6 +536,10 @@ func (s *Server) registerRoutes() {
 		{"GET /builder/keyring", s.builderHandler.ListKeyring},
 		{"POST /builder/keyring/rotate", s.builderHandler.RotateKeyring},
 		{"DELETE /builder/keyring/{keyID}", s.builderHandler.DeleteKeyringKey},
+		{"GET /builder/headers", s.builderHandler.ListHeaders},
+		{"POST /builder/headers", s.builderHandler.CreateHeader},
+		{"PUT /builder/headers/{name}", s.builderHandler.UpdateHeader},
+		{"DELETE /builder/headers/{name}", s.builderHandler.DeleteHeader},
 		{"POST /scenarios/batch-delete", s.flowHandler.BatchDeleteScenarios},
 		{"POST /scenarios/import", s.flowHandler.HandleScenarioImport},
 		{"GET /scenarios/stats", s.flowHandler.HandleScenarioStats},

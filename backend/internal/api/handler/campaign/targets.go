@@ -80,7 +80,7 @@ func (h *Handler) AddTargets(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, apperr.NewValidationKey(msg.M(contract.CampaignEnrollLimit, msg.Params{"max": 20000})))
 		return
 	}
-	if !failMapped(w, r, err, "add targets failed", errMap{store.ErrNotFound, apperr.ErrNotFound, "campaign.targets_source_not_found"}) {
+	if !failMapped(w, r, err, "add targets failed", errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.targets_source_not_found"}) {
 		h.afterChange(r, "campaign_targets_added", cid, fmt.Sprintf(`{"count":%d,"skipped":%d,"source":%q}`, count, skipped, source), false, true)
 		response.WriteJSON(w, http.StatusCreated, dto.AddTargetsResponse{Added: count, Skipped: skipped})
 	}
@@ -109,7 +109,7 @@ func (h *Handler) BatchRemoveTargets(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs []string `json:"ids"`
 	}
-	if !ok || fail(w, r, crud.Decode(r, &req)) || failCond(w, r, condKey{len(req.IDs) == 0, "campaign.target_ids_required"}, condKey{len(req.IDs) > 1000, "campaign.remove_limit"}) {
+	if !ok || fail(w, r, crud.Decode(r, &req)) || failCond(w, r, condKey{Bad: len(req.IDs) == 0, Key: "campaign.target_ids_required"}, condKey{Bad: len(req.IDs) > 1000, Key: "campaign.remove_limit"}) {
 		return
 	}
 	if removed, err := h.svc.RemoveTargets(r.Context(), cid, req.IDs); !failInt(w, r, "remove targets failed", err) {
@@ -134,7 +134,7 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	cid, q := r.PathValue("id"), r.URL.Query()
 	page, pageSize := shared.PageParams(r)
 	search, stage := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("stage"))
-	if failCond(w, r, condKey{!domaintracking.ValidStatsStage(stage), "campaign.stats_stage_invalid"}) {
+	if failCond(w, r, condKey{Bad: !domaintracking.ValidStatsStage(stage), Key: "campaign.stats_stage_invalid"}) {
 		return
 	}
 	list, total, err := h.store.GetCampaignStats(r.Context(), cid, search, stage, page, pageSize)
@@ -198,7 +198,7 @@ func (h *Handler) Funnel(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) CompareCampaigns(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSpace(r.URL.Query().Get("ids"))
 	ids := shared.NormalizeBatchIDs(strings.Split(raw, ","), 10)
-	if failCond(w, r, condKey{raw == "" || len(ids) == 0, "batch.ids_required"}) {
+	if failCond(w, r, condKey{Bad: raw == "" || len(ids) == 0, Key: "batch.ids_required"}) {
 		return
 	}
 	ctx := r.Context()

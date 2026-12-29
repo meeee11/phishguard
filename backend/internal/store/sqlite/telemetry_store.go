@@ -3,15 +3,12 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"fishtool/internal/doctime"
 	"fishtool/internal/payload/model"
-	"fishtool/internal/secret"
 	"fishtool/internal/store"
 )
 
@@ -279,14 +276,10 @@ func (s *Store) BindHostIdentity(ctx context.Context, id model.HostIdentity) err
 	if !last.Valid() {
 		last = now
 	}
-	conf := id.Confidence
-	if conf <= 0 {
-		conf = 1.0
-	}
 	return wrapErr("bind host identity", execOp(ctx, s.executor(ctx), "bind host identity",
-		`INSERT INTO host_identities (kind, value_hash, host_id, confidence, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(kind, value_hash) DO UPDATE SET confidence=excluded.confidence, last_seen_at=excluded.last_seen_at WHERE host_identities.host_id = excluded.host_id`,
-		id.Kind, id.ValueHash, id.HostID, conf, first, last))
+		`INSERT INTO host_identities (kind, value_hash, host_id, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(kind, value_hash) DO UPDATE SET last_seen_at=excluded.last_seen_at WHERE host_identities.host_id = excluded.host_id`,
+		id.Kind, id.ValueHash, id.HostID, first, last))
 }
 
 func (s *Store) ListHostIdentityHashes(ctx context.Context, hostID, kind string) ([]string, error) {
@@ -340,88 +333,95 @@ func (s *Store) UpsertHostLink(ctx context.Context, link model.HostPayloadLink) 
 	return first, out, err
 }
 
-func (s *Store) RecordHostMergeConflict(ctx context.Context, c model.HostMergeConflict) error {
-	if c.ID == "" {
-		return nil
+func (s *Store) mergeHostIntoTx(txCtx context.Context, exec sqlExecutor, targetID, sourceID string, requireBoth bool) (model.Host, error) {
+	dst, derr := getOne(txCtx, exec, `SELECT `+hostCols+` FROM beacon_hosts WHERE id=?`, []any{targetID}, scanHost)
+	if derr != nil && requireBoth {
+		return model.Host{}, ErrNotFound
 	}
-	if !c.CreatedAt.Valid() {
-		c.CreatedAt = doctime.Now()
+	src, serr := getOne(txCtx, exec, `SELECT `+hostCols+` FROM beacon_hosts WHERE id=?`, []any{sourceID}, scanHost)
+	if serr != nil && requireBoth {
+		return model.Host{}, ErrNotFound
 	}
-	if c.DetailJSON == "" {
-		c.DetailJSON = "{}"
+	if serr != nil && !errors.Is(serr, ErrNotFound) {
+		return model.Host{}, serr
 	}
-	return wrapErr("record host conflict", execOp(ctx, s.executor(ctx), "record host conflict",
-		`INSERT INTO host_merge_conflicts (id, kind, value_hash, host_id, other_host_id, resolver_version, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Kind, c.ValueHash, c.HostID, c.OtherHost, c.Resolver, c.DetailJSON, c.CreatedAt))
+	if derr != nil && !errors.Is(derr, ErrNotFound) {
+		return model.Host{}, derr
+	}
+	links, err := queryAll(txCtx, exec, `SELECT host_id, payload_id, campaign_id, target_id, target_label, first_seen_at, last_seen_at, checkin_count FROM host_payload_links WHERE host_id=?`, []any{sourceID}, func(r rowScanner) (model.HostPayloadLink, error) {
+		var l model.HostPayloadLink
+		err := r.Scan(&l.HostID, &l.PayloadID, &l.CampaignID, &l.TargetID, &l.TargetLabel, &l.FirstSeenAt, &l.LastSeenAt, &l.CheckinCount)
+		return l, err
+	})
+	if err != nil {
+		return model.Host{}, err
+	}
+	for _, l := range links {
+		var tCheck int
+		terr := exec.QueryRowContext(txCtx, `SELECT checkin_count FROM host_payload_links WHERE host_id=? AND payload_id=?`, targetID, l.PayloadID).Scan(&tCheck)
+		if terr == nil {
+			if _, err := exec.ExecContext(txCtx, `UPDATE host_payload_links SET checkin_count=checkin_count+?, last_seen_at=MAX(last_seen_at, ?), first_seen_at=MIN(first_seen_at, ?) WHERE host_id=? AND payload_id=?`,
+				l.CheckinCount, l.LastSeenAt, l.FirstSeenAt, targetID, l.PayloadID); err != nil {
+				return model.Host{}, err
+			}
+			if _, err := exec.ExecContext(txCtx, `DELETE FROM host_payload_links WHERE host_id=? AND payload_id=?`, sourceID, l.PayloadID); err != nil {
+				return model.Host{}, err
+			}
+		} else if errors.Is(terr, sql.ErrNoRows) {
+			if _, err := exec.ExecContext(txCtx, `UPDATE host_payload_links SET host_id=? WHERE host_id=? AND payload_id=?`, targetID, sourceID, l.PayloadID); err != nil {
+				return model.Host{}, err
+			}
+		} else {
+			return model.Host{}, terr
+		}
+	}
+	for _, q := range []string{
+		`UPDATE payload_runs SET host_id=? WHERE host_id=?`,
+		`UPDATE payload_observations SET host_id=? WHERE host_id=?`,
+		`UPDATE evidence_links SET host_id=? WHERE host_id=?`,
+		`UPDATE host_identities SET host_id=? WHERE host_id=?`,
+	} {
+		if _, err := exec.ExecContext(txCtx, q, targetID, sourceID); err != nil {
+			return model.Host{}, err
+		}
+	}
+	var merged model.Host
+	if serr == nil {
+		if derr == nil {
+			merged = mergeHostFields(src, dst)
+			merged.ID = dst.ID
+			merged.Fingerprint = dst.Fingerprint
+			merged.CreatedAt = dst.CreatedAt
+			merged.FirstSeenAt = dst.FirstSeenAt
+			merged.LastSeenAt = dst.LastSeenAt
+			merged.CheckinCount = dst.CheckinCount + src.CheckinCount
+			if src.FirstSeenAt.Valid() && (!dst.FirstSeenAt.Valid() || src.FirstSeenAt.Time.Before(dst.FirstSeenAt.Time)) {
+				merged.FirstSeenAt = src.FirstSeenAt
+			}
+			if src.LastSeenAt.Valid() && (!dst.LastSeenAt.Valid() || src.LastSeenAt.Time.After(dst.LastSeenAt.Time)) {
+				merged.LastSeenAt = src.LastSeenAt
+			}
+			merged.UpdatedAt = doctime.Now()
+			if err := execOp(txCtx, exec, "merge host",
+				`UPDATE beacon_hosts SET hostname=?, username=?, domain=?, os_version=?, mac_addresses=?, internal_ips=?, public_ip=?, first_seen_at=?, last_seen_at=?, checkin_count=?, updated_at=? WHERE id=?`,
+				merged.Hostname, merged.Username, merged.Domain, merged.OSVersion, merged.MACAddresses, merged.InternalIPs, merged.PublicIP, merged.FirstSeenAt, merged.LastSeenAt, merged.CheckinCount, merged.UpdatedAt, targetID); err != nil {
+				return model.Host{}, err
+			}
+		}
+		if _, err := exec.ExecContext(txCtx, `DELETE FROM beacon_hosts WHERE id=?`, sourceID); err != nil {
+			return model.Host{}, err
+		}
+	}
+	return merged, nil
 }
 
-func (s *Store) RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error {
+func (s *Store) RebindHost(ctx context.Context, fromHostID, toHostID, _ string) error {
 	if fromHostID == "" || toHostID == "" || fromHostID == toHostID {
 		return nil
 	}
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
-		exec := s.executor(txCtx)
-		// Merge host_payload_links row.
-		var checkins int
-		var firstSeen, lastSeen doctime.Instant
-		err := exec.QueryRowContext(txCtx, `SELECT checkin_count, first_seen_at, last_seen_at FROM host_payload_links WHERE host_id=? AND payload_id=?`, fromHostID, payloadID).Scan(&checkins, &firstSeen, &lastSeen)
-		if err == nil {
-			var tCheck int
-			terr := exec.QueryRowContext(txCtx, `SELECT checkin_count FROM host_payload_links WHERE host_id=? AND payload_id=?`, toHostID, payloadID).Scan(&tCheck)
-			if terr == nil {
-				if _, err := exec.ExecContext(txCtx, `UPDATE host_payload_links SET checkin_count=?, last_seen_at=? WHERE host_id=? AND payload_id=?`, tCheck+checkins, lastSeen, toHostID, payloadID); err != nil {
-					return err
-				}
-				if _, err := exec.ExecContext(txCtx, `DELETE FROM host_payload_links WHERE host_id=? AND payload_id=?`, fromHostID, payloadID); err != nil {
-					return err
-				}
-			} else if errors.Is(terr, sql.ErrNoRows) {
-				if _, err := exec.ExecContext(txCtx, `UPDATE host_payload_links SET host_id=? WHERE host_id=? AND payload_id=?`, toHostID, fromHostID, payloadID); err != nil {
-					return err
-				}
-			} else {
-				return terr
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		for _, q := range []string{
-			`UPDATE payload_runs SET host_id=? WHERE host_id=?`,
-			`UPDATE payload_observations SET host_id=? WHERE host_id=?`,
-			`UPDATE evidence_links SET host_id=? WHERE host_id=?`,
-			`UPDATE host_identities SET host_id=? WHERE host_id=?`,
-		} {
-			if _, err := exec.ExecContext(txCtx, q, toHostID, fromHostID); err != nil {
-				return err
-			}
-		}
-		// Merge host row fields into target, then remove source.
-		src, err := getOne(txCtx, exec, `SELECT `+hostCols+` FROM beacon_hosts WHERE id=?`, []any{fromHostID}, scanHost)
-		if err == nil {
-			dst, derr := getOne(txCtx, exec, `SELECT `+hostCols+` FROM beacon_hosts WHERE id=?`, []any{toHostID}, scanHost)
-			if derr == nil {
-				merged := mergeHostFields(src, dst)
-				merged.CheckinCount = dst.CheckinCount + src.CheckinCount
-				if src.FirstSeenAt.Valid() && (!dst.FirstSeenAt.Valid() || src.FirstSeenAt.Time.Before(dst.FirstSeenAt.Time)) {
-					merged.FirstSeenAt = src.FirstSeenAt
-				}
-				if src.LastSeenAt.Valid() && src.LastSeenAt.Time.After(dst.LastSeenAt.Time) {
-					merged.LastSeenAt = src.LastSeenAt
-				}
-				merged.UpdatedAt = doctime.Now()
-				if err := execOp(txCtx, exec, "merge host fields",
-					`UPDATE beacon_hosts SET hostname=?, username=?, domain=?, os_version=?, mac_addresses=?, internal_ips=?, public_ip=?, first_seen_at=?, last_seen_at=?, checkin_count=?, updated_at=? WHERE id=?`,
-					merged.Hostname, merged.Username, merged.Domain, merged.OSVersion, merged.MACAddresses, merged.InternalIPs, merged.PublicIP, merged.FirstSeenAt, merged.LastSeenAt, merged.CheckinCount, merged.UpdatedAt, toHostID); err != nil {
-					return err
-				}
-			}
-			if _, err := exec.ExecContext(txCtx, `DELETE FROM beacon_hosts WHERE id=?`, fromHostID); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		return nil
+		_, err := s.mergeHostIntoTx(txCtx, s.executor(txCtx), toHostID, fromHostID, false)
+		return err
 	})
 }
 
@@ -431,89 +431,14 @@ func (s *Store) MergeHosts(ctx context.Context, targetID, sourceID string) (mode
 	}
 	var out model.Host
 	err := s.RunInTx(ctx, func(txCtx context.Context) error {
-		exec := s.executor(txCtx)
-		dst, derr := getOne(txCtx, exec, `SELECT `+hostCols+` FROM beacon_hosts WHERE id=?`, []any{targetID}, scanHost)
-		if derr != nil {
-			return ErrNotFound
-		}
-		src, serr := getOne(txCtx, exec, `SELECT `+hostCols+` FROM beacon_hosts WHERE id=?`, []any{sourceID}, scanHost)
-		if serr != nil {
-			return ErrNotFound
-		}
-		// Move links.
-		links, err := queryAll(txCtx, exec, `SELECT host_id, payload_id, campaign_id, target_id, target_label, first_seen_at, last_seen_at, checkin_count FROM host_payload_links WHERE host_id=?`, []any{sourceID}, func(r rowScanner) (model.HostPayloadLink, error) {
-			var l model.HostPayloadLink
-			err := r.Scan(&l.HostID, &l.PayloadID, &l.CampaignID, &l.TargetID, &l.TargetLabel, &l.FirstSeenAt, &l.LastSeenAt, &l.CheckinCount)
-			return l, err
-		})
+		merged, err := s.mergeHostIntoTx(txCtx, s.executor(txCtx), targetID, sourceID, true)
 		if err != nil {
-			return err
-		}
-		for _, l := range links {
-			var tCheck int
-			terr := exec.QueryRowContext(txCtx, `SELECT checkin_count FROM host_payload_links WHERE host_id=? AND payload_id=?`, targetID, l.PayloadID).Scan(&tCheck)
-			if terr == nil {
-				if _, err := exec.ExecContext(txCtx, `UPDATE host_payload_links SET checkin_count=checkin_count+?, last_seen_at=MAX(last_seen_at, ?), first_seen_at=MIN(first_seen_at, ?) WHERE host_id=? AND payload_id=?`,
-					l.CheckinCount, l.LastSeenAt, l.FirstSeenAt, targetID, l.PayloadID); err != nil {
-					return err
-				}
-				if _, err := exec.ExecContext(txCtx, `DELETE FROM host_payload_links WHERE host_id=? AND payload_id=?`, sourceID, l.PayloadID); err != nil {
-					return err
-				}
-			} else if errors.Is(terr, sql.ErrNoRows) {
-				if _, err := exec.ExecContext(txCtx, `UPDATE host_payload_links SET host_id=? WHERE host_id=? AND payload_id=?`, targetID, sourceID, l.PayloadID); err != nil {
-					return err
-				}
-			} else {
-				return terr
-			}
-		}
-		for _, q := range []string{
-			`UPDATE payload_runs SET host_id=? WHERE host_id=?`,
-			`UPDATE payload_observations SET host_id=? WHERE host_id=?`,
-			`UPDATE evidence_links SET host_id=? WHERE host_id=?`,
-			`UPDATE host_identities SET host_id=? WHERE host_id=?`,
-		} {
-			if _, err := exec.ExecContext(txCtx, q, targetID, sourceID); err != nil {
-				return err
-			}
-		}
-		merged := mergeHostFields(src, dst)
-		merged.CheckinCount = dst.CheckinCount + src.CheckinCount
-		if src.FirstSeenAt.Valid() && (!dst.FirstSeenAt.Valid() || src.FirstSeenAt.Time.Before(dst.FirstSeenAt.Time)) {
-			merged.FirstSeenAt = src.FirstSeenAt
-		}
-		if src.LastSeenAt.Valid() && src.LastSeenAt.Time.After(dst.LastSeenAt.Time) {
-			merged.LastSeenAt = src.LastSeenAt
-		}
-		now := doctime.Now()
-		merged.UpdatedAt = now
-		if err := execOp(txCtx, exec, "merge host",
-			`UPDATE beacon_hosts SET hostname=?, username=?, domain=?, os_version=?, mac_addresses=?, internal_ips=?, public_ip=?, first_seen_at=?, last_seen_at=?, checkin_count=?, updated_at=? WHERE id=?`,
-			merged.Hostname, merged.Username, merged.Domain, merged.OSVersion, merged.MACAddresses, merged.InternalIPs, merged.PublicIP, merged.FirstSeenAt, merged.LastSeenAt, merged.CheckinCount, merged.UpdatedAt, targetID); err != nil {
-			return err
-		}
-		if _, err := exec.ExecContext(txCtx, `DELETE FROM beacon_hosts WHERE id=?`, sourceID); err != nil {
-			return err
-		}
-		detail, _ := json.Marshal(map[string]string{"action": "manual_merge", "source_host_id": sourceID, "target_host_id": targetID})
-		conflict := model.HostMergeConflict{ID: randomMergeID(), Kind: "manual_merge", HostID: targetID, OtherHost: sourceID, Resolver: "manual", DetailJSON: string(detail), CreatedAt: now}
-		if _, err := exec.ExecContext(txCtx, `INSERT OR IGNORE INTO host_merge_conflicts (id, kind, value_hash, host_id, other_host_id, resolver_version, detail_json, created_at) VALUES (?, ?, '', ?, ?, ?, ?, ?)`,
-			conflict.ID, conflict.Kind, conflict.HostID, conflict.OtherHost, conflict.Resolver, conflict.DetailJSON, conflict.CreatedAt); err != nil {
 			return err
 		}
 		out = merged
 		return nil
 	})
 	return out, err
-}
-
-func randomMergeID() string {
-	id, err := secret.Token(128)
-	if err != nil {
-		return fmt.Sprintf("merge-%d", time.Now().UnixNano())
-	}
-	return "merge-" + id
 }
 
 func (s *Store) DeleteHost(ctx context.Context, id string) ([]string, error) {
@@ -660,6 +585,7 @@ func (s *Store) ListEvidenceByHost(ctx context.Context, hostID string) ([]model.
 }
 
 const (
+	maxEvidenceGlobalBytes    = int64(2 << 30)
 	maxPinnedPerCampaignFiles = 50
 	maxPinnedPerCampaignBytes = int64(512 << 20)
 	maxPinnedGlobalFiles      = 500
@@ -669,12 +595,12 @@ const (
 func (s *Store) SetEvidencePinned(ctx context.Context, id string, pinned bool) error {
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
-		var campaignID string
+		var campaignID, payloadID string
 		var sizeBytes int64
 		var currentlyPinned int
 		err := exec.QueryRowContext(txCtx,
-			`SELECT l.campaign_id, b.size_bytes, l.pinned FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.id=?`,
-			id).Scan(&campaignID, &sizeBytes, &currentlyPinned)
+			`SELECT l.campaign_id, l.payload_id, b.size_bytes, l.pinned FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.id=?`,
+			id).Scan(&campaignID, &payloadID, &sizeBytes, &currentlyPinned)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNotFound
@@ -702,6 +628,15 @@ func (s *Store) SetEvidencePinned(ctx context.Context, id string, pinned bool) e
 				if cFiles+1 > maxPinnedPerCampaignFiles || cBytes+sizeBytes > maxPinnedPerCampaignBytes {
 					return store.ErrEvidencePinnedLimit
 				}
+			} else if payloadID != "" {
+				var pFiles int
+				var pBytes int64
+				if err := exec.QueryRowContext(txCtx, `SELECT COUNT(*), COALESCE(SUM(b.size_bytes),0) FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.pinned=1 AND l.campaign_id='' AND l.payload_id=?`, payloadID).Scan(&pFiles, &pBytes); err != nil {
+					return err
+				}
+				if pFiles+1 > maxPinnedPerCampaignFiles || pBytes+sizeBytes > maxPinnedPerCampaignBytes {
+					return store.ErrEvidencePinnedLimit
+				}
 			}
 		}
 		return execMustAffect(txCtx, exec, `UPDATE evidence_links SET pinned=? WHERE id=?`, boolInt(pinned), id)
@@ -709,14 +644,24 @@ func (s *Store) SetEvidencePinned(ctx context.Context, id string, pinned bool) e
 }
 
 func (s *Store) EvidenceQuota(ctx context.Context) (model.EvidenceQuota, error) {
-	var q model.EvidenceQuota
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(pinned),0) FROM evidence_links`).Scan(&q.Files, &q.PinnedFiles); err != nil {
-		return q, err
+	q := model.EvidenceQuota{
+		MaxBytes:                  maxEvidenceGlobalBytes,
+		MaxPinnedGlobalFiles:      maxPinnedGlobalFiles,
+		MaxPinnedGlobalBytes:      maxPinnedGlobalBytes,
+		MaxPinnedPerCampaignFiles: maxPinnedPerCampaignFiles,
+		MaxPinnedPerCampaignBytes: maxPinnedPerCampaignBytes,
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(size_bytes),0) FROM evidence_blobs WHERE ref_count > 0`).Scan(&q.Bytes); err != nil {
-		return q, err
-	}
-	return q, nil
+	err := s.RunInReadTx(ctx, func(rctx context.Context) error {
+		rd := s.reader(rctx)
+		if err := rd.QueryRowContext(rctx, `SELECT COUNT(*), COALESCE(SUM(pinned),0) FROM evidence_links`).Scan(&q.Files, &q.PinnedFiles); err != nil {
+			return err
+		}
+		if err := rd.QueryRowContext(rctx, `SELECT COALESCE(SUM(b.size_bytes),0) FROM evidence_links l JOIN evidence_blobs b ON b.sha256=l.blob_sha256 WHERE l.pinned=1`).Scan(&q.PinnedBytes); err != nil {
+			return err
+		}
+		return rd.QueryRowContext(rctx, `SELECT COALESCE(SUM(size_bytes),0) FROM evidence_blobs WHERE ref_count > 0`).Scan(&q.Bytes)
+	})
+	return q, err
 }
 
 const _ = time.Second
@@ -910,8 +855,21 @@ func (s *Store) QueryHosts(ctx context.Context, q model.HostQuery) ([]model.Host
 		w.add(`last_seen_at < ?`, doctime.New(now.Add(-24*time.Hour)))
 	}
 	where := w.sql()
+	orderBy := `last_seen_at DESC, rowid DESC`
+	switch strings.TrimSpace(q.Sort) {
+	case "last_seen_asc":
+		orderBy = `last_seen_at ASC, rowid ASC`
+	case "first_seen_desc":
+		orderBy = `first_seen_at DESC, rowid DESC`
+	case "first_seen_asc":
+		orderBy = `first_seen_at ASC, rowid ASC`
+	case "checkins_desc":
+		orderBy = `checkin_count DESC, last_seen_at DESC`
+	case "hostname_asc":
+		orderBy = `lower(hostname) ASC, last_seen_at DESC`
+	}
 	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM beacon_hosts`+where,
-		`SELECT `+hostCols+` FROM beacon_hosts`+where+` ORDER BY last_seen_at DESC, rowid DESC`, w.args, q.Page, q.PageSize, scanHost)
+		`SELECT `+hostCols+` FROM beacon_hosts`+where+` ORDER BY `+orderBy, w.args, q.Page, q.PageSize, scanHost)
 }
 
 func (s *Store) QueryRuns(ctx context.Context, q model.RunQuery) ([]model.PayloadRun, int, error) {
@@ -971,5 +929,3 @@ func (s *Store) SearchHosts(ctx context.Context, search string, limit int) ([]mo
 	return queryAll(ctx, s.reader(ctx), `SELECT `+hostCols+` FROM beacon_hosts WHERE hostname LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\' OR domain LIKE ? ESCAPE '\' OR mac_addresses LIKE ? ESCAPE '\' ORDER BY last_seen_at DESC LIMIT ?`,
 		[]any{pat, pat, pat, pat, defaultLimit(limit, 20)}, scanHost)
 }
-
-var _ = json.Marshal

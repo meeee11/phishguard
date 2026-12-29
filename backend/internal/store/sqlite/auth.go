@@ -62,13 +62,13 @@ func (s *Store) EnsureAdmin(ctx context.Context) (username, password string, err
 	return username, password, nil
 }
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
-	return getOneCached(ctx, s, `SELECT `+userCols+` FROM users WHERE username = ?`, []any{username}, scanUser)
+	return getOne(ctx, s.reader(ctx), `SELECT `+userCols+` FROM users WHERE username = ?`, []any{username}, scanUser)
 }
 func (s *Store) GetAdminUser(ctx context.Context) (User, error) {
-	return getOneCached(ctx, s, `SELECT `+userCols+` FROM users WHERE status = ? ORDER BY created_at LIMIT 1`, []any{domainuser.StatusActive}, scanUser)
+	return getOne(ctx, s.reader(ctx), `SELECT `+userCols+` FROM users WHERE status = ? ORDER BY created_at LIMIT 1`, []any{domainuser.StatusActive}, scanUser)
 }
 func (s *Store) GetUserByID(ctx context.Context, id string) (User, error) {
-	return getOneCached(ctx, s, `SELECT `+userCols+` FROM users WHERE id = ?`, []any{id}, scanUser)
+	return getOne(ctx, s.reader(ctx), `SELECT `+userCols+` FROM users WHERE id = ?`, []any{id}, scanUser)
 }
 func (s *Store) CreateSession(ctx context.Context, userID string, ttl time.Duration) (string, Session, error) {
 	token, err := secret.Token(256)
@@ -89,7 +89,7 @@ func (s *Store) CreateSession(ctx context.Context, userID string, ttl time.Durat
 	return token, sess, nil
 }
 func (s *Store) GetActiveSessionByToken(ctx context.Context, token string) (Session, error) {
-	sess, err := getOneCached(ctx, s, `SELECT id, user_id, token_hash, status, expires_at, revoked_at, created_at FROM user_sessions WHERE token_hash = ? AND status = 'active'`,
+	sess, err := getOne(ctx, s.reader(ctx), `SELECT id, user_id, token_hash, status, expires_at, revoked_at, created_at FROM user_sessions WHERE token_hash = ? AND status = 'active'`,
 		[]any{secret.SHA256Hex(token)}, func(r rowScanner) (Session, error) {
 			var s Session
 			return s, r.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.Status, &s.ExpiresAt, &s.RevokedAt, &s.CreatedAt)
@@ -136,7 +136,7 @@ func (s *Store) resolveAuditActorUsername(ctx context.Context, actorUserID strin
 	if idx := strings.Index(actorUserID, " via mcp:"); idx > 0 {
 		uid, suffix = actorUserID[:idx], actorUserID[idx:]
 	}
-	if uname, err := queryScalar[string](ctx, s.cached(), `SELECT username FROM users WHERE id = ?`, uid); err == nil && uname != "" {
+	if uname, err := queryScalar[string](ctx, s.reader(ctx), `SELECT username FROM users WHERE id = ?`, uid); err == nil && uname != "" {
 		return uname + suffix
 	}
 	return ""
@@ -148,7 +148,7 @@ func (s *Store) WriteAudit(ctx context.Context, actorUserID, action, resourceTyp
 		return err
 	}
 	actorUsername := s.resolveAuditActorUsername(ctx, actorUserID)
-	_, err = s.cachedExec(ctx,
+	_, err = s.executor(ctx).ExecContext(ctx,
 		`INSERT INTO audit_logs (id, actor_user_id, actor_username, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, nullIfEmpty(actorUserID), actorUsername, action, resourceType, nullIfEmpty(resourceID), defaultStr(metadataJSON, "{}"), nullIfEmpty(ip), nullIfEmpty(userAgent), doctime.Now())
 	return err
@@ -178,7 +178,7 @@ func (s *Store) SearchAuditLogs(ctx context.Context, query string, limit int) ([
 	}
 	if len([]rune(q)) >= 3 {
 		ftsQuery := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
-		list, err := queryAllCached(ctx, s,
+		list, err := queryAll(ctx, s.reader(ctx),
 			`SELECT a.id, COALESCE(a.actor_user_id,''), a.actor_username, a.action, a.resource_type, COALESCE(a.resource_id,''), a.created_at
 			FROM audit_logs_fts f JOIN audit_logs a ON a.rowid = f.rowid
 			WHERE audit_logs_fts MATCH ?
@@ -192,7 +192,7 @@ func (s *Store) SearchAuditLogs(ctx context.Context, query string, limit int) ([
 		}
 	}
 	pat := "%" + escapeLike(q) + "%"
-	list, err := queryAllCached(ctx, s,
+	list, err := queryAll(ctx, s.reader(ctx),
 		`SELECT id, COALESCE(actor_user_id,''), actor_username, action, resource_type, COALESCE(resource_id,''), created_at
 		FROM audit_logs
 		WHERE action LIKE ? ESCAPE '\' OR resource_type LIKE ? ESCAPE '\' OR resource_id LIKE ? ESCAPE '\' OR actor_username LIKE ? ESCAPE '\' OR ip LIKE ? ESCAPE '\'

@@ -271,16 +271,9 @@ type legacyEvidenceRow struct {
 }
 
 type legacyAgentCfg struct {
-	SchemaVersion int                    `json:"schema_version"`
-	Arch          string                 `json:"arch"`
-	Modules       []model.ModuleInstance `json:"modules"`
-	Actions       []struct {
-		Type    string          `json:"type"`
-		Params  json.RawMessage `json:"params,omitempty"`
-		When    string          `json:"when,omitempty"`
-		OnError string          `json:"on_error,omitempty"`
-	} `json:"actions"`
-	Wire struct {
+	SchemaVersion int    `json:"schema_version"`
+	Arch          string `json:"arch"`
+	Wire          struct {
 		Transport   string            `json:"transport"`
 		Method      string            `json:"method"`
 		Path        string            `json:"path"`
@@ -290,57 +283,18 @@ type legacyAgentCfg struct {
 		BodyFormat  string            `json:"body_format"`
 		Layout      json.RawMessage   `json:"layout"`
 	} `json:"wire"`
-	Runtime    model.RuntimeOptions `json:"runtime"`
 	Executable struct {
 		IconAttachmentID      string `json:"icon_attachment_id"`
 		ResourcesAttachmentID string `json:"resources_attachment_id"`
 		StripManifest         bool   `json:"strip_manifest"`
 		SignatureAttachmentID string `json:"signature_attachment_id"`
 	} `json:"executable"`
-	SourceMode   string `json:"source_mode"`
 	CustomSource string `json:"custom_source"`
 }
 
 // preflightV4Migration performs a zero-write scan of legacy rows before the
-// v4 migration transaction starts. Invalid condition DSL entries abort with an
-// exact list unless FISHTOOL_SKIP_INVALID_WHEN=1 is set.
+// v4 migration transaction starts.
 func preflightV4Migration(ctx context.Context, db *sql.DB) error {
-	if ok, err := tableExists(ctx, db, "agent_profiles"); err != nil {
-		return err
-	} else if ok {
-		rows, err := db.QueryContext(ctx, `SELECT id, config_json FROM agent_profiles ORDER BY id`)
-		if err != nil {
-			return fmt.Errorf("preflight agent_profiles: %w", err)
-		}
-		var issues []string
-		for rows.Next() {
-			var id, cfg string
-			if err := rows.Scan(&id, &cfg); err != nil {
-				rows.Close()
-				return err
-			}
-			var legacy legacyAgentCfg
-			if err := json.Unmarshal([]byte(cfg), &legacy); err != nil {
-				issues = append(issues, fmt.Sprintf("agent_profile %s: invalid config_json: %v", id, err))
-				continue
-			}
-			for idx, act := range legacy.Actions {
-				if strings.TrimSpace(act.When) == "" {
-					continue
-				}
-				if _, err := model.ParseLegacyCondition(act.When); err != nil {
-					issues = append(issues, fmt.Sprintf("(%s, action_index=%d, raw_when=%q): %v", id, idx, act.When, err))
-				}
-			}
-		}
-		rows.Close()
-		if len(issues) > 0 && !v4SkipInvalidWhen() {
-			return fmt.Errorf("v4 migration preflight found %d invalid legacy condition(s) (zero writes performed; set FISHTOOL_SKIP_INVALID_WHEN=1 to migrate with warnings): %s", len(issues), strings.Join(issues, "; "))
-		}
-		if len(issues) > 0 {
-			logutil.Warnf("v4 migration preflight: skipping %d invalid condition(s) because FISHTOOL_SKIP_INVALID_WHEN=1", len(issues))
-		}
-	}
 	if ok, err := tableExists(ctx, db, "build_recipes"); err != nil {
 		return err
 	} else if ok {
@@ -392,11 +346,6 @@ func preflightV4Migration(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return nil
-}
-
-func v4SkipInvalidWhen() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("FISHTOOL_SKIP_INVALID_WHEN")))
-	return v == "1" || v == "true" || v == "yes"
 }
 
 func applyMigrationV4PayloadArchitecture(ctx context.Context, tx *sql.Tx) error {
@@ -570,18 +519,6 @@ func readLegacyBuilderRows(ctx context.Context, tx *sql.Tx, renamed map[string]b
 	return agents, deliveries, recipes, nil
 }
 
-func legacyConditionToNode(raw string) (*model.ConditionNode, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, nil
-	}
-	node, err := model.ParseLegacyCondition(raw)
-	if err != nil {
-		return nil, err
-	}
-	return node, nil
-}
-
 func migrateLegacyBuilder(ctx context.Context, tx *sql.Tx, agents []legacyAgentProfileRow, deliveries []legacyDeliveryProfileRow, recipes []legacyRecipeRow, now doctime.Instant) error {
 	deliveryByID := map[string]legacyDeliveryProfileRow{}
 	for _, d := range deliveries {
@@ -659,26 +596,13 @@ func migrateLegacyBuilder(ctx context.Context, tx *sql.Tx, agents []legacyAgentP
 		if err := json.Unmarshal([]byte(a.configJSON), &legacy); err != nil {
 			return fmt.Errorf("decode legacy agent_profile %s: %w", a.id, err)
 		}
-		behavior := model.BehaviorProfile{
-			SchemaVersion: 4, Runtime: legacy.Runtime,
-			SourceMode: legacy.SourceMode, CustomSource: legacy.CustomSource,
+		// Legacy declarative behavior is not migrated: behavior is C++ only.
+		// Keep the profile id so recipe references stay intact with a compilable skeleton.
+		src := strings.TrimSpace(legacy.CustomSource)
+		if src == "" {
+			src = model.DefaultCustomSource
 		}
-		if behavior.SourceMode == "" {
-			behavior.SourceMode = "declarative"
-		}
-		behavior.Modules = legacy.Modules
-		for _, act := range legacy.Actions {
-			node, err := legacyConditionToNode(act.When)
-			if err != nil {
-				if v4SkipInvalidWhen() {
-					logutil.Warnf("v4 migration: skipping invalid condition on %s action %s: %q (%v)", a.id, act.Type, act.When, err)
-					node = nil
-				} else {
-					return fmt.Errorf("legacy agent_profile %s action %s when %q: %w", a.id, act.Type, act.When, err)
-				}
-			}
-			behavior.Actions = append(behavior.Actions, model.ActionStep{Type: act.Type, Params: act.Params, When: node, OnError: act.OnError})
-		}
+		behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: src}
 		bJSON, _ := json.Marshal(behavior)
 		bSum := sha256.Sum256(bJSON)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO behavior_profiles (id, name, description, revision, schema_version, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, 4, ?, ?, ?)`,

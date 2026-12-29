@@ -26,6 +26,7 @@ interface BuilderLiveDeckProps {
   readiness: ReadinessItem[];
   packagingDraft: PackagingProfileConfig;
   recipeId: string;
+  recipeDirty?: boolean;
   targetLabel: string;
   expiresInSec: number;
   checkResult: BuildCheckResponse | null;
@@ -42,7 +43,7 @@ interface BuilderLiveDeckProps {
 const QUICK_LABELS = ['test@example.test', 'qa-win11', 'canary-01'] as const;
 
 export function BuilderLiveDeck({
-  readiness, packagingDraft, recipeId, targetLabel, expiresInSec,
+  readiness, packagingDraft, recipeId, recipeDirty, targetLabel, expiresInSec,
   checkResult, buildResult, keyring, busy,
   onTargetLabelChange, onExpiresInSecChange, onPrecheck, onRunBuild, onOpenKeyring,
 }: BuilderLiveDeckProps) {
@@ -208,6 +209,9 @@ export function BuilderLiveDeck({
               onChange={e => onExpiresInSecChange(Number(e.target.value) || 0)}
             />
           </Field>
+          {recipeDirty && recipeId && (
+            <Alert tone="warning" title={t('builder.v4.saveBeforeBuildHint')} />
+          )}
           <Button
             size="md"
             variant="primary"

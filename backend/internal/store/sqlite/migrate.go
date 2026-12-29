@@ -66,6 +66,119 @@ CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_rou
 		SQL:     v4SchemaSQL,
 		ApplyTx: applyMigrationV4PayloadArchitecture,
 	},
+	{
+		Version: 5,
+		Name:    "payload_v4_indexes",
+		SQL:     v5PayloadIndexesSQL,
+		ApplyTx: applyMigrationV5PayloadIndexes,
+	},
+	{
+		Version: 6,
+		Name:    "cleanup_unused_telemetry_metadata",
+		SQL:     v6CleanupTelemetryMetadataSQL,
+		ApplyTx: applyMigrationV6CleanupTelemetryMetadata,
+	},
+	{
+		Version: 7,
+		Name:    "runtime_headers",
+		SQL: `CREATE TABLE IF NOT EXISTS runtime_headers (
+  name TEXT PRIMARY KEY COLLATE NOCASE,
+  description TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);`,
+	},
+}
+
+const v6CleanupTelemetryMetadataSQL = `
+DROP TABLE IF EXISTS host_merge_conflicts;
+ALTER TABLE host_identities DROP COLUMN confidence;
+`
+
+func applyMigrationV6CleanupTelemetryMetadata(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS host_merge_conflicts`); err != nil {
+		return fmt.Errorf("drop host_merge_conflicts: %w", err)
+	}
+	hasConf, err := columnExistsTx(ctx, tx, "host_identities", "confidence")
+	if err != nil {
+		return fmt.Errorf("check host_identities.confidence: %w", err)
+	}
+	if hasConf {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE host_identities DROP COLUMN confidence`); err != nil {
+			return fmt.Errorf("drop host_identities.confidence: %w", err)
+		}
+	}
+	return nil
+}
+
+func columnExistsTx(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(name, column) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+const v5PayloadIndexesSQL = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payload_runs_session ON payload_runs(payload_id, session_id);
+CREATE INDEX IF NOT EXISTS idx_payload_runs_host ON payload_runs(host_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payload_observations_run ON payload_observations(run_id);
+CREATE INDEX IF NOT EXISTS idx_host_payload_links_payload ON host_payload_links(payload_id);
+CREATE INDEX IF NOT EXISTS idx_beacon_hosts_last_seen ON beacon_hosts(last_seen_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_build_records_campaign ON build_records(campaign_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_build_records_payload ON build_records(payload_id);
+CREATE INDEX IF NOT EXISTS idx_issued_payloads_recipe ON issued_payloads(recipe_id);
+CREATE INDEX IF NOT EXISTS idx_issued_payloads_status ON issued_payloads(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_issued_payloads_key_status ON issued_payloads(key_id, status);
+CREATE INDEX IF NOT EXISTS idx_evidence_links_blob ON evidence_links(blob_sha256);
+`
+
+func applyMigrationV5PayloadIndexes(ctx context.Context, tx *sql.Tx) error {
+	// Deduplicate any duplicate (payload_id, session_id) rows created after v4 dropped
+	// idx_payload_runs_session, repointing child observations/evidence links to the
+	// surviving run_id and preserving earliest started_at before deleting duplicates.
+	dedupSQL := `
+CREATE TEMP TABLE _v5_dup_runs AS
+SELECT id AS dup_id, keep_id FROM (
+	SELECT id,
+	       FIRST_VALUE(id) OVER (PARTITION BY payload_id, session_id ORDER BY received_at DESC, rowid DESC) AS keep_id,
+	       ROW_NUMBER() OVER (PARTITION BY payload_id, session_id ORDER BY received_at DESC, rowid DESC) AS rn
+	FROM payload_runs
+) WHERE rn > 1;
+UPDATE payload_observations
+	SET run_id = (SELECT keep_id FROM _v5_dup_runs WHERE dup_id = payload_observations.run_id)
+	WHERE run_id IN (SELECT dup_id FROM _v5_dup_runs);
+UPDATE evidence_links
+	SET run_id = (SELECT keep_id FROM _v5_dup_runs WHERE dup_id = evidence_links.run_id)
+	WHERE run_id IN (SELECT dup_id FROM _v5_dup_runs);
+UPDATE payload_runs
+	SET started_at = COALESCE((
+		SELECT MIN(r2.started_at) FROM payload_runs r2
+		WHERE r2.payload_id = payload_runs.payload_id AND r2.session_id = payload_runs.session_id AND r2.started_at > 0
+	), started_at)
+	WHERE id IN (SELECT DISTINCT keep_id FROM _v5_dup_runs);
+DELETE FROM payload_runs WHERE id IN (SELECT dup_id FROM _v5_dup_runs);
+DROP TABLE _v5_dup_runs;
+`
+	if err := execSQLStatements(ctx, tx, dedupSQL); err != nil {
+		return fmt.Errorf("deduplicate payload_runs: %w", err)
+	}
+	return execSQLStatements(ctx, tx, v5PayloadIndexesSQL)
 }
 
 func applyMigrationV3CampaignSenderRoutes(ctx context.Context, tx *sql.Tx) error {

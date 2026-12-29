@@ -332,38 +332,45 @@ type writeFunc func([]byte) (int, error)
 
 func (f writeFunc) Write(p []byte) (int, error) { return f(p) }
 
-func (m *Manager) fetchExpectedSHA256(assetName string) (string, error) {
+func (m *Manager) fetchReleaseAsset(assetName string) (downloadURL, shaHex string, err error) {
 	req, err := http.NewRequestWithContext(m.closeCtx, http.MethodGet, "https://api.github.com/repos/cloudflare/cloudflared/releases/latest", nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("User-Agent", "fishtool-cloudflared-fetch")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("release metadata HTTP %d", resp.StatusCode)
+		return "", "", fmt.Errorf("release metadata HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var rel struct {
 		Body   string `json:"body"`
 		Assets []struct {
-			Name   string `json:"name"`
-			Digest string `json:"digest"`
+			Name               string `json:"name"`
+			Digest             string `json:"digest"`
+			BrowserDownloadURL string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
 	if err := json.Unmarshal(raw, &rel); err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, a := range rel.Assets {
-		if a.Name == assetName && strings.HasPrefix(strings.ToLower(a.Digest), "sha256:") {
-			return strings.TrimPrefix(strings.ToLower(a.Digest), "sha256:"), nil
+		if a.Name != assetName {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(a.BrowserDownloadURL), "https://") && safeweb.ValidRedirectTarget(a.BrowserDownloadURL) {
+			downloadURL = a.BrowserDownloadURL
+		}
+		if strings.HasPrefix(strings.ToLower(a.Digest), "sha256:") {
+			return downloadURL, strings.TrimPrefix(strings.ToLower(a.Digest), "sha256:"), nil
 		}
 	}
 	for _, line := range strings.Split(rel.Body, "\n") {
@@ -373,23 +380,27 @@ func (m *Manager) fetchExpectedSHA256(assetName string) (string, error) {
 		for _, tok := range strings.Fields(strings.NewReplacer(":", " ", "`", " ", "|", " ").Replace(line)) {
 			if len(tok) == 64 {
 				if _, err := hex.DecodeString(tok); err == nil {
-					return strings.ToLower(tok), nil
+					return downloadURL, strings.ToLower(tok), nil
 				}
 			}
 		}
 	}
-	return "", errors.New("sha256 checksum not found in upstream release metadata")
+	return "", "", errors.New("sha256 checksum not found in upstream release metadata")
 }
 
-func (m *Manager) runBinaryDownload(toolsDir, url string) error {
+func (m *Manager) runBinaryDownload(toolsDir, fallbackURL string) error {
 	if err := os.MkdirAll(toolsDir, 0700); err != nil {
 		return fmt.Errorf("create tools dir: %w", err)
 	}
-	wantSHA, shaErr := m.fetchExpectedSHA256(path.Base(url))
+	pinnedURL, wantSHA, shaErr := m.fetchReleaseAsset(path.Base(fallbackURL))
 	if shaErr != nil {
 		return fmt.Errorf("verify cloudflared release checksum: %w", shaErr)
 	}
-	req, err := http.NewRequestWithContext(m.closeCtx, http.MethodGet, url, nil)
+	dlURL := fallbackURL
+	if pinnedURL != "" {
+		dlURL = pinnedURL
+	}
+	req, err := http.NewRequestWithContext(m.closeCtx, http.MethodGet, dlURL, nil)
 	if err != nil {
 		return err
 	}

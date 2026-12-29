@@ -16,6 +16,7 @@ import (
 	"fishtool/internal/service/mailer"
 	"fishtool/internal/service/notification"
 	"fishtool/internal/store"
+	"fishtool/internal/util"
 	"fishtool/pkg/i18n"
 	"fishtool/pkg/msg"
 )
@@ -88,6 +89,7 @@ type ArchiveRepository interface {
 	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error
 	CampaignEvidenceRelPaths(ctx context.Context, campaignID string) ([]string, error)
 	EmptyOrphanEvidenceBlobs(ctx context.Context) ([]string, error)
+	IsEvidenceBlobReferenced(ctx context.Context, relPath string) (bool, error)
 	Vacuum(ctx context.Context) error
 }
 
@@ -120,7 +122,7 @@ type CampaignRepository interface {
 	CreateCampaignSendJob(ctx context.Context, j store.CampaignSendJob) (store.CampaignSendJob, error)
 	ClaimCampaignSendJob(ctx context.Context, id string) (bool, error)
 	TouchCampaignSendJob(ctx context.Context, id string) error
-	CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) error
+	CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) (bool, error)
 	FailCampaignSendJob(ctx context.Context, id, message string) error
 	FailCampaignSendJobWithCounts(ctx context.Context, id, message string, sent, failed int) error
 	RecordCampaignSendJobCounts(ctx context.Context, id string, sent, failed int) error
@@ -179,6 +181,7 @@ type Service struct {
 	tokenRevoked                                          TokenRevocationHook
 	canaryClearHook                                       func(campaignID string, sessionHashes []string)
 	campaignSiteInvalidated                               func(campaignID string)
+	evidenceBlobLocks                                     *util.KeyedLock
 	dispatchMu, sweepMu                                   sync.Mutex
 	workers                                               map[string]*campaignWorker
 	workersFull                                           bool
@@ -223,6 +226,7 @@ func (s *Service) SetSiteAssetsDir(dir string)                     { s.siteAsset
 func (s *Service) SetArchiveDirs(archiveDir, evidenceDir string) {
 	s.archiveDir, s.evidenceDir = archiveDir, evidenceDir
 }
+func (s *Service) SetEvidenceBlobLocks(locks *util.KeyedLock) { s.evidenceBlobLocks = locks }
 func (s *Service) SetMetrics(m MetricsRecorder) { s.metrics = m }
 func (s *Service) SetGeoIP(g *geoip.Service) {
 	if g == nil {

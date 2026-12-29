@@ -55,4 +55,5 @@ var (
 	ErrProfileInUse               = errors.New("profile is still referenced by build recipes")
 	ErrHostMergeSame              = errors.New("cannot merge a host into itself")
 	ErrEvidencePinnedLimit        = errors.New("pinned evidence quota exceeded")
+	ErrHeaderExists               = errors.New("runtime header already exists")
 )

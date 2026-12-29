@@ -238,11 +238,14 @@ func (c *compiledSiteConfig) applyHeadersOnWrite(w http.ResponseWriter, isAssetR
 	for i := range c.headers {
 		h := &c.headers[i]
 		if (h.canonKey == "Content-Type" && len(hdr["Content-Type"]) > 0) ||
+			(h.canonKey == "Vary" && len(hdr["Vary"]) > 0) ||
+			(h.canonKey == "Referrer-Policy" && len(hdr["Referrer-Policy"]) > 0) ||
+			(h.canonKey == "X-Content-Type-Options" && len(hdr["X-Content-Type-Options"]) > 0) ||
 			(h.canonKey == "Content-Security-Policy" && isAssetRoute && len(hdr["Content-Security-Policy"]) > 0) ||
 			(h.canonKey == "Cache-Control" && len(hdr["Cache-Control"]) > 0 && strings.Contains(strings.ToLower(hdr["Cache-Control"][0]), "no-store")) {
 			continue
 		}
-		hdr[h.canonKey] = h.values
+		hdr[h.canonKey] = h.values[:len(h.values):len(h.values)]
 	}
 }
 
@@ -1008,12 +1011,15 @@ func (sc siteCtx) checkSpecialPageAccess(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		switch {
 		case errors.Is(err, flowengine.ErrSessionInactive):
-			if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" {
-				if completion == strings.Trim(page.Path, "/") {
-					return true
+			if doneSess, derr := sc.sr.flowEngine.CachedSessionByHash(bgCtx, flowengine.TokenHash(rawToken)); derr == nil &&
+				doneSess.Status == "completed" && doneSess.ScenarioID == scenario.ID {
+				if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" {
+					if completion == strings.Trim(page.Path, "/") {
+						return true
+					}
+					sc.redirectWithToken(w, r, mountPrefix, "/"+completion, rawToken, true)
+					return false
 				}
-				sc.redirectWithToken(w, r, mountPrefix, "/"+completion, rawToken, true)
-				return false
 			}
 			http.Error(w, "session ended", http.StatusForbidden)
 			return false
@@ -1104,7 +1110,7 @@ func (sc siteCtx) serveSpecialPage(w http.ResponseWriter, r *http.Request, page 
 			sc.pageConfigError(w, r, page, tok, tracked, start, "proxy", "目标地址为空")
 			return true
 		}
-		rp, err := sc.sr.proxyForURL(pcfg.TargetURL, sc.cfg.entryURLParam(), sc.cfg.isCookieSession())
+		rp, err := sc.sr.proxyForURL(pcfg.TargetURL, sc.cfg.entryTokenQueryKeys(), sc.cfg.isCookieSession())
 		if err != nil {
 			logutil.Warnf("sitehost: proxy page %s target %q rejected: %v", page.Path, pcfg.TargetURL, err)
 			sc.pageConfigError(w, r, page, tok, tracked, start, "proxy", "目标地址不被允许")
@@ -1138,15 +1144,20 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	if serr != nil {
 		switch {
 		case errors.Is(serr, flowengine.ErrSessionInactive):
-			if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" && completion != strings.Trim(page.Path, "/") {
-				sc.redirectWithToken(w, r, mountPrefix, "/"+completion, raw, true)
-				return "", true
-			}
-			// Completed session visiting CompletionPath / debrief page: render read-only with session vars & active telemetry.
-			if doneSess, derr := sr.flowEngine.CachedSessionByHash(bgCtx, flowengine.TokenHash(raw)); derr == nil &&
-				doneSess.Status == "completed" && doneSess.ScenarioID == scenario.ID {
+			doneSess, derr := sr.flowEngine.CachedSessionByHash(bgCtx, flowengine.TokenHash(raw))
+			if derr == nil && doneSess.Status == "completed" && doneSess.ScenarioID == scenario.ID {
+				if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" && completion != strings.Trim(page.Path, "/") {
+					sc.redirectWithToken(w, r, mountPrefix, "/"+completion, raw, true)
+					return "", true
+				}
+				// Completed session visiting CompletionPath / debrief page: render read-only with session vars & active telemetry.
 				session = &doneSess
 				completedRender = true
+			} else if page.RequireToken != 0 {
+				// Expired or otherwise non-completed inactive session must never fall through
+				// to anonymous rendering on a token-required page.
+				sc.serveFallbackAndLog(w, r, time.Now())
+				return "", true
 			}
 		case errors.Is(serr, store.ErrNotFound):
 			entryPage, eerr := sr.flowEngine.RuntimeFindEntryPage(bgCtx, scenario)
@@ -1314,9 +1325,18 @@ func (sc siteCtx) pageConfigError(w http.ResponseWriter, r *http.Request, page s
 		html.EscapeString(page.Title), html.EscapeString(kind), html.EscapeString(reason))
 }
 
-func (sr *Runner) proxyForURL(rawURL, entryParam string, cookieMode bool) (*httputil.ReverseProxy, error) {
+const adminSessionCookieName = "fishtool_session"
+
+func (sr *Runner) proxyForURL(rawURL string, tokenQueryKeys []string, cookieMode bool) (*httputil.ReverseProxy, error) {
 	trimmed := strings.TrimSpace(rawURL)
-	cacheSuffix := "\x00" + entryParam + "\x00" + pick(cookieMode, "1", "0")
+	stripKeys := make([]string, 0, len(tokenQueryKeys)+2)
+	for _, k := range append([]string{"t", "preview"}, tokenQueryKeys...) {
+		if k = strings.TrimSpace(k); k != "" && !slices.Contains(stripKeys, k) {
+			stripKeys = append(stripKeys, k)
+		}
+	}
+	slices.Sort(stripKeys)
+	cacheSuffix := "\x00" + strings.Join(stripKeys, ",") + "\x00" + pick(cookieMode, "1", "0")
 	key := trimmed
 	if u, err := url.Parse(key); err == nil {
 		key = u.String()
@@ -1350,17 +1370,22 @@ func (sr *Runner) proxyForURL(rawURL, entryParam string, cookieMode bool) (*http
 			pr.Out.URL.Path = targetPath
 			pr.Out.URL.RawPath = targetRawPath
 			pr.Out.Host = target.Host
-			if q := pr.Out.URL.Query(); q.Has("t") || q.Has("preview") || (entryParam != "" && q.Has(entryParam)) {
-				q.Del("t")
-				q.Del("preview")
-				if entryParam != "" {
-					q.Del(entryParam)
+			if q := pr.Out.URL.Query(); len(q) > 0 {
+				changed := false
+				for _, k := range stripKeys {
+					if q.Has(k) {
+						q.Del(k)
+						changed = true
+					}
 				}
-				pr.Out.URL.RawQuery = q.Encode()
+				if changed {
+					pr.Out.URL.RawQuery = q.Encode()
+				}
 			}
-			if cookieMode {
-				stripRequestCookie(pr.Out, pageSessionCookieName)
-			}
+			// Always strip local page session and admin console session cookies so
+			// internal session tokens never leak to proxied third-party upstreams.
+			stripRequestCookie(pr.Out, pageSessionCookieName)
+			stripRequestCookie(pr.Out, adminSessionCookieName)
 			// Never leak the phishing origin, path, or partial token to third-party upstreams.
 			pr.Out.Header.Del("Referer")
 			if pr.Out.Header.Get("Origin") != "" {
@@ -1396,7 +1421,7 @@ func (sr *Runner) proxyForURL(rawURL, entryParam string, cookieMode bool) (*http
 		if raw := resp.Header.Values("Set-Cookie"); len(raw) > 0 {
 			filtered := make([]string, 0, len(raw))
 			for _, line := range raw {
-				if cookieMode && isSetCookieNamed(line, pageSessionCookieName) {
+				if isSetCookieNamed(line, pageSessionCookieName) || isSetCookieNamed(line, adminSessionCookieName) {
 					continue
 				}
 				filtered = append(filtered, sanitizeSetCookie(line, victimTLS))

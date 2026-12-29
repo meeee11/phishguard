@@ -46,6 +46,7 @@ var (
 	ErrRosterVersionFull         = store.ErrRosterVersionFull
 	ErrTooManyTargets            = store.ErrTooManyTargets
 	ErrCampaignTerminal          = store.ErrCampaignTerminal
+	ErrHeaderExists              = store.ErrHeaderExists
 )
 
 const MaxRosterMembersPerVersion = store.MaxRosterMembersPerVersion

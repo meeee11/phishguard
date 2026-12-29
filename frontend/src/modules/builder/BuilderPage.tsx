@@ -8,37 +8,43 @@ import {
   Popover, PopoverContent, PopoverTrigger, useConfirm,
 } from '@/design-system';
 import {
-  buildArtifact, checkBuild, checkMingw, createProfile, createRecipe, deleteProfile,
-  deleteRecipe, getBuilderCatalog, getBuilderDefaults, getBuilderSchema, listKeyring,
-  listProfiles, listRecipes, updateProfile, updateRecipe,
+  buildArtifact, checkBuild, checkMingw, createProfile, createRecipe, createRuntimeHeader,
+  deleteProfile, deleteRecipe, deleteRuntimeHeader, getBuilderCatalog, getBuilderDefaults,
+  getBuilderSchema, getProfile, listKeyring, listProfiles, listRecipes, listRuntimeHeaders, updateProfile,
+  updateRecipe, updateRuntimeHeader,
   type BehaviorProfileConfig, type BuildCheckResponse, type BuildRecipe,
   type PackagingProfileConfig, type ProfileKind, type ProfileRecord, type ResourceKind,
-  type SaveRecipeRequest, type TransportProfileConfig, type TransportPreset,
+  type RuntimeHeader, type RuntimeHeadersResponse, type SaveRecipeRequest,
+  type TransportProfileConfig, type TransportPreset,
 } from '@/api/builder';
 import { triggerBlobDownload } from '@/api/client';
 import { listListeners } from '@/api/beacon';
 import { listAttachments } from '@/api/content';
 import { queryKeys } from '@/api/queryKeys';
 import { fetchAllPages } from '@/lib/fetchAllPages';
+import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { useT } from '@/i18n';
 import { AiDraftModal } from './AiDraftModal';
 import { BuilderBehaviorTab } from './BuilderBehaviorTab';
+import { BuilderHeadersTab } from './BuilderHeadersTab';
 import { BuilderHistoryTab } from './BuilderHistoryTab';
 import { BuilderKeyringModal } from './BuilderKeyringModal';
 import { BuilderLiveDeck } from './BuilderLiveDeck';
 import { BuilderPackagingTab } from './BuilderPackagingTab';
 import { BuilderPayloadsTab } from './BuilderPayloadsTab';
-import { BuilderPeToolsTab } from './BuilderPeToolsTab';
 import {
   BuilderRecipePanel, type BuildResultSummary, type RecipeRefsDraft, type TransportOption,
 } from './BuilderRecipePanel';
 import { BuilderTransportTab } from './BuilderTransportTab';
 import { RevisionDrawer } from './RevisionDrawer';
 import {
-  DEFAULT_BEHAVIOR_FALLBACK, DEFAULT_PACKAGING_FALLBACK, DEFAULT_TRANSPORT_FALLBACK,
-  missingRequiredFields, schemaValidationErrors, parseBuilderTab, prettyJson,
-  type BuilderEditorMode, type BuilderTab,
+  DEFAULT_BEHAVIOR_FALLBACK, DEFAULT_CUSTOM_HEADER_SKELETON, DEFAULT_PACKAGING_FALLBACK,
+  DEFAULT_TRANSPORT_FALLBACK, missingRequiredFields, schemaValidationErrors, parseBuilderTab,
+  prettyJson, type BuilderEditorMode, type BuilderTab,
 } from './builderShared';
+import {
+  canonicalStringify, hasSummaryOnlyFiles, normalizeBehaviorConfigClient, validateBehaviorWorkspaceClient,
+} from './workspaceShared';
 
 function safeParse<T>(text: string): T | null {
   try { return JSON.parse(text) as T; } catch { return null; }
@@ -50,6 +56,41 @@ function defaultRefs(): RecipeRefsDraft {
     packaging: { id: '', revision: 0, pin: 'pinned' },
     transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
   };
+}
+
+function refChanged(
+  saved: { id: string; revision?: number; pin: 'pinned' | 'latest' } | null | undefined,
+  cur: { id: string; revision?: number; pin: 'pinned' | 'latest' },
+): boolean {
+  const sId = saved?.id ?? '';
+  const sPin = saved?.pin ?? 'pinned';
+  const sRev = saved?.revision ?? 0;
+  const cRev = cur.revision ?? 0;
+  if (sId !== cur.id || sPin !== cur.pin) return true;
+  return sPin === 'pinned' && sRev !== cRev;
+}
+
+function normalizedTransportSignature(cfg: TransportProfileConfig): string {
+  const merged = { ...DEFAULT_TRANSPORT_FALLBACK, ...cfg };
+  const headers = Object.entries(merged.headers ?? {})
+    .filter(([, v]) => typeof v === 'string')
+    .sort(([a], [b]) => a.localeCompare(b));
+  const resp = merged.response ?? DEFAULT_TRANSPORT_FALLBACK.response!;
+  return JSON.stringify({
+    schema_version: merged.schema_version ?? 4,
+    transport: merged.transport || 'https_post',
+    method: merged.method || 'POST',
+    path: merged.path || '/api/v1/telemetry',
+    user_agent: merged.user_agent ?? '',
+    codec: merged.codec || 'raw',
+    headers,
+    response: {
+      max_retries: resp.max_retries ?? 3,
+      base_backoff_ms: resp.base_backoff_ms ?? 1000,
+      max_backoff_ms: resp.max_backoff_ms ?? 30000,
+      jitter: Boolean(resp.jitter),
+    },
+  });
 }
 
 function builtinTransportId(codec: string): string {
@@ -65,60 +106,62 @@ export function BuilderPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [tab, setTab] = useState<BuilderTab>(() => parseBuilderTab(searchParams.get('tab')));
-  const [q] = useState(() => searchParams.get('q') ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const errText = (e: unknown): string => (e instanceof Error ? e.message : t('builder.opFailed'));
 
-  const catalogQuery = useQuery({ queryKey: ['builder', 'catalog'], queryFn: getBuilderCatalog, staleTime: 60_000 });
-  const defaultsQuery = useQuery({ queryKey: ['builder', 'defaults'], queryFn: getBuilderDefaults, staleTime: 60_000 });
+  const onEditorTab = tab === 'build' || tab === 'behavior' || tab === 'packaging' || tab === 'transport';
+  const catalogQuery = useQuery({ queryKey: queryKeys.builder.catalog, queryFn: getBuilderCatalog, staleTime: 60_000, enabled: onEditorTab });
+  const defaultsQuery = useQuery({ queryKey: queryKeys.builder.defaults, queryFn: getBuilderDefaults, staleTime: 60_000, enabled: onEditorTab });
   const toolchainQuery = useQuery({ queryKey: queryKeys.builder.mingw, queryFn: checkMingw, staleTime: 30_000, retry: 0 });
-  const schemaBehavior = useQuery({ queryKey: ['builder', 'schema', 'behavior'], queryFn: () => getBuilderSchema('behavior'), staleTime: 60_000 });
-  const schemaPackaging = useQuery({ queryKey: ['builder', 'schema', 'packaging'], queryFn: () => getBuilderSchema('packaging'), staleTime: 60_000 });
-  const schemaTransport = useQuery({ queryKey: ['builder', 'schema', 'transport'], queryFn: () => getBuilderSchema('transport'), staleTime: 60_000 });
-  const schemaRecipe = useQuery({ queryKey: ['builder', 'schema', 'recipe'], queryFn: () => getBuilderSchema('recipe'), staleTime: 60_000 });
+  const schemaBehavior = useQuery({ queryKey: queryKeys.builder.schema('behavior'), queryFn: () => getBuilderSchema('behavior'), staleTime: 60_000, enabled: tab === 'behavior' });
+  const schemaPackaging = useQuery({ queryKey: queryKeys.builder.schema('packaging'), queryFn: () => getBuilderSchema('packaging'), staleTime: 60_000, enabled: tab === 'packaging' });
+  const schemaTransport = useQuery({ queryKey: queryKeys.builder.schema('transport'), queryFn: () => getBuilderSchema('transport'), staleTime: 60_000, enabled: tab === 'transport' });
+  const schemaRecipe = useQuery({ queryKey: queryKeys.builder.schema('recipe'), queryFn: () => getBuilderSchema('recipe'), staleTime: 60_000, enabled: tab === 'build' });
 
   const behaviorsQuery = useQuery({
-    queryKey: ['builder', 'profiles', 'behavior', q],
+    queryKey: queryKeys.builder.profiles('behavior'),
     queryFn: async () => {
-      const data = await fetchAllPages((p, ps) => listProfiles<BehaviorProfileConfig>('behavior', p, ps, q), { pageSize: 100 });
+      const data = await fetchAllPages((p, ps) => listProfiles<BehaviorProfileConfig>('behavior', p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
   });
   const packagingsQuery = useQuery({
-    queryKey: ['builder', 'profiles', 'packaging', q],
+    queryKey: queryKeys.builder.profiles('packaging'),
     queryFn: async () => {
-      const data = await fetchAllPages((p, ps) => listProfiles<PackagingProfileConfig>('packaging', p, ps, q), { pageSize: 100 });
+      const data = await fetchAllPages((p, ps) => listProfiles<PackagingProfileConfig>('packaging', p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
   });
   const transportsQuery = useQuery({
-    queryKey: ['builder', 'profiles', 'transport', q],
+    queryKey: queryKeys.builder.profiles('transport'),
     queryFn: async () => {
-      const data = await fetchAllPages((p, ps) => listProfiles<TransportProfileConfig>('transport', p, ps, q), { pageSize: 100 });
+      const data = await fetchAllPages((p, ps) => listProfiles<TransportProfileConfig>('transport', p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
   });
   const recipesQuery = useQuery({
-    queryKey: ['builder', 'recipes'],
+    queryKey: queryKeys.builder.recipes,
     queryFn: async () => {
       const data = await fetchAllPages((p, ps) => listRecipes(p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
   });
   const listenersQuery = useQuery({
-    queryKey: ['builder', 'listeners'],
+    queryKey: queryKeys.builder.listeners,
     queryFn: async () => {
       const data = await fetchAllPages((p, ps) => listListeners(p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
     staleTime: 30_000,
   });
-  const keyringQuery = useQuery({ queryKey: ['builder', 'keyring'], queryFn: listKeyring, staleTime: 15_000 });
+  const keyringQuery = useQuery({ queryKey: queryKeys.builder.keyring, queryFn: listKeyring, staleTime: 15_000 });
+  const headersQuery = useQuery({ queryKey: queryKeys.builder.headers, queryFn: listRuntimeHeaders, staleTime: 30_000 });
   const attachmentsQuery = useQuery({
     queryKey: queryKeys.attachments.picker,
-    queryFn: () => listAttachments(1, 200, ''),
+    queryFn: () => fetchAllPages((p, ps) => listAttachments(p, ps, ''), { pageSize: 100 }),
     staleTime: 60_000,
+    enabled: tab === 'packaging',
   });
 
   const catalog = catalogQuery.data;
@@ -128,7 +171,9 @@ export function BuilderPage() {
   const customTransports = useMemo(() => transports.filter(tp => !tp.builtin), [transports]);
   const recipes = useMemo(() => recipesQuery.data?.data ?? [], [recipesQuery.data]);
   const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
-  const attachments = useMemo(() => attachmentsQuery.data?.data ?? [], [attachmentsQuery.data]);
+  const attachments = useMemo(() => attachmentsQuery.data ?? [], [attachmentsQuery.data]);
+  const builtinHeaders = useMemo<RuntimeHeader[]>(() => headersQuery.data?.builtin ?? [], [headersQuery.data]);
+  const customHeaders = useMemo<RuntimeHeader[]>(() => headersQuery.data?.custom ?? [], [headersQuery.data]);
   const builtinTransports: TransportPreset[] = useMemo(
     () => catalog?.builtin_transports ?? defaultsQuery.data?.builtin_transports ?? [],
     [catalog, defaultsQuery.data],
@@ -141,7 +186,7 @@ export function BuilderPage() {
       const id = builtinTransportId(bt.codec);
       if (seen.has(id)) continue;
       seen.add(id);
-      options.push({ id, name: `内置默认 HTTPS · ${bt.codec}`, revision: 1, builtin: true, codec: bt.codec });
+      options.push({ id, name: t('builder.v4.builtinHttpsLabel', { codec: bt.codec }), revision: 1, builtin: true, codec: bt.codec });
     }
     for (const tp of transports) {
       if (seen.has(tp.id)) continue;
@@ -155,7 +200,7 @@ export function BuilderPage() {
       });
     }
     return options;
-  }, [builtinTransports, transports]);
+  }, [builtinTransports, transports, t]);
 
   const switchTab = (next: BuilderTab) => {
     setTab(next);
@@ -175,6 +220,17 @@ export function BuilderPage() {
   const [behaviorName, setBehaviorName] = useState('');
   const [behaviorDesc, setBehaviorDesc] = useState('');
   const [behaviorDraft, setBehaviorDraft] = useState<BehaviorProfileConfig>(DEFAULT_BEHAVIOR_FALLBACK);
+  const [behaviorLoadedConfig, setBehaviorLoadedConfig] = useState<BehaviorProfileConfig>(DEFAULT_BEHAVIOR_FALLBACK);
+  const behaviorDraftVersionRef = useRef(0);
+  const behaviorFetchSeqRef = useRef(0);
+
+  // ---- Tab: Headers ----
+  const [headerSelectedName, setHeaderSelectedName] = useState('agent_runtime.h');
+  const [headerIsBuiltin, setHeaderIsBuiltin] = useState(true);
+  const [headerIsNew, setHeaderIsNew] = useState(false);
+  const [headerName, setHeaderName] = useState('');
+  const [headerDesc, setHeaderDesc] = useState('');
+  const [headerContent, setHeaderContent] = useState('');
 
   // ---- Tab: Packaging ----
   const [packagingMode, setPackagingMode] = useState<BuilderEditorMode>('visual');
@@ -219,12 +275,72 @@ export function BuilderPage() {
   const [aiState, setAiState] = useState<{ open: boolean; kind: ResourceKind }>({ open: false, kind: 'behavior' });
   const [keyringOpen, setKeyringOpen] = useState(false);
 
-  const openBehavior = (rec?: ProfileRecord<BehaviorProfileConfig>) => {
+  const applyBehaviorRecord = (rec?: ProfileRecord<BehaviorProfileConfig>) => {
+    const draft = rec ? normalizeBehaviorConfigClient(rec.config) : DEFAULT_BEHAVIOR_FALLBACK;
     setBehaviorEditId(rec?.id ?? '');
     setBehaviorRevision(rec?.revision);
     setBehaviorName(rec?.name ?? '');
     setBehaviorDesc(rec?.description ?? '');
-    setBehaviorDraft(rec?.config ?? DEFAULT_BEHAVIOR_FALLBACK);
+    setBehaviorDraft(draft);
+    setBehaviorLoadedConfig(draft);
+  };
+
+  const openBehavior = (rec?: ProfileRecord<BehaviorProfileConfig>) => {
+    behaviorFetchSeqRef.current += 1;
+    const seq = behaviorFetchSeqRef.current;
+    applyBehaviorRecord(rec);
+    if (rec && hasSummaryOnlyFiles(rec.config)) {
+      const versionAtStart = behaviorDraftVersionRef.current;
+      void getProfile<BehaviorProfileConfig>('behavior', rec.id)
+        .then(full => {
+          if (behaviorFetchSeqRef.current !== seq || behaviorDraftVersionRef.current !== versionAtStart) return;
+          applyBehaviorRecord(full);
+        })
+        .catch(e => setError(errText(e)));
+    }
+  };
+
+  const selectHeaderInTab = (targetName: string, builtin: boolean) => {
+    setError('');
+    if (builtin) {
+      const hit = builtinHeaders.find(h => h.name === targetName) ?? builtinHeaders[0];
+      setHeaderSelectedName(hit?.name ?? targetName);
+      setHeaderIsBuiltin(true);
+      setHeaderIsNew(false);
+      setHeaderName(hit?.name ?? targetName);
+      setHeaderDesc(hit?.description ?? '');
+      setHeaderContent(hit?.content ?? '');
+      return;
+    }
+    const hit = customHeaders.find(h => h.name === targetName);
+    if (hit) {
+      setHeaderSelectedName(hit.name);
+      setHeaderIsBuiltin(false);
+      setHeaderIsNew(false);
+      setHeaderName(hit.name);
+      setHeaderDesc(hit.description);
+      setHeaderContent(hit.content);
+    }
+  };
+
+  const newCustomHeader = () => {
+    setError('');
+    setHeaderSelectedName('');
+    setHeaderIsBuiltin(false);
+    setHeaderIsNew(true);
+    setHeaderName('');
+    setHeaderDesc('');
+    setHeaderContent(DEFAULT_CUSTOM_HEADER_SKELETON);
+  };
+
+  const jumpToHeader = (targetName?: string, builtin?: boolean) => {
+    if (targetName) {
+      const isB = builtin ?? builtinHeaders.some(h => h.name === targetName);
+      selectHeaderInTab(targetName, isB);
+    } else if (headerIsBuiltin && !headerContent && builtinHeaders.length > 0) {
+      selectHeaderInTab(builtinHeaders[0]!.name, true);
+    }
+    switchTab('headers');
   };
 
   const openPackaging = (rec?: ProfileRecord<PackagingProfileConfig>) => {
@@ -279,17 +395,37 @@ export function BuilderPage() {
     setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...base, builtin: false });
   };
 
+  const deepLinkIdRef = useRef<{ tab: BuilderTab; id: string } | null>(null);
   useEffect(() => {
     const paramTab = parseBuilderTab(searchParams.get('tab'));
     setTab(prev => (prev === paramTab ? prev : paramTab));
+    const paramId = (searchParams.get('id') ?? '').trim();
+    if (paramId) {
+      deepLinkIdRef.current = { tab: paramTab, id: paramId };
+    }
   }, [searchParams]);
 
   // Seed initial editors cleanly once list queries settle.
+  const headersSeededRef = useRef(false);
+  useEffect(() => {
+    if (headersSeededRef.current || !headersQuery.isSuccess || builtinHeaders.length === 0) return;
+    headersSeededRef.current = true;
+    const hit = builtinHeaders.find(h => h.name === headerSelectedName) ?? builtinHeaders[0]!;
+    setHeaderSelectedName(hit.name);
+    setHeaderIsBuiltin(true);
+    setHeaderIsNew(false);
+    setHeaderName(hit.name);
+    setHeaderDesc(hit.description);
+    setHeaderContent(hit.content);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [headersQuery.isSuccess, builtinHeaders]);
+
   const behaviorSeededRef = useRef(false);
   useEffect(() => {
     if (behaviorSeededRef.current || !behaviorsQuery.isSuccess) return;
     behaviorSeededRef.current = true;
     openBehavior(behaviors[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [behaviors, behaviorsQuery.isSuccess]);
 
   const packagingSeededRef = useRef(false);
@@ -332,6 +468,50 @@ export function BuilderPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recipes]);
+
+  // Apply deep-link ?tab=...&id=... once the corresponding list is loaded.
+  useEffect(() => {
+    const dl = deepLinkIdRef.current;
+    if (!dl) return;
+    if (dl.tab === 'behavior' && behaviorsQuery.isSuccess) {
+      const hit = behaviors.find(b => b.id === dl.id);
+      if (hit) {
+        behaviorSeededRef.current = true;
+        openBehavior(hit);
+      }
+      deepLinkIdRef.current = null;
+    } else if (dl.tab === 'packaging' && packagingsQuery.isSuccess) {
+      const hit = packagings.find(p => p.id === dl.id);
+      if (hit) {
+        packagingSeededRef.current = true;
+        openPackaging(hit);
+      }
+      deepLinkIdRef.current = null;
+    } else if (dl.tab === 'transport' && transportsQuery.isSuccess) {
+      if (allTransports.some(tp => tp.id === dl.id)) {
+        selectTransportInTab(dl.id);
+      }
+      deepLinkIdRef.current = null;
+    } else if (dl.tab === 'headers' && headersQuery.isSuccess) {
+      const bHit = builtinHeaders.find(h => h.name === dl.id);
+      const cHit = customHeaders.find(h => h.name === dl.id);
+      if (bHit) {
+        headersSeededRef.current = true;
+        selectHeaderInTab(bHit.name, true);
+      } else if (cHit) {
+        headersSeededRef.current = true;
+        selectHeaderInTab(cHit.name, false);
+      }
+      deepLinkIdRef.current = null;
+    } else if (dl.tab === 'build' && recipesQuery.isSuccess) {
+      const hit = recipes.find(r => r.id === dl.id);
+      if (hit) {
+        loadRecipe(hit, true);
+      }
+      deepLinkIdRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, behaviorsQuery.isSuccess, behaviors, headersQuery.isSuccess, builtinHeaders, customHeaders, packagingsQuery.isSuccess, packagings, transportsQuery.isSuccess, allTransports, recipesQuery.isSuccess, recipes, searchParams]);
 
   const newRecipe = () => {
     deepLinkListenerRef.current = '';
@@ -376,14 +556,9 @@ export function BuilderPage() {
       if (!behaviorName.trim()) throw new Error(t('builder.v4.nameRequired'));
       const src = behaviorDraft.custom_source ?? '';
       if (!src.trim()) throw new Error(t('builder.v4.cppEmptyError'));
-      const cfg: BehaviorProfileConfig = {
-        schema_version: 4,
-        source_mode: 'custom',
-        custom_source: src,
-        modules: [],
-        actions: [],
-        runtime: {},
-      };
+      const cfg = normalizeBehaviorConfigClient(behaviorDraft);
+      const wsErr = validateBehaviorWorkspaceClient(cfg);
+      if (wsErr) throw new Error(wsErr);
       const missing = missingRequiredFields(schemaBehavior.data, cfg);
       if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
       const schemaErrors = schemaValidationErrors(schemaBehavior.data, cfg);
@@ -395,9 +570,12 @@ export function BuilderPage() {
       const saved = behaviorEditId
         ? await updateProfile<BehaviorProfileConfig>('behavior', behaviorEditId, body)
         : await createProfile<BehaviorProfileConfig>('behavior', body);
+      behaviorFetchSeqRef.current += 1;
+      const savedCfg = normalizeBehaviorConfigClient(saved.config);
       setBehaviorEditId(saved.id);
       setBehaviorRevision(saved.revision);
-      setBehaviorDraft(saved.config);
+      setBehaviorDraft(savedCfg);
+      setBehaviorLoadedConfig(savedCfg);
       // Fill empty recipe reference automatically; never silently overwrite an existing pinned ref.
       setRecipeRefs(prev => (!prev.behavior.id
         ? { ...prev, behavior: { id: saved.id, revision: saved.revision, pin: 'pinned' } }
@@ -466,9 +644,74 @@ export function BuilderPage() {
       setTransportSelectedId(saved.id);
       setTransportIsBuiltin(false);
       setTransportRevision(saved.revision);
-      setTransportDraft(saved.config);
+      setTransportName(saved.name);
+      setTransportDesc(saved.description);
+      setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...saved.config });
       toast.success(t('builder.v4.transportSaved'));
       refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveHeader = async () => {
+    setBusy('save-header');
+    setError('');
+    try {
+      const targetName = headerIsNew ? headerName.trim() : headerSelectedName;
+      if (!targetName) throw new Error(t('builder.headers.nameRequired'));
+      const saved = headerIsNew
+        ? await createRuntimeHeader({ name: targetName, description: headerDesc.trim(), content: headerContent })
+        : await updateRuntimeHeader(targetName, { description: headerDesc.trim(), content: headerContent });
+      qc.setQueryData<RuntimeHeadersResponse>(queryKeys.builder.headers, prev => {
+        if (!prev) return prev;
+        const nextCustom = prev.custom.some(h => h.name.toLowerCase() === saved.name.toLowerCase())
+          ? prev.custom.map(h => (h.name.toLowerCase() === saved.name.toLowerCase() ? saved : h))
+          : [...prev.custom, saved].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+        return { ...prev, custom: nextCustom };
+      });
+      setHeaderSelectedName(saved.name);
+      setHeaderIsBuiltin(false);
+      setHeaderIsNew(false);
+      setHeaderName(saved.name);
+      setHeaderDesc(saved.description);
+      setHeaderContent(saved.content);
+      toast.success(t('builder.headers.saved', { name: saved.name }));
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.headers });
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const removeHeader = async () => {
+    if (headerIsBuiltin || headerIsNew || !headerSelectedName) return;
+    const target = headerSelectedName;
+    const ok = await confirm({
+      title: t('builder.headers.deleteTitle'),
+      description: t('builder.headers.deleteConfirm', { name: target }),
+      confirmLabel: t('common.delete'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(`del-header:${target}`);
+    setError('');
+    try {
+      await deleteRuntimeHeader(target);
+      qc.setQueryData<RuntimeHeadersResponse>(queryKeys.builder.headers, prev => (
+        prev ? { ...prev, custom: prev.custom.filter(h => h.name !== target) } : prev
+      ));
+      const fallback = builtinHeaders[0];
+      if (fallback) {
+        selectHeaderInTab(fallback.name, true);
+      } else {
+        newCustomHeader();
+      }
+      toast.success(t('builder.headers.deleted', { name: target }));
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.headers });
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -504,7 +747,7 @@ export function BuilderPage() {
     setError('');
     try {
       if (!recipeName.trim()) throw new Error(t('builder.v4.nameRequired'));
-      const body: SaveRecipeRequest = {
+      const schemaInput: SaveRecipeRequest = {
         name: recipeName.trim(), description: recipeDesc.trim(), arch: recipeArch,
         refs: {
           behavior: { id: recipeRefs.behavior.id, revision: recipeRefs.behavior.pin === 'latest' ? 0 : recipeRefs.behavior.revision, pin: recipeRefs.behavior.pin },
@@ -513,12 +756,15 @@ export function BuilderPage() {
         },
         endpoint: { listener_id: listenerId, callback_host: callbackHost.trim(), callback_port: callbackPort > 0 ? callbackPort : 0 },
         output_name: recipeOutput.trim() || 'report.exe',
+      };
+      const missing = missingRequiredFields(schemaRecipe.data, schemaInput);
+      if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
+      const schemaErrors = schemaValidationErrors(schemaRecipe.data, schemaInput);
+      if (schemaErrors.length) throw new Error(schemaErrors[0]);
+      const body: SaveRecipeRequest = {
+        ...schemaInput,
         ...(recipeId && recipeRevision !== undefined ? { expected_revision: recipeRevision } : {}),
       };
-      const missing = missingRequiredFields(schemaRecipe.data, body);
-      if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
-      const schemaErrors = schemaValidationErrors(schemaRecipe.data, body);
-      if (schemaErrors.length) throw new Error(schemaErrors[0]);
       const saved = recipeId
         ? await updateRecipe(recipeId, body)
         : await createRecipe(body);
@@ -526,6 +772,16 @@ export function BuilderPage() {
       setRecipeRevision(saved.revision);
       setRecipeName(saved.name);
       setRecipeDesc(saved.description);
+      setRecipeArch(saved.arch === 'x86' ? 'x86' : 'x64');
+      setRecipeOutput(saved.output_name || 'report.exe');
+      setRecipeRefs({
+        behavior: saved.refs.behavior,
+        packaging: saved.refs.packaging,
+        transport: saved.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+      });
+      setListenerId(saved.endpoint.listener_id ?? '');
+      setCallbackHost(saved.endpoint.callback_host ?? '');
+      setCallbackPort(saved.endpoint.callback_port ?? 0);
       toast.success(t('builder.v4.recipeSaved'));
       refresh();
       return saved;
@@ -594,9 +850,11 @@ export function BuilderPage() {
         hitTier: res.hitTier, durationMs: res.durationMs, password: res.password,
       });
       toast.success(t('builder.build.success', { filename: res.filename, payloadId: res.payloadId }));
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.payloadsAll });
     } catch (e) {
       setError(errText(e));
     } finally {
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.buildsAll });
       setBusy('');
     }
   };
@@ -626,7 +884,13 @@ export function BuilderPage() {
   const adoptAiDraft = (kind: ResourceKind, draft: unknown) => {
     if (kind === 'behavior') {
       const cfg = draft as BehaviorProfileConfig;
-      setBehaviorDraft(cfg);
+      behaviorDraftVersionRef.current += 1;
+      setBehaviorDraft(prev => ({
+        ...prev,
+        schema_version: 4,
+        custom_source: cfg.custom_source ?? '',
+        ...(cfg.files ? { files: cfg.files } : {}),
+      }));
     } else if (kind === 'packaging') {
       const cfg = draft as PackagingProfileConfig;
       setPackagingDraft(cfg);
@@ -684,8 +948,8 @@ export function BuilderPage() {
     const saved = behaviors.find(b => b.id === behaviorEditId);
     if (!saved) return Boolean(behaviorName.trim());
     return saved.name !== behaviorName || saved.description !== behaviorDesc
-      || JSON.stringify(saved.config) !== JSON.stringify(behaviorDraft);
-  }, [behaviors, behaviorEditId, behaviorName, behaviorDesc, behaviorDraft]);
+      || canonicalStringify(behaviorLoadedConfig) !== canonicalStringify(behaviorDraft);
+  }, [behaviors, behaviorEditId, behaviorName, behaviorDesc, behaviorLoadedConfig, behaviorDraft]);
 
   const packagingDirty = useMemo(() => {
     const saved = packagings.find(p => p.id === packagingEditId);
@@ -700,12 +964,16 @@ export function BuilderPage() {
     const saved = customTransports.find(tp => tp.id === transportSelectedId);
     if (!saved) return Boolean(transportName.trim());
     return saved.name !== transportName || saved.description !== transportDesc
-      || JSON.stringify({ ...DEFAULT_TRANSPORT_FALLBACK, ...saved.config }) !== JSON.stringify(transportDraft);
+      || normalizedTransportSignature(saved.config) !== normalizedTransportSignature(transportDraft);
   }, [transportIsBuiltin, customTransports, transportSelectedId, transportName, transportDesc, transportDraft]);
 
   const recipeDirty = useMemo(() => {
     const saved = recipes.find(r => r.id === recipeId);
     if (!saved) return Boolean(recipeName.trim());
+    const savedTransport = saved.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' as const };
+    const curTransport = recipeRefs.transport.id
+      ? recipeRefs.transport
+      : { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' as const };
     return saved.name !== recipeName
       || saved.description !== recipeDesc
       || saved.arch !== recipeArch
@@ -713,10 +981,22 @@ export function BuilderPage() {
       || (saved.endpoint.listener_id ?? '') !== listenerId
       || (saved.endpoint.callback_host ?? '') !== callbackHost
       || (saved.endpoint.callback_port ?? 0) !== callbackPort
-      || JSON.stringify(saved.refs.behavior) !== JSON.stringify(recipeRefs.behavior)
-      || JSON.stringify(saved.refs.packaging) !== JSON.stringify(recipeRefs.packaging)
-      || (saved.refs.transport?.id ?? 'builtin-https-raw@v1') !== (recipeRefs.transport.id || 'builtin-https-raw@v1');
+      || refChanged(saved.refs.behavior, recipeRefs.behavior)
+      || refChanged(saved.refs.packaging, recipeRefs.packaging)
+      || refChanged(savedTransport, curTransport);
   }, [recipes, recipeId, recipeName, recipeDesc, recipeArch, recipeOutput, listenerId, callbackHost, callbackPort, recipeRefs]);
+
+  const headerDirty = useMemo(() => {
+    if (headerIsBuiltin) return false;
+    if (headerIsNew) {
+      return Boolean(headerName.trim() || headerDesc.trim() || headerContent !== DEFAULT_CUSTOM_HEADER_SKELETON);
+    }
+    const saved = customHeaders.find(h => h.name === headerSelectedName);
+    if (!saved) return false;
+    return saved.description !== headerDesc || saved.content !== headerContent;
+  }, [headerIsBuiltin, headerIsNew, headerName, headerDesc, headerContent, customHeaders, headerSelectedName]);
+
+  useUnsavedChangesGuard({ dirty: behaviorDirty || headerDirty || packagingDirty || transportDirty || recipeDirty });
 
   // Live Deck preview reflects the PackagingProfile bound to the current Recipe.
   const recipeBehaviorRec = behaviors.find(b => b.id === recipeRefs.behavior.id);
@@ -804,11 +1084,11 @@ export function BuilderPage() {
         items={[
           { value: 'build', label: t('builder.tab.build'), count: recipes.length },
           { value: 'behavior', label: t('builder.tab.behavior'), count: behaviors.length },
+          { value: 'headers', label: t('builder.tab.headers'), count: builtinHeaders.length + customHeaders.length },
           { value: 'packaging', label: t('builder.tab.packaging'), count: packagings.length },
           { value: 'transport', label: t('builder.tab.transport'), count: allTransports.length },
           { value: 'history', label: t('builder.tab.history') },
           { value: 'payloads', label: t('builder.tab.payloads') },
-          { value: 'petools', label: t('builder.tab.petools') },
         ]}
       />
 
@@ -853,6 +1133,7 @@ export function BuilderPage() {
             readiness={readinessItems}
             packagingDraft={activeRecipePackaging}
             recipeId={recipeId}
+            recipeDirty={recipeDirty}
             targetLabel={targetLabel}
             expiresInSec={expiresInSec}
             checkResult={checkResult}
@@ -878,14 +1159,42 @@ export function BuilderPage() {
           draft={behaviorDraft}
           dirty={behaviorDirty}
           busy={busy}
+          builtinHeaders={builtinHeaders}
+          customHeaders={customHeaders}
+          onOpenHeaders={jumpToHeader}
           onSelectProfile={rec => openBehavior(rec)}
           onOpenHistory={() => setRevDrawer({ open: true, kind: 'behavior', id: behaviorEditId, name: behaviorName })}
           onOpenAi={() => setAiState({ open: true, kind: 'behavior' })}
           onDelete={() => void removeProfile('behavior', behaviorEditId, behaviorName)}
           onNameChange={setBehaviorName}
           onDescChange={setBehaviorDesc}
-          onDraftChange={setBehaviorDraft}
+          onDraftChange={cfg => {
+            behaviorDraftVersionRef.current += 1;
+            setBehaviorDraft(cfg);
+          }}
           onSave={() => void saveBehavior()}
+        />
+      )}
+
+      {tab === 'headers' && (
+        <BuilderHeadersTab
+          builtinHeaders={builtinHeaders}
+          customHeaders={customHeaders}
+          selectedName={headerSelectedName}
+          isBuiltinView={headerIsBuiltin}
+          isNew={headerIsNew}
+          name={headerName}
+          desc={headerDesc}
+          content={headerContent}
+          dirty={headerDirty}
+          busy={busy}
+          onSelectHeader={selectHeaderInTab}
+          onNewHeader={newCustomHeader}
+          onNameChange={setHeaderName}
+          onDescChange={setHeaderDesc}
+          onContentChange={setHeaderContent}
+          onSave={() => void saveHeader()}
+          onDelete={() => void removeHeader()}
         />
       )}
 
@@ -916,9 +1225,37 @@ export function BuilderPage() {
               setPackagingText(prettyJson(packagingDraft));
               setPackagingMode('json');
             } else {
-              const parsed = safeParse<PackagingProfileConfig>(packagingText);
-              if (!parsed) { setError(t('builder.v4.jsonInvalid')); return; }
-              setPackagingDraft(parsed);
+              const parsed = safeParse<unknown>(packagingText);
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                setError(t('builder.v4.packagingVisualInvalid'));
+                return;
+              }
+              const obj = parsed as Record<string, unknown>;
+              if (obj.metadata !== undefined && (!obj.metadata || typeof obj.metadata !== 'object' || Array.isArray(obj.metadata))) {
+                setError(t('builder.v4.packagingVisualInvalid'));
+                return;
+              }
+              const delivery = obj.delivery;
+              if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
+                setError(t('builder.v4.packagingVisualInvalid'));
+                return;
+              }
+              const nodes = (delivery as Record<string, unknown>).nodes;
+              if (
+                !Array.isArray(nodes)
+                || nodes.length === 0
+                || nodes.some(n => !n || typeof n !== 'object' || Array.isArray(n) || typeof (n as Record<string, unknown>).id !== 'string' || typeof (n as Record<string, unknown>).type !== 'string')
+              ) {
+                setError(t('builder.v4.packagingVisualInvalid'));
+                return;
+              }
+              const schemaErrs = schemaValidationErrors(schemaPackaging.data, parsed);
+              if (schemaErrs.length > 0) {
+                setError(schemaErrs[0] ?? t('builder.v4.packagingVisualInvalid'));
+                return;
+              }
+              setError('');
+              setPackagingDraft(parsed as PackagingProfileConfig);
               setPackagingMode('visual');
             }
           }}
@@ -956,7 +1293,6 @@ export function BuilderPage() {
 
       {tab === 'history' && <BuilderHistoryTab recipes={recipes} />}
       {tab === 'payloads' && <BuilderPayloadsTab onError={setError} />}
-      {tab === 'petools' && <BuilderPeToolsTab onError={setError} />}
 
       <RevisionDrawer
         open={revDrawer.open}
@@ -964,7 +1300,25 @@ export function BuilderPage() {
         kind={revDrawer.kind}
         resourceId={revDrawer.id}
         resourceName={revDrawer.name}
-        onRestored={refresh}
+        onRestored={restored => {
+          if (revDrawer.kind === 'behavior') {
+            openBehavior(restored as ProfileRecord<BehaviorProfileConfig>);
+          } else if (revDrawer.kind === 'packaging') {
+            openPackaging(restored as ProfileRecord<PackagingProfileConfig>);
+          } else if (revDrawer.kind === 'transport') {
+            const rec = restored as ProfileRecord<TransportProfileConfig>;
+            setTransportInlineInvalid(false);
+            setTransportSelectedId(rec.id);
+            setTransportIsBuiltin(false);
+            setTransportRevision(rec.revision);
+            setTransportName(rec.name);
+            setTransportDesc(rec.description);
+            setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...rec.config });
+          } else if (revDrawer.kind === 'recipe') {
+            loadRecipe(restored as BuildRecipe, false);
+          }
+          refresh();
+        }}
       />
       <AiDraftModal
         open={aiState.open}

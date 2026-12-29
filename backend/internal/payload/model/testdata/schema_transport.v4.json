@@ -28,7 +28,7 @@
       "type": "string"
     },
     "path": {
-      "pattern": "^/",
+      "pattern": "^/[^?#\\s]*$",
       "type": "string"
     },
     "response": {

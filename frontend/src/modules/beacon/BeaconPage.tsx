@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -26,6 +26,7 @@ import { cn } from '@/lib/cn';
 import { downloadCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes, formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
+import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { EvidenceGalleryPanel } from './EvidenceGalleryPanel';
 import { HostObservationsPanel } from './HostObservationsPanel';
@@ -39,6 +40,11 @@ const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
 
 function parseActivity(raw: string | null): HostActivity | '' {
   return raw && VALID_ACTIVITY.has(raw) ? (raw as HostActivity) : '';
+}
+
+function parsePageParam(raw: string | null): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.trunc(n) : 1;
 }
 
 function isHostActive(lastSeenAt: number | null, nowMs: number): boolean {
@@ -69,7 +75,7 @@ export function BeaconPage() {
   const [listenerSearch, setListenerSearch] = useState('');
   const [listenerStatusFilter, setListenerStatusFilter] = useState<ListenerStatusFilter>('all');
   const [listenersCollapsed, setListenersCollapsed] = useState(false);
-  const [page, setPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
+  const [page, setPage] = useState(() => parsePageParam(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(20);
   const [selectedHostId, setSelectedHostId] = useState(() => searchParams.get('host') ?? '');
   const [detailTab, setDetailTab] = useState<DetailTab>('observations');
@@ -91,26 +97,35 @@ export function BeaconPage() {
     const paramAct = parseActivity(searchParams.get('activity'));
     const paramListener = searchParams.get('listener') ?? '';
     const paramHost = searchParams.get('host') ?? '';
+    const paramPage = parsePageParam(searchParams.get('page'));
     setQ(prev => (prev === paramQ ? prev : paramQ));
     setActivity(prev => (prev === paramAct ? prev : paramAct));
     setListenerFilter(prev => (prev === paramListener ? prev : paramListener));
     setSelectedHostId(prev => (prev === paramHost ? prev : paramHost));
+    setPage(prev => (prev === paramPage ? prev : paramPage));
   }, [searchParams]);
 
-  const syncUrl = (next: { q?: string; activity?: HostActivity | ''; listener?: string; host?: string; page?: number }) => {
-    const sp = new URLSearchParams(searchParams);
-    const nq = next.q !== undefined ? next.q : q;
-    const na = next.activity !== undefined ? next.activity : activity;
-    const nl = next.listener !== undefined ? next.listener : listenerFilter;
-    const nh = next.host !== undefined ? next.host : selectedHostId;
-    const np = next.page !== undefined ? next.page : page;
-    if (nq) sp.set('q', nq); else sp.delete('q');
-    if (na) sp.set('activity', na); else sp.delete('activity');
-    if (nl) sp.set('listener', nl); else sp.delete('listener');
-    if (nh) sp.set('host', nh); else sp.delete('host');
-    if (np > 1) sp.set('page', String(np)); else sp.delete('page');
-    setSearchParams(sp, { replace: true });
-  };
+  const syncUrl = useCallback((next: { q?: string; activity?: HostActivity | ''; listener?: string; host?: string; page?: number }) => {
+    setSearchParams(prev => {
+      const sp = new URLSearchParams(prev);
+      if (next.q !== undefined) {
+        if (next.q) sp.set('q', next.q); else sp.delete('q');
+      }
+      if (next.activity !== undefined) {
+        if (next.activity) sp.set('activity', next.activity); else sp.delete('activity');
+      }
+      if (next.listener !== undefined) {
+        if (next.listener) sp.set('listener', next.listener); else sp.delete('listener');
+      }
+      if (next.host !== undefined) {
+        if (next.host) sp.set('host', next.host); else sp.delete('host');
+      }
+      if (next.page !== undefined) {
+        if (next.page > 1) sp.set('page', String(next.page)); else sp.delete('page');
+      }
+      return sp;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   const listenersQuery = useQuery({
     queryKey: queryKeys.beacon.listeners(''),
@@ -120,29 +135,42 @@ export function BeaconPage() {
     },
   });
   const hostsQuery = useQuery({
-    queryKey: [...queryKeys.beacon.all, 'hosts', page, pageSize, listenerFilter, debouncedQ, activity],
+    queryKey: queryKeys.beacon.hosts(page, pageSize, listenerFilter, debouncedQ, activity),
     queryFn: () => listHosts(page, pageSize, listenerFilter, debouncedQ, activity),
     placeholderData: prev => prev,
   });
+  const totalCountQuery = useQuery({
+    queryKey: queryKeys.beacon.hostsTotalCount,
+    queryFn: () => listHosts(1, 1, '', '', ''),
+    staleTime: 15_000,
+  });
   const activeCountQuery = useQuery({
-    queryKey: [...queryKeys.beacon.all, 'hosts-active-count'],
+    queryKey: queryKeys.beacon.hostsActiveCount,
     queryFn: () => listHosts(1, 1, '', '', 'active'),
     staleTime: 15_000,
   });
   const detailQuery = useQuery({
-    queryKey: [...queryKeys.beacon.all, 'host-detail', selectedHostId],
+    queryKey: queryKeys.beacon.hostDetail(selectedHostId),
     queryFn: () => getHost(selectedHostId),
     enabled: Boolean(selectedHostId),
   });
   const quotaQuery = useQuery({
-    queryKey: [...queryKeys.beacon.all, 'evidence-quota'],
+    queryKey: queryKeys.beacon.evidenceQuota,
     queryFn: getEvidenceQuota,
     staleTime: 30_000,
+  });
+
+  useLiveInvalidation({
+    topics: ['beacon'],
+    refresh: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
+    },
   });
 
   const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
   const hosts = useMemo(() => hostsQuery.data?.data ?? [], [hostsQuery.data]);
   const totalHosts = hostsQuery.data?.total ?? 0;
+  const globalTotalHosts = totalCountQuery.data?.total ?? totalHosts;
   const activeHostsTotal = activeCountQuery.data?.total ?? 0;
   const selectedHost = detailQuery.data?.host ?? hosts.find(h => h.id === selectedHostId) ?? null;
 
@@ -150,6 +178,7 @@ export function BeaconPage() {
   const stoppedCount = listeners.length - runningCount;
   const latestSeen = useMemo(() => hosts[0]?.last_seen_at ?? null, [hosts]);
   const activeListenerObj = useMemo(() => listeners.find(l => l.id === listenerFilter) ?? null, [listeners, listenerFilter]);
+  const listenerNameById = useMemo(() => new Map(listeners.map(l => [l.id, l.name])), [listeners]);
 
   const visibleListeners = useMemo(() => {
     const needle = listenerSearch.trim().toLowerCase();
@@ -259,10 +288,13 @@ export function BeaconPage() {
       await revokeBeaconPayload(payloadId);
       setRevoked(prev => new Set(prev).add(payloadId));
       toast.success(t('beacon.revoke.done'));
-      void qc.invalidateQueries({ queryKey: [...queryKeys.beacon.all, 'host-detail', selectedHostId] });
+      void qc.invalidateQueries({ queryKey: queryKeys.beacon.hostDetail(selectedHostId) });
       void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.payloadsAll });
     } catch (e) {
-      setError(errText(e));
+      const msg = errText(e);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy('');
     }
@@ -306,7 +338,9 @@ export function BeaconPage() {
       setMergeCandidates(all.filter(h => h.id !== selectedHostId));
       setMergeOpen(true);
     } catch (e) {
-      setError(errText(e));
+      const msg = errText(e);
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -321,7 +355,9 @@ export function BeaconPage() {
       setMergeSourceId('');
       refresh();
     } catch (e) {
-      setError(errText(e));
+      const msg = errText(e);
+      setError(msg);
+      toast.error(msg);
     } finally {
       setBusy('');
     }
@@ -333,7 +369,9 @@ export function BeaconPage() {
       void detailQuery.refetch();
       void quotaQuery.refetch();
     } catch (e) {
-      setError(errText(e));
+      const msg = errText(e);
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -342,6 +380,12 @@ export function BeaconPage() {
     setDetailTab('observations');
     syncUrl({ host: id });
   };
+  const selectHostRef = useRef(selectHost);
+  const removeHostRef = useRef(removeHost);
+  useEffect(() => {
+    selectHostRef.current = selectHost;
+    removeHostRef.current = removeHost;
+  });
 
   const selectListenerFilter = (id: string) => {
     setListenerFilter(id);
@@ -358,8 +402,12 @@ export function BeaconPage() {
     syncUrl({ q: '', activity: '', listener: '', page: 1 });
   };
 
-  const [mountNow] = useState(() => Date.now());
-  const renderNow = hostsQuery.dataUpdatedAt || mountNow;
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const renderNow = Math.max(hostsQuery.dataUpdatedAt || 0, nowTick);
 
   const hostColumns = useMemo<ColumnDef<BeaconHost, unknown>[]>(() => [
     {
@@ -449,7 +497,7 @@ export function BeaconPage() {
       enableSorting: false,
       cell: ({ row: { original: h } }) => (
         <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
-          <Button size="xs" variant="secondary" onClick={() => selectHost(h.id)}>
+          <Button size="xs" variant="secondary" onClick={() => selectHostRef.current(h.id)}>
             <Eye className="h-3.5 w-3.5" />
             {t('beacon.hostsDetail')}
           </Button>
@@ -465,14 +513,13 @@ export function BeaconPage() {
                 icon: <Trash2 className="h-3.5 w-3.5" />,
                 tone: 'danger',
                 separatorBefore: true,
-                onSelect: () => void removeHost(h),
+                onSelect: () => void removeHostRef.current(h),
               },
             ]}
           />
         </div>
       ),
     },
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [locale, renderNow, t]);
 
   return (
@@ -536,15 +583,16 @@ export function BeaconPage() {
         <StatCard
           grouped
           label={t('beacon.kpi.total')}
-          value={formatNumber(totalHosts)}
+          value={formatNumber(globalTotalHosts)}
           tone="info"
           icon={<Monitor className="size-4" />}
           sub={t('beacon.kpi.totalFoot')}
           onClick={() => {
-            if (activity) {
+            if (activity || listenerFilter) {
               setActivity('');
+              setListenerFilter('');
               setPage(1);
-              syncUrl({ activity: '', page: 1 });
+              syncUrl({ activity: '', listener: '', page: 1 });
             }
           }}
         />
@@ -557,226 +605,14 @@ export function BeaconPage() {
         />
       </section>
 
-      {/* Onboarding Banner when 0 listeners */}
-      {!listenersQuery.isLoading && listeners.length === 0 ? (
-        <div className="space-y-5">
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-              <div>
-                <h3 className="text-sm font-semibold text-ink">{t('beacon.onboardingTitle')}</h3>
-                <p className="mt-0.5 text-xs text-ink-muted">{t('beacon.onboardingDesc')}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'HTTPS-443', port: 443 })}>
-                  <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset443')}
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'Test-8443', port: 8443 })}>
-                  <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset8443')}
-                </Button>
-                <Button size="sm" variant="primary" onClick={() => openCreate()}>
-                  <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
-                </Button>
-              </div>
-            </div>
-            <div className="grid gap-3 p-4 md:grid-cols-3">
-              {[
-                { num: '01', title: t('beacon.onboardingStep1Title'), desc: t('beacon.onboardingStep1Desc'), icon: Radio },
-                { num: '02', title: t('beacon.onboardingStep2Title'), desc: t('beacon.onboardingStep2Desc'), icon: Hammer },
-                { num: '03', title: t('beacon.onboardingStep3Title'), desc: t('beacon.onboardingStep3Desc'), icon: Server },
-              ].map(step => {
-                const Icon = step.icon;
-                return (
-                  <div key={step.num} className="rounded-xl border border-border bg-surface-muted/25 p-3.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-[11px] font-semibold text-brand-ink">{step.num}</span>
-                      <Icon className="h-4 w-4 text-ink-muted" aria-hidden />
-                    </div>
-                    <p className="mt-2 text-xs font-semibold text-ink">{step.title}</p>
-                    <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{step.desc}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-
-          <DataSurface>
-            <EmptyState
-              icon={<Monitor className="h-5 w-5" />}
-              title={t('beacon.hostsNone')}
-              description={t('beacon.hostsNoneDesc')}
-            />
-          </DataSurface>
-        </div>
-      ) : (
-        /* Master-Detail Workspace: Collapsible Scrollable Listener Rail (Left) + Hosts DataTable (Right) */
-        <div className={cn('grid items-start gap-5', listenersCollapsed ? 'grid-cols-1' : 'xl:grid-cols-[316px_minmax(0,1fr)]')}>
-          {/* Left Rail: Listeners */}
-          {!listenersCollapsed && (
-          <Card className="xl:sticky xl:top-6">
-            <CardHeader className="px-4 py-3">
-              <div className="flex items-center gap-2">
-                <CardTitle>{t('beacon.listenersSection')}</CardTitle>
-                <Badge size="sm" tone="neutral">{listeners.length}</Badge>
-              </div>
-              <div className="flex items-center gap-1">
-                <IconButton
-                  label={t('beacon.newListener')}
-                  variant="secondary"
-                  onClick={() => openCreate()}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </IconButton>
-                <IconButton
-                  label={t('beacon.sidebar.collapse')}
-                  variant="ghost"
-                  onClick={() => setListenersCollapsed(true)}
-                >
-                  <PanelLeftClose className="h-4 w-4" />
-                </IconButton>
-              </div>
-            </CardHeader>
-
-            {/* Listener search & status filter when multiple listeners exist */}
-            {listeners.length > 3 && (
-              <div className="space-y-2 border-b border-border bg-surface-muted/25 px-3 py-2.5">
-                <SearchInput
-                  placeholder={t('beacon.listenerSearch')}
-                  value={listenerSearch}
-                  onChange={setListenerSearch}
-                />
-                <Segmented<ListenerStatusFilter>
-                  size="sm"
-                  className="w-full justify-between"
-                  value={listenerStatusFilter}
-                  onChange={setListenerStatusFilter}
-                  options={[
-                    { value: 'all', label: t('beacon.activity.all'), count: listeners.length },
-                    { value: 'running', label: t('beacon.listenerRunning'), count: runningCount },
-                    { value: 'stopped', label: t('beacon.listenerStopped'), count: stoppedCount },
-                  ]}
-                />
-              </div>
-            )}
-
-            {/* Pinned "All Listeners" row */}
-            <div className="border-b border-border p-1.5">
-              <button
-                type="button"
-                onClick={() => selectListenerFilter('')}
-                className={cn(
-                  'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
-                  listenerFilter === ''
-                    ? 'bg-brand-soft/60 text-brand-ink'
-                    : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
-                )}
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Server className="h-3.5 w-3.5" aria-hidden />
-                  {t('beacon.allListenersCard')}
-                </span>
-                <Badge size="sm" tone={listenerFilter === '' ? 'brand' : 'neutral'}>{totalHosts}</Badge>
-              </button>
-            </div>
-
-            {/* Scrollable compact listener list */}
-            <div className="max-h-[540px] divide-y divide-border/70 overflow-y-auto overscroll-contain">
-              {visibleListeners.map(l => {
-                const selected = listenerFilter === l.id;
-                const running = l.status === 'running';
-                const { display, copyAddr } = formatListenerEndpoint(l);
-                const toggling = busy === `start:${l.id}` || busy === `stop:${l.id}`;
-                return (
-                  <div
-                    key={l.id}
-                    className={cn(
-                      'group flex items-center gap-2 px-3 py-2.5 transition-colors',
-                      selected
-                        ? 'bg-brand-soft/35 shadow-[inset_3px_0_0_0_var(--brand)]'
-                        : 'hover:bg-surface-hover/55',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      aria-label={l.name}
-                      className="min-w-0 flex-1 text-left"
-                      title={t('beacon.listenerHostsFilter')}
-                      onClick={() => selectListenerFilter(selected ? '' : l.id)}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
-                          {running && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />}
-                          <span className={cn('relative inline-flex h-2 w-2 rounded-full', running ? 'bg-success' : 'bg-ink-muted/45')} />
-                        </span>
-                        <span className={cn('truncate text-xs font-semibold', selected ? 'text-brand-ink' : 'text-ink')}>
-                          {l.name}
-                        </span>
-                        {l.codec_mode && l.codec_mode !== 'auto' && (
-                          <Badge size="sm" tone="info" className="shrink-0 font-mono text-[10px]">
-                            {l.codec_mode}
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-ink-muted" title={display}>
-                        {display}
-                      </div>
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <IconButton
-                        label={running ? t('beacon.listenerStop') : t('beacon.listenerStart')}
-                        variant="ghost"
-                        loading={toggling}
-                        onClick={() => void toggleListener(l, !running)}
-                        className={running ? 'text-success-ink hover:text-ink' : 'text-ink-muted hover:text-brand-ink'}
-                      >
-                        {running ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </IconButton>
-                      <ActionMenu
-                        items={[
-                          {
-                            label: t('beacon.buildWithListener'),
-                            icon: <Hammer className="h-3.5 w-3.5" />,
-                            onSelect: () => void navigate(`/builder?wizard=1&listener=${encodeURIComponent(l.id)}`),
-                          },
-                          {
-                            label: t('beacon.listenerCopyAddrBtn'),
-                            icon: <Copy className="h-3.5 w-3.5" />,
-                            onSelect: () => void copyWithToast(copyAddr, t('beacon.listenerCopied'), t('common.copyFailed')),
-                          },
-                          {
-                            label: t('common.edit'),
-                            icon: <Pencil className="h-3.5 w-3.5" />,
-                            onSelect: () => openEdit(l),
-                          },
-                          {
-                            label: t('common.delete'),
-                            icon: <Trash2 className="h-3.5 w-3.5" />,
-                            tone: 'danger',
-                            separatorBefore: true,
-                            onSelect: () => void removeListener(l),
-                          },
-                        ]}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-
-              {visibleListeners.length === 0 && (
-                <div className="px-4 py-8 text-center text-xs text-ink-muted">
-                  {t('common.noResults')}
-                </div>
-              )}
-            </div>
-          </Card>
-          )}
-
-          {/* Right Main Workspace: Checked-in Hosts DataTable */}
+      {/* Onboarding / Workspace */}
+      {(() => {
+        const hostsWorkspace = (
           <DataSurface
             toolbar={(
               <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {listenersCollapsed && (
+                  {listeners.length > 0 && listenersCollapsed && (
                     <Button size="xs" variant="secondary" onClick={() => setListenersCollapsed(false)}>
                       <PanelLeftOpen className="h-3.5 w-3.5" />
                       {t('beacon.sidebar.expand')} ({listeners.length})
@@ -851,7 +687,7 @@ export function BeaconPage() {
                       {t('beacon.clearFilters')}
                     </Button>
                   ) : (
-                    <Button size="sm" variant="secondary" onClick={() => void navigate('/builder?wizard=1')}>
+                    <Button size="sm" variant="secondary" onClick={() => void navigate('/builder')}>
                       <Hammer className="h-3.5 w-3.5" />{t('beacon.goBuilder')}
                     </Button>
                   )}
@@ -859,8 +695,263 @@ export function BeaconPage() {
               )}
             />
           </DataSurface>
+        );
+
+        if (!listenersQuery.isLoading && listeners.length === 0) {
+          const noHostsAtAll = globalTotalHosts === 0 && hosts.length === 0;
+          if (noHostsAtAll) {
+            return (
+              <div className="space-y-5">
+                <Card>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-ink">{t('beacon.onboardingTitle')}</h3>
+                      <p className="mt-0.5 text-xs text-ink-muted">{t('beacon.onboardingDesc')}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'HTTPS-443', port: 443 })}>
+                        <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset443')}
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'Test-8443', port: 8443 })}>
+                        <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset8443')}
+                      </Button>
+                      <Button size="sm" variant="primary" onClick={() => openCreate()}>
+                        <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="grid gap-3 p-4 md:grid-cols-3">
+                    {[
+                      { num: '01', title: t('beacon.onboardingStep1Title'), desc: t('beacon.onboardingStep1Desc'), icon: Radio },
+                      { num: '02', title: t('beacon.onboardingStep2Title'), desc: t('beacon.onboardingStep2Desc'), icon: Hammer },
+                      { num: '03', title: t('beacon.onboardingStep3Title'), desc: t('beacon.onboardingStep3Desc'), icon: Server },
+                    ].map(step => {
+                      const Icon = step.icon;
+                      return (
+                        <div key={step.num} className="rounded-xl border border-border bg-surface-muted/25 p-3.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-[11px] font-semibold text-brand-ink">{step.num}</span>
+                            <Icon className="h-4 w-4 text-ink-muted" aria-hidden />
+                          </div>
+                          <p className="mt-2 text-xs font-semibold text-ink">{step.title}</p>
+                          <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{step.desc}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Card>
+
+                <DataSurface>
+                  <EmptyState
+                    icon={<Monitor className="h-5 w-5" />}
+                    title={t('beacon.hostsNone')}
+                    description={t('beacon.hostsNoneDesc')}
+                  />
+                </DataSurface>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-4">
+              <Card>
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-ink">{t('beacon.onboardingTitle')}</h3>
+                    <p className="mt-0.5 text-xs text-ink-muted">{t('beacon.onboardingDesc')}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'HTTPS-443', port: 443 })}>
+                      <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset443')}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'Test-8443', port: 8443 })}>
+                      <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset8443')}
+                    </Button>
+                    <Button size="sm" variant="primary" onClick={() => openCreate()}>
+                      <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+              {hostsWorkspace}
+            </div>
+          );
+        }
+
+        return (
+        /* Master-Detail Workspace: Collapsible Scrollable Listener Rail (Left) + Hosts DataTable (Right) */
+        <div className={cn('grid items-start gap-5', listenersCollapsed ? 'grid-cols-1' : 'xl:grid-cols-[316px_minmax(0,1fr)]')}>
+          {/* Left Rail: Listeners */}
+          {!listenersCollapsed && (
+          <Card className="xl:sticky xl:top-6">
+            <CardHeader className="px-4 py-3">
+              <div className="flex items-center gap-2">
+                <CardTitle>{t('beacon.listenersSection')}</CardTitle>
+                <Badge size="sm" tone="neutral">{listeners.length}</Badge>
+              </div>
+              <div className="flex items-center gap-1">
+                <IconButton
+                  label={t('beacon.newListener')}
+                  variant="secondary"
+                  onClick={() => openCreate()}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </IconButton>
+                <IconButton
+                  label={t('beacon.sidebar.collapse')}
+                  variant="ghost"
+                  onClick={() => setListenersCollapsed(true)}
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </IconButton>
+              </div>
+            </CardHeader>
+
+            {/* Listener search & status filter when multiple listeners exist */}
+            {listeners.length > 3 && (
+              <div className="space-y-2 border-b border-border bg-surface-muted/25 px-3 py-2.5">
+                <SearchInput
+                  placeholder={t('beacon.listenerSearch')}
+                  value={listenerSearch}
+                  onChange={setListenerSearch}
+                />
+                <Segmented<ListenerStatusFilter>
+                  size="sm"
+                  className="w-full justify-between"
+                  value={listenerStatusFilter}
+                  onChange={setListenerStatusFilter}
+                  options={[
+                    { value: 'all', label: t('beacon.activity.all'), count: listeners.length },
+                    { value: 'running', label: t('beacon.listenerRunning'), count: runningCount },
+                    { value: 'stopped', label: t('beacon.listenerStopped'), count: stoppedCount },
+                  ]}
+                />
+              </div>
+            )}
+
+            {/* Pinned "All Listeners" row */}
+            <div className="border-b border-border p-1.5">
+              <button
+                type="button"
+                onClick={() => selectListenerFilter('')}
+                className={cn(
+                  'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                  listenerFilter === ''
+                    ? 'bg-brand-soft/60 text-brand-ink'
+                    : 'text-ink-secondary hover:bg-surface-hover hover:text-ink',
+                )}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Server className="h-3.5 w-3.5" aria-hidden />
+                  {t('beacon.allListenersCard')}
+                </span>
+                <Badge size="sm" tone={listenerFilter === '' ? 'brand' : 'neutral'}>{globalTotalHosts}</Badge>
+              </button>
+            </div>
+
+            {/* Scrollable compact listener list */}
+            <div className="max-h-[540px] divide-y divide-border/70 overflow-y-auto overscroll-contain">
+              {visibleListeners.map(l => {
+                const selected = listenerFilter === l.id;
+                const running = l.status === 'running';
+                const { display, copyAddr } = formatListenerEndpoint(l);
+                const toggling = busy === `start:${l.id}` || busy === `stop:${l.id}`;
+                return (
+                  <div
+                    key={l.id}
+                    className={cn(
+                      'group flex items-center gap-2 px-3 py-2.5 transition-colors',
+                      selected
+                        ? 'bg-brand-soft/35 shadow-[inset_3px_0_0_0_var(--brand)]'
+                        : 'hover:bg-surface-hover/55',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-label={l.name}
+                      className="min-w-0 flex-1 text-left"
+                      title={t('beacon.listenerHostsFilter')}
+                      onClick={() => selectListenerFilter(selected ? '' : l.id)}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
+                          {running && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />}
+                          <span className={cn('relative inline-flex h-2 w-2 rounded-full', running ? 'bg-success' : 'bg-ink-muted/45')} />
+                        </span>
+                        <span className={cn('truncate text-xs font-semibold', selected ? 'text-brand-ink' : 'text-ink')}>
+                          {l.name}
+                        </span>
+                        {l.codec_mode && l.codec_mode !== 'auto' && (
+                          <Badge size="sm" tone="info" className="shrink-0 font-mono text-[10px]">
+                            {l.codec_mode}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate pl-4 font-mono text-[11px] text-ink-muted" title={display}>
+                        {display}
+                      </div>
+                      {running && l.started_at && (
+                        <div className="mt-0.5 truncate pl-4 font-mono text-[10px] text-ink-muted/80 tnum" title={formatDateTime(l.started_at, true)}>
+                          {t('beacon.listenerStartedAt', { time: formatRelativeTime(l.started_at, locale) })}
+                        </div>
+                      )}
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconButton
+                        label={running ? t('beacon.listenerStop') : t('beacon.listenerStart')}
+                        variant="ghost"
+                        loading={toggling}
+                        onClick={() => void toggleListener(l, !running)}
+                        className={running ? 'text-success-ink hover:text-ink' : 'text-ink-muted hover:text-brand-ink'}
+                      >
+                        {running ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      </IconButton>
+                      <ActionMenu
+                        items={[
+                          {
+                            label: t('beacon.buildWithListener'),
+                            icon: <Hammer className="h-3.5 w-3.5" />,
+                            onSelect: () => void navigate(`/builder?listener=${encodeURIComponent(l.id)}`),
+                          },
+                          {
+                            label: t('beacon.listenerCopyAddrBtn'),
+                            icon: <Copy className="h-3.5 w-3.5" />,
+                            onSelect: () => void copyWithToast(copyAddr, t('beacon.listenerCopied'), t('common.copyFailed')),
+                          },
+                          {
+                            label: t('common.edit'),
+                            icon: <Pencil className="h-3.5 w-3.5" />,
+                            onSelect: () => openEdit(l),
+                          },
+                          {
+                            label: t('common.delete'),
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            tone: 'danger',
+                            separatorBefore: true,
+                            onSelect: () => void removeListener(l),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              {visibleListeners.length === 0 && (
+                <div className="px-4 py-8 text-center text-xs text-ink-muted">
+                  {t('common.noResults')}
+                </div>
+              )}
+            </div>
+          </Card>
+          )}
+
+          {/* Right Main Workspace: Checked-in Hosts DataTable */}
+          {hostsWorkspace}
         </div>
-      )}
+        );
+      })()}
 
       <ListenerFormModal
         open={listenerModalOpen}
@@ -927,6 +1018,19 @@ export function BeaconPage() {
           </div>
 
           {detailQuery.isLoading && <p className="text-xs text-ink-muted">{t('common.loading')}</p>}
+          {detailQuery.error && (
+            <Alert
+              tone="danger"
+              title={t('beacon.detailLoadFailed')}
+              action={(
+                <Button size="xs" variant="secondary" onClick={() => void detailQuery.refetch()}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            >
+              {errText(detailQuery.error)}
+            </Alert>
+          )}
 
           {selectedHost && detailTab === 'observations' && (
             <HostObservationsPanel
@@ -938,7 +1042,7 @@ export function BeaconPage() {
           {detailTab === 'evidence' && (
             <div className="space-y-3">
               {quotaQuery.data && (() => {
-                const capBytes = 2 * 1024 * 1024 * 1024;
+                const capBytes = quotaQuery.data.max_bytes || 2 * 1024 * 1024 * 1024;
                 const pct = Math.min(100, Math.round((quotaQuery.data.bytes / capBytes) * 100));
                 return (
                   <div className="space-y-1.5 rounded-xl border border-border bg-surface-muted/25 px-3.5 py-2.5 text-xs">
@@ -950,7 +1054,7 @@ export function BeaconPage() {
                           bytes: formatBytes(quotaQuery.data.bytes),
                         })}
                       </span>
-                      <span className="font-mono text-[11px] text-ink-muted tnum">{pct}% / 2 GiB</span>
+                      <span className="font-mono text-[11px] text-ink-muted tnum">{pct}% / {formatBytes(capBytes)}</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
                       <div
@@ -961,6 +1065,17 @@ export function BeaconPage() {
                         style={{ width: `${Math.max(quotaQuery.data.bytes > 0 ? 2 : 0, pct)}%` }}
                       />
                     </div>
+                    {quotaQuery.data.max_pinned_global_files && (
+                      <p className="font-mono text-[11px] text-ink-muted tnum">
+                        {t('beacon.evidence.pinnedDetail', {
+                          bytes: formatBytes(quotaQuery.data.pinned_bytes ?? 0),
+                          maxFiles: quotaQuery.data.max_pinned_global_files,
+                          maxBytes: formatBytes(quotaQuery.data.max_pinned_global_bytes ?? 0),
+                          campaignFiles: quotaQuery.data.max_pinned_per_campaign_files ?? 50,
+                          campaignBytes: formatBytes(quotaQuery.data.max_pinned_per_campaign_bytes ?? 0),
+                        })}
+                      </p>
+                    )}
                   </div>
                 );
               })()}
@@ -983,18 +1098,25 @@ export function BeaconPage() {
                       const isRevoked = revoked.has(link.payload_id) || link.payload_status === 'revoked' || link.payload_status === 'expired';
                       return (
                         <div key={link.payload_id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs shadow-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono font-medium text-ink">{link.payload_id}</span>
-                            <CopyButton text={link.payload_id} className="h-5 w-5" />
-                            <span className="text-ink-muted">{link.target_label || link.target_id || t('beacon.payloads.manual')}</span>
-                            {link.campaign_id && (
-                              <Button size="xs" variant="ghost" onClick={() => void navigate(`/campaigns/${link.campaign_id}`)}>
-                                <ExternalLink className="h-3 w-3" />{t('beacon.drawer.goCampaign')}
-                              </Button>
-                            )}
-                            {link.payload_status && (
-                              <Badge size="sm" tone={link.payload_status === 'active' ? 'success' : 'danger'} dot>{link.payload_status}</Badge>
-                            )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-medium text-ink">{link.payload_id}</span>
+                              <CopyButton text={link.payload_id} className="h-5 w-5" />
+                              <span className="text-ink-muted">{link.target_label || link.target_id || t('beacon.payloads.manual')}</span>
+                              {link.campaign_id && (
+                                <Button size="xs" variant="ghost" onClick={() => void navigate(`/campaigns/${link.campaign_id}`)}>
+                                  <ExternalLink className="h-3 w-3" />{t('beacon.drawer.goCampaign')}
+                                </Button>
+                              )}
+                              {link.payload_status && (
+                                <Badge size="sm" tone={link.payload_status === 'active' ? 'success' : 'danger'} dot>{link.payload_status}</Badge>
+                              )}
+                              <Badge size="sm" tone="neutral">{t('beacon.checkins', { count: link.checkin_count })}</Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-ink-muted tnum">
+                              <span>{t('beacon.hostsFirstSeen')}: {formatDateTime(link.first_seen_at)}</span>
+                              <span>{t('beacon.hostsLastSeen')}: {formatDateTime(link.last_seen_at)}</span>
+                            </div>
                           </div>
                           <Button size="xs" variant="dangerOutline" disabled={isRevoked} loading={busy === `rev:${link.payload_id}`} onClick={() => void revoke(link.payload_id)}>
                             {isRevoked ? t('beacon.revoke.revoked') : t('beacon.revoke.action')}
@@ -1012,12 +1134,39 @@ export function BeaconPage() {
                 </h4>
                 {detailQuery.data?.runs?.length ? (
                   <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface text-xs">
-                    {detailQuery.data.runs.map(r => (
-                      <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-ink-secondary">
-                        <span className="font-mono text-ink">{t('beacon.runs.session')} {r.session_id}</span>
-                        <span className="font-mono text-[11px] text-ink-muted tnum">{r.source_ip} · {formatDateTime(r.received_at, true)}</span>
-                      </div>
-                    ))}
+                    {detailQuery.data.runs.map(r => {
+                      const listenerLabel = r.listener_id ? (listenerNameById.get(r.listener_id) ?? r.listener_id) : '';
+                      const showStarted = Boolean(r.started_at && r.started_at !== r.received_at);
+                      return (
+                        <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-ink-secondary">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-medium text-ink">{t('beacon.runs.session')} {r.session_id}</span>
+                              {r.client_version && (
+                                <Badge size="sm" tone="neutral">{t('beacon.runs.clientVersion', { version: r.client_version })}</Badge>
+                              )}
+                              {listenerLabel && (
+                                <Badge size="sm" tone="info">{listenerLabel}</Badge>
+                              )}
+                            </div>
+                            {r.payload_id && (
+                              <div className="flex items-center gap-1 font-mono text-[11px] text-ink-muted">
+                                <span title={r.payload_id}>{t('beacon.hostsPayloadId')}: {r.payload_id.slice(0, 16)}…</span>
+                                <CopyButton text={r.payload_id} className="h-4 w-4" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-right font-mono text-[11px] text-ink-muted tnum">
+                            <div>{r.source_ip || '—'} · {formatDateTime(r.received_at, true)}</div>
+                            {showStarted && (
+                              <div className="mt-0.5 text-[10px]">
+                                {t('beacon.runs.startedAt', { time: formatDateTime(r.started_at, true) })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : <p className="text-xs text-ink-muted">{t('beacon.runs.empty')}</p>}
               </div>

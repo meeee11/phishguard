@@ -75,6 +75,8 @@ func cachedOutboundTransport(p OutboundPolicy) *http.Transport {
 		return tr
 	}
 	if len(transportCache) >= 32 {
+		// Prevent unbounded idle-connection leaks on uncached overflow transports.
+		p.DisableKeepAlives = true
 		return NewOutboundTransport(p)
 	}
 	tr := NewOutboundTransport(p)

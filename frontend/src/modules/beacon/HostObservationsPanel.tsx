@@ -29,6 +29,22 @@ interface ProcessRow {
   name: string;
   pid: number;
   exePath: string;
+  extra: Array<[string, string]>;
+}
+
+const KNOWN_IDENTITY_KEYS = new Set(['hostname', 'username', 'domain', 'arch', 'machine_id_hash', 'is_admin']);
+const KNOWN_OS_KEYS = new Set(['os_version', 'os_build', 'uptime_seconds']);
+const KNOWN_NETWORK_KEYS = new Set(['mac_addresses', 'internal_ips', 'gateway', 'dns_servers']);
+const KNOWN_PROCESS_KEYS = new Set(['name', 'pid', 'exe_path']);
+
+function collectExtraFields(data: Record<string, unknown>, known: ReadonlySet<string>): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const [k, v] of Object.entries(data)) {
+    if (known.has(k) || v == null || v === '') continue;
+    const text = asStr(v);
+    if (text) out.push([k, text]);
+  }
+  return out;
 }
 
 interface HostObservationsPanelProps {
@@ -45,10 +61,17 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
   const parsed = useMemo(() => observations.map(o => ({ obs: o, data: parseObsData(o.data_json) })), [observations]);
 
   const identity = useMemo(() => {
-    const idObs = parsed.find(x => x.obs.module_type === 'system.identity')?.data ?? {};
-    const osObs = parsed.find(x => x.obs.module_type === 'system.os')?.data ?? {};
+    const idEntry = parsed.find(x => x.obs.module_type === 'system.identity');
+    const osEntry = parsed.find(x => x.obs.module_type === 'system.os');
+    const idObs = idEntry?.data ?? {};
+    const osObs = osEntry?.data ?? {};
     const uptimeRaw = osObs.uptime_seconds;
     const uptimeSec = typeof uptimeRaw === 'number' ? uptimeRaw : (typeof uptimeRaw === 'string' && uptimeRaw ? Number(uptimeRaw) : null);
+    const capturedAt = Math.max(idEntry?.obs.captured_at ?? 0, osEntry?.obs.captured_at ?? 0) || null;
+    const extraFields = [
+      ...collectExtraFields(idObs, KNOWN_IDENTITY_KEYS),
+      ...collectExtraFields(osObs, KNOWN_OS_KEYS),
+    ];
     return {
       hostname: asStr(idObs.hostname) || host.hostname,
       username: asStr(idObs.username) || host.username,
@@ -59,11 +82,14 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
       osVersion: asStr(osObs.os_version) || host.os_version,
       osBuild: asStr(osObs.os_build),
       uptimeSec: uptimeSec !== null && Number.isFinite(uptimeSec) ? uptimeSec : null,
+      capturedAt,
+      extraFields,
     };
   }, [parsed, host]);
 
   const network = useMemo(() => {
-    const netObs = parsed.find(x => x.obs.module_type === 'system.network')?.data ?? {};
+    const netEntry = parsed.find(x => x.obs.module_type === 'system.network');
+    const netObs = netEntry?.data ?? {};
     const splitList = (s: string) => s.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
     return {
       macs: splitList(asStr(netObs.mac_addresses) || host.mac_addresses),
@@ -71,6 +97,8 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
       gateway: asStr(netObs.gateway),
       dns: asStr(netObs.dns_servers),
       publicIp: host.public_ip,
+      capturedAt: netEntry?.obs.captured_at ?? null,
+      extraFields: collectExtraFields(netObs, KNOWN_NETWORK_KEYS),
     };
   }, [parsed, host]);
 
@@ -82,7 +110,13 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
       const pidNum = Number(data.pid ?? 0);
       const exePath = asStr(data.exe_path);
       if (!name && !pidNum) continue;
-      rows.push({ id: obs.id, name, pid: Number.isFinite(pidNum) ? pidNum : 0, exePath });
+      rows.push({
+        id: obs.id,
+        name,
+        pid: Number.isFinite(pidNum) ? pidNum : 0,
+        exePath,
+        extra: collectExtraFields(data, KNOWN_PROCESS_KEYS),
+      });
     }
     return rows;
   }, [parsed]);
@@ -130,13 +164,20 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
               </span>
               {t('beacon.obs.identity')}
             </h4>
-            {identity.isAdmin !== null && (
-              <Badge size="sm" tone={identity.isAdmin ? 'warning' : 'neutral'}>
-                {identity.isAdmin
-                  ? <><ShieldCheck className="h-3 w-3" />{t('beacon.obs.adminYes')}</>
-                  : <><ShieldOff className="h-3 w-3" />{t('beacon.obs.adminNo')}</>}
-              </Badge>
-            )}
+            <div className="flex items-center gap-1.5">
+              {identity.capturedAt && (
+                <span className="font-mono text-[10px] text-ink-muted tnum">
+                  {t('beacon.obs.capturedAt', { time: formatDateTime(identity.capturedAt) })}
+                </span>
+              )}
+              {identity.isAdmin !== null && (
+                <Badge size="sm" tone={identity.isAdmin ? 'warning' : 'neutral'}>
+                  {identity.isAdmin
+                    ? <><ShieldCheck className="h-3 w-3" />{t('beacon.obs.adminYes')}</>
+                    : <><ShieldOff className="h-3 w-3" />{t('beacon.obs.adminNo')}</>}
+                </Badge>
+              )}
+            </div>
           </div>
           <dl className="grid grid-cols-[92px_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
             <dt className="text-ink-muted">{t('beacon.hostsHostname')}</dt>
@@ -150,6 +191,12 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
             <dd className="truncate text-ink">{identity.domain || '—'}</dd>
             <dt className="text-ink-muted">{t('beacon.hostsOsVersion')}</dt>
             <dd className="text-ink">{identity.osVersion || '—'}</dd>
+            {identity.osBuild && (
+              <>
+                <dt className="text-ink-muted">{t('beacon.obs.osBuild')}</dt>
+                <dd className="font-mono text-ink tnum">{identity.osBuild}</dd>
+              </>
+            )}
             {identity.arch && (
               <>
                 <dt className="text-ink-muted">{t('beacon.obs.arch')}</dt>
@@ -171,15 +218,31 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
                 <dd className="text-ink tnum">{formatDurationSeconds(identity.uptimeSec, locale)}</dd>
               </>
             )}
+            {identity.extraFields.map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="truncate font-mono text-[11px] text-ink-muted" title={k}>{k}</dt>
+                <dd className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-ink">
+                  <span className="truncate break-all" title={v}>{v}</span>
+                  <CopyButton text={v} className="h-4 w-4 shrink-0" />
+                </dd>
+              </div>
+            ))}
           </dl>
         </div>
 
         <div className="space-y-3 rounded-xl border border-border bg-surface p-4 shadow-xs">
-          <div className="flex items-center gap-2 border-b border-border/70 pb-2.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md border border-info-border/70 bg-info-soft text-info-ink" aria-hidden>
-              <Globe className="h-3.5 w-3.5" />
-            </span>
-            <h4 className="text-xs font-semibold text-ink">{t('beacon.obs.network')}</h4>
+          <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border border-info-border/70 bg-info-soft text-info-ink" aria-hidden>
+                <Globe className="h-3.5 w-3.5" />
+              </span>
+              <h4 className="text-xs font-semibold text-ink">{t('beacon.obs.network')}</h4>
+            </div>
+            {network.capturedAt && (
+              <span className="font-mono text-[10px] text-ink-muted tnum">
+                {t('beacon.obs.capturedAt', { time: formatDateTime(network.capturedAt) })}
+              </span>
+            )}
           </div>
           <dl className="grid grid-cols-[92px_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
             <dt className="text-ink-muted">{t('beacon.hostsPublicIp')}</dt>
@@ -215,6 +278,15 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
                 <dd className="font-mono text-ink">{network.dns}</dd>
               </>
             )}
+            {network.extraFields.map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="truncate font-mono text-[11px] text-ink-muted" title={k}>{k}</dt>
+                <dd className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-ink">
+                  <span className="truncate break-all" title={v}>{v}</span>
+                  <CopyButton text={v} className="h-4 w-4 shrink-0" />
+                </dd>
+              </div>
+            ))}
           </dl>
         </div>
       </div>
@@ -274,6 +346,13 @@ export function HostObservationsPanel({ host, observations }: HostObservationsPa
                             />
                           )}
                         </div>
+                        {p.extra.length > 0 && (
+                          <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-ink-muted">
+                            {p.extra.map(([k, v]) => (
+                              <span key={k} className="break-all">{k}={v}</span>
+                            ))}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

@@ -139,7 +139,7 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 	}
 }
 
-func TestWALReaderSplitStmtCacheAndNestedTxJoin(t *testing.T) {
+func TestWALReaderSplitAndNestedTxJoin(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "wal.db")
 	db, err := OpenSQLiteAndMigrate(ctx, path)
@@ -181,16 +181,13 @@ func TestWALReaderSplitStmtCacheAndNestedTxJoin(t *testing.T) {
 		t.Fatalf("rolled back key still visible: ok=%v err=%v", ok, err)
 	}
 
-	// Statement cache populates and serves repeated static reads.
-	c, err := st.CreateCampaign(ctx, Campaign{Name: "cache probe"})
+	// Repeated static reads work through the WAL reader pool.
+	c, err := st.CreateCampaign(ctx, Campaign{Name: "reader probe"})
 	mustOK(t, err)
 	for i := 0; i < 2; i++ {
 		if _, err := st.GetCampaignStatus(ctx, c.ID); err != nil {
 			t.Fatalf("GetCampaignStatus(%d): %v", i, err)
 		}
-	}
-	if st.readStmts.count.Load() == 0 {
-		t.Fatal("expected readStmts cache to hold prepared statements")
 	}
 
 	// splitSQLStatements keeps semicolons inside quotes.

@@ -1,24 +1,6 @@
 import { apiBinaryResponse, apiCall, apiRequest, type BinaryApiResult } from './client';
 import type { EndpointKey } from './endpoints';
 
-export interface ModuleSpec {
-  id: string;
-  label: string;
-  description: string;
-  version: number;
-  sdk_version: number;
-  platforms?: string[];
-  capabilities?: string[];
-  params_schema?: unknown;
-  fields: Array<{ key: string; wire_name?: string; label: string; type: string; sensitive?: boolean; canonical?: boolean; optional?: boolean }>;
-}
-export interface ActionSpec {
-  type: string;
-  label: string;
-  description: string;
-  params_schema?: unknown;
-  requires_desktop?: boolean;
-}
 export interface TransportPreset {
   schema_version: number;
   builtin?: boolean;
@@ -31,8 +13,6 @@ export interface TransportPreset {
   response?: ResponsePolicy;
 }
 export interface CatalogResponse {
-  modules: ModuleSpec[];
-  actions: ActionSpec[];
   runtime_version: string;
   codecs: string[];
   transports: string[];
@@ -45,29 +25,46 @@ export interface ToolchainStatus { ok: boolean; compiler: string; error?: string
 export interface ToolchainResponse { architectures: Record<string, ToolchainStatus> }
 export interface MingwCheckResponse { ok: boolean; error: string; compiler: string }
 
-export interface ConditionValueRef {
-  field?: string;
-  literal?: unknown;
+export interface WorkspaceFile {
+  path: string;
+  content?: string;
+  content_base64?: string;
+  /** Present on list-endpoint summaries where inline bytes are stripped. */
+  size?: number;
+  sha256?: string;
+  role?: string;
 }
-export interface ConditionNode {
-  op: string;
-  lhs?: ConditionValueRef;
-  rhs?: unknown;
-  case_insensitive?: boolean;
-  nodes?: ConditionNode[];
+export interface CompileOptionsConfig {
+  std?: string;
+  optimization?: string;
+  subsystem?: string;
+  defines?: string[];
+  include_dirs?: string[];
+  libraries?: string[];
+  flags_preset?: string[];
 }
 export interface BehaviorProfileConfig {
   schema_version: 4;
-  modules: Array<{ id: string; type: string; params?: Record<string, unknown>; fields?: string[] }>;
-  actions: Array<{ type: string; params?: Record<string, unknown>; when?: ConditionNode; on_error?: string }>;
-  runtime?: {
-    anti_vm?: boolean;
-    sandbox_sleep_sec?: number;
-    wait_for_desktop?: boolean;
-    execution_timeout_sec?: number;
-  };
-  source_mode?: 'declarative' | 'custom';
-  custom_source?: string;
+  custom_source: string;
+  files?: WorkspaceFile[];
+  compile?: CompileOptionsConfig;
+}
+export interface RuntimeHeader {
+  name: string;
+  description: string;
+  content: string;
+  builtin: boolean;
+  created_at?: number | null;
+  updated_at?: number | null;
+}
+export interface RuntimeHeadersResponse {
+  builtin: RuntimeHeader[];
+  custom: RuntimeHeader[];
+}
+export interface SaveRuntimeHeaderRequest {
+  name?: string;
+  description?: string;
+  content: string;
 }
 export interface ResponsePolicy {
   max_retries: number;
@@ -252,7 +249,6 @@ export interface BuildArtifactMeta {
   blob: Blob; filename: string; payloadId: string; buildId: string; sha256: string;
   buildKind: string; durationMs: number; manifest: unknown; password: string; headers: Headers; hitTier: string;
 }
-export interface SignatureCheckResponse { signed: boolean; size: number }
 export interface AIDraftRequest {
   kind: ResourceKind;
   prompt: string;
@@ -270,22 +266,23 @@ export interface GenerateSourceRequest {
   prompt: string;
   config_id?: string;
   model?: string;
+  workspace_paths?: string[];
 }
 export interface GenerateSourceResponse {
   source: string;
 }
 
-const PROFILE_ENDPOINTS: Record<ProfileKind, { list: EndpointKey; create: EndpointKey; update: EndpointKey; delete: EndpointKey }> = {
+const PROFILE_ENDPOINTS: Record<ProfileKind, { list: EndpointKey; create: EndpointKey; get: EndpointKey; update: EndpointKey; delete: EndpointKey }> = {
   behavior: {
-    list: 'builderBehaviorProfilesList', create: 'builderBehaviorProfilesCreate',
+    list: 'builderBehaviorProfilesList', create: 'builderBehaviorProfilesCreate', get: 'builderBehaviorProfileGet',
     update: 'builderBehaviorProfileUpdate', delete: 'builderBehaviorProfileDelete',
   },
   transport: {
-    list: 'builderTransportProfilesList', create: 'builderTransportProfilesCreate',
+    list: 'builderTransportProfilesList', create: 'builderTransportProfilesCreate', get: 'builderTransportProfileGet',
     update: 'builderTransportProfileUpdate', delete: 'builderTransportProfileDelete',
   },
   packaging: {
-    list: 'builderPackagingProfilesList', create: 'builderPackagingProfilesCreate',
+    list: 'builderPackagingProfilesList', create: 'builderPackagingProfilesCreate', get: 'builderPackagingProfileGet',
     update: 'builderPackagingProfileUpdate', delete: 'builderPackagingProfileDelete',
   },
 };
@@ -324,6 +321,9 @@ export function listProfiles<C = unknown>(kind: ProfileKind, page = 1, pageSize 
   return apiRequest<PaginatedResponse<ProfileRecord<C>>>(PROFILE_ENDPOINTS[kind].list, {
     query: { page, page_size: pageSize, q },
   });
+}
+export function getProfile<C = unknown>(kind: ProfileKind, id: string) {
+  return apiRequest<ProfileRecord<C>>(PROFILE_ENDPOINTS[kind].get, { params: { id } });
 }
 export function createProfile<C = unknown>(kind: ProfileKind, body: SaveProfileRequest<C>) {
   return apiRequest<ProfileRecord<C>>(PROFILE_ENDPOINTS[kind].create, { body });
@@ -391,21 +391,6 @@ export const listBuildRecords = (
 export const listIssuedPayloads = (page = 1, pageSize = 20, campaignId = '') =>
   apiRequest<PaginatedResponse<IssuedPayload>>('builderPayloadsList', { query: { page, page_size: pageSize, campaign_id: campaignId } });
 
-export const peInspect = (file: File) => {
-  const fd = new FormData();
-  fd.append('file', file, file.name);
-  return apiRequest<SignatureCheckResponse>('builderPEInspect', { formData: fd, timeoutMs: 120_000 });
-};
-export type PeTransformAction = 'strip_manifest' | 'remove_signature' | 'extract_signature' | 'replace_icon' | 'copy_resources' | 'add_signature';
-export const peTransform = (action: PeTransformAction, file: File, extra?: { icon?: File; source?: File; sig?: File }): Promise<BinaryApiResult> => {
-  const fd = new FormData();
-  fd.append('action', action);
-  fd.append('file', file, file.name);
-  if (extra?.icon) fd.append('icon', extra.icon, extra.icon.name);
-  if (extra?.source) fd.append('source', extra.source, extra.source.name);
-  if (extra?.sig) fd.append('sig', extra.sig, extra.sig.name);
-  return apiBinaryResponse('builderPETransform', { formData: fd, timeoutMs: 120_000, fallbackFilename: 'output.bin' });
-};
 export const aiDraft = (body: AIDraftRequest) =>
   apiRequest<AIDraftResponse>('builderAiDraft', { body, timeoutMs: 180_000 });
 export const generateSource = (body: GenerateSourceRequest) =>
@@ -416,3 +401,11 @@ export const rotateKeyring = () =>
   apiRequest<{ active_key_id: string }>('builderKeyringRotate', { body: {} });
 export const deleteKeyringKey = (keyID: string) =>
   apiRequest<void>('builderKeyringDelete', { params: { keyID }, responseType: 'void' });
+
+export const listRuntimeHeaders = apiCall<RuntimeHeadersResponse>('builderHeadersList');
+export const createRuntimeHeader = (body: SaveRuntimeHeaderRequest & { name: string }) =>
+  apiRequest<RuntimeHeader>('builderHeadersCreate', { body });
+export const updateRuntimeHeader = (name: string, body: SaveRuntimeHeaderRequest) =>
+  apiRequest<RuntimeHeader>('builderHeaderUpdate', { params: { name }, body });
+export const deleteRuntimeHeader = (name: string) =>
+  apiRequest<void>('builderHeaderDelete', { params: { name }, responseType: 'void' });

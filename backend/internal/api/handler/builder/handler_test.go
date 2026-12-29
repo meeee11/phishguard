@@ -14,7 +14,6 @@ import (
 	"fishtool/internal/crypto"
 	"fishtool/internal/payload/build"
 	"fishtool/internal/payload/model"
-	"fishtool/internal/peutil"
 	"fishtool/internal/store"
 	"fishtool/internal/store/sqlite"
 )
@@ -33,7 +32,7 @@ func newTestBuilderHandler(t *testing.T) (*Handler, *sqlite.Store) {
 		t.Fatal(err)
 	}
 	buildSvc := build.New(st, kr, build.NewCompiler(), nil)
-	h := New(Options{Store: st, BuildSvc: buildSvc, PE: &peutil.Service{}, ArtifactDir: t.TempDir()})
+	h := New(Options{Store: st, BuildSvc: buildSvc, ArtifactDir: t.TempDir()})
 	h.SetKeyring(kr)
 	return h, st
 }
@@ -47,23 +46,16 @@ func TestCatalogAndSchemasEndpoints(t *testing.T) {
 		t.Fatalf("GET /builder/catalog status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
-		Modules []map[string]any `json:"modules"`
-		Actions []map[string]any `json:"actions"`
-		Codecs  []string         `json:"codecs"`
+		Codecs     []string `json:"codecs"`
+		Modules    []any    `json:"modules"`
+		Actions    []any    `json:"actions"`
+		Deliveries []string `json:"delivery_node_types"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode catalog: %v", err)
 	}
-	if len(payload.Modules) == 0 || len(payload.Actions) == 0 || len(payload.Codecs) != 3 {
-		t.Fatalf("unexpected catalog: modules=%d actions=%d codecs=%v", len(payload.Modules), len(payload.Actions), payload.Codecs)
-	}
-	for _, act := range payload.Actions {
-		if _, ok := act["type"].(string); !ok {
-			t.Fatalf("action missing type field: %+v", act)
-		}
-		if _, leaked := act["Validate"]; leaked {
-			t.Fatalf("action leaked Validate field: %+v", act)
-		}
+	if len(payload.Codecs) != 3 || len(payload.Modules) != 0 || len(payload.Actions) != 0 || len(payload.Deliveries) == 0 {
+		t.Fatalf("unexpected catalog: codecs=%v modules=%d actions=%d deliveries=%v", payload.Codecs, len(payload.Modules), len(payload.Actions), payload.Deliveries)
 	}
 	for _, kind := range []string{"behavior", "transport", "packaging", "recipe"} {
 		sreq := httptest.NewRequest(http.MethodGet, "/api/builder/schemas/"+kind, nil)
@@ -86,14 +78,7 @@ func TestCatalogAndSchemasEndpoints(t *testing.T) {
 func TestProfileOptimisticLockInUseAndRecipePinPreservation(t *testing.T) {
 	h, st := newTestBuilderHandler(t)
 	_ = st
-	behavior := model.BehaviorProfile{
-		SchemaVersion: 4,
-		Modules:       []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname"}}},
-		Actions: []model.ActionStep{
-			{Type: "collect", Params: json.RawMessage(`{"instances":["id"]}`)},
-			{Type: "send", Params: json.RawMessage(`{"what":"events"}`)},
-		},
-	}
+	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }\n"}
 	body, _ := json.Marshal(map[string]any{"name": "p1", "config": behavior})
 	req := httptest.NewRequest(http.MethodPost, "/api/builder/behavior-profiles", bytes.NewReader(body))
 	req.URL.Path = "/api/builder/behavior-profiles"
@@ -160,7 +145,7 @@ func TestProfileOptimisticLockInUseAndRecipePinPreservation(t *testing.T) {
 
 	// Publish behavior r3 with an extra field, then update only the recipe description.
 	behaviorV3 := behavior
-	behaviorV3.Modules = []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname", "username"}}}
+	behaviorV3.CustomSource = "int main() { return 1; }\n"
 	updBody2, _ := json.Marshal(map[string]any{"name": "p1-v3", "config": behaviorV3, "expected_revision": 2})
 	updReq2 := httptest.NewRequest(http.MethodPut, "/api/builder/behavior-profiles/"+ap.ID, bytes.NewReader(updBody2))
 	updReq2.SetPathValue("id", ap.ID)
@@ -265,11 +250,7 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 		return rec
 	}
 
-	behavior := model.BehaviorProfile{
-		SchemaVersion: 4,
-		Modules:       []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname"}}},
-		Actions:       []model.ActionStep{{Type: "collect", Params: json.RawMessage(`{"instances":["id"]}`)}, {Type: "send", Params: json.RawMessage(`{"what":"events"}`)}},
-	}
+	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }\n"}
 	rec := do(http.MethodPost, "/api/builder/behavior-profiles", map[string]any{"name": "beh", "config": behavior}, "alice")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create behavior = %d %s", rec.Code, rec.Body.String())
@@ -312,7 +293,7 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 
 	// Publish behavior revision 2, then update recipe with refs.behavior only.
 	behaviorV2 := behavior
-	behaviorV2.Modules = []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname", "username"}}}
+	behaviorV2.CustomSource = "int main() { return 2; }\n"
 	rec = do(http.MethodPut, "/api/builder/behavior-profiles/"+beh.ID, map[string]any{"name": "beh-v2", "config": behaviorV2, "expected_revision": 1}, "alice")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update behavior = %d %s", rec.Code, rec.Body.String())
@@ -373,5 +354,116 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 	rev3, err := st.GetRevision(ctx, model.KindBehavior, beh.ID, 3)
 	if err != nil || rev3.Note != "rollback after QA" || rev3.CreatedBy != "carol" {
 		t.Fatalf("restored profile revision metadata = %+v err=%v", rev3, err)
+	}
+}
+
+func TestRuntimeHeadersCRUDAndBuiltinProtection(t *testing.T) {
+	h, _ := newTestBuilderHandler(t)
+
+	// 1) GET lists all 4 built-in headers and empty custom slice.
+	req := httptest.NewRequest(http.MethodGet, "/api/builder/headers", nil)
+	rec := httptest.NewRecorder()
+	h.ListHeaders(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /builder/headers status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Builtin []model.RuntimeHeader `json:"builtin"`
+		Custom  []model.RuntimeHeader `json:"custom"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode headers: %v", err)
+	}
+	if len(listResp.Builtin) != 5 || len(listResp.Custom) != 0 {
+		t.Fatalf("unexpected header counts: builtin=%d custom=%d", len(listResp.Builtin), len(listResp.Custom))
+	}
+	for _, b := range listResp.Builtin {
+		if !b.Builtin || strings.TrimSpace(b.Content) == "" {
+			t.Fatalf("builtin header invalid: %+v", b)
+		}
+	}
+
+	// 2) Built-in names cannot be created, updated, or deleted (case-insensitively).
+	for _, builtinName := range []string{"agent_runtime.h", "AGENT_WIN.H", "agent_pdf.h"} {
+		body, _ := json.Marshal(map[string]any{"name": builtinName, "content": "#pragma once\n"})
+		creq := httptest.NewRequest(http.MethodPost, "/api/builder/headers", bytes.NewReader(body))
+		crec := httptest.NewRecorder()
+		h.CreateHeader(crec, creq)
+		if crec.Code != http.StatusConflict {
+			t.Fatalf("create colliding builtin %q = %d want 409 (%s)", builtinName, crec.Code, crec.Body.String())
+		}
+
+		ureq := httptest.NewRequest(http.MethodPut, "/api/builder/headers/"+builtinName, bytes.NewReader(body))
+		ureq.SetPathValue("name", builtinName)
+		urec := httptest.NewRecorder()
+		h.UpdateHeader(urec, ureq)
+		if urec.Code != http.StatusConflict {
+			t.Fatalf("update builtin %q = %d want 409 (%s)", builtinName, urec.Code, urec.Body.String())
+		}
+
+		dreq := httptest.NewRequest(http.MethodDelete, "/api/builder/headers/"+builtinName, nil)
+		dreq.SetPathValue("name", builtinName)
+		drec := httptest.NewRecorder()
+		h.DeleteHeader(drec, dreq)
+		if drec.Code != http.StatusConflict {
+			t.Fatalf("delete builtin %q = %d want 409 (%s)", builtinName, drec.Code, drec.Body.String())
+		}
+	}
+
+	// 3) Invalid filenames are rejected with 422.
+	for _, badName := range []string{"../escape.h", "bad.cpp", "sub/foo.h", ""} {
+		body, _ := json.Marshal(map[string]any{"name": badName, "content": "#pragma once\n"})
+		creq := httptest.NewRequest(http.MethodPost, "/api/builder/headers", bytes.NewReader(body))
+		crec := httptest.NewRecorder()
+		h.CreateHeader(crec, creq)
+		if crec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid name %q = %d want 422 (%s)", badName, crec.Code, crec.Body.String())
+		}
+	}
+
+	// 4) Create, duplicate-check (case-insensitive), update, list, and delete custom header.
+	createBody, _ := json.Marshal(map[string]any{
+		"name":        "my_helpers.h",
+		"description": "Shared helpers",
+		"content":     "#pragma once\nnamespace custom { inline int magic() { return 7; } }\n",
+	})
+	creq := httptest.NewRequest(http.MethodPost, "/api/builder/headers", bytes.NewReader(createBody))
+	crec := httptest.NewRecorder()
+	h.CreateHeader(crec, creq)
+	if crec.Code != http.StatusCreated {
+		t.Fatalf("create custom header = %d (%s)", crec.Code, crec.Body.String())
+	}
+
+	dupBody, _ := json.Marshal(map[string]any{"name": "MY_HELPERS.H", "content": "#pragma once\n"})
+	dupReq := httptest.NewRequest(http.MethodPost, "/api/builder/headers", bytes.NewReader(dupBody))
+	dupRec := httptest.NewRecorder()
+	h.CreateHeader(dupRec, dupReq)
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("duplicate custom header = %d want 409 (%s)", dupRec.Code, dupRec.Body.String())
+	}
+
+	updBody, _ := json.Marshal(map[string]any{
+		"description": "Shared helpers v2",
+		"content":     "#pragma once\nnamespace custom { inline int magic() { return 42; } }\n",
+	})
+	ureq := httptest.NewRequest(http.MethodPut, "/api/builder/headers/my_helpers.h", bytes.NewReader(updBody))
+	ureq.SetPathValue("name", "my_helpers.h")
+	urec := httptest.NewRecorder()
+	h.UpdateHeader(urec, ureq)
+	if urec.Code != http.StatusOK {
+		t.Fatalf("update custom header = %d (%s)", urec.Code, urec.Body.String())
+	}
+	var updated model.RuntimeHeader
+	_ = json.Unmarshal(urec.Body.Bytes(), &updated)
+	if updated.Description != "Shared helpers v2" || !strings.Contains(updated.Content, "return 42;") {
+		t.Fatalf("unexpected updated header: %+v", updated)
+	}
+
+	dreq := httptest.NewRequest(http.MethodDelete, "/api/builder/headers/my_helpers.h", nil)
+	dreq.SetPathValue("name", "my_helpers.h")
+	drec := httptest.NewRecorder()
+	h.DeleteHeader(drec, dreq)
+	if drec.Code != http.StatusNoContent {
+		t.Fatalf("delete custom header = %d (%s)", drec.Code, drec.Body.String())
 	}
 }

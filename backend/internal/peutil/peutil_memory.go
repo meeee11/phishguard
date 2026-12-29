@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sort"
 	"unicode/utf16"
 
 	"github.com/tc-hib/winres"
@@ -72,6 +73,24 @@ func (s *Service) SetVersionInfoBytes(data []byte, vi version.Info) ([]byte, err
 func AddRCDATAResource(data []byte, name string, content []byte) ([]byte, error) {
 	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
 		_ = rs.Set(winres.RT_RCDATA, winres.Name(name), 0x0409, content)
+	})
+}
+
+// AddRCDATAResources merges multiple named RT_RCDATA resources in a single
+// resource-table rewrite (language en-US 0x409), preserving unrelated resources.
+func AddRCDATAResources(data []byte, resources map[string][]byte) ([]byte, error) {
+	if len(resources) == 0 {
+		return bytes.Clone(data), nil
+	}
+	names := make([]string, 0, len(resources))
+	for name := range resources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
+		for _, name := range names {
+			_ = rs.Set(winres.RT_RCDATA, winres.Name(name), 0x0409, resources[name])
+		}
 	})
 }
 

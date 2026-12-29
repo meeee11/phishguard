@@ -105,14 +105,14 @@ func (s *Store) CreateCanaryToken(ctx context.Context, tok store.CanaryToken) (s
 }
 
 func (s *Store) GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error) {
-	tok, err := getOneCached(ctx, s, `SELECT `+canaryTokenCols+` FROM campaign_canary_tokens WHERE token_hash = ?`,
+	tok, err := getOne(ctx, s.reader(ctx), `SELECT `+canaryTokenCols+` FROM campaign_canary_tokens WHERE token_hash = ?`,
 		[]any{hash}, scanCanaryToken)
 	return tok, wrapErr("get canary token", err)
 }
 
 func (s *Store) MarkCanaryTokenSeen(ctx context.Context, id string) error {
 	now := doctime.Now()
-	_, err := s.cachedExec(ctx, `UPDATE campaign_canary_tokens SET first_seen_at = COALESCE(first_seen_at, ?), last_seen_at = ? WHERE id = ?`, now, now, id)
+	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_canary_tokens SET first_seen_at = COALESCE(first_seen_at, ?), last_seen_at = ? WHERE id = ?`, now, now, id)
 	return wrapErr("mark canary token seen", err)
 }
 
@@ -220,6 +220,45 @@ func (s *Store) ClearCanaryData(ctx context.Context, campaignID string) (int64, 
 		}
 		if _, err := exec.ExecContext(txCtx, `DELETE FROM campaign_canary_tokens WHERE campaign_id = ?`, campaignID); err != nil {
 			return fmt.Errorf("clear canary: delete tokens: %w", err)
+		}
+		canaryPayloadIDs, perr := queryStrings(txCtx, exec, `SELECT payload_id FROM issued_payloads WHERE campaign_id = ? AND source = 'campaign_canary'`, campaignID)
+		if perr != nil {
+			return fmt.Errorf("clear canary: list payloads: %w", perr)
+		}
+		if len(canaryPayloadIDs) > 0 {
+			type blobRef struct {
+				sha   string
+				count int
+			}
+			var refs []blobRef
+			if err := forEachChunked(txCtx, exec, canaryPayloadIDs, func(ph string) string {
+				return `SELECT blob_sha256, COUNT(*) FROM evidence_links WHERE payload_id IN (` + ph + `) GROUP BY blob_sha256`
+			}, nil, func(r rowScanner) error {
+				var br blobRef
+				if err := r.Scan(&br.sha, &br.count); err != nil {
+					return err
+				}
+				refs = append(refs, br)
+				return nil
+			}); err != nil {
+				return fmt.Errorf("clear canary: read evidence refs: %w", err)
+			}
+			for _, table := range []string{"payload_observations", "payload_runs", "payload_seq_windows", "host_payload_links", "evidence_links", "build_records"} {
+				if err := chunkStrings(canaryPayloadIDs, 400, func(chunk []string) error {
+					_, derr := exec.ExecContext(txCtx, `DELETE FROM `+table+` WHERE payload_id IN (`+placeholders(len(chunk))+`)`, toAnySlice(chunk)...)
+					return derr
+				}); err != nil {
+					return fmt.Errorf("clear canary: delete %s: %w", table, err)
+				}
+			}
+			for _, br := range refs {
+				if _, uerr := exec.ExecContext(txCtx, `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256 = ?`, br.count, br.sha); uerr != nil {
+					return fmt.Errorf("clear canary: decrement evidence blob: %w", uerr)
+				}
+			}
+			if _, err := exec.ExecContext(txCtx, `DELETE FROM issued_payloads WHERE campaign_id = ? AND source = 'campaign_canary'`, campaignID); err != nil {
+				return fmt.Errorf("clear canary: delete issued payloads: %w", err)
+			}
 		}
 		deleted, err = execAffected(txCtx, exec, `DELETE FROM campaign_canary_targets WHERE campaign_id = ?`, campaignID)
 		return wrapErr("clear canary: delete targets", err)

@@ -108,7 +108,7 @@ func (s *Store) SearchSMTPAccounts(ctx context.Context, search string, limit int
 	return searchLike(ctx, s.reader(ctx), "smtp_accounts", smtpAccountColumns, `created_at DESC, rowid DESC`, search, []string{"name", "host", "from_address"}, limit, scanSMTPAccount)
 }
 func (s *Store) GetSMTPAccount(ctx context.Context, id string) (SMTPAccount, error) {
-	a, err := getOneCached(ctx, s, `SELECT `+smtpAccountColumns+` FROM smtp_accounts WHERE id = ?`, []any{id}, scanSMTPAccount)
+	a, err := getOne(ctx, s.reader(ctx), `SELECT `+smtpAccountColumns+` FROM smtp_accounts WHERE id = ?`, []any{id}, scanSMTPAccount)
 	return a, wrapErr("get smtp account", err)
 }
 func smtpWriteArgs(a SMTPAccount) []any {

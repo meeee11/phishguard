@@ -191,7 +191,7 @@ func (s *Store) ListScenarioPages(ctx context.Context, scenarioID string) ([]Sce
 	return list, len(list), wrapErr("list scenario pages", err)
 }
 func (s *Store) ListScenarioPagesMeta(ctx context.Context, scenarioID string) ([]ScenarioPage, int, error) {
-	list, err := queryAllCached(ctx, s, `SELECT `+scenarioPageMetaCols+` FROM scenario_pages WHERE scenario_id=? ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{scenarioID}, scanScenarioPageMeta)
+	list, err := queryAll(ctx, s.reader(ctx), `SELECT `+scenarioPageMetaCols+` FROM scenario_pages WHERE scenario_id=? ORDER BY sort_order ASC, created_at ASC, rowid ASC`, []any{scenarioID}, scanScenarioPageMeta)
 	return list, len(list), wrapErr("list scenario pages meta", err)
 }
 func (s *Store) GetScenarioPage(ctx context.Context, id string) (ScenarioPage, error) {
@@ -314,24 +314,24 @@ func (s *Store) CreateFlowSession(ctx context.Context, fs FlowSession) (FlowSess
 		fs.LastActiveAt = now
 	}
 	fs.Status, fs.VariablesJSON, fs.VisitedPages, fs.SubmittedPages = defaultStr(fs.Status, "active"), defaultStr(fs.VariablesJSON, "{}"), defaultStr(fs.VisitedPages, "[]"), defaultStr(fs.SubmittedPages, "[]")
-	return execRet(ctx, s.cached(), fs, "create flow session",
+	return execRet(ctx, s.executor(ctx), fs, "create flow session",
 		`INSERT INTO flow_sessions (id, page_token_hash, scenario_id, campaign_id, target_id, current_page_id, variables_json, visited_pages, submitted_pages, started_at, last_active_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		fs.ID, fs.PageTokenHash, fs.ScenarioID, fs.CampaignID, fs.TargetID, fs.CurrentPageID, fs.VariablesJSON, fs.VisitedPages, fs.SubmittedPages, fs.StartedAt, fs.LastActiveAt, fs.Status)
 }
 func (s *Store) GetFlowSessionByToken(ctx context.Context, tokenHash string) (FlowSession, error) {
-	return getOneCached(ctx, s, `SELECT `+flowSessionCols+` FROM flow_sessions WHERE page_token_hash=?`, []any{tokenHash}, scanFlowSession)
+	return getOne(ctx, s.reader(ctx), `SELECT `+flowSessionCols+` FROM flow_sessions WHERE page_token_hash=?`, []any{tokenHash}, scanFlowSession)
 }
 func (s *Store) GetFlowSessionByTarget(ctx context.Context, targetID string) (FlowSession, error) {
-	return getOneCached(ctx, s, `SELECT `+flowSessionCols+` FROM flow_sessions WHERE target_id=? ORDER BY last_active_at DESC LIMIT 1`, []any{targetID}, scanFlowSession)
+	return getOne(ctx, s.reader(ctx), `SELECT `+flowSessionCols+` FROM flow_sessions WHERE target_id=? ORDER BY last_active_at DESC LIMIT 1`, []any{targetID}, scanFlowSession)
 }
 func (s *Store) UpdateFlowSession(ctx context.Context, fs FlowSession) (FlowSession, error) {
 	fs.LastActiveAt = doctime.Now()
-	return execMustRet(ctx, s.cached(), fs, "update flow session", `UPDATE flow_sessions SET current_page_id=?, variables_json=?, visited_pages=?, submitted_pages=?, last_active_at=?, status=? WHERE id=? AND status='active'`,
+	return execMustRet(ctx, s.executor(ctx), fs, "update flow session", `UPDATE flow_sessions SET current_page_id=?, variables_json=?, visited_pages=?, submitted_pages=?, last_active_at=?, status=? WHERE id=? AND status='active'`,
 		fs.CurrentPageID, fs.VariablesJSON, fs.VisitedPages, fs.SubmittedPages, fs.LastActiveAt, fs.Status, fs.ID)
 }
 func (s *Store) FinishFlowSession(ctx context.Context, id, status string) error {
 	now := doctime.Now()
-	return wrapErr("finish flow session", execMustAffect(ctx, s.cached(), `UPDATE flow_sessions SET status=?, finished_at=?, last_active_at=? WHERE id=? AND status='active'`, status, now, now, id))
+	return wrapErr("finish flow session", execMustAffect(ctx, s.executor(ctx), `UPDATE flow_sessions SET status=?, finished_at=?, last_active_at=? WHERE id=? AND status='active'`, status, now, now, id))
 }
 func (s *Store) BatchExpireFlowSessions(ctx context.Context, before doctime.Instant, limit int) ([]string, error) {
 	limit, now := defaultLimit(limit, 200), doctime.Now()
@@ -359,11 +359,11 @@ func (s *Store) BatchExpireFlowSessions(ctx context.Context, before doctime.Inst
 }
 func (s *Store) queryFlowJourney(ctx context.Context, col, val, op string) ([]domainflow.FlowJourneyEvent, int, error) {
 	const cols = `created_at, event_type, ip, user_agent, metadata_json`
-	events, err := queryAllCached(ctx, s, `SELECT `+cols+` FROM campaign_events WHERE `+col+` = ? ORDER BY created_at ASC`, []any{val}, scanJourneyEvent)
+	events, err := queryAll(ctx, s.reader(ctx), `SELECT `+cols+` FROM campaign_events WHERE `+col+` = ? ORDER BY created_at ASC`, []any{val}, scanJourneyEvent)
 	return events, len(events), wrapErr(op, err)
 }
 func (s *Store) GetFlowJourney(ctx context.Context, tokenHash string) ([]domainflow.FlowJourneyEvent, int, error) {
-	tokenID, err := queryScalar[string](ctx, s.cached(), `SELECT id FROM campaign_tracking_tokens WHERE token_hash = ?`, tokenHash)
+	tokenID, err := queryScalar[string](ctx, s.reader(ctx), `SELECT id FROM campaign_tracking_tokens WHERE token_hash = ?`, tokenHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return []domainflow.FlowJourneyEvent{}, 0, nil
 	}
@@ -383,7 +383,7 @@ func (s *Store) GetPageFunnel(ctx context.Context, campaignID string) ([]domainf
 		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = 'active'
 		WHERE e.campaign_id = ? AND e.event_type IN ('page_visited','form_submitted') AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
 		GROUP BY e.path HAVING visits > 0 ORDER BY MIN(CASE WHEN e.event_type='page_visited' THEN e.created_at END) ASC`
-	funnel, err := queryAllCached(ctx, s, q, []any{campaignID}, func(r rowScanner) (domainflow.PageFunnelRow, error) {
+	funnel, err := queryAll(ctx, s.reader(ctx), q, []any{campaignID}, func(r rowScanner) (domainflow.PageFunnelRow, error) {
 		var row domainflow.PageFunnelRow
 		return row, r.Scan(&row.PagePath, &row.Visits, &row.Submissions)
 	})
@@ -459,7 +459,7 @@ func (s *Store) GetBranchDistribution(ctx context.Context, campaignID string) ([
 		hasPendingSubmit  bool
 		seenForTarget     = make(map[branchKey]struct{})
 	)
-	if err := forEachRow(ctx, s.cached(), q, []any{campaignID}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), q, []any{campaignID}, func(r rowScanner) error {
 		var targetID, eventType string
 		var rawPath sql.NullString
 		var ts int64

@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -40,7 +42,7 @@ func (s *Store) CreateTrackingToken(ctx context.Context, t TrackingToken) (Track
 	if !t.ExpiresAt.Valid() {
 		t.ExpiresAt = doctime.New(now.AddDate(0, 3, 0))
 	}
-	_, err = s.cachedExec(ctx, `INSERT INTO campaign_tracking_tokens
+	_, err = s.executor(ctx).ExecContext(ctx, `INSERT INTO campaign_tracking_tokens
 		(id, campaign_id, target_id, token_hash, token_type, parent_token_id, label, status, expires_at, created_at, secret_enc)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.ID, t.CampaignID, t.TargetID, t.TokenHash, t.TokenType, nullIfEmpty(t.ParentTokenID), t.Label, t.Status, t.ExpiresAt, t.CreatedAt, nullIfEmpty(t.SecretEnc))
@@ -48,7 +50,7 @@ func (s *Store) CreateTrackingToken(ctx context.Context, t TrackingToken) (Track
 }
 
 func (s *Store) GetTrackingTokenByHash(ctx context.Context, hash string) (TrackingToken, error) {
-	t, err := getOneCached(ctx, s, `SELECT id, campaign_id, target_id, token_hash, token_type, COALESCE(parent_token_id,''),
+	t, err := getOne(ctx, s.reader(ctx), `SELECT id, campaign_id, target_id, token_hash, token_type, COALESCE(parent_token_id,''),
 		label, status, expires_at, revoked_at, COALESCE(revoke_reason,''), first_seen_at, last_seen_at, created_at
 		FROM campaign_tracking_tokens WHERE token_hash = ?`, []any{hash}, func(r rowScanner) (TrackingToken, error) {
 		var t TrackingToken
@@ -60,17 +62,17 @@ func (s *Store) GetTrackingTokenByHash(ctx context.Context, hash string) (Tracki
 
 func (s *Store) MarkTokenSeen(ctx context.Context, id string) (bool, error) {
 	now := doctime.Now()
-	n, err := execAffected(ctx, s.cached(), `UPDATE campaign_tracking_tokens SET first_seen_at = ?, last_seen_at = ? WHERE id = ? AND first_seen_at IS NULL`, now, now, id)
+	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_tracking_tokens SET first_seen_at = ?, last_seen_at = ? WHERE id = ? AND first_seen_at IS NULL`, now, now, id)
 	if err != nil || n == 1 {
 		return n == 1, err
 	}
-	_, err = s.cachedExec(ctx, `UPDATE campaign_tracking_tokens SET last_seen_at = ? WHERE id = ?`, now, id)
+	_, err = s.executor(ctx).ExecContext(ctx, `UPDATE campaign_tracking_tokens SET last_seen_at = ? WHERE id = ?`, now, id)
 	return false, err
 }
 
 func (s *Store) TouchTokenSeen(ctx context.Context, id string) error {
 	now := doctime.Now()
-	_, err := s.cachedExec(ctx, `UPDATE campaign_tracking_tokens SET first_seen_at = COALESCE(first_seen_at, ?), last_seen_at = ? WHERE id = ?`, now, now, id)
+	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_tracking_tokens SET first_seen_at = COALESCE(first_seen_at, ?), last_seen_at = ? WHERE id = ?`, now, now, id)
 	return wrapErr("touch token seen", err)
 }
 
@@ -119,7 +121,7 @@ func (s *Store) WriteCampaignEvent(ctx context.Context, e CampaignEvent) error {
 	}
 	e.CreatedDate, e.MetadataJSON = e.CreatedAt.Date(), defaultStr(e.MetadataJSON, "{}")
 	evPath, fieldKey := extractEventMetaPathAndField(e.MetadataJSON, e.EventType)
-	_, err = s.cachedExec(ctx, `INSERT INTO campaign_events
+	_, err = s.executor(ctx).ExecContext(ctx, `INSERT INTO campaign_events
 		(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, duration_ms, path, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.CampaignID, e.TargetID, nullIfEmpty(e.TokenID), e.EventType, e.IP, e.UserAgent, e.Referer,
@@ -185,7 +187,7 @@ func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, 
 		last_open_ua = CASE WHEN ? = 1 AND ? != '' AND (last_open_ua_at IS NULL OR ? >= last_open_ua_at) THEN ? ELSE last_open_ua END,
 		last_open_ua_at = CASE WHEN ? = 1 AND ? != '' AND (last_open_ua_at IS NULL OR ? >= last_open_ua_at) THEN ? ELSE last_open_ua_at END
 	WHERE id = ?`
-	if _, err := s.cachedExec(ctx, q,
+	if _, err := s.executor(ctx).ExecContext(ctx, q,
 		isSent, isSent, ts, ts,
 		isOpen, isOpen, ts, ts, isOpen, ts, ts,
 		isClick, isClick, ts, ts, isClick, ts, ts,
@@ -208,7 +210,7 @@ func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, 
 		return wrapErr("rollup campaign target event", err)
 	}
 	if isSubmit == 1 {
-		_, _ = s.cachedExec(ctx, `UPDATE site_services SET submission_count = submission_count + 1
+		_, _ = s.executor(ctx).ExecContext(ctx, `UPDATE site_services SET submission_count = submission_count + 1
 			WHERE id = (SELECT site_service_id FROM campaigns WHERE id = ? AND site_service_id != '')
 			  AND EXISTS (SELECT 1 FROM campaign_targets WHERE id = ? AND status = 'active')`,
 			e.CampaignID, e.TargetID)
@@ -225,33 +227,56 @@ func (s *Store) RecordTargetDwell(ctx context.Context, targetID string, dwellMs 
 	if !at.Valid() {
 		at = doctime.Now()
 	}
-	if len(touchedFields) == 0 {
-		_, err := s.cachedExec(ctx, `UPDATE campaign_targets SET
+	var tokens []string
+	if len(touchedFields) > 0 {
+		seen := make(map[string]struct{}, len(touchedFields))
+		for _, fk := range touchedFields {
+			trimmed := strings.TrimSpace(fk)
+			if trimmed == "" {
+				continue
+			}
+			tok := "|" + strings.ReplaceAll(trimmed, "|", "_") + "|"
+			if _, dup := seen[tok]; dup {
+				continue
+			}
+			seen[tok] = struct{}{}
+			tokens = append(tokens, tok)
+		}
+	}
+	if len(tokens) == 0 {
+		_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_targets SET
 			dwell_ms = CASE WHEN ? > dwell_ms THEN ? ELSE dwell_ms END,
 			last_event_at = CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END
 			WHERE id = ?`, dwellMs, dwellMs, at, at, targetID)
 		return wrapErr("record target dwell", err)
 	}
-	for i, fk := range touchedFields {
-		tok := "|" + strings.ReplaceAll(strings.TrimSpace(fk), "|", "_") + "|"
-		if tok == "||" {
-			continue
+	return s.RunInTx(ctx, func(txCtx context.Context) error {
+		var existing string
+		err := s.reader(txCtx).QueryRowContext(txCtx, `SELECT touched_keys FROM campaign_targets WHERE id = ?`, targetID).Scan(&existing)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return wrapErr("read target touched keys", err)
 		}
-		dm := int64(0)
-		if i == 0 {
-			dm = dwellMs
+		var sb strings.Builder
+		sb.WriteString(existing)
+		added := 0
+		for _, tok := range tokens {
+			if !strings.Contains(existing, tok) {
+				sb.WriteString(tok)
+				added++
+			}
 		}
-		if _, err := s.cachedExec(ctx, `UPDATE campaign_targets SET
+		_, err = s.executor(txCtx).ExecContext(txCtx, `UPDATE campaign_targets SET
 			dwell_ms = CASE WHEN ? > dwell_ms THEN ? ELSE dwell_ms END,
 			first_interacted_at = CASE WHEN first_interacted_at IS NULL OR ? < first_interacted_at THEN ? ELSE first_interacted_at END,
-			touched_keys = CASE WHEN instr(touched_keys, ?) = 0 THEN touched_keys || ? ELSE touched_keys END,
-			fields_touched_count = CASE WHEN instr(touched_keys, ?) = 0 THEN fields_touched_count + 1 ELSE fields_touched_count END,
+			touched_keys = ?,
+			fields_touched_count = fields_touched_count + ?,
 			last_event_at = CASE WHEN last_event_at IS NULL OR ? > last_event_at THEN ? ELSE last_event_at END
-			WHERE id = ?`, dm, dm, at, at, tok, tok, tok, at, at, targetID); err != nil {
-			return wrapErr("record target dwell fields", err)
-		}
-	}
-	return nil
+			WHERE id = ?`, dwellMs, dwellMs, at, at, sb.String(), added, at, at, targetID)
+		return wrapErr("record target dwell fields", err)
+	})
 }
 
 func (s *Store) ListCampaignEvents(ctx context.Context, campaignID string, page, pageSize int) ([]CampaignEvent, int, error) {
@@ -268,7 +293,7 @@ func (s *Store) listCampaignEvents(ctx context.Context, campaignID, eventType st
 		where += ` AND event_type = ?`
 		args = append(args, eventType)
 	}
-	return listPage(ctx, s.cached(), `SELECT COUNT(*) FROM campaign_events WHERE `+where,
+	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_events WHERE `+where,
 		`SELECT `+campaignEventListColumns+` FROM campaign_events WHERE `+where+` ORDER BY created_at DESC, rowid DESC`,
 		args, page, pageSize, scanCampaignEvent)
 }
@@ -313,5 +338,5 @@ func (s *Store) ListWarRoomLiveFeed(ctx context.Context, campaignID string, limi
 	q := `SELECT ` + campaignEventListColumns + ` FROM campaign_events
 		WHERE campaign_id = ? AND invalid_token_suspected = 0 AND event_type IN ` + feedTypes + ` AND ` + activeTargetEventFilter + `
 		ORDER BY created_at DESC, rowid DESC LIMIT ?`
-	return queryAll(ctx, s.cached(), q, []any{campaignID, limit}, scanCampaignEvent)
+	return queryAll(ctx, s.reader(ctx), q, []any{campaignID, limit}, scanCampaignEvent)
 }

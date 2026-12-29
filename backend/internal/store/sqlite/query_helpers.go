@@ -12,24 +12,6 @@ import (
 
 const defaultChunkSize = 500
 
-// cachedReadExec adapts *Store's prepared-statement cache to sqlExecutor for STATIC SQL templates only.
-type cachedReadExec struct{ s *Store }
-
-func (c cachedReadExec) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
-	return c.s.cachedQuery(ctx, q, args...)
-}
-func (c cachedReadExec) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
-	return c.s.cachedQueryRow(ctx, q, args...)
-}
-func (c cachedReadExec) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
-	return c.s.cachedExec(ctx, q, args...)
-}
-func (c cachedReadExec) PrepareContext(ctx context.Context, q string) (*sql.Stmt, error) {
-	return c.s.reader(ctx).PrepareContext(ctx, q)
-}
-
-func (s *Store) cached() sqlExecutor { return cachedReadExec{s} }
-
 func defaultLimit(limit, def int) int {
 	if limit <= 0 {
 		return def
@@ -87,11 +69,6 @@ func queryAll[T any](ctx context.Context, exec sqlExecutor, query string, args [
 	return scanAll(rows, err, scan)
 }
 
-func queryAllCached[T any](ctx context.Context, s *Store, query string, args []any, scan func(rowScanner) (T, error)) ([]T, error) {
-	rows, err := s.cachedQuery(ctx, query, args...)
-	return scanAll(rows, err, scan)
-}
-
 func forEachRows(rows *sql.Rows, qerr error, fn func(rowScanner) error) error {
 	if qerr != nil {
 		return qerr
@@ -108,18 +85,6 @@ func forEachRows(rows *sql.Rows, qerr error, fn func(rowScanner) error) error {
 func forEachRow(ctx context.Context, exec sqlExecutor, query string, args []any, fn func(rowScanner) error) error {
 	rows, err := exec.QueryContext(ctx, query, args...)
 	return forEachRows(rows, err, fn)
-}
-
-func getOneCached[T any](ctx context.Context, s *Store, query string, args []any, scan func(rowScanner) (T, error)) (T, error) {
-	var zero T
-	item, err := scan(s.cachedQueryRow(ctx, query, args...))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return zero, ErrNotFound
-		}
-		return zero, err
-	}
-	return item, nil
 }
 
 func queryScalar[T any](ctx context.Context, exec sqlExecutor, query string, args ...any) (T, error) {

@@ -58,18 +58,18 @@ var (
 )
 
 type managedListener struct {
-	listener net.Listener
-	config   model.Listener
-	cancel   context.CancelFunc
-	server   *http.Server
+	listener  net.Listener
+	config    model.Listener
+	codecMode atomic.Value
+	cancel    context.CancelFunc
+	server    *http.Server
 }
 
 type Service struct {
 	store       Store
 	mu          sync.RWMutex
 	closed      bool
-	opMu        sync.Mutex
-	opLocks     map[string]*sync.Mutex
+	opLocks     util.KeyedLock
 	blobLocks   util.KeyedLock
 	listeners   map[string]*managedListener
 	evidenceDir string
@@ -86,13 +86,14 @@ func New(st Store, evidenceDir string) *Service {
 	return &Service{
 		store:       st,
 		listeners:   map[string]*managedListener{},
-		opLocks:     map[string]*sync.Mutex{},
 		evidenceDir: evidenceDir,
 		connSlots:   make(chan struct{}, maxBeaconConnections),
 		largeSlots:  make(chan struct{}, maxLargeFrameSlots),
 		drops:       dropevent.New(st),
 	}
 }
+
+func (s *Service) BlobLocks() *util.KeyedLock { return &s.blobLocks }
 
 func (s *Service) SetGuard(g *guard.Guard)                { s.guard.Store(g) }
 func (s *Service) SetKeyring(kr *crypto.BeaconKeyring)    { s.keyring.Store(kr) }
@@ -108,15 +109,25 @@ func (s *Service) publish(typ, campaignID string) {
 }
 
 func (s *Service) lockListener(id string) func() {
-	s.opMu.Lock()
-	mu, ok := s.opLocks[id]
-	if !ok {
-		mu = &sync.Mutex{}
-		s.opLocks[id] = mu
+	return s.opLocks.Lock(id)
+}
+
+func (s *Service) SetListenerCodecMode(id, mode string) {
+	if s == nil {
+		return
 	}
-	s.opMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	unlock := s.lockListener(id)
+	defer unlock()
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		mode = "auto"
+	}
+	s.mu.RLock()
+	ml := s.listeners[id]
+	s.mu.RUnlock()
+	if ml != nil {
+		ml.codecMode.Store(mode)
+	}
 }
 
 func (s *Service) StartListener(ctx context.Context, id string) error {
@@ -155,8 +166,14 @@ func (s *Service) StartListener(ctx context.Context, id string) error {
 		MinVersion:   tls.VersionTLS12,
 	})
 	listenCtx, cancel := context.WithCancel(context.Background())
+	ml := &managedListener{listener: rawLn, config: cfg, cancel: cancel}
+	mode := strings.TrimSpace(cfg.CodecMode)
+	if mode == "" {
+		mode = "auto"
+	}
+	ml.codecMode.Store(mode)
 	srv := &http.Server{
-		Handler:           s.beaconHTTPHandler(cfg),
+		Handler:           s.beaconHTTPHandler(ml),
 		MaxHeaderBytes:    8 << 10,
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       120 * time.Second,
@@ -164,7 +181,7 @@ func (s *Service) StartListener(ctx context.Context, id string) error {
 		IdleTimeout:       75 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return listenCtx },
 	}
-	ml := &managedListener{listener: rawLn, config: cfg, cancel: cancel, server: srv}
+	ml.server = srv
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -196,6 +213,7 @@ func (s *Service) StartListener(ctx context.Context, id string) error {
 }
 
 func (s *Service) serveListener(id string, ml *managedListener, ln net.Listener) {
+	defer ln.Close()
 	err := ml.server.Serve(ln)
 	s.mu.Lock()
 	if s.listeners[id] != ml {
@@ -229,10 +247,11 @@ func (s *Service) StopListener(ctx context.Context, id string) error {
 		if err := ml.server.Shutdown(shutdownCtx); err != nil {
 			_ = ml.server.Close()
 		}
+		_ = ml.listener.Close()
 		ml.cancel()
 	}
 	err := s.store.SetListenerStatus(ctx, id, model.ListenerStopped)
-	if err == nil {
+	if err == nil || ok {
 		s.publish(eventssvc.TypeBeaconListener, "")
 	}
 	return err
@@ -286,13 +305,15 @@ func (s *Service) Close() {
 			if err := m.server.Shutdown(shutdownCtx); err != nil {
 				_ = m.server.Close()
 			}
+			_ = m.listener.Close()
 			m.cancel()
 		}(ml)
 	}
 	wg.Wait()
 }
 
-func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
+func (s *Service) beaconHTTPHandler(ml *managedListener) http.Handler {
+	cfg := ml.config
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g := s.guard.Load()
 		if g != nil {
@@ -313,7 +334,11 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			writeRetryAfter(w, http.StatusServiceUnavailable, 1*time.Second)
 			return
 		}
-		codec, err := proto.SelectCodec(cfg.CodecMode, r.Header)
+		codecMode, _ := ml.codecMode.Load().(string)
+		if codecMode == "" {
+			codecMode = cfg.CodecMode
+		}
+		codec, err := proto.SelectCodec(codecMode, r.Header)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -374,7 +399,12 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 		}
 		issued, err := s.store.GetIssuedPayload(r.Context(), frame.PayloadID)
 		if err != nil {
-			w.WriteHeader(http.StatusForbidden)
+			if errors.Is(err, store.ErrNotFound) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			logutil.Warnf("telemetry: get issued payload %s: %v", frame.PayloadID, err)
+			writeRetryAfter(w, http.StatusServiceUnavailable, 5*time.Second)
 			return
 		}
 		if issued.Status != model.PayloadActive {
@@ -419,6 +449,7 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 		}
 		var art *preparedArtifact
 		var unlockBlob func()
+		var blobCreated bool
 		if frame.MsgType == proto.MsgTypeArtifact {
 			art, err = s.prepareArtifact(frame.Body)
 			if err != nil {
@@ -434,9 +465,16 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			// DeleteHost/Prune/GC cannot unlink the blob before our link commits.
 			// Lock order is strictly blobLock -> SQLite tx, never the reverse.
 			unlockBlob = s.blobLocks.Lock(art.RelPath)
-			if s.evidenceDir != "" {
-				if werr := s.writeBlobFile(art.RelPath, art.Data); werr != nil {
+			defer func() {
+				if unlockBlob != nil {
 					unlockBlob()
+					unlockBlob = nil
+				}
+			}()
+			if s.evidenceDir != "" {
+				var werr error
+				blobCreated, werr = s.writeBlobFile(art.RelPath, art.Data)
+				if werr != nil {
 					logutil.Warnf("telemetry: write evidence blob: %v", werr)
 					writeRetryAfter(w, http.StatusServiceUnavailable, 5*time.Second)
 					return
@@ -445,9 +483,20 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			art.Data = nil
 		}
 		sourceIP := remoteHost(r.RemoteAddr)
-		effects, err := s.ingestFrame(context.WithoutCancel(r.Context()), cfg, issued, frame, sourceIP, art)
+		bgCtx := context.WithoutCancel(r.Context())
+		effects, err := s.ingestFrame(bgCtx, cfg, issued, frame, sourceIP, art)
+		if err != nil && blobCreated && art != nil && s.evidenceDir != "" {
+			checkCtx, checkCancel := context.WithTimeout(bgCtx, 5*time.Second)
+			if referenced, cerr := s.store.IsEvidenceBlobReferenced(checkCtx, art.RelPath); cerr == nil && !referenced {
+				if p := s.safeEvidencePath(art.RelPath); p != "" {
+					_ = os.Remove(p)
+				}
+			}
+			checkCancel()
+		}
 		if unlockBlob != nil {
 			unlockBlob()
+			unlockBlob = nil
 		}
 		if err != nil {
 			if errors.Is(err, ErrDuplicateFrame) {
@@ -460,7 +509,7 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			}
 			if errors.Is(err, ErrSeqRejected) {
 				if s.drops != nil {
-					s.drops.Record(r.Context(), store.DropEvent{
+					s.drops.Record(bgCtx, store.DropEvent{
 						Kind: store.DropScanner, CampaignID: issued.CampaignID, TargetID: issued.TargetID,
 						Channel: "beacon", Detail: fmt.Sprintf("telemetry_replay: rejected sequence %d outside window", frame.Seq),
 					})
@@ -473,7 +522,9 @@ func (s *Service) beaconHTTPHandler(cfg model.Listener) http.Handler {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		s.applySideEffects(r.Context(), issued, effects)
+		sideCtx, sideCancel := context.WithTimeout(bgCtx, 10*time.Second)
+		s.applySideEffects(sideCtx, issued, effects)
+		sideCancel()
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
@@ -563,20 +614,13 @@ func (s *Service) processEventsTx(ctx context.Context, issued model.IssuedPayloa
 	if len(eb.Records) == 0 {
 		return nil
 	}
-	instType := map[string]string{}
-	var behavior model.BehaviorProfile
-	if json.Unmarshal([]byte(issued.BehaviorSnapshotJSON), &behavior) == nil {
-		for _, mi := range behavior.Modules {
-			instType[mi.ID] = mi.Type
-		}
-	}
 	now := doctime.Now()
 	var signals hostSignals
 	var observations []model.Observation
 	for _, rec := range eb.Records {
-		mt := instType[rec.Module]
+		mt := rec.Type
 		if mt == "" {
-			mt = rec.Type
+			mt = rec.Module
 		}
 		dataJSON, _ := json.Marshal(rec.Fields)
 		observations = append(observations, model.Observation{
@@ -727,40 +771,40 @@ func (s *Service) safeEvidencePath(rel string) string {
 	return full
 }
 
-func (s *Service) writeBlobFile(relPath string, data []byte) error {
+func (s *Service) writeBlobFile(relPath string, data []byte) (bool, error) {
 	full := s.safeEvidencePath(relPath)
 	if full == "" {
-		return fmt.Errorf("invalid evidence path")
+		return false, fmt.Errorf("invalid evidence path")
 	}
 	if _, err := os.Stat(full); err == nil {
 		// Refresh mtime so orphan file sweep respects the grace window even
 		// when reusing a previously orphaned on-disk CAS file.
 		now := time.Now()
 		_ = os.Chtimes(full, now, now)
-		return nil
+		return false, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-		return err
+		return false, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(full), ".blob-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpPath := tmp.Name()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	if err := os.Rename(tmpPath, full); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
-	return nil
+	return true, nil
 }
 
 // removeUnreferencedBlobs deletes CAS files only after verifying under the

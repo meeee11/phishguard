@@ -159,20 +159,20 @@ var builtinResources = []builtinResource{
 		info: resourceInfo{
 			URI:         "phishguard://guides/builder-v4",
 			Name:        "Payload Builder v4 Contract & Workflow",
-			Description: "Authoritative v4 declarative resource model, immutable revisions, protocol status codes, cache tiers, telemetry queries and safe workflow.",
+			Description: "Authoritative v4 resource model (C++17 behavior source), immutable revisions, protocol status codes, cache tiers, telemetry queries and safe workflow.",
 			MimeType:    "text/markdown",
 		},
 		text: `# PHISHGUARD Payload Builder v4 (MCP Quick Reference)
 
 ## 1. Resource Model (4 immutable-versioned kinds)
-- **behavior**: modules/actions/runtime; 'ConditionNode' AST with ops and/or/not/eq/neq/contains/regex/gt/gte/lt/lte/exists; absent field = null (exists/eq/contains/regex false; neq true iff rhs != null); eq/neq are type-strict; case_insensitive only for eq/neq/contains; regex RE2-compatible; depth <= 16.
+- **behavior**: {schema_version: 4, custom_source: "<C++17 source>"}; source is compiled with MinGW-w64 and must implement int main(); agent_runtime.h is auto-included and exposes config(), Sink/Record/Field, records_json(), send_events_frame() and send_pending_artifacts().
 - **transport**: method POST|PUT, path, headers, user_agent, codec raw|json_b64|form_b64, response retry policy. Builtin presets are read-only: builtin-https-raw@v1, builtin-https-json@v1, builtin-https-form@v1.
 - **packaging**: metadata (icon/resources/signature attachments, strip_manifest, version_info) + delivery tree (executable/document/text/shortcut, none|zip, none|aes256, fixed|per_target password).
 - **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin=pinned (revision>=1 required) or latest; endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1 pinned r1.
 
 ## 2. Workflow
 1. Call builder_catalog, builder_defaults and builder_schema_get(kind) before authoring configs.
-2. Reuse existing profiles/recipes via list tools; create only when needed. Use builder_ai_draft to stage a candidate, review 'draft'/'repaired', then create explicitly — AI draft never saves.
+2. Reuse existing profiles/recipes via list tools; create only when needed. Use builder_generate_source for behavior C++ candidates and builder_ai_draft for transport/packaging/recipe; review the result, then create explicitly — AI generation never saves.
 3. Every save creates an immutable revision (rN). Updates take expected_revision (integer) and return 409 on conflict. Never silently repin recipe refs on update; when upgrading a pinned ref, compute diff first via builder_revision_diff, then PUT with the explicit new ref.
 4. Inspect history with builder_revisions_list / builder_revision_get / builder_revision_diff; restore by appending via builder_revision_restore (never rewrites old revisions).
 5. Validate build plan with builder_check (read-only: cache tier + historical p50 timings, no build). builder_build requires confirm=true, returns metadata (build_id/payload_id/sha256/hit_tier); download binary from console.

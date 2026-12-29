@@ -59,6 +59,7 @@ var (
 		"connection": true, "keep-alive": true, "proxy-authenticate": true, "proxy-authorization": true,
 		"te": true, "trailer": true, "transfer-encoding": true, "upgrade": true,
 		"content-length": true, "content-encoding": true, "host": true, "set-cookie": true, "location": true,
+		"vary": true,
 	}
 	staticReservedPrefixSegments = map[string]bool{"favicon.ico": true, "healthz": true, ".well-known": true}
 	DefaultVictimRoutePrefixes   = []string{DefaultPrefixAssets, DefaultPrefixEvent, "favicon.ico", DefaultPrefixFlow, "healthz", DefaultPrefixOpen, DefaultPrefixQR, DefaultPrefixClick}

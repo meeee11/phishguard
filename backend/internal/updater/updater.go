@@ -836,6 +836,10 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 	}
 	manifest.Version = version.Normalize(manifest.Version)
 	rel := versionRelation(curVer.Version, manifest.Version)
+	dlURL := strings.TrimSpace(parsed.DownloadURL)
+	if !sigValid || dlURL == "" || !safeweb.ValidRedirectTarget(dlURL) {
+		dlURL = ""
+	}
 
 	return OnlineCheckResult{
 		CurrentVersion:  curVer.Version,
@@ -844,7 +848,7 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 		VersionRelation: rel,
 		SignatureValid:  sigValid,
 		Manifest:        manifest,
-		DownloadURL:     strings.TrimSpace(parsed.DownloadURL),
+		DownloadURL:     dlURL,
 		CheckedAt:       time.Now().UTC().Format(time.RFC3339),
 	}, nil
 }
@@ -975,10 +979,22 @@ func openVerifiedUpdateArchive(pkgPath string, pubKey ed25519.PublicKey) (*zip.R
 		}
 		switch clean {
 		case ManifestFilename:
+			if manifestZF != nil {
+				_ = zr.Close()
+				return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "duplicate %q entry in update archive", ManifestFilename)
+			}
 			manifestZF = f
 		case SignatureFilename:
+			if sigZF != nil {
+				_ = zr.Close()
+				return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "duplicate %q entry in update archive", SignatureFilename)
+			}
 			sigZF = f
 		case BinaryFilename:
+			if binZF != nil {
+				_ = zr.Close()
+				return nil, Manifest{}, nil, newErr(ErrCodeInvalidArchive, "duplicate %q entry in update archive", BinaryFilename)
+			}
 			binZF = f
 		default:
 			_ = zr.Close()

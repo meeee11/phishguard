@@ -46,4 +46,14 @@ describe('api/client contract & boundary helpers', () => {
     });
     expect(fetchMock).toHaveBeenCalledWith('/manage-abc/api/campaigns', expect.objectContaining({ method: 'POST' }));
   });
+
+  it('falls back to legacy error field when detail and key are absent', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ error: 'listener port already bound' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    ));
+    await expect(apiRequest('campaignsCreate', { body: { name: 'demo' } })).rejects.toMatchObject({
+      name: 'ApiError', status: 400, message: 'listener port already bound',
+    });
+  });
 });

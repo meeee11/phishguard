@@ -15,8 +15,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -303,7 +305,9 @@ func redactArchiveRow(table string, columns []string, row []store.ArchiveCell) [
 		switch {
 		case table == "issued_payloads" && col == "artifact_password":
 			out[i] = store.StringCell("")
-		case col == "snapshot_json" || col == "delivery_snapshot_json" || col == "agent_snapshot_json":
+		case col == "snapshot_json" || col == "delivery_snapshot_json" || col == "agent_snapshot_json" ||
+			col == "packaging_snapshot_json" || col == "recipe_snapshot_json" ||
+			col == "behavior_snapshot_json" || col == "transport_snapshot_json":
 			out[i] = store.StringCell(redactArchiveJSONPasswords(out[i].S))
 		}
 	}
@@ -571,6 +575,17 @@ func (s *Service) writeEvidenceFiles(ctx context.Context, campaignID string, wri
 	return nil
 }
 
+func (s *Service) lockEvidenceBlob(rel string) func() {
+	if s == nil || s.evidenceBlobLocks == nil {
+		return func() {}
+	}
+	norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+	if norm == "" {
+		return func() {}
+	}
+	return s.evidenceBlobLocks.Lock(norm)
+}
+
 func (s *Service) cleanupOrphanEvidenceFiles(ctx context.Context) {
 	if s.evidenceDir == "" || s.archiveRepo == nil {
 		return
@@ -582,10 +597,19 @@ func (s *Service) cleanupOrphanEvidenceFiles(ctx context.Context) {
 	}
 	cleanRoot := filepath.Clean(s.evidenceDir) + string(os.PathSeparator)
 	for _, rel := range rels {
-		full := filepath.Join(s.evidenceDir, filepath.FromSlash(rel))
-		if strings.HasPrefix(filepath.Clean(full), cleanRoot) {
-			_ = os.Remove(full)
+		norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "/")
+		if norm == "" {
+			continue
 		}
+		unlock := s.lockEvidenceBlob(norm)
+		referenced, rerr := s.archiveRepo.IsEvidenceBlobReferenced(ctx, norm)
+		if rerr == nil && !referenced {
+			full := filepath.Join(s.evidenceDir, filepath.FromSlash(norm))
+			if strings.HasPrefix(filepath.Clean(full), cleanRoot) {
+				_ = os.Remove(full)
+			}
+		}
+		unlock()
 	}
 }
 
@@ -732,27 +756,55 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 		_ = rc.Close()
 		return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_invalid", nil)).WithCause(err)
 	}
-	createdEvidence, err := s.extractEvidence(&rc.Reader, manifest, allowedPayloads, allowedBlobs)
+	// Hold CAS evidence blob locks in deterministic sorted order across both
+	// extraction and DB restore so concurrent GC/archive sweeps cannot unlink
+	// restored blobs before restoreArchiveTables commits DB references.
+	heldBlobLocks := make(map[string]bool, len(allowedBlobs))
+	var blobUnlocks []func()
+	if s.evidenceDir != "" && len(allowedBlobs) > 0 {
+		rels := make([]string, 0, len(allowedBlobs))
+		for sha := range allowedBlobs {
+			if validArchiveBlobSHA256(sha) {
+				rels = append(rels, "blobs/"+sha[:2]+"/"+sha[2:4]+"/"+sha)
+			}
+		}
+		sort.Strings(rels)
+		blobUnlocks = make([]func(), 0, len(rels))
+		for _, rel := range rels {
+			blobUnlocks = append(blobUnlocks, s.lockEvidenceBlob(rel))
+			heldBlobLocks[rel] = true
+		}
+		defer func() {
+			for i := len(blobUnlocks) - 1; i >= 0; i-- {
+				blobUnlocks[i]()
+			}
+		}()
+	}
+	createdEvidence, err := s.extractEvidenceWithLocks(&rc.Reader, manifest, allowedPayloads, allowedBlobs, heldBlobLocks)
 	if err != nil {
 		_ = rc.Close()
 		return store.Campaign{}, apperr.NewInternal("restore evidence", err)
 	}
 	if len(manifest.TableFiles) == 0 {
 		_ = rc.Close()
-		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+		s.cleanupExtractedEvidence(ctx, createdEvidence, heldBlobLocks)
 		return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
 	}
+	orderSet := make(map[string]bool, len(manifest.TableOrder))
+	for _, tbl := range manifest.TableOrder {
+		orderSet[tbl] = true
+	}
 	for _, tbl := range canonicalArchiveTableOrder {
-		if manifest.Counts[tbl] > 0 && strings.TrimSpace(manifest.TableFiles[tbl]) == "" {
+		if manifest.Counts[tbl] > 0 && (strings.TrimSpace(manifest.TableFiles[tbl]) == "" || !orderSet[tbl]) {
 			_ = rc.Close()
-			cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+			s.cleanupExtractedEvidence(ctx, createdEvidence, heldBlobLocks)
 			return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
 		}
 	}
 	restoreErr := s.restoreArchiveTables(ctx, id, &rc.Reader, manifest)
 	closeErr := rc.Close()
 	if restoreErr != nil {
-		cleanupExtractedEvidence(s.evidenceDir, createdEvidence)
+		s.cleanupExtractedEvidence(ctx, createdEvidence, heldBlobLocks)
 		return store.Campaign{}, restoreErr
 	}
 	if closeErr != nil {
@@ -972,6 +1024,10 @@ func fileSHA256Hex(filePath string) (string, error) {
 }
 
 func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool, allowedBlobs map[string]bool) ([]string, error) {
+	return s.extractEvidenceWithLocks(reader, manifest, allowedPayloads, allowedBlobs, nil)
+}
+
+func (s *Service) extractEvidenceWithLocks(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool, allowedBlobs map[string]bool, heldBlobLocks map[string]bool) ([]string, error) {
 	if s.evidenceDir == "" {
 		return nil, nil
 	}
@@ -982,7 +1038,10 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 	cleanRoot := filepath.Clean(s.evidenceDir)
 	rootPrefix := cleanRoot + string(os.PathSeparator)
 	var created []string
-	rollback := func(err error) ([]string, error) { cleanupExtractedEvidence(cleanRoot, created); return nil, err }
+	rollback := func(err error) ([]string, error) {
+		s.cleanupExtractedEvidence(context.Background(), created, heldBlobLocks)
+		return nil, err
+	}
 	for _, f := range reader.File {
 		mf, listed := manifestByPath[f.Name]
 		if !listed || !strings.HasPrefix(f.Name, "files/evidence/") {
@@ -1020,53 +1079,93 @@ func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, 
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return rollback(err)
 		}
-		if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
-			// Skip pre-existing identical evidence files (e.g., payload shared with another active campaign)
-			// without failing on EEXIST and without tracking them in created so rollback leaves them intact.
-			wantExistingHash := mf.SHA256
-			if expectedBlobSHA != "" {
-				wantExistingHash = expectedBlobSHA
+		var unlock func()
+		if expectedBlobSHA != "" && !heldBlobLocks[rel] {
+			unlock = s.lockEvidenceBlob(rel)
+		}
+		extractOne := func() error {
+			if unlock != nil {
+				defer unlock()
 			}
-			if wantExistingHash != "" {
-				if existingHash, herr := fileSHA256Hex(target); herr == nil && strings.EqualFold(existingHash, wantExistingHash) {
-					continue
+			if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
+				// Skip pre-existing identical evidence files (e.g., payload shared with another active campaign)
+				// without failing on EEXIST and without tracking them in created so rollback leaves them intact.
+				wantExistingHash := mf.SHA256
+				if expectedBlobSHA != "" {
+					wantExistingHash = expectedBlobSHA
+				}
+				if wantExistingHash != "" {
+					if existingHash, herr := fileSHA256Hex(target); herr == nil && strings.EqualFold(existingHash, wantExistingHash) {
+						now := time.Now()
+						_ = os.Chtimes(target, now, now)
+						return nil
+					}
 				}
 			}
-		}
-		dst, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return rollback(fmt.Errorf("create evidence file %s: %w", f.Name, err))
-		}
-		created = append(created, target)
-		hasher := sha256.New()
-		n, copyErr := copyZipEntryLimited(f, io.MultiWriter(dst, hasher), wantSize+1)
-		if err := firstErr(copyErr, dst.Close()); err != nil {
-			return rollback(err)
-		}
-		if n != wantSize {
-			return rollback(fmt.Errorf("archive evidence %s size mismatch (%d != %d)", f.Name, n, wantSize))
-		}
-		if expectedBlobSHA != "" {
-			if actualSHA := hex.EncodeToString(hasher.Sum(nil)); actualSHA != expectedBlobSHA {
-				return rollback(fmt.Errorf("archive CAS evidence %s digest mismatch (%s != %s)", f.Name, actualSHA, expectedBlobSHA))
+			dst, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				return fmt.Errorf("create evidence file %s: %w", f.Name, err)
 			}
+			created = append(created, target)
+			hasher := sha256.New()
+			n, copyErr := copyZipEntryLimited(f, io.MultiWriter(dst, hasher), wantSize+1)
+			if err := firstErr(copyErr, dst.Close()); err != nil {
+				return err
+			}
+			if n != wantSize {
+				return fmt.Errorf("archive evidence %s size mismatch (%d != %d)", f.Name, n, wantSize)
+			}
+			if expectedBlobSHA != "" {
+				if actualSHA := hex.EncodeToString(hasher.Sum(nil)); actualSHA != expectedBlobSHA {
+					return fmt.Errorf("archive CAS evidence %s digest mismatch (%s != %s)", f.Name, actualSHA, expectedBlobSHA)
+				}
+			}
+			return nil
+		}
+		if err := extractOne(); err != nil {
+			return rollback(err)
 		}
 	}
 	return created, nil
 }
 
-func cleanupExtractedEvidence(root string, paths []string) {
-	if len(paths) == 0 {
+func (s *Service) cleanupExtractedEvidence(ctx context.Context, paths []string, heldBlobLocks map[string]bool) {
+	if len(paths) == 0 || s.evidenceDir == "" {
 		return
 	}
-	cleanRoot := filepath.Clean(root)
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	cleanRoot := filepath.Clean(s.evidenceDir)
 	prefix := cleanRoot + string(os.PathSeparator)
 	for _, p := range paths {
-		_ = os.Remove(p)
-		for dir := filepath.Dir(p); dir != cleanRoot && strings.HasPrefix(dir, prefix); dir = filepath.Dir(dir) {
-			if os.Remove(dir) != nil {
-				break
+		rel, relErr := filepath.Rel(cleanRoot, p)
+		normRel := ""
+		if relErr == nil {
+			normRel = filepath.ToSlash(rel)
+		}
+		isCAS := strings.HasPrefix(normRel, "blobs/")
+		var unlock func()
+		if isCAS && !heldBlobLocks[normRel] {
+			unlock = s.lockEvidenceBlob(normRel)
+		}
+		skip := false
+		if isCAS && s.archiveRepo != nil {
+			// Fail closed on DB error so live referenced CAS blobs are never unlinked
+			// if ctx was cancelled or SQLite is momentarily unavailable.
+			if ref, err := s.archiveRepo.IsEvidenceBlobReferenced(checkCtx, normRel); err != nil || ref {
+				skip = true
 			}
+		}
+		if !skip {
+			_ = os.Remove(p)
+			for dir := filepath.Dir(p); dir != cleanRoot && strings.HasPrefix(dir, prefix); dir = filepath.Dir(dir) {
+				if os.Remove(dir) != nil {
+					break
+				}
+			}
+		}
+		if unlock != nil {
+			unlock()
 		}
 	}
 }

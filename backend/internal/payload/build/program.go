@@ -1,9 +1,7 @@
 package build
 
 import (
-	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"hash/crc32"
 
@@ -18,34 +16,7 @@ const (
 	ConfigHeaderLen  = 16     // magic(4) + version(2) + flags(2) + length(4) + crc32(4)
 	ConfigMaxPayload = 262144 // 256 KiB payload ceiling per v4 contract
 	ConfigCapacity   = ConfigHeaderLen + ConfigMaxPayload
-	ProgramVersion   = 1
 )
-
-// Program is the deterministic structured intermediate representation of a
-// BehaviorProfile. The runtime interprets it directly; no per-profile C++
-// code generation happens.
-type Program struct {
-	Version       int                  `json:"version"`
-	ClientVersion string               `json:"client_version"`
-	Modules       []ProgramModule      `json:"modules"`
-	Actions       []ProgramAction      `json:"actions"`
-	Runtime       model.RuntimeOptions `json:"runtime,omitempty"`
-	SourceMode    string               `json:"source_mode,omitempty"`
-}
-
-type ProgramModule struct {
-	ID     string          `json:"id"`
-	Type   string          `json:"type"`
-	Fields []string        `json:"fields"`
-	Params json.RawMessage `json:"params,omitempty"`
-}
-
-type ProgramAction struct {
-	Type    string               `json:"type"`
-	Params  json.RawMessage      `json:"params,omitempty"`
-	When    *model.ConditionNode `json:"when,omitempty"`
-	OnError string               `json:"on_error,omitempty"`
-}
 
 type EndpointConfig struct {
 	Host         string `json:"host"`
@@ -63,81 +34,15 @@ type TransportConfig struct {
 	Response  model.ResponsePolicy `json:"response"`
 }
 
-// ConfigPayload is the plaintext carried inside the AGCF PE resource.
+// ConfigPayload is the plaintext carried inside the AGCF PE resource. Behavior
+// logic lives entirely in the compiled C++ source, so only endpoint, transport
+// and identity metadata are injected.
 type ConfigPayload struct {
 	PayloadID   string          `json:"payload_id"`
 	TargetLabel string          `json:"target_label"`
 	ExpiresAt   int64           `json:"expires_at,omitempty"`
 	Endpoint    EndpointConfig  `json:"endpoint"`
 	Transport   TransportConfig `json:"transport"`
-	Program     Program         `json:"program"`
-}
-
-// CompileProgram validates and lowers a BehaviorProfile into a Program IR.
-func CompileProgram(c *model.Catalog, behavior model.BehaviorProfile) (Program, error) {
-	if c == nil {
-		c = model.NewCatalog()
-	}
-	if err := model.ValidateBehaviorProfile(c, &behavior); err != nil {
-		return Program{}, err
-	}
-	mode := behavior.SourceMode
-	if mode == "" {
-		mode = "declarative"
-	}
-	prog := Program{
-		Version:       ProgramVersion,
-		ClientVersion: RuntimeVersion,
-		Runtime:       behavior.Runtime,
-		SourceMode:    mode,
-	}
-	if mode == "custom" {
-		return prog, nil
-	}
-	for _, mi := range behavior.Modules {
-		fields, err := c.ResolveFields(mi)
-		if err != nil {
-			return Program{}, fmt.Errorf("module %s: %w", mi.ID, err)
-		}
-		keys := make([]string, 0, len(fields))
-		for _, f := range fields {
-			keys = append(keys, f.Key)
-		}
-		params, err := canonicalRaw(mi.Params)
-		if err != nil {
-			return Program{}, fmt.Errorf("module %s params: %w", mi.ID, err)
-		}
-		prog.Modules = append(prog.Modules, ProgramModule{ID: mi.ID, Type: mi.Type, Fields: keys, Params: params})
-	}
-	for _, act := range behavior.Actions {
-		params, err := canonicalRaw(act.Params)
-		if err != nil {
-			return Program{}, fmt.Errorf("action %s params: %w", act.Type, err)
-		}
-		onError := act.OnError
-		if onError == "" {
-			onError = "abort"
-		}
-		prog.Actions = append(prog.Actions, ProgramAction{Type: act.Type, Params: params, When: act.When, OnError: onError})
-	}
-	return prog, nil
-}
-
-func canonicalRaw(raw json.RawMessage) (json.RawMessage, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return json.RawMessage(`{}`), nil
-	}
-	var v any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return json.RawMessage(b), nil
 }
 
 // EncodeConfigBlock renders the AGCF resource bytes: 16-byte header + deterministic TLV payload.

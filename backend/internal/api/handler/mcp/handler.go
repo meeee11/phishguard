@@ -3,7 +3,6 @@ package mcp
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -21,17 +20,11 @@ import (
 )
 
 type Handler struct {
-	store           store.Store
-	audit           shared.AuditFn
-	onTokensChanged func()
-	onFlushStats    func(context.Context)
+	store store.Store
+	audit shared.AuditFn
 }
 
 func New(st store.Store, a shared.AuditFn) *Handler { return &Handler{store: st, audit: a} }
-func (h *Handler) SetOnTokensChanged(fn func())     { h.onTokensChanged = fn }
-func (h *Handler) SetOnFlushStats(fn func(context.Context)) {
-	h.onFlushStats = fn
-}
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.store.ListMCPTokens(r.Context())
@@ -59,9 +52,6 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		ReadOnly bool   `json:"read_only"`
 	}{created.Name, created.ReadOnly})
-	if h.onTokensChanged != nil {
-		h.onTokensChanged()
-	}
 	crud.Audit(h.audit, r, "mcp_token_created", "mcp_token", created.ID, string(meta))
 	response.WriteJSON(w, http.StatusCreated, dto.MCPTokenCreatedResponse{
 		MCPTokenResponse: dto.MCPTokenResponse{
@@ -85,9 +75,6 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.RevokeMCPToken(r.Context(), id, doctime.Now()); err != nil {
 		crud.WriteLookupError(w, r, err, "mcp.token_not_found", "mcp.query_failed")
 		return
-	}
-	if h.onTokensChanged != nil {
-		h.onTokensChanged()
 	}
 	crud.Audit(h.audit, r, "mcp_token_revoked", "mcp_token", id, "{}")
 	response.WriteJSON(w, http.StatusOK, dto.MCPRevokeResponse{Revoked: true})
@@ -129,9 +116,6 @@ func sortByCalls[T any](items []T, calls func(T) int64, name func(T) string) []T
 }
 
 func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
-	if h.onFlushStats != nil {
-		h.onFlushStats(r.Context())
-	}
 	rows, err := h.store.ListMCPToolCallStats(r.Context())
 	if err != nil {
 		crud.Internal(w, r, "mcp.stats_failed", err)
@@ -205,9 +189,6 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ResetStats(w http.ResponseWriter, r *http.Request) {
-	if h.onFlushStats != nil {
-		h.onFlushStats(r.Context())
-	}
 	if err := h.store.ResetMCPToolCallStats(r.Context()); err != nil {
 		crud.Internal(w, r, "mcp.stats_reset_failed", err)
 		return

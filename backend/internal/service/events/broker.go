@@ -152,9 +152,7 @@ func (b *Broker) ActiveSubscribers() int {
 	if b == nil {
 		return 0
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.subs)
+	return int(b.subCount.Load())
 }
 
 func (b *Broker) SubscribeAfterID(topics []string, lastID string) (<-chan Event, func()) {
@@ -329,4 +327,5 @@ func (b *Broker) Close() {
 	}
 	b.subs = make(map[*subscription]struct{})
 	b.byTopic = make(map[string][]*subscription)
+	b.subCount.Store(0)
 }

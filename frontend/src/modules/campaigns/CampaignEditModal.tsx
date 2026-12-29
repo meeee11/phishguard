@@ -109,7 +109,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <ResourceComboField label={t('campaign.wizard.emailTemplate')} error={fieldErrs.errors.email_template_id} value={form.templateId} onChange={v => { patch('templateId', v); fieldErrs.clearField('email_template_id'); }} emptyLabel={t('common.none')} searchPlaceholder={t('campaign.wizard.searchTemplate')} options={res.templateOptions} />
-          <ResourceComboField label="载荷构建配方" error={fieldErrs.errors.build_recipe_id} value={form.recipeId} onChange={v => { patch('recipeId', v); fieldErrs.clearField('build_recipe_id'); }} emptyLabel="不附带可执行载荷" searchPlaceholder="搜索构建配方" options={res.recipeOptions} />
+          <ResourceComboField label={t('campaign.wizard.buildRecipe')} error={fieldErrs.errors.build_recipe_id} value={form.recipeId} onChange={v => { patch('recipeId', v); fieldErrs.clearField('build_recipe_id'); }} emptyLabel={t('campaign.wizard.noBuildRecipe')} searchPlaceholder={t('campaign.wizard.searchRecipe')} options={res.recipeOptions} />
           <ResourceComboField label={t('campaign.wizard.landingSite')} error={fieldErrs.errors.site_service_id} value={form.siteId} onChange={v => { patch('siteId', v); fieldErrs.clearField('site_service_id'); }} emptyLabel={t('common.none')} searchPlaceholder={t('campaign.wizard.searchSite')} options={res.siteOptions} />
         </div>
         <SenderPickerBox

@@ -55,9 +55,12 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
     setCppSource(null);
     try {
       if (isCppMode) {
+        const curBehavior = current && typeof current === 'object' ? (current as BehaviorProfileConfig) : undefined;
+        const wsPaths = curBehavior?.files?.map(f => f.path).filter(Boolean);
         const res = await generateSource({
           prompt: prompt.trim(),
           ...(configId ? { config_id: configId } : {}),
+          ...(wsPaths && wsPaths.length > 0 ? { workspace_paths: wsPaths } : {}),
         });
         setCppSource(res.source);
       } else {
@@ -79,11 +82,7 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
       if (cppSource === null) return;
       const draft: BehaviorProfileConfig = {
         schema_version: 4,
-        source_mode: 'custom',
         custom_source: cppSource,
-        modules: [],
-        actions: [],
-        runtime: {},
       };
       onAdopt(draft);
       toast.success(t('builder.v4.aiAdopted'));

@@ -4,30 +4,22 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"unicode/utf8"
-
-	"fishtool/internal/payload/model"
 )
 
 // Deterministic TLV encoding of ConfigPayload (the AGCF payload bytes).
 //
 // Every node is tag(u8) | length(u32 BE) | value(length bytes). Map/struct
-// containers are emitted with child tags in ascending order; ordered lists use
-// repeated item tags (0x01) whose byte order preserves list order.
+// containers are emitted with child tags in ascending order.
 const (
 	tagPayloadID       byte = 0x01
 	tagTargetLabel     byte = 0x02
 	tagExpiresAt       byte = 0x03
 	tagEndpoint        byte = 0x10
 	tagTransport       byte = 0x20
-	tagRuntime         byte = 0x30
-	tagModules         byte = 0x40
-	tagActions         byte = 0x50
 	maxTLVStringLength      = 16 << 10
-	maxConditionDepth       = 16
 )
 
 const (
@@ -38,44 +30,19 @@ const (
 )
 
 const (
-	transportTagMethod       byte = 0x01
-	transportTagPath         byte = 0x02
-	transportTagCodecID      byte = 0x03
-	transportTagUserAgent    byte = 0x04
-	transportTagHeaders      byte = 0x05
-	transportTagResponse     byte = 0x06
-	responseTagMaxRetries    byte = 0x01
-	responseTagBaseBackoff   byte = 0x02
-	responseTagMaxBackoff    byte = 0x03
-	responseTagJitter        byte = 0x04
-	headerEntryTag           byte = 0x01
-	headerEntryKeyTag        byte = 0x01
-	headerEntryValueTag      byte = 0x02
-	runtimeTagAntiVM         byte = 0x01
-	runtimeTagSandboxSleep   byte = 0x02
-	runtimeTagWaitDesktop    byte = 0x03
-	runtimeTagExecTimeout    byte = 0x04
-	runtimeTagProgramVersion byte = 0x05
-	runtimeTagClientVersion  byte = 0x06
-	runtimeTagSourceMode     byte = 0x07
-	moduleItemTag            byte = 0x01
-	moduleTagID              byte = 0x01
-	moduleTagType            byte = 0x02
-	moduleTagFields          byte = 0x03
-	moduleTagParams          byte = 0x04
-	actionItemTag            byte = 0x01
-	actionTagType            byte = 0x01
-	actionTagOnError         byte = 0x02
-	actionTagParams          byte = 0x03
-	actionTagCondition       byte = 0x04
-	condTagOp                byte = 0x01
-	condTagLHS               byte = 0x02
-	condTagRHS               byte = 0x03
-	condTagCaseInsensitive   byte = 0x04
-	condTagNodes             byte = 0x05
-	lhsTagField              byte = 0x01
-	lhsTagLiteral            byte = 0x02
-	condItemTag              byte = 0x01
+	transportTagMethod     byte = 0x01
+	transportTagPath       byte = 0x02
+	transportTagCodecID    byte = 0x03
+	transportTagUserAgent  byte = 0x04
+	transportTagHeaders    byte = 0x05
+	transportTagResponse   byte = 0x06
+	responseTagMaxRetries  byte = 0x01
+	responseTagBaseBackoff byte = 0x02
+	responseTagMaxBackoff  byte = 0x03
+	responseTagJitter      byte = 0x04
+	headerEntryTag         byte = 0x01
+	headerEntryKeyTag      byte = 0x01
+	headerEntryValueTag    byte = 0x02
 )
 
 func codecIDFor(codec string) (byte, error) {
@@ -154,49 +121,35 @@ func tlvU64(tag byte, v uint64) tlvField {
 	return tlvField{tag: tag, value: b[:]}
 }
 
-func tlvList(tag byte, items [][]byte) []byte {
-	var out bytes.Buffer
-	for _, item := range items {
-		out.WriteByte(0x01)
-		var lenBuf [4]byte
-		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(item)))
-		out.Write(lenBuf[:])
-		out.Write(item)
+func maxInt(v, min int) int {
+	if v < min {
+		return min
 	}
-	_ = tag
-	return out.Bytes()
+	return v
 }
 
-func canonicalJSONFor(v any) ([]byte, error) {
-	if v == nil {
+func boolByte(b bool) byte {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func decodeServerPubForTLV(b64 string) ([]byte, error) {
+	if b64 == "" {
 		return nil, nil
 	}
-	b, err := json.Marshal(v)
+	raw, err := base64.RawURLEncoding.DecodeString(b64)
 	if err != nil {
-		return nil, err
+		raw, err = base64.StdEncoding.DecodeString(b64)
 	}
-	// Round-trip through a generic value so object keys are sorted and
-	// whitespace is canonical regardless of the input representation.
-	var generic any
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	if err := dec.Decode(&generic); err != nil {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("decode endpoint server_pub_b64: %w", err)
 	}
-	return json.Marshal(generic)
-}
-
-func canonicalRawFor(raw json.RawMessage) ([]byte, error) {
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return []byte("{}"), nil
+	if len(raw) != 65 && len(raw) != 0 {
+		return nil, fmt.Errorf("endpoint server_pub must be 65 bytes, got %d", len(raw))
 	}
-	var v any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	return json.Marshal(v)
+	return raw, nil
 }
 
 // EncodeConfigTLV renders the deterministic TLV payload bytes (without the
@@ -265,7 +218,14 @@ func EncodeConfigTLV(payload ConfigPayload) ([]byte, error) {
 		}
 		headerItems = append(headerItems, encodeContainer(hk, hv))
 	}
-	headersContainer := tlvList(headerEntryTag, headerItems)
+	var headersBuf bytes.Buffer
+	for _, item := range headerItems {
+		headersBuf.WriteByte(headerEntryTag)
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(item)))
+		headersBuf.Write(lenBuf[:])
+		headersBuf.Write(item)
+	}
 	rp := payload.Transport.Response
 	response := encodeContainer(
 		tlvU16(responseTagMaxRetries, rp.MaxRetries),
@@ -278,86 +238,9 @@ func EncodeConfigTLV(payload ConfigPayload) ([]byte, error) {
 		path,
 		tlvU8(transportTagCodecID, codecID),
 		ua,
-		tlvBytes(transportTagHeaders, headersContainer),
+		tlvBytes(transportTagHeaders, headersBuf.Bytes()),
 		tlvBytes(transportTagResponse, response),
 	)
-
-	rt := payload.Program.Runtime
-	runtimeC := encodeContainer(
-		tlvU8(runtimeTagAntiVM, boolByte(rt.AntiVM)),
-		tlvU32(runtimeTagSandboxSleep, uint32(maxInt(rt.SandboxSleepSec, 0))),
-		tlvU8(runtimeTagWaitDesktop, boolByte(rt.WaitForDesktop)),
-		tlvU32(runtimeTagExecTimeout, uint32(maxInt(rt.ExecutionTimeoutSec, 0))),
-		tlvU32(runtimeTagProgramVersion, uint32(maxInt(payload.Program.Version, 0))),
-		mustTLVString(runtimeTagClientVersion, payload.Program.ClientVersion),
-		mustTLVString(runtimeTagSourceMode, payload.Program.SourceMode),
-	)
-
-	moduleItems := make([][]byte, 0, len(payload.Program.Modules))
-	for _, m := range payload.Program.Modules {
-		id, ierr := tlvString(moduleTagID, m.ID)
-		if ierr != nil {
-			return nil, ierr
-		}
-		typ, terr := tlvString(moduleTagType, m.Type)
-		if terr != nil {
-			return nil, terr
-		}
-		fieldItems := make([][]byte, 0, len(m.Fields))
-		for _, key := range m.Fields {
-			kf, kerr := tlvString(0x01, key)
-			if kerr != nil {
-				return nil, kerr
-			}
-			fieldItems = append(fieldItems, kf.value)
-		}
-		var fieldsBuf bytes.Buffer
-		for _, fv := range fieldItems {
-			fieldsBuf.WriteByte(0x01)
-			var lenBuf [4]byte
-			binary.BigEndian.PutUint32(lenBuf[:], uint32(len(fv)))
-			fieldsBuf.Write(lenBuf[:])
-			fieldsBuf.Write(fv)
-		}
-		params, perr := canonicalRawFor(m.Params)
-		if perr != nil {
-			return nil, fmt.Errorf("module %s params: %w", m.ID, perr)
-		}
-		item := encodeContainer(
-			id, typ,
-			tlvBytes(moduleTagFields, fieldsBuf.Bytes()),
-			tlvBytes(moduleTagParams, params),
-		)
-		moduleItems = append(moduleItems, item)
-	}
-	modules := tlvList(tagModules, moduleItems)
-
-	actionItems := make([][]byte, 0, len(payload.Program.Actions))
-	for i := range payload.Program.Actions {
-		a := &payload.Program.Actions[i]
-		typ, terr := tlvString(actionTagType, a.Type)
-		if terr != nil {
-			return nil, terr
-		}
-		onErr := byte(1)
-		if a.OnError == "continue" {
-			onErr = 2
-		}
-		params, perr := canonicalRawFor(a.Params)
-		if perr != nil {
-			return nil, fmt.Errorf("action %d params: %w", i, perr)
-		}
-		fields := []tlvField{typ, tlvU8(actionTagOnError, onErr), tlvBytes(actionTagParams, params)}
-		if a.When != nil {
-			cond, cerr := encodeConditionTLV(a.When, 1)
-			if cerr != nil {
-				return nil, fmt.Errorf("action %d condition: %w", i, cerr)
-			}
-			fields = append(fields, tlvBytes(actionTagCondition, cond))
-		}
-		actionItems = append(actionItems, encodeContainer(fields...))
-	}
-	actions := tlvList(tagActions, actionItems)
 
 	return encodeContainer(
 		pid,
@@ -365,107 +248,7 @@ func EncodeConfigTLV(payload ConfigPayload) ([]byte, error) {
 		tlvU64(tagExpiresAt, uint64(payload.ExpiresAt)),
 		tlvBytes(tagEndpoint, endpoint),
 		tlvBytes(tagTransport, transport),
-		tlvBytes(tagRuntime, runtimeC),
-		tlvBytes(tagModules, modules),
-		tlvBytes(tagActions, actions),
 	), nil
-}
-
-func mustTLVString(tag byte, s string) tlvField {
-	f, err := tlvString(tag, s)
-	if err != nil {
-		// Program metadata is validated before encoded; fall back to a bounded
-		// prefix so encoding remains infallible for internal fields.
-		if len(s) > maxTLVStringLength {
-			s = s[:maxTLVStringLength]
-		}
-		return tlvField{tag: tag, value: []byte(s)}
-	}
-	return f
-}
-
-func maxInt(v, min int) int {
-	if v < min {
-		return min
-	}
-	return v
-}
-
-func boolByte(b bool) byte {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-func decodeServerPubForTLV(b64 string) ([]byte, error) {
-	if b64 == "" {
-		return nil, nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(b64)
-	if err != nil {
-		raw, err = base64.StdEncoding.DecodeString(b64)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("decode endpoint server_pub_b64: %w", err)
-	}
-	if len(raw) != 65 && len(raw) != 0 {
-		return nil, fmt.Errorf("endpoint server_pub must be 65 bytes, got %d", len(raw))
-	}
-	return raw, nil
-}
-
-func encodeConditionTLV(node *model.ConditionNode, depth int) ([]byte, error) {
-	if node == nil {
-		return nil, fmt.Errorf("nil condition")
-	}
-	if depth > maxConditionDepth {
-		return nil, fmt.Errorf("condition depth exceeds %d", maxConditionDepth)
-	}
-	op, err := tlvString(condTagOp, node.Op)
-	if err != nil {
-		return nil, err
-	}
-	fields := []tlvField{op, tlvU8(condTagCaseInsensitive, boolByte(node.CaseInsensitive))}
-	if node.LHS != nil {
-		lhsFields := []tlvField{}
-		if node.LHS.Field != "" {
-			f, ferr := tlvString(lhsTagField, node.LHS.Field)
-			if ferr != nil {
-				return nil, ferr
-			}
-			lhsFields = append(lhsFields, f)
-		}
-		if node.LHS.Literal != nil {
-			lit, lerr := canonicalJSONFor(node.LHS.Literal)
-			if lerr != nil {
-				return nil, lerr
-			}
-			lhsFields = append(lhsFields, tlvBytes(lhsTagLiteral, lit))
-		}
-		fields = append(fields, tlvBytes(condTagLHS, encodeContainer(lhsFields...)))
-	}
-	if node.RHS != nil {
-		rhs, rerr := canonicalJSONFor(node.RHS)
-		if rerr != nil {
-			return nil, rerr
-		}
-		if rhs != nil {
-			fields = append(fields, tlvBytes(condTagRHS, rhs))
-		}
-	}
-	if len(node.Nodes) > 0 {
-		items := make([][]byte, 0, len(node.Nodes))
-		for i := range node.Nodes {
-			child, cerr := encodeConditionTLV(&node.Nodes[i], depth+1)
-			if cerr != nil {
-				return nil, cerr
-			}
-			items = append(items, child)
-		}
-		fields = append(fields, tlvBytes(condTagNodes, tlvList(condItemTag, items)))
-	}
-	return encodeContainer(fields...), nil
 }
 
 type tlvNode struct {
@@ -500,30 +283,7 @@ func findTLV(nodes []tlvNode, tag byte) ([]byte, bool) {
 	return nil, false
 }
 
-func findTLVAll(nodes []tlvNode, tag byte) [][]byte {
-	var out [][]byte
-	for _, n := range nodes {
-		if n.tag == tag {
-			out = append(out, n.value)
-		}
-	}
-	return out
-}
-
 func decodeTLVString(v []byte) string { return string(v) }
-
-func decodeTLVJSON(v []byte) (any, error) {
-	if len(v) == 0 {
-		return nil, nil
-	}
-	var out any
-	dec := json.NewDecoder(bytes.NewReader(v))
-	dec.UseNumber()
-	if err := dec.Decode(&out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
 
 // DecodeConfigTLV parses deterministic TLV payload bytes into ConfigPayload.
 func DecodeConfigTLV(data []byte) (ConfigPayload, error) {
@@ -632,159 +392,5 @@ func DecodeConfigTLV(data []byte) (ConfigPayload, error) {
 			}
 		}
 	}
-	if v, ok := findTLV(top, tagRuntime); ok {
-		nodes, perr := parseTLVSequence(v)
-		if perr != nil {
-			return payload, fmt.Errorf("runtime: %w", perr)
-		}
-		rt := &payload.Program.Runtime
-		if x, ok := findTLV(nodes, runtimeTagAntiVM); ok && len(x) == 1 {
-			rt.AntiVM = x[0] != 0
-		}
-		if x, ok := findTLV(nodes, runtimeTagSandboxSleep); ok && len(x) == 4 {
-			rt.SandboxSleepSec = int(binary.BigEndian.Uint32(x))
-		}
-		if x, ok := findTLV(nodes, runtimeTagWaitDesktop); ok && len(x) == 1 {
-			rt.WaitForDesktop = x[0] != 0
-		}
-		if x, ok := findTLV(nodes, runtimeTagExecTimeout); ok && len(x) == 4 {
-			rt.ExecutionTimeoutSec = int(binary.BigEndian.Uint32(x))
-		}
-		if x, ok := findTLV(nodes, runtimeTagProgramVersion); ok && len(x) == 4 {
-			payload.Program.Version = int(binary.BigEndian.Uint32(x))
-		}
-		if x, ok := findTLV(nodes, runtimeTagClientVersion); ok {
-			payload.Program.ClientVersion = decodeTLVString(x)
-		}
-		if x, ok := findTLV(nodes, runtimeTagSourceMode); ok {
-			payload.Program.SourceMode = decodeTLVString(x)
-		}
-	}
-	if v, ok := findTLV(top, tagModules); ok {
-		items, perr := parseTLVSequence(v)
-		if perr != nil {
-			return payload, fmt.Errorf("modules: %w", perr)
-		}
-		for _, item := range items {
-			if item.tag != moduleItemTag {
-				continue
-			}
-			nodes, nerr := parseTLVSequence(item.value)
-			if nerr != nil {
-				return payload, fmt.Errorf("module item: %w", nerr)
-			}
-			m := ProgramModule{}
-			if x, ok := findTLV(nodes, moduleTagID); ok {
-				m.ID = decodeTLVString(x)
-			}
-			if x, ok := findTLV(nodes, moduleTagType); ok {
-				m.Type = decodeTLVString(x)
-			}
-			if x, ok := findTLV(nodes, moduleTagFields); ok {
-				fnodes, ferr := parseTLVSequence(x)
-				if ferr != nil {
-					return payload, fmt.Errorf("module fields: %w", ferr)
-				}
-				for _, fn := range fnodes {
-					m.Fields = append(m.Fields, decodeTLVString(fn.value))
-				}
-			}
-			if x, ok := findTLV(nodes, moduleTagParams); ok {
-				m.Params = json.RawMessage(append([]byte(nil), x...))
-			}
-			payload.Program.Modules = append(payload.Program.Modules, m)
-		}
-	}
-	if v, ok := findTLV(top, tagActions); ok {
-		items, perr := parseTLVSequence(v)
-		if perr != nil {
-			return payload, fmt.Errorf("actions: %w", perr)
-		}
-		for _, item := range items {
-			if item.tag != actionItemTag {
-				continue
-			}
-			nodes, nerr := parseTLVSequence(item.value)
-			if nerr != nil {
-				return payload, fmt.Errorf("action item: %w", nerr)
-			}
-			a := ProgramAction{OnError: "abort"}
-			if x, ok := findTLV(nodes, actionTagType); ok {
-				a.Type = decodeTLVString(x)
-			}
-			if x, ok := findTLV(nodes, actionTagOnError); ok && len(x) == 1 {
-				if x[0] == 2 {
-					a.OnError = "continue"
-				}
-			}
-			if x, ok := findTLV(nodes, actionTagParams); ok {
-				a.Params = json.RawMessage(append([]byte(nil), x...))
-			}
-			if x, ok := findTLV(nodes, actionTagCondition); ok {
-				node, cerr := decodeConditionTLV(x, 1)
-				if cerr != nil {
-					return payload, fmt.Errorf("action condition: %w", cerr)
-				}
-				a.When = node
-			}
-			payload.Program.Actions = append(payload.Program.Actions, a)
-		}
-	}
 	return payload, nil
-}
-
-func decodeConditionTLV(data []byte, depth int) (*model.ConditionNode, error) {
-	if depth > maxConditionDepth {
-		return nil, fmt.Errorf("condition depth exceeds %d", maxConditionDepth)
-	}
-	nodes, err := parseTLVSequence(data)
-	if err != nil {
-		return nil, err
-	}
-	out := &model.ConditionNode{}
-	if x, ok := findTLV(nodes, condTagOp); ok {
-		out.Op = decodeTLVString(x)
-	}
-	if x, ok := findTLV(nodes, condTagCaseInsensitive); ok && len(x) == 1 {
-		out.CaseInsensitive = x[0] != 0
-	}
-	if x, ok := findTLV(nodes, condTagLHS); ok {
-		ln, lerr := parseTLVSequence(x)
-		if lerr != nil {
-			return nil, lerr
-		}
-		lhs := &model.ValueRef{}
-		if f, ok := findTLV(ln, lhsTagField); ok {
-			lhs.Field = decodeTLVString(f)
-		}
-		if lit, ok := findTLV(ln, lhsTagLiteral); ok {
-			v, verr := decodeTLVJSON(lit)
-			if verr != nil {
-				return nil, verr
-			}
-			lhs.Literal = v
-		}
-		out.LHS = lhs
-	}
-	if x, ok := findTLV(nodes, condTagRHS); ok {
-		v, verr := decodeTLVJSON(x)
-		if verr != nil {
-			return nil, verr
-		}
-		out.RHS = v
-	}
-	if x, ok := findTLV(nodes, condTagNodes); ok {
-		items, lerr := parseTLVSequence(x)
-		if lerr != nil {
-			return nil, lerr
-		}
-		for _, item := range items {
-			n, nerr := decodeConditionTLV(item.value, depth+1)
-			if nerr != nil {
-				return nil, nerr
-			}
-			out.Nodes = append(out.Nodes, *n)
-		}
-	}
-	return out, nil
 }

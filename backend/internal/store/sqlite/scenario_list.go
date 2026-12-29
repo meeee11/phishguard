@@ -54,11 +54,11 @@ func (s *Store) ListScenarioItems(ctx context.Context, search, status string, in
 }
 func (s *Store) GetScenarioStats(ctx context.Context) (ScenarioStats, error) {
 	var st ScenarioStats
-	if err := s.cachedQueryRow(ctx,
+	if err := s.reader(ctx).QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END), 0), MAX(updated_at) FROM scenarios`).Scan(
 		&st.Total, &st.Active, &st.Draft, &st.Archived, &st.LastUpdatedAt); err != nil {
 		return ScenarioStats{}, fmt.Errorf("scenario stats aggregate: %w", err)
 	}
-	err := s.cachedQueryRow(ctx, `SELECT (SELECT COUNT(*) FROM scenario_pages), (SELECT COUNT(*) FROM scenario_transitions)`).Scan(&st.Pages, &st.Transitions)
+	err := s.reader(ctx).QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM scenario_pages), (SELECT COUNT(*) FROM scenario_transitions)`).Scan(&st.Pages, &st.Transitions)
 	return st, wrapErr("scenario stats child counts", err)
 }

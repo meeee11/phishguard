@@ -678,9 +678,14 @@ func (s *Service) sendPoolBatch(
 		return n
 	}
 
+	isZeroInterval := func(m domainsmtp.PoolMember) bool {
+		minDelay, maxDelay := PerEmailIntervalRange(campaign)
+		return m.MinIntervalSec <= 0 && minDelay <= 0 && maxDelay <= 0
+	}
+
 	zeroIntervalPipes := 0
 	for _, p := range coord.pipelines {
-		if pipeWorkEst(p) > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
+		if pipeWorkEst(p) > 1 && isZeroInterval(p.member) {
 			zeroIntervalPipes++
 		}
 	}
@@ -693,7 +698,7 @@ func (s *Service) sendPoolBatch(
 	var wg sync.WaitGroup
 	for _, p := range coord.pipelines {
 		workers := 1
-		if est := pipeWorkEst(p); est > 1 && effectiveMemberInterval(p.member, campaign) == 0 {
+		if est := pipeWorkEst(p); est > 1 && isZeroInterval(p.member) {
 			workers = min(perZeroCap, est)
 		}
 		p.activeWorkers = workers

@@ -52,7 +52,7 @@ var statsStageColCond = map[StatsStage]string{
 func (s *Store) GetCampaignFunnel(ctx context.Context, campaignID string) (CampaignFunnel, error) {
 	countedState := string(domaincampaign.DrillCountedTargetState)
 	var f CampaignFunnel
-	if err := s.cachedQueryRow(ctx, `SELECT `+targetMaterializedFunnelSQL+` FROM campaign_targets
+	if err := s.reader(ctx).QueryRowContext(ctx, `SELECT `+targetMaterializedFunnelSQL+` FROM campaign_targets
 		WHERE campaign_id = ? AND status = ?`,
 		campaignID, countedState).Scan(
 		&f.TargetTotal, &f.Pending, &f.Sent, &f.Failed,
@@ -99,7 +99,7 @@ func (s *Store) GetCampaignFunnels(ctx context.Context, campaignIDs []string) (m
 func (s *Store) GetWorkspaceFunnel(ctx context.Context) (CampaignFunnel, error) {
 	countedState := string(domaincampaign.DrillCountedTargetState)
 	var f CampaignFunnel
-	if err := s.cachedQueryRow(ctx, `SELECT `+targetMaterializedFunnelSQL+` FROM campaign_targets
+	if err := s.reader(ctx).QueryRowContext(ctx, `SELECT `+targetMaterializedFunnelSQL+` FROM campaign_targets
 		WHERE status = ? AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id = campaign_targets.campaign_id AND c.archived_at IS NULL)`,
 		countedState).Scan(
 		&f.TargetTotal, &f.Pending, &f.Sent, &f.Failed,
@@ -171,7 +171,7 @@ func (s *Store) GetCampaignStats(ctx context.Context, campaignID string, search 
 }
 
 func (s *Store) CountDirectLinkTargets(ctx context.Context, campaignID string) (int, error) {
-	n, err := queryCount(ctx, s.cached(),
+	n, err := queryCount(ctx, s.reader(ctx),
 		`SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status = ? AND click_count > qr_count`,
 		campaignID, string(domaincampaign.DrillCountedTargetState))
 	return n, wrapErr("count direct link targets", err)
@@ -185,7 +185,7 @@ func (s *Store) GetCampaignTargetFirstTouchTimes(ctx context.Context, campaignID
 		WHERE campaign_id = ? AND status = ?
 		  AND (first_opened_at IS NOT NULL OR first_clicked_at IS NOT NULL OR first_interacted_at IS NOT NULL OR first_downloaded_at IS NOT NULL)`
 	out := make(map[string]TargetFirstTouchTimes)
-	err := forEachRow(ctx, s.cached(), q, []any{campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
+	err := forEachRow(ctx, s.reader(ctx), q, []any{campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
 		var tid string
 		var ft TargetFirstTouchTimes
 		if err := r.Scan(&tid, &ft.OpenedAt, &ft.ClickedAt, &ft.InteractedAt, &ft.DownloadedAt); err != nil {
@@ -209,7 +209,7 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 	const timingSQL = `SELECT first_sent_at, first_clicked_at, first_submitted_at
 		FROM campaign_targets
 		WHERE campaign_id = ? AND status = ? AND (first_clicked_at IS NOT NULL OR first_submitted_at IS NOT NULL)`
-	if err := forEachRow(ctx, s.cached(), timingSQL, []any{campaignID, countedState}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), timingSQL, []any{campaignID, countedState}, func(r rowScanner) error {
 		var row store.WarRoomTargetTiming
 		if err := r.Scan(&row.SentAt, &row.FirstClick, &row.FirstSubmit); err != nil {
 			return err
@@ -220,7 +220,7 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 		return out, wrapErr("war room target timings", err)
 	}
 
-	if err := s.cachedQueryRow(ctx,
+	if err := s.reader(ctx).QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status = ? AND first_executed_at IS NOT NULL`,
 		campaignID, countedState).Scan(&out.PayloadExecuted); err != nil {
 		return out, wrapErr("war room payload executed count", err)
@@ -231,7 +231,7 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 		FROM campaign_events e
 		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
 		WHERE e.campaign_id = ? AND e.scanner_suspected = 1 AND e.invalid_token_suspected = 0 AND e.event_type IN ` + warRoomAllSignalSQL
-	if err := s.cachedQueryRow(ctx, sigSQL, countedState, campaignID).Scan(&out.ScannerInEvents); err != nil {
+	if err := s.reader(ctx).QueryRowContext(ctx, sigSQL, countedState, campaignID).Scan(&out.ScannerInEvents); err != nil {
 		return out, wrapErr("war room scanner signal count", err)
 	}
 
@@ -242,7 +242,7 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 		JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
 		WHERE e.campaign_id = ? AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 AND e.ip != '' AND e.event_type IN ` + warRoomNonOpenSignalSQL + `
 		GROUP BY e.ip`
-	if err := forEachRow(ctx, s.cached(), ipSQL, []any{countedState, campaignID}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), ipSQL, []any{countedState, campaignID}, func(r rowScanner) error {
 		var row store.WarRoomIPStat
 		if err := r.Scan(&row.IP, &row.Hits, &row.Clicks, &row.Submits); err != nil {
 			return err
@@ -255,7 +255,7 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 
 	// 3. Latest human User-Agent per active target directly from materialized campaign_targets (zero window sort).
 	var err error
-	out.NonOpenUAs, err = queryAllCached(ctx, s,
+	out.NonOpenUAs, err = queryAll(ctx, s.reader(ctx),
 		`SELECT last_ua, COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status = ? AND last_ua != '' GROUP BY last_ua`,
 		[]any{campaignID, countedState}, func(r rowScanner) (store.WarRoomUACount, error) {
 			var row store.WarRoomUACount
@@ -265,7 +265,7 @@ func (s *Store) GetCampaignWarRoomAggregates(ctx context.Context, campaignID str
 		return out, wrapErr("war room non-open UAs", err)
 	}
 	if len(out.NonOpenUAs) == 0 {
-		out.OpenFallbackUAs, err = queryAllCached(ctx, s,
+		out.OpenFallbackUAs, err = queryAll(ctx, s.reader(ctx),
 			`SELECT last_open_ua, COUNT(*) FROM campaign_targets WHERE campaign_id = ? AND status = ? AND last_open_ua != '' GROUP BY last_open_ua`,
 			[]any{campaignID, countedState}, func(r rowScanner) (store.WarRoomUACount, error) {
 				var row store.WarRoomUACount
@@ -290,7 +290,7 @@ func (s *Store) GetWarRoomTimelineBuckets(ctx context.Context, campaignID string
 		  AND e.created_at >= ? AND e.created_at < ?
 		  AND e.event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted')
 		GROUP BY bucket_idx, e.event_type`
-	out, err := queryAllCached(ctx, s, q, []any{startMs, stepMs, countedState, campaignID, startMs, endMs}, func(r rowScanner) (store.WarRoomTimelineBucket, error) {
+	out, err := queryAll(ctx, s.reader(ctx), q, []any{startMs, stepMs, countedState, campaignID, startMs, endMs}, func(r rowScanner) (store.WarRoomTimelineBucket, error) {
 		var row store.WarRoomTimelineBucket
 		return row, r.Scan(&row.BucketIndex, &row.EventType, &row.Count)
 	})
@@ -306,7 +306,7 @@ func (s *Store) GetLabelClickCounts(ctx context.Context, campaignID string) (map
 		WHERE ce.campaign_id = ? AND ce.event_type IN ('link_clicked','qr_scanned') AND ce.scanner_suspected = 0 AND ce.invalid_token_suspected = 0 AND ce.token_id IS NOT NULL AND tt.label != ''
 		GROUP BY ce.target_id, tt.label`
 	out := make(map[string]map[string]int)
-	err := forEachRow(ctx, s.cached(), q, []any{countedState, campaignID}, func(r rowScanner) error {
+	err := forEachRow(ctx, s.reader(ctx), q, []any{countedState, campaignID}, func(r rowScanner) error {
 		var targetID, label string
 		var count int
 		if err := r.Scan(&targetID, &label, &count); err != nil {
@@ -343,7 +343,7 @@ func (s *Store) GetCampaignLinkStats(ctx context.Context, campaignID string) ([]
 		targets map[string]struct{}
 	}
 	byKey := make(map[string]*linkAgg)
-	if err := forEachRow(ctx, s.cached(), q, []any{countedState, campaignID}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), q, []any{countedState, campaignID}, func(r rowScanner) error {
 		var targetID, eventType, metaRaw string
 		var createdAt doctime.Instant
 		if err := r.Scan(&targetID, &eventType, &metaRaw, &createdAt); err != nil {

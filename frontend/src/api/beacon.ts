@@ -137,6 +137,8 @@ export const listHosts = (
   query: { page, page_size: pageSize, listener_id: listenerId, q, activity, campaign_id: campaignId },
 });
 export const getHost = (id: string) => apiRequest<HostDetail>('beaconHostGet', { params: { id } });
+export const getPayloadEvidence = (payloadId: string) =>
+  apiRequest<PayloadEvidenceResponse>('beaconPayloadEvidence', { params: { payloadId } });
 export const deleteHost = apiDelById('beaconHostDelete');
 export const mergeHost = (targetHostId: string, sourceHostId: string) =>
   apiRequest<BeaconHost>('beaconHostMerge', { params: { id: targetHostId }, body: { source_host_id: sourceHostId } });
@@ -148,6 +150,12 @@ export interface EvidenceQuota {
   files: number;
   pinned_files: number;
   bytes: number;
+  pinned_bytes?: number;
+  max_bytes?: number;
+  max_pinned_global_files?: number;
+  max_pinned_global_bytes?: number;
+  max_pinned_per_campaign_files?: number;
+  max_pinned_per_campaign_bytes?: number;
 }
 export const getEvidenceQuota = () => apiRequest<EvidenceQuota>('beaconEvidenceQuota');
 export const pinEvidence = (id: string, pinned: boolean) =>

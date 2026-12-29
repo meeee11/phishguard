@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"strings"
 
 	"fishtool/internal/doctime"
@@ -23,8 +22,6 @@ type hostSignals struct {
 	MachineIDHash string
 	PublicIP      string
 }
-
-const resolverVersion = "v4.1"
 
 func randomHexID(bytes int) string {
 	b := make([]byte, bytes)
@@ -119,12 +116,6 @@ func (s *Service) resolveHostTx(ctx context.Context, sig hostSignals, issued mod
 			for _, h := range existingComposites {
 				if h != compositeHash {
 					machineCloneConflict = true
-					_ = s.store.RecordHostMergeConflict(ctx, model.HostMergeConflict{
-						ID: randomHexID(12), Kind: "machine_guid_hash", ValueHash: machineHash,
-						HostID: hostMachine.ID, OtherHost: "", Resolver: resolverVersion,
-						DetailJSON: fmt.Sprintf(`{"reason":"cloned_machine_guid_new_composite","existing_composite":"%s","new_composite":"%s"}`, h, compositeHash),
-						CreatedAt:  now,
-					})
 					break
 				}
 			}
@@ -137,14 +128,8 @@ func (s *Service) resolveHostTx(ctx context.Context, sig hostSignals, issued mod
 	case hostMachine != nil && hostComposite != nil && hostMachine.ID == hostComposite.ID:
 		chosen = hostMachine
 	case hostMachine != nil && hostComposite != nil:
-		// Cloned image or colliding machine id: record the conflict and prefer
-		// the more machine-specific composite fingerprint.
-		_ = s.store.RecordHostMergeConflict(ctx, model.HostMergeConflict{
-			ID: randomHexID(12), Kind: "machine_guid_hash", ValueHash: machineHash,
-			HostID: hostComposite.ID, OtherHost: hostMachine.ID, Resolver: resolverVersion,
-			DetailJSON: fmt.Sprintf(`{"reason":"machine_vs_composite_conflict","composite":"%s"}`, compositeHash),
-			CreatedAt:  now,
-		})
+		// Cloned image or colliding machine id: prefer the more machine-specific
+		// composite fingerprint so cloned hosts stay distinct.
 		chosen = hostComposite
 	case hostComposite != nil:
 		chosen = hostComposite
@@ -188,7 +173,7 @@ func (s *Service) resolveHostTx(ctx context.Context, sig hostSignals, issued mod
 		host = updated
 	}
 
-	bind := func(kind, valueHash string, confidence float64) error {
+	bind := func(kind, valueHash string) error {
 		if valueHash == "" {
 			return nil
 		}
@@ -197,31 +182,19 @@ func (s *Service) resolveHostTx(ctx context.Context, sig hostSignals, issued mod
 			return err
 		}
 		if ok && existing.ID != host.ID {
-			_ = s.store.RecordHostMergeConflict(ctx, model.HostMergeConflict{
-				ID: randomHexID(12), Kind: kind, ValueHash: valueHash,
-				HostID: host.ID, OtherHost: existing.ID, Resolver: resolverVersion,
-				DetailJSON: fmt.Sprintf(`{"reason":"identity_bound_elsewhere","chosen_host":"%s","other_host":"%s"}`, host.ID, existing.ID),
-				CreatedAt:  now,
-			})
 			return nil
 		}
-		if !ok {
-			return s.store.BindHostIdentity(ctx, model.HostIdentity{
-				Kind: kind, ValueHash: valueHash, HostID: host.ID, Confidence: confidence,
-				FirstSeen: now, LastSeen: now,
-			})
-		}
 		return s.store.BindHostIdentity(ctx, model.HostIdentity{
-			Kind: kind, ValueHash: valueHash, HostID: host.ID, Confidence: confidence,
+			Kind: kind, ValueHash: valueHash, HostID: host.ID,
 			FirstSeen: now, LastSeen: now,
 		})
 	}
 	if !machineCloneConflict {
-		if err := bind("machine_guid_hash", machineHash, 1.0); err != nil {
+		if err := bind("machine_guid_hash", machineHash); err != nil {
 			return model.Host{}, false, err
 		}
 	}
-	if err := bind("composite", compositeHash, 0.8); err != nil {
+	if err := bind("composite", compositeHash); err != nil {
 		return model.Host{}, false, err
 	}
 

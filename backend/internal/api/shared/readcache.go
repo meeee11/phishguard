@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -23,8 +24,13 @@ import (
 var (
 	errReadCachePanicked = errors.New("cached computation panicked")
 	readCacheGzipPool    = sync.Pool{New: func() any {
-		gw, _ := gzip.NewWriterLevel(nil, 4)
+		gw, _ := gzip.NewWriterLevel(io.Discard, 4)
 		return gw
+	}}
+	readCacheGzipBufPool = sync.Pool{New: func() any {
+		var buf bytes.Buffer
+		buf.Grow(4096)
+		return &buf
 	}}
 	readCacheJSONPool = sync.Pool{New: func() any {
 		var buf bytes.Buffer
@@ -79,15 +85,20 @@ func buildReadCacheEntry(data []byte, scope string, now time.Time, ttl time.Dura
 	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
 	var gz []byte
 	if len(data) >= readCacheMinGzipBytes {
-		var buf bytes.Buffer
-		buf.Grow(len(data) / 3)
+		buf := readCacheGzipBufPool.Get().(*bytes.Buffer)
+		buf.Reset()
 		gw := readCacheGzipPool.Get().(*gzip.Writer)
-		gw.Reset(&buf)
+		gw.Reset(buf)
 		_, werr := gw.Write(data)
 		cerr := gw.Close()
+		gw.Reset(io.Discard)
 		readCacheGzipPool.Put(gw)
 		if werr == nil && cerr == nil && buf.Len() < len(data) {
-			gz = buf.Bytes()
+			gz = bytes.Clone(buf.Bytes())
+		}
+		if buf.Cap() <= 256<<10 {
+			buf.Reset()
+			readCacheGzipBufPool.Put(buf)
 		}
 	}
 	staleTTL := max(ttl*4, 6*time.Second)

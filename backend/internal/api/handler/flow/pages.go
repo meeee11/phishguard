@@ -75,7 +75,7 @@ func (h *Handler) PagesOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateCompletePageOrder(ctx context.Context, pages []store.ScenarioPage, ids []string) error {
-	if err := firstCondErr(ctx, condKey{len(ids) > 400, "flow.page_limit"}, condKey{len(ids) != len(pages), "flow.page_order_incomplete"}); err != nil {
+	if err := firstCondErr(ctx, condKey{Bad: len(ids) > 400, Key: "flow.page_limit"}, condKey{Bad: len(ids) != len(pages), Key: "flow.page_order_incomplete"}); err != nil {
 		return err
 	}
 	want, seen := make(map[string]bool, len(pages)), make(map[string]bool, len(ids))
@@ -83,7 +83,7 @@ func validateCompletePageOrder(ctx context.Context, pages []store.ScenarioPage, 
 		want[p.ID] = true
 	}
 	for _, id := range ids {
-		if err := firstCondErr(ctx, condKey{strings.TrimSpace(id) == "", "flow.page_id_required"}, condKey{seen[id], "flow.page_order_duplicate"}, condKey{!want[id], "flow.page_order_foreign"}); err != nil {
+		if err := firstCondErr(ctx, condKey{Bad: strings.TrimSpace(id) == "", Key: "flow.page_id_required"}, condKey{Bad: seen[id], Key: "flow.page_order_duplicate"}, condKey{Bad: !want[id], Key: "flow.page_order_foreign"}); err != nil {
 			return err
 		}
 		seen[id] = true
@@ -141,7 +141,7 @@ func (h *Handler) PageByID(w http.ResponseWriter, r *http.Request) {
 	setOpt(&cur.RequireToken, patch.RequireToken)
 	setOpt(&cur.SortOrder, patch.SortOrder)
 	setTrim(&cur.Status, patch.Status)
-	if failVal(w, r, validatePage(ctx, cur)) || failCond(w, r, condKey{cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", "page.invalid_status"}) || fail(w, r, h.ensurePagePathFree(ctx, sid, cur.Path, cur.ID)) {
+	if failVal(w, r, validatePage(ctx, cur)) || failCond(w, r, condKey{Bad: cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", Key: "page.invalid_status"}) || fail(w, r, h.ensurePagePathFree(ctx, sid, cur.Path, cur.ID)) {
 		return
 	}
 	if updated, err := h.editor.UpdatePage(ctx, cur, oldPath); !failPageStore(w, r, err, "update failed") {

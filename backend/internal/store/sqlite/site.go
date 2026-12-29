@@ -100,10 +100,10 @@ func (s *Store) listSiteServices(ctx context.Context, w *whereBuilder, scenarioI
 }
 func (s *Store) GetSiteDashboardSummary(ctx context.Context) (SiteDashboardSummary, error) {
 	var total, runningTotal int
-	if err := s.cachedQueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) FROM site_services`).Scan(&total, &runningTotal); err != nil {
+	if err := s.reader(ctx).QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) FROM site_services`).Scan(&total, &runningTotal); err != nil {
 		return SiteDashboardSummary{}, fmt.Errorf("site dashboard summary: count: %w", err)
 	}
-	recent, err := queryAllCached(ctx, s, `SELECT `+siteServiceColumns+` FROM site_services ORDER BY updated_at DESC, rowid DESC LIMIT ?`, []any{dashboardSiteCap}, scanSiteService)
+	recent, err := queryAll(ctx, s.reader(ctx), `SELECT `+siteServiceColumns+` FROM site_services ORDER BY updated_at DESC, rowid DESC LIMIT ?`, []any{dashboardSiteCap}, scanSiteService)
 	if err != nil {
 		return SiteDashboardSummary{}, fmt.Errorf("site dashboard summary: recent: %w", err)
 	}
@@ -113,11 +113,45 @@ func (s *Store) GetSiteDashboardSummary(ctx context.Context) (SiteDashboardSumma
 	return SiteDashboardSummary{Total: total, RunningTotal: runningTotal, Recent: recent}, nil
 }
 func (s *Store) PruneSiteVisitLogs(ctx context.Context, before doctime.Instant, limit int) (int64, error) {
-	n, err := execAffected(ctx, s.executor(ctx), `DELETE FROM site_visit_logs WHERE id IN (SELECT id FROM site_visit_logs WHERE created_at < ? LIMIT ?)`, before, limit)
-	if err == nil && n > 0 {
-		_, _ = s.executor(ctx).ExecContext(ctx, `UPDATE site_services SET request_count = (SELECT COUNT(*) FROM site_visit_logs WHERE site_service_id = site_services.id)`)
+	if limit <= 0 {
+		return 0, nil
 	}
-	return n, wrapErr("prune site visit logs", err)
+	var deleted int64
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
+		exec := s.executor(txCtx)
+		rows, err := exec.QueryContext(txCtx, `DELETE FROM site_visit_logs WHERE id IN (SELECT id FROM site_visit_logs WHERE created_at < ? LIMIT ?) RETURNING site_service_id`, before, limit)
+		if err != nil {
+			return err
+		}
+		bySite := make(map[string]int64)
+		for rows.Next() {
+			var sid string
+			if err := rows.Scan(&sid); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			deleted++
+			if sid != "" {
+				bySite[sid]++
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for sid, n := range bySite {
+			if _, err := exec.ExecContext(txCtx, `UPDATE site_services SET request_count = MAX(0, request_count - ?) WHERE id = ?`, n, sid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, wrapErr("prune site visit logs", err)
+	}
+	return deleted, nil
 }
 func (s *Store) hydrateSiteServiceMeta(ctx context.Context, list []SiteService) error {
 	for _, fn := range []func(context.Context, []SiteService) error{s.attachHostnames, s.attachScenarioNames} {
@@ -131,7 +165,7 @@ func (s *Store) hydrateSiteServiceMeta(ctx context.Context, list []SiteService) 
 // GetSiteService returns site metadata (including hostnames, scenario name, and
 // materialized request/submission counters).
 func (s *Store) GetSiteService(ctx context.Context, id string) (SiteService, error) {
-	ss, err := getOneCached(ctx, s, `SELECT `+siteServiceColumns+` FROM site_services WHERE id = ?`, []any{id}, scanSiteService)
+	ss, err := getOne(ctx, s.reader(ctx), `SELECT `+siteServiceColumns+` FROM site_services WHERE id = ?`, []any{id}, scanSiteService)
 	if err != nil {
 		return SiteService{}, wrapErr("get site service", err)
 	}
@@ -175,7 +209,7 @@ func isSiteTimelineEventExcluded(excludeBehaviors bool, eventType string) bool {
 	return excludeBehaviors && (eventType == "input_typed" || eventType == "button_clicked" || eventType == "page_link_clicked")
 }
 func (s *Store) listSiteCampaignIDs(ctx context.Context, siteID string) ([]string, error) {
-	return queryAllCached(ctx, s, `SELECT id FROM campaigns WHERE site_service_id = ?`, []any{siteID}, scanString)
+	return queryAll(ctx, s.reader(ctx), `SELECT id FROM campaigns WHERE site_service_id = ?`, []any{siteID}, scanString)
 }
 func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter string, excludeBehaviors bool, page, pageSize int) ([]domainsite.TimelineItem, int, error) {
 	exec, target, eventFilter, included := s.reader(ctx), strings.TrimSpace(target), strings.TrimSpace(eventFilter), siteTimelineIncludedSQL(excludeBehaviors)
@@ -308,7 +342,7 @@ func (s *Store) streamSiteTimelinePage(ctx context.Context, siteID, eventFilter,
 	}
 	fetchCap := max(topK+64, topK*2)
 	if includeVisits {
-		vRows, err := s.cachedQuery(ctx, `SELECT vl.id, vl.created_at, vl.path, vl.target_email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff FROM site_visit_logs vl INDEXED BY idx_site_visit_logs_site WHERE vl.site_service_id = ? ORDER BY vl.created_at DESC LIMIT ?`, siteID, fetchCap)
+		vRows, err := s.reader(ctx).QueryContext(ctx, `SELECT vl.id, vl.created_at, vl.path, vl.target_email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff FROM site_visit_logs vl INDEXED BY idx_site_visit_logs_site WHERE vl.site_service_id = ? ORDER BY vl.created_at DESC LIMIT ?`, siteID, fetchCap)
 		if err := streamInto(vRows, err, func(r *sql.Rows) (timelineRow, error) {
 			var tr timelineRow
 			tr.item.Source = "visit"
@@ -406,7 +440,7 @@ func (s *Store) GetSiteStats(ctx context.Context, weekCutoff doctime.Instant) (d
 			WHERE e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0
 		) sub`
 	var st domainsite.Stats
-	err := s.cachedQueryRow(ctx, q, cutoffMs, cutoffMs, string(domaincampaign.DrillCountedTargetState)).Scan(&st.Total, &st.Running, &st.Requests, &st.RequestsWeek, &st.Submissions, &st.SubmissionsWeek)
+	err := s.reader(ctx).QueryRowContext(ctx, q, cutoffMs, cutoffMs, string(domaincampaign.DrillCountedTargetState)).Scan(&st.Total, &st.Running, &st.Requests, &st.RequestsWeek, &st.Submissions, &st.SubmissionsWeek)
 	return st, wrapErr("site stats", err)
 }
 func (s *Store) attachHostnames(ctx context.Context, sites []SiteService) error {
@@ -584,13 +618,13 @@ func (s *Store) WriteVisitLog(ctx context.Context, log SiteVisitLog) error {
 	if !log.CreatedAt.Valid() {
 		log.CreatedAt = doctime.Now()
 	}
-	if err := execOp(ctx, s.cached(), "write visit log",
+	if err := execOp(ctx, s.executor(ctx), "write visit log",
 		`INSERT INTO site_visit_logs (id, site_service_id, ip, user_agent, referer, path, target_email, person_id, created_at, method, status, duration_ms, bytes, host, xff, tracked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		log.ID, log.SiteServiceID, log.IP, log.UserAgent, log.Referer, log.Path, log.TargetEmail, log.PersonID, log.CreatedAt, log.Method, log.Status, log.DurationMs, log.Bytes, log.Host, log.XFF, boolToInt(log.Tracked)); err != nil {
 		return err
 	}
 	if log.SiteServiceID != "" {
-		_, _ = s.cachedExec(ctx, `UPDATE site_services SET request_count = request_count + 1 WHERE id = ?`, log.SiteServiceID)
+		_, _ = s.executor(ctx).ExecContext(ctx, `UPDATE site_services SET request_count = request_count + 1 WHERE id = ?`, log.SiteServiceID)
 	}
 	return nil
 }

@@ -510,6 +510,7 @@ func (s *Service) ClearCanary(ctx context.Context, campaignID string) (int64, er
 	if err != nil {
 		return 0, err
 	}
+	s.cleanupOrphanEvidenceFiles(ctx)
 	if s.canaryClearHook != nil {
 		s.canaryClearHook(campaignID, sessionHashes)
 	}

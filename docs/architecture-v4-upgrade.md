@@ -2,7 +2,8 @@
 
 > **文档状态**：规格修订版（v4.1 — 已补齐全部阻塞级契约与边界语义，可直接作为实施蓝图）  
 > **适用范围**：载荷构建台、传输协议与密钥管理、服务端遥测与证据存储、配套前端交互、MCP 工具与 AI 辅助配置  
-> **切换策略**：一次性迁移切换（不保留旧协议与旧 Schema 双轨兼容，存量数据通过带预检的迁移器一次性转换）
+> **切换策略**：一次性迁移切换（不保留旧协议与旧 Schema 双轨兼容，存量数据通过带预检的迁移器一次性转换）  
+> **后续修订**：Behavior 已收敛为单文件 C++17 源码（`custom_source`），声明式 Behavior（modules/actions/ConditionNode 解释器）与 Program IR 已删除；下文相关段落已同步为 C++ 行为源码方案。
 
 ---
 
@@ -18,11 +19,11 @@
 
 ### 核心设计原则
 
-1. **数据与引擎分离**：用固定通用运行时 + 确定性结构化中间表示（Program IR）替代按配置逐份生成动态源码。
-2. **不可变修订 + 显式引用**：所有声明式配置共享同一套不可变 Revision 模型；`BuildRecipe` 显式钉住引用或声明 `latest`，并在构建快照中固化实际解析版本。
+1. **固定运行时头 + C++ 行为源码**：Behavior 由用户提供单文件 C++17 源码，与固定 `agent_runtime.h` 一起编译；端点与传输配置经确定性 TLV 注入，不再维护声明式行为解释器。
+2. **不可变修订 + 显式引用**：所有版本化配置共享同一套不可变 Revision 模型；`BuildRecipe` 显式钉住引用或声明 `latest`，并在构建快照中固化实际解析版本。
 3. **默认极简 + 完整可定制**：提供带版本号的内置默认传输预设（90% 演练零配置开箱即用），同时完整支持自定义 `TransportProfile` 的不可变版本化、Diff 与回滚。
 4. **内容寻址缓存（CAS）+ 全内存实例化**：缓存键完全由输入内容 SHA-256 决定，严格分离编译层（L0）、可执行包装层（L1）与逐目标实例化层（L2）。
-5. **契约先行、跨语言可验证**：协议信封、编解码器、ConfigBlock、Program IR、条件求值语义全部提供精确规格与共享确定性测试向量，前后端与 AI 共享同一份 JSON Schema。
+5. **契约先行、跨语言可验证**：协议信封、编解码器、ConfigBlock 全部提供精确规格与共享确定性测试向量，前后端与 AI 共享同一份 JSON Schema。
 
 ---
 
@@ -32,8 +33,8 @@
 
 ```mermaid
 flowchart TB
-  subgraph Config["声明式配置层（统一不可变 Revision 治理）"]
-    BP["BehaviorProfile\n行为与采集策略"]
+  subgraph Config["配置层（统一不可变 Revision 治理）"]
+    BP["BehaviorProfile\nC++17 行为源码"]
     TP["TransportProfile\n内置预设(@v1) + 自定义版本"]
     PP["PackagingProfile\n目录树 / 归档 / 外观元数据"]
     BR["BuildRecipe\n唯一 Arch + 显式 Refs + 端点绑定"]
@@ -43,8 +44,8 @@ flowchart TB
   end
 
   subgraph Pipeline["内容寻址构建管线（全内存 + 磁盘 CAS）"]
-    ORCH["BuildOrchestrator\n解析 → Schema校验 → 编译IR"]
-    L0["L0 RuntimeBase CAS\nruntime_ver + arch + toolchain"]
+    ORCH["BuildOrchestrator\n解析 → Schema校验 → 编译 C++ 源码"]
+    L0["L0 RuntimeBase CAS\ncustom_source_sha256 + arch + toolchain"]
     L1["L1 PackagedBase CAS\nL0_sha256 + l1_metadata_hash (禁签)"]
     L2["L2 逐目标实例化\nConfigBlock注入 → 签名 → Checksum → 交付打包"]
     ORCH --> L0 --> L1 --> L2
@@ -80,11 +81,11 @@ flowchart TB
 backend/internal/
   peutil/                公共底层 PE 读写/资源/校验和包（升级为纯内存 API + 路径适配包装）
   payload/
-    model/               纯领域模型、唯一能力注册表 (Catalog)、Draft 2020-12 JSON Schema 导出与校验
+    model/               纯领域模型、Draft 2020-12 JSON Schema 导出与校验
     proto/               Envelope v4、逻辑帧、TransportCodec、ECDH Keyring、
-                         testdata/vectors_v4.json & testdata/program_vectors_v4.json
+                         testdata/vectors_v4.json & testdata/config_vectors_v4.json
     build/               职责分文件隔离：
-                         - ir.go           Program IR 确定性 TLV 编码与 ConfigBlock 封包
+                         - program.go      ConfigPayload 确定性 TLV 编码与 ConfigBlock 封包
                          - runtime.go      go:embed 通用运行时源码与 toolchain 指纹
                          - cache.go        L0 / L1 磁盘 CAS + 内存 LRU + singleflight
                          - packaging.go    L1 元数据包装、L2 注入/签名/校验和、交付树打包
@@ -114,24 +115,13 @@ backend/internal/
 
 ## 3. 领域模型 v4 与统一版本治理
 
-### 3.1 四类声明式对象职责边界
+### 3.1 四类对象职责边界
 
 ```go
-// 1) BehaviorProfile：纯业务逻辑，不含 Arch、包装外观、传输与端点
+// 1) BehaviorProfile：单文件 C++17 行为源码，不含 Arch、包装外观、传输与端点
 type BehaviorProfile struct {
-    SchemaVersion int              `json:"schema_version"` // 4
-    Modules       []ModuleInstance `json:"modules"`
-    Actions       []ActionStep     `json:"actions"`        // When 使用结构化 ConditionNode AST
-    Runtime       RuntimeOptions   `json:"runtime"`
-}
-
-// 结构化条件树（替代字符串表达式，Go 端 Schema 校验，运行时纯树遍历求值）
-type ConditionNode struct {
-    Op              string          `json:"op"`                         // and | or | not | eq | neq | contains | regex | exists
-    LHS             *ValueRef       `json:"lhs,omitempty"`              // { "field": "id.domain" }
-    RHS             any             `json:"rhs,omitempty"`              // string | int64 | bool | null
-    CaseInsensitive bool            `json:"case_insensitive,omitempty"` // 仅用于 eq/neq/contains 字符串比较
-    Nodes           []ConditionNode `json:"nodes,omitempty"`            // and/or (>=1 节点) | not (严格 1 节点)
+    SchemaVersion int    `json:"schema_version"` // 4
+    CustomSource  string `json:"custom_source"`  // 单文件 C++17，必须实现 int main()
 }
 
 // 2) TransportProfile：传输形态、编解码器与重试策略（同时支持内置预设与自定义版本化）
@@ -178,7 +168,7 @@ type RecipeRefs struct {
 }
 ```
 
-> **Catalog 与观测 Schema 对齐**：在 `payload/model` 的唯一能力注册表中，为 `identity` 采集模块补齐可选规范字段 `machine_id_hash`（SHA-256 归一化主机标识），并将观测记录 `schema_version` 升至 `4`，确保 `HostResolver` 所依赖的身份信号与采集器输出完全一致。
+> **观测 Schema 对齐**：C++ 行为源码上报的事件记录通过 `type` 标识模块类型，`HostResolver` 依赖 `system.identity.hostname/username/domain/machine_id_hash`、`system.os.os_version`、`system.network.mac_addresses/internal_ips` 等规范字段；观测记录 `schema_version` 固定为 `4`。
 
 ### 3.2 内置默认传输预设 + `TransportProfile` 版本化协同机制
 
@@ -286,7 +276,7 @@ type RecipeRefs struct {
 
 ---
 
-## 5. `ConfigBlock`、Program IR 编码契约与构建管线
+## 5. `ConfigBlock` 编码契约与构建管线
 
 ### 5.1 `ConfigBlock` 二进制契约
 
@@ -299,30 +289,23 @@ type RecipeRefs struct {
 | `flags` | `6` | `2` | `uint16 BE`，保留位（默认 `0`） |
 | `payload_len` | `8` | `4` | `uint32 BE`，上限 `262144`（256 KiB） |
 | `crc32` | `12` | `4` | `uint32 BE`，**CRC-32 IEEE (`0xEDB88320`)**，覆盖 `raw[16 : 16+payload_len]` |
-| `payload_bytes` | `16` | `payload_len` | 确定性 TLV 编码的完整运行时配置（含端点、传输与 Program IR） |
+| `payload_bytes` | `16` | `payload_len` | 确定性 TLV 编码的运行配置（端点、传输） |
 
-### 5.2 Program IR 确定性 TLV 编码与 `ConditionNode` 求值语义
+### 5.2 配置 TLV 编码
 
-- **基础帧元**：每个 TLV 节点固定为 `tag(u8) | length(u32 BE) | value(length bytes)`；同一容器内按 Tag 升序排列以保证确定性编码；所有字符串必须为合法 UTF-8 且单字段长度 ≤ `16 KiB`；AST 嵌套深度 ≤ `16`。
+- **基础帧元**：每个 TLV 节点固定为 `tag(u8) | length(u32 BE) | value(length bytes)`；同一容器内按 Tag 升序排列以保证确定性编码；所有字符串必须为合法 UTF-8 且单字段长度 ≤ `16 KiB`。
 - **顶层 Tag 分配**：
   - `0x01` `payload_id`（UTF-8，32 字节 hex）
   - `0x02` `target_label`（UTF-8，≤ 255 字节）
   - `0x03` `expires_at_unix_ms`（`int64 BE`，0 表示永不过期）
   - `0x10` `endpoint`（嵌套 TLV：`host` / `port(u16)` / `key_id` / `server_pub(65B)`）
   - `0x20` `transport`（嵌套 TLV：`method` / `path` / `codec_id(u8)` / `user_agent` / `headers` / `response_policy`）
-  - `0x30` `runtime_options`（嵌套 TLV：超时等通用运行参数）
-  - `0x40` `modules`（有序列表：每项含 `instance_id`、`module_type_id(u16)`、字段选择位图/键列表、规范化参数 TLV）
-  - `0x50` `actions`（有序列表：每项含 `action_type_id(u8)`、`on_error(u8)`、参数 TLV、可选 `ConditionNode` TLV）
-- **`ConditionNode` 精确求值语义**（Go 预演器与运行时严格一致）：
-  - **缺失字段语义**：当 `lhs.field` 在当前采集上下文中不存在时求值为 `null`（不抛错）：`exists` 返回 `false`；`eq / contains / regex` 返回 `false`；`neq` 当且仅当 `rhs != null` 时返回 `true`。
-  - **类型规则（禁止隐式模糊强转）**：`eq` / `neq` 仅在同类型间成立（`string` vs `string`、`int64` vs `int64`、`bool` vs `bool`），字符串比较默认区分大小写，开启 `case_insensitive=true` 时按 ASCII 小写折叠；`contains` 要求两端均为 `string`；`regex` 使用 RE2 兼容子集（不合法正则在 Schema 校验阶段直接拒绝，绝不进入 IR）。
-  - **逻辑短路**：`and` 遇 `false` 短路，`or` 遇 `true` 短路，`not` 严格接收 1 个子节点。
 
 ### 5.3 跨语言测试向量矩阵
 
 在 `backend/internal/payload/proto/testdata/` 下维护两套确定性测试向量，纳入 Go CI 与客户端测试双侧对拍：
 1. `vectors_v4.json`：信封 v4（固定临时私钥/salt/nonce、AAD 篡改拒绝）、3 种 `TransportCodec` 往返、内层帧与 Artifact TLV、滑动序号窗口（正常/乱序/重复/超界）。
-2. `program_vectors_v4.json`：典型 `BehaviorProfile + TransportProfile + Endpoint` 编译为 `ConfigBlock` 的精确字节与 CRC32-IEEE 校验值、以及 20+ 条 `ConditionNode` 边界求值真值表（缺失字段、类型不匹配、大小写折叠、嵌套 `and/or/not`、正则匹配）。
+2. `config_vectors_v4.json`：典型 `TransportProfile + Endpoint` 编码为 `ConfigBlock` 的精确字节与 CRC32-IEEE 校验值及 TLV 解码校验。
 
 ### 5.4 构建阶段顺序与 L0 / L1 / L2 精确缓存边界
 
@@ -330,7 +313,7 @@ type RecipeRefs struct {
 
 ```text
 1. resolve(recipe, refs) → 2. validate_schema → 3. compile_config_block (IR + Transport + Endpoint)
-   → 4. L0 RuntimeBase CAS (编译产物，纯通用运行时)
+   → 4. L0 RuntimeBase CAS (编译 custom_source + agent_runtime.h)
    → 5. L1 PackagedBase CAS (仅应用图标/资源/Manifest/版本信息，严禁包含签名！)
    → 6. L2 纯内存注入 AGENTCFG ConfigBlock
    → 7. L2 可选签名附加（若 PackagingProfile.Metadata 配置了签名资产）
@@ -343,7 +326,7 @@ type RecipeRefs struct {
 
 | 缓存层级 | 缓存键精确组成 | 明确排除项（变更绝不击穿该层） |
 | :--- | :--- | :--- |
-| **L0 RuntimeBase** | `sha256(runtime_version \| arch \| toolchain_fingerprint \| normalized_build_flags \| feature_set)` | 所有 Profile、Recipe、端点、密钥、包装资产 |
+| **L0 RuntimeBase** | `sha256(runtime_version \| arch \| toolchain_fingerprint \| normalized_build_flags \| feature_set \| custom_source_sha256)` | Recipe、端点、密钥、包装资产；Behavior 只通过源码哈希进入键 |
 | **L1 PackagedBase** | `sha256(L0_sha256 \| l1_metadata_hash)`，其中 `l1_metadata_hash` **仅包含**：`icon_asset_sha256`、`resources_asset_sha256`、`strip_manifest`、`version_info` | **排除**：签名附件、`Delivery` 交付树、ZIP 压缩与密码、`BehaviorProfile`、`TransportProfile`、`Endpoint`、`KeyID` |
 | **L2 逐目标成品** | 不缓存 | — |
 
@@ -409,15 +392,14 @@ CREATE TABLE evidence_links (
 
 #### 预检（Dry-Run Preflight，零写入）
 迁移开启事务前先扫描全量旧数据：
-1. 校验所有旧 `agent_profiles.actions[].when` 能否解析为合法 `ConditionNode` AST。若存在任意无法解析的表达式，**默认中止迁移（零写入）**并输出精确清单 `(profile_id, action_index, raw_when)`；仅当显式传入 `--skip-invalid-when` 标志时记录迁移告警与审计日志并跳过该条 `when`。
-2. 校验旧 `build_recipes` 引用的 `agent_profile_id` / `delivery_profile_id` 与磁盘证据文件存在性，输出预检报告。
+1. 校验旧 `build_recipes` 引用的 `agent_profile_id` / `delivery_profile_id` 与磁盘证据文件存在性，输出预检报告。
 
 #### 确定性转换规则表
 
 | 存量对象 | 目标 v4 表 | 确定性映射与去重规则 |
 | :--- | :--- | :--- |
 | 内置传输种子 | `transport_profiles` | 写入 `builtin-https-raw@v1` / `builtin-https-json@v1` / `builtin-https-form@v1`（`builtin=1, revision=1`） |
-| 旧 `agent_profiles`（行为） | `behavior_profiles` + `resource_revisions` | 保留原 `id` 与 `name`，提取 `modules / actions(AST) / runtime`，生成 `r1` |
+| 旧 `agent_profiles`（行为） | `behavior_profiles` + `resource_revisions` | 保留原 `id` 与 `name`，提取 `custom_source`（缺失时写入最小 C++ 骨架），旧声明式 `modules/actions/runtime` 不再迁移，生成 `r1` |
 | 旧 `agent_profiles.wire` | `transport_profiles` + `resource_revisions` | 将提取的 `method / path / headers / user_agent / codec` 规范化后计算 `wire_hash = sha256(...)`：若等价于内置预设则直接引用该内置预设；否则**跨全表按 `wire_hash` 去重**，生成确定性自定义 ID `tp-mig-<wire_hash[:12]>`（`r1`） |
 | 旧 `agent_profiles.executable` × `delivery_profiles` | `packaging_profiles` + `resource_revisions` | 枚举旧 `build_recipes` 引用的所有 `(executable_metadata, delivery_profile_id)` 组合（以及未被任何 Recipe 引用的孤立 `delivery_profile` 配空元数据），按规范化组合哈希 `pkg_hash = sha256(metadata \| delivery)` **去重**并生成确定性 ID `pp-mig-<pkg_hash[:12]>`（`r1`）。同一 `delivery_profile` 被不同外观的多个 Agent 引用时，准确拆分出对应数量的 `PackagingProfile` 互不覆盖 |
 | 旧 `build_recipes` | `build_recipes`（v4） | **严格保留原 `id`**（确保所有现有 `campaigns.build_recipe_id` 外键零断链），写入唯一 `Arch` 与显式 `refs`（钉住迁移生成的对应 `r1`） |
@@ -434,12 +416,12 @@ CREATE TABLE evidence_links (
 
 - **单一 Schema 源**：后端提供 `GET /api/builder/schemas/{behavior|transport|packaging|recipe}`（JSON Schema Draft 2020-12）与 `GET /api/builder/catalog`。
 - **双端校验库对齐**：Go 侧统一采用支持 Draft 2020-12 的校验库（`santhosh-tekuri/jsonschema/v6`），前端采用 `ajv`（`Ajv2020`）；约束仅使用标准 Draft 2020-12 关键字与 RE2 兼容正则子集，禁止非标 `format` 方言。
-- **Schema 黄金快照测试**：将生成的 4 份 Schema（含递归 `$defs.ConditionNode` 定义）纳入 Go 单元测试快照校验，防止无意破坏前端表单渲染与 AI 校验契约。
+- **Schema 黄金快照测试**：将生成的 4 份 Schema 纳入 Go 单元测试快照校验，防止无意破坏前端表单渲染与 AI 校验契约。
 
 ### 7.2 渐进式前端交互设计
 
 1. **构建配方 3 步线性主流程**：
-   - **第 1 步（架构与行为）**：选 `Arch` + 选/编辑 `BehaviorProfile`（可视化积木与 JSON 双视图，含 `ConditionNode` 可视化条件树）；
+   - **第 1 步（架构与行为）**：选 `Arch` + 选/编辑 `BehaviorProfile`（单文件 C++17 源码编辑器 + `agent_runtime.h` 接口说明）；
    - **第 2 步（包装与传输）**：选/编辑 `PackagingProfile`（可视化交付目录树）；传输栏默认展示「`内置默认：HTTPS Raw (@v1)`」，点击可展开切换其他内置预设、一键克隆或选择自定义 `TransportProfile` 版本；
    - **第 3 步（端点绑定与构建计划预览）**：绑定 Listener 与输出文件名，右侧展示**只读构建计划预览**——仅查询 L0/L1 缓存是否存在（**绝不触发实际构建**），并展示历史同构构建的 **p50 阶段耗时**、预计缓存命中层级与交付树预览。
 2. **版本治理抽屉**：4 类对象均提供右上角 `rN · 版本历史` 抽屉（修订列表、只读查看、结构化 Diff、Restore）；Recipe 的 `pinned` 引用落后于最新版时行内提示「当前钉住 r1 · 最新 r3 [查看差异] [升级]」。
@@ -447,10 +429,11 @@ CREATE TABLE evidence_links (
 
 ### 7.3 结构化 AI 草稿生成
 
-- 新增 `POST /api/builder/ai/draft`，输入 `{ kind, prompt, current?, config_id?, model? }`：
-  1. 服务端注入对应 `kind` 的 JSON Schema 与 `Catalog`；
+- 新增 `POST /api/builder/ai/draft`（transport/packaging/recipe），输入 `{ kind, prompt, current?, config_id?, model? }`：
+  1. 服务端注入对应 `kind` 的 JSON Schema；
   2. 对 LLM 输出运行同一套 Draft 2020-12 Schema + 语义校验器；失败时将精确错误路径回喂做 1 轮自动修复；
   3. 写入 `builder_ai_draft` 审计日志，返回 `{ draft, validation_warnings, repaired, model }`。
+- Behavior 源码由 `POST /api/builder/generate-source` 生成，复用同一 Staged Candidate 预览交互。
 - 前端沿用已在邮件模板与场景页验证成熟的 **可折叠 AI Studio + Staged Candidate 预览条（采纳替换 / 放弃候选）+ 撤销** 交互。
 
 ---
@@ -466,14 +449,14 @@ CREATE TABLE evidence_links (
 ### 阶段 1：契约模型 + 协议 v4 + 构建内核（不破坏现有线上链路）
 - **交付范围**：
   1. 新建 `backend/internal/payload/model`（4 类对象、内置预设定义、Catalog 含 `machine_id_hash`、Draft 2020-12 JSON Schema 导出与快照测试）；
-  2. 新建 `backend/internal/payload/proto`（精确偏移 Envelope v4、纯 `ECDH P-256` Keyring + 引用删除保护、`TransportCodec` + 体长 `413` 限制、共享向量 `vectors_v4.json` & `program_vectors_v4.json`）；
+  2. 新建 `backend/internal/payload/proto`（精确偏移 Envelope v4、纯 `ECDH P-256` Keyring + 引用删除保护、`TransportCodec` + 体长 `413` 限制、共享向量 `vectors_v4.json` & `config_vectors_v4.json`）；
   3. 升级 `backend/internal/peutil` 增加纯内存 `[]byte` API（保留路径适配）；
-  4. 新建 `backend/internal/payload/build`（确定性 TLV Program IR、`ConfigBlock` CRC32-IEEE、通用运行时、L0/L1/L2 严格顺序与 `l1_metadata_hash`、`toolchain_fingerprint`、磁盘+内存 CAS）；
+  4. 新建 `backend/internal/payload/build`（确定性 TLV 配置、`ConfigBlock` CRC32-IEEE、`agent_runtime.h` + C++17 行为源码编译、L0/L1/L2 严格顺序与 `l1_metadata_hash`、`toolchain_fingerprint`、磁盘+内存 CAS）；
   5. 旧包此时保持不动，确保现有服务和前端测试持续全绿。
 - **验收门禁**：
-  - `vectors_v4.json` 与 `program_vectors_v4.json` 在 Go 与客户端双侧 100% 通过；
+  - `vectors_v4.json` 与 `config_vectors_v4.json` 在 Go 与客户端双侧 100% 通过；
   - Windows E2E 回归通过（覆盖 L1 元数据 + L2 `ConfigBlock` 注入 + 签名 + `RefreshChecksum` 验签有效）；
-  - 实测修改 `BehaviorProfile`、`TransportProfile`、`Endpoint`、`KeyID`、交付密码/目录树时，**均满足 `compile_ms == 0`**（分别命中 L1 或 L0 缓存）。
+  - 实测修改 `TransportProfile`、`Endpoint`、`KeyID`、交付密码/目录树时，**均满足 `compile_ms == 0`**（分别命中 L1 或 L0 缓存）；修改 `BehaviorProfile` 源码触发新的 L0 编译。
 
 ### 阶段 2：持久层拆分、一次性迁移、服务端遥测与旧包切换
 - **交付范围**：
@@ -503,5 +486,5 @@ CREATE TABLE evidence_links (
 
 - [x] **切换策略**：接受一次性迁移切换，不保留旧协议与旧表双轨兼容。
 - [x] **传输配置**：同时支持内置只读版本化默认预设（`@v1`，Recipe 可缺省即用）与自定义 `TransportProfile` 完整不可变版本治理。
-- [x] **阻塞规格修订**：已补齐阶段依赖顺序、L1/L2 签名与缓存键边界、单事务序号窗口、信封精确偏移与纯 ECDH、Program IR / ConfigBlock / ConditionNode 契约、确定性迁移规则及 Codec 路由上限。
+- [x] **阻塞规格修订**：已补齐阶段依赖顺序、L1/L2 签名与缓存键边界、单事务序号窗口、信封精确偏移与纯 ECDH、ConfigBlock 契约、确定性迁移规则及 Codec 路由上限。
 - [ ] **开工确认**：确认后立即执行阶段 0（验证当前改动全绿 → 提交 Git → 备份数据库），随后启动阶段 1 实现。

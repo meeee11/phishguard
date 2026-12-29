@@ -11,7 +11,7 @@ import (
 func (s *Store) CampaignEventExtents(ctx context.Context, campaignID string) (map[string]EventExtent, error) {
 	out := map[string]EventExtent{}
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	if err := forEachRow(ctx, s.cached(),
+	if err := forEachRow(ctx, s.reader(ctx),
 		`SELECT e.event_type, MIN(e.created_at), MAX(e.created_at), COUNT(*)
 		 FROM campaign_events e
 		 JOIN campaign_targets ct ON ct.id = e.target_id AND ct.status = ?
@@ -35,7 +35,7 @@ func (s *Store) CampaignEventExtents(ctx context.Context, campaignID string) (ma
 
 func (s *Store) CampaignFirstTouchByDay(ctx context.Context, campaignID string) ([]StageDayCount, error) {
 	countedState := string(domaincampaign.DrillCountedTargetState)
-	out, err := queryAllCached(ctx, s,
+	out, err := queryAll(ctx, s.reader(ctx),
 		`WITH firsts AS (
 			SELECT e.target_id,
 				CASE WHEN e.event_type IN ('link_clicked', 'qr_scanned') THEN 'link_clicked' ELSE e.event_type END AS stage,
@@ -59,7 +59,7 @@ func (s *Store) PreviousCompletedCampaign(ctx context.Context, campaignID string
 	if !ok {
 		return Campaign{}, ErrNotFound
 	}
-	c, err := getOneCached(ctx, s,
+	c, err := getOne(ctx, s.reader(ctx),
 		`SELECT id, name, org_name, status, created_at FROM campaigns WHERE status = 'completed' AND archived_at IS NULL AND id != ? AND created_at < ? ORDER BY created_at DESC LIMIT 1`,
 		[]any{campaignID, cutoff}, func(r rowScanner) (Campaign, error) {
 			var c Campaign

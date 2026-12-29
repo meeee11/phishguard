@@ -19,6 +19,7 @@ import {
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -84,9 +85,19 @@ export function AttachmentsPage() {
     if (q !== null) { setSearch(q); setPage(1); }
   }, [searchParams]);
 
+  const effectiveListPage = category === 'all' ? page : 1;
   const listQuery = useQuery({
-    queryKey: queryKeys.attachments.list(page, pageSize, debouncedSearch),
-    queryFn: () => listAttachments(page, pageSize, debouncedSearch),
+    queryKey: queryKeys.attachments.list(effectiveListPage, pageSize, debouncedSearch),
+    queryFn: () => listAttachments(effectiveListPage, pageSize, debouncedSearch),
+    placeholderData: prev => prev,
+  });
+  const total = listQuery.data?.total ?? 0;
+  const items = useMemo(() => listQuery.data?.data ?? [], [listQuery.data?.data]);
+  const needFullCategoryFetch = category !== 'all' && total > items.length;
+  const categoryAllQuery = useQuery({
+    queryKey: queryKeys.attachments.list('all-for-category', debouncedSearch),
+    queryFn: () => fetchAllPages((p, ps) => listAttachments(p, ps, debouncedSearch), { pageSize: 100 }),
+    enabled: needFullCategoryFetch,
     placeholderData: prev => prev,
   });
 
@@ -249,19 +260,30 @@ export function AttachmentsPage() {
     [t, resolveTypeBadge],
   );
 
-  const items = useMemo(() => listQuery.data?.data ?? [], [listQuery.data?.data]);
-  const visibleItems = useMemo(
-    () => (category === 'all' ? items : items.filter(a => classify(a) === category)),
-    [items, category],
-  );
+  const filteredAllItems = useMemo(() => {
+    if (category === 'all') return items;
+    const pool = needFullCategoryFetch ? (categoryAllQuery.data ?? items) : items;
+    return pool.filter(a => classify(a) === category);
+  }, [category, needFullCategoryFetch, categoryAllQuery.data, items]);
+  const visibleItems = useMemo(() => {
+    if (category === 'all') return items;
+    const start = (page - 1) * pageSize;
+    return filteredAllItems.slice(start, start + pageSize);
+  }, [category, items, filteredAllItems, page, pageSize]);
   const previewableItems = useMemo(
     () => visibleItems.filter(isPreviewableAttachment),
     [visibleItems],
   );
   const previewIdx = previewItem ? previewableItems.findIndex(a => a.id === previewItem.id) : -1;
-  const total = listQuery.data?.total ?? 0;
+  const paginationTotal = category === 'all' ? total : filteredAllItems.length;
+  const settlingList = listQuery.isLoading || (needFullCategoryFetch && categoryAllQuery.isLoading);
+  useEffect(() => {
+    if (settlingList) return;
+    const maxPage = Math.max(1, Math.ceil(paginationTotal / pageSize));
+    if (page > maxPage) setPage(maxPage);
+  }, [settlingList, paginationTotal, pageSize, page]);
   const isPristineEmpty = !listQuery.isLoading && !listQuery.error && total === 0 && !debouncedSearch.trim();
-  const pageBytes = useMemo(() => items.reduce((acc, item) => acc + (item.size_bytes ?? 0), 0), [items]);
+  const pageBytes = useMemo(() => visibleItems.reduce((acc, item) => acc + (item.size_bytes ?? 0), 0), [visibleItems]);
   const categoryOptions = useMemo(
     () => [
       { value: 'all' as const, label: t('common.all') },
@@ -369,7 +391,7 @@ export function AttachmentsPage() {
           {total > 0 && (
             <div className="mb-5 grid gap-4 @xl/page:grid-cols-3">
               <StatCard label={t('attachments.stat.total')} value={formatNumber(total)} sub={t('attachments.stat.totalSub')} icon={<Paperclip className="h-4 w-4" />} tone="brand" />
-              <StatCard label={t('attachments.stat.pageSize')} value={formatBytes(pageBytes)} sub={t('attachments.stat.pageSizeSub', { count: items.length })} icon={<HardDrive className="h-4 w-4" />} tone="info" />
+              <StatCard label={t('attachments.stat.pageSize')} value={formatBytes(pageBytes)} sub={t('attachments.stat.pageSizeSub', { count: visibleItems.length })} icon={<HardDrive className="h-4 w-4" />} tone="info" />
               <StatCard label={t('attachments.stat.policy')} value="25 MB" sub={t('attachments.stat.policySub')} icon={<ShieldCheck className="h-4 w-4" />} tone="success" />
             </div>
           )}
@@ -379,7 +401,7 @@ export function AttachmentsPage() {
                 <>
                   <div className="flex flex-wrap items-center gap-2">
                     <SearchInput value={search} onChange={v => { setSearch(v); setPage(1); }} placeholder={t('attachments.searchPlaceholder')} className="w-full sm:w-64" />
-                    <Segmented<'all' | VisualKind> size="sm" value={category} onChange={setCategory} options={categoryOptions} />
+                    <Segmented<'all' | VisualKind> size="sm" value={category} onChange={v => { setCategory(v); setPage(1); }} options={categoryOptions} />
                   </div>
                   <span className="hidden items-center gap-1.5 text-xs text-ink-muted md:inline-flex">
                     <Upload className="h-3.5 w-3.5 opacity-75" aria-hidden />
@@ -387,7 +409,7 @@ export function AttachmentsPage() {
                   </span>
                 </>
               }
-              footer={<Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={setPageSize} />}
+              footer={<Pagination page={page} pageSize={pageSize} total={paginationTotal} onPageChange={setPage} onPageSizeChange={ps => { setPageSize(ps); setPage(1); }} />}
             >
               {renderUploadProgressStrip()}
               <SelectionBar count={selectedIds.length} onClear={() => setSelectedIds([])}>
@@ -403,10 +425,10 @@ export function AttachmentsPage() {
                 data={visibleItems}
                 rowKey={a => a.id}
                 onRowClick={a => { if (isPreviewableAttachment(a)) setPreviewItem(a); }}
-                loading={listQuery.isLoading}
-                fetching={listQuery.isFetching}
-                error={listQuery.error}
-                onRetry={() => void listQuery.refetch()}
+                loading={listQuery.isLoading || (needFullCategoryFetch && categoryAllQuery.isLoading)}
+                fetching={listQuery.isFetching || (needFullCategoryFetch && categoryAllQuery.isFetching)}
+                error={listQuery.error ?? (needFullCategoryFetch ? categoryAllQuery.error : null)}
+                onRetry={() => { void listQuery.refetch(); if (needFullCategoryFetch) void categoryAllQuery.refetch(); }}
                 emptyState={
                   <EmptyState
                     icon={<Paperclip className="h-5 w-5" />}

@@ -93,7 +93,6 @@ export function SystemUpdateSection() {
     if (restartState !== 'waiting') return;
     let cancelled = false;
     const startedMs = Date.now();
-    let reloadTimer: number | null = null;
     const tickTimer = window.setInterval(() => {
       if (cancelled) return;
       const elapsed = Math.floor((Date.now() - startedMs) / 1000);
@@ -113,9 +112,6 @@ export function SystemUpdateSection() {
             : next.current.version === restartToVersion;
           if (restarted) {
             setRestarting(prev => (prev ? { ...prev, state: 'online' } : null));
-            reloadTimer = window.setTimeout(() => {
-              if (!cancelled) window.location.reload();
-            }, 1500);
           }
         })
         .catch(() => { /* Server is still restarting; keep polling. */ });
@@ -125,9 +121,18 @@ export function SystemUpdateSection() {
       cancelled = true;
       window.clearInterval(tickTimer);
       window.clearInterval(pollTimer);
-      if (reloadTimer !== null) window.clearTimeout(reloadTimer);
     };
   }, [restartState, restartPrevStartedAt, restartToVersion]);
+
+  // Trigger auto-reload in a dedicated effect once the restarted process is online
+  // so the waiting-effect cleanup does not cancel the reload timer.
+  useEffect(() => {
+    if (restartState !== 'online') return;
+    const reloadTimer = window.setTimeout(() => {
+      window.location.reload();
+    }, 1500);
+    return () => window.clearTimeout(reloadTimer);
+  }, [restartState]);
 
   const configMutation = useMutation({
     mutationFn: () => saveSystemUpdateConfig({
@@ -249,13 +254,11 @@ export function SystemUpdateSection() {
                 ? t('settings.update.restartTimeout')
                 : t('settings.update.restartingTitle')
           }
-          action={
-            restarting.state !== 'online' ? (
-              <Button size="xs" variant="secondary" onClick={() => window.location.reload()}>
-                <RefreshCw className="size-3.5" />{t('settings.update.manualReload')}
-              </Button>
-            ) : undefined
-          }
+          action={(
+            <Button size="xs" variant="secondary" onClick={() => window.location.reload()}>
+              <RefreshCw className="size-3.5" />{t('settings.update.manualReload')}
+            </Button>
+          )}
         >
           {restarting.state === 'waiting' && (
             restarting.result.backup_file

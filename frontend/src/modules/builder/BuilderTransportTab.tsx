@@ -160,7 +160,7 @@ export function BuilderTransportTab({
               <Button
                 size="xs"
                 variant="primary"
-                onClick={() => onNewTransport({ ...draft, builtin: false }, `${draft.codec} 自定义传输`)}
+                onClick={() => onNewTransport({ ...draft, builtin: false }, t('builder.v4.customTransportCloneName', { codec: draft.codec }))}
               >
                 <Copy className="h-3 w-3" />
                 {t('builder.v4.cloneAsCustom')}

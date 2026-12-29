@@ -68,13 +68,46 @@ export function BuilderPackagingTab({
     ? schemaValidationErrors(schema, parsedJson)
     : [];
 
-  const container = draft.delivery.container;
+  const previewDelivery = useMemo(() => {
+    if (mode === 'json' && liveSchemaErrors.length === 0 && parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+      const candidate = (parsedJson as Partial<PackagingProfileConfig>).delivery;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && Array.isArray(candidate.nodes)) {
+        const safeNodes = candidate.nodes
+          .filter((n): n is PackagingProfileConfig['delivery']['nodes'][number] => Boolean(n && typeof n === 'object' && !Array.isArray(n)))
+          .map(n => ({
+            id: typeof n.id === 'string' ? n.id : '',
+            type: typeof n.type === 'string' ? n.type : '',
+            filename: typeof n.filename === 'string' ? n.filename : undefined,
+            directory: typeof n.directory === 'string' ? n.directory : undefined,
+            name_transform: typeof n.name_transform === 'string' ? n.name_transform : undefined,
+          }));
+        const c = candidate.container && typeof candidate.container === 'object' && !Array.isArray(candidate.container)
+          ? {
+              type: typeof candidate.container.type === 'string' ? candidate.container.type : undefined,
+              filename: typeof candidate.container.filename === 'string' ? candidate.container.filename : undefined,
+              encryption: typeof candidate.container.encryption === 'string' ? candidate.container.encryption : undefined,
+              password_mode: typeof candidate.container.password_mode === 'string' ? candidate.container.password_mode : undefined,
+              password: typeof candidate.container.password === 'string' ? candidate.container.password : undefined,
+            }
+          : undefined;
+        return {
+          entry: typeof candidate.entry === 'string' ? candidate.entry : undefined,
+          nodes: safeNodes,
+          container: c,
+        };
+      }
+    }
+    return draft.delivery;
+  }, [mode, liveSchemaErrors.length, parsedJson, draft.delivery]);
+
+  const container = previewDelivery.container;
+  const previewNodes = previewDelivery.nodes ?? [];
   const previewPaths = sampleDeliveryPath(
-    draft.delivery.nodes ?? [],
+    previewNodes,
     'alice@example.test',
     container?.password_mode === 'per_target' ? 'PER-TARGET' : (container?.password || ''),
   );
-  const entryId = draft.delivery.entry || draft.delivery.nodes?.[0]?.id;
+  const entryId = previewDelivery.entry || previewNodes[0]?.id;
 
   return (
     <div className={cn('grid items-start gap-5', railCollapsed ? 'grid-cols-1' : 'lg:grid-cols-[272px_minmax(0,1fr)]')}>
@@ -217,7 +250,7 @@ export function BuilderPackagingTab({
               )}
             </div>
             <div className="grid gap-1 font-mono text-[11px] sm:grid-cols-2">
-              {(draft.delivery.nodes ?? []).map((n, idx) => (
+              {previewNodes.map((n, idx) => (
                 <div key={n.id || idx} className="flex items-center justify-between gap-2 rounded bg-surface px-2 py-1">
                   <span className={cn('truncate', n.id === entryId ? 'font-semibold text-brand-ink' : 'text-ink-secondary')}>
                     {previewPaths[idx] ?? n.filename ?? n.id}

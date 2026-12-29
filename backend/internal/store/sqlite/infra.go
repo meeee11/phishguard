@@ -32,8 +32,6 @@ func ReaderMaxConns() int { return sqliteReaderMaxConns }
 type Store struct {
 	db          *sql.DB
 	readDB      *sql.DB
-	writeStmts  *stmtCache
-	readStmts   *stmtCache
 	onDropEvent func()
 	dropWrites  atomic.Int64
 }
@@ -45,33 +43,22 @@ func (s *Store) SetOnDropEvent(fn func()) {
 }
 
 func New(db *sql.DB) *Store {
-	return &Store{db: db, writeStmts: newStmtCache(db)}
+	return &Store{db: db}
 }
 
 func (s *Store) SetReadDB(readDB *sql.DB) {
-	if s.readStmts != nil && s.readDB != readDB {
-		s.readStmts.close()
-	}
 	s.readDB = readDB
-	s.readStmts = newStmtCache(readDB)
 }
 
 func (s *Store) DB() *sql.DB { return s.db }
 
-// Close releases cached prepared statements on both writer and reader pools.
-// Call before closing the underlying *sql.DB pools.
+// Close runs final SQLite query-planner optimization before closing the underlying *sql.DB pools.
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
 	if s.db != nil {
 		_, _ = s.db.Exec(`PRAGMA optimize`)
-	}
-	if s.readStmts != nil {
-		s.readStmts.close()
-	}
-	if s.writeStmts != nil {
-		s.writeStmts.close()
 	}
 	return nil
 }
@@ -110,7 +97,6 @@ func OpenSQLiteReader(ctx context.Context, dataSourceName string) (*sql.DB, erro
 	}
 	readDB.SetMaxOpenConns(sqliteReaderMaxConns)
 	readDB.SetMaxIdleConns(sqliteReaderMaxConns)
-	// Keep reader connections warm so prepared statements in readStmts stay bound.
 	readDB.SetConnMaxIdleTime(0)
 	if err := readDB.PingContext(ctx); err != nil {
 		_ = readDB.Close()

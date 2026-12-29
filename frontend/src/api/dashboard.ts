@@ -4,9 +4,10 @@ import type { DashboardSummary, DashboardTimeSeries } from './generated';
 export interface ReadinessStep { key: 'org' | 'people' | 'smtp' | 'template' | 'scenario' | 'site'; done: boolean; note?: string }
 export interface DashboardReadiness { campaigns: number; steps: ReadinessStep[]; ready: boolean }
 export type SearchResultType =
-  | 'campaign' | 'site' | 'scenario' | 'listener' | 'template' | 'agent_profile'
+  | 'campaign' | 'site' | 'scenario' | 'listener' | 'template'
+  | 'behavior_profile' | 'transport_profile' | 'packaging_profile' | 'build_recipe'
   | 'smtp' | 'attachment' | 'pool' | 'person' | 'roster' | 'org_unit'
-  | 'beacon_host' | 'delivery_profile' | 'build_recipe' | 'audit_log';
+  | 'beacon_host' | 'audit_log';
 export interface SearchResult { type: SearchResultType; id: string; title: string; subtitle: string; status: string }
 
 export const getDashboardSummary = apiCall<DashboardSummary>('dashboardSummary');

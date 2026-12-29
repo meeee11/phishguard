@@ -7,6 +7,7 @@ import {
   Pagination, Segmented, Select, Sheet,
 } from '@/design-system';
 import { listBuildRecords, type BuildRecipe, type BuildRecord } from '@/api/builder';
+import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { parseJsonOrRaw, prettyJson } from './builderShared';
@@ -44,7 +45,7 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
   const [selected, setSelected] = useState<BuildRecord | null>(null);
 
   const buildsQuery = useQuery({
-    queryKey: ['builder', 'builds', page, pageSize, recipeId, result, buildKind],
+    queryKey: queryKeys.builder.builds(page, pageSize, recipeId, result, buildKind),
     queryFn: () => listBuildRecords(page, pageSize, recipeId, result, buildKind),
     placeholderData: prev => prev,
   });
@@ -182,7 +183,6 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
               onChange={v => { setBuildKind(v); setPage(1); }}
               options={[
                 { value: '', label: t('builder.history.allKinds') },
-                { value: 'base', label: 'base' },
                 { value: 'target', label: 'target' },
                 { value: 'full', label: 'full' },
               ]}

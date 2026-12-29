@@ -98,6 +98,7 @@ func runCommandedInternal(w http.ResponseWriter, r *http.Request, scope string, 
 			w.Header().Set("X-Command-Status", "completed")
 			response.WriteAppError(w, r, apperr.NewConflictKey(msg.M("error.command_replay_unavailable", nil)))
 		default:
+			w.Header().Set("Cache-Control", "no-store")
 			if entry.contentType != "" {
 				w.Header().Set("Content-Type", entry.contentType)
 			}
@@ -146,6 +147,14 @@ func commandFingerprint(r *http.Request) (string, error) {
 	const maxFingerprintBody = 4 << 20
 	h := sha256.New()
 	_, _ = io.WriteString(h, r.Method+" "+r.URL.Path+"\x00")
+	if r.URL != nil && r.URL.RawQuery != "" {
+		q := r.URL.Query()
+		q.Del("command_id")
+		if encoded := q.Encode(); encoded != "" {
+			_, _ = io.WriteString(h, encoded)
+		}
+	}
+	_, _ = io.WriteString(h, "\x00")
 	if r.Body != nil {
 		origBody := r.Body
 		body, err := io.ReadAll(io.LimitReader(origBody, maxFingerprintBody+1))
