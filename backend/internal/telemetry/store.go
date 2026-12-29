@@ -45,8 +45,10 @@ type Store interface {
 	ListHostPayloadLinks(ctx context.Context, hostID string) ([]model.HostPayloadLink, error)
 	ListRunsByHost(ctx context.Context, hostID string, limit int) ([]model.PayloadRun, error)
 	ListRunsByPayload(ctx context.Context, payloadID string) ([]model.PayloadRun, error)
+	GetRun(ctx context.Context, id string) (model.PayloadRun, error)
 	ListObservationsByHost(ctx context.Context, hostID string, limit int) ([]model.Observation, error)
 	ListObservationsByPayload(ctx context.Context, payloadID string) ([]model.Observation, error)
+	ListObservationsByRun(ctx context.Context, runID string) ([]model.Observation, error)
 
 	// Observations
 	InsertObservation(ctx context.Context, o model.Observation) error
@@ -56,6 +58,7 @@ type Store interface {
 	GetEvidence(ctx context.Context, id string) (model.Evidence, bool, error)
 	ListEvidenceByPayload(ctx context.Context, payloadID string) ([]model.Evidence, error)
 	ListEvidenceByHost(ctx context.Context, hostID string) ([]model.Evidence, error)
+	ListEvidenceByRun(ctx context.Context, runID string) ([]model.Evidence, error)
 	PruneEvidenceLinks(ctx context.Context, payloadID, category string, maxFiles, keep int, campaignID string, campaignMax, campaignKeep int) (removedLinks []string, orphanBlobs []model.EvidenceBlob, err error)
 	SetEvidencePinned(ctx context.Context, id string, pinned bool) error
 	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)

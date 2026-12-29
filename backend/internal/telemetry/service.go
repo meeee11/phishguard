@@ -531,6 +531,7 @@ func (s *Service) beaconHTTPHandler(ml *managedListener) http.Handler {
 
 type ingestEffects struct {
 	firstHostBind   bool
+	artifactStored  bool
 	campaignID      string
 	targetID        string
 	hostID          string
@@ -579,8 +580,10 @@ func (s *Service) ingestFrame(ctx context.Context, listener model.Listener, issu
 }
 
 func (s *Service) applySideEffects(ctx context.Context, issued model.IssuedPayload, effects ingestEffects) {
-	if effects.firstHostBind {
+	if effects.firstHostBind || effects.artifactStored {
 		s.publish(eventssvc.TypeBeaconCheckin, issued.CampaignID)
+	}
+	if effects.firstHostBind {
 		if issued.CampaignID != "" && issued.TargetID != "" {
 			meta, _ := json.Marshal(map[string]string{
 				"payload_id": issued.PayloadID, "host_id": effects.hostID,
@@ -683,8 +686,10 @@ func (s *Service) prepareArtifact(body []byte) (*preparedArtifact, error) {
 		return nil, ErrInvalidPayload
 	}
 	cat := strings.TrimSpace(art.Category)
-	switch cat {
-	case "screenshots", "截图", "evidence", "letters":
+	switch strings.ToLower(cat) {
+	case "screenshot", "screenshots":
+		cat = "screenshots"
+	case "截图", "evidence", "letters":
 	default:
 		cat = "evidence"
 	}
@@ -738,6 +743,7 @@ func (s *Service) processArtifactTx(ctx context.Context, issued model.IssuedPayl
 	if perr != nil {
 		return perr
 	}
+	effects.artifactStored = true
 	effects.removedEvidence = append(effects.removedEvidence, removedLinks...)
 	effects.removedBlobs = append(effects.removedBlobs, orphanBlobs...)
 	return nil
@@ -937,6 +943,8 @@ func contentTypeForExt(ext string) string {
 		return "image/webp"
 	case ".pdf":
 		return "application/pdf"
+	case ".json":
+		return "application/json; charset=utf-8"
 	case ".txt", ".csv", ".log":
 		return "text/plain; charset=utf-8"
 	}
@@ -948,7 +956,7 @@ func contentTypeForExt(ext string) string {
 
 var allowedEvidenceExtensions = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".bmp": true, ".webp": true,
-	".pdf": true, ".txt": true, ".csv": true, ".log": true,
+	".pdf": true, ".txt": true, ".csv": true, ".log": true, ".json": true,
 	".doc": true, ".docx": true, ".xls": true, ".xlsx": true, ".ppt": true, ".pptx": true,
 	".zip": true, ".7z": true, ".gz": true, ".mp4": true,
 }

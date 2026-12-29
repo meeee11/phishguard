@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   listListeners: vi.fn(),
   listHosts: vi.fn(),
   getHost: vi.fn(),
+  listRuns: vi.fn(),
+  getRun: vi.fn(),
   deleteHost: vi.fn(),
   revokeBeaconPayload: vi.fn(),
   getEvidenceQuota: vi.fn(),
@@ -25,6 +27,8 @@ vi.mock('@/api/beacon', async importOriginal => {
     listListeners: mocks.listListeners,
     listHosts: mocks.listHosts,
     getHost: mocks.getHost,
+    listRuns: mocks.listRuns,
+    getRun: mocks.getRun,
     deleteHost: mocks.deleteHost,
     revokeBeaconPayload: mocks.revokeBeaconPayload,
     getEvidenceQuota: mocks.getEvidenceQuota,
@@ -66,6 +70,7 @@ describe('BeaconPage', () => {
         username: 'alice', domain: 'CORP', os_version: 'Windows 11 Build 22631',
         mac_addresses: 'AA:BB:CC:DD:EE:FF', internal_ips: '10.10.2.5', public_ip: '203.0.113.10',
         first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
+        target_labels: ['alice@corp.test', 'finance@corp.test'],
         created_at: Date.now() - 60_000, updated_at: Date.now() - 10_000,
       }],
       total: 1, page: 1, page_size: 20,
@@ -76,6 +81,7 @@ describe('BeaconPage', () => {
         username: 'alice', domain: 'CORP', os_version: 'Windows 11 Build 22631',
         mac_addresses: 'AA:BB:CC:DD:EE:FF', internal_ips: '10.10.2.5', public_ip: '203.0.113.10',
         first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
+        target_labels: ['alice@corp.test', 'finance@corp.test'],
         created_at: Date.now() - 60_000, updated_at: Date.now() - 10_000,
       },
       links: [{
@@ -105,6 +111,40 @@ describe('BeaconPage', () => {
     });
     mocks.pinEvidence.mockResolvedValue({ id: 'ev-1', pinned: true });
     mocks.mergeHost.mockResolvedValue({});
+    mocks.listRuns.mockResolvedValue({
+      data: [{
+        id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1',
+        session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v4',
+        started_at: Date.now() - 30_000, received_at: Date.now(), created_at: Date.now(),
+        hostname: 'WS-FIN-01', username: 'alice', domain: 'CORP',
+        target_label: 'alice@corp.test', artifact_filename: 'Audit.exe',
+        observation_count: 1, evidence_count: 1,
+      }],
+      total: 1, page: 1, page_size: 20,
+    });
+    mocks.getRun.mockResolvedValue({
+      run: {
+        id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1',
+        session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v4',
+        started_at: Date.now() - 30_000, received_at: Date.now(), created_at: Date.now(),
+        hostname: 'WS-FIN-01', username: 'alice', domain: 'CORP',
+        target_label: 'alice@corp.test', observation_count: 1, evidence_count: 1,
+      },
+      host: {
+        id: 'host-1', fingerprint: 'ws-fin-01|AA:BB:CC:DD:EE:FF', hostname: 'WS-FIN-01',
+        username: 'alice', domain: 'CORP', os_version: 'Windows 11 Build 22631',
+        mac_addresses: 'AA:BB:CC:DD:EE:FF', internal_ips: '10.10.2.5', public_ip: '203.0.113.10',
+        first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
+        target_labels: ['alice@corp.test', 'finance@corp.test'],
+        created_at: Date.now() - 60_000, updated_at: Date.now() - 10_000,
+      },
+      observations: [
+        { id: 'o-only-r1', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'run_only', module_type: 'custom.single_run', schema_version: 4, data_json: '{"marker":"only-this-run"}', captured_at: Date.now(), created_at: Date.now() },
+      ],
+      evidence: [
+        { id: 'ev-1', payload_id: '0123456789abcdef0123456789abcdef', run_id: 'r1', host_id: 'host-1', category: 'screenshots', name: 'shot_01.jpg', storage_name: 'shot_01.jpg', content_type: 'image/jpeg', size_bytes: 20480, sha256: 'deadbeef', received_at: Date.now(), created_at: Date.now() },
+      ],
+    });
   });
 
   it('renders structured observations, os_build, extra fields, evidence quota details, and run/link metadata', async () => {
@@ -112,6 +152,8 @@ describe('BeaconPage', () => {
     renderBeacon('/beacon?listener=lis-1');
     expect(await screen.findByRole('button', { name: 'Office C2' })).toBeInTheDocument();
     expect(await screen.findByText('WS-FIN-01')).toBeInTheDocument();
+    expect(screen.getByText('alice@corp.test')).toBeInTheDocument();
+    expect(screen.getByText('+1')).toBeInTheDocument();
 
     // Open host detail Sheet
     await user.click(screen.getByRole('button', { name: '详情' }));
@@ -136,7 +178,7 @@ describe('BeaconPage', () => {
     expect(screen.getByText(/全局上限 500 个/)).toBeInTheDocument();
 
     // Switch to Payloads tab and verify per-link checkins and run metadata (client_version + listener + started_at)
-    await user.click(screen.getByRole('radio', { name: /载荷与运行/ }));
+    await user.click(screen.getByRole('radio', { name: /程序与运行/ }));
     expect(await screen.findByText('客户端 v4')).toBeInTheDocument();
     expect(screen.getByText(/0123456789abcdef…/)).toBeInTheDocument();
     expect(screen.getByText(/开始于/)).toBeInTheDocument();
@@ -154,5 +196,27 @@ describe('BeaconPage', () => {
     // Operator can still inspect host details even with 0 listeners.
     await user.click(screen.getByRole('button', { name: '详情' }));
     expect(await screen.findByText('管理员权限')).toBeInTheDocument();
+  });
+
+  it('supports switching to per-callback runs view and scoping detail drawer to a single run', async () => {
+    const user = userEvent.setup();
+    renderBeacon('/beacon');
+    expect(await screen.findByText('WS-FIN-01')).toBeInTheDocument();
+
+    // Switch top toolbar to By Callback (按反连)
+    await user.click(screen.getByRole('radio', { name: '按反连' }));
+    expect(await screen.findByText('alice@corp.test')).toBeInTheDocument();
+    expect(screen.getByText('1 条观测')).toBeInTheDocument();
+    expect(screen.getByText('1 份证据')).toBeInTheDocument();
+
+    // Inspect this specific run -> scopes observations strictly to getRun()
+    await user.click(screen.getByRole('button', { name: '查看本次' }));
+    expect(await screen.findByText('only-this-run')).toBeInTheDocument();
+    expect(screen.queryByText('notepad.exe')).not.toBeInTheDocument();
+    expect(screen.getByText(/当前仅展示单次反连会话/)).toBeInTheDocument();
+
+    // Reset back to all runs for the host -> shows aggregated host processes again
+    await user.click(screen.getByRole('button', { name: '查看主机全部' }));
+    expect(await screen.findByText('notepad.exe')).toBeInTheDocument();
   });
 });

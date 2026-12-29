@@ -119,7 +119,7 @@ func (h *Handler) Defaults(w http.ResponseWriter, r *http.Request) {
 	transport := model.BuiltinTransportProfiles()[0]
 	recipe := model.BuildRecipe{
 		Name: "默认配方", Arch: model.ArchX64,
-		Refs:       model.RecipeRefs{Behavior: model.ResourceRef{Pin: "pinned"}, Packaging: model.ResourceRef{Pin: "pinned"}},
+		Refs:       model.RecipeRefs{Behavior: model.ResourceRef{Pin: "latest"}, Packaging: model.ResourceRef{Pin: "latest"}},
 		OutputName: "report.exe",
 	}
 	ab, _ := json.MarshalIndent(behavior, "", "  ")

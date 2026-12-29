@@ -13,7 +13,7 @@ import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import type { BuilderEditorMode } from './builderShared';
 import { PackagingEditor } from './PackagingEditor';
-import { prettyJson, sampleDeliveryPath, schemaValidationErrors } from './builderShared';
+import { PACKAGING_QUICK_PRESETS, prettyJson, sampleDeliveryPath, schemaValidationErrors } from './builderShared';
 
 interface BuilderPackagingTabProps {
   packagings: Array<ProfileRecord<PackagingProfileConfig>>;
@@ -231,6 +231,25 @@ export function BuilderPackagingTab({
             <Field label={t('builder.profile.desc')}>
               <Input value={desc} onChange={e => onDescChange(e.target.value)} />
             </Field>
+          </div>
+
+          {/* Quick Packaging Presets */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface-muted/20 px-3 py-2 text-xs">
+            <span className="text-[11px] font-medium text-ink-muted">{t('builder.guide.presetBarLabel')}</span>
+            {PACKAGING_QUICK_PRESETS.map(preset => (
+              <Button
+                key={preset.id}
+                size="xs"
+                variant="secondary"
+                onClick={() => {
+                  const cloned: PackagingProfileConfig = JSON.parse(JSON.stringify(preset.config)) as PackagingProfileConfig;
+                  onDraftChange(cloned);
+                  onTextChange(prettyJson(cloned));
+                }}
+              >
+                {t(preset.labelKey)}
+              </Button>
+            ))}
           </div>
 
           {/* Live Delivery Tree Preview Strip */}

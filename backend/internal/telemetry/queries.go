@@ -47,6 +47,18 @@ func (s *Service) ListHostRuns(ctx context.Context, hostID string) ([]model.Payl
 	return s.store.ListRunsByHost(ctx, hostID, 200)
 }
 
+func (s *Service) GetRun(ctx context.Context, id string) (model.PayloadRun, error) {
+	return s.store.GetRun(ctx, id)
+}
+
+func (s *Service) ListRunObservations(ctx context.Context, runID string) ([]model.Observation, error) {
+	return s.store.ListObservationsByRun(ctx, runID)
+}
+
+func (s *Service) ListRunEvidence(ctx context.Context, runID string) ([]model.Evidence, error) {
+	return s.store.ListEvidenceByRun(ctx, runID)
+}
+
 func (s *Service) ListHostObservations(ctx context.Context, hostID string) ([]model.Observation, error) {
 	return s.store.ListObservationsByHost(ctx, hostID, 500)
 }

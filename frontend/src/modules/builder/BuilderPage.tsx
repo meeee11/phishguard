@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, RefreshCw } from 'lucide-react';
+import {
+  ArrowRight, CheckCircle2, HelpCircle, KeyRound, RefreshCw, Wand2, X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  Alert, Badge, Button, CopyButton, PageContainer, PageHeader, PageTabs,
+  Alert, Badge, Button, Card, CopyButton, PageContainer, PageHeader, PageTabs,
   Popover, PopoverContent, PopoverTrigger, useConfirm,
 } from '@/design-system';
 import {
@@ -52,22 +54,17 @@ function safeParse<T>(text: string): T | null {
 
 function defaultRefs(): RecipeRefsDraft {
   return {
-    behavior: { id: '', revision: 0, pin: 'pinned' },
-    packaging: { id: '', revision: 0, pin: 'pinned' },
-    transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+    behavior: { id: '', revision: 0, pin: 'latest' },
+    packaging: { id: '', revision: 0, pin: 'latest' },
+    transport: { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
   };
 }
 
 function refChanged(
-  saved: { id: string; revision?: number; pin: 'pinned' | 'latest' } | null | undefined,
-  cur: { id: string; revision?: number; pin: 'pinned' | 'latest' },
+  saved: { id: string } | null | undefined,
+  cur: { id: string },
 ): boolean {
-  const sId = saved?.id ?? '';
-  const sPin = saved?.pin ?? 'pinned';
-  const sRev = saved?.revision ?? 0;
-  const cRev = cur.revision ?? 0;
-  if (sId !== cur.id || sPin !== cur.pin) return true;
-  return sPin === 'pinned' && sRev !== cRev;
+  return (saved?.id ?? '') !== cur.id;
 }
 
 function normalizedTransportSignature(cfg: TransportProfileConfig): string {
@@ -102,8 +99,11 @@ function builtinTransportId(codec: string): string {
 export function BuilderPage() {
   const { t } = useT();
   const { confirm } = useConfirm();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const endpointSectionRef = useRef<HTMLDivElement | null>(null);
+  const [guideOverride, setGuideOverride] = useState<boolean | null>(null);
 
   const [tab, setTab] = useState<BuilderTab>(() => parseBuilderTab(searchParams.get('tab')));
   const [error, setError] = useState('');
@@ -449,9 +449,9 @@ export function BuilderPage() {
     setRecipeArch(recipe.arch === 'x86' ? 'x86' : 'x64');
     setRecipeOutput(recipe.output_name || 'report.exe');
     setRecipeRefs({
-      behavior: recipe.refs.behavior,
-      packaging: recipe.refs.packaging,
-      transport: recipe.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+      behavior: { id: recipe.refs.behavior.id, revision: 0, pin: 'latest' },
+      packaging: { id: recipe.refs.packaging.id, revision: 0, pin: 'latest' },
+      transport: { id: recipe.refs.transport?.id || 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
     });
     const deepLink = applyDeepLink ? deepLinkListenerRef.current : '';
     deepLinkListenerRef.current = '';
@@ -524,9 +524,9 @@ export function BuilderPage() {
     const firstBeh = behaviors[0];
     const firstPkg = packagings[0];
     setRecipeRefs({
-      behavior: firstBeh ? { id: firstBeh.id, revision: firstBeh.revision, pin: 'pinned' } : { id: '', revision: 0, pin: 'pinned' },
-      packaging: firstPkg ? { id: firstPkg.id, revision: firstPkg.revision, pin: 'pinned' } : { id: '', revision: 0, pin: 'pinned' },
-      transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+      behavior: firstBeh ? { id: firstBeh.id, revision: 0, pin: 'latest' } : { id: '', revision: 0, pin: 'latest' },
+      packaging: firstPkg ? { id: firstPkg.id, revision: 0, pin: 'latest' } : { id: '', revision: 0, pin: 'latest' },
+      transport: { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
     });
     setCheckResult(null);
     setBuildResult(null);
@@ -576,9 +576,9 @@ export function BuilderPage() {
       setBehaviorRevision(saved.revision);
       setBehaviorDraft(savedCfg);
       setBehaviorLoadedConfig(savedCfg);
-      // Fill empty recipe reference automatically; never silently overwrite an existing pinned ref.
+      // Fill empty recipe reference automatically when creating a first profile.
       setRecipeRefs(prev => (!prev.behavior.id
-        ? { ...prev, behavior: { id: saved.id, revision: saved.revision, pin: 'pinned' } }
+        ? { ...prev, behavior: { id: saved.id, revision: 0, pin: 'latest' } }
         : prev));
       toast.success(t('builder.profile.saved', { kind: t('builder.tab.behavior') }));
       refresh();
@@ -612,7 +612,7 @@ export function BuilderPage() {
       setPackagingDraft(saved.config);
       setPackagingText(prettyJson(saved.config));
       setRecipeRefs(prev => (!prev.packaging.id
-        ? { ...prev, packaging: { id: saved.id, revision: saved.revision, pin: 'pinned' } }
+        ? { ...prev, packaging: { id: saved.id, revision: 0, pin: 'latest' } }
         : prev));
       toast.success(t('builder.profile.saved', { kind: t('builder.tab.packaging') }));
       refresh();
@@ -742,6 +742,63 @@ export function BuilderPage() {
     }
   };
 
+  const quickStartInit = async () => {
+    setBusy('quick-init');
+    setError('');
+    try {
+      let beh = behaviors[0];
+      if (!beh) {
+        const defaultBeh = normalizeBehaviorConfigClient(
+          defaultsQuery.data?.behavior_profile ?? DEFAULT_BEHAVIOR_FALLBACK,
+        );
+        beh = await createProfile<BehaviorProfileConfig>('behavior', {
+          name: t('builder.guide.starterBehaviorName'),
+          description: '',
+          config: defaultBeh,
+        });
+        openBehavior(beh);
+      }
+      let pkg = packagings[0];
+      if (!pkg) {
+        const defaultPkg: PackagingProfileConfig = {
+          ...DEFAULT_PACKAGING_FALLBACK,
+          ...(defaultsQuery.data?.packaging_profile ?? {}),
+        };
+        pkg = await createProfile<PackagingProfileConfig>('packaging', {
+          name: t('builder.guide.starterPackagingName'),
+          description: '',
+          config: defaultPkg,
+        });
+        openPackaging(pkg);
+      }
+      const preferredListener = listeners.find(l => l.status === 'running') ?? listeners[0];
+      const created = await createRecipe({
+        name: t('builder.guide.starterRecipeName'),
+        description: '',
+        arch: 'x64',
+        refs: {
+          behavior: { id: beh.id, revision: 0, pin: 'latest' },
+          packaging: { id: pkg.id, revision: 0, pin: 'latest' },
+          transport: { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
+        },
+        endpoint: {
+          listener_id: preferredListener?.id ?? '',
+          callback_host: '',
+          callback_port: 0,
+        },
+        output_name: 'report.exe',
+      });
+      loadRecipe(created, false);
+      switchTab('build');
+      toast.success(t('builder.guide.quickInitDone'));
+      refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const saveRecipe = async (): Promise<BuildRecipe | null> => {
     setBusy('save-recipe');
     setError('');
@@ -750,9 +807,9 @@ export function BuilderPage() {
       const schemaInput: SaveRecipeRequest = {
         name: recipeName.trim(), description: recipeDesc.trim(), arch: recipeArch,
         refs: {
-          behavior: { id: recipeRefs.behavior.id, revision: recipeRefs.behavior.pin === 'latest' ? 0 : recipeRefs.behavior.revision, pin: recipeRefs.behavior.pin },
-          packaging: { id: recipeRefs.packaging.id, revision: recipeRefs.packaging.pin === 'latest' ? 0 : recipeRefs.packaging.revision, pin: recipeRefs.packaging.pin },
-          ...(recipeRefs.transport.id ? { transport: { id: recipeRefs.transport.id, revision: recipeRefs.transport.pin === 'latest' ? 0 : recipeRefs.transport.revision, pin: recipeRefs.transport.pin } } : {}),
+          behavior: { id: recipeRefs.behavior.id, revision: 0, pin: 'latest' },
+          packaging: { id: recipeRefs.packaging.id, revision: 0, pin: 'latest' },
+          ...(recipeRefs.transport.id ? { transport: { id: recipeRefs.transport.id, revision: 0, pin: 'latest' } } : {}),
         },
         endpoint: { listener_id: listenerId, callback_host: callbackHost.trim(), callback_port: callbackPort > 0 ? callbackPort : 0 },
         output_name: recipeOutput.trim() || 'report.exe',
@@ -775,9 +832,9 @@ export function BuilderPage() {
       setRecipeArch(saved.arch === 'x86' ? 'x86' : 'x64');
       setRecipeOutput(saved.output_name || 'report.exe');
       setRecipeRefs({
-        behavior: saved.refs.behavior,
-        packaging: saved.refs.packaging,
-        transport: saved.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+        behavior: { id: saved.refs.behavior.id, revision: 0, pin: 'latest' },
+        packaging: { id: saved.refs.packaging.id, revision: 0, pin: 'latest' },
+        transport: { id: saved.refs.transport?.id || 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
       });
       setListenerId(saved.endpoint.listener_id ?? '');
       setCallbackHost(saved.endpoint.callback_host ?? '');
@@ -906,9 +963,9 @@ export function BuilderPage() {
       if (r.arch === 'x64' || r.arch === 'x86') setRecipeArch(r.arch);
       if (r.output_name) setRecipeOutput(r.output_name);
       if (r.refs) setRecipeRefs({
-        behavior: r.refs.behavior ?? recipeRefs.behavior,
-        packaging: r.refs.packaging ?? recipeRefs.packaging,
-        transport: r.refs.transport ?? recipeRefs.transport,
+        behavior: r.refs.behavior ? { id: r.refs.behavior.id, revision: 0, pin: 'latest' } : recipeRefs.behavior,
+        packaging: r.refs.packaging ? { id: r.refs.packaging.id, revision: 0, pin: 'latest' } : recipeRefs.packaging,
+        transport: r.refs.transport ? { id: r.refs.transport.id, revision: 0, pin: 'latest' } : recipeRefs.transport,
       });
       if (r.endpoint) {
         setListenerId(r.endpoint.listener_id ?? '');
@@ -970,10 +1027,10 @@ export function BuilderPage() {
   const recipeDirty = useMemo(() => {
     const saved = recipes.find(r => r.id === recipeId);
     if (!saved) return Boolean(recipeName.trim());
-    const savedTransport = saved.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' as const };
+    const savedTransport = saved.refs.transport ?? { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' as const };
     const curTransport = recipeRefs.transport.id
       ? recipeRefs.transport
-      : { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' as const };
+      : { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' as const };
     return saved.name !== recipeName
       || saved.description !== recipeDesc
       || saved.arch !== recipeArch
@@ -1018,8 +1075,9 @@ export function BuilderPage() {
       label: t('builder.v4.readyBehavior'),
       ready: Boolean(recipeRefs.behavior.id),
       detail: recipeBehaviorRec
-        ? `${recipeBehaviorRec.name} r${recipeRefs.behavior.revision || recipeBehaviorRec.revision}`
+        ? `${recipeBehaviorRec.name} r${recipeBehaviorRec.revision}`
         : t('builder.v4.statusPending'),
+      actionLabel: t('builder.guide.actionCreate'),
       onClick: () => jumpToProfile('behavior', recipeRefs.behavior.id),
     },
     {
@@ -1027,8 +1085,9 @@ export function BuilderPage() {
       label: t('builder.v4.readyPackaging'),
       ready: Boolean(recipeRefs.packaging.id),
       detail: recipePackagingRec
-        ? `${recipePackagingRec.name} r${recipeRefs.packaging.revision || recipePackagingRec.revision}`
+        ? `${recipePackagingRec.name} r${recipePackagingRec.revision}`
         : t('builder.v4.statusPending'),
+      actionLabel: t('builder.guide.actionCreate'),
       onClick: () => jumpToProfile('packaging', recipeRefs.packaging.id),
     },
     {
@@ -1037,12 +1096,25 @@ export function BuilderPage() {
       ready: Boolean(recipeId),
       dirty: recipeDirty,
       detail: recipeId ? `${recipeName || recipeId} r${recipeRevision ?? 1}` : t('builder.v4.statusPending'),
+      actionLabel: t('builder.guide.actionSave'),
+      onClick: !recipeId || recipeDirty ? () => { void saveRecipe(); } : undefined,
     },
     {
       key: 'endpoint',
       label: t('builder.v4.readyEndpoint'),
       ready: endpointReady,
       detail: endpointDetail,
+      actionLabel: listeners.length === 0 ? t('builder.guide.goListener') : t('builder.guide.actionSelect'),
+      onClick: !endpointReady
+        ? () => {
+            if (listeners.length === 0) {
+              void navigate('/beacon');
+            } else {
+              switchTab('build');
+              endpointSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          }
+        : undefined,
     },
     {
       key: 'toolchain',
@@ -1051,6 +1123,20 @@ export function BuilderPage() {
       detail: toolchainQuery.data?.ok ? t('builder.v4.statusReady') : t('builder.mingwUnavailable'),
     },
   ];
+
+  const missingSteps = useMemo(() => {
+    const out: string[] = [];
+    if (!recipeRefs.behavior.id) out.push(t('builder.v4.readyBehavior'));
+    if (!recipeRefs.packaging.id) out.push(t('builder.v4.readyPackaging'));
+    if (!recipeId) out.push(t('builder.v4.readyRecipe'));
+    if (!endpointReady) out.push(t('builder.v4.readyEndpoint'));
+    if (toolchainQuery.data && !toolchainQuery.data.ok) out.push(t('builder.v4.readyToolchain'));
+    return out;
+  }, [recipeRefs.behavior.id, recipeRefs.packaging.id, recipeId, endpointReady, toolchainQuery.data, t]);
+
+  const initialListsLoaded = behaviorsQuery.isSuccess && packagingsQuery.isSuccess && recipesQuery.isSuccess;
+  const needsOnboarding = initialListsLoaded && (recipes.length === 0 || behaviors.length === 0 || packagings.length === 0);
+  const showGuide = guideOverride !== null ? guideOverride : needsOnboarding;
 
   return (
     <PageContainer variant="full" className="max-w-[1480px]">
@@ -1061,6 +1147,14 @@ export function BuilderPage() {
         badge={toolchainBadge}
         actions={(
           <>
+            <Button
+              size="sm"
+              variant={showGuide ? 'primary' : 'secondary'}
+              onClick={() => setGuideOverride(!showGuide)}
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              {t('builder.guide.toggle')}
+            </Button>
             {keyringQuery.data && (
               <Button size="sm" variant="secondary" onClick={() => setKeyringOpen(true)}>
                 <KeyRound className="h-3.5 w-3.5" />
@@ -1077,14 +1171,99 @@ export function BuilderPage() {
 
       {error && <div className="mb-4"><Alert tone="danger" title={error} /></div>}
 
+      {showGuide && (
+        <Card className="mb-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-ink">{t('builder.guide.title')}</h3>
+              <p className="mt-0.5 text-xs text-ink-muted">{t('builder.guide.subtitle')}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                loading={busy === 'quick-init'}
+                onClick={() => void quickStartInit()}
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                {t('builder.guide.quickInit')}
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={t('builder.guide.hide')}
+                onClick={() => setGuideOverride(false)}
+              >
+                <X className="h-3.5 w-3.5" />
+                {t('builder.guide.hide')}
+              </Button>
+            </div>
+          </div>
+          <div className="grid gap-3 p-4 md:grid-cols-3">
+            {[
+              {
+                num: '01',
+                title: t('builder.guide.step1Title'),
+                desc: t('builder.guide.step1Desc'),
+                done: behaviors.length > 0,
+                statusText: behaviors.length > 0 ? t('builder.guide.stepCount', { count: behaviors.length }) : t('builder.guide.stepPending'),
+                cta: t('builder.guide.goBehavior'),
+                onAction: () => jumpToProfile('behavior', recipeRefs.behavior.id),
+              },
+              {
+                num: '02',
+                title: t('builder.guide.step2Title'),
+                desc: t('builder.guide.step2Desc'),
+                done: packagings.length > 0,
+                statusText: packagings.length > 0 ? t('builder.guide.stepCount', { count: packagings.length }) : t('builder.guide.stepPending'),
+                cta: t('builder.guide.goPackaging'),
+                onAction: () => jumpToProfile('packaging', recipeRefs.packaging.id),
+              },
+              {
+                num: '03',
+                title: t('builder.guide.step3Title'),
+                desc: t('builder.guide.step3Desc'),
+                done: recipes.length > 0 && endpointReady,
+                statusText: recipes.length > 0 && endpointReady ? t('builder.guide.stepReady') : t('builder.guide.stepPending'),
+                cta: listeners.length === 0 ? t('builder.guide.goListener') : t('builder.tab.build'),
+                onAction: () => {
+                  if (listeners.length === 0) void navigate('/beacon');
+                  else switchTab('build');
+                },
+              },
+            ].map(step => (
+              <div key={step.num} className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface-muted/25 p-3.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-brand-ink">{step.num}</span>
+                    <Badge size="sm" tone={step.done ? 'success' : 'neutral'}>
+                      {step.done && <CheckCircle2 className="h-3 w-3" />}
+                      {step.statusText}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-xs font-semibold text-ink">{step.title}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{step.desc}</p>
+                </div>
+                <div>
+                  <Button size="xs" variant="secondary" onClick={step.onAction}>
+                    {step.cta}
+                    <ArrowRight className="h-3 w-3" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <PageTabs
         value={tab}
         onValueChange={v => switchTab(v as BuilderTab)}
         className="mb-5"
         items={[
           { value: 'build', label: t('builder.tab.build'), count: recipes.length },
-          { value: 'behavior', label: t('builder.tab.behavior'), count: behaviors.length },
           { value: 'headers', label: t('builder.tab.headers'), count: builtinHeaders.length + customHeaders.length },
+          { value: 'behavior', label: t('builder.tab.behavior'), count: behaviors.length },
           { value: 'packaging', label: t('builder.tab.packaging'), count: packagings.length },
           { value: 'transport', label: t('builder.tab.transport'), count: allTransports.length },
           { value: 'history', label: t('builder.tab.history') },
@@ -1127,10 +1306,12 @@ export function BuilderPage() {
             onRefsChange={setRecipeRefs}
             onJumpToProfile={jumpToProfile}
             onSaveRecipe={() => void saveRecipe()}
+            endpointSectionRef={endpointSectionRef}
           />
 
           <BuilderLiveDeck
             readiness={readinessItems}
+            missingSteps={missingSteps}
             packagingDraft={activeRecipePackaging}
             recipeId={recipeId}
             recipeDirty={recipeDirty}

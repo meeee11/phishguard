@@ -267,6 +267,7 @@ export const ENDPOINTS = {
   beaconHostMerge: { method: 'POST', path: '/telemetry/hosts/{id}/merge' },
   beaconHostEvidence: { method: 'GET', path: '/telemetry/hosts/{id}/evidence' },
   beaconRunsList: { method: 'GET', path: '/telemetry/runs' },
+  beaconRunGet: { method: 'GET', path: '/telemetry/runs/{id}' },
   beaconObservationsList: { method: 'GET', path: '/telemetry/observations' },
   beaconEvidenceList: { method: 'GET', path: '/telemetry/evidence' },
   beaconEvidenceQuota: { method: 'GET', path: '/telemetry/evidence/quota' },

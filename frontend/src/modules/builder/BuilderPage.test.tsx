@@ -208,12 +208,12 @@ describe('BuilderPage v4', () => {
     const user = userEvent.setup();
     renderBuilder('/builder');
     expect(await screen.findByText('MinGW 就绪')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /配方与构建/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /行为配置/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /外观包装/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /传输配置/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /生成方案/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /源码模板/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /打包方式/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /回连方式/ })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: /行为配置/ }));
+    await user.click(screen.getByRole('tab', { name: /源码模板/ }));
     expect(await screen.findByText('自定义 C++17 源码')).toBeInTheDocument();
     // Declarative block builder toggle is removed from Behavior tab.
     expect(screen.queryByRole('radio', { name: '可视化积木' })).not.toBeInTheDocument();
@@ -231,7 +231,7 @@ describe('BuilderPage v4', () => {
     });
   });
 
-  it('loads a recipe, shows pinned upgrade hint, and saves the upgraded revision without silent repinning', async () => {
+  it('loads a recipe using latest revisions without pin controls and supports searching recipes without a bogus All option', async () => {
     const user = userEvent.setup();
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
@@ -249,24 +249,36 @@ describe('BuilderPage v4', () => {
       return { data: [], total: 0, page: 1, page_size: 100 };
     });
     mocks.listRecipes.mockResolvedValue({
-      data: [{
-        id: 'rec-1', name: 'Prod Recipe', description: '', revision: 2, arch: 'x64',
-        refs: {
-          behavior: { id: 'beh-1', revision: 1, pin: 'pinned' },
-          packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' },
-          transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+      data: [
+        {
+          id: 'rec-1', name: 'Prod Recipe', description: '', revision: 2, arch: 'x64',
+          refs: {
+            behavior: { id: 'beh-1', revision: 1, pin: 'pinned' },
+            packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' },
+            transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+          },
+          endpoint: { listener_id: '', callback_host: '127.0.0.1', callback_port: 443 },
+          output_name: 'report.exe', created_at: 1, updated_at: 1,
         },
-        endpoint: { listener_id: '', callback_host: '127.0.0.1', callback_port: 443 },
-        output_name: 'report.exe', created_at: 1, updated_at: 1,
-      }],
-      total: 1, page: 1, page_size: 100,
+        {
+          id: 'rec-2', name: 'Finance Audit', description: 'Q4', revision: 1, arch: 'x64',
+          refs: {
+            behavior: { id: 'beh-1', revision: 0, pin: 'latest' },
+            packaging: { id: 'pkg-1', revision: 0, pin: 'latest' },
+            transport: { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
+          },
+          endpoint: { listener_id: '', callback_host: '127.0.0.1', callback_port: 443 },
+          output_name: 'finance.exe', created_at: 2, updated_at: 2,
+        },
+      ],
+      total: 2, page: 1, page_size: 100,
     });
     mocks.updateRecipe.mockResolvedValue({
-      id: 'rec-1', name: 'Prod Recipe', description: '', revision: 3, arch: 'x64',
+      id: 'rec-1', name: 'Prod Recipe Updated', description: '', revision: 3, arch: 'x64',
       refs: {
-        behavior: { id: 'beh-1', revision: 3, pin: 'pinned' },
-        packaging: { id: 'pkg-1', revision: 1, pin: 'pinned' },
-        transport: { id: 'builtin-https-raw@v1', revision: 1, pin: 'pinned' },
+        behavior: { id: 'beh-1', revision: 0, pin: 'latest' },
+        packaging: { id: 'pkg-1', revision: 0, pin: 'latest' },
+        transport: { id: 'builtin-https-raw@v1', revision: 0, pin: 'latest' },
       },
       endpoint: { listener_id: '', callback_host: '127.0.0.1', callback_port: 443 },
       output_name: 'report.exe', created_at: 1, updated_at: 1,
@@ -274,13 +286,28 @@ describe('BuilderPage v4', () => {
 
     renderBuilder('/builder');
     expect(await screen.findByDisplayValue('Prod Recipe')).toBeInTheDocument();
-    const upgradeBtn = await screen.findByRole('button', { name: '当前钉住 r1 · 最新 r3' });
-    await user.click(upgradeBtn);
-    await user.click(screen.getByRole('button', { name: '更新配方' }));
+    // Pin controls & upgrade button are removed; latest revision badge (r3) is shown directly.
+    expect(screen.queryByText('钉住')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /当前钉住/ })).not.toBeInTheDocument();
+
+    // Open recipe Combobox -> no bogus "全部" option, typing filters live.
+    await user.click(screen.getByRole('combobox', { name: '选择已有方案' }));
+    expect(screen.queryByRole('option', { name: '全部' })).not.toBeInTheDocument();
+    const searchInput = await screen.findByPlaceholderText('搜索方案名称 / 文件名…');
+    await user.type(searchInput, 'Finance');
+    expect(await screen.findByRole('option', { name: /Finance Audit/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Prod Recipe/ })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    // Saving recipe always persists pin: 'latest'.
+    const nameInput = screen.getByDisplayValue('Prod Recipe');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Prod Recipe Updated');
+    await user.click(screen.getByRole('button', { name: '更新方案' }));
     await waitFor(() => expect(mocks.updateRecipe).toHaveBeenCalledTimes(1));
     const body = mocks.updateRecipe.mock.calls[0]![1];
-    expect(body.refs.behavior).toEqual({ id: 'beh-1', revision: 3, pin: 'pinned' });
-    expect(body.refs.packaging).toEqual({ id: 'pkg-1', revision: 1, pin: 'pinned' });
+    expect(body.refs.behavior).toEqual({ id: 'beh-1', revision: 0, pin: 'latest' });
+    expect(body.refs.packaging).toEqual({ id: 'pkg-1', revision: 0, pin: 'latest' });
     expect(body.expected_revision).toBe(2);
   });
 
@@ -348,18 +375,18 @@ describe('BuilderPage v4', () => {
       expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Deep C2/);
     });
 
-    const combo = await screen.findByRole('combobox', { name: '选择传输配置' });
+    const combo = await screen.findByRole('combobox', { name: '选择回连方式' });
     await user.click(combo);
     const options = await screen.findAllByRole('option');
     expect(options.filter(o => /内置默认 HTTPS · raw/.test(o.textContent ?? '')).length).toBe(1);
     expect(options.some(o => /Custom Transport/.test(o.textContent ?? ''))).toBe(true);
     await user.click(options.find(o => /内置默认 HTTPS · raw/.test(o.textContent ?? ''))!);
 
-    await user.click(screen.getByRole('tab', { name: /传输配置/ }));
+    await user.click(screen.getByRole('tab', { name: /回连方式/ }));
     expect(await screen.findByRole('button', { name: '基于此预设新建自定义配置' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '保存传输配置' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存回连方式' })).not.toBeInTheDocument();
     await user.click(screen.getByText('Custom Transport'));
-    expect(await screen.findByRole('button', { name: '保存传输配置' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '保存回连方式' })).toBeInTheDocument();
   });
 
   it('applies listener deep link only once and does not overwrite listener when switching recipes', async () => {
@@ -392,7 +419,7 @@ describe('BuilderPage v4', () => {
       expect(screen.getByRole('combobox', { name: '监听节点' })).toHaveTextContent(/Deep C2/);
     });
 
-    const recipeCombo = screen.getByRole('combobox', { name: '选择已有配方' });
+    const recipeCombo = screen.getByRole('combobox', { name: '选择已有方案' });
     await user.click(recipeCombo);
     await user.click(await screen.findByRole('option', { name: /Recipe Two/ }));
     expect(await screen.findByDisplayValue('Recipe Two')).toBeInTheDocument();
@@ -431,7 +458,7 @@ describe('BuilderPage v4', () => {
     await user.click(await screen.findByRole('button', { name: '采纳替换' }));
 
     // 2) Switch to Packaging tab, expand PE version_info, fill product_name, and save.
-    await user.click(screen.getByRole('tab', { name: /外观包装/ }));
+    await user.click(screen.getByRole('tab', { name: /打包方式/ }));
     await user.click(await screen.findByText('PE 版本信息'));
     const productInput = await screen.findByLabelText('产品名称');
     await user.type(productInput, 'Acme Reader');
@@ -443,8 +470,8 @@ describe('BuilderPage v4', () => {
     expect(savedPkg.metadata?.version_info?.product_name).toBe('Acme Reader');
 
     // 3) Open Keyring management modal from header.
-    await user.click(screen.getByRole('button', { name: '密钥环管理' }));
-    expect(await screen.findByText('信封加密密钥环 (ECDH P-256)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '通信密钥' }));
+    expect(await screen.findByText('通信密钥 (ECDH P-256)')).toBeInTheDocument();
     expect(screen.getByText('key-active')).toBeInTheDocument();
   });
 
@@ -541,10 +568,10 @@ describe('BuilderPage v4', () => {
 
     renderBuilder('/builder?tab=transport');
     await user.click(await screen.findByRole('button', { name: '基于此预设新建自定义配置' }));
-    const nameInput = await screen.findByLabelText(/传输配置名称/);
+    const nameInput = await screen.findByLabelText(/回连方式名称/);
     await user.clear(nameInput);
     await user.type(nameInput, 'My Custom');
-    await user.click(screen.getByRole('button', { name: '保存传输配置' }));
+    await user.click(screen.getByRole('button', { name: '保存回连方式' }));
     await waitFor(() => expect(mocks.createProfile).toHaveBeenCalledTimes(1));
     await waitFor(() => {
       expect(screen.queryByText('未保存更改')).not.toBeInTheDocument();
@@ -552,7 +579,7 @@ describe('BuilderPage v4', () => {
 
     // Switch to Packaging → JSON mode and enter valid JSON with a null node: must NOT crash,
     // and attempting to switch back to Visual mode must be blocked with an error instead of crashing.
-    await user.click(screen.getByRole('tab', { name: /外观包装/ }));
+    await user.click(screen.getByRole('tab', { name: /打包方式/ }));
     await user.click(await screen.findByRole('radio', { name: '高级 JSON' }));
     await screen.findByText('JSON 有效');
     const jsonBox = document.querySelector('textarea');
@@ -639,7 +666,7 @@ inline bool aes_gcm_encrypt(const uint8_t key[32],
     }));
 
     renderBuilder('/builder');
-    await user.click(await screen.findByRole('tab', { name: /行为配置/ }));
+    await user.click(await screen.findByRole('tab', { name: /源码模板/ }));
     expect(await screen.findByText('helper.h')).toBeInTheDocument();
     expect(screen.getByText('helper.cpp')).toBeInTheDocument();
     expect(screen.getByText('notice.pdf')).toBeInTheDocument();
@@ -680,12 +707,35 @@ inline bool aes_gcm_encrypt(const uint8_t key[32],
 
     renderBuilder('/builder');
     await waitFor(() => expect(mocks.getProfile).toHaveBeenCalledWith('behavior', 'beh-sum'));
-    await user.click(await screen.findByRole('tab', { name: /行为配置/ }));
+    await user.click(await screen.findByRole('tab', { name: /源码模板/ }));
     expect(await screen.findByText('secret.pdf')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
     const sentCfg = mocks.updateProfile.mock.calls[0]![2].config;
     expect(sentCfg.files).toEqual([{ path: 'resources/secret.pdf', content_base64: 'aGVsbG8=' }]);
+  });
+
+  it('shows 3-step onboarding guide on empty workspace, explains disabled build button, and initializes starter kit in one click', async () => {
+    const user = userEvent.setup();
+    mocks.listProfiles.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
+    mocks.listRecipes.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
+    mocks.createProfile.mockImplementation(async (kind: string, body: { name: string; config: unknown }) => ({
+      id: `${kind}-starter`, kind, name: body.name, description: '', revision: 1, schema_version: 4, config: body.config, created_at: 1, updated_at: 1,
+    }));
+    mocks.createRecipe.mockImplementation(async (body: Record<string, unknown>) => ({
+      id: 'rec-starter', revision: 1, created_at: 1, updated_at: 1, ...body,
+    }));
+
+    renderBuilder('/builder');
+    expect(await screen.findByText('快速上手：3 步生成演练程序')).toBeInTheDocument();
+    expect(screen.getByText(/生成前还需完成：/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成并下载' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: '一键创建开箱示例' }));
+    await waitFor(() => expect(mocks.createRecipe).toHaveBeenCalledTimes(1));
+    expect(mocks.createProfile).toHaveBeenCalledWith('behavior', expect.objectContaining({ name: '标准信息采集（开箱示例）' }));
+    expect(mocks.createProfile).toHaveBeenCalledWith('packaging', expect.objectContaining({ name: '直出单文件 EXE（开箱示例）' }));
+    expect(await screen.findByDisplayValue('默认演练程序方案')).toBeInTheDocument();
   });
 });

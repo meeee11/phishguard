@@ -61,6 +61,75 @@ inline std::string tag_label() {
 } // namespace custom
 `;
 
+export interface PackagingPresetItem {
+  id: 'direct_exe' | 'plain_zip' | 'aes_zip';
+  labelKey: 'builder.guide.presetDirect' | 'builder.guide.presetPlainZip' | 'builder.guide.presetAesZip';
+  config: PackagingProfileConfig;
+}
+
+export const PACKAGING_QUICK_PRESETS: readonly PackagingPresetItem[] = [
+  {
+    id: 'direct_exe',
+    labelKey: 'builder.guide.presetDirect',
+    config: {
+      schema_version: 4,
+      metadata: { strip_manifest: true },
+      delivery: {
+        schema_version: 4,
+        entry: 'exe',
+        nodes: [{ id: 'exe', type: 'executable', filename: 'report.exe' }],
+        container: { type: 'none' },
+      },
+    },
+  },
+  {
+    id: 'plain_zip',
+    labelKey: 'builder.guide.presetPlainZip',
+    config: {
+      schema_version: 4,
+      metadata: { strip_manifest: true },
+      delivery: {
+        schema_version: 4,
+        entry: 'exe',
+        nodes: [
+          { id: 'exe', type: 'executable', filename: 'report.exe' },
+          { id: 'readme', type: 'text', filename: 'README.txt', content: 'Target: {{target_label}}\nDate: {{date}}\n' },
+        ],
+        container: {
+          type: 'zip',
+          filename: '{{target_label}}-bundle.zip',
+          compression: 'deflate',
+          encryption: 'none',
+          password_mode: 'none',
+        },
+      },
+    },
+  },
+  {
+    id: 'aes_zip',
+    labelKey: 'builder.guide.presetAesZip',
+    config: {
+      schema_version: 4,
+      metadata: { strip_manifest: true },
+      delivery: {
+        schema_version: 4,
+        entry: 'exe',
+        nodes: [
+          { id: 'exe', type: 'executable', filename: 'report.exe' },
+          { id: 'readme', type: 'text', filename: 'README.txt', content: 'Password: {{password}}\nTarget: {{target_label}}\n' },
+        ],
+        container: {
+          type: 'zip',
+          filename: '{{target_label}}-secure.zip',
+          compression: 'deflate',
+          encryption: 'aes256',
+          password_mode: 'per_target',
+        },
+      },
+    },
+  },
+];
+
 export type HeaderSymbolKind = 'function' | 'struct' | 'enum' | 'var';
 
 export interface HeaderSymbol {

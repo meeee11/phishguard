@@ -48,9 +48,9 @@ describe('CommandMenu global search', () => {
     expect(screen.getByText('Custom HTTPS')).toBeInTheDocument();
     expect(screen.getByText('ZIP Bundle')).toBeInTheDocument();
     expect(screen.getByText('Mystery Item')).toBeInTheDocument();
-    expect(screen.getByText('行为配置')).toBeInTheDocument();
-    expect(screen.getByText('传输配置')).toBeInTheDocument();
-    expect(screen.getByText('外观包装配置')).toBeInTheDocument();
+    expect(screen.getByText('源码模板')).toBeInTheDocument();
+    expect(screen.getByText('回连方式')).toBeInTheDocument();
+    expect(screen.getByText('打包方式')).toBeInTheDocument();
     expect(screen.getByText('future_unknown_type')).toBeInTheDocument();
 
     await user.click(screen.getByText('ZIP Bundle'));

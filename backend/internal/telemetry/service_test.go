@@ -23,6 +23,7 @@ import (
 	"fishtool/internal/guard"
 	"fishtool/internal/payload/model"
 	"fishtool/internal/payload/proto"
+	eventssvc "fishtool/internal/service/events"
 	"fishtool/internal/store/sqlite"
 )
 
@@ -534,5 +535,68 @@ func TestEvidenceBlobWriteRefreshesMtimeAndBlocksConcurrentUnlink(t *testing.T) 
 	}
 	if _, err := os.Stat(full); !os.IsNotExist(err) {
 		t.Fatalf("unreferenced blob survived DeleteHost: %v", err)
+	}
+}
+
+func TestArtifactCategoryNormalizationJsonExtAndSSE(t *testing.T) {
+	e := newTestEnv(t)
+	broker := eventssvc.New()
+	defer broker.Close()
+	var mu sync.Mutex
+	var published []string
+	broker.AddPublishHook(func(ev eventssvc.Event) {
+		mu.Lock()
+		published = append(published, ev.Type)
+		mu.Unlock()
+	})
+	e.svc.SetBroker(broker)
+	payloadID := "fedcba9876543210fedcba9876543210"
+	e.issue(payloadID, "raw")
+	session := [8]byte{9, 9, 9, 9}
+
+	if code := e.post(payloadID, "raw", session, 1, proto.MsgTypeEvents, eventsBody("WS-ART", "alice", "machine-guid-art", "AA:BB:CC:DD:EE:99")); code != http.StatusNoContent {
+		t.Fatalf("events status = %d", code)
+	}
+	mu.Lock()
+	published = nil
+	mu.Unlock()
+
+	// Singular "screenshot" must normalize to "screenshots" and publish SSE.
+	shotBody, _ := proto.EncodeArtifactBody("screenshot", "full.jpg", []byte{0xFF, 0xD8, 0xFF, 0xD9})
+	if code := e.post(payloadID, "raw", session, 2, proto.MsgTypeArtifact, shotBody); code != http.StatusNoContent {
+		t.Fatalf("screenshot status = %d", code)
+	}
+
+	// Structured .json evidence must be accepted with application/json content type.
+	jsonBody, _ := proto.EncodeArtifactBody("evidence", "summary.json", []byte(`{"ok":true}`))
+	if code := e.post(payloadID, "raw", session, 3, proto.MsgTypeArtifact, jsonBody); code != http.StatusNoContent {
+		t.Fatalf("json evidence status = %d", code)
+	}
+
+	// Disallowed executable extension must remain rejected with 400.
+	badBody, _ := proto.EncodeArtifactBody("evidence", "sample.exe", []byte("MZ"))
+	if code := e.post(payloadID, "raw", session, 4, proto.MsgTypeArtifact, badBody); code != http.StatusBadRequest {
+		t.Fatalf("disallowed ext status = %d, want 400", code)
+	}
+
+	evs, err := e.st.ListEvidenceByPayload(e.ctx, payloadID)
+	if err != nil || len(evs) != 2 {
+		t.Fatalf("evidence = %+v err=%v", evs, err)
+	}
+	byName := map[string]model.Evidence{}
+	for _, ev := range evs {
+		byName[ev.Name] = ev
+	}
+	if byName["full.jpg"].Category != "screenshots" {
+		t.Fatalf("full.jpg category = %q, want screenshots", byName["full.jpg"].Category)
+	}
+	if byName["summary.json"].ContentType != "application/json; charset=utf-8" {
+		t.Fatalf("summary.json content_type = %q", byName["summary.json"].ContentType)
+	}
+	mu.Lock()
+	gotPub := append([]string(nil), published...)
+	mu.Unlock()
+	if len(gotPub) != 2 {
+		t.Fatalf("expected 2 SSE publishes for artifacts, got %v", gotPub)
 	}
 }

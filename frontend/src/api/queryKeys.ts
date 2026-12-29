@@ -138,6 +138,8 @@ export const queryKeys = {
     hostsTotalCount: ['beacon', 'hosts-total-count'] as const,
     hostsActiveCount: ['beacon', 'hosts-active-count'] as const,
     hostDetail: (id: string) => ['beacon', 'host-detail', id] as const,
+    runs: (...args: unknown[]) => ['beacon', 'runs', ...args] as const,
+    runDetail: (id: string) => ['beacon', 'run-detail', id] as const,
     payloadEvidence: (payloadId: string) => ['beacon', 'payload-evidence', payloadId] as const,
     evidenceQuota: ['beacon', 'evidence-quota'] as const,
   },

@@ -161,3 +161,129 @@ func TestMergeHostsMovesTelemetry(t *testing.T) {
 		t.Fatalf("merged host fields = %+v", merged)
 	}
 }
+
+func TestListRunsEnrichedFiltersAndGetRunDetail(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "beacon_runs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := sqlite.New(db)
+	svc := telemetry.New(st, t.TempDir())
+	h := New(st, svc, nil, t.TempDir())
+
+	host, err := st.CreateHost(ctx, model.Host{Fingerprint: "composite:r", Hostname: "WS-RUN-01", Username: "bob", Domain: "CORP"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.IssuePayload(ctx, model.IssuedPayload{
+		PayloadID: "aaaa1111aaaa1111aaaa1111aaaa1111", BuildID: "b1", RecipeID: "rec1",
+		TargetLabel: "bob@corp.test", ArtifactFilename: "AuditRun.exe", Status: model.PayloadActive,
+		BehaviorSnapshotJSON: "{}", TransportSnapshotJSON: "{}", PackagingSnapshotJSON: "{}", RecipeSnapshotJSON: "{}",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.IssuePayload(ctx, model.IssuedPayload{
+		PayloadID: "bbbb2222bbbb2222bbbb2222bbbb2222", BuildID: "b2", RecipeID: "rec1",
+		TargetLabel: "other@corp.test", ArtifactFilename: "Other.exe", Status: model.PayloadActive,
+		BehaviorSnapshotJSON: "{}", TransportSnapshotJSON: "{}", PackagingSnapshotJSON: "{}", RecipeSnapshotJSON: "{}",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := st.GetOrCreateRun(ctx, model.PayloadRun{PayloadID: "aaaa1111aaaa1111aaaa1111aaaa1111", ListenerID: "lis-a", HostID: host.ID, SessionID: "1111222233334444", SourceIP: "10.0.0.11"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := st.GetOrCreateRun(ctx, model.PayloadRun{PayloadID: "bbbb2222bbbb2222bbbb2222bbbb2222", ListenerID: "lis-b", HostID: host.ID, SessionID: "5555666677778888", SourceIP: "10.0.0.22"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertObservation(ctx, model.Observation{RunID: r1.ID, PayloadID: r1.PayloadID, HostID: host.ID, Instance: "id", ModuleType: "system.identity", DataJSON: `{"hostname":"WS-RUN-01"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertObservation(ctx, model.Observation{RunID: r2.ID, PayloadID: r2.PayloadID, HostID: host.ID, Instance: "id", ModuleType: "system.identity", DataJSON: `{"hostname":"WS-RUN-01"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertEvidenceBlobAndLink(ctx,
+		model.EvidenceBlob{SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SizeBytes: 12, MimeType: "image/jpeg", RelPath: "blobs/aa/aa/a"},
+		model.EvidenceLink{ID: "ev-r1", PayloadID: r1.PayloadID, RunID: r1.ID, HostID: host.ID, Category: "screenshots", Name: "r1.jpg", BlobSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.UpsertHostLink(ctx, model.HostPayloadLink{HostID: host.ID, PayloadID: r1.PayloadID, TargetLabel: "bob@corp.test", CheckinCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.UpsertHostLink(ctx, model.HostPayloadLink{HostID: host.ID, PayloadID: r2.PayloadID, TargetLabel: "other@corp.test", CheckinCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	// ListHosts attaches deduplicated target_labels for each host.
+	hReq := httptest.NewRequest(http.MethodGet, "/api/telemetry/hosts?page=1&page_size=20", nil)
+	hRec := httptest.NewRecorder()
+	h.ListHosts(hRec, hReq)
+	if hRec.Code != http.StatusOK {
+		t.Fatalf("ListHosts status = %d body = %s", hRec.Code, hRec.Body.String())
+	}
+	var hostListResp struct {
+		Data []model.Host `json:"data"`
+	}
+	if err := json.Unmarshal(hRec.Body.Bytes(), &hostListResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(hostListResp.Data) != 1 || len(hostListResp.Data[0].TargetLabels) != 2 {
+		t.Fatalf("expected 2 target_labels on host, got %+v", hostListResp.Data)
+	}
+
+	// Filter by listener_id + search on target_label.
+	req := httptest.NewRequest(http.MethodGet, "/api/telemetry/runs?listener_id=lis-a&q=bob@corp", nil)
+	rec := httptest.NewRecorder()
+	h.ListRuns(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ListRuns status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Data  []model.PayloadRun `json:"data"`
+		Total int                `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if listResp.Total != 1 || len(listResp.Data) != 1 {
+		t.Fatalf("expected 1 run, got total=%d len=%d", listResp.Total, len(listResp.Data))
+	}
+	got := listResp.Data[0]
+	if got.ID != r1.ID || got.Hostname != "WS-RUN-01" || got.TargetLabel != "bob@corp.test" || got.ArtifactFilename != "AuditRun.exe" || got.ObservationCount != 1 || got.EvidenceCount != 1 {
+		t.Fatalf("enriched run mismatch: %+v", got)
+	}
+
+	// GetRun isolates observations & evidence to that run only.
+	dReq := httptest.NewRequest(http.MethodGet, "/api/telemetry/runs/"+r1.ID, nil)
+	dReq.SetPathValue("id", r1.ID)
+	dRec := httptest.NewRecorder()
+	h.GetRun(dRec, dReq)
+	if dRec.Code != http.StatusOK {
+		t.Fatalf("GetRun status = %d body = %s", dRec.Code, dRec.Body.String())
+	}
+	var detail struct {
+		Run          model.PayloadRun    `json:"run"`
+		Host         *model.Host         `json:"host"`
+		Observations []model.Observation `json:"observations"`
+		Evidence     []model.Evidence    `json:"evidence"`
+	}
+	if err := json.Unmarshal(dRec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Run.ID != r1.ID || detail.Host == nil || detail.Host.ID != host.ID || len(detail.Observations) != 1 || len(detail.Evidence) != 1 {
+		t.Fatalf("run detail mismatch: %+v", detail)
+	}
+
+	// Unknown run returns 404.
+	nfReq := httptest.NewRequest(http.MethodGet, "/api/telemetry/runs/nonexistent", nil)
+	nfReq.SetPathValue("id", "nonexistent")
+	nfRec := httptest.NewRecorder()
+	h.GetRun(nfRec, nfReq)
+	if nfRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", nfRec.Code)
+	}
+}

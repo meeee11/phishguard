@@ -67,13 +67,13 @@ func NormalizeRecipe(r *BuildRecipe) {
 	}
 	normalizeRef := func(ref *ResourceRef) {
 		if ref.Pin == "" {
-			ref.Pin = "pinned"
+			ref.Pin = "latest"
 		}
 	}
 	normalizeRef(&r.Refs.Behavior)
 	normalizeRef(&r.Refs.Packaging)
 	if r.Refs.Transport == nil {
-		r.Refs.Transport = &ResourceRef{ID: BuiltinTransportDefaultID(), Revision: 1, Pin: "pinned"}
+		r.Refs.Transport = &ResourceRef{ID: BuiltinTransportDefaultID(), Revision: 0, Pin: "latest"}
 	} else {
 		normalizeRef(r.Refs.Transport)
 	}

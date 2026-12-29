@@ -1,6 +1,6 @@
 import { History, Plus, Save, Sparkles, Trash2 } from 'lucide-react';
 import {
-  Badge, Button, Card, CardContent, Field, Input, Select,
+  Badge, Button, Card, CardContent, Combobox, Field, Input,
 } from '@/design-system';
 import type { BehaviorProfileConfig, ProfileRecord, RuntimeHeader } from '@/api/builder';
 import { useT } from '@/i18n';
@@ -37,11 +37,14 @@ export function BuilderBehaviorTab({
   onNameChange, onDescChange, onDraftChange, onSave,
 }: BuilderBehaviorTabProps) {
   const { t } = useT();
-  const pickerValue = editId && behaviors.some(b => b.id === editId) ? editId : NEW_PROFILE_VALUE;
-  const options = [
-    ...behaviors.map(b => ({ value: b.id, label: `${b.name} (r${b.revision})` })),
-    ...(pickerValue === NEW_PROFILE_VALUE ? [{ value: NEW_PROFILE_VALUE, label: t('builder.v4.newProfile') }] : []),
-  ];
+  const selectedId = editId && behaviors.some(b => b.id === editId) ? editId : '';
+  const options = behaviors.map(b => ({
+    value: b.id,
+    label: b.name,
+    badge: `r${b.revision}`,
+    description: b.description || undefined,
+    keywords: [b.name, b.description].filter(Boolean),
+  }));
 
   return (
     <Card>
@@ -49,14 +52,15 @@ export function BuilderBehaviorTab({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-ink-muted">{t('builder.tab.behavior')}</span>
-            <Select
+            <Combobox
               size="sm"
-              className="w-[240px]"
-              value={pickerValue}
+              className="w-[260px]"
+              value={selectedId}
+              placeholder={t('builder.v4.newProfile')}
               ariaLabel={t('builder.ide.profilePickerLabel')}
               onValueChange={id => {
-                if (id === NEW_PROFILE_VALUE) onSelectProfile(undefined);
-                else onSelectProfile(behaviors.find(b => b.id === id));
+                const hit = behaviors.find(b => b.id === id);
+                if (hit) onSelectProfile(hit);
               }}
               options={options}
             />

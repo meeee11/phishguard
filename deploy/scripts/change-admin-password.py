@@ -134,11 +134,20 @@ def change_password(db: Path, password: str, online: bool = False) -> tuple[str,
         password_hash = encode_password(password)
         now_ms = int(time.time() * 1000)
 
+        user_cols = {row[1].lower() for row in connection.execute("PRAGMA table_info(users)").fetchall()}
+        audit_cols = {row[1].lower() for row in connection.execute("PRAGMA table_info(audit_logs)").fetchall()}
+
         connection.execute("BEGIN IMMEDIATE")
-        updated = connection.execute(
-            "UPDATE users SET password_hash = ?, must_change_credentials = 0, updated_at = ? WHERE id = ?",
-            (password_hash, now_ms, user_id),
-        )
+        if "must_change_credentials" in user_cols:
+            updated = connection.execute(
+                "UPDATE users SET password_hash = ?, must_change_credentials = 0, updated_at = ? WHERE id = ?",
+                (password_hash, now_ms, user_id),
+            )
+        else:
+            updated = connection.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+                (password_hash, now_ms, user_id),
+            )
         if updated.rowcount != 1:
             raise RuntimeError("administrator update did not affect exactly one row")
         revoked = connection.execute(
@@ -148,11 +157,18 @@ def change_password(db: Path, password: str, online: bool = False) -> tuple[str,
         source = "server_online_script" if online else "server_offline_script"
         action = "auth_password_changed_online" if online else "auth_password_changed_offline"
         metadata = json.dumps({"source": source}, separators=(",", ":"))
-        connection.execute(
-            "INSERT INTO audit_logs (id, actor_user_id, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) "
-            "VALUES (?, ?, ?, 'user', ?, ?, NULL, 'change-admin-password.py', ?)",
-            (secrets.token_hex(16), user_id, action, user_id, metadata, now_ms),
-        )
+        if "actor_username" in audit_cols:
+            connection.execute(
+                "INSERT INTO audit_logs (id, actor_user_id, actor_username, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) "
+                "VALUES (?, ?, ?, ?, 'user', ?, ?, NULL, 'change-admin-password.py', ?)",
+                (secrets.token_hex(16), user_id, username, action, user_id, metadata, now_ms),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO audit_logs (id, actor_user_id, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) "
+                "VALUES (?, ?, ?, 'user', ?, ?, NULL, 'change-admin-password.py', ?)",
+                (secrets.token_hex(16), user_id, action, user_id, metadata, now_ms),
+            )
         stored_hash = connection.execute(
             "SELECT password_hash FROM users WHERE id = ?", (user_id,)
         ).fetchone()[0]

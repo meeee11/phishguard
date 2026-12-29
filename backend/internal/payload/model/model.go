@@ -285,6 +285,16 @@ type PayloadRun struct {
 	StartedAt     doctime.Instant `json:"started_at"`
 	ReceivedAt    doctime.Instant `json:"received_at"`
 	CreatedAt     doctime.Instant `json:"created_at"`
+	// Optional joined display metadata populated by run queries.
+	Hostname         string `json:"hostname,omitempty"`
+	Username         string `json:"username,omitempty"`
+	Domain           string `json:"domain,omitempty"`
+	OSVersion        string `json:"os_version,omitempty"`
+	TargetLabel      string `json:"target_label,omitempty"`
+	CampaignID       string `json:"campaign_id,omitempty"`
+	ArtifactFilename string `json:"artifact_filename,omitempty"`
+	ObservationCount int    `json:"observation_count,omitempty"`
+	EvidenceCount    int    `json:"evidence_count,omitempty"`
 }
 
 type Observation struct {
@@ -313,6 +323,7 @@ type Host struct {
 	FirstSeenAt  doctime.Instant `json:"first_seen_at"`
 	LastSeenAt   doctime.Instant `json:"last_seen_at"`
 	CheckinCount int             `json:"checkin_count"`
+	TargetLabels []string        `json:"target_labels,omitempty"`
 	CreatedAt    doctime.Instant `json:"created_at"`
 	UpdatedAt    doctime.Instant `json:"updated_at"`
 }

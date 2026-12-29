@@ -1,5 +1,5 @@
 import {
-  CheckCircle2, Circle, FolderTree, Hammer, KeyRound, ShieldCheck, Zap,
+  ArrowRight, CheckCircle2, Circle, FolderTree, Hammer, KeyRound, ShieldCheck, Zap,
 } from 'lucide-react';
 import {
   Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CopyButton,
@@ -19,11 +19,13 @@ interface ReadinessItem {
   ready: boolean;
   dirty?: boolean;
   detail: string;
+  actionLabel?: string;
   onClick?: () => void;
 }
 
 interface BuilderLiveDeckProps {
   readiness: ReadinessItem[];
+  missingSteps?: string[];
   packagingDraft: PackagingProfileConfig;
   recipeId: string;
   recipeDirty?: boolean;
@@ -43,7 +45,7 @@ interface BuilderLiveDeckProps {
 const QUICK_LABELS = ['test@example.test', 'qa-win11', 'canary-01'] as const;
 
 export function BuilderLiveDeck({
-  readiness, packagingDraft, recipeId, recipeDirty, targetLabel, expiresInSec,
+  readiness, missingSteps = [], packagingDraft, recipeId, recipeDirty, targetLabel, expiresInSec,
   checkResult, buildResult, keyring, busy,
   onTargetLabelChange, onExpiresInSecChange, onPrecheck, onRunBuild, onOpenKeyring,
 }: BuilderLiveDeckProps) {
@@ -94,9 +96,16 @@ export function BuilderLiveDeck({
                 {item.dirty && (
                   <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>
                 )}
-                <span className="max-w-28 truncate font-mono text-[11px] text-ink-muted" title={item.detail}>
-                  {item.detail}
-                </span>
+                {!item.ready && item.actionLabel && item.onClick ? (
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-brand-ink">
+                    {item.actionLabel}
+                    <ArrowRight className="h-3 w-3" aria-hidden />
+                  </span>
+                ) : (
+                  <span className="max-w-28 truncate font-mono text-[11px] text-ink-muted" title={item.detail}>
+                    {item.detail}
+                  </span>
+                )}
               </span>
             </button>
           ))}
@@ -217,12 +226,17 @@ export function BuilderLiveDeck({
             variant="primary"
             className="w-full"
             loading={busy === 'build'}
-            disabled={!recipeId}
+            disabled={!recipeId || missingSteps.length > 0}
             onClick={onRunBuild}
           >
             <Hammer className="h-4 w-4" />
             {busy === 'build' ? t('builder.v4.building') : t('builder.build.action')}
           </Button>
+          {missingSteps.length > 0 && (
+            <p className="text-[11px] leading-relaxed text-ink-muted">
+              {t('builder.guide.missingHint', { items: missingSteps.join(' · ') })}
+            </p>
+          )}
 
           {buildResult && (
             <div className="space-y-1.5 rounded-lg border border-success/40 bg-success-soft/30 p-3 text-[11px]">

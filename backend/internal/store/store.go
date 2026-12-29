@@ -298,6 +298,8 @@ type TelemetryRepo interface {
 	InsertObservation(ctx context.Context, o Observation) error
 	ListObservationsByPayload(ctx context.Context, payloadID string) ([]Observation, error)
 	ListObservationsByHost(ctx context.Context, hostID string, limit int) ([]Observation, error)
+	ListObservationsByRun(ctx context.Context, runID string) ([]Observation, error)
+	GetRun(ctx context.Context, id string) (PayloadRun, error)
 	ListRunsByPayload(ctx context.Context, payloadID string) ([]PayloadRun, error)
 	ListRunsByHost(ctx context.Context, hostID string, limit int) ([]PayloadRun, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]PayloadRun, int, error)
@@ -326,6 +328,7 @@ type EvidenceRepo interface {
 	GetEvidence(ctx context.Context, id string) (Evidence, bool, error)
 	ListEvidenceByPayload(ctx context.Context, payloadID string) ([]Evidence, error)
 	ListEvidenceByHost(ctx context.Context, hostID string) ([]Evidence, error)
+	ListEvidenceByRun(ctx context.Context, runID string) ([]Evidence, error)
 	PruneEvidenceLinks(ctx context.Context, payloadID, category string, maxFiles, keep int, campaignID string, campaignMax, campaignKeep int) ([]string, []model.EvidenceBlob, error)
 	SetEvidencePinned(ctx context.Context, id string, pinned bool) error
 	EvidenceQuota(ctx context.Context) (EvidenceQuota, error)

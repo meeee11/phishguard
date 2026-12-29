@@ -53,13 +53,13 @@ describe('AppShell', () => {
   it('persists collapsible redteam sidebar group state across remounts', async () => {
     const user = userEvent.setup();
     const { unmount } = renderWithProviders(<AppShell />, { initialEntries: ['/dashboard'], routePath: '/dashboard' });
-    const groupBtn = screen.getByRole('button', { name: '载荷与反连' });
+    const groupBtn = screen.getByRole('button', { name: '程序与回连' });
     expect(groupBtn).toHaveAttribute('aria-expanded', 'true');
     await user.click(groupBtn);
     expect(groupBtn).toHaveAttribute('aria-expanded', 'false');
     expect(window.localStorage.getItem('pg:redteam-open')).toBe('0');
     unmount();
     renderWithProviders(<AppShell />, { initialEntries: ['/dashboard'], routePath: '/dashboard' });
-    expect(screen.getByRole('button', { name: '载荷与反连' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '程序与回连' })).toHaveAttribute('aria-expanded', 'false');
   });
 });

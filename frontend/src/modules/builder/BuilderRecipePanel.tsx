@@ -1,7 +1,8 @@
+import type { RefObject } from 'react';
 import { ArrowUpRight, History, Plus, Save, Sparkles, Trash2 } from 'lucide-react';
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
-  Field, Input, Segmented, Select,
+  Combobox, Field, Input, Segmented,
 } from '@/design-system';
 import type {
   BehaviorProfileConfig, BuildRecipe,
@@ -66,6 +67,7 @@ interface BuilderRecipePanelProps {
   onRefsChange: (updater: (prev: RecipeRefsDraft) => RecipeRefsDraft) => void;
   onJumpToProfile: (kind: 'behavior' | 'packaging' | 'transport', id: string) => void;
   onSaveRecipe: () => void;
+  endpointSectionRef?: RefObject<HTMLDivElement | null>;
 }
 
 export function BuilderRecipePanel({
@@ -75,6 +77,7 @@ export function BuilderRecipePanel({
   onSelectRecipe, onNewRecipe, onOpenHistory, onOpenAi, onDeleteRecipe,
   onNameChange, onDescChange, onOutputChange, onArchChange, onListenerChange,
   onCallbackHostChange, onCallbackPortChange, onRefsChange, onJumpToProfile, onSaveRecipe,
+  endpointSectionRef,
 }: BuilderRecipePanelProps) {
   const { t } = useT();
 
@@ -91,24 +94,7 @@ export function BuilderRecipePanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-ink">{label}</span>
-            {rec && ref.pin === 'pinned' && rec.revision > (ref.revision ?? 0) && (
-              <Button
-                size="xs"
-                variant="secondary"
-                onClick={() => onRefsChange(prev => ({
-                  ...prev,
-                  [field]: { ...prev[field], revision: rec.revision },
-                }))}
-              >
-                {t('builder.v4.pinnedHint', { rev: ref.revision ?? 0, latest: rec.revision })}
-              </Button>
-            )}
-            {rec && ref.pin === 'latest' && (
-              <Badge size="sm" tone="info">{t('builder.v4.latestIs', { rev: rec.revision })}</Badge>
-            )}
-            {rec && ref.pin === 'pinned' && rec.revision <= (ref.revision ?? 0) && (
-              <Badge size="sm" tone="neutral">r{ref.revision || rec.revision}</Badge>
-            )}
+            {rec && <Badge size="sm" tone="neutral">r{rec.revision}</Badge>}
           </div>
           <Button
             size="xs"
@@ -119,46 +105,25 @@ export function BuilderRecipePanel({
             <ArrowUpRight className="h-3 w-3" />
           </Button>
         </div>
-        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_128px]">
-          <Select
-            size="sm"
-            ariaLabel={ariaLabel}
-            value={ref.id}
-            onValueChange={id => {
-              const target = list.find(p => p.id === id);
-              onRefsChange(prev => ({
-                ...prev,
-                [field]: {
-                  id,
-                  revision: target?.revision ?? 1,
-                  pin: prev[field].id === id ? prev[field].pin : 'pinned',
-                },
-              }));
-            }}
-            options={[
-              { value: '', label: t('builder.recipe.selectPlaceholder') },
-              ...list.map(p => ({ value: p.id, label: `${p.name} (r${p.revision})` })),
-            ]}
-            allowEmpty
-          />
-          <Select
-            size="sm"
-            value={ref.pin}
-            disabled={!ref.id}
-            onValueChange={pin => onRefsChange(prev => ({
+        <Combobox
+          size="sm"
+          ariaLabel={ariaLabel}
+          value={ref.id}
+          placeholder={t('builder.recipe.selectPlaceholder')}
+          onValueChange={id => {
+            onRefsChange(prev => ({
               ...prev,
-              [field]: {
-                ...prev[field],
-                pin: pin as 'pinned' | 'latest',
-                revision: pin === 'latest' ? 0 : (rec?.revision ?? prev[field].revision),
-              },
-            }))}
-            options={[
-              { value: 'pinned', label: t('builder.v4.pinPinned') },
-              { value: 'latest', label: t('builder.v4.pinLatest') },
-            ]}
-          />
-        </div>
+              [field]: { id, revision: 0, pin: 'latest' },
+            }));
+          }}
+          options={list.map(p => ({
+            value: p.id,
+            label: p.name,
+            badge: `r${p.revision}`,
+            description: p.description || undefined,
+            keywords: [p.name, p.description].filter(Boolean),
+          }))}
+        />
       </div>
     );
   };
@@ -180,20 +145,24 @@ export function BuilderRecipePanel({
           {dirty && <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Select
+          <Combobox
             size="sm"
-            className="w-52"
+            className="w-60"
             ariaLabel={t('builder.v4.recipeSelect')}
             value={recipeId}
+            placeholder={t('builder.v4.newRecipe')}
+            searchPlaceholder={t('builder.v4.recipeSearchPh')}
             onValueChange={id => {
               const rec = recipes.find(r => r.id === id);
               if (rec) onSelectRecipe(rec);
             }}
-            options={[
-              ...(recipeId ? [] : [{ value: '', label: t('builder.v4.newRecipe') }]),
-              ...recipes.map(r => ({ value: r.id, label: `${r.name} (r${r.revision})` })),
-            ]}
-            allowEmpty
+            options={recipes.map(r => ({
+              value: r.id,
+              label: r.name,
+              badge: `r${r.revision}`,
+              description: r.output_name || r.description || undefined,
+              keywords: [r.name, r.description, r.output_name, r.arch].filter(Boolean),
+            }))}
           />
           <Button size="xs" variant="secondary" onClick={onNewRecipe}>
             <Plus className="h-3 w-3" />
@@ -255,26 +224,16 @@ export function BuilderRecipePanel({
           {/* Transport Ref */}
           <div className="space-y-2 rounded-xl border border-border bg-surface-muted/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold text-ink">{t('builder.v4.transportRef')}</span>
                 {selectedTransport?.builtin ? (
-                  <Badge size="sm" tone="neutral">{t('builder.v4.builtinTag')}</Badge>
-                ) : selectedTransport && recipeRefs.transport.pin === 'pinned' && selectedTransport.revision > (recipeRefs.transport.revision ?? 0) ? (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    onClick={() => onRefsChange(prev => ({
-                      ...prev,
-                      transport: { ...prev.transport, revision: selectedTransport.revision },
-                    }))}
-                  >
-                    {t('builder.v4.pinnedHint', { rev: recipeRefs.transport.revision ?? 0, latest: selectedTransport.revision })}
-                  </Button>
-                ) : selectedTransport && recipeRefs.transport.pin === 'latest' ? (
-                  <Badge size="sm" tone="info">{t('builder.v4.latestIs', { rev: selectedTransport.revision })}</Badge>
-                ) : (
-                  <Badge size="sm" tone="neutral">r{recipeRefs.transport.revision || 1}</Badge>
-                )}
+                  <>
+                    <Badge size="sm" tone="neutral">{t('builder.v4.builtinTag')}</Badge>
+                    <span className="text-[11px] text-ink-muted">{t('builder.guide.transportBuiltinNote')}</span>
+                  </>
+                ) : selectedTransport ? (
+                  <Badge size="sm" tone="neutral">r{selectedTransport.revision}</Badge>
+                ) : null}
               </div>
               <Button
                 size="xs"
@@ -285,63 +244,45 @@ export function BuilderRecipePanel({
                 <ArrowUpRight className="h-3 w-3" />
               </Button>
             </div>
-            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_128px]">
-              <Select
-                size="sm"
-                ariaLabel={t('builder.v4.selectTransport')}
-                value={selectedTransportId}
-                onValueChange={id => {
-                  const opt = allTransports.find(x => x.id === id);
-                  onRefsChange(prev => ({
-                    ...prev,
-                    transport: {
-                      id,
-                      revision: opt?.revision ?? 1,
-                      pin: opt?.builtin ? 'pinned' : (prev.transport.id === id ? prev.transport.pin : 'pinned'),
-                    },
-                  }));
-                }}
-                options={allTransports.map(tp => ({
-                  value: tp.id,
-                  label: tp.builtin ? tp.name : `${tp.name} (r${tp.revision})`,
-                }))}
-              />
-              <Select
-                size="sm"
-                value={recipeRefs.transport.pin}
-                disabled={Boolean(selectedTransport?.builtin)}
-                onValueChange={pin => onRefsChange(prev => ({
+            <Combobox
+              size="sm"
+              ariaLabel={t('builder.v4.selectTransport')}
+              value={selectedTransportId}
+              onValueChange={id => {
+                onRefsChange(prev => ({
                   ...prev,
-                  transport: {
-                    ...prev.transport,
-                    pin: pin as 'pinned' | 'latest',
-                    revision: pin === 'latest' ? 0 : (selectedTransport?.revision ?? prev.transport.revision),
-                  },
-                }))}
-                options={[
-                  { value: 'pinned', label: t('builder.v4.pinPinned') },
-                  { value: 'latest', label: t('builder.v4.pinLatest') },
-                ]}
-              />
-            </div>
+                  transport: { id, revision: 0, pin: 'latest' },
+                }));
+              }}
+              options={allTransports.map(tp => ({
+                value: tp.id,
+                label: tp.name,
+                badge: tp.builtin ? t('builder.v4.builtinTag') : `r${tp.revision}`,
+                keywords: [tp.name, tp.codec, tp.id].filter(Boolean),
+              }))}
+            />
           </div>
         </div>
 
         {/* Callback Endpoint Binding */}
-        <div className="space-y-3 border-t border-border pt-4">
+        <div ref={endpointSectionRef} className="space-y-3 border-t border-border pt-4">
           <h4 className="text-xs font-semibold text-ink">{t('builder.v4.readyEndpoint')}</h4>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label={t('builder.recipe.listener')}>
-              <Select
+              <Combobox
                 size="sm"
                 ariaLabel={t('builder.recipe.listener')}
                 value={listenerId}
-                onValueChange={onListenerChange}
-                options={[
-                  { value: '', label: t('builder.recipe.listenerNone') },
-                  ...listeners.map(l => ({ value: l.id, label: `${l.name} · ${l.bind_addr}:${l.port}` })),
-                ]}
+                placeholder={t('builder.recipe.listenerNone')}
+                emptyLabel={t('builder.recipe.listenerNone')}
                 allowEmpty
+                onValueChange={onListenerChange}
+                options={listeners.map(l => ({
+                  value: l.id,
+                  label: `${l.name} · ${l.bind_addr}:${l.port}`,
+                  badge: l.status === 'running' ? t('beacon.listenerRunning') : t('beacon.listenerStopped'),
+                  keywords: [l.name, l.bind_addr, l.callback_host, String(l.port)].filter(Boolean),
+                }))}
               />
             </Field>
             <Field label={t('builder.recipe.callbackHost')}>

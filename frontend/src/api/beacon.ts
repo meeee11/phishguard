@@ -44,6 +44,7 @@ export interface BeaconHost {
   first_seen_at: MillisTime;
   last_seen_at: MillisTime;
   checkin_count: number;
+  target_labels?: string[];
   created_at: MillisTime;
   updated_at: MillisTime;
 }
@@ -101,6 +102,15 @@ export interface PayloadRun {
   started_at: MillisTime;
   received_at: MillisTime;
   created_at: MillisTime;
+  hostname?: string;
+  username?: string;
+  domain?: string;
+  os_version?: string;
+  target_label?: string;
+  campaign_id?: string;
+  artifact_filename?: string;
+  observation_count?: number;
+  evidence_count?: number;
 }
 
 export interface HostDetail {
@@ -109,6 +119,13 @@ export interface HostDetail {
   observations: Observation[];
   evidence: Evidence[];
   runs: PayloadRun[];
+}
+
+export interface RunDetail {
+  run: PayloadRun;
+  host?: BeaconHost | null;
+  observations: Observation[];
+  evidence: Evidence[];
 }
 
 export interface PayloadEvidenceResponse {
@@ -137,6 +154,15 @@ export const listHosts = (
   query: { page, page_size: pageSize, listener_id: listenerId, q, activity, campaign_id: campaignId },
 });
 export const getHost = (id: string) => apiRequest<HostDetail>('beaconHostGet', { params: { id } });
+export const listRuns = (
+  page = 1, pageSize = 20, listenerId = '', q = '', hostId = '', payloadId = '', campaignId = '',
+) => apiRequest<PaginatedResponse<PayloadRun>>('beaconRunsList', {
+  query: {
+    page, page_size: pageSize, listener_id: listenerId, q,
+    host_id: hostId, payload_id: payloadId, campaign_id: campaignId,
+  },
+});
+export const getRun = (id: string) => apiRequest<RunDetail>('beaconRunGet', { params: { id } });
 export const getPayloadEvidence = (payloadId: string) =>
   apiRequest<PayloadEvidenceResponse>('beaconPayloadEvidence', { params: { payloadId } });
 export const deleteHost = apiDelById('beaconHostDelete');

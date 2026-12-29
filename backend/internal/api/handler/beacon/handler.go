@@ -317,15 +317,58 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
+	search := firstNonEmpty(q.Get("q"), q.Get("search"))
+	campaignID := firstNonEmpty(q.Get("campaign_id"), q.Get("campaign"))
 	items, total, err := h.svc.QueryRuns(r.Context(), telemetry.RunQuery{
-		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
-		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"),
+		Page: page, PageSize: pageSize, CampaignID: campaignID,
+		ListenerID: q.Get("listener_id"), PayloadID: q.Get("payload_id"),
+		HostID: q.Get("host_id"), Search: search,
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+type runDetailResponse struct {
+	Run          model.PayloadRun    `json:"run"`
+	Host         *model.Host         `json:"host,omitempty"`
+	Observations []model.Observation `json:"observations"`
+	Evidence     []model.Evidence    `json:"evidence"`
+}
+
+func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
+	if !h.requireSvc(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	run, err := h.svc.GetRun(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, http.StatusNotFound, "run not found")
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var hostPtr *model.Host
+	if run.HostID != "" {
+		if host, herr := h.svc.GetHost(r.Context(), run.HostID); herr == nil {
+			hostPtr = &host
+		}
+	}
+	obs, _ := h.svc.ListRunObservations(r.Context(), id)
+	evs, _ := h.svc.ListRunEvidence(r.Context(), id)
+	if obs == nil {
+		obs = []model.Observation{}
+	}
+	if evs == nil {
+		evs = []model.Evidence{}
+	}
+	response.WriteJSON(w, http.StatusOK, runDetailResponse{
+		Run: run, Host: hostPtr, Observations: obs, Evidence: evs,
+	})
 }
 
 func (h *Handler) ListObservations(w http.ResponseWriter, r *http.Request) {
@@ -336,7 +379,8 @@ func (h *Handler) ListObservations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	items, total, err := h.svc.QueryObservations(r.Context(), telemetry.ObservationQuery{
 		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
-		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"), ModuleType: q.Get("module_type"),
+		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"),
+		RunID: q.Get("run_id"), ModuleType: q.Get("module_type"),
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
@@ -358,7 +402,8 @@ func (h *Handler) ListEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, err := h.svc.QueryEvidence(r.Context(), telemetry.EvidenceQuery{
 		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
-		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"), Category: q.Get("category"), Pinned: pinned,
+		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"),
+		RunID: q.Get("run_id"), Category: q.Get("category"), Pinned: pinned,
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())

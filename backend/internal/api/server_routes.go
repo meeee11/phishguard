@@ -510,6 +510,7 @@ func (s *Server) registerRoutes() {
 		{"POST /telemetry/hosts/{id}/merge", s.beaconHandler.MergeHosts},
 		{"GET /telemetry/hosts/{id}/evidence", s.beaconHandler.HostEvidence},
 		{"GET /telemetry/runs", s.beaconHandler.ListRuns},
+		{"GET /telemetry/runs/{id}", s.beaconHandler.GetRun},
 		{"GET /telemetry/observations", s.beaconHandler.ListObservations},
 		{"GET /telemetry/evidence", s.beaconHandler.ListEvidence},
 		{"GET /telemetry/evidence/quota", s.beaconHandler.EvidenceQuota},

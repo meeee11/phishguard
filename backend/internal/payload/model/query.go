@@ -13,8 +13,10 @@ type HostQuery struct {
 type RunQuery struct {
 	Page, PageSize int
 	CampaignID     string
+	ListenerID     string
 	PayloadID      string
 	HostID         string
+	Search         string
 }
 
 type ObservationQuery struct {
@@ -22,6 +24,7 @@ type ObservationQuery struct {
 	CampaignID     string
 	PayloadID      string
 	HostID         string
+	RunID          string
 	ModuleType     string
 }
 
@@ -30,6 +33,7 @@ type EvidenceQuery struct {
 	CampaignID     string
 	PayloadID      string
 	HostID         string
+	RunID          string
 	Category       string
 	Pinned         *bool
 }

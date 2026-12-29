@@ -5,20 +5,20 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { toast } from 'sonner';
 import {
   Activity, Clock, Copy, Download, ExternalLink, Eye, FileJson, Filter, Hammer,
-  Monitor, PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, Radio, RefreshCw,
+  Mail, Monitor, PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, Radio, RefreshCw,
   Server, Square, Trash2, User, X,
 } from 'lucide-react';
 import {
   ActionMenu, Alert, Badge, Button, Card, CardHeader, CardTitle, Combobox, CopyButton, DataSurface,
   DataTable, EmptyState, Field, IconButton, Modal, ModalFooter, PageContainer, PageHeader,
-  Pagination, SearchInput, Segmented, Sheet, StatCard, useConfirm,
+  Pagination, SearchInput, Segmented, Select, Sheet, StatCard, useConfirm,
 } from '@/design-system';
 import { triggerBlobDownload } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  deleteHost, deleteListener, getEvidenceQuota, getHost, listHosts, listListeners,
+  deleteHost, deleteListener, getEvidenceQuota, getHost, getRun, listHosts, listListeners, listRuns,
   mergeHost, pinEvidence, revokeBeaconPayload, startListener, stopListener,
-  type BeaconHost, type BeaconListener, type Evidence, type HostActivity,
+  type BeaconHost, type BeaconListener, type Evidence, type HostActivity, type PayloadRun,
 } from '@/api/beacon';
 import { useT } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
@@ -32,11 +32,16 @@ import { EvidenceGalleryPanel } from './EvidenceGalleryPanel';
 import { HostObservationsPanel } from './HostObservationsPanel';
 import { ListenerFormModal, type ListenerPreset } from './ListenerFormModal';
 
+type ViewMode = 'hosts' | 'runs';
 type DetailTab = 'observations' | 'evidence' | 'payloads' | 'raw';
 type ListenerStatusFilter = 'all' | 'running' | 'stopped';
 
 const VALID_ACTIVITY: ReadonlySet<string> = new Set(['active', 'offline', 'history']);
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
+
+function parseViewMode(raw: string | null): ViewMode {
+  return raw === 'runs' ? 'runs' : 'hosts';
+}
 
 function parseActivity(raw: string | null): HostActivity | '' {
   return raw && VALID_ACTIVITY.has(raw) ? (raw as HostActivity) : '';
@@ -68,6 +73,7 @@ export function BeaconPage() {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const [viewMode, setViewMode] = useState<ViewMode>(() => parseViewMode(searchParams.get('view')));
   const [q, setQ] = useState(() => searchParams.get('q') ?? '');
   const debouncedQ = useDebouncedValue(q, 250);
   const [activity, setActivity] = useState<HostActivity | ''>(() => parseActivity(searchParams.get('activity')));
@@ -78,6 +84,7 @@ export function BeaconPage() {
   const [page, setPage] = useState(() => parsePageParam(searchParams.get('page')));
   const [pageSize, setPageSize] = useState(20);
   const [selectedHostId, setSelectedHostId] = useState(() => searchParams.get('host') ?? '');
+  const [selectedRunId, setSelectedRunId] = useState(() => searchParams.get('run') ?? '');
   const [detailTab, setDetailTab] = useState<DetailTab>('observations');
 
   const [editingListener, setEditingListener] = useState<BeaconListener | null>(null);
@@ -93,21 +100,28 @@ export function BeaconPage() {
   const errText = (e: unknown): string => (e instanceof Error ? e.message : t('beacon.listenerOpFailed'));
 
   useEffect(() => {
+    const paramView = parseViewMode(searchParams.get('view'));
     const paramQ = searchParams.get('q') ?? '';
     const paramAct = parseActivity(searchParams.get('activity'));
     const paramListener = searchParams.get('listener') ?? '';
     const paramHost = searchParams.get('host') ?? '';
+    const paramRun = searchParams.get('run') ?? '';
     const paramPage = parsePageParam(searchParams.get('page'));
+    setViewMode(prev => (prev === paramView ? prev : paramView));
     setQ(prev => (prev === paramQ ? prev : paramQ));
     setActivity(prev => (prev === paramAct ? prev : paramAct));
     setListenerFilter(prev => (prev === paramListener ? prev : paramListener));
     setSelectedHostId(prev => (prev === paramHost ? prev : paramHost));
+    setSelectedRunId(prev => (prev === paramRun ? prev : paramRun));
     setPage(prev => (prev === paramPage ? prev : paramPage));
   }, [searchParams]);
 
-  const syncUrl = useCallback((next: { q?: string; activity?: HostActivity | ''; listener?: string; host?: string; page?: number }) => {
+  const syncUrl = useCallback((next: { view?: ViewMode; q?: string; activity?: HostActivity | ''; listener?: string; host?: string; run?: string; page?: number }) => {
     setSearchParams(prev => {
       const sp = new URLSearchParams(prev);
+      if (next.view !== undefined) {
+        if (next.view !== 'hosts') sp.set('view', next.view); else sp.delete('view');
+      }
       if (next.q !== undefined) {
         if (next.q) sp.set('q', next.q); else sp.delete('q');
       }
@@ -119,6 +133,9 @@ export function BeaconPage() {
       }
       if (next.host !== undefined) {
         if (next.host) sp.set('host', next.host); else sp.delete('host');
+      }
+      if (next.run !== undefined) {
+        if (next.run) sp.set('run', next.run); else sp.delete('run');
       }
       if (next.page !== undefined) {
         if (next.page > 1) sp.set('page', String(next.page)); else sp.delete('page');
@@ -137,6 +154,13 @@ export function BeaconPage() {
   const hostsQuery = useQuery({
     queryKey: queryKeys.beacon.hosts(page, pageSize, listenerFilter, debouncedQ, activity),
     queryFn: () => listHosts(page, pageSize, listenerFilter, debouncedQ, activity),
+    enabled: viewMode === 'hosts',
+    placeholderData: prev => prev,
+  });
+  const runsQuery = useQuery({
+    queryKey: queryKeys.beacon.runs(page, pageSize, listenerFilter, debouncedQ),
+    queryFn: () => listRuns(page, pageSize, listenerFilter, debouncedQ),
+    enabled: viewMode === 'runs',
     placeholderData: prev => prev,
   });
   const totalCountQuery = useQuery({
@@ -149,10 +173,16 @@ export function BeaconPage() {
     queryFn: () => listHosts(1, 1, '', '', 'active'),
     staleTime: 15_000,
   });
+  const runDetailQuery = useQuery({
+    queryKey: queryKeys.beacon.runDetail(selectedRunId),
+    queryFn: () => getRun(selectedRunId),
+    enabled: Boolean(selectedRunId),
+  });
+  const effectiveHostId = selectedHostId || runDetailQuery.data?.run.host_id || '';
   const detailQuery = useQuery({
-    queryKey: queryKeys.beacon.hostDetail(selectedHostId),
-    queryFn: () => getHost(selectedHostId),
-    enabled: Boolean(selectedHostId),
+    queryKey: queryKeys.beacon.hostDetail(effectiveHostId),
+    queryFn: () => getHost(effectiveHostId),
+    enabled: Boolean(effectiveHostId),
   });
   const quotaQuery = useQuery({
     queryKey: queryKeys.beacon.evidenceQuota,
@@ -170,13 +200,45 @@ export function BeaconPage() {
   const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
   const hosts = useMemo(() => hostsQuery.data?.data ?? [], [hostsQuery.data]);
   const totalHosts = hostsQuery.data?.total ?? 0;
+  const runs = useMemo(() => runsQuery.data?.data ?? [], [runsQuery.data]);
+  const totalRuns = runsQuery.data?.total ?? 0;
   const globalTotalHosts = totalCountQuery.data?.total ?? totalHosts;
   const activeHostsTotal = activeCountQuery.data?.total ?? 0;
-  const selectedHost = detailQuery.data?.host ?? hosts.find(h => h.id === selectedHostId) ?? null;
+  const selectedHost = detailQuery.data?.host ?? runDetailQuery.data?.host ?? hosts.find(h => h.id === effectiveHostId) ?? null;
+  const activeRun = runDetailQuery.data?.run ?? detailQuery.data?.runs?.find(r => r.id === selectedRunId) ?? null;
+  const hostRuns = useMemo(() => detailQuery.data?.runs ?? [], [detailQuery.data]);
+  const scopedObservations = useMemo(
+    () => (selectedRunId ? (runDetailQuery.data?.observations ?? []) : (detailQuery.data?.observations ?? [])),
+    [selectedRunId, runDetailQuery.data, detailQuery.data],
+  );
+  const scopedEvidence = useMemo(
+    () => (selectedRunId ? (runDetailQuery.data?.evidence ?? []) : (detailQuery.data?.evidence ?? [])),
+    [selectedRunId, runDetailQuery.data, detailQuery.data],
+  );
+  const displayHost = useMemo<BeaconHost | null>(() => {
+    if (selectedHost) return selectedHost;
+    if (!activeRun) return null;
+    return {
+      id: activeRun.host_id || activeRun.id,
+      fingerprint: '',
+      hostname: activeRun.hostname || 'Unknown',
+      username: activeRun.username || '',
+      domain: activeRun.domain || '',
+      os_version: activeRun.os_version || '',
+      mac_addresses: '',
+      internal_ips: '',
+      public_ip: activeRun.source_ip || '',
+      first_seen_at: activeRun.started_at,
+      last_seen_at: activeRun.received_at,
+      checkin_count: 1,
+      created_at: activeRun.created_at,
+      updated_at: activeRun.received_at,
+    };
+  }, [selectedHost, activeRun]);
 
   const runningCount = useMemo(() => listeners.filter(l => l.status === 'running').length, [listeners]);
   const stoppedCount = listeners.length - runningCount;
-  const latestSeen = useMemo(() => hosts[0]?.last_seen_at ?? null, [hosts]);
+  const latestSeen = useMemo(() => hosts[0]?.last_seen_at ?? runs[0]?.received_at ?? null, [hosts, runs]);
   const activeListenerObj = useMemo(() => listeners.find(l => l.id === listenerFilter) ?? null, [listeners, listenerFilter]);
   const listenerNameById = useMemo(() => new Map(listeners.map(l => [l.id, l.name])), [listeners]);
 
@@ -308,11 +370,11 @@ export function BeaconPage() {
         `beacon-hosts-${new Date().toISOString().slice(0, 10)}.csv`,
         [
           t('beacon.hostsHostname'), t('beacon.hostsUsername'), t('beacon.obs.domain'),
-          t('beacon.hostsOsVersion'), t('beacon.hostsPublicIp'), t('beacon.drawer.netInternal'),
+          t('beacon.colTargets'), t('beacon.hostsOsVersion'), t('beacon.hostsPublicIp'), t('beacon.drawer.netInternal'),
           t('beacon.hostsMac'), t('beacon.fingerprint'), t('beacon.hostsFirstSeen'), t('beacon.hostsLastSeen'),
         ],
         all.map(h => [
-          h.hostname, h.username, h.domain, h.os_version, h.public_ip, h.internal_ips,
+          h.hostname, h.username, h.domain, (h.target_labels ?? []).join('; '), h.os_version, h.public_ip, h.internal_ips,
           h.mac_addresses, h.fingerprint, formatDateTime(h.first_seen_at, true), formatDateTime(h.last_seen_at, true),
         ]),
       );
@@ -324,18 +386,23 @@ export function BeaconPage() {
     }
   };
 
-  const exportHostDetailJson = () => {
+  const exportDetailJson = () => {
+    if (selectedRunId && runDetailQuery.data) {
+      const blob = new Blob([JSON.stringify(runDetailQuery.data, null, 2)], { type: 'application/json;charset=utf-8' });
+      triggerBlobDownload(blob, `run-${runDetailQuery.data.run.session_id || runDetailQuery.data.run.id}.json`);
+      return;
+    }
     if (!detailQuery.data) return;
     const blob = new Blob([JSON.stringify(detailQuery.data, null, 2)], { type: 'application/json;charset=utf-8' });
     triggerBlobDownload(blob, `host-${detailQuery.data.host.hostname || detailQuery.data.host.id}.json`);
   };
 
   const openMerge = async () => {
-    if (!selectedHostId) return;
+    if (!effectiveHostId) return;
     setMergeSourceId('');
     try {
       const all = await fetchAllPages((p, ps) => listHosts(p, ps, '', '', ''), { pageSize: 100 });
-      setMergeCandidates(all.filter(h => h.id !== selectedHostId));
+      setMergeCandidates(all.filter(h => h.id !== effectiveHostId));
       setMergeOpen(true);
     } catch (e) {
       const msg = errText(e);
@@ -345,11 +412,11 @@ export function BeaconPage() {
   };
 
   const submitMerge = async () => {
-    if (!selectedHostId || !mergeSourceId) return;
+    if (!effectiveHostId || !mergeSourceId) return;
     setBusy('merge-host');
     setError('');
     try {
-      await mergeHost(selectedHostId, mergeSourceId);
+      await mergeHost(effectiveHostId, mergeSourceId);
       toast.success(t('beacon.mergeHostDone'));
       setMergeOpen(false);
       setMergeSourceId('');
@@ -366,7 +433,8 @@ export function BeaconPage() {
   const toggleEvidencePin = async (ev: Evidence) => {
     try {
       await pinEvidence(ev.id, !ev.pinned);
-      void detailQuery.refetch();
+      if (effectiveHostId) void detailQuery.refetch();
+      if (selectedRunId) void runDetailQuery.refetch();
       void quotaQuery.refetch();
     } catch (e) {
       const msg = errText(e);
@@ -377,13 +445,31 @@ export function BeaconPage() {
 
   const selectHost = (id: string) => {
     setSelectedHostId(id);
+    setSelectedRunId('');
     setDetailTab('observations');
-    syncUrl({ host: id });
+    syncUrl({ host: id, run: '' });
+  };
+  const selectRun = (r: PayloadRun) => {
+    setSelectedRunId(r.id);
+    setSelectedHostId(r.host_id || '');
+    setDetailTab('observations');
+    syncUrl({ host: r.host_id || '', run: r.id });
+  };
+  const switchRunScope = (runId: string) => {
+    setSelectedRunId(runId);
+    syncUrl({ run: runId });
+  };
+  const switchViewMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    setPage(1);
+    syncUrl({ view: mode, page: 1 });
   };
   const selectHostRef = useRef(selectHost);
+  const selectRunRef = useRef(selectRun);
   const removeHostRef = useRef(removeHost);
   useEffect(() => {
     selectHostRef.current = selectHost;
+    selectRunRef.current = selectRun;
     removeHostRef.current = removeHost;
   });
 
@@ -393,7 +479,7 @@ export function BeaconPage() {
     syncUrl({ listener: id, page: 1 });
   };
 
-  const hasFilter = Boolean(q.trim() || activity || listenerFilter);
+  const hasFilter = Boolean(q.trim() || (viewMode === 'hosts' && activity) || listenerFilter);
   const resetFilters = () => {
     setQ('');
     setActivity('');
@@ -436,6 +522,33 @@ export function BeaconPage() {
                 <span className="truncate">{identityText || '—'}</span>
               </div>
             </div>
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: 'target_labels',
+      header: t('beacon.colTargets'),
+      enableSorting: false,
+      cell: ({ row: { original: h } }) => {
+        const labels = h.target_labels ?? [];
+        if (labels.length === 0) return <span className="text-xs text-ink-muted">—</span>;
+        const primary = labels[0]!;
+        const rest = labels.length - 1;
+        return (
+          <div className="group/tgt flex max-w-[220px] min-w-0 items-center gap-1.5" title={labels.join('\n')}>
+            <Mail className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
+            <span className="truncate text-xs text-ink">{primary}</span>
+            <CopyButton
+              text={primary}
+              stopPropagation
+              className="h-4 w-4 shrink-0 opacity-0 transition-opacity group-hover/tgt:opacity-100 focus-visible:opacity-100"
+            />
+            {rest > 0 && (
+              <Badge size="sm" tone="neutral" className="shrink-0 font-mono text-[10px]">
+                +{rest}
+              </Badge>
+            )}
           </div>
         );
       },
@@ -522,6 +635,125 @@ export function BeaconPage() {
     },
   ], [locale, renderNow, t]);
 
+  const runColumns = useMemo<ColumnDef<PayloadRun, unknown>[]>(() => [
+    {
+      accessorKey: 'received_at',
+      header: t('beacon.runs.colTime'),
+      cell: ({ row: { original: r } }) => (
+        <div className="whitespace-nowrap">
+          <div className="text-xs font-medium text-ink">{formatRelativeTime(r.received_at, locale)}</div>
+          <div className="font-mono text-[11px] text-ink-muted tnum">{formatDateTime(r.received_at, true)}</div>
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'hostname',
+      header: t('beacon.runs.colHost'),
+      cell: ({ row: { original: r } }) => {
+        const identityText = [r.domain, r.username].filter(Boolean).join('\\');
+        return (
+          <div className="min-w-0 max-w-[220px]">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-xs font-medium text-ink">{r.hostname || t('beacon.runs.hostUnbound')}</span>
+              {!r.host_id && <Badge size="sm" tone="neutral">{t('beacon.runs.hostUnbound')}</Badge>}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-muted">
+              {identityText && <span className="truncate">{identityText}</span>}
+              {r.source_ip && <span className="font-mono">{r.source_ip}</span>}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: 'target_label',
+      header: t('beacon.runs.colTarget'),
+      cell: ({ row: { original: r } }) => (
+        <div className="min-w-0 max-w-[230px]">
+          <div className="truncate text-xs font-medium text-ink" title={r.target_label || r.artifact_filename || undefined}>
+            {r.target_label || r.artifact_filename || t('beacon.payloads.manual')}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-ink-muted">
+            <span className="truncate" title={r.payload_id}>{r.payload_id.slice(0, 12)}…</span>
+            <CopyButton text={r.payload_id} stopPropagation className="h-4 w-4 shrink-0" />
+            <span className="text-border-strong">·</span>
+            <span className="truncate" title={r.session_id}>{r.session_id.slice(0, 8)}</span>
+          </div>
+        </div>
+      ),
+    },
+    {
+      accessorKey: 'listener_id',
+      header: t('beacon.runs.colListener'),
+      cell: ({ row: { original: r } }) => {
+        const listenerLabel = r.listener_id ? (listenerNameById.get(r.listener_id) ?? r.listener_id) : '—';
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <Badge size="sm" tone="info">{listenerLabel}</Badge>
+            {r.client_version && <Badge size="sm" tone="neutral">{r.client_version}</Badge>}
+          </div>
+        );
+      },
+    },
+    {
+      id: 'summary',
+      header: t('beacon.runs.colSummary'),
+      enableSorting: false,
+      cell: ({ row: { original: r } }) => (
+        <div className="flex flex-wrap items-center gap-1">
+          <Badge size="sm" tone="neutral">{t('beacon.runs.obsCount', { count: r.observation_count ?? 0 })}</Badge>
+          {(r.evidence_count ?? 0) > 0 && (
+            <Badge size="sm" tone="brand">{t('beacon.runs.evCount', { count: r.evidence_count ?? 0 })}</Badge>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'actions',
+      header: t('common.actions'),
+      enableSorting: false,
+      cell: ({ row: { original: r } }) => (
+        <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+          <Button size="xs" variant="secondary" onClick={() => selectRunRef.current(r)}>
+            <Eye className="h-3.5 w-3.5" />
+            {t('beacon.runs.inspect')}
+          </Button>
+          <ActionMenu
+            items={[
+              ...(r.host_id ? [{
+                label: t('beacon.runs.openHost'),
+                icon: <Monitor className="h-3.5 w-3.5" />,
+                onSelect: () => selectHostRef.current(r.host_id),
+              }] : []),
+              {
+                label: t('beacon.runs.copyPayload'),
+                icon: <Copy className="h-3.5 w-3.5" />,
+                onSelect: () => void copyWithToast(r.payload_id, t('common.copied'), t('common.copyFailed')),
+              },
+              {
+                label: t('beacon.runs.copySession'),
+                icon: <Copy className="h-3.5 w-3.5" />,
+                onSelect: () => void copyWithToast(r.session_id, t('common.copied'), t('common.copyFailed')),
+              },
+            ]}
+          />
+        </div>
+      ),
+    },
+  ], [listenerNameById, locale, t]);
+
+  const runScopeOptions = useMemo(() => [
+    { value: '', label: t('beacon.runs.scopeAll', { count: hostRuns.length }) },
+    ...hostRuns.map((r, idx) => {
+      const labelTarget = r.target_label || r.artifact_filename || r.session_id.slice(0, 8);
+      const counts = `${t('beacon.runs.obsCount', { count: r.observation_count ?? 0 })} / ${t('beacon.runs.evCount', { count: r.evidence_count ?? 0 })}`;
+      return {
+        value: r.id,
+        label: `#${hostRuns.length - idx} · ${formatDateTime(r.received_at, true)} · ${labelTarget} (${counts})`,
+      };
+    }),
+  ], [hostRuns, t]);
+
   return (
     <PageContainer>
       <PageHeader
@@ -538,8 +770,8 @@ export function BeaconPage() {
             <Button variant="secondary" size="sm" loading={busy === 'export-csv'} disabled={totalHosts === 0} onClick={() => void exportHostsCsv()}>
               <Download className="h-3.5 w-3.5" />{t('beacon.exportCsv')}
             </Button>
-            <Button variant="secondary" size="sm" loading={hostsQuery.isFetching || listenersQuery.isFetching} onClick={refresh}>
-              {!(hostsQuery.isFetching || listenersQuery.isFetching) && <RefreshCw className="h-3.5 w-3.5" />}
+            <Button variant="secondary" size="sm" loading={hostsQuery.isFetching || runsQuery.isFetching || listenersQuery.isFetching} onClick={refresh}>
+              {!(hostsQuery.isFetching || runsQuery.isFetching || listenersQuery.isFetching) && <RefreshCw className="h-3.5 w-3.5" />}
               {t('beacon.live.refresh')}
             </Button>
             <Button variant="primary" size="sm" onClick={() => openCreate()}>
@@ -607,6 +839,7 @@ export function BeaconPage() {
 
       {/* Onboarding / Workspace */}
       {(() => {
+        const activeTotal = viewMode === 'runs' ? totalRuns : totalHosts;
         const hostsWorkspace = (
           <DataSurface
             toolbar={(
@@ -618,23 +851,34 @@ export function BeaconPage() {
                       {t('beacon.sidebar.expand')} ({listeners.length})
                     </Button>
                   )}
+                  <Segmented<ViewMode>
+                    size="sm"
+                    value={viewMode}
+                    onChange={switchViewMode}
+                    options={[
+                      { value: 'hosts', label: t('beacon.view.hosts') },
+                      { value: 'runs', label: t('beacon.view.runs') },
+                    ]}
+                  />
                   <SearchInput
                     className="w-full sm:w-56"
-                    placeholder={t('beacon.hostsSearch')}
+                    placeholder={viewMode === 'runs' ? t('beacon.runs.searchPh') : t('beacon.hostsSearch')}
                     value={q}
                     onChange={val => { setQ(val); setPage(1); syncUrl({ q: val, page: 1 }); }}
                   />
-                  <Segmented<HostActivity | ''>
-                    size="sm"
-                    value={activity}
-                    onChange={v => { setActivity(v); setPage(1); syncUrl({ activity: v, page: 1 }); }}
-                    options={[
-                      { value: '', label: t('beacon.activity.all') },
-                      { value: 'active', label: t('beacon.activity.active') },
-                      { value: 'offline', label: t('beacon.activity.offline') },
-                      { value: 'history', label: t('beacon.activity.history') },
-                    ]}
-                  />
+                  {viewMode === 'hosts' && (
+                    <Segmented<HostActivity | ''>
+                      size="sm"
+                      value={activity}
+                      onChange={v => { setActivity(v); setPage(1); syncUrl({ activity: v, page: 1 }); }}
+                      options={[
+                        { value: '', label: t('beacon.activity.all') },
+                        { value: 'active', label: t('beacon.activity.active') },
+                        { value: 'offline', label: t('beacon.activity.offline') },
+                        { value: 'history', label: t('beacon.activity.history') },
+                      ]}
+                    />
+                  )}
                   {activeListenerObj && (
                     <Badge size="sm" tone="brand">
                       <Filter className="h-3 w-3" />
@@ -655,50 +899,81 @@ export function BeaconPage() {
                     </Button>
                   )}
                 </div>
-                <Badge size="sm" tone="neutral">{t('beacon.hostsSection')} · {totalHosts}</Badge>
+                <Badge size="sm" tone="neutral">
+                  {viewMode === 'runs' ? t('beacon.runs.section') : t('beacon.hostsSection')} · {activeTotal}
+                </Badge>
               </div>
             )}
             footer={(
               <Pagination
                 page={page}
                 pageSize={pageSize}
-                total={totalHosts}
+                total={activeTotal}
                 onPageChange={p => { setPage(p); syncUrl({ page: p }); }}
                 onPageSizeChange={ps => { setPageSize(ps); setPage(1); syncUrl({ page: 1 }); }}
               />
             )}
           >
-            <DataTable
-              data={hosts}
-              columns={hostColumns}
-              rowKey={h => h.id}
-              loading={hostsQuery.isLoading}
-              fetching={hostsQuery.isFetching}
-              error={hostsQuery.error}
-              onRetry={() => void hostsQuery.refetch()}
-              onRowClick={h => selectHost(h.id)}
-              emptyState={(
-                <EmptyState
-                  icon={<Monitor className="h-5 w-5" />}
-                  title={hasFilter ? t('beacon.hostsNoMatch') : t('beacon.hostsNone')}
-                  description={hasFilter ? t('beacon.hostsNoMatchDesc') : t('beacon.hostsNoneDesc')}
-                  action={hasFilter ? (
-                    <Button size="sm" variant="secondary" onClick={resetFilters}>
-                      {t('beacon.clearFilters')}
-                    </Button>
-                  ) : (
-                    <Button size="sm" variant="secondary" onClick={() => void navigate('/builder')}>
-                      <Hammer className="h-3.5 w-3.5" />{t('beacon.goBuilder')}
-                    </Button>
-                  )}
-                />
-              )}
-            />
+            {viewMode === 'runs' ? (
+              <DataTable
+                data={runs}
+                columns={runColumns}
+                rowKey={r => r.id}
+                loading={runsQuery.isLoading}
+                fetching={runsQuery.isFetching}
+                error={runsQuery.error}
+                onRetry={() => void runsQuery.refetch()}
+                onRowClick={r => selectRun(r)}
+                emptyState={(
+                  <EmptyState
+                    icon={<Activity className="h-5 w-5" />}
+                    title={hasFilter ? t('beacon.runs.noMatch') : t('beacon.runs.none')}
+                    description={hasFilter ? t('beacon.hostsNoMatchDesc') : t('beacon.runs.noneDesc')}
+                    action={hasFilter ? (
+                      <Button size="sm" variant="secondary" onClick={resetFilters}>
+                        {t('beacon.clearFilters')}
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="secondary" onClick={() => void navigate('/builder')}>
+                        <Hammer className="h-3.5 w-3.5" />{t('beacon.goBuilder')}
+                      </Button>
+                    )}
+                  />
+                )}
+              />
+            ) : (
+              <DataTable
+                data={hosts}
+                columns={hostColumns}
+                rowKey={h => h.id}
+                loading={hostsQuery.isLoading}
+                fetching={hostsQuery.isFetching}
+                error={hostsQuery.error}
+                onRetry={() => void hostsQuery.refetch()}
+                onRowClick={h => selectHost(h.id)}
+                emptyState={(
+                  <EmptyState
+                    icon={<Monitor className="h-5 w-5" />}
+                    title={hasFilter ? t('beacon.hostsNoMatch') : t('beacon.hostsNone')}
+                    description={hasFilter ? t('beacon.hostsNoMatchDesc') : t('beacon.hostsNoneDesc')}
+                    action={hasFilter ? (
+                      <Button size="sm" variant="secondary" onClick={resetFilters}>
+                        {t('beacon.clearFilters')}
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="secondary" onClick={() => void navigate('/builder')}>
+                        <Hammer className="h-3.5 w-3.5" />{t('beacon.goBuilder')}
+                      </Button>
+                    )}
+                  />
+                )}
+              />
+            )}
           </DataSurface>
         );
 
         if (!listenersQuery.isLoading && listeners.length === 0) {
-          const noHostsAtAll = globalTotalHosts === 0 && hosts.length === 0;
+          const noHostsAtAll = viewMode === 'hosts' && globalTotalHosts === 0 && hosts.length === 0;
           if (noHostsAtAll) {
             return (
               <div className="space-y-5">
@@ -961,10 +1236,10 @@ export function BeaconPage() {
         onSaved={refresh}
       />
 
-      {/* Host Detail Sheet */}
+      {/* Host / Run Detail Sheet */}
       <Sheet
-        open={Boolean(selectedHostId)}
-        onOpenChange={open => { if (!open) { setSelectedHostId(''); syncUrl({ host: '' }); } }}
+        open={Boolean(selectedHostId || selectedRunId)}
+        onOpenChange={open => { if (!open) { setSelectedHostId(''); setSelectedRunId(''); syncUrl({ host: '', run: '' }); } }}
         width="xl"
         expandable
         title={selectedHost ? (
@@ -979,6 +1254,18 @@ export function BeaconPage() {
               {isHostActive(selectedHost.last_seen_at, renderNow) ? t('beacon.statusOnline') : t('beacon.statusOffline')}
             </Badge>
             <Badge size="sm" tone="neutral">{t('beacon.checkins', { count: selectedHost.checkin_count })}</Badge>
+            {activeRun && (
+              <Badge size="sm" tone="brand" className="font-mono">
+                {t('beacon.runs.session')} {activeRun.session_id.slice(0, 8)}
+              </Badge>
+            )}
+          </span>
+        ) : activeRun ? (
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>{activeRun.hostname || t('beacon.runs.detailTitle')}</span>
+            <Badge size="sm" tone="brand" className="font-mono">
+              {t('beacon.runs.session')} {activeRun.session_id}
+            </Badge>
           </span>
         ) : t('beacon.hostsDetail')}
         description={selectedHost ? (
@@ -988,54 +1275,111 @@ export function BeaconPage() {
             <span>· {t('beacon.hostsFirstSeen')}: {formatDateTime(selectedHost.first_seen_at)}</span>
             <span>· {t('beacon.hostsLastSeen')}: {formatDateTime(selectedHost.last_seen_at)}</span>
           </span>
+        ) : activeRun ? (
+          <span className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span>{t('beacon.hostsPayloadId')}: <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-ink">{activeRun.payload_id}</code></span>
+            <CopyButton text={activeRun.payload_id} className="h-4 w-4" />
+            <span>· {activeRun.source_ip || '—'}</span>
+            <span>· {formatDateTime(activeRun.received_at, true)}</span>
+          </span>
         ) : undefined}
       >
         <div className="space-y-4">
+          {(hostRuns.length > 0 || Boolean(selectedRunId)) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-muted/30 px-3 py-2 text-xs">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <span className="shrink-0 font-medium text-ink-secondary">{t('beacon.runs.scopeLabel')}</span>
+                {hostRuns.length > 0 && (
+                  <Select
+                    size="sm"
+                    ariaLabel={t('beacon.runs.scopeLabel')}
+                    className="min-w-[260px] max-w-full flex-1 sm:max-w-[440px]"
+                    value={selectedRunId}
+                    onValueChange={switchRunScope}
+                    options={runScopeOptions}
+                    allowEmpty
+                  />
+                )}
+                {selectedRunId && activeRun && (
+                  <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-brand-ink">
+                    <span>{t('beacon.runs.scopeBanner', { session: activeRun.session_id.slice(0, 12) })}</span>
+                    {activeRun.target_label && <Badge size="sm" tone="brand">{activeRun.target_label}</Badge>}
+                    {activeRun.source_ip && <span className="font-mono text-ink-muted">{activeRun.source_ip}</span>}
+                  </span>
+                )}
+              </div>
+              {selectedRunId && effectiveHostId && (
+                <Button size="xs" variant="ghost" onClick={() => switchRunScope('')}>
+                  {t('beacon.runs.scopeReset')}
+                </Button>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
             <Segmented<DetailTab>
               size="sm"
               value={detailTab}
               onChange={setDetailTab}
               options={[
-                { value: 'observations', label: t('beacon.drawer.tabObservations'), count: detailQuery.data?.observations?.length ?? 0 },
-                { value: 'evidence', label: t('beacon.drawer.tabShots'), count: detailQuery.data?.evidence?.length ?? 0 },
-                { value: 'payloads', label: t('beacon.drawer.tabPayloads'), count: detailQuery.data?.links?.length ?? 0 },
+                { value: 'observations', label: t('beacon.drawer.tabObservations'), count: scopedObservations.length },
+                { value: 'evidence', label: t('beacon.drawer.tabShots'), count: scopedEvidence.length },
+                ...(effectiveHostId ? [{ value: 'payloads' as const, label: t('beacon.drawer.tabPayloads'), count: detailQuery.data?.links?.length ?? 0 }] : []),
                 { value: 'raw', label: t('beacon.drawer.tabRaw') },
               ]}
             />
             <div className="flex items-center gap-1.5">
-              <Button size="xs" variant="secondary" onClick={() => void openMerge()}>
-                {t('beacon.mergeHost')}
+              {effectiveHostId && (
+                <Button size="xs" variant="secondary" onClick={() => void openMerge()}>
+                  {t('beacon.mergeHost')}
+                </Button>
+              )}
+              <Button size="xs" variant="secondary" disabled={selectedRunId ? !runDetailQuery.data : !detailQuery.data} onClick={exportDetailJson}>
+                <FileJson className="h-3.5 w-3.5" />{selectedRunId ? t('beacon.runs.exportJson') : t('beacon.exportJson')}
               </Button>
-              <Button size="xs" variant="secondary" disabled={!detailQuery.data} onClick={exportHostDetailJson}>
-                <FileJson className="h-3.5 w-3.5" />{t('beacon.exportJson')}
-              </Button>
-              <Button size="xs" variant="secondary" loading={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>
-                {!detailQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={detailQuery.isFetching || runDetailQuery.isFetching}
+                onClick={() => {
+                  if (effectiveHostId) void detailQuery.refetch();
+                  if (selectedRunId) void runDetailQuery.refetch();
+                }}
+              >
+                {!(detailQuery.isFetching || runDetailQuery.isFetching) && <RefreshCw className="h-3.5 w-3.5" />}
                 {t('beacon.live.refresh')}
               </Button>
             </div>
           </div>
 
-          {detailQuery.isLoading && <p className="text-xs text-ink-muted">{t('common.loading')}</p>}
-          {detailQuery.error && (
+          {((selectedRunId && runDetailQuery.isLoading) || (!selectedRunId && detailQuery.isLoading)) && (
+            <p className="text-xs text-ink-muted">{t('common.loading')}</p>
+          )}
+          {(selectedRunId ? runDetailQuery.error : detailQuery.error) && (
             <Alert
               tone="danger"
               title={t('beacon.detailLoadFailed')}
               action={(
-                <Button size="xs" variant="secondary" onClick={() => void detailQuery.refetch()}>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => {
+                    if (selectedRunId) void runDetailQuery.refetch();
+                    else void detailQuery.refetch();
+                  }}
+                >
                   {t('common.retry')}
                 </Button>
               )}
             >
-              {errText(detailQuery.error)}
+              {errText(selectedRunId ? runDetailQuery.error : detailQuery.error)}
             </Alert>
           )}
 
-          {selectedHost && detailTab === 'observations' && (
+          {displayHost && detailTab === 'observations' && (
             <HostObservationsPanel
-              host={selectedHost}
-              observations={detailQuery.data?.observations ?? []}
+              host={displayHost}
+              observations={scopedObservations}
             />
           )}
 
@@ -1080,7 +1424,7 @@ export function BeaconPage() {
                 );
               })()}
               <EvidenceGalleryPanel
-                evidence={detailQuery.data?.evidence ?? []}
+                evidence={scopedEvidence}
                 onTogglePin={ev => void toggleEvidencePin(ev)}
               />
             </div>
@@ -1137,16 +1481,30 @@ export function BeaconPage() {
                     {detailQuery.data.runs.map(r => {
                       const listenerLabel = r.listener_id ? (listenerNameById.get(r.listener_id) ?? r.listener_id) : '';
                       const showStarted = Boolean(r.started_at && r.started_at !== r.received_at);
+                      const isSelectedRun = r.id === selectedRunId;
                       return (
-                        <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-ink-secondary">
+                        <div
+                          key={r.id}
+                          className={cn(
+                            'flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-ink-secondary',
+                            isSelectedRun && 'bg-brand-soft/30',
+                          )}
+                        >
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-mono font-medium text-ink">{t('beacon.runs.session')} {r.session_id}</span>
+                              {r.target_label && <Badge size="sm" tone="brand">{r.target_label}</Badge>}
                               {r.client_version && (
                                 <Badge size="sm" tone="neutral">{t('beacon.runs.clientVersion', { version: r.client_version })}</Badge>
                               )}
                               {listenerLabel && (
                                 <Badge size="sm" tone="info">{listenerLabel}</Badge>
+                              )}
+                              {typeof r.observation_count === 'number' && (
+                                <Badge size="sm" tone="neutral">{t('beacon.runs.obsCount', { count: r.observation_count })}</Badge>
+                              )}
+                              {(r.evidence_count ?? 0) > 0 && (
+                                <Badge size="sm" tone="brand">{t('beacon.runs.evCount', { count: r.evidence_count ?? 0 })}</Badge>
                               )}
                             </div>
                             {r.payload_id && (
@@ -1156,13 +1514,27 @@ export function BeaconPage() {
                               </div>
                             )}
                           </div>
-                          <div className="text-right font-mono text-[11px] text-ink-muted tnum">
-                            <div>{r.source_ip || '—'} · {formatDateTime(r.received_at, true)}</div>
-                            {showStarted && (
-                              <div className="mt-0.5 text-[10px]">
-                                {t('beacon.runs.startedAt', { time: formatDateTime(r.started_at, true) })}
-                              </div>
-                            )}
+                          <div className="flex items-center gap-2.5">
+                            <div className="text-right font-mono text-[11px] text-ink-muted tnum">
+                              <div>{r.source_ip || '—'} · {formatDateTime(r.received_at, true)}</div>
+                              {showStarted && (
+                                <div className="mt-0.5 text-[10px]">
+                                  {t('beacon.runs.startedAt', { time: formatDateTime(r.started_at, true) })}
+                                </div>
+                              )}
+                            </div>
+                            <Button
+                              size="xs"
+                              variant={isSelectedRun ? 'primary' : 'secondary'}
+                              onClick={() => {
+                                setSelectedRunId(r.id);
+                                setDetailTab('observations');
+                                syncUrl({ run: r.id });
+                              }}
+                            >
+                              <Eye className="h-3 w-3" />
+                              {t('beacon.runs.inspect')}
+                            </Button>
                           </div>
                         </div>
                       );
@@ -1173,13 +1545,13 @@ export function BeaconPage() {
             </div>
           )}
 
-          {detailTab === 'raw' && detailQuery.data && (
+          {detailTab === 'raw' && (selectedRunId ? runDetailQuery.data : detailQuery.data) && (
             <div className="space-y-2">
               <div className="flex justify-end">
-                <CopyButton text={JSON.stringify(detailQuery.data, null, 2)} label={t('beacon.drawer.copyRaw')} />
+                <CopyButton text={JSON.stringify(selectedRunId ? runDetailQuery.data : detailQuery.data, null, 2)} label={t('beacon.drawer.copyRaw')} />
               </div>
               <pre className="max-h-[65vh] overflow-auto rounded-xl border border-border bg-surface-muted/40 p-3.5 font-mono text-[11px] text-ink-secondary">
-                {JSON.stringify(detailQuery.data, null, 2)}
+                {JSON.stringify(selectedRunId ? runDetailQuery.data : detailQuery.data, null, 2)}
               </pre>
             </div>
           )}

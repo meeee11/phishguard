@@ -377,8 +377,35 @@ inline int encoder_clsid(const WCHAR* format, CLSID* clsid) {
     return found;
 }
 
+inline void enable_dpi_awareness() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+        typedef BOOL(WINAPI* SetDpiCtxFn)(HANDLE);
+        SetDpiCtxFn setCtx = (SetDpiCtxFn)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+        // (HANDLE)(INT_PTR)-4 == DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        if (setCtx && setCtx((HANDLE)(INT_PTR)-4)) return;
+    }
+    HMODULE shcore = LoadLibraryW(L"shcore.dll");
+    if (shcore) {
+        typedef HRESULT(WINAPI* SetDpiAwareFn)(int);
+        SetDpiAwareFn setAware = (SetDpiAwareFn)GetProcAddress(shcore, "SetProcessDpiAwareness");
+        // 2 == PROCESS_PER_MONITOR_DPI_AWARE
+        if (setAware && SUCCEEDED(setAware(2))) { FreeLibrary(shcore); return; }
+        FreeLibrary(shcore);
+    }
+    if (user32) {
+        typedef BOOL(WINAPI* SetLegacyDpiFn)(void);
+        SetLegacyDpiFn setLegacy = (SetLegacyDpiFn)GetProcAddress(user32, "SetProcessDPIAware");
+        if (setLegacy) setLegacy();
+    }
+}
+
 inline std::vector<uint8_t> capture_screen_jpeg(int quality, const std::string& monitors) {
     std::vector<uint8_t> result;
+    enable_dpi_awareness();
     using namespace Gdiplus;
     GdiplusStartupInput input;
     input.GdiplusVersion = 1;
@@ -402,7 +429,7 @@ inline std::vector<uint8_t> capture_screen_jpeg(int quality, const std::string& 
     HGDIOBJ old = NULL;
     if (mem && bmp) {
         old = SelectObject(mem, bmp);
-        BitBlt(mem, 0, 0, width, height, screen, x, y, SRCCOPY);
+        BitBlt(mem, 0, 0, width, height, screen, x, y, SRCCOPY | CAPTUREBLT);
         Bitmap* image = new Bitmap(bmp, NULL);
         CLSID clsid;
         if (image && encoder_clsid(L"image/jpeg", &clsid) == 0) {

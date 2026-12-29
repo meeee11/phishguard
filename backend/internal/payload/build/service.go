@@ -189,13 +189,6 @@ func firstNonEmpty(values ...string) string {
 }
 
 func (s *Service) resolveProfileRef(ctx context.Context, kind string, ref model.ResourceRef) (model.ProfileRecord, error) {
-	if ref.Pin == "pinned" {
-		rec, err := s.store.GetProfileRevision(ctx, kind, ref.ID, ref.Revision)
-		if err != nil {
-			return rec, fmt.Errorf("load %s profile %s revision %d: %w", kind, ref.ID, ref.Revision, err)
-		}
-		return rec, nil
-	}
 	rec, err := s.store.GetProfile(ctx, kind, ref.ID)
 	if err != nil {
 		return rec, fmt.Errorf("load %s profile %s: %w", kind, ref.ID, err)
@@ -254,7 +247,7 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 
 	transportRef := recipe.Refs.Transport
 	if transportRef == nil || strings.TrimSpace(transportRef.ID) == "" {
-		transportRef = &model.ResourceRef{ID: model.BuiltinTransportDefaultID(), Revision: 1, Pin: "pinned"}
+		transportRef = &model.ResourceRef{ID: model.BuiltinTransportDefaultID(), Revision: 0, Pin: "latest"}
 	}
 	transportRec, err := s.resolveProfileRef(ctx, model.KindTransport, *transportRef)
 	if err != nil {

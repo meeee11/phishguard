@@ -137,21 +137,49 @@ func (s *Store) ListObservationsByHost(ctx context.Context, hostID string, limit
 	return queryAll(ctx, s.reader(ctx), `SELECT id, run_id, payload_id, host_id, instance, module_type, schema_version, data_json, captured_at, created_at FROM payload_observations WHERE host_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?`, []any{hostID, limit}, scanObservation)
 }
 
+func (s *Store) ListObservationsByRun(ctx context.Context, runID string) ([]model.Observation, error) {
+	return queryAll(ctx, s.reader(ctx), `SELECT id, run_id, payload_id, host_id, instance, module_type, schema_version, data_json, captured_at, created_at FROM payload_observations WHERE run_id=? ORDER BY created_at DESC, rowid DESC`, []any{runID}, scanObservation)
+}
+
 func scanRun(r rowScanner) (model.PayloadRun, error) {
 	var p model.PayloadRun
 	err := r.Scan(&p.ID, &p.PayloadID, &p.ListenerID, &p.HostID, &p.SessionID, &p.SourceIP, &p.ClientVersion, &p.StartedAt, &p.ReceivedAt, &p.CreatedAt)
 	return p, err
 }
 
+const runEnrichedSelect = `SELECT pr.id, pr.payload_id, pr.listener_id, pr.host_id, pr.session_id, pr.source_ip, pr.client_version, pr.started_at, pr.received_at, pr.created_at,
+	COALESCE(h.hostname,''), COALESCE(h.username,''), COALESCE(h.domain,''), COALESCE(h.os_version,''),
+	COALESCE(ip.target_label,''), COALESCE(ip.campaign_id,''), COALESCE(ip.artifact_filename,''),
+	(SELECT COUNT(*) FROM payload_observations po WHERE po.run_id = pr.id),
+	(SELECT COUNT(*) FROM evidence_links el WHERE el.run_id = pr.id)
+	FROM payload_runs pr
+	LEFT JOIN beacon_hosts h ON h.id = pr.host_id
+	LEFT JOIN issued_payloads ip ON ip.payload_id = pr.payload_id`
+
+func scanRunEnriched(r rowScanner) (model.PayloadRun, error) {
+	var p model.PayloadRun
+	err := r.Scan(
+		&p.ID, &p.PayloadID, &p.ListenerID, &p.HostID, &p.SessionID, &p.SourceIP, &p.ClientVersion, &p.StartedAt, &p.ReceivedAt, &p.CreatedAt,
+		&p.Hostname, &p.Username, &p.Domain, &p.OSVersion,
+		&p.TargetLabel, &p.CampaignID, &p.ArtifactFilename,
+		&p.ObservationCount, &p.EvidenceCount,
+	)
+	return p, err
+}
+
+func (s *Store) GetRun(ctx context.Context, id string) (model.PayloadRun, error) {
+	return getOne(ctx, s.reader(ctx), runEnrichedSelect+` WHERE pr.id=?`, []any{id}, scanRunEnriched)
+}
+
 func (s *Store) ListRunsByPayload(ctx context.Context, payloadID string) ([]model.PayloadRun, error) {
-	return queryAll(ctx, s.reader(ctx), `SELECT id, payload_id, listener_id, host_id, session_id, source_ip, client_version, started_at, received_at, created_at FROM payload_runs WHERE payload_id=? ORDER BY received_at DESC, rowid DESC`, []any{payloadID}, scanRun)
+	return queryAll(ctx, s.reader(ctx), runEnrichedSelect+` WHERE pr.payload_id=? ORDER BY pr.received_at DESC, pr.rowid DESC`, []any{payloadID}, scanRunEnriched)
 }
 
 func (s *Store) ListRunsByHost(ctx context.Context, hostID string, limit int) ([]model.PayloadRun, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	return queryAll(ctx, s.reader(ctx), `SELECT id, payload_id, listener_id, host_id, session_id, source_ip, client_version, started_at, received_at, created_at FROM payload_runs WHERE host_id=? ORDER BY received_at DESC, rowid DESC LIMIT ?`, []any{hostID, limit}, scanRun)
+	return queryAll(ctx, s.reader(ctx), runEnrichedSelect+` WHERE pr.host_id=? ORDER BY pr.received_at DESC, pr.rowid DESC LIMIT ?`, []any{hostID, limit}, scanRunEnriched)
 }
 
 // ---- Hosts & identities ----
@@ -584,6 +612,10 @@ func (s *Store) ListEvidenceByHost(ctx context.Context, hostID string) ([]model.
 	return queryAll(ctx, s.reader(ctx), evidenceSelect+` WHERE l.host_id=? ORDER BY l.received_at DESC, l.rowid DESC`, []any{hostID}, scanEvidence)
 }
 
+func (s *Store) ListEvidenceByRun(ctx context.Context, runID string) ([]model.Evidence, error) {
+	return queryAll(ctx, s.reader(ctx), evidenceSelect+` WHERE l.run_id=? ORDER BY l.received_at DESC, l.rowid DESC`, []any{runID}, scanEvidence)
+}
+
 const (
 	maxEvidenceGlobalBytes    = int64(2 << 30)
 	maxPinnedPerCampaignFiles = 50
@@ -868,27 +900,84 @@ func (s *Store) QueryHosts(ctx context.Context, q model.HostQuery) ([]model.Host
 	case "hostname_asc":
 		orderBy = `lower(hostname) ASC, last_seen_at DESC`
 	}
-	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM beacon_hosts`+where,
+	hosts, total, err := listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM beacon_hosts`+where,
 		`SELECT `+hostCols+` FROM beacon_hosts`+where+` ORDER BY `+orderBy, w.args, q.Page, q.PageSize, scanHost)
+	if err != nil || len(hosts) == 0 {
+		return hosts, total, err
+	}
+	if err := s.attachHostTargetLabels(ctx, hosts); err != nil {
+		return nil, 0, err
+	}
+	return hosts, total, nil
+}
+
+func (s *Store) attachHostTargetLabels(ctx context.Context, hosts []model.Host) error {
+	ids := make([]string, 0, len(hosts))
+	byID := make(map[string]int, len(hosts))
+	for i := range hosts {
+		ids = append(ids, hosts[i].ID)
+		byID[hosts[i].ID] = i
+	}
+	seen := make(map[string]map[string]bool, len(hosts))
+	return chunkStrings(ids, 400, func(chunk []string) error {
+		rows, err := s.reader(ctx).QueryContext(ctx,
+			`SELECT host_id, target_label FROM host_payload_links WHERE host_id IN (`+placeholders(len(chunk))+`) AND TRIM(target_label) <> '' ORDER BY last_seen_at DESC, rowid DESC`,
+			toAnySlice(chunk)...)
+		if err != nil {
+			return wrapErr("list host target labels", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hid, label string
+			if err := rows.Scan(&hid, &label); err != nil {
+				return wrapErr("scan host target label", err)
+			}
+			label = strings.TrimSpace(label)
+			if label == "" {
+				continue
+			}
+			idx, ok := byID[hid]
+			if !ok {
+				continue
+			}
+			key := strings.ToLower(label)
+			if seen[hid] == nil {
+				seen[hid] = map[string]bool{}
+			}
+			if seen[hid][key] {
+				continue
+			}
+			seen[hid][key] = true
+			hosts[idx].TargetLabels = append(hosts[idx].TargetLabels, label)
+		}
+		return rows.Err()
+	})
 }
 
 func (s *Store) QueryRuns(ctx context.Context, q model.RunQuery) ([]model.PayloadRun, int, error) {
 	var w whereBuilder
 	w.eq("pr.payload_id", q.PayloadID)
 	w.eq("pr.host_id", q.HostID)
+	w.eq("pr.listener_id", q.ListenerID)
 	if q.CampaignID != "" {
-		w.add(`EXISTS (SELECT 1 FROM issued_payloads ip WHERE ip.payload_id = pr.payload_id AND ip.campaign_id = ?)`, q.CampaignID)
+		w.add(`ip.campaign_id = ?`, q.CampaignID)
+	}
+	if search := strings.TrimSpace(q.Search); search != "" {
+		pat := "%" + escapeLike(search) + "%"
+		w.add(`(COALESCE(h.hostname,'') LIKE ? ESCAPE '\' OR COALESCE(h.username,'') LIKE ? ESCAPE '\' OR COALESCE(h.domain,'') LIKE ? ESCAPE '\' OR pr.source_ip LIKE ? ESCAPE '\' OR pr.payload_id LIKE ? ESCAPE '\' OR pr.session_id LIKE ? ESCAPE '\' OR COALESCE(ip.target_label,'') LIKE ? ESCAPE '\' OR COALESCE(ip.artifact_filename,'') LIKE ? ESCAPE '\')`,
+			pat, pat, pat, pat, pat, pat, pat, pat)
 	}
 	where := w.sql()
-	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM payload_runs pr`+where,
-		`SELECT pr.id, pr.payload_id, pr.listener_id, pr.host_id, pr.session_id, pr.source_ip, pr.client_version, pr.started_at, pr.received_at, pr.created_at FROM payload_runs pr`+where+` ORDER BY pr.received_at DESC, pr.rowid DESC`,
-		w.args, q.Page, q.PageSize, scanRun)
+	countSQL := `SELECT COUNT(*) FROM payload_runs pr LEFT JOIN beacon_hosts h ON h.id = pr.host_id LEFT JOIN issued_payloads ip ON ip.payload_id = pr.payload_id` + where
+	dataSQL := runEnrichedSelect + where + ` ORDER BY pr.received_at DESC, pr.rowid DESC`
+	return listPage(ctx, s.reader(ctx), countSQL, dataSQL, w.args, q.Page, q.PageSize, scanRunEnriched)
 }
 
 func (s *Store) QueryObservations(ctx context.Context, q model.ObservationQuery) ([]model.Observation, int, error) {
 	var w whereBuilder
 	w.eq("po.payload_id", q.PayloadID)
 	w.eq("po.host_id", q.HostID)
+	w.eq("po.run_id", q.RunID)
 	w.eq("po.module_type", q.ModuleType)
 	if q.CampaignID != "" {
 		w.add(`EXISTS (SELECT 1 FROM issued_payloads ip WHERE ip.payload_id = po.payload_id AND ip.campaign_id = ?)`, q.CampaignID)
@@ -904,6 +993,7 @@ func (s *Store) QueryEvidence(ctx context.Context, q model.EvidenceQuery) ([]mod
 	w.eq("l.campaign_id", q.CampaignID)
 	w.eq("l.payload_id", q.PayloadID)
 	w.eq("l.host_id", q.HostID)
+	w.eq("l.run_id", q.RunID)
 	w.eq("l.category", q.Category)
 	if q.Pinned != nil {
 		if *q.Pinned {
