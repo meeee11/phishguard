@@ -13,9 +13,9 @@
 - `port`：监听端口（`port` 模式必填，`1..65535`；避开控制台 `8080`，常用 `18080~18099` 或 `80/443`；建站前可用 `check_port` 探测本机端口是否空闲，但**不代表安全组放行**；启动后建议调 `sites_simulate` 验证策略/路由、调 `sites_probe_url` 自探活，并从外部视角验证 `sites_preview_link`）
 - `hostnames`：字符串数组（`domain` 模式必填，至少 1 个小写合法 FQDN，如 `["sso-check.example.com"]`）
 - `public_url`：写入追踪链接 `{{.TrackingBaseURL}}` 的**对外访问基址**（不含末尾 `/` 和 `/r/...` 路径，例如 `http://10.0.1.10:18088` 或 `https://sso-check.example.com`）
-- `track_behaviors`：历史遗留站点级默认行为开关（优先在场景各页面的 `track_behaviors` 中配置；留空沿用系统默认全部 8 项：`focus`、`blur`、`input`、`heartbeat`、`page_leave`、`link_click`、`download`、`button_click`）
 - `cf_tunnel_token` / `clear_cf_tunnel_token`（可选）：Cloudflare Named Tunnel Connector Token（AES-256-GCM 加密持久化存储，永不明文回显，运行时通过 `TUNNEL_TOKEN` 环境变量注入 `cloudflared`；更新站点时省略或留空保持原 Token 不变，传 `clear_cf_tunnel_token: true` 清除）
 - `config`（可选高级配置对象，非敏感字段，支持运行中零停机热更新）：
+  - `entry_link`：自定义入口链接格式模板与严格隔离的站内会话传输模式（`session_mode`: `"cookie"` 仅认 `HttpOnly sid` Cookie + 同源 CSRF 防护 | `"url"` 仅认 URL/路径令牌；`formats` 可定义 `default` 及命名格式供 `{{.ClickURL}}` / `{{.ClickURL:<格式名>}}` 渲染）
   - `route_prefixes`：自定义 `open` / `click` / `qr` / `flow` / `event` / `assets` 路径前缀与 `hide_healthz` 开关
   - `response_headers`：自定义 HTTP 响应头数组 `[{"name","value"}]`（拒绝跳段/Cookie/Location 等危险头）
   - `fallback`：未命中/无令牌/演练结束后的兜底响应（`not_found` | `redirect` | `html` + `after_campaign_end`）
@@ -50,7 +50,7 @@
 
 ### 站点启停与热更新约束
 - 刚创建的站点处于 `stopped` 状态，必须调用 `sites_start` 启动后，演练发前检查 `site_service` 才能通过。
-- **零停机热更新**：站点运行期间，修改 `config`（路由前缀/响应头/兜底/访问策略/子路径挂载）、`track_behaviors`、`public_url`、`name`、`scenario_id`，以及通过 `sites_certificate_set` / `sites_certificate_delete` 替换域名或端口 HTTPS 证书均**即时生效无需停站**。
+- **零停机热更新**：站点运行期间，修改 `config`（入口链接与会话模式/路由前缀/响应头/兜底/访问策略/子路径挂载/回调捕获）、`public_url`、`name`、`scenario_id`，以及通过 `sites_certificate_set` / `sites_certificate_delete` 替换域名或端口 HTTPS 证书均**即时生效无需停站**。
 - **需停站的操作**：仅修改监听绑定字段（`serving_mode` / `bind_addr` / `port` / `scheme` / `hostnames`）或编辑已绑定场景内部的页面与流转前，需先 `sites_stop`，改完后再 `sites_start`。
 
 ---

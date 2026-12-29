@@ -8,7 +8,9 @@ phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`�
 |---|---|---|
 | `phishguard.db`（+ `-wal` / `-shm`） | SQLite 主库：活动、目标、模板、场景、人员库、审计日志、会话 | **全部业务数据丢失** |
 | `master.key` | 敏感字段加密主密钥（SMTP 密码、DKIM 私钥、LLM API Key、Webhook 密钥、Cloudflare 固定隧道 Token） | 已存的上述加密凭据**无法解密**，需重新录入 |
-| `beacon_rsa.pem` | 信标回连加密的服务端 RSA 私钥 | 已分发载荷的加密回连失效（新构建不受影响） |
+| `beacon_keys/` | 信标 v4 加密回连的 ECDH P-256 密钥环目录（含活跃密钥指针 `active` 与私钥 PEM） | 已分发 v4 载荷的加密回连无法解密（新构建不受影响） |
+| `builder_cache/` | 载荷构建 L0/L1 内容寻址磁盘缓存（可再生） | 仅首次重编需重跑 MinGW，无业务数据损失 |
+| `payload_artifacts/` | 手动构建（`source=manual`）留存的可下载载荷产物 | 历史手动构建包无法再次下载（构建记录与配置仍在） |
 | `config.toml` | 管理路径、时区配置（默认 `Asia/Shanghai` / UTC+8） | 管理路径变化（管理端 URL 改变） |
 | `attachments/` | 附件与 EXE 构建引用的原料文件 | 附件无法下载、部分构建步骤失败 |
 | `evidence/` | 信标回传的证据文件（截图等） | 历史截图丢失（DB 记录仍在） |
@@ -38,12 +40,12 @@ phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`�
    sqlite3 data/phishguard.db ".backup 'phishguard.db.backup'"
    ```
    控制台运维面板同时支持配置审计日志/访问日志/事件归档/通知的数据留存天数（`auto_cleanup` **默认关闭**，绝不静默删除业务数据，后台默认仅执行无损 `PRAGMA optimize` / `incremental_vacuum` 与过期登录会话清理），并可按需手动执行留存清理与 `VACUUM` 压缩。
-   再连同 `master.key`、`beacon_rsa.pem`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一起打包（这些均为静态文件，可直接在线拷贝）。
+   再连同 `master.key`、`beacon_keys/`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一起打包（这些均为静态文件，可直接在线拷贝）。
 
 ## 恢复步骤
 
 1. 在目标机器准备空的 `data/` 目录（或全新部署后停机）；
-2. 把备份解压 / 拷贝回 `data/`——**必须完整包含 `phishguard.db` + `master.key`**（建议连 `beacon_rsa.pem`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一并恢复）；
+2. 把备份解压 / 拷贝回 `data/`——**必须完整包含 `phishguard.db` + `master.key`**（建议连 `beacon_keys/`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一并恢复）；
 3. 启动服务：
    ```bash
    ./phishguard -data-dir data
@@ -52,7 +54,7 @@ phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`�
 
 ## 迁移到新机器与版本升级
 
-等价于“恢复”：整目录拷贝 + 启动二进制。**数据库结构模型（统一基线 + 印章校验）**：自 `v2.17.0` 起，数据库由单一 `schema.sql` 一次性初始化并写入 `schema_stamp` 完整性印章，不再携带历史增量迁移兼容层。启动时会自动核对 `schema_stamp`，若检测到未知、过旧或损坏的库结构会拒绝启动以防数据错乱；跨大版本迁移请先通过导出的模板、场景、`.pgbundle` 素材包或演练归档快照完成数据迁移，并务必在升级前整目录备份。
+等价于“恢复”：整目录拷贝 + 启动二进制。**数据库结构模型（统一基线 + 版本化增量迁移）**：数据库以 `schema.sql` 作为基线（写入 `schema_stamp` 完整性印章），并通过 `schema_migrations` 自动执行版本化增量升级（当前已包含 v1–v7，如演练编号、按部门路由、Payload Builder v4、运行时共享头文件等）；每次自动迁移前都会先创建一致性热备（`phishguard.db.pre-migrate-<时间戳>.bak`）并执行零写入预检。若检测到过旧（早于 `v2.17.0`）或损坏的库结构会拒绝启动以防数据错乱；跨大版本迁移请先整目录备份或通过导出的模板、场景、`.pgbundle` 素材包与演练归档快照迁移。
 
 ## 演练归档包（第二层备份）
 
@@ -89,7 +91,7 @@ python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --onlin
 
 ## 注意事项
 
-- **不要**只备份数据库文件而漏掉 `master.key` / `beacon_rsa.pem`；
+- **不要**只备份数据库文件而漏掉 `master.key` / `beacon_keys/`；
 - WAL/SHM 临时文件不需要备份（恢复时自动重建）；
 - 备份包含受害者数据（证据截图、主机信息）与演练凭据，按敏感数据管理其存放与保留期限；
 - 建议备份频率与演练节奏一致（每次大型演练前强制一次）。

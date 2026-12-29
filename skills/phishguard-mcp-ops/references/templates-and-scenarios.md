@@ -24,12 +24,16 @@
 | `{{.Email}}` | 目标人员邮箱 | 可用于主题与正文 |
 | `{{.OrgName}}` | 演练归属组织名称 | 可用于落款与抬头 |
 | `{{.CampaignName}}` | 演练活动名称 | 一般用于内部测试或提示 |
-| `{{.TrackingBaseURL}}` | 绑定落地站点的对外基址（`public_url`） | **始终与 `/r/{{.ClickToken}}` 组合使用** |
+| `{{.ClickURL}}` / `{{.ClickURL:<格式名>}}` | 主追踪点击链接（自动适配站点自定义前缀与命名入口格式，优先使用） | 推荐替代手拼 `/r/{{.ClickToken}}` |
+| `{{.ClickURL_<标签>}}` / `{{.ClickURL_<标签>:<格式名>}}` | 带标签的独立追踪链接 | `<标签>` 必须先声明在 `link_labels` 中 |
+| `{{.TrackingBaseURL}}` | 绑定落地站点的对外基址（`public_url`） | 可与 `{{.ClickToken}}` 组合构造相对路径 |
 | `{{.ClickToken}}` | 该目标唯一的点击追踪令牌 | 完整链接写作 `{{.TrackingBaseURL}}/r/{{.ClickToken}}` |
 | `{{.ClickToken_<标签>}}` | 带标签的独立点击令牌（按按钮区分点击来源） | `<标签>` 必须先声明在 `link_labels` 中 |
 | `{{.QRCode}}` | 内联二维码 `<img src="cid:..." />` 完整标签 | 发信时自动生成 `/qr/<token>` 并内嵌 PNG；扫码单独记为 `qr_scanned` |
 | `{{.QRCodeURL}}` | 仅输出 `cid:...` 地址 | 便于自定义 `<img src="{{.QRCodeURL}}" width="160" />` 样式 |
 | `{{.QRCode_<标签>}}` / `{{.QRCodeURL_<标签>}}` | 带标签的独立二维码标签与 `cid:` 地址 | `<标签>` 必须先声明在 `link_labels` 中 |
+| `{{.AttachmentName}}` | 演练绑定 BuildRecipe 时生成的逐目标载荷文件名 | 如 `VPN-Security-Update.zip` |
+| `{{.AttachmentPassword}}` | 演练绑定加密 ZIP BuildRecipe 时生成的逐目标 AES-256 密码 | 仅在开启加密归档时有值 |
 | `{{.OpenToken}}` | 打开追踪令牌（仅特殊场景用） | 日常无需手写 |
 
 > **绝对禁忌**：
@@ -106,12 +110,13 @@
   - `navigate`（跳至场景内下一页）：`'{"path":"/mfa"}'`
   - `landing` / `end_flow`（进入终点/宣教页并标记流程完成）：`'{"path":"/education"}'`
   - `redirect`（外部 URL 跳转并结束流程）：`'{"url":"https://example.com"}'`
-  - `alert`（前端弹窗提示，适合模拟“密码错误请重试”）：`'{"message":"用户名或密码错误，请重新输入"}'`
+  - `feedback`（内联或弹窗反馈，适合模拟“密码错误请重试”）：`'{"message":"用户名或密码错误，请重新输入","feedback_mode":"inline"}'`
+  - `pipeline`（顺序执行多步动作）：`'{"steps":[{"type":"feedback","message":"正在核验...","feedback_mode":"inline"},{"type":"navigate","path":"/mfa"}]}'`
   - `webhook`：`'{"url":"https://..."}'`
-- `priority`：数字越小优先级越高（例如有条件规则设 `1`，无条件兜底规则设 `10`）。
+- `priority`：**数值越大优先级越高**（例如有条件重试规则设 `20`，无条件兜底规则设 `10`）。
 - 常见条件表达式（`conditions_json` 字符串示例）：
   - 单条规则：`'{"field":"password","op":"not_empty"}'` 或 `'{"field":"otp_code","op":"regex","value":"^[0-9]{6}$"}'`
-  - 组合规则：`'{"and":[{"field":"username","op":"contains","value":"@"},{"field":"password","op":"not_empty"}]}'`
+  - 组合规则：`'{"logic":"and","rules":[{"field":"username","op":"contains","value":"@"},{"field":"password","op":"not_empty"}]}'`
 
 ### 5. 必做校验
 场景页面与流转全部建完并设置好 `entry_page_id` 后，**必须调用 `scenarios_validate`**；存在任何 error 必须修复后再启动绑定站点。

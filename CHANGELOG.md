@@ -2,6 +2,27 @@
 
 本文件记录面向使用者的显著变更。内部重构与测试调整不逐一列出。
 
+## v2.19.0（2026-12-29）
+
+### Payload Builder v4、多文件 C++17 工作区 IDE 与加密回连遥测全面重构
+- **四类不可变版本化载荷资源（SQLite v4–v7 迁移）**：重构旧版载荷构建与信标模块为 `BehaviorProfile`、`TransportProfile`（含 `@v1` 只读内置预设）、`PackagingProfile` 与 `BuildRecipe`；全量支持不可变 Revision、JSON-Pointer Diff、Restore 与乐观锁，配套 Draft 2020-12 Schema 与共享 Go/C++ 确定性测试向量。
+- **多文件 C++17 工作区 IDE 与内置/自定义共享头文件**：
+  - Behavior 工作区支持在控制台以目录树浏览、新建、上传多文件/目录，自动编译多 `.cpp`/`.rc`（`windres`）/静态库 `.a`，`resources/` 目录自动作为 `RT_RCDATA` 内嵌并由自动生成的 `agent_workspace.h`（`agentws::read`/`drop_temp`）供运行时读取；
+  - 新增可选内置头文件 **`agent_pdf.h`**（`agentpdf::open_workspace` / `open_relative` / `open_rcdata`，先落盘打开不阻塞网络，无阅读器时 Explorer 兜底）及可持久化的自定义共享头文件库（`/api/builder/headers`）；
+  - 三层内容寻址缓存（L0 编译 / L1 PE 外观与资源打包 / L2 逐目标 256 KiB TLV `AGENTCFG` 内存注入），改传输/端点/密钥/`resources/` 均实现 `compile_ms == 0` 零重编译；配方默认解析最新 Profile 修订并提供 3 步新手引导与封装预设。
+- **ECDH P-256 信封 v4 协议与按单次回调遥测视图**：
+  - 升级外层信封至 `0x04`（ECDH P-256 + HKDF-SHA256 + AES-256-GCM 完整头 AAD）与三种 `TransportCodec`（`raw`/`json_b64`/`form_b64`），单事务 64 帧滑动窗口防重放，支持密钥环查看/轮换/引用保护删除（`data/beacon_keys/`）；
+  - 修复 Windows 高 DPI 缩放屏幕截屏不全问题（`agent_win.h` 启用 Per-Monitor DPI 感知与 `CAPTUREBLT`），支持 `.json` 证据与入库 SSE 实时推送；
+  - 反连中心新增「按单次回调」主视图、`GET /api/telemetry/runs/{id}` 单次回调详情、按 `listener_id`/`q`/`run_id` 筛选与关联目标标签展示，支持 Evidence CAS 配额/Pin 与服务端 `HostResolver` 主机归并。
+
+### 演练工作台体验升级与全仓统一命名为 PHISHGUARD
+- **演练与素材管理体验重构**：新增演练编号（`campaigns.code`）与汇总指标条、可折叠侧栏与 5 节点拓扑条、合并目标状态标签页与发送日志/排程队列、升级风险诊断卡片与归因视图；模板列表默认展示邮件主题并新增特征与引用列；统一 SMTP 速率物理护栏并把按部门定向路由（`sender_routes`）下沉至演练活动配置。
+- **全仓统一命名至 PHISHGUARD**：Go 模块名、主二进制（`phishguard`）、默认数据库（`phishguard.db`，保留 `fishtool.db` 自动回退兼容与旧 `fishtool:` AAD 解密回退）、Cookie、环境变量（`PHISHGUARD_*`）、Prometheus 指标、Problem Details URN 及 MCP Server 名称全部统一为 `PHISHGUARD`。
+
+### MCP 工具面扩展至 19 组 / 277 工具与 Round-4 安全加固
+- **补齐反连与载荷构建 MCP 工具**：新增 `beacon_runs_get` 及 `beacon_runs_list`（`listener_id`/`q`）、`beacon_observations_list`/`beacon_evidence_list`（`run_id`）筛选参数；新增 `builder_headers_list/create/update/delete` 与 `builder_keyring_list/rotate/delete`（轮换/删除强制 `confirm: true`），同步增强 `?mode=compact` 双语检索与 `phishguard://guides/builder-v4` 内置指南。
+- **Round-4 审计加固**：移除 MCP 内部缓存与异步延迟确保配置关闭/令牌撤销零延迟生效；扩展敏感表单与事件出口脱敏覆盖全部直调工具；新增 `slowCallSem` 慢工具并发隔离、`idemOverflowed` 大响应幂等防重与 `audience_prepare_roster` 按令牌隔离的跨步幂等键。
+
 ## v2.18.0（2026-12-23）
 
 ### 端到端性能重构（S0–S3）与页面停留时长统计

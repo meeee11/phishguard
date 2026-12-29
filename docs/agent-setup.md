@@ -5,7 +5,7 @@
 先决条件（由**人**完成，模型不要尝试自己做）：
 
 1. 管理台「系统设置 → MCP」启用端点；
-2. 勾选本剧本用到的工具组（至少 `ops` `settings` `smtp` `org-units` `persons` `rosters` `scenarios` `sites` `templates` `campaigns` `dashboard`；要编载荷再加 `exetools`，要用 AI 写模板再加 `llm`）；
+2. 勾选本剧本用到的工具组（至少 `ops` `settings` `smtp` `org-units` `persons` `rosters` `scenarios` `sites` `templates` `campaigns` `dashboard`；要编载荷与监控回连再加 `exetools` `beacon`，要用 AI 写模板再加 `llm`）；
 3. 创建一枚令牌，把明文交给客户端（探索/监控用只读令牌，需要写入时另建可写令牌）；
 4. 决定是否开启「允许 AI 发送」：关闭时剧本只能准备草稿，`campaigns_start` 会被服务端拒绝；开启后剧本可执行到发送。
 
@@ -110,10 +110,10 @@ scenarios_validate { "scenario_id": "<SCENARIO_ID>" }
 
 - 页面用 **`path`**（受害者可见的 URL 段，服务端会规范化）和 **`html_content`**；没有 `name`/`content` 这两个字段。
 - **输入框必须有 `name` 属性**才能被采集。
-- 跳转用 **`trigger_type`**（`form_submit` / `button_click` / `auto_timer` / `page_load`）+ **`action_type`**（`navigate` / `redirect` / `landing` / `alert` / `webhook` / `end_flow`）。
+- 跳转用 **`trigger_type`**（`form_submit` / `button_click` / `auto_timer` / `page_load`）+ **`action_type`**（`navigate` / `redirect` / `landing` / `feedback` / `webhook` / `end_flow` / `pipeline`）。
 - **`trigger_config` / `conditions_json` / `action_config` 推荐使用 JSON 字符串（服务端也兼容直接传原生 JSON 对象/数组）**——`navigate` / `landing` / `end_flow` 的路径写在 `action_config` 里，例如 `"{\"path\":\"/done\"}"`。
 - 入口页通过 `scenarios_update.entry_page_id` 设定；`scenarios_validate` 报错（入口缺失 / 死端 / 完成目标页缺失）必须修复，警告（孤儿页 / 闭环）按需处理。
-- 修改页面/跳转前必须停掉绑定该场景的站点（运行中场景拒绝变更，返回 409）。`scenario_page_update` 与 `scenario_transition_update` 均支持**局部更新（PATCH 语义）**，仅传要修改的字段即可，无需重传整份 `html_content`。
+- 运行中站点绑定的场景可通过草稿编辑 + `scenarios_publish` 发布不可变快照实现零停机热更新（未启用发布模式或修改绑定关系时先停站再改）。`scenario_page_update` 与 `scenario_transition_update` 均支持**局部更新（PATCH 语义）**，仅传要修改的字段即可，无需重传整份 `html_content`。
 
 ## 步骤 5 · 站点（落地页托管）
 

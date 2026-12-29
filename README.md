@@ -2,7 +2,7 @@
 
 **自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Enterprise Phishing Drill & Security Awareness Platform
 
-`v2.18.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
+`v2.19.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
 
 **简体中文** | [English](README_EN.md)
 
@@ -49,36 +49,40 @@
 | **可编程落地站点** | 独立端口 HTTP/HTTPS + 可配共享域名虚拟主机、可自定义入口链接格式、**严格隔离的 Cookie / URL 会话传输**、自定义前缀/子路径挂载/响应头/兜底、白名单回调捕获（CORS/CSRF/OAuth）、CIDR/GeoIP/时间窗围栏、策略仿真器、Cloudflare Quick/Named Tunnel |
 | **预检、金丝雀与投递** | 排程保存与启动上膛分离、结构化发前预检、**隔离式金丝雀测试（Canary）实时链路验收**、At-Most-Once 四阶段投递、点名/池子双模式分批波次、SMTP 发送池路由与中继连接复用 |
 | **态势、报告与归档** | 1920×1080 120fps SOC 实时作战指挥大屏（抗心跳洪水聚合）、PDF / 自包含 HTML / Word (`.docx`) / JSON 四格式原生报告（严格隐藏明文口令）、SHA-256 可验证冷存储 ZIP 归档与恢复 |
-| **C++ 载荷构建与回连** | 四类不可变版本化资源（Behavior/Transport/Packaging/Recipe），其中 Behavior 为单文件 C++17 源码；确定性 TLV ConfigBlock、L0/L1/L2 内容寻址缓存、ECDH P-256 信封 v4 + 3 种 TransportCodec、服务端身份归并 + Evidence CAS 配额/GC、逐目标载荷归因 |
-| **AI 自动化与运维** | 内置 Streamable HTTP MCP 服务端（19 工具组 / 269 工具、`?mode=compact` 精简发现）、配套 Agent Skill、Ed25519 签名 `.pgupdate` 离线原地升级 |
+| **C++ 载荷构建与回连** | 四类不可变版本化资源（Behavior/Transport/Packaging/Recipe），支持多文件 C++17 工作区 IDE、`resources/` 内嵌资源、`agent_pdf.h` 与自定义共享头文件；L0/L1/L2 内容寻址缓存、ECDH P-256 信封 v4 + 3 种 TransportCodec、按单次回调与主机双视图遥测 + Evidence CAS 配额/GC |
+| **AI 自动化与运维** | 内置 Streamable HTTP MCP 服务端（19 工具组 / 277 工具、`?mode=compact` 精简发现）、配套 Agent Skill、Ed25519 签名 `.pgupdate` 离线原地升级 |
 
 ---
 
 ## 界面预览
 
-> 截图取自本地 `v2.16.0` 演示实例（标准桌面 `1440×900` / 作战大屏 `1920×1080`，支持浅色/深色主题、深钴蓝/经典靛紫配色、三档字号与中英双语切换）。
+> 截图取自本地 `v2.19.0` 演示实例（标准桌面 `1440×900` / 作战大屏 `1920×1080`，支持浅色/深色主题、深钴蓝/经典靛紫配色、三档字号与中英双语切换）。
 
 **SOC 实时作战指挥大屏（单屏零滚动 HUD · 120fps GPU 合成 · SSE 实时推送 · 快捷键 `F` 全屏 / `P` 脱敏 / `M` 音效 / `Space` 动效 / `R` 刷新）**
 
 ![SOC 实时作战指挥大屏](docs/screenshots/14-war-room.png)
 
-| 控制台总览 | 演练详情（任务标签 + 漏斗 + 金丝雀验收） |
+| 控制台总览 | 演练详情（5 节点拓扑 + 漏斗 + 风险诊断） |
 |---|---|
 | ![控制台](docs/screenshots/02-dashboard.png) | ![演练详情](docs/screenshots/04-campaign-detail.png) |
 
-| 多页场景编排与快照热发布 | 落地站点托管、入口链接与公网隧道 |
+| 载荷构建台（v4 多文件 C++17 工作区 IDE） | 反连管理（按单次回调视图 + 关联目标 + 监听器） |
 |---|---|
-| ![场景编辑器](docs/screenshots/07-scenario-editor.png) | ![站点管理](docs/screenshots/08-sites.png) |
+| ![载荷构建台](docs/screenshots/15-builder.png) | ![反连管理](docs/screenshots/16-beacon.png) |
 
-| 静态附件库 | 站点白名单回调捕获（CORS / CSRF / OAuth） |
+| 多页场景编排与快照热发布 | 邮件模板（默认主题展示 + 分屏实时预览） |
 |---|---|
-| ![静态附件库](docs/screenshots/09-attachments.png) | ![站点回调捕获](docs/screenshots/10-site-callbacks.png) |
+| ![场景编辑器](docs/screenshots/07-scenario-editor.png) | ![邮件模板](docs/screenshots/11-templates.png) |
 
-| 演练活动管理 | 多渠道分发链接与二维码 |
+| 落地站点托管、入口链接与公网隧道 | 站点白名单回调捕获（CORS / CSRF / OAuth） |
+|---|---|
+| ![站点管理](docs/screenshots/08-sites.png) | ![站点回调捕获](docs/screenshots/10-site-callbacks.png) |
+
+| 演练活动管理（演练编号与汇总指标条） | 多渠道分发链接与二维码 |
 |---|---|
 | ![演练活动](docs/screenshots/03-campaigns.png) | ![分发链接](docs/screenshots/13-distribution-links.png) |
 
-| 组织树与受众治理 | 系统设置（运行概览 / 安全 / MCP / 离线更新） |
+| 组织树与受众治理 | 系统设置（MCP 19 组 / 277 工具 / 安全与更新） |
 |---|---|
 | ![组织架构](docs/screenshots/05-organization.png) | ![系统设置](docs/screenshots/12-settings.png) |
 
@@ -92,13 +96,13 @@
 
 ```bash
 # Linux（amd64 / arm64）
-tar xzf phishguard-v2.18.0-linux-amd64.tar.gz
-cd phishguard-v2.18.0-linux-amd64
+tar xzf phishguard-v2.19.0-linux-amd64.tar.gz
+cd phishguard-v2.19.0-linux-amd64
 ./phishguard
 
 # Windows PowerShell（或直接双击解压目录中的 phishguard.exe）
-Expand-Archive phishguard-v2.18.0-windows-amd64.zip -DestinationPath .
-.\phishguard-v2.18.0-windows-amd64\phishguard.exe
+Expand-Archive phishguard-v2.19.0-windows-amd64.zip -DestinationPath .
+.\phishguard-v2.19.0-windows-amd64\phishguard.exe
 ```
 
 > 首次启动会自动初始化 `data/` 目录，并在终端横幅打印随机管理路径（`/manage-xxxx/`）与一次性管理员账号密码；Windows 下按回车可隐藏终端窗口继续后台运行。
@@ -164,7 +168,7 @@ PHISHGUARD 在运行时严格拆分**管理平面**与**演练（受害者）平
 │ 管理平面（随机路径 /manage-<random>，独立监听器，支持原生 TLS / 反代）       │
 │  ├── 嵌入式 Web 控制台（React 19 / SOC 大屏，SSE 实时刷新，中英双语）        │
 │  ├── 管理 REST API + 字段级 Before→After 审计 + 四通道告警 + 离线签名升级    │
-│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 269 工具，令牌隔离）  │
+│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 277 工具，令牌隔离）  │
 └──────────────────────────────────┬────────────────────────────────────────┘
                                    │ SQLite（WAL 单写并发读池 + 统一 schema.sql + master.key 加密 + 印章校验）
 ┌──────────────────────────────────▼────────────────────────────────────────┐
@@ -233,9 +237,9 @@ sequenceDiagram
     end
 
     opt 附件演练：执行逐目标 EXE 载荷
-        U->>S: 加密回连 · C2 独立自签 TLS 端口（RSA + AES-GCM 帧）
-        S->>F: session/seq 防重放 + 落库主机信息与截图，经编译审计归因到 (演练, 目标)
-        F-->>C: 管理台实时展示受控主机与截图证据
+        U->>S: 加密回连 · C2 独立自签 TLS 端口（ECDH P-256 + HKDF + AES-256-GCM v4 帧）
+        S->>F: 64 帧事务序号窗防重放 + 落库主机/单次回调/观测与 HiDPI 截图，经编译审计归因到 (演练, 目标)
+        F-->>C: 管理台实时展示单次回调、受控主机与截图证据
     end
 ```
 
@@ -301,7 +305,7 @@ sequenceDiagram
 
 ### 7. 内置 MCP 服务与 Agent Skill
 
-PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 269 个工具`，含 Resources 与 Prompts）：
+PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 277 个工具`，含 Resources 与 Prompts）：
 
 - **精简发现与权限隔离**：默认推荐 `?mode=compact`（`tools/list` 仅暴露最多 6 个高频入口，支持中英同义词检索与 Schema 裁剪，节省约 97% 上下文 Token），配合 `?groups=...` 仅能收窄暴露范围。
 - **安全护栏**：默认关闭；支持严格只读令牌；全局 `allow_sending` 默认关闭（关闭时仅允许筹备草稿、预检与 `validate_only` 探活）；破坏性操作强制 `confirm: true`；写操作支持 `command_id` 幂等；带 `Origin` 头时执行同源校验防 DNS Rebinding；宿主基础设施边界（MCP 开关、内网策略、ACME、反代信任段、虚拟主机端口、编译器路径）在 MCP 侧严格只读；审计日志记为 `admin via mcp:<令牌名>`。
@@ -417,7 +421,7 @@ location / {
 │   ├── cmd/packupdate/        # Ed25519 签名 .pgupdate 离线更新打包/验签工具
 │   ├── internal/
 │   │   ├── api/               # 管理路由、中间件、DTO 与资源 handler
-│   │   ├── mcp/               # 内置 MCP（JSON-RPC、19 组 / 240+ 工具、compact 发现）
+│   │   ├── mcp/               # 内置 MCP（JSON-RPC、19 组 / 277 工具、compact 发现）
 │   │   ├── service/           # campaign / mailer / sitehost / flow (含嵌入 runtime.js) /
 │   │   │                      #   notification / events / llm
 │   │   ├── payload/           # model / proto / build（含工作区编译、L0/L1 CAS、AGENTCFG 与 agent_workspace.h）

@@ -1,12 +1,12 @@
 # 自定义 C++ 载荷构建、v4 加密回连协议与遥测
 
-本文描述 PHISHGUARD v4 载荷构建架构。构建行为由四类资源描述：行为由用户提供单文件 C++17 源码（`BehaviorProfile.custom_source`），由服务端 MinGW-w64 编译；端点与传输配置在构建时以确定性 TLV 注入 `AGENTCFG` PE 资源。旧版声明式 Behavior 配置（模块/动作/条件解释器）已整体移除。
+本文描述 PHISHGUARD v4 载荷构建架构。构建行为由四类资源描述：行为由用户提供 C++17 源码（`BehaviorProfile.custom_source`，支持可选多文件工作区 `files` 与白名单编译选项 `compile`），由服务端 MinGW-w64 编译；端点与传输配置在构建时以确定性 TLV 注入 `AGENTCFG` PE 资源。旧版声明式 Behavior 配置（模块/动作/条件解释器）已整体移除。
 
 ## 1. 四类资源与统一 Revision 治理
 
 | 资源 | 职责 | 数据表 / 接口 |
 | :--- | :--- | :--- |
-| **BehaviorProfile** | 单文件 C++17 行为源码（`custom_source`） | `behavior_profiles` · `/api/builder/behavior-profiles` |
+| **BehaviorProfile** | C++17 行为源码（`custom_source`）、可选多文件工作区（`files`）与白名单编译选项（`compile`） | `behavior_profiles` · `/api/builder/behavior-profiles` |
 | **TransportProfile** | HTTP 传输形态（method/path/headers/UA）、`raw/json_b64/form_b64` 编解码器、重试退避策略；含系统只读内置预设 | `transport_profiles` · `/api/builder/transport-profiles` |
 | **PackagingProfile** | 交付目录树、容器/ZIP 加密、PE 外观元数据（图标/资源/Manifest/版本信息/签名附件） | `packaging_profiles` · `/api/builder/packaging-profiles` |
 | **BuildRecipe** | 唯一 `Arch` 定义处、显式 `refs`（`pinned` 或 `latest`）、端点绑定、输出名 | `build_recipes` · `/api/builder/recipes` |
@@ -90,8 +90,6 @@
 - **明确禁止自由 flags 字符串**：`-fplugin`、`-specs`、`-B`、`-wrapper`、`-Wl,-plugin`、`@file` response file 等可在编译服务器加载外部代码或改写的参数不在模型中暴露，非法键或未知 preset 直接被 Schema / 语义校验拒绝。
 - **MCP 安全边界**：`builder_behavior_profile_create/update` 的 `config` 可传 `files` 与 `compile`，但必须通过上述同一套 `ValidateBehaviorProfile` 白名单与 `jsonschema/v6` 校验；宿主级命令钩子或替换编译器命令字符串不开放。
 - AI 源码生成 `POST /api/builder/generate-source` 额外接受可选 `workspace_paths: string[]`，会把工作区文件路径和 `agentws` 用法追加进系统提示词，方便 AI 写出匹配当前工作区的 `main()`。
-
-### PackagingProfile 与交付
 
 ### PackagingProfile 与交付
 
@@ -192,15 +190,16 @@ resolve(recipe, refs) → validate_schema → compile_tlv_config_block
 
 ## 4. 服务端遥测、身份归并与 Evidence CAS
 
-- **HostResolver**：全量在服务端执行并携带 `resolver_version`。优先级：`machine_id_hash`（若采集器已输出）> `hostname+username+domain+sorted MACs` 复合指纹 > `payload_id` 兜底。相同 machine id 出现不同主机名/用户时记录 `host_merge_conflicts` 并降级走复合指纹，避免克隆镜像误合并。
+- **HostResolver**：全量在服务端执行并携带 `resolver_version`。优先级：`machine_id_hash`（若采集器已输出）> `hostname+username+domain+sorted MACs` 复合指纹 > `payload_id` 兜底；相同 machine id 出现不同主机名/用户时自动降级走复合指纹，避免克隆镜像误合并。
 - **主机合并**：`POST /api/telemetry/hosts/{id}/merge` 单事务迁移 runs/observations/evidence_links/host_identities 并写审计日志。
-- **Evidence CAS**：文件按 SHA-256 原子落盘（`data/evidence/blobs/ab/cd/<sha>`），`evidence_blobs` 存引用计数，`evidence_links` 关联 payload/run/host/campaign/category/name/pinned。支持 Pin/Unpin、四级配额（单文件 16 MiB、单 payload+category、单 campaign、全局 + 90 天 TTL）及孤儿 Blob 清理；删除 Campaign/Payload 事务内递减 ref_count 并 GC 磁盘文件。
-- **统一服务端分页**：
+- **Evidence CAS**：文件按 SHA-256 原子落盘（`data/evidence/blobs/ab/cd/<sha>`），`evidence_blobs` 存引用计数，`evidence_links` 关联 payload/run/host/campaign/category/name/pinned；支持截图（含高 DPI 全屏捕获）、`.json` 等证据入库并推送 SSE 实时刷新，内置 Pin/Unpin、四级配额（单文件 16 MiB、单 payload+category、单 campaign、全局 + 90 天 TTL）及孤儿 Blob 清理；删除 Campaign/Payload 事务内递减 ref_count 并 GC 磁盘文件。
+- **统一服务端分页与单次回调视图**：
   - `GET /api/telemetry/hosts?page=&page_size=&campaign_id=&listener_id=&q=&activity=&sort=`
-  - `GET /api/telemetry/runs?page=&page_size=&campaign_id=&payload_id=&host_id=`
-  - `GET /api/telemetry/observations?page=&page_size=&campaign_id=&payload_id=&host_id=&module_type=`
-  - `GET /api/telemetry/evidence?page=&page_size=&campaign_id=&payload_id=&host_id=&category=&pinned=`
-  - 额外：`/telemetry/evidence/quota`、`POST /telemetry/evidence/{id}/pin`、`GET /telemetry/evidence/{id}/content`、`GET /telemetry/payloads/{payloadId}/evidence`、`POST /telemetry/hosts/{id}/merge`。
+  - `GET /api/telemetry/runs?page=&page_size=&campaign_id=&listener_id=&payload_id=&host_id=&q=`
+  - `GET /api/telemetry/runs/{id}`（单次回调详情：运行记录、关联主机及本次回调的 observations/evidence）
+  - `GET /api/telemetry/observations?page=&page_size=&campaign_id=&payload_id=&host_id=&run_id=&module_type=`
+  - `GET /api/telemetry/evidence?page=&page_size=&campaign_id=&payload_id=&host_id=&run_id=&category=&pinned=`
+  - 额外：`/telemetry/evidence/quota`、`POST /telemetry/evidence/{id}/pin`、`GET /telemetry/evidence/{id}/content`、`GET /telemetry/payloads/{payloadId}/evidence`、`POST /telemetry/hosts/{id}/merge`、`GET/POST/PUT/DELETE /api/builder/headers`、`GET/POST/DELETE /api/builder/keyring`。
 
 ## 5. SQLite v4 一次性迁移
 
@@ -210,9 +209,9 @@ resolve(recipe, refs) → validate_schema → compile_tlv_config_block
 
 ## 6. 控制台、MCP 与审计
 
-- 控制台「载荷构建」页为 3 步线性主流程：架构与 C++ 行为源码 → 包装与传输（内置默认 `builtin-https-raw@v1` 可展开切换/克隆/自定义）→ 端点绑定与只读构建计划预览（缓存层级、p50 耗时、交付树）；四类对象均有 `rN · 版本历史` 抽屉（查看/结构化 Diff/Restore）；AI 生成采用 Staged Candidate 预览后采纳，不自动覆盖。
-- 遥测观测页服务器分页切换 Host/Run/Observation/Evidence，支持主机合并、证据 Pin 与配额条。
-- MCP 工具组 `beacon` 暴露监听器、遥测 hosts/runs/observations/evidence/quota/merge/pin 与载荷吊销；工具组 `exetools`（分组键保留以兼容 19 组契约）承载 `builder_*` 工具：catalog/schema/defaults/toolchain、三类 Profile 与 Recipe CRUD、修订浏览/Diff/Restore、`builder_build`（返回构建元数据，产物二进制在控制台下载）、`builder_check`、`builder_generate_source`（C++ 行为源码生成）、`builder_ai_draft`（transport/packaging/recipe 草稿）、构建历史与签发载荷。
-- 构建、配置增删改/恢复、AI 草稿、密钥轮换/删除、主机合并/删除、证据 Pin、载荷吊销等动作全部写入审计日志。
+- 控制台「载荷构建」页提供 3 步引导、多文件 C++17 工作区 IDE（含内置/自定义共享头文件管理）、包装与传输预设（默认 `builtin-https-raw@v1`）以及默认解析最新 Profile 修订的构建配方与只读构建计划预览（缓存层级、p50 耗时、交付树）；四类对象均有 `rN · 版本历史` 抽屉（查看/结构化 Diff/Restore）；AI 生成采用 Staged Candidate 预览后采纳，不自动覆盖。
+- 遥测观测页默认提供「按单次回调」与「按主机」双视图，支持关联目标列、单次回调抽屉、主机合并、证据 Pin 与配额条。
+- MCP 工具组 `beacon` 暴露监听器、遥测 hosts/runs（含 `beacon_runs_get` 单次回调详情与 `listener_id`/`q`/`run_id` 筛选）/observations/evidence/quota/merge/pin 与载荷吊销；工具组 `exetools`（分组键保留以兼容 19 组契约）承载 `builder_*` 工具：catalog/schema/defaults/toolchain、内置/自定义头文件（`builder_headers_list` / `builder_header_create/update/delete`）、ECDH 密钥环（`builder_keyring_list/rotate/delete`）、三类 Profile 与 Recipe CRUD、修订浏览/Diff/Restore、`builder_build`（返回构建元数据，产物二进制在控制台下载）、`builder_check`、`builder_generate_source`（C++ 行为源码生成）、`builder_ai_draft`（transport/packaging/recipe 草稿）、构建历史与签发载荷。
+- 构建、配置增删改/恢复、AI 草稿、头文件变更、密钥轮换/删除、主机合并/删除、证据 Pin、载荷吊销等动作全部写入审计日志。
 
 > 本功能仅用于经明确书面授权的安全演练与红队评估。请勿用于未授权目标。

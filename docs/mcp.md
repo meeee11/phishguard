@@ -86,7 +86,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 
 ---
 
-## 4. 工具组（19 个 / 269 个工具）
+## 4. 工具组（19 个 / 277 个工具）
 
 | 组 id | 覆盖 | 代表工具 |
 |---|---|---|
@@ -102,8 +102,8 @@ curl -s http://host:8080/manage-xxxx/mcp \
 | `notifications` | 应用内通知只读查看 | `notifications_list` |
 | `audit` | 审计日志检索 | `audit_logs_list` |
 | `drops` | 丢弃与排除（目标数对不上先看这） | `drop_events_list` |
-| `beacon` | v4 回连监听器（codec_mode 锁定）、服务端身份归并主机、运行/观测/证据分页查询、证据配额与 Pin、主机合并、载荷吊销 | `beacon_listeners_create` `beacon_hosts_list` `beacon_host_merge` `beacon_host_evidence` `beacon_runs_list` `beacon_observations_list` `beacon_evidence_list` `beacon_evidence_quota` `beacon_evidence_pin` `beacon_payload_revoke` |
-| `exetools` | v4 C++ 载荷构建（分组键保留以兼容 19 组契约）：Behavior（C++17 源码）/Transport/Packaging Profile 与配方的 CRUD、统一不可变修订列表/查看/Diff/Restore、Schema 查询与 AI 结构化草稿（transport/packaging/recipe）、构建/只读计划预检、历史构建、签发载荷、C++ 行为源码生成、工具链自检；`builder_build` 返回构建元数据（产物二进制在控制台下载，MCP 二进制响应上限 256 KiB） | `builder_catalog` `builder_schema_get` `builder_behavior_profiles_list` `builder_transport_profiles_list` `builder_packaging_profiles_list` `builder_recipe_create` `builder_revisions_list` `builder_revision_diff` `builder_generate_source` `builder_ai_draft` `builder_build` `builder_check` `builder_builds_list` `builder_payloads_list` `builder_toolchain` |
+| `beacon` | v4 回连监听器（codec_mode 锁定）、服务端身份归并主机、单次回调详情与运行/观测/证据分页查询（支持 `listener_id`/`run_id`/`q` 筛选）、证据配额与 Pin、主机合并、载荷吊销 | `beacon_listeners_create` `beacon_hosts_list` `beacon_host_merge` `beacon_host_evidence` `beacon_runs_list` `beacon_runs_get` `beacon_observations_list` `beacon_evidence_list` `beacon_evidence_quota` `beacon_evidence_pin` `beacon_payload_revoke` |
+| `exetools` | v4 C++ 载荷构建（分组键保留以兼容 19 组契约）：Behavior（C++17 多文件工作区）/Transport/Packaging Profile 与配方的 CRUD、内置与自定义运行时头文件管理、ECDH 密钥环查询/轮换/删除、统一不可变修订列表/查看/Diff/Restore、Schema 查询与 AI 结构化草稿（transport/packaging/recipe）、构建/只读计划预检、历史构建、签发载荷、C++ 行为源码生成、工具链自检；`builder_build` 返回构建元数据（产物二进制在控制台下载，MCP 二进制响应上限 256 KiB） | `builder_catalog` `builder_schema_get` `builder_headers_list` `builder_header_create` `builder_keyring_list` `builder_keyring_rotate` `builder_behavior_profiles_list` `builder_transport_profiles_list` `builder_packaging_profiles_list` `builder_recipe_create` `builder_revisions_list` `builder_revision_diff` `builder_generate_source` `builder_ai_draft` `builder_build` `builder_check` `builder_builds_list` `builder_payloads_list` `builder_toolchain` |
 | `llm` | LLM 端点管理、无状态探活、按配置拉模型与文本生成 | `llm_configs_create` `llm_configs_probe` `llm_models_probe` `llm_generate` |
 | `settings` | 平台自身配置（全量结构化 Schema；`settings_mcp` / `settings_llm_get` / `settings_connectivity_get` / `mcp_tool_stats` 只读；含 GeoIP 内网网段地域映射、多通道 Webhook 与测试、退信抑制、拉黑邮箱、UA 过滤、Access Guard 封禁/解封与数据留存） | `settings_connectivity_get` `settings_geoip_status` `settings_geoip_zones_set` `settings_webhooks_set` `settings_webhooks_test` `settings_bounces_list` `settings_blocked_emails_add` `settings_access_guard_ban_add` `settings_retention_run` |
 | `dashboard` | 一键全景概览（`drill_overview`）、总览 KPI、就绪度、趋势 | `drill_overview` `dashboard_summary` `dashboard_readiness` `dashboard_timeseries` |
@@ -113,7 +113,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 **刻意不暴露的端点**：
 - **Multipart 文件上传与静态资产维护**：附件上传、CSV 导入、站点静态资源上传/Favicon 绑定、GeoIP 上传、EXE PE 二进制处理工具（签名 / 图标 / 资源 / Manifest）。
 - **大体积二进制 / 冗余批量 CSV / SVG 导出**：PDF / Word / SVG 报告、EXE/ZIP 载荷、附件原字节及大段原始 CSV（避免撑爆 LLM 上下文，请在控制台下载；AI 请使用 `campaign_debrief`、`campaigns_report_json` 与分页结构化 JSON）。
-- **宿主机基础设施与全局安全红线写操作**：修改 MCP 开关、放宽 LLM/连通性内网访问策略、ACME 证书配置、反向代理信任 IP、共享虚拟主机端口、MinGW 编译器路径、SQLite VACUUM 以及删除聚合主机/证据与轮换回连密钥等破坏性操作。
+- **宿主机基础设施与全局安全红线写操作**：修改 MCP 开关、放宽 LLM/连通性内网访问策略、ACME 证书配置、反向代理信任 IP、共享虚拟主机端口、MinGW 编译器路径以及 SQLite VACUUM 等操作。
 
 > 为什么 multipart 不走 MCP：协议没有「客户端 → 服务端」的文件原语，tool arguments 就是一个 JSON 对象，二进制只在反方向存在（tool result 的 image / audio / embedded-resource blob）。唯一的带内替代是把文件 base64 后塞进字符串参数——`/mcp` 受 32 MB 请求体上限（≈24 MB 原文件），且客户端侧要把整个文件读进模型上下文（1 MB ≈ 几十万 token），大文件不可行、载荷与私钥进上下文也不安全。服务端也不接受主机路径参数（客户端与服务端通常不同机，且 agent 不得访问主机文件系统）。
 >

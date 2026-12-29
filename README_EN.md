@@ -2,7 +2,7 @@
 
 **Self-hosted Enterprise Phishing Drill & Security Awareness Platform**
 
-`v2.18.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
+`v2.19.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
 
 [简体中文](README.md) | **English**
 
@@ -48,36 +48,40 @@ Running a serious enterprise security-awareness drill requires far more than sen
 | **Programmable Landing Sites** | Dedicated-port HTTP/HTTPS + rebindable shared domain vhost, configurable entry-link formats, **strictly isolated Cookie / URL session transport**, custom prefixes/mounts/headers/fallback, allowlisted callback capture (CORS/CSRF/OAuth), CIDR/GeoIP/time-window access fence, policy simulator, Cloudflare Quick/Named Tunnels |
 | **Precheck, Canary & Delivery** | Draft schedule persistence decoupled from campaign arming, structured prechecks, **isolated pre-launch Canary test with real-time link telemetry**, at-most-once 4-stage pipeline, curated/pool batched waves, SMTP pool routing & connection reuse |
 | **War Room, Reports & Archives** | 1920×1080 120fps Live SOC War Room (heartbeat-flood-immune aggregation), native PDF / self-contained HTML / Word (`.docx`) / JSON reports (strictly redacting plaintext passwords), SHA-256 verifiable ZIP cold archiving & restore |
-| **C++ Payload Builder & Callbacks** | Four immutable-versioned resources (Behavior/Transport/Packaging/Recipe) with single-file C++17 behavior source, deterministic TLV ConfigBlock, L0/L1/L2 content-addressed cache, ECDH P-256 envelope v4 + 3 TransportCodecs, server-side host resolution + Evidence CAS quota/GC, per-target attribution |
-| **AI Ops & Self-Update** | Built-in Streamable HTTP MCP server (19 tool groups / 269 tools, `?mode=compact` discovery), companion Agent Skill, Ed25519-signed `.pgupdate` offline upgrades with automatic SQLite backup |
+| **C++ Payload Builder & Callbacks** | Four immutable-versioned resources (Behavior/Transport/Packaging/Recipe) with multi-file C++17 workspace IDE, `resources/` RCDATA embedding, `agent_pdf.h` & custom shared headers, L0/L1/L2 CAS cache, ECDH P-256 v4 envelopes + 3 TransportCodecs, per-callback & host telemetry views + Evidence CAS |
+| **AI Ops & Self-Update** | Built-in Streamable HTTP MCP server (19 tool groups / 277 tools, `?mode=compact` discovery), companion Agent Skill, Ed25519-signed `.pgupdate` offline upgrades with automatic SQLite backup |
 
 ---
 
 ## Screenshots
 
-> Captured from a local `v2.16.0` demo instance (`1440×900` desktop / `1920×1080` War Room), supporting light/dark themes, Cobalt Blue / Classic Indigo accents, three font scales, and Chinese/English UI switching.
+> Captured from a local `v2.19.0` demo instance (`1440×900` desktop / `1920×1080` War Room), supporting light/dark themes, Cobalt Blue / Classic Indigo accents, three font scales, and Chinese/English UI switching.
 
 **Live SOC War Room (single-viewport HUD · 120fps GPU compositing · SSE live push · hotkeys `F` fullscreen / `P` privacy mask / `M` audio / `Space` motion / `R` refresh)**
 
 ![Live SOC War Room](docs/screenshots/14-war-room.png)
 
-| Console Dashboard | Campaign Detail (Task Tabs, Funnel & Canary Test) |
+| Console Dashboard | Campaign Detail (5-Node Topology, Funnel & Risk Diagnosis) |
 |---|---|
 | ![Dashboard](docs/screenshots/02-dashboard.png) | ![Campaign Detail](docs/screenshots/04-campaign-detail.png) |
 
-| Multi-Page Scenario Editor & Hot-Publish | Landing Site Hosting, Entry Links & Tunnels |
+| Payload Builder v4 (Multi-File C++17 Workspace IDE) | Beacon Telemetry Center (By-Callback View & Listeners) |
 |---|---|
-| ![Scenario Editor](docs/screenshots/07-scenario-editor.png) | ![Landing Sites](docs/screenshots/08-sites.png) |
+| ![Payload Builder v4](docs/screenshots/15-builder.png) | ![Beacon Telemetry Center](docs/screenshots/16-beacon.png) |
 
-| Static Attachment Library | Allowlisted Site Callback Capture (CORS / CSRF / OAuth) |
+| Multi-Page Scenario Editor & Hot-Publish | Email Templates (Inline Subjects & Split Live Preview) |
 |---|---|
-| ![Static Attachments](docs/screenshots/09-attachments.png) | ![Site Callback Capture](docs/screenshots/10-site-callbacks.png) |
+| ![Scenario Editor](docs/screenshots/07-scenario-editor.png) | ![Email Templates](docs/screenshots/11-templates.png) |
 
-| Campaign Management | Multi-Channel Distribution Links & QR Codes |
+| Landing Site Hosting, Entry Links & Tunnels | Allowlisted Site Callback Capture (CORS / CSRF / OAuth) |
+|---|---|
+| ![Landing Sites](docs/screenshots/08-sites.png) | ![Site Callback Capture](docs/screenshots/10-site-callbacks.png) |
+
+| Campaign Management (Codes & Aggregate Metrics) | Multi-Channel Distribution Links & QR Codes |
 |---|---|
 | ![Campaigns](docs/screenshots/03-campaigns.png) | ![Distribution Links](docs/screenshots/13-distribution-links.png) |
 
-| Organization Tree & Audience Governance | System Settings (Overview / Security / MCP / Updates) |
+| Organization Tree & Audience Governance | System Settings (MCP 19 Groups / 277 Tools / Security) |
 |---|---|
 | ![Organization Tree](docs/screenshots/05-organization.png) | ![System Settings](docs/screenshots/12-settings.png) |
 
@@ -91,13 +95,13 @@ Download the archive for your platform from [GitHub Releases](https://github.com
 
 ```bash
 # Linux (amd64 / arm64)
-tar xzf phishguard-v2.18.0-linux-amd64.tar.gz
-cd phishguard-v2.18.0-linux-amd64
+tar xzf phishguard-v2.19.0-linux-amd64.tar.gz
+cd phishguard-v2.19.0-linux-amd64
 ./phishguard
 
 # Windows PowerShell (or double-click phishguard.exe inside the extracted folder)
-Expand-Archive phishguard-v2.18.0-windows-amd64.zip -DestinationPath .
-.\phishguard-v2.18.0-windows-amd64\phishguard.exe
+Expand-Archive phishguard-v2.19.0-windows-amd64.zip -DestinationPath .
+.\phishguard-v2.19.0-windows-amd64\phishguard.exe
 ```
 
 > On first launch, PHISHGUARD initializes `data/` and prints the random admin path (`/manage-xxxx/`) and one-time initial credentials in the startup banner. On Windows, press Enter to hide the console window while keeping the server running in the background.
@@ -163,7 +167,7 @@ PHISHGUARD strictly separates the **Management Plane** from the **Drill (Target)
 │ Management Plane (random /manage-<random>, dedicated listener, TLS / proxy)   │
 │  ├── Embedded Web Console (React 19 / SOC War Room, live SSE, EN/ZH)          │
 │  ├── Admin REST API + field-level Before→After audit + 4-channel alerts       │
-│  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 240+ tools)       │
+│  └── Built-in MCP Server (/manage-<random>/mcp, 19 groups / 277 tools)        │
 └────────────────────────────────────┬──────────────────────────────────────────┘
                                      │ SQLite (WAL reader pool + unified schema.sql + master.key + stamp)
 ┌────────────────────────────────────▼──────────────────────────────────────────┐
@@ -232,9 +236,9 @@ sequenceDiagram
     end
 
     opt Attachment Drill: Execute Per-Target EXE Payload
-        U->>S: Encrypted callback · C2 dedicated self-signed TLS port (RSA + AES-GCM frames)
-        S->>F: session/seq anti-replay + persist host info & screenshots, attribute to (campaign, target)
-        F-->>C: Live host inventory and screenshot evidence in console
+        U->>S: Encrypted callback · C2 dedicated self-signed TLS port (ECDH P-256 + HKDF + AES-256-GCM v4)
+        S->>F: Transactional 64-frame seq window + persist runs/hosts/observations & HiDPI screenshots attributed to (campaign, target)
+        F-->>C: Live per-callback view, host inventory, and screenshot evidence in console
     end
 ```
 
@@ -292,14 +296,15 @@ sequenceDiagram
 
 ### 6. C++ Payload Builds, v4 Encrypted Callbacks and Telemetry Attribution
 
-- **Four resources**: BehaviorProfile (single-file C++17 source compiled with MinGW-w64), TransportProfile (POST/PUT, path/headers/UA, `raw|json_b64|form_b64` codecs and retry policy, with read-only `@v1` built-in presets), PackagingProfile (EXE/LNK/ZIP delivery trees, AES-256 fixed/per-target passwords, icon/resources/manifest/version/signature metadata) and BuildRecipe (sole Arch owner with explicit pinned/latest refs); unified immutable revisions, diff, restore and optimistic locking.
-- **Fixed runtime header and three-tier content-addressed cache**: Behavior source compiles together with `agent_runtime.h`; L0 keyed by source hash and toolchain fingerprint, L1 PE appearance-only packaged base, L2 per-target in-memory 256 KiB `AGENTCFG` ConfigBlock (endpoint/transport) injection + signature + checksum + delivery packaging; transport/endpoint/key changes hit L1/L2 with `compile_ms == 0`; the read-only build plan previews cache tiers and historical p50 timings.
-- **Fixed v4 encrypted callbacks**: outer `0x04` envelopes use ECDH P-256 + HKDF-SHA256 + AES-256-GCM with full-header AAD, three TransportCodecs with 12/16 MiB body limits; transactional 64-frame sliding sequence window and `204/410/429/503/400/403/413` status machine; server-side HostResolver (`machine_id_hash` + composite fingerprint + clone-conflict detection), Evidence CAS refcounts/pin/quota GC and server-paginated telemetry queries.
-- **AI generation and migration**: `POST /api/builder/generate-source` generates C++ behavior source; `POST /api/builder/ai/draft` injects Schema + one automatic repair pass for transport/packaging/recipe; one-shot SQLite v4 migration ships zero-write preflight, hot backup, wire/pkg hash dedupe and legacy protocol credential retirement.
+- **Four resources**: BehaviorProfile (C++17 `custom_source` + optional immutable multi-file **workspace `files`** and allowlisted **`compile`** options compiled with MinGW-w64), TransportProfile (POST/PUT, path/headers/UA, `raw|json_b64|form_b64` codecs and retry policy, with read-only `@v1` built-in presets), PackagingProfile (EXE/LNK/ZIP delivery trees, AES-256 fixed/per-target passwords, icon/resources/manifest/version/signature metadata) and BuildRecipe (sole Arch owner resolving latest or pinned revisions with 3-step onboarding & presets); unified immutable revisions, diff, restore and optimistic locking.
+- **Multi-file workspace IDE & runtime headers**: Browse/edit/upload workspace trees in the console; files outside `resources/` stage to the compile directory (multi-`.cpp`, `.a` static libs, `.rc` via `windres`); files under `resources/` embed as PE `RT_RCDATA` exposed by auto-generated `agent_workspace.h` (`agentws::read` / `drop_temp`) alongside opt-in **`agent_pdf.h`** (`agentpdf::open_workspace` / `open_relative` with Explorer fallback) and custom shared headers (`/api/builder/headers`). Editing `resources/` bytes only invalidates L1 (`compile_ms == 0`).
+- **Fixed runtime headers and three-tier content-addressed cache**: L0 keyed by source/workspace code/headers/compile options/toolchain fingerprint, L1 PE appearance + `resources/` packaged base, L2 per-target in-memory 256 KiB `AGENTCFG` ConfigBlock injection + signature + checksum + delivery packaging; transport/endpoint/key/`resources/` changes hit L0/L1 with `compile_ms == 0`; read-only build plan previews cache tiers and historical p50 timings.
+- **Fixed v4 encrypted callbacks & per-callback telemetry**: Outer `0x04` envelopes use ECDH P-256 + HKDF-SHA256 + AES-256-GCM with full-header AAD, three TransportCodecs with 12/16 MiB limits, transactional 64-frame sliding sequence window, `agent_win.h` Per-Monitor HiDPI full-screen JPEG capture, `.json` evidence + SSE live push, server-side HostResolver, Evidence CAS refcounts/pin/quota GC, and both By-Callback (`GET /api/telemetry/runs/{id}`) and By-Host paginated views.
+- **AI generation and migration**: `POST /api/builder/generate-source` generates C++ behavior source; `POST /api/builder/ai/draft` injects Schema + one automatic repair pass for transport/packaging/recipe; SQLite v4–v7 migrations ship zero-write preflight, hot backup, wire/pkg hash dedupe, and shared runtime headers.
 
 ### 7. Built-in MCP Server and Agent Skill
 
-PHISHGUARD embeds a Streamable HTTP + JSON-RPC 2.0 **MCP server** (supporting `2025-06-18` / `2025-03-26` / `2024-11-05`, `19 tool groups / 269 tools`, plus Resources & Prompts):
+PHISHGUARD embeds a Streamable HTTP + JSON-RPC 2.0 **MCP server** (supporting `2025-06-18` / `2025-03-26` / `2024-11-05`, `19 tool groups / 277 tools`, plus Resources & Prompts):
 
 - **Compact discovery & strict scoping**: `?mode=compact` exposes up to 6 high-signal entrypoints with bilingual EN/ZH ranked search and smart schema elision (~97% token reduction); `?groups=...` can only narrow server-enabled groups.
 - **Guardrails**: Disabled by default; supports read-only tokens; global `allow_sending` defaults to off (restricting AI to drafts, prechecks, and `validate_only` probes); destructive tools require `confirm: true`; mutating tools accept `command_id` idempotency keys; `Origin` header verification defends against DNS rebinding; host infrastructure boundaries (MCP toggle, private-network flags, ACME, trusted proxies, vhost ports, compiler paths) are console-only; audited as `admin via mcp:<token-name>`.
@@ -415,7 +420,7 @@ location / {
 │   ├── cmd/packupdate/        # Ed25519-signed .pgupdate packager & verifier
 │   ├── internal/
 │   │   ├── api/               # Admin router, middleware, DTOs & resource handlers
-│   │   ├── mcp/               # Built-in MCP (JSON-RPC, 19 groups / 240+ tools, compact discovery)
+│   │   ├── mcp/               # Built-in MCP (JSON-RPC, 19 groups / 277 tools, compact discovery)
 │   │   ├── service/           # campaign / mailer / sitehost / flow (incl. embedded runtime.js) /
 │   │   │                      #   payload/{model,proto,build} / telemetry / notification / events / llm
 │   │   ├── store/             # SQLite layer (WAL reader pool + tx stmtCache + unified schema.sql & stamp guard)
