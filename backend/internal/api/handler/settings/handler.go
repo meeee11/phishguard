@@ -61,7 +61,6 @@ type Handler struct {
 	runRetention                      func(context.Context) dto.RetentionRunResult
 	onWebhooksChanged                 func()
 	onGeoIPChanged                    func()
-	onMCPSettingsChanged              func()
 	guard                             *guard.Guard
 	secret                            *shared.SecretService
 	geoip                             *geoip.Service
@@ -97,11 +96,6 @@ func (h *Handler) SetOnWebhooksChanged(fn func()) {
 func (h *Handler) SetOnGeoIPChanged(fn func()) {
 	if h != nil {
 		h.onGeoIPChanged = fn
-	}
-}
-func (h *Handler) SetOnMCPSettingsChanged(fn func()) {
-	if h != nil {
-		h.onMCPSettingsChanged = fn
 	}
 }
 func (h *Handler) notifyGeoIPChanged() {
@@ -346,7 +340,6 @@ func (h *Handler) HandleMCP(w http.ResponseWriter, r *http.Request) {
 			v.Normalize()
 			return nil
 		},
-		apply: wrapApply(h.onMCPSettingsChanged != nil, func(mcpsvc.Settings) { h.onMCPSettingsChanged() }),
 		detail: func(v mcpsvc.Settings) string {
 			return fmt.Sprintf(`{"enabled":%t,"allow_sending":%t,"groups":%d}`, v.Enabled, v.AllowSending, len(v.Groups))
 		},

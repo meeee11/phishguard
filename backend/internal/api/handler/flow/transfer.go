@@ -140,7 +140,7 @@ func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
 	}
 	lang := i18n.Lang(r.Context())
 	kit, summary, found := builtin.GetScenarioBlueprint(strings.TrimSpace(req.BlueprintID), string(lang))
-	if failCond(w, r, condKey{!found || kit.Scenario == nil, "scenario.blueprint_not_found"}) {
+	if failCond(w, r, condKey{Bad: !found || kit.Scenario == nil, Key: "scenario.blueprint_not_found"}) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)

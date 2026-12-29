@@ -47,7 +47,9 @@ func WaitForProcessExit(pid int, timeout time.Duration) {
 // SpawnReplacement starts the updated executable with the same CLI args plus
 // -wait-pid=<currentPid> so it cleanly takes over once this process exits.
 func SpawnReplacement(exePath string, origArgs []string) error {
-	args := append(StripWaitPIDArg(origArgs), "-wait-pid", strconv.Itoa(os.Getpid()))
+	// Prepend -wait-pid before original args so Go's flag.Parse always sees it
+	// even if origArgs contains positional arguments or a "--" terminator.
+	args := append([]string{"-wait-pid", strconv.Itoa(os.Getpid())}, StripWaitPIDArg(origArgs)...)
 	cmd := exec.Command(exePath, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

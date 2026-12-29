@@ -146,7 +146,7 @@ type (
 		Pinned bool `json:"pinned" mcp:"desc=True to pin evidence against automatic quota pruning, false to unpin"`
 	}
 	BuilderAIDraftRequest struct {
-		Kind     string   `json:"kind" mcp:"enum=behavior|transport|packaging|recipe;desc=Resource kind to draft"`
+		Kind     string   `json:"kind" mcp:"enum=transport|packaging|recipe;desc=Resource kind to draft (behavior is C++: use builder_generate_source)"`
 		Prompt   string   `json:"prompt" mcp:"desc=Natural-language description of desired configuration"`
 		Current  JSONText `json:"current" mcp:"optional;json=object;desc=Existing draft to modify"`
 		ConfigID string   `json:"config_id" mcp:"optional;desc=LLM endpoint config ID"`

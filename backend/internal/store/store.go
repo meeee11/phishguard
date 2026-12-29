@@ -35,6 +35,7 @@ type (
 	CampaignStatus            = domaincampaign.CampaignStatus
 	Listener                  = model.Listener
 	ProfileRecord             = model.ProfileRecord
+	RuntimeHeader             = model.RuntimeHeader
 	ResourceRevision          = model.ResourceRevision
 	BuildRecipe               = model.BuildRecipe
 	BuildRecord               = model.BuildRecord
@@ -258,6 +259,14 @@ type ProfileRepo interface {
 	SearchProfiles(ctx context.Context, kind, search string, limit int) ([]ProfileRecord, error)
 }
 
+type RuntimeHeaderRepo interface {
+	ListRuntimeHeaders(ctx context.Context) ([]RuntimeHeader, error)
+	GetRuntimeHeader(ctx context.Context, name string) (RuntimeHeader, error)
+	CreateRuntimeHeader(ctx context.Context, h RuntimeHeader) (RuntimeHeader, error)
+	UpdateRuntimeHeader(ctx context.Context, h RuntimeHeader) (RuntimeHeader, error)
+	DeleteRuntimeHeader(ctx context.Context, name string) error
+}
+
 type RecipeRepo interface {
 	ListRecipes(ctx context.Context, search string, page, pageSize int) ([]BuildRecipe, int, error)
 	SearchBuildRecipes(ctx context.Context, search string, limit int) ([]BuildRecipe, error)
@@ -303,7 +312,6 @@ type HostRepo interface {
 	BindHostIdentity(ctx context.Context, id model.HostIdentity) error
 	ListHostIdentityHashes(ctx context.Context, hostID, kind string) ([]string, error)
 	UpsertHostLink(ctx context.Context, link HostPayloadLink) (bool, HostPayloadLink, error)
-	RecordHostMergeConflict(ctx context.Context, c model.HostMergeConflict) error
 	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
 	DeleteHost(ctx context.Context, id string) ([]string, error)
 	MergeHosts(ctx context.Context, targetID, sourceID string) (Host, error)
@@ -371,6 +379,7 @@ type Store interface {
 	BeaconStore
 	RevisionRepo
 	ProfileRepo
+	RuntimeHeaderRepo
 	RecipeRepo
 	BuildRepo
 	IssuedRepo
@@ -434,7 +443,7 @@ type Store interface {
 	NextPendingCampaignSendJobTime(ctx context.Context) (doctime.Instant, bool, error)
 	ClaimCampaignSendJob(ctx context.Context, id string) (bool, error)
 	TouchCampaignSendJob(ctx context.Context, id string) error
-	CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) error
+	CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) (bool, error)
 	FailCampaignSendJob(ctx context.Context, id, message string) error
 	FailCampaignSendJobWithCounts(ctx context.Context, id, message string, sent, failed int) error
 	RecordCampaignSendJobCounts(ctx context.Context, id string, sent, failed int) error

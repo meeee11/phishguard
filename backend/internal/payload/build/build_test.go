@@ -19,24 +19,10 @@ func dummyServerPub() string {
 }
 
 func TestConfigBlockRoundTripAndTamper(t *testing.T) {
-	prog, err := CompileProgram(model.NewCatalog(), model.BehaviorProfile{
-		SchemaVersion: 4,
-		Modules: []model.ModuleInstance{
-			{ID: "id", Type: "system.identity", Fields: []string{"hostname", "machine_id"}},
-		},
-		Actions: []model.ActionStep{
-			{Type: "collect", Params: json.RawMessage(`{"instances":["id"]}`)},
-			{Type: "send", Params: json.RawMessage(`{"what":"events"}`)},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	payload := ConfigPayload{
 		PayloadID: "0123456789abcdef0123456789abcdef", TargetLabel: "t@example.test",
 		Endpoint:  EndpointConfig{Host: "127.0.0.1", Port: 443, KeyID: "key", ServerPubB64: dummyServerPub()},
 		Transport: TransportConfig{Method: "POST", Path: "/x", Codec: "raw"},
-		Program:   prog,
 	}
 	block, err := EncodeConfigBlock(payload)
 	if err != nil {
@@ -46,7 +32,7 @@ func TestConfigBlockRoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.PayloadID != payload.PayloadID || got.Transport.Codec != "raw" || len(got.Program.Modules) != 1 {
+	if got.PayloadID != payload.PayloadID || got.Transport.Codec != "raw" || got.TargetLabel != payload.TargetLabel {
 		t.Fatalf("roundtrip mismatch: %+v", got)
 	}
 	bad := append([]byte(nil), block...)
@@ -61,14 +47,14 @@ func TestConfigBlockRoundTripAndTamper(t *testing.T) {
 	}
 }
 
-func TestGenericRuntimeCompilesAndInjectsAGCF(t *testing.T) {
+func TestCustomSourceCompilesAndInjectsAGCF(t *testing.T) {
 	comp := NewCompiler()
 	if _, err := comp.resolve(model.ArchX64); err != nil {
 		t.Skipf("MinGW x64 unavailable: %v", err)
 	}
-	exe, err := comp.Compile(context.Background(), model.ArchX64, genericAgentSource)
+	exe, err := comp.Compile(context.Background(), model.ArchX64, model.DefaultCustomSource)
 	if err != nil {
-		t.Fatalf("compile generic runtime: %v", err)
+		t.Fatalf("compile custom source: %v", err)
 	}
 	placeholder := make([]byte, ConfigCapacity)
 	copy(placeholder, []byte("AGCF"))
@@ -86,7 +72,6 @@ func TestGenericRuntimeCompilesAndInjectsAGCF(t *testing.T) {
 		PayloadID: "0123456789abcdef0123456789abcdef", TargetLabel: "t",
 		Endpoint:  EndpointConfig{Host: "127.0.0.1", Port: 8443, KeyID: "k", ServerPubB64: dummyServerPub()},
 		Transport: TransportConfig{Method: "POST", Path: "/p", Codec: "json_b64"},
-		Program:   Program{Version: ProgramVersion},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -145,9 +130,7 @@ func TestL0CompileFailureRecordedInBuildRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	bJSON, _ := json.Marshal(model.BehaviorProfile{
-		SchemaVersion: 4,
-		Modules:       []model.ModuleInstance{{ID: "id", Type: "system.identity", Fields: []string{"hostname"}}},
-		Actions:       []model.ActionStep{{Type: "collect", Params: json.RawMessage(`{"instances":["id"]}`)}, {Type: "send", Params: json.RawMessage(`{"what":"events"}`)}},
+		SchemaVersion: 4, CustomSource: "int main() { return 0; }\n",
 	})
 	ap, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "beh", ConfigJSON: string(bJSON), SchemaVersion: 4}, "", "")
 	if err != nil {
@@ -202,7 +185,6 @@ func TestCustomSourceL0CacheKeyIsolationAndPeek(t *testing.T) {
 		Arch: model.ArchX64,
 		Behavior: model.BehaviorProfile{
 			SchemaVersion: 4,
-			SourceMode:    "custom",
 			CustomSource:  "int main() { return 0; }\n",
 		},
 	}
@@ -210,20 +192,14 @@ func TestCustomSourceL0CacheKeyIsolationAndPeek(t *testing.T) {
 		Arch: model.ArchX64,
 		Behavior: model.BehaviorProfile{
 			SchemaVersion: 4,
-			SourceMode:    "custom",
 			CustomSource:  "int main() { return 1; }\n",
 		},
-	}
-	rbDecl := &ResolvedBuild{
-		Arch:     model.ArchX64,
-		Behavior: model.BehaviorProfile{SchemaVersion: 4, SourceMode: "declarative"},
 	}
 
 	keyA := svc.l0CacheKey(rbA)
 	keyB := svc.l0CacheKey(rbB)
-	keyDecl := svc.l0CacheKey(rbDecl)
-	if keyA == keyB || keyA == keyDecl || keyB == keyDecl {
-		t.Fatalf("expected distinct L0 cache keys, got A=%s B=%s decl=%s", keyA, keyB, keyDecl)
+	if keyA == keyB {
+		t.Fatalf("expected distinct L0 cache keys, got A=%s B=%s", keyA, keyB)
 	}
 	if got := svc.PeekCache(rbA); got != "none" {
 		t.Fatalf("expected cold cache, got %q", got)
@@ -246,5 +222,108 @@ func TestCustomSourceL0CacheKeyIsolationAndPeek(t *testing.T) {
 	}
 	if got := svc.PeekCache(rbB); got != "none" {
 		t.Fatalf("expected different custom source to miss cache, got %q", got)
+	}
+}
+
+func TestCustomHeadersL0CacheInvalidationAndCompilation(t *testing.T) {
+	builtins := BuiltinHeaders()
+	if len(builtins) != 5 {
+		t.Fatalf("expected 5 built-in headers, got %d", len(builtins))
+	}
+	if !model.IsBuiltinHeaderName("agent_pdf.h") {
+		t.Fatal("agent_pdf.h must be a builtin header")
+	}
+	ctx := context.Background()
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "headers_build.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	st := sqlite.New(db)
+	kr, err := crypto.EnsureBeaconKeyring(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	behCfg, _ := json.Marshal(model.BehaviorProfile{
+		SchemaVersion: 4,
+		CustomSource:  "#include \"agent_runtime.h\"\n#include \"custom_val.h\"\nint main() { return custom::code(); }\n",
+	})
+	beh, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{
+		Name: "uses-custom-header", SchemaVersion: 4, ConfigJSON: string(behCfg),
+	}, "init", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgCfg, _ := json.Marshal(model.PackagingProfile{
+		SchemaVersion: 4,
+		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
+	})
+	pkg, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{
+		Name: "pkg", SchemaVersion: 4, ConfigJSON: string(pkgCfg),
+	}, "init", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := st.CreateRecipe(ctx, model.BuildRecipe{
+		Name: "hdr-recipe", Arch: model.ArchX64, OutputName: "a.exe",
+		Refs: model.RecipeRefs{
+			Behavior:  model.ResourceRef{ID: beh.ID, Revision: beh.Revision, Pin: "pinned"},
+			Packaging: model.ResourceRef{ID: pkg.ID, Revision: pkg.Revision, Pin: "pinned"},
+		},
+		Endpoint: model.EndpointBinding{CallbackHost: "127.0.0.1", CallbackPort: 443},
+	}, "init", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := New(st, kr, NewCompiler(), nil)
+	rb0, err := svc.ResolveBuild(ctx, BuildRequest{RecipeID: recipe.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key0 := svc.l0CacheKey(rb0)
+
+	hdr1, err := st.CreateRuntimeHeader(ctx, model.RuntimeHeader{
+		Name:        "custom_val.h",
+		Description: "returns exit code",
+		Content:     "#pragma once\nnamespace custom { inline int code() { return 0; } }\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb1, err := svc.ResolveBuild(ctx, BuildRequest{RecipeID: recipe.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key1 := svc.l0CacheKey(rb1)
+	if key1 == key0 {
+		t.Fatalf("expected custom header addition to change L0 cache key: %s", key1)
+	}
+	if !strings.Contains(rb1.SnapshotJSON, `"custom_val.h"`) {
+		t.Fatalf("expected custom header name recorded in build snapshot: %s", rb1.SnapshotJSON)
+	}
+
+	hdr1.Content = "#pragma once\nnamespace custom { inline int code() { return 3; } }\n"
+	if _, err := st.UpdateRuntimeHeader(ctx, hdr1); err != nil {
+		t.Fatal(err)
+	}
+	rb2, err := svc.ResolveBuild(ctx, BuildRequest{RecipeID: recipe.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key2 := svc.l0CacheKey(rb2)
+	if key2 == key1 {
+		t.Fatalf("expected custom header update to invalidate L0 cache key: %s", key2)
+	}
+
+	if _, err := svc.compiler.resolve(model.ArchX64); err != nil {
+		t.Skipf("MinGW x64 unavailable for full custom header compile: %v", err)
+	}
+	exe, err := svc.compiler.CompileWithHeaders(ctx, model.ArchX64, rb2.Behavior.CustomSource, rb2.CustomHeaders)
+	if err != nil {
+		t.Fatalf("compile with custom header failed: %v", err)
+	}
+	if len(exe) < 1024 {
+		t.Fatalf("unexpectedly small exe: %d bytes", len(exe))
 	}
 }

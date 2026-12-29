@@ -124,11 +124,6 @@ func (s *Store) ListCampaigns(ctx context.Context, search string, status string,
 	if err != nil {
 		return nil, 0, wrapErr("list campaigns", err)
 	}
-	if !sortByTC {
-		if err := s.attachCampaignTargetCounts(ctx, list); err != nil {
-			return nil, 0, err
-		}
-	}
 	if err := s.attachCampaignFunnelSummaries(ctx, list); err != nil {
 		return nil, 0, err
 	}
@@ -148,7 +143,7 @@ func (s *Store) ListRecentCampaigns(ctx context.Context, limit int) ([]Campaign,
 	if limit <= 0 {
 		limit = 10
 	}
-	list, err := queryAllCached(ctx, s,
+	list, err := queryAll(ctx, s.reader(ctx),
 		campaignSelectSQL(`0`, `''`, ``)+` WHERE c.archived_at IS NULL ORDER BY c.created_at DESC, c.rowid DESC LIMIT ?`,
 		[]any{limit}, scanCampaign)
 	if err != nil {
@@ -207,6 +202,7 @@ func (s *Store) attachCampaignFunnelSummaries(ctx context.Context, list []Campai
 		}
 		for cid, f := range funnels {
 			if idx, ok := idxByID[cid]; ok {
+				list[idx].TargetCount = f.TargetTotal
 				list[idx].SentCount = f.Sent
 				list[idx].FailedCount = f.Failed
 				list[idx].OpenedCount = f.Opened
@@ -229,6 +225,7 @@ func (s *Store) attachCampaignBeaconCounts(ctx context.Context, list []Campaign)
 			FROM issued_payloads ip
 			JOIN payload_runs pr ON pr.payload_id = ip.payload_id
 			WHERE ip.campaign_id IN (` + ph + `)
+			  AND ip.source NOT IN ('campaign_canary', 'campaign_preview')
 			GROUP BY ip.campaign_id`
 	}, nil, func(r rowScanner) error {
 		var cid string
@@ -308,7 +305,7 @@ func writeCampaignSenderRoutes(ctx context.Context, exec sqlExecutor, campaignID
 }
 
 func (s *Store) GetCampaign(ctx context.Context, id string) (Campaign, error) {
-	c, err := getOneCached(ctx, s,
+	c, err := getOne(ctx, s.reader(ctx),
 		campaignSelectSQL(`(SELECT COUNT(*) FROM campaign_targets ct WHERE ct.campaign_id = c.id AND ct.status = 'active')`, `c.archive_summary`, ``)+` WHERE c.id = ?`,
 		[]any{id}, scanCampaign)
 	if err != nil {
@@ -323,7 +320,7 @@ func (s *Store) GetCampaign(ctx context.Context, id string) (Campaign, error) {
 }
 
 func (s *Store) GetCampaignStatus(ctx context.Context, id string) (string, error) {
-	status, err := getOneCached(ctx, s, `SELECT status FROM campaigns WHERE id = ?`, []any{id}, scanString)
+	status, err := getOne(ctx, s.reader(ctx), `SELECT status FROM campaigns WHERE id = ?`, []any{id}, scanString)
 	return status, wrapErr("get campaign status", err)
 }
 

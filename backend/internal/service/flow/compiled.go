@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -36,8 +35,8 @@ type (
 )
 
 var (
-	regexCache      sync.Map
-	regexCacheCount atomic.Int64
+	regexCacheMu    sync.RWMutex
+	regexCache      = make(map[string]*regexp.Regexp, 64)
 	invalidRegexVal = new(regexp.Regexp)
 	invalidExpr     = &compiledExpr{}
 	dateFormats     = [3]string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05"}
@@ -64,9 +63,12 @@ func compileRegex(pattern string) *regexp.Regexp {
 	if pattern == "" || len(pattern) > regexPatternLimit {
 		return nil
 	}
-	if v, ok := regexCache.Load(pattern); ok {
-		if re := v.(*regexp.Regexp); re != invalidRegexVal {
-			return re
+	regexCacheMu.RLock()
+	cached, ok := regexCache[pattern]
+	regexCacheMu.RUnlock()
+	if ok {
+		if cached != invalidRegexVal {
+			return cached
 		}
 		return nil
 	}
@@ -75,13 +77,12 @@ func compileRegex(pattern string) *regexp.Regexp {
 	if err != nil {
 		val = invalidRegexVal
 	}
-	if regexCacheCount.Load() >= 512 {
-		regexCache.Range(func(k, _ any) bool { regexCache.Delete(k); return true })
-		regexCacheCount.Store(0)
+	regexCacheMu.Lock()
+	if len(regexCache) >= 512 {
+		clear(regexCache)
 	}
-	if _, loaded := regexCache.LoadOrStore(pattern, val); !loaded {
-		regexCacheCount.Add(1)
-	}
+	regexCache[pattern] = val
+	regexCacheMu.Unlock()
 	return re
 }
 

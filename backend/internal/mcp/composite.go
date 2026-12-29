@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -322,26 +324,146 @@ func maskFormSubmissionsPayload(raw any) any {
 	if !ok {
 		return raw
 	}
-	rows, _ := root["submissions"].([]any)
-	for _, item := range rows {
-		row, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if fields, ok := row["fields"].(map[string]any); ok {
-			maskFieldsMap(fields)
-		}
-		if steps, ok := row["steps"].([]any); ok {
-			for _, stItem := range steps {
-				if step, ok := stItem.(map[string]any); ok {
-					if sf, ok := step["fields"].(map[string]any); ok {
-						maskFieldsMap(sf)
+	maskSubmissionRows := func(rows []any) {
+		for _, item := range rows {
+			row, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if fields, ok := row["fields"].(map[string]any); ok {
+				maskFieldsMap(fields)
+			}
+			if pages, ok := row["pages"].([]any); ok {
+				for _, pItem := range pages {
+					if pg, ok := pItem.(map[string]any); ok {
+						if pf, ok := pg["fields"].(map[string]any); ok {
+							maskFieldsMap(pf)
+						}
+					}
+				}
+			}
+			if steps, ok := row["steps"].([]any); ok {
+				for _, stItem := range steps {
+					if step, ok := stItem.(map[string]any); ok {
+						if sf, ok := step["fields"].(map[string]any); ok {
+							maskFieldsMap(sf)
+						}
 					}
 				}
 			}
 		}
 	}
+	if rows, ok := root["submissions"].([]any); ok {
+		maskSubmissionRows(rows)
+	}
+	if rows, ok := root["data"].([]any); ok {
+		maskSubmissionRows(rows)
+	}
+	if vars, ok := root["variables"].(map[string]any); ok {
+		maskFieldsMap(vars)
+	}
 	return root
+}
+
+func maskMetadataJSONString(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed[0] != '{' {
+		return raw
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj == nil {
+		return raw
+	}
+	maskFieldsMap(obj)
+	for _, nestedKey := range []string{"fields", "page_fields", "submitted_fields", "variables"} {
+		if m, ok := obj[nestedKey].(map[string]any); ok {
+			maskFieldsMap(m)
+		}
+	}
+	if steps, ok := obj["steps"].([]any); ok {
+		for _, st := range steps {
+			if sm, ok := st.(map[string]any); ok {
+				if sf, ok := sm["fields"].(map[string]any); ok {
+					maskFieldsMap(sf)
+				}
+			}
+		}
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return string(b)
+}
+
+func maskEventMetadataPayload(raw any) any {
+	maskRows := func(rows []any) {
+		for _, item := range rows {
+			rm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, key := range []string{"metadata_json", "metadata"} {
+				if s, ok := rm[key].(string); ok && s != "" {
+					rm[key] = maskMetadataJSONString(s)
+				} else if m, ok := rm[key].(map[string]any); ok {
+					maskFieldsMap(m)
+					if f, ok := m["fields"].(map[string]any); ok {
+						maskFieldsMap(f)
+					}
+				}
+			}
+		}
+	}
+	if rows, ok := raw.([]any); ok {
+		maskRows(rows)
+		return rows
+	}
+	root, ok := raw.(map[string]any)
+	if !ok {
+		return raw
+	}
+	for _, listKey := range []string{"data", "items", "events"} {
+		if rows, ok := root[listKey].([]any); ok {
+			maskRows(rows)
+		}
+	}
+	return root
+}
+
+func maskSensitiveToolResult(toolName string, res callToolResult) callToolResult {
+	if res.IsError {
+		return res
+	}
+	var maskFn func(any) any
+	switch toolName {
+	case "campaigns_form_submissions", "persons_submissions", "flow_status":
+		maskFn = maskFormSubmissionsPayload
+	case "campaigns_target_events", "flow_journey", "sites_timeline":
+		maskFn = maskEventMetadataPayload
+	default:
+		return res
+	}
+	var raw any
+	if res.StructuredContent != nil {
+		raw = res.StructuredContent
+	} else if len(res.Content) > 0 && res.Content[0].Text != "" {
+		if err := json.Unmarshal([]byte(res.Content[0].Text), &raw); err != nil {
+			return res
+		}
+	} else {
+		return res
+	}
+	masked := maskFn(raw)
+	b, err := json.Marshal(masked)
+	if err != nil {
+		return res
+	}
+	structured := res.StructuredContent
+	if _, ok := masked.(map[string]any); ok {
+		structured = masked
+	}
+	return callText(string(b), false, structured)
 }
 
 func runCampaignDebrief(ctx context.Context, call InternalCaller, args Args) callToolResult {
@@ -458,8 +580,17 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 		importBody["placement_mode"] = pm
 	}
 
-	// MCP callNamedTool already enforces command_id idempotency across the full composite call.
-	impRaw, impStatus, impErr := callJSON(ctx, call, http.MethodPost, "/api/persons/import", nil, importBody, "POST /api/persons/import")
+	// Derive a deterministic, token-scoped command_id for Step 1 (/api/persons/import)
+	// so retrying after a Step 2 publish failure replays Step 1 without duplicating
+	// roster versions and distinct MCP tokens never collide in shared.Commands.
+	var impQuery url.Values
+	if cmdID := strings.TrimSpace(args.String("command_id")); cmdID != "" {
+		tokID := mcpTokenIDFromContext(ctx)
+		sum := sha256.Sum256([]byte(tokID + "\x00" + cmdID))
+		derived := "mcp-apr:" + hex.EncodeToString(sum[:16])
+		impQuery = url.Values{"command_id": {derived}}
+	}
+	impRaw, impStatus, impErr := callJSON(ctx, call, http.MethodPost, "/api/persons/import", impQuery, importBody, "POST /api/persons/import")
 	if impStatus < 200 || impStatus >= 300 {
 		if strings.TrimSpace(impErr) == "" {
 			impErr = http.StatusText(impStatus)

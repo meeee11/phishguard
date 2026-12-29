@@ -71,11 +71,22 @@ func runRotateMasterKey(args []string) int {
 	if strings.Contains(resolvedDB, "?") {
 		sep = "&"
 	}
-	db, err := sql.Open("sqlite", resolvedDB+sep+"_pragma=busy_timeout(5000)&_txlock=immediate")
+	db, err := sql.Open("sqlite", resolvedDB+sep+"_pragma=busy_timeout(5000)&_txlock=exclusive")
 	if err != nil {
 		return failUnchanged("打开数据库失败: %v", err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA locking_mode = EXCLUSIVE`); err != nil {
+		return failUnchanged("无法获取数据库独占锁（请确认 fishtool 主服务已完全停止）: %v", err)
+	}
+	// PRAGMA locking_mode = EXCLUSIVE only sets an in-memory flag until the first
+	// transaction; probe with BEGIN EXCLUSIVE now so active service contention
+	// surfaces immediately with a clear operator message.
+	if _, err := db.Exec(`BEGIN EXCLUSIVE`); err != nil {
+		return failUnchanged("无法获取数据库独占锁（请确认 fishtool 主服务已完全停止）: %v", err)
+	}
+	_, _ = db.Exec(`ROLLBACK`)
 	if err := sqlite.Migrate(context.Background(), db); err != nil {
 		return failUnchanged("数据库迁移失败: %v", err)
 	}

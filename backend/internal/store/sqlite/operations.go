@@ -30,7 +30,7 @@ func (s *Store) GetOperationalStats(ctx context.Context) (domainoperations.Stats
 func (s *Store) GetReadinessSnapshot(ctx context.Context) (domainoperations.ReadinessSnapshot, error) {
 	var snap domainoperations.ReadinessSnapshot
 	var f [7]int
-	if err := s.cachedQueryRow(ctx,
+	if err := s.reader(ctx).QueryRowContext(ctx,
 		`SELECT (SELECT COUNT(*) FROM campaigns), EXISTS(SELECT 1 FROM org_units), EXISTS(SELECT 1 FROM persons), EXISTS(SELECT 1 FROM smtp_accounts), EXISTS(SELECT 1 FROM email_templates), EXISTS(SELECT 1 FROM scenarios), EXISTS(SELECT 1 FROM site_services), EXISTS(SELECT 1 FROM site_services WHERE status = 'running')`).Scan(
 		&snap.Campaigns, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6]); err != nil {
 		return domainoperations.ReadinessSnapshot{}, fmt.Errorf("readiness snapshot: %w", err)

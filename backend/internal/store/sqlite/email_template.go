@@ -152,7 +152,7 @@ func (s *Store) CountCampaignsUsingEmailTemplate(ctx context.Context, id string)
 	return queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaigns WHERE email_template_id = ?`, id)
 }
 func (s *Store) ListEmailTemplateNamesByAttachment(ctx context.Context, attachmentID string) ([]string, error) {
-	return queryAllCached(ctx, s, `SELECT et.name FROM email_template_attachments eta JOIN email_templates et ON et.id = eta.template_id WHERE eta.attachment_id = ? ORDER BY et.name`, []any{attachmentID}, func(r rowScanner) (string, error) {
+	return queryAll(ctx, s.reader(ctx), `SELECT et.name FROM email_template_attachments eta JOIN email_templates et ON et.id = eta.template_id WHERE eta.attachment_id = ? ORDER BY et.name`, []any{attachmentID}, func(r rowScanner) (string, error) {
 		var name string
 		return name, r.Scan(&name)
 	})

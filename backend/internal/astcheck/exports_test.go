@@ -142,8 +142,7 @@ var (
 	// live even though no line names it, and a documented test seam is live for
 	// the suite that owns it.
 	keep = map[string]string{
-		"model.EvalConditionMap (internal/payload/model/condition_eval.go)": "reference condition evaluator used to assert shared ConditionNode truth-table vectors",
-		"build.DecodeConfigBlock (internal/payload/build/program.go)":       "test/dev decoder used to verify AGCF resource round-trips and tamper detection",
+		"build.DecodeConfigBlock (internal/payload/build/program.go)": "test/dev decoder used to verify AGCF resource round-trips and tamper detection",
 		"proto.SealRandom (internal/payload/proto/protocol.go)":             "test client envelope sealer used by telemetry/e2e contract tests",
 		"proto.EncodeArtifactBody (internal/payload/proto/protocol.go)":     "reference frame encoder mirroring the C++ runtime; exercised by contract tests",
 		"proto.EncodeInnerFrame (internal/payload/proto/protocol.go)":       "reference inner-frame encoder mirroring the C++ runtime; exercised by contract tests",

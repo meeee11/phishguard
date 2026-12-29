@@ -46,7 +46,7 @@ func TestWriteSubmissionEventPrependsMountPrefix(t *testing.T) {
 	}
 
 	if notify := eng.writeSubmissionEventDeferred(ctx, &sess, page, map[string]string{"user": "alice"}, SubmitMeta{MountPrefix: "/portal"}, 1, false, nil); notify != nil {
-		notify()
+		notify(ctx)
 	}
 
 	events, _, err := st.ListCampaignEventsByType(ctx, camp.ID, string(store.EventFormSubmitted), 1, 10)

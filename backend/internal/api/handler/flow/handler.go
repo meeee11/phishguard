@@ -151,7 +151,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	sc.Config.PublishedVersion = 1
 	sc.Config.PublishedAt = nowStr
 	sc.Config.DraftDirty = false
-	if failCond(w, r, condKey{sc.Name == "", "scenario.name_required"}, condKey{sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{sc.CompletionPath != "" && !flowengine.ValidScenarioPathFormat(sc.CompletionPath), "flow.page_path_invalid"}) || failVal(w, r, sc.Config.Validate()) {
+	if failCond(w, r, condKey{Bad: sc.Name == "", Key: "scenario.name_required"}, condKey{Bad: sc.AccessPolicy != "" && !domainflow.AccessPolicy(sc.AccessPolicy).Valid(), Key: "scenario.invalid_access_policy"}, condKey{Bad: sc.CompletionPath != "" && !flowengine.ValidScenarioPathFormat(sc.CompletionPath), Key: "flow.page_path_invalid"}) || failVal(w, r, sc.Config.Validate()) {
 		return
 	}
 	var created store.Scenario
@@ -221,7 +221,7 @@ func (h *Handler) UpdateScenario(w http.ResponseWriter, r *http.Request) {
 		cur.Config = cfg
 	}
 	cur.Config.DraftDirty = true
-	if failCond(w, r, condKey{cur.Name == "", "scenario.name_required"}, condKey{!domainflow.AccessPolicy(cur.AccessPolicy).Valid(), "scenario.invalid_access_policy"}, condKey{cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", "scenario.invalid_status"}) {
+	if failCond(w, r, condKey{Bad: cur.Name == "", Key: "scenario.name_required"}, condKey{Bad: !domainflow.AccessPolicy(cur.AccessPolicy).Valid(), Key: "scenario.invalid_access_policy"}, condKey{Bad: cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", Key: "scenario.invalid_status"}) {
 		return
 	}
 	if cur.EntryPageID != "" {
@@ -301,7 +301,7 @@ func (h *Handler) HandleScenarioCatalog(w http.ResponseWriter, r *http.Request) 
 	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "scenario.catalog_failed")
 }
 func serveCampaignFlowSlice[T any](w http.ResponseWriter, r *http.Request, phrase string, fetch func(context.Context, string) ([]T, error)) {
-	if cid := r.URL.Query().Get("campaign_id"); !failCond(w, r, condKey{cid == "", "flow.campaign_id_missing"}) {
+	if cid := r.URL.Query().Get("campaign_id"); !failCond(w, r, condKey{Bad: cid == "", Key: "flow.campaign_id_missing"}) {
 		data, err := fetch(r.Context(), cid)
 		writeOrInternal(w, r, http.StatusOK, nonNil(data), err, phrase)
 	}
@@ -315,7 +315,7 @@ func (h *Handler) HandleFlowBranches(w http.ResponseWriter, r *http.Request) {
 func flowActor(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	q := r.URL.Query()
 	tok, tid := q.Get("token"), q.Get("target_id")
-	return tok, tid, !failCond(w, r, condKey{tok == "" && tid == "", "flow.token_or_target_missing"})
+	return tok, tid, !failCond(w, r, condKey{Bad: tok == "" && tid == "", Key: "flow.token_or_target_missing"})
 }
 func (h *Handler) HandleFlowJourney(w http.ResponseWriter, r *http.Request) {
 	if tok, tid, ok := flowActor(w, r); ok {

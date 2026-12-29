@@ -1,6 +1,6 @@
 import { FileText, Plus, Trash2 } from 'lucide-react';
 import {
-  Badge, Button, Checkbox, DisclosurePanel, Field, Input, Select, Textarea,
+  Badge, Button, Checkbox, DisclosurePanel, Field, Input, PasswordInput, Select, Textarea,
 } from '@/design-system';
 import type { CatalogResponse, DeliveryProfileConfig, PackagingProfileConfig } from '@/api/builder';
 import { useT } from '@/i18n';
@@ -52,6 +52,18 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
     const copy = [...nodes];
     copy[idx] = { ...copy[idx]!, ...patch };
     setNodes(copy);
+  };
+  const removeNode = (idx: number) => {
+    const removed = nodes[idx];
+    const remaining = nodes.filter((_, i) => i !== idx).map(n => (
+      removed && n.type === 'shortcut' && n.target === removed.id ? { ...n, target: '' } : n
+    ));
+    const currentEntry = delivery.entry || '';
+    const entryStillExists = remaining.some(n => n.id === currentEntry);
+    setDelivery({
+      nodes: remaining,
+      entry: entryStillExists ? currentEntry : (remaining[0]?.id ?? ''),
+    });
   };
 
   return (
@@ -162,7 +174,7 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
                 />
                 {t('builder.delivery.nodeEntry')}
               </label>
-              <Button size="iconSm" variant="ghost" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => setNodes(nodes.filter((_, i) => i !== idx))}>
+              <Button size="iconSm" variant="ghost" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => removeNode(idx)}>
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -224,7 +236,9 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
             <Select
               size="sm"
               value={container?.type || 'none'}
-              onValueChange={v => setDelivery({ container: { ...(container ?? {}), type: v } })}
+              onValueChange={v => setDelivery({
+                container: v === 'none' ? { type: 'none' } : { ...(container ?? {}), type: v },
+              })}
               options={[
                 { value: 'none', label: t('builder.delivery.containerNone') },
                 { value: 'zip', label: t('builder.delivery.containerZip') },
@@ -244,7 +258,11 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
                 <Select
                   size="sm"
                   value={container.encryption || 'none'}
-                  onValueChange={v => setDelivery({ container: { ...container, encryption: v } })}
+                  onValueChange={v => setDelivery({
+                    container: v === 'none'
+                      ? { ...container, encryption: 'none', password_mode: 'none', password: '' }
+                      : { ...container, encryption: v },
+                  })}
                   options={[
                     { value: 'none', label: t('builder.delivery.pwNone') },
                     { value: 'aes256', label: 'aes256' },
@@ -255,7 +273,11 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
                 <Select
                   size="sm"
                   value={container.password_mode || 'none'}
-                  onValueChange={v => setDelivery({ container: { ...container, password_mode: v } })}
+                  onValueChange={v => setDelivery({
+                    container: v === 'fixed'
+                      ? { ...container, password_mode: v }
+                      : { ...container, password_mode: v, password: '' },
+                  })}
                   options={[
                     { value: 'none', label: t('builder.delivery.pwNone') },
                     { value: 'fixed', label: t('builder.delivery.pwFixed') },
@@ -265,7 +287,7 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
               </Field>
               {container.password_mode === 'fixed' && (
                 <Field label={t('builder.delivery.fixedPassword')}>
-                  <Input
+                  <PasswordInput
                     value={container.password ?? ''}
                     onChange={e => setDelivery({ container: { ...container, password: e.target.value } })}
                   />

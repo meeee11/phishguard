@@ -382,7 +382,14 @@ func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid strin
 	}
 	is5m := minT.IsZero() || maxT.Sub(minT) <= 3*time.Hour
 	mode, step, n := warRoomTern(is5m, "5m", "1h"), warRoomTern(is5m, 5*time.Minute, time.Hour), 24
-	end := warRoomTern(!maxT.IsZero() && now.Sub(maxT) > time.Duration(n)*step, maxT, now.In(loc)).Truncate(step)
+	ref := warRoomTern(!maxT.IsZero() && now.Sub(maxT) > time.Duration(n)*step, maxT.In(loc), now.In(loc))
+	// Align by subtracting local minute/second/ns remainders from ref so both
+	// fractional-hour zones (e.g. +05:30) and DST fall-back repeated hours stay exact.
+	remMin := ref.Minute()
+	if is5m {
+		remMin = ref.Minute() % 5
+	}
+	end := ref.Add(-time.Duration(remMin)*time.Minute - time.Duration(ref.Second())*time.Second - time.Duration(ref.Nanosecond()))
 	start, points := end.Add(-time.Duration(n-1)*step), make([]domaincampaign.WarRoomTimelinePoint, n)
 	for i := range points {
 		bt := start.Add(time.Duration(i) * step)

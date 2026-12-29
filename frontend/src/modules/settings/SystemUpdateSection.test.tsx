@@ -263,10 +263,26 @@ describe('SystemUpdateSection', () => {
     expect(screen.getByText('新版本已就位，正在平滑重启服务…')).toBeInTheDocument();
     expect(screen.queryByText(/已成功升级至/)).not.toBeInTheDocument();
 
-    // After second poll (new started_at), transitions to recovered.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1600);
+    // After second poll (new started_at), transitions to recovered and schedules auto-reload.
+    const reloadSpy = vi.fn();
+    const origLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...origLocation, reload: reloadSpy },
     });
-    expect(screen.getByText(/已成功升级至 v2\.16\.0/)).toBeInTheDocument();
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600);
+      });
+      expect(screen.getByText(/已成功升级至 v2\.16\.0/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '立即刷新页面' })).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600);
+      });
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: origLocation });
+    }
   });
 });

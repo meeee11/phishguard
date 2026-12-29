@@ -85,10 +85,10 @@ func (s *Store) SetSiteFavicon(ctx context.Context, siteID, assetName string) er
 	})
 }
 func (s *Store) SiteFaviconAsset(ctx context.Context, siteID string) (SiteAsset, error) {
-	return getOneCached(ctx, s, `SELECT a.id, a.site_id, a.name, a.content_type, a.size_bytes, a.sha256, a.storage_name, a.created_at FROM site_services ss JOIN site_assets a ON a.id = ss.favicon_asset_id AND a.site_id = ss.id WHERE ss.id = ?`, []any{siteID}, scanAsset)
+	return getOne(ctx, s.reader(ctx), `SELECT a.id, a.site_id, a.name, a.content_type, a.size_bytes, a.sha256, a.storage_name, a.created_at FROM site_services ss JOIN site_assets a ON a.id = ss.favicon_asset_id AND a.site_id = ss.id WHERE ss.id = ?`, []any{siteID}, scanAsset)
 }
 func (s *Store) GetSiteAssetByName(ctx context.Context, siteID, name string) (SiteAsset, error) {
-	return getOneCached(ctx, s, `SELECT `+siteAssetCols+` FROM site_assets WHERE site_id = ? AND name = ?`, []any{siteID, strings.TrimPrefix(name, "/")}, scanAsset)
+	return getOne(ctx, s.reader(ctx), `SELECT `+siteAssetCols+` FROM site_assets WHERE site_id = ? AND name = ?`, []any{siteID, strings.TrimPrefix(name, "/")}, scanAsset)
 }
 func (s *Store) DeleteSiteAsset(ctx context.Context, siteID, id string) (string, error) {
 	var storageName string

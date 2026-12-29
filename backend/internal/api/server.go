@@ -45,8 +45,8 @@ import (
 	"fishtool/internal/guard"
 	"fishtool/internal/logutil"
 	mcpsvc "fishtool/internal/mcp"
-	"fishtool/internal/peutil"
 	payloadbuild "fishtool/internal/payload/build"
+	"fishtool/internal/report"
 	"fishtool/internal/telemetry"
 	campaignservice "fishtool/internal/service/campaign"
 	"fishtool/internal/service/cftunnel"
@@ -235,13 +235,10 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 			return c.Status, nil
 		})
 	}
-	s.settingsHandler.SetOnMCPSettingsChanged(s.mcpServer.InvalidateSettingsCache)
-	s.mcpAdminHandler.SetOnTokensChanged(s.mcpServer.InvalidateTokenCache)
-	s.mcpAdminHandler.SetOnFlushStats(s.mcpServer.FlushStats)
 	s.mcpServer.SetRoutePatternCheck(s.routePattern)
 	s.mcpServer.SetDispatch(s.dispatchInternal)
 
-	cspSources := append(frontend.CSPScriptSources(ap), flowengine.SandboxBridgeCSPSource())
+	cspSources := append(frontend.CSPScriptSources(ap), flowengine.SandboxBridgeCSPSource(), report.HTMLPrintScriptCSP())
 	s.chain = middleware.Chain(s.internalMux,
 		middleware.RequestID,
 		middleware.SecurityHeadersScoped(ap, strings.Join(cspSources, " ")),
@@ -271,14 +268,13 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		logutil.Infof("telemetry: migrated %d legacy evidence files into CAS", n)
 	}
 
-	peSvc := &peutil.Service{}
 	compiler := payloadbuild.NewCompiler()
 	buildSvc := payloadbuild.New(st, nil, compiler, nil)
 	s.artifactBuild = buildSvc
 	buildSvc.SetAttachmentResolver(s.makeAttachmentResolver(st, attachmentDir))
 	buildSvc.SetCacheDir(filepath.Join(dataDir, "builder_cache"))
 	s.builderHandler = builderhdlr.New(builderhdlr.Options{
-		Store: st, BuildSvc: buildSvc, PE: peSvc,
+		Store: st, BuildSvc: buildSvc,
 		Audit: s.auditLogger.Write, LLM: s.llmHandler.ResolveProvider,
 		AttachmentDir: attachmentDir, ArtifactDir: filepath.Join(dataDir, "payload_artifacts"),
 	})
@@ -337,6 +333,7 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.campaignHandler = campaignhdlr.New(st, s.campaign, s.auditLogger.Write, s.WakeScheduler, s.broker)
 	s.campaignHandler.SetGeoIP(s.geoipSvc)
 	s.campaign.SetArchiveDirs(filepath.Join(dataDir, "archives"), evidenceDir)
+	s.campaign.SetEvidenceBlobLocks(beaconSvc.BlobLocks())
 	s.smtpHandler.SetBreakerClear(s.campaign.ClearSenderBreaker)
 	s.smtpHandler.SetOnAccountMutated(s.campaign.EvictRelayAccount)
 
@@ -507,7 +504,12 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
-		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" || p == ap+"/api/settings/update/stage" || p == ap+"/api/builder/build" || p == ap+"/api/campaigns/bundle/import" ||
+		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" ||
+			p == ap+"/api/settings/update/stage" ||
+			p == ap+"/api/builder/build" ||
+			p == ap+"/api/builder/pe/inspect" ||
+			p == ap+"/api/builder/pe/transform" ||
+			p == ap+"/api/campaigns/bundle/import" ||
 			(strings.HasPrefix(p, prefix) && strings.HasSuffix(p, "/restore")))
 	}
 }
@@ -521,9 +523,10 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 		if r.Method == http.MethodPost {
 			switch p {
 			case ap + "/api/settings/db/backup", ap + "/api/settings/db/vacuum",
-				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload",
+				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload", ap + "/api/settings/geoip/download",
 				ap + "/api/settings/update/stage", ap + "/api/settings/update/apply", ap + "/api/settings/update/check",
-				ap + "/api/builder/build", ap + "/api/builder/generate-source":
+				ap + "/api/site-services/tunnel/install",
+				ap + "/api/builder/build", ap + "/api/builder/generate-source", ap + "/api/builder/ai/draft", ap + "/api/builder/pe/transform":
 				return true
 			}
 			if strings.HasPrefix(p, ap+"/api/smtp-pools/") && strings.HasSuffix(p, "/test") {
@@ -613,7 +616,7 @@ func (s *Server) InitBeaconKeys() {
 		}
 	}
 	active, _ := kr.ActiveKey()
-	logutil.Infof("beacon: callback v2 keyring ready (active key_id=%s dir=%s)", active, filepath.Join(s.dataDir, "beacon_keys"))
+	logutil.Infof("beacon: callback keyring ready (active key_id=%s dir=%s)", active, filepath.Join(s.dataDir, "beacon_keys"))
 }
 
 func (s *Server) RestoreBeaconListeners(ctx context.Context) error {
@@ -644,17 +647,25 @@ func (s *Server) Close() {
 		}
 	}
 	run(s.scheduler != nil, func() { s.scheduler.Stop(8 * time.Second) })
-	run(s.siteRunner != nil, func() { s.siteRunner.Close() })
-	run(s.flowEngine != nil, func() { s.flowEngine.Close() })
+	run(s.siteRunner != nil || s.flowEngine != nil, func() {
+		// Drain victim HTTP site servers completely BEFORE closing FlowEngine's
+		// webhook queue and session cache so in-flight submissions are not dropped.
+		if s.siteRunner != nil {
+			s.siteRunner.Close()
+		}
+		if s.flowEngine != nil {
+			s.flowEngine.Close()
+		}
+	})
 	run(s.beaconService != nil, func() { s.beaconService.Close() })
 	run(s.authHandler != nil, func() { s.authHandler.WaitCleanup() })
 	run(s.geoipSvc != nil, func() { s.geoipSvc.Close() })
 	run(s.cfTunnel != nil, func() { s.cfTunnel.Close() })
-	run(s.mcpServer != nil, func() { s.mcpServer.Close() })
 	wg.Wait()
 	if s.campaign != nil {
 		s.campaign.Close()
 	}
+	mailer.CloseDirectMXPools()
 	if s.notifSvc != nil {
 		s.notifSvc.Close()
 	}

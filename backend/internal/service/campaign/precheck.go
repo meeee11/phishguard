@@ -665,6 +665,34 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 		return t("precheck.template.missing"), false
 	}
 	now := util.Now()
+	checkAccountAvailable := func(acc store.SMTPAccount, capOverrideDaily, capOverrideHourly int) bool {
+		if s.senderHealth == nil {
+			return true
+		}
+		dailyCap := acc.DailyCap
+		if capOverrideDaily > 0 && (dailyCap == 0 || capOverrideDaily < dailyCap) {
+			dailyCap = capOverrideDaily
+		}
+		hourlyCap := acc.HourlyCap
+		if capOverrideHourly > 0 && (hourlyCap == 0 || capOverrideHourly < hourlyCap) {
+			hourlyCap = capOverrideHourly
+		}
+		ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dailyCap, HourlyCap: hourlyCap}, now)
+		return ok
+	}
+	hasHealthyRoute := func(seen map[string]bool) bool {
+		for _, rt := range campaign.SenderRoutes {
+			if rt.SMTPAccountID == "" || seen[rt.SMTPAccountID] {
+				continue
+			}
+			seen[rt.SMTPAccountID] = true
+			acc, aerr := s.store.GetSMTPAccount(ctx, rt.SMTPAccountID)
+			if aerr == nil && acc.Status == "active" && checkAccountAvailable(acc, 0, 0) {
+				return true
+			}
+		}
+		return false
+	}
 	if campaign.SMTPPoolID != "" {
 		pool, err := s.store.GetSmtpPool(ctx, campaign.SMTPPoolID)
 		if err != nil {
@@ -674,27 +702,30 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 			return t("precheck.smtp_pool.empty"), false
 		}
 		activeCount, healthyCount := 0, 0
+		seen := make(map[string]bool, len(pool.Members))
 		for _, m := range pool.Members {
+			seen[m.SMTPAccountID] = true
 			acc, aerr := s.store.GetSMTPAccount(ctx, m.SMTPAccountID)
 			if aerr != nil || acc.Status != "active" {
 				continue
 			}
 			activeCount++
-			if s.senderHealth == nil {
-				healthyCount++
-			} else if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: acc.DailyCap, HourlyCap: acc.HourlyCap}, now); ok {
+			if checkAccountAvailable(acc, m.DailyCap, m.HourlyCap) {
 				healthyCount++
 			}
+		}
+		if healthyCount > 0 || hasHealthyRoute(seen) {
+			return "", true
 		}
 		if activeCount == 0 {
 			return t("precheck.smtp.inactive"), false
 		}
-		if healthyCount == 0 {
-			return "发件池内所有活跃账号当前均已熔断或达到发送上限，无法继续发信", false
-		}
-		return "", true
+		return "发件池内所有活跃账号当前均已熔断或达到发送上限，无法继续发信", false
 	}
 	if campaign.SMTPAccountID == "" {
+		if hasHealthyRoute(map[string]bool{}) {
+			return "", true
+		}
 		return t("precheck.smtp.missing"), false
 	}
 	acc, err := s.store.GetSMTPAccount(ctx, campaign.SMTPAccountID)
@@ -702,13 +733,16 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 		return t("precheck.smtp.missing_account"), false
 	}
 	if acc.Status != "active" {
+		if hasHealthyRoute(map[string]bool{acc.ID: true}) {
+			return "", true
+		}
 		return t("precheck.smtp.inactive"), false
 	}
-	if s.senderHealth != nil {
-		dcap := acc.DailyCap
-		if ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dcap, HourlyCap: acc.HourlyCap}, now); !ok {
-			return fmt.Sprintf("发件邮箱 %s 当前已熔断或达到发送上限", acc.Name), false
+	if !checkAccountAvailable(acc, 0, 0) {
+		if hasHealthyRoute(map[string]bool{acc.ID: true}) {
+			return "", true
 		}
+		return fmt.Sprintf("发件邮箱 %s 当前已熔断或达到发送上限", acc.Name), false
 	}
 	return "", true
 }

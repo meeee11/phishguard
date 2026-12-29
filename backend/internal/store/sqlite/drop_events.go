@@ -49,7 +49,7 @@ func (s *Store) WriteDropEvent(ctx context.Context, e DropEvent) error {
 	if err != nil {
 		return wrapErr("drop event: generate id", err)
 	}
-	exec := s.cached()
+	exec := s.executor(ctx)
 	if _, err := exec.ExecContext(ctx, `INSERT INTO drop_events (id, kind, stored, campaign_id, target_id, email, channel, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, e.Kind, boolToInt(e.Stored), e.CampaignID, e.TargetID, e.Email, e.Channel, e.Detail, e.CreatedAt); err != nil {
 		return wrapErr("write drop event", err)

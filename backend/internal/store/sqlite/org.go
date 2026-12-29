@@ -41,12 +41,10 @@ func (s *Store) ListUnits(ctx context.Context) ([]OrgUnit, error) {
 
 func (s *Store) ListUnitsAt(ctx context.Context, asOf int64) ([]OrgUnit, error) {
 	cond, args := activeMembershipCond, []any(nil)
-	exec := s.cached()
 	if asOf > 0 {
 		cond, args = membershipAtCond, []any{asOf, asOf}
-		exec = s.reader(ctx)
 	}
-	list, err := queryAll(ctx, exec, `
+	list, err := queryAll(ctx, s.reader(ctx), `
 		SELECT `+orgUnitBaseCols+`, COALESCE(ch.cnt, 0), COALESCE(mb.cnt, 0)
 		FROM org_units u
 		LEFT JOIN (SELECT parent_id, COUNT(*) AS cnt FROM org_units GROUP BY parent_id) ch ON ch.parent_id = u.id

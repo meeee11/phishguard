@@ -1,6 +1,6 @@
-// Package model defines the v4 declarative payload model: behavior, transport,
-// packaging, recipes, revisions, builds, issued payloads and telemetry
-// projections. It is pure domain code with no I/O.
+// Package model defines the v4 payload model: custom C++ behavior source,
+// transport, packaging, recipes, revisions, builds, issued payloads and
+// telemetry projections. It is pure domain code with no I/O.
 package model
 
 import (
@@ -21,86 +21,24 @@ const (
 
 func (a Arch) Valid() bool { return a == ArchX64 || a == ArchX86 }
 
-type FieldType string
-
-const (
-	FieldString FieldType = "string"
-	FieldInt    FieldType = "int"
-	FieldBool   FieldType = "bool"
-)
-
-// FieldSpec is the contract between a collector module, the profile UI, the
-// program compiler and the server-side observation decoder.
-type FieldSpec struct {
-	Key       string    `json:"key"`
-	WireName  string    `json:"wire_name,omitempty"`
-	Label     string    `json:"label"`
-	Type      FieldType `json:"type"`
-	Sensitive bool      `json:"sensitive,omitempty"`
-	Canonical bool      `json:"canonical,omitempty"`
-	Optional  bool      `json:"optional,omitempty"`
-}
-
-type ModuleSpec struct {
-	ID           string          `json:"id"`
-	Label        string          `json:"label"`
-	Description  string          `json:"description"`
-	Version      int             `json:"version"`
-	SDKVersion   int             `json:"sdk_version"`
-	Platforms    []string        `json:"platforms,omitempty"`
-	Capabilities []string        `json:"capabilities,omitempty"`
-	ParamsSchema json.RawMessage `json:"params_schema,omitempty"`
-	Fields       []FieldSpec     `json:"fields"`
-}
-
-// ModuleInstance is one configured instance of a collector module.
-type ModuleInstance struct {
-	ID     string          `json:"id"`
-	Type   string          `json:"type"`
-	Params json.RawMessage `json:"params,omitempty"`
-	Fields []string        `json:"fields,omitempty"`
-}
-
-type RuntimeOptions struct {
-	AntiVM              bool `json:"anti_vm,omitempty"`
-	SandboxSleepSec     int  `json:"sandbox_sleep_sec,omitempty"`
-	WaitForDesktop      bool `json:"wait_for_desktop,omitempty"`
-	ExecutionTimeoutSec int  `json:"execution_timeout_sec,omitempty"`
-}
-
-// ValueRef references an observation field or carries a literal value.
-type ValueRef struct {
-	Field   string `json:"field,omitempty"`
-	Literal any    `json:"literal,omitempty"`
-}
-
-// ConditionNode is a structured boolean expression evaluated by the runtime
-// with no dynamic evaluation.
-type ConditionNode struct {
-	Op              string          `json:"op"` // and | or | not | eq | neq | contains | regex | gt | gte | lt | lte | exists
-	LHS             *ValueRef       `json:"lhs,omitempty"`
-	RHS             any             `json:"rhs,omitempty"`
-	CaseInsensitive bool            `json:"case_insensitive,omitempty"`
-	Nodes           []ConditionNode `json:"nodes,omitempty"`
-}
-
-// ActionStep is one step in a declarative runtime action plan.
-type ActionStep struct {
-	Type    string          `json:"type"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	When    *ConditionNode  `json:"when,omitempty"`
-	OnError string          `json:"on_error,omitempty"` // abort (default) | continue
-}
-
-// BehaviorProfile is pure behavior logic: no architecture, appearance or
-// transport concerns.
+// BehaviorProfile carries the user-supplied C++17 behavior source. All runtime
+// behavior (collection, conditions, actions) is implemented in that source.
 type BehaviorProfile struct {
-	SchemaVersion int              `json:"schema_version"`
-	Modules       []ModuleInstance `json:"modules"`
-	Actions       []ActionStep     `json:"actions"`
-	Runtime       RuntimeOptions   `json:"runtime,omitempty"`
-	SourceMode    string           `json:"source_mode,omitempty"` // declarative | custom
-	CustomSource  string           `json:"custom_source,omitempty"`
+	SchemaVersion int             `json:"schema_version"`
+	CustomSource  string          `json:"custom_source"`
+	Compile       *CompileOptions `json:"compile,omitempty"`
+	Files         []WorkspaceFile `json:"files,omitempty"`
+}
+
+// RuntimeHeader represents a built-in (read-only) or user-defined C++ header
+// staged alongside agent.cpp during MinGW compilation.
+type RuntimeHeader struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Content     string          `json:"content"`
+	Builtin     bool            `json:"builtin"`
+	CreatedAt   doctime.Instant `json:"created_at,omitempty"`
+	UpdatedAt   doctime.Instant `json:"updated_at,omitempty"`
 }
 
 // ResponsePolicy describes client retry behavior for transient failures.
@@ -392,23 +330,11 @@ type HostPayloadLink struct {
 }
 
 type HostIdentity struct {
-	Kind       string          `json:"kind"`
-	ValueHash  string          `json:"value_hash"`
-	HostID     string          `json:"host_id"`
-	Confidence float64         `json:"confidence"`
-	FirstSeen  doctime.Instant `json:"first_seen_at"`
-	LastSeen   doctime.Instant `json:"last_seen_at"`
-}
-
-type HostMergeConflict struct {
-	ID         string          `json:"id"`
-	Kind       string          `json:"kind"`
-	ValueHash  string          `json:"value_hash"`
-	HostID     string          `json:"host_id"`
-	OtherHost  string          `json:"other_host_id"`
-	Resolver   string          `json:"resolver_version"`
-	DetailJSON string          `json:"detail_json"`
-	CreatedAt  doctime.Instant `json:"created_at"`
+	Kind      string          `json:"kind"`
+	ValueHash string          `json:"value_hash"`
+	HostID    string          `json:"host_id"`
+	FirstSeen doctime.Instant `json:"first_seen_at"`
+	LastSeen  doctime.Instant `json:"last_seen_at"`
 }
 
 type Evidence struct {

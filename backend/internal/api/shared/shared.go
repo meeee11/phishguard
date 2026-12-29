@@ -188,16 +188,17 @@ func peerTrustedForTunnelCF(r *http.Request, peer netip.Addr) bool {
 }
 
 func ClientIP(r *http.Request) string {
-	if r != nil {
-		if peer, err := netip.ParseAddr(PeerIP(r)); err == nil {
-			peer = peer.Unmap()
-			if peerTrustedForTunnelCF(r, peer) {
-				if peer.IsLoopback() {
-					return loopbackTrusted.ClientIPWithCF(r.RemoteAddr, r.Header)
-				}
-				if pt, err := proxytrust.Parse(peer.String()); err == nil {
-					return pt.ClientIPWithCF(r.RemoteAddr, r.Header)
-				}
+	if r == nil {
+		return ""
+	}
+	if peer, err := netip.ParseAddr(PeerIP(r)); err == nil {
+		peer = peer.Unmap()
+		if peerTrustedForTunnelCF(r, peer) {
+			if peer.IsLoopback() {
+				return loopbackTrusted.ClientIPWithCF(r.RemoteAddr, r.Header)
+			}
+			if pt, err := proxytrust.Parse(peer.String()); err == nil {
+				return pt.ClientIPWithCF(r.RemoteAddr, r.Header)
 			}
 		}
 	}

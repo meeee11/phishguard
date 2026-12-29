@@ -51,11 +51,15 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 		failJob("campaign is not running", "")
 		return
 	}
+	if job.ScheduleVersion > 0 && campaign.ScheduleVersion > 0 && job.ScheduleVersion != campaign.ScheduleVersion {
+		failJob("schedule version superseded", "")
+		return
+	}
 	if pendingBefore, err := s.store.CountPendingTargets(ctx, campaign.ID); err != nil {
 		failJob(err.Error(), "")
 		return
 	} else if pendingBefore == 0 {
-		if err := s.store.CompleteCampaignSendJob(ctx, job.ID, 0, 0); err == nil {
+		if ok, err := s.store.CompleteCampaignSendJob(ctx, job.ID, 0, 0); err == nil && ok {
 			s.handleEmptyPendingTargets(ctx, campaign)
 		}
 		return
@@ -133,9 +137,15 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 				recordCancelledCounts(sent, failed)
 				return
 			}
-			if status, serr := s.store.GetCampaignStatus(checkCtx, campaign.ID); serr == nil && status != string(store.StatusRunning) {
-				failJobWithCounts("campaign is not running", "", sent, failed)
-				return
+			if cur, serr := s.store.GetCampaign(checkCtx, campaign.ID); serr == nil {
+				if cur.Status != string(store.StatusRunning) {
+					failJobWithCounts("campaign is not running", "", sent, failed)
+					return
+				}
+				if job.ScheduleVersion > 0 && cur.ScheduleVersion > 0 && cur.ScheduleVersion != job.ScheduleVersion {
+					failJobWithCounts("schedule version superseded", "", sent, failed)
+					return
+				}
 			}
 			// If this worker was cancelled by a per-campaign restart while the scheduler
 			// itself is still running, requeue the non-cancelled job immediately instead of
@@ -163,6 +173,7 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 	}
 	var createdFollowUp bool
 	var emptyPending bool
+	var staleOrCancelled bool
 	completeCtx, cancelComplete := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancelComplete()
 	txErr := s.runInTx(completeCtx, func(txCtx context.Context) error {
@@ -173,8 +184,17 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 		if current.Status != string(store.StatusRunning) {
 			return errors.New("campaign is not running")
 		}
-		if err := s.store.CompleteCampaignSendJob(txCtx, job.ID, sent, failed); err != nil {
+		if job.ScheduleVersion > 0 && current.ScheduleVersion > 0 && current.ScheduleVersion != job.ScheduleVersion {
+			staleOrCancelled = true
+			return nil
+		}
+		completed, err := s.store.CompleteCampaignSendJob(txCtx, job.ID, sent, failed)
+		if err != nil {
 			return err
+		}
+		if !completed {
+			staleOrCancelled = true
+			return nil
 		}
 		pending, err := s.store.CountPendingTargets(txCtx, campaign.ID)
 		if err != nil {
@@ -203,6 +223,10 @@ func (s *Service) RunSendJob(ctx context.Context, jobID string) {
 			logutil.Errorf("scheduler: complete/follow-up job %s: %v", job.ID, txErr)
 			failJobWithCounts("follow-up job creation failed: "+txErr.Error(), "follow-up job creation failed: "+txErr.Error(), sent, failed)
 		}
+		return
+	}
+	if staleOrCancelled {
+		recordCancelledCounts(sent, failed)
 		return
 	}
 	if emptyPending {

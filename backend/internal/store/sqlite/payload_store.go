@@ -77,30 +77,29 @@ func (s *Store) UpdateListener(ctx context.Context, l model.Listener) (model.Lis
 }
 
 func (s *Store) DeleteListener(ctx context.Context, id string) error {
-	type ep struct {
-		Endpoint model.EndpointBinding `json:"endpoint"`
-	}
-	rows, err := queryAll(ctx, s.reader(ctx), `SELECT endpoint_json FROM build_recipes`, nil, func(r rowScanner) (string, error) {
-		var raw string
-		return raw, r.Scan(&raw)
+	return s.RunInTx(ctx, func(txCtx context.Context) error {
+		exec := s.executor(txCtx)
+		rows, err := queryAll(txCtx, exec, `SELECT endpoint_json FROM build_recipes`, nil, func(r rowScanner) (string, error) {
+			var raw string
+			return raw, r.Scan(&raw)
+		})
+		if err != nil {
+			return wrapErr("check listener usage", err)
+		}
+		for _, raw := range rows {
+			var ep struct {
+				Endpoint model.EndpointBinding `json:"endpoint"`
+			}
+			if json.Unmarshal([]byte(raw), &ep) == nil && ep.Endpoint.ListenerID == id {
+				return store.ErrListenerInUse
+			}
+			var direct model.EndpointBinding
+			if json.Unmarshal([]byte(raw), &direct) == nil && direct.ListenerID == id {
+				return store.ErrListenerInUse
+			}
+		}
+		return wrapErr("delete listener", deleteByID(txCtx, exec, "beacon_listeners", id))
 	})
-	if err != nil {
-		return wrapErr("check listener usage", err)
-	}
-	for _, raw := range rows {
-		var ep struct {
-			Endpoint model.EndpointBinding `json:"endpoint"`
-		}
-		if json.Unmarshal([]byte(raw), &ep) == nil && ep.Endpoint.ListenerID == id {
-			return store.ErrListenerInUse
-		}
-		// endpoint_json stores EndpointBinding directly.
-		var direct model.EndpointBinding
-		if json.Unmarshal([]byte(raw), &direct) == nil && direct.ListenerID == id {
-			return store.ErrListenerInUse
-		}
-	}
-	return wrapErr("delete listener", deleteByID(ctx, s.executor(ctx), "beacon_listeners", id))
 }
 
 func (s *Store) SetListenerStatus(ctx context.Context, id, status string) error {
@@ -312,46 +311,46 @@ func (s *Store) DeleteProfile(ctx context.Context, kind, id string) error {
 	if err != nil {
 		return err
 	}
-	if kind == model.KindTransport {
-		p, err := s.GetProfile(ctx, kind, id)
-		if err != nil {
-			return err
-		}
-		if p.Builtin {
-			return fmt.Errorf("builtin transport preset cannot be deleted")
-		}
-	}
-	// Refuse deletion when any recipe references this resource.
-	rawRefs, err := queryStrings(ctx, s.reader(ctx), `SELECT refs_json FROM build_recipes`)
-	if err != nil {
-		return wrapErr("check profile usage", err)
-	}
-	for _, raw := range rawRefs {
-		var refs model.RecipeRefs
-		if json.Unmarshal([]byte(raw), &refs) != nil {
-			continue
-		}
-		var ref *model.ResourceRef
-		switch kind {
-		case model.KindBehavior:
-			ref = &refs.Behavior
-		case model.KindTransport:
-			ref = refs.Transport
-		case model.KindPackaging:
-			ref = &refs.Packaging
-		}
-		if ref != nil && ref.ID == id {
-			if kind == model.KindBehavior {
-				return store.ErrAgentProfileInUse
-			}
-			if kind == model.KindPackaging {
-				return store.ErrDeliveryProfileInUse
-			}
-			return store.ErrProfileInUse
-		}
-	}
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
+		if kind == model.KindTransport {
+			p, err := getOne(txCtx, exec, `SELECT `+profileSelectCols(kind)+` FROM `+table+` WHERE id = ?`, []any{id}, scanProfile(kind))
+			if err != nil {
+				return wrapErr("get profile", err)
+			}
+			if p.Builtin {
+				return fmt.Errorf("builtin transport preset cannot be deleted")
+			}
+		}
+		// Refuse deletion when any recipe references this resource.
+		rawRefs, err := queryStrings(txCtx, exec, `SELECT refs_json FROM build_recipes`)
+		if err != nil {
+			return wrapErr("check profile usage", err)
+		}
+		for _, raw := range rawRefs {
+			var refs model.RecipeRefs
+			if json.Unmarshal([]byte(raw), &refs) != nil {
+				continue
+			}
+			var ref *model.ResourceRef
+			switch kind {
+			case model.KindBehavior:
+				ref = &refs.Behavior
+			case model.KindTransport:
+				ref = refs.Transport
+			case model.KindPackaging:
+				ref = &refs.Packaging
+			}
+			if ref != nil && ref.ID == id {
+				if kind == model.KindBehavior {
+					return store.ErrAgentProfileInUse
+				}
+				if kind == model.KindPackaging {
+					return store.ErrDeliveryProfileInUse
+				}
+				return store.ErrProfileInUse
+			}
+		}
 		if err := deleteByID(txCtx, exec, table, id); err != nil {
 			return err
 		}
@@ -537,15 +536,15 @@ func (s *Store) UpdateRecipe(ctx context.Context, b model.BuildRecipe, expectedR
 }
 
 func (s *Store) DeleteRecipe(ctx context.Context, id string) error {
-	n, err := queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaigns WHERE build_recipe_id = ?`, id)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return fmt.Errorf("%w (%d campaign(s))", store.ErrBuildRecipeInUse, n)
-	}
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
+		n, err := queryCount(txCtx, exec, `SELECT COUNT(*) FROM campaigns WHERE build_recipe_id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return fmt.Errorf("%w (%d campaign(s))", store.ErrBuildRecipeInUse, n)
+		}
 		if err := deleteByID(txCtx, exec, "build_recipes", id); err != nil {
 			return err
 		}
@@ -733,6 +732,85 @@ func (s *Store) SearchProfiles(ctx context.Context, kind, search string, limit i
 		return nil, err
 	}
 	return searchLike(ctx, s.reader(ctx), table, profileSelectCols(kind), "updated_at DESC, rowid DESC", search, []string{"name", "description"}, limit, scanProfile(kind))
+}
+
+// ---- Custom Runtime Headers ----
+
+const runtimeHeaderCols = `name, description, content, created_at, updated_at`
+
+func scanRuntimeHeader(r rowScanner) (model.RuntimeHeader, error) {
+	var h model.RuntimeHeader
+	err := r.Scan(&h.Name, &h.Description, &h.Content, &h.CreatedAt, &h.UpdatedAt)
+	h.Builtin = false
+	return h, err
+}
+
+func (s *Store) ListRuntimeHeaders(ctx context.Context) ([]model.RuntimeHeader, error) {
+	items, err := queryAll(ctx, s.reader(ctx),
+		`SELECT `+runtimeHeaderCols+` FROM runtime_headers ORDER BY LOWER(name) ASC`, nil, scanRuntimeHeader)
+	if err != nil {
+		return nil, wrapErr("list runtime headers", err)
+	}
+	if items == nil {
+		items = []model.RuntimeHeader{}
+	}
+	return items, nil
+}
+
+func (s *Store) GetRuntimeHeader(ctx context.Context, name string) (model.RuntimeHeader, error) {
+	h, err := getOne(ctx, s.reader(ctx),
+		`SELECT `+runtimeHeaderCols+` FROM runtime_headers WHERE name = ?`, []any{strings.TrimSpace(name)}, scanRuntimeHeader)
+	if err != nil {
+		return h, wrapErr("get runtime header", err)
+	}
+	return h, nil
+}
+
+func (s *Store) CreateRuntimeHeader(ctx context.Context, h model.RuntimeHeader) (model.RuntimeHeader, error) {
+	if err := model.ValidateCustomHeader(&h); err != nil {
+		return model.RuntimeHeader{}, err
+	}
+	now := doctime.Now()
+	h.Builtin = false
+	h.CreatedAt, h.UpdatedAt = now, now
+	if _, err := s.executor(ctx).ExecContext(ctx,
+		`INSERT INTO runtime_headers (`+runtimeHeaderCols+`) VALUES (?, ?, ?, ?, ?)`,
+		h.Name, h.Description, h.Content, h.CreatedAt, h.UpdatedAt); err != nil {
+		if isUniqueViolation(err) {
+			return model.RuntimeHeader{}, ErrHeaderExists
+		}
+		return model.RuntimeHeader{}, wrapErr("create runtime header", err)
+	}
+	return h, nil
+}
+
+func (s *Store) UpdateRuntimeHeader(ctx context.Context, h model.RuntimeHeader) (model.RuntimeHeader, error) {
+	if err := model.ValidateCustomHeader(&h); err != nil {
+		return model.RuntimeHeader{}, err
+	}
+	now := doctime.Now()
+	n, err := execAffected(ctx, s.executor(ctx),
+		`UPDATE runtime_headers SET description = ?, content = ?, updated_at = ? WHERE name = ?`,
+		h.Description, h.Content, now, h.Name)
+	if err != nil {
+		return model.RuntimeHeader{}, wrapErr("update runtime header", err)
+	}
+	if n == 0 {
+		return model.RuntimeHeader{}, ErrNotFound
+	}
+	return s.GetRuntimeHeader(ctx, h.Name)
+}
+
+func (s *Store) DeleteRuntimeHeader(ctx context.Context, name string) error {
+	n, err := execAffected(ctx, s.executor(ctx),
+		`DELETE FROM runtime_headers WHERE name = ?`, strings.TrimSpace(name))
+	if err != nil {
+		return wrapErr("delete runtime header", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // Ensure imports used.

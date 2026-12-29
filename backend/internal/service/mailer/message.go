@@ -71,10 +71,10 @@ func BareEmailAddress(addr string) string {
 }
 
 func SanitizeHeader(s string) string {
-	if !strings.ContainsAny(s, "\r\n") {
+	if !strings.ContainsAny(s, "\r\n\x00") {
 		return s
 	}
-	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
+	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\x00", "").Replace(s)
 }
 
 func FormatAddress(name, addr string) string {

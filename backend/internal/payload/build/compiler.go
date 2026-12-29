@@ -10,18 +10,102 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
 	"fishtool/internal/payload/model"
-	"fishtool/internal/peutil"
 )
 
 //go:embed assets/*
 var assetsFS embed.FS
 
-const genericAgentSource = "#include \"agent_runtime.h\"\nint main() { return agentrt::run(); }\n"
+var (
+	assetsDigestOnce sync.Once
+	assetsDigestHex  string
+)
+
+// AssetsDigest returns a deterministic SHA-256 hex digest covering every
+// embedded runtime asset so L0 cache keys invalidate whenever runtime headers change.
+func AssetsDigest() string {
+	assetsDigestOnce.Do(func() {
+		entries, err := fs.ReadDir(assetsFS, "assets")
+		if err != nil {
+			assetsDigestHex = "err"
+			return
+		}
+		names := make([]string, 0, len(entries))
+		for _, ent := range entries {
+			if !ent.IsDir() {
+				names = append(names, ent.Name())
+			}
+		}
+		sort.Strings(names)
+		h := sha256.New()
+		for _, name := range names {
+			data, rerr := assetsFS.ReadFile("assets/" + name)
+			if rerr != nil {
+				continue
+			}
+			h.Write([]byte(name))
+			h.Write([]byte{0})
+			h.Write(data)
+			h.Write([]byte{0})
+		}
+		assetsDigestHex = hex.EncodeToString(h.Sum(nil))
+	})
+	return assetsDigestHex
+}
+
+var builtinHeaderDescriptions = map[string]string{
+	"agent_runtime.h": "Entry header, AGCF config loader, telemetry Sink/Record helpers, and v4 encrypted transport",
+	"agent_win.h":     "Windows host info, network/process queries, screenshot helper, timers, and local utilities",
+	"agent_crypto.h":  "CNG/BCrypt RNG, SHA-256, HMAC, HKDF, ECDH P-256, AES-256-GCM, hex, base64url, and CRC32",
+	"agent_json.h":    "Dependency-free JSON value DOM (JVal) and recursive-descent parser (parse_json)",
+	"agent_pdf.h":     "Decoy PDF drop & open helpers (workspace resources, PE RCDATA resource names, or relative paths with no-association fallback)",
+}
+
+// BuiltinHeaders returns the embedded read-only C++ runtime headers in display order.
+func BuiltinHeaders() []model.RuntimeHeader {
+	out := make([]model.RuntimeHeader, 0, len(model.BuiltinHeaderNames))
+	for _, name := range model.BuiltinHeaderNames {
+		data, err := assetsFS.ReadFile("assets/" + name)
+		if err != nil {
+			continue
+		}
+		out = append(out, model.RuntimeHeader{
+			Name:        name,
+			Description: builtinHeaderDescriptions[name],
+			Content:     string(data),
+			Builtin:     true,
+		})
+	}
+	return out
+}
+
+// CustomHeadersDigest returns a deterministic SHA-256 hex digest covering all
+// user-defined runtime headers (or empty string when none exist).
+func CustomHeadersDigest(headers []model.RuntimeHeader) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	cp := append([]model.RuntimeHeader(nil), headers...)
+	sort.Slice(cp, func(i, j int) bool {
+		li, lj := strings.ToLower(cp[i].Name), strings.ToLower(cp[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return cp[i].Name < cp[j].Name
+	})
+	h := sha256.New()
+	for _, item := range cp {
+		h.Write([]byte(item.Name))
+		h.Write([]byte{0})
+		h.Write([]byte(item.Content))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 type ToolchainStatus struct {
 	OK       bool   `json:"ok"`
@@ -30,19 +114,23 @@ type ToolchainStatus struct {
 }
 
 type Compiler struct {
-	mu           sync.Mutex
-	configured   map[model.Arch]string
-	resolved     map[model.Arch]string
-	fingerprints map[model.Arch]string
-	sem          chan struct{}
+	mu                  sync.Mutex
+	configured          map[model.Arch]string
+	resolved            map[model.Arch]string
+	fingerprints        map[model.Arch]string
+	windres             map[model.Arch]string
+	windresFingerprints map[model.Arch]string
+	sem                 chan struct{}
 }
 
 func NewCompiler() *Compiler {
 	return &Compiler{
-		configured:   map[model.Arch]string{},
-		resolved:     map[model.Arch]string{},
-		fingerprints: map[model.Arch]string{},
-		sem:          make(chan struct{}, 2),
+		configured:          map[model.Arch]string{},
+		resolved:            map[model.Arch]string{},
+		fingerprints:        map[model.Arch]string{},
+		windres:             map[model.Arch]string{},
+		windresFingerprints: map[model.Arch]string{},
+		sem:                 make(chan struct{}, 2),
 	}
 }
 
@@ -55,6 +143,8 @@ func (c *Compiler) Configure(x64, x86 string) {
 	}
 	c.resolved = map[model.Arch]string{}
 	c.fingerprints = map[model.Arch]string{}
+	c.windres = map[model.Arch]string{}
+	c.windresFingerprints = map[model.Arch]string{}
 }
 
 func compilerCandidates(arch model.Arch) []string {
@@ -214,291 +304,15 @@ func buildCompileArgs(tmpDir, srcPath, rsrcPath, exePath string) []string {
 }
 
 func (c *Compiler) Compile(ctx context.Context, arch model.Arch, source string) ([]byte, error) {
-	if !arch.Valid() {
-		return nil, fmt.Errorf("unsupported architecture %q", arch)
-	}
-	if err := ValidateSafeIncludes(source); err != nil {
-		return nil, err
-	}
-	compilerPath, err := c.resolve(arch)
-	if err != nil {
-		return nil, err
-	}
-	tmpDir, err := os.MkdirTemp("", "fishtool-agentbuild-*")
-	if err != nil {
-		return nil, fmt.Errorf("create build temp dir: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-	srcPath := filepath.Join(tmpDir, "agent.cpp")
-	rsrcPath := filepath.Join(tmpDir, "rsrc_stub.s")
-	exePath := filepath.Join(tmpDir, "agent.exe")
-	entries, err := fs.ReadDir(assetsFS, "assets")
-	if err != nil {
-		return nil, err
-	}
-	for _, ent := range entries {
-		if ent.IsDir() {
-			continue
-		}
-		data, rerr := assetsFS.ReadFile("assets/" + ent.Name())
-		if rerr != nil {
-			return nil, rerr
-		}
-		target := filepath.Join(tmpDir, ent.Name())
-		if ent.Name() == "rsrc_stub.asm" {
-			target = rsrcPath
-		}
-		if err := os.WriteFile(target, data, 0o644); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.WriteFile(srcPath, []byte(source), 0o644); err != nil {
-		return nil, err
-	}
-	select {
-	case c.sem <- struct{}{}:
-		defer func() { <-c.sem }()
-	case <-ctx.Done():
-		return nil, fmt.Errorf("compile cancelled: %w", ctx.Err())
-	}
-	args := buildCompileArgs(tmpDir, srcPath, rsrcPath, exePath)
-	cmd := exec.CommandContext(ctx, compilerPath, args...)
-	cmd.Dir = tmpDir
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("compile failed: %w\n%s", err, sanitizeCompilerOutput(string(output), tmpDir))
-	}
-	exe, err := os.ReadFile(exePath)
-	if err != nil {
-		return nil, err
-	}
-	if exe, err = peutil.FixResourceDataDir(exe); err != nil {
-		return nil, fmt.Errorf("fix resource data dir: %w", err)
-	}
-	return peutil.FixPETimeStamp(exe), nil
+	return c.CompileWithHeaders(ctx, arch, source, nil)
 }
 
-// ValidateSafeIncludes is a lexical scanner that rejects host-file reads via
-// preprocessor/assembler directives while allowing standard and local headers
-// without traversal.
-func ValidateSafeIncludes(source string) error {
-	if len(source) > 8<<20 {
-		return fmt.Errorf("template source exceeds 8 MiB")
-	}
-	norm := strings.ReplaceAll(source, "\\\r\n", "")
-	norm = strings.ReplaceAll(norm, "\\\n", "")
-	noComments, noStrings, err := scanCppViews(norm)
-	if err != nil {
-		return err
-	}
-	if regexp.MustCompile(`(?i)\.(incbin|include)\b`).MatchString(noComments) {
-		return fmt.Errorf("disallowed assembler file inclusion directive in template")
-	}
-	includeLineRE := regexp.MustCompile(`^\s*(?:#|%:)\s*(include_next|include|import|embed)\b(.*)$`)
-	literalRE := regexp.MustCompile(`^\s*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)\s*$`)
-	codeLines := strings.Split(noStrings, "\n")
-	rawLines := strings.Split(noComments, "\n")
-	for i, codeLine := range codeLines {
-		if !includeLineRE.MatchString(codeLine) {
-			continue
-		}
-		m := includeLineRE.FindStringSubmatch(rawLines[i])
-		if len(m) < 3 {
-			return fmt.Errorf("disallowed include directive in template")
-		}
-		rest := strings.TrimSpace(m[2])
-		lm := literalRE.FindStringSubmatch(rest)
-		if len(lm) < 3 {
-			return fmt.Errorf("disallowed dynamic/macro include directive in template")
-		}
-		target := strings.TrimSpace(lm[1])
-		if target == "" {
-			target = strings.TrimSpace(lm[2])
-		}
-		if target == "" {
-			return fmt.Errorf("disallowed empty include path in template")
-		}
-		normalized := strings.ReplaceAll(target, "\\", "/")
-		if strings.HasPrefix(normalized, "/") || strings.HasPrefix(normalized, "~") ||
-			strings.Contains(normalized, "..") || (len(normalized) >= 2 && normalized[1] == ':') {
-			return fmt.Errorf("disallowed include path in template: %q", target)
-		}
-	}
-	return nil
-}
-
-func isIdentChar(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
-}
-
-func rawStringPrefixStart(src string, i int) bool {
-	if i == 0 {
-		return true
-	}
-	prev := src[i-1]
-	if !isIdentChar(prev) {
-		return true
-	}
-	switch {
-	case (prev == 'L' || prev == 'u' || prev == 'U') && (i == 1 || !isIdentChar(src[i-2])):
-		return true
-	case prev == '8' && i >= 2 && src[i-2] == 'u' && (i == 2 || !isIdentChar(src[i-3])):
-		return true
-	}
-	return false
-}
-
-func scanCppViews(src string) (noComments string, noStrings string, err error) {
-	var outNC, outNS strings.Builder
-	outNC.Grow(len(src))
-	outNS.Grow(len(src))
-	const (
-		stNormal = iota
-		stLineComment
-		stBlockComment
-		stString
-		stChar
-	)
-	state := stNormal
-	escaped := false
-	for i := 0; i < len(src); i++ {
-		c := src[i]
-		var next byte
-		if i+1 < len(src) {
-			next = src[i+1]
-		}
-		switch state {
-		case stLineComment:
-			if c == '\n' {
-				state = stNormal
-				outNC.WriteByte('\n')
-				outNS.WriteByte('\n')
-			} else {
-				outNC.WriteByte(' ')
-				outNS.WriteByte(' ')
-			}
-		case stBlockComment:
-			if c == '*' && next == '/' {
-				state = stNormal
-				outNC.WriteString("  ")
-				outNS.WriteString("  ")
-				i++
-			} else if c == '\n' {
-				outNC.WriteByte('\n')
-				outNS.WriteByte('\n')
-			} else {
-				outNC.WriteByte(' ')
-				outNS.WriteByte(' ')
-			}
-		case stString:
-			if escaped {
-				escaped = false
-				outNC.WriteByte(c)
-				outNS.WriteByte(' ')
-			} else if c == '\\' {
-				escaped = true
-				outNC.WriteByte(c)
-				outNS.WriteByte(' ')
-			} else if c == '"' {
-				state = stNormal
-				outNC.WriteByte('"')
-				outNS.WriteByte('"')
-			} else if c == '\n' {
-				return "", "", fmt.Errorf("unterminated string literal in template")
-			} else {
-				outNC.WriteByte(c)
-				outNS.WriteByte(' ')
-			}
-		case stChar:
-			if escaped {
-				escaped = false
-				outNC.WriteByte(c)
-				outNS.WriteByte(' ')
-			} else if c == '\\' {
-				escaped = true
-				outNC.WriteByte(c)
-				outNS.WriteByte(' ')
-			} else if c == '\'' {
-				state = stNormal
-				outNC.WriteByte('\'')
-				outNS.WriteByte('\'')
-			} else if c == '\n' {
-				return "", "", fmt.Errorf("unterminated character literal in template")
-			} else {
-				outNC.WriteByte(c)
-				outNS.WriteByte(' ')
-			}
-		default:
-			if c == '/' && next == '/' {
-				state = stLineComment
-				outNC.WriteString("  ")
-				outNS.WriteString("  ")
-				i++
-			} else if c == '/' && next == '*' {
-				state = stBlockComment
-				outNC.WriteString("  ")
-				outNS.WriteString("  ")
-				i++
-			} else if c == 'R' && next == '"' && rawStringPrefixStart(src, i) {
-				parenIdx := strings.IndexByte(src[i+2:], '(')
-				if parenIdx < 0 || parenIdx > 16 {
-					return "", "", fmt.Errorf("unterminated raw string literal in template")
-				}
-				delim := src[i+2 : i+2+parenIdx]
-				if strings.ContainsAny(delim, " \t\r\n\\()") {
-					return "", "", fmt.Errorf("invalid raw string delimiter in template")
-				}
-				bodyStart := i + 2 + parenIdx + 1
-				closeSeq := ")" + delim + `"`
-				closeRel := strings.Index(src[bodyStart:], closeSeq)
-				if closeRel < 0 {
-					return "", "", fmt.Errorf("unterminated raw string literal in template")
-				}
-				endIdx := bodyStart + closeRel + len(closeSeq)
-				rawTok := src[i:endIdx]
-				outNC.WriteString(rawTok)
-				outNS.WriteString(`"`)
-				for k := 1; k < len(rawTok)-1; k++ {
-					if rawTok[k] == '\n' {
-						outNS.WriteByte('\n')
-					} else {
-						outNS.WriteByte(' ')
-					}
-				}
-				outNS.WriteString(`"`)
-				i = endIdx - 1
-			} else if c == '"' {
-				state = stString
-				outNC.WriteByte('"')
-				outNS.WriteByte('"')
-			} else if c == '\'' {
-				state = stChar
-				outNC.WriteByte('\'')
-				outNS.WriteByte('\'')
-			} else {
-				outNC.WriteByte(c)
-				outNS.WriteByte(c)
-			}
-		}
-	}
-	if state == stBlockComment || state == stString || state == stChar {
-		return "", "", fmt.Errorf("unterminated comment or literal in template")
-	}
-	return outNC.String(), outNS.String(), nil
+func (c *Compiler) CompileWithHeaders(ctx context.Context, arch model.Arch, source string, customHeaders []model.RuntimeHeader) ([]byte, error) {
+	return c.CompileWorkspace(ctx, arch, source, customHeaders, nil, nil)
 }
 
 func sanitizeCompilerOutput(raw, tmpDir string) string {
-	clean := strings.ReplaceAll(strings.ReplaceAll(raw, tmpDir+string(os.PathSeparator), ""), tmpDir, "")
-	lines := strings.Split(clean, "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "/data/") || strings.HasPrefix(trimmed, "/etc/") || strings.HasPrefix(trimmed, "/proc/") {
-			continue
-		}
-		kept = append(kept, line)
-	}
-	out := strings.Join(kept, "\n")
+	out := strings.ReplaceAll(strings.ReplaceAll(raw, tmpDir+string(os.PathSeparator), ""), tmpDir, "")
 	if len(out) > 4096 {
 		return out[:4096] + "\n... (truncated)"
 	}

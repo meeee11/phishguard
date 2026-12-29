@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,7 @@ import (
 type Store interface {
 	GetProfile(ctx context.Context, kind, id string) (model.ProfileRecord, error)
 	GetProfileRevision(ctx context.Context, kind, id string, revision int) (model.ProfileRecord, error)
+	ListRuntimeHeaders(ctx context.Context) ([]model.RuntimeHeader, error)
 	GetRecipe(ctx context.Context, id string) (model.BuildRecipe, error)
 	GetRecipeRevision(ctx context.Context, id string, revision int) (model.BuildRecipe, error)
 	GetListener(ctx context.Context, id string) (model.Listener, error)
@@ -35,7 +38,6 @@ type Store interface {
 }
 
 type Service struct {
-	catalog  *model.Catalog
 	compiler *Compiler
 	store    Store
 	keyring  *crypto.BeaconKeyring
@@ -43,11 +45,12 @@ type Service struct {
 	pe       *peutil.Service
 	cacheDir string
 
-	cacheMu  sync.Mutex
-	cache    map[string][]byte
-	cacheOrd []string
-	cacheB   int64
-	inflight map[string]*cacheInflight
+	cacheMu     sync.Mutex
+	diskCacheMu sync.Mutex
+	cache       map[string][]byte
+	cacheOrd    []string
+	cacheB      int64
+	inflight    map[string]*cacheInflight
 }
 
 type cacheInflight struct {
@@ -60,6 +63,8 @@ const (
 	cacheMaxEntries   = 32
 	cacheMaxBytes     = 48 << 20
 	cacheEntryMaxData = 24 << 20
+	diskCacheMaxFiles = 128
+	diskCacheMaxBytes = 512 << 20
 )
 
 func New(st Store, kr *crypto.BeaconKeyring, compiler *Compiler, attach AttachmentResolver) *Service {
@@ -67,7 +72,6 @@ func New(st Store, kr *crypto.BeaconKeyring, compiler *Compiler, attach Attachme
 		compiler = NewCompiler()
 	}
 	return &Service{
-		catalog:  model.NewCatalog(),
 		compiler: compiler,
 		store:    st,
 		keyring:  kr,
@@ -78,7 +82,6 @@ func New(st Store, kr *crypto.BeaconKeyring, compiler *Compiler, attach Attachme
 	}
 }
 
-func (s *Service) Catalog() *model.Catalog                     { return s.catalog }
 func (s *Service) Compiler() *Compiler                         { return s.compiler }
 func (s *Service) SetKeyring(kr *crypto.BeaconKeyring)         { s.keyring = kr }
 func (s *Service) SetAttachmentResolver(fn AttachmentResolver) { s.attach = fn }
@@ -154,24 +157,26 @@ type BuildResult struct {
 }
 
 type ResolvedBuild struct {
-	Recipe          model.BuildRecipe
-	BehaviorRecord  model.ProfileRecord
-	Behavior        model.BehaviorProfile
-	TransportRecord model.ProfileRecord
-	Transport       model.TransportProfile
-	PackagingRecord model.ProfileRecord
-	Packaging       model.PackagingProfile
-	Listener        *model.Listener
-	ServerHost      string
-	ServerPort      int
-	KeyID           string
-	ServerPubB64    string
-	Arch            model.Arch
-	OutputName      string
-	SnapshotJSON    string
-	behaviorHash    string
-	transportHash   string
-	packagingHash   string
+	Recipe              model.BuildRecipe
+	BehaviorRecord      model.ProfileRecord
+	Behavior            model.BehaviorProfile
+	TransportRecord     model.ProfileRecord
+	Transport           model.TransportProfile
+	PackagingRecord     model.ProfileRecord
+	Packaging           model.PackagingProfile
+	Listener            *model.Listener
+	ServerHost          string
+	ServerPort          int
+	KeyID               string
+	ServerPubB64        string
+	Arch                model.Arch
+	OutputName          string
+	SnapshotJSON        string
+	CustomHeaders       []model.RuntimeHeader
+	customHeadersDigest string
+	behaviorHash        string
+	transportHash       string
+	packagingHash       string
 }
 
 func firstNonEmpty(values ...string) string {
@@ -230,7 +235,7 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		return nil, fmt.Errorf("decode behavior profile: %w", err)
 	}
 	model.NormalizeBehaviorProfile(&behavior)
-	if err := model.ValidateBehaviorProfile(s.catalog, &behavior); err != nil {
+	if err := model.ValidateBehaviorProfile(&behavior); err != nil {
 		return nil, fmt.Errorf("behavior profile invalid: %w", err)
 	}
 
@@ -311,6 +316,11 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 	behaviorJSON, _ := json.Marshal(behavior)
 	transportJSON, _ := json.Marshal(transport)
 	packagingJSON, _ := json.Marshal(packaging)
+	customHeaders, err := s.store.ListRuntimeHeaders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load custom runtime headers: %w", err)
+	}
+	customHeadersDigest := CustomHeadersDigest(customHeaders)
 	rb := &ResolvedBuild{
 		Recipe: recipe, BehaviorRecord: behaviorRec, Behavior: behavior,
 		TransportRecord: transportRec, Transport: transport,
@@ -318,9 +328,11 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		ServerHost: host, ServerPort: port, KeyID: keyID,
 		ServerPubB64: proto.EncodePublicKeyB64(pubRaw),
 		Arch:         recipe.Arch, OutputName: outputName,
-		behaviorHash:  model.ContentSHA256(behaviorJSON),
-		transportHash: model.ContentSHA256(transportJSON),
-		packagingHash: model.ContentSHA256(packagingJSON),
+		CustomHeaders:       customHeaders,
+		customHeadersDigest: customHeadersDigest,
+		behaviorHash:        model.ContentSHA256(behaviorJSON),
+		transportHash:       model.ContentSHA256(transportJSON),
+		packagingHash:       model.ContentSHA256(packagingJSON),
 	}
 	snap := map[string]any{
 		"runtime_version":    RuntimeVersion,
@@ -334,20 +346,33 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		"behavior":           map[string]any{"id": behaviorRec.ID, "revision": behaviorRec.Revision, "content_sha256": rb.behaviorHash},
 		"transport":          map[string]any{"id": transportRec.ID, "revision": transportRec.Revision, "content_sha256": rb.transportHash},
 		"packaging":          map[string]any{"id": packagingRec.ID, "revision": packagingRec.Revision, "content_sha256": rb.packagingHash},
-		"behavior_snapshot":  json.RawMessage(behaviorJSON),
+		"behavior_snapshot":  model.BehaviorSnapshotForAudit(behavior),
 		"transport_snapshot": json.RawMessage(transportJSON),
 		"packaging_snapshot": json.RawMessage(packagingJSON),
+	}
+	if len(behavior.Files) > 0 {
+		snap["workspace"] = map[string]any{
+			"code_sha256":      model.WorkspaceBuildInputDigest(behavior.Files),
+			"resources_sha256": model.WorkspaceResourceDigest(behavior.Files),
+			"file_count":       len(behavior.Files),
+		}
+	}
+	if len(customHeaders) > 0 {
+		names := make([]string, 0, len(customHeaders))
+		for _, hdr := range customHeaders {
+			names = append(names, hdr.Name)
+		}
+		snap["custom_headers"] = map[string]any{
+			"names":  names,
+			"sha256": customHeadersDigest,
+		}
 	}
 	b, _ := json.Marshal(snap)
 	rb.SnapshotJSON = string(b)
 	return rb, nil
 }
 
-func (s *Service) buildConfigPayload(rb *ResolvedBuild, payloadID, targetLabel string, expiresAt int64) (ConfigPayload, error) {
-	prog, err := CompileProgram(s.catalog, rb.Behavior)
-	if err != nil {
-		return ConfigPayload{}, err
-	}
+func (s *Service) buildConfigPayload(rb *ResolvedBuild, payloadID, targetLabel string, expiresAt int64) ConfigPayload {
 	return ConfigPayload{
 		PayloadID:   payloadID,
 		TargetLabel: targetLabel,
@@ -359,8 +384,7 @@ func (s *Service) buildConfigPayload(rb *ResolvedBuild, payloadID, targetLabel s
 			Method: rb.Transport.Method, Path: rb.Transport.Path, Headers: rb.Transport.Headers,
 			UserAgent: rb.Transport.UserAgent, Codec: rb.Transport.Codec, Response: rb.Transport.Response,
 		},
-		Program: prog,
-	}, nil
+	}
 }
 
 // CheckResolved validates everything that does not require running the compiler.
@@ -368,13 +392,28 @@ func (s *Service) CheckResolved(ctx context.Context, rb *ResolvedBuild) error {
 	if _, err := s.compiler.resolve(rb.Arch); err != nil {
 		return err
 	}
-	if rb.Behavior.SourceMode == "custom" {
-		if err := ValidateSafeIncludes(rb.Behavior.CustomSource); err != nil {
-			return err
+	if len(rb.Behavior.CustomSource) > 8<<20 {
+		return fmt.Errorf("template source exceeds 8 MiB")
+	}
+	if err := model.ValidateBehaviorProfile(&rb.Behavior); err != nil {
+		return fmt.Errorf("behavior invalid: %w", err)
+	}
+	if err := validateWorkspaceAgainstCustomHeaders(rb.Behavior.Files, rb.CustomHeaders); err != nil {
+		return err
+	}
+	for _, f := range rb.Behavior.Files {
+		if model.IsWorkspaceRCScript(f.Path) && model.IsWorkspaceStagedPath(f.Path) {
+			if _, err := s.compiler.resolveWindres(rb.Arch); err != nil {
+				return err
+			}
+			break
 		}
 	}
-	if _, err := s.buildConfigPayload(rb, "00000000000000000000000000000000", "check", 0); err != nil {
-		return fmt.Errorf("compile program: %w", err)
+	if rb.Listener != nil {
+		lock := strings.TrimSpace(rb.Listener.CodecMode)
+		if lock != "" && lock != "auto" && lock != rb.Transport.Codec {
+			return fmt.Errorf("listener %q requires codec %q, but transport uses %q", rb.Listener.Name, lock, rb.Transport.Codec)
+		}
 	}
 	for _, pair := range []struct{ name, id string }{
 		{"icon", rb.Packaging.Metadata.IconAttachmentID},
@@ -453,11 +492,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		if del.Password != "" {
 			manifestJSON = maybeAddPasswordMeta(manifestJSON, true)
 		}
-		behaviorSnap := rb.BehaviorRecord.ConfigJSON
-		if behaviorSnap == "" {
-			b, _ := json.Marshal(rb.Behavior)
-			behaviorSnap = string(b)
-		}
+		behaviorSnap := string(model.BehaviorSnapshotForAudit(rb.Behavior))
 		transportSnap, _ := json.Marshal(rb.Transport)
 		packagingSnap := rb.PackagingRecord.ConfigJSON
 		if packagingSnap == "" {
@@ -503,10 +538,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		}, nil
 	}
 
-	payload, err := s.buildConfigPayload(rb, payloadID, targetLabel, expiresUnix)
-	if err != nil {
-		return nil, fmt.Errorf("compile program: %w", err)
-	}
+	payload := s.buildConfigPayload(rb, payloadID, targetLabel, expiresUnix)
 	cfgBlock, err := EncodeConfigBlock(payload)
 	if err != nil {
 		return nil, err
@@ -514,8 +546,8 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 	padded := make([]byte, ConfigCapacity)
 	copy(padded, cfgBlock)
 
-	// L0 RuntimeBase (shared across declarative profiles, content-addressed by
-	// custom_source sha256 for custom C++ profiles so repeat builds hit L0/L1).
+	// L0 RuntimeBase, content-addressed by custom_source sha256 and toolchain
+	// fingerprint so repeat builds of the same source hit L0/L1.
 	t0 := time.Now()
 	l0Key := s.l0CacheKey(rb)
 	base, l0Hit, compileMs, err := s.getOrBuildCached(ctx, l0Key, func(buildCtx context.Context) ([]byte, error) {
@@ -553,6 +585,37 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		hitTier = "L1"
 	}
 
+	// Re-verify the snapshot key is still present in the keyring after
+	// potentially long L0/L1 compilation; if rotated & deleted in the meantime,
+	// switch to the current active key before encoding L2 config.
+	if s.keyring != nil && s.keyring.GetPrivate(rb.KeyID) == nil {
+		keyID, priv := s.keyring.ActiveKey()
+		if keyID == "" || priv == nil {
+			err := fmt.Errorf("no active beacon key available for L2 finalization")
+			s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
+			return nil, err
+		}
+		rb.KeyID = keyID
+		rb.ServerPubB64 = proto.EncodePublicKeyB64(priv.PublicKey().Bytes())
+		if rb.SnapshotJSON != "" {
+			var snap map[string]any
+			if jerr := json.Unmarshal([]byte(rb.SnapshotJSON), &snap); jerr == nil && snap != nil {
+				snap["key_id"] = keyID
+				if updated, merr := json.Marshal(snap); merr == nil {
+					rb.SnapshotJSON = string(updated)
+				}
+			}
+		}
+		payload = s.buildConfigPayload(rb, payloadID, targetLabel, expiresUnix)
+		cfgBlock, err = EncodeConfigBlock(payload)
+		if err != nil {
+			s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
+			return nil, err
+		}
+		padded = make([]byte, ConfigCapacity)
+		copy(padded, cfgBlock)
+	}
+
 	// L2 per-target injection
 	t2 := time.Now()
 	exe, err := s.injectAndSign(bytes.Clone(packaged), padded, rb)
@@ -562,7 +625,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 	}
 	stageTimings["l2_ms"] = time.Since(t2).Milliseconds()
 	buildKind := model.BuildKindTarget
-	if !l0Hit && rb.Behavior.SourceMode == "custom" {
+	if !l0Hit {
 		buildKind = model.BuildKindFull
 	}
 	res, err := finalize(exe, buildKind)
@@ -574,17 +637,16 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 }
 
 func (s *Service) buildRuntimeBase(ctx context.Context, rb *ResolvedBuild) ([]byte, error) {
-	src := genericAgentSource
-	if rb.Behavior.SourceMode == "custom" {
-		if err := ValidateSafeIncludes(rb.Behavior.CustomSource); err != nil {
-			return nil, err
-		}
-		src = rb.Behavior.CustomSource
-		if !strings.Contains(src, "agent_runtime.h") {
-			src = "#include \"agent_runtime.h\"\n" + src
-		}
+	src := rb.Behavior.CustomSource
+	var prelude strings.Builder
+	if !strings.Contains(src, "agent_runtime.h") {
+		prelude.WriteString("#include \"agent_runtime.h\"\n")
 	}
-	exe, err := s.compiler.Compile(ctx, rb.Arch, src)
+	if !strings.Contains(src, model.WorkspaceGeneratedHeaderName) {
+		prelude.WriteString("#include \"" + model.WorkspaceGeneratedHeaderName + "\"\n")
+	}
+	src = prelude.String() + src
+	exe, err := s.compiler.CompileWorkspace(ctx, rb.Arch, src, rb.CustomHeaders, rb.Behavior.Files, rb.Behavior.Compile)
 	if err != nil {
 		return nil, err
 	}
@@ -607,16 +669,26 @@ func (s *Service) l0CacheKey(rb *ResolvedBuild) string {
 	h := sha256.New()
 	parts := []string{
 		"runtime", RuntimeVersion,
+		"assets", AssetsDigest(),
 		"arch", string(rb.Arch),
 		"toolchain", s.compiler.Fingerprint(rb.Arch),
-		"flags", "-std=c++17 -static -mwindows -O2 -s",
-		"feature", "full",
+		"flags", strings.Join(compilerFlags(), " "),
+		"feature", "cpp",
 	}
-	if rb.Behavior.SourceMode == "custom" {
-		srcSum := sha256.Sum256([]byte(rb.Behavior.CustomSource))
-		parts = append(parts, "mode", "custom", "src", hex.EncodeToString(srcSum[:]))
-	} else {
-		parts = append(parts, "mode", "declarative")
+	srcSum := sha256.Sum256([]byte(rb.Behavior.CustomSource))
+	parts = append(parts, "src", hex.EncodeToString(srcSum[:]))
+	parts = append(parts, "compile_opts", CompileOptionsDigest(rb.Behavior.Compile))
+	if rb.customHeadersDigest != "" {
+		parts = append(parts, "custom_headers", rb.customHeadersDigest)
+	}
+	if wsDigest := WorkspaceCodeDigest(rb.Behavior.Files); wsDigest != "" {
+		parts = append(parts, "ws_code", wsDigest)
+	}
+	for _, f := range rb.Behavior.Files {
+		if model.IsWorkspaceRCScript(f.Path) && model.IsWorkspaceStagedPath(f.Path) {
+			parts = append(parts, "windres", s.compiler.windresFingerprint(rb.Arch))
+			break
+		}
 	}
 	for _, part := range parts {
 		h.Write([]byte(part))
@@ -633,6 +705,7 @@ func (s *Service) l1MetadataHash(rb *ResolvedBuild) (string, error) {
 	h := sha256.New()
 	write := func(s string) { h.Write([]byte(s)); h.Write([]byte{0}) }
 	write(fmt.Sprintf("strip=%v", meta.StripManifest))
+	write("ws_res=" + model.WorkspaceResourceDigest(rb.Behavior.Files))
 	if meta.VersionInfo != nil {
 		b, _ := json.Marshal(meta.VersionInfo)
 		write("version=" + string(b))
@@ -726,6 +799,27 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 			return nil, fmt.Errorf("restore AGENTCFG resource: %w", err)
 		}
 	}
+	resBytes := make(map[string][]byte)
+	for _, f := range rb.Behavior.Files {
+		if !model.IsWorkspaceResourcePath(f.Path) {
+			continue
+		}
+		data, err := model.DecodeWorkspaceFile(f)
+		if err != nil {
+			return nil, err
+		}
+		resBytes[model.WorkspaceResourceName(f.Path)] = data
+	}
+	if len(resBytes) > 0 {
+		merged, err := peutil.AddRCDATAResources(out, resBytes)
+		if err != nil {
+			return nil, fmt.Errorf("embed workspace resources: %w", err)
+		}
+		out = merged
+		if _, size, ok := peutil.FindResourceData(out, "AGENTCFG"); !ok || size != ConfigCapacity {
+			return nil, fmt.Errorf("AGENTCFG resource lost after embedding workspace resources")
+		}
+	}
 	return out, nil
 }
 
@@ -733,14 +827,18 @@ func parseVersionQuad(s string) [4]uint16 {
 	var out [4]uint16
 	parts := strings.Split(strings.TrimSpace(s), ".")
 	for i := 0; i < len(parts) && i < 4; i++ {
-		var n uint16
+		var n uint32
 		for _, r := range parts[i] {
 			if r < '0' || r > '9' {
 				break
 			}
-			n = n*10 + uint16(r-'0')
+			n = n*10 + uint32(r-'0')
+			if n > 65535 {
+				n = 65535
+				break
+			}
 		}
-		out[i] = n
+		out[i] = uint16(n)
 	}
 	return out
 }
@@ -809,11 +907,23 @@ func (s *Service) getOrBuildCached(ctx context.Context, key string, buildFn func
 	s.inflight[key] = call
 	s.cacheMu.Unlock()
 
+	completed := false
+	defer func() {
+		if !completed {
+			s.cacheMu.Lock()
+			delete(s.inflight, key)
+			call.err = fmt.Errorf("cache build aborted")
+			close(call.done)
+			s.cacheMu.Unlock()
+		}
+	}()
+
 	if data, ok := s.readDiskCache(key); ok {
 		s.cacheMu.Lock()
 		delete(s.inflight, key)
 		call.data = data
 		close(call.done)
+		completed = true
 		s.putLocked(key, data)
 		s.cacheMu.Unlock()
 		return bytes.Clone(data), true, 0, nil
@@ -828,6 +938,7 @@ func (s *Service) getOrBuildCached(ctx context.Context, key string, buildFn func
 	delete(s.inflight, key)
 	call.data, call.err = data, err
 	close(call.done)
+	completed = true
 	if err == nil && data != nil {
 		s.putLocked(key, data)
 	}
@@ -915,6 +1026,56 @@ func (s *Service) writeDiskCache(key string, data []byte) {
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
+		return
+	}
+	s.pruneDiskCache()
+}
+
+func (s *Service) pruneDiskCache() {
+	if s.cacheDir == "" {
+		return
+	}
+	s.diskCacheMu.Lock()
+	defer s.diskCacheMu.Unlock()
+	entries, err := os.ReadDir(s.cacheDir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	var items []item
+	var total int64
+	for _, ent := range entries {
+		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".bin") {
+			continue
+		}
+		info, ierr := ent.Info()
+		if ierr != nil {
+			continue
+		}
+		items = append(items, item{
+			path: filepath.Join(s.cacheDir, ent.Name()),
+			size: info.Size(),
+			mod:  info.ModTime(),
+		})
+		total += info.Size()
+	}
+	remaining := len(items)
+	if remaining <= diskCacheMaxFiles && total <= diskCacheMaxBytes {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].mod.Before(items[j].mod) })
+	for _, it := range items {
+		if remaining <= diskCacheMaxFiles && total <= diskCacheMaxBytes {
+			break
+		}
+		if rerr := os.Remove(it.path); rerr == nil || errors.Is(rerr, os.ErrNotExist) {
+			total -= it.size
+			remaining--
+		}
 	}
 }
 

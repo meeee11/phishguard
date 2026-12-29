@@ -81,4 +81,20 @@ describe('i18n dictionary contract', () => {
     }
     expect(cjkLeaks).toEqual([]);
   });
+
+  it('loads the full active locale bundle via initI18n without namespace preloading', async () => {
+    const { initI18n, LOCALE_STORAGE_KEY } = await import('./index');
+    const prev = localStorage.getItem(LOCALE_STORAGE_KEY);
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, 'en-US');
+      await initI18n();
+      expect(enUS['attachments.previewTruncated']).toContain('{kb}');
+      expect(enUS['attachments.previewTextEmpty']).toBeTruthy();
+      expect(document.documentElement.lang).toBe('en-US');
+    } finally {
+      if (prev === null) localStorage.removeItem(LOCALE_STORAGE_KEY);
+      else localStorage.setItem(LOCALE_STORAGE_KEY, prev);
+      await initI18n();
+    }
+  });
 });

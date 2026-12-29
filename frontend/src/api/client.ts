@@ -12,7 +12,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 export type QueryParams = Record<string, string | number | boolean | string[] | undefined | null>;
 export interface ApiRowError { line: number; email?: string; message: string }
 export interface ErrorEnvelope {
-  type?: string; title?: string; status?: number; detail?: string; request_id?: string;
+  type?: string; title?: string; status?: number; detail?: string; error?: string; request_id?: string;
   code?: string; key?: string; params?: Record<string, string | number>;
   fields?: Record<string, string[]>; ready?: boolean; blockers?: number;
   warnings?: number; items?: PrecheckItem[]; rows?: ApiRowError[];
@@ -89,6 +89,7 @@ export function resolveErrorMessage(status: number, body: ErrorEnvelope): string
     if (localized) return localized;
   }
   if (body.detail) return body.detail;
+  if (body.error) return body.error;
   const en = getApiLocale() === 'en-US';
   if (status === 401) return en ? 'Authentication required' : '请先登录';
   if (status === 403) return en ? 'Forbidden' : '无权限执行此操作';

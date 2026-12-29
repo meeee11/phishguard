@@ -7,8 +7,9 @@ import {
 } from '@/design-system';
 import {
   diffRevisions, getRevision, listRevisions, restoreRevision,
-  type ResourceKind,
+  type BuildRecipe, type ProfileRecord, type ResourceKind,
 } from '@/api/builder';
+import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { prettyJson } from './builderShared';
@@ -19,7 +20,7 @@ interface RevisionDrawerProps {
   kind: ResourceKind;
   resourceId: string;
   resourceName: string;
-  onRestored?: () => void;
+  onRestored?: (restored: ProfileRecord | BuildRecipe) => void;
 }
 
 export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceName, onRestored }: RevisionDrawerProps) {
@@ -39,7 +40,7 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
   }, [open, kind, resourceId]);
 
   const revisionsQuery = useQuery({
-    queryKey: ['builder', 'revisions', kind, resourceId],
+    queryKey: queryKeys.builder.revisions(kind, resourceId),
     queryFn: () => listRevisions(kind, resourceId, 1, 100),
     enabled: open && Boolean(resourceId),
   });
@@ -52,12 +53,12 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
   }, [open, revisions, fromRev, toRev]);
 
   const diffQuery = useQuery({
-    queryKey: ['builder', 'revision-diff', kind, resourceId, fromRev, toRev],
+    queryKey: queryKeys.builder.revisionDiff(kind, resourceId, fromRev, toRev),
     queryFn: () => diffRevisions(kind, resourceId, fromRev!, toRev!),
     enabled: open && fromRev !== null && toRev !== null && fromRev !== toRev,
   });
   const viewQuery = useQuery({
-    queryKey: ['builder', 'revision', kind, resourceId, viewRev],
+    queryKey: queryKeys.builder.revision(kind, resourceId, viewRev),
     queryFn: () => getRevision(kind, resourceId, viewRev!),
     enabled: open && viewRev !== null,
   });
@@ -66,10 +67,10 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
     setRestoring(rev);
     setError('');
     try {
-      await restoreRevision(kind, resourceId, rev);
+      const restored = await restoreRevision(kind, resourceId, rev);
       toast.success(t('builder.v4.restored', { rev }));
       void revisionsQuery.refetch();
-      onRestored?.();
+      onRestored?.(restored);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('builder.opFailed'));
     } finally {

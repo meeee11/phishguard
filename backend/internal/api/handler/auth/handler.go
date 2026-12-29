@@ -41,8 +41,9 @@ const (
 	sourceBlockDuration       = time.Minute
 	maxSourceFailures         = 5
 	maxAccountFailures        = 20
-	maxVerifyPerSourceWindow  = 50
-	maxVerifyPerAccountWindow = 30
+	maxVerifyPerSourceWindow        = 50
+	maxVerifyPerAccountWindow       = 30
+	maxVerifyPerAccountGlobalWindow = 150
 	verifyConcurrency         = 4
 	verifyAcquireTimeout      = 500 * time.Millisecond
 	maxLimiterEntries         = 4096
@@ -355,6 +356,13 @@ func (h *Handler) currentUserWithExpiry(r *http.Request) (store.User, time.Time,
 
 func rateLimitRawIP(r *http.Request, ip string) string {
 	if shared.IsTrustedProxyPeer(r) {
+		return ""
+	}
+	// Never grant loopback rate-limit exemption when proxy forwarding headers are present,
+	// so a misconfigured local reverse proxy cannot silently disable login brute-force protection.
+	if r != nil && (strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" ||
+		strings.TrimSpace(r.Header.Get("Forwarded")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Real-IP")) != "") {
 		return ""
 	}
 	return ip
@@ -837,7 +845,11 @@ func (l *loginLimiter) allowVerify(rawIP, ipKey, username string, now time.Time)
 		count("vrf-ip:"+ipKey, maxVerifyPerSourceWindow)
 	}
 	if username != "" {
-		count("vrf-user:"+username, maxVerifyPerAccountWindow)
+		// Scope tighter per-account limit to (ipKey, username) so a single attacker IP
+		// cannot lock out a legitimate admin on another IP, while retaining a higher
+		// global per-account ceiling against distributed multi-IP password spraying.
+		count("vrf-ip-user:"+ipKey+"\x00"+username, maxVerifyPerAccountWindow)
+		count("vrf-user-global:"+username, maxVerifyPerAccountGlobalWindow)
 	}
 	l.evictLocked(now)
 	return !blocked, retryAfter

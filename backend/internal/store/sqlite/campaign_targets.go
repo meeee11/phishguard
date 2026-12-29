@@ -47,7 +47,7 @@ func (s *Store) ListTargets(ctx context.Context, campaignID string, page, pageSi
 
 func (s *Store) ListTargetIdentities(ctx context.Context, campaignID string) (map[string]store.TargetIdentity, error) {
 	out := make(map[string]store.TargetIdentity)
-	err := forEachRow(ctx, s.cached(),
+	err := forEachRow(ctx, s.reader(ctx),
 		`SELECT id, address, display_name, COALESCE(org_path_snapshot,'') FROM campaign_targets WHERE campaign_id = ? AND status = 'active'`,
 		[]any{campaignID}, func(r rowScanner) error {
 			var id, email, displayName, orgPath string
@@ -179,7 +179,7 @@ func (s *Store) ListTargetDomains(ctx context.Context, campaignID string) ([]str
 }
 
 func (s *Store) GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error) {
-	t, err := getOneCached(ctx, s,
+	t, err := getOne(ctx, s.reader(ctx),
 		`SELECT `+campaignTargetColumns+` FROM campaign_targets WHERE campaign_id = ? AND id = ? AND status = 'active'`,
 		[]any{campaignID, targetID}, scanCampaignTarget)
 	return t, wrapErr("get target", err)
@@ -345,7 +345,14 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 					var perr error
 					reviveStmt, perr = exec.PrepareContext(ctx, `UPDATE campaign_targets
 						SET status = 'active', send_status = 'pending', send_error = '', claim_action = '', claim_at = NULL, claim_job_id = '',
-							first_sent_at = NULL, last_sent_at = NULL, person_id = ?, roster_version_id = ?, org_unit_id = ?, display_name = ?,
+							first_sent_at = NULL, last_sent_at = NULL,
+							sent_count = 0, open_count = 0, click_count = 0, qr_count = 0, page_link_count = 0, download_count = 0, submit_count = 0,
+							first_opened_at = NULL, first_clicked_at = NULL, first_qr_at = NULL, first_interacted_at = NULL,
+							first_downloaded_at = NULL, first_submitted_at = NULL, first_executed_at = NULL,
+							last_opened_at = NULL, last_clicked_at = NULL, last_downloaded_at = NULL, last_submitted_at = NULL, last_event_at = NULL,
+							dwell_ms = 0, fields_touched_count = 0, touched_keys = '',
+							last_ua = '', last_ua_at = NULL, last_open_ua = '', last_open_ua_at = NULL,
+							person_id = ?, roster_version_id = ?, org_unit_id = ?, display_name = ?,
 							org_path_snapshot = ?, tags = ?, updated_at = ? WHERE id = ?`)
 					if perr != nil {
 						return wrapErr("prepare revive target", perr)
@@ -353,6 +360,17 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 				}
 				if _, err := reviveStmt.ExecContext(ctx, snap.PersonID, rosterVersionID, snap.OrgUnitID, snap.DisplayName, snap.OrgPath, snap.Tags, now, row.id); err != nil {
 					return wrapErr("revive target", err)
+				}
+				// Clear historical event/session/token rows for the revived target so
+				// campaign_events-backed analytics agree with the reset rollup columns.
+				for _, cleanQ := range []string{
+					`DELETE FROM campaign_events WHERE campaign_id = ? AND target_id = ?`,
+					`DELETE FROM campaign_tracking_tokens WHERE campaign_id = ? AND target_id = ?`,
+					`DELETE FROM flow_sessions WHERE campaign_id = ? AND target_id = ?`,
+				} {
+					if _, derr := exec.ExecContext(ctx, cleanQ, campaignID, row.id); derr != nil {
+						return wrapErr("revive target cleanup", derr)
+					}
 				}
 				existing[key] = targetRow{id: row.id, status: "active"}
 				added++
@@ -665,7 +683,7 @@ func (s *Store) GetCampaignOrgUnitStats(ctx context.Context, campaignID string) 
 		ORDER BY COUNT(*) DESC, t.org_unit_id ASC`
 
 	out, snaps, needOrg := []OrgUnitStat{}, []string{}, false
-	if err := forEachRow(ctx, s.cached(), q, []any{campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), q, []any{campaignID, string(domaincampaign.DrillCountedTargetState)}, func(r rowScanner) error {
 		var st OrgUnitStat
 		var snap string
 		if err := r.Scan(&st.OrgUnitID, &snap, &st.Targets, &st.Sent, &st.Opened, &st.Clicked, &st.Submitted); err != nil {

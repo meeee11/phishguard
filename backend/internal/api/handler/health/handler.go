@@ -240,7 +240,11 @@ func (h *Handler) cachedStorageUsage(ctx context.Context, dataDir, attachDir, sh
 			return u, nil
 		}
 		h.storageCacheMu.Unlock()
-		usage, err := collectStorageUsage(ctx, dataDir, attachDir, shotDir)
+		// Detach from the first caller's request context so a single client disconnect
+		// cannot abort the shared singleflight scan for concurrent callers.
+		walkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		usage, err := collectStorageUsage(walkCtx, dataDir, attachDir, shotDir)
 		if err == nil {
 			h.storageCacheMu.Lock()
 			h.storageCache.key, h.storageCache.usage, h.storageCache.expires = key, usage, time.Now().Add(cacheTTL)

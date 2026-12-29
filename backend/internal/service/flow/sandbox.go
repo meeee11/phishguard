@@ -344,7 +344,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		return false
 	}
 
-	shouldRender := result.TriggerType == ""
+	shouldRender := result.TriggerType == "" || result.TriggerType == string(domainflow.TriggerPageLoad)
 	if trigger := result.TriggerType; trigger != "" {
 		var trRes *TransitionResult
 		var trErr error

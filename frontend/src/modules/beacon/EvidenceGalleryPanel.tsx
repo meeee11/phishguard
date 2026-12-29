@@ -102,7 +102,10 @@ export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryP
                 </button>
                 <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-[11px]">
                   <div className="min-w-0">
-                    <p className="truncate font-medium text-ink" title={shot.name}>{shot.name}</p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate font-medium text-ink" title={shot.name}>{shot.name}</p>
+                      {shot.category && <Badge size="sm" tone="neutral" className="shrink-0 text-[10px]">{shot.category}</Badge>}
+                    </div>
                     <p className="mt-0.5 font-mono text-[10px] text-ink-muted tnum">
                       {formatBytes(shot.size_bytes)} · {formatDateTime(shot.received_at)}
                     </p>
@@ -150,13 +153,23 @@ export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryP
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge size="sm" tone="neutral">{ev.category}</Badge>
                     <span className="font-medium text-ink">{ev.name}</span>
+                    {ev.content_type && ev.content_type !== 'application/octet-stream' && (
+                      <span className="font-mono text-[10px] text-ink-muted">{ev.content_type}</span>
+                    )}
                     <span className="font-mono text-[11px] text-ink-muted tnum">· {formatBytes(ev.size_bytes)} · {formatDateTime(ev.received_at)}</span>
                   </div>
-                  {ev.sha256 && (
-                    <p className="mt-1 flex items-center gap-1 font-mono text-[10px] text-ink-muted">
-                      SHA-256: {ev.sha256.slice(0, 24)}… <CopyButton text={ev.sha256} className="h-4 w-4" />
-                    </p>
-                  )}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10px] text-ink-muted">
+                    {ev.sha256 && (
+                      <span className="inline-flex items-center gap-1">
+                        SHA-256: {ev.sha256.slice(0, 24)}… <CopyButton text={ev.sha256} className="h-4 w-4" />
+                      </span>
+                    )}
+                    {ev.payload_id && (
+                      <span className="inline-flex items-center gap-1" title={ev.payload_id}>
+                        {t('beacon.hostsPayloadId')}: {ev.payload_id.slice(0, 12)}… <CopyButton text={ev.payload_id} className="h-4 w-4" />
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1">
                   {onTogglePin && (
@@ -195,7 +208,14 @@ export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryP
         footer={activeShot && (
           <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2 text-ink-muted">
+              {activeShot.category && <Badge size="sm" tone="neutral">{activeShot.category}</Badge>}
+              {activeShot.content_type && <span className="font-mono">{activeShot.content_type}</span>}
               <span className="font-mono tnum">{formatBytes(activeShot.size_bytes)} · {formatDateTime(activeShot.received_at, true)}</span>
+              {activeShot.payload_id && (
+                <span className="inline-flex items-center gap-1 font-mono" title={activeShot.payload_id}>
+                  {t('beacon.hostsPayloadId')}: {activeShot.payload_id.slice(0, 12)}… <CopyButton text={activeShot.payload_id} className="h-4 w-4" />
+                </span>
+              )}
               {activeShot.sha256 && (
                 <span className="inline-flex items-center gap-1 font-mono">
                   SHA-256: {activeShot.sha256.slice(0, 16)}… <CopyButton text={activeShot.sha256} className="h-4 w-4" />

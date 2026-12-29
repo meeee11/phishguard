@@ -187,16 +187,16 @@ static int check_program(const std::string& path) {
     std::string text;
     if (!read_file(path, text)) return fail("cannot read " + path);
     JVal doc;
-    if (!parse_json(text, doc) || doc.type != JVal::OBJ) return fail("program vectors JSON parse failed");
+    if (!parse_json(text, doc) || doc.type != JVal::OBJ) return fail("config vectors JSON parse failed");
     const JVal* blockHex = doc.get("config_block_hex");
     const JVal* tlvHex = doc.get("payload_tlv_hex");
     const JVal* payloadLen = doc.get("payload_len");
     const JVal* crc = doc.get("crc32_ieee");
     const JVal* payload = doc.get("payload");
-    if (!blockHex || !tlvHex || !payloadLen || !crc || !payload) return fail("program vector fields missing");
+    if (!blockHex || !tlvHex || !payloadLen || !crc || !payload) return fail("config vector fields missing");
 
     std::vector<uint8_t> block, tlv;
-    if (!hex_bytes(blockHex->as_str(), block) || !hex_bytes(tlvHex->as_str(), tlv)) return fail("bad program vector hex");
+    if (!hex_bytes(blockHex->as_str(), block) || !hex_bytes(tlvHex->as_str(), tlv)) return fail("bad config vector hex");
     if (block.size() < 16 || memcmp(block.data(), "AGCF", 4) != 0) return fail("bad AGCF magic");
     uint16_t ver = (uint16_t)((block[4] << 8) | block[5]);
     if (ver != 4) return fail("bad AGCF version");
@@ -228,48 +228,12 @@ static int check_program(const std::string& path) {
     const JVal* wantTR = payload->get("transport");
     const JVal* gotTR = root.get("transport");
     if (!wantTR || !gotTR || !jval_equal(*wantTR, *gotTR)) return fail("decoded transport mismatch");
-    const JVal* wantProg = payload->get("program");
-    const JVal* gotProg = root.get("program");
-    if (!wantProg || !gotProg || !jval_equal(*wantProg, *gotProg)) return fail("decoded program mismatch");
-
-    const JVal* conds = doc.get("conditions");
-    if (!conds || conds->type != JVal::ARR || conds->arr.size() < 20) return fail("condition vectors missing");
-    for (const auto& cv : conds->arr) {
-        const JVal* namev = cv.get("name");
-        const JVal* node = cv.get("node");
-        const JVal* fields = cv.get("fields");
-        const JVal* wantv = cv.get("want");
-        if (!node || !fields || !wantv) return fail("condition vector incomplete");
-        std::string name = namev ? namev->as_str() : "?";
-        std::map<std::string, Record> byModule;
-        if (fields->type == JVal::OBJ) {
-            for (const auto& kv : fields->obj) {
-                size_t dot = kv.first.find('.');
-                if (dot == std::string::npos) continue;
-                std::string mod = kv.first.substr(0, dot);
-                std::string key = kv.first.substr(dot + 1);
-                Record& rec = byModule[mod];
-                if (rec.module.empty()) { rec.module = mod; rec.type = mod; }
-                if (kv.second.type == JVal::STR) rec.fields.push_back(str_field(key, kv.second.str));
-                else if (kv.second.type == JVal::BOOL) rec.fields.push_back(bool_field(key, kv.second.b));
-                else if (kv.second.type == JVal::NUM) rec.fields.push_back(int_field(key, kv.second.as_int(0)));
-            }
-        }
-        std::vector<Record> records;
-        for (auto& kv : byModule) records.push_back(kv.second);
-        bool got = eval_condition(*node, records);
-        bool want = wantv->as_bool(false);
-        if (got != want) {
-            return fail("condition " + name + " = " + (got ? "true" : "false") +
-                        ", want " + (want ? "true" : "false"));
-        }
-    }
     return 0;
 }
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "usage: vector_harness <vectors_v4.json> <program_vectors_v4.json>" << std::endl;
+        std::cerr << "usage: vector_harness <vectors_v4.json> <config_vectors_v4.json>" << std::endl;
         return 2;
     }
     if (int rc = check_envelopes(argv[1])) return rc;
@@ -283,9 +247,7 @@ int main(int argc, char** argv) {
     parse_json(pt, p);
     const JVal* vs = v.get("vectors");
     const JVal* cs = v.get("codecs");
-    const JVal* conds = p.get("conditions");
     std::cout << "CPP_VECTOR_CONFORMANCE_OK envelopes=" << (vs ? vs->arr.size() : 0)
-              << " codecs=" << (cs ? cs->arr.size() : 0)
-              << " conditions=" << (conds ? conds->arr.size() : 0) << std::endl;
+              << " codecs=" << (cs ? cs->arr.size() : 0) << std::endl;
     return 0;
 }

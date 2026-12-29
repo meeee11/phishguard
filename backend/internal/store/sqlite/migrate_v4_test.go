@@ -53,17 +53,12 @@ func TestV4MigrationConvertsLegacyDataAndEvidenceCAS(t *testing.T) {
 
 	legacyCfg := map[string]any{
 		"schema_version": 1, "arch": "x64",
-		"modules": []map[string]any{{"id": "id", "type": "system.identity", "fields": []string{"hostname", "username"}}},
-		"actions": []map[string]any{
-			{"type": "collect", "params": map[string]any{"instances": []string{"id"}}, "when": "has_desktop"},
-			{"type": "send", "params": map[string]any{"what": "events"}},
-		},
 		"wire": map[string]any{
 			"transport": "https_post", "method": "POST", "path": "/old/callback",
 			"content_type": "application/json", "body_format": "json", "user_agent": "OldUA",
 		},
-		"runtime":    map[string]any{"execution_timeout_sec": 30},
-		"executable": map[string]any{"icon_attachment_id": "icon-1", "strip_manifest": true},
+		"executable":    map[string]any{"icon_attachment_id": "icon-1", "strip_manifest": true},
+		"custom_source": "int main() { return 0; }\n",
 	}
 	cfgJSON, _ := json.Marshal(legacyCfg)
 	deliveryCfg, _ := json.Marshal(map[string]any{
@@ -116,7 +111,7 @@ func TestV4MigrationConvertsLegacyDataAndEvidenceCAS(t *testing.T) {
 	if err := json.Unmarshal([]byte(behavior.ConfigJSON), &bp); err != nil {
 		t.Fatal(err)
 	}
-	if bp.SchemaVersion != 4 || len(bp.Actions) != 2 || bp.Actions[0].When == nil || bp.Actions[0].When.Op != "eq" {
+	if bp.SchemaVersion != 4 || !strings.Contains(bp.CustomSource, "int main()") {
 		t.Fatalf("behavior migration mismatch: %+v", bp)
 	}
 	recipe, err := st.GetRecipe(ctx, "rec-1")

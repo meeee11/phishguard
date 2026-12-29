@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"fishtool/internal/api/response"
 	"fishtool/internal/api/shared"
+	"fishtool/internal/logutil"
 	"fishtool/internal/payload/model"
 	"fishtool/internal/payload/proto"
 	eventssvc "fishtool/internal/service/events"
@@ -46,7 +48,7 @@ func New(st store.Store, svc *telemetry.Service, audit shared.AuditFn, evidenceD
 func (h *Handler) SetBroker(b *eventssvc.Broker) { h.broker = b }
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	response.WriteJSON(w, status, map[string]any{"error": msg})
+	response.WriteJSON(w, status, map[string]any{"detail": msg, "error": msg})
 }
 
 func (h *Handler) ListListeners(w http.ResponseWriter, r *http.Request) {
@@ -78,8 +80,8 @@ func validateListenerReq(req *listenerRequest, creating bool) error {
 		return fmt.Errorf("bind_addr must be an IP address")
 	}
 	if req.CallbackHost != nil && *req.CallbackHost != "" {
-		if strings.ContainsAny(*req.CallbackHost, "/\\ \t\r\n") {
-			return fmt.Errorf("invalid callback_host")
+		if err := model.ValidateCallbackHost(*req.CallbackHost); err != nil {
+			return err
 		}
 	}
 	if req.CodecMode != nil && !proto.ValidCodecMode(strings.TrimSpace(*req.CodecMode)) {
@@ -185,6 +187,9 @@ func (h *Handler) UpdateListener(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusConflict, err.Error())
 		return
 	}
+	if h.svc != nil && req.CodecMode != nil {
+		h.svc.SetListenerCodecMode(id, updated.CodecMode)
+	}
 	if h.audit != nil {
 		h.audit(r, "update", "beacon_listener", id, "{}")
 	}
@@ -193,7 +198,35 @@ func (h *Handler) UpdateListener(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DeleteListener(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if _, err := h.store.GetListener(r.Context(), id); err != nil {
+		writeErr(w, r, http.StatusNotFound, "listener not found")
+		return
+	}
+	// Pre-check recipe references BEFORE stopping a live listener so an in-use
+	// listener never drops active callbacks on a rejected 409 DELETE.
+	if recipes, _, err := h.store.ListRecipes(r.Context(), "", 0, 0); err == nil {
+		for _, rec := range recipes {
+			if rec.Endpoint.ListenerID == id {
+				writeErr(w, r, http.StatusConflict, store.ErrListenerInUse.Error())
+				return
+			}
+		}
+	}
+	wasRunning := h.listenerSvc != nil && h.listenerSvc.IsRunning(id)
+	if wasRunning {
+		if err := h.listenerSvc.StopListener(r.Context(), id); err != nil {
+			writeErr(w, r, http.StatusConflict, err.Error())
+			return
+		}
+	}
 	if err := h.store.DeleteListener(r.Context(), id); err != nil {
+		if wasRunning {
+			rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+			if rerr := h.listenerSvc.StartListener(rbCtx, id); rerr != nil {
+				logutil.Errorf("beacon: rollback restart listener %s failed after delete error (%v): %v", id, err, rerr)
+			}
+			rbCancel()
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, http.StatusNotFound, "listener not found")
 			return
@@ -204,9 +237,6 @@ func (h *Handler) DeleteListener(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if h.listenerSvc != nil && h.listenerSvc.IsRunning(id) {
-		_ = h.listenerSvc.StopListener(r.Context(), id)
 	}
 	if h.audit != nil {
 		h.audit(r, "delete", "beacon_listener", id, "{}")
@@ -502,7 +532,8 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", ct)
 	disp := "attachment"
-	if strings.HasPrefix(ct, "image/") {
+	switch strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0])) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
 		disp = "inline"
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": ev.Name}))

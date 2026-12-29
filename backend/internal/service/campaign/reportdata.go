@@ -56,7 +56,7 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 		extents                      map[string]store.EventExtent
 		daily                        []store.StageDayCount
 		drops                        map[string]int
-		subEvents                    []store.CampaignEvent
+		submissions                  []campaignreport.Submission
 		prev                         *campaignreport.Comparison
 		funnelErr, directErr, subErr error
 		wg                           sync.WaitGroup
@@ -73,7 +73,7 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 	}
 	spawn(func() { funnel, funnelErr = st.GetCampaignFunnel(ctx, campaignID) })
 	spawn(func() { directClicks, directErr = st.CountDirectLinkTargets(ctx, campaignID) })
-	spawn(func() { subEvents, _, subErr = st.ListCampaignEventsByType(ctx, campaignID, "form_submitted", 0, 0) })
+	spawn(func() { submissions, subErr = loadReportSubmissionsChunked(ctx, st, campaignID) })
 	spawn(func() { prev = reportComparison(ctx, st, campaign) })
 	spawnOpt(&wg, sem, campaignID, "org_units", &units, func() ([]store.OrgUnitStat, error) { return st.GetCampaignOrgUnitStats(ctx, campaignID) })
 	spawnOpt(&wg, sem, campaignID, "link_stats", &linkStats, func() ([]store.PageLinkStat, error) { return st.GetCampaignLinkStats(ctx, campaignID) })
@@ -94,7 +94,6 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 		}
 	}
 
-	submissions := assembleReportSubmissionsByTargets(ctx, st, campaignID, subEvents)
 	now := util.Now()
 	cutoff := now.Format("2006-01-02 15:04")
 	if len(extents) > 0 {
@@ -110,44 +109,60 @@ func BuildReportData(ctx context.Context, st ReportStore, campaignID, generatedB
 	}, nil
 }
 
-func assembleReportSubmissionsByTargets(ctx context.Context, st ReportStore, campaignID string, events []store.CampaignEvent) []campaignreport.Submission {
-	if len(events) == 0 {
-		return nil
-	}
+func loadReportSubmissionsChunked(ctx context.Context, st ReportStore, campaignID string) ([]campaignreport.Submission, error) {
+	const pageSize = 2000
+	const maxEvents = 50_000
 	type acc struct {
 		fields   map[string]string
 		fieldAt  map[string]doctime.Instant
 		latestAt doctime.Instant
 	}
-	byTarget := make(map[string]*acc, min(len(events), 64))
-	order := make([]string, 0, min(len(events), 64))
-	for i := range events {
-		ev := &events[i]
-		if ev.TargetID == "" || ev.ScannerSuspected != 0 || ev.InvalidTokenSuspected != 0 {
-			continue
+	byTarget := make(map[string]*acc, 64)
+	var order []string
+	seenEvents := 0
+	for page := 1; seenEvents < maxEvents; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		a := byTarget[ev.TargetID]
-		if a == nil {
-			a = &acc{fields: make(map[string]string, 4), fieldAt: make(map[string]doctime.Instant, 4)}
-			byTarget[ev.TargetID] = a
-			order = append(order, ev.TargetID)
+		events, total, err := st.ListCampaignEventsByType(ctx, campaignID, "form_submitted", page, pageSize)
+		if err != nil {
+			return nil, err
 		}
-		if ev.CreatedAt.After(a.latestAt) {
-			a.latestAt = ev.CreatedAt
+		if len(events) == 0 {
+			break
 		}
-		for name, value := range tracking.FormFieldsFromMetadata(ev.MetadataJSON) {
-			if at, ok := a.fieldAt[name]; !ok || ev.CreatedAt.After(at) {
-				a.fields[name], a.fieldAt[name] = value, ev.CreatedAt
+		for i := range events {
+			ev := &events[i]
+			if ev.TargetID == "" || ev.ScannerSuspected != 0 || ev.InvalidTokenSuspected != 0 {
+				continue
 			}
+			a := byTarget[ev.TargetID]
+			if a == nil {
+				a = &acc{fields: make(map[string]string, 4), fieldAt: make(map[string]doctime.Instant, 4)}
+				byTarget[ev.TargetID] = a
+				order = append(order, ev.TargetID)
+			}
+			if ev.CreatedAt.After(a.latestAt) {
+				a.latestAt = ev.CreatedAt
+			}
+			for name, value := range tracking.FormFieldsFromMetadata(ev.MetadataJSON) {
+				if at, ok := a.fieldAt[name]; !ok || ev.CreatedAt.After(at) {
+					a.fields[name], a.fieldAt[name] = value, ev.CreatedAt
+				}
+			}
+		}
+		seenEvents += len(events)
+		if len(events) < pageSize || (total > 0 && seenEvents >= total) {
+			break
 		}
 	}
 	if len(order) == 0 {
-		return nil
+		return nil, nil
 	}
 	targets, err := st.ListTargetsByIDs(ctx, campaignID, order)
 	if err != nil {
 		logutil.Warnf("build report data (submitter targets, campaign=%s): %v", campaignID, err)
-		return nil
+		return nil, nil
 	}
 	byID := make(map[string]store.CampaignTarget, len(targets))
 	for _, t := range targets {
@@ -170,7 +185,7 @@ func assembleReportSubmissionsByTargets(ctx context.Context, st ReportStore, cam
 			Department: dept, SubmittedAt: ts, Fields: a.fields,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func reportComparison(ctx context.Context, st ReportStore, campaign store.Campaign) *campaignreport.Comparison {

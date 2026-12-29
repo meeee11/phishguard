@@ -35,11 +35,24 @@ const (
 )
 
 var archiveErrRules = []errMap{
-	{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"}, {store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.already_archived"},
-	{store.ErrCampaignNotArchivable, apperr.ErrConflict, "campaign.archive_not_allowed"}, {store.ErrCampaignNotArchived, apperr.ErrConflict, "campaign.not_archived"},
+	{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
+	{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.already_archived"},
+	{Target: store.ErrCampaignNotArchivable, Code: apperr.ErrConflict, Key: "campaign.archive_not_allowed"},
+	{Target: store.ErrCampaignNotArchived, Code: apperr.ErrConflict, Key: "campaign.not_archived"},
+}
+
+func (h *Handler) rejectIfMCPSendingDisabled(w http.ResponseWriter, r *http.Request) bool {
+	if shared.MCPDisallowSending(r.Context()) {
+		fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled by operator policy"))
+		return true
+	}
+	return false
 }
 
 func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	shared.RunCommanded(w, r, "campaign.send", func(w http.ResponseWriter, r *http.Request) {
 		cid, ok := h.mutableID(w, r)
 		if !ok {
@@ -53,7 +66,7 @@ func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
 			writePrecheckFailed(w, r, precheck)
 			return
 		}
-		if job, err := h.svc.EnqueueImmediateSend(r.Context(), cid); !failMapped(w, r, err, "job create failed", errMap{campaignservice.ErrCampaignEnded, apperr.ErrPrecondition, "campaign.finished_cannot_send"}) {
+		if job, err := h.svc.EnqueueImmediateSend(r.Context(), cid); !failMapped(w, r, err, "job create failed", errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_send"}) {
 			h.afterChange(r, "campaign_send", cid, fmt.Sprintf(`{"job_id":"%s","queued":1}`, job.ID), false, false)
 			response.WriteJSON(w, http.StatusAccepted, dto.SendCampaignResponse{Queued: 1, JobID: job.ID})
 		}
@@ -61,6 +74,9 @@ func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	cid, ok := h.mutableID(w, r)
 	if !ok {
 		return
@@ -68,17 +84,17 @@ func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
 	_ = setDeadline(w, campaignservice.ManualResendWindow, false)
 	outcome, err := h.svc.ManualResend(r.Context(), cid, r.PathValue("targetId"))
 	if failLookup(w, r, err, "campaign.not_found", "campaign.query_failed",
-		errMap{campaignservice.ErrCampaignEnded, apperr.ErrPrecondition, "campaign.finished_cannot_resend"},
-		errMap{campaignservice.ErrTargetPending, apperr.ErrPrecondition, "campaign.target_pending_cannot_resend"},
-		errMap{campaignservice.ErrTargetBusy, apperr.ErrConflict, "campaign.target_busy"},
-		errMap{campaignservice.ErrTargetNotFound, apperr.ErrNotFound, "campaign.target_not_found"}) {
+		errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_resend"},
+		errMap{Target: campaignservice.ErrTargetPending, Code: apperr.ErrPrecondition, Key: "campaign.target_pending_cannot_resend"},
+		errMap{Target: campaignservice.ErrTargetBusy, Code: apperr.ErrConflict, Key: "campaign.target_busy"},
+		errMap{Target: campaignservice.ErrTargetNotFound, Code: apperr.ErrNotFound, Key: "campaign.target_not_found"}) {
 		return
 	}
 	switch {
 	case outcome.SendErr != nil:
 		failMapped(w, r, outcome.SendErr, "resend failed",
-			errMap{campaignservice.ErrNoHealthySender, apperr.ErrServiceUnavailable, "campaign.no_healthy_sender"},
-			errMap{campaignservice.ErrRoutedSenderUnavailable, apperr.ErrServiceUnavailable, "campaign.no_healthy_sender"})
+			errMap{Target: campaignservice.ErrNoHealthySender, Code: apperr.ErrServiceUnavailable, Key: "campaign.no_healthy_sender"},
+			errMap{Target: campaignservice.ErrRoutedSenderUnavailable, Code: apperr.ErrServiceUnavailable, Key: "campaign.no_healthy_sender"})
 	case outcome.RecordErr != nil:
 		fail(w, r, errKey(apperr.ErrInternal, "campaign.resend_outcome_unrecorded"))
 	case outcome.Withdrawn:
@@ -91,6 +107,9 @@ func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) BatchResendTargets(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	cid, ok := h.mutableID(w, r)
 	if !ok {
 		return
@@ -158,6 +177,9 @@ func (h *Handler) BatchResendTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) RetryFailedTargets(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	cid, ok := h.mutableID(w, r)
 	if !ok {
 		return
@@ -173,7 +195,7 @@ func (h *Handler) RetryFailedTargets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	count, job, err := h.svc.RetryFailedTargets(r.Context(), cid)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.retry_failed", errMap{campaignservice.ErrCampaignEnded, apperr.ErrPrecondition, "campaign.finished_cannot_send"}) {
+	if failLookup(w, r, err, "campaign.not_found", "campaign.retry_failed", errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_send"}) {
 		return
 	}
 	if job.ID == "" {
@@ -185,6 +207,9 @@ func (h *Handler) RetryFailedTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) TestSend(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	cid, ok := h.mutableID(w, r)
 	if !ok {
 		return
@@ -196,10 +221,11 @@ func (h *Handler) TestSend(w http.ResponseWriter, r *http.Request) {
 	_ = setDeadline(w, campaignservice.PreviewSendWindow, false)
 	res, err := h.svc.SendCampaignPreviewEmail(r.Context(), cid, req.Email, req.DisplayName)
 	if fail(w, r, matchErr(err,
-		errMap{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"}, errMap{store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.archived_read_only"},
-		errMap{campaignservice.ErrPreviewSenderMissing, apperr.ErrPrecondition, "campaign.test_send_sender_missing"},
-		errMap{campaignservice.ErrPreviewTemplateMissing, apperr.ErrPrecondition, "campaign.test_send_template_missing"},
-		errMap{campaignservice.ErrPreviewTemplateEmpty, apperr.ErrPrecondition, "campaign.test_send_template_empty"})) {
+		errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
+		errMap{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.archived_read_only"},
+		errMap{Target: campaignservice.ErrPreviewSenderMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_sender_missing"},
+		errMap{Target: campaignservice.ErrPreviewTemplateMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_missing"},
+		errMap{Target: campaignservice.ErrPreviewTemplateEmpty, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_empty"})) {
 		return
 	}
 	meta := map[string]any{"recipient": req.Email, "smtp_account": res.SMTPAccountName, "success": err == nil}
@@ -225,6 +251,9 @@ func (h *Handler) GetCanaryStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) SendCanaryTest(w http.ResponseWriter, r *http.Request) {
+	if h.rejectIfMCPSendingDisabled(w, r) {
+		return
+	}
 	cid, ok := h.mutableID(w, r)
 	if !ok {
 		return
@@ -240,16 +269,16 @@ func (h *Handler) SendCanaryTest(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.svc.SendCanaryTest(r.Context(), cid, rcpts, req.ResetPrevious)
 	if failMapped(w, r, err, "campaign.canary_send_failed",
-		errMap{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"},
-		errMap{store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.archived_read_only"},
-		errMap{campaignservice.ErrCampaignEnded, apperr.ErrPrecondition, "campaign.finished_cannot_send"},
-		errMap{campaignservice.ErrPreviewSenderMissing, apperr.ErrPrecondition, "campaign.test_send_sender_missing"},
-		errMap{campaignservice.ErrPreviewTemplateMissing, apperr.ErrPrecondition, "campaign.test_send_template_missing"},
-		errMap{campaignservice.ErrPreviewTemplateEmpty, apperr.ErrPrecondition, "campaign.test_send_template_empty"},
-		errMap{campaignservice.ErrCanarySiteMissing, apperr.ErrPrecondition, "campaign.canary_site_missing"},
-		errMap{campaignservice.ErrCanarySiteNotRunning, apperr.ErrPrecondition, "campaign.canary_site_not_running"},
-		errMap{campaignservice.ErrCanaryInvalidRecipients, apperr.ErrValidation, "campaign.canary_invalid_recipients"},
-		errMap{campaignservice.ErrCanaryTooManyRecipients, apperr.ErrValidation, "campaign.canary_too_many"}) {
+		errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
+		errMap{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.archived_read_only"},
+		errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_send"},
+		errMap{Target: campaignservice.ErrPreviewSenderMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_sender_missing"},
+		errMap{Target: campaignservice.ErrPreviewTemplateMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_missing"},
+		errMap{Target: campaignservice.ErrPreviewTemplateEmpty, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_empty"},
+		errMap{Target: campaignservice.ErrCanarySiteMissing, Code: apperr.ErrPrecondition, Key: "campaign.canary_site_missing"},
+		errMap{Target: campaignservice.ErrCanarySiteNotRunning, Code: apperr.ErrPrecondition, Key: "campaign.canary_site_not_running"},
+		errMap{Target: campaignservice.ErrCanaryInvalidRecipients, Code: apperr.ErrValidation, Key: "campaign.canary_invalid_recipients"},
+		errMap{Target: campaignservice.ErrCanaryTooManyRecipients, Code: apperr.ErrValidation, Key: "campaign.canary_too_many"}) {
 		return
 	}
 	detail, _ := json.Marshal(map[string]any{
@@ -341,7 +370,7 @@ func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(
 func (h *Handler) DistributionLinks(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	var req dto.CampaignLinksRequest
-	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0 && !req.All, "campaign.distribution_selection_required"}) {
+	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{Bad: len(req.Targets) == 0 && !req.All, Key: "campaign.distribution_selection_required"}) {
 		return
 	}
 	links, err := h.svc.GenerateDistributionLinks(r.Context(), cid, req.Targets, req.All, req.MarkSent)
@@ -405,7 +434,7 @@ func (h *Handler) ExportLinks(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RevokeLinks(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	var req dto.CampaignRevokeLinksRequest
-	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{len(req.Targets) == 0, "campaign.link_revoke_selection"}) {
+	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{Bad: len(req.Targets) == 0, Key: "campaign.link_revoke_selection"}) {
 		return
 	}
 	if revoked, err := h.svc.RevokeTargetLinks(r.Context(), cid, req.Targets); !failInt(w, r, "link revoke failed", err) {
@@ -423,7 +452,7 @@ func (h *Handler) AttachmentStatus(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) AttachmentDownload(w http.ResponseWriter, r *http.Request) {
 	cid, ok := h.mutableID(w, r)
 	tid := strings.TrimSpace(r.URL.Query().Get("target_id"))
-	if !ok || failCond(w, r, condKey{tid == "", "campaign.target_id_missing"}) {
+	if !ok || failCond(w, r, condKey{Bad: tid == "", Key: "campaign.target_id_missing"}) {
 		return
 	}
 	if err := setDeadline(w, attachmentDownloadWindow, false); err != nil {
@@ -452,7 +481,7 @@ func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
 		if err := setDeadline(w, attachmentDownloadWindow, false); err != nil {
 			logutil.Errorf("extend write deadline campaign=%s: %v", cid, err)
 		}
-		if failCond(w, r, condKey{len(req.Targets) == 0 && !req.All, "campaign.distribution_selection_required"}) {
+		if failCond(w, r, condKey{Bad: len(req.Targets) == 0 && !req.All, Key: "campaign.distribution_selection_required"}) {
 			return
 		}
 		var (

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/tc-hib/winres"
@@ -18,13 +17,6 @@ const (
 )
 
 type Service struct{}
-
-func New() (*Service, error) { return &Service{}, nil }
-
-type CertInfo struct {
-	Signed bool  `json:"signed"`
-	Size   int64 `json:"size"`
-}
 
 func readPECertInfo(r io.ReaderAt) (uint32, uint32, int64, error) {
 	var dos [2]byte
@@ -73,100 +65,6 @@ func readPECertInfo(r io.ReaderAt) (uint32, uint32, int64, error) {
 	return binary.LittleEndian.Uint32(entry[:4]), binary.LittleEndian.Uint32(entry[4:]), certTableOff, nil
 }
 
-func validateCertRegion(fileSize int64, certRVA, certSize uint32) error {
-	if certRVA == 0 || certSize == 0 {
-		return errors.New("file is not signed")
-	}
-	if int64(certSize) > fileSize || int64(certRVA) > fileSize || int64(certRVA)+int64(certSize) > fileSize {
-		return fmt.Errorf("invalid certificate region: offset %d size %d exceeds file size %d", certRVA, certSize, fileSize)
-	}
-	return nil
-}
-
-func (s *Service) CheckSignature(path string) (*CertInfo, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	rva, size, _, err := readPECertInfo(f)
-	if err != nil {
-		return nil, err
-	}
-	return &CertInfo{Signed: rva != 0 && size != 0, Size: int64(size)}, nil
-}
-
-func (s *Service) ExtractSignature(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	rva, size, _, err := readPECertInfo(f)
-	if err != nil {
-		return nil, err
-	}
-	stat, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if err := validateCertRegion(stat.Size(), rva, size); err != nil {
-		return nil, err
-	}
-	cert := make([]byte, size)
-	if _, err := f.ReadAt(cert, int64(rva)); err != nil {
-		return nil, fmt.Errorf("read certificate: %w", err)
-	}
-	return cert, nil
-}
-
-func (s *Service) RemoveSignature(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	rva, size, tableOff, err := readPECertInfo(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if err := validateCertRegion(int64(len(data)), rva, size); err != nil {
-		return nil, err
-	}
-	if int64(rva) < tableOff+8 {
-		return nil, fmt.Errorf("invalid certificate region: offset %d overlaps PE header", rva)
-	}
-	start, end := int(rva), int(rva)+int(size)
-	stripped := make([]byte, 0, len(data)-(end-start))
-	stripped = append(stripped, data[:start]...)
-	stripped = append(stripped, data[end:]...)
-	for i := tableOff; i < tableOff+8 && i < int64(len(stripped)); i++ {
-		stripped[i] = 0
-	}
-	return refreshPEChecksum(stripped), nil
-}
-
-func (s *Service) AddSignature(targetPath string, cert []byte) ([]byte, error) {
-	data, err := os.ReadFile(targetPath)
-	if err != nil {
-		return nil, err
-	}
-	_, _, tableOff, err := readPECertInfo(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if tableOff < 0 || tableOff+8 > int64(len(data)) {
-		return nil, fmt.Errorf("invalid certificate table offset %d (file size %d)", tableOff, len(data))
-	}
-	pad := (8 - len(data)%8) % 8
-	binary.LittleEndian.PutUint32(data[tableOff:], uint32(len(data)+pad))
-	binary.LittleEndian.PutUint32(data[tableOff+4:], uint32(len(cert)))
-	result := make([]byte, 0, len(data)+pad+len(cert))
-	result = append(result, data...)
-	result = append(result, make([]byte, pad)...)
-	result = append(result, cert...)
-	return refreshPEChecksum(result), nil
-}
-
 // RefreshChecksum recalculates the PE OptionalHeader CheckSum in-place on a
 // cloned slice so post-patch PE binaries keep a valid header checksum.
 func RefreshChecksum(data []byte) []byte {
@@ -195,34 +93,6 @@ func refreshPEChecksum(data []byte) []byte {
 	return data
 }
 
-func (s *Service) ReplaceIcon(targetPath, iconPath string) ([]byte, error) {
-	icoData, err := os.ReadFile(iconPath)
-	if err != nil {
-		return nil, fmt.Errorf("read icon: %w", err)
-	}
-	icon, err := winres.LoadICO(bytes.NewReader(icoData))
-	if err != nil {
-		return nil, fmt.Errorf("parse icon: %w", err)
-	}
-	return patchEXEFile(targetPath, func(rs *winres.ResourceSet) {
-		clearResType(rs, winres.RT_ICON)
-		clearResType(rs, winres.RT_GROUP_ICON)
-		rs.SetIcon(winres.Name("MAINICON"), icon)
-	})
-}
-
-func (s *Service) CopyAllResources(sourcePath, targetPath string) ([]byte, error) {
-	srcRS, err := loadResources(sourcePath)
-	if err != nil {
-		return nil, fmt.Errorf("parse source: %w", err)
-	}
-	return patchEXEFile(targetPath, mergeResources(srcRS))
-}
-
-func (s *Service) StripManifest(targetPath string) ([]byte, error) {
-	return patchEXEFile(targetPath, func(rs *winres.ResourceSet) { clearResType(rs, winres.RT_MANIFEST) })
-}
-
 func clearResType(rs *winres.ResourceSet, typ winres.Identifier) {
 	rs.WalkType(typ, func(id winres.Identifier, lang uint16, _ []byte) bool {
 		rs.Set(typ, id, lang, nil)
@@ -237,24 +107,6 @@ func mergeResources(src *winres.ResourceSet) func(*winres.ResourceSet) {
 			return true
 		})
 	}
-}
-
-func loadResources(path string) (*winres.ResourceSet, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return winres.LoadFromEXE(f)
-}
-
-func patchEXEFile(path string, fn func(*winres.ResourceSet)) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return patchEXEReader(f, fn)
 }
 
 func patchEXEReader(r io.ReadSeeker, fn func(*winres.ResourceSet)) ([]byte, error) {
@@ -350,19 +202,4 @@ func FixPETimeStamp(data []byte) []byte {
 	out := bytes.Clone(data)
 	binary.LittleEndian.PutUint32(out[tsOff:], uint32(time.Now().Unix()))
 	return refreshPEChecksum(out)
-}
-
-// SignatureInfo describes the Authenticode certificate table presence.
-type SignatureInfo struct {
-	Signed bool  `json:"signed"`
-	Size   int64 `json:"size"`
-}
-
-// InspectSignature is an alias for CheckSignature for the new inspect API.
-func (s *Service) InspectSignature(path string) (*SignatureInfo, error) {
-	info, err := s.CheckSignature(path)
-	if err != nil {
-		return nil, err
-	}
-	return &SignatureInfo{Signed: info.Signed, Size: info.Size}, nil
 }

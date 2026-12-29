@@ -99,6 +99,7 @@ type Runner struct {
 	startedMu, limiterMu, submittedNotifiedMu sync.Mutex
 	previewMu, proxyMu, vhostLifecycleMu      sync.Mutex
 	closed                                    atomic.Bool
+	writerClosed                              atomic.Bool
 	siteOpLocks                               util.KeyedLock
 	callbackRateMu                            sync.Mutex
 	callbackRates                             map[string]callbackRateWindow
@@ -265,6 +266,7 @@ func (sr *Runner) Close() {
 	sr.startedMu.Unlock()
 	shutdownVhostServers(httpSrv, tlsSrv)
 	sr.vhostLifecycleMu.Unlock()
+	sr.writerClosed.Store(true)
 	sr.writerPtr.Load().stop()
 }
 
@@ -1253,8 +1255,29 @@ func (sr *Runner) SetCertificate(ss store.SiteService, hostname, certPEM, keyPEM
 		if err := os.MkdirAll(certDir, 0o700); err != nil {
 			return nil, fmt.Errorf("创建证书目录失败: %w", err)
 		}
-		if err := os.WriteFile(uploadedCertPath(certDir, fileKey), []byte(strings.TrimSpace(certPEM)+"\n"+strings.TrimSpace(keyPEM)+"\n"), 0o600); err != nil {
+		combined := []byte(strings.TrimSpace(certPEM) + "\n" + strings.TrimSpace(keyPEM) + "\n")
+		tmp, err := os.CreateTemp(certDir, ".cert-*.tmp")
+		if err != nil {
+			return nil, fmt.Errorf("创建临时证书文件失败: %w", err)
+		}
+		tmpPath := tmp.Name()
+		if err := tmp.Chmod(0o600); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return nil, fmt.Errorf("设置证书权限失败: %w", err)
+		}
+		if _, err := tmp.Write(combined); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
 			return nil, fmt.Errorf("写入证书文件失败: %w", err)
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpPath)
+			return nil, fmt.Errorf("关闭证书文件失败: %w", err)
+		}
+		if err := os.Rename(tmpPath, uploadedCertPath(certDir, fileKey)); err != nil {
+			_ = os.Remove(tmpPath)
+			return nil, fmt.Errorf("替换证书文件失败: %w", err)
 		}
 		return &cert, nil
 	})

@@ -117,10 +117,20 @@ describe('CampaignDetailPage', () => {
     await user.click(screen.getByRole('button', { name: '取消' }));
     await user.click(await screen.findByRole('button', { name: '放弃更改' }));
 
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('<html><body><h1>HTML Drill Report</h1></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      }),
+    );
     await user.click(screen.getByRole('button', { name: '报告与导出' }));
     await user.click(await screen.findByRole('menuitem', { name: '预览报告' }));
     await user.click(await screen.findByRole('radio', { name: 'HTML 交互预览' }));
-    expect(document.querySelector('iframe')?.getAttribute('src')).toContain('format=html&inline=1');
+    await waitFor(() => {
+      expect(document.querySelector('iframe')?.getAttribute('srcdoc')).toContain('HTML Drill Report');
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
     await user.click(screen.getByRole('button', { name: '导出 Word 报告' }));
     expect(downloadCampaignReportDocx).toHaveBeenCalledWith('cmp-1');
   }, 15_000);

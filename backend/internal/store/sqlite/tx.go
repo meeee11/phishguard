@@ -3,74 +3,15 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"sync"
 )
 
 type txContextKey struct{}
 
-const maxTxCachedStmts = 64
-
 type txState struct {
-	tx     *sql.Tx
-	cache  *stmtCache
-	mu     sync.Mutex
-	stmts  map[string]*sql.Stmt
-	missed []string
-}
-
-func (ts *txState) prepare(ctx context.Context, query string) (*sql.Stmt, error) {
-	if ts == nil || ts.tx == nil || len(query) > maxCachedStmtBytes {
-		return nil, nil
-	}
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	if ts.stmts != nil {
-		if stmt, ok := ts.stmts[query]; ok {
-			return stmt, nil
-		}
-		if len(ts.stmts) >= maxTxCachedStmts {
-			return nil, nil
-		}
-	}
-	var (
-		stmt *sql.Stmt
-		err  error
-	)
-	// Lock-free lookup only: never call cache.get() inside an active tx because
-	// s.db has MaxOpenConns(1) and preparing on the pool would deadlock.
-	// Missed queries are warmed into ts.cache right after tx.Commit() releases the conn.
-	if ts.cache != nil {
-		if base := ts.cache.lookup(query); base != nil {
-			stmt = ts.tx.StmtContext(ctx, base)
-		}
-	}
-	if stmt == nil {
-		stmt, err = ts.tx.PrepareContext(ctx, query)
-		if err != nil {
-			return nil, err
-		}
-		if ts.cache != nil && len(ts.missed) < maxTxCachedStmts {
-			ts.missed = append(ts.missed, query)
-		}
-	}
-	if ts.stmts == nil {
-		ts.stmts = make(map[string]*sql.Stmt, 8)
-	}
-	ts.stmts[query] = stmt
-	return stmt, nil
-}
-
-func (ts *txState) closeStmts() {
-	if ts == nil {
-		return
-	}
-	ts.mu.Lock()
-	for k, stmt := range ts.stmts {
-		_ = stmt.Close()
-		delete(ts.stmts, k)
-	}
-	ts.mu.Unlock()
+	tx       *sql.Tx
+	readOnly bool
 }
 
 type sqlExecutor interface {
@@ -115,20 +56,18 @@ func (s *Store) reader(ctx context.Context) sqlExecutor {
 
 // RunInTx executes fn inside a transaction, joining any ambient tx in ctx.
 func RunInTx(ctx context.Context, db *sql.DB, fn func(ctx context.Context) error) (err error) {
-	return runInTxWithCache(ctx, db, nil, fn)
-}
-
-func runInTxWithCache(ctx context.Context, db *sql.DB, cache *stmtCache, fn func(ctx context.Context) error) (err error) {
-	if txFromContext(ctx) != nil {
+	if ts := txStateFromContext(ctx); ts != nil {
+		if ts.readOnly {
+			return errors.New("sqlite: cannot start write transaction inside RunInReadTx")
+		}
 		return fn(ctx)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	ts := &txState{tx: tx, cache: cache}
+	ts := &txState{tx: tx}
 	defer func() {
-		ts.closeStmts()
 		if p := recover(); p != nil {
 			_ = tx.Rollback()
 			panic(p)
@@ -137,19 +76,13 @@ func runInTxWithCache(ctx context.Context, db *sql.DB, cache *stmtCache, fn func
 			_ = tx.Rollback()
 		} else {
 			err = tx.Commit()
-			if err == nil && ts.cache != nil && len(ts.missed) > 0 {
-				warmCtx := context.WithoutCancel(ctx)
-				for _, q := range ts.missed {
-					_, _ = ts.cache.get(warmCtx, q)
-				}
-			}
 		}
 	}()
 	return fn(contextWithTxState(ctx, ts))
 }
 
 func (s *Store) RunInTx(ctx context.Context, fn func(ctx context.Context) error) error {
-	return runInTxWithCache(ctx, s.db, s.writeStmts, fn)
+	return RunInTx(ctx, s.db, fn)
 }
 
 // RunInReadTx runs fn inside a read-only snapshot transaction (joining any ambient tx)
@@ -166,9 +99,8 @@ func (s *Store) RunInReadTx(ctx context.Context, fn func(ctx context.Context) er
 	if err != nil {
 		return fmt.Errorf("begin read transaction: %w", err)
 	}
-	ts := &txState{tx: tx, cache: s.activeReadCache()}
+	ts := &txState{tx: tx, readOnly: true}
 	defer func() {
-		ts.closeStmts()
 		_ = tx.Rollback()
 	}()
 	return fn(contextWithTxState(ctx, ts))

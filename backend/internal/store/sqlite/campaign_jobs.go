@@ -68,7 +68,7 @@ func (s *Store) ListCampaignSendJobs(ctx context.Context, campaignID string, pag
 
 func (s *Store) GetCampaignSendJobSummary(ctx context.Context, campaignID string) (store.CampaignSendJobSummary, error) {
 	var out store.CampaignSendJobSummary
-	err := s.cachedQueryRow(ctx, `SELECT
+	err := s.reader(ctx).QueryRowContext(ctx, `SELECT
 		COUNT(*),
 		COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
@@ -151,10 +151,10 @@ func (s *Store) ClaimCampaignSendJob(ctx context.Context, id string) (bool, erro
 	return n == 1, wrapErr("claim campaign send job", err)
 }
 
-func (s *Store) CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) error {
+func (s *Store) CompleteCampaignSendJob(ctx context.Context, id string, sent, failed int) (bool, error) {
 	now := doctime.Now()
-	_, err := s.executor(ctx).ExecContext(ctx, `UPDATE campaign_send_jobs SET status='succeeded', locked_at=NULL, finished_at=?, sent_count=?, failed_count=?, last_error='', updated_at=? WHERE id=? AND status IN ('pending','running')`, now, sent, failed, now, id)
-	return wrapErr("complete campaign send job", err)
+	n, err := execAffected(ctx, s.executor(ctx), `UPDATE campaign_send_jobs SET status='succeeded', locked_at=NULL, finished_at=?, sent_count=?, failed_count=?, last_error='', updated_at=? WHERE id=? AND status IN ('pending','running')`, now, sent, failed, now, id)
+	return n == 1, wrapErr("complete campaign send job", err)
 }
 
 func (s *Store) FailCampaignSendJob(ctx context.Context, id, message string) error {

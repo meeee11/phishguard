@@ -39,7 +39,6 @@ type Store interface {
 	BindHostIdentity(ctx context.Context, id model.HostIdentity) error
 	ListHostIdentityHashes(ctx context.Context, hostID, kind string) ([]string, error)
 	UpsertHostLink(ctx context.Context, link model.HostPayloadLink) (bool, model.HostPayloadLink, error)
-	RecordHostMergeConflict(ctx context.Context, c model.HostMergeConflict) error
 	RebindHost(ctx context.Context, fromHostID, toHostID, payloadID string) error
 	DeleteHost(ctx context.Context, id string) ([]string, error)
 	MergeHosts(ctx context.Context, targetID, sourceID string) (model.Host, error)

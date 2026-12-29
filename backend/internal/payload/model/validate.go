@@ -17,6 +17,8 @@ func NormalizeTransportProfile(tp *TransportProfile) {
 	}
 	if strings.TrimSpace(tp.Method) == "" {
 		tp.Method = "POST"
+	} else {
+		tp.Method = strings.ToUpper(strings.TrimSpace(tp.Method))
 	}
 	if strings.TrimSpace(tp.Path) == "" {
 		tp.Path = "/api/v1/telemetry"
@@ -36,14 +38,11 @@ func NormalizeBehaviorProfile(p *BehaviorProfile) {
 	if p.SchemaVersion == 0 {
 		p.SchemaVersion = SchemaVersion
 	}
-	if p.SourceMode == "" {
-		p.SourceMode = "declarative"
-	}
-	if p.Modules == nil {
-		p.Modules = []ModuleInstance{}
-	}
-	if p.Actions == nil {
-		p.Actions = []ActionStep{}
+	p.Files = NormalizeWorkspaceFiles(p.Files)
+	if !HasCompileOptions(p.Compile) {
+		p.Compile = nil
+	} else {
+		NormalizeCompileOptions(p.Compile)
 	}
 }
 
@@ -80,177 +79,44 @@ func NormalizeRecipe(r *BuildRecipe) {
 	}
 }
 
-func ValidateBehaviorProfile(c *Catalog, cfg *BehaviorProfile) error {
+func ValidateBehaviorProfile(cfg *BehaviorProfile) error {
 	if cfg == nil {
 		return fmt.Errorf("behavior profile is required")
 	}
 	if cfg.SchemaVersion != 0 && cfg.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("unsupported behavior schema_version %d", cfg.SchemaVersion)
 	}
-	if c == nil {
-		c = NewCatalog()
+	if strings.TrimSpace(cfg.CustomSource) == "" {
+		return fmt.Errorf("custom_source is required")
 	}
-	mode := strings.TrimSpace(cfg.SourceMode)
-	if mode == "" {
-		mode = "declarative"
+	if len(cfg.CustomSource) > 8<<20 {
+		return fmt.Errorf("custom_source exceeds 8 MiB")
 	}
-	if mode != "declarative" && mode != "custom" {
-		return fmt.Errorf("unsupported source_mode %q", mode)
+	files := NormalizeWorkspaceFiles(cfg.Files)
+	if err := ValidateWorkspaceFiles(files); err != nil {
+		return err
 	}
-	if cfg.Runtime.SandboxSleepSec < 0 || cfg.Runtime.SandboxSleepSec > 3600 {
-		return fmt.Errorf("runtime.sandbox_sleep_sec must be in [0,3600]")
+	if err := ValidateCompileOptions(cfg.Compile); err != nil {
+		return err
 	}
-	if cfg.Runtime.ExecutionTimeoutSec < 0 || cfg.Runtime.ExecutionTimeoutSec > 86400 {
-		return fmt.Errorf("runtime.execution_timeout_sec must be in [0,86400]")
-	}
-	if mode == "custom" {
-		if strings.TrimSpace(cfg.CustomSource) == "" {
-			return fmt.Errorf("custom source is empty")
+	if cfg.Compile != nil {
+		staged := make(map[string]bool, len(files))
+		for _, f := range files {
+			if IsWorkspaceStagedPath(f.Path) {
+				staged[strings.ToLower(f.Path)] = true
+			}
 		}
-		if len(cfg.CustomSource) > 8<<20 {
-			return fmt.Errorf("custom source exceeds 8 MiB")
-		}
-		return nil
-	}
-	if strings.TrimSpace(cfg.CustomSource) != "" {
-		return fmt.Errorf("custom_source is only allowed when source_mode=custom")
-	}
-	seen := map[string]bool{}
-	instances := map[string]ModuleInstance{}
-	resolved := map[string]map[string]FieldSpec{}
-	for _, mi := range cfg.Modules {
-		if mi.ID == "" {
-			return fmt.Errorf("module instance requires id")
-		}
-		if seen[mi.ID] {
-			return fmt.Errorf("duplicate module instance id %q", mi.ID)
-		}
-		seen[mi.ID] = true
-		instances[mi.ID] = mi
-		if err := c.validateInstance(mi); err != nil {
-			return err
-		}
-		fields, err := c.ResolveFields(mi)
-		if err != nil {
-			return err
-		}
-		if len(fields) == 0 {
-			return fmt.Errorf("module instance %s has no selected fields", mi.ID)
-		}
-		m := make(map[string]FieldSpec, len(fields))
-		for _, f := range fields {
-			m[f.Key] = f
-		}
-		resolved[mi.ID] = m
-	}
-	if len(cfg.Actions) == 0 {
-		return fmt.Errorf("at least one action is required")
-	}
-	for i, act := range cfg.Actions {
-		def, ok := c.Action(act.Type)
-		if !ok {
-			return fmt.Errorf("action[%d] unknown type %q", i, act.Type)
-		}
-		if err := def.Validate(act.Params, cfg); err != nil {
-			return fmt.Errorf("action[%d] %s: %w", i, act.Type, err)
-		}
-		if act.OnError != "" && act.OnError != "abort" && act.OnError != "continue" {
-			return fmt.Errorf("action[%d] on_error must be abort or continue", i)
-		}
-		if act.When != nil {
-			if err := ValidateConditionNode(act.When, instances, resolved); err != nil {
-				return fmt.Errorf("action[%d] when: %w", i, err)
+		for _, dir := range cfg.Compile.IncludeDirs {
+			clean := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(dir), "\\", "/"), "/")
+			if clean == "" {
+				return fmt.Errorf("compile.include_dirs must not be empty")
+			}
+			if staged[strings.ToLower(clean)] {
+				return fmt.Errorf("compile.include_dirs entry %q is a workspace file, not a directory", dir)
 			}
 		}
 	}
 	return nil
-}
-
-func validateConditionField(field string, instances map[string]ModuleInstance, resolved map[string]map[string]FieldSpec) error {
-	switch field {
-	case "env.has_desktop", "env.is_admin":
-		return nil
-	case "os.major", "os.minor", "os.build", "os.uptime":
-		return nil
-	}
-	idx := strings.IndexByte(field, '.')
-	if idx <= 0 || idx == len(field)-1 {
-		return fmt.Errorf("invalid field reference %q", field)
-	}
-	inst, key := field[:idx], field[idx+1:]
-	if _, ok := instances[inst]; !ok {
-		return fmt.Errorf("unknown module instance %q", inst)
-	}
-	if _, ok := resolved[inst][key]; !ok {
-		return fmt.Errorf("unknown field %s", field)
-	}
-	return nil
-}
-
-func ValidateConditionNode(node *ConditionNode, instances map[string]ModuleInstance, resolved map[string]map[string]FieldSpec) error {
-	return validateConditionNode(node, instances, resolved, 1)
-}
-
-func validateConditionNode(node *ConditionNode, instances map[string]ModuleInstance, resolved map[string]map[string]FieldSpec, depth int) error {
-	if node == nil {
-		return fmt.Errorf("condition node is nil")
-	}
-	if depth > 16 {
-		return fmt.Errorf("condition nesting depth exceeds 16")
-	}
-	switch node.Op {
-	case "and", "or":
-		if len(node.Nodes) < 1 {
-			return fmt.Errorf("%s requires at least one child node", node.Op)
-		}
-		for i := range node.Nodes {
-			if err := validateConditionNode(&node.Nodes[i], instances, resolved, depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	case "not":
-		if len(node.Nodes) != 1 {
-			return fmt.Errorf("not requires exactly one child node")
-		}
-		return validateConditionNode(&node.Nodes[0], instances, resolved, depth+1)
-	case "exists":
-		if node.LHS == nil || node.LHS.Field == "" {
-			return fmt.Errorf("exists requires lhs.field")
-		}
-		return validateConditionField(node.LHS.Field, instances, resolved)
-	case "eq", "neq", "contains", "regex", "gt", "gte", "lt", "lte":
-		if node.LHS == nil {
-			return fmt.Errorf("%s requires lhs", node.Op)
-		}
-		if node.LHS.Field != "" {
-			if err := validateConditionField(node.LHS.Field, instances, resolved); err != nil {
-				return err
-			}
-		} else if node.LHS.Literal == nil {
-			return fmt.Errorf("%s lhs must reference a field or literal", node.Op)
-		}
-		if node.RHS == nil {
-			return fmt.Errorf("%s requires rhs", node.Op)
-		}
-		if m, ok := node.RHS.(map[string]any); ok {
-			if f, ok := m["field"].(string); ok && len(m) == 1 {
-				if err := validateConditionField(f, instances, resolved); err != nil {
-					return err
-				}
-			}
-		}
-		if node.Op == "regex" {
-			if s, ok := node.RHS.(string); ok {
-				if _, err := regexp.Compile(s); err != nil {
-					return fmt.Errorf("invalid regex %q: %w", s, err)
-				}
-			}
-		}
-		return nil
-	default:
-		return fmt.Errorf("unsupported condition op %q", node.Op)
-	}
 }
 
 func ValidateTransportProfile(cfg *TransportProfile) error {
@@ -266,7 +132,7 @@ func ValidateTransportProfile(cfg *TransportProfile) error {
 	if cfg.Method != "" && !strings.EqualFold(cfg.Method, "POST") && !strings.EqualFold(cfg.Method, "PUT") {
 		return fmt.Errorf("transport method must be POST or PUT")
 	}
-	if strings.ContainsAny(cfg.Path, "\r\n") {
+	if strings.ContainsAny(cfg.Path, "\r\n?# \t") {
 		return fmt.Errorf("transport path contains invalid characters")
 	}
 	if !strings.HasPrefix(cfg.Path, "/") {
@@ -283,6 +149,10 @@ func ValidateTransportProfile(cfg *TransportProfile) error {
 	for k, v := range cfg.Headers {
 		if strings.TrimSpace(k) == "" || strings.ContainsAny(k, ":\r\n \t") {
 			return fmt.Errorf("transport header name %q is invalid", k)
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "content-type", "content-length", "host", "transfer-encoding":
+			return fmt.Errorf("transport header %q is reserved", k)
 		}
 		if strings.ContainsAny(v, "\r\n") {
 			return fmt.Errorf("transport header %q contains invalid characters", k)
@@ -366,6 +236,72 @@ func ValidateRecipe(r *BuildRecipe) error {
 	}
 	if strings.ContainsAny(r.OutputName, `/\`) || strings.ContainsRune(r.OutputName, 0) {
 		return fmt.Errorf("output_name must be a file name without path separators")
+	}
+	return nil
+}
+
+const MaxCustomHeaderBytes = 1 << 20 // 1 MiB per custom header
+
+var customHeaderNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(?:[Hh]|[Hh][Pp][Pp])$`)
+
+// BuiltinHeaderNames lists the embedded read-only C++ runtime headers in
+// display order.
+var BuiltinHeaderNames = []string{
+	"agent_runtime.h",
+	"agent_win.h",
+	"agent_crypto.h",
+	"agent_json.h",
+	"agent_pdf.h",
+}
+
+// IsBuiltinHeaderName reports whether name collides (case-insensitively) with
+// one of the embedded runtime headers.
+func IsBuiltinHeaderName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, b := range BuiltinHeaderNames {
+		if lower == b {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateCustomHeaderName ensures a user-defined header uses a safe single
+// filename ending in .h/.hpp and does not collide with built-in headers.
+func ValidateCustomHeaderName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return fmt.Errorf("header name is required")
+	}
+	if trimmed != name || strings.Contains(trimmed, "..") || !customHeaderNameRe.MatchString(trimmed) {
+		return fmt.Errorf("header name must be a safe filename ending in .h or .hpp (letters, digits, '.', '_', '-')")
+	}
+	if IsBuiltinHeaderName(trimmed) {
+		return fmt.Errorf("built-in runtime header %q is read-only", trimmed)
+	}
+	if strings.EqualFold(trimmed, WorkspaceGeneratedHeaderName) {
+		return fmt.Errorf("header name %q is reserved for the auto-generated workspace header", trimmed)
+	}
+	return nil
+}
+
+// ValidateCustomHeader validates both filename and content bounds for a custom
+// runtime header.
+func ValidateCustomHeader(h *RuntimeHeader) error {
+	if h == nil {
+		return fmt.Errorf("header is required")
+	}
+	if err := ValidateCustomHeaderName(h.Name); err != nil {
+		return err
+	}
+	if len(h.Description) > 512 {
+		return fmt.Errorf("header description exceeds 512 bytes")
+	}
+	if len(h.Content) > MaxCustomHeaderBytes {
+		return fmt.Errorf("header content exceeds 1 MiB")
+	}
+	if strings.ContainsRune(h.Content, 0) {
+		return fmt.Errorf("header content contains NUL byte")
 	}
 	return nil
 }

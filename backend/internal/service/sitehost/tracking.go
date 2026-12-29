@@ -72,6 +72,8 @@ type asyncWriteItem struct {
 	dwellFields   []string
 	dwellAt       doctime.Instant
 	tokenID       string
+	tokenDigest   [32]byte
+	hasDigest     bool
 	done          chan struct{}
 }
 
@@ -369,11 +371,17 @@ func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 			return
 		}
 		ev := sc.newCampaignEvent(r, tok, eventType, shared.ClientIP(r), suspicious, campaignEventMetadataJSON(r, "{}", nil))
-		sr.ensureAsyncWriter().enqueue(asyncWriteItem{
+		if !sr.ensureAsyncWriter().enqueue(asyncWriteItem{
 			kind:          asyncWriteMarkTokenSeenFirst,
 			tokenID:       tok.ID,
+			tokenDigest:   digest,
+			hasDigest:     true,
 			campaignEvent: ev,
-		})
+		}) {
+			if sr.tokenCache != nil {
+				sr.tokenCache.del(uint32(digest[0]), digest)
+			}
+		}
 		return
 	}
 	if !shouldRecord {
@@ -1108,7 +1116,7 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 	writeFlowResult(w, r, result)
 }
 
-func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string) {
+func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, token string, allowedScenarios []string, primaryScenarioID string) {
 	sr := sc.sr
 	flowCtx, cancel, session, tok, ok := sc.prepareFlowRequest(w, r, token, allowedScenarios)
 	if !ok {
@@ -1142,9 +1150,13 @@ func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, tok
 			return
 		}
 	}
+	susp := detectSuspiciousActivity(r)
 	meta := sc.submitMeta(r)
 	meta.TokenID = tok.ID
 	meta.ButtonAction = data["action"]
+	meta.MountPrefix = sc.cfg.mountPrefixForScenario(session.ScenarioID, primaryScenarioID, r.Referer())
+	meta.ScannerSuspected = susp.ScannerSuspected
+	meta.InvalidTokenSuspected = susp.InvalidTokenSuspected
 	result, err := sr.flowEngine.ProcessTrigger(flowCtx, session, page, triggerType, data, meta)
 	if err != nil {
 		logutil.Errorf("flow: trigger type=%s page=%s: %v", triggerType, page.ID, err)
@@ -1184,7 +1196,7 @@ func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, primaryScenarioID
 					http.Error(w, "forbidden", http.StatusForbidden)
 					return
 				}
-				sc.flowHandlerTrigger(w, r, cookieSessionToken(r), allowedScenarios)
+				sc.flowHandlerTrigger(w, r, cookieSessionToken(r), allowedScenarios, primaryScenarioID)
 			default:
 				http.NotFound(w, r)
 			}
@@ -1194,7 +1206,7 @@ func (sc siteCtx) flowRoutesHandler(allowedScenarios []string, primaryScenarioID
 		case len(parts) == 2 && parts[0] != "" && parts[1] == "submit" && r.Method == http.MethodPost:
 			sc.flowHandlerSubmit(w, r, parts[0], allowedScenarios, primaryScenarioID)
 		case len(parts) == 2 && parts[0] != "" && parts[1] == "trigger" && r.Method == http.MethodGet:
-			sc.flowHandlerTrigger(w, r, parts[0], allowedScenarios)
+			sc.flowHandlerTrigger(w, r, parts[0], allowedScenarios, primaryScenarioID)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1371,6 +1383,9 @@ func (sr *Runner) NotifyFormSubmitted(ctx context.Context, campaignID, targetID 
 	var extra strings.Builder
 	for _, k := range slices.Sorted(maps.Keys(fields)) {
 		if v := fields[k]; k != "" && strings.TrimSpace(v) != "" {
+			if redact.IsSensitiveField(k) {
+				v = redact.Placeholder(v)
+			}
 			display := strings.Join(strings.Fields(strings.ReplaceAll(v, "\r\n", "\n")), " ")
 			if k == "agree" {
 				display = "已勾选"
@@ -1586,69 +1601,88 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 	defer cancel()
 	visitSites, campTopics := map[string]struct{}{}, map[string]struct{}{}
 	var exclusions []store.CampaignEvent
-	runBatch := func(execCtx context.Context) error {
-		for i := range batch {
-			item := &batch[i]
-			switch item.kind {
-			case asyncWriteVisitLog:
-				if err := sr.store.WriteVisitLog(execCtx, item.visitLog); err != nil {
-					logutil.Errorf("WriteVisitLog site=%s path=%s: %v", item.visitLog.SiteServiceID, item.visitLog.Path, err)
-				} else if item.publishSiteID != "" && sr.broker != nil {
-					visitSites[item.publishSiteID] = struct{}{}
-				}
-			case asyncWriteCampaignEvent:
-				e := item.campaignEvent
-				if err := sr.store.WriteCampaignEvent(execCtx, e); err != nil {
-					logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", e.EventType, e.CampaignID, e.TargetID, err)
-					continue
-				}
-				if sr.broker != nil && e.CampaignID != "" {
-					campTopics[e.CampaignID] = struct{}{}
-				}
-				if e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
-					exclusions = append(exclusions, e)
-				}
-			case asyncWriteMarkTokenSeenFirst:
-				firstUse, err := sr.store.MarkTokenSeen(execCtx, item.tokenID)
+	runItem := func(execCtx context.Context, item *asyncWriteItem, inBatchTx bool) error {
+		switch item.kind {
+		case asyncWriteVisitLog:
+			if err := sr.store.WriteVisitLog(execCtx, item.visitLog); err != nil {
+				logutil.Errorf("WriteVisitLog site=%s path=%s: %v", item.visitLog.SiteServiceID, item.visitLog.Path, err)
+			} else if item.publishSiteID != "" && sr.broker != nil {
+				visitSites[item.publishSiteID] = struct{}{}
+			}
+		case asyncWriteCampaignEvent:
+			e := item.campaignEvent
+			if err := sr.store.WriteCampaignEvent(execCtx, e); err != nil {
+				logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", e.EventType, e.CampaignID, e.TargetID, err)
+				return nil
+			}
+			if sr.broker != nil && e.CampaignID != "" {
+				campTopics[e.CampaignID] = struct{}{}
+			}
+			if e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
+				exclusions = append(exclusions, e)
+			}
+		case asyncWriteMarkTokenSeenFirst:
+			execFirst := func(txCtx context.Context) error {
+				firstUse, err := sr.store.MarkTokenSeen(txCtx, item.tokenID)
 				if err != nil {
 					logutil.Errorf("MarkTokenSeen(async) token=%s: %v", item.tokenID, err)
-					continue
+					return err
 				}
 				if !firstUse {
-					continue
+					return nil
 				}
 				e := item.campaignEvent
-				if err := sr.store.WriteCampaignEvent(execCtx, e); err != nil {
+				if err := sr.store.WriteCampaignEvent(txCtx, e); err != nil {
 					logutil.Errorf("WriteCampaignEvent(%s) campaign=%s target=%s: %v", e.EventType, e.CampaignID, e.TargetID, err)
-					continue
+					return err
 				}
 				if sr.broker != nil && e.CampaignID != "" {
 					campTopics[e.CampaignID] = struct{}{}
 				}
-			case asyncWriteTargetDwell:
-				if err := sr.store.RecordTargetDwell(execCtx, item.dwellTargetID, item.dwellMs, item.dwellFields, item.dwellAt); err != nil {
-					logutil.Errorf("RecordTargetDwell target=%s: %v", item.dwellTargetID, err)
-				}
-			case asyncWriteMarkTokenSeen:
-				if err := sr.store.TouchTokenSeen(execCtx, item.tokenID); err != nil {
-					logutil.Errorf("TouchTokenSeen(async) token=%s: %v", item.tokenID, err)
-				}
+				return nil
+			}
+			if inBatchTx {
+				// Return error so the enclosing batch tx rolls back MarkTokenSeen + falls back per-item.
+				return execFirst(execCtx)
+			}
+			// Always wrap MarkTokenSeen + WriteCampaignEvent in its own transaction so
+			// first_seen_at is never committed if the event insert fails. If it still
+			// fails, evict the in-memory first-seen claim so a subsequent visit retries.
+			if err := sr.store.RunInTx(execCtx, execFirst); err != nil && item.hasDigest && sr.tokenCache != nil {
+				sr.tokenCache.del(uint32(item.tokenDigest[0]), item.tokenDigest)
+			}
+		case asyncWriteTargetDwell:
+			if err := sr.store.RecordTargetDwell(execCtx, item.dwellTargetID, item.dwellMs, item.dwellFields, item.dwellAt); err != nil {
+				logutil.Errorf("RecordTargetDwell target=%s: %v", item.dwellTargetID, err)
+			}
+		case asyncWriteMarkTokenSeen:
+			if err := sr.store.TouchTokenSeen(execCtx, item.tokenID); err != nil {
+				logutil.Errorf("TouchTokenSeen(async) token=%s: %v", item.tokenID, err)
 			}
 		}
 		return nil
 	}
 	if len(batch) > 1 {
-		if err := sr.store.RunInTx(ctx, runBatch); err != nil {
+		if err := sr.store.RunInTx(ctx, func(txCtx context.Context) error {
+			for i := range batch {
+				if err := runItem(txCtx, &batch[i], true); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			logutil.Warnf("sitehost: async batch tx failed (size=%d): %v; falling back to individual writes", len(batch), err)
 			clear(visitSites)
 			clear(campTopics)
 			exclusions = exclusions[:0]
 			fbCtx, fbCancel := context.WithTimeout(context.Background(), asyncWriteTxTimeout)
-			_ = runBatch(fbCtx)
+			for i := range batch {
+				_ = runItem(fbCtx, &batch[i], false)
+			}
 			fbCancel()
 		}
-	} else {
-		_ = runBatch(ctx)
+	} else if len(batch) == 1 {
+		_ = runItem(ctx, &batch[0], false)
 	}
 	clear(batch)
 	pubCtx, pubCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1666,16 +1700,16 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 }
 
 func (sr *Runner) ensureAsyncWriter() *asyncWriter {
-	if sr.closed.Load() {
+	if sr.writerClosed.Load() {
 		return nil
 	}
 	w := lazyInit(&sr.limiterMu, &sr.writerPtr, func() *asyncWriter {
-		if sr.closed.Load() {
+		if sr.writerClosed.Load() {
 			return nil
 		}
 		return &asyncWriter{sr: sr, closing: make(chan struct{})}
 	})
-	if w != nil && sr.closed.Load() {
+	if w != nil && sr.writerClosed.Load() {
 		w.stop()
 		return nil
 	}
@@ -1840,6 +1874,9 @@ func (s *shardedTTL[K, V]) mutate(idx uint32, key K, perShard, evictFrac int, fn
 }
 
 func (s *shardedTTL[K, V]) del(idx uint32, key K) {
+	if s == nil {
+		return
+	}
 	sh := &s.shards[idx&(cacheShards-1)]
 	sh.mu.Lock()
 	delete(sh.items, key)

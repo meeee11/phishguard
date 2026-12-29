@@ -1,12 +1,12 @@
-# 声明式载荷构建、v4 加密回连协议与遥测
+# 自定义 C++ 载荷构建、v4 加密回连协议与遥测
 
-本文描述 PHISHGUARD v4 载荷构建架构。旧版 `domain/agent`、`service/artifactbuild`、`service/beacon` 及「按配置生成 C++ 源码 / 固定槽位补丁」已整体移除；构建行为由四类声明式资源描述，服务端使用固定通用运行时，配置以确定性 TLV 注入 `AGENTCFG` PE 资源。
+本文描述 PHISHGUARD v4 载荷构建架构。构建行为由四类资源描述：行为由用户提供单文件 C++17 源码（`BehaviorProfile.custom_source`），由服务端 MinGW-w64 编译；端点与传输配置在构建时以确定性 TLV 注入 `AGENTCFG` PE 资源。旧版声明式 Behavior 配置（模块/动作/条件解释器）已整体移除。
 
-## 1. 四类声明式资源与统一 Revision 治理
+## 1. 四类资源与统一 Revision 治理
 
 | 资源 | 职责 | 数据表 / 接口 |
 | :--- | :--- | :--- |
-| **BehaviorProfile** | 采集模块与字段、动作序列、结构化 `ConditionNode` 条件、运行时选项 | `behavior_profiles` · `/api/builder/behavior-profiles` |
+| **BehaviorProfile** | 单文件 C++17 行为源码（`custom_source`） | `behavior_profiles` · `/api/builder/behavior-profiles` |
 | **TransportProfile** | HTTP 传输形态（method/path/headers/UA）、`raw/json_b64/form_b64` 编解码器、重试退避策略；含系统只读内置预设 | `transport_profiles` · `/api/builder/transport-profiles` |
 | **PackagingProfile** | 交付目录树、容器/ZIP 加密、PE 外观元数据（图标/资源/Manifest/版本信息/签名附件） | `packaging_profiles` · `/api/builder/packaging-profiles` |
 | **BuildRecipe** | 唯一 `Arch` 定义处、显式 `refs`（`pinned` 或 `latest`）、端点绑定、输出名 | `build_recipes` · `/api/builder/recipes` |
@@ -18,42 +18,84 @@
   - `POST /api/builder/{behavior|transport|packaging|recipe}/{id}/restore`
 - **并发控制**：更新必须传 `expected_revision`（或带版本条件的请求），冲突返回 `409`。`PUT /api/builder/recipes/{id}` 不会隐式升级未传入或保持 `pinned` 的引用。
 - **内置传输预设**（只读、不可 PUT/DELETE，可克隆为自定义配置）：`builtin-https-raw@v1`、`builtin-https-json@v1`、`builtin-https-form@v1`。Recipe 省略 `refs.transport` 时默认绑定 `builtin-https-raw@v1`（`revision=1, pin=pinned`）。
-- **能力与 Schema**：`GET /api/builder/catalog` 返回模块、动作、运行时版本、编解码器、交付节点类型与内置传输；`GET /api/builder/schemas/{kind}` 返回 Draft 2020-12 JSON Schema（前端用 Ajv2020 校验，Go 侧使用 `santhosh-tekuri/jsonschema/v6` 校验，AI 草稿走同一套 Schema + 语义校验）。
-- **结构化 AI 草稿**：`POST /api/builder/ai/draft` 输入 `{kind, prompt, current?, config_id?, model?}`，服务端注入对应 Schema 与 Catalog，对模型输出做 1 轮失败路径回喂修复，返回 `{draft, validation_warnings, repaired, model}`；只做候选预览，不自动保存，并写 `ai_draft` 审计日志。
+- **能力与 Schema**：`GET /api/builder/catalog` 返回运行时版本、编解码器、交付节点类型与内置传输；`GET /api/builder/schemas/{kind}` 返回 Draft 2020-12 JSON Schema（前端用 Ajv2020 校验，Go 侧使用 `santhosh-tekuri/jsonschema/v6` 校验，AI 草稿走同一套 Schema + 语义校验）。
+- **结构化 AI 草稿**：`POST /api/builder/ai/draft` 支持 `transport`、`packaging`、`recipe`，输入 `{kind, prompt, current?, config_id?, model?}`，服务端注入对应 Schema，对模型输出做 1 轮失败路径回喂修复，返回 `{draft, validation_warnings, repaired, model}`；只做候选预览，不自动保存，并写 `ai_draft` 审计日志。Behavior 的 AI 源码生成走 `POST /api/builder/generate-source`。
 
 ### BehaviorProfile 结构
 
 ```json
 {
   "schema_version": 4,
-  "source_mode": "declarative",
-  "modules": [
-    { "id": "id", "type": "system.identity", "fields": ["hostname", "username", "machine_id_hash"] },
-    { "id": "os", "type": "system.os", "fields": ["os_version", "os_major", "os_build"] }
-  ],
-  "actions": [
-    { "type": "collect", "params": { "instances": ["id", "os"] }, "when": {
-      "op": "eq", "lhs": { "field": "env.has_desktop" }, "rhs": true, "case_insensitive": false
-    }},
-    { "type": "send", "params": { "what": "events" }, "on_error": "abort" },
-    { "type": "exit" }
-  ],
-  "runtime": { "execution_timeout_sec": 120 }
+  "custom_source": "#include \"include/helper.h\"\nint main() {\n  if (!agentrt::load_config()) return 11;\n  std::wstring doc;\n  if (agentws::drop_temp(\"resources/decoy.pdf\", doc)) ShellExecuteW(NULL, L\"open\", doc.c_str(), NULL, NULL, SW_SHOW);\n  return helper_value();\n}\n",
+  "compile": {
+    "std": "c++17",
+    "optimization": "O2",
+    "subsystem": "windows",
+    "defines": ["APP_DEMO=1"],
+    "include_dirs": ["include/third_party"],
+    "libraries": ["crypt32"],
+    "flags_preset": ["fno-rtti"]
+  },
+  "files": [
+    { "path": "include/helper.h", "content": "#pragma once\nint helper_value();\n" },
+    { "path": "src/helper.cpp", "content": "#include \"include/helper.h\"\nint helper_value() { return 0; }\n" },
+    { "path": "resources/decoy.pdf", "content_base64": "<标准 Base64 字符串>" }
+  ]
 }
 ```
 
-- **采集模块**：`system.identity`（含规范字段 `machine_id_hash`，即归一化主机标识的 SHA-256）、`system.os`、`system.network`、`process.list`、`screen.capture`、`env.get`、`fs.stat`、`registry.get`、`custom.fields`。
-- **动作**：`wait`、`collect`、`send`、`open_file`、`show_message`、`open_url`、`cleanup`、`exit`；支持 `when` 条件与 `on_error`（`abort|continue`）。
-- **ConditionNode 精确语义**（Go 参考求值器与 C++ 运行时一致，共享真值表向量）：
-  - `op`：`and | or | not | eq | neq | contains | regex | gt | gte | lt | lte | exists`；
-  - 缺失字段视为 `null`：`exists`、`eq`、`contains`、`regex` 返回 `false`；`neq` 当且仅当 `rhs != null` 返回 `true`；
-  - `eq/neq` 仅比较同类型值（string/int64/bool），禁止隐式强转；`contains` 两端必须为 string；`regex` 仅接受 RE2 兼容子集，非法正则在 Schema/保存阶段拒绝；
-  - `case_insensitive` 仅用于 `eq/neq/contains` 的 ASCII 小写折叠；`and/or` 短路，`not` 严格 1 个子节点；AST 深度 ≤ 16。
-- 自定义源码逃生口：`source_mode: "custom"` + `custom_source`（仍复用 v4 固定封装与运行时头文件，`#include` 经安全白名单校验）。
+- 主行为源码 `custom_source` 编译为 `agent.cpp`（≤ 8 MiB，必须实现 `int main()`），编译时自动补前置 `#include "agent_runtime.h"` 与 `#include "agent_workspace.h"`（已包含则不重复）。
+- 自定义源码的 `#include` 由编译器按 C++ 预处理器规则解析，**不做 `#include` 或内联汇编白名单拦截**；编译器子进程运行在 **fishtool 服务器本机**，因此拥有构建权限的控制台账号 / MCP 写令牌应视为具备编译任意代码的高权限主体。
+- 内置只读头文件共 5 个（会显示在控制台「头文件与 API」内置列表，并在编译时自动写入编译临时目录）：
+  - `agent_runtime.h`：固定传输/加密/配置能力，`agentrt::load_config()` / `agentrt::config()`、`agentrt::Sink`/`Record`/`Field`、`records_json()`、`send_events_frame()`、`send_pending_artifacts()`，以及 `agent_win.h` 中的主机/系统/进程/网络/截图辅助函数（自动前置包含）；
+  - `agent_win.h` / `agent_crypto.h` / `agent_json.h`：Win32 采集工具、BCrypt 加密与编码、轻量 JSON DOM；
+  - **`agent_pdf.h`（诱饵 PDF 释放与打开助手，`namespace agentpdf`，按需 `#include "agent_pdf.h"`，不会自动前置包含）**：
+    - `agentpdf::PdfOpenResult` 结构：`{ dropped, opened, shell_code, fallback_used, path }`；
+    - `agentpdf::open_workspace(ws_path, launch = true)`：从工作区 `resources/` 内嵌资源释放到 `%TEMP%\pg_<pid>_<原文件名>` 并调用 `ShellExecuteW("open")` 用系统默认阅读器打开；
+    - `agentpdf::open_rcdata(L"资源名", L"保存文件名.pdf", launch = true)`：读取任意命名 `RT_RCDATA` PE 资源（如 `windres` 或 `resources_attachment_id` 合并进来的资源）释放并打开；
+    - `agentpdf::open_relative(rel_path, launch = true)`：直接打开与 EXE 同目录（如 ZIP 解压后同级）的 PDF 文件，不复制到临时目录；
+    - `agentpdf::from_bytes(ptr, size, file_name, launch = true)`：从内存字节数组释放并打开；`agentpdf::remove_file(full_path)`：显式删除已释放的临时文件。
+    - **行为与安全细节**：先落盘立即打开，**绝不在打开 PDF 前发起网络请求**（避免 C2 不可达时退避等待导致受害者看不到文件）；文件名自动去除 `\`/`/`/`:` 防目录穿越；无默认 PDF 关联程序（`SE_ERR_NOASSOC`）时回退用 `explorer.exe /select,"路径"` 选中文件，不弹 cmd 黑窗；**不会启动后自动删除**释放出的 PDF（阅读器异步读取文件，避免删早导致打不开）。
+- 行为逻辑完全由源码实现，不存在声明式模块/动作/条件解释器。
+
+### Behavior 工作区（`files`）与目录树
+
+- **不可变快照**：工作区文件内嵌在 `BehaviorProfile.files` 中，随 Behavior 的不可变 Revision 一起版本化（`pinned`/`latest`、Diff、Restore 原生生效，无额外数据库表）。
+- **路径与存储规则**：每个文件以 `path`（相对 POSIX 路径，用 `/` 分隔）+ `content`（UTF-8 文本）或 `content_base64`（标准 Base64，二进制用）表示，二者互斥。配额：最多 **64** 个文件、单文件解码后 ≤ **4 MiB**、整个工作区解码后总计 ≤ **8 MiB**、路径 ≤ 200 字节且目录深度 ≤ 8。
+- **路径安全限制**：拒绝绝对路径、`..` / `.` 段、空段、反斜杠残留、盘符与 `:`（防 NTFS ADS）、控制字符、Windows 禁止字符（`:*?"<>|`）、首尾空格或结尾点、Windows 设备保留名（`CON`/`NUL`/`COM1` 等）及运行时保留文件名（`agent.cpp`、`agent.exe`、`rsrc_stub.s`、`agent_workspace.h`、4 个内置头名、`.pgbuild`）。同时拦截大小写不敏感重名与“文件同时是其它文件父目录”冲突；与全局自定义头文件同名也会在预检时报错。
+- **两类用途与目录约定**（严格按目录隔离以保证缓存正确性）：
+  - **`resources/` 目录（运行期内嵌资源）**：不写入编译临时目录（因此**不能**被 `#include`），在 **L1 打包阶段**作为 `RT_RCDATA` 资源（名称 `WS_<SHA-256(path)前16位大写hex>`，语言 `0x0409`）批量合并进 EXE。**修改 `resources/` 内文件内容只使 L1 失效（L0 命中、`compile_ms=0`，不会重跑 g++）**；只有新增/删除/重命名资源路径才会改变 `agent_workspace.h` 映射表并触发一次 L0 重编译。
+  - **`resources/` 以外的所有文件（编译期文件）**：按相对路径连同子目录一起写入编译临时目录（`<tmpDir>/<path>`）。`.cpp`/`.cc`/`.cxx` 自动加入 g++ 编译链接（与 `agent.cpp` 一起链接，多个 `main` 由链接器报错）；`.a` 静态库自动按路径顺序传给链接器；`.rc` 自动调用 MinGW `windres`（优先取编译器同目录 `windres` / `<triple>-windres`，以 `-I <tmpDir> -F pe-x86-64|pe-i386 -O coff` 编译为 `.o` 后链接）；其它文件（`.h/.hpp/.inc/.ipp` 等）保留在临时目录中供 `#include "相对路径"` 引用（g++ 带 `-I<tmpDir>`，子目录 `.cpp` 也可从根引用头文件）。这类文件全部计入 L0 缓存键。
+- **自动生成的 `agent_workspace.h`（`namespace agentws`）**：编译前自动生成并写入编译目录，内置 `path -> 资源名` 映射表及自包含 Win32 辅助函数（读资源用 `FindResourceExW(..., 0x0409)` 优先 + `FindResourceW` 回退）：
+  - `agentws::file_count()` / `agentws::exists(path)`；
+  - `agentws::read(path, std::vector<uint8_t>& out)` / `agentws::size(path)`；
+  - `agentws::write_to(path, const std::wstring& dst_full_path)`；
+  - `agentws::drop_temp(path, std::wstring& out_full_path)`（释放到 `%TEMP%`，文件名自动加进程 PID 前缀避免与已打开文件占用冲突）。
+  - 内嵌资源查找语言与 `winres` 写入语言一致为 `0x0409`（非中文/非英文区域机器均可稳定读取）。
+- **API 返回与快照体积治理**：
+  - `GET /api/builder/behavior-profiles`（列表接口）对含工作区的 Profile 自动把 `files` 项替换为 `{path, size, sha256, role}` 摘要（不返回 `content`/`content_base64` 字节）；`GET /api/builder/behavior-profiles/{id}`（详情接口）与 Revision 查询返回完整内联内容，控制台选中 Behavior 时自动拉详情填充编辑器。
+  - 保存 Behavior Profile 的 JSON 请求体上限单独放宽到 **24 MiB**（其它 Profile 仍为 4 MiB；全局上限 32 MiB）。文本走 `content`、二进制走 `content_base64`。
+  - 逐目标写入的 `issued_payloads` / `payload_builds` 快照中的 `behavior_snapshot.files` 一律存 `{path, size, sha256, role}` 摘要而非 Base64 字节，避免按目标数放大 SQLite 体积。
+
+### 编译命令与选项（`compile`）
+
+- 编译选项以结构化字段 `compile` 配置，后端在白名单映射后用 `exec.CommandContext` **argv 数组**传给 g++（不经 shell）。允许的键：
+  - `std`：`c++17`（默认）/ `gnu++17` / `c++20` / `gnu++20`；
+  - `optimization`：`O0` / `O1` / `O2`（默认）/ `O3` / `Os`；
+  - `subsystem`：`windows`（默认，`-mwindows`）/ `console`（`-mconsole`，便于调试输出）；
+  - `defines`：`NAME` 或 `NAME=value`（≤64 个，严格字符白名单，禁止空格与额外 flag 逃逸，宏名不可重复）→ `-D...`；
+  - `include_dirs`：工作区相对目录（≤32 个，禁止绝对路径/`..`/`resources/`）→ `-I...`；
+  - `libraries`：裸库名（正则 `^[A-Za-z0-9_][A-Za-z0-9_+-]{0,63}$`，≤64 个）→ `-l<name>`，排在基础系统库之前；
+  - `flags_preset`：固定白名单 key：`fno-exceptions`、`fno-rtti`、`static-libgcc`、`static-libstdc++`、`fvisibility-hidden`、`ffunction-sections`、`fdata-sections`。
+- **明确禁止自由 flags 字符串**：`-fplugin`、`-specs`、`-B`、`-wrapper`、`-Wl,-plugin`、`@file` response file 等可在编译服务器加载外部代码或改写的参数不在模型中暴露，非法键或未知 preset 直接被 Schema / 语义校验拒绝。
+- **MCP 安全边界**：`builder_behavior_profile_create/update` 的 `config` 可传 `files` 与 `compile`，但必须通过上述同一套 `ValidateBehaviorProfile` 白名单与 `jsonschema/v6` 校验；宿主级命令钩子或替换编译器命令字符串不开放。
+- AI 源码生成 `POST /api/builder/generate-source` 额外接受可选 `workspace_paths: string[]`，会把工作区文件路径和 `agentws` 用法追加进系统提示词，方便 AI 写出匹配当前工作区的 `main()`。
 
 ### PackagingProfile 与交付
 
-- 节点类型：`executable`（固定通用运行时编译产物）、`document`、`text`、`shortcut`（LNK）；支持 `filename`、`directory`、`name_transform`（含 `rlo` 反转后缀）、`asset_id`、`content`、`target`、`arguments`、`working_dir`、`description`。
+### PackagingProfile 与交付
+
+- 节点类型：`executable`（`BehaviorProfile` C++ 源码编译产物）、`document`、`text`、`shortcut`（LNK）；支持 `filename`、`directory`、`name_transform`（含 `rlo` 反转后缀）、`asset_id`、`content`、`target`、`arguments`、`working_dir`、`description`。
 - 容器：`container.type = none|zip`，`encryption = none|aes256`，`password_mode = none|fixed|per_target`；逐目标密码随构建响应/签发记录返回（`artifact_password`），可通过邮件模板变量 `{{AttachmentPassword}}`、`{{AttachmentName}}` 使用。
 - 外观元数据：图标附件、资源附件、`strip_manifest`、版本信息、签名附件（仅在 L2 阶段附加，不进入 L1 缓存键）。
 - 构建产物附带 `manifest_json`（入口、路径、SHA-256、密码策略摘要），通过 `X-Deliverable-Manifest-B64` 响应头返回。
@@ -104,7 +146,7 @@ offset 100+K+P: tag(16)
 - 状态机：吊销/过期 **`410`**；未知 key/绑定失败 **`403`/`400`**；并发/暂态失败 **`503 + Retry-After`**；限流 **`429`**。
 - 服务端校验内容写入 `payload_runs`、`payload_observations`、`hosts`、`host_identities`、`host_payload_links`、`evidence_blobs/links`。
 
-## 3. ConfigBlock、Program IR 与内容寻址构建管线
+## 3. ConfigBlock 与内容寻址构建管线
 
 ### 3.1 `AGENTCFG` 资源（`AGCF`）
 
@@ -117,19 +159,19 @@ offset 100+K+P: tag(16)
 | 6 | 2 | `flags` (u16 BE, 保留 0) |
 | 8 | 4 | `payload_len` (u32 BE, 上限 262144) |
 | 12 | 4 | `crc32` (u32 BE, CRC-32 IEEE，覆盖 `raw[16:16+payload_len]`) |
-| 16 | N | 确定性 TLV 编码的配置（端点、传输、运行时选项、Program IR） |
+| 16 | N | 确定性 TLV 编码的配置（端点、传输） |
 
-TLV 基础帧：`tag(u8) | len(u32 BE) | value(len)`；容器内按 tag 升序，重复列表使用同 tag 的 item 帧按顺序排列。顶层 tag：`0x01 payload_id`、`0x02 target_label`、`0x03 expires_at_unix_ms(i64)`、`0x10 endpoint`、`0x20 transport`、`0x30 runtime_options`、`0x40 modules`、`0x50 actions`（含 `ConditionNode` TLV）。字符串须为合法 UTF-8 且 ≤ 16 KiB；参数与字面量使用规范化 JSON 字节作为 TLV value。测试向量位于 `backend/internal/payload/proto/testdata/vectors_v4.json` 与 `program_vectors_v4.json`（含精确 ConfigBlock 字节、CRC32 与 20+ 条 ConditionNode 真值表）。
+TLV 基础帧：`tag(u8) | len(u32 BE) | value(len)`；容器内按 tag 升序。顶层 tag：`0x01 payload_id`、`0x02 target_label`、`0x03 expires_at_unix_ms(i64)`、`0x10 endpoint`、`0x20 transport`。字符串须为合法 UTF-8 且 ≤ 16 KiB。测试向量位于 `backend/internal/payload/proto/testdata/vectors_v4.json` 与 `config_vectors_v4.json`（含精确 ConfigBlock 字节、CRC32 与 TLV 解码校验）。
 
-### 3.2 通用运行时与固定阶段顺序
+### 3.2 自定义源码运行时与固定阶段顺序
 
-`agent_runtime.h` 是固定通用运行时：启动时读取并校验 `AGENTCFG`，解析 TLV Program IR 后按动作序列执行模块采集、条件求值、v4 封装与 `TransportCodec` 发送；不再为每份配置生成业务 C++ 代码。
+`agent_runtime.h` 是固定头文件，仅包含配置解析、v4 封装、`TransportCodec` 发送与采集辅助函数；BehaviorProfile 的 `custom_source` 由 MinGW-w64 与 `agent_runtime.h` 一起完整编译为可执行体，行为逻辑由源码中的 `main()` 实现。
 
 固定构建顺序：
 
 ```text
 resolve(recipe, refs) → validate_schema → compile_tlv_config_block
-→ L0 RuntimeBase CAS（通用运行时编译）
+→ L0 RuntimeBase CAS（编译 custom_source + agent_runtime.h）
 → L1 PackagedBase CAS（仅图标/资源/Manifest/版本信息，严禁签名）
 → L2 纯内存注入 AGENTCFG → 可选签名附件 → RefreshChecksum
 → L2 交付树与 ZIP/密码打包 → 签发 IssuedRecord + ArtifactStore CAS + BuildRecord
@@ -139,14 +181,14 @@ resolve(recipe, refs) → validate_schema → compile_tlv_config_block
 
 | 层级 | 键组成 | 明确排除 |
 |---|---|---|
-| L0 | `sha256(runtime_version \| arch \| toolchain_fingerprint \| normalized_flags \| feature_set)`；`toolchain_fingerprint = sha256(compiler --version \| target_triple \| normalized_flags)` | 所有 Profile/Recipe/端点/密钥/包装资产 |
-| L1 | `sha256(L0_key \| l1_metadata_hash)`；`l1_metadata_hash` **仅包含** `icon_asset_sha256`、`resources_asset_sha256`、`strip_manifest`、`version_info` | 签名附件、交付树、ZIP/密码、Behavior/Transport/Endpoint/KeyID |
+| L0 | `sha256(runtime_version \| arch \| toolchain_fingerprint \| base_flags \| custom_source_sha256 \| compile_opts_digest \| custom_headers_digest \| workspace_build_input_digest + agent_workspace.h_digest \| [windres_fingerprint])`（存在 `.rc` 时才加 windres 指纹） | Recipe/端点/密钥/签名附件/ZIP 密码；`resources/` 文件字节与路径映射表路径以外的内容 |
+| L1 | `sha256(L0_key \| l1_metadata_hash)`；`l1_metadata_hash` **仅包含** `icon_asset_sha256`、`resources_asset_sha256`、`strip_manifest`、`version_info`、`ws_res`（`resources/` 全部文件内容哈希） | 签名附件、交付树、ZIP/密码、端点、密钥、编译期代码文件 |
 | L2 | 不缓存，逐目标在内存注入/签名/校验和/交付打包 | — |
 
-- 单例缓存为内存 LRU（32 项 / 48 MiB）+ 磁盘 CAS（`data/builder_cache/`），同一键使用 singleflight；L1 命中时 `compile_ms == 0`。
-- `/api/builder/check` 仅做只读计划预览：解析引用与校验、探测 L0/L1 缓存层级（`cache_tier`/`estimated_hit_tier`），返回历史同构构建的 `p50_stage_ms` 与 `p50_total_ms`，**绝不触发实际构建**。
+- 单例缓存为内存 LRU（32 项 / 48 MiB）+ 磁盘 CAS（`data/builder_cache/`，128 文件 / 512 MiB 上限），同一键使用 singleflight，单次缓存条目超过 24 MiB 不落缓存。
+- 命中层级语义：`L1` 命中表示已包装基座直接复用；只改 `resources/` 内容或只改包装元数据时 L0 基座复用但需重做 L1 内存打包，此时 `hit_tier = L0` 且 `compile_ms == 0`（`compile_ms` 只在实际执行 C++ 编译时非零）。
+- `/api/builder/check` 仅做只读计划预览：解析引用与校验（含工作区路径/自定义头冲突、`windres` 可用性、编译选项白名单）、探测 L0/L1 缓存层级（`cache_tier`/`estimated_hit_tier`），返回历史同构构建的 `p50_stage_ms` 与 `p50_total_ms`，**绝不触发实际构建**。
 - 构建产物：手动 `source=manual` 留存到 `data/payload_artifacts/<payload_id>`，可通过 `GET /api/builder/payloads/{payload_id}/artifact` 下载；构建记录 `build_records` 保存命中层级、阶段耗时、解析引用快照与失败原因。
-- PE 工具：`POST /api/builder/pe/inspect` 与 `/pe/transform` 支持签名检查、移除/提取/附加签名、替换图标、复制资源、剥离 Manifest 等（全部为内存/临时文件隔离处理）。
 
 ## 4. 服务端遥测、身份归并与 Evidence CAS
 
@@ -162,15 +204,15 @@ resolve(recipe, refs) → validate_schema → compile_tlv_config_block
 
 ## 5. SQLite v4 一次性迁移
 
-- 使用增量 migration 版本 4（`payload_v4_architecture`）；升级前自动热备数据库并执行零写入预检：校验旧 `agent_profiles.actions[].when` 均可解析为 `ConditionNode`、校验旧配方引用的 profile 存在。发现非法条件默认中止并列出 `(profile_id, action_index, raw_when)`；仅当显式设置 `FISHTOOL_SKIP_INVALID_WHEN=1` 时记录告警并跳过。
-- 确定性转换：内置传输以 `@v1` ID 种子化；旧 `wire` 规范化后按 `wire_hash` 去重并生成 `tp-mig-<hash12>`（等价内置预设则直接引用内置 ID）；旧 `(executable metadata, delivery)` 组合按 `pkg_hash` 去重生成 `pp-mig-<hash12>`；`build_recipes` 保留原 ID 避免 campaign 外键断链；旧 listener 统一置为 `stopped`；旧 host 回填 `host_identities`；旧证据文件在启动时迁入 CAS 并回填 `evidence_links.campaign_id`；旧 active 凭证统一置 `expired` 仅作历史只读查询；生成首对 v4 ECDH 活跃密钥。
+- 使用增量 migration 版本 4（`payload_v4_architecture`）；升级前自动热备数据库并执行零写入预检（校验旧配方引用的 profile 存在）。
+- 确定性转换：内置传输以 `@v1` ID 种子化；旧 `wire` 规范化后按 `wire_hash` 去重并生成 `tp-mig-<hash12>`（等价内置预设则直接引用内置 ID）；旧 `(executable metadata, delivery)` 组合按 `pkg_hash` 去重生成 `pp-mig-<hash12>`；旧 `agent_profiles` 保留 ID 并以 `custom_source`（缺失时写入最小骨架）生成仅含 C++ 源码的 BehaviorProfile，旧声明式 modules/actions 不再迁移；`build_recipes` 保留原 ID 避免 campaign 外键断链；旧 listener 统一置为 `stopped`；旧 host 回填 `host_identities`；旧证据文件在启动时迁入 CAS 并回填 `evidence_links.campaign_id`；旧 active 凭证统一置 `expired` 仅作历史只读查询；生成首对 v4 ECDH 活跃密钥。
 - Campaign 归档/恢复按 v4 表维护 `evidence_links` 引用计数与 CAS 文件。
 
 ## 6. 控制台、MCP 与审计
 
-- 控制台「载荷构建」页为 3 步线性主流程：架构与行为 → 包装与传输（内置默认 `builtin-https-raw@v1` 可展开切换/克隆/自定义）→ 端点绑定与只读构建计划预览（缓存层级、p50 耗时、交付树）；四类对象均有 `rN · 版本历史` 抽屉（查看/结构化 Diff/Restore）；AI 草稿采用 Staged Candidate 预览后采纳，不自动覆盖。
+- 控制台「载荷构建」页为 3 步线性主流程：架构与 C++ 行为源码 → 包装与传输（内置默认 `builtin-https-raw@v1` 可展开切换/克隆/自定义）→ 端点绑定与只读构建计划预览（缓存层级、p50 耗时、交付树）；四类对象均有 `rN · 版本历史` 抽屉（查看/结构化 Diff/Restore）；AI 生成采用 Staged Candidate 预览后采纳，不自动覆盖。
 - 遥测观测页服务器分页切换 Host/Run/Observation/Evidence，支持主机合并、证据 Pin 与配额条。
-- MCP 工具组 `beacon` 暴露监听器、遥测 hosts/runs/observations/evidence/quota/merge/pin 与载荷吊销；工具组 `exetools`（分组键保留以兼容 19 组契约）承载 `builder_*` 工具：catalog/schema/defaults/toolchain、三类 Profile 与 Recipe CRUD、修订浏览/Diff/Restore、`builder_build`（返回构建元数据，产物二进制在控制台下载）、`builder_check`、`builder_ai_draft`、构建历史、签发载荷与 LLM 源码生成。
+- MCP 工具组 `beacon` 暴露监听器、遥测 hosts/runs/observations/evidence/quota/merge/pin 与载荷吊销；工具组 `exetools`（分组键保留以兼容 19 组契约）承载 `builder_*` 工具：catalog/schema/defaults/toolchain、三类 Profile 与 Recipe CRUD、修订浏览/Diff/Restore、`builder_build`（返回构建元数据，产物二进制在控制台下载）、`builder_check`、`builder_generate_source`（C++ 行为源码生成）、`builder_ai_draft`（transport/packaging/recipe 草稿）、构建历史与签发载荷。
 - 构建、配置增删改/恢复、AI 草稿、密钥轮换/删除、主机合并/删除、证据 Pin、载荷吊销等动作全部写入审计日志。
 
 > 本功能仅用于经明确书面授权的安全演练与红队评估。请勿用于未授权目标。

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -22,7 +21,6 @@ import (
 	"fishtool/internal/payload/build"
 	"fishtool/internal/payload/model"
 	"fishtool/internal/payload/proto"
-	"fishtool/internal/peutil"
 	llmsvc "fishtool/internal/service/llm"
 	"fishtool/internal/store"
 	"fishtool/pkg/apperr"
@@ -33,7 +31,6 @@ type LLMResolver func(ctx context.Context, configID, modelOverride string) (llms
 type Options struct {
 	Store         store.Store
 	BuildSvc      *build.Service
-	PE            *peutil.Service
 	Audit         shared.AuditFn
 	LLM           LLMResolver
 	AttachmentDir string
@@ -50,15 +47,29 @@ func New(opts Options) *Handler { return &Handler{Options: opts} }
 func (h *Handler) SetKeyring(kr *crypto.BeaconKeyring) { h.Keyring = kr }
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	response.WriteJSON(w, status, map[string]any{"error": msg})
+	response.WriteJSON(w, status, map[string]any{"detail": msg, "error": msg})
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(dst); err != nil {
+	return decodeJSONLimit(w, r, dst, 4<<20)
+}
+
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(dst); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body: "+err.Error())
 		return false
 	}
 	return true
+}
+
+func decodeProfileRequest(w http.ResponseWriter, r *http.Request, kind string, dst any) bool {
+	limit := int64(4 << 20)
+	if kind == model.KindBehavior {
+		// Inline workspace files are base64-encoded in JSON; allow up to 24 MiB
+		// (still below the global 32 MiB body middleware limit).
+		limit = 24 << 20
+	}
+	return decodeJSONLimit(w, r, dst, limit)
 }
 
 func auditActor(r *http.Request) string {
@@ -74,10 +85,7 @@ func auditActor(r *http.Request) string {
 // ---- catalog / schema / toolchain ----
 
 func (h *Handler) Catalog(w http.ResponseWriter, r *http.Request) {
-	c := h.BuildSvc.Catalog()
 	response.WriteJSON(w, http.StatusOK, map[string]any{
-		"modules":             c.StaticModules(),
-		"actions":             c.Actions(),
 		"runtime_version":     build.RuntimeVersion,
 		"codecs":              proto.CodecIDs(),
 		"transports":          []string{"https_post"},
@@ -90,7 +98,7 @@ func (h *Handler) Catalog(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Schema(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
-	schema, err := model.SchemaForKind(kind, h.BuildSvc.Catalog())
+	schema, err := model.SchemaForKind(kind)
 	if err != nil {
 		writeErr(w, r, http.StatusNotFound, err.Error())
 		return
@@ -141,7 +149,7 @@ func normalizeAndValidateProfile(kind string, raw json.RawMessage) (json.RawMess
 			return nil, fmt.Errorf("decode behavior profile: %w", err)
 		}
 		model.NormalizeBehaviorProfile(&cfg)
-		if err := model.ValidateBehaviorProfile(model.NewCatalog(), &cfg); err != nil {
+		if err := model.ValidateBehaviorProfile(&cfg); err != nil {
 			return nil, err
 		}
 		b, err := json.Marshal(cfg)
@@ -181,7 +189,7 @@ func normalizeAndValidateProfile(kind string, raw json.RawMessage) (json.RawMess
 	default:
 		return nil, fmt.Errorf("unknown profile kind %q", kind)
 	}
-	if err := model.ValidateAgainstSchema(kind, model.NewCatalog(), out); err != nil {
+	if err := model.ValidateAgainstSchema(kind, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -204,7 +212,7 @@ func validateRecipePayload(rec *model.BuildRecipe) error {
 	if err != nil {
 		return err
 	}
-	return model.ValidateAgainstSchema(model.KindRecipe, model.NewCatalog(), raw)
+	return model.ValidateAgainstSchema(model.KindRecipe, raw)
 }
 
 func profileKindParam(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -246,7 +254,48 @@ func (h *Handler) ListProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if kind == model.KindBehavior {
+		for i := range items {
+			items[i].Config = stripWorkspaceFileBytes(items[i].Config)
+		}
+	}
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+// stripWorkspaceFileBytes replaces inline file bytes in list responses with
+// metadata summaries; GetProfile returns the full config for editing.
+func stripWorkspaceFileBytes(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var bp model.BehaviorProfile
+	if err := json.Unmarshal(raw, &bp); err != nil || len(bp.Files) == 0 {
+		return raw
+	}
+	view := struct {
+		SchemaVersion int                    `json:"schema_version"`
+		CustomSource  string                 `json:"custom_source"`
+		Compile       *model.CompileOptions  `json:"compile,omitempty"`
+		Files         []workspaceListSummary `json:"files"`
+	}{
+		SchemaVersion: bp.SchemaVersion, CustomSource: bp.CustomSource, Compile: bp.Compile,
+		Files: make([]workspaceListSummary, 0, len(bp.Files)),
+	}
+	for _, s := range model.WorkspaceFileSummaries(bp.Files) {
+		view.Files = append(view.Files, workspaceListSummary{Path: s.Path, Size: s.Size, SHA256: s.SHA256, Role: s.Role})
+	}
+	b, err := json.Marshal(view)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
+type workspaceListSummary struct {
+	Path   string `json:"path"`
+	Size   int    `json:"size"`
+	SHA256 string `json:"sha256"`
+	Role   string `json:"role"`
 }
 
 func (h *Handler) CreateProfile(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +304,7 @@ func (h *Handler) CreateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req profileRequest
-	if !decodeJSON(w, r, &req) {
+	if !decodeProfileRequest(w, r, kind, &req) {
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {
@@ -314,7 +363,7 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req profileRequest
-	if !decodeJSON(w, r, &req) {
+	if !decodeProfileRequest(w, r, kind, &req) {
 		return
 	}
 	if req.ExpectedRevision > 0 && req.ExpectedRevision != int64(cur.Revision) {
@@ -517,6 +566,15 @@ func (h *Handler) RestoreRevision(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, http.StatusOK, updated)
 		return
 	}
+	histRev, err := h.Store.GetRevision(r.Context(), kind, id, req.Revision)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, "revision not found")
+		return
+	}
+	if _, verr := normalizeAndValidateProfile(kind, json.RawMessage(histRev.ConfigJSON)); verr != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, "stored revision is invalid under current schema: "+verr.Error())
+		return
+	}
 	rec, err := h.Store.RestoreProfile(r.Context(), kind, id, req.Revision, note, auditActor(r))
 	if err != nil {
 		switch {
@@ -637,8 +695,9 @@ func (h *Handler) UpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		refs.Transport = req.Refs.Transport
 	}
 	cur.Name, cur.Description = req.Name, req.Description
-	cur.Arch = model.Arch(strings.TrimSpace(req.Arch))
-	if cur.Arch == "" {
+	if arch := model.Arch(strings.TrimSpace(req.Arch)); arch != "" {
+		cur.Arch = arch
+	} else if cur.Arch == "" {
 		cur.Arch = model.ArchX64
 	}
 	cur.Refs = refs
@@ -954,7 +1013,58 @@ func (h *Handler) persistArtifact(payloadID string, data []byte) bool {
 		cleanup()
 		return false
 	}
+	h.pruneArtifacts()
 	return true
+}
+
+func (h *Handler) pruneArtifacts() {
+	const (
+		maxArtifactFiles = 256
+		maxArtifactBytes = 512 << 20
+	)
+	if strings.TrimSpace(h.ArtifactDir) == "" {
+		return
+	}
+	entries, err := os.ReadDir(h.ArtifactDir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	var items []item
+	var total int64
+	for _, ent := range entries {
+		if ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+			continue
+		}
+		info, ierr := ent.Info()
+		if ierr != nil {
+			continue
+		}
+		items = append(items, item{
+			path: filepath.Join(h.ArtifactDir, ent.Name()),
+			size: info.Size(),
+			mod:  info.ModTime(),
+		})
+		total += info.Size()
+	}
+	if len(items) <= maxArtifactFiles && total <= maxArtifactBytes {
+		return
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].mod.Before(items[j].mod) })
+	remaining := len(items)
+	for _, it := range items {
+		if remaining <= maxArtifactFiles && total <= maxArtifactBytes {
+			break
+		}
+		if os.Remove(it.path) == nil {
+			total -= it.size
+			remaining--
+		}
+	}
 }
 
 func (h *Handler) DownloadPayloadArtifact(w http.ResponseWriter, r *http.Request) {
@@ -994,157 +1104,21 @@ func (h *Handler) DownloadPayloadArtifact(w http.ResponseWriter, r *http.Request
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
-// ---- PE tools ----
-
-func (h *Handler) PEInspect(w http.ResponseWriter, r *http.Request) {
-	if h.PE == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, "PE processor unavailable")
-		return
-	}
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid multipart body")
-		return
-	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	file, _, err := r.FormFile("file")
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "file is required")
-		return
-	}
-	defer file.Close()
-	tmp, err := os.CreateTemp("", "fishtool-pe-inspect-*")
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := io.Copy(tmp, io.LimitReader(file, 64<<20)); err != nil {
-		_ = tmp.Close()
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	_ = tmp.Close()
-	info, err := h.PE.InspectSignature(tmpName)
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, info)
-}
-
-func (h *Handler) PETransform(w http.ResponseWriter, r *http.Request) {
-	if h.PE == nil {
-		writeErr(w, r, http.StatusServiceUnavailable, "PE processor unavailable")
-		return
-	}
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid multipart body")
-		return
-	}
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
-	action := r.FormValue("action")
-	readField := func(name string) (string, []byte, error) {
-		f, _, err := r.FormFile(name)
-		if err != nil {
-			return "", nil, err
-		}
-		defer f.Close()
-		data, err := io.ReadAll(io.LimitReader(f, 64<<20))
-		if err != nil {
-			return "", nil, err
-		}
-		tmp, err := os.CreateTemp("", "fishtool-pe-*")
-		if err != nil {
-			return "", nil, err
-		}
-		nameTmp := tmp.Name()
-		if _, err := tmp.Write(data); err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(nameTmp)
-			return "", nil, err
-		}
-		_ = tmp.Close()
-		return nameTmp, data, nil
-	}
-	filePath, _, err := readField("file")
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "file is required")
-		return
-	}
-	defer os.Remove(filePath)
-	var out []byte
-	outName := "output.bin"
-	switch action {
-	case "strip_manifest":
-		out, err = h.PE.StripManifest(filePath)
-		outName = "stripped.exe"
-	case "remove_signature":
-		out, err = h.PE.RemoveSignature(filePath)
-		outName = "unsigned.exe"
-	case "extract_signature":
-		out, err = h.PE.ExtractSignature(filePath)
-		outName = "signature.sig"
-	case "replace_icon":
-		iconPath, _, ierr := readField("icon")
-		if ierr != nil {
-			writeErr(w, r, http.StatusUnprocessableEntity, "icon is required")
-			return
-		}
-		defer os.Remove(iconPath)
-		out, err = h.PE.ReplaceIcon(filePath, iconPath)
-		outName = "iconed.exe"
-	case "copy_resources":
-		srcPath, _, serr := readField("source")
-		if serr != nil {
-			writeErr(w, r, http.StatusUnprocessableEntity, "source is required")
-			return
-		}
-		defer os.Remove(srcPath)
-		out, err = h.PE.CopyAllResources(srcPath, filePath)
-		outName = "resources.exe"
-	case "add_signature":
-		sigPath, sigData, serr := readField("sig")
-		if serr != nil {
-			writeErr(w, r, http.StatusUnprocessableEntity, "sig is required")
-			return
-		}
-		defer os.Remove(sigPath)
-		out, err = h.PE.AddSignature(filePath, sigData)
-		outName = "signed.exe"
-	default:
-		writeErr(w, r, http.StatusUnprocessableEntity, "unsupported action")
-		return
-	}
-	if err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	if h.Audit != nil {
-		h.Audit(r, "pe_transform", "pe_tool", action, fmt.Sprintf(`{"output":%q,"size":%d}`, outName, len(out)))
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", contentDispositionFilename(outName))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(out)
-}
-
 // ---- AI: structured profile drafts + legacy source generation ----
 
 type generateSourceRequest struct {
-	Prompt   string `json:"prompt"`
-	ConfigID string `json:"config_id"`
-	Model    string `json:"model"`
+	Prompt         string   `json:"prompt"`
+	ConfigID       string   `json:"config_id"`
+	Model          string   `json:"model"`
+	WorkspacePaths []string `json:"workspace_paths,omitempty"`
 }
 
-const generateSourcePrompt = `Generate a single C++17 source file for the PHISHGUARD v4 agent runtime (Windows, MinGW-w64, authorized security-awareness exercises only).
-The file is compiled with an automatic #include "agent_runtime.h"; implement int main().
-The runtime exposes agentrt::config() (payload_id, target_label, endpoint, transport, program), agentrt::Sink/Record/Field and collector helpers.
-No persistence, privilege escalation, credential access, lateral movement, or external scanning. Return ONLY C++ source.`
+const generateSourcePrompt = `Generate a single C++17 source file for the PHISHGUARD v4 exercise runtime (Windows, MinGW-w64, authorized security-awareness exercises only).
+The file is compiled with an automatic #include "agent_runtime.h" and #include "agent_workspace.h"; implement int main().
+Optional built-in header #include "agent_pdf.h" provides agentpdf::open_workspace(path), agentpdf::open_rcdata(res_name, file_name), agentpdf::open_relative(path) to drop and open decoy PDFs (each returns agentpdf::PdfOpenResult).
+Call agentrt::load_config() before using agentrt::config(), which exposes payload_id, target_label, expires_at (unix seconds), host, port, key_id, server_pub, and transport.
+Use agentrt::Sink, agentrt::Record, agentrt::str_field/int_field/bool_field, agentrt::records_json(sink.records), agentrt::send_events_frame(cfg.payload_id, body), and agentrt::send_pending_artifacts(cfg.payload_id, sink).
+No persistence, privilege escalation, credential access, lateral movement, inline assembly, or external scanning. Return ONLY C++ source.`
 
 func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 	var req generateSourceRequest
@@ -1164,9 +1138,37 @@ func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, aerr.Error())
 		return
 	}
+	sysPrompt := generateSourcePrompt
+	if h.Store != nil {
+		if customHeaders, herr := h.Store.ListRuntimeHeaders(r.Context()); herr == nil && len(customHeaders) > 0 {
+			names := make([]string, 0, len(customHeaders))
+			for _, hdr := range customHeaders {
+				if strings.TrimSpace(hdr.Description) != "" {
+					names = append(names, fmt.Sprintf("%s (%s)", hdr.Name, strings.TrimSpace(hdr.Description)))
+				} else {
+					names = append(names, hdr.Name)
+				}
+			}
+			sysPrompt += "\nAvailable custom headers in the compile directory (optional #include): " + strings.Join(names, ", ") + "."
+		}
+	}
+	if len(req.WorkspacePaths) > 0 {
+		paths := make([]string, 0, len(req.WorkspacePaths))
+		for _, p := range req.WorkspacePaths {
+			p = strings.TrimSpace(p)
+			if p != "" && len(p) <= 200 && !strings.ContainsAny(p, "\r\n\x00") && len(paths) < model.MaxWorkspaceFiles {
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) > 0 {
+			sysPrompt += "\nBehavior workspace files available: " + strings.Join(paths, ", ") +
+				". Files outside resources/ are staged into the compiler directory and can be included with #include \"<relative-path>\" or linked if .cpp. " +
+				"Files under resources/ are embedded into the EXE as PE RT_RCDATA resources and accessible at runtime via agentws::exists(path), agentws::read(path, out_vector), agentws::drop_temp(path, out_wstring_path) from agent_workspace.h (automatically included), or #include \"agent_pdf.h\" and call agentpdf::open_workspace(path) to drop and open a PDF."
+		}
+	}
 	resp, err := provider.ChatCompletion(r.Context(), llmsvc.ChatRequest{
 		Model: cfg.Model, Temperature: llmsvc.Float64Ptr(0.2),
-		Messages: []llmsvc.ChatMessage{{Role: "system", Content: generateSourcePrompt}, {Role: "user", Content: req.Prompt}},
+		Messages: []llmsvc.ChatMessage{{Role: "system", Content: sysPrompt}, {Role: "user", Content: req.Prompt}},
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusBadGateway, err.Error())
@@ -1178,8 +1180,8 @@ func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 	source = strings.TrimPrefix(source, "```")
 	source = strings.TrimSuffix(source, "```")
 	source = strings.TrimSpace(source)
-	if err := build.ValidateSafeIncludes(source); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "generated source rejected: "+err.Error())
+	if source == "" || len(source) > 8<<20 {
+		writeErr(w, r, http.StatusUnprocessableEntity, "generated source is empty or exceeds 8 MiB")
 		return
 	}
 	if h.Audit != nil {
@@ -1202,8 +1204,12 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Kind = strings.TrimSpace(req.Kind)
-	if !model.ValidKind(req.Kind) {
-		writeErr(w, r, http.StatusUnprocessableEntity, "kind must be behavior, transport, packaging or recipe")
+	if req.Kind == model.KindBehavior {
+		writeErr(w, r, http.StatusUnprocessableEntity, "behavior drafts use POST /api/builder/generate-source")
+		return
+	}
+	if req.Kind != model.KindTransport && req.Kind != model.KindPackaging && req.Kind != model.KindRecipe {
+		writeErr(w, r, http.StatusUnprocessableEntity, "kind must be transport, packaging or recipe")
 		return
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
@@ -1219,18 +1225,14 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, aerr.Error())
 		return
 	}
-	schema, err := model.SchemaForKind(req.Kind, h.BuildSvc.Catalog())
+	schema, err := model.SchemaForKind(req.Kind)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	catalogJSON, _ := json.Marshal(map[string]any{
-		"modules": h.BuildSvc.Catalog().StaticModules(),
-		"actions": h.BuildSvc.Catalog().Actions(),
-	})
-	system := fmt.Sprintf("You generate PHISHGUARD v4 declarative configuration JSON for kind=%s. "+
+	system := fmt.Sprintf("You generate PHISHGUARD v4 configuration JSON for kind=%s. "+
 		"Return ONLY a JSON object that validates against the provided JSON Schema. No markdown fences, no prose.\n"+
-		"JSON Schema:\n%s\nCatalog (allowed modules/actions):\n%s\n", req.Kind, string(schema), string(catalogJSON))
+		"JSON Schema:\n%s\n", req.Kind, string(schema))
 	user := req.Prompt
 	if len(bytesTrim(req.Current)) > 0 {
 		user += "\n\nCurrent draft to modify:\n" + string(req.Current)
@@ -1258,11 +1260,12 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 				draft, _ = json.Marshal(rec)
 			}
 		} else {
-			_, verr := normalizeAndValidateProfile(req.Kind, draft)
+			normalized, verr := normalizeAndValidateProfile(req.Kind, draft)
 			if verr != nil {
 				lastErr = verr
 			} else {
 				lastErr = nil
+				draft = normalized
 			}
 		}
 		if lastErr == nil {
@@ -1361,11 +1364,143 @@ func (h *Handler) DeleteKeyringKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := h.Keyring.DeleteKey(id); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, r, http.StatusNotFound, "key not found")
+			return
+		}
 		writeErr(w, r, http.StatusConflict, err.Error())
 		return
 	}
 	if h.Audit != nil {
 		h.Audit(r, "delete", "beacon_key", id, `{}`)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- runtime headers (built-in read-only + custom user headers) ----
+
+type saveHeaderRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+}
+
+func (h *Handler) ListHeaders(w http.ResponseWriter, r *http.Request) {
+	custom := []model.RuntimeHeader{}
+	if h.Store != nil {
+		items, err := h.Store.ListRuntimeHeaders(r.Context())
+		if err != nil {
+			writeErr(w, r, http.StatusInternalServerError, err.Error())
+			return
+		}
+		custom = items
+	}
+	response.WriteJSON(w, http.StatusOK, map[string]any{
+		"builtin": build.BuiltinHeaders(),
+		"custom":  custom,
+	})
+}
+
+func (h *Handler) CreateHeader(w http.ResponseWriter, r *http.Request) {
+	if h.Store == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, "store unavailable")
+		return
+	}
+	var req saveHeaderRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if model.IsBuiltinHeaderName(req.Name) {
+		writeErr(w, r, http.StatusConflict, fmt.Sprintf("built-in runtime header %q is read-only", req.Name))
+		return
+	}
+	hdr := model.RuntimeHeader{
+		Name:        req.Name,
+		Description: strings.TrimSpace(req.Description),
+		Content:     req.Content,
+	}
+	if err := model.ValidateCustomHeader(&hdr); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	created, err := h.Store.CreateRuntimeHeader(r.Context(), hdr)
+	if err != nil {
+		if errors.Is(err, store.ErrHeaderExists) {
+			writeErr(w, r, http.StatusConflict, "header already exists: "+hdr.Name)
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(r, "create", "runtime_header", created.Name, fmt.Sprintf(`{"bytes":%d}`, len(created.Content)))
+	}
+	response.WriteJSON(w, http.StatusCreated, created)
+}
+
+func (h *Handler) UpdateHeader(w http.ResponseWriter, r *http.Request) {
+	if h.Store == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, "store unavailable")
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	if model.IsBuiltinHeaderName(name) {
+		writeErr(w, r, http.StatusConflict, fmt.Sprintf("built-in runtime header %q is read-only", name))
+		return
+	}
+	var req saveHeaderRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	hdr := model.RuntimeHeader{
+		Name:        name,
+		Description: strings.TrimSpace(req.Description),
+		Content:     req.Content,
+	}
+	if err := model.ValidateCustomHeader(&hdr); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	updated, err := h.Store.UpdateRuntimeHeader(r.Context(), hdr)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, http.StatusNotFound, "header not found")
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(r, "update", "runtime_header", updated.Name, fmt.Sprintf(`{"bytes":%d}`, len(updated.Content)))
+	}
+	response.WriteJSON(w, http.StatusOK, updated)
+}
+
+func (h *Handler) DeleteHeader(w http.ResponseWriter, r *http.Request) {
+	if h.Store == nil {
+		writeErr(w, r, http.StatusServiceUnavailable, "store unavailable")
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	if model.IsBuiltinHeaderName(name) {
+		writeErr(w, r, http.StatusConflict, fmt.Sprintf("built-in runtime header %q is read-only", name))
+		return
+	}
+	if err := model.ValidateCustomHeaderName(name); err != nil {
+		writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := h.Store.DeleteRuntimeHeader(r.Context(), name); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, http.StatusNotFound, "header not found")
+			return
+		}
+		writeErr(w, r, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(r, "delete", "runtime_header", name, `{}`)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

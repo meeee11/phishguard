@@ -174,7 +174,11 @@ func TestCampaignJobsLifecycleAndTerminalGuards(t *testing.T) {
 		t.Fatalf("second ClaimCampaignSendJob = %v, err=%v", again, err)
 	}
 	mustOK(t, st.TouchCampaignSendJob(ctx, j1.ID))
-	mustOK(t, st.CompleteCampaignSendJob(ctx, j1.ID, 2, 1))
+	completed, err := st.CompleteCampaignSendJob(ctx, j1.ID, 2, 1)
+	mustOK(t, err)
+	if !completed {
+		t.Fatal("CompleteCampaignSendJob did not complete running job")
+	}
 	done, err := st.GetCampaignSendJob(ctx, j1.ID)
 	mustOK(t, err)
 	if done.Status != string(store.JobSucceeded) || done.SentCount != 2 || done.FailedCount != 1 {
@@ -188,7 +192,11 @@ func TestCampaignJobsLifecycleAndTerminalGuards(t *testing.T) {
 
 	// Cancel pending jobs leaves j2 cancelled and terminal (cannot be overwritten).
 	mustOK(t, st.CancelPendingCampaignSendJobs(ctx, camp.ID))
-	_ = st.CompleteCampaignSendJob(ctx, j2.ID, 5, 0)
+	completedCancelled, err := st.CompleteCampaignSendJob(ctx, j2.ID, 5, 0)
+	mustOK(t, err)
+	if completedCancelled {
+		t.Fatal("CompleteCampaignSendJob should return false for cancelled job")
+	}
 	j2After, err := st.GetCampaignSendJob(ctx, j2.ID)
 	mustOK(t, err)
 	if j2After.Status != string(store.JobCancelled) {

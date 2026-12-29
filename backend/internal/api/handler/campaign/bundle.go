@@ -25,8 +25,8 @@ func (h *Handler) ExportBundle(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		filename, tmpPath, size, cleanup, err := h.svc.ExportCampaignBundleFile(r.Context(), id)
 		if failMapped(w, r, err, "export campaign bundle failed",
-			errMap{store.ErrNotFound, apperr.ErrNotFound, "campaign.not_found"},
-			errMap{store.ErrCampaignAlreadyArchived, apperr.ErrConflict, "campaign.already_archived"}) {
+			errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
+			errMap{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.already_archived"}) {
 			return
 		}
 		defer cleanup()

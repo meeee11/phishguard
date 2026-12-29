@@ -420,6 +420,9 @@ func (fs *FlowSession) GetPublicVariables() map[string]string {
 	out := make(map[string]string, len(vars))
 	for k, v := range vars {
 		if !IsInternalSessionVarKey(k) {
+			if redact.IsSensitiveField(k) {
+				v = redact.Placeholder(v)
+			}
 			out[k] = v
 		}
 	}

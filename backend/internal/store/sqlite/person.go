@@ -455,7 +455,7 @@ func (s *Store) ListPersonTags(ctx context.Context, f PersonFilter) ([]string, e
 
 func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (PersonRiskProfile, error) {
 	profile := PersonRiskProfile{PersonID: personID, Campaigns: []PersonCampaignRisk{}}
-	addr, err := getOne(ctx, s.cached(),
+	addr, err := getOne(ctx, s.reader(ctx),
 		`SELECT COALESCE((SELECT a.address FROM person_addresses a WHERE a.person_id = p.id ORDER BY a.is_primary DESC, a.created_at ASC, a.id ASC LIMIT 1), '') FROM persons p WHERE p.id = ?`,
 		[]any{personID}, scanString)
 	if err != nil {
@@ -473,7 +473,7 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 		JOIN campaigns c ON c.id = t.campaign_id
 		WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft' AND c.archived_at IS NULL
 		GROUP BY t.campaign_id ORDER BY MIN(t.first_sent_at) DESC, t.campaign_id DESC`
-	if err := forEachRow(ctx, s.cached(), q, []any{personID}, func(r rowScanner) error {
+	if err := forEachRow(ctx, s.reader(ctx), q, []any{personID}, func(r rowScanner) error {
 		var rec PersonCampaignRisk
 		var anyAt, compAt doctime.Instant
 		if err := r.Scan(&rec.CampaignID, &rec.CampaignName, &rec.CampaignStatus, &rec.SentAt, &rec.Opens, &rec.Clicks, &rec.Submits, &anyAt, &compAt); err != nil {
@@ -491,7 +491,7 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 	}); err != nil {
 		return PersonRiskProfile{}, fmt.Errorf("person risk: %w", err)
 	}
-	if profile.ExcludedCampaigns, err = queryCount(ctx, s.cached(),
+	if profile.ExcludedCampaigns, err = queryCount(ctx, s.reader(ctx),
 		`SELECT COUNT(DISTINCT c.id) FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id
 		WHERE t.person_id = ? AND (c.status = 'draft' OR c.archived_at IS NOT NULL OR (t.status != 'active' AND NOT EXISTS (
 			SELECT 1 FROM campaign_targets t2 WHERE t2.person_id = ? AND t2.campaign_id = c.id AND t2.status = 'active'
@@ -505,14 +505,14 @@ func (s *Store) GetPersonRiskProfile(ctx context.Context, personID string) (Pers
 }
 
 func (s *Store) ListPersonFormSubmissions(ctx context.Context, personID string, page, pageSize int) ([]PersonFormSubmission, int, error) {
-	if _, err := getOne(ctx, s.cached(), `SELECT 1 FROM persons WHERE id = ?`, []any{personID}, scanInt); err != nil {
+	if _, err := getOne(ctx, s.reader(ctx), `SELECT 1 FROM persons WHERE id = ?`, []any{personID}, scanInt); err != nil {
 		return nil, 0, wrapErr("person submissions lookup", err)
 	}
 	const ptCTE = `WITH pt AS (SELECT t.id, t.address, c.id AS campaign_id, c.name AS campaign_name, c.status AS campaign_status FROM campaign_targets t JOIN campaigns c ON c.id = t.campaign_id WHERE t.person_id = ? AND t.status = 'active' AND c.status != 'draft')`
 	const subCols = `SELECT e.id, pt.campaign_id, pt.campaign_name, pt.campaign_status, pt.id, COALESCE(pt.address, ''), COALESCE(e.page_id, ''), COALESCE(sp.path, ''), COALESCE(sp.title, ''), COALESCE(e.ip, ''), COALESCE(e.user_agent, ''), COALESCE(e.metadata_json, '{}'), e.created_at`
 	countSQL := ptCTE + ` SELECT COUNT(*) FROM pt JOIN campaign_events e ON e.target_id = pt.id WHERE +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0`
 	dataSQL := ptCTE + ` ` + subCols + ` FROM pt JOIN campaign_events e ON e.target_id = pt.id AND +e.event_type = 'form_submitted' AND e.scanner_suspected = 0 AND e.invalid_token_suspected = 0 LEFT JOIN scenario_pages sp ON sp.id = e.page_id ORDER BY e.created_at DESC, e.id DESC`
-	out, total, err := listPage(ctx, s.cached(), countSQL, dataSQL, []any{personID}, page, pageSize, func(r rowScanner) (PersonFormSubmission, error) {
+	out, total, err := listPage(ctx, s.reader(ctx), countSQL, dataSQL, []any{personID}, page, pageSize, func(r rowScanner) (PersonFormSubmission, error) {
 		var item PersonFormSubmission
 		return item, r.Scan(&item.EventID, &item.CampaignID, &item.CampaignName, &item.CampaignStatus,
 			&item.TargetID, &item.Email, &item.PageID, &item.PagePath, &item.PageTitle,

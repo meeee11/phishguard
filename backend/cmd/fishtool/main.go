@@ -70,7 +70,6 @@ func main() {
 	if *waitPID > 0 {
 		updater.WaitForProcessExit(*waitPID, 15*time.Second)
 	}
-	updater.CleanupStaleFiles()
 
 	mustStd := func(label string, err error) {
 		if err != nil {
@@ -156,6 +155,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "\n  ERROR: failed to listen on %s: %v\n\n", *addr, err)
 		logger.Fatalf("listen %s: %v", *addr, err)
 	}
+	// Only delete the previous .old rollback executable after DB migration and port binding succeed.
+	updater.CleanupStaleFiles()
 	boundAddr := ln.Addr().String()
 	displayAddr := *addr
 	if host, port, err := net.SplitHostPort(*addr); err == nil && (port == "0" || port == "") {

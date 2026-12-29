@@ -78,13 +78,7 @@ func newTestEnv(t *testing.T) *testEnv {
 
 func (e *testEnv) issue(payloadID, codec string) {
 	e.t.Helper()
-	behavior := model.BehaviorProfile{
-		SchemaVersion: 4,
-		Modules: []model.ModuleInstance{
-			{ID: "id", Type: "system.identity", Fields: []string{"hostname", "username", "domain", "machine_id"}},
-			{ID: "net", Type: "system.network", Fields: []string{"mac_addresses", "internal_ips"}},
-		},
-	}
+	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }\n"}
 	tp := model.TransportProfile{
 		SchemaVersion: 4, Transport: "https_post", Method: "POST", Path: "/api/v1/telemetry", Codec: codec,
 		Response: model.ResponsePolicy{MaxRetries: 1, BaseBackoffMs: 10, MaxBackoffMs: 100},
@@ -262,13 +256,15 @@ func TestHostResolverCompositeAndMachineConflict(t *testing.T) {
 		t.Fatalf("second status = %d", code)
 	}
 	hosts, total, err := e.st.QueryHosts(e.ctx, HostQuery{Page: 1, PageSize: 20})
-	if err != nil || total != 2 {
-		t.Fatalf("cloned machine ids must not merge distinct composites: total=%d err=%v", total, err)
+	if err != nil || total != 2 || len(hosts) != 2 {
+		t.Fatalf("cloned machine ids must not merge distinct composites: total=%d len=%d err=%v", total, len(hosts), err)
 	}
-	_ = hosts
-	var conflicts int
-	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM host_merge_conflicts WHERE kind = 'machine_guid_hash'`).Scan(&conflicts); err != nil || conflicts == 0 {
-		t.Fatalf("expected recorded machine id conflict, got %d err=%v", conflicts, err)
+	if hosts[0].ID == hosts[1].ID {
+		t.Fatalf("expected two distinct host records for cloned machine guid, got %q", hosts[0].ID)
+	}
+	var conflictTables int
+	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='host_merge_conflicts'`).Scan(&conflictTables); err != nil || conflictTables != 0 {
+		t.Fatalf("expected unused host_merge_conflicts table removed by migration v6, got %d err=%v", conflictTables, err)
 	}
 }
 
@@ -501,7 +497,7 @@ func TestEvidenceBlobWriteRefreshesMtimeAndBlocksConcurrentUnlink(t *testing.T) 
 		t.Fatal(err)
 	}
 	// Reusing the CAS file must refresh mtime so sweepOrphanEvidenceFiles leaves it intact.
-	if err := svc.writeBlobFile(rel, data); err != nil {
+	if _, err := svc.writeBlobFile(rel, data); err != nil {
 		t.Fatalf("writeBlobFile reuse: %v", err)
 	}
 	info, err := os.Stat(full)

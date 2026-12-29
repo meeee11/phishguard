@@ -210,7 +210,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
             error={fieldErrs.errors.sender_routes}
           />
           <ResourceComboField label={t('campaign.wizard.emailTemplate')} error={fieldErrs.errors.email_template_id} value={form.templateId} onChange={v => { patch('templateId', v); fieldErrs.clearField('email_template_id'); }} emptyLabel={t('campaign.wizard.configureLater')} searchPlaceholder={t('campaign.wizard.searchTemplate')} options={res.templateOptions} />
-          <ResourceComboField label="载荷构建配方" error={fieldErrs.errors.build_recipe_id} value={form.recipeId} onChange={v => { patch('recipeId', v); fieldErrs.clearField('build_recipe_id'); }} emptyLabel="不附带可执行载荷" searchPlaceholder="搜索构建配方" options={res.recipeOptions} />
+          <ResourceComboField label={t('campaign.wizard.buildRecipe')} error={fieldErrs.errors.build_recipe_id} value={form.recipeId} onChange={v => { patch('recipeId', v); fieldErrs.clearField('build_recipe_id'); }} emptyLabel={t('campaign.wizard.noBuildRecipe')} searchPlaceholder={t('campaign.wizard.searchRecipe')} options={res.recipeOptions} />
           <ResourceComboField label={t('campaign.wizard.landingSite')} error={fieldErrs.errors.site_service_id} value={form.siteId} onChange={v => { patch('siteId', v); fieldErrs.clearField('site_service_id'); }} emptyLabel={t('campaign.wizard.configureLater')} searchPlaceholder={t('campaign.wizard.searchSite')} options={res.siteOptions} />
           <CustomHeadersEditor rows={headerRows} onChange={next => { setHeaderRows(next); fieldErrs.clearField('custom_headers'); }} description={t('campaign.headers.desc')} error={fieldErrs.errors.custom_headers} />
         </div>
@@ -232,7 +232,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
               {[
                 { label: t(form.senderKind === 'pool' ? 'campaign.wizard.smtpPool' : 'campaign.wizard.smtpAccount'), value: senderLabel, warn: !senderLabel },
                 { label: t('campaign.wizard.emailTemplate'), value: res.templates.find(tpl => tpl.id === form.templateId)?.name, warn: !form.templateId },
-                { label: '载荷构建配方', value: res.recipes.find(r => r.id === form.recipeId)?.name, warn: false },
+                { label: t('campaign.wizard.buildRecipe'), value: res.recipes.find(r => r.id === form.recipeId)?.name, warn: false },
                 { label: t('campaign.wizard.landingSite'), value: selectedSite?.name, warn: !selectedSite || selectedSiteStopped, stopped: selectedSiteStopped },
               ].map(item => (
                 <button

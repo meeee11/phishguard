@@ -40,9 +40,24 @@ const (
 	webhookQueueDepth, webhookDrainTimeout                                 = 64, 5 * time.Second
 	decisionBreakerThreshold, decisionBreakerCap                           = 5, 128
 	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
-	pageLoadChainKey                                                       = "_page_load_chain"
-	ctxTrace, ctxNoWebhook, ctxPageLoadChain, ctxFlowReqMeta, ctxSandbox, ctxEmailBlocked ctxKey = 0, 1, 2, 3, 4, 5
+	pageLoadChainKey                                                                                      = "_page_load_chain"
+	ctxTrace, ctxNoWebhook, ctxPageLoadChain, ctxFlowReqMeta, ctxSandbox, ctxEmailBlocked, ctxDeferredTx ctxKey = 0, 1, 2, 3, 4, 5, 6
 )
+
+type deferredTxHooks struct {
+	webhooks     []webhookTask
+	cacheUpdated bool
+	cacheDeleted bool
+	finalSession store.FlowSession
+}
+
+func deferredTxHooksFromCtx(ctx context.Context) *deferredTxHooks {
+	if ctx == nil {
+		return nil
+	}
+	h, _ := ctx.Value(ctxDeferredTx).(*deferredTxHooks)
+	return h
+}
 
 type ctxKey uint8
 
@@ -621,6 +636,14 @@ type webhookTask struct {
 	session store.FlowSession
 }
 
+func (e *FlowEngine) enqueueWebhookCtx(ctx context.Context, url string, session store.FlowSession) {
+	if hooks := deferredTxHooksFromCtx(ctx); hooks != nil {
+		hooks.webhooks = append(hooks.webhooks, webhookTask{url: url, session: session})
+		return
+	}
+	e.enqueueWebhook(url, session)
+}
+
 func (e *FlowEngine) enqueueWebhook(url string, session store.FlowSession) {
 	e.webhookMu.Lock()
 	defer e.webhookMu.Unlock()
@@ -790,6 +813,12 @@ func (e *FlowEngine) persistSession(ctx context.Context, session *store.FlowSess
 		return err
 	}
 	*session = updated
+	if hooks := deferredTxHooksFromCtx(ctx); hooks != nil {
+		hooks.finalSession = updated
+		hooks.cacheUpdated = true
+		hooks.cacheDeleted = false
+		return nil
+	}
 	e.Cache.Set(session.PageTokenHash, session)
 	return nil
 }
@@ -1305,7 +1334,7 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 
 		var (
 			res            *TransitionResult
-			notifyDeferred func()
+			notifyDeferred func(context.Context)
 		)
 		runSubmitSteps := func(stepCtx context.Context) error {
 			if err := e.persistSession(stepCtx, session); err != nil {
@@ -1330,7 +1359,9 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			}
 			if shouldLock && session.Status == "active" && !session.HasSubmittedPage(page.ID) {
 				session.MarkPageSubmitted(page.ID)
-				_ = e.persistSession(stepCtx, session)
+				if err := e.persistSession(stepCtx, session); err != nil {
+					return fmt.Errorf("persist lock state: %w", err)
+				}
 			}
 			return nil
 		}
@@ -1339,8 +1370,24 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 		useTx := false
 		if txr, ok := e.Store.(store.TxRunner); ok && !e.pageHasDecisionHTTP(ctx, session.ScenarioID, page.ID) {
 			useTx = true
-			if err := txr.RunInTx(ctx, runSubmitSteps); err != nil {
+			hooks := &deferredTxHooks{}
+			txBaseCtx := context.WithValue(ctx, ctxDeferredTx, hooks)
+			if err := txr.RunInTx(txBaseCtx, runSubmitSteps); err != nil {
+				if e.Cache != nil && session.PageTokenHash != "" {
+					e.Cache.Delete(session.PageTokenHash)
+				}
 				return nil, err
+			}
+			if e.Cache != nil && session.PageTokenHash != "" {
+				if hooks.cacheDeleted {
+					e.Cache.Delete(session.PageTokenHash)
+				} else if hooks.cacheUpdated {
+					fs := hooks.finalSession
+					e.Cache.Set(fs.PageTokenHash, &fs)
+				}
+			}
+			for _, wh := range hooks.webhooks {
+				e.enqueueWebhook(wh.url, wh.session)
 			}
 		}
 		if !useTx {
@@ -1349,7 +1396,7 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			}
 		}
 		if notifyDeferred != nil {
-			notifyDeferred()
+			notifyDeferred(context.WithoutCancel(ctx))
 		}
 		return res, nil
 	})
@@ -1659,7 +1706,7 @@ func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, ses
 			traceStep(true, "", st.Key+"="+val)
 		case string(domainflow.ActionWebhook):
 			if st.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
-				e.enqueueWebhook(st.URL, *session)
+				e.enqueueWebhookCtx(ctx, st.URL, *session)
 			}
 			traceStep(true, "", st.URL)
 		case "decision_http":
@@ -1716,7 +1763,7 @@ func (e *FlowEngine) executeCompiledAction(ctx context.Context, sc store.Scenari
 		return res, err
 	case "webhook":
 		if cfg.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
-			e.enqueueWebhook(cfg.URL, *session)
+			e.enqueueWebhookCtx(ctx, cfg.URL, *session)
 		}
 		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {
 			st := cfg.asStep(string(domainflow.ActionNavigate))
@@ -1738,6 +1785,11 @@ func (e *FlowEngine) finishSession(ctx context.Context, session *store.FlowSessi
 	}
 	now := doctime.Now()
 	session.Status, session.FinishedAt, session.LastActiveAt = status, now, now
+	if hooks := deferredTxHooksFromCtx(ctx); hooks != nil {
+		hooks.cacheDeleted = true
+		hooks.cacheUpdated = false
+		return nil
+	}
 	e.Cache.Delete(session.PageTokenHash)
 	return nil
 }
@@ -2078,7 +2130,7 @@ func (e *FlowEngine) pageHasDecisionHTTP(ctx context.Context, scenarioID, pageID
 	return false
 }
 
-func (e *FlowEngine) writeSubmissionEventDeferred(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) func() {
+func (e *FlowEngine) writeSubmissionEventDeferred(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, formData map[string]string, reqMeta SubmitMeta, attempt int, redactPw bool, redactedFields []string) func(context.Context) {
 	if session == nil || session.CampaignID == "" || session.TargetID == "" {
 		return nil
 	}
@@ -2131,7 +2183,7 @@ func (e *FlowEngine) writeSubmissionEventDeferred(ctx context.Context, session *
 	if reqMeta.ScannerSuspected == 0 {
 		if fn := e.formSubmitNotifier; fn != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
 			cid, tid := session.CampaignID, session.TargetID
-			return func() { fn(context.WithoutCancel(ctx), cid, tid, formData) }
+			return func(notifyCtx context.Context) { fn(notifyCtx, cid, tid, formData) }
 		}
 	}
 	return nil
@@ -2217,6 +2269,9 @@ func (e *FlowEngine) buildTemplateVarsFromMap(flowData map[string]string, page s
 		case k == "__sc_total":
 			vars["flow.total_submit_count"] = v
 		case !domainflow.IsInternalSessionVarKey(k):
+			if redact.IsSensitiveField(k) {
+				v = redact.Placeholder(v)
+			}
 			vars["flow."+k] = v
 		}
 	}

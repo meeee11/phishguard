@@ -24,15 +24,18 @@ interface CommandMenuProps { open: boolean; onOpenChange: (open: boolean) => voi
 
 const SEARCH_TYPE_KEY: Record<SearchResult['type'], TranslationKey> = {
   campaign: 'search.type.campaign', site: 'search.type.site', scenario: 'search.type.scenario',
-  listener: 'search.type.listener', template: 'search.type.template', agent_profile: 'search.type.agentProfile', build_recipe: 'search.type.buildRecipe',
+  listener: 'search.type.listener', template: 'search.type.template',
+  behavior_profile: 'search.type.behaviorProfile', transport_profile: 'search.type.transportProfile',
+  packaging_profile: 'search.type.packagingProfile', build_recipe: 'search.type.buildRecipe',
   smtp: 'search.type.smtp', pool: 'search.type.pool', attachment: 'search.type.attachment',
   person: 'search.type.person', roster: 'search.type.roster', org_unit: 'search.type.orgUnit',
-  beacon_host: 'search.type.beaconHost', delivery_profile: 'search.type.deliveryProfile', audit_log: 'search.type.auditLog',
+  beacon_host: 'search.type.beaconHost', audit_log: 'search.type.auditLog',
 };
 
 const RESULT_ICON: Record<SearchResult['type'], LucideIcon> = {
   campaign: Send, site: Globe, scenario: Workflow, listener: Radio, beacon_host: Cpu, template: Mail,
-  agent_profile: Wrench, build_recipe: Wrench, delivery_profile: Layers, smtp: Server, pool: Server, attachment: Paperclip,
+  behavior_profile: Wrench, transport_profile: Radio, packaging_profile: Layers, build_recipe: Wrench,
+  smtp: Server, pool: Server, attachment: Paperclip,
   person: Users, roster: Users, org_unit: Building2, audit_log: FileClock,
 };
 
@@ -68,9 +71,10 @@ function resultPath(item: SearchResult): string {
     case 'listener': return `/beacon?listener=${encodeURIComponent(item.id)}`;
     case 'beacon_host': return `/beacon${q}`;
     case 'template': return `/templates${q}`;
-    case 'agent_profile': return `/builder?tab=agents${eq}`;
-    case 'delivery_profile': return `/builder?tab=deliveries${eq}`;
-    case 'build_recipe': return `/builder?tab=build${eq}`;
+    case 'behavior_profile': return `/builder?tab=behavior&id=${encodeURIComponent(item.id)}`;
+    case 'transport_profile': return `/builder?tab=transport&id=${encodeURIComponent(item.id)}`;
+    case 'packaging_profile': return `/builder?tab=packaging&id=${encodeURIComponent(item.id)}`;
+    case 'build_recipe': return `/builder?tab=build&id=${encodeURIComponent(item.id)}`;
     case 'smtp': return `/smtp${q}`;
     case 'pool': return `/smtp?tab=pools${eq}`;
     case 'attachment': return `/attachments${q}`;
@@ -78,6 +82,7 @@ function resultPath(item: SearchResult): string {
     case 'roster': return `/rosters/${item.id}`;
     case 'org_unit': return `/org/${item.id}`;
     case 'audit_log': return `/audit${q}`;
+    default: return '/dashboard';
   }
 }
 
@@ -271,7 +276,8 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
                   {results.map(item => {
                     const primary = item.title || item.subtitle;
                     const secondary = item.title && item.subtitle ? item.subtitle : '';
-                    const Icon = RESULT_ICON[item.type];
+                    const Icon = RESULT_ICON[item.type] ?? Wrench;
+                    const typeKey = SEARCH_TYPE_KEY[item.type];
                     return (
                       <Command.Item key={`${item.type}-${item.id}`} value={`${item.type}-${item.id}-${primary}`} onMouseEnter={() => prefetchRoute(resultPath(item))} onSelect={() => go(resultPath(item))} className={ITEM_CLS}>
                         <div className="flex min-w-0 items-center gap-2">
@@ -283,7 +289,7 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           {item.status && <Badge size="sm" tone={statusTone(item.status)}>{formatStatus(item)}</Badge>}
-                          <Badge size="sm" tone="neutral">{t(SEARCH_TYPE_KEY[item.type])}</Badge>
+                          <Badge size="sm" tone="neutral">{typeKey ? t(typeKey) : item.type}</Badge>
                         </div>
                       </Command.Item>
                     );

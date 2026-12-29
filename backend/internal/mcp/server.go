@@ -40,14 +40,9 @@ const (
 	toolCallLimit         = 15 * time.Minute
 	binaryCap             = 256 << 10
 	textCap               = 2 << 20
-	lastUsedEvery         = time.Minute
-	lastTouchTTL          = 24 * time.Hour
-	settingsCacheTTL      = 10 * time.Second
-	tokenCacheTTL         = 10 * time.Second
-	actorCacheTTL         = 30 * time.Second
-	statsFlushInterval    = 5 * time.Second
 	maxConcurrentCalls    = 16
-	maxPendingStats       = 2048
+	maxSlowConcurrent     = 6
+	callSemAcquireTimeout = 10 * time.Second
 )
 
 var supportedProtocolVersions = []string{latestProtocolVersion, "2025-03-26", "2024-11-05"}
@@ -95,10 +90,6 @@ type (
 		TouchMCPTokenLastUsed(ctx context.Context, id string, at doctime.Instant) error
 		RecordMCPToolCall(ctx context.Context, rec domainmcp.ToolCallRecord) error
 	}
-	cachedToken struct {
-		tok     domainmcp.Token
-		expires time.Time
-	}
 	Server struct {
 		store          TokenStore
 		adminPath      string
@@ -112,24 +103,13 @@ type (
 		ipLimiter      *ratelimit.Map[*ratelimit.FixedWindow]
 		idem           *idemRegistry
 		callSem        chan struct{}
+		slowCallSem    chan struct{}
 		mu             sync.Mutex
-		lastTouch      map[string]time.Time
-		cacheMu        sync.RWMutex
-		settingsCached Settings
-		settingsExp    time.Time
-		tokenCache     map[string]cachedToken
-		actorCached    store.User
-		actorExp       time.Time
-		statsMu        sync.Mutex
-		pendingStats   []domainmcp.ToolCallRecord
-		pendingTouches map[string]doctime.Instant
-		flushStop      chan struct{}
-		flushDone      chan struct{}
-		closeOnce      sync.Once
 	}
 )
 
 type mcpSettingsContextKey struct{}
+type mcpTokenIDContextKey struct{}
 
 func withMCPSettings(ctx context.Context, s Settings) context.Context {
 	return context.WithValue(ctx, mcpSettingsContextKey{}, s)
@@ -140,170 +120,39 @@ func mcpSettingsFromContext(ctx context.Context) (Settings, bool) {
 	return s, ok
 }
 
+func withMCPTokenID(ctx context.Context, tokenID string) context.Context {
+	return context.WithValue(ctx, mcpTokenIDContextKey{}, tokenID)
+}
+
+func mcpTokenIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(mcpTokenIDContextKey{}).(string)
+	return id
+}
+
 func New(st TokenStore, adminPath string) *Server {
 	tools := sharedCompiledTools()
 	s := &Server{
 		store: st, adminPath: adminPath, tools: tools, byName: make(map[string]Tool, len(tools)),
-		limiter:        ratelimit.NewMap[*ratelimit.FixedWindow](1024),
-		ipLimiter:      ratelimit.NewMap[*ratelimit.FixedWindow](2048),
-		idem:           newIdemRegistry(),
-		callSem:        make(chan struct{}, maxConcurrentCalls),
-		lastTouch:      map[string]time.Time{},
-		tokenCache:     map[string]cachedToken{},
-		pendingTouches: map[string]doctime.Instant{},
-		flushStop:      make(chan struct{}),
-		flushDone:      make(chan struct{}),
+		limiter:     ratelimit.NewMap[*ratelimit.FixedWindow](1024),
+		ipLimiter:   ratelimit.NewMap[*ratelimit.FixedWindow](2048),
+		idem:        newIdemRegistry(),
+		callSem:     make(chan struct{}, maxConcurrentCalls),
+		slowCallSem: make(chan struct{}, maxSlowConcurrent),
 	}
 	for _, t := range tools {
 		s.byName[t.Name] = t
 	}
-	go s.statsFlushLoop()
 	return s
 }
 
-func (s *Server) SetActorResolver(f ActorResolver)              { s.actorResolver = f; s.InvalidateActorCache() }
-func (s *Server) SetRoutePatternCheck(f RoutePatternFunc)       { s.routePattern = f }
-func (s *Server) SetDispatch(f DispatchFunc)                    { s.dispatch = f }
+func (s *Server) SetActorResolver(f ActorResolver)               { s.actorResolver = f }
+func (s *Server) SetRoutePatternCheck(f RoutePatternFunc)        { s.routePattern = f }
+func (s *Server) SetDispatch(f DispatchFunc)                     { s.dispatch = f }
 func (s *Server) SetCampaignStatusGetter(f CampaignStatusGetter) { s.campaignStatus = f }
-func (s *Server) Tools() []Tool                                 { return s.tools }
-
-func (s *Server) InvalidateSettingsCache() {
-	if s == nil {
-		return
-	}
-	s.cacheMu.Lock()
-	s.settingsExp = time.Time{}
-	s.cacheMu.Unlock()
-}
-
-func (s *Server) InvalidateTokenCache() {
-	if s == nil {
-		return
-	}
-	s.cacheMu.Lock()
-	clear(s.tokenCache)
-	s.cacheMu.Unlock()
-}
-
-func (s *Server) InvalidateActorCache() {
-	if s == nil {
-		return
-	}
-	s.cacheMu.Lock()
-	s.actorExp = time.Time{}
-	s.cacheMu.Unlock()
-}
-
-func (s *Server) statsFlushLoop() {
-	defer close(s.flushDone)
-	ticker := time.NewTicker(statsFlushInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.FlushStats(ctx)
-			cancel()
-		case <-s.flushStop:
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.FlushStats(ctx)
-			cancel()
-			return
-		}
-	}
-}
-
-func (s *Server) FlushStats(ctx context.Context) {
-	if s == nil || s.store == nil {
-		return
-	}
-	s.statsMu.Lock()
-	records := s.pendingStats
-	s.pendingStats = nil
-	touches := s.pendingTouches
-	if len(touches) > 0 {
-		s.pendingTouches = make(map[string]doctime.Instant)
-	}
-	s.statsMu.Unlock()
-
-	for id, at := range touches {
-		if err := s.store.TouchMCPTokenLastUsed(ctx, id, at); err != nil {
-			logutil.Warnf("mcp: touch last_used: %v", err)
-		}
-	}
-	for _, rec := range records {
-		if err := s.store.RecordMCPToolCall(ctx, rec); err != nil {
-			logutil.Warnf("mcp: record tool call stats (%s): %v", rec.ToolName, err)
-		}
-	}
-}
-
-func (s *Server) Close() {
-	if s == nil {
-		return
-	}
-	s.closeOnce.Do(func() {
-		close(s.flushStop)
-		<-s.flushDone
-	})
-}
-
-func (s *Server) loadSettingsCached(ctx context.Context) (Settings, error) {
-	now := time.Now()
-	s.cacheMu.RLock()
-	if !s.settingsExp.IsZero() && now.Before(s.settingsExp) {
-		out := s.settingsCached
-		s.cacheMu.RUnlock()
-		return out, nil
-	}
-	s.cacheMu.RUnlock()
-	settings, err := LoadSettings(ctx, s.store)
-	if err != nil {
-		return Settings{}, err
-	}
-	s.cacheMu.Lock()
-	s.settingsCached = settings
-	s.settingsExp = time.Now().Add(settingsCacheTTL)
-	s.cacheMu.Unlock()
-	return settings, nil
-}
-
-func (s *Server) resolveActorCached(ctx context.Context) (store.User, error) {
-	now := time.Now()
-	s.cacheMu.RLock()
-	if !s.actorExp.IsZero() && now.Before(s.actorExp) {
-		out := s.actorCached
-		s.cacheMu.RUnlock()
-		return out, nil
-	}
-	s.cacheMu.RUnlock()
-	actor, err := s.actorResolver(ctx)
-	if err != nil {
-		return store.User{}, err
-	}
-	s.cacheMu.Lock()
-	s.actorCached = actor
-	s.actorExp = time.Now().Add(actorCacheTTL)
-	s.cacheMu.Unlock()
-	return actor, nil
-}
-
-func (s *Server) enqueueToolCallStat(rec domainmcp.ToolCallRecord) {
-	s.statsMu.Lock()
-	if len(s.pendingStats) < maxPendingStats {
-		s.pendingStats = append(s.pendingStats, rec)
-	}
-	s.statsMu.Unlock()
-}
-
-func (s *Server) enqueueTokenTouch(id string, at doctime.Instant) {
-	s.statsMu.Lock()
-	s.pendingTouches[id] = at
-	s.statsMu.Unlock()
-}
+func (s *Server) Tools() []Tool                                  { return s.tools }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.loadSettingsCached(r.Context())
+	settings, err := LoadSettings(r.Context(), s.store)
 	if err != nil {
 		logutil.Errorf("mcp: load settings: %v", err)
 		http.Error(w, "mcp settings unavailable", http.StatusInternalServerError)
@@ -362,40 +211,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authenticate(ctx context.Context, raw string) (domainmcp.Token, bool) {
-	hash := secret.SHA256Hex(raw)
-	now := time.Now()
-	var tok domainmcp.Token
-	hit := false
-	s.cacheMu.RLock()
-	if ent, ok := s.tokenCache[hash]; ok && now.Before(ent.expires) {
-		tok, hit = ent.tok, true
+	tok, err := s.store.GetMCPTokenByHash(ctx, secret.SHA256Hex(raw))
+	if err != nil || !tok.Active() {
+		return domainmcp.Token{}, false
 	}
-	s.cacheMu.RUnlock()
-	if !hit {
-		loaded, err := s.store.GetMCPTokenByHash(ctx, hash)
-		if err != nil || !loaded.Active() {
-			return domainmcp.Token{}, false
-		}
-		tok = loaded
-		s.cacheMu.Lock()
-		if len(s.tokenCache) > 512 {
-			maps.DeleteFunc(s.tokenCache, func(_ string, v cachedToken) bool { return !now.Before(v.expires) })
-		}
-		s.tokenCache[hash] = cachedToken{tok: tok, expires: now.Add(tokenCacheTTL)}
-		s.cacheMu.Unlock()
-	}
-	s.mu.Lock()
-	if len(s.lastTouch) > 1024 {
-		maps.DeleteFunc(s.lastTouch, func(_ string, ts time.Time) bool { return now.Sub(ts) >= lastTouchTTL })
-	}
-	last, seen := s.lastTouch[tok.ID]
-	shouldTouch := !seen || now.Sub(last) >= lastUsedEvery
-	if shouldTouch {
-		s.lastTouch[tok.ID] = now
-	}
-	s.mu.Unlock()
-	if shouldTouch {
-		s.enqueueTokenTouch(tok.ID, doctime.Now())
+	if err := s.store.TouchMCPTokenLastUsed(ctx, tok.ID, doctime.Now()); err != nil {
+		logutil.Warnf("mcp: touch last_used: %v", err)
 	}
 	return tok, true
 }
@@ -513,23 +334,29 @@ func (s *Server) serveMessage(w http.ResponseWriter, r *http.Request, settings S
 			resp = rpcResponse{ID: req.ID, Result: map[string]any{"tools": s.compactToolsList(settings, tok)}}
 			break
 		}
-		tools := make([]toolInfo, 0, len(s.tools))
-		for _, t := range s.tools {
-			if !settings.GroupAllowed(t.Group) || (tok.ReadOnly && t.mutates()) {
-				continue
-			}
-			tools = append(tools, toolInfo{Name: t.Name, Description: t.Description, InputSchema: t.inputSchema(), Annotations: t.cachedAnn})
-		}
-		resp = rpcResponse{ID: req.ID, Result: map[string]any{"tools": tools}}
+		resp = rpcResponse{ID: req.ID, Result: map[string]any{"tools": s.buildFullToolsList(settings, tok.ReadOnly)}}
 	case "tools/call":
 		if rc := http.NewResponseController(w); rc != nil {
 			_ = rc.SetWriteDeadline(time.Now().Add(toolCallLimit + time.Minute))
 		}
+		var peek struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(req.Params, &peek)
+		if peek.Name == metaSearchToolName {
+			resp = s.handleToolsCall(r, req, settings, tok)
+			break
+		}
+		acqTimer := time.NewTimer(callSemAcquireTimeout)
 		select {
 		case s.callSem <- struct{}{}:
+			acqTimer.Stop()
 			defer func() { <-s.callSem }()
 			resp = s.handleToolsCall(r, req, settings, tok)
+		case <-acqTimer.C:
+			resp = rpcErr(req.ID, errInternal, "server busy: too many concurrent MCP tool calls")
 		case <-r.Context().Done():
+			acqTimer.Stop()
 			resp = rpcErr(req.ID, errInternal, "server busy: too many concurrent MCP tool calls")
 		}
 	default:
@@ -617,6 +444,26 @@ func (s *Server) handleToolsCall(r *http.Request, req rpcRequest, settings Setti
 	return s.callNamedTool(r, req.ID, params.Name, params.Arguments, settings, tok)
 }
 
+func (s *Server) buildFullToolsList(settings Settings, readOnly bool) []toolInfo {
+	tools := make([]toolInfo, 0, len(s.tools))
+	for _, t := range s.tools {
+		if !settings.GroupAllowed(t.Group) || (readOnly && t.mutates()) {
+			continue
+		}
+		tools = append(tools, toolInfo{Name: t.Name, Description: t.Description, InputSchema: t.inputSchema(), Annotations: t.cachedAnn})
+	}
+	return tools
+}
+
+func isSlowMCPTool(name string) bool {
+	return strings.HasPrefix(name, "llm_") ||
+		strings.Contains(name, "_ai_") ||
+		name == "builder_build" ||
+		name == "builder_generate_source" ||
+		name == "campaigns_archive" ||
+		name == "campaigns_restore"
+}
+
 func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName string, rawArgs json.RawMessage, settings Settings, tok domainmcp.Token) (resp rpcResponse) {
 	tool, ok := s.byName[toolName]
 	if !ok || !settings.GroupAllowed(tool.Group) {
@@ -628,10 +475,14 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 			return
 		}
 		ctr, _ := resp.Result.(callToolResult)
-		s.enqueueToolCallStat(domainmcp.ToolCallRecord{
+		statCtx, statCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		if err := s.store.RecordMCPToolCall(statCtx, domainmcp.ToolCallRecord{
 			ToolName: tool.Name, ToolGroup: tool.Group, TokenID: tok.ID,
 			Success: resp.Error == nil && !ctr.IsError, DurationMs: time.Since(startedAt).Milliseconds(), CalledAt: doctime.Now(),
-		})
+		}); err != nil {
+			logutil.Warnf("mcp: record tool call stats (%s): %v", tool.Name, err)
+		}
+		statCancel()
 	}()
 
 	toolErr := func(text string) rpcResponse {
@@ -667,6 +518,8 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 				"An idempotency key must describe one logical call; use a fresh id for a different request.")
 		case idemInFlight:
 			return toolErr("A call with command_id " + cmdID + " is still running; retry after it completes.")
+		case idemOverflowed:
+			return toolErr("command_id " + cmdID + " already completed successfully, but its response exceeded the replay cache limit; inspect server state instead of retrying to avoid duplicate mutation.")
 		}
 	}
 	idemSettled := false
@@ -687,9 +540,23 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 	if tool.RequiresConfirm && !args.Bool("confirm") {
 		return abort("Refused: destructive tool called without confirm=true. Re-read the target and set confirm=true to proceed.")
 	}
+	if isSlowMCPTool(tool.Name) && s.slowCallSem != nil {
+		slowTimer := time.NewTimer(callSemAcquireTimeout)
+		select {
+		case s.slowCallSem <- struct{}{}:
+			slowTimer.Stop()
+			defer func() { <-s.slowCallSem }()
+		case <-slowTimer.C:
+			return abort("server busy: too many concurrent slow build/LLM MCP calls; retry shortly")
+		case <-r.Context().Done():
+			slowTimer.Stop()
+			return abort("request cancelled while waiting for slow MCP execution slot")
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), toolCallLimit)
 	defer cancel()
 	ctx = withMCPSettings(ctx, settings)
+	ctx = withMCPTokenID(ctx, tok.ID)
 	ctx = shared.WithMCPPolicy(ctx, shared.MCPPolicy{
 		AllowSending: settings.AllowSending,
 	})
@@ -703,6 +570,7 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 		}
 		result = s.execute(ctx, r, internal, tokenLabel)
 	}
+	result = maskSensitiveToolResult(tool.Name, result)
 	if idemKey != "" {
 		idemSettled = true
 		s.idem.finish(idemKey, idemFp, result)
@@ -941,7 +809,7 @@ func (s *Server) dispatchInternal(ctx context.Context, outer *http.Request, inte
 	if s.actorResolver == nil {
 		return http.StatusInternalServerError, http.Header{"Content-Type": []string{"text/plain"}}, []byte("cannot resolve admin principal: resolver not configured")
 	}
-	actor, err := s.resolveActorCached(ctx)
+	actor, err := s.actorResolver(ctx)
 	if err != nil {
 		return http.StatusInternalServerError, http.Header{"Content-Type": []string{"text/plain"}}, []byte("cannot resolve admin principal: " + err.Error())
 	}

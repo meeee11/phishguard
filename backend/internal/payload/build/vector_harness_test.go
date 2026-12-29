@@ -17,8 +17,7 @@ import (
 // TestCppClientSharedVectorConformance compiles the real Windows client
 // crypto/TLV/runtime headers into a small harness and checks both shared
 // vector files entry-by-entry: envelope ECDH+HKDF+AES-GCM, all three transport
-// codecs, the exact AGCF ConfigBlock bytes/CRC, TLV Program decode and the
-// complete ConditionNode truth table.
+// codecs and the exact AGCF ConfigBlock bytes/CRC plus TLV config decode.
 func TestCppClientSharedVectorConformance(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("C++ vector harness requires Windows CNG (BCrypt)")
@@ -70,21 +69,20 @@ func TestCppClientSharedVectorConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	programPath, err := filepath.Abs(filepath.Join("..", "proto", "testdata", "program_vectors_v4.json"))
+	configPath, err := filepath.Abs(filepath.Join("..", "proto", "testdata", "config_vectors_v4.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	runCtx, runCancel := context.WithTimeout(context.Background(), time.Minute)
 	defer runCancel()
-	out, err := exec.CommandContext(runCtx, exePath, vectorsPath, programPath).CombinedOutput()
+	out, err := exec.CommandContext(runCtx, exePath, vectorsPath, configPath).CombinedOutput()
 	if err != nil {
 		t.Fatalf("run C++ vector harness: %v\n%s", err, out)
 	}
 	text := strings.TrimSpace(string(out))
 	if !strings.Contains(text, "CPP_VECTOR_CONFORMANCE_OK") ||
 		!strings.Contains(text, "envelopes=2") ||
-		!strings.Contains(text, "codecs=3") ||
-		!strings.Contains(text, "conditions=27") {
+		!strings.Contains(text, "codecs=3") {
 		t.Fatalf("unexpected C++ vector harness output: %q", text)
 	}
 	t.Logf("C++ client shared vectors: %s", text)

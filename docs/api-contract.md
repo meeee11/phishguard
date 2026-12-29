@@ -104,7 +104,7 @@ context 与日志，并出现在错误体的 `request_id`。报障时提供该 I
 ## 5. 实现入口
 
 - 请求解码与更新语义：`internal/api/handler/crud`。
-- 并发与幂等：`expected_revision` 对 campaign/smtp/template 使用 `updated_at` 毫秒值，对 builder 声明式资源使用整数 `revision`；`command_id` 由 `internal/api/shared` 提供 15 分钟进程内登记，同键同指纹回放、同键异体 409、在途 409 + `Retry-After`，失败结果不缓存。
+- 并发与幂等：`expected_revision` 对 campaign/smtp/template 使用 `updated_at` 毫秒值，对 builder 版本化资源使用整数 `revision`；`command_id` 由 `internal/api/shared` 提供 15 分钟进程内登记，同键同指纹回放、同键异体 409、在途 409 + `Retry-After`，失败结果不缓存。
 - CSV：`internal/csvutil` 负责编码、分隔符、跨行引号和物理行号；`POST /api/persons/import-csv` 返回逐行诊断与跳过明细。
 - 契约生成：在 `backend/` 下运行 `go run ./cmd/genapitypes -out ../frontend/src/api/generated.ts`；Registry 显式登记生成类型，`v3_test.go` 校验漂移，另有 `internal/api/TestFrontendEndpointsMatchRoutes` 守卫 `frontend` 端点表与 Go 路由面一致。
 - 前端入口：`frontend/src/api/client.ts`（及 `endpoints.ts`）的错误解析，对应 `ApiError.problemType / requestId / serverKey / fields / precheck / rowErrors`。

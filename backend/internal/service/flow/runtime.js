@@ -80,11 +80,19 @@
   }
 
   function applyMount(path) {
-    if (!mountPrefix || !path || path.charAt(0) !== '/' || path.indexOf('//') === 0) {
+    if (!mountPrefix || !path) {
       return path;
     }
-    if (path === mountPrefix || path.indexOf(mountPrefix + '/') === 0) {
+    // Only rewrite root-relative scenario paths (matching server-side applyMountPrefix)
+    // so full http(s):// ActionRedirect and cross-mount URLs are preserved verbatim.
+    if (path.charAt(0) !== '/' || path.indexOf('//') === 0) {
       return path;
+    }
+    if (path.indexOf(mountPrefix) === 0) {
+      var next = path.charAt(mountPrefix.length);
+      if (next === '' || next === '/' || next === '?' || next === '#') {
+        return path;
+      }
     }
     return mountPrefix + path;
   }
@@ -329,6 +337,7 @@
       })
       .catch(function () {
         clearBusy();
+        handleFeedback({ action: 'feedback', feedback_mode: 'inline', message: '网络请求失败，请稍后重试' }, form);
       });
   });
 

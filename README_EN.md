@@ -23,7 +23,7 @@
   - [3. Programmable Landing Sites, Entry Links, and Strict Session Isolation](#3-programmable-landing-sites-entry-links-and-strict-session-isolation)
   - [4. Multi-Page Scenario Engine, Sandbox Autoplay, and Form Redaction](#4-multi-page-scenario-engine-sandbox-autoplay-and-form-redaction)
   - [5. Live SOC War Room, Multi-Format Reports, and Verifiable Cold Archives](#5-live-soc-war-room-multi-format-reports-and-verifiable-cold-archives)
-  - [6. Declarative Payload Builds, v4 Encrypted Callbacks and Telemetry Attribution](#6-declarative-payload-builds-v4-encrypted-callbacks-and-telemetry-attribution)
+  - [6. C++ Payload Builds, v4 Encrypted Callbacks and Telemetry Attribution](#6-c-payload-builds-v4-encrypted-callbacks-and-telemetry-attribution)
   - [7. Built-in MCP Server and Agent Skill](#7-built-in-mcp-server-and-agent-skill)
   - [8. Signed Offline Upgrades and Performance/Memory Governance](#8-signed-offline-upgrades-and-performancememory-governance)
 - [Security Baseline](#security-baseline)
@@ -48,7 +48,7 @@ Running a serious enterprise security-awareness drill requires far more than sen
 | **Programmable Landing Sites** | Dedicated-port HTTP/HTTPS + rebindable shared domain vhost, configurable entry-link formats, **strictly isolated Cookie / URL session transport**, custom prefixes/mounts/headers/fallback, allowlisted callback capture (CORS/CSRF/OAuth), CIDR/GeoIP/time-window access fence, policy simulator, Cloudflare Quick/Named Tunnels |
 | **Precheck, Canary & Delivery** | Draft schedule persistence decoupled from campaign arming, structured prechecks, **isolated pre-launch Canary test with real-time link telemetry**, at-most-once 4-stage pipeline, curated/pool batched waves, SMTP pool routing & connection reuse |
 | **War Room, Reports & Archives** | 1920×1080 120fps Live SOC War Room (heartbeat-flood-immune aggregation), native PDF / self-contained HTML / Word (`.docx`) / JSON reports (strictly redacting plaintext passwords), SHA-256 verifiable ZIP cold archiving & restore |
-| **Declarative Payload Builder & Callbacks** | Four immutable-versioned resources (Behavior/Transport/Packaging/Recipe), generic C++ runtime + deterministic TLV ConfigBlock, L0/L1/L2 content-addressed cache, ECDH P-256 envelope v4 + 3 TransportCodecs, server-side host resolution + Evidence CAS quota/GC, per-target attribution |
+| **C++ Payload Builder & Callbacks** | Four immutable-versioned resources (Behavior/Transport/Packaging/Recipe) with single-file C++17 behavior source, deterministic TLV ConfigBlock, L0/L1/L2 content-addressed cache, ECDH P-256 envelope v4 + 3 TransportCodecs, server-side host resolution + Evidence CAS quota/GC, per-target attribution |
 | **AI Ops & Self-Update** | Built-in Streamable HTTP MCP server (19 tool groups / 269 tools, `?mode=compact` discovery), companion Agent Skill, Ed25519-signed `.pgupdate` offline upgrades with automatic SQLite backup |
 
 ---
@@ -290,12 +290,12 @@ sequenceDiagram
 - **Quad-format native reports**: Single-source generation of **PDF**, **standalone HTML** (previewable inline in a sandboxed console iframe), **Word (`.docx`, pure-Go OOXML)**, and **JSON** with charts, link/download hotspot rankings, and ATT&CK mappings—strictly hiding plaintext password fields.
 - **Verifiable cold archives**: One-click ZIP archive containing `manifest.json`, PDF report, per-table CSVs, evidence files, and per-file SHA-256 checksums, followed by heavy-table pruning and `VACUUM`; supports ZIP-bomb-hardened restore while keeping historical tracking tokens revoked.
 
-### 6. Declarative Payload Builds, v4 Encrypted Callbacks and Telemetry Attribution
+### 6. C++ Payload Builds, v4 Encrypted Callbacks and Telemetry Attribution
 
-- **Four declarative resources**: BehaviorProfile (modules/fields, action sequences, structured ConditionNode AST), TransportProfile (POST/PUT, path/headers/UA, `raw|json_b64|form_b64` codecs and retry policy, with read-only `@v1` built-in presets), PackagingProfile (EXE/LNK/ZIP delivery trees, AES-256 fixed/per-target passwords, icon/resources/manifest/version/signature metadata) and BuildRecipe (sole Arch owner with explicit pinned/latest refs); unified immutable revisions, diff, restore and optimistic locking.
-- **Generic runtime and three-tier content-addressed cache**: a fixed C++ runtime interprets deterministic TLV Program IR; L0 toolchain-fingerprinted runtime base, L1 PE appearance-only packaged base, L2 per-target in-memory 256 KiB `AGENTCFG` ConfigBlock injection + signature + checksum + delivery packaging; changing profiles/endpoint/key hits L1/L2 with `compile_ms == 0`; the read-only build plan previews cache tiers and historical p50 timings.
+- **Four resources**: BehaviorProfile (single-file C++17 source compiled with MinGW-w64), TransportProfile (POST/PUT, path/headers/UA, `raw|json_b64|form_b64` codecs and retry policy, with read-only `@v1` built-in presets), PackagingProfile (EXE/LNK/ZIP delivery trees, AES-256 fixed/per-target passwords, icon/resources/manifest/version/signature metadata) and BuildRecipe (sole Arch owner with explicit pinned/latest refs); unified immutable revisions, diff, restore and optimistic locking.
+- **Fixed runtime header and three-tier content-addressed cache**: Behavior source compiles together with `agent_runtime.h`; L0 keyed by source hash and toolchain fingerprint, L1 PE appearance-only packaged base, L2 per-target in-memory 256 KiB `AGENTCFG` ConfigBlock (endpoint/transport) injection + signature + checksum + delivery packaging; transport/endpoint/key changes hit L1/L2 with `compile_ms == 0`; the read-only build plan previews cache tiers and historical p50 timings.
 - **Fixed v4 encrypted callbacks**: outer `0x04` envelopes use ECDH P-256 + HKDF-SHA256 + AES-256-GCM with full-header AAD, three TransportCodecs with 12/16 MiB body limits; transactional 64-frame sliding sequence window and `204/410/429/503/400/403/413` status machine; server-side HostResolver (`machine_id_hash` + composite fingerprint + clone-conflict detection), Evidence CAS refcounts/pin/quota GC and server-paginated telemetry queries.
-- **Structured AI drafts and migration**: `POST /api/builder/ai/draft` injects Schema + Catalog with one automatic repair pass; one-shot SQLite v4 migration ships zero-write preflight, hot backup, wire/pkg hash dedupe and legacy protocol credential retirement.
+- **AI generation and migration**: `POST /api/builder/generate-source` generates C++ behavior source; `POST /api/builder/ai/draft` injects Schema + one automatic repair pass for transport/packaging/recipe; one-shot SQLite v4 migration ships zero-write preflight, hot backup, wire/pkg hash dedupe and legacy protocol credential retirement.
 
 ### 7. Built-in MCP Server and Agent Skill
 
@@ -460,7 +460,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API conventions (RFC 9457 problem details, idempotency keys, optimistic locking) |
 | [docs/backup-restore.md](docs/backup-restore.md) | Backup, restore, migration, and cold-archive bundle specification |
 | [docs/architecture-i18n-and-time.md](docs/architecture-i18n-and-time.md) | Architecture conventions, bilingual i18n, default UTC+8 time model, and contract generation |
-| [docs/agent-builder.md](docs/agent-builder.md) | Declarative payload builder, v4 encrypted callback protocol, telemetry and delivery configuration |
+| [docs/agent-builder.md](docs/agent-builder.md) | C++ payload builder, v4 encrypted callback protocol, telemetry and delivery configuration |
 | [CHANGELOG.md](CHANGELOG.md) | Release changelog |
 | [SECURITY.md](SECURITY.md) | Security policy, vulnerability reporting, and deployment security baseline |
 

@@ -228,6 +228,11 @@ func sendPreparedPipelined(client *smtp.Client, s smtpSession, from, rcpt string
 	_, _, mailErr := client.Text.ReadResponse(250)
 	_, _, rcptErr := client.Text.ReadResponse(25)
 	_, _, dataErr := client.Text.ReadResponse(354)
+	if (mailErr != nil || rcptErr != nil) && dataErr == nil {
+		// Server accepted DATA (354) despite MAIL/RCPT failure: connection is now stuck
+		// in DATA mode and MUST be torn down immediately rather than reused via RSET.
+		_ = client.Close()
+	}
 	if mailErr != nil {
 		if s.relayHints {
 			return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", mailErr)}
@@ -348,11 +353,13 @@ func (rc *relayConn) close(polite bool) {
 }
 
 type RelaySender struct {
-	cfg    smtpSession
-	mu     sync.Mutex
-	idle   []*relayConn
-	closed bool
-	sem    chan struct{}
+	cfg       smtpSession
+	mu        sync.Mutex
+	idle      []*relayConn
+	reapTimer *time.Timer
+	reapGen   uint64
+	closed    bool
+	sem       chan struct{}
 }
 
 func NewRelaySender(host string, port int, username, password, tlsMode, heloName, fromAddress string) (*RelaySender, error) {
@@ -362,6 +369,49 @@ func NewRelaySender(host string, port int, username, password, tlsMode, heloName
 	cfg := relaySession(host, port, username, password, tlsMode, defaultHelo(heloName), fromAddress, nil)
 	cfg.tlsCache = tls.NewLRUClientSessionCache(64)
 	return &RelaySender{cfg: cfg, sem: make(chan struct{}, relayDefaultMaxConns)}, nil
+}
+
+func (r *RelaySender) scheduleReapLocked() {
+	if r.closed || len(r.idle) == 0 || r.reapTimer != nil {
+		return
+	}
+	r.reapGen++
+	gen := r.reapGen
+	r.reapTimer = time.AfterFunc(relayMaxConnIdle+time.Second, func() { r.reapIdle(gen) })
+}
+
+func (r *RelaySender) reapIdle(gen uint64) {
+	r.mu.Lock()
+	if r.reapGen != gen {
+		r.mu.Unlock()
+		return
+	}
+	r.reapTimer = nil
+	if r.closed || len(r.idle) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	var expired []*relayConn
+	kept := r.idle[:0]
+	for _, rc := range r.idle {
+		if rc.sentCount >= relayMaxMessagesPerConn || now.Sub(rc.lastUsed) >= relayMaxConnIdle {
+			expired = append(expired, rc)
+		} else {
+			kept = append(kept, rc)
+		}
+	}
+	for i := len(kept); i < len(r.idle); i++ {
+		r.idle[i] = nil
+	}
+	r.idle = kept
+	if len(r.idle) > 0 {
+		r.scheduleReapLocked()
+	}
+	r.mu.Unlock()
+	for _, rc := range expired {
+		rc.close(true)
+	}
 }
 
 func (r *RelaySender) acquireIdle() *relayConn {
@@ -378,6 +428,11 @@ func (r *RelaySender) acquireIdle() *relayConn {
 		}
 		picked = rc
 		break
+	}
+	if len(r.idle) == 0 && r.reapTimer != nil {
+		r.reapGen++
+		r.reapTimer.Stop()
+		r.reapTimer = nil
 	}
 	r.mu.Unlock()
 	for _, rc := range expired {
@@ -401,6 +456,7 @@ func (r *RelaySender) releaseIdle(rc *relayConn) {
 		return
 	}
 	r.idle = append(r.idle, rc)
+	r.scheduleReapLocked()
 	r.mu.Unlock()
 }
 
@@ -601,21 +657,45 @@ var (
 // so DirectMX batches sending to the same corporate domain reuse open TCP+STARTTLS sessions.
 func getDirectMXSender(heloName, addr, serverName, fromAddress string) *RelaySender {
 	key := heloName + "\x00" + addr + "\x00" + serverName
+	var evicted []*RelaySender
 	directMXPoolMu.Lock()
-	defer directMXPoolMu.Unlock()
 	if rs, ok := directMXPools[key]; ok {
+		directMXPoolMu.Unlock()
 		return rs
 	}
 	if len(directMXPools) >= 64 {
+		evicted = make([]*RelaySender, 0, len(directMXPools))
 		for k, old := range directMXPools {
-			old.Close()
+			evicted = append(evicted, old)
 			delete(directMXPools, k)
 		}
 	}
 	cfg := mxSession(heloName, addr, serverName, fromAddress, "")
 	rs := &RelaySender{cfg: cfg, sem: make(chan struct{}, 4)}
 	directMXPools[key] = rs
+	directMXPoolMu.Unlock()
+	if len(evicted) > 0 {
+		go func(list []*RelaySender) {
+			for _, old := range list {
+				old.Close()
+			}
+		}(evicted)
+	}
 	return rs
+}
+
+// CloseDirectMXPools drains and closes all pooled Direct-MX SMTP connections on shutdown.
+func CloseDirectMXPools() {
+	directMXPoolMu.Lock()
+	evicted := make([]*RelaySender, 0, len(directMXPools))
+	for k, old := range directMXPools {
+		evicted = append(evicted, old)
+		delete(directMXPools, k)
+	}
+	directMXPoolMu.Unlock()
+	for _, old := range evicted {
+		old.Close()
+	}
 }
 
 func runPooledMXSession(ctx context.Context, heloName, addr, serverName, fromAddress, recipient string, msg Message) error {
@@ -629,6 +709,11 @@ func (r *RelaySender) Close() {
 	}
 	r.mu.Lock()
 	r.closed = true
+	if r.reapTimer != nil {
+		r.reapGen++
+		r.reapTimer.Stop()
+		r.reapTimer = nil
+	}
 	toClose := r.idle
 	r.idle = nil
 	r.mu.Unlock()
