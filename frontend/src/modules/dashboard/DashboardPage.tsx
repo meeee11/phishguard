@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,9 +23,7 @@ import { useLocalStorageState } from '@/lib/useLocalStorageState';
 import { useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { prefetchRoute } from '@/app/routeLoaders';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
-
-const loadTrendChart = () => import('./TrendChart').then(m => ({ default: m.TrendChart }));
-const TrendChart = lazy(loadTrendChart);
+import { TrendChart } from './TrendChart';
 
 type RangeDays = '7' | '30' | '90';
 const ONBOARDING_KEY = 'pg:onboarding:collapsed';
@@ -152,7 +150,6 @@ export function DashboardPage() {
   const [onboardingCollapsed, setOnboardingCollapsed] = useLocalStorageState(ONBOARDING_KEY, readOnboardingCollapsed, serializeOnboardingCollapsed);
   const [maskIdentity, setMaskIdentity] = useState(true);
   const checklistId = useId();
-  useEffect(() => { void loadTrendChart(); }, []);
 
   const toggleOnboarding = () => setOnboardingCollapsed(prev => !prev);
 
@@ -413,9 +410,7 @@ export function DashboardPage() {
                       <LoadNotice label={t('dashboard.trend.title')} onRetry={() => void timeseriesQuery.refetch()} />
                     ) : (
                       <div aria-busy={timeseriesQuery.isLoading}>
-                        <Suspense fallback={<Skeleton className="h-[268px] w-full" />}>
-                          {timeseriesQuery.isLoading ? <Skeleton className="h-[268px] w-full" /> : <TrendChart data={timeseriesQuery.data?.series ?? []} days={Number(range)} />}
-                        </Suspense>
+                        {timeseriesQuery.isLoading ? <Skeleton className="h-[268px] w-full" /> : <TrendChart data={timeseriesQuery.data?.series ?? []} days={Number(range)} />}
                       </div>
                     )}
                   </CardContent>

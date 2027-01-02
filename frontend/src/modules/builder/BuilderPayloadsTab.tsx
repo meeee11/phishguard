@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@/design-system';
 import { Ban, Download, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   Alert, Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, IconButton, Pagination,
-  SearchInput, Segmented, Sheet, useConfirm,
+  SearchInput, Segmented, Sheet, Spinner, useConfirm,
 } from '@/design-system';
 import { downloadEndpointFile, getErrorMessage } from '@/api/client';
 import { listIssuedPayloads, type IssuedPayload } from '@/api/builder';
@@ -14,7 +14,10 @@ import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { EvidenceGalleryPanel } from '@/modules/beacon/EvidenceGalleryPanel';
+
+const EvidenceGalleryPanel = lazy(() =>
+  import('@/modules/beacon/EvidenceGalleryPanel').then(m => ({ default: m.EvidenceGalleryPanel })),
+);
 
 type TelemetryTab = 'observations' | 'evidence' | 'runs' | 'raw';
 
@@ -407,10 +410,12 @@ export function BuilderPayloadsTab({ onError }: BuilderPayloadsTabProps) {
           )}
 
           {telemetryQuery.data && telemetryTab === 'evidence' && (
-            <EvidenceGalleryPanel
-              evidence={telemetryQuery.data.evidence ?? []}
-              onTogglePin={ev => void handleTogglePin(ev)}
-            />
+            <Suspense fallback={<div className="flex justify-center py-8"><Spinner size={18} /></div>}>
+              <EvidenceGalleryPanel
+                evidence={telemetryQuery.data.evidence ?? []}
+                onTogglePin={ev => void handleTogglePin(ev)}
+              />
+            </Suspense>
           )}
 
           {telemetryQuery.data && telemetryTab === 'runs' && (

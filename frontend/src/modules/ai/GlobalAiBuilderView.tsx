@@ -6,7 +6,6 @@ import {
 } from '@/api/builder';
 import { Alert, Badge, Button, CodeEditor, Field, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { prettyJson } from '@/modules/builder/builderShared';
 import { AiQuickPromptChips } from './AiStudio';
 import { useGlobalAi, type BuilderAiContextData } from './globalAiStore';
 
@@ -185,7 +184,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
               <Alert tone="warning" title={result.validation_warnings.join('; ')} />
             )}
             <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-surface p-2.5 font-mono text-[11px] text-ink-secondary">
-              {prettyJson(result.draft)}
+              {JSON.stringify(result.draft, null, 2)}
             </pre>
           </div>
         )}

@@ -8,7 +8,7 @@ import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
 import { AiLlmOverridePicker } from './AiStudio';
 import { GlobalAiBuilderView } from './GlobalAiBuilderView';
 import { GlobalAiChatView } from './GlobalAiChatView';
-import { useGlobalAi, type GlobalAiTab } from './globalAiStore';
+import { useActiveAiContext, useGlobalAi, type GlobalAiTab } from './globalAiStore';
 import { GlobalAiEmailView } from './GlobalAiEmailView';
 import { GlobalAiScenarioFlowView } from './GlobalAiScenarioFlowView';
 import { GlobalAiScenarioPageView } from './GlobalAiScenarioPageView';
@@ -17,8 +17,9 @@ export function GlobalAiPanel({ embedded = false }: { embedded?: boolean }) {
   const { t } = useT();
   const navigate = useNavigate();
   const {
-    setOpen, activeContext, llmPref, setLlmPref, intent, consumeIntent,
+    setOpen, llmPref, setLlmPref, intent, consumeIntent,
   } = useGlobalAi();
+  const activeContext = useActiveAiContext();
 
   const hasEditorContext =
     activeContext?.kind === 'email' ||

@@ -46,6 +46,79 @@ function pubkeySourceKey(src: SystemUpdateStatus['public_key_source']) {
   }
 }
 
+function UpdateRestartBanner({
+  result,
+  prevStartedAt,
+}: {
+  result: SystemUpdateApplyResult;
+  prevStartedAt: string;
+}) {
+  const { t } = useT();
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [phase, setPhase] = useState<'waiting' | 'online' | 'timeout'>('waiting');
+  const toVersion = result.to_version;
+
+  useEffect(() => {
+    if (phase !== 'waiting') return;
+    let cancelled = false;
+    const startedMs = Date.now();
+    const tickTimer = window.setInterval(() => {
+      if (cancelled) return;
+      const elapsed = Math.floor((Date.now() - startedMs) / 1000);
+      setElapsedSec(elapsed);
+      if (elapsed >= RESTART_TIMEOUT_SEC) setPhase('timeout');
+    }, 1000);
+
+    const pollTimer = window.setInterval(() => {
+      void getSystemUpdateStatus()
+        .then(next => {
+          if (cancelled) return;
+          const restarted = prevStartedAt
+            ? next.started_at !== prevStartedAt
+            : next.current.version === toVersion;
+          if (restarted) setPhase('online');
+        })
+        .catch(() => { /* Server is still restarting; keep polling. */ });
+    }, RESTART_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(tickTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [phase, prevStartedAt, toVersion]);
+
+  useEffect(() => {
+    if (phase !== 'online') return;
+    const reloadTimer = window.setTimeout(() => { window.location.reload(); }, 1500);
+    return () => window.clearTimeout(reloadTimer);
+  }, [phase]);
+
+  return (
+    <Alert
+      tone={phase === 'online' ? 'success' : phase === 'timeout' ? 'warning' : 'info'}
+      title={
+        phase === 'online'
+          ? t('settings.update.restartedOk', { version: toVersion })
+          : phase === 'timeout'
+            ? t('settings.update.restartTimeout')
+            : t('settings.update.restartingTitle')
+      }
+      action={(
+        <Button size="xs" variant="secondary" onClick={() => window.location.reload()}>
+          <RefreshCw className="size-3.5" />{t('settings.update.manualReload')}
+        </Button>
+      )}
+    >
+      {phase === 'waiting' && (
+        result.backup_file
+          ? t('settings.update.restartingDesc', { backup: result.backup_file, version: toVersion, seconds: elapsedSec })
+          : t('settings.update.restartingNoBackup', { version: toVersion, seconds: elapsedSec })
+      )}
+    </Alert>
+  );
+}
+
 export function SystemUpdateSection() {
   const { t } = useT();
   const qc = useQueryClient();
@@ -70,8 +143,6 @@ export function SystemUpdateSection() {
   const [restarting, setRestarting] = useState<{
     result: SystemUpdateApplyResult;
     prevStartedAt: string;
-    elapsedSec: number;
-    state: 'waiting' | 'online' | 'timeout';
   } | null>(null);
 
   const pubkeyVal = pubkeyDraft ?? (status?.public_key ?? '');
@@ -83,56 +154,6 @@ export function SystemUpdateSection() {
       || manifestUrlVal.trim() !== (status.manifest_url ?? '').trim()
     ),
   );
-
-  const restartState = restarting?.state;
-  const restartPrevStartedAt = restarting?.prevStartedAt ?? '';
-  const restartToVersion = restarting?.result.to_version ?? '';
-
-  // Poll backend after apply() returns 202 until the restarted binary comes back online.
-  useEffect(() => {
-    if (restartState !== 'waiting') return;
-    let cancelled = false;
-    const startedMs = Date.now();
-    const tickTimer = window.setInterval(() => {
-      if (cancelled) return;
-      const elapsed = Math.floor((Date.now() - startedMs) / 1000);
-      if (elapsed >= RESTART_TIMEOUT_SEC) {
-        setRestarting(prev => (prev ? { ...prev, elapsedSec: elapsed, state: 'timeout' } : null));
-        return;
-      }
-      setRestarting(prev => (prev ? { ...prev, elapsedSec: elapsed } : null));
-    }, 1000);
-
-    const pollTimer = window.setInterval(() => {
-      void getSystemUpdateStatus()
-        .then(next => {
-          if (cancelled) return;
-          const restarted = restartPrevStartedAt
-            ? next.started_at !== restartPrevStartedAt
-            : next.current.version === restartToVersion;
-          if (restarted) {
-            setRestarting(prev => (prev ? { ...prev, state: 'online' } : null));
-          }
-        })
-        .catch(() => { /* Server is still restarting; keep polling. */ });
-    }, RESTART_POLL_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(tickTimer);
-      window.clearInterval(pollTimer);
-    };
-  }, [restartState, restartPrevStartedAt, restartToVersion]);
-
-  // Trigger auto-reload in a dedicated effect once the restarted process is online
-  // so the waiting-effect cleanup does not cancel the reload timer.
-  useEffect(() => {
-    if (restartState !== 'online') return;
-    const reloadTimer = window.setTimeout(() => {
-      window.location.reload();
-    }, 1500);
-    return () => window.clearTimeout(reloadTimer);
-  }, [restartState]);
 
   const configMutation = useMutation({
     mutationFn: () => saveSystemUpdateConfig({
@@ -208,8 +229,6 @@ export function SystemUpdateSection() {
         setRestarting({
           result: res,
           prevStartedAt: status?.started_at ?? '',
-          elapsedSec: 0,
-          state: 'waiting',
         });
       } else {
         void qc.invalidateQueries({ queryKey: queryKeys.settings.update });
@@ -250,34 +269,7 @@ export function SystemUpdateSection() {
   return (
     <div className="space-y-4">
       {restarting && (
-        <Alert
-          tone={restarting.state === 'online' ? 'success' : restarting.state === 'timeout' ? 'warning' : 'info'}
-          title={
-            restarting.state === 'online'
-              ? t('settings.update.restartedOk', { version: restarting.result.to_version })
-              : restarting.state === 'timeout'
-                ? t('settings.update.restartTimeout')
-                : t('settings.update.restartingTitle')
-          }
-          action={(
-            <Button size="xs" variant="secondary" onClick={() => window.location.reload()}>
-              <RefreshCw className="size-3.5" />{t('settings.update.manualReload')}
-            </Button>
-          )}
-        >
-          {restarting.state === 'waiting' && (
-            restarting.result.backup_file
-              ? t('settings.update.restartingDesc', {
-                  backup: restarting.result.backup_file,
-                  version: restarting.result.to_version,
-                  seconds: restarting.elapsedSec,
-                })
-              : t('settings.update.restartingNoBackup', {
-                  version: restarting.result.to_version,
-                  seconds: restarting.elapsedSec,
-                })
-          )}
-        </Alert>
+        <UpdateRestartBanner result={restarting.result} prevStartedAt={restarting.prevStartedAt} />
       )}
 
       {/* Card 1: Current build & environment */}

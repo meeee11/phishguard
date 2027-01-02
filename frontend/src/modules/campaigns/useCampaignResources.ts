@@ -17,8 +17,8 @@ export function useCampaignResources(open: boolean, templateMode: 'all' | 'activ
   const templatesQuery = useQuery({ queryKey: queryKeys.templates.picker(templateMode), queryFn: () => fetchAllPages((page, pageSize) => listEmailTemplates(page, pageSize, templateMode === 'active' ? { status: 'active' } : undefined)), enabled: open });
   const sitesQuery = useQuery({ queryKey: queryKeys.sites.picker, queryFn: () => fetchAllPages((page, pageSize) => listSites(page, pageSize)), enabled: open });
   const smtpQuery = useQuery({ queryKey: queryKeys.smtp.accountsPicker, queryFn: () => fetchAllPages((page, pageSize) => listSmtpAccounts(page, pageSize)), enabled: open });
-  const poolsQuery = useQuery({ queryKey: queryKeys.smtp.poolsPicker, queryFn: listSmtpPools, enabled: open });
-  const recipesQuery = useQuery({ queryKey: queryKeys.builder.recipesPicker, queryFn: () => fetchAllPages((page, pageSize) => listRecipes(page, pageSize, '')), enabled: open });
+  const poolsQuery = useQuery({ queryKey: queryKeys.smtp.pools, queryFn: listSmtpPools, enabled: open });
+  const recipesQuery = useQuery({ queryKey: queryKeys.builder.recipes, queryFn: () => fetchAllPages((page, pageSize) => listRecipes(page, pageSize, '')), enabled: open });
 
   const orgOptions = useMemo<ComboboxOption[]>(() => toOrgOptions(orgQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) })), [orgQuery.data?.units, t]);
   const templateOptions = useMemo<ComboboxOption[]>(() => (templatesQuery.data ?? []).map(tpl => ({ value: tpl.id, label: tpl.name, description: tpl.subject || undefined })), [templatesQuery.data]);

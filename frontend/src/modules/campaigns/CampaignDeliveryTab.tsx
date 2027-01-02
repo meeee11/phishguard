@@ -112,7 +112,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
     enabled: !campaign.archived_at,
   });
   const smtpPoolsQuery = useQuery({
-    queryKey: queryKeys.smtp.poolsPicker,
+    queryKey: queryKeys.smtp.pools,
     queryFn: listSmtpPools,
     enabled: !campaign.archived_at && Boolean(campaign.smtp_pool_id),
   });

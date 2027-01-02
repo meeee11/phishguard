@@ -53,7 +53,7 @@ export function SiteDetailPage() {
 
   const siteQuery = useQuery({ queryKey: queryKeys.sites.detail(id), queryFn: () => getSite(id), enabled: Boolean(id) });
   const scenarioId = siteQuery.data?.scenario_id ?? '';
-  const scenarioQuery = useQuery({ queryKey: queryKeys.scenarios.summary(scenarioId), queryFn: () => getScenario(scenarioId), enabled: Boolean(scenarioId) && !siteQuery.data?.scenario_name });
+  const scenarioQuery = useQuery({ queryKey: queryKeys.scenarios.detail(scenarioId), queryFn: () => getScenario(scenarioId), enabled: Boolean(scenarioId) && !siteQuery.data?.scenario_name });
   const assetsCountQuery = useQuery({ queryKey: queryKeys.sites.assets(id), queryFn: () => listSiteAssets(id), enabled: Boolean(id) && tab === 'assets' });
 
   const liveConnected = useLiveInvalidation({

@@ -12,7 +12,7 @@ import { cn } from '@/lib/cn';
 import { useBooleanStorage } from '@/lib/useLocalStorageState';
 import { reconnectSseNow } from '@/lib/sse';
 import { GlobalAiPanelView } from '@/modules/ai/GlobalAiContext';
-import { loadGlobalAiPanel, useGlobalAi, useGlobalAiDockHost } from '@/modules/ai/globalAiStore';
+import { loadGlobalAiPanel, useActiveAiContextKind, useGlobalAi, useGlobalAiDockHost } from '@/modules/ai/globalAiStore';
 import { useAuth } from '@/modules/auth/AuthContext';
 import { APP_VERSION } from '@/version';
 import { AppearanceMenu } from './AppearanceMenu';
@@ -32,6 +32,12 @@ const ShortcutsModal = lazy(() =>
 );
 const MobileNavDrawer = lazy(() => import('./MobileNavDrawer').then(m => ({ default: m.MobileNavDrawer })));
 const LegalNoticeModal = lazy(() => import('./LegalNoticeModal').then(m => ({ default: m.LegalNoticeModal })));
+
+function AiContextDot() {
+  const kind = useActiveAiContextKind();
+  if (!kind || kind === 'scenarios-list') return null;
+  return <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden />;
+}
 
 const TopFetchBar = memo(function TopFetchBar() {
   const fetching = useIsFetching();
@@ -500,9 +506,7 @@ export function AppShell() {
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden />
                 <span className="hidden md:inline">{t('ai.global.title')}</span>
-                {globalAi.activeContext && globalAi.activeContext.kind !== 'scenarios-list' && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden />
-                )}
+                <AiContextDot />
                 <kbd className="hidden rounded-sm border border-border bg-surface px-1 py-0.5 font-mono text-[10px] leading-none text-ink-secondary lg:inline">{isMac ? '⌘I' : 'Ctrl I'}</kbd>
               </button>
               <span aria-hidden className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" />

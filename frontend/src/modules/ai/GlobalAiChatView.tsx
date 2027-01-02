@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
@@ -460,10 +460,15 @@ export function GlobalAiChatView({ noActiveModel = false }: { noActiveModel?: bo
     }
   };
 
-  const starterItems = CHAT_STARTERS.map(key => {
-    const label = t(key);
-    return { id: key, label, onSelect: () => void sendMessage(label) };
-  });
+  const sendMessageRef = useRef(sendMessage);
+  useEffect(() => { sendMessageRef.current = sendMessage; });
+  const starterItems = useMemo(
+    () => CHAT_STARTERS.map(key => {
+      const label = t(key);
+      return { id: key, label, onSelect: () => void sendMessageRef.current(label) };
+    }),
+    [t],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

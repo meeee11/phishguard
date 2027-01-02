@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId } from 'react';
+import { createContext, useContext, useEffect, useId, useSyncExternalStore } from 'react';
 import type { ResourceKind } from '@/api/builder';
 import type { ScenarioAISiblingPage, SpamCheckResponse } from '@/api/content';
 import { loadI18nChunks } from '@/i18n';
@@ -72,6 +72,57 @@ export interface AiLlmPreference {
   model: string;
 }
 
+interface ContextEntry {
+  regId: string;
+  priority: number;
+  data: AiAssistantContext;
+}
+
+/**
+ * External subscribable registry for active editor AI contexts.
+ * Keeping context updates outside React state in GlobalAiProvider prevents
+ * keystrokes inside editors from re-rendering AppShell and the whole route tree;
+ * only GlobalAiPanel (when mounted) subscribes via useActiveAiContext().
+ */
+export class AiContextRegistry {
+  private entries: ContextEntry[] = [];
+  private snapshot: AiAssistantContext | null = null;
+  private listeners = new Set<() => void>();
+
+  upsert(regId: string, priority: number, data: AiAssistantContext | null): void {
+    if (!data) {
+      const idx = this.entries.findIndex(item => item.regId === regId);
+      if (idx === -1) return;
+      this.entries.splice(idx, 1);
+    } else {
+      const idx = this.entries.findIndex(item => item.regId === regId);
+      if (idx === -1) this.entries.push({ regId, priority, data });
+      else this.entries[idx] = { regId, priority, data };
+    }
+    this.recompute();
+  }
+
+  private recompute(): void {
+    let best: ContextEntry | null = null;
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i]!;
+      if (!best || e.priority >= best.priority) best = e;
+    }
+    const next = best ? best.data : null;
+    if (next === this.snapshot) return;
+    this.snapshot = next;
+    for (const fn of this.listeners) fn();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  getSnapshot = (): AiAssistantContext | null => this.snapshot;
+  getKindSnapshot = (): AiAssistantContext['kind'] | null => this.snapshot?.kind ?? null;
+}
+
 export interface GlobalAiState {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -79,7 +130,7 @@ export interface GlobalAiState {
   openWith: (intent?: Omit<AiOpenIntent, 'seq'>) => void;
   intent: AiOpenIntent | null;
   consumeIntent: (seq: number) => void;
-  activeContext: AiAssistantContext | null;
+  contextRegistry: AiContextRegistry;
   llmPref: AiLlmPreference;
   setLlmPref: (patch: Partial<AiLlmPreference>) => void;
   activeHostId: string | null;
@@ -115,6 +166,16 @@ export function useGlobalAi(): GlobalAiState {
   const ctx = useContext(GlobalAiContext);
   if (!ctx) throw new Error('useGlobalAi must be used within GlobalAiProvider');
   return ctx;
+}
+
+export function useActiveAiContext(): AiAssistantContext | null {
+  const { contextRegistry } = useGlobalAi();
+  return useSyncExternalStore(contextRegistry.subscribe, contextRegistry.getSnapshot, contextRegistry.getSnapshot);
+}
+
+export function useActiveAiContextKind(): AiAssistantContext['kind'] | null {
+  const { contextRegistry } = useGlobalAi();
+  return useSyncExternalStore(contextRegistry.subscribe, contextRegistry.getKindSnapshot, contextRegistry.getKindSnapshot);
 }
 
 export function useRegisterAiContext(data: AiAssistantContext | null, priority = 1) {

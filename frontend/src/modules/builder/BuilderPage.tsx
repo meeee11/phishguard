@@ -110,6 +110,8 @@ export function BuilderPage() {
   const [busy, setBusy] = useState('');
   const errText = (e: unknown): string => (e instanceof Error ? e.message : t('builder.opFailed'));
 
+  const [keyringOpen, setKeyringOpen] = useState(false);
+
   const onEditorTab = tab === 'build' || tab === 'behavior' || tab === 'packaging' || tab === 'transport';
   const catalogQuery = useQuery({ queryKey: queryKeys.builder.catalog, queryFn: getBuilderCatalog, staleTime: 60_000, enabled: onEditorTab });
   const defaultsQuery = useQuery({ queryKey: queryKeys.builder.defaults, queryFn: getBuilderDefaults, staleTime: 60_000, enabled: onEditorTab });
@@ -139,24 +141,23 @@ export function BuilderPage() {
       const data = await fetchAllPages((p, ps) => listProfiles<TransportProfileConfig>('transport', p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
+    enabled: tab === 'build' || tab === 'transport',
   });
   const recipesQuery = useQuery({
     queryKey: queryKeys.builder.recipes,
-    queryFn: async () => {
-      const data = await fetchAllPages((p, ps) => listRecipes(p, ps, ''), { pageSize: 100 });
-      return { data, total: data.length, page: 1, page_size: data.length };
-    },
+    queryFn: () => fetchAllPages((p, ps) => listRecipes(p, ps, ''), { pageSize: 100 }),
   });
   const listenersQuery = useQuery({
-    queryKey: queryKeys.builder.listeners,
+    queryKey: queryKeys.beacon.listeners(''),
     queryFn: async () => {
       const data = await fetchAllPages((p, ps) => listListeners(p, ps, ''), { pageSize: 100 });
       return { data, total: data.length, page: 1, page_size: data.length };
     },
     staleTime: 30_000,
+    enabled: tab === 'build',
   });
-  const keyringQuery = useQuery({ queryKey: queryKeys.builder.keyring, queryFn: listKeyring, staleTime: 15_000 });
-  const headersQuery = useQuery({ queryKey: queryKeys.builder.headers, queryFn: listRuntimeHeaders, staleTime: 30_000 });
+  const keyringQuery = useQuery({ queryKey: queryKeys.builder.keyring, queryFn: listKeyring, staleTime: 15_000, enabled: keyringOpen || tab === 'build' });
+  const headersQuery = useQuery({ queryKey: queryKeys.builder.headers, queryFn: listRuntimeHeaders, staleTime: 30_000, enabled: tab === 'behavior' || tab === 'headers' });
   const attachmentsQuery = useQuery({
     queryKey: queryKeys.attachments.picker,
     queryFn: () => fetchAllPages((p, ps) => listAttachments(p, ps, ''), { pageSize: 100 }),
@@ -169,7 +170,7 @@ export function BuilderPage() {
   const packagings = useMemo(() => packagingsQuery.data?.data ?? [], [packagingsQuery.data]);
   const transports = useMemo(() => transportsQuery.data?.data ?? [], [transportsQuery.data]);
   const customTransports = useMemo(() => transports.filter(tp => !tp.builtin), [transports]);
-  const recipes = useMemo(() => recipesQuery.data?.data ?? [], [recipesQuery.data]);
+  const recipes = useMemo(() => recipesQuery.data ?? [], [recipesQuery.data]);
   const listeners = useMemo(() => listenersQuery.data?.data ?? [], [listenersQuery.data]);
   const attachments = useMemo(() => attachmentsQuery.data ?? [], [attachmentsQuery.data]);
   const builtinHeaders = useMemo<RuntimeHeader[]>(() => headersQuery.data?.builtin ?? [], [headersQuery.data]);
@@ -209,8 +210,21 @@ export function BuilderPage() {
     setSearchParams(sp, { replace: true });
   };
 
-  const refresh = () => {
+  const refreshAll = () => {
     void qc.invalidateQueries({ queryKey: queryKeys.builder.all });
+    void qc.invalidateQueries({ queryKey: queryKeys.beacon.listenersAll });
+    setError('');
+  };
+  const invalidateKind = (kind: ResourceKind) => {
+    if (kind === 'recipe') {
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.recipes });
+    } else {
+      void qc.invalidateQueries({ queryKey: queryKeys.builder.profiles(kind) });
+    }
+    setError('');
+  };
+  const invalidateKeyring = () => {
+    void qc.invalidateQueries({ queryKey: queryKeys.builder.keyring });
     setError('');
   };
 
@@ -274,7 +288,6 @@ export function BuilderPage() {
   });
   const { openWith: openGlobalAi } = useGlobalAi();
   const [aiKindOverride, setAiKindOverride] = useState<ResourceKind | null>(null);
-  const [keyringOpen, setKeyringOpen] = useState(false);
 
   const applyBehaviorRecord = (rec?: ProfileRecord<BehaviorProfileConfig>) => {
     const draft = rec ? normalizeBehaviorConfigClient(rec.config) : DEFAULT_BEHAVIOR_FALLBACK;
@@ -582,7 +595,7 @@ export function BuilderPage() {
         ? { ...prev, behavior: { id: saved.id, revision: 0, pin: 'latest' } }
         : prev));
       toast.success(t('builder.profile.saved', { kind: t('builder.tab.behavior') }));
-      refresh();
+      invalidateKind('behavior');
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -616,7 +629,7 @@ export function BuilderPage() {
         ? { ...prev, packaging: { id: saved.id, revision: 0, pin: 'latest' } }
         : prev));
       toast.success(t('builder.profile.saved', { kind: t('builder.tab.packaging') }));
-      refresh();
+      invalidateKind('packaging');
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -649,7 +662,7 @@ export function BuilderPage() {
       setTransportDesc(saved.description);
       setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...saved.config });
       toast.success(t('builder.transportSaved'));
-      refresh();
+      invalidateKind('transport');
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -735,7 +748,7 @@ export function BuilderPage() {
       if (kind === 'packaging' && packagingEditId === id) openPackaging();
       if (kind === 'transport' && transportSelectedId === id) selectTransportInTab('builtin-https-raw@v1');
       toast.success(t('builder.profile.deleted'));
-      refresh();
+      invalidateKind(kind);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -792,7 +805,9 @@ export function BuilderPage() {
       loadRecipe(created, false);
       switchTab('build');
       toast.success(t('builder.guide.quickInitDone'));
-      refresh();
+      invalidateKind('behavior');
+      invalidateKind('packaging');
+      invalidateKind('recipe');
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -841,7 +856,7 @@ export function BuilderPage() {
       setCallbackHost(saved.endpoint.callback_host ?? '');
       setCallbackPort(saved.endpoint.callback_port ?? 0);
       toast.success(t('builder.recipeSaved'));
-      refresh();
+      invalidateKind('recipe');
       return saved;
     } catch (e) {
       setError(errText(e));
@@ -931,7 +946,7 @@ export function BuilderPage() {
       await deleteRecipe(recipeId);
       toast.success(t('builder.recipe.deleted'));
       newRecipe();
-      refresh();
+      invalidateKind('recipe');
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -1001,13 +1016,38 @@ export function BuilderPage() {
     <Badge tone="neutral" size="sm">{t('builder.mingwChecking')}</Badge>
   );
 
-  // Dirty flags
+  // Dirty flags (avoid re-stringifying multi-MB base64 resource blobs on every keystroke)
+  const behaviorLoadedKey = useMemo(() => {
+    const files = (behaviorLoadedConfig.files ?? []).map(f => ({
+      path: f.path,
+      content: f.content ?? '',
+      sha256: f.sha256 ?? '',
+      size: f.size ?? (f.content_base64?.length ?? 0),
+    }));
+    return canonicalStringify({ ...behaviorLoadedConfig, files });
+  }, [behaviorLoadedConfig]);
+
   const behaviorDirty = useMemo(() => {
     const saved = behaviors.find(b => b.id === behaviorEditId);
     if (!saved) return Boolean(behaviorName.trim());
-    return saved.name !== behaviorName || saved.description !== behaviorDesc
-      || canonicalStringify(behaviorLoadedConfig) !== canonicalStringify(behaviorDraft);
-  }, [behaviors, behaviorEditId, behaviorName, behaviorDesc, behaviorLoadedConfig, behaviorDraft]);
+    if (saved.name !== behaviorName || saved.description !== behaviorDesc) return true;
+    const loadedFiles = behaviorLoadedConfig.files ?? [];
+    const draftFiles = behaviorDraft.files ?? [];
+    if (loadedFiles.length !== draftFiles.length) return true;
+    for (let i = 0; i < draftFiles.length; i++) {
+      const a = loadedFiles[i]!;
+      const b = draftFiles[i]!;
+      if (a.path !== b.path || (a.content ?? '') !== (b.content ?? '')) return true;
+      if (a.content_base64 !== b.content_base64) return true;
+    }
+    const files = draftFiles.map(f => ({
+      path: f.path,
+      content: f.content ?? '',
+      sha256: f.sha256 ?? '',
+      size: f.size ?? (f.content_base64?.length ?? 0),
+    }));
+    return behaviorLoadedKey !== canonicalStringify({ ...behaviorDraft, files });
+  }, [behaviors, behaviorEditId, behaviorName, behaviorDesc, behaviorLoadedConfig, behaviorLoadedKey, behaviorDraft]);
 
   const packagingDirty = useMemo(() => {
     const saved = packagings.find(p => p.id === packagingEditId);
@@ -1070,7 +1110,14 @@ export function BuilderPage() {
     ? `${selectedListenerObj.name} :${selectedListenerObj.port}`
     : (callbackHost.trim() ? `${callbackHost.trim()}:${callbackPort || 443}` : t('builder.statusPending'));
 
-  const readinessItems = [
+  const saveRecipeRef = useRef(saveRecipe);
+  useEffect(() => { saveRecipeRef.current = saveRecipe; });
+  const jumpToProfileRef = useRef(jumpToProfile);
+  useEffect(() => { jumpToProfileRef.current = jumpToProfile; });
+  const switchTabRef = useRef(switchTab);
+  useEffect(() => { switchTabRef.current = switchTab; });
+
+  const readinessItems = useMemo(() => [
     {
       key: 'behavior',
       label: t('builder.readyBehavior'),
@@ -1079,7 +1126,7 @@ export function BuilderPage() {
         ? `${recipeBehaviorRec.name} r${recipeBehaviorRec.revision}`
         : t('builder.statusPending'),
       actionLabel: t('builder.guide.actionCreate'),
-      onClick: () => jumpToProfile('behavior', recipeRefs.behavior.id),
+      onClick: () => jumpToProfileRef.current('behavior', recipeRefs.behavior.id),
     },
     {
       key: 'packaging',
@@ -1089,7 +1136,7 @@ export function BuilderPage() {
         ? `${recipePackagingRec.name} r${recipePackagingRec.revision}`
         : t('builder.statusPending'),
       actionLabel: t('builder.guide.actionCreate'),
-      onClick: () => jumpToProfile('packaging', recipeRefs.packaging.id),
+      onClick: () => jumpToProfileRef.current('packaging', recipeRefs.packaging.id),
     },
     {
       key: 'recipe',
@@ -1098,7 +1145,7 @@ export function BuilderPage() {
       dirty: recipeDirty,
       detail: recipeId ? `${recipeName || recipeId} r${recipeRevision ?? 1}` : t('builder.statusPending'),
       actionLabel: t('builder.guide.actionSave'),
-      onClick: !recipeId || recipeDirty ? () => { void saveRecipe(); } : undefined,
+      onClick: !recipeId || recipeDirty ? () => { void saveRecipeRef.current(); } : undefined,
     },
     {
       key: 'endpoint',
@@ -1111,7 +1158,7 @@ export function BuilderPage() {
             if (listeners.length === 0) {
               void navigate('/beacon');
             } else {
-              switchTab('build');
+              switchTabRef.current('build');
               endpointSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
           }
@@ -1123,7 +1170,11 @@ export function BuilderPage() {
       ready: Boolean(toolchainQuery.data?.ok),
       detail: toolchainQuery.data?.ok ? t('builder.statusReady') : t('builder.mingwUnavailable'),
     },
-  ];
+  ], [
+    t, recipeRefs.behavior.id, recipeRefs.packaging.id, recipeBehaviorRec, recipePackagingRec,
+    recipeId, recipeDirty, recipeName, recipeRevision, endpointReady, endpointDetail,
+    listeners.length, navigate, toolchainQuery.data?.ok,
+  ]);
 
   const missingSteps = useMemo(() => {
     const out: string[] = [];
@@ -1188,13 +1239,11 @@ export function BuilderPage() {
               <HelpCircle className="h-3.5 w-3.5" />
               {t('builder.guide.toggle')}
             </Button>
-            {keyringQuery.data && (
-              <Button size="sm" variant="secondary" onClick={() => setKeyringOpen(true)}>
-                <KeyRound className="h-3.5 w-3.5" />
-                {t('builder.keyringManage')}
-              </Button>
-            )}
-            <Button size="sm" variant="secondary" loading={recipesQuery.isFetching} onClick={refresh}>
+            <Button size="sm" variant="secondary" onClick={() => setKeyringOpen(true)}>
+              <KeyRound className="h-3.5 w-3.5" />
+              {t('builder.keyringManage')}
+            </Button>
+            <Button size="sm" variant="secondary" loading={recipesQuery.isFetching} onClick={refreshAll}>
               {!recipesQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
               {t('builder.refresh')}
             </Button>
@@ -1541,7 +1590,7 @@ export function BuilderPage() {
           } else if (revDrawer.kind === 'recipe') {
             loadRecipe(restored as BuildRecipe, false);
           }
-          refresh();
+          invalidateKind(revDrawer.kind);
         }}
       />
       )}
@@ -1550,7 +1599,7 @@ export function BuilderPage() {
         open={keyringOpen}
         onOpenChange={setKeyringOpen}
         keyring={keyringQuery.data}
-        onChanged={refresh}
+        onChanged={invalidateKeyring}
       />
       )}
       </Suspense>

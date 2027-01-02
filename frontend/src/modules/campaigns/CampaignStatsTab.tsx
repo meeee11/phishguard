@@ -68,10 +68,16 @@ export function CampaignStatsTab({
   const enabled = Boolean(campaignId);
   const [selectedTab, setSelectedTab] = useState<AnalysisTab | null>(null);
 
+  const totalTargets = funnel?.target_total ?? campaign.target_count ?? 0;
+  const totalSent = funnel?.sent ?? 0;
+  const totalFailed = funnel?.failed ?? 0;
+  const beaconCount = campaign.beacon_count ?? 0;
+  const hasTelemetryActivity = enabled && (campaign.status !== 'draft' || totalSent > 0 || totalFailed > 0);
+
   const orgStatsQuery = useQuery({ queryKey: queryKeys.campaigns.orgStats(campaignId), queryFn: () => getCampaignOrgUnitStats(campaignId), enabled });
-  const flowFunnelQuery = useQuery({ queryKey: queryKeys.campaigns.flowFunnel(campaignId), queryFn: () => getFlowFunnel(campaignId), enabled });
-  const flowBranchesQuery = useQuery({ queryKey: queryKeys.campaigns.flowBranches(campaignId), queryFn: () => getFlowBranches(campaignId), enabled });
-  const linkStatsQuery = useQuery({ queryKey: queryKeys.campaigns.linkStats(campaignId), queryFn: () => getCampaignLinkStats(campaignId), enabled });
+  const flowFunnelQuery = useQuery({ queryKey: queryKeys.campaigns.flowFunnel(campaignId), queryFn: () => getFlowFunnel(campaignId), enabled: hasTelemetryActivity });
+  const flowBranchesQuery = useQuery({ queryKey: queryKeys.campaigns.flowBranches(campaignId), queryFn: () => getFlowBranches(campaignId), enabled: hasTelemetryActivity });
+  const linkStatsQuery = useQuery({ queryKey: queryKeys.campaigns.linkStats(campaignId), queryFn: () => getCampaignLinkStats(campaignId), enabled: hasTelemetryActivity });
 
   const linkStatsItems = useMemo(() => linkStatsQuery.data?.items ?? [], [linkStatsQuery.data?.items]);
   const linkStatsSummary = linkStatsQuery.data?.summary;
@@ -80,10 +86,6 @@ export function CampaignStatsTab({
   const flowFunnel = useMemo(() => flowFunnelQuery.data ?? [], [flowFunnelQuery.data]);
   const flowBranches = useMemo(() => flowBranchesQuery.data ?? [], [flowBranchesQuery.data]);
 
-  const totalTargets = funnel?.target_total ?? campaign.target_count ?? 0;
-  const totalSent = funnel?.sent ?? 0;
-  const totalFailed = funnel?.failed ?? 0;
-  const beaconCount = campaign.beacon_count ?? 0;
   const hasAnyActivity = totalSent > 0 || totalFailed > 0 || linkStatsItems.length > 0 || flowFunnel.length > 0 || flowBranches.length > 0;
 
   const deptSummary = useMemo(() => {

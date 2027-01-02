@@ -74,6 +74,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
     queryKey: queryKeys.campaigns.targetEvents(campaignId, target?.target_id, page, pageSize, uaFilterParam),
     queryFn: () => getTargetEvents(campaignId, target!.target_id, page, pageSize, uaFilterParam),
     enabled: Boolean(campaignId && target) && (!applyUaFilter || !uaFiltersQuery.isLoading),
+    placeholderData: prev => prev,
   });
   const flowStatusQuery = useQuery({
     queryKey: queryKeys.campaigns.targetFlowStatus(campaignId, target?.target_id),
@@ -87,7 +88,7 @@ export function CampaignTargetTimelineSheet({ campaignId, target, onClose }: { c
   });
   const scenarioId = flowStatusQuery.data?.scenario_id ?? '';
   const scenarioQuery = useQuery({
-    queryKey: queryKeys.scenarios.timelinePages(scenarioId), queryFn: () => getScenario(scenarioId),
+    queryKey: queryKeys.scenarios.detail(scenarioId), queryFn: () => getScenario(scenarioId),
     enabled: Boolean(target && scenarioId), staleTime: 5 * 60_000, retry: false,
   });
 

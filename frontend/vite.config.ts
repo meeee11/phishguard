@@ -262,7 +262,7 @@ export default defineConfig(({ mode }) => {
               // cmdk, DataTable, ui-icons, and CodeEditor.
               {
                 name: 'ds-entry',
-                test: /[\\/]src[\\/](design-system[\\/](Button|Card|Feedback|FieldInput|fieldContext|ConfirmContext)\.(ts|tsx)|lib[\\/](cn|adminPath|appearance|appearancePrePaint)\.(ts|tsx)|api[\\/](localeBridge|errors)\.ts)$/,
+                test: /[\\/]src[\\/](design-system[\\/](Button|Card|Feedback|FieldInput|fieldContext|ConfirmContext)\.(ts|tsx)|lib[\\/](cn|adminPath|appearance)\.(ts|tsx)|api[\\/](localeBridge|errors)\.ts)$/,
                 priority: 19,
               },
               {
@@ -270,9 +270,16 @@ export default defineConfig(({ mode }) => {
                 test: /[\\/]src[\\/](design-system[\\/](Badge|Checkbox|CopyButton|DisclosurePanel|FormControls|PageLayout|Segmented|Switch|Tabs)\.(ts|tsx))$/,
                 priority: 18,
               },
+              // Keep lightweight Popover/Tooltip separate from heavy Dialog/cmdk/DateTimePicker
+              // overlays so AppShell never pulls vendor-cmdk or radix-layer onto initial routes.
+              {
+                name: 'ds-popovers',
+                test: /[\\/]src[\\/]design-system[\\/](Popover|Tooltip)\.(ts|tsx)$/,
+                priority: 17.5,
+              },
               {
                 name: 'ds-overlays',
-                test: /[\\/]src[\\/](design-system[\\/](ActionMenu|Combobox|ConfirmDialog|DateTimePicker|ModalSheet|Popover|Select|Tooltip)\.(ts|tsx))$/,
+                test: /[\\/]src[\\/](design-system[\\/](ActionMenu|Combobox|ConfirmDialog|DateTimePicker|ModalSheet|Select)\.(ts|tsx))$/,
                 priority: 17,
               },
               {

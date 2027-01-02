@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@/design-system';
@@ -40,6 +40,70 @@ type ListenerStatusFilter = 'all' | 'running' | 'stopped';
 
 const VALID_ACTIVITY: ReadonlySet<string> = new Set(['active', 'offline', 'history']);
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
+
+let minuteTickNow = Date.now();
+const minuteListeners = new Set<() => void>();
+let minuteTimer = 0;
+function subscribeMinuteTick(cb: () => void): () => void {
+  minuteListeners.add(cb);
+  if (!minuteTimer) {
+    minuteTimer = window.setInterval(() => {
+      minuteTickNow = Date.now();
+      for (const fn of minuteListeners) fn();
+    }, 60_000);
+  }
+  return () => {
+    minuteListeners.delete(cb);
+    if (minuteListeners.size === 0 && minuteTimer) {
+      window.clearInterval(minuteTimer);
+      minuteTimer = 0;
+    }
+  };
+}
+function useMinuteNow(floorMs: number): number {
+  const tick = useSyncExternalStore(subscribeMinuteTick, () => minuteTickNow, () => minuteTickNow);
+  return Math.max(floorMs, tick);
+}
+
+function HostOnlineBadge({ lastSeenAt, floorMs }: { lastSeenAt: number | null; floorMs: number }) {
+  const { t } = useT();
+  const nowMs = useMinuteNow(floorMs);
+  const online = isHostActive(lastSeenAt, nowMs);
+  return (
+    <Badge size="sm" tone={online ? 'success' : 'neutral'} dot pulse={online}>
+      {online ? t('beacon.statusOnline') : t('beacon.statusOffline')}
+    </Badge>
+  );
+}
+
+function HostIdentityCell({ host, floorMs }: { host: BeaconHost; floorMs: number }) {
+  const { t } = useT();
+  const nowMs = useMinuteNow(floorMs);
+  const online = isHostActive(host.last_seen_at, nowMs);
+  const identityText = [host.domain, host.username].filter(Boolean).join('\\');
+  return (
+    <div className="flex max-w-xs min-w-0 items-center gap-3">
+      <span className={cn(
+        'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border',
+        online ? 'border-success-border bg-success-soft text-success-ink' : 'border-border bg-surface-muted text-ink-secondary',
+      )} aria-hidden>
+        <Monitor className="h-4 w-4" />
+      </span>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-medium text-ink">{host.hostname || 'Unknown'}</span>
+          <Badge size="sm" tone={online ? 'success' : 'neutral'} dot pulse={online}>
+            {online ? t('beacon.statusOnline') : t('beacon.statusOffline')}
+          </Badge>
+        </div>
+        <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-ink-muted">
+          <User className="h-3 w-3 shrink-0" aria-hidden />
+          <span className="truncate">{identityText || '—'}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function parseViewMode(raw: string | null): ViewMode {
   return raw === 'runs' ? 'runs' : 'hosts';
@@ -190,12 +254,33 @@ export function BeaconPage() {
     queryKey: queryKeys.beacon.evidenceQuota,
     queryFn: getEvidenceQuota,
     staleTime: 30_000,
+    enabled: Boolean(selectedHostId || selectedRunId),
   });
 
   useLiveInvalidation({
     topics: ['beacon'],
-    refresh: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
+    refresh: events => {
+      if (!events || events.length === 0) {
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
+        return;
+      }
+      const hasListener = events.some(e => e.type === 'beacon.listener');
+      const hasCheckin = events.some(e => e.type === 'beacon.checkin');
+      const hasPayload = events.some(e => e.type === 'beacon.payload');
+      if (hasListener) {
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.listenersAll });
+      }
+      if (hasCheckin || hasPayload) {
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.hostsAll });
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.runsAll });
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.hostsTotalCount });
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.hostsActiveCount });
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.hostDetailAll });
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.runDetailAll });
+      }
+      if (hasPayload) {
+        void qc.invalidateQueries({ queryKey: queryKeys.beacon.evidenceQuota });
+      }
     },
   });
 
@@ -488,43 +573,13 @@ export function BeaconPage() {
     syncUrl({ q: '', activity: '', listener: '', page: 1 });
   };
 
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-  const renderNow = Math.max(hostsQuery.dataUpdatedAt || 0, nowTick);
+  const hostsUpdatedAt = hostsQuery.dataUpdatedAt || 0;
 
   const hostColumns = useMemo<ColumnDef<BeaconHost, unknown>[]>(() => [
     {
       accessorKey: 'hostname',
       header: t('beacon.colHost'),
-      cell: ({ row: { original: h } }) => {
-        const online = isHostActive(h.last_seen_at, renderNow);
-        const identityText = [h.domain, h.username].filter(Boolean).join('\\');
-        return (
-          <div className="flex max-w-xs min-w-0 items-center gap-3">
-            <span className={cn(
-              'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border',
-              online ? 'border-success-border bg-success-soft text-success-ink' : 'border-border bg-surface-muted text-ink-secondary',
-            )} aria-hidden>
-              <Monitor className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate font-medium text-ink">{h.hostname || 'Unknown'}</span>
-                <Badge size="sm" tone={online ? 'success' : 'neutral'} dot pulse={online}>
-                  {online ? t('beacon.statusOnline') : t('beacon.statusOffline')}
-                </Badge>
-              </div>
-              <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-ink-muted">
-                <User className="h-3 w-3 shrink-0" aria-hidden />
-                <span className="truncate">{identityText || '—'}</span>
-              </div>
-            </div>
-          </div>
-        );
-      },
+      cell: ({ row: { original: h } }) => <HostIdentityCell host={h} floorMs={hostsUpdatedAt} />,
     },
     {
       accessorKey: 'target_labels',
@@ -633,7 +688,7 @@ export function BeaconPage() {
         </div>
       ),
     },
-  ], [locale, renderNow, t]);
+  ], [locale, hostsUpdatedAt, t]);
 
   const runColumns = useMemo<ColumnDef<PayloadRun, unknown>[]>(() => [
     {
@@ -1249,14 +1304,7 @@ export function BeaconPage() {
         title={selectedHost ? (
           <span className="inline-flex flex-wrap items-center gap-2">
             <span>{selectedHost.hostname || selectedHost.id}</span>
-            <Badge
-              size="sm"
-              tone={isHostActive(selectedHost.last_seen_at, renderNow) ? 'success' : 'neutral'}
-              dot
-              pulse={isHostActive(selectedHost.last_seen_at, renderNow)}
-            >
-              {isHostActive(selectedHost.last_seen_at, renderNow) ? t('beacon.statusOnline') : t('beacon.statusOffline')}
-            </Badge>
+            <HostOnlineBadge lastSeenAt={selectedHost.last_seen_at} floorMs={hostsUpdatedAt} />
             <Badge size="sm" tone="neutral">{t('beacon.checkins', { count: selectedHost.checkin_count })}</Badge>
             {activeRun && (
               <Badge size="sm" tone="brand" className="font-mono">

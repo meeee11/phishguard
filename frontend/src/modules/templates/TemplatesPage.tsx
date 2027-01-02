@@ -95,6 +95,7 @@ export function TemplatesPage() {
       q: debouncedSearch, status: statusFilter, sortBy: activeSort?.id,
       sortDir: activeSort ? (activeSort.desc ? 'desc' : 'asc') : '',
     }),
+    placeholderData: prev => prev,
   });
 
   const rows = useMemo(() => listQuery.data?.data ?? [], [listQuery.data?.data]);

@@ -6,7 +6,7 @@ import { fetchAllPages } from '@/lib/fetchAllPages';
 
 export function useLlmConfigOptions(enabled = true) {
   const query = useQuery({
-    queryKey: queryKeys.llmConfigs.picker,
+    queryKey: queryKeys.llmConfigs.all,
     queryFn: () => fetchAllPages((page, pageSize) => listLlmConfigs(page, pageSize)),
     staleTime: 60_000,
     enabled,

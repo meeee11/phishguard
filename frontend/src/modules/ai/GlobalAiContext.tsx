@@ -1,15 +1,9 @@
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Spinner } from '@/design-system';
 import {
-  GlobalAiContext, LLM_PREF_KEY, loadGlobalAiPanel, readLlmPref,
+  AiContextRegistry, GlobalAiContext, LLM_PREF_KEY, loadGlobalAiPanel, readLlmPref,
   type AiAssistantContext, type AiLlmPreference, type AiOpenIntent, type GlobalAiState,
 } from './globalAiStore';
-
-interface ContextEntry {
-  regId: string;
-  priority: number;
-  data: AiAssistantContext;
-}
 
 interface HostEntry {
   hostId: string;
@@ -35,10 +29,10 @@ export function GlobalAiPanelView({ embedded = false }: { embedded?: boolean }) 
 export function GlobalAiProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [intent, setIntent] = useState<AiOpenIntent | null>(null);
-  const [contexts, setContexts] = useState<ContextEntry[]>([]);
   const [hosts, setHosts] = useState<HostEntry[]>([]);
   const [llmPref, setLlmPrefState] = useState<AiLlmPreference>(readLlmPref);
   const intentSeqRef = useRef(0);
+  const [contextRegistry] = useState(() => new AiContextRegistry());
 
   const toggle = useCallback(() => setOpen(prev => !prev), []);
 
@@ -63,18 +57,8 @@ export function GlobalAiProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const upsertContext = useCallback((regId: string, priority: number, data: AiAssistantContext | null) => {
-    setContexts(prev => {
-      if (!data) {
-        const filtered = prev.filter(item => item.regId !== regId);
-        return filtered.length === prev.length ? prev : filtered;
-      }
-      const idx = prev.findIndex(item => item.regId === regId);
-      if (idx === -1) return [...prev, { regId, priority, data }];
-      const next = [...prev];
-      next[idx] = { regId, priority, data };
-      return next;
-    });
-  }, []);
+    contextRegistry.upsert(regId, priority, data);
+  }, [contextRegistry]);
 
   const registerHost = useCallback((hostId: string, priority: number) => {
     setHosts(prev => [...prev.filter(h => h.hostId !== hostId), { hostId, priority }]);
@@ -82,15 +66,6 @@ export function GlobalAiProvider({ children }: { children: ReactNode }) {
       setHosts(prev => prev.filter(h => h.hostId !== hostId));
     };
   }, []);
-
-  const activeContext = useMemo(() => {
-    if (contexts.length === 0) return null;
-    let best = contexts[0]!;
-    for (let i = 1; i < contexts.length; i++) {
-      if (contexts[i]!.priority >= best.priority) best = contexts[i]!;
-    }
-    return best.data;
-  }, [contexts]);
 
   const activeHostId = useMemo(() => {
     if (hosts.length === 0) return null;
@@ -103,8 +78,8 @@ export function GlobalAiProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<GlobalAiState>(() => ({
     open, setOpen, toggle, openWith, intent, consumeIntent,
-    activeContext, llmPref, setLlmPref, activeHostId, upsertContext, registerHost,
-  }), [open, toggle, openWith, intent, consumeIntent, activeContext, llmPref, setLlmPref, activeHostId, upsertContext, registerHost]);
+    contextRegistry, llmPref, setLlmPref, activeHostId, upsertContext, registerHost,
+  }), [open, toggle, openWith, intent, consumeIntent, contextRegistry, llmPref, setLlmPref, activeHostId, upsertContext, registerHost]);
 
   return (
     <GlobalAiContext.Provider value={value}>
