@@ -479,8 +479,8 @@ func (h *Handler) Submissions(w http.ResponseWriter, r *http.Request) {
 				EventID: row.EventID, CampaignID: row.CampaignID, CampaignName: row.CampaignName,
 				CampaignStatus: row.CampaignStatus, TargetID: row.TargetID, Email: row.Email,
 				PagePath: pagePath, PageTitle: row.PageTitle, SubmittedAt: response.CSVTime(row.CreatedAt),
-				IP: row.IP, Country: loc.Country, Province: loc.Province, City: loc.City,
-				District: loc.District, ISP: loc.ISP, Location: loc.Display, UserAgent: row.UserAgent, Fields: fields,
+				GeoFields: dto.GeoFields{IP: row.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display},
+				UserAgent: row.UserAgent, Fields: fields,
 			})
 		}
 		response.WriteJSON(w, http.StatusOK, dto.PersonFormSubmissionsResponse{Submissions: items, Total: total, Page: page, PageSize: pageSize})

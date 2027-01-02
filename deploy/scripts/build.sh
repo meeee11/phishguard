@@ -7,6 +7,7 @@ repo_root="$(cd "$script_dir/../.." && pwd)"
 output=""
 target_os="${GOOS:-}"
 target_arch="${GOARCH:-}"
+update_pubkey="${PHISHGUARD_UPDATE_PUBKEY:-}"
 skip_frontend=0
 skip_format=0
 
@@ -21,6 +22,7 @@ Options:
   -o, --output FILE       Output binary path (server binary).
       --goos OS           Target GOOS. Defaults to GOOS or current Go host OS.
       --goarch ARCH       Target GOARCH. Defaults to GOARCH or current Go host arch.
+      --update-pubkey VAL Base64 Ed25519 update public key or file path (or PHISHGUARD_UPDATE_PUBKEY).
       --skip-frontend     Do not rebuild the embedded frontend assets.
       --skip-format       Do not run gofmt before building.
   -h, --help              Show this help.
@@ -39,6 +41,10 @@ while (($#)); do
       ;;
     --goarch)
       target_arch="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --update-pubkey)
+      update_pubkey="${2:?missing value for $1}"
       shift 2
       ;;
     --skip-frontend)
@@ -126,6 +132,12 @@ fi
 if [[ -n "$git_dirty" ]]; then
   ldflags="$ldflags -X phishguard/internal/version.Dirty=$git_dirty"
 fi
+if [[ -n "$update_pubkey" ]]; then
+  if [[ -f "$update_pubkey" ]]; then
+    update_pubkey="$(tr -d ' \t\r\n' < "$update_pubkey")"
+  fi
+  ldflags="$ldflags -X phishguard/internal/updater.PublicKeyBase64=$update_pubkey"
+fi
 
 (
   cd "$repo_root/backend"
@@ -171,7 +183,10 @@ cp "$repo_root/README.md" "$dist_dir/README.md"
 cp "$repo_root/CHANGELOG.md" "$dist_dir/CHANGELOG.md"
 [ -f "$repo_root/LICENSE" ] && cp "$repo_root/LICENSE" "$dist_dir/LICENSE"
 [ -f "$repo_root/SECURITY.md" ] && cp "$repo_root/SECURITY.md" "$dist_dir/SECURITY.md"
-cp "$repo_root"/docs/*.md "$dist_dir/docs/"
+for doc_md in "$repo_root"/docs/*.md; do
+  [[ "$(basename "$doc_md")" == "architecture-v4-upgrade.md" ]] && continue
+  cp "$doc_md" "$dist_dir/docs/"
+done
 if compgen -G "$repo_root/docs/screenshots/*.png" > /dev/null; then
   cp "$repo_root"/docs/screenshots/*.png "$dist_dir/docs/screenshots/"
 fi

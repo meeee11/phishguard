@@ -124,41 +124,16 @@ func AddRCDATAResource(data []byte, name string, content []byte) ([]byte, error)
 // FindResourceData locates the raw file offset and size of a named RT_RCDATA
 // resource inside a PE image.
 func FindResourceData(data []byte, name string) (offset, size int, ok bool) {
-	if len(data) < 0x40 || string(data[:2]) != "MZ" {
+	hdr, err := parsePEHeaderLayout(data)
+	if err != nil {
 		return 0, 0, false
 	}
-	peOff := int(binary.LittleEndian.Uint32(data[0x3C:0x40]))
-	if peOff <= 0 || peOff+24 > len(data) || string(data[peOff:peOff+4]) != "PE\x00\x00" {
-		return 0, 0, false
-	}
-	coff := peOff + 4
-	numSections := int(binary.LittleEndian.Uint16(data[coff+2 : coff+4]))
-	optSize := int(binary.LittleEndian.Uint16(data[coff+16 : coff+18]))
-	opt := coff + 20
-	if opt+2 > len(data) || optSize < 2 || opt+optSize > len(data) {
-		return 0, 0, false
-	}
-	var dirBase int
-	switch magic := binary.LittleEndian.Uint16(data[opt : opt+2]); magic {
-	case 0x10B:
-		dirBase = opt + 96
-	case 0x20B:
-		dirBase = opt + 112
-	default:
-		return 0, 0, false
-	}
-	if dirBase+24 > len(data) {
-		return 0, 0, false
-	}
-	resRVA := binary.LittleEndian.Uint32(data[dirBase+16 : dirBase+20])
-	resSize := binary.LittleEndian.Uint32(data[dirBase+20 : dirBase+24])
+	resRVA := binary.LittleEndian.Uint32(data[hdr.dirBase+16 : hdr.dirBase+20])
+	resSize := binary.LittleEndian.Uint32(data[hdr.dirBase+20 : hdr.dirBase+24])
 	if resRVA == 0 || resSize == 0 {
 		return 0, 0, false
 	}
-	sectOff := opt + optSize
-	if sectOff < 0 || sectOff+numSections*40 > len(data) {
-		return 0, 0, false
-	}
+	sectOff, numSections := hdr.sectOff, hdr.numSections
 	type section struct {
 		va, vsize, rawSize, rawPtr int
 	}

@@ -479,9 +479,9 @@ func (c *poolBatchCoord) putBackCancelled(p *acctPipeline, qt queuedTarget) {
 		c.inProgress--
 	}
 	if qt.isRouted {
-		p.routed = append([]queuedTarget{qt}, p.routed...)
+		p.routed = slices.Insert(p.routed, 0, qt)
 	} else {
-		p.assigned = append([]queuedTarget{qt}, p.assigned...)
+		p.assigned = slices.Insert(p.assigned, 0, qt)
 	}
 	c.broadcastLocked()
 	c.mu.Unlock()
@@ -881,41 +881,8 @@ func (s *Service) runAccountPipeline(
 			}
 
 			stillAvailable, _ := sp.health.Available(member, util.Now())
-			if qt.isRouted {
-				// Strict org-unit routing: NEVER hand off a routed target to another account.
-				if !stillAvailable {
-					releaseClaim()
-					dropped := coord.retireWorker(pipe, &qt)
-					logutil.Warnf("sender_pool: routed smtp account %q (%s) tripped/capped after pre-DATA error (%v); held back %d org-routed target(s) without cross-account fallback (campaign=%s)",
-						accountLabel, accountID, err, dropped, campaign.ID)
-					retired = true
-					break
-				}
-				if attempt > 0 {
-					break
-				}
-				if serr := sleepCtx(batchCtx, preDataRetryBackoff); serr != nil {
-					releaseClaim()
-					coord.putBackCancelled(pipe, qt)
-					if batchCtx.Err() == nil || sendCtx.Err() != nil {
-						coord.recordFatal(serr, cancelBatch)
-					}
-					return
-				}
-				if terr := touchClaim(); terr != nil {
-					releaseClaim()
-					coord.finishTarget()
-					handedOff = true
-					break
-				}
-				prev := sendResult
-				reuse = &prev
-				attempt++
-				continue
-			}
-
 			// Unrouted pool target: fail over to another alive peer on attempt 0 if available.
-			if attempt == 0 {
+			if !qt.isRouted && attempt == 0 {
 				coord.mu.Lock()
 				hasOther := coord.otherAliveCountLocked(accountID) > 0
 				coord.mu.Unlock()
@@ -947,7 +914,10 @@ func (s *Service) runAccountPipeline(
 			if !stillAvailable {
 				releaseClaim()
 				dropped := coord.retireWorker(pipe, &qt)
-				if dropped > 0 {
+				if qt.isRouted {
+					logutil.Warnf("sender_pool: routed smtp account %q (%s) tripped/capped after pre-DATA error (%v); held back %d org-routed target(s) without cross-account fallback (campaign=%s)",
+						accountLabel, accountID, err, dropped, campaign.ID)
+				} else if dropped > 0 {
 					logutil.Warnf("sender_pool: smtp account %q (%s) tripped with no peers; held back %d org-routed target(s) (campaign=%s)",
 						accountLabel, accountID, dropped, campaign.ID)
 				}

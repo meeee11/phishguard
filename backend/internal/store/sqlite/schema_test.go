@@ -64,12 +64,23 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 		"idx_perf_ct_campaign_active_created", "idx_rosters_updated_at",
 		"idx_perf_campaigns_live", "idx_perf_site_services_status_updated",
 		"idx_perf_csj_failed_finished", "idx_perf_scenarios_entry_page",
-		"idx_perf_smtp_pool_members_account", "idx_perf_smtp_pool_routes_account", "idx_perf_smtp_pool_routes_org",
+		"idx_perf_smtp_pool_members_account", "idx_campaigns_build_recipe_id",
 	} {
 		var n int
 		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&n))
 		if n != 1 {
 			t.Fatalf("missing index %s", idx)
+		}
+	}
+	// Verify v8 migration dropped legacy smtp_pool_routes table and redundant indexes.
+	for _, name := range []string{
+		"smtp_pool_routes", "idx_perf_smtp_pool_routes_account",
+		"idx_perf_smtp_pool_routes_org", "idx_resource_revisions_resource",
+	} {
+		var n int
+		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name=?`, name).Scan(&n))
+		if n != 0 {
+			t.Fatalf("legacy object %s should have been dropped by v8 migration", name)
 		}
 	}
 	mustOK(t, db.Close())

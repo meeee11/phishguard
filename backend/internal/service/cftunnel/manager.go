@@ -27,6 +27,7 @@ import (
 	domainsite "phishguard/internal/domain/site"
 	"phishguard/internal/logutil"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 	"phishguard/pkg/safeweb"
 )
 
@@ -238,13 +239,6 @@ func (m *Manager) RuntimeSnapshots() map[string]RuntimeSnapshot {
 	return out
 }
 
-func pickStr(cond bool, a, b string) string {
-	if cond {
-		return a
-	}
-	return b
-}
-
 func downloadURLForPlatform() (string, bool) {
 	if name, ok := platformDownloads[runtime.GOOS+"/"+runtime.GOARCH]; ok {
 		return "https://github.com/cloudflare/cloudflared/releases/latest/download/" + name, true
@@ -276,7 +270,7 @@ func (m *Manager) resolveBinary() (string, string) {
 
 	var binPath, binSrc string
 	if toolsDir != "" {
-		candidate := filepath.Join(toolsDir, pickStr(runtime.GOOS == "windows", "cloudflared.exe", "cloudflared"))
+		candidate := filepath.Join(toolsDir, util.Pick(runtime.GOOS == "windows", "cloudflared.exe", "cloudflared"))
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Size() > 0 {
 			binPath, binSrc = candidate, "managed"
 		}
@@ -487,7 +481,7 @@ func (m *Manager) runBinaryDownload(toolsDir, fallbackURL string) error {
 			return err
 		}
 	}
-	destPath := filepath.Join(toolsDir, pickStr(runtime.GOOS == "windows", "cloudflared.exe", "cloudflared"))
+	destPath := filepath.Join(toolsDir, util.Pick(runtime.GOOS == "windows", "cloudflared.exe", "cloudflared"))
 	_ = os.Remove(destPath)
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return fmt.Errorf("install cloudflared: %w", err)
@@ -499,7 +493,7 @@ func (m *Manager) runBinaryDownload(toolsDir, fallbackURL string) error {
 
 func buildLocalTargetWithPorts(ss store.SiteService, httpPort, tlsPort int) (string, string, bool, error) {
 	insecure := strings.EqualFold(strings.TrimSpace(ss.Scheme), "https")
-	scheme := pickStr(insecure, "https", "http")
+	scheme := util.Pick(insecure, "https", "http")
 	if ss.ServingMode == string(domainsite.ServingModeDomain) {
 		if len(ss.Hostnames) == 0 || strings.TrimSpace(ss.Hostnames[0]) == "" {
 			return "", "", false, errors.New("domain-mode site has no configured hostname")
@@ -580,7 +574,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 	if err != nil && !isNamed {
 		return m.Status(ss.ID), err
 	}
-	protocol := pickStr(strings.EqualFold(strings.TrimSpace(opts.Protocol), "quic"), "quic", "http2")
+	protocol := util.Pick(strings.EqualFold(strings.TrimSpace(opts.Protocol), "quic"), "quic", "http2")
 
 	m.mu.Lock()
 	if m.closed {
@@ -593,7 +587,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 	}
 	tunnelCtx, tunnelCancel := context.WithCancel(m.closeCtx)
 	entry := &activeTunnel{
-		SiteTunnelStatus: SiteTunnelStatus{SiteID: ss.ID, State: StateStarting, Mode: pickStr(isNamed, ModeNamed, ModeQuick), TargetURL: targetURL, Protocol: protocol},
+		SiteTunnelStatus: SiteTunnelStatus{SiteID: ss.ID, State: StateStarting, Mode: util.Pick(isNamed, ModeNamed, ModeQuick), TargetURL: targetURL, Protocol: protocol},
 		cancel:           tunnelCancel, done: make(chan struct{}),
 	}
 	m.tunnels[ss.ID] = entry
@@ -615,8 +609,7 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 		}
 	}
 
-	pr, pw, err := os.Pipe()
-	if err != nil {
+	abortStart := func(cleanErr string) {
 		m.wg.Done()
 		wasCanceled := tunnelCtx.Err() != nil
 		entry.cancel()
@@ -630,10 +623,15 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 			m.mu.Unlock()
 		} else {
 			m.updateEntry(ss.ID, entry, func(c *activeTunnel) bool {
-				c.State, c.Error = StateError, sanitizeSecret(err.Error(), tok)
+				c.State, c.Error = StateError, cleanErr
 				return true
 			})
 		}
+	}
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		abortStart(sanitizeSecret(err.Error(), tok))
 		return m.Status(ss.ID), err
 	}
 	cmd := exec.CommandContext(tunnelCtx, binPath, args...)
@@ -650,22 +648,9 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 	}
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {
-		m.wg.Done()
 		_, _ = pw.Close(), pr.Close()
 		cleanErr := sanitizeSecret(err.Error(), tok)
-		wasCanceled := tunnelCtx.Err() != nil
-		entry.cancel()
-		close(entry.done)
-		if wasCanceled {
-			m.mu.Lock()
-			if m.tunnels[ss.ID] == entry {
-				delete(m.tunnels, ss.ID)
-				m.publishActiveLocked()
-			}
-			m.mu.Unlock()
-		} else {
-			m.updateEntry(ss.ID, entry, func(c *activeTunnel) bool { c.State, c.Error = StateError, cleanErr; return true })
-		}
+		abortStart(cleanErr)
 		return m.Status(ss.ID), fmt.Errorf("start cloudflared: %s", cleanErr)
 	}
 	attachParentDeath(cmd)
@@ -764,12 +749,12 @@ func (m *Manager) Start(ctx context.Context, ss store.SiteService, opts StartOpt
 	case <-entry.done:
 		diag := sanitizeSecret(lastErrLine, tok)
 		if diag == "" {
-			diag = pickStr(isNamed, "cloudflared exited before registering tunnel connection", "cloudflared exited before returning a trycloudflare.com URL")
+			diag = util.Pick(isNamed, "cloudflared exited before registering tunnel connection", "cloudflared exited before returning a trycloudflare.com URL")
 		}
 		return m.Status(ss.ID), errors.New(diag)
 	case <-timer.C:
 		m.stopEntry(ss.ID, entry)
-		return m.Status(ss.ID), fmt.Errorf("timed out after %s waiting for Cloudflare %s", defaultStartTimeout, pickStr(isNamed, "Named Tunnel connection", "Quick Tunnel URL"))
+		return m.Status(ss.ID), fmt.Errorf("timed out after %s waiting for Cloudflare %s", defaultStartTimeout, util.Pick(isNamed, "Named Tunnel connection", "Quick Tunnel URL"))
 	case <-ctx.Done():
 		m.stopEntry(ss.ID, entry)
 		return m.Status(ss.ID), ctx.Err()
@@ -805,21 +790,11 @@ func (m *Manager) Stop(siteID string) SiteTunnelStatus {
 	if m == nil || siteID == "" {
 		return SiteTunnelStatus{SiteID: siteID, State: StateStopped}
 	}
-	m.mu.Lock()
-	entry, ok := m.tunnels[siteID]
-	if ok && entry.State == StateError {
-		delete(m.tunnels, siteID)
-		ok = false
-	}
-	m.mu.Unlock()
-	if ok {
-		entry.cancel()
-		timer := time.NewTimer(5 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-entry.done:
-		case <-timer.C:
-		}
+	m.mu.RLock()
+	entry := m.tunnels[siteID]
+	m.mu.RUnlock()
+	if entry != nil {
+		m.stopEntry(siteID, entry)
 	}
 	return m.Status(siteID)
 }

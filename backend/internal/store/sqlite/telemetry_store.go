@@ -576,15 +576,8 @@ func (s *Store) InsertEvidenceBlobAndLink(ctx context.Context, blob model.Eviden
 		}
 		return execOp(txCtx, exec, "insert evidence link",
 			`INSERT INTO evidence_links (id, payload_id, run_id, host_id, campaign_id, category, name, blob_sha256, pinned, received_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			link.ID, link.PayloadID, link.RunID, link.HostID, link.CampaignID, link.Category, link.Name, link.BlobSHA256, boolInt(link.Pinned), link.ReceivedAt, link.CreatedAt)
+			link.ID, link.PayloadID, link.RunID, link.HostID, link.CampaignID, link.Category, link.Name, link.BlobSHA256, boolToInt(link.Pinned), link.ReceivedAt, link.CreatedAt)
 	})
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func (s *Store) GetEvidence(ctx context.Context, id string) (model.Evidence, bool, error) {
@@ -665,7 +658,7 @@ func (s *Store) SetEvidencePinned(ctx context.Context, id string, pinned bool) e
 				}
 			}
 		}
-		return execMustAffect(txCtx, exec, `UPDATE evidence_links SET pinned=? WHERE id=?`, boolInt(pinned), id)
+		return execMustAffect(txCtx, exec, `UPDATE evidence_links SET pinned=? WHERE id=?`, boolToInt(pinned), id)
 	})
 }
 

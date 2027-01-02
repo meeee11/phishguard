@@ -18,7 +18,7 @@ import (
 // used anywhere in the module. Go's compiler only reports unused *local*
 // variables, so a leftover handler, helper or method survives forever and gets
 // re-read as if it were live: this is the guard for that (the frontend has the
-// same check in src/exports.test.ts).
+// same check in scripts/check-unused-exports.mjs).
 //
 // A symbol only tests touch is reported separately: that is a deliberate shape
 // for test hooks, and an accident for everything else.
@@ -84,7 +84,7 @@ func TestNoUnreachableExports(t *testing.T) {
 			offender[d.label] = true
 		}
 		if usages[d.name] == 0 {
-			if _, known := pendingRemoval[d.label]; !known {
+			if _, known := interfaceHooks[d.label]; !known {
 				dead = append(dead, d.label)
 			}
 			continue
@@ -106,7 +106,7 @@ func TestNoUnreachableExports(t *testing.T) {
 	}
 
 	var stale []string
-	for label := range pendingRemoval {
+	for label := range interfaceHooks {
 		if !offender[label] {
 			stale = append(stale, label)
 		}
@@ -120,19 +120,14 @@ func TestNoUnreachableExports(t *testing.T) {
 	if len(stale) > 0 {
 		t.Errorf("listed as dead but no longer is — remove from the list:\n  %s", strings.Join(stale, "\n  "))
 	}
-	t.Logf("dead-export baseline: %d to delete, %d kept with a reason", len(pendingRemoval), len(keep))
+	t.Logf("dead-export baseline: %d interface hooks, %d kept with a reason", len(interfaceHooks), len(keep))
 }
 
-// The sweep starts from a baseline: these symbols are dead, they are known, and
-// they are listed to be deleted next. Anything NOT listed fails the test, so new
-// unreachable code cannot land, and a listed symbol that stops offending must be
-// removed from the list (the test says so) so the baseline cannot rot into an
-// excuse that never expires.
 var (
-	// Symbols with NO usage anywhere — not even a test. Normally "delete it",
-	// so an entry here needs a reason that outweighs that, and the list cannot
-	// rot: a listed symbol that stops being unreachable fails the test below.
-	pendingRemoval = map[string]string{
+	// Interface hooks reached only via stdlib reflection (encoding/json, etc.)
+	// with zero direct call sites anywhere in the module. Every entry must carry
+	// a justification, and stale entries fail the test automatically.
+	interfaceHooks = map[string]string{
 		"doctime.MarshalJSON (internal/doctime/instant.go)": "encoding/json hook: Marshal calls it through the json.Marshaler interface, so no line in the tree names it. It is the type's WIRE FORMAT (Unix milliseconds, or null when unset) and deleting it would silently downgrade Instant to a struct dump.",
 		"store.MarshalJSON (internal/store/archive.go)":     "encoding/json hook on ArchiveCell: json.Marshal calls it by interface; it defines the manifest's typed-cell wire format.",
 	}

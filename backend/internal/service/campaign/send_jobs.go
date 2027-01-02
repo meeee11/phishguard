@@ -266,37 +266,40 @@ func (s *Service) replaceCampaignSendJobsSkipping(ctx context.Context, c store.C
 	if err := s.store.CancelPendingCampaignSendJobs(ctx, c.ID); err != nil {
 		return err
 	}
-	return s.ensureCampaignSendJobsWithSkip(ctx, c, true, false, skipBatchNos)
+	return s.ensureCampaignSendJobsWithOpts(ctx, c, true, false, false, skipBatchNos)
 }
 
 func (s *Service) ensureCampaignSendJobs(ctx context.Context, c store.Campaign, replace bool) error {
-	return s.ensureCampaignSendJobsWithSkip(ctx, c, replace, false, nil)
+	return s.ensureCampaignSendJobsWithOpts(ctx, c, replace, false, false, nil)
 }
 
 func (s *Service) ensureCampaignSendJobsMode(ctx context.Context, c store.Campaign, replace, resume bool) error {
-	return s.ensureCampaignSendJobsWithSkip(ctx, c, replace, resume, nil)
+	return s.ensureCampaignSendJobsWithOpts(ctx, c, replace, resume, false, nil)
 }
 
-func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Campaign, replace, resume bool, skipBatchNos map[int]bool) error {
-	switch c.Status {
-	case string(store.StatusDraft):
-		if replace {
+func (s *Service) ensureCampaignSendJobsWithOpts(ctx context.Context, c store.Campaign, replace, resume, futureOnly bool, skipBatchNos map[int]bool) error {
+	if !futureOnly {
+		switch c.Status {
+		case string(store.StatusDraft):
+			if replace {
+				return s.store.CancelPendingCampaignSendJobs(ctx, c.ID)
+			}
+			return nil
+		case string(store.StatusPaused), string(store.StatusCompleted), string(store.StatusCancelled):
 			return s.store.CancelPendingCampaignSendJobs(ctx, c.ID)
 		}
-		return nil
-	case string(store.StatusPaused), string(store.StatusCompleted), string(store.StatusCancelled):
-		return s.store.CancelPendingCampaignSendJobs(ctx, c.ID)
-	}
-	if !replace {
-		if count, err := s.store.CountCampaignSendJobs(ctx, c.ID); err != nil || count > 0 {
-			return err
-		}
-		if c.BatchSchedule != "" || c.ScheduledAt.Valid() {
-			if allCount, err := s.store.CountAllCampaignSendJobs(ctx, c.ID); err != nil || allCount > 0 {
+		if !replace {
+			if count, err := s.store.CountCampaignSendJobs(ctx, c.ID); err != nil || count > 0 {
 				return err
+			}
+			if c.BatchSchedule != "" || c.ScheduledAt.Valid() {
+				if allCount, err := s.store.CountAllCampaignSendJobs(ctx, c.ID); err != nil || allCount > 0 {
+					return err
+				}
 			}
 		}
 	}
+	now := util.Now()
 	if c.BatchSchedule != "" {
 		batches, err := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
 		if err != nil {
@@ -308,7 +311,7 @@ func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Ca
 				succeeded[n] = true
 			}
 		}
-		if resume {
+		if resume || futureOnly {
 			nums, err := s.store.ListSucceededBatchNumbers(ctx, c.ID, c.ScheduleVersion)
 			if err != nil {
 				return err
@@ -317,14 +320,17 @@ func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Ca
 				succeeded[n] = true
 			}
 		}
-		now := util.Now()
 		for i, b := range batches {
 			batchNo := i + 1
 			if succeeded[batchNo] {
 				continue
 			}
+			scheduled, perr := time.Parse(time.RFC3339, b.ScheduledAt)
+			if futureOnly && (perr != nil || !scheduled.After(now)) {
+				continue
+			}
 			var runAt doctime.Instant
-			if scheduled, perr := time.Parse(time.RFC3339, b.ScheduledAt); perr == nil {
+			if perr == nil {
 				runAt = doctime.New(scheduled)
 			}
 			if resume && runAt.Valid() && runAt.Time.Before(now) {
@@ -344,13 +350,16 @@ func (s *Service) ensureCampaignSendJobsWithSkip(ctx context.Context, c store.Ca
 		return nil
 	}
 	if c.ScheduledAt.Valid() {
+		if futureOnly && !c.ScheduledAt.Time.After(now) {
+			return nil
+		}
 		_, err := s.store.CreateCampaignSendJob(ctx, store.CampaignSendJob{
 			CampaignID: c.ID, Kind: string(store.JobScheduled),
 			BatchSize: BatchSizeForCampaign(c), RunAt: c.ScheduledAt, ScheduleVersion: c.ScheduleVersion,
 		})
 		return err
 	}
-	if c.Status == string(store.StatusRunning) {
+	if !futureOnly && c.Status == string(store.StatusRunning) {
 		_, err := s.createImmediateJob(ctx, c)
 		return err
 	}
@@ -455,50 +464,7 @@ func (s *Service) enqueueSend(ctx context.Context, campaignID string, resetFaile
 // (without blasting past-due waves) when a paused scheduled campaign transitions to
 // running to retry failed targets.
 func (s *Service) armRemainingFutureScheduleJobs(ctx context.Context, c store.Campaign) error {
-	now := util.Now()
-	if c.BatchSchedule != "" {
-		batches, err := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
-		if err != nil {
-			return err
-		}
-		succeeded := map[int]bool{}
-		nums, err := s.store.ListSucceededBatchNumbers(ctx, c.ID, c.ScheduleVersion)
-		if err != nil {
-			return err
-		}
-		for _, n := range nums {
-			succeeded[n] = true
-		}
-		for i, b := range batches {
-			batchNo := i + 1
-			if succeeded[batchNo] {
-				continue
-			}
-			scheduled, perr := time.Parse(time.RFC3339, b.ScheduledAt)
-			if perr != nil || !scheduled.After(now) {
-				continue
-			}
-			batchSize := b.BatchSize
-			if len(b.TargetIDs) > 0 {
-				batchSize = len(b.TargetIDs)
-			}
-			if _, err := s.store.CreateCampaignSendJob(ctx, store.CampaignSendJob{
-				CampaignID: c.ID, Kind: string(store.JobBatchSchedule), BatchNo: batchNo,
-				BatchSize: batchSize, RunAt: doctime.New(scheduled), ScheduleVersion: c.ScheduleVersion,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if c.ScheduledAt.Valid() && c.ScheduledAt.Time.After(now) {
-		_, err := s.store.CreateCampaignSendJob(ctx, store.CampaignSendJob{
-			CampaignID: c.ID, Kind: string(store.JobScheduled),
-			BatchSize: BatchSizeForCampaign(c), RunAt: c.ScheduledAt, ScheduleVersion: c.ScheduleVersion,
-		})
-		return err
-	}
-	return nil
+	return s.ensureCampaignSendJobsWithOpts(ctx, c, true, false, true, nil)
 }
 
 func (s *Service) EnqueueImmediateSend(ctx context.Context, campaignID string) (store.CampaignSendJob, error) {

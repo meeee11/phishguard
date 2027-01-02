@@ -16,6 +16,7 @@ import (
 	domaintemplate "phishguard/internal/domain/template"
 	flowservice "phishguard/internal/service/flow"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 	"phishguard/pkg/apperr"
 	"phishguard/pkg/msg"
 )
@@ -27,17 +28,8 @@ type Handler struct {
 
 func New(st store.Store, audit shared.AuditFn) *Handler { return &Handler{store: st, audit: audit} }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func requestLocale(r *http.Request, explicit string) string {
-	return firstNonEmpty(explicit, r.URL.Query().Get("locale"), r.Header.Get("Accept-Language"))
+	return util.FirstNonEmpty(explicit, r.URL.Query().Get("locale"), r.Header.Get("Accept-Language"))
 }
 
 func matchFilter(k domainkit.DrillKit, f domainkit.Filter, hasEmailOnly, hasScenarioOnly bool) bool {
@@ -112,7 +104,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		if cid := strings.TrimSpace(req.FromCampaignID); cid != "" {
 			camp, err := h.store.GetCampaign(r.Context(), cid)
 			camp = crud.Lookup("campaign.not_found", "campaign.query_failed", camp, err)
-			defaultName = firstNonEmpty(defaultName, camp.Name)
+			defaultName = util.FirstNonEmpty(defaultName, camp.Name)
 			if emailSnap == nil && req.FromEmailTemplateID == "" && camp.EmailTemplateID != "" {
 				req.FromEmailTemplateID = camp.EmailTemplateID
 			}
@@ -134,12 +126,12 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		if tid := strings.TrimSpace(req.FromEmailTemplateID); tid != "" && emailSnap == nil {
 			snap, tplName, err := h.captureEmailTemplate(r.Context(), tid)
 			crud.MustLookupErr(err, "template.not_found", "kit.query_failed")
-			emailSnap, defaultName = snap, firstNonEmpty(defaultName, tplName)
+			emailSnap, defaultName = snap, util.FirstNonEmpty(defaultName, tplName)
 		}
 		if sid := strings.TrimSpace(req.FromScenarioID); sid != "" && scenarioSnap == nil {
 			snap, scName, err := h.captureScenario(r.Context(), sid)
 			crud.MustLookupErr(err, "scenario.not_found", "scenario.query_failed")
-			scenarioSnap, defaultName = snap, firstNonEmpty(defaultName, scName)
+			scenarioSnap, defaultName = snap, util.FirstNonEmpty(defaultName, scName)
 		}
 		h.mustSaveNewKit(w, r, domainkit.DrillKit{
 			Source: domainkit.SourceCustom, Name: defaultName, Description: strings.TrimSpace(req.Description),
@@ -230,7 +222,7 @@ func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 		id, req := r.PathValue("id"), mustDecodeOptional[dto.CloneDrillKitRequest](r)
 		src, err := h.loadKit(r.Context(), id, requestLocale(r, req.Locale))
 		src = crud.Lookup("kit.not_found", "kit.query_failed", src, err)
-		src.ID, src.Source, src.CreatedBy, src.Name = "", domainkit.SourceCustom, actorName(r), firstNonEmpty(req.Name, src.Name+" (Copy)")
+		src.ID, src.Source, src.CreatedBy, src.Name = "", domainkit.SourceCustom, actorName(r), util.FirstNonEmpty(req.Name, src.Name+" (Copy)")
 		created, err := h.store.CreateDrillKit(r.Context(), src)
 		crud.CheckInt(err, "clone drill kit failed")
 		h.writeAudit(r, "drill_kit_cloned", created.ID, map[string]any{"name": created.Name, "source_id": id})
@@ -257,13 +249,13 @@ func (h *Handler) Instantiate(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(req.AccentColor) != "" {
 			accent = domainkit.SanitizeAccentColor(req.AccentColor)
 		}
-		emailName, scenarioName := firstNonEmpty(req.EmailName, req.NamePrefix, k.Name), firstNonEmpty(req.ScenarioName, req.NamePrefix, k.Name)
+		emailName, scenarioName := util.FirstNonEmpty(req.EmailName, req.NamePrefix, k.Name), util.FirstNonEmpty(req.ScenarioName, req.NamePrefix, k.Name)
 		var out dto.InstantiateDrillKitResponse
 		crud.CheckInt(h.store.RunInTx(r.Context(), func(txCtx context.Context) error {
 			if wantEmail && k.Email != nil {
 				em := *k.Email
 				createdTpl, err := h.store.CreateEmailTemplate(txCtx, store.EmailTemplate{
-					Name: emailName, Type: firstNonEmpty(em.Type, k.Category, "general"), Subject: em.Subject,
+					Name: emailName, Type: util.FirstNonEmpty(em.Type, k.Category, "general"), Subject: em.Subject,
 					HTMLBody: domainkit.ApplyAccent(em.HTMLBody, accent), TextBody: em.TextBody, Notes: em.Notes, Status: "active", LinkLabels: em.LinkLabels,
 				})
 				if err != nil {

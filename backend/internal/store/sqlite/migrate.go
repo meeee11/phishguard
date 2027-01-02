@@ -29,12 +29,10 @@ const (
 )
 
 type schemaMigration struct {
-	Version          int
-	Name             string
-	SQL              string
-	NonTransactional bool
-	ApplyDB          func(ctx context.Context, db *sql.DB) error
-	ApplyTx          func(ctx context.Context, tx *sql.Tx) error
+	Version int
+	Name    string
+	SQL     string
+	ApplyTx func(ctx context.Context, tx *sql.Tx) error
 }
 
 // incrementalMigrations holds append-only schema upgrades starting at version 2.
@@ -88,6 +86,15 @@ CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_rou
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );`,
+	},
+	{
+		Version: 8,
+		Name:    "cleanup_legacy_routes_and_indexes",
+		SQL: `DROP INDEX IF EXISTS idx_perf_smtp_pool_routes_account;
+DROP INDEX IF EXISTS idx_perf_smtp_pool_routes_org;
+DROP TABLE IF EXISTS smtp_pool_routes;
+DROP INDEX IF EXISTS idx_resource_revisions_resource;
+CREATE INDEX IF NOT EXISTS idx_campaigns_build_recipe_id ON campaigns(build_recipe_id) WHERE build_recipe_id != '';`,
 	},
 }
 
@@ -497,18 +504,6 @@ func execSQLStatements(ctx context.Context, exec sqlExecutor, sqlText string) er
 
 func applyOneMigration(ctx context.Context, db *sql.DB, m schemaMigration) error {
 	checksum := schemaChecksum(m.SQL)
-	if m.NonTransactional {
-		if m.ApplyDB != nil {
-			if err := m.ApplyDB(ctx, db); err != nil {
-				return err
-			}
-		} else if err := execSQLStatements(ctx, db, m.SQL); err != nil {
-			return err
-		}
-		_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
-			m.Version, m.Name, checksum, doctime.Now())
-		return err
-	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)

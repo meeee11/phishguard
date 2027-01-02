@@ -12,7 +12,6 @@ import (
 
 	"phishguard/internal/doctime"
 	domaincampaign "phishguard/internal/domain/campaign"
-	domaintracking "phishguard/internal/domain/tracking"
 	"phishguard/internal/secret"
 	"phishguard/internal/service/events"
 	"phishguard/internal/service/mailer"
@@ -161,59 +160,9 @@ func (s *Service) mintCanaryToken(ctx context.Context, campaignID, canaryTargetI
 }
 
 func (s *Service) mintCanaryTokensForTemplate(ctx context.Context, campaignID, canaryTargetID string, ct *compiledEmailTemplate) (*tokenRaws, error) {
-	raws := &tokenRaws{labels: map[string]string{}, qrs: map[string]string{}}
-	var err error
-	err = s.runInTx(ctx, func(txCtx context.Context) error {
-		if raws.openID, raws.open, err = s.mintCanaryToken(txCtx, campaignID, canaryTargetID, string(domaintracking.TokenOpen), "", ""); err != nil {
-			return err
-		}
-		if raws.clickID, raws.click, err = s.mintCanaryToken(txCtx, campaignID, canaryTargetID, string(domaintracking.TokenClick), raws.openID, ""); err != nil {
-			return err
-		}
-		seenLabel := map[string]bool{}
-		mintLabel := func(label string) error {
-			if label == "" || seenLabel[label] {
-				return nil
-			}
-			seenLabel[label] = true
-			_, raw, merr := s.mintCanaryToken(txCtx, campaignID, canaryTargetID, string(domaintracking.TokenClick), raws.openID, label)
-			if merr != nil {
-				return merr
-			}
-			raws.labels[label] = raw
-			return nil
-		}
-		for _, spec := range ct.linkSpecs {
-			if err := mintLabel(spec.label); err != nil {
-				return err
-			}
-		}
-		seenQR := map[string]bool{}
-		mintQR := func(label, suffix string) error {
-			if seenQR[suffix] {
-				return nil
-			}
-			seenQR[suffix] = true
-			_, raw, merr := s.mintCanaryToken(txCtx, campaignID, canaryTargetID, string(domaintracking.TokenQR), raws.openID, label)
-			if merr != nil {
-				return merr
-			}
-			raws.qrs[suffix] = raw
-			return nil
-		}
-		if ct.hasAnyQR {
-			if ct.hasPlainQR {
-				if err := mintQR("", ""); err != nil {
-					return err
-				}
-			}
-			for _, spec := range ct.qrSpecs {
-				if err := mintQR(spec.label, spec.suffix); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+	raws := &tokenRaws{}
+	err := s.mintTemplateTokens(ctx, ct, raws, func(txCtx context.Context, tokenType, parentID, label string) (string, string, error) {
+		return s.mintCanaryToken(txCtx, campaignID, canaryTargetID, tokenType, parentID, label)
 	})
 	return raws, err
 }
@@ -355,6 +304,7 @@ func (s *Service) SendCanaryTest(ctx context.Context, campaignID string, rawReci
 	res.TrackingBaseURL = trackTarget.base
 
 	scope := emptySendScope()
+	scope.relayPool = s.relayPool
 	defer scope.close()
 
 	tmpl, ct, err := s.getTemplate(ctx, c.EmailTemplateID, scope, true)

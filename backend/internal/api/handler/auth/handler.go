@@ -255,29 +255,19 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		crud.ReqVal(req.NewPassword != req.CurrentPassword, "auth.password_same")
 		fresh, err := h.store.GetUserByID(r.Context(), user.ID)
 		crud.CheckInt(err, "load user failed")
-		ip, ipKey, uname := shared.ClientIP(r), shared.ClientIPKey(r), strings.ToLower(strings.TrimSpace(fresh.Username))
-		limIP := rateLimitRawIP(r, ip)
-		now := time.Now()
-		if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, uname, now); srcBlocked {
+		status, retryAfter := h.verifyStoredPassword(r, fresh, req.CurrentPassword)
+		switch status {
+		case verifyThrottledLocked, verifyThrottledRate:
 			writeLoginThrottled(w, r, retryAfter)
 			return
-		}
-		if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, uname, now); !ok {
-			writeLoginThrottled(w, r, retryAfter)
-			return
-		}
-		if !h.acquireVerifySlot(r.Context()) {
+		case verifySlotsBusy:
 			if r.Context().Err() == nil {
 				writeLoginThrottled(w, r, 5*time.Second)
 			}
 			return
-		}
-		defer func() { <-h.verifySlots }()
-		if !auth.VerifyPassword(req.CurrentPassword, fresh.PasswordHash) {
-			h.limiter.failure(limIP, ipKey, uname, now)
+		case verifyMismatch:
 			crud.Fail(apperr.NewValidationKey(msg.M("auth.current_password_wrong", nil)))
 		}
-		h.limiter.success(ipKey, uname)
 		newHash, err := auth.HashPassword(req.NewPassword)
 		crud.CheckInt(err, "hash password failed")
 		crud.CheckInt(h.store.UpdateUserPassword(r.Context(), fresh.ID, newHash), "update password failed")
@@ -368,6 +358,39 @@ func rateLimitRawIP(r *http.Request, ip string) string {
 	return ip
 }
 
+type passwordVerifyStatus int
+
+const (
+	verifyOK passwordVerifyStatus = iota
+	verifyThrottledLocked
+	verifyThrottledRate
+	verifySlotsBusy
+	verifyMismatch
+)
+
+func (h *Handler) verifyStoredPassword(r *http.Request, fresh store.User, password string) (passwordVerifyStatus, time.Duration) {
+	ip, ipKey, uname := shared.ClientIP(r), shared.ClientIPKey(r), strings.ToLower(strings.TrimSpace(fresh.Username))
+	limIP := rateLimitRawIP(r, ip)
+	now := time.Now()
+	if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, uname, now); srcBlocked {
+		return verifyThrottledLocked, retryAfter
+	}
+	if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, uname, now); !ok {
+		return verifyThrottledRate, retryAfter
+	}
+	if !h.acquireVerifySlot(r.Context()) {
+		return verifySlotsBusy, 5 * time.Second
+	}
+	verified := auth.VerifyPassword(password, fresh.PasswordHash)
+	<-h.verifySlots
+	if !verified {
+		h.limiter.failure(limIP, ipKey, uname, now)
+		return verifyMismatch, 0
+	}
+	h.limiter.success(ipKey, uname)
+	return verifyOK, 0
+}
+
 // VerifyCurrentUserPassword verifies the currently authenticated user's password
 // using the same rate limiter, PBKDF2 concurrency semaphore, and audit logging as Login.
 func (h *Handler) VerifyCurrentUserPassword(r *http.Request, password string) (string, error) {
@@ -382,28 +405,21 @@ func (h *Handler) VerifyCurrentUserPassword(r *http.Request, password string) (s
 	if err != nil {
 		return "", apperr.NewInternal("load user failed", err)
 	}
-	ip, ipKey, uname := shared.ClientIP(r), shared.ClientIPKey(r), strings.ToLower(strings.TrimSpace(fresh.Username))
-	limIP := rateLimitRawIP(r, ip)
-	now := time.Now()
-	if srcBlocked, _, retryAfter := h.limiter.throttledDims(limIP, ipKey, uname, now); srcBlocked {
+	ip := shared.ClientIP(r)
+	status, retryAfter := h.verifyStoredPassword(r, fresh, password)
+	switch status {
+	case verifyThrottledLocked:
 		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_locked", "user", fresh.ID, "{}", ip, r.UserAgent())
 		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": max(int(retryAfter.Seconds()), 1)}))
-	}
-	if ok, retryAfter := h.limiter.allowVerify(limIP, ipKey, uname, now); !ok {
+	case verifyThrottledRate:
 		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_rate", "user", fresh.ID, "{}", ip, r.UserAgent())
 		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": max(int(retryAfter.Seconds()), 1)}))
-	}
-	if !h.acquireVerifySlot(r.Context()) {
+	case verifySlotsBusy:
 		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": 5}))
-	}
-	verified := auth.VerifyPassword(password, fresh.PasswordHash)
-	<-h.verifySlots
-	if !verified {
-		h.limiter.failure(limIP, ipKey, uname, now)
+	case verifyMismatch:
 		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_failed", "user", fresh.ID, "{}", ip, r.UserAgent())
 		return "", apperr.NewForbiddenKey(msg.M("updater.wrong_password", nil))
 	}
-	h.limiter.success(ipKey, uname)
 	return fresh.Username, nil
 }
 

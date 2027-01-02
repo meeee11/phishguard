@@ -201,7 +201,7 @@ if (Test-Path (Join-Path $repoRoot "LICENSE")) {
 if (Test-Path (Join-Path $repoRoot "SECURITY.md")) {
     Copy-Item (Join-Path $repoRoot "SECURITY.md") (Join-Path $distDir "SECURITY.md") -Force
 }
-Get-ChildItem (Join-Path $repoRoot "docs") -Filter *.md | ForEach-Object {
+Get-ChildItem (Join-Path $repoRoot "docs") -Filter *.md | Where-Object { $_.Name -ne "architecture-v4-upgrade.md" } | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $docsDest $_.Name) -Force
 }
 Get-ChildItem (Join-Path $repoRoot "docs/screenshots") -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object {

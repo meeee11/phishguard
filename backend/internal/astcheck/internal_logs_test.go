@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -62,7 +63,7 @@ func TestNoRenderedTextInInternalLogs(t *testing.T) {
 				}
 				pos := fset.Position(call.Pos())
 				rel, _ := filepath.Rel(root, pos.Filename)
-				found = append(found, rel+":"+itoa(pos.Line))
+				found = append(found, rel+":"+strconv.Itoa(pos.Line))
 				return true
 			})
 			return nil
@@ -75,7 +76,7 @@ func TestNoRenderedTextInInternalLogs(t *testing.T) {
 	if len(found) > 0 {
 		t.Fatalf("apperr.NewInternal's log message is rendered text, so the server log follows\n"+
 			"the request language and cannot be grepped. Pass a stable English label instead\n"+
-			"(see logPhrase in internal/api/handler/crud):\n  %s",
+			"(see apperr.LogPhrase):\n  %s",
 			strings.Join(found, "\n  "))
 	}
 }
@@ -103,18 +104,4 @@ func rendersText(expr ast.Expr) bool {
 		return rendersText(e.X) || rendersText(e.Y)
 	}
 	return false
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
 }

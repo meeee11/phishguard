@@ -101,12 +101,7 @@ func clampStatus(code, lo, hi, def int) int {
 	return code
 }
 
-func pick[T any](cond bool, t, f T) T {
-	if cond {
-		return t
-	}
-	return f
-}
+func pick[T any](cond bool, t, f T) T { return util.Pick(cond, t, f) }
 
 func compileSiteConfig(cfg domainsite.Config) *compiledSiteConfig {
 	cp := cfg

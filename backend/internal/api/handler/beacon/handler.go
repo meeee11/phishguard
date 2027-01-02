@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"phishguard/internal/api/dto"
 	"phishguard/internal/api/response"
 	"phishguard/internal/api/shared"
 	"phishguard/internal/logutil"
@@ -20,6 +21,7 @@ import (
 	eventssvc "phishguard/internal/service/events"
 	"phishguard/internal/store"
 	"phishguard/internal/telemetry"
+	"phishguard/internal/util"
 )
 
 type ListenerService interface {
@@ -292,14 +294,8 @@ func (h *Handler) ListHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	search := q.Get("q")
-	if search == "" {
-		search = q.Get("search")
-	}
-	campaignID := q.Get("campaign_id")
-	if campaignID == "" {
-		campaignID = q.Get("campaign")
-	}
+	search := util.FirstNonEmpty(q.Get("q"), q.Get("search"))
+	campaignID := util.FirstNonEmpty(q.Get("campaign_id"), q.Get("campaign"))
 	items, total, err := h.svc.QueryHosts(r.Context(), telemetry.HostQuery{
 		Page: page, PageSize: pageSize, CampaignID: campaignID,
 		ListenerID: q.Get("listener_id"), Search: search, Activity: q.Get("activity"), Sort: q.Get("sort"),
@@ -317,8 +313,8 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	search := firstNonEmpty(q.Get("q"), q.Get("search"))
-	campaignID := firstNonEmpty(q.Get("campaign_id"), q.Get("campaign"))
+	search := util.FirstNonEmpty(q.Get("q"), q.Get("search"))
+	campaignID := util.FirstNonEmpty(q.Get("campaign_id"), q.Get("campaign"))
 	items, total, err := h.svc.QueryRuns(r.Context(), telemetry.RunQuery{
 		Page: page, PageSize: pageSize, CampaignID: campaignID,
 		ListenerID: q.Get("listener_id"), PayloadID: q.Get("payload_id"),
@@ -459,9 +455,9 @@ func (h *Handler) DeleteHost(w http.ResponseWriter, r *http.Request) {
 }
 
 type mergeHostRequest struct {
-	SourceHostID string `json:"source_host_id"`
-	OtherHostID  string `json:"other_host_id"`
-	HostID       string `json:"host_id"`
+	dto.BuilderMergeHostRequest
+	OtherHostID string `json:"other_host_id"`
+	HostID      string `json:"host_id"`
 }
 
 func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
@@ -474,7 +470,7 @@ func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
 		return
 	}
-	sourceID := firstNonEmpty(req.SourceHostID, req.OtherHostID, req.HostID)
+	sourceID := util.FirstNonEmpty(req.SourceHostID, req.OtherHostID, req.HostID)
 	if sourceID == "" {
 		writeErr(w, r, http.StatusUnprocessableEntity, "source_host_id is required")
 		return
@@ -496,15 +492,6 @@ func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 		h.audit(r, "merge", "beacon_host", targetID, fmt.Sprintf(`{"source_host_id":%q}`, sourceID))
 	}
 	response.WriteJSON(w, http.StatusOK, host)
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
 
 func (h *Handler) HostEvidence(w http.ResponseWriter, r *http.Request) {
@@ -586,16 +573,12 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, ev.Name, info.ModTime(), f)
 }
 
-type pinEvidenceRequest struct {
-	Pinned bool `json:"pinned"`
-}
-
 func (h *Handler) PinEvidence(w http.ResponseWriter, r *http.Request) {
 	if !h.requireSvc(w, r) {
 		return
 	}
 	id := r.PathValue("id")
-	var req pinEvidenceRequest
+	var req dto.BuilderPinEvidenceRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
 		return

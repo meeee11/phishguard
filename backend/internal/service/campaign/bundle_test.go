@@ -299,7 +299,7 @@ func TestCampaignBundleExportImportRoundTripAndSanitization(t *testing.T) {
 	writeAlias("manifest.json", mAlias)
 	payload := []byte("shared-payload")
 	writeAlias("attachments/shared.bin", payload)
-	idxAlias, _ := json.Marshal([]bundleAttachmentEntry{
+	idxAlias, _ := json.Marshal([]bundleFileEntry{
 		{Ref: "a1", Name: "f1.bin", FilePath: "attachments/shared.bin"},
 		{Ref: "a2", Name: "f2.bin", FilePath: "attachments/shared.bin"},
 	})

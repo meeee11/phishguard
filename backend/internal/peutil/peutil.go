@@ -131,26 +131,29 @@ func patchEXEReader(r io.ReadSeeker, fn func(*winres.ResourceSet)) ([]byte, erro
 	return res, nil
 }
 
-// FixResourceDataDir makes the PE resource data directory point at the .rsrc
-// section emitted by rsrc_stub (MinGW does not always write it for an empty
-// resource section).
-func FixResourceDataDir(data []byte) ([]byte, error) {
-	if len(data) < 0x40 {
-		return nil, errors.New("file too small for DOS header")
+type peHeaderLayout struct {
+	numSections int
+	dirBase     int
+	sectOff     int
+}
+
+func parsePEHeaderLayout(data []byte) (peHeaderLayout, error) {
+	if len(data) < 0x40 || data[0] != 'M' || data[1] != 'Z' {
+		return peHeaderLayout{}, errors.New("file too small or missing MZ header")
 	}
-	eLfanew := int(binary.LittleEndian.Uint32(data[0x3C:]))
+	eLfanew := int(binary.LittleEndian.Uint32(data[peSignatureOffset:]))
 	if eLfanew < 0x40 || eLfanew+24 > len(data) {
-		return nil, errors.New("PE header out of bounds")
+		return peHeaderLayout{}, errors.New("PE header out of bounds")
 	}
 	if string(data[eLfanew:eLfanew+4]) != "PE\x00\x00" {
-		return nil, errors.New("not a valid PE file")
+		return peHeaderLayout{}, errors.New("not a valid PE file")
 	}
 	coff := eLfanew + 4
 	numSections := int(binary.LittleEndian.Uint16(data[coff+2:]))
 	optSize := int(binary.LittleEndian.Uint16(data[coff+16:]))
-	opt := coff + 20
-	if opt+2 > len(data) {
-		return nil, errors.New("PE optional header out of bounds")
+	opt := coff + sizeOfCoffHeader
+	if opt+2 > len(data) || optSize < 2 || opt+optSize > len(data) {
+		return peHeaderLayout{}, errors.New("PE optional header out of bounds")
 	}
 	var dirBase int
 	switch magic := binary.LittleEndian.Uint16(data[opt:]); magic {
@@ -159,18 +162,29 @@ func FixResourceDataDir(data []byte) ([]byte, error) {
 	case 0x20B:
 		dirBase = opt + 112
 	default:
-		return nil, fmt.Errorf("unknown PE magic 0x%X", magic)
+		return peHeaderLayout{}, fmt.Errorf("unknown PE magic 0x%X", magic)
 	}
-	resDirOff := dirBase + 16
-	if resDirOff+8 > len(data) {
-		return nil, errors.New("PE resource data directory out of bounds")
+	if dirBase+24 > len(data) {
+		return peHeaderLayout{}, errors.New("PE resource data directory out of bounds")
 	}
 	sectOff := opt + optSize
 	if sectOff < opt || sectOff+numSections*40 > len(data) {
-		return nil, errors.New("PE section headers out of bounds")
+		return peHeaderLayout{}, errors.New("PE section headers out of bounds")
 	}
-	for i := 0; i < numSections; i++ {
-		off := sectOff + i*40
+	return peHeaderLayout{numSections: numSections, dirBase: dirBase, sectOff: sectOff}, nil
+}
+
+// FixResourceDataDir makes the PE resource data directory point at the .rsrc
+// section emitted by rsrc_stub (MinGW does not always write it for an empty
+// resource section).
+func FixResourceDataDir(data []byte) ([]byte, error) {
+	hdr, err := parsePEHeaderLayout(data)
+	if err != nil {
+		return nil, err
+	}
+	resDirOff := hdr.dirBase + 16
+	for i := 0; i < hdr.numSections; i++ {
+		off := hdr.sectOff + i*40
 		if bytes.Equal(data[off:off+6], []byte{'.', 'r', 's', 'r', 'c', 0}) {
 			rsrcVSize := binary.LittleEndian.Uint32(data[off+8:])
 			if raw := binary.LittleEndian.Uint32(data[off+16:]); raw > rsrcVSize {

@@ -160,6 +160,25 @@ func dialSMTPSession(ctx context.Context, s smtpSession, deadline time.Time) (*s
 	return client, conn, nil
 }
 
+func classifyMailFromErr(relayHints bool, err error) error {
+	if relayHints {
+		return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", err)}
+	}
+	return &PreDataError{fmt.Errorf("MAIL FROM失败: %w", err)}
+}
+
+func classifyRcptErr(rcpt string, err error) error {
+	var tpErr *textproto.Error
+	if errors.As(err, &tpErr) && tpErr.Code >= 500 && tpErr.Code < 600 {
+		return &RecipientError{
+			Code:      tpErr.Code,
+			ServerMsg: tpErr.Msg,
+			Err:       fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, err),
+		}
+	}
+	return &PreDataError{fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, err)}
+}
+
 func sendPreparedOnOpenClient(client *smtp.Client, s smtpSession, recipients []string, prepared *preparedMIME) error {
 	from := BareEmailAddress(s.from)
 	// Fast path: RFC 2920 SMTP PIPELINING collapses MAIL FROM + RCPT TO + DATA
@@ -171,23 +190,12 @@ func sendPreparedOnOpenClient(client *smtp.Client, s smtpSession, recipients []s
 		}
 	}
 	if err := client.Mail(from); err != nil {
-		if s.relayHints {
-			return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", err)}
-		}
-		return &PreDataError{fmt.Errorf("MAIL FROM失败: %w", err)}
+		return classifyMailFromErr(s.relayHints, err)
 	}
 	for _, recipient := range recipients {
 		rcpt := BareEmailAddress(recipient)
 		if err := client.Rcpt(rcpt); err != nil {
-			var tpErr *textproto.Error
-			if errors.As(err, &tpErr) && tpErr.Code >= 500 && tpErr.Code < 600 {
-				return &RecipientError{
-					Code:      tpErr.Code,
-					ServerMsg: tpErr.Msg,
-					Err:       fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, err),
-				}
-			}
-			return &PreDataError{fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, err)}
+			return classifyRcptErr(rcpt, err)
 		}
 	}
 	w, err := client.Data()
@@ -234,21 +242,10 @@ func sendPreparedPipelined(client *smtp.Client, s smtpSession, from, rcpt string
 		_ = client.Close()
 	}
 	if mailErr != nil {
-		if s.relayHints {
-			return &PreDataError{fmt.Errorf("MAIL FROM失败(请检查发件人地址是否与SMTP用户名一致): %w", mailErr)}
-		}
-		return &PreDataError{fmt.Errorf("MAIL FROM失败: %w", mailErr)}
+		return classifyMailFromErr(s.relayHints, mailErr)
 	}
 	if rcptErr != nil {
-		var tpErr *textproto.Error
-		if errors.As(rcptErr, &tpErr) && tpErr.Code >= 500 && tpErr.Code < 600 {
-			return &RecipientError{
-				Code:      tpErr.Code,
-				ServerMsg: tpErr.Msg,
-				Err:       fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, rcptErr),
-			}
-		}
-		return &PreDataError{fmt.Errorf("RCPT TO <%s>失败: %w", rcpt, rcptErr)}
+		return classifyRcptErr(rcpt, rcptErr)
 	}
 	if dataErr != nil {
 		return &PreDataError{fmt.Errorf("DATA命令失败: %w", dataErr)}
@@ -664,10 +661,15 @@ func getDirectMXSender(heloName, addr, serverName, fromAddress string) *RelaySen
 		return rs
 	}
 	if len(directMXPools) >= 64 {
-		evicted = make([]*RelaySender, 0, len(directMXPools))
+		// Evict half the table instead of flushing every active domain pool at once.
+		evictTarget := len(directMXPools) / 2
+		evicted = make([]*RelaySender, 0, evictTarget)
 		for k, old := range directMXPools {
 			evicted = append(evicted, old)
 			delete(directMXPools, k)
+			if len(evicted) >= evictTarget {
+				break
+			}
 		}
 	}
 	cfg := mxSession(heloName, addr, serverName, fromAddress, "")

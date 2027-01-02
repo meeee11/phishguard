@@ -72,20 +72,23 @@ type (
 		ImportPeopleResponse
 		Skipped []ImportSkippedRow `json:"skipped"`
 	}
+	GeoFields struct {
+		IP       string `json:"ip,omitempty"`
+		Country  string `json:"country,omitempty"`
+		Province string `json:"province,omitempty"`
+		City     string `json:"city,omitempty"`
+		District string `json:"district,omitempty"`
+		ISP      string `json:"isp,omitempty"`
+		Location string `json:"location,omitempty"`
+	}
 	FormSubmissionStep struct {
-		EventID     string            `json:"event_id"`
-		PagePath    string            `json:"page_path,omitempty"`
-		PageTitle   string            `json:"page_title,omitempty"`
-		SubmittedAt string            `json:"submitted_at"`
-		IP          string            `json:"ip,omitempty"`
-		Country     string            `json:"country,omitempty"`
-		Province    string            `json:"province,omitempty"`
-		City        string            `json:"city,omitempty"`
-		District    string            `json:"district,omitempty"`
-		ISP         string            `json:"isp,omitempty"`
-		Location    string            `json:"location,omitempty"`
-		UserAgent   string            `json:"user_agent,omitempty"`
-		Fields      map[string]string `json:"fields"`
+		EventID     string `json:"event_id"`
+		PagePath    string `json:"page_path,omitempty"`
+		PageTitle   string `json:"page_title,omitempty"`
+		SubmittedAt string `json:"submitted_at"`
+		GeoFields
+		UserAgent string            `json:"user_agent,omitempty"`
+		Fields    map[string]string `json:"fields"`
 	}
 	FormSubmissionPageSummary struct {
 		PagePath    string   `json:"page_path"`
@@ -95,25 +98,19 @@ type (
 		FieldKeys   []string `json:"field_keys"`
 	}
 	FormSubmissionRow struct {
-		EventID         string               `json:"event_id,omitempty"`
-		TargetID        string               `json:"target_id"`
-		Email           string               `json:"email"`
-		DisplayName     string               `json:"display_name"`
-		SubmittedAt     string               `json:"submitted_at"`
-		PagePath        string               `json:"page_path,omitempty"`
-		PageTitle       string               `json:"page_title,omitempty"`
-		Pages           []string             `json:"pages,omitempty"`
-		SubmissionCount int                  `json:"submission_count,omitempty"`
-		IP              string               `json:"ip,omitempty"`
-		Country         string               `json:"country,omitempty"`
-		Province        string               `json:"province,omitempty"`
-		City            string               `json:"city,omitempty"`
-		District        string               `json:"district,omitempty"`
-		ISP             string               `json:"isp,omitempty"`
-		Location        string               `json:"location,omitempty"`
-		UserAgent       string               `json:"user_agent,omitempty"`
-		Fields          map[string]string    `json:"fields"`
-		Steps           []FormSubmissionStep `json:"steps,omitempty"`
+		EventID         string   `json:"event_id,omitempty"`
+		TargetID        string   `json:"target_id"`
+		Email           string   `json:"email"`
+		DisplayName     string   `json:"display_name"`
+		SubmittedAt     string   `json:"submitted_at"`
+		PagePath        string   `json:"page_path,omitempty"`
+		PageTitle       string   `json:"page_title,omitempty"`
+		Pages           []string `json:"pages,omitempty"`
+		SubmissionCount int      `json:"submission_count,omitempty"`
+		GeoFields
+		UserAgent string               `json:"user_agent,omitempty"`
+		Fields    map[string]string    `json:"fields"`
+		Steps     []FormSubmissionStep `json:"steps,omitempty"`
 	}
 	FormSubmissionsResponse struct {
 		Submissions []FormSubmissionRow         `json:"submissions"`
@@ -186,23 +183,17 @@ type (
 		Rosters []PersonRosterRefResponse `json:"rosters"`
 	}
 	PersonFormSubmissionItem struct {
-		EventID        string            `json:"event_id"`
-		CampaignID     string            `json:"campaign_id"`
-		CampaignName   string            `json:"campaign_name"`
-		CampaignStatus string            `json:"campaign_status"`
-		TargetID       string            `json:"target_id"`
-		Email          string            `json:"email"`
-		PagePath       string            `json:"page_path,omitempty"`
-		PageTitle      string            `json:"page_title,omitempty"`
-		SubmittedAt    string            `json:"submitted_at"`
-		IP             string            `json:"ip,omitempty"`
-		Country        string            `json:"country,omitempty"`
-		Province       string            `json:"province,omitempty"`
-		City           string            `json:"city,omitempty"`
-		District       string            `json:"district,omitempty"`
-		ISP            string            `json:"isp,omitempty"`
-		Location       string            `json:"location,omitempty"`
-		UserAgent      string            `json:"user_agent,omitempty"`
+		EventID        string `json:"event_id"`
+		CampaignID     string `json:"campaign_id"`
+		CampaignName   string `json:"campaign_name"`
+		CampaignStatus string `json:"campaign_status"`
+		TargetID       string `json:"target_id"`
+		Email          string `json:"email"`
+		PagePath       string `json:"page_path,omitempty"`
+		PageTitle      string `json:"page_title,omitempty"`
+		SubmittedAt    string `json:"submitted_at"`
+		GeoFields
+		UserAgent string            `json:"user_agent,omitempty"`
 		Fields         map[string]string `json:"fields"`
 	}
 	PersonFormSubmissionsResponse struct {

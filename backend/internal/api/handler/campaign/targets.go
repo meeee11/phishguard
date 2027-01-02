@@ -321,10 +321,16 @@ func (h *Handler) resolveCuratedJobTargets(ctx context.Context, cid string, job 
 		}
 		items = append(items, item)
 	}
-	for _, l := range windowLogs {
-		if !seen[l.TargetID] && slices.Contains(curatedIDs, l.TargetID) {
-			seen[l.TargetID] = true
-			items = append(items, logToJobItem(l, store.CampaignTarget{}))
+	if len(windowLogs) > 0 {
+		curatedSet := make(map[string]struct{}, len(curatedIDs))
+		for _, id := range curatedIDs {
+			curatedSet[id] = struct{}{}
+		}
+		for _, l := range windowLogs {
+			if _, inCurated := curatedSet[l.TargetID]; !seen[l.TargetID] && inCurated {
+				seen[l.TargetID] = true
+				items = append(items, logToJobItem(l, store.CampaignTarget{}))
+			}
 		}
 	}
 	return items[:min(len(items), maxJobTargetsReturn)], len(items), len(items) > maxJobTargetsReturn, nil
@@ -405,7 +411,11 @@ func (h *Handler) resolvePendingPoolJobTargets(ctx context.Context, c store.Camp
 			break
 		}
 		if cIDs := curatedTargetIDsForJob(j, c, entries); len(cIDs) > 0 {
-			remaining = slices.DeleteFunc(remaining, func(t store.CampaignTarget) bool { return slices.Contains(cIDs, t.ID) })
+			exclude := make(map[string]struct{}, len(cIDs))
+			for _, id := range cIDs {
+				exclude[id] = struct{}{}
+			}
+			remaining = slices.DeleteFunc(remaining, func(t store.CampaignTarget) bool { _, ok := exclude[t.ID]; return ok })
 		} else {
 			remaining = remaining[min(effectiveJobBatchSize(j, c), len(remaining)):]
 		}

@@ -17,6 +17,7 @@ import (
 
 	"phishguard/internal/api/response"
 	"phishguard/internal/logutil"
+	"phishguard/internal/ratelimit"
 	"phishguard/internal/service/events"
 	"phishguard/internal/store"
 	"phishguard/pkg/apperr"
@@ -443,7 +444,7 @@ type (
 	}
 	ExportGuard struct {
 		mu          sync.Mutex
-		buckets     map[string]*ipBucket
+		buckets     *ratelimit.Map[*ipBucket]
 		rate, burst float64
 		lastGC      time.Time
 		sem         chan struct{}
@@ -452,7 +453,7 @@ type (
 
 func NewExportGuard(requestsPerMinute, maxConcurrent int) *ExportGuard {
 	return &ExportGuard{
-		buckets: make(map[string]*ipBucket), rate: float64(requestsPerMinute) / 60.0,
+		buckets: ratelimit.NewMap[*ipBucket](exportMaxBuckets), rate: float64(requestsPerMinute) / 60.0,
 		burst: float64(requestsPerMinute), lastGC: time.Now(), sem: make(chan struct{}, maxConcurrent),
 	}
 }
@@ -461,37 +462,16 @@ func (g *ExportGuard) allow(key string) bool {
 	now := time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	sweep := func() {
-		for k, b := range g.buckets {
-			if now.Sub(b.last) > exportBucketIdle {
-				delete(g.buckets, k)
-			}
-		}
-	}
+	expired := func(b *ipBucket) bool { return now.Sub(b.last) > exportBucketIdle }
 	if now.Sub(g.lastGC) > exportGCInterval {
-		sweep()
+		g.buckets.EvictExpired(expired)
 		g.lastGC = now
 	}
-	b := g.buckets[key]
-	if b == nil {
-		if len(g.buckets) >= exportMaxBuckets {
-			sweep()
-		}
-		if len(g.buckets) >= exportMaxBuckets {
-			var oldestKey string
-			var oldest time.Time
-			first := true
-			for k, v := range g.buckets {
-				if first || v.last.Before(oldest) {
-					oldestKey, oldest, first = k, v.last, false
-				}
-			}
-			if !first {
-				delete(g.buckets, oldestKey)
-			}
-		}
+	b, ok := g.buckets.Get(key)
+	if !ok {
 		b = &ipBucket{tokens: g.burst, last: now}
-		g.buckets[key] = b
+		g.buckets.Put(key, b)
+		g.buckets.Evict(expired, nil)
 	} else {
 		b.tokens, b.last = math.Min(g.burst, b.tokens+now.Sub(b.last).Seconds()*g.rate), now
 	}

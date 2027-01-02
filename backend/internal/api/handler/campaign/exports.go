@@ -384,8 +384,12 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 						groups[gk] = g
 					}
 					g.timedSteps = append(g.timedSteps, timedStep{
-						at:   ev.CreatedAt,
-						step: dto.FormSubmissionStep{EventID: ev.ID, PagePath: pPath, PageTitle: pTitle, SubmittedAt: response.CSVTime(ev.CreatedAt), IP: ev.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display, UserAgent: ev.UserAgent, Fields: fields},
+						at: ev.CreatedAt,
+						step: dto.FormSubmissionStep{
+							EventID: ev.ID, PagePath: pPath, PageTitle: pTitle, SubmittedAt: response.CSVTime(ev.CreatedAt),
+							GeoFields: dto.GeoFields{IP: ev.IP, Country: loc.Country, Province: loc.Province, City: loc.City, District: loc.District, ISP: loc.ISP, Location: loc.Display},
+							UserAgent: ev.UserAgent, Fields: fields,
+						},
 					})
 				}
 				return nil
@@ -406,7 +410,7 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 			if !g.rawAt.Valid() || !ts.at.Before(g.rawAt) {
 				g.rawAt, g.SubmittedAt, g.UserAgent = ts.at, st.SubmittedAt, cmp.Or(st.UserAgent, g.UserAgent)
 				if st.IP != "" {
-					g.IP, g.Country, g.Province, g.City, g.District, g.ISP, g.Location = st.IP, st.Country, st.Province, st.City, st.District, st.ISP, st.Location
+					g.GeoFields = st.GeoFields
 				}
 			}
 			for k, v := range st.Fields {
@@ -492,18 +496,17 @@ func (h *Handler) enrichFormSubmissionsGeo(rows []dto.FormSubmissionRow) {
 		return
 	}
 	lookup := h.cachedGeoIPLookup(true, len(rows))
+	fillGeo := func(g *dto.GeoFields) {
+		if g.IP != "" && g.Location == "" && g.Country == "" {
+			loc := lookup(g.IP)
+			g.Country, g.Province, g.City, g.District, g.ISP, g.Location = loc.Country, loc.Province, loc.City, loc.District, loc.ISP, loc.Display
+		}
+	}
 	for i := range rows {
 		r := &rows[i]
-		if r.IP != "" && r.Location == "" && r.Country == "" {
-			loc := lookup(r.IP)
-			r.Country, r.Province, r.City, r.District, r.ISP, r.Location = loc.Country, loc.Province, loc.City, loc.District, loc.ISP, loc.Display
-		}
+		fillGeo(&r.GeoFields)
 		for j := range r.Steps {
-			st := &r.Steps[j]
-			if st.IP != "" && st.Location == "" && st.Country == "" {
-				loc := lookup(st.IP)
-				st.Country, st.Province, st.City, st.District, st.ISP, st.Location = loc.Country, loc.Province, loc.City, loc.District, loc.ISP, loc.Display
-			}
+			fillGeo(&r.Steps[j].GeoFields)
 		}
 	}
 }

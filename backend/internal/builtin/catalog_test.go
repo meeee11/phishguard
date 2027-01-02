@@ -53,3 +53,47 @@ func TestBuiltInBlueprintsQualityAndIntegrity(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltInKitsAndPagePresetsIntegrity(t *testing.T) {
+	for _, locale := range []string{"zh", "en"} {
+		kits := ListKits(locale)
+		if len(kits) < 10 {
+			t.Fatalf("expected at least 10 built-in kits for %s, got %d", locale, len(kits))
+		}
+		for _, k := range kits {
+			if k.ID == "" || k.Name == "" {
+				t.Fatalf("kit (%s) missing id or name: %+v", locale, k)
+			}
+			got, ok := GetKit(k.ID, locale)
+			if !ok || got.ID != k.ID {
+				t.Fatalf("GetKit(%q, %q) failed", k.ID, locale)
+			}
+			if k.HasEmail && (k.Email == nil || k.Email.Subject == "" || k.Email.HTMLBody == "") {
+				t.Errorf("kit %s (%s) declares HasEmail but lacks subject/html_body", k.ID, locale)
+			}
+			if k.HasScenario && (k.Scenario == nil || len(k.Scenario.Pages) == 0 || k.Scenario.EntryPagePath == "") {
+				t.Errorf("kit %s (%s) declares HasScenario but lacks pages/entry_page_path", k.ID, locale)
+			}
+		}
+
+		presets := ListPagePresets(locale)
+		if len(presets) < 5 {
+			t.Fatalf("expected at least 5 built-in page presets for %s, got %d", locale, len(presets))
+		}
+		for _, p := range presets {
+			if p.ID == "" || p.Name == "" || p.DefaultPath == "" || p.HTMLContent == "" {
+				t.Errorf("page preset (%s) missing required fields: %+v", locale, p)
+			}
+			rep := domainflow.AnalyzePageQuality(domainflow.PageQualityInput{
+				Path:        p.DefaultPath,
+				Title:       p.Name,
+				PageType:    p.PageType,
+				HTMLContent: p.HTMLContent,
+				ConfigJSON:  p.ConfigJSON,
+			}, locale)
+			if rep.ErrorCount > 0 {
+				t.Errorf("page preset %s (%s) has quality errors: %+v", p.ID, locale, rep.Issues)
+			}
+		}
+	}
+}

@@ -471,69 +471,63 @@ func (h *Handler) HandleWebhooks(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 }
-func (h *Handler) runWebhookProbe(w http.ResponseWriter, r *http.Request, ch string, req dto.WebhookTestRequest, supportsSecret, checkLen bool, missingKey, blockedKey msg.Key, decryptLog string, send func(context.Context, *http.Client, string, string) error) {
-	var stored notification.StoredWebhookChannel
-	needSec := supportsSecret && !req.ClearSecret && (req.Secret == nil || strings.TrimSpace(*req.Secret) == "")
-	if req.URL == nil || needSec {
-		all := h.loadStoredWebhooks(r.Context())
-		stored = map[string]notification.StoredWebhookChannel{
-			notification.ChannelFeishu: all.Feishu, notification.ChannelWeCom: all.WeCom,
-			notification.ChannelDingTalk: all.DingTalk, notification.ChannelWebhook: all.Webhook,
-		}[ch]
-	}
-	target := strings.TrimSpace(stored.URL)
-	urlOverridden := false
-	if req.URL != nil && strings.TrimSpace(*req.URL) != "" {
-		cand := strings.TrimSpace(*req.URL)
-		if target == "" || cand != target {
-			urlOverridden = true
-		}
-		target = cand
-	}
-	crud.ReqVal(target != "", missingKey)
-	var sec string
-	if supportsSecret && !req.ClearSecret {
-		switch {
-		case req.Secret != nil && strings.TrimSpace(*req.Secret) != "":
-			sec = strings.TrimSpace(*req.Secret)
-		case urlOverridden:
-			// Never use a stored signing secret against a caller-supplied different URL.
-		case strings.TrimSpace(stored.SecretEnc) != "":
-			if h.secret == nil {
-				crud.Fail(apperr.NewInternal(decryptLog, errors.New("secret service not configured")))
-			}
-			plain, err := h.secret.Decrypt(strings.TrimSpace(stored.SecretEnc), shared.LabelNotificationWebhook)
-			crud.CheckInt(err, decryptLog)
-			sec = strings.TrimSpace(plain)
-		}
-		crud.ReqVal(!checkLen || len(sec) <= 256, "settings.webhook_secret_invalid")
-	}
-	if _, err := safeweb.ValidateURL(target); err != nil {
-		response.WriteJSON(w, http.StatusOK, dto.ActionOKResponse{OK: false, Message: i18n.RenderCtx(r.Context(), msg.M(blockedKey, nil))})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
-	sendErr := send(ctx, safeweb.NewStrictHTTPSClient(8*time.Second), target, sec)
-	res := dto.ActionOKResponse{OK: sendErr == nil}
-	if sendErr != nil {
-		res.Message = sendErr.Error()
-	}
-	response.WriteJSON(w, http.StatusOK, res)
-}
 func (h *Handler) HandleWebhookTest(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		req := crud.MustDecode[dto.WebhookTestRequest](r)
 		ch := strings.ToLower(strings.TrimSpace(req.Channel))
 		crud.ReqVal(ch == notification.ChannelFeishu || ch == notification.ChannelWeCom || ch == notification.ChannelDingTalk || ch == notification.ChannelWebhook, "settings.webhook_channel_invalid")
-		h.runWebhookProbe(w, r, ch, req, ch != notification.ChannelWeCom, true,
-			"settings.webhook_missing", "settings.webhook_url_blocked", "webhook secret decrypt failed",
-			func(ctx context.Context, cli *http.Client, target, sec string) error {
-				return notification.SendChannelMessage(ctx, cli, ch, target, sec, notification.Input{
-					Level: notification.LevelInfo, Type: notification.TypeTest,
-					Title: i18n.T(ctx, "settings.webhook_test_title"), Body: i18n.T(ctx, "settings.webhook_test_body"),
-				})
-			})
+		supportsSecret := ch != notification.ChannelWeCom
+		var stored notification.StoredWebhookChannel
+		needSec := supportsSecret && !req.ClearSecret && (req.Secret == nil || strings.TrimSpace(*req.Secret) == "")
+		if req.URL == nil || needSec {
+			all := h.loadStoredWebhooks(r.Context())
+			stored = map[string]notification.StoredWebhookChannel{
+				notification.ChannelFeishu: all.Feishu, notification.ChannelWeCom: all.WeCom,
+				notification.ChannelDingTalk: all.DingTalk, notification.ChannelWebhook: all.Webhook,
+			}[ch]
+		}
+		target := strings.TrimSpace(stored.URL)
+		urlOverridden := false
+		if req.URL != nil && strings.TrimSpace(*req.URL) != "" {
+			cand := strings.TrimSpace(*req.URL)
+			if target == "" || cand != target {
+				urlOverridden = true
+			}
+			target = cand
+		}
+		crud.ReqVal(target != "", "settings.webhook_missing")
+		var sec string
+		if supportsSecret && !req.ClearSecret {
+			switch {
+			case req.Secret != nil && strings.TrimSpace(*req.Secret) != "":
+				sec = strings.TrimSpace(*req.Secret)
+			case urlOverridden:
+				// Never use a stored signing secret against a caller-supplied different URL.
+			case strings.TrimSpace(stored.SecretEnc) != "":
+				if h.secret == nil {
+					crud.Fail(apperr.NewInternal("webhook secret decrypt failed", errors.New("secret service not configured")))
+				}
+				plain, err := h.secret.Decrypt(strings.TrimSpace(stored.SecretEnc), shared.LabelNotificationWebhook)
+				crud.CheckInt(err, "webhook secret decrypt failed")
+				sec = strings.TrimSpace(plain)
+			}
+			crud.ReqVal(len(sec) <= 256, "settings.webhook_secret_invalid")
+		}
+		if _, err := safeweb.ValidateURL(target); err != nil {
+			response.WriteJSON(w, http.StatusOK, dto.ActionOKResponse{OK: false, Message: i18n.RenderCtx(r.Context(), msg.M("settings.webhook_url_blocked", nil))})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		sendErr := notification.SendChannelMessage(ctx, safeweb.NewStrictHTTPSClient(8*time.Second), ch, target, sec, notification.Input{
+			Level: notification.LevelInfo, Type: notification.TypeTest,
+			Title: i18n.T(ctx, "settings.webhook_test_title"), Body: i18n.T(ctx, "settings.webhook_test_body"),
+		})
+		res := dto.ActionOKResponse{OK: sendErr == nil}
+		if sendErr != nil {
+			res.Message = sendErr.Error()
+		}
+		response.WriteJSON(w, http.StatusOK, res)
 	})
 }
 func (h *Handler) HandleAccessGuard(w http.ResponseWriter, r *http.Request) {

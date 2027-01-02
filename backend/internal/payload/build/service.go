@@ -23,6 +23,7 @@ import (
 	"phishguard/internal/payload/proto"
 	"phishguard/internal/peutil"
 	"phishguard/internal/secret"
+	"phishguard/internal/util"
 )
 
 // Store is the narrow persistence surface needed by the build orchestrator.
@@ -181,15 +182,6 @@ type ResolvedBuild struct {
 	packagingHash       string
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
-
 func (s *Service) resolveProfileRef(ctx context.Context, kind string, ref model.ResourceRef) (model.ProfileRecord, error) {
 	rec, err := s.store.GetProfile(ctx, kind, ref.ID)
 	if err != nil {
@@ -264,7 +256,7 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		return nil, fmt.Errorf("transport profile invalid: %w", err)
 	}
 
-	listenerID := firstNonEmpty(req.ListenerID, recipe.Endpoint.ListenerID)
+	listenerID := util.FirstNonEmpty(req.ListenerID, recipe.Endpoint.ListenerID)
 	var listener *model.Listener
 	if listenerID != "" {
 		l, lerr := s.store.GetListener(ctx, listenerID)
@@ -273,9 +265,9 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		}
 		listener = &l
 	}
-	host := firstNonEmpty(req.CallbackHost, recipe.Endpoint.CallbackHost)
+	host := util.FirstNonEmpty(req.CallbackHost, recipe.Endpoint.CallbackHost)
 	if host == "" && listener != nil {
-		host = firstNonEmpty(listener.CallbackHost, listener.EffectiveCallbackHost())
+		host = util.FirstNonEmpty(listener.CallbackHost, listener.EffectiveCallbackHost())
 	}
 	port := req.CallbackPort
 	if port <= 0 {
@@ -301,7 +293,7 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		return nil, fmt.Errorf("no active beacon key")
 	}
 	pubRaw := priv.PublicKey().Bytes()
-	outputName := firstNonEmpty(req.OutputName, recipe.OutputName)
+	outputName := util.FirstNonEmpty(req.OutputName, recipe.OutputName)
 	if outputName == "" {
 		outputName = "agent.exe"
 	}
@@ -512,7 +504,7 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		issued := model.IssuedPayload{
 			PayloadID: payloadID, BuildID: buildID, RecipeID: rb.Recipe.ID,
 			CampaignID: req.CampaignID, TargetID: req.TargetID, TargetLabel: targetLabel,
-			Source: firstNonEmpty(req.Source, "manual"), KeyID: rb.KeyID,
+			Source: util.FirstNonEmpty(req.Source, "manual"), KeyID: rb.KeyID,
 			OutputKind: del.Kind, ArtifactFilename: del.Filename, ArtifactSHA256: sha,
 			ManifestJSON:         manifestJSON,
 			BehaviorSnapshotJSON: behaviorSnap, TransportSnapshotJSON: string(transportSnap),

@@ -78,24 +78,14 @@ func (s *Store) UpdateListener(ctx context.Context, l model.Listener) (model.Lis
 func (s *Store) DeleteListener(ctx context.Context, id string) error {
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
-		rows, err := queryAll(txCtx, exec, `SELECT endpoint_json FROM build_recipes`, nil, func(r rowScanner) (string, error) {
-			var raw string
-			return raw, r.Scan(&raw)
-		})
+		n, err := queryCount(txCtx, exec,
+			`SELECT COUNT(*) FROM build_recipes WHERE json_valid(endpoint_json) AND (json_extract(endpoint_json, '$.listener_id') = ? OR json_extract(endpoint_json, '$.endpoint.listener_id') = ?)`,
+			id, id)
 		if err != nil {
 			return wrapErr("check listener usage", err)
 		}
-		for _, raw := range rows {
-			var ep struct {
-				Endpoint model.EndpointBinding `json:"endpoint"`
-			}
-			if json.Unmarshal([]byte(raw), &ep) == nil && ep.Endpoint.ListenerID == id {
-				return store.ErrListenerInUse
-			}
-			var direct model.EndpointBinding
-			if json.Unmarshal([]byte(raw), &direct) == nil && direct.ListenerID == id {
-				return store.ErrListenerInUse
-			}
+		if n > 0 {
+			return store.ErrListenerInUse
 		}
 		return wrapErr("delete listener", deleteByID(txCtx, exec, "beacon_listeners", id))
 	})
@@ -273,14 +263,8 @@ func (s *Store) UpdateProfile(ctx context.Context, kind string, rec model.Profil
 			return store.ErrRevisionConflict
 		}
 		next := curRev + 1
-		var res sql.Result
-		if kind == model.KindTransport {
-			res, err = exec.ExecContext(txCtx, `UPDATE transport_profiles SET name=?, description=?, revision=?, schema_version=?, config_json=?, updated_at=? WHERE id=? AND revision=?`,
-				rec.Name, rec.Description, next, rec.SchemaVersion, cfg, now, rec.ID, curRev)
-		} else {
-			res, err = exec.ExecContext(txCtx, `UPDATE `+table+` SET name=?, description=?, revision=?, schema_version=?, config_json=?, updated_at=? WHERE id=? AND revision=?`,
-				rec.Name, rec.Description, next, rec.SchemaVersion, cfg, now, rec.ID, curRev)
-		}
+		res, err := exec.ExecContext(txCtx, `UPDATE `+table+` SET name=?, description=?, revision=?, schema_version=?, config_json=?, updated_at=? WHERE id=? AND revision=?`,
+			rec.Name, rec.Description, next, rec.SchemaVersion, cfg, now, rec.ID, curRev)
 		if err != nil {
 			return err
 		}
@@ -322,32 +306,25 @@ func (s *Store) DeleteProfile(ctx context.Context, kind, id string) error {
 			}
 		}
 		// Refuse deletion when any recipe references this resource.
-		rawRefs, err := queryStrings(txCtx, exec, `SELECT refs_json FROM build_recipes`)
-		if err != nil {
-			return wrapErr("check profile usage", err)
+		var jsonPath string
+		var inUseErr error
+		switch kind {
+		case model.KindBehavior:
+			jsonPath, inUseErr = "$.behavior.id", store.ErrAgentProfileInUse
+		case model.KindTransport:
+			jsonPath, inUseErr = "$.transport.id", store.ErrProfileInUse
+		case model.KindPackaging:
+			jsonPath, inUseErr = "$.packaging.id", store.ErrDeliveryProfileInUse
 		}
-		for _, raw := range rawRefs {
-			var refs model.RecipeRefs
-			if json.Unmarshal([]byte(raw), &refs) != nil {
-				continue
+		if jsonPath != "" {
+			n, err := queryCount(txCtx, exec,
+				`SELECT COUNT(*) FROM build_recipes WHERE json_valid(refs_json) AND json_extract(refs_json, ?) = ?`,
+				jsonPath, id)
+			if err != nil {
+				return wrapErr("check profile usage", err)
 			}
-			var ref *model.ResourceRef
-			switch kind {
-			case model.KindBehavior:
-				ref = &refs.Behavior
-			case model.KindTransport:
-				ref = refs.Transport
-			case model.KindPackaging:
-				ref = &refs.Packaging
-			}
-			if ref != nil && ref.ID == id {
-				if kind == model.KindBehavior {
-					return store.ErrAgentProfileInUse
-				}
-				if kind == model.KindPackaging {
-					return store.ErrDeliveryProfileInUse
-				}
-				return store.ErrProfileInUse
+			if n > 0 {
+				return inUseErr
 			}
 		}
 		if err := deleteByID(txCtx, exec, table, id); err != nil {
@@ -394,20 +371,14 @@ func (s *Store) GetRevision(ctx context.Context, kind, id string, revision int) 
 }
 
 func (s *Store) RestoreProfile(ctx context.Context, kind, id string, revision int, note, createdBy string) (model.ProfileRecord, error) {
-	if kind == model.KindTransport {
-		p, err := s.GetProfile(ctx, kind, id)
-		if err != nil {
-			return p, err
-		}
-		if p.Builtin {
-			return p, fmt.Errorf("builtin transport preset is read-only")
-		}
-	}
-	rev, err := s.GetRevision(ctx, kind, id, revision)
+	cur, err := s.GetProfile(ctx, kind, id)
 	if err != nil {
 		return model.ProfileRecord{}, err
 	}
-	cur, err := s.GetProfile(ctx, kind, id)
+	if kind == model.KindTransport && cur.Builtin {
+		return cur, fmt.Errorf("builtin transport preset is read-only")
+	}
+	rev, err := s.GetRevision(ctx, kind, id, revision)
 	if err != nil {
 		return model.ProfileRecord{}, err
 	}

@@ -335,17 +335,21 @@ func (s *Store) ListPersonsByAddresses(ctx context.Context, addresses []string) 
 	}
 	people := make([]Person, 0, len(personIDs))
 	if err := chunkStrings(personIDs, addTargetsBatchSize, func(chunk []string) error {
-		batch, err := queryAll(ctx, exec, personSelectSQL+` WHERE p.id IN (`+placeholders(len(chunk))+`) ORDER BY p.display_name, p.id`,
-			toAnySlice(chunk), scanPersonWithDisplay)
+		batch, err := queryAll(ctx, exec,
+			`SELECT p.id, p.display_name, p.status, p.notes, p.created_at, p.updated_at FROM persons p WHERE p.id IN (`+placeholders(len(chunk))+`) ORDER BY p.display_name, p.id`,
+			toAnySlice(chunk), func(r rowScanner) (Person, error) {
+				var p Person
+				return p, wrapErr("scan person", r.Scan(&p.ID, &p.DisplayName, &p.Status, &p.Notes, &p.CreatedAt, &p.UpdatedAt))
+			})
 		people = append(people, batch...)
 		return wrapErr("resolve addresses: load persons", err)
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.attachAddresses(ctx, people); err != nil {
+	if err := s.attachPersonSummaries(ctx, people, activeMembershipCond); err != nil {
 		return nil, err
 	}
-	return people, s.resolveOrgPaths(ctx, people)
+	return people, s.attachAddresses(ctx, people)
 }
 
 func (s *Store) CreatePerson(ctx context.Context, p Person) (Person, error) {

@@ -17,6 +17,7 @@ import hashlib
 import io
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -24,6 +25,8 @@ import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+EXCLUDED_RELEASE_DOCS = {"architecture-v4-upgrade.md"}
 
 DEFAULT_TARGETS = [
     ("windows", "amd64"),
@@ -102,9 +105,9 @@ Windows 下服务启动后按回车可隐藏终端窗口并在后台继续运行
   - README.md / README_EN.md         完整中英文产品与部署文档
   - CHANGELOG.md                     版本更新记录
   - docs/                            运维手册、调度说明、MCP 参考、备份与 API 契约
-  - skills/phishguard-mcp-ops/       配套 AI Agent Skill（MCP 自动化演练）
-  - scripts/change-admin-password.py 离线/在线应急重置管理员密码脚本
-  - LICENSE / SECURITY.md            AGPL-3.0 协议与安全策略
+  - skills/phishguard-mcp-ops/              配套 AI Agent Skill（MCP 自动化演练）
+  - deploy/scripts/change-admin-password.py 离线/在线应急重置管理员密码脚本
+  - LICENSE / SECURITY.md                   AGPL-3.0 协议与安全策略
 
 ---------------------------------------------------------------------
 3. 下一步 / Next Steps
@@ -127,8 +130,15 @@ def collect_bundle_files(repo_root: Path) -> list[tuple[str, Path]]:
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
         for p in sorted(docs_dir.rglob("*.md")):
+            if p.name in EXCLUDED_RELEASE_DOCS:
+                continue
             rel = p.relative_to(repo_root).as_posix()
             entries.append((rel, p))
+        shots_dir = docs_dir / "screenshots"
+        if shots_dir.is_dir():
+            for p in sorted(shots_dir.glob("*.png")):
+                rel = p.relative_to(repo_root).as_posix()
+                entries.append((rel, p))
 
     skills_dir = repo_root / "skills"
     if skills_dir.is_dir():
@@ -139,9 +149,20 @@ def collect_bundle_files(repo_root: Path) -> list[tuple[str, Path]]:
 
     pwd_script = repo_root / "deploy" / "scripts" / "change-admin-password.py"
     if pwd_script.is_file():
-        entries.append(("scripts/change-admin-password.py", pwd_script))
+        entries.append(("deploy/scripts/change-admin-password.py", pwd_script))
 
     return entries
+
+
+def patch_pe_timestamp(bin_path: Path) -> None:
+    """Stamp Windows PE TimeDateStamp so Go's zeroed timestamp does not render as 1601-01-01."""
+    data = bytearray(bin_path.read_bytes())
+    if len(data) < 0x40:
+        return
+    pe_off = struct.unpack_from("<i", data, 0x3C)[0]
+    if pe_off > 0 and pe_off + 12 <= len(data) and data[pe_off : pe_off + 4] == b"PE\x00\x00":
+        struct.pack_into("<I", data, pe_off + 8, int(time.time()))
+        bin_path.write_bytes(data)
 
 
 def package_zip(
@@ -200,6 +221,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build and package PHISHGUARD release archives.")
     parser.add_argument("--out-dir", default="dist/release", help="Output directory relative to repo root")
     parser.add_argument("--skip-frontend", action="store_true", help="Skip npm run build:embed")
+    parser.add_argument("--update-pubkey", default="", help="Base64 Ed25519 update verification key or file path (falls back to PHISHGUARD_UPDATE_PUBKEY)")
+    parser.add_argument("--update-privkey", default="", help="Ed25519 signing key path/value for generating .pgupdate packages (falls back to PHISHGUARD_UPDATE_PRIVKEY)")
+    parser.add_argument("--package-update", action="store_true", help="Also emit signed .pgupdate archives alongside release archives")
+    parser.add_argument("--release-notes", default="", help="Optional release notes embedded into .pgupdate manifest")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -228,7 +253,18 @@ def main() -> None:
     if commit:
         ldflags_parts.append(f"-X phishguard/internal/version.Commit={commit}")
     ldflags_parts.append(f"-X phishguard/internal/version.Dirty={dirty}")
+    update_pubkey = (args.update_pubkey or os.environ.get("PHISHGUARD_UPDATE_PUBKEY", "")).strip()
+    if update_pubkey:
+        pk_path = Path(update_pubkey)
+        if pk_path.is_file():
+            update_pubkey = pk_path.read_text(encoding="utf-8").strip()
+        ldflags_parts.append(f"-X phishguard/internal/updater.PublicKeyBase64={update_pubkey}")
     ldflags = " ".join(ldflags_parts)
+
+    update_privkey = (args.update_privkey or os.environ.get("PHISHGUARD_UPDATE_PRIVKEY", "")).strip()
+    want_pgupdate = args.package_update or bool(update_privkey)
+    if want_pgupdate and not update_privkey:
+        raise SystemExit("--package-update requested but neither --update-privkey nor PHISHGUARD_UPDATE_PRIVKEY is set")
 
     doc_entries = collect_bundle_files(repo_root)
     archives: list[Path] = []
@@ -249,6 +285,8 @@ def main() -> None:
             cwd=repo_root / "backend",
             env=env,
         )
+        if goos == "windows":
+            patch_pe_timestamp(bin_out)
 
         folder = f"phishguard-{app_version}-{goos}-{goarch}"
         quickstart = make_quickstart(app_version, goos)
@@ -261,6 +299,29 @@ def main() -> None:
         archives.append(archive_path)
         size_mb = archive_path.stat().st_size / (1024 * 1024)
         print(f"packaged: {archive_path.name} ({size_mb:.2f} MiB)")
+
+        if want_pgupdate:
+            pgupdate_path = out_dir / f"{folder}.pgupdate"
+            pack_env = os.environ.copy()
+            pack_env.pop("GOOS", None)
+            pack_env.pop("GOARCH", None)
+            pack_env["GOCACHE"] = str(repo_root / ".gocache")
+            pack_cmd = [
+                "go", "run", "./cmd/packupdate",
+                "-binary", str(bin_out),
+                "-version", app_version,
+                "-os", goos,
+                "-arch", goarch,
+                "-priv-key", update_privkey,
+                "-out", str(pgupdate_path),
+            ]
+            if commit:
+                pack_cmd.extend(["-commit", commit])
+            if args.release_notes.strip():
+                pack_cmd.extend(["-notes", args.release_notes.strip()])
+            run(pack_cmd, cwd=repo_root / "backend", env=pack_env)
+            archives.append(pgupdate_path)
+            print(f"packaged: {pgupdate_path.name} ({pgupdate_path.stat().st_size / (1024 * 1024):.2f} MiB)")
 
     shutil.rmtree(bin_tmp_dir)
 

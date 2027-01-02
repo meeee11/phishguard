@@ -411,7 +411,10 @@ func (s *Service) createLabeledToken(ctx context.Context, campaignID, targetID, 
 	return saved.ID, raw, nil
 }
 
-func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID string, ct *compiledEmailTemplate, raws *tokenRaws) error {
+func (s *Service) mintTemplateTokens(
+	ctx context.Context, ct *compiledEmailTemplate, raws *tokenRaws,
+	mint func(txCtx context.Context, tokenType, parentID, label string) (string, string, error),
+) error {
 	var missLabels []string
 	seenLabels := map[string]bool{}
 	addMissingLabel := func(label string) {
@@ -450,19 +453,19 @@ func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID st
 	err := s.runInTx(ctx, func(txCtx context.Context) error {
 		var err error
 		if openRaw == "" {
-			if openTok, openRaw, err = s.createLabeledToken(txCtx, campaignID, targetID, "open", "", ""); err != nil {
+			if openTok, openRaw, err = mint(txCtx, string(domaintracking.TokenOpen), "", ""); err != nil {
 				return err
 			}
 		}
 		if clickRaw == "" {
-			if clickTok, clickRaw, err = s.createLabeledToken(txCtx, campaignID, targetID, "click", openTok, ""); err != nil {
+			if clickTok, clickRaw, err = mint(txCtx, string(domaintracking.TokenClick), openTok, ""); err != nil {
 				return err
 			}
 		}
 		if len(missLabels) > 0 {
 			mintedLabels = make(map[string]string, len(missLabels))
 			for _, label := range missLabels {
-				if _, mintedLabels[label], err = s.createLabeledToken(txCtx, campaignID, targetID, "click", openTok, label); err != nil {
+				if _, mintedLabels[label], err = mint(txCtx, string(domaintracking.TokenClick), openTok, label); err != nil {
 					return fmt.Errorf("create labeled click token %q: %w", label, err)
 				}
 			}
@@ -470,7 +473,7 @@ func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID st
 		if len(missQRs) > 0 {
 			mintedQRs = make(map[string]string, len(missQRs))
 			for _, q := range missQRs {
-				if _, mintedQRs[q.suffix], err = s.createLabeledToken(txCtx, campaignID, targetID, string(domaintracking.TokenQR), openTok, q.label); err != nil {
+				if _, mintedQRs[q.suffix], err = mint(txCtx, string(domaintracking.TokenQR), openTok, q.label); err != nil {
 					return fmt.Errorf("生成二维码令牌失败: %w", err)
 				}
 			}
@@ -484,6 +487,12 @@ func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID st
 	mergeStringMap(&raws.labels, mintedLabels)
 	mergeStringMap(&raws.qrs, mintedQRs)
 	return nil
+}
+
+func (s *Service) mintMissingTokens(ctx context.Context, campaignID, targetID string, ct *compiledEmailTemplate, raws *tokenRaws) error {
+	return s.mintTemplateTokens(ctx, ct, raws, func(txCtx context.Context, tokenType, parentID, label string) (string, string, error) {
+		return s.createLabeledToken(txCtx, campaignID, targetID, tokenType, parentID, label)
+	})
 }
 
 type sendMaterial struct {
@@ -596,23 +605,13 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 	extra := cachedExtra
 	artifactName, artifactPassword := result.retryArtifactName, result.retryArtifactPassword
 	if len(extra) == 0 && campaign.BuildRecipeID != "" {
-		if s.payloadBuildSvc == nil {
-			err = fmt.Errorf("构建服务未就绪，无法生成演练附件")
+		var att mailer.AttachmentData
+		att, artifactName, artifactPassword, err = s.buildCampaignArtifact(ctx, campaign, target.ID, target.Email, "campaign")
+		if err != nil {
 			return result, err
 		}
-		buildCtx, cancel := context.WithTimeout(ctx, exeAttachmentBuildTimeout)
-		buildRes, berr := s.payloadBuildSvc.Build(buildCtx, build.BuildRequest{
-			RecipeID: campaign.BuildRecipeID, CampaignID: campaign.ID,
-			TargetID: target.ID, TargetLabel: target.Email, Source: "campaign",
-		})
-		cancel()
-		if berr != nil {
-			err = fmt.Errorf("EXE构建失败: %w", berr)
-			return result, err
-		}
-		extra = []mailer.AttachmentData{{Name: buildRes.Filename, ContentType: attachmentContentType(buildRes.OutputKind, buildRes.Filename), Data: buildRes.Data}}
+		extra = []mailer.AttachmentData{att}
 		result.retryAttachments = extra
-		artifactName, artifactPassword = buildRes.Filename, buildRes.Password
 		result.retryArtifactName, result.retryArtifactPassword = artifactName, artifactPassword
 	}
 	p, err := s.personalizeEmail(ctx, campaign, target, mat, raws, artifactName, artifactPassword)

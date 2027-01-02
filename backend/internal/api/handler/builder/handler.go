@@ -15,9 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"phishguard/internal/api/dto"
 	"phishguard/internal/api/response"
 	"phishguard/internal/api/shared"
 	"phishguard/internal/crypto"
+	domainflow "phishguard/internal/domain/flow"
 	"phishguard/internal/payload/build"
 	"phishguard/internal/payload/model"
 	"phishguard/internal/payload/proto"
@@ -508,18 +510,13 @@ func (h *Handler) DiffRevisions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type restoreRequest struct {
-	Revision int    `json:"revision"`
-	Note     string `json:"note"`
-}
-
 func (h *Handler) RestoreRevision(w http.ResponseWriter, r *http.Request) {
 	kind, ok := revisionKindParam(w, r)
 	if !ok {
 		return
 	}
 	id := r.PathValue("id")
-	var req restoreRequest
+	var req dto.BuilderRestoreRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -599,18 +596,6 @@ func (h *Handler) RestoreRevision(w http.ResponseWriter, r *http.Request) {
 
 // ---- recipes ----
 
-type recipeRequest struct {
-	Name             string                `json:"name"`
-	Description      string                `json:"description"`
-	Revision         int                   `json:"revision,omitempty"`
-	Arch             string                `json:"arch"`
-	Refs             model.RecipeRefs      `json:"refs"`
-	Endpoint         model.EndpointBinding `json:"endpoint"`
-	OutputName       string                `json:"output_name"`
-	ExpectedRevision int64                 `json:"expected_revision"`
-	Note             string                `json:"note"`
-}
-
 func (h *Handler) ListRecipes(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	items, total, err := h.Store.ListRecipes(r.Context(), r.URL.Query().Get("q"), page, pageSize)
@@ -622,7 +607,7 @@ func (h *Handler) ListRecipes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) CreateRecipe(w http.ResponseWriter, r *http.Request) {
-	var req recipeRequest
+	var req dto.SaveRecipeRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -650,18 +635,19 @@ func (h *Handler) CreateRecipe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) GetRecipe(w http.ResponseWriter, r *http.Request) {
-	b, err := h.Store.GetRecipe(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "recipe not found")
-		return
-	}
+	id := r.PathValue("id")
 	if rev, perr := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("revision"))); perr == nil && rev > 0 {
-		hist, herr := h.Store.GetRecipeRevision(r.Context(), b.ID, rev)
+		hist, herr := h.Store.GetRecipeRevision(r.Context(), id, rev)
 		if herr != nil {
 			writeErr(w, r, http.StatusNotFound, "recipe revision not found")
 			return
 		}
 		response.WriteJSON(w, http.StatusOK, hist)
+		return
+	}
+	b, err := h.Store.GetRecipe(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, "recipe not found")
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, b)
@@ -674,7 +660,7 @@ func (h *Handler) UpdateRecipe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusNotFound, "recipe not found")
 		return
 	}
-	var req recipeRequest
+	var req dto.SaveRecipeRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -752,21 +738,8 @@ func (h *Handler) DeleteRecipe(w http.ResponseWriter, r *http.Request) {
 
 // ---- build / check ----
 
-type buildRequest struct {
-	RecipeID     string `json:"recipe_id"`
-	ListenerID   string `json:"listener_id"`
-	CallbackHost string `json:"callback_host"`
-	CallbackPort int    `json:"callback_port"`
-	CampaignID   string `json:"campaign_id"`
-	TargetID     string `json:"target_id"`
-	TargetLabel  string `json:"target_label"`
-	Source       string `json:"source"`
-	OutputName   string `json:"output_name"`
-	ExpiresInSec int    `json:"expires_in_sec"`
-}
-
 func (h *Handler) Build(w http.ResponseWriter, r *http.Request) {
-	var req buildRequest
+	var req dto.BuilderBuildRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -813,7 +786,7 @@ func (h *Handler) Build(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentTypeForKind(res.OutputKind, res.Filename))
-	w.Header().Set("Content-Disposition", contentDispositionFilename(res.Filename))
+	w.Header().Set("Content-Disposition", response.AttachmentFilename(res.Filename))
 	w.Header().Set("X-Build-Id", res.BuildID)
 	w.Header().Set("X-Payload-Id", res.PayloadID)
 	w.Header().Set("X-Artifact-Sha256", res.SHA256)
@@ -844,12 +817,8 @@ func contentTypeForKind(kind, filename string) string {
 	return "application/octet-stream"
 }
 
-func contentDispositionFilename(name string) string {
-	return mime.FormatMediaType("attachment", map[string]string{"filename": name})
-}
-
 func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
-	var req buildRequest
+	var req dto.BuilderBuildRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -1098,7 +1067,7 @@ func (h *Handler) DownloadPayloadArtifact(w http.ResponseWriter, r *http.Request
 		name = "artifact.bin"
 	}
 	w.Header().Set("Content-Type", contentTypeForKind(p.OutputKind, name))
-	w.Header().Set("Content-Disposition", contentDispositionFilename(name))
+	w.Header().Set("Content-Disposition", response.AttachmentFilename(name))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), f)
@@ -1190,16 +1159,8 @@ func (h *Handler) GenerateSource(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, map[string]string{"source": source})
 }
 
-type aiDraftRequest struct {
-	Kind     string          `json:"kind"`
-	Prompt   string          `json:"prompt"`
-	Current  json.RawMessage `json:"current,omitempty"`
-	ConfigID string          `json:"config_id,omitempty"`
-	Model    string          `json:"model,omitempty"`
-}
-
 func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
-	var req aiDraftRequest
+	var req dto.BuilderAIDraftRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -1234,8 +1195,8 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 		"Return ONLY a JSON object that validates against the provided JSON Schema. No markdown fences, no prose.\n"+
 		"JSON Schema:\n%s\n", req.Kind, string(schema))
 	user := req.Prompt
-	if len(bytesTrim(req.Current)) > 0 {
-		user += "\n\nCurrent draft to modify:\n" + string(req.Current)
+	if cur := strings.TrimSpace(string(req.Current)); cur != "" && cur != "null" {
+		user += "\n\nCurrent draft to modify:\n" + cur
 	}
 	messages := []llmsvc.ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: user}}
 	repaired := false
@@ -1247,7 +1208,7 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, r, http.StatusBadGateway, cerr.Error())
 			return
 		}
-		raw := extractJSONObject(resp.Content)
+		raw := domainflow.ExtractJSONObject(resp.Content)
 		draft = json.RawMessage(raw)
 		if req.Kind == model.KindRecipe {
 			var rec model.BuildRecipe
@@ -1289,31 +1250,6 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, map[string]any{
 		"draft": draft, "validation_warnings": []string{}, "repaired": repaired, "model": cfg.Model,
 	})
-}
-
-func bytesTrim(raw json.RawMessage) []byte {
-	return []byte(strings.TrimSpace(string(raw)))
-}
-
-func extractJSONObject(content string) string {
-	s := strings.TrimSpace(content)
-	if idx := strings.Index(s, "```"); idx >= 0 {
-		// Strip fenced block if present.
-		rest := s[idx+3:]
-		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
-			rest = rest[nl+1:]
-		}
-		if end := strings.Index(rest, "```"); end >= 0 {
-			s = rest[:end]
-		}
-	}
-	s = strings.TrimSpace(s)
-	start := strings.IndexByte(s, '{')
-	end := strings.LastIndexByte(s, '}')
-	if start >= 0 && end > start {
-		return s[start : end+1]
-	}
-	return s
 }
 
 // ---- keyring management ----
