@@ -79,10 +79,7 @@ var (
 type FlowStore interface {
 	GetScenario(context.Context, string) (store.Scenario, error)
 	GetScenarioPublishedSnapshot(context.Context, string) (domainflow.ScenarioPublishedSnapshot, error)
-	GetScenarioPage(context.Context, string) (store.ScenarioPage, error)
-	GetScenarioPageByPath(context.Context, string, string) (store.ScenarioPage, error)
 	ListScenarioPages(context.Context, string) ([]store.ScenarioPage, int, error)
-	ListScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, int, error)
 	ListAllScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, error)
 	CreateFlowSession(context.Context, store.FlowSession) (store.FlowSession, error)
 	GetFlowSessionByToken(context.Context, string) (store.FlowSession, error)
@@ -318,12 +315,46 @@ func (c *sessionCache) stop() {
 
 // ── Template Substitution ──
 
+func isVarMarkerKey(key string) bool {
+	if len(key) == 0 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
 func substituteVars(content string, vars map[string]string) string {
-	if len(vars) == 0 || !strings.Contains(content, "{{.") {
+	return substituteTemplateVars(content, vars, false, false)
+}
+
+// substituteTemplateVars performs single-pass {{.key}} substitution with HTML
+// escaping. When stripUnknown is true, unknown markers matching {{.[A-Za-z0-9_.]+}}
+// are removed in the same pass without touching substituted values or running a
+// secondary regex. When preserveLayoutTokens is true, {{.content}} and
+// {{.page.Title}} are left untouched for layout assembly.
+func substituteTemplateVars(content string, vars map[string]string, stripUnknown, preserveLayoutTokens bool) string {
+	if !strings.Contains(content, "{{.") {
+		return content
+	}
+	if !stripUnknown && len(vars) == 0 {
 		return content
 	}
 	var sb strings.Builder
 	wrote, pos := false, 0
+	ensureBuf := func(upto int) {
+		if !wrote {
+			sb.Grow(len(content) + 64)
+			sb.WriteString(content[:upto])
+			wrote = true
+		} else {
+			sb.WriteString(content[pos:upto])
+		}
+	}
 	for pos < len(content) {
 		rel := strings.Index(content[pos:], "{{.")
 		if rel < 0 {
@@ -342,15 +373,16 @@ func substituteVars(content string, vars map[string]string) string {
 			pos = afterOpen + inner
 			continue
 		}
-		if val, ok := vars[content[afterOpen:closeIdx]]; ok {
-			if !wrote {
-				sb.Grow(len(content) + 64)
-				sb.WriteString(content[:start])
-				wrote = true
-			} else {
-				sb.WriteString(content[pos:start])
+		key := content[afterOpen:closeIdx]
+		if preserveLayoutTokens && (key == "content" || key == "page.Title") {
+			if wrote {
+				sb.WriteString(content[pos : closeIdx+2])
 			}
+		} else if val, ok := vars[key]; ok {
+			ensureBuf(start)
 			sb.WriteString(html.EscapeString(val))
+		} else if stripUnknown && isVarMarkerKey(key) {
+			ensureBuf(start)
 		} else if wrote {
 			sb.WriteString(content[pos : closeIdx+2])
 		}
@@ -710,31 +742,14 @@ func (e *FlowEngine) CreateSessionWithToken(ctx context.Context, rawToken, scena
 }
 
 func (e *FlowEngine) GetSession(ctx context.Context, publicToken string) (*store.FlowSession, error) {
-	tokenHash := TokenHash(publicToken)
-	fs, notFound, hit := e.Cache.getState(tokenHash)
-	if hit && notFound {
-		return nil, store.ErrNotFound
-	}
-	var epoch uint64
-	if !hit {
-		epoch = e.Cache.shardEpoch(tokenHash)
-		loaded, err := e.Store.GetFlowSessionByToken(ctx, tokenHash)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				e.Cache.putEntryIfEpoch(tokenHash, sessionEntry{notFound: true, expiresAt: time.Now().Add(sessionNotFoundCacheTTL)}, false, epoch)
-			}
-			return nil, err
-		}
-		fs = &loaded
+	fs, err := e.CachedSessionByHash(ctx, TokenHash(publicToken))
+	if err != nil {
+		return nil, err
 	}
 	if fs.Status != "active" {
 		return nil, ErrSessionInactive
 	}
-	if !hit {
-		cp := *fs
-		e.Cache.putEntryIfEpoch(tokenHash, sessionEntry{session: &cp, expiresAt: time.Now().Add(e.Cache.ttl)}, true, epoch)
-	}
-	return fs, nil
+	return &fs, nil
 }
 
 func (e *FlowEngine) SessionCompletedWithCompletionPath(ctx context.Context, publicToken string) bool {
@@ -1000,10 +1015,10 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 		if hasMarkers {
 			tmplVars := e.buildTemplateVarsFromMap(sessionVars, page, targetAttrs, campaignAttrs)
 			if strings.Contains(rawContent, "{{.") {
-				rawContent = StripUnfilledMarkers(substituteVars(rawContent, tmplVars))
+				rawContent = substituteTemplateVars(rawContent, tmplVars, true, false)
 			}
 			if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
-				renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
+				renderSc.LayoutHTML = substituteTemplateVars(renderSc.LayoutHTML, tmplVars, true, true)
 			}
 		}
 		autoSec, autoSilent := autoTimerFromBundle(transBundle, nil)
@@ -1056,10 +1071,10 @@ func (e *FlowEngine) RenderCompletedPage(ctx context.Context, session *store.Flo
 	if hasMarkers {
 		tmplVars := e.buildTemplateVarsFromMap(sessionVars, page, targetAttrs, campaignAttrs)
 		if strings.Contains(rawContent, "{{.") {
-			rawContent = StripUnfilledMarkers(substituteVars(rawContent, tmplVars))
+			rawContent = substituteTemplateVars(rawContent, tmplVars, true, false)
 		}
 		if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
-			renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
+			renderSc.LayoutHTML = substituteTemplateVars(renderSc.LayoutHTML, tmplVars, true, true)
 		}
 	}
 	pageCfg, ok := pub.pageCfgByID[page.ID]
@@ -1175,47 +1190,7 @@ func insertBeforeFirstHeadClose(doc, snippet string) string {
 }
 
 func substituteLayoutVars(layout string, vars map[string]string) string {
-	// Single-pass substitution in LayoutHTML preserving {{.content}} and {{.page.Title}}
-	// without sentinel collisions against user-supplied variable values.
-	if !strings.Contains(layout, "{{.") {
-		return layout
-	}
-	var sb strings.Builder
-	sb.Grow(len(layout) + 64)
-	pos := 0
-	for pos < len(layout) {
-		rel := strings.Index(layout[pos:], "{{.")
-		if rel < 0 {
-			sb.WriteString(layout[pos:])
-			return sb.String()
-		}
-		start, afterOpen := pos+rel, pos+rel+3
-		relClose := strings.Index(layout[afterOpen:], "}}")
-		if relClose < 0 {
-			sb.WriteString(layout[pos:])
-			return sb.String()
-		}
-		closeIdx := afterOpen + relClose
-		if inner := strings.Index(layout[afterOpen:closeIdx], "{{."); inner >= 0 {
-			sb.WriteString(layout[pos : afterOpen+inner])
-			pos = afterOpen + inner
-			continue
-		}
-		sb.WriteString(layout[pos:start])
-		key := layout[afterOpen:closeIdx]
-		switch key {
-		case "content", "page.Title":
-			sb.WriteString(layout[start : closeIdx+2])
-		default:
-			if val, ok := vars[key]; ok {
-				sb.WriteString(html.EscapeString(val))
-			} else if !unfilledVarMarker.MatchString(layout[start : closeIdx+2]) {
-				sb.WriteString(layout[start : closeIdx+2])
-			}
-		}
-		pos = closeIdx + 2
-	}
-	return sb.String()
+	return substituteTemplateVars(layout, vars, true, true)
 }
 
 var styleCloseRe = regexp.MustCompile(`(?i)</style`)

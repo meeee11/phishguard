@@ -97,34 +97,70 @@ func loadAssetMeta(assetPath string) (*assetMeta, bool) {
 		}
 		return nil, false
 	}
-	st, err := fs.Stat(spaFS, assetPath)
-	if err != nil || st.IsDir() {
+	rawSt, rawErr := fs.Stat(spaFS, assetPath)
+	hasRaw := rawErr == nil && !rawSt.IsDir()
+	gzSt, gzErr := fs.Stat(spaFS, assetPath+".gz")
+	hasGz := gzErr == nil && !gzSt.IsDir() && gzSt.Size() > 0
+	if !hasRaw && !hasGz {
 		return nil, false
 	}
-	f, err := spaFS.Open(assetPath)
-	if err != nil {
-		return nil, false
-	}
+
 	h := sha256.New()
 	var sniff [512]byte
 	sniffN := 0
-	bp := copyBufPool.Get().(*[]byte)
-	buf := *bp
-	for {
-		n, rerr := f.Read(buf)
-		if n > 0 {
-			if sniffN < len(sniff) {
-				copied := copy(sniff[sniffN:], buf[:n])
-				sniffN += copied
+	var rawSize int64
+
+	streamHash := func(r io.Reader) error {
+		bp := copyBufPool.Get().(*[]byte)
+		buf := *bp
+		defer copyBufPool.Put(bp)
+		for {
+			n, rerr := r.Read(buf)
+			if n > 0 {
+				rawSize += int64(n)
+				if sniffN < len(sniff) {
+					copied := copy(sniff[sniffN:], buf[:n])
+					sniffN += copied
+				}
+				_, _ = h.Write(buf[:n])
 			}
-			_, _ = h.Write(buf[:n])
-		}
-		if rerr != nil {
-			break
+			if rerr != nil {
+				if rerr == io.EOF {
+					return nil
+				}
+				return rerr
+			}
 		}
 	}
-	copyBufPool.Put(bp)
-	_ = f.Close()
+
+	if hasRaw {
+		f, err := spaFS.Open(assetPath)
+		if err != nil {
+			return nil, false
+		}
+		serr := streamHash(f)
+		_ = f.Close()
+		if serr != nil {
+			return nil, false
+		}
+		rawSize = rawSt.Size()
+	} else {
+		f, err := spaFS.Open(assetPath + ".gz")
+		if err != nil {
+			return nil, false
+		}
+		gr, gerr := gzip.NewReader(f)
+		if gerr != nil {
+			_ = f.Close()
+			return nil, false
+		}
+		serr := streamHash(gr)
+		_ = gr.Close()
+		_ = f.Close()
+		if serr != nil {
+			return nil, false
+		}
+	}
 
 	var sum [sha256.Size]byte
 	h.Sum(sum[:0])
@@ -135,23 +171,24 @@ func loadAssetMeta(assetPath string) (*assetMeta, bool) {
 	if ct == "" {
 		ct = http.DetectContentType(sniff[:sniffN])
 	}
-	rawSize := st.Size()
 	meta := &assetMeta{
-		rawPath:     assetPath,
 		rawLenStr:   strconv.FormatInt(rawSize, 10),
 		contentType: ct,
 		etag:        `"` + digest + `"`,
+	}
+	if hasRaw {
+		meta.rawPath = assetPath
 	}
 	if brSt, berr := fs.Stat(spaFS, assetPath+".br"); berr == nil && !brSt.IsDir() && brSt.Size() > 0 && brSt.Size() < rawSize {
 		meta.brPath = assetPath + ".br"
 		meta.brLenStr = strconv.FormatInt(brSt.Size(), 10)
 		meta.etagBr = `"` + digest + `-br"`
 	}
-	if gzSt, gerr := fs.Stat(spaFS, assetPath+".gz"); gerr == nil && !gzSt.IsDir() && gzSt.Size() > 0 && gzSt.Size() < rawSize {
+	if hasGz && gzSt.Size() < rawSize {
 		meta.gzPath = assetPath + ".gz"
 		meta.gzLenStr = strconv.FormatInt(gzSt.Size(), 10)
 		meta.etagGz = `"` + digest + `-gz"`
-	} else if compressibleExts[ext] && rawSize >= 256 {
+	} else if hasRaw && compressibleExts[ext] && rawSize >= 256 {
 		// Fallback when serving an uncompressed test/dev FS without build-time .gz sidecars.
 		if raw, rerr := fs.ReadFile(spaFS, assetPath); rerr == nil {
 			var gbuf bytes.Buffer
@@ -254,19 +291,39 @@ func serveAsset(w http.ResponseWriter, r *http.Request, meta *assetMeta) {
 	}
 	hdr.Set("Content-Type", meta.contentType)
 	if isRange {
-		f, err := spaFS.Open(meta.rawPath)
+		if meta.rawPath != "" {
+			f, err := spaFS.Open(meta.rawPath)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer f.Close()
+			if rs, ok := f.(io.ReadSeeker); ok {
+				http.ServeContent(w, r, meta.rawPath, time.Time{}, rs)
+				return
+			}
+			if raw, err := io.ReadAll(f); err == nil {
+				http.ServeContent(w, r, meta.rawPath, time.Time{}, bytes.NewReader(raw))
+			}
+			return
+		}
+		f, err := spaFS.Open(meta.gzPath)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		defer f.Close()
-		if rs, ok := f.(io.ReadSeeker); ok {
-			http.ServeContent(w, r, meta.rawPath, time.Time{}, rs)
+		gr, gerr := gzip.NewReader(f)
+		if gerr != nil {
+			http.NotFound(w, r)
 			return
 		}
-		if raw, err := io.ReadAll(f); err == nil {
-			http.ServeContent(w, r, meta.rawPath, time.Time{}, bytes.NewReader(raw))
+		raw, rerr := io.ReadAll(gr)
+		_ = gr.Close()
+		if rerr != nil {
+			return
 		}
+		http.ServeContent(w, r, strings.TrimSuffix(meta.gzPath, ".gz"), time.Time{}, bytes.NewReader(raw))
 		return
 	}
 	if encoding != "" {
@@ -279,6 +336,22 @@ func serveAsset(w http.ResponseWriter, r *http.Request, meta *assetMeta) {
 	}
 	if useFallbackGz {
 		_, _ = w.Write(meta.fallbackGz)
+		return
+	}
+	if targetPath == "" && meta.gzPath != "" {
+		f, err := spaFS.Open(meta.gzPath)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		gr, gerr := gzip.NewReader(f)
+		if gerr != nil {
+			return
+		}
+		defer gr.Close()
+		bp := copyBufPool.Get().(*[]byte)
+		_, _ = io.CopyBuffer(w, gr, *bp)
+		copyBufPool.Put(bp)
 		return
 	}
 	f, err := spaFS.Open(targetPath)

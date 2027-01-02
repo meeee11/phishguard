@@ -15,32 +15,83 @@ import (
 // The in-memory helpers below are the primary packaging API: they avoid
 // temporary files entirely and are used by the v4 build pipeline.
 
-func (s *Service) ReplaceIconBytes(data, icoData []byte) ([]byte, error) {
-	icon, err := winres.LoadICO(bytes.NewReader(icoData))
-	if err != nil {
-		return nil, fmt.Errorf("parse icon: %w", err)
-	}
-	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
-		clearResType(rs, winres.RT_ICON)
-		clearResType(rs, winres.RT_GROUP_ICON)
-		_ = rs.SetIcon(winres.Name("MAINICON"), icon)
-	})
+// PackageOptions describes optional in-memory PE resource mutations to apply
+// in a single winres load/rebuild pass (avoiding repeated full-EXE rewrites).
+type PackageOptions struct {
+	ResourcesEXE       []byte
+	IconICO            []byte
+	StripManifest      bool
+	VersionInfo        *version.Info
+	EnsureRCDATA       map[string][]byte // added only if missing or size differs
+	SetRCDATA          map[string][]byte // always set/overwritten
 }
 
-func (s *Service) CopyAllResourcesBytes(srcData, targetData []byte) ([]byte, error) {
-	rs, err := winres.LoadFromEXE(bytes.NewReader(srcData))
-	if err != nil {
-		if !errors.Is(err, winres.ErrNoResources) {
+// ApplyPackagingBytes applies all requested PE resource mutations in a single
+// ResourceSet pass, returning a freshly checksummed PE image.
+func (s *Service) ApplyPackagingBytes(base []byte, opts PackageOptions) ([]byte, error) {
+	var srcRS *winres.ResourceSet
+	if len(opts.ResourcesEXE) > 0 {
+		rs, err := winres.LoadFromEXE(bytes.NewReader(opts.ResourcesEXE))
+		if err != nil && !errors.Is(err, winres.ErrNoResources) {
 			return nil, fmt.Errorf("parse source resources: %w", err)
 		}
-		return targetData, nil
+		srcRS = rs
 	}
-	return patchEXEReader(bytes.NewReader(targetData), mergeResources(rs))
-}
+	var icon *winres.Icon
+	if len(opts.IconICO) > 0 {
+		ic, err := winres.LoadICO(bytes.NewReader(opts.IconICO))
+		if err != nil {
+			return nil, fmt.Errorf("parse icon: %w", err)
+		}
+		icon = ic
+	}
+	needsWrite := srcRS != nil || icon != nil || opts.StripManifest || opts.VersionInfo != nil || len(opts.SetRCDATA) > 0
+	if !needsWrite && len(opts.EnsureRCDATA) > 0 {
+		for name, want := range opts.EnsureRCDATA {
+			if _, size, ok := FindResourceData(base, name); !ok || size != len(want) {
+				needsWrite = true
+				break
+			}
+		}
+	}
+	if !needsWrite {
+		return bytes.Clone(base), nil
+	}
+	setNames := make([]string, 0, len(opts.SetRCDATA))
+	for name := range opts.SetRCDATA {
+		setNames = append(setNames, name)
+	}
+	sort.Strings(setNames)
+	ensureNames := make([]string, 0, len(opts.EnsureRCDATA))
+	for name := range opts.EnsureRCDATA {
+		ensureNames = append(ensureNames, name)
+	}
+	sort.Strings(ensureNames)
 
-func (s *Service) StripManifestBytes(data []byte) ([]byte, error) {
-	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
-		clearResType(rs, winres.RT_MANIFEST)
+	return patchEXEReader(bytes.NewReader(base), func(rs *winres.ResourceSet) {
+		if srcRS != nil {
+			mergeResources(srcRS)(rs)
+		}
+		if icon != nil {
+			clearResType(rs, winres.RT_ICON)
+			clearResType(rs, winres.RT_GROUP_ICON)
+			_ = rs.SetIcon(winres.Name("MAINICON"), icon)
+		}
+		if opts.StripManifest {
+			clearResType(rs, winres.RT_MANIFEST)
+		}
+		if opts.VersionInfo != nil {
+			rs.SetVersionInfo(*opts.VersionInfo)
+		}
+		for _, name := range ensureNames {
+			want := opts.EnsureRCDATA[name]
+			if existing := rs.Get(winres.RT_RCDATA, winres.Name(name), 0x0409); len(existing) != len(want) {
+				_ = rs.Set(winres.RT_RCDATA, winres.Name(name), 0x0409, want)
+			}
+		}
+		for _, name := range setNames {
+			_ = rs.Set(winres.RT_RCDATA, winres.Name(name), 0x0409, opts.SetRCDATA[name])
+		}
 	})
 }
 
@@ -62,35 +113,11 @@ func (s *Service) AddSignatureBytes(data, cert []byte) ([]byte, error) {
 	return refreshPEChecksum(out), nil
 }
 
-func (s *Service) SetVersionInfoBytes(data []byte, vi version.Info) ([]byte, error) {
-	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
-		rs.SetVersionInfo(vi)
-	})
-}
-
 // AddRCDATAResource adds or replaces a named RT_RCDATA resource (language
 // en-US 0x409) while preserving every other resource.
 func AddRCDATAResource(data []byte, name string, content []byte) ([]byte, error) {
 	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
 		_ = rs.Set(winres.RT_RCDATA, winres.Name(name), 0x0409, content)
-	})
-}
-
-// AddRCDATAResources merges multiple named RT_RCDATA resources in a single
-// resource-table rewrite (language en-US 0x409), preserving unrelated resources.
-func AddRCDATAResources(data []byte, resources map[string][]byte) ([]byte, error) {
-	if len(resources) == 0 {
-		return bytes.Clone(data), nil
-	}
-	names := make([]string, 0, len(resources))
-	for name := range resources {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return patchEXEReader(bytes.NewReader(data), func(rs *winres.ResourceSet) {
-		for _, name := range names {
-			_ = rs.Set(winres.RT_RCDATA, winres.Name(name), 0x0409, resources[name])
-		}
 	})
 }
 
@@ -284,5 +311,5 @@ func PatchRCDATAResource(data []byte, name string, content []byte) ([]byte, erro
 	for i := off + len(content); i < off+size; i++ {
 		out[i] = 0
 	}
-	return RefreshChecksum(out), nil
+	return refreshPEChecksum(out), nil
 }

@@ -223,7 +223,8 @@ func renderChartPNG(fonts *Fonts, pal Palette, b Block) ([]byte, int, int, error
 	chartOnly := b
 	chartOnly.Notes = nil
 	const vTop, pad, scale = 10000.0, 2.0, 2.5
-	endY := drawChart(NewPainter(nullCanvas{}, fonts), pal, chartOnly, 0, contentWidth, vTop)
+	painter := NewPainter(nullCanvas{}, fonts)
+	endY := drawChart(painter, pal, chartOnly, 0, contentWidth, vTop)
 	cardH := max((vTop-endY)-space2*2+6, 80.0)
 	rc := acquireRasterCanvas(contentWidth+pad*2, cardH+pad*2, scale)
 	defer func() {
@@ -231,7 +232,8 @@ func renderChartPNG(fonts *Fonts, pal Palette, b Block) ([]byte, int, int, error
 			rasterCanvasPool.Put(rc)
 		}
 	}()
-	drawChart(NewPainter(rc, fonts), pal, chartOnly, pad, contentWidth, cardH+pad+space1)
+	painter.SetCanvas(rc)
+	drawChart(painter, pal, chartOnly, pad, contentWidth, cardH+pad+space1)
 	var buf bytes.Buffer
 	buf.Grow(64 * 1024)
 	if err := (&png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &sharedPNGBufPool}).Encode(&buf, rc.img); err != nil {

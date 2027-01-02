@@ -67,10 +67,6 @@ func readPECertInfo(r io.ReaderAt) (uint32, uint32, int64, error) {
 
 // RefreshChecksum recalculates the PE OptionalHeader CheckSum in-place on a
 // cloned slice so post-patch PE binaries keep a valid header checksum.
-func RefreshChecksum(data []byte) []byte {
-	return refreshPEChecksum(bytes.Clone(data))
-}
-
 func refreshPEChecksum(data []byte) []byte {
 	if len(data) < peSignatureOffset+4 {
 		return data

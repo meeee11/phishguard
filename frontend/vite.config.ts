@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
 import { readFileSync } from 'node:fs';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
@@ -30,7 +30,7 @@ function readAdminPath(configPath: string): string {
   }
 }
 
-const PRECOMPRESS_EXTS = new Set([
+const PRECOMPRESS_TEXT_EXTS = new Set([
   '.js',
   '.mjs',
   '.css',
@@ -39,6 +39,10 @@ const PRECOMPRESS_EXTS = new Set([
   '.html',
   '.txt',
   '.xml',
+]);
+
+const PRECOMPRESS_EXTS = new Set([
+  ...PRECOMPRESS_TEXT_EXTS,
   '.wasm',
   '.ico',
 ]);
@@ -64,19 +68,31 @@ async function precompressAssetsDir(outDir: string): Promise<void> {
       const fullPath = path.join(assetsDir, name);
       const raw = await readFile(fullPath);
       if (raw.length < 256) continue;
+      const ext = path.extname(name).toLowerCase();
+      const brotliMode = PRECOMPRESS_TEXT_EXTS.has(ext)
+        ? zlibConstants.BROTLI_MODE_TEXT
+        : zlibConstants.BROTLI_MODE_GENERIC;
       const [br, gz] = await Promise.all([
         brotliCompressAsync(raw, {
           params: {
             [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
-            [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+            [zlibConstants.BROTLI_PARAM_MODE]: brotliMode,
           },
         }),
         gzipAsync(raw, { level: 9 }),
       ]);
       const writes: Promise<void>[] = [];
-      if (br.length > 0 && br.length < raw.length) writes.push(writeFile(`${fullPath}.br`, br));
-      if (gz.length > 0 && gz.length < raw.length) writes.push(writeFile(`${fullPath}.gz`, gz));
-      if (writes.length > 0) await Promise.all(writes);
+      const hasBr = br.length > 0 && br.length < raw.length;
+      const hasGz = gz.length > 0 && gz.length < raw.length;
+      if (hasBr) writes.push(writeFile(`${fullPath}.br`, br));
+      if (hasGz) writes.push(writeFile(`${fullPath}.gz`, gz));
+      if (writes.length > 0) {
+        await Promise.all(writes);
+        // Drop the uncompressed original once a .gz sidecar is persisted so the Go binary
+        // doesn't embed three copies of every JS/CSS bundle; backend streams gzip.NewReader
+        // on the rare uncompressed or Range request.
+        if (hasGz) await unlink(fullPath);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));

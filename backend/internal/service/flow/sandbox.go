@@ -136,14 +136,13 @@ func SandboxBridgeCSPSource() string {
 
 type sandboxMemStore struct {
 	FlowStore
-	scenario               store.Scenario
-	pages                  []store.ScenarioPage
-	pagesByID, pagesByPath map[string]store.ScenarioPage
-	transitions            map[string][]store.ScenarioTransition
-	session                store.FlowSession
-	target                 store.CampaignTarget
-	campaign               store.Campaign
-	drops                  []store.DropEvent
+	scenario    store.Scenario
+	pages       []store.ScenarioPage
+	transitions map[string][]store.ScenarioTransition
+	session     store.FlowSession
+	target      store.CampaignTarget
+	campaign    store.Campaign
+	drops       []store.DropEvent
 }
 
 func (m *sandboxMemStore) GetScenario(_ context.Context, id string) (store.Scenario, error) {
@@ -167,17 +166,8 @@ func (m *sandboxMemStore) GetCanaryTokenByHash(context.Context, string) (store.C
 func (m *sandboxMemStore) RecordCanaryEvent(_ context.Context, e store.CanaryEvent) (store.CanaryEvent, error) {
 	return e, nil
 }
-func (m *sandboxMemStore) GetScenarioPage(_ context.Context, id string) (store.ScenarioPage, error) {
-	return pageOrNotFound(m.pagesByID, id)
-}
 func (m *sandboxMemStore) ListScenarioPages(context.Context, string) ([]store.ScenarioPage, int, error) {
 	return m.pages, len(m.pages), nil
-}
-func (m *sandboxMemStore) GetScenarioPageByPath(_ context.Context, _, path string) (store.ScenarioPage, error) {
-	return pageOrNotFound(m.pagesByPath, canonicalClickPath(path))
-}
-func (m *sandboxMemStore) ListScenarioTransitions(_ context.Context, pageID string) ([]store.ScenarioTransition, int, error) {
-	return m.transitions[pageID], len(m.transitions[pageID]), nil
 }
 func (m *sandboxMemStore) ListAllScenarioTransitions(context.Context, string) ([]store.ScenarioTransition, error) {
 	var all []store.ScenarioTransition
@@ -306,7 +296,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 	}
 	now := doctime.Now()
 	mem := &sandboxMemStore{
-		scenario: sc, pages: pages, pagesByID: pageByID, pagesByPath: pageByPath, transitions: allTr,
+		scenario: sc, pages: pages, transitions: allTr,
 		session: store.FlowSession{
 			ID: "sandbox-session", PageTokenHash: TokenHash("sandbox-token"), ScenarioID: sc.ID,
 			CampaignID: "sandbox-campaign", TargetID: "sandbox-target", CurrentPageID: curPage.ID,
@@ -407,10 +397,10 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		targetAttrs := map[string]string{"email": sampleEmail, "display_name": sampleName, "name": sampleName, "org_path": sampleOrg, "tags": sampleTags, "status": "active"}
 		tmplVars := simEngine.buildTemplateVarsFromMap(finalAllVars, curPage, targetAttrs, map[string]string{"name": sc.Name, "org_name": "ACME", "status": "running"})
 		if strings.Contains(content, "{{.") {
-			content = StripUnfilledMarkers(substituteVars(content, tmplVars))
+			content = substituteTemplateVars(content, tmplVars, true, false)
 		}
 		if renderSc.LayoutHTML != "" && strings.Contains(renderSc.LayoutHTML, "{{.") {
-			renderSc.LayoutHTML = substituteLayoutVars(renderSc.LayoutHTML, tmplVars)
+			renderSc.LayoutHTML = substituteTemplateVars(renderSc.LayoutHTML, tmplVars, true, true)
 		}
 	}
 	stateVars := make(map[string]string)

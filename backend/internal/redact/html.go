@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"regexp"
 	"strings"
+
+	"phishguard/internal/util"
 )
 
 var (
@@ -16,7 +18,7 @@ var (
 // field names from page HTML so server-side password redaction catches obfuscated names
 // even when client JS hints are stripped or bypassed.
 func ExtractHTMLPasswordInputNames(htmlContent string) []string {
-	if !strings.Contains(strings.ToLower(htmlContent), "password") {
+	if util.LastIndexASCIIFold(htmlContent, "password") < 0 {
 		return nil
 	}
 	seen := map[string]bool{}

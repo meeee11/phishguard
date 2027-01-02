@@ -1,31 +1,90 @@
 import type { ComponentType } from 'react';
+import { loadI18nChunks, type I18nChunk } from '@/i18n';
 
 type ModuleLoader<T extends ComponentType<never> = ComponentType<never>> = () => Promise<{ default: T }>;
+
+function withI18n<T extends ComponentType<never>>(loader: ModuleLoader<T>, ...chunks: I18nChunk[]): ModuleLoader<T> {
+  return () => Promise.all([loader(), loadI18nChunks(...chunks)]).then(([mod]) => mod);
+}
 
 export const loadAppShell = () => import('./AppShell').then(m => ({ default: m.AppShell }));
 export const loadNotFoundPage = () => import('./NotFoundPage').then(m => ({ default: m.NotFoundPage }));
 export const loadLoginPage = () => import('@/modules/auth/LoginPage').then(m => ({ default: m.LoginPage }));
 export const loadDashboardPage = () => import('@/modules/dashboard/DashboardPage').then(m => ({ default: m.DashboardPage }));
-export const loadCampaignsPage = () => import('@/modules/campaigns/CampaignsPage').then(m => ({ default: m.CampaignsPage }));
-export const loadCampaignDetailPage = () => import('@/modules/campaigns/CampaignDetailPage').then(m => ({ default: m.CampaignDetailPage }));
-export const loadAudiencePage = () => import('@/modules/audience/AudiencePage').then(m => ({ default: m.AudiencePage }));
-export const loadOrgUnitDetailPage = () => import('@/modules/audience/OrgUnitDetailPage').then(m => ({ default: m.OrgUnitDetailPage }));
-export const loadRosterDetailPage = () => import('@/modules/audience/RosterDetailPage').then(m => ({ default: m.RosterDetailPage }));
-export const loadTemplatesPage = () => import('@/modules/templates/TemplatesPage').then(m => ({ default: m.TemplatesPage }));
-export const loadKitsPage = () => import('@/modules/kits/KitsPage').then(m => ({ default: m.KitsPage }));
-export const loadAttachmentsPage = () => import('@/modules/attachments/AttachmentsPage').then(m => ({ default: m.AttachmentsPage }));
-export const loadScenarioListPage = () => import('@/modules/scenarios/ScenarioListPage').then(m => ({ default: m.ScenarioListPage }));
-export const loadScenarioEditorPage = () => import('@/modules/scenarios/ScenarioEditorPage').then(m => ({ default: m.ScenarioEditorPage }));
-export const loadScenarioPageEditorPage = () => import('@/modules/scenarios/ScenarioPageEditorPage').then(m => ({ default: m.ScenarioPageEditorPage }));
-export const loadSitesPage = () => import('@/modules/sites/SitesPage').then(m => ({ default: m.SitesPage }));
-export const loadSiteDetailPage = () => import('@/modules/sites/SiteDetailPage').then(m => ({ default: m.SiteDetailPage }));
-export const loadSmtpPage = () => import('@/modules/smtp/SmtpPage').then(m => ({ default: m.SmtpPage }));
-export const loadBeaconPage = () => import('@/modules/beacon/BeaconPage').then(m => ({ default: m.BeaconPage }));
-export const loadBuilderPage = () => import('@/modules/builder/BuilderPage').then(m => ({ default: m.BuilderPage }));
+export const loadCampaignsPage = withI18n(
+  () => import('@/modules/campaigns/CampaignsPage').then(m => ({ default: m.CampaignsPage })),
+  'campaign', 'audience', 'content', 'smtp',
+);
+export const loadCampaignDetailPage = withI18n(
+  () => import('@/modules/campaigns/CampaignDetailPage').then(m => ({ default: m.CampaignDetailPage })),
+  'campaign', 'audience', 'content', 'smtp',
+);
+export const loadAudiencePage = withI18n(
+  () => import('@/modules/audience/AudiencePage').then(m => ({ default: m.AudiencePage })),
+  'audience', 'campaign',
+);
+export const loadOrgUnitDetailPage = withI18n(
+  () => import('@/modules/audience/OrgUnitDetailPage').then(m => ({ default: m.OrgUnitDetailPage })),
+  'audience', 'campaign',
+);
+export const loadRosterDetailPage = withI18n(
+  () => import('@/modules/audience/RosterDetailPage').then(m => ({ default: m.RosterDetailPage })),
+  'audience', 'campaign',
+);
+export const loadTemplatesPage = withI18n(
+  () => import('@/modules/templates/TemplatesPage').then(m => ({ default: m.TemplatesPage })),
+  'content', 'scenarios',
+);
+export const loadKitsPage = withI18n(
+  () => import('@/modules/kits/KitsPage').then(m => ({ default: m.KitsPage })),
+  'content',
+);
+export const loadAttachmentsPage = withI18n(
+  () => import('@/modules/attachments/AttachmentsPage').then(m => ({ default: m.AttachmentsPage })),
+  'content',
+);
+export const loadScenarioListPage = withI18n(
+  () => import('@/modules/scenarios/ScenarioListPage').then(m => ({ default: m.ScenarioListPage })),
+  'scenarios', 'content',
+);
+export const loadScenarioEditorPage = withI18n(
+  () => import('@/modules/scenarios/ScenarioEditorPage').then(m => ({ default: m.ScenarioEditorPage })),
+  'scenarios', 'content',
+);
+export const loadScenarioPageEditorPage = withI18n(
+  () => import('@/modules/scenarios/ScenarioPageEditorPage').then(m => ({ default: m.ScenarioPageEditorPage })),
+  'scenarios', 'content',
+);
+export const loadSitesPage = withI18n(
+  () => import('@/modules/sites/SitesPage').then(m => ({ default: m.SitesPage })),
+  'sites',
+);
+export const loadSiteDetailPage = withI18n(
+  () => import('@/modules/sites/SiteDetailPage').then(m => ({ default: m.SiteDetailPage })),
+  'sites',
+);
+export const loadSmtpPage = withI18n(
+  () => import('@/modules/smtp/SmtpPage').then(m => ({ default: m.SmtpPage })),
+  'smtp',
+);
+export const loadBeaconPage = withI18n(
+  () => import('@/modules/beacon/BeaconPage').then(m => ({ default: m.BeaconPage })),
+  'redteam',
+);
+export const loadBuilderPage = withI18n(
+  () => import('@/modules/builder/BuilderPage').then(m => ({ default: m.BuilderPage })),
+  'redteam',
+);
 export const loadAuditPage = () => import('@/modules/audit/AuditPage').then(m => ({ default: m.AuditPage }));
 export const loadNotificationsPage = () => import('@/modules/notifications/NotificationsPage').then(m => ({ default: m.NotificationsPage }));
-export const loadSettingsPage = () => import('@/modules/settings/SettingsPage').then(m => ({ default: m.SettingsPage }));
-export const loadWarRoomPage = () => import('@/modules/warroom/WarRoomPage').then(m => ({ default: m.WarRoomPage }));
+export const loadSettingsPage = withI18n(
+  () => import('@/modules/settings/SettingsPage').then(m => ({ default: m.SettingsPage })),
+  'settings', 'smtp', 'redteam',
+);
+export const loadWarRoomPage = withI18n(
+  () => import('@/modules/warroom/WarRoomPage').then(m => ({ default: m.WarRoomPage })),
+  'campaign',
+);
 
 const ROUTE_PREFETCH_MAP: Record<string, ModuleLoader> = {
   '/login': loadLoginPage as ModuleLoader, '/dashboard': loadDashboardPage as ModuleLoader,

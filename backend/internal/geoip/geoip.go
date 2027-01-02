@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"phishguard/internal/logutil"
+	"phishguard/pkg/safeweb"
 )
 
 const (
@@ -593,19 +594,11 @@ func New(dir string) *Service {
 	s := &Service{
 		dir: dir, presets: defaultPresets(), closeCtx: ctx, cancel: cancel,
 		slots: [2]dbSlot{{info: DBFileInfo{IPVersion: xdbIPv4Version}}, {info: DBFileInfo{IPVersion: xdbIPv6Version}}},
-		httpClient: &http.Client{
-			Timeout:   downloadTimeout,
-			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second},
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 5 {
-					return errors.New("too many redirects")
-				}
-				if !strings.EqualFold(req.URL.Scheme, "https") {
-					return fmt.Errorf("refusing non-https redirect to %s", req.URL.Scheme)
-				}
-				return nil
-			},
-		},
+		httpClient: safeweb.NewOutboundClient(safeweb.OutboundPolicy{
+			HTTPSOnly:             true,
+			Timeout:               downloadTimeout,
+			ResponseHeaderTimeout: 30 * time.Second,
+		}),
 	}
 	if strings.TrimSpace(dir) != "" {
 		s.reloadFromDisk()
@@ -865,7 +858,7 @@ func (s *Service) Lookup(rawIP string) Location {
 		shard := &snap.cache[geoShardIndex(addr)]
 		shard.mu.Lock()
 		if shard.items == nil {
-			shard.items = make(map[netip.Addr]Location, geoCacheShardCap)
+			shard.items = make(map[netip.Addr]Location, 16)
 		} else if len(shard.items) >= geoCacheShardCap {
 			clear(shard.items)
 		}

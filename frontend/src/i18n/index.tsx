@@ -3,6 +3,7 @@ import { registerApiLocaleProvider, registerServerMessageResolver } from '@/api/
 import type { TranslationKey } from './zh-CN';
 
 export type Locale = 'zh-CN' | 'en-US';
+export type I18nChunk = 'core' | 'campaign' | 'scenarios' | 'sites' | 'audience' | 'content' | 'smtp' | 'settings' | 'redteam';
 export type InterpolationParams = Record<string, string | number>;
 export type { TranslationKey };
 export const LOCALE_STORAGE_KEY = 'pg:locale';
@@ -10,28 +11,81 @@ export const LOCALE_STORAGE_KEY = 'pg:locale';
 type DictMap = Record<TranslationKey, string>;
 type PartialDict = Record<string, string>;
 
-const LOCALE_LOADERS: Record<Locale, () => Promise<DictMap>> = {
-  'zh-CN': () => import('./zh-CN').then(m => m.zhCN),
-  'en-US': () => import('./en-US').then(m => m.enUS),
+const ALL_CHUNKS: readonly I18nChunk[] = [
+  'core', 'campaign', 'scenarios', 'sites', 'audience', 'content', 'smtp', 'settings', 'redteam',
+];
+
+const CHUNK_LOADERS: Record<Locale, Record<I18nChunk, () => Promise<PartialDict>>> = {
+  'zh-CN': {
+    core: () => import('./chunks/zh-CN/core').then(m => m.core),
+    campaign: () => import('./chunks/zh-CN/campaign').then(m => m.campaign),
+    scenarios: () => import('./chunks/zh-CN/scenarios').then(m => m.scenarios),
+    sites: () => import('./chunks/zh-CN/sites').then(m => m.sites),
+    audience: () => import('./chunks/zh-CN/audience').then(m => m.audience),
+    content: () => import('./chunks/zh-CN/content').then(m => m.content),
+    smtp: () => import('./chunks/zh-CN/smtp').then(m => m.smtp),
+    settings: () => import('./chunks/zh-CN/settings').then(m => m.settings),
+    redteam: () => import('./chunks/zh-CN/redteam').then(m => m.redteam),
+  },
+  'en-US': {
+    core: () => import('./chunks/en-US/core').then(m => m.core),
+    campaign: () => import('./chunks/en-US/campaign').then(m => m.campaign),
+    scenarios: () => import('./chunks/en-US/scenarios').then(m => m.scenarios),
+    sites: () => import('./chunks/en-US/sites').then(m => m.sites),
+    audience: () => import('./chunks/en-US/audience').then(m => m.audience),
+    content: () => import('./chunks/en-US/content').then(m => m.content),
+    smtp: () => import('./chunks/en-US/smtp').then(m => m.smtp),
+    settings: () => import('./chunks/en-US/settings').then(m => m.settings),
+    redteam: () => import('./chunks/en-US/redteam').then(m => m.redteam),
+  },
 };
 
 const dictCache = new Map<Locale, PartialDict>();
-const inflightLoads = new Map<Locale, Promise<PartialDict>>();
+const loadedChunks = new Map<Locale, Set<I18nChunk>>();
+const inflightChunks = new Map<string, Promise<PartialDict>>();
+const requestedChunks = new Set<I18nChunk>(['core']);
+const dictListeners = new Set<() => void>();
 
-async function loadLocaleDict(locale: Locale): Promise<PartialDict> {
-  const cached = dictCache.get(locale);
-  if (cached) return cached;
-  let pending = inflightLoads.get(locale);
-  if (!pending) {
-    pending = LOCALE_LOADERS[locale]()
-      .then(dict => {
-        dictCache.set(locale, dict);
-        return dict;
-      })
-      .finally(() => { inflightLoads.delete(locale); });
-    inflightLoads.set(locale, pending);
+function notifyDictUpdated(): void {
+  for (const fn of dictListeners) fn();
+}
+
+function getLoadedSet(locale: Locale): Set<I18nChunk> {
+  let s = loadedChunks.get(locale);
+  if (!s) {
+    s = new Set<I18nChunk>();
+    loadedChunks.set(locale, s);
   }
-  return pending;
+  return s;
+}
+
+async function ensureLocaleChunks(locale: Locale, chunks: readonly I18nChunk[]): Promise<PartialDict> {
+  const loaded = getLoadedSet(locale);
+  const missing = chunks.filter(c => !loaded.has(c));
+  if (missing.length === 0) {
+    return dictCache.get(locale) ?? {};
+  }
+  const parts = await Promise.all(missing.map(chunk => {
+    const inflightKey = `${locale}:${chunk}`;
+    let pending = inflightChunks.get(inflightKey);
+    if (!pending) {
+      pending = CHUNK_LOADERS[locale][chunk]()
+        .finally(() => { inflightChunks.delete(inflightKey); });
+      inflightChunks.set(inflightKey, pending);
+    }
+    return pending;
+  }));
+  const merged: PartialDict = { ...(dictCache.get(locale) ?? {}) };
+  for (let i = 0; i < missing.length; i++) {
+    Object.assign(merged, parts[i]);
+    loaded.add(missing[i]!);
+  }
+  dictCache.set(locale, merged);
+  if (activeLocaleSnapshot === locale) {
+    activeDictSnapshot = merged;
+    notifyDictUpdated();
+  }
+  return merged;
 }
 
 function readInitialLocale(): Locale {
@@ -74,10 +128,17 @@ registerServerMessageResolver((key, params) => {
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
+export async function loadI18nChunks(...chunks: I18nChunk[]): Promise<void> {
+  if (chunks.length === 0) return;
+  for (const c of chunks) requestedChunks.add(c);
+  await ensureLocaleChunks(activeLocaleSnapshot, chunks);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export async function initI18n(): Promise<void> {
   const locale = readInitialLocale();
   activeLocaleSnapshot = locale;
-  const dict = await loadLocaleDict(locale);
+  const dict = await ensureLocaleChunks(locale, [...requestedChunks]);
   activeDictSnapshot = dict;
   syncDocumentLang(locale);
   if (!document.title) {
@@ -90,6 +151,8 @@ export async function initI18n(): Promise<void> {
 // eslint-disable-next-line react-refresh/only-export-components
 export function primeLocaleDict(locale: Locale, dict: DictMap): void {
   dictCache.set(locale, dict);
+  const loaded = getLoadedSet(locale);
+  for (const c of ALL_CHUNKS) loaded.add(c);
   if (activeLocaleSnapshot === locale || Object.keys(activeDictSnapshot).length === 0) activeDictSnapshot = dict;
 }
 
@@ -110,18 +173,27 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     activeLocaleSnapshot = locale;
     syncDocumentLang(locale);
-    void loadLocaleDict(locale).then(loaded => {
+    const onUpdate = () => {
+      if (!cancelled && activeLocaleSnapshot === locale) {
+        setDict(dictCache.get(locale) ?? activeDictSnapshot);
+      }
+    };
+    dictListeners.add(onUpdate);
+    void ensureLocaleChunks(locale, [...requestedChunks]).then(loaded => {
       if (cancelled) return;
       activeDictSnapshot = loaded;
       setDict(loaded);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      dictListeners.delete(onUpdate);
+    };
   }, [locale]);
 
   const localeReqIdRef = useRef(0);
   const setLocale = useCallback((next: Locale) => {
     const reqId = ++localeReqIdRef.current;
-    void loadLocaleDict(next).then(loaded => {
+    void ensureLocaleChunks(next, [...requestedChunks]).then(loaded => {
       if (reqId !== localeReqIdRef.current) return;
       activeLocaleSnapshot = next;
       try { localStorage.setItem(LOCALE_STORAGE_KEY, next); } catch { /* ignore */ }

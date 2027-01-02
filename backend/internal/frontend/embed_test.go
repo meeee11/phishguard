@@ -22,8 +22,14 @@ func ensureTestBundle(t *testing.T) string {
 		if _, err := fs.Stat(spaFS, "index.html"); err == nil {
 			if entries, err := fs.ReadDir(spaFS, "assets"); err == nil {
 				for _, e := range entries {
-					if !e.IsDir() && strings.HasSuffix(e.Name(), ".js") {
+					if e.IsDir() {
+						continue
+					}
+					if strings.HasSuffix(e.Name(), ".js") {
 						return e.Name()
+					}
+					if strings.HasSuffix(e.Name(), ".js.gz") {
+						return strings.TrimSuffix(e.Name(), ".gz")
 					}
 				}
 			}
@@ -148,5 +154,57 @@ func TestPrecompressedAssetsGzipETagAndRefusals(t *testing.T) {
 	h(postRec, httptest.NewRequest(http.MethodPost, adminPath+"/dashboard", nil))
 	if postRec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST spa fallback -> %d, want 405", postRec.Code)
+	}
+}
+
+func TestCompressedOnlyAssetServing(t *testing.T) {
+	origFS, origHashes := spaFS, staticScriptHashes
+	payload := []byte(strings.Repeat("export const v = 'phishguard-compressed-only';\n", 40))
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	_, _ = gw.Write(payload)
+	_ = gw.Close()
+	spaFS = fstest.MapFS{
+		"index.html":          {Data: []byte(`<!doctype html><html><head><script type="module" src="/assets/only.js"></script></head><body></body></html>`)},
+		"assets/only.js.gz":   {Data: gzBuf.Bytes()},
+		"assets/only.js.br":   {Data: []byte("fake-br-smaller")},
+	}
+	shellCache, assetMetaCache = sync.Map{}, sync.Map{}
+	staticScriptHashesOnce, staticScriptHashes = sync.Once{}, nil
+	t.Cleanup(func() {
+		spaFS, shellCache, assetMetaCache = origFS, sync.Map{}, sync.Map{}
+		staticScriptHashesOnce, staticScriptHashes = sync.Once{}, origHashes
+	})
+
+	h := Handler("/adm")
+	// 1. Uncompressed client receives streamed gunzipped payload with exact length.
+	rawRec := httptest.NewRecorder()
+	h(rawRec, httptest.NewRequest(http.MethodGet, "/adm/assets/only.js", nil))
+	if rawRec.Code != http.StatusOK || rawRec.Header().Get("Content-Encoding") != "" || !bytes.Equal(rawRec.Body.Bytes(), payload) {
+		t.Fatalf("uncompressed status=%d ce=%q len=%d/%d", rawRec.Code, rawRec.Header().Get("Content-Encoding"), rawRec.Body.Len(), len(payload))
+	}
+	// 2. Gzip client receives .gz sidecar directly.
+	gzReq := httptest.NewRequest(http.MethodGet, "/adm/assets/only.js", nil)
+	gzReq.Header.Set("Accept-Encoding", "gzip")
+	gzRec := httptest.NewRecorder()
+	h(gzRec, gzReq)
+	if gzRec.Code != http.StatusOK || gzRec.Header().Get("Content-Encoding") != "gzip" || !bytes.Equal(gzRec.Body.Bytes(), gzBuf.Bytes()) {
+		t.Fatalf("gzip status=%d ce=%q len=%d", gzRec.Code, gzRec.Header().Get("Content-Encoding"), gzRec.Body.Len())
+	}
+	// 3. Brotli client receives .br sidecar directly.
+	brReq := httptest.NewRequest(http.MethodGet, "/adm/assets/only.js", nil)
+	brReq.Header.Set("Accept-Encoding", "br, gzip")
+	brRec := httptest.NewRecorder()
+	h(brRec, brReq)
+	if brRec.Code != http.StatusOK || brRec.Header().Get("Content-Encoding") != "br" || brRec.Body.String() != "fake-br-smaller" {
+		t.Fatalf("br status=%d ce=%q body=%q", brRec.Code, brRec.Header().Get("Content-Encoding"), brRec.Body.String())
+	}
+	// 4. Range request works seamlessly by decompressing on demand.
+	rangeReq := httptest.NewRequest(http.MethodGet, "/adm/assets/only.js", nil)
+	rangeReq.Header.Set("Range", "bytes=0-15")
+	rangeRec := httptest.NewRecorder()
+	h(rangeRec, rangeReq)
+	if rangeRec.Code != http.StatusPartialContent || !bytes.Equal(rangeRec.Body.Bytes(), payload[:16]) {
+		t.Fatalf("range status=%d body=%q", rangeRec.Code, rangeRec.Body.String())
 	}
 }

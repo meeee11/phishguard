@@ -538,8 +538,6 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 	if err != nil {
 		return nil, err
 	}
-	padded := make([]byte, ConfigCapacity)
-	copy(padded, cfgBlock)
 
 	// L0 RuntimeBase, content-addressed by custom_source sha256 and toolchain
 	// fingerprint so repeat builds of the same source hit L0/L1.
@@ -574,6 +572,8 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
 		return nil, err
 	}
+	padded := make([]byte, ConfigCapacity)
+	copy(padded, cfgBlock)
 	stageTimings["l1_ms"] = time.Since(t1).Milliseconds()
 	stageTimings["l1_package_ms"] = l1BuildMs
 	if l1Hit {
@@ -739,7 +739,9 @@ func (s *Service) l1CacheKey(l0Key string, rb *ResolvedBuild) (string, error) {
 
 func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error) {
 	meta := rb.Packaging.Metadata
-	out := bytes.Clone(base)
+	opts := peutil.PackageOptions{
+		StripManifest: meta.StripManifest,
+	}
 	if meta.ResourcesAttachmentID != "" {
 		if s.attach == nil {
 			return nil, fmt.Errorf("resources attachment configured but resolver missing")
@@ -748,10 +750,7 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		if err != nil {
 			return nil, fmt.Errorf("resolve resources attachment: %w", err)
 		}
-		out, err = s.pe.CopyAllResourcesBytes(src, out)
-		if err != nil {
-			return nil, fmt.Errorf("copy resources: %w", err)
-		}
+		opts.ResourcesEXE = src
 	}
 	if meta.IconAttachmentID != "" {
 		if s.attach == nil {
@@ -761,39 +760,20 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		if err != nil {
 			return nil, fmt.Errorf("resolve icon attachment: %w", err)
 		}
-		out, err = s.pe.ReplaceIconBytes(out, icon)
-		if err != nil {
-			return nil, fmt.Errorf("replace icon: %w", err)
-		}
-	}
-	if meta.StripManifest {
-		var err error
-		out, err = s.pe.StripManifestBytes(out)
-		if err != nil {
-			return nil, fmt.Errorf("strip manifest: %w", err)
-		}
+		opts.IconICO = icon
 	}
 	if meta.VersionInfo != nil {
 		vi, err := buildVersionInfo(meta.VersionInfo)
 		if err != nil {
 			return nil, err
 		}
-		out, err = s.pe.SetVersionInfoBytes(out, vi)
-		if err != nil {
-			return nil, fmt.Errorf("apply version info: %w", err)
-		}
+		opts.VersionInfo = &vi
 	}
-	// Preserve the AGENTCFG slot after resource merging.
-	if _, size, ok := peutil.FindResourceData(out, "AGENTCFG"); !ok || size != ConfigCapacity {
-		placeholder := make([]byte, ConfigCapacity)
-		copy(placeholder, []byte("AGCF"))
-		placeholder[5] = 4
-		var err error
-		out, err = peutil.AddRCDATAResource(out, "AGENTCFG", placeholder)
-		if err != nil {
-			return nil, fmt.Errorf("restore AGENTCFG resource: %w", err)
-		}
-	}
+	placeholder := make([]byte, ConfigCapacity)
+	copy(placeholder, []byte("AGCF"))
+	placeholder[5] = 4
+	opts.EnsureRCDATA = map[string][]byte{"AGENTCFG": placeholder}
+
 	resBytes := make(map[string][]byte)
 	for _, f := range rb.Behavior.Files {
 		if !model.IsWorkspaceResourcePath(f.Path) {
@@ -806,14 +786,15 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		resBytes[model.WorkspaceResourceName(f.Path)] = data
 	}
 	if len(resBytes) > 0 {
-		merged, err := peutil.AddRCDATAResources(out, resBytes)
-		if err != nil {
-			return nil, fmt.Errorf("embed workspace resources: %w", err)
-		}
-		out = merged
-		if _, size, ok := peutil.FindResourceData(out, "AGENTCFG"); !ok || size != ConfigCapacity {
-			return nil, fmt.Errorf("AGENTCFG resource lost after embedding workspace resources")
-		}
+		opts.SetRCDATA = resBytes
+	}
+
+	out, err := s.pe.ApplyPackagingBytes(base, opts)
+	if err != nil {
+		return nil, fmt.Errorf("package resources: %w", err)
+	}
+	if _, size, ok := peutil.FindResourceData(out, "AGENTCFG"); !ok || size != ConfigCapacity {
+		return nil, fmt.Errorf("AGENTCFG resource lost after packaging")
 	}
 	return out, nil
 }
@@ -871,8 +852,6 @@ func (s *Service) injectAndSign(exe []byte, cfgBlockPadded []byte, rb *ResolvedB
 		if err != nil {
 			return nil, fmt.Errorf("attach signature blob: %w", err)
 		}
-	} else {
-		out = peutil.RefreshChecksum(out)
 	}
 	return out, nil
 }

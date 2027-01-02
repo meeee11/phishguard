@@ -7,7 +7,7 @@ import {
   Settings, ShieldAlert, Users, WifiOff, Workflow, Wrench, X,
 } from 'lucide-react';
 import { Badge, Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } from '@/design-system';
-import { useT, type TranslationKey } from '@/i18n';
+import { loadI18nChunks, useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useBooleanStorage } from '@/lib/useLocalStorageState';
 import { reconnectSseNow } from '@/lib/sse';
@@ -18,10 +18,16 @@ import { BrandMark } from './BrandMark';
 import { NotificationsPopover } from './NotificationsPopover';
 import { prefetchRoute } from './routeLoaders';
 
-const loadCommandMenu = () => import('./CommandMenu').then(m => ({ default: m.CommandMenu }));
+const loadCommandMenu = () =>
+  Promise.all([
+    import('./CommandMenu'),
+    loadI18nChunks('campaign', 'scenarios', 'sites', 'content', 'redteam'),
+  ]).then(([m]) => ({ default: m.CommandMenu }));
 const CommandMenu = lazy(loadCommandMenu);
 const ChangePasswordModal = lazy(() => import('@/modules/auth/ChangePasswordModal').then(m => ({ default: m.ChangePasswordModal })));
-const ShortcutsModal = lazy(() => import('./ShortcutsModal').then(m => ({ default: m.ShortcutsModal })));
+const ShortcutsModal = lazy(() =>
+  Promise.all([import('./ShortcutsModal'), loadI18nChunks('campaign')]).then(([m]) => ({ default: m.ShortcutsModal })),
+);
 const MobileNavDrawer = lazy(() => import('./MobileNavDrawer').then(m => ({ default: m.MobileNavDrawer })));
 const LegalNoticeModal = lazy(() => import('./LegalNoticeModal').then(m => ({ default: m.LegalNoticeModal })));
 

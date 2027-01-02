@@ -17,9 +17,9 @@ ARG RUNTIME_IMAGE=debian:bookworm-slim
 # ── Stage 1: Frontend build ────────────────────────────────────────────
 FROM ${NODE_IMAGE} AS frontend
 WORKDIR /src/frontend
-COPY VERSION /src/VERSION
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci
+COPY VERSION /src/VERSION
 COPY frontend/ ./
 RUN npm run build:embed
 # Vite outDir (../backend/internal/frontend/frontend_dist) resolves to
@@ -30,6 +30,7 @@ FROM ${GO_IMAGE} AS backend
 ARG GIT_COMMIT=""
 ARG BUILD_TIME=""
 ARG GIT_DIRTY=""
+ARG UPDATE_PUBKEY=""
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -46,6 +47,7 @@ RUN RAW_VERSION=$(tr -d ' \t\r\n' < /tmp/VERSION) && \
     LDFLAGS="-s -w -X phishguard/internal/version.Version=${VERSION} -X phishguard/internal/version.BuildTime=${STAMP_TIME}" && \
     if [ -n "${GIT_COMMIT}" ]; then LDFLAGS="${LDFLAGS} -X phishguard/internal/version.Commit=${GIT_COMMIT}"; fi && \
     if [ -n "${GIT_DIRTY}" ]; then LDFLAGS="${LDFLAGS} -X phishguard/internal/version.Dirty=${GIT_DIRTY}"; fi && \
+    if [ -n "${UPDATE_PUBKEY}" ]; then LDFLAGS="${LDFLAGS} -X phishguard/internal/updater.PublicKeyBase64=${UPDATE_PUBKEY}"; fi && \
     echo "Version: ${VERSION}" && \
     CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o /phishguard ./cmd/phishguard
 
@@ -53,10 +55,11 @@ RUN RAW_VERSION=$(tr -d ' \t\r\n' < /tmp/VERSION) && \
 FROM ${RUNTIME_IMAGE} AS runtime-base
 RUN set -eux; \
     apt-get update; \
-    # fonts-noto-cjk supplies system glyphs for the PDF report renderer.
-    pkgs="ca-certificates tzdata fonts-noto-cjk curl"; \
-    apt-get install -y --no-install-recommends $pkgs; \
-    rm -rf /var/lib/apt/lists/*
+    # fonts-noto-cjk supplies NotoSansCJK-{Regular,Bold}.ttc for the PDF renderer;
+    # prune unused Serif TTCs (~70 MB) in the same layer. tzdata is already embedded
+    # in the Go binary via time/tzdata, and HEALTHCHECK uses `phishguard -healthcheck`.
+    apt-get install -y --no-install-recommends ca-certificates fonts-noto-cjk; \
+    rm -rf /usr/share/fonts/opentype/noto/NotoSerifCJK-*.ttc /var/lib/apt/lists/*
 ENV TZ=Asia/Shanghai
 # Run as an unprivileged user. /data is created and chowned BEFORE the
 # VOLUME declaration so a fresh volume inherits phishguard ownership —
@@ -71,11 +74,9 @@ COPY --from=backend /phishguard /usr/local/bin/phishguard
 EXPOSE 8080 80 443
 VOLUME ["/data"]
 # /healthz is the unauthenticated liveness probe (server root, not the
-# admin path), so a plain curl is enough. Exec form only: appending a shell
-# `|| exit 1` here makes the line unparseable as JSON and leaves the container
-# permanently unhealthy. curl -f already exits non-zero on HTTP >= 400.
+# admin path); invoking the binary itself avoids shipping curl inside the container.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+    CMD ["phishguard", "-healthcheck"]
 USER phishguard
 ENTRYPOINT ["phishguard"]
 CMD ["-addr", "0.0.0.0:8080", "-data-dir", "/data"]
@@ -97,9 +98,9 @@ FROM runtime-base AS runtime
 ARG INSTALL_MINGW=1
 USER root
 RUN set -eux; \
-    apt-get update; \
     if [ "$INSTALL_MINGW" = "1" ]; then \
+        apt-get update; \
         apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 g++-mingw-w64-i686; \
-    fi; \
-    rm -rf /var/lib/apt/lists/*
+        rm -rf /var/lib/apt/lists/*; \
+    fi
 USER phishguard

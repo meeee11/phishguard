@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -289,7 +290,7 @@ func (sr *Runner) campaignSiteEntryFor(ctx context.Context, campaignID string) (
 			return campaignSiteEntry{}, err
 		}
 		now := time.Now()
-		ent := campaignSiteEntry{siteID: c.SiteServiceID, status: c.Status, redactPasswords: c.RedactPasswords != 0, expiresAt: now.Add(30 * time.Second)}
+		ent := campaignSiteEntry{siteID: c.SiteServiceID, status: c.Status, name: c.Name, redactPasswords: c.RedactPasswords != 0, expiresAt: now.Add(30 * time.Second)}
 		sr.campaignSites.updateAlive(4096, func(v campaignSiteEntry) bool { return !now.After(v.expiresAt) }, func(m map[string]campaignSiteEntry) {
 			m[campaignID] = ent
 		})
@@ -1357,16 +1358,16 @@ func (sr *Runner) claimAlertSlot(m *map[string]struct{}, key string) bool {
 }
 
 func (sr *Runner) campaignName(ctx context.Context, campaignID string) string {
-	if c, err := sr.store.GetCampaign(ctx, campaignID); campaignID != "" && err == nil {
-		return c.Name
+	if ent, ok := sr.campaignSiteEntryFor(ctx, campaignID); ok {
+		return ent.name
 	}
 	return ""
 }
 
 func (sr *Runner) notifyTargetAlert(ctx context.Context, campaignID, targetID string, titleKey, bodyKey msg.Key, extraBody, level, ntype, link string) {
 	targetLine := "目标 ID：" + targetID
-	if t, err := sr.store.GetTarget(ctx, campaignID, targetID); err == nil {
-		targetLine = "目标：" + t.Email
+	if email, _ := sr.cachedTargetInfo(ctx, campaignID, targetID); email != "" {
+		targetLine = "目标：" + email
 	}
 	sr.notifier.Notify(ctx, notification.Input{
 		Level: level, Type: ntype, CampaignID: campaignID, Link: link,
@@ -1975,9 +1976,9 @@ func (c *tokenCache) setNotFoundDigest(d [32]byte) {
 func (c *tokenCache) stop() { c.stopOnce.Do(func() { close(c.stopCh) }); c.stopWg.Wait() }
 
 type campaignSiteEntry struct {
-	siteID, status  string
-	redactPasswords bool
-	expiresAt       time.Time
+	siteID, status, name string
+	redactPasswords      bool
+	expiresAt            time.Time
 }
 type redirectPageTokenKey struct {
 	parentTokenID string
@@ -2036,15 +2037,26 @@ func isCompressibleContentType(ct string) bool {
 	return strings.HasPrefix(ct, "text/") || strings.Contains(ct, "javascript") || strings.Contains(ct, "json") || strings.Contains(ct, "xml")
 }
 
+var compressedBodyGzipPool = sync.Pool{
+	New: func() any {
+		gz, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return gz
+	},
+}
+
 func newCompressedBody(body []byte, compressible bool) compressedBody {
 	cb := compressedBody{body: body, lenHdr: []string{strconv.Itoa(len(body))}}
 	if compressible && len(body) >= 1024 {
 		var buf bytes.Buffer
 		buf.Grow(len(body) / 2)
-		if gz, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed); err == nil {
-			if _, werr := gz.Write(body); werr == nil && gz.Close() == nil && buf.Len() > 0 && buf.Len() < len(body) {
-				cb.gzip, cb.gzipLenHdr = buf.Bytes(), []string{strconv.Itoa(buf.Len())}
-			}
+		gz := compressedBodyGzipPool.Get().(*gzip.Writer)
+		gz.Reset(&buf)
+		_, werr := gz.Write(body)
+		cerr := gz.Close()
+		gz.Reset(io.Discard)
+		compressedBodyGzipPool.Put(gz)
+		if werr == nil && cerr == nil && buf.Len() > 0 && buf.Len() < len(body) {
+			cb.gzip, cb.gzipLenHdr = buf.Bytes(), []string{strconv.Itoa(buf.Len())}
 		}
 	}
 	return cb

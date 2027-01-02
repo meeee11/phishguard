@@ -454,8 +454,11 @@ func WorkspaceResourceDigest(files []WorkspaceFile) string {
 }
 
 func workspaceSubsetDigest(files []WorkspaceFile, keep func(string) bool) string {
-	summaries := make([]WorkspaceFileSummary, 0, len(files))
-	rawByPath := make(map[string][]byte)
+	type entry struct {
+		path string
+		data []byte
+	}
+	entries := make([]entry, 0, len(files))
 	for _, f := range files {
 		if !keep(f.Path) {
 			continue
@@ -464,19 +467,17 @@ func workspaceSubsetDigest(files []WorkspaceFile, keep func(string) bool) string
 		if err != nil {
 			data = []byte(f.ContentBase64)
 		}
-		sum := sha256.Sum256(data)
-		summaries = append(summaries, WorkspaceFileSummary{Path: f.Path, SHA256: hex.EncodeToString(sum[:]), Size: len(data)})
-		rawByPath[f.Path] = data
+		entries = append(entries, entry{path: f.Path, data: data})
 	}
-	if len(summaries) == 0 {
+	if len(entries) == 0 {
 		return ""
 	}
-	sort.Slice(summaries, func(i, j int) bool { return summaries[i].Path < summaries[j].Path })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })
 	h := sha256.New()
-	for _, s := range summaries {
-		h.Write([]byte(s.Path))
+	for _, e := range entries {
+		h.Write([]byte(e.path))
 		h.Write([]byte{0})
-		h.Write(rawByPath[s.Path])
+		h.Write(e.data)
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))

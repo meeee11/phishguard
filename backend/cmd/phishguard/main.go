@@ -53,6 +53,7 @@ func main() {
 		}
 	}
 	showVersion := flag.Bool("version", false, "print version information and exit")
+	healthcheck := flag.Bool("healthcheck", false, "probe local /healthz endpoint and exit 0 if healthy")
 	addr := flag.String("addr", "0.0.0.0:8080", "HTTP listen address")
 	dataDir := flag.String("data-dir", "data", "directory for runtime state")
 	dbPath := flag.String("db-path", "", "SQLite database path; defaults to <data-dir>/phishguard.db")
@@ -66,6 +67,9 @@ func main() {
 	if *showVersion {
 		fmt.Println(version.Get().CLIString())
 		return
+	}
+	if *healthcheck {
+		os.Exit(runHealthcheck(*addr, *tlsCert != "" && *tlsKey != ""))
 	}
 	if *waitPID > 0 {
 		updater.WaitForProcessExit(*waitPID, 15*time.Second)
@@ -334,4 +338,30 @@ func parseByteLimit(s string) (int64, error) {
 		return 0, errors.New("invalid byte limit")
 	}
 	return n * mult, nil
+}
+
+func runHealthcheck(addr string, https bool) int {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || port == "" {
+		host, port = "127.0.0.1", "8080"
+	} else if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	scheme := "http"
+	client := &http.Client{Timeout: 3 * time.Second}
+	if https {
+		scheme = "https"
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	resp, err := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "healthcheck: %v\n", err)
+		return 1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fmt.Fprintf(os.Stderr, "healthcheck: status %d\n", resp.StatusCode)
+		return 1
+	}
+	return 0
 }

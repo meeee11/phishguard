@@ -73,9 +73,11 @@ int main() {
 	if err != nil {
 		t.Fatalf("compile with agent_pdf.h failed: %v", err)
 	}
-	exe, err = peutil.AddRCDATAResources(exe, map[string][]byte{
-		model.WorkspaceResourceName("resources/sample.pdf"): pdfBytes,
-		"EXTRA_PDF_RES": []byte("%PDF-extra"),
+	exe, err = (&peutil.Service{}).ApplyPackagingBytes(exe, peutil.PackageOptions{
+		SetRCDATA: map[string][]byte{
+			model.WorkspaceResourceName("resources/sample.pdf"): pdfBytes,
+			"EXTRA_PDF_RES": []byte("%PDF-extra"),
+		},
 	})
 	if err != nil {
 		t.Fatalf("embed resources: %v", err)

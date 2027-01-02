@@ -52,7 +52,6 @@ const (
 type RunnerStore interface {
 	store.TxRunner
 	GetSiteService(ctx context.Context, id string) (store.SiteService, error)
-	UpdateSiteService(ctx context.Context, ss store.SiteService) (store.SiteService, error)
 	SetSiteServiceStatus(ctx context.Context, id, status string) error
 	ResetRunningSiteStatuses(ctx context.Context) (int, error)
 	GetSiteAssetByName(ctx context.Context, siteID, name string) (store.SiteAsset, error)
@@ -72,11 +71,9 @@ type RunnerStore interface {
 	CreateCanaryToken(ctx context.Context, t store.CanaryToken) (store.CanaryToken, error)
 	MarkCanaryTokenSeen(ctx context.Context, id string) error
 	RecordCanaryEvent(ctx context.Context, e store.CanaryEvent) (store.CanaryEvent, error)
-	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (store.CanaryTarget, error)
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
 	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
 	GetScenarioPageByPath(ctx context.Context, scenarioID, path string) (store.ScenarioPage, error)
-	UpdateFlowSession(ctx context.Context, s store.FlowSession) (store.FlowSession, error)
 }
 
 type previewAccess struct {

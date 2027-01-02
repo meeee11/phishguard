@@ -84,12 +84,13 @@ describe('i18n dictionary contract', () => {
     expect(cjkLeaks).toEqual([]);
   });
 
-  it('loads the full active locale bundle via initI18n without namespace preloading', async () => {
-    const { initI18n, LOCALE_STORAGE_KEY } = await import('./index');
+  it('loads core chunk via initI18n and merges domain chunks on demand via loadI18nChunks', async () => {
+    const { initI18n, loadI18nChunks, LOCALE_STORAGE_KEY } = await import('./index');
     const prev = localStorage.getItem(LOCALE_STORAGE_KEY);
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, 'en-US');
       await initI18n();
+      await loadI18nChunks('content');
       expect(enUS['attachments.previewTruncated']).toContain('{kb}');
       expect(enUS['attachments.previewTextEmpty']).toBeTruthy();
       expect(document.documentElement.lang).toBe('en-US');

@@ -119,11 +119,11 @@ type CoverSpec struct {
 }
 
 type Builder struct {
-	sink              PageSink
-	fonts             *Fonts
-	pal               Palette
-	chrome            Chrome
-	painter, measurer *Painter
+	sink    PageSink
+	fonts   *Fonts
+	pal     Palette
+	chrome  Chrome
+	painter *Painter
 	canvas  Canvas
 	cursorY float64
 	page    int
@@ -136,7 +136,7 @@ func NewBuilder(sink PageSink, fonts *Fonts, pal Palette, chrome Chrome) (*Build
 	if fAware, ok := sink.(interface{ attachFonts(*Fonts) }); ok {
 		fAware.attachFonts(fonts)
 	}
-	b := &Builder{sink: sink, fonts: fonts, pal: pal, chrome: chrome, measurer: NewPainter(nullCanvas{}, fonts)}
+	b := &Builder{sink: sink, fonts: fonts, pal: pal, chrome: chrome}
 	b.startPage()
 	return b, nil
 }
@@ -194,7 +194,9 @@ func (b *Builder) Add(blocks ...Block) {
 				continue
 			}
 			const vTop = 1e6
-			endY, _ := renderBlock(b.measurer, b.pal, blk, marginX, contentWidth, vTop, math.Inf(1))
+			b.painter.SetCanvas(nullCanvas{})
+			endY, _ := renderBlock(b.painter, b.pal, blk, marginX, contentWidth, vTop, math.Inf(1))
+			b.painter.SetCanvas(b.canvas)
 			if vTop-endY <= avail || (!splittable(blk) && b.atTop()) {
 				b.cursorY, _ = renderBlock(b.painter, b.pal, blk, marginX, contentWidth, b.cursorY, math.Inf(1))
 				break

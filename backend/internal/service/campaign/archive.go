@@ -205,7 +205,7 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 			_ = os.Remove(finalPath)
 			return ArchiveInfo{}, err
 		}
-		if _, _, err := openVerifiedArchive(finalPath, id, false); err != nil {
+		if _, _, err := openVerifiedArchive(finalPath, id, false, false); err != nil {
 			_ = os.Remove(finalPath)
 			return ArchiveInfo{}, apperr.NewInternal("archive verification failed", err)
 		}
@@ -613,7 +613,7 @@ func (s *Service) cleanupOrphanEvidenceFiles(ctx context.Context) {
 	}
 }
 
-func openVerifiedArchive(path, campaignID string, userErrors bool) (*zip.ReadCloser, archiveManifest, error) {
+func openVerifiedArchive(path, campaignID string, userErrors, deferEvidenceHash bool) (*zip.ReadCloser, archiveManifest, error) {
 	rc, err := zip.OpenReader(path)
 	if err != nil {
 		if userErrors {
@@ -629,7 +629,7 @@ func openVerifiedArchive(path, campaignID string, userErrors bool) (*zip.ReadClo
 		}
 		return nil, archiveManifest{}, err
 	}
-	if err := verifyArchiveFiles(&rc.Reader, manifest); err != nil {
+	if err := verifyArchiveFilesWithOpts(&rc.Reader, manifest, deferEvidenceHash); err != nil {
 		_ = rc.Close()
 		if userErrors {
 			return nil, archiveManifest{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
@@ -672,7 +672,13 @@ func readArchiveManifest(reader *zip.Reader, campaignID string) (archiveManifest
 	return archiveManifest{}, errors.New("archive has no manifest.json")
 }
 
+var errArchiveCorrupt = errors.New("archive payload failed integrity check")
+
 func verifyArchiveFiles(reader *zip.Reader, manifest archiveManifest) error {
+	return verifyArchiveFilesWithOpts(reader, manifest, false)
+}
+
+func verifyArchiveFilesWithOpts(reader *zip.Reader, manifest archiveManifest, skipEvidenceHash bool) error {
 	if len(reader.File) > maxArchiveEntries || len(manifest.Files) > maxArchiveEntries {
 		return fmt.Errorf("archive entry count exceeds limit %d", maxArchiveEntries)
 	}
@@ -705,6 +711,9 @@ func verifyArchiveFiles(reader *zip.Reader, manifest archiveManifest) error {
 		f, ok := byName[want.Path]
 		if !ok {
 			return fmt.Errorf("archive missing %s", want.Path)
+		}
+		if skipEvidenceHash && strings.HasPrefix(want.Path, "files/evidence/") {
+			continue
 		}
 		h := sha256.New()
 		n, err := copyZipEntryLimited(f, h, want.Size+1)
@@ -742,7 +751,8 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 		}
 		path = serverPath
 	}
-	rc, manifest, err := openVerifiedArchive(path, id, true)
+	deferEvidenceHash := s.evidenceDir != ""
+	rc, manifest, err := openVerifiedArchive(path, id, true, deferEvidenceHash)
 	if err != nil {
 		return store.Campaign{}, err
 	}
@@ -780,9 +790,12 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 			}
 		}()
 	}
-	createdEvidence, err := s.extractEvidenceWithLocks(&rc.Reader, manifest, allowedPayloads, allowedBlobs, heldBlobLocks)
+	createdEvidence, err := s.extractEvidenceWithLocks(&rc.Reader, manifest, allowedPayloads, allowedBlobs, heldBlobLocks, deferEvidenceHash)
 	if err != nil {
 		_ = rc.Close()
+		if errors.Is(err, errArchiveCorrupt) {
+			return store.Campaign{}, apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil)).WithCause(err)
+		}
 		return store.Campaign{}, apperr.NewInternal("restore evidence", err)
 	}
 	if len(manifest.TableFiles) == 0 {
@@ -1024,10 +1037,10 @@ func fileSHA256Hex(filePath string) (string, error) {
 }
 
 func (s *Service) extractEvidence(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool, allowedBlobs map[string]bool) ([]string, error) {
-	return s.extractEvidenceWithLocks(reader, manifest, allowedPayloads, allowedBlobs, nil)
+	return s.extractEvidenceWithLocks(reader, manifest, allowedPayloads, allowedBlobs, nil, false)
 }
 
-func (s *Service) extractEvidenceWithLocks(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool, allowedBlobs map[string]bool, heldBlobLocks map[string]bool) ([]string, error) {
+func (s *Service) extractEvidenceWithLocks(reader *zip.Reader, manifest archiveManifest, allowedPayloads map[string]bool, allowedBlobs map[string]bool, heldBlobLocks map[string]bool, verifyManifestHash bool) ([]string, error) {
 	if s.evidenceDir == "" {
 		return nil, nil
 	}
@@ -1096,6 +1109,13 @@ func (s *Service) extractEvidenceWithLocks(reader *zip.Reader, manifest archiveM
 				}
 				if wantExistingHash != "" {
 					if existingHash, herr := fileSHA256Hex(target); herr == nil && strings.EqualFold(existingHash, wantExistingHash) {
+						if verifyManifestHash {
+							h := sha256.New()
+							n, cerr := copyZipEntryLimited(f, h, wantSize+1)
+							if cerr != nil || n != wantSize || (mf.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), mf.SHA256)) {
+								return fmt.Errorf("%w: %s", errArchiveCorrupt, f.Name)
+							}
+						}
 						now := time.Now()
 						_ = os.Chtimes(target, now, now)
 						return nil
@@ -1113,12 +1133,14 @@ func (s *Service) extractEvidenceWithLocks(reader *zip.Reader, manifest archiveM
 				return err
 			}
 			if n != wantSize {
-				return fmt.Errorf("archive evidence %s size mismatch (%d != %d)", f.Name, n, wantSize)
+				return fmt.Errorf("%w: archive evidence %s size mismatch (%d != %d)", errArchiveCorrupt, f.Name, n, wantSize)
 			}
-			if expectedBlobSHA != "" {
-				if actualSHA := hex.EncodeToString(hasher.Sum(nil)); actualSHA != expectedBlobSHA {
-					return fmt.Errorf("archive CAS evidence %s digest mismatch (%s != %s)", f.Name, actualSHA, expectedBlobSHA)
-				}
+			actualSHA := hex.EncodeToString(hasher.Sum(nil))
+			if verifyManifestHash && mf.SHA256 != "" && !strings.EqualFold(actualSHA, mf.SHA256) {
+				return fmt.Errorf("%w: archive evidence %s manifest digest mismatch", errArchiveCorrupt, f.Name)
+			}
+			if expectedBlobSHA != "" && !strings.EqualFold(actualSHA, expectedBlobSHA) {
+				return fmt.Errorf("%w: archive CAS evidence %s digest mismatch (%s != %s)", errArchiveCorrupt, f.Name, actualSHA, expectedBlobSHA)
 			}
 			return nil
 		}
