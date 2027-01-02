@@ -60,7 +60,8 @@ describe('Security, Network & SettingsPage smoke', () => {
     await waitFor(() => expect(updateConnectivityPolicySettings).toHaveBeenCalledWith(false));
     renderWithProviders(<SettingsPage />, { initialEntries: ['/settings?tab=toolchain'] });
     expect(await screen.findByText('MinGW C++ 编译器路径')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '证书与编译' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('tab', { name: '网络与工具链' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('radio', { name: '证书与编译' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('enables saving Trusted Proxies when initial server spec is empty', async () => {

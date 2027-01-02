@@ -4,13 +4,15 @@ import { useIsFetching } from '@tanstack/react-query';
 import {
   ChevronDown, ChevronRight, ChevronsUpDown, Globe, KeyRound, Keyboard, LayoutDashboard, LogOut, Mail, Menu,
   Package, PanelLeftClose, PanelLeftOpen, Paperclip, Radio, Scale, Search, Send, Server,
-  Settings, ShieldAlert, Users, WifiOff, Workflow, Wrench, X,
+  Settings, ShieldAlert, Sparkles, Users, WifiOff, Workflow, Wrench, X,
 } from 'lucide-react';
 import { Badge, Button, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipProvider } from '@/design-system';
 import { loadI18nChunks, useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useBooleanStorage } from '@/lib/useLocalStorageState';
 import { reconnectSseNow } from '@/lib/sse';
+import { GlobalAiPanelView } from '@/modules/ai/GlobalAiContext';
+import { loadGlobalAiPanel, useGlobalAi, useGlobalAiDockHost } from '@/modules/ai/globalAiStore';
 import { useAuth } from '@/modules/auth/AuthContext';
 import { APP_VERSION } from '@/version';
 import { AppearanceMenu } from './AppearanceMenu';
@@ -155,6 +157,18 @@ export function AppShell() {
   const [sseConnected, setSseConnected] = useState(true);
   const [sseBadgeArmed, setSseBadgeArmed] = useState(false);
   const [chordActive, setChordActive] = useState(false);
+  const [narrowForAiDock, setNarrowForAiDock] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1536);
+
+  const globalAi = useGlobalAi();
+  const isAppShellAiHost = useGlobalAiDockHost('app-shell', 1, true);
+  const showDockedAi = globalAi.open && isAppShellAiHost;
+  const effectiveSidebarCollapsed = sidebarCollapsed || (showDockedAi && narrowForAiDock);
+
+  useEffect(() => {
+    const onResize = () => setNarrowForAiDock(window.innerWidth < 1536);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
   const chordPrefixRef = useRef<{ key: string; ts: number } | null>(null);
@@ -176,6 +190,12 @@ export function AppShell() {
         if (!cmdOpen && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
         e.preventDefault();
         setCmdOpen(p => !p);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+        if (document.querySelector('[role="alertdialog"]')) return;
+        e.preventDefault();
+        globalAi.toggle();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || cmdOpen || passwordOpen || legalOpen) return;
@@ -203,7 +223,7 @@ export function AppShell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => { window.removeEventListener('keydown', onKeyDown); window.clearTimeout(chordTimerRef.current); };
-  }, [cmdOpen, passwordOpen, legalOpen, shortcutsOpen, navigate]);
+  }, [cmdOpen, passwordOpen, legalOpen, shortcutsOpen, navigate, globalAi]);
 
   const toggleSidebarCollapsed = () => setSidebarCollapsed(prev => !prev);
   const toggleSectionOpen = (id: string) => {
@@ -407,8 +427,8 @@ export function AppShell() {
         <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[80] focus:rounded-lg focus:bg-brand focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:text-on-brand focus:shadow-popover">
           {t('common.skipToContent')}
         </a>
-        <aside className={cn('hidden shrink-0 border-r border-border bg-sidebar transition-[width] duration-200 ease-[var(--ease-out-expo)] lg:block', sidebarCollapsed ? 'w-16' : 'w-[var(--sidebar-width)]')}>
-          {renderSidebarBody(sidebarCollapsed)}
+        <aside className={cn('hidden shrink-0 border-r border-border bg-sidebar transition-[width] duration-200 ease-[var(--ease-out-expo)] lg:block', effectiveSidebarCollapsed ? 'w-16' : 'w-[var(--sidebar-width)]')}>
+          {renderSidebarBody(effectiveSidebarCollapsed)}
         </aside>
         {mobileNavOpen && (
           <Suspense fallback={null}>
@@ -460,10 +480,30 @@ export function AppShell() {
                 ) : null}
               <button
                 type="button" onMouseEnter={() => { void loadCommandMenu(); }} onFocus={() => { void loadCommandMenu(); }} onClick={() => setCmdOpen(true)}
-                className="hidden h-8 w-56 items-center justify-between gap-2 rounded-lg border border-border-strong/85 bg-canvas/80 px-2.5 text-xs text-ink-muted shadow-xs transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:flex"
+                className="hidden h-8 w-52 items-center justify-between gap-2 rounded-lg border border-border-strong/85 bg-canvas/80 px-2.5 text-xs text-ink-muted shadow-xs transition-colors hover:border-border-strong hover:bg-surface hover:text-ink sm:flex"
               >
                 <span className="flex items-center gap-1.5 truncate"><Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" /><span className="truncate">{t('common.searchPlaceholder')}</span></span>
                 <kbd className="rounded-sm border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink-secondary">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+              </button>
+              <button
+                type="button"
+                onMouseEnter={() => { void loadGlobalAiPanel(); }}
+                onFocus={() => { void loadGlobalAiPanel(); }}
+                onClick={globalAi.toggle}
+                aria-expanded={globalAi.open}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+                  globalAi.open
+                    ? 'border-brand bg-brand-soft text-brand-ink'
+                    : 'border-border-strong/85 bg-canvas/80 text-ink-secondary hover:border-brand-border hover:bg-brand-soft/40 hover:text-brand-ink',
+                )}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden />
+                <span className="hidden md:inline">{t('ai.global.title')}</span>
+                {globalAi.activeContext && globalAi.activeContext.kind !== 'scenarios-list' && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden />
+                )}
+                <kbd className="hidden rounded-sm border border-border bg-surface px-1 py-0.5 font-mono text-[10px] leading-none text-ink-secondary lg:inline">{isMac ? '⌘I' : 'Ctrl I'}</kbd>
               </button>
               <span aria-hidden className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" />
               <Button variant="ghost" size="icon" onMouseEnter={() => { void loadCommandMenu(); }} onClick={() => setCmdOpen(true)} title={t('common.search')} aria-label={t('common.search')} className="sm:hidden">
@@ -478,7 +518,24 @@ export function AppShell() {
               <AppearanceMenu />
             </div>
           </header>
-          <main ref={mainRef} id="main-content" tabIndex={-1} onScroll={handleMainScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none"><Outlet /></main>
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            <main ref={mainRef} id="main-content" tabIndex={-1} onScroll={handleMainScroll} className="min-w-0 flex-1 overflow-y-auto overscroll-contain outline-none"><Outlet /></main>
+            {showDockedAi && (
+              <>
+                <div
+                  aria-hidden
+                  onClick={() => globalAi.setOpen(false)}
+                  className="fixed inset-0 z-30 bg-[var(--overlay)] backdrop-blur-[1px] lg:hidden"
+                />
+                <aside
+                  aria-label={t('ai.global.title')}
+                  className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-border bg-surface shadow-dialog lg:static lg:z-auto lg:w-[390px] lg:shadow-none xl:w-[420px]"
+                >
+                  <GlobalAiPanelView />
+                </aside>
+              </>
+            )}
+          </div>
         </div>
         {chordActive && (
           <div role="status" aria-live="polite" className="animate-pop-in fixed bottom-4 left-1/2 z-[75] flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-strong bg-tooltip px-3.5 py-1.5 text-xs text-tooltip-ink shadow-popover">

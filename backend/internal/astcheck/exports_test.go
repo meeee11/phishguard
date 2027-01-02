@@ -150,7 +150,6 @@ var (
 		"store.UnmarshalJSON (internal/store/archive.go)":                   "encoding/json hook on ArchiveCell: json.Unmarshal calls it by interface; the only by-name mention is another package's test of the same method name, so the name-based sweep sees it as test-only",
 		"dto.UnmarshalJSON (internal/api/dto/jsontext.go)":                  "encoding/json hook on JSONText: json.Unmarshal calls it through json.Unmarshaler so JSON-string fields also accept native JSON objects/arrays",
 		"logutil.Default (internal/logutil/logutil.go)":                     "test seam: a capturing logger has to be restored, and SetDefault without a getter would leave every later test in the process writing into the capture",
-		"mcp.Tools (internal/mcp/server.go)":                                "test seam: the registry guard test walks the full tool list; production consumers go through tools/list, which must not become a second registry",
 
 		// doctime.Instant is a codec, so UnmarshalJSON is reached by interface
 		// rather than by name.

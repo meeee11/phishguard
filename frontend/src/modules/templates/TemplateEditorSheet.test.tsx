@@ -115,7 +115,7 @@ describe('TemplateEditorSheet', () => {
 
     // Open AI Studio, enter prompt, and stream candidate
     await user.click(screen.getByRole('button', { name: zhCN['templates.ai.studioToggle'] }));
-    await user.type(screen.getByPlaceholderText(zhCN['templates.aiPromptPlaceholder']), '季度 VPN 安全通知');
+    await user.type(await screen.findByPlaceholderText(zhCN['templates.aiPromptPlaceholder']), '季度 VPN 安全通知');
     await user.click(screen.getByRole('button', { name: zhCN['templates.aiGenerate'] }));
 
     // Staged candidate banner appears and Save is disabled while staged

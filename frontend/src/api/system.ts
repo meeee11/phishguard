@@ -1,8 +1,11 @@
 import {
-  apiById, apiCall, apiDelById, apiDownloadBlob, apiIdBody, apiPaged, apiRequest,
-  apiVoid, apiWithBody, downloadEndpointFile, fileFormData,
+  ApiError, apiById, apiCall, apiDelById, apiDownloadBlob, apiIdBody, apiPaged, apiRequest,
+  apiVoid, apiWithBody, downloadEndpointFile, fileFormData, notifyUnauthorized,
+  parseErrorEnvelope, resolveErrorMessage,
 } from './client';
 import { ENDPOINTS } from './endpoints';
+import { getActiveLocale } from '@/i18n';
+import { withAdminApiPath } from '@/lib/adminPath';
 import { streamAiSseChunks } from '@/lib/sseStream';
 import type {
   ActionOKResponse, AuditFacetsResponse, AuditLog, BatchResultResponse, CreateLLMConfigRequest,
@@ -81,6 +84,123 @@ export async function* generateLlmContentStream(
     signal,
   );
 }
+
+interface CopilotToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface CopilotLlmMessage {
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  tool_calls?: CopilotToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface CopilotResourceLink {
+  kind: string;
+  id?: string;
+  name?: string;
+  route: string;
+}
+
+export type CopilotStreamEvent =
+  | { type: 'tool_start'; tool_call_id: string; tool: string; args?: Record<string, unknown> }
+  | { type: 'tool_result'; tool_call_id: string; tool: string; ok: boolean; summary: string; resource?: CopilotResourceLink }
+  | { type: 'pending_action'; action_id: string; tool_call_id: string; tool: string; args: Record<string, unknown>; target_route: string }
+  | { type: 'blocked_action'; tool_call_id: string; tool: string; reason: string; target_route: string }
+  | { type: 'assistant'; content: string }
+  | { type: 'history'; messages: CopilotLlmMessage[] }
+  | { type: 'notice'; code: string; message: string }
+  | { type: 'error'; error: string };
+
+interface CopilotChatParams {
+  messages: CopilotLlmMessage[];
+  current_path?: string;
+  config_id?: string;
+  model?: string;
+  locale?: string;
+}
+
+export interface CopilotExecuteResult {
+  ok: boolean;
+  rejected?: boolean;
+  tool: string;
+  tool_call_id: string;
+  result_text: string;
+  resource?: CopilotResourceLink;
+}
+
+export async function* streamCopilotChat(
+  params: CopilotChatParams,
+  signal?: AbortSignal,
+): AsyncGenerator<CopilotStreamEvent> {
+  const res = await fetch(withAdminApiPath(ENDPOINTS.llmCopilotChat.path), {
+    method: ENDPOINTS.llmCopilotChat.method,
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'Accept-Language': getActiveLocale() },
+    body: JSON.stringify(params),
+    signal,
+  });
+  if (!res.ok) {
+    const envelope = await parseErrorEnvelope(res);
+    if (res.status === 401) notifyUnauthorized();
+    throw new ApiError(res.status, resolveErrorMessage(res.status, envelope), envelope);
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return;
+  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const parseLine = (rawLine: string): { done?: boolean; event?: CopilotStreamEvent } => {
+    const line = rawLine.trimEnd();
+    if (!line.startsWith('data: ')) return {};
+    const payload = line.slice(6);
+    if (payload === '[DONE]') return { done: true };
+    try {
+      const parsed = JSON.parse(payload) as CopilotStreamEvent;
+      return parsed && typeof parsed.type === 'string' ? { event: parsed } : {};
+    } catch {
+      return {};
+    }
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done || signal?.aborted) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const rawLine of lines) {
+        const parsed = parseLine(rawLine);
+        if (parsed.done) return;
+        if (parsed.event) yield parsed.event;
+      }
+    }
+    if (!signal?.aborted) {
+      buffer += decoder.decode();
+      if (buffer) {
+        for (const rawLine of buffer.split('\n')) {
+          const parsed = parseLine(rawLine);
+          if (parsed.done) return;
+          if (parsed.event) yield parsed.event;
+        }
+      }
+    }
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    reader.releaseLock();
+  }
+}
+
+export const executeCopilotAction = (actionId: string, decision: 'approve' | 'reject') =>
+  apiRequest<CopilotExecuteResult>('llmCopilotExecute', {
+    body: { action_id: actionId, decision },
+    timeoutMs: 90_000,
+  });
 
 export interface OperationsStatus {
   status: 'ok' | 'degraded'; refreshed_at: string;

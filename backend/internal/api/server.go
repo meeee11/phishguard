@@ -237,6 +237,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	}
 	s.mcpServer.SetRoutePatternCheck(s.routePattern)
 	s.mcpServer.SetDispatch(s.dispatchInternal)
+	s.llmHandler.SetCopilotBridge(s.mcpServer)
 
 	cspSources := append(frontend.CSPScriptSources(ap), flowengine.SandboxBridgeCSPSource(), report.HTMLPrintScriptCSP())
 	s.chain = middleware.Chain(s.internalMux,
@@ -245,6 +246,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 		middleware.LimitRequestBody(32<<20, isArchiveUpload(ap)),
 		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap),
 			ap+"/api/events/stream", ap+"/api/llm/generate", ap+"/api/llm/generate-stream",
+			ap+"/api/llm/copilot/chat", ap+"/api/llm/copilot/execute",
 			ap+"/api/scenarios/ai/generate", ap+"/api/scenarios/ai/generate-page-stream", ap+"/mcp"),
 		middleware.Lang, middleware.Logger, middleware.Recovery, middleware.Compress,
 	)

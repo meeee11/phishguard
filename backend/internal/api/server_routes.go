@@ -411,6 +411,8 @@ func (s *Server) registerRoutes() {
 		{"POST /llm/test", s.llmHandler.HandleTestBody},
 		{"POST /llm/generate", s.llmHandler.HandleGenerate},
 		{"POST /llm/generate-stream", s.llmHandler.HandleGenerateStream},
+		{"POST /llm/copilot/chat", s.llmHandler.HandleCopilotChat},
+		{"POST /llm/copilot/execute", s.llmHandler.HandleCopilotExecute},
 		{"GET /site-services/stats", s.siteHandler.HandleSitesStats},
 		{"POST /site-services/batch-action", s.siteHandler.BatchAction},
 		{"POST /site-services/tunnel/install", s.siteHandler.TunnelInstallBinary},

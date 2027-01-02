@@ -19,6 +19,8 @@ import { splitTokenList } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
+import { GlobalAiPanelView } from '@/modules/ai/GlobalAiContext';
+import { useGlobalAi, useGlobalAiDockHost } from '@/modules/ai/globalAiStore';
 import { TemplateAiStudioBar } from './TemplateAiStudioBar';
 import { TemplateBlueprintsModal, type EmailBlueprint } from './TemplateBlueprintsModal';
 import { TemplateGuideModal } from './TemplateGuideModal';
@@ -87,6 +89,9 @@ export function TemplateEditorSheet({
   const { t } = useT();
   const qc = useQueryClient();
   const { confirm } = useConfirm();
+  const { open: globalAiOpen } = useGlobalAi();
+  const isInlineAiHost = useGlobalAiDockHost('template-editor-sheet', 10, open);
+  const showInlineAi = open && globalAiOpen && isInlineAiHost;
 
   const [form, setForm] = useState<TemplateForm>(EMPTY_FORM);
   const [initialSnapshot, setInitialSnapshot] = useState<TemplateForm | null>(null);
@@ -340,7 +345,7 @@ export function TemplateEditorSheet({
         onOpenChange={onOpenChange}
         title={editing ? t('templates.edit') : t('templates.new')}
         description={t('templates.editorDesc')}
-        width={editorTab === 'split' ? 'full' : 'xl'}
+        width={editorTab === 'split' || showInlineAi ? 'full' : 'xl'}
         expandable
         dirty={isDirty}
         footer={
@@ -353,7 +358,8 @@ export function TemplateEditorSheet({
           </>
         }
       >
-        <div className="space-y-4">
+        <div className={showInlineAi ? 'flex flex-col gap-5 lg:flex-row lg:items-start' : undefined}>
+        <div className="min-w-0 flex-1 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('templates.name')} required error={formErrs.errors.name}>
               <Input value={form.name} hasError={Boolean(formErrs.errors.name)} onChange={e => { patch({ name: e.target.value }); formErrs.clearField('name'); }} placeholder={t('templates.namePlaceholder')} />
@@ -372,8 +378,11 @@ export function TemplateEditorSheet({
 
           <TemplateAiStudioBar
             key={`${editing?.id ?? 'new'}-${sessionKey}`}
+            contextId={`${editing?.id ?? 'new'}-${sessionKey}`}
+            templateName={form.name}
             subject={form.subject}
             htmlBody={form.htmlBody}
+            stagedHtml={stagedAiHtml}
             textBody={form.textBody}
             onApplyHtml={handleApplyAiHtml}
             onExtractPlainText={handleExtractPlainText}
@@ -511,6 +520,15 @@ export function TemplateEditorSheet({
               <Select value={form.status} onValueChange={v => patch({ status: normalizeTemplateStatus(v) })} options={statusOptions} />
             </Field>
           </div>
+        </div>
+        {showInlineAi && (
+          <aside
+            aria-label={t('ai.global.title')}
+            className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-brand-border/60 bg-surface shadow-card lg:sticky lg:top-0 lg:h-[calc(100dvh-11rem)] lg:w-[390px] xl:w-[420px]"
+          >
+            <GlobalAiPanelView embedded />
+          </aside>
+        )}
         </div>
       </Sheet>
 

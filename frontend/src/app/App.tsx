@@ -6,6 +6,7 @@ import { ConfirmProvider, Skeleton, Spinner } from '@/design-system';
 import { I18nProvider, useT } from '@/i18n';
 import { getAdminPath, setAdminPath } from '@/lib/adminPath';
 import { AppearanceProvider, useAppearance } from '@/lib/appearance';
+import { GlobalAiProvider } from '@/modules/ai/GlobalAiContext';
 import { AuthProvider, useAuth } from '@/modules/auth/AuthContext';
 import { AppErrorBoundary, RouteErrorFallback } from './ErrorBoundary';
 import { ProtectedRoute } from './ProtectedRoute';
@@ -105,7 +106,7 @@ const router = createBrowserRouter(
       <Route element={<ProtectedRoute />}>
         <Route path="/war-room" element={shellRoute(<WarRoomPage />)} />
         <Route path="/campaigns/:id/war-room" element={shellRoute(<WarRoomPage />)} />
-        <Route element={shellRoute(<AppShell />)}>
+        <Route element={shellRoute(<GlobalAiProvider><AppShell /></GlobalAiProvider>)}>
           <Route errorElement={<RouteErrorFallback />}>
             {SHELL_ROUTES.map(([path, el]) => <Route key={path} path={path} element={lazyRoute(el)} />)}
           </Route>

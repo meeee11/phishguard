@@ -14,6 +14,7 @@ import (
 	"phishguard/internal/api/handler/crud"
 	"phishguard/internal/api/response"
 	"phishguard/internal/api/shared"
+	mcpsvc "phishguard/internal/mcp"
 	llmsvc "phishguard/internal/service/llm"
 	"phishguard/internal/store"
 	"phishguard/pkg/apperr"
@@ -23,14 +24,28 @@ import (
 )
 
 type Handler struct {
-	store  store.Store
-	secret shared.SecretCipher
-	audit  shared.AuditFn
+	store             store.Store
+	secret            shared.SecretCipher
+	audit             shared.AuditFn
+	copilot           CopilotBridge
+	pending           *copilotPendingStore
+	resolveProviderFn func(ctx context.Context, configID, modelOverride string) (llmsvc.Provider, store.LLMConfig, *apperr.AppError)
 }
 
 func New(st store.Store, sec shared.SecretCipher, a shared.AuditFn) *Handler {
-	return &Handler{store: st, secret: sec, audit: a}
+	return &Handler{
+		store:   st,
+		secret:  sec,
+		audit:   a,
+		pending: newCopilotPendingStore(),
+	}
 }
+
+func (h *Handler) SetCopilotBridge(b CopilotBridge) {
+	h.copilot = b
+}
+
+var _ CopilotBridge = (*mcpsvc.Server)(nil)
 
 func (h *Handler) allowPrivateEndpoints(ctx context.Context) bool {
 	return shared.ReadBoolSetting(ctx, h.store, "llm", "allow_private_endpoints", true)

@@ -26,9 +26,9 @@ import { queryKeys } from '@/api/queryKeys';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { useT } from '@/i18n';
+import { useGlobalAi, useRegisterAiContext, type BuilderAiContextData } from '@/modules/ai/globalAiStore';
 import type { BuildResultSummary, RecipeRefsDraft, TransportOption } from './BuilderRecipePanel';
 
-const AiDraftModal = lazy(() => import('./AiDraftModal').then(m => ({ default: m.AiDraftModal })));
 const BuilderBehaviorTab = lazy(() => import('./BuilderBehaviorTab').then(m => ({ default: m.BuilderBehaviorTab })));
 const BuilderHeadersTab = lazy(() => import('./BuilderHeadersTab').then(m => ({ default: m.BuilderHeadersTab })));
 const BuilderHistoryTab = lazy(() => import('./BuilderHistoryTab').then(m => ({ default: m.BuilderHistoryTab })));
@@ -272,7 +272,8 @@ export function BuilderPage() {
   const [revDrawer, setRevDrawer] = useState<{ open: boolean; kind: ResourceKind; id: string; name: string }>({
     open: false, kind: 'behavior', id: '', name: '',
   });
-  const [aiState, setAiState] = useState<{ open: boolean; kind: ResourceKind }>({ open: false, kind: 'behavior' });
+  const { openWith: openGlobalAi } = useGlobalAi();
+  const [aiKindOverride, setAiKindOverride] = useState<ResourceKind | null>(null);
   const [keyringOpen, setKeyringOpen] = useState(false);
 
   const applyBehaviorRecord = (rec?: ProfileRecord<BehaviorProfileConfig>) => {
@@ -1138,6 +1139,38 @@ export function BuilderPage() {
   const needsOnboarding = initialListsLoaded && (recipes.length === 0 || behaviors.length === 0 || packagings.length === 0);
   const showGuide = guideOverride !== null ? guideOverride : needsOnboarding;
 
+  const activeBuilderAiKind: ResourceKind =
+    aiKindOverride ?? (tab === 'packaging' ? 'packaging' : tab === 'transport' ? 'transport' : tab === 'build' ? 'recipe' : 'behavior');
+
+  const openBuilderAi = (kind: ResourceKind) => {
+    setAiKindOverride(kind);
+    openGlobalAi({ panelTab: 'context', builderKind: kind });
+  };
+
+  const adoptAiDraftRef = useRef(adoptAiDraft);
+  useEffect(() => { adoptAiDraftRef.current = adoptAiDraft; });
+  useEffect(() => { setAiKindOverride(null); }, [tab]);
+
+  const builderAiCtx = useMemo<BuilderAiContextData>(() => ({
+    kind: 'builder',
+    id: `builder-${activeBuilderAiKind}`,
+    resourceKind: activeBuilderAiKind,
+    resourceName:
+      activeBuilderAiKind === 'behavior' ? behaviorName
+        : activeBuilderAiKind === 'packaging' ? packagingName
+          : activeBuilderAiKind === 'transport' ? transportName
+            : recipeName,
+    current:
+      activeBuilderAiKind === 'behavior' ? behaviorDraft
+        : activeBuilderAiKind === 'packaging' ? packagingDraft
+          : activeBuilderAiKind === 'transport' ? transportDraft
+            : undefined,
+    onAdopt: draft => adoptAiDraftRef.current(activeBuilderAiKind, draft),
+    onSelectKind: setAiKindOverride,
+  }), [activeBuilderAiKind, behaviorName, packagingName, transportName, recipeName, behaviorDraft, packagingDraft, transportDraft]);
+
+  useRegisterAiContext(builderAiCtx, 2);
+
   return (
     <PageContainer variant="full" className="max-w-[1480px]">
       <PageHeader
@@ -1301,7 +1334,7 @@ export function BuilderPage() {
             onSelectRecipe={rec => loadRecipe(rec, false)}
             onNewRecipe={newRecipe}
             onOpenHistory={() => setRevDrawer({ open: true, kind: 'recipe', id: recipeId, name: recipeName })}
-            onOpenAi={() => setAiState({ open: true, kind: 'recipe' })}
+            onOpenAi={() => openBuilderAi('recipe')}
             onDeleteRecipe={() => void deleteCurrentRecipe()}
             onNameChange={setRecipeName}
             onDescChange={setRecipeDesc}
@@ -1352,7 +1385,7 @@ export function BuilderPage() {
           onOpenHeaders={jumpToHeader}
           onSelectProfile={rec => openBehavior(rec)}
           onOpenHistory={() => setRevDrawer({ open: true, kind: 'behavior', id: behaviorEditId, name: behaviorName })}
-          onOpenAi={() => setAiState({ open: true, kind: 'behavior' })}
+          onOpenAi={() => openBuilderAi('behavior')}
           onDelete={() => void removeProfile('behavior', behaviorEditId, behaviorName)}
           onNameChange={setBehaviorName}
           onDescChange={setBehaviorDesc}
@@ -1403,7 +1436,7 @@ export function BuilderPage() {
           busy={busy}
           onSelectProfile={rec => openPackaging(rec)}
           onOpenHistory={() => setRevDrawer({ open: true, kind: 'packaging', id: packagingEditId, name: packagingName })}
-          onOpenAi={() => setAiState({ open: true, kind: 'packaging' })}
+          onOpenAi={() => openBuilderAi('packaging')}
           onDelete={() => void removeProfile('packaging', packagingEditId, packagingName)}
           onNameChange={setPackagingName}
           onDescChange={setPackagingDesc}
@@ -1469,7 +1502,7 @@ export function BuilderPage() {
           onSelectTransport={selectTransportInTab}
           onNewTransport={newCustomTransport}
           onOpenHistory={() => setRevDrawer({ open: true, kind: 'transport', id: transportSelectedId, name: transportName })}
-          onOpenAi={() => setAiState({ open: true, kind: 'transport' })}
+          onOpenAi={() => openBuilderAi('transport')}
           onDelete={() => void removeProfile('transport', transportSelectedId, transportName)}
           onNameChange={setTransportName}
           onDescChange={setTransportDesc}
@@ -1510,20 +1543,6 @@ export function BuilderPage() {
           }
           refresh();
         }}
-      />
-      )}
-      {aiState.open && (
-      <AiDraftModal
-        open={aiState.open}
-        onOpenChange={open => setAiState(prev => ({ ...prev, open }))}
-        kind={aiState.kind}
-        current={
-          aiState.kind === 'behavior' ? behaviorDraft
-            : aiState.kind === 'packaging' ? packagingDraft
-              : aiState.kind === 'transport' ? transportDraft
-                : undefined
-        }
-        onAdopt={draft => adoptAiDraft(aiState.kind, draft)}
       />
       )}
       {keyringOpen && (

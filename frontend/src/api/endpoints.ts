@@ -324,6 +324,8 @@ export const ENDPOINTS = {
   llmConfigsDelete: { method: 'DELETE', path: '/llm-configs/{id}' },
   llmTestBody: { method: 'POST', path: '/llm/test' },
   llmGenerateStream: { method: 'POST', path: '/llm/generate-stream' },
+  llmCopilotChat: { method: 'POST', path: '/llm/copilot/chat' },
+  llmCopilotExecute: { method: 'POST', path: '/llm/copilot/execute' },
 
   // Notifications
   notificationsList: { method: 'GET', path: '/notifications' },

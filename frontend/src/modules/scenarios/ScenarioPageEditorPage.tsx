@@ -12,8 +12,8 @@ import { deleteScenarioPage, getScenario, publishScenario, updateScenarioPage } 
 import { SCENARIO_PAGE_TYPES } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  ActionMenu, Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor, CopyButton, EmptyState,
-  Field, Input, Modal, ModalFooter, PageContainer, PageHeader, PageTabs, QueryBoundary, SectionCard, Select, Switch, Tooltip,
+  ActionMenu, Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor, CopyButton, DisclosurePanel, EmptyState,
+  Field, Input, Modal, ModalFooter, PageContainer, PageHeader, PageTabs, QueryBoundary, SectionCard, Segmented, Select, Switch, Tooltip,
   useConfirm, type CodeEditorHandle, type TabItem,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
@@ -120,7 +120,9 @@ export function ScenarioPageEditorPage() {
   const [fullscreenPreviewOpen, setFullscreenPreviewOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'content' | 'tracking' | 'policy'>('content');
+  const [activeTab, setActiveTab] = useState<'content' | 'policy'>('content');
+  const [snippetKind, setSnippetKind] = useState<'vars' | 'snippets'>('vars');
+  const [trackingOpenOverride, setTrackingOpenOverride] = useState<boolean | null>(null);
   const [dirty, setDirty] = useState(false);
   const [hydratedPageId, setHydratedPageId] = useState<string | null>(null);
   const hydratedPageIdRef = useRef<string | null>(null);
@@ -163,6 +165,7 @@ export function ScenarioPageEditorPage() {
     hydratedPageIdRef.current = page.id;
     pageErrs.clearAll(); serverBaselineRef.current = serverSnap;
     setStagedAiHtml(null);
+    setTrackingOpenOverride(null);
     setDraft(serverSnap); resetHistory(serverSnap); setDirty(false); setHydratedPageId(page.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
@@ -210,7 +213,7 @@ export function ScenarioPageEditorPage() {
     },
     onError: err => {
       const m = pageErrs.setFromError(err);
-      if (m.track_behaviors && supportsHtml) setActiveTab('tracking');
+      if (m.track_behaviors && supportsHtml) { setActiveTab('policy'); setTrackingOpenOverride(true); }
       else if (m.config_json) setActiveTab(supportsHtml ? 'policy' : 'content');
       else if (m.html_content) setActiveTab('content');
       toast.error(getErrorMessage(err));
@@ -300,13 +303,17 @@ export function ScenarioPageEditorPage() {
 
   const hasCustomTracking = draft.customBehaviors || !isDefaultPageTrackingConfig(trackingConfig);
   const trackingGoalCount = trackingConfig.rules.filter(r => r.track && r.goal).length;
-  const effectiveTab = activeTab === 'tracking' && !supportsHtml ? 'content' : activeTab;
+  const trackingPanelOpen = trackingOpenOverride ?? hasCustomTracking;
   const pageTypeOptions = useMemo(() => selectOpts(t, SCENARIO_PAGE_TYPES, PAGE_TYPE_KEY), [t]);
   const scenarioPagePaths = useMemo(() => (scenarioQuery.data?.pages ?? []).map(p => p.path), [scenarioQuery.data?.pages]);
   const editorTabs = useMemo<TabItem[]>(() => [
     { value: 'content', label: t('scenarios.pageEditor.tabContent'), icon: <FileCode2 className="h-3.5 w-3.5" /> },
-    ...(supportsHtml ? [{ value: 'tracking', label: t('scenarios.pageEditor.tabTracking'), icon: <Crosshair className="h-3.5 w-3.5" />, count: trackingConfig.rules.length || undefined }] : []),
-    { value: 'policy', label: t('scenarios.pageEditor.tabPolicy'), icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
+    {
+      value: 'policy',
+      label: t('scenarios.pageEditor.tabPolicy'),
+      icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+      count: supportsHtml && trackingConfig.rules.length > 0 ? trackingConfig.rules.length : undefined,
+    },
   ], [t, supportsHtml, trackingConfig.rules.length]);
 
   const routeFields = (
@@ -420,7 +427,7 @@ export function ScenarioPageEditorPage() {
                     <button type="button" onClick={() => setActiveTab('policy')} className={CHIP_CLS}><ShieldCheck className="h-3 w-3 text-brand" /><span>{t(draft.requireToken ? 'scenarios.pageEditor.tokenProtectedBadge' : 'scenarios.pageEditor.tokenPublicBadge')}</span></button>
                     {draft.pageType === 'form' && <button type="button" onClick={() => setActiveTab('policy')} className={CHIP_CLS}><SlidersHorizontal className="h-3 w-3 text-ink-muted" /><span>{labelOf(t, SUBMIT_POLICY_KEY, draft.submitPolicy)}</span></button>}
                     {supportsHtml && (
-                      <button type="button" onClick={() => setActiveTab('tracking')} className={CHIP_CLS}>
+                      <button type="button" onClick={() => { setActiveTab('policy'); setTrackingOpenOverride(true); }} className={CHIP_CLS}>
                         {trackingGoalCount > 0 ? <><Star className="h-3 w-3 fill-warning text-warning" /><span>{t('scenarios.tracking.goalsBadge', { count: trackingGoalCount })}</span></>
                           : <><Crosshair className="h-3 w-3 text-info" /><span>{t(hasCustomTracking ? (trackingConfig.mode === 'only_selected' ? 'scenarios.tracking.nodeWhitelistBadge' : 'scenarios.tracking.nodeCustomBadge') : 'scenarios.tracking.inheritSiteBadge')}</span></>}
                       </button>
@@ -429,14 +436,16 @@ export function ScenarioPageEditorPage() {
                 </CardContent>
               </Card>
 
-              <PageTabs value={effectiveTab} onValueChange={v => setActiveTab(v as 'content' | 'tracking' | 'policy')} items={editorTabs} className="mb-5" />
+              <PageTabs value={activeTab} onValueChange={v => setActiveTab(v as 'content' | 'policy')} items={editorTabs} className="mb-5" />
 
-              {effectiveTab === 'content' && (
+              {activeTab === 'content' && (
                 supportsHtml ? (
                   <>
                     <ScenarioPageAiBar
                       key={page.id}
+                      pageId={page.id}
                       htmlContent={draft.htmlContent}
+                      stagedHtml={stagedAiHtml}
                       pageType={draft.pageType}
                       pageTitle={draft.title}
                       pagePath={draft.path}
@@ -464,12 +473,18 @@ export function ScenarioPageEditorPage() {
                       </CardHeader>
                       <CardContent className="p-0">
                         <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-muted/35 px-3 py-2">
-                          <span className="text-[11px] font-medium text-ink-muted">{t('scenarios.pageEditor.insertVar')}:</span>
-                          {PAGE_TEMPLATE_VARS.map(tok => <button key={tok} type="button" disabled={lockedByRunningSite || stagedAiHtml !== null} onClick={() => insertSnippet(tok)} className="rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-secondary transition-colors hover:border-brand hover:text-brand-ink disabled:cursor-not-allowed disabled:opacity-50">{tok}</button>)}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-surface-muted/20 px-3 py-1.5">
-                          <span className="text-[11px] font-medium text-ink-muted">{t('scenarios.tracking.insertSnippet')}</span>
-                          {TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite || stagedAiHtml !== null} onClick={() => insertSnippet(locale === 'en-US' ? sn.en : sn.zh, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
+                          <Segmented<'vars' | 'snippets'>
+                            size="sm"
+                            value={snippetKind}
+                            onChange={setSnippetKind}
+                            options={[
+                              { value: 'vars', label: t('scenarios.pageEditor.insertVar') },
+                              { value: 'snippets', label: t('scenarios.tracking.insertSnippet').replace(/[:：]\s*$/, '') },
+                            ]}
+                          />
+                          {snippetKind === 'vars'
+                            ? PAGE_TEMPLATE_VARS.map(tok => <button key={tok} type="button" disabled={lockedByRunningSite || stagedAiHtml !== null} onClick={() => insertSnippet(tok)} className="rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-secondary transition-colors hover:border-brand hover:text-brand-ink disabled:cursor-not-allowed disabled:opacity-50">{tok}</button>)
+                            : TRACKING_SNIPPETS.map(sn => <button key={sn.id} type="button" disabled={lockedByRunningSite || stagedAiHtml !== null} onClick={() => insertSnippet(locale === 'en-US' ? sn.en : sn.zh, true)} className="rounded-md border border-brand/30 bg-brand-soft/40 px-2 py-0.5 text-[11px] font-medium text-brand-ink transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">+ {t(sn.labelKey)}</button>)}
                         </div>
                         {pageErrs.errors.html_content && <p className="border-b border-danger-border bg-danger-soft px-4 py-2 text-xs text-danger-ink" role="alert">{pageErrs.errors.html_content}</p>}
                         <CodeEditor ref={editorRef} value={effectiveHtml} readOnly={lockedByRunningSite || stagedAiHtml !== null} onChange={handleHtmlCodeChange} language="html" height="clamp(440px, calc(100vh - 330px), 700px)" />
@@ -500,39 +515,56 @@ export function ScenarioPageEditorPage() {
                 )
               )}
 
-              {effectiveTab === 'tracking' && supportsHtml && (
-                <PageTrackingConfigurator
-                  htmlContent={draft.htmlContent} scenarioPagePaths={scenarioPagePaths} disabled={lockedByRunningSite}
-                  customBehaviors={draft.customBehaviors} selectedBehaviors={draft.selectedBehaviors} trackingConfig={trackingConfig}
-                  onCustomBehaviorsChange={v => patchDraft({ customBehaviors: v })}
-                  onToggleBehavior={(key: TrackBehaviorKey, checked: boolean) => patchDraft({ selectedBehaviors: checked ? (draft.selectedBehaviors.includes(key) ? draft.selectedBehaviors : [...draft.selectedBehaviors, key]) : draft.selectedBehaviors.filter(k => k !== key) })}
-                  onTrackingConfigChange={next => patchDraft({ trackingConfig: next })}
-                />
-              )}
-
-              {effectiveTab === 'policy' && (
-                <div className="grid max-w-5xl gap-5 @4xl/page:grid-cols-2">
-                  <SectionCard title={t('scenarios.pageEditor.accessCardTitle')} description={t('scenarios.pageEditor.accessCardDesc')}>
-                    <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-muted/30 p-3.5">
-                      <div className="space-y-1">
-                        <div className="text-sm font-medium text-ink">{t('scenarios.pageEditor.requireToken')}</div>
-                        <p className="text-xs leading-relaxed text-ink-muted">{t('scenarios.pageEditor.requireTokenHint')}</p>
+              {activeTab === 'policy' && (
+                <div className="max-w-5xl space-y-5">
+                  <div className="grid gap-5 @4xl/page:grid-cols-2">
+                    <SectionCard title={t('scenarios.pageEditor.accessCardTitle')} description={t('scenarios.pageEditor.accessCardDesc')}>
+                      <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-muted/30 p-3.5">
+                        <div className="space-y-1">
+                          <div className="text-sm font-medium text-ink">{t('scenarios.pageEditor.requireToken')}</div>
+                          <p className="text-xs leading-relaxed text-ink-muted">{t('scenarios.pageEditor.requireTokenHint')}</p>
+                        </div>
+                        <Switch checked={draft.requireToken} disabled={lockedByRunningSite} aria-label={t('scenarios.pageEditor.requireToken')} onCheckedChange={v => patchDraft({ requireToken: v })} />
                       </div>
-                      <Switch checked={draft.requireToken} disabled={lockedByRunningSite} aria-label={t('scenarios.pageEditor.requireToken')} onCheckedChange={v => patchDraft({ requireToken: v })} />
-                    </div>
-                  </SectionCard>
-                  {draft.pageType === 'form' && (
-                    <SectionCard title={t('scenarios.pageEditor.submitPolicyCardTitle')} description={t('scenarios.pageEditor.submitPolicyCardDesc')}>
-                      <PageSubmitPolicyFields showMaxSubmitMessage submitPolicy={draft.submitPolicy} maxSubmits={draft.maxSubmits} maxSubmitMessage={draft.maxSubmitMessage} redactPasswords={draft.redactPasswords} onRedactPasswordsChange={v => patchDraft({ redactPasswords: v })} disabled={lockedByRunningSite} error={pageErrs.errors.config_json} onPolicyChange={v => patchDraft({ submitPolicy: v }, 'config_json')} onMaxSubmitsChange={v => patchDraft({ maxSubmits: v })} onMaxSubmitMessageChange={v => patchDraft({ maxSubmitMessage: v })} />
                     </SectionCard>
-                  )}
-                  {draft.pageType === 'delay' && (
-                    <SectionCard title={t('scenarios.pageEditor.routeConfigCardTitle')} description={t('scenarios.pageEditor.routeConfigCardDesc')}>
-                      <PageDelayFields seconds={draft.configDelaySeconds} message={draft.configDelayMessage} disabled={lockedByRunningSite} error={pageErrs.errors.config_json} onSecondsChange={v => patchDraft({ configDelaySeconds: v }, 'config_json')} onMessageChange={v => patchDraft({ configDelayMessage: v })} />
-                    </SectionCard>
-                  )}
-                  {(draft.pageType === 'redirect' || draft.pageType === 'external' || draft.pageType === 'proxy') && (
-                    <SectionCard title={t('scenarios.pageEditor.routeConfigCardTitle')} description={t('scenarios.pageEditor.routeConfigCardDesc')}>{routeFields}</SectionCard>
+                    {draft.pageType === 'form' && (
+                      <SectionCard title={t('scenarios.pageEditor.submitPolicyCardTitle')} description={t('scenarios.pageEditor.submitPolicyCardDesc')}>
+                        <PageSubmitPolicyFields showMaxSubmitMessage submitPolicy={draft.submitPolicy} maxSubmits={draft.maxSubmits} maxSubmitMessage={draft.maxSubmitMessage} redactPasswords={draft.redactPasswords} onRedactPasswordsChange={v => patchDraft({ redactPasswords: v })} disabled={lockedByRunningSite} error={pageErrs.errors.config_json} onPolicyChange={v => patchDraft({ submitPolicy: v }, 'config_json')} onMaxSubmitsChange={v => patchDraft({ maxSubmits: v })} onMaxSubmitMessageChange={v => patchDraft({ maxSubmitMessage: v })} />
+                      </SectionCard>
+                    )}
+                    {draft.pageType === 'delay' && (
+                      <SectionCard title={t('scenarios.pageEditor.routeConfigCardTitle')} description={t('scenarios.pageEditor.routeConfigCardDesc')}>
+                        <PageDelayFields seconds={draft.configDelaySeconds} message={draft.configDelayMessage} disabled={lockedByRunningSite} error={pageErrs.errors.config_json} onSecondsChange={v => patchDraft({ configDelaySeconds: v }, 'config_json')} onMessageChange={v => patchDraft({ configDelayMessage: v })} />
+                      </SectionCard>
+                    )}
+                    {(draft.pageType === 'redirect' || draft.pageType === 'external' || draft.pageType === 'proxy') && (
+                      <SectionCard title={t('scenarios.pageEditor.routeConfigCardTitle')} description={t('scenarios.pageEditor.routeConfigCardDesc')}>{routeFields}</SectionCard>
+                    )}
+                  </div>
+
+                  {supportsHtml && (
+                    <DisclosurePanel
+                      open={trackingPanelOpen}
+                      onOpenChange={setTrackingOpenOverride}
+                      icon={<Crosshair className="h-4 w-4 text-brand-ink" />}
+                      title={t('scenarios.pageEditor.tabTracking')}
+                      summary={t(hasCustomTracking ? (trackingConfig.mode === 'only_selected' ? 'scenarios.tracking.nodeWhitelistBadge' : 'scenarios.tracking.nodeCustomBadge') : 'scenarios.tracking.inheritSiteBadge')}
+                      badge={
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          {trackingConfig.rules.length > 0 && <Badge size="sm" tone="brand">{trackingConfig.rules.length}</Badge>}
+                          {trackingGoalCount > 0 && <Badge size="sm" tone="warning">{t('scenarios.tracking.goalsBadge', { count: trackingGoalCount })}</Badge>}
+                        </span>
+                      }
+                      bodyClassName="p-0 bg-transparent"
+                    >
+                      <PageTrackingConfigurator
+                        htmlContent={draft.htmlContent} scenarioPagePaths={scenarioPagePaths} disabled={lockedByRunningSite}
+                        customBehaviors={draft.customBehaviors} selectedBehaviors={draft.selectedBehaviors} trackingConfig={trackingConfig}
+                        onCustomBehaviorsChange={v => patchDraft({ customBehaviors: v })}
+                        onToggleBehavior={(key: TrackBehaviorKey, checked: boolean) => patchDraft({ selectedBehaviors: checked ? (draft.selectedBehaviors.includes(key) ? draft.selectedBehaviors : [...draft.selectedBehaviors, key]) : draft.selectedBehaviors.filter(k => k !== key) })}
+                        onTrackingConfigChange={next => patchDraft({ trackingConfig: next })}
+                      />
+                    </DisclosurePanel>
                   )}
                 </div>
               )}

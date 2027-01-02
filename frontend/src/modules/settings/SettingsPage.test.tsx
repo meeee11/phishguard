@@ -95,32 +95,33 @@ describe('Settings overview', () => {
     expect(screen.queryByText('0 B')).toBeNull();
   });
 
-  it('keeps the section picker, navigation buttons and query string in sync', async () => {
+  it('keeps the 6-tab navigation, sub-view switcher and query string in sync', async () => {
     const { router } = renderWithProviders(<SettingsPage />, { initialEntries: ['/settings?tab=unknown&source=test'] });
-    const picker = screen.getByRole('combobox', { name: '选择设置项' });
-    expect(picker).toHaveValue('ops');
-    expect(within(picker).getAllByRole('group')).toHaveLength(3);
-    expect(within(picker).getAllByRole('option')).toHaveLength(10);
-    fireEvent.change(picker, { target: { value: 'health' } });
-    expect(await screen.findByRole('region', { name: '健康与指标' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '健康与指标', current: 'page' })).toBeInTheDocument();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(6);
+    expect(screen.getByRole('tab', { name: '运行与维护' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('radio', { name: '健康与指标' }));
+    await waitFor(() => expect(screen.getByRole('radio', { name: '健康与指标' })).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByRole('region', { name: '运行与维护' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '运行与维护' })).toHaveAttribute('aria-selected', 'true');
     expect(router.state.location.search).toBe('?tab=health&source=test');
-    fireEvent.click(screen.getByRole('button', { name: '运行概览' }));
+    expect(await screen.findByRole('button', { name: '重新检测' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: '运行概览' }));
     await screen.findByRole('meter');
-    expect(picker).toHaveValue('ops');
+    expect(screen.getByRole('tab', { name: '运行与维护' })).toHaveAttribute('aria-selected', 'true');
+    expect(router.state.location.search).toBe('?tab=ops&source=test');
   });
 
   it('retains edits and the selected section when a navigation is cancelled', async () => {
     const { router } = renderWithProviders(<SettingsPage />, { initialEntries: ['/settings'] });
     const field = await screen.findByRole('spinbutton', { name: '审计日志保留（天）' });
     fireEvent.change(field, { target: { value: '150' } });
-    const picker = screen.getByRole('combobox', { name: '选择设置项' });
-    fireEvent.change(picker, { target: { value: 'health' } });
+    fireEvent.click(screen.getByRole('radio', { name: '健康与指标' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(router.state.location.search).toBe('');
-    expect(picker).toHaveValue('ops');
+    expect(screen.getByRole('tab', { name: '运行与维护' })).toHaveAttribute('aria-selected', 'true');
     expect(field).toHaveValue(150);
     expect(screen.getByRole('button', { name: '立即执行清理' })).toBeDisabled();
   });

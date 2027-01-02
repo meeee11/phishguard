@@ -1,37 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Square, Undo2, Wand2, Wrench, X,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Wand2, Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  generateScenarioPageAiStream, type ScenarioAISiblingPage, type ScenarioAiStylePreset, type ScenarioPageAiMode,
-} from '@/api/content';
-import { Badge, Button, Input, Segmented, Select } from '@/design-system';
+import type { ScenarioAISiblingPage } from '@/api/content';
+import { Badge, Button } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { cn } from '@/lib/cn';
-import { useAiHtmlStream } from '@/lib/useAiHtmlStream';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
-import { AiStylePresetPicker } from './AiStylePresetPicker';
+import { useGlobalAi, useRegisterAiContext, type ScenarioPageAiContextData } from '@/modules/ai/globalAiStore';
 import {
   analyzePageQuality, applyQuickFixErrorSlot, applyQuickFixViewport,
   type ClientPageQualityIssue, type PageQualityIssueCode,
 } from './pageQuality';
-
-const QUICK_PROMPTS_BY_TYPE: Record<string, ReadonlyArray<TranslationKey>> = {
-  form: [
-    'scenarios.ai.quickPrompt.formVerify',
-    'scenarios.ai.quickPrompt.formOtp',
-    'scenarios.ai.quickPrompt.formPolicyAck',
-  ],
-  static: [
-    'scenarios.ai.quickPrompt.staticAwareness',
-    'scenarios.ai.quickPrompt.staticBulletin',
-  ],
-  delay: [
-    'scenarios.ai.quickPrompt.delayCheck',
-  ],
-};
 
 const ISSUE_TITLE_KEY: Record<PageQualityIssueCode, TranslationKey> = {
   empty_html: 'scenarios.quality.issue.empty_html',
@@ -74,7 +54,9 @@ const ISSUE_HINT_KEY: Record<PageQualityIssueCode, TranslationKey> = {
 };
 
 export interface ScenarioPageAiBarProps {
+  pageId: string;
   htmlContent: string;
+  stagedHtml?: string | null;
   pageType: string;
   pageTitle: string;
   pagePath: string;
@@ -86,35 +68,18 @@ export interface ScenarioPageAiBarProps {
   siblingPages: ScenarioAISiblingPage[];
   disabled: boolean;
   onApplyHtml: (nextHtml: string) => void;
-  onCandidateChange?: (candidateHtml: string | null) => void;
+  onCandidateChange: (candidateHtml: string | null) => void;
 }
 
 export function ScenarioPageAiBar({
-  htmlContent, pageType, pageTitle, pagePath, submitPolicy, hasInlineFeedback,
+  pageId, htmlContent, stagedHtml = null, pageType, pageTitle, pagePath, submitPolicy, hasInlineFeedback,
   expectedActions, scenarioName, themeCss, siblingPages, disabled, onApplyHtml, onCandidateChange,
 }: ScenarioPageAiBarProps) {
-  const { t, locale } = useT();
-  const [aiOpen, setAiOpen] = useState(false);
+  const { t } = useT();
+  const { open: aiOpen, toggle: toggleAi, openWith } = useGlobalAi();
   const [issuesOpen, setIssuesOpen] = useState(false);
-  const [mode, setMode] = useState<ScenarioPageAiMode>('generate');
-  const [stylePreset, setStylePreset] = useState<ScenarioAiStylePreset>(
-    pageType === 'static' ? 'awareness_debrief' : 'corporate_portal',
-  );
-  const [prompt, setPrompt] = useState('');
-  const [configId, setConfigId] = useState('');
-  const [model, setModel] = useState('');
-  const ai = useAiHtmlStream({
-    currentHtml: htmlContent,
-    onApplyHtml,
-    onCandidateChange,
-    successToast: t('scenarios.ai.pageGeneratedToast'),
-    stoppedToast: t('templates.aiStoppedToast'),
-  });
-  const { streaming, staged, prevHtml } = ai;
 
-  const { options: llmConfigOptions } = useLlmConfigOptions(aiOpen);
-
-  const effectiveHtml = staged?.html ?? htmlContent;
+  const effectiveHtml = stagedHtml ?? htmlContent;
   const debouncedQualityHtml = useDebouncedValue(effectiveHtml, 250);
   const quality = useMemo(
     () => analyzePageQuality({ pageType, htmlContent: debouncedQualityHtml, submitPolicy, hasInlineFeedback, expectedActions }),
@@ -124,41 +89,36 @@ export function ScenarioPageAiBar({
   const scoreTone: 'success' | 'warning' | 'danger' =
     quality.score >= 85 && quality.errorCount === 0 ? 'success' : quality.score >= 60 ? 'warning' : 'danger';
 
-  const quickPrompts = QUICK_PROMPTS_BY_TYPE[pageType] ?? QUICK_PROMPTS_BY_TYPE.form!;
+  const describeIssue = useCallback((iss: ClientPageQualityIssue) => t(ISSUE_TITLE_KEY[iss.code], iss.params), [t]);
+  const qualityIssueDescriptions = useMemo(() => quality.issues.map(describeIssue), [quality.issues, describeIssue]);
 
-  const describeIssue = (iss: ClientPageQualityIssue) => t(ISSUE_TITLE_KEY[iss.code], iss.params);
+  const pageAiContext = useMemo<ScenarioPageAiContextData>(() => ({
+    kind: 'scenario-page',
+    id: pageId,
+    title: pageTitle,
+    path: pagePath,
+    pageType,
+    htmlContent,
+    submitPolicy,
+    hasInlineFeedback,
+    expectedActions,
+    scenarioName,
+    themeCss,
+    siblingPages,
+    qualityIssues: qualityIssueDescriptions,
+    disabled,
+    onApplyHtml,
+    onCandidateChange,
+  }), [
+    pageId, pageTitle, pagePath, pageType, htmlContent, submitPolicy, hasInlineFeedback,
+    expectedActions, scenarioName, themeCss, siblingPages, qualityIssueDescriptions,
+    disabled, onApplyHtml, onCandidateChange,
+  ]);
 
-  const runStream = async (overrideMode?: ScenarioPageAiMode, overridePrompt?: string) => {
-    if (disabled || streaming) return;
-    const activeMode = overrideMode ?? mode;
-    const activePrompt = (overridePrompt ?? prompt).trim();
-    if ((activeMode === 'generate' || activeMode === 'refine') && !activePrompt) return;
-    if ((activeMode === 'refine' || activeMode === 'polish' || activeMode === 'fix') && !htmlContent.trim()) {
-      toast.info(t('scenarios.ai.needCurrentHtml'));
-      return;
-    }
-
-    await ai.start(signal => generateScenarioPageAiStream({
-      prompt: activePrompt,
-      mode: activeMode,
-      page_type: pageType,
-      page_title: pageTitle,
-      page_path: pagePath,
-      submit_policy: submitPolicy,
-      style_preset: stylePreset,
-      language: locale,
-      current_html: activeMode === 'generate' ? undefined : htmlContent,
-      quality_issues: activeMode === 'fix' ? quality.issues.map(describeIssue) : undefined,
-      scenario_name: scenarioName,
-      theme_css: themeCss,
-      sibling_pages: siblingPages,
-      config_id: configId || undefined,
-      model: model.trim() || undefined,
-    }, signal));
-  };
+  useRegisterAiContext(pageAiContext, 2);
 
   const handleQuickFix = (code: PageQualityIssueCode) => {
-    if (disabled || streaming || staged !== null) return;
+    if (disabled || stagedHtml !== null) return;
     const next = code === 'missing_viewport'
       ? applyQuickFixViewport(htmlContent)
       : code === 'retry_missing_error_slot'
@@ -170,15 +130,9 @@ export function ScenarioPageAiBar({
     }
   };
 
-  const canRun = !disabled && !streaming && (
-    mode === 'polish' || mode === 'fix'
-      ? Boolean(htmlContent.trim())
-      : Boolean(prompt.trim())
-  );
-
   return (
     <div className="mb-4 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={scoreTone} size="sm" className="tnum">
             {quality.issues.length === 0 ? <CheckCircle2 className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
@@ -203,8 +157,8 @@ export function ScenarioPageAiBar({
             <Button
               size="xs"
               variant="secondary"
-              disabled={streaming || !htmlContent.trim()}
-              onClick={() => { setAiOpen(true); setMode('fix'); void runStream('fix', ''); }}
+              disabled={!htmlContent.trim()}
+              onClick={() => openWith({ panelTab: 'context', mode: 'fix', autoRun: true })}
             >
               <Wrench className="h-3 w-3" />{t('scenarios.quality.aiFixAll')}
             </Button>
@@ -213,11 +167,10 @@ export function ScenarioPageAiBar({
             size="xs"
             variant={aiOpen ? 'primary' : 'secondary'}
             disabled={disabled}
-            onClick={() => setAiOpen(v => !v)}
+            onClick={() => (aiOpen ? toggleAi() : openWith({ panelTab: 'context' }))}
           >
             <Sparkles className="h-3 w-3" />
             {t('scenarios.ai.pageStudioToggle')}
-            {aiOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </Button>
         </div>
       </div>
@@ -244,147 +197,6 @@ export function ScenarioPageAiBar({
               </li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {aiOpen && !disabled && (
-        <div className="space-y-3 rounded-xl border border-brand-border/60 bg-brand-soft/30 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Segmented<ScenarioPageAiMode>
-              size="sm"
-              value={mode}
-              onChange={setMode}
-              options={[
-                { value: 'generate', label: t('scenarios.ai.mode.generate') },
-                { value: 'refine', label: t('scenarios.ai.mode.refine') },
-                { value: 'polish', label: t('scenarios.ai.mode.polish') },
-                { value: 'fix', label: quality.issues.length > 0 ? `${t('scenarios.ai.mode.fix')} (${quality.issues.length})` : t('scenarios.ai.mode.fix') },
-              ]}
-            />
-            <span className="text-[11px] text-ink-muted">{t('scenarios.aiModal.styleLabel')}</span>
-          </div>
-
-          <AiStylePresetPicker value={stylePreset} onChange={setStylePreset} compact />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              value={prompt}
-              onChange={e => setPrompt(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && canRun) { e.preventDefault(); void runStream(); } }}
-              placeholder={
-                mode === 'polish' ? t('scenarios.ai.promptPlaceholderPolish')
-                  : mode === 'fix' ? t('scenarios.ai.promptPlaceholderFix')
-                    : mode === 'refine' ? t('scenarios.ai.promptPlaceholderRefine')
-                      : t('scenarios.ai.promptPlaceholderGenerate')
-              }
-              className="h-8 min-w-[220px] flex-1 bg-surface text-xs"
-            />
-            {streaming ? (
-              <Button size="sm" variant="dangerOutline" onClick={ai.stop}>
-                <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
-              </Button>
-            ) : (
-              <Button size="sm" variant="primary" disabled={!canRun} onClick={() => void runStream()}>
-                <Sparkles className="h-3.5 w-3.5" />
-                {mode === 'polish' ? t('scenarios.ai.runPolish') : mode === 'fix' ? t('scenarios.ai.runFix') : t('scenarios.ai.runGenerate')}
-              </Button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-ink-muted">{t('scenarios.ai.quickPromptsLabel')}:</span>
-              {quickPrompts.map(key => {
-                const text = t(key);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setPrompt(text)}
-                    className="rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] text-ink-secondary transition-colors hover:border-brand-border hover:text-brand-ink"
-                  >
-                    {text}
-                  </button>
-                );
-              })}
-            </div>
-            {llmConfigOptions.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  size="sm"
-                  value={configId}
-                  onValueChange={setConfigId}
-                  allowEmpty
-                  emptyLabel={t('llm.overrideConfigDefault')}
-                  className="w-44 bg-surface"
-                  options={llmConfigOptions}
-                />
-                <Input
-                  value={model}
-                  onChange={e => setModel(e.target.value)}
-                  placeholder={t('llm.overrideModelPlaceholder')}
-                  className="h-8 w-40 bg-surface font-mono text-xs"
-                />
-              </div>
-            )}
-          </div>
-
-          {prevHtml !== null && !streaming && staged === null && (
-            <div className="flex items-center justify-between gap-2 border-t border-brand-border/40 pt-2 text-xs text-ink-secondary">
-              <span>{t('scenarios.ai.replacedHint')}</span>
-              <Button size="xs" variant="ghost" onClick={ai.undo}>
-                <Undo2 className="h-3 w-3" />{t('templates.aiUndo')}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {(streaming || staged !== null) && !disabled && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            'flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-2xs',
-            streaming
-              ? 'border-brand-border bg-brand-soft/45 text-brand-ink'
-              : staged?.stopped
-                ? 'border-warning-border bg-warning-soft/55 text-warning-ink'
-                : 'border-success-border bg-success-soft/55 text-success-ink',
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            {streaming ? (
-              <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-brand" aria-hidden />
-            ) : staged?.stopped ? (
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
-            ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
-            )}
-            <span className="font-medium">
-              {streaming
-                ? t('scenarios.ai.streamingPreviewBanner')
-                : staged?.stopped
-                  ? t('scenarios.ai.stagedStoppedBanner')
-                  : t('scenarios.ai.stagedReadyBanner')}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {streaming ? (
-              <Button size="xs" variant="dangerOutline" onClick={ai.stop}>
-                <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
-              </Button>
-            ) : (
-              <>
-                <Button size="xs" variant="secondary" onClick={ai.discard}>
-                  <X className="h-3 w-3" />{t('scenarios.ai.discardCandidate')}
-                </Button>
-                <Button size="xs" variant="primary" disabled={!staged?.html.trim()} onClick={ai.accept}>
-                  <Check className="h-3 w-3" />{t('scenarios.ai.acceptCandidate')}
-                </Button>
-              </>
-            )}
-          </div>
         </div>
       )}
     </div>

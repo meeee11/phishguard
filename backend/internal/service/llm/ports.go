@@ -21,19 +21,39 @@ const (
 	anthropicVersion   = "2023-06-01"
 )
 
+type ToolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+type ToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Name       string     `json:"name,omitempty"`
 }
+
 type ChatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []ChatMessage `json:"messages"`
-	Temperature *float64      `json:"temperature,omitempty"`
-	MaxTokens   int           `json:"max_tokens,omitempty"`
+	Model       string           `json:"model"`
+	Messages    []ChatMessage    `json:"messages"`
+	Tools       []ToolDefinition `json:"tools,omitempty"`
+	Temperature *float64         `json:"temperature,omitempty"`
+	MaxTokens   int              `json:"max_tokens,omitempty"`
 }
+
 type ChatResponse struct {
-	Content string `json:"content"`
-	Model   string `json:"model"`
+	Content      string     `json:"content"`
+	ToolCalls    []ToolCall `json:"tool_calls,omitempty"`
+	FinishReason string     `json:"finish_reason,omitempty"`
+	Model        string     `json:"model"`
 }
 type StreamChunk struct {
 	Content      string `json:"content"`
@@ -254,7 +274,63 @@ func (b *baseClient) marshalPayload(req ChatRequest, stream bool, base map[strin
 
 func (p *OpenAIProvider) marshalChat(req ChatRequest, stream bool) ([]byte, string, error) {
 	model := p.pickModel(req.Model)
-	payload := map[string]any{"model": model, "messages": req.Messages}
+	msgs := make([]map[string]any, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		entry := map[string]any{"role": m.Role}
+		switch {
+		case m.Role == "tool":
+			entry["tool_call_id"] = m.ToolCallID
+			entry["content"] = m.Content
+			if m.Name != "" {
+				entry["name"] = m.Name
+			}
+		case m.Role == "assistant" && len(m.ToolCalls) > 0:
+			if m.Content != "" {
+				entry["content"] = m.Content
+			} else {
+				entry["content"] = ""
+			}
+			tcs := make([]map[string]any, 0, len(m.ToolCalls))
+			for _, tc := range m.ToolCalls {
+				args := strings.TrimSpace(tc.Arguments)
+				if args == "" {
+					args = "{}"
+				}
+				tcs = append(tcs, map[string]any{
+					"id":   tc.ID,
+					"type": "function",
+					"function": map[string]any{
+						"name":      tc.Name,
+						"arguments": args,
+					},
+				})
+			}
+			entry["tool_calls"] = tcs
+		default:
+			entry["content"] = m.Content
+		}
+		msgs = append(msgs, entry)
+	}
+	payload := map[string]any{"model": model, "messages": msgs}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, td := range req.Tools {
+			params := td.Parameters
+			if params == nil {
+				params = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        td.Name,
+					"description": td.Description,
+					"parameters":  params,
+				},
+			})
+		}
+		payload["tools"] = tools
+		payload["tool_choice"] = "auto"
+	}
 	if req.MaxTokens > 0 {
 		payload["max_tokens"] = req.MaxTokens
 	}
@@ -272,11 +348,21 @@ func (p *OpenAIProvider) Models(ctx context.Context) ([]string, error) {
 	return models, err
 }
 
+type oaiToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
 type oaiEnvelope struct {
 	Error   apiErrorObj `json:"error"`
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content   string        `json:"content"`
+			ToolCalls []oaiToolCall `json:"tool_calls"`
 		} `json:"message"`
 		Delta struct {
 			Content string `json:"content"`
@@ -290,7 +376,7 @@ func (p *OpenAIProvider) ChatCompletion(ctx context.Context, req ChatRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("marshal chat request: %w", err)
 	}
-	body, err := p.doRead(ctx, http.MethodPost, "/v1/chat/completions", reqBody, 1<<20, p.setAuth, func(code int, b []byte) error {
+	body, err := p.doRead(ctx, http.MethodPost, "/v1/chat/completions", reqBody, 2<<20, p.setAuth, func(code int, b []byte) error {
 		var er oaiEnvelope
 		if json.Unmarshal(b, &er) == nil && er.Error.Message != "" {
 			return fmt.Errorf("API error (%d): %s", code, er.Error.Message)
@@ -307,7 +393,30 @@ func (p *OpenAIProvider) ChatCompletion(ctx context.Context, req ChatRequest) (*
 	if len(raw.Choices) == 0 {
 		return nil, fmt.Errorf("empty response content")
 	}
-	return &ChatResponse{Content: raw.Choices[0].Message.Content, Model: model}, nil
+	ch0 := raw.Choices[0]
+	out := &ChatResponse{Content: ch0.Message.Content, Model: model}
+	if ch0.FinishReason != nil {
+		out.FinishReason = *ch0.FinishReason
+	}
+	if len(ch0.Message.ToolCalls) > 0 {
+		out.ToolCalls = make([]ToolCall, 0, len(ch0.Message.ToolCalls))
+		for i, tc := range ch0.Message.ToolCalls {
+			id := strings.TrimSpace(tc.ID)
+			if id == "" {
+				id = fmt.Sprintf("call_%d", i+1)
+			}
+			args := strings.TrimSpace(tc.Function.Arguments)
+			if args == "" {
+				args = "{}"
+			}
+			out.ToolCalls = append(out.ToolCalls, ToolCall{
+				ID:        id,
+				Name:      strings.TrimSpace(tc.Function.Name),
+				Arguments: args,
+			})
+		}
+	}
+	return out, nil
 }
 
 func (p *OpenAIProvider) ChatCompletionStream(ctx context.Context, req ChatRequest) (<-chan StreamChunk, error) {
@@ -364,20 +473,71 @@ func (p *AnthropicProvider) marshalChat(req ChatRequest, stream bool) ([]byte, e
 	}
 	var sys []string
 	var msgs []map[string]any
+	appendUserBlocks := func(blocks []map[string]any) {
+		if len(msgs) > 0 && msgs[len(msgs)-1]["role"] == "user" {
+			if existing, ok := msgs[len(msgs)-1]["content"].([]map[string]any); ok {
+				msgs[len(msgs)-1]["content"] = append(existing, blocks...)
+				return
+			}
+		}
+		msgs = append(msgs, map[string]any{"role": "user", "content": blocks})
+	}
 	for _, m := range req.Messages {
 		if m.Role == "system" {
 			sys = append(sys, m.Content)
 			continue
 		}
-		role := "user"
-		if m.Role == "assistant" {
-			role = "assistant"
+		if m.Role == "tool" {
+			appendUserBlocks([]map[string]any{{
+				"type":        "tool_result",
+				"tool_use_id": m.ToolCallID,
+				"content":     m.Content,
+			}})
+			continue
 		}
-		msgs = append(msgs, map[string]any{"role": role, "content": []map[string]string{{"type": "text", "text": m.Content}}})
+		if m.Role == "assistant" {
+			blocks := make([]map[string]any, 0, 1+len(m.ToolCalls))
+			if m.Content != "" || len(m.ToolCalls) == 0 {
+				blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
+			}
+			for _, tc := range m.ToolCalls {
+				var inputObj any = map[string]any{}
+				if s := strings.TrimSpace(tc.Arguments); s != "" {
+					var parsed any
+					if json.Unmarshal([]byte(s), &parsed) == nil && parsed != nil {
+						inputObj = parsed
+					}
+				}
+				blocks = append(blocks, map[string]any{
+					"type":  "tool_use",
+					"id":    tc.ID,
+					"name":  tc.Name,
+					"input": inputObj,
+				})
+			}
+			msgs = append(msgs, map[string]any{"role": "assistant", "content": blocks})
+			continue
+		}
+		appendUserBlocks([]map[string]any{{"type": "text", "text": m.Content}})
 	}
 	payload := map[string]any{"model": p.pickModel(req.Model), "messages": msgs, "max_tokens": maxTokens}
 	if len(sys) > 0 {
 		payload["system"] = strings.Join(sys, "\n")
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, td := range req.Tools {
+			schema := td.Parameters
+			if schema == nil {
+				schema = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			tools = append(tools, map[string]any{
+				"name":         td.Name,
+				"description":  td.Description,
+				"input_schema": schema,
+			})
+		}
+		payload["tools"] = tools
 	}
 	return p.marshalPayload(req, stream, payload)
 }
@@ -387,15 +547,19 @@ func (p *AnthropicProvider) ChatCompletion(ctx context.Context, req ChatRequest)
 	if err != nil {
 		return nil, err
 	}
-	respBody, err := p.doRead(ctx, http.MethodPost, "/v1/messages", reqBody, 1<<20, p.setAuth, nil)
+	respBody, err := p.doRead(ctx, http.MethodPost, "/v1/messages", reqBody, 2<<20, p.setAuth, nil)
 	if err != nil {
 		return nil, err
 	}
 	var ar struct {
-		Model   string `json:"model"`
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+		Model      string `json:"model"`
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
+			Type  string          `json:"type"`
+			Text  string          `json:"text"`
+			ID    string          `json:"id"`
+			Name  string          `json:"name"`
+			Input json.RawMessage `json:"input"`
 		} `json:"content"`
 		Error *apiErrorObj `json:"error,omitempty"`
 	}
@@ -406,12 +570,29 @@ func (p *AnthropicProvider) ChatCompletion(ctx context.Context, req ChatRequest)
 		return nil, fmt.Errorf("API error (%s): %s", ar.Error.Type, ar.Error.Message)
 	}
 	var text strings.Builder
+	var calls []ToolCall
 	for _, c := range ar.Content {
-		if c.Type == "text" {
+		switch c.Type {
+		case "text":
 			text.WriteString(c.Text)
+		case "tool_use":
+			args := strings.TrimSpace(string(c.Input))
+			if args == "" || args == "null" {
+				args = "{}"
+			}
+			calls = append(calls, ToolCall{
+				ID:        c.ID,
+				Name:      c.Name,
+				Arguments: args,
+			})
 		}
 	}
-	return &ChatResponse{Content: text.String(), Model: ar.Model}, nil
+	return &ChatResponse{
+		Content:      text.String(),
+		ToolCalls:    calls,
+		FinishReason: ar.StopReason,
+		Model:        ar.Model,
+	}, nil
 }
 
 func (p *AnthropicProvider) ChatCompletionStream(ctx context.Context, req ChatRequest) (<-chan StreamChunk, error) {

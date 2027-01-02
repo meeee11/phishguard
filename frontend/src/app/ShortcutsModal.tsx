@@ -11,6 +11,7 @@ export function ShortcutsModal({ open, onOpenChange, isMac }: { open: boolean; o
   const { t } = useT();
   const rows: Array<{ keys: string[]; label: string }> = [
     { keys: [isMac ? '⌘' : 'Ctrl', 'K'], label: t('nav.quickSearch') },
+    { keys: [isMac ? '⌘' : 'Ctrl', 'I'], label: t('ai.global.title') },
     { keys: [isMac ? '⌘' : 'Ctrl', 'S'], label: t('common.save') },
     { keys: ['?'], label: t('nav.shortcutsTitle') },
     { keys: ['N'], label: t('campaign.new') },

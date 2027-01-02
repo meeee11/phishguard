@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowRight, ArrowUpCircle, CheckCircle2, CloudDownload, Cpu, Database,
+  AlertTriangle, ArrowRight, ArrowUpCircle, BookOpen, CheckCircle2, CloudDownload, Cpu, Database,
   ExternalLink, KeyRound, PackageCheck, RefreshCw, ShieldCheck, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -12,7 +12,7 @@ import {
   type SystemUpdateApplyResult, type SystemUpdateOnlineCheck, type SystemUpdateStatus,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, CopyButton, DisclosurePanel, Field, Input, PasswordInput } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, CopyButton, Field, Input, Modal, ModalFooter, PasswordInput } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
@@ -51,6 +51,8 @@ export function SystemUpdateSection() {
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedBadge = useSavedFeedback();
+
+  const [packGuideOpen, setPackGuideOpen] = useState(false);
 
   const statusQuery = useQuery({
     queryKey: queryKeys.settings.update,
@@ -343,6 +345,11 @@ export function SystemUpdateSection() {
         <SettingsCard
           title={t('settings.update.offlineTitle')}
           description={t('settings.update.offlineDesc')}
+          actions={
+            <Button size="xs" variant="ghost" onClick={() => setPackGuideOpen(true)}>
+              <BookOpen className="size-3.5" />{t('settings.update.packGuideBtn')}
+            </Button>
+          }
           badges={
             staged ? (
               <Badge size="sm" tone={staged.version_relation === 'upgrade' ? 'success' : 'warning'} dot>
@@ -637,21 +644,6 @@ export function SystemUpdateSection() {
               </div>
             )}
 
-            <DisclosurePanel
-              title={t('settings.update.packGuideTitle')}
-              summary={t('settings.update.packGuideDesc')}
-            >
-              <div className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-[11px] text-ink">
-                  <code className="min-w-0 flex-1 break-all">{PACK_GEN_KEY_CMD}</code>
-                  <CopyButton text={PACK_GEN_KEY_CMD} variant="secondary" label={t('common.copy')} />
-                </div>
-                <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-[11px] text-ink">
-                  <code className="min-w-0 flex-1 break-all">{PACK_BUILD_CMD}</code>
-                  <CopyButton text={PACK_BUILD_CMD} variant="secondary" label={t('common.copy')} />
-                </div>
-              </div>
-            </DisclosurePanel>
           </div>
         </SettingsCard>
       )}
@@ -692,6 +684,26 @@ export function SystemUpdateSection() {
           </div>
         </SettingsCard>
       )}
+
+      <Modal
+        open={packGuideOpen}
+        onOpenChange={setPackGuideOpen}
+        title={t('settings.update.packGuideTitle')}
+        description={t('settings.update.packGuideDesc')}
+        size="lg"
+        footer={<ModalFooter closeOnly />}
+      >
+        <div className="space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/35 px-3 py-2.5 font-mono text-[11px] text-ink">
+            <code className="min-w-0 flex-1 break-all">{PACK_GEN_KEY_CMD}</code>
+            <CopyButton text={PACK_GEN_KEY_CMD} variant="secondary" label={t('common.copy')} />
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/35 px-3 py-2.5 font-mono text-[11px] text-ink">
+            <code className="min-w-0 flex-1 break-all">{PACK_BUILD_CMD}</code>
+            <CopyButton text={PACK_BUILD_CMD} variant="secondary" label={t('common.copy')} />
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

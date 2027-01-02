@@ -30,10 +30,10 @@ import { useSplitGalleryView, type SplitGalleryViewMode } from '@/lib/useLocalSt
 import { usePageSize } from '@/lib/usePageSize';
 import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone } from './scenarioMeta';
+import { useGlobalAi, useRegisterAiContext, type ScenariosListAiContextData } from '@/modules/ai/globalAiStore';
 import { ScenarioGalleryGrid, ScenarioSidePreview } from './ScenarioPreviewPanels';
 
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));
-const ScenarioAiGenerateModal = lazy(() => import('./ScenarioAiGenerateModal').then(m => ({ default: m.ScenarioAiGenerateModal })));
 const ScenarioSandboxModal = lazy(() => import('./ScenarioSandboxModal').then(m => ({ default: m.ScenarioSandboxModal })));
 
 const VIEW_STORAGE_KEY = 'pg:scenarios:view';
@@ -58,7 +58,7 @@ export function ScenarioListPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ name: '', description: '', accessPolicy: 'visited_or_current' });
   const [blueprintOpen, setBlueprintOpen] = useState(false);
-  const [aiGenerateOpen, setAiGenerateOpen] = useState(false);
+  const { openWith: openGlobalAi } = useGlobalAi();
   const [selectedBlueprintId, setSelectedBlueprintId] = useState('');
   const [blueprintName, setBlueprintName] = useState('');
   const [saveKitTarget, setSaveKitTarget] = useState<ScenarioListItem | null>(null);
@@ -224,6 +224,15 @@ export function ScenarioListPage() {
   ], [t, previewOpen, activePreview?.id]);
 
   const filteredEmpty = hasFilters && !catalogQuery.isLoading && catalogRows.length === 0;
+  const openAiScenarioGen = () => openGlobalAi({ panelTab: 'scenario-gen' });
+
+  const scenariosListAiCtx = useMemo<ScenariosListAiContextData>(() => ({
+    kind: 'scenarios-list',
+    id: 'scenarios-list',
+    onCreated: (id, name, pagesCount) => afterCreate(id, t('scenarios.importedToast', { name, pages: pagesCount })),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [t]);
+  useRegisterAiContext(scenariosListAiCtx, 1);
 
   return (
     <PageContainer>
@@ -235,7 +244,7 @@ export function ScenarioListPage() {
           <>
             <Button variant="secondary" size="sm" loading={importMutation.isPending} onClick={() => importInputRef.current?.click()}><Upload className="h-3.5 w-3.5" />{t('scenarios.import')}</Button>
             <Button variant="secondary" size="sm" onClick={() => void navigate('/kits?kind=scenario')}><Package className="h-3.5 w-3.5" />{t('kits.openHub')}</Button>
-            <Button variant="secondary" size="sm" onClick={() => setAiGenerateOpen(true)}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button>
+            <Button variant="secondary" size="sm" onClick={openAiScenarioGen}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button>
             <Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button>
             <Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button>
           </>
@@ -312,7 +321,7 @@ export function ScenarioListPage() {
                 {hasFilters ? (
                   <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.filteredEmptyTitle')} description={t('scenarios.filteredEmptyDesc')} action={<Button variant="secondary" size="sm" onClick={resetFilters}>{t('common.resetFilters')}</Button>} />
                 ) : (
-                  <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={() => setAiGenerateOpen(true)}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
+                  <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={openAiScenarioGen}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
                 )}
               </div>
             ) : (
@@ -343,7 +352,7 @@ export function ScenarioListPage() {
               emptyState={hasFilters ? (
                 <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.filteredEmptyTitle')} description={t('scenarios.filteredEmptyDesc')} action={<Button variant="secondary" size="sm" onClick={resetFilters}>{t('common.resetFilters')}</Button>} />
               ) : (
-                <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={() => setAiGenerateOpen(true)}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
+                <EmptyState icon={<Workflow className="h-5 w-5" />} title={t('scenarios.emptyTitle')} description={t('scenarios.emptyDesc')} action={<><Button variant="secondary" size="sm" onClick={openAiScenarioGen}><Sparkles className="h-3.5 w-3.5 text-brand" />{t('scenarios.aiModal.triggerBtn')}</Button><Button variant="secondary" size="sm" onClick={openBlueprintModal}><LayoutTemplate className="h-3.5 w-3.5" />{t('scenarios.blueprints.action')}</Button><Button variant="primary" size="sm" onClick={openCreateModal}><Plus className="h-3.5 w-3.5" />{t('scenarios.new')}</Button></>} />
               )}
               columns={columns}
             />
@@ -443,16 +452,6 @@ export function ScenarioListPage() {
       {saveKitTarget && (
         <Suspense fallback={null}>
           <KitEditorModal open onOpenChange={open => { if (!open) setSaveKitTarget(null); }} initialSource={{ kind: 'scenario', name: saveKitTarget.name, description: saveKitTarget.description, fromScenarioId: saveKitTarget.id }} />
-        </Suspense>
-      )}
-
-      {aiGenerateOpen && (
-        <Suspense fallback={null}>
-          <ScenarioAiGenerateModal
-            open
-            onOpenChange={setAiGenerateOpen}
-            onCreated={(id, name, pagesCount) => afterCreate(id, t('scenarios.importedToast', { name, pages: pagesCount }))}
-          />
         </Suspense>
       )}
 
