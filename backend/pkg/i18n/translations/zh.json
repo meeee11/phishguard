@@ -343,7 +343,6 @@
   "settings.webhook_secret_invalid": "Webhook 签名密钥过长（最多 256 个字符）",
   "settings.webhook_url_blocked": "Webhook 地址无效，或指向了内网/环回地址",
   "settings.ua_load_failed": "读取UA过滤设置失败",
-  "settings.ua_rule_empty": "UA过滤规则不能为空",
   "settings.ua_rule_limit": "UA过滤规则不能超过200条",
   "settings.ua_save_failed": "保存UA过滤设置失败",
   "site.asset_invalid_name": "资源名无效——只允许字母、数字、点、连字符、下划线",
@@ -531,6 +530,5 @@
   "smtp.probe_direct_mx": "{name} (直连 MX)",
   "smtp.probe_subject": "邮箱投递验证",
   "smtp.probe_body": "您好：\n这是一封投递验证邮件，{purpose}。\n配置：{detail}\n如非预期收到，请忽略并删除。",
-  "flow.graph_cond_suffix": " (条件)",
   "flow.validate_page_prefix": "页面 \"/{path}\"：{message}"
 }

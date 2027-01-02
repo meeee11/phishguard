@@ -238,7 +238,6 @@ func partitionUnrouted(
 
 type acctPipeline struct {
 	member        domainsmtp.PoolMember
-	priority      int
 	routeOnly     bool
 	routed        []queuedTarget
 	assigned      []queuedTarget
@@ -269,13 +268,13 @@ func newPoolBatchCoord(strategy string, healthy []domainsmtp.PoolMember, extraRo
 		skippedRouted: map[string]int{},
 		wakeCh:        make(chan struct{}),
 	}
-	for i, m := range healthy {
-		p := &acctPipeline{member: m, priority: i, alive: true}
+	for _, m := range healthy {
+		p := &acctPipeline{member: m, alive: true}
 		c.pipelines = append(c.pipelines, p)
 		c.byID[m.SMTPAccountID] = p
 	}
-	for i, m := range extraRouted {
-		p := &acctPipeline{member: m, priority: len(healthy) + i, routeOnly: true, alive: true}
+	for _, m := range extraRouted {
+		p := &acctPipeline{member: m, routeOnly: true, alive: true}
 		c.pipelines = append(c.pipelines, p)
 		c.byID[m.SMTPAccountID] = p
 	}

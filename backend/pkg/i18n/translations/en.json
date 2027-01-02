@@ -343,7 +343,6 @@
   "settings.webhook_secret_invalid": "Webhook signing secret is too long (at most 256 characters)",
   "settings.webhook_url_blocked": "Webhook URL is invalid or points to a private/loopback address",
   "settings.ua_load_failed": "Failed to load the user-agent filter settings",
-  "settings.ua_rule_empty": "A user-agent filter rule must not be empty",
   "settings.ua_rule_limit": "At most 200 user-agent filter rules",
   "settings.ua_save_failed": "Failed to save the user-agent filter settings",
   "site.asset_invalid_name": "Invalid asset name — letters, digits, dots, hyphens and underscores only",
@@ -531,6 +530,5 @@
   "smtp.probe_direct_mx": "{name} (Direct MX)",
   "smtp.probe_subject": "Email Delivery Verification",
   "smtp.probe_body": "Hello,\nThis is a delivery verification message {purpose}.\nConfiguration: {detail}\nIf you received this unexpectedly, please ignore and delete it.",
-  "flow.graph_cond_suffix": " (cond)",
   "flow.validate_page_prefix": "Page \"/{path}\": {message}"
 }

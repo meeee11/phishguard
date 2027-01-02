@@ -478,7 +478,6 @@ func (sr *Runner) wrapPolicyAndHeaders(siteID string, cfg *compiledSiteConfig, n
 		if hasPolicy && !((r.Method == http.MethodHead && r.URL.Path == probePath) || (!hideHealthz && r.URL.Path == "/healthz") || sr.previewTokenForRequest(r, siteID)) {
 			if dec := evaluateAccessPolicy(&cfg.policy, shared.ClientIP(r), util.Now().UnixMilli(), sr.geoIPLookup(), false); !dec.allowed {
 				start := time.Now()
-				sr.policyDeniedCount.Add(1)
 				var status, written int
 				switch cfg.policy.onDenied {
 				case domainsite.DeniedActionNotFound:
@@ -1347,9 +1346,13 @@ func (sr *Runner) proxyForURL(rawURL string, tokenQueryKeys []string, cookieMode
 	if err != nil {
 		return nil, err
 	}
+	targetKey := target.String() + cacheSuffix
 	sr.proxyMu.Lock()
 	defer sr.proxyMu.Unlock()
-	if rp, ok := sr.proxyCache[target.String()+cacheSuffix]; ok {
+	if rp, ok := sr.proxyCache[targetKey]; ok {
+		if key != targetKey {
+			sr.proxyCache[key] = rp
+		}
 		return rp, nil
 	}
 	if sr.proxyTransport == nil {

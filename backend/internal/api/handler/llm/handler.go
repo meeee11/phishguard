@@ -234,18 +234,6 @@ func (h *Handler) mustPrepareGenerate(r *http.Request) (llmsvc.Provider, llmsvc.
 	}
 }
 
-func (h *Handler) HandleGenerate(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		provider, creq := h.mustPrepareGenerate(r)
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(130 * time.Second))
-		ctx, cancel := context.WithTimeout(r.Context(), 125*time.Second)
-		defer cancel()
-		resp, err := provider.ChatCompletion(ctx, creq)
-		crud.CheckInt(err, "generate failed")
-		response.WriteJSON(w, http.StatusOK, dto.LLMGenerateResponse{Content: resp.Content})
-	})
-}
-
 func StreamChatSSE(w http.ResponseWriter, r *http.Request, provider llmsvc.Provider, creq llmsvc.ChatRequest) {
 	flusher, ok := w.(http.Flusher)
 	crud.ReqInt(ok, "streaming not supported")

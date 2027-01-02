@@ -127,9 +127,6 @@ export type ProfileRecord<C = unknown> = Omit<GeneratedProfileRecord, 'kind' | '
   kind: ProfileKind;
   config: C;
 };
-export type BehaviorProfile = ProfileRecord<BehaviorProfileConfig>;
-export type TransportProfile = ProfileRecord<TransportProfileConfig>;
-export type PackagingProfile = ProfileRecord<PackagingProfileConfig>;
 
 export interface ResourceRef {
   id: string;

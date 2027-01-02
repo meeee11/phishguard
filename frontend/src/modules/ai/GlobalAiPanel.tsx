@@ -155,7 +155,6 @@ export function GlobalAiPanel({ embedded = false }: { embedded?: boolean }) {
             )}
           </div>
           <AiLlmOverridePicker
-            layout="inline"
             options={llmOptions}
             configId={llmPref.configId}
             onConfigIdChange={configId => setLlmPref({ configId })}

@@ -31,12 +31,11 @@ import (
 type LLMResolver func(ctx context.Context, configID, modelOverride string) (llmsvc.Provider, store.LLMConfig, *apperr.AppError)
 
 type Options struct {
-	Store         store.Store
-	BuildSvc      *build.Service
-	Audit         shared.AuditFn
-	LLM           LLMResolver
-	AttachmentDir string
-	ArtifactDir   string
+	Store       store.Store
+	BuildSvc    *build.Service
+	Audit       shared.AuditFn
+	LLM         LLMResolver
+	ArtifactDir string
 }
 
 type Handler struct {
@@ -911,15 +910,6 @@ func (h *Handler) ListBuilds(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
 }
 
-func (h *Handler) GetBuild(w http.ResponseWriter, r *http.Request) {
-	b, err := h.Store.GetBuildRecord(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "build record not found")
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, b)
-}
-
 func (h *Handler) ListPayloads(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	items, total, err := h.Store.ListIssuedPayloads(r.Context(), r.URL.Query().Get("campaign_id"), page, pageSize)
@@ -930,33 +920,8 @@ func (h *Handler) ListPayloads(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
 }
 
-func (h *Handler) GetPayload(w http.ResponseWriter, r *http.Request) {
-	p, err := h.Store.GetIssuedPayload(r.Context(), r.PathValue("payloadId"))
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "payload not found")
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, p)
-}
-
-func validArtifactPayloadID(id string) bool {
-	if len(id) != 32 {
-		return false
-	}
-	allZero := true
-	for _, c := range id {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-		if c != '0' {
-			allZero = false
-		}
-	}
-	return !allZero
-}
-
 func (h *Handler) persistArtifact(payloadID string, data []byte) bool {
-	if strings.TrimSpace(h.ArtifactDir) == "" || len(data) == 0 || !validArtifactPayloadID(payloadID) {
+	if strings.TrimSpace(h.ArtifactDir) == "" || len(data) == 0 || !proto.ValidPayloadID(payloadID) {
 		return false
 	}
 	if err := os.MkdirAll(h.ArtifactDir, 0o700); err != nil {
@@ -1038,7 +1003,7 @@ func (h *Handler) pruneArtifacts() {
 
 func (h *Handler) DownloadPayloadArtifact(w http.ResponseWriter, r *http.Request) {
 	pid := r.PathValue("payloadId")
-	if !validArtifactPayloadID(pid) {
+	if !proto.ValidPayloadID(pid) {
 		writeErr(w, r, http.StatusBadRequest, "invalid payload_id")
 		return
 	}

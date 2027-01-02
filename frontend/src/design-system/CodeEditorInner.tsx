@@ -15,7 +15,6 @@ export interface CodeEditorHandle { insertAtCursor: (text: string) => void; focu
 export interface CodeEditorProps {
   value: string; onChange: (value: string) => void; language?: CodeLanguage;
   readOnly?: boolean; placeholder?: string; height?: string; className?: string;
-  lineWrapping?: boolean;
 }
 
 const lightTheme = EditorView.theme({
@@ -47,12 +46,12 @@ async function loadLanguageExtension(language: CodeLanguage): Promise<Extension>
 }
 
 const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditorInner(
-  { value, onChange, language = 'plain', readOnly = false, placeholder, height = '380px', className, lineWrapping },
+  { value, onChange, language = 'plain', readOnly = false, placeholder, height = '380px', className },
   ref,
 ) {
   const { t } = useT();
   const { resolvedTheme } = useAppearance();
-  const [wrapEnabled, setWrapEnabled] = useState(() => lineWrapping ?? language !== 'cpp');
+  const [wrapEnabled, setWrapEnabled] = useState(() => language !== 'cpp');
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -60,10 +59,6 @@ const CodeEditorInner = forwardRef<CodeEditorHandle, CodeEditorProps>(function C
   const syncingRef = useRef(false);
   const compsRef = useRef<{ theme: Compartment; lang: Compartment; ro: Compartment; placeholder: Compartment; wrap: Compartment } | null>(null);
   compsRef.current ??= { theme: new Compartment(), lang: new Compartment(), ro: new Compartment(), placeholder: new Compartment(), wrap: new Compartment() };
-
-  useEffect(() => {
-    if (lineWrapping !== undefined) setWrapEnabled(lineWrapping);
-  }, [lineWrapping]);
 
   useImperativeHandle(ref, () => ({
     insertAtCursor(text: string) {

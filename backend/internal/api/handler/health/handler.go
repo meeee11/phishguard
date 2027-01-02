@@ -98,7 +98,7 @@ func (h *Handler) Detail(w http.ResponseWriter, r *http.Request) {
 			status, checks["scheduler"] = "degraded", "stopped"
 		}
 	}
-	if running, total, err := h.runningCount(r.Context(), true); err != nil {
+	if running, total, err := h.siteRunningCount(r.Context()); err != nil {
 		status, checks["sites"] = "degraded", "unavailable"
 	} else {
 		checks["sites"] = fmt.Sprintf("ok (%d running, %d total)", running, total)
@@ -125,7 +125,11 @@ func (h *Handler) Detail(w http.ResponseWriter, r *http.Request) {
 		}
 		checks["campaigns"] = fmt.Sprintf("ok (%d total)", total)
 	}
-	response.WriteJSON(w, map[bool]int{true: http.StatusOK, false: http.StatusServiceUnavailable}[status == "ok"], map[string]any{"status": status, "checks": checks})
+	code := http.StatusServiceUnavailable
+	if status == "ok" {
+		code = http.StatusOK
+	}
+	response.WriteJSON(w, code, map[string]any{"status": status, "checks": checks})
 }
 func fmtUTC(t time.Time) string {
 	if t.IsZero() {
@@ -262,19 +266,16 @@ func (h *Handler) liveCountFn(sites bool) func() int {
 	h.mu.RUnlock()
 	return cf
 }
-func (h *Handler) runningCount(ctx context.Context, sites bool) (int, int, error) {
-	cf := h.liveCountFn(sites)
+func (h *Handler) siteRunningCount(ctx context.Context) (int, int, error) {
+	cf := h.liveCountFn(true)
 	if cf == nil {
 		return 0, 0, fmt.Errorf("runtime counter is not configured")
 	}
-	stats, err := h.store.GetOperationalStats(ctx)
+	summary, err := h.store.GetSiteDashboardSummary(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	if sites {
-		return cf(), stats.Entities.SiteServices, nil
-	}
-	return cf(), stats.Entities.BeaconListeners, nil
+	return cf(), summary.Total, nil
 }
 func collectStorageUsage(ctx context.Context, dataDir, attachDir, shotDir string) (storageUsage, error) {
 	var usage storageUsage

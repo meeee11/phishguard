@@ -2,13 +2,13 @@ import {
   AlertTriangle, Check, CheckCircle2, Sparkles, Square, Undo2, Wand2, X,
 } from 'lucide-react';
 import {
-  Button, Field, Input, Select, type SelectOption,
+  Button, Input, Select, type SelectOption,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import type { StagedHtmlCandidate } from '@/lib/useAiHtmlStream';
 
-export interface AiQuickPromptItem {
+interface AiQuickPromptItem {
   id: string;
   label: string;
   onSelect: () => void;
@@ -20,7 +20,6 @@ export function AiLlmOverridePicker({
   onConfigIdChange,
   model,
   onModelChange,
-  layout = 'grid',
   disabled = false,
   className,
 }: {
@@ -29,7 +28,6 @@ export function AiLlmOverridePicker({
   onConfigIdChange: (value: string) => void;
   model?: string;
   onModelChange?: (value: string) => void;
-  layout?: 'inline' | 'grid';
   disabled?: boolean;
   className?: string;
 }) {
@@ -38,55 +36,26 @@ export function AiLlmOverridePicker({
 
   if (options.length === 0) return null;
 
-  if (layout === 'inline') {
-    return (
-      <div className={cn('flex flex-wrap items-center gap-2', className)}>
-        <Select
-          size="sm"
-          value={configId}
-          onValueChange={onConfigIdChange}
-          disabled={disabled}
-          allowEmpty
-          emptyLabel={t('llm.overrideConfigDefault')}
-          className="min-w-0 flex-1 bg-surface"
-          options={options}
-        />
-        {showModel && (
-          <Input
-            value={model ?? ''}
-            disabled={disabled}
-            onChange={e => onModelChange(e.target.value)}
-            placeholder={t('llm.overrideModelPlaceholder')}
-            className="h-8 min-w-0 flex-1 bg-surface font-mono text-xs"
-          />
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className={cn('grid gap-2.5', showModel && 'sm:grid-cols-2', className)}>
-      <Field label={t('llm.overrideConfigDefault')}>
-        <Select
-          size="sm"
-          value={configId}
-          onValueChange={onConfigIdChange}
-          disabled={disabled}
-          allowEmpty
-          emptyLabel={t('llm.overrideConfigDefault')}
-          options={options}
-        />
-      </Field>
+    <div className={cn('flex flex-wrap items-center gap-2', className)}>
+      <Select
+        size="sm"
+        value={configId}
+        onValueChange={onConfigIdChange}
+        disabled={disabled}
+        allowEmpty
+        emptyLabel={t('llm.overrideConfigDefault')}
+        className="min-w-0 flex-1 bg-surface"
+        options={options}
+      />
       {showModel && (
-        <Field label={t('llm.overrideModelPlaceholder')}>
-          <Input
-            value={model ?? ''}
-            disabled={disabled}
-            onChange={e => onModelChange(e.target.value)}
-            placeholder={t('llm.overrideModelPlaceholder')}
-            className="h-8 font-mono text-xs"
-          />
-        </Field>
+        <Input
+          value={model ?? ''}
+          disabled={disabled}
+          onChange={e => onModelChange(e.target.value)}
+          placeholder={t('llm.overrideModelPlaceholder')}
+          className="h-8 min-w-0 flex-1 bg-surface font-mono text-xs"
+        />
       )}
     </div>
   );

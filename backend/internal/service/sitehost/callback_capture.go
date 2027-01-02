@@ -45,7 +45,6 @@ type compiledCallbackRule struct {
 	responseContentType string
 	responseBody        []byte
 	redirectURL         string
-	note                string
 }
 
 type compiledCallbackCapture struct {
@@ -126,7 +125,6 @@ func compileCallbackCapture(raw domainsite.CallbackCaptureConfig) compiledCallba
 			responseContentType: ct,
 			responseBody:        body,
 			redirectURL:         redir,
-			note:                r.Note,
 		})
 	}
 	slices.SortFunc(out.rules, func(a, b compiledCallbackRule) int {

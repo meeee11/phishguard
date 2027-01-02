@@ -99,8 +99,6 @@ func (s *Service) SetGuard(g *guard.Guard)                { s.guard.Store(g) }
 func (s *Service) SetKeyring(kr *crypto.BeaconKeyring)    { s.keyring.Store(kr) }
 func (s *Service) SetTLSCertificate(cert tls.Certificate) { s.tlsCert.Store(&cert) }
 func (s *Service) SetBroker(b *eventssvc.Broker)          { s.broker = b }
-func (s *Service) Drops() *dropevent.Recorder             { return s.drops }
-func (s *Service) Store() Store                           { return s.store }
 
 func (s *Service) publish(typ, campaignID string) {
 	if s.broker != nil {
@@ -437,7 +435,7 @@ func (s *Service) beaconHTTPHandler(ml *managedListener) http.Handler {
 			}
 		}
 		if g != nil {
-			allowed, retry, _ := g.CheckC2Payload(frame.PayloadID)
+			allowed, retry := g.CheckC2Payload(frame.PayloadID)
 			if !allowed {
 				writeRetryAfter(w, http.StatusTooManyRequests, retry)
 				return
@@ -532,8 +530,6 @@ func (s *Service) beaconHTTPHandler(ml *managedListener) http.Handler {
 type ingestEffects struct {
 	firstHostBind   bool
 	artifactStored  bool
-	campaignID      string
-	targetID        string
 	hostID          string
 	hostname        string
 	username        string
@@ -658,8 +654,6 @@ func (s *Service) processEventsTx(ctx context.Context, issued model.IssuedPayloa
 		}
 	}
 	effects.firstHostBind = firstHostBind
-	effects.campaignID = issued.CampaignID
-	effects.targetID = issued.TargetID
 	effects.hostID = host.ID
 	effects.hostname = host.Hostname
 	effects.username = host.Username

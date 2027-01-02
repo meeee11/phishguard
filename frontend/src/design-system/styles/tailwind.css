@@ -3,7 +3,7 @@
 @theme inline {
   --font-sans: var(--font-sans); --font-mono: var(--font-mono);
   --color-canvas: var(--canvas); --color-sidebar: var(--sidebar); --color-surface: var(--surface);
-  --color-surface-muted: var(--surface-muted); --color-surface-hover: var(--surface-hover); --color-surface-active: var(--surface-active);
+  --color-surface-muted: var(--surface-muted); --color-surface-hover: var(--surface-hover);
   --color-segment-active: var(--segment-active); --color-segment-active-border: var(--segment-active-border);
   --color-tooltip: var(--tooltip-bg); --color-tooltip-ink: var(--tooltip-ink);
   --color-border: var(--border); --color-border-strong: var(--border-strong);

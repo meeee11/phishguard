@@ -1,6 +1,5 @@
 export const core = {
   "app.name": 'PHISHGUARD',
-  "app.subtitle": '企业安全意识与钓鱼演练平台',
   "common.save": '保存',
   "common.cancel": '取消',
   "common.confirm": '确认',

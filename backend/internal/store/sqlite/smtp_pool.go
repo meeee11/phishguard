@@ -59,7 +59,7 @@ func writePoolChildren(ctx context.Context, exec sqlExecutor, poolID string, mem
 		} else if exists == 0 {
 			return ErrSmtpPoolMemberMissing
 		}
-		if err := execOp(ctx, exec, "insert pool member", `INSERT INTO smtp_pool_members (pool_id, smtp_account_id, priority, weight, daily_cap, hourly_cap, min_interval_sec) VALUES (?, ?, ?, ?, 0, 0, 0)`, poolID, m.SMTPAccountID, m.Priority, defaultLimit(m.Weight, 1)); err != nil {
+		if err := execOp(ctx, exec, "insert pool member", `INSERT INTO smtp_pool_members (pool_id, smtp_account_id, priority, weight) VALUES (?, ?, ?, ?)`, poolID, m.SMTPAccountID, m.Priority, defaultLimit(m.Weight, 1)); err != nil {
 			return err
 		}
 	}

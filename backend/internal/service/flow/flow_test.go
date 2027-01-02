@@ -56,10 +56,10 @@ func TestCompiledExpressionsAndHelpers(t *testing.T) {
 }
 
 func TestSubstituteVarsShellAndSessionCacheTTL(t *testing.T) {
-	got := substituteVars("Hi {{.target.Name}} {{.flow.a}} {{.unknown}}", map[string]string{
+	got := substituteTemplateVars("Hi {{.target.Name}} {{.flow.a}} {{.unknown}}", map[string]string{
 		"target.Name": "<b>{{.flow.a}}</b>",
 		"flow.a":      "val",
-	})
+	}, false, false)
 	if got != "Hi &lt;b&gt;{{.flow.a}}&lt;/b&gt; val {{.unknown}}" {
 		t.Fatalf("substituteVars = %q", got)
 	}

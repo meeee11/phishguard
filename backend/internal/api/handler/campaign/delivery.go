@@ -229,7 +229,7 @@ func (h *Handler) TestSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta := map[string]any{"recipient": req.Email, "smtp_account": res.SMTPAccountName, "success": err == nil}
-	out := dto.CampaignTestSendResponse{Success: err == nil, SMTPAccountName: res.SMTPAccountName, DKIMSigned: res.DKIMSigned, HeadersApplied: res.HeadersApplied, InlineQRCount: res.InlineQRCount, AttachmentCount: res.AttachmentCount, SkippedTargetBuild: res.SkippedTargetBuild}
+	out := dto.CampaignTestSendResponse{Success: err == nil, SMTPAccountName: res.SMTPAccountName, DKIMSigned: res.DKIMSigned, HeadersApplied: res.HeadersApplied, InlineQRCount: res.InlineQRCount, AttachmentCount: res.AttachmentCount}
 	if err != nil {
 		out.Message = i18n.RenderCtx(r.Context(), msg.M("campaign.test_send_failed", msg.Params{"error": err.Error()}))
 	} else {

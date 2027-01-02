@@ -143,7 +143,6 @@ export const campaign = {
   "campaign.testSend.headersBadge": '自定义头 {count} 项',
   "campaign.testSend.qrBadge": '内嵌二维码 {count} 个',
   "campaign.testSend.attachmentsBadge": '固定附件 {count} 个',
-  "campaign.testSend.targetBuildSkippedNote": '当前演练绑定了生成方案；样信测试已跳过逐目标程序构建，仅验证正文、签名与固定附件。',
   "campaign.delivery.jobsTitle": '排程任务队列',
   "campaign.delivery.jobsHint": '点击任务行查看该波次收件人名单',
   "campaign.delivery.jobsEmpty": '暂无发送任务',

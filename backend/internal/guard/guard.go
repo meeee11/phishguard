@@ -361,7 +361,7 @@ func (sb *shardedBuckets) evict(now time.Time, start uint32) {
 	if sb.count.Load() > capVal {
 		pass(lowWater, true, isUnblocked)
 	}
-	if hardCap := max(capVal, capVal*2); sb.count.Load() > hardCap {
+	if hardCap := capVal * 2; sb.count.Load() > hardCap {
 		pass(hardCap, true, nil)
 	}
 }
@@ -620,16 +620,16 @@ func (g *Guard) CheckC2IP(ip string) (allowed bool, retryAfter time.Duration, ba
 
 // CheckC2Payload returns whether a payload may call back and the retry delay
 // when its credential rate limit is tripped.
-func (g *Guard) CheckC2Payload(payloadID string) (allowed bool, retryAfter time.Duration, banned bool) {
+func (g *Guard) CheckC2Payload(payloadID string) (allowed bool, retryAfter time.Duration) {
 	if g == nil {
-		return true, 0, false
+		return true, 0
 	}
 	rule := g.loadConfig().C2.Payload
 	ok, _, _ := g.allowKey(RuleC2Payload, rule, dropC2, DimPayload, payloadID)
 	if ok {
-		return true, 0, false
+		return true, 0
 	}
-	return false, c2RetryAfter(rule), false
+	return false, c2RetryAfter(rule)
 }
 
 func (g *Guard) AllowAnonVisitLog(ip string) bool {

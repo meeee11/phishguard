@@ -143,7 +143,6 @@ export const campaign = {
   "campaign.testSend.headersBadge": '{count} custom headers',
   "campaign.testSend.qrBadge": '{count} inline QR',
   "campaign.testSend.attachmentsBadge": '{count} attachments',
-  "campaign.testSend.targetBuildSkippedNote": 'This campaign is bound to a build recipe; per-target payload builds are skipped during preview send.',
   "campaign.delivery.jobsTitle": 'Scheduled Job Queue',
   "campaign.delivery.jobsHint": 'Click a job row to inspect its recipients',
   "campaign.delivery.jobsEmpty": 'No delivery jobs yet',

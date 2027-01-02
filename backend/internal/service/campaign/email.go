@@ -57,13 +57,11 @@ type EmailSendResult struct {
 }
 
 type PreviewSendResult struct {
-	SMTPAccountName    string
-	DKIMSigned         bool
-	HeadersApplied     int
-	InlineQRCount      int
-	AttachmentCount    int
-	SkippedTargetBuild bool
-	TrackingBaseURL    string
+	SMTPAccountName string
+	DKIMSigned      bool
+	HeadersApplied  int
+	InlineQRCount   int
+	AttachmentCount int
 }
 
 type ManualResendOutcome struct {
@@ -94,7 +92,6 @@ func (t *tokenRaws) qr(k string) string {
 func (s *Service) SendOneEmail(ctx context.Context, campaign store.Campaign, target store.CampaignTarget) (EmailSendResult, error) {
 	scope := emptySendScope()
 	scope.relayPool = s.relayPool
-	defer scope.close()
 	return s.sendOneEmail(ctx, campaign, target, scope, nil)
 }
 
@@ -114,9 +111,8 @@ type siteBaseCache struct {
 }
 
 type attachmentCacheEntry struct {
-	name, contentType   string
-	storageName, sha256 string
-	encoded             []byte
+	name, contentType string
+	encoded           []byte
 }
 
 type sendScope struct {
@@ -131,7 +127,6 @@ type sendScope struct {
 	compiled       *compiledEmailTemplate
 	siteBase       map[string]siteBaseCache
 	relayPool      *mailer.RelayPool
-	relays         map[string]*mailer.RelaySender
 	unitPaths      map[string]string
 	banned         map[string]string
 	bannedLoaded   bool
@@ -142,7 +137,7 @@ func emptySendScope() *sendScope {
 	return &sendScope{
 		entries: map[string]*attachmentCacheEntry{}, senderByTarget: map[string]senderPick{},
 		accounts: map[string]accountCache{},
-		siteBase: map[string]siteBaseCache{}, relays: map[string]*mailer.RelaySender{}, unitPaths: map[string]string{},
+		siteBase: map[string]siteBaseCache{}, unitPaths: map[string]string{},
 		claimedActive: map[string]struct{}{},
 	}
 }
@@ -176,38 +171,7 @@ func (sc *sendScope) isClaimedActive(targetID string) bool {
 }
 
 func (sc *sendScope) relaySender(acc store.SMTPAccount, password string) (*mailer.RelaySender, error) {
-	if sc.relayPool != nil {
-		return sc.relayPool.Get(acc.ID, acc.Host, acc.Port, acc.Username, password, acc.TLSMode, acc.EHLOName, acc.FromAddress)
-	}
-	sc.mu.RLock()
-	rs, ok := sc.relays[acc.ID]
-	sc.mu.RUnlock()
-	if ok {
-		return rs, nil
-	}
-	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if rs, ok = sc.relays[acc.ID]; ok {
-		return rs, nil
-	}
-	rs, err := mailer.NewRelaySender(acc.Host, acc.Port, acc.Username, password, acc.TLSMode, acc.EHLOName, acc.FromAddress)
-	if err == nil {
-		sc.relays[acc.ID] = rs
-	}
-	return rs, err
-}
-
-func (sc *sendScope) close() {
-	if sc == nil {
-		return
-	}
-	sc.mu.Lock()
-	relays := sc.relays
-	sc.relays = map[string]*mailer.RelaySender{}
-	sc.mu.Unlock()
-	for _, rs := range relays {
-		rs.Close()
-	}
+	return sc.relayPool.Get(acc.ID, acc.Host, acc.Port, acc.Username, password, acc.TLSMode, acc.EHLOName, acc.FromAddress)
 }
 
 func (s *Service) newSendScope(ctx context.Context, campaign store.Campaign) *sendScope {
@@ -362,7 +326,6 @@ func (s *Service) resolveTemplateAttachments(ctx context.Context, tmpl store.Ema
 			scope.mu.Lock()
 			scope.entries[aid] = &attachmentCacheEntry{
 				name: att.Name, contentType: att.ContentType,
-				storageName: att.StorageName, sha256: att.SHA256,
 				encoded: encoded,
 			}
 			scope.mu.Unlock()
@@ -879,7 +842,6 @@ func (s *Service) SendCampaignPreviewEmail(ctx context.Context, campaignID, reci
 			}
 		}
 	}
-	res.TrackingBaseURL = target.base
 
 	previewTok := func(prefix, key string) string { return prefix + secret.SHA256Hex(key)[:12] }
 	previewClickRaw := previewTok("preview-click-", "click|"+campaign.ID+"|"+recipientEmail)

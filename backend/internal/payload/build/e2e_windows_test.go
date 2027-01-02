@@ -29,12 +29,24 @@ func freeTCPPort(t *testing.T) int {
 	return port
 }
 
+func findBuildRecordByID(t *testing.T, ctx context.Context, st *sqlite.Store, buildID string) model.BuildRecord {
+	t.Helper()
+	recs, _, err := st.ListBuildRecords(ctx, "", "", "", 1, 200)
+	if err != nil {
+		t.Fatalf("list build records: %v", err)
+	}
+	for _, r := range recs {
+		if r.ID == buildID {
+			return r
+		}
+	}
+	t.Fatalf("build record %s not found", buildID)
+	return model.BuildRecord{}
+}
+
 func requireBuildZeroCompile(t *testing.T, ctx context.Context, st *sqlite.Store, buildID, label string) {
 	t.Helper()
-	rec, err := st.GetBuildRecord(ctx, buildID)
-	if err != nil {
-		t.Fatalf("%s: load build record %s: %v", label, buildID, err)
-	}
+	rec := findBuildRecordByID(t, ctx, st, buildID)
 	var timings map[string]int64
 	if err := json.Unmarshal([]byte(rec.StageTimingsJSON), &timings); err != nil {
 		t.Fatalf("%s: decode stage timings %q: %v", label, rec.StageTimingsJSON, err)
@@ -285,10 +297,7 @@ int main() {
 	if resL0.HitTier != "L0" {
 		t.Fatalf("metadata-only change should hit L0 (repackage only): hit=%q", resL0.HitTier)
 	}
-	recL0, err := st.GetBuildRecord(ctx, resL0.BuildID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	recL0 := findBuildRecordByID(t, ctx, st, resL0.BuildID)
 	var l0Timings map[string]int64
 	if err := json.Unmarshal([]byte(recL0.StageTimingsJSON), &l0Timings); err != nil {
 		t.Fatalf("decode L0 stage timings: %v", err)

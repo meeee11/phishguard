@@ -31,7 +31,7 @@ func TestArchX86RuntimeCompilesWithStdcallCallback(t *testing.T) {
 
 	tc := c.CheckToolchain()
 	if st := tc[string(model.ArchX86)]; st.OK {
-		bin, err := c.Compile(ctx, model.ArchX86, model.DefaultCustomSource)
+		bin, err := c.CompileWorkspace(ctx, model.ArchX86, model.DefaultCustomSource, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("ArchX86 Compile failed: %v", err)
 		}

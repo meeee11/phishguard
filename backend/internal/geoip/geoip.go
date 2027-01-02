@@ -760,18 +760,6 @@ func (s *Service) SetIntranetZones(raw []IntranetZone) ([]IntranetZone, error) {
 	return append([]IntranetZone(nil), norm...), nil
 }
 
-func (s *Service) IntranetZones() []IntranetZone {
-	if s == nil {
-		return []IntranetZone{}
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.intranetZones) == 0 {
-		return []IntranetZone{}
-	}
-	return append([]IntranetZone(nil), s.intranetZones...)
-}
-
 func (s *Service) matchIntranetZone(addr netip.Addr) (string, bool) {
 	if s == nil {
 		return "", false

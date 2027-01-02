@@ -276,9 +276,6 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		crud.Audit(h.audit, r, "site_service_updated", "site_service", ss.ID, shared.AuditChangeDiff(ss.Name, siteAuditFields(before), siteAuditFields(ss)))
 		ss = h.withRuntime(ss)
-		if running {
-			ss.Status = string(store.StatusRunning)
-		}
 		response.WriteJSON(w, http.StatusOK, ss)
 	})
 }

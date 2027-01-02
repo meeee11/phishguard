@@ -2,7 +2,6 @@ package logutil
 
 import (
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -44,17 +43,19 @@ func ParseLevel(s string) Level {
 }
 
 type RotatingWriter struct {
-	mu          sync.Mutex
-	dir, prefix string
-	keepDays    int
-	file        *os.File
-	curDate     string
-	closed      bool
+	mu           sync.Mutex
+	dir, prefix  string
+	keepDays     int
+	file         *os.File
+	curDate      string
+	curLoc       *time.Location
+	nextMidnight time.Time
+	closed       bool
 }
 
 func NewRotatingWriter(dir, prefix string, keepDays int) (*RotatingWriter, error) {
 	w := &RotatingWriter{dir: dir, prefix: prefix, keepDays: keepDays}
-	return w, w.rotate()
+	return w, w.rotate(util.Now())
 }
 
 func (w *RotatingWriter) Write(p []byte) (int, error) {
@@ -63,8 +64,9 @@ func (w *RotatingWriter) Write(p []byte) (int, error) {
 	if w.closed {
 		return 0, os.ErrClosed
 	}
-	if util.Now().Format("2006-01-02") != w.curDate {
-		if err := w.rotate(); err != nil {
+	now := util.Now()
+	if now.Location() != w.curLoc || !now.Before(w.nextMidnight) {
+		if err := w.rotate(now); err != nil {
 			return 0, err
 		}
 	}
@@ -79,20 +81,22 @@ func (w *RotatingWriter) Close() error {
 		return nil
 	}
 	err := w.file.Close()
-	w.file, w.curDate = nil, ""
+	w.file, w.curDate, w.curLoc, w.nextMidnight = nil, "", nil, time.Time{}
 	return err
 }
 
-func (w *RotatingWriter) rotate() error {
+func (w *RotatingWriter) rotate(now time.Time) error {
 	if w.file != nil {
 		w.file.Close()
 	}
-	today := util.Now().Format("2006-01-02")
+	today := now.Format("2006-01-02")
 	f, err := os.OpenFile(filepath.Join(w.dir, fmt.Sprintf("%s-%s.log", w.prefix, today)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
-	w.file, w.curDate = f, today
+	y, m, d := now.Date()
+	w.file, w.curDate, w.curLoc = f, today, now.Location()
+	w.nextMidnight = time.Date(y, m, d+1, 0, 0, 0, 0, now.Location())
 	go w.cleanOld()
 	return nil
 }
@@ -129,12 +133,9 @@ func (l *Logger) logf(lvl Level, format string, args ...any) {
 	}
 }
 
-func (l *Logger) Debugf(format string, args ...any) { l.logf(DEBUG, format, args...) }
 func (l *Logger) Infof(format string, args ...any)  { l.logf(INFO, format, args...) }
 func (l *Logger) Warnf(format string, args ...any)  { l.logf(WARN, format, args...) }
 func (l *Logger) Errorf(format string, args ...any) { l.logf(ERROR, format, args...) }
-func (l *Logger) Println(args ...any)               { l.stdLog.Println(args...) }
-func (l *Logger) Writer() io.Writer                 { return l.writer }
 
 func (l *Logger) Fatalf(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)

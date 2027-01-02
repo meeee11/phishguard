@@ -47,8 +47,6 @@ type (
 	Evidence                  = model.Evidence
 	HostQuery                 = model.HostQuery
 	RunQuery                  = model.RunQuery
-	ObservationQuery          = model.ObservationQuery
-	EvidenceQuery             = model.EvidenceQuery
 	EvidenceQuota             = model.EvidenceQuota
 	ScenarioListItem          = domainflow.ScenarioListItem
 	ScenarioStats             = domainflow.ScenarioStats
@@ -275,7 +273,6 @@ type RecipeRepo interface {
 
 type BuildRepo interface {
 	SaveBuildRecord(ctx context.Context, b BuildRecord) (BuildRecord, error)
-	GetBuildRecord(ctx context.Context, id string) (BuildRecord, error)
 	ListBuildRecords(ctx context.Context, recipeID, result, buildKind string, page, pageSize int) ([]BuildRecord, int, error)
 }
 
@@ -299,7 +296,6 @@ type TelemetryRepo interface {
 	ListRunsByPayload(ctx context.Context, payloadID string) ([]PayloadRun, error)
 	ListRunsByHost(ctx context.Context, hostID string, limit int) ([]PayloadRun, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]PayloadRun, int, error)
-	QueryObservations(ctx context.Context, q ObservationQuery) ([]Observation, int, error)
 }
 
 type HostRepo interface {
@@ -330,7 +326,6 @@ type EvidenceRepo interface {
 	GCExpiredEvidence(ctx context.Context, before doctime.Instant, maxBytes int64) ([]string, []model.EvidenceBlob, error)
 	ReferencedEvidenceRelPaths(ctx context.Context) ([]string, error)
 	IsEvidenceBlobReferenced(ctx context.Context, relPath string) (bool, error)
-	QueryEvidence(ctx context.Context, q EvidenceQuery) ([]Evidence, int, error)
 }
 
 type ScenarioStore interface {
@@ -689,7 +684,7 @@ type Store interface {
 	DeleteSystemSetting(ctx context.Context, key string) error
 	SetSystemSetting(ctx context.Context, key, valueJSON string) error
 
-	ListDrillKits(ctx context.Context, f domainkit.Filter) ([]domainkit.DrillKit, error)
+	ListDrillKits(ctx context.Context) ([]domainkit.DrillKit, error)
 	GetDrillKit(ctx context.Context, id string) (domainkit.DrillKit, error)
 	CreateDrillKit(ctx context.Context, k domainkit.DrillKit) (domainkit.DrillKit, error)
 	UpdateDrillKit(ctx context.Context, k domainkit.DrillKit) (domainkit.DrillKit, error)

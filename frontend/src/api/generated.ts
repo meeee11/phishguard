@@ -724,7 +724,6 @@ export interface CampaignTestSendResponse {
   headers_applied: number;
   inline_qr_count: number;
   attachment_count: number;
-  skipped_target_build: boolean;
 }
 
 export interface RetryFailedResponse {
@@ -1318,35 +1317,6 @@ export interface ScenarioValidationResponse {
   issues: ScenarioValidationIssue[];
   page_count: number;
   trans_count: number;
-}
-
-export interface FlowGraphNode {
-  id: string;
-  path: string;
-  title: string;
-  page_type: string;
-  is_entry: boolean;
-  submit_policy?: string;
-  max_submits?: number;
-  position?: CanvasNodePos | null;
-}
-
-export interface FlowGraphEdge {
-  id: string;
-  source: string;
-  target: string;
-  trigger_type: string;
-  condition_summary: string;
-  action_type: string;
-  label: string;
-  priority: number;
-  kind?: string;
-}
-
-export interface ScenarioFlowGraphResponse {
-  scenario: Scenario;
-  nodes: FlowGraphNode[];
-  edges: FlowGraphEdge[];
 }
 
 export interface ScenarioPagesOrderResponse {
@@ -2137,10 +2107,6 @@ export interface GenerateLLMRequest {
 
 export interface LLMModelsResponse {
   models: string[];
-}
-
-export interface LLMGenerateResponse {
-  content: string;
 }
 
 export interface Notification {

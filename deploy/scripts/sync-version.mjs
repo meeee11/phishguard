@@ -28,12 +28,15 @@ function parseSemver(raw, sourceLabel) {
 
 const args = process.argv.slice(2);
 let checkOnly = false;
+let frontendOnly = false;
 let setTarget = null;
 
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
   if (arg === '--check') {
     checkOnly = true;
+  } else if (arg === '--frontend-only') {
+    frontendOnly = true;
   } else if (arg === '--set') {
     const next = args[i + 1];
     if (!next) {
@@ -44,7 +47,7 @@ for (let i = 0; i < args.length; i += 1) {
     i += 1;
   } else if (arg === '-h' || arg === '--help') {
     console.log(
-      'Usage: node deploy/scripts/sync-version.mjs [--check | --set <X.Y.Z>]',
+      'Usage: node deploy/scripts/sync-version.mjs [--check | --frontend-only | --set <X.Y.Z>]',
     );
     process.exit(0);
   } else {
@@ -115,11 +118,13 @@ function syncJson(relPath, apply) {
 }
 
 // 1. Go backend base version
-syncText('backend/internal/version/version.go', text => {
-  const re = /(Version\s*=\s*")([^"]*)(")/;
-  if (!re.test(text)) return null;
-  return text.replace(re, `$1${vVersion}$3`);
-});
+if (!frontendOnly) {
+  syncText('backend/internal/version/version.go', text => {
+    const re = /(Version\s*=\s*")([^"]*)(")/;
+    if (!re.test(text)) return null;
+    return text.replace(re, `$1${vVersion}$3`);
+  });
+}
 
 // 2. Frontend TS source + npm manifests
 syncText('frontend/src/version.ts', text => {
@@ -140,12 +145,14 @@ syncJson('frontend/package-lock.json', lock => {
 });
 
 // 3. Root README version badges (`vX.Y.Z` · Go ...)
-for (const readme of ['README.md', 'README_EN.md']) {
-  syncText(readme, text => {
-    const re = /(`v)([^`]+)(`\s*·\s*Go\b)/;
-    if (!re.test(text)) return null;
-    return text.replace(re, `$1${version}$3`);
-  });
+if (!frontendOnly) {
+  for (const readme of ['README.md', 'README_EN.md']) {
+    syncText(readme, text => {
+      const re = /(`v)([^`]+)(`\s*·\s*Go\b)/;
+      if (!re.test(text)) return null;
+      return text.replace(re, `$1${version}$3`);
+    });
+  }
 }
 
 if (checkOnly) {

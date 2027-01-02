@@ -60,13 +60,6 @@ func (m *Map[V]) Delete(key string) {
 	}
 }
 
-func (m *Map[V]) Len() int {
-	if m == nil {
-		return 0
-	}
-	return len(m.entries)
-}
-
 func (m *Map[V]) Cap() int {
 	if m == nil {
 		return 0
@@ -87,7 +80,7 @@ func (m *Map[V]) Evict(expired, protected func(V) bool) {
 			delete(m.entries, key)
 		}
 	}
-	hardCap := max(m.capacity, m.capacity*2)
+	hardCap := m.capacity * 2
 	for key := range m.entries {
 		if len(m.entries) <= hardCap {
 			return
@@ -104,11 +97,5 @@ func (m *Map[V]) EvictExpired(expired func(V) bool) {
 		if expired(v) {
 			delete(m.entries, key)
 		}
-	}
-}
-
-func (m *Map[V]) Reset() {
-	if m != nil {
-		m.entries = make(map[string]V)
 	}
 }

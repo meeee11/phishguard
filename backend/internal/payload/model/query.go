@@ -19,25 +19,6 @@ type RunQuery struct {
 	Search         string
 }
 
-type ObservationQuery struct {
-	Page, PageSize int
-	CampaignID     string
-	PayloadID      string
-	HostID         string
-	RunID          string
-	ModuleType     string
-}
-
-type EvidenceQuery struct {
-	Page, PageSize int
-	CampaignID     string
-	PayloadID      string
-	HostID         string
-	RunID          string
-	Category       string
-	Pinned         *bool
-}
-
 type EvidenceQuota struct {
 	Files                     int   `json:"files"`
 	PinnedFiles               int   `json:"pinned_files"`

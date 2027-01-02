@@ -14,14 +14,6 @@ func (s *Service) QueryRuns(ctx context.Context, q RunQuery) ([]model.PayloadRun
 	return s.store.QueryRuns(ctx, q)
 }
 
-func (s *Service) QueryObservations(ctx context.Context, q ObservationQuery) ([]model.Observation, int, error) {
-	return s.store.QueryObservations(ctx, q)
-}
-
-func (s *Service) QueryEvidence(ctx context.Context, q EvidenceQuery) ([]model.Evidence, int, error) {
-	return s.store.QueryEvidence(ctx, q)
-}
-
 func (s *Service) GetHost(ctx context.Context, id string) (model.Host, error) {
 	return s.store.GetHost(ctx, id)
 }

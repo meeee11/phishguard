@@ -110,21 +110,20 @@ type serverServices struct {
 }
 
 type Server struct {
-	mux                  *http.ServeMux
-	publicAPIMux         *http.ServeMux
-	authedAPIMux         *http.ServeMux
-	adminPath            string
-	assetsPrefix         string
-	store                store.Store
-	masterKey            []byte
-	dev                  atomic.Bool
-	beaconKeyWired       bool
-	mu                   sync.RWMutex
-	chain, internalMux   http.Handler
-	closeCtx             context.Context
-	cancel               context.CancelFunc
-	dataDir              string
-	attachmentDir, evDir string
+	mux                *http.ServeMux
+	publicAPIMux       *http.ServeMux
+	authedAPIMux       *http.ServeMux
+	adminPath          string
+	assetsPrefix       string
+	store              store.Store
+	dev                atomic.Bool
+	beaconKeyWired     bool
+	mu                 sync.RWMutex
+	chain, internalMux http.Handler
+	closeCtx           context.Context
+	cancel             context.CancelFunc
+	dataDir            string
+	attachmentDir      string
 	serverHandlers
 	serverServices
 }
@@ -199,8 +198,8 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 
 	s := &Server{
 		mux: http.NewServeMux(), publicAPIMux: http.NewServeMux(), authedAPIMux: http.NewServeMux(),
-		adminPath: ap, assetsPrefix: ap + "/assets/", store: st, masterKey: masterKey,
-		closeCtx: closeCtx, cancel: cancel, dataDir: dataDir, attachmentDir: attachmentDir, evDir: evidenceDir,
+		adminPath: ap, assetsPrefix: ap + "/assets/", store: st,
+		closeCtx: closeCtx, cancel: cancel, dataDir: dataDir, attachmentDir: attachmentDir,
 		serverServices: serverServices{
 			siteRunner: siteRunner, siteConflicts: siteConflicts, broker: broker,
 			secretSvc: secretSvc, auditLogger: auditLogger,
@@ -219,7 +218,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 			mcpAdminHandler: mcphdlr.New(st, auditLogger.Write),
 		},
 	}
-	s.initServices(st, dataDir, attachmentDir, evidenceDir)
+	s.initServices(st, masterKey, dataDir, attachmentDir, evidenceDir)
 	s.applyPersistedSettings(st, ingressGuard)
 	s.registerRoutes()
 	s.internalMux = s.buildRouter()
@@ -245,7 +244,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 		middleware.SecurityHeadersScoped(ap, strings.Join(cspSources, " ")),
 		middleware.LimitRequestBody(32<<20, isArchiveUpload(ap)),
 		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap),
-			ap+"/api/events/stream", ap+"/api/llm/generate", ap+"/api/llm/generate-stream",
+			ap+"/api/events/stream", ap+"/api/llm/generate-stream",
 			ap+"/api/llm/copilot/chat", ap+"/api/llm/copilot/execute",
 			ap+"/api/scenarios/ai/generate", ap+"/api/scenarios/ai/generate-page-stream", ap+"/mcp"),
 		middleware.Lang, middleware.Logger, middleware.Recovery, middleware.Compress,
@@ -258,11 +257,11 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	return s
 }
 
-func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDir string) {
+func (s *Server) initServices(st store.Store, masterKey []byte, dataDir, attachmentDir, evidenceDir string) {
 	beaconSvc := telemetry.New(st, evidenceDir)
 	s.beaconService = beaconSvc
 	beaconSvc.SetBroker(s.broker)
-	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write, evidenceDir)
+	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write)
 	s.beaconHandler.SetBroker(s.broker)
 
 	compiler := payloadbuild.NewCompiler()
@@ -273,7 +272,7 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.builderHandler = builderhdlr.New(builderhdlr.Options{
 		Store: st, BuildSvc: buildSvc,
 		Audit: s.auditLogger.Write, LLM: s.llmHandler.ResolveProvider,
-		AttachmentDir: attachmentDir, ArtifactDir: filepath.Join(dataDir, "payload_artifacts"),
+		ArtifactDir: filepath.Join(dataDir, "payload_artifacts"),
 	})
 	s.settingsHandler.SetApplyMinGW(func(x64, x86 string) {
 		compiler.Configure(x64, x86)
@@ -312,7 +311,7 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.campaign.SetGeoIP(s.geoipSvc)
 	s.campaign.SetTokenRevocationHook(func(cid string, tids []string) { s.siteRunner.InvalidateTargetTokens(cid, tids) })
 	s.campaign.SetCampaignSiteInvalidationHook(s.siteRunner.InvalidateCampaignSite)
-	if len(s.masterKey) == 32 {
+	if len(masterKey) == 32 {
 		s.campaign.SetSecretCipher(s.secretSvc.Encrypt)
 	}
 	s.scheduler = campaignservice.NewScheduler(s.campaign)
@@ -385,13 +384,7 @@ func (s *Server) makeAttachmentResolver(st store.Store, dir string) func(string)
 		if err != nil {
 			return nil, "", err
 		}
-		s.mu.RLock()
-		currentDir := s.attachmentDir
-		s.mu.RUnlock()
-		if strings.TrimSpace(currentDir) == "" {
-			currentDir = dir
-		}
-		path, err := attachmentfile.StoragePath(currentDir, att.StorageName)
+		path, err := attachmentfile.StoragePath(dir, att.StorageName)
 		if err != nil {
 			return nil, "", err
 		}

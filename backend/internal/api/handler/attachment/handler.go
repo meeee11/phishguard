@@ -185,38 +185,30 @@ func (h *Handler) loadAttachmentRefIndex(ctx context.Context) (*attachmentRefInd
 	for _, p := range profiles {
 		seen[p.Kind+"|"+p.ID+"@"+fmt.Sprintf("%d", p.Revision)] = true
 	}
-	addRevision := func(kind string, ref model.ResourceRef) error {
+	addRevision := func(kind string, ref model.ResourceRef) {
 		if ref.ID == "" || ref.Pin != "pinned" || ref.Revision <= 0 {
-			return nil
+			return
 		}
 		key := kind + "|" + ref.ID + "@" + fmt.Sprintf("%d", ref.Revision)
 		if seen[key] {
-			return nil
+			return
 		}
 		seen[key] = true
-		rev, rerr := h.store.GetProfileRevision(ctx, kind, ref.ID, ref.Revision)
-		if rerr == nil {
+		if rev, rerr := h.store.GetProfileRevision(ctx, kind, ref.ID, ref.Revision); rerr == nil {
 			profiles = append(profiles, rev)
 		}
-		return nil
 	}
 	for _, r := range recipes {
-		if err := addRevision("behavior", r.Refs.Behavior); err != nil {
-			return nil, err
-		}
-		if err := addRevision("packaging", r.Refs.Packaging); err != nil {
-			return nil, err
-		}
+		addRevision("behavior", r.Refs.Behavior)
+		addRevision("packaging", r.Refs.Packaging)
 		if r.Refs.Transport != nil {
-			if err := addRevision("transport", *r.Refs.Transport); err != nil {
-				return nil, err
-			}
+			addRevision("transport", *r.Refs.Transport)
 		}
 	}
 	return &attachmentRefIndex{profiles: profiles}, nil
 }
 
-func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *attachmentRefIndex, sweep bool) (store.Attachment, *apperr.AppError, error) {
+func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *attachmentRefIndex, sweep bool) (store.Attachment, *apperr.AppError) {
 	h.fileMu.Lock()
 	defer h.fileMu.Unlock()
 	storageDir := h.storageDir
@@ -272,22 +264,22 @@ func (h *Handler) deleteFileAndRow(ctx context.Context, id string, preloaded *at
 			_ = os.Rename(tombstone, originalPath)
 		}
 		if conflictErr != nil {
-			return item, conflictErr, conflictErr
+			return item, conflictErr
 		}
-		return item, lookupErr(txErr), txErr
+		return item, lookupErr(txErr)
 	}
 	if tombstone != "" {
 		if err := os.Remove(tombstone); err != nil && !errors.Is(err, os.ErrNotExist) {
 			logutil.Warnf("remove attachment tombstone %s: %v", tombstone, err)
 		}
 	}
-	return item, nil, nil
+	return item, nil
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		item, aerr, _ := h.deleteFileAndRow(r.Context(), id, nil, true)
+		item, aerr := h.deleteFileAndRow(r.Context(), id, nil, true)
 		if aerr != nil {
 			crud.Fail(aerr)
 		}
@@ -306,11 +298,10 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	h.sweepTombstones(h.storageDir)
 	h.fileMu.Unlock()
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		_, aerr, err := h.deleteFileAndRow(ctx, id, refIdx, false)
-		if aerr != nil {
+		if _, aerr := h.deleteFileAndRow(ctx, id, refIdx, false); aerr != nil {
 			return aerr
 		}
-		return err
+		return nil
 	}, h.audit, "attachments_batch_deleted", "attachment")
 }
 
@@ -351,8 +342,11 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string, prelo
 }
 
 func jsonContainsString(raw, needle string) bool {
+	if raw == "" || needle == "" || !strings.Contains(raw, needle) {
+		return false
+	}
 	var value any
-	return raw != "" && needle != "" && json.Unmarshal([]byte(raw), &value) == nil && containsStringValue(value, needle)
+	return json.Unmarshal([]byte(raw), &value) == nil && containsStringValue(value, needle)
 }
 
 func containsStringValue(value any, needle string) bool {

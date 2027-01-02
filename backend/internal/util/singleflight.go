@@ -6,9 +6,11 @@ import (
 )
 
 type sfCall[V any] struct {
-	done chan struct{}
-	val  V
-	err  error
+	done     chan struct{}
+	val      V
+	err      error
+	panicked bool
+	panicVal any
 }
 
 // Singleflight deduplicates concurrent in-flight computations for the same key.
@@ -36,6 +38,9 @@ func (g *Singleflight[K, V]) DoCtx(ctx context.Context, key K, fn func() (V, err
 		g.mu.Unlock()
 		select {
 		case <-c.done:
+			if c.panicked {
+				panic(c.panicVal)
+			}
 			return c.val, c.err
 		case <-ctx.Done():
 			var zero V
@@ -46,13 +51,22 @@ func (g *Singleflight[K, V]) DoCtx(ctx context.Context, key K, fn func() (V, err
 	g.m[key] = c
 	g.mu.Unlock()
 
+	normalReturn := false
 	defer func() {
+		if !normalReturn {
+			c.panicked = true
+			c.panicVal = recover()
+		}
 		g.mu.Lock()
 		delete(g.m, key)
 		g.mu.Unlock()
 		close(c.done)
+		if !normalReturn {
+			panic(c.panicVal)
+		}
 	}()
 
 	c.val, c.err = fn()
+	normalReturn = true
 	return c.val, c.err
 }

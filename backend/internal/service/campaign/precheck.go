@@ -665,19 +665,11 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 		return t("precheck.template.missing"), false
 	}
 	now := util.Now()
-	checkAccountAvailable := func(acc store.SMTPAccount, capOverrideDaily, capOverrideHourly int) bool {
+	checkAccountAvailable := func(acc store.SMTPAccount) bool {
 		if s.senderHealth == nil {
 			return true
 		}
-		dailyCap := acc.DailyCap
-		if capOverrideDaily > 0 && (dailyCap == 0 || capOverrideDaily < dailyCap) {
-			dailyCap = capOverrideDaily
-		}
-		hourlyCap := acc.HourlyCap
-		if capOverrideHourly > 0 && (hourlyCap == 0 || capOverrideHourly < hourlyCap) {
-			hourlyCap = capOverrideHourly
-		}
-		ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: dailyCap, HourlyCap: hourlyCap}, now)
+		ok, _ := s.senderHealth.Available(domainsmtp.PoolMember{SMTPAccountID: acc.ID, DailyCap: acc.DailyCap, HourlyCap: acc.HourlyCap}, now)
 		return ok
 	}
 	hasHealthyRoute := func(seen map[string]bool) bool {
@@ -687,7 +679,7 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 			}
 			seen[rt.SMTPAccountID] = true
 			acc, aerr := s.store.GetSMTPAccount(ctx, rt.SMTPAccountID)
-			if aerr == nil && acc.Status == "active" && checkAccountAvailable(acc, 0, 0) {
+			if aerr == nil && acc.Status == "active" && checkAccountAvailable(acc) {
 				return true
 			}
 		}
@@ -710,7 +702,7 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 				continue
 			}
 			activeCount++
-			if checkAccountAvailable(acc, m.DailyCap, m.HourlyCap) {
+			if checkAccountAvailable(acc) {
 				healthyCount++
 			}
 		}
@@ -738,7 +730,7 @@ func (s *Service) checkIntervalBatchReady(ctx context.Context, campaign store.Ca
 		}
 		return t("precheck.smtp.inactive"), false
 	}
-	if !checkAccountAvailable(acc, 0, 0) {
+	if !checkAccountAvailable(acc) {
 		if hasHealthyRoute(map[string]bool{acc.ID: true}) {
 			return "", true
 		}

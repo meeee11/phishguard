@@ -2,14 +2,13 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
-export interface CardProps extends HTMLAttributes<HTMLDivElement> { interactive?: boolean }
+export type CardProps = HTMLAttributes<HTMLDivElement>;
 
-export function Card({ className, interactive = false, ...props }: CardProps) {
+export function Card({ className, ...props }: CardProps) {
   return (
     <div
       className={cn(
         'overflow-hidden rounded-xl border border-border bg-surface shadow-card',
-        interactive && 'transition-[border-color,box-shadow,transform] duration-150 hover:border-border-strong hover:shadow-card-hover active:scale-[0.992] motion-reduce:active:scale-100',
         className,
       )}
       {...props}
@@ -82,11 +81,12 @@ export interface StatCardProps {
 export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, visual, onClick, className, valueClassName, grouped }: StatCardProps) {
   return (
     <Card
-      interactive={Boolean(onClick)} onClick={onClick}
+      onClick={onClick}
       role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
       onKeyDown={onClick ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
       className={cn(
-        'group/stat p-4', onClick && 'cursor-pointer focus-visible:outline-2 focus-visible:outline-brand',
+        'group/stat p-4',
+        onClick && 'cursor-pointer transition-[border-color,box-shadow,transform] duration-150 hover:border-border-strong hover:shadow-card-hover active:scale-[0.992] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-brand',
         grouped && 'rounded-none border-0 p-3 shadow-none hover:shadow-none focus-visible:-outline-offset-2 @md/page:p-4',
         grouped && onClick && 'hover:bg-surface-hover',
         className,

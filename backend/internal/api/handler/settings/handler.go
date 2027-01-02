@@ -190,8 +190,6 @@ func serveSetting[T any](h *Handler, w http.ResponseWriter, r *http.Request, s s
 			}
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", s.key, detail)
 			response.WriteJSON(w, http.StatusOK, v)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -275,9 +273,6 @@ func (h *Handler) HandleUAFilters(w http.ResponseWriter, r *http.Request) {
 		validate: func(v *dto.UAFiltersSettingsRequest) error {
 			*v = norm(*v)
 			crud.ReqVal(len(v.Rules) <= 200, "settings.ua_rule_limit")
-			for _, rule := range v.Rules {
-				crud.ReqVal(rule.Pattern != "", "settings.ua_rule_empty")
-			}
 			return nil
 		},
 	})
@@ -381,9 +376,6 @@ func (h *Handler) HandleRetention(w http.ResponseWriter, r *http.Request) {
 		diffAudit: true,
 	})
 }
-func channelHasSecret(ch notification.StoredWebhookChannel) bool {
-	return strings.TrimSpace(ch.SecretEnc) != ""
-}
 func (h *Handler) sealSecret(plain string) string {
 	if plain = strings.TrimSpace(plain); plain == "" {
 		return ""
@@ -452,7 +444,7 @@ func toWebhooksResponse(cfg notification.StoredNotificationWebhooks) dto.Notific
 	view := func(ch notification.StoredWebhookChannel) dto.WebhookChannelView {
 		u := strings.TrimSpace(ch.URL)
 		return dto.WebhookChannelView{
-			Enabled: ch.Enabled && u != "", URL: u, SecretSet: channelHasSecret(ch),
+			Enabled: ch.Enabled && u != "", URL: u, SecretSet: strings.TrimSpace(ch.SecretEnc) != "",
 			Events: domainnotification.EffectiveWebhookEvents(ch.Events),
 		}
 	}
@@ -483,8 +475,6 @@ func (h *Handler) HandleWebhooks(w http.ResponseWriter, r *http.Request) {
 			detail, _ := json.Marshal(map[string]any{"enabled_channels": enabled})
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", notification.WebhooksSettingKey, string(detail))
 			response.WriteJSON(w, http.StatusOK, toWebhooksResponse(next))
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -564,8 +554,6 @@ func (h *Handler) HandleAccessGuard(w http.ResponseWriter, r *http.Request) {
 			saved := h.saveJSON(r.Context(), "access_guard", cfg, "guard save failed")
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", "access_guard", shared.AuditJSONDiff("access_guard", string(prevRaw), saved))
 			response.WriteJSON(w, http.StatusOK, cfg)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -618,8 +606,6 @@ func (h *Handler) HandleAccessGuardBans(w http.ResponseWriter, r *http.Request) 
 			}
 			crud.Audit(h.audit, r, "access_guard_unban", "system_setting", "access_guard", fmt.Sprintf(`{"ip":%q,"manual":true}`, ip))
 			writeOK(w)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -691,8 +677,6 @@ func (h *Handler) HandleBannedEmails(w http.ResponseWriter, r *http.Request) {
 			}
 			crud.Audit(h.audit, r, "banned_email_removed", "banned_email", strings.ToLower(addr), "{}")
 			writeOK(w)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -742,8 +726,6 @@ func (h *Handler) HandleTrustedProxies(w http.ResponseWriter, r *http.Request) {
 			crud.CheckInt(shared.SetTrustedProxiesFromSettings(spec), "proxies apply failed")
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", "trusted_proxies", saved)
 			writeState()
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -813,8 +795,6 @@ func (h *Handler) HandleVhostPorts(w http.ResponseWriter, r *http.Request) {
 			}
 			crud.Audit(h.audit, r, "settings_updated", "system_setting", VhostPortsSettingKey, shared.AuditJSONDiff(VhostPortsSettingKey, prevRaw, string(data)))
 			response.WriteJSON(w, http.StatusOK, req)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }
@@ -868,8 +848,6 @@ func (h *Handler) HandleGeoIP(w http.ResponseWriter, r *http.Request) {
 			h.notifyGeoIPChanged()
 			crud.Audit(h.audit, r, "geoip_removed", "system_setting", "geoip", fmt.Sprintf(`{"target":%q}`, target))
 			response.WriteJSON(w, http.StatusOK, h.geoip.Status())
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }

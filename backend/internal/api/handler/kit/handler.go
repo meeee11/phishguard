@@ -56,7 +56,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		hasEmailOnly, hasScenarioOnly := shared.BoolParam(r, "has_email", false), shared.BoolParam(r, "has_scenario", false)
 		builtinKits := builtin.ListKits(requestLocale(r, ""))
-		customKits, err := h.store.ListDrillKits(r.Context(), domainkit.Filter{})
+		customKits, err := h.store.ListDrillKits(r.Context())
 		crud.CheckInt(err, "list drill kits failed")
 		all := append(append(make([]domainkit.DrillKit, 0, len(customKits)+len(builtinKits)), customKits...), builtinKits...)
 		counts, items := dto.DrillKitCounts{Total: len(all)}, make([]domainkit.DrillKit, 0, len(all))

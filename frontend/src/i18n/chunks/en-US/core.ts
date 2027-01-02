@@ -1,6 +1,5 @@
 export const core = {
   "app.name": 'PHISHGUARD',
-  "app.subtitle": 'Enterprise Phishing Drill & Security Awareness Platform',
   "common.save": 'Save',
   "common.cancel": 'Cancel',
   "common.confirm": 'Confirm',

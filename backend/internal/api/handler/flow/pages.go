@@ -44,7 +44,7 @@ func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p := pageReqToStore(req, sid, "active")
-		if failVal(w, r, validatePage(ctx, p)) || fail(w, r, h.ensurePagePathFree(ctx, sid, p.Path, "")) {
+		if failVal(w, r, validatePage(p)) || fail(w, r, h.ensurePagePathFree(ctx, sid, p.Path, "")) {
 			return
 		}
 		if created, err := h.store.CreateScenarioPage(ctx, p); !failPageStore(w, r, err, "create failed") {
@@ -141,7 +141,7 @@ func (h *Handler) PageByID(w http.ResponseWriter, r *http.Request) {
 	setOpt(&cur.RequireToken, patch.RequireToken)
 	setOpt(&cur.SortOrder, patch.SortOrder)
 	setTrim(&cur.Status, patch.Status)
-	if failVal(w, r, validatePage(ctx, cur)) || failCond(w, r, condKey{Bad: cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", Key: "page.invalid_status"}) || fail(w, r, h.ensurePagePathFree(ctx, sid, cur.Path, cur.ID)) {
+	if failVal(w, r, validatePage(cur)) || failCond(w, r, condKey{Bad: cur.Status != "active" && cur.Status != "draft" && cur.Status != "archived", Key: "page.invalid_status"}) || fail(w, r, h.ensurePagePathFree(ctx, sid, cur.Path, cur.ID)) {
 		return
 	}
 	if updated, err := h.editor.UpdatePage(ctx, cur, oldPath); !failPageStore(w, r, err, "update failed") {
@@ -161,7 +161,7 @@ func (h *Handler) pageInScenario(ctx context.Context, sid, pid string) (store.Sc
 	return page, err
 }
 
-func validatePage(_ context.Context, page store.ScenarioPage) error {
+func validatePage(page store.ScenarioPage) error {
 	if aerr := flowservice.ValidateScenarioPage(page, true); aerr != nil {
 		return aerr
 	}

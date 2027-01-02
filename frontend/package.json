@@ -8,10 +8,10 @@
   ],
   "scripts": {
     "dev": "vite --port 5174",
-    "prebuild": "node scripts/sync-version.mjs",
+    "prebuild": "node ../deploy/scripts/sync-version.mjs --frontend-only",
     "build": "tsc -b && vite build",
-    "build:embed": "node scripts/sync-version.mjs && tsc -b && vite build --mode embed && node scripts/restore-embed-placeholder.mjs",
-    "version:sync": "node scripts/sync-version.mjs",
+    "build:embed": "node ../deploy/scripts/sync-version.mjs --frontend-only && tsc -b && vite build --mode embed && node scripts/restore-embed-placeholder.mjs",
+    "version:sync": "node ../deploy/scripts/sync-version.mjs --frontend-only",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "check:dead-exports": "node scripts/check-unused-exports.mjs",

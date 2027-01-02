@@ -105,18 +105,18 @@ type (
 		Pages          []ScenarioImportPage  `json:"pages" mcp:"desc=Pages with optional nested transitions"`
 	}
 	PortableTemplateItem struct {
-		Name       string `json:"name" mcp:"desc=Template name"`
-		Type       string `json:"type" mcp:"optional"`
-		Subject    string `json:"subject" mcp:"desc=Email subject"`
-		HTMLBody   string `json:"html_body" mcp:"optional"`
-		TextBody   string `json:"text_body" mcp:"optional"`
-		Notes      string `json:"notes" mcp:"optional"`
-		Status     string `json:"status" mcp:"optional;enum=active|draft|archived"`
-		LinkLabels string `json:"link_labels,omitempty" mcp:"optional"`
+		Name       string `json:"name"`
+		Type       string `json:"type"`
+		Subject    string `json:"subject"`
+		HTMLBody   string `json:"html_body"`
+		TextBody   string `json:"text_body"`
+		Notes      string `json:"notes"`
+		Status     string `json:"status"`
+		LinkLabels string `json:"link_labels,omitempty"`
 	}
 	TemplateImportRequest struct {
-		Template  *PortableTemplateItem  `json:"template,omitempty" mcp:"optional;desc=Single portable template object (from templates_export)"`
-		Templates []PortableTemplateItem `json:"templates,omitempty" mcp:"optional;desc=Batch array of up to 50 portable templates"`
+		Template  *PortableTemplateItem  `json:"template,omitempty"`
+		Templates []PortableTemplateItem `json:"templates,omitempty"`
 	}
 	SaveProfileRequest struct {
 		Name             string         `json:"name" mcp:"desc=Profile name"`
@@ -136,21 +136,21 @@ type (
 		Note             string                `json:"note" mcp:"optional;desc=Revision note"`
 	}
 	BuilderRestoreRequest struct {
-		Revision int    `json:"revision" mcp:"desc=Revision number to restore as a new current revision"`
-		Note     string `json:"note" mcp:"optional;desc=Revision note (defaults to restore from rN)"`
+		Revision int    `json:"revision"`
+		Note     string `json:"note"`
 	}
 	BuilderMergeHostRequest struct {
-		SourceHostID string `json:"source_host_id" mcp:"desc=Source host ID to merge into the path target host"`
+		SourceHostID string `json:"source_host_id"`
 	}
 	BuilderPinEvidenceRequest struct {
-		Pinned bool `json:"pinned" mcp:"desc=True to pin evidence against automatic quota pruning, false to unpin"`
+		Pinned bool `json:"pinned"`
 	}
 	BuilderAIDraftRequest struct {
-		Kind     string   `json:"kind" mcp:"enum=transport|packaging|recipe;desc=Resource kind to draft"`
-		Prompt   string   `json:"prompt" mcp:"desc=Natural-language description of desired configuration"`
-		Current  JSONText `json:"current" mcp:"optional;json=object;desc=Existing draft to modify"`
-		ConfigID string   `json:"config_id" mcp:"optional;desc=LLM endpoint config ID"`
-		Model    string   `json:"model" mcp:"optional;desc=Model override"`
+		Kind     string   `json:"kind"`
+		Prompt   string   `json:"prompt"`
+		Current  JSONText `json:"current"`
+		ConfigID string   `json:"config_id"`
+		Model    string   `json:"model"`
 	}
 	BuilderBuildRequest struct {
 		RecipeID     string `json:"recipe_id" mcp:"desc=Build recipe ID"`
@@ -165,15 +165,15 @@ type (
 		ExpiresInSec int    `json:"expires_in_sec" mcp:"optional;desc=Payload credential TTL in seconds (0 = no expiry)"`
 	}
 	UAFilterRuleRequest struct {
-		ID      string `json:"id" mcp:"optional;desc=Rule ID (auto-generated if omitted)"`
-		Name    string `json:"name" mcp:"optional;desc=Display name"`
-		Pattern string `json:"pattern" mcp:"desc=User-Agent substring or regex pattern"`
-		Enabled bool   `json:"enabled" mcp:"desc=Whether this filter rule is active"`
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Pattern string `json:"pattern"`
+		Enabled bool   `json:"enabled"`
 	}
 	UAFiltersSettingsRequest struct {
-		Rules []UAFilterRuleRequest `json:"rules" mcp:"desc=Full list of UA filter rules (max 200)"`
+		Rules []UAFilterRuleRequest `json:"rules"`
 	}
 	GeoIPZonesSettingsRequest struct {
-		Zones []geoip.IntranetZone `json:"zones" mcp:"desc=Full list of custom intranet/egress CIDR location mappings (max 256; longest-prefix match wins)"`
+		Zones []geoip.IntranetZone `json:"zones"`
 	}
 )

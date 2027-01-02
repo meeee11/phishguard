@@ -240,8 +240,6 @@ func (h *Handler) DefaultFlag(w http.ResponseWriter, r *http.Request) {
 			run("smtp_default_set", h.store.SetSMTPDefault)
 		case http.MethodDelete:
 			run("smtp_default_cleared", h.store.ClearSMTPDefault)
-		default:
-			response.WriteMethodNotAllowed(w, r)
 		}
 	})
 }

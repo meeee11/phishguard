@@ -580,8 +580,8 @@ func (s *Service) SendCampaignBatch(ctx context.Context, campaign store.Campaign
 	scope := s.newSendScope(ctx, campaign)
 	if scope == nil {
 		scope = emptySendScope()
+		scope.relayPool = s.relayPool
 	}
-	defer scope.close()
 
 	sp, spErr := s.cachedSenderPool(ctx, campaign, scope)
 	if spErr != nil {

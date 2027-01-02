@@ -114,10 +114,10 @@ var searchSynonyms = map[string][]string{
 	// Reports / debrief / analytics
 	"report": {"debrief", "summary", "stats", "funnel"}, "debrief": {"report", "summary", "submission"},
 	"报告": {"report", "debrief"}, "复盘": {"debrief", "report", "summary"}, "总结": {"summary", "debrief", "report"},
-	"统计": {"stats", "funnel", "war_room", "report"}, "漏斗": {"funnel", "summary"}, "战情": {"war_room"}, "大屏": {"war_room", "dashboard"},
+	"统计": {"stats", "funnel", "report"}, "漏斗": {"funnel", "summary"}, "大屏": {"dashboard", "summary"},
 	"对比": {"compare"},
 	// Audience / rosters / persons / org
-	"audience": {"roster", "person", "target"}, "roster": {"audience", "version"}, "名单": {"roster", "audience"}, "受众": {"roster", "audience", "target"},
+	"audience": {"roster", "person", "target"}, "roster": {"audience"}, "名单": {"roster", "audience"}, "受众": {"roster", "audience", "target"},
 	"person": {"people", "member", "target"}, "people": {"person", "roster"}, "人员": {"person", "people", "member"}, "员工": {"person", "people", "target"},
 	"target": {"recipient", "member"}, "目标": {"target", "roster"}, "收件人": {"target", "recipient"},
 	"org": {"org_unit", "department", "membership"}, "department": {"org_unit"}, "部门": {"org_unit", "org"}, "组织": {"org_unit", "org"},

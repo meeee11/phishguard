@@ -214,8 +214,8 @@ func flattenDisplayArgs(parsed map[string]any) map[string]any {
 
 func summarizeToolResult(text string, isErr bool) string {
 	t := strings.TrimSpace(text)
-	if len(t) > 220 {
-		t = t[:220] + "…"
+	if truncated := response.TruncateRunes(t, 220); len(truncated) < len(t) {
+		t = truncated + "…"
 	}
 	if t == "" {
 		if isErr {

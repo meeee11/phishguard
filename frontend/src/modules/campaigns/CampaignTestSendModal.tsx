@@ -72,7 +72,6 @@ export function CampaignTestSendModal({ campaign, open, onOpenChange }: { campai
                 {result.inline_qr_count > 0 && <Badge tone="info" size="sm">{t('campaign.testSend.qrBadge', { count: result.inline_qr_count })}</Badge>}
                 {result.attachment_count > 0 && <Badge tone="neutral" size="sm">{t('campaign.testSend.attachmentsBadge', { count: result.attachment_count })}</Badge>}
               </div>
-              {result.skipped_target_build && <p className="text-[11px] opacity-90">{t('campaign.testSend.targetBuildSkippedNote')}</p>}
             </div>
           </Alert>
         )}

@@ -8,7 +8,6 @@ import { Button, type ButtonProps } from './Button';
 export interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'children'> {
   text: string;
   label?: ReactNode;
-  copiedLabel?: ReactNode;
   successMessage?: string;
   tooltip?: string;
   stopPropagation?: boolean;
@@ -17,7 +16,6 @@ export interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'children
 export function CopyButton({
   text,
   label,
-  copiedLabel,
   successMessage,
   tooltip,
   stopPropagation = false,
@@ -53,7 +51,7 @@ export function CopyButton({
       {copied
         ? <Check className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
         : <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-      {label !== undefined && <span>{copied ? (copiedLabel ?? label) : label}</span>}
+      {label !== undefined && <span>{label}</span>}
     </Button>
   );
 }

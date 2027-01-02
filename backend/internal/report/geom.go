@@ -34,6 +34,9 @@ func (p Path) Bounds() (minX, minY, maxX, maxY float64) {
 		minX, minY, maxX, maxY = math.Min(minX, pt.X), math.Min(minY, pt.Y), math.Max(maxX, pt.X), math.Max(maxY, pt.Y)
 	}
 	for _, op := range p {
+		if op.op == 'h' {
+			continue
+		}
 		inc(op.p0)
 		if op.op == 'c' {
 			inc(op.p1)

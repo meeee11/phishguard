@@ -48,14 +48,9 @@ func VerifyPassword(password, encoded string) bool {
 	return subtle.ConstantTimeCompare(pbkdf2SHA256(password, salt, iterations, len(expected)), expected) == 1
 }
 
-// dummyHash ensures unknown-user login attempts burn the same PBKDF2 cost as wrong passwords.
-var dummyHash = func() string {
-	hash, err := HashPassword("phishguard-dummy-login-burn\x5a\xd4\x9f\x11\xc3\x6e\x8b\x02")
-	if err != nil {
-		panic("auth: generate dummy login hash: " + err.Error())
-	}
-	return hash
-}()
+// dummyHash ensures unknown-user login attempts burn the same 210k PBKDF2-SHA256
+// cost as wrong passwords without burning PBKDF2 iterations in package init().
+const dummyHash = "pbkdf2-sha256$210000$cGhpc2hndWFyZC1kdW1teQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 func VerifyDummyPassword(password string) bool { return VerifyPassword(password, dummyHash) }
 

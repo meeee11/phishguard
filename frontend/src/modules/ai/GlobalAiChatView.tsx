@@ -557,7 +557,7 @@ export function GlobalAiChatView({ noActiveModel = false }: { noActiveModel?: bo
                           key={blk.toolCallId}
                           className="space-y-1.5 rounded-xl border border-danger-border/70 bg-danger-soft/35 p-2.5 text-[11px]"
                         >
-                          <div className="flex items-center gap-1.5 font-semibold text-danger-text">
+                          <div className="flex items-center gap-1.5 font-semibold text-danger-ink">
                             <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                             <span>{t('ai.global.chat.blockedTitle')}</span>
                             <code className="ml-auto rounded bg-surface/80 px-1 py-0.5 font-mono text-[10px] font-normal text-ink-secondary">
@@ -611,11 +611,11 @@ export function GlobalAiChatView({ noActiveModel = false }: { noActiveModel?: bo
                               <span
                                 className={cn(
                                   'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium',
-                                  action.status === 'executed' && 'bg-success-soft text-success-text',
-                                  action.status === 'failed' && 'bg-danger-soft text-danger-text',
+                                  action.status === 'executed' && 'bg-success-soft text-success-ink',
+                                  action.status === 'failed' && 'bg-danger-soft text-danger-ink',
                                   action.status === 'rejected' && 'bg-surface-muted text-ink-muted',
                                   (action.status === 'pending' || action.status === 'executing') &&
-                                    'bg-warning-soft text-warning-text',
+                                    'bg-warning-soft text-warning-ink',
                                 )}
                               >
                                 {action.status === 'executed'
@@ -655,7 +655,7 @@ export function GlobalAiChatView({ noActiveModel = false }: { noActiveModel?: bo
                             )}
 
                             {action.status === 'failed' && action.resultText && (
-                              <div className="flex items-start gap-1.5 rounded-lg bg-danger-soft/50 px-2 py-1.5 text-[11px] text-danger-text">
+                              <div className="flex items-start gap-1.5 rounded-lg bg-danger-soft/50 px-2 py-1.5 text-[11px] text-danger-ink">
                                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                                 <span className="[overflow-wrap:anywhere]">{action.resultText}</span>
                               </div>
@@ -723,7 +723,7 @@ export function GlobalAiChatView({ noActiveModel = false }: { noActiveModel?: bo
 
       <div className="shrink-0 space-y-2 border-t border-border bg-surface-muted/30 p-3.5">
         {hasUnresolvedActions && (
-          <div className="rounded-lg border border-warning-border/70 bg-warning-soft/30 px-2.5 py-1.5 text-[11px] text-warning-text">
+          <div className="rounded-lg border border-warning-border/70 bg-warning-soft/30 px-2.5 py-1.5 text-[11px] text-warning-ink">
             {t('ai.global.chat.pendingGuardHint')}
           </div>
         )}

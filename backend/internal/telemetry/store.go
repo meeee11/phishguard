@@ -11,8 +11,6 @@ import (
 // Query request/response types are shared with the store package via model.
 type HostQuery = model.HostQuery
 type RunQuery = model.RunQuery
-type ObservationQuery = model.ObservationQuery
-type EvidenceQuery = model.EvidenceQuery
 type EvidenceQuota = model.EvidenceQuota
 
 // Store is the telemetry persistence surface (implemented by sqlite.Store).
@@ -69,8 +67,6 @@ type Store interface {
 	// Paginated queries
 	QueryHosts(ctx context.Context, q HostQuery) ([]model.Host, int, error)
 	QueryRuns(ctx context.Context, q RunQuery) ([]model.PayloadRun, int, error)
-	QueryObservations(ctx context.Context, q ObservationQuery) ([]model.Observation, int, error)
-	QueryEvidence(ctx context.Context, q EvidenceQuery) ([]model.Evidence, int, error)
 
 	// Guard/drop integration
 	GetTarget(ctx context.Context, campaignID, targetID string) (store.CampaignTarget, error)

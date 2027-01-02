@@ -59,15 +59,6 @@ function formatPrimitiveValue(v: unknown): string {
   return '';
 }
 
-function compareSortValues(a: unknown, b: unknown): number {
-  if (a === b) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b);
-  return formatPrimitiveValue(a).localeCompare(formatPrimitiveValue(b), undefined, { numeric: true, sensitivity: 'base' });
-}
-
 interface TableRowItem<T> {
   id: string;
   index: number;
@@ -182,10 +173,8 @@ export interface DataTableProps<T> {
   selectedIds?: string[];
   onSelectionChange?: (ids: string[]) => void;
   manualSorting?: boolean;
-  sortable?: boolean;
   sorting?: SortingState;
   onSortingChange?: (next: SortingState) => void;
-  virtualizeThreshold?: number;
   estimateRowHeight?: number;
   className?: string;
 }
@@ -193,13 +182,13 @@ export interface DataTableProps<T> {
 export function DataTable<T>({
   columns, data, rowKey, loading = false, fetching = false, error, errorFallback, onRetry, skeletonRows = 6,
   emptyState, onRowClick, onRowMouseEnter, selectable = false, selectedIds, onSelectionChange,
-  manualSorting = false, sortable, sorting: controlledSorting, onSortingChange: onControlledSortingChange,
-  virtualizeThreshold = 40, estimateRowHeight = 49, className, ariaLabel,
+  manualSorting = false, sorting: controlledSorting, onSortingChange: onControlledSortingChange,
+  estimateRowHeight = 49, className, ariaLabel,
 }: DataTableProps<T>) {
   const { t } = useT();
   const [internalSorting, setInternalSorting] = useState<SortingState>([]);
   const sorting = controlledSorting ?? internalSorting;
-  const sortingEnabled = sortable ?? manualSorting;
+  const sortingEnabled = manualSorting;
 
   const selectedSet = useMemo(() => (selectedIds?.length ? new Set(selectedIds) : EMPTY_SET), [selectedIds]);
   const selectedSetRef = useRef(selectedSet);
@@ -268,18 +257,10 @@ export function DataTable<T>({
 
   const columnIds = useMemo(() => columns.map((col, idx) => resolveColumnId(col, idx)), [columns]);
 
-  const rows = useMemo<TableRowItem<T>[]>(() => {
-    const mapped = data.map((original, index) => ({ id: rowKey(original), index, original }));
-    if (manualSorting || !sortingEnabled || sorting.length === 0) return mapped;
-    const active = sorting[0]!;
-    const colIdx = columnIds.indexOf(active.id);
-    if (colIdx < 0) return mapped;
-    const col = columns[colIdx]!;
-    return [...mapped].sort((a, b) => {
-      const cmp = compareSortValues(getColumnValue(col, a.original, a.index), getColumnValue(col, b.original, b.index));
-      return active.desc ? -cmp : cmp;
-    });
-  }, [data, rowKey, manualSorting, sortingEnabled, sorting, columnIds, columns]);
+  const rows = useMemo<TableRowItem<T>[]>(
+    () => data.map((original, index) => ({ id: rowKey(original), index, original })),
+    [data, rowKey],
+  );
 
   const toggleSort = useCallback((colId: string) => {
     const cur = sorting.find(s => s.id === colId);
@@ -291,7 +272,7 @@ export function DataTable<T>({
   const orderedRowIds = useMemo(() => rows.map(r => r.id), [rows]);
   useEffect(() => { orderedRowIdsRef.current = orderedRowIds; }, [orderedRowIds]);
   const { containerRef, virtualized, startIndex, endIndex, topSpacerHeight, bottomSpacerHeight, onScroll } =
-    useVirtualWindow<HTMLDivElement>({ itemCount: rows.length, estimateRowHeight, overscan: 8, threshold: virtualizeThreshold, fallbackViewportHeight: 600 });
+    useVirtualWindow<HTMLDivElement>({ itemCount: rows.length, estimateRowHeight, overscan: 8, threshold: 40, fallbackViewportHeight: 600 });
 
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false, overflowX: false });
   const lastScrollLeftRef = useRef(0);
@@ -448,11 +429,10 @@ export function DataTable<T>({
 export interface PaginationProps {
   page: number; pageSize: number; total: number;
   onPageChange: (page: number) => void; onPageSizeChange?: (pageSize: number) => void;
-  pageSizeOptions?: readonly number[];
 }
 
 export const Pagination = memo(function Pagination({
-  page, pageSize, total, onPageChange, onPageSizeChange, pageSizeOptions = PAGE_SIZE_OPTIONS,
+  page, pageSize, total, onPageChange, onPageSizeChange,
 }: PaginationProps) {
   const { t } = useT();
   const safePageSize = Math.max(1, pageSize);
@@ -461,8 +441,8 @@ export const Pagination = memo(function Pagination({
   const from = total === 0 ? 0 : (currentPage - 1) * safePageSize + 1;
   const to = Math.min(total, currentPage * safePageSize);
   const normalizedOptions = useMemo(
-    () => Array.from(new Set([...pageSizeOptions, safePageSize].filter(n => n > 0))).sort((a, b) => a - b),
-    [pageSizeOptions, safePageSize],
+    () => Array.from(new Set([...PAGE_SIZE_OPTIONS, safePageSize].filter(n => n > 0))).sort((a, b) => a - b),
+    [safePageSize],
   );
   const [jumpInput, setJumpInput] = useState(String(currentPage));
   useEffect(() => { setJumpInput(String(currentPage)); }, [currentPage]);

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"phishguard/internal/api/shared"
 	"phishguard/internal/store"
@@ -282,20 +283,6 @@ func (s *Server) ExecuteCopilotTool(
 		return CopilotExecResult{Text: "Request cancelled while waiting for execution slot.", IsError: true}
 	}
 
-	if isSlowMCPTool(tool.Name) && s.slowCallSem != nil {
-		slowTimer := time.NewTimer(callSemAcquireTimeout)
-		select {
-		case s.slowCallSem <- struct{}{}:
-			slowTimer.Stop()
-			defer func() { <-s.slowCallSem }()
-		case <-slowTimer.C:
-			return CopilotExecResult{Text: "Server busy: too many concurrent slow tool calls; retry shortly.", IsError: true}
-		case <-ctx.Done():
-			slowTimer.Stop()
-			return CopilotExecResult{Text: "Request cancelled while waiting for slow execution slot.", IsError: true}
-		}
-	}
-
 	execCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	execCtx = withMCPSettings(execCtx, copilotMCPSettings())
@@ -314,14 +301,13 @@ func (s *Server) ExecuteCopilotTool(
 		}
 		res = s.execute(execCtx, outer, internal, provenance)
 	}
-	res = maskSensitiveToolResult(tool.Name, res)
 
 	text := ""
 	if len(res.Content) > 0 {
 		text = res.Content[0].Text
 	}
 	if len(text) > copilotTextCap {
-		text = text[:copilotTextCap] + "\n... [output truncated at 16 KiB; narrow filters or inspect details in the web console]"
+		text = truncateUTF8Bytes(text, copilotTextCap) + "\n... [output truncated at 16 KiB; narrow filters or inspect details in the web console]"
 	}
 
 	var resource *CopilotResourceLink
@@ -457,6 +443,17 @@ func InferCopilotResourceLink(toolName string, args map[string]any, structured a
 		}
 		return nil
 	}
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 func stringField(m map[string]any, key string) string {

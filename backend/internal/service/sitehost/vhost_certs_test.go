@@ -61,8 +61,8 @@ func TestPortAndVhostListenerLifecycle(t *testing.T) {
 	if !env.runner.IsRunning(ps.ID) || env.runner.RunningCount() != 1 || len(env.runner.RunningSince()) != 1 {
 		t.Fatalf("runner running state mismatch: running=%v count=%d", env.runner.IsRunning(ps.ID), env.runner.RunningCount())
 	}
-	if _, ok := env.runner.StartedAt(ps.ID); !ok {
-		t.Fatal("StartedAt missing")
+	if _, ok := env.runner.RunningSince()[ps.ID]; !ok {
+		t.Fatal("RunningSince missing started site")
 	}
 	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", portNum))
 	if err != nil || resp.StatusCode != 200 {

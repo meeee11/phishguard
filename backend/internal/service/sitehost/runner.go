@@ -142,7 +142,6 @@ type Runner struct {
 	liveHandlers                              map[string]*liveSiteHandler
 	portCerts                                 map[string]*atomic.Pointer[tls.Certificate]
 	geoIP                                     atomic.Pointer[geoIPLookupFunc]
-	policyDeniedCount                         atomic.Int64
 }
 
 func NewRunner(s RunnerStore, broker *events.Broker) *Runner {
@@ -667,12 +666,6 @@ func (sr *Runner) NormalizePersistedStatuses(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	return sr.store.ResetRunningSiteStatuses(ctx)
-}
-func (sr *Runner) StartedAt(id string) (time.Time, bool) {
-	sr.startedMu.Lock()
-	defer sr.startedMu.Unlock()
-	t, ok := sr.startedAt[id]
-	return t, ok
 }
 func (sr *Runner) RunningCount() int {
 	if sr == nil {

@@ -157,7 +157,7 @@ export function BuilderHeadersTab({
                       <Badge size="sm" tone="neutral">{t('builder.builtinTag')}</Badge>
                     </div>
                     <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-muted">{localizedHeaderDesc(item)}</p>
-                    <div className="mt-1 text-[10px] text-ink-faint">{t('builder.cppLines', { count: lines })}</div>
+                    <div className="mt-1 text-[10px] text-ink-muted">{t('builder.cppLines', { count: lines })}</div>
                   </button>
                 );
               })}
@@ -191,7 +191,7 @@ export function BuilderHeadersTab({
                         {item.description && (
                           <p className="mt-0.5 truncate text-[11px] text-ink-muted">{item.description}</p>
                         )}
-                        <div className="mt-1 text-[10px] text-ink-faint">{t('builder.cppLines', { count: lines })}</div>
+                        <div className="mt-1 text-[10px] text-ink-muted">{t('builder.cppLines', { count: lines })}</div>
                       </button>
                     );
                   })}
@@ -306,7 +306,7 @@ export function BuilderHeadersTab({
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[200px] flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" aria-hidden />
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" aria-hidden />
                   <Input
                     value={symbolQuery}
                     onChange={e => setSymbolQuery(e.target.value)}
@@ -354,7 +354,7 @@ export function BuilderHeadersTab({
                           </code>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-ink-faint">L{sym.line}</span>
+                          <span className="font-mono text-[10px] text-ink-muted">L{sym.line}</span>
                           <CopyButton text={sym.copyText} className="h-6 w-6" tooltip={sym.copyText} />
                         </div>
                       </div>

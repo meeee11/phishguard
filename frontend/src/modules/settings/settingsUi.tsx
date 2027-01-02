@@ -124,7 +124,7 @@ const DOT_TONES: Record<BadgeTone, string> = {
   success: 'bg-success',
   warning: 'bg-warning',
   danger: 'bg-danger',
-  risk: 'bg-danger',
+  risk: 'bg-risk',
 };
 
 export function SettingsSummaryStrip({ items, className }: {

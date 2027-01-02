@@ -25,7 +25,6 @@ const regexPatternLimit, flowScriptCacheCap, anonRenderCacheCap = 1000, 1024, 51
 const (
 	nsRaw, nsInput, nsTarget, nsCampaign, nsFlow, nsEnv, nsVar, nsCheck varNamespace = 0, 1, 2, 3, 4, 5, 6, 7
 	depInput, depTarget, depCampaign, depFlow, depEnv, depVar, depCheck varDepMask   = 1 << 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6
-	depAll                                                                           = depInput | depTarget | depCampaign | depFlow | depEnv | depVar | depCheck
 )
 
 type (
@@ -231,17 +230,17 @@ func parseASCIIUint(s string) (int, bool) {
 }
 
 type fieldRef struct {
-	ns        varNamespace
-	key, full string
+	ns  varNamespace
+	key string
 }
 
 func compileFieldRef(field string) (fieldRef, varDepMask) {
 	for i, pfx := range varPrefixes {
 		if strings.HasPrefix(field, pfx) {
-			return fieldRef{varNamespace(i + 1), field[len(pfx):], field}, varDepMask(1 << i)
+			return fieldRef{varNamespace(i + 1), field[len(pfx):]}, varDepMask(1 << i)
 		}
 	}
-	return fieldRef{nsRaw, field, field}, depInput | depVar
+	return fieldRef{nsRaw, field}, depInput | depVar
 }
 
 type varLookup struct {

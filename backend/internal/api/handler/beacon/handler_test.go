@@ -23,7 +23,7 @@ func TestGetHostIsolatesObservationsAndRunsByHost(t *testing.T) {
 	defer db.Close()
 	st := sqlite.New(db)
 	svc := telemetry.New(st, t.TempDir())
-	h := New(st, svc, nil, t.TempDir())
+	h := New(st, svc, nil)
 
 	pid := "11111111111111111111111111111111"
 	hostA, err := st.CreateHost(ctx, model.Host{Fingerprint: "host-a|AA:AA", Hostname: "host-a"})
@@ -76,7 +76,7 @@ func TestUpdateListenerClearsCallbackHostAndNilServiceGuard(t *testing.T) {
 	}
 	defer db.Close()
 	st := sqlite.New(db)
-	h := New(st, nil, nil, t.TempDir())
+	h := New(st, nil, nil)
 
 	l, err := st.CreateListener(ctx, model.Listener{Name: "l1", BindAddr: "0.0.0.0", CallbackHost: "c2.example.test", Port: 9443})
 	if err != nil {
@@ -122,7 +122,7 @@ func TestMergeHostsMovesTelemetry(t *testing.T) {
 	defer db.Close()
 	st := sqlite.New(db)
 	svc := telemetry.New(st, t.TempDir())
-	h := New(st, svc, nil, t.TempDir())
+	h := New(st, svc, nil)
 
 	target, err := st.CreateHost(ctx, model.Host{Fingerprint: "composite:a", Hostname: "target", Username: "alice"})
 	if err != nil {
@@ -171,7 +171,7 @@ func TestListRunsEnrichedFiltersAndGetRunDetail(t *testing.T) {
 	defer db.Close()
 	st := sqlite.New(db)
 	svc := telemetry.New(st, t.TempDir())
-	h := New(st, svc, nil, t.TempDir())
+	h := New(st, svc, nil)
 
 	host, err := st.CreateHost(ctx, model.Host{Fingerprint: "composite:r", Hostname: "WS-RUN-01", Username: "bob", Domain: "CORP"})
 	if err != nil {

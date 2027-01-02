@@ -52,7 +52,6 @@ type PayloadBuildService interface {
 
 type PrecheckStore interface {
 	GetCampaign(ctx context.Context, id string) (store.Campaign, error)
-	ListCampaignSenderRoutes(ctx context.Context, campaignID string) ([]store.CampaignSenderRoute, error)
 	GetSMTPAccount(ctx context.Context, id string) (store.SMTPAccount, error)
 	GetSmtpPool(ctx context.Context, id string) (store.SmtpPool, error)
 	GetEmailTemplate(ctx context.Context, id string) (store.EmailTemplate, error)
@@ -96,12 +95,12 @@ type CampaignRepository interface {
 	PrecheckStore
 	store.TxRunner
 	GetCampaignStatus(ctx context.Context, id string) (string, error)
+	ListCampaignSenderRoutes(ctx context.Context, campaignID string) ([]store.CampaignSenderRoute, error)
 	ListCampaigns(ctx context.Context, search string, status string, page, pageSize int) ([]store.Campaign, int, error)
 	CreateCampaign(ctx context.Context, c store.Campaign) (store.Campaign, error)
 	UpdateCampaign(ctx context.Context, c store.Campaign) (store.Campaign, error)
 	ClearCampaignSchedule(ctx context.Context, id string) error
 	BumpCampaignScheduleVersion(ctx context.Context, id string) (int, error)
-	CloneCampaign(ctx context.Context, id string) (store.Campaign, error)
 	SetCampaignStatus(ctx context.Context, id, status string) error
 	SetCampaignStatusIfCurrent(ctx context.Context, id, expected, status string) (bool, error)
 	DeleteCampaign(ctx context.Context, id string) error
@@ -111,10 +110,8 @@ type CampaignRepository interface {
 	CreateDistributionTokens(ctx context.Context, tokens []store.TrackingToken, markSent bool) error
 	MarkTargetsDeliveredExternally(ctx context.Context, campaignID string, targetIDs []string) error
 	GetLatestActiveClickTokens(ctx context.Context, campaignID string, targetIDs []string) ([]store.TrackingToken, error)
-	WriteCampaignEvent(ctx context.Context, e store.CampaignEvent) error
 	ListDueCampaignIDs(ctx context.Context, now doctime.Instant, limit int) ([]string, error)
 	ListDueCampaignSendJobsForCampaign(ctx context.Context, campaignID string, now doctime.Instant, limit int) ([]store.CampaignSendJob, error)
-	ListCampaignSendJobs(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignSendJob, int, error)
 	ListSucceededBatchNumbers(ctx context.Context, campaignID string, version int) ([]int, error)
 	CarryForwardSucceededBatchJobs(ctx context.Context, campaignID string, fromVersion, toVersion int, batchNos []int) error
 	GetCampaignSendJob(ctx context.Context, id string) (store.CampaignSendJob, error)

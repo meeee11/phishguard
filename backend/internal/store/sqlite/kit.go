@@ -10,10 +10,7 @@ import (
 	domainkit "phishguard/internal/domain/kit"
 )
 
-type (
-	DrillKit       = domainkit.DrillKit
-	DrillKitFilter = domainkit.Filter
-)
+type DrillKit = domainkit.DrillKit
 
 const drillKitCols = `id, kind, name, description, category, channel, difficulty, accent_color, tags_json, highlights_json, email_snapshot_json, scenario_snapshot_json, created_by, created_at, updated_at`
 
@@ -55,14 +52,8 @@ func scanDrillKit(r rowScanner) (DrillKit, error) {
 	k.Normalize()
 	return k, nil
 }
-func (s *Store) ListDrillKits(ctx context.Context, f DrillKitFilter) ([]DrillKit, error) {
-	var w whereBuilder
-	w.eq("kind", strings.TrimSpace(f.Kind))
-	w.eq("category", strings.TrimSpace(f.Category))
-	w.eq("channel", strings.TrimSpace(f.Channel))
-	w.eq("difficulty", strings.TrimSpace(f.Difficulty))
-	w.like(strings.TrimSpace(f.Search), "name", "description", "category", "tags_json")
-	out, err := queryAll(ctx, s.reader(ctx), `SELECT `+drillKitCols+` FROM drill_kits`+w.sql()+` ORDER BY updated_at DESC, created_at DESC`, w.args, scanDrillKit)
+func (s *Store) ListDrillKits(ctx context.Context) ([]DrillKit, error) {
+	out, err := queryAll(ctx, s.reader(ctx), `SELECT `+drillKitCols+` FROM drill_kits ORDER BY updated_at DESC, created_at DESC`, nil, scanDrillKit)
 	return out, wrapErr("list drill kits", err)
 }
 func (s *Store) GetDrillKit(ctx context.Context, id string) (DrillKit, error) {

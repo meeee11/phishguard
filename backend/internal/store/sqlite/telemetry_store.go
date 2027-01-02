@@ -982,41 +982,6 @@ func (s *Store) QueryRuns(ctx context.Context, q model.RunQuery) ([]model.Payloa
 	return listPage(ctx, s.reader(ctx), countSQL, dataSQL, w.args, q.Page, q.PageSize, scanRunEnriched)
 }
 
-func (s *Store) QueryObservations(ctx context.Context, q model.ObservationQuery) ([]model.Observation, int, error) {
-	var w whereBuilder
-	w.eq("po.payload_id", q.PayloadID)
-	w.eq("po.host_id", q.HostID)
-	w.eq("po.run_id", q.RunID)
-	w.eq("po.module_type", q.ModuleType)
-	if q.CampaignID != "" {
-		w.add(`EXISTS (SELECT 1 FROM issued_payloads ip WHERE ip.payload_id = po.payload_id AND ip.campaign_id = ?)`, q.CampaignID)
-	}
-	where := w.sql()
-	return listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM payload_observations po`+where,
-		`SELECT po.id, po.run_id, po.payload_id, po.host_id, po.instance, po.module_type, po.schema_version, po.data_json, po.captured_at, po.created_at FROM payload_observations po`+where+` ORDER BY po.created_at DESC, po.rowid DESC`,
-		w.args, q.Page, q.PageSize, scanObservation)
-}
-
-func (s *Store) QueryEvidence(ctx context.Context, q model.EvidenceQuery) ([]model.Evidence, int, error) {
-	var w whereBuilder
-	w.eq("l.campaign_id", q.CampaignID)
-	w.eq("l.payload_id", q.PayloadID)
-	w.eq("l.host_id", q.HostID)
-	w.eq("l.run_id", q.RunID)
-	w.eq("l.category", q.Category)
-	if q.Pinned != nil {
-		if *q.Pinned {
-			w.add(`l.pinned = 1`)
-		} else {
-			w.add(`l.pinned = 0`)
-		}
-	}
-	where := w.sql()
-	countSQL := `SELECT COUNT(*) FROM evidence_links l JOIN evidence_blobs b ON b.sha256 = l.blob_sha256` + where
-	dataSQL := evidenceSelect + where + ` ORDER BY l.received_at DESC, l.rowid DESC`
-	return listPage(ctx, s.reader(ctx), countSQL, dataSQL, w.args, q.Page, q.PageSize, scanEvidence)
-}
-
 func (s *Store) SearchHosts(ctx context.Context, search string, limit int) ([]model.Host, error) {
 	pat := "%" + escapeLike(search) + "%"
 	return queryAll(ctx, s.reader(ctx), `SELECT `+hostCols+` FROM beacon_hosts WHERE hostname LIKE ? ESCAPE '\' OR username LIKE ? ESCAPE '\' OR domain LIKE ? ESCAPE '\' OR mac_addresses LIKE ? ESCAPE '\' ORDER BY last_seen_at DESC LIMIT ?`,

@@ -181,14 +181,13 @@ func (h *Handler) rejectLogin(w http.ResponseWriter, r *http.Request, ip, ipKey,
 	response.WriteAppError(w, r, apperr.NewUnauthorizedKey(msg.M("auth.invalid_credentials", nil)))
 }
 
-func (h *Handler) issueSession(w http.ResponseWriter, r *http.Request, user store.User, auditAction string) store.Session {
+func (h *Handler) issueSession(w http.ResponseWriter, r *http.Request, user store.User, auditAction string) {
 	token, session, err := h.store.CreateSession(r.Context(), user.ID, sessionTTL)
 	if err != nil {
 		crud.Internal(w, r, "session failed", err)
-		return store.Session{}
+		return
 	}
 	h.writeIssuedSession(w, r, user, auditAction, token, session)
-	return session
 }
 
 func (h *Handler) writeIssuedSession(w http.ResponseWriter, r *http.Request, user store.User, auditAction, token string, session store.Session) {

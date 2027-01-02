@@ -27,7 +27,6 @@ func BuildLNK(relativeTarget, absoluteTarget, description, arguments, workingDir
 		flagHasRelative   = 0x00000008
 		flagHasWorkingDir = 0x00000010
 		flagHasArguments  = 0x00000020
-		flagHasIcon       = 0x00000040
 		flagIsUnicode     = 0x00000080
 	)
 	flags := uint32(flagHasRelative | flagIsUnicode)
@@ -40,7 +39,6 @@ func BuildLNK(relativeTarget, absoluteTarget, description, arguments, workingDir
 	if arguments != "" {
 		flags |= flagHasArguments
 	}
-	_ = flagHasIcon
 
 	var buf []byte
 	appendU32 := func(v uint32) {

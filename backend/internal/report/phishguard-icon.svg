@@ -2,14 +2,14 @@
   <title id="pg-title">PhishGuard</title>
   <defs>
     <linearGradient id="pg-rim" gradientUnits="userSpaceOnUse" x1="95" y1="12" x2="29" y2="99">
-      <stop stop-color="#21D4A9"/>
-      <stop offset=".52" stop-color="#03B59C"/>
-      <stop offset="1" stop-color="#008381"/>
+      <stop stop-color="#2DD4BF"/>
+      <stop offset=".52" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0D9488"/>
     </linearGradient>
     <linearGradient id="pg-return" gradientUnits="userSpaceOnUse" x1="109" y1="48" x2="52" y2="114">
-      <stop stop-color="#0BAA94"/>
-      <stop offset=".55" stop-color="#047D7F"/>
-      <stop offset="1" stop-color="#04556A"/>
+      <stop stop-color="#10B981"/>
+      <stop offset=".55" stop-color="#0D9488"/>
+      <stop offset="1" stop-color="#0F766E"/>
     </linearGradient>
   </defs>
   <path id="pg-shield" fill="url(#pg-rim)" d="

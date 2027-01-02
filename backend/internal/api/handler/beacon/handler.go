@@ -34,16 +34,15 @@ type Handler struct {
 	listenerSvc ListenerService
 	svc         *telemetry.Service
 	audit       shared.AuditFn
-	evidenceDir string
 	broker      *eventssvc.Broker
 }
 
-func New(st store.Store, svc *telemetry.Service, audit shared.AuditFn, evidenceDir string) *Handler {
+func New(st store.Store, svc *telemetry.Service, audit shared.AuditFn) *Handler {
 	var ls ListenerService
 	if svc != nil {
 		ls = svc
 	}
-	return &Handler{store: st, listenerSvc: ls, svc: svc, audit: audit, evidenceDir: evidenceDir}
+	return &Handler{store: st, listenerSvc: ls, svc: svc, audit: audit}
 }
 
 func (h *Handler) SetBroker(b *eventssvc.Broker) { h.broker = b }
@@ -361,47 +360,6 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) ListObservations(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
-	page, pageSize := shared.PageParams(r)
-	q := r.URL.Query()
-	items, total, err := h.svc.QueryObservations(r.Context(), telemetry.ObservationQuery{
-		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
-		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"),
-		RunID: q.Get("run_id"), ModuleType: q.Get("module_type"),
-	})
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
-}
-
-func (h *Handler) ListEvidence(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
-	page, pageSize := shared.PageParams(r)
-	q := r.URL.Query()
-	var pinned *bool
-	if raw := strings.TrimSpace(q.Get("pinned")); raw != "" {
-		v := raw == "1" || strings.EqualFold(raw, "true")
-		pinned = &v
-	}
-	items, total, err := h.svc.QueryEvidence(r.Context(), telemetry.EvidenceQuery{
-		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
-		PayloadID: q.Get("payload_id"), HostID: q.Get("host_id"),
-		RunID: q.Get("run_id"), Category: q.Get("category"), Pinned: pinned,
-	})
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": total, "page": page, "page_size": pageSize})
-}
-
 type hostDetailResponse struct {
 	Host         model.Host              `json:"host"`
 	Links        []model.HostPayloadLink `json:"links"`
@@ -480,23 +438,6 @@ func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 		h.audit(r, "merge", "beacon_host", targetID, fmt.Sprintf(`{"source_host_id":%q}`, sourceID))
 	}
 	response.WriteJSON(w, http.StatusOK, host)
-}
-
-func (h *Handler) HostEvidence(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
-	id := r.PathValue("id")
-	if _, err := h.svc.GetHost(r.Context(), id); err != nil {
-		writeErr(w, r, http.StatusNotFound, "host not found")
-		return
-	}
-	items, err := h.svc.ListHostEvidence(r.Context(), id)
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, err.Error())
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, map[string]any{"data": items, "total": len(items)})
 }
 
 func (h *Handler) EvidenceByPayload(w http.ResponseWriter, r *http.Request) {

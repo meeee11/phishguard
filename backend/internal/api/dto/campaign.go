@@ -282,14 +282,13 @@ func (r CampaignTestSendRequest) Validate(ctx context.Context) *validator.Valida
 
 type (
 	CampaignTestSendResponse struct {
-		Success            bool   `json:"success"`
-		Message            string `json:"message"`
-		SMTPAccountName    string `json:"smtp_account_name,omitempty"`
-		DKIMSigned         bool   `json:"dkim_signed"`
-		HeadersApplied     int    `json:"headers_applied"`
-		InlineQRCount      int    `json:"inline_qr_count"`
-		AttachmentCount    int    `json:"attachment_count"`
-		SkippedTargetBuild bool   `json:"skipped_target_build"`
+		Success         bool   `json:"success"`
+		Message         string `json:"message"`
+		SMTPAccountName string `json:"smtp_account_name,omitempty"`
+		DKIMSigned      bool   `json:"dkim_signed"`
+		HeadersApplied  int    `json:"headers_applied"`
+		InlineQRCount   int    `json:"inline_qr_count"`
+		AttachmentCount int    `json:"attachment_count"`
 	}
 	CampaignLinkStatsSummary struct {
 		TotalClicks     int `json:"total_clicks"`

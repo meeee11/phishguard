@@ -140,9 +140,9 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 		t.Fatalf("evidence after restore = %q (%v)", got, err)
 	}
 	// Restored CAS evidence must preserve original size_bytes and mime_type rather than 0 / octet-stream.
-	restoredEvs, evTotal, err := st.QueryEvidence(ctx, model.EvidenceQuery{Page: 1, PageSize: 20, CampaignID: c.ID})
-	if err != nil || evTotal != 1 || len(restoredEvs) != 1 {
-		t.Fatalf("QueryEvidence after restore: total=%d rows=%+v err=%v", evTotal, restoredEvs, err)
+	restoredEvs, err := st.ListEvidenceByPayload(ctx, payloadID)
+	if err != nil || len(restoredEvs) != 1 {
+		t.Fatalf("ListEvidenceByPayload after restore: rows=%+v err=%v", restoredEvs, err)
 	}
 	if restoredEvs[0].SizeBytes != int64(len(evData)) || restoredEvs[0].ContentType != "image/png" {
 		t.Fatalf("restored evidence blob metadata lost: size=%d (want %d) ct=%q (want image/png)",

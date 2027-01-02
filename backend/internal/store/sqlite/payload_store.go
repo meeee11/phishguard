@@ -573,14 +573,6 @@ func (s *Store) SaveBuildRecord(ctx context.Context, b model.BuildRecord) (model
 	return b, nil
 }
 
-func (s *Store) GetBuildRecord(ctx context.Context, id string) (model.BuildRecord, error) {
-	b, err := getOne(ctx, s.reader(ctx), `SELECT `+buildRecordCols+` FROM build_records WHERE id = ?`, []any{id}, scanBuildRecord)
-	if err != nil {
-		return b, wrapErr("get build record", err)
-	}
-	return b, nil
-}
-
 func (s *Store) ListBuildRecords(ctx context.Context, recipeID, result, buildKind string, page, pageSize int) ([]model.BuildRecord, int, error) {
 	var w whereBuilder
 	w.eq("recipe_id", recipeID)

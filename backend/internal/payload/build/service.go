@@ -30,10 +30,8 @@ import (
 // Store is the narrow persistence surface needed by the build orchestrator.
 type Store interface {
 	GetProfile(ctx context.Context, kind, id string) (model.ProfileRecord, error)
-	GetProfileRevision(ctx context.Context, kind, id string, revision int) (model.ProfileRecord, error)
 	ListRuntimeHeaders(ctx context.Context) ([]model.RuntimeHeader, error)
 	GetRecipe(ctx context.Context, id string) (model.BuildRecipe, error)
-	GetRecipeRevision(ctx context.Context, id string, revision int) (model.BuildRecipe, error)
 	GetListener(ctx context.Context, id string) (model.Listener, error)
 	SaveBuildRecord(ctx context.Context, b model.BuildRecord) (model.BuildRecord, error)
 	IssuePayload(ctx context.Context, p model.IssuedPayload, b *model.BuildRecord) error
@@ -753,10 +751,7 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		opts.IconICO = icon
 	}
 	if meta.VersionInfo != nil {
-		vi, err := buildVersionInfo(meta.VersionInfo)
-		if err != nil {
-			return nil, err
-		}
+		vi := buildVersionInfo(meta.VersionInfo)
 		opts.VersionInfo = &vi
 	}
 	placeholder := make([]byte, ConfigCapacity)
@@ -809,7 +804,7 @@ func parseVersionQuad(s string) [4]uint16 {
 	return out
 }
 
-func buildVersionInfo(cfg *model.VersionInfoConfig) (version.Info, error) {
+func buildVersionInfo(cfg *model.VersionInfoConfig) version.Info {
 	vi := version.Info{FileVersion: parseVersionQuad(cfg.FileVersion), ProductVersion: parseVersionQuad(cfg.ProductVersion)}
 	set := func(key, val string) {
 		if strings.TrimSpace(val) != "" {
@@ -822,7 +817,7 @@ func buildVersionInfo(cfg *model.VersionInfoConfig) (version.Info, error) {
 	set(version.FileVersion, cfg.FileVersion)
 	set(version.ProductVersion, cfg.ProductVersion)
 	set(version.OriginalFilename, cfg.OriginalFilename)
-	return vi, nil
+	return vi
 }
 
 func (s *Service) injectAndSign(exe []byte, cfgBlockPadded []byte, rb *ResolvedBuild) ([]byte, error) {

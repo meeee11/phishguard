@@ -52,7 +52,7 @@ func TestCustomSourceCompilesAndInjectsAGCF(t *testing.T) {
 	if _, err := comp.resolve(model.ArchX64); err != nil {
 		t.Skipf("MinGW x64 unavailable: %v", err)
 	}
-	exe, err := comp.Compile(context.Background(), model.ArchX64, model.DefaultCustomSource)
+	exe, err := comp.CompileWorkspace(context.Background(), model.ArchX64, model.DefaultCustomSource, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("compile custom source: %v", err)
 	}
@@ -307,7 +307,7 @@ func TestCustomHeadersL0CacheInvalidationAndCompilation(t *testing.T) {
 	if _, err := svc.compiler.resolve(model.ArchX64); err != nil {
 		t.Skipf("MinGW x64 unavailable for full custom header compile: %v", err)
 	}
-	exe, err := svc.compiler.CompileWithHeaders(ctx, model.ArchX64, rb2.Behavior.CustomSource, rb2.CustomHeaders)
+	exe, err := svc.compiler.CompileWorkspace(ctx, model.ArchX64, rb2.Behavior.CustomSource, rb2.CustomHeaders, nil, nil)
 	if err != nil {
 		t.Fatalf("compile with custom header failed: %v", err)
 	}

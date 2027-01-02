@@ -250,32 +250,6 @@ type (
 		PageCount  int                       `json:"page_count"`
 		TransCount int                       `json:"trans_count"`
 	}
-	FlowGraphNode struct {
-		ID           string                    `json:"id"`
-		Path         string                    `json:"path"`
-		Title        string                    `json:"title"`
-		PageType     string                    `json:"page_type"`
-		IsEntry      bool                      `json:"is_entry"`
-		SubmitPolicy string                    `json:"submit_policy,omitempty"`
-		MaxSubmits   int                       `json:"max_submits,omitempty"`
-		Position     *domainflow.CanvasNodePos `json:"position,omitempty"`
-	}
-	FlowGraphEdge struct {
-		ID           string `json:"id"`
-		Source       string `json:"source"`
-		Target       string `json:"target"`
-		TriggerType  string `json:"trigger_type"`
-		ConditionSum string `json:"condition_summary"`
-		ActionType   string `json:"action_type"`
-		Label        string `json:"label"`
-		Priority     int    `json:"priority"`
-		Kind         string `json:"kind,omitempty"`
-	}
-	ScenarioFlowGraphResponse struct {
-		Scenario store.Scenario  `json:"scenario"`
-		Nodes    []FlowGraphNode `json:"nodes"`
-		Edges    []FlowGraphEdge `json:"edges"`
-	}
 	ScenarioPagesOrderResponse struct {
 		PageIDs []string `json:"page_ids"`
 	}
@@ -312,9 +286,6 @@ type (
 	}
 	LLMModelsResponse struct {
 		Models []string `json:"models"`
-	}
-	LLMGenerateResponse struct {
-		Content string `json:"content"`
 	}
 	MCPGroupInfo struct {
 		ID         string `json:"id"`

@@ -62,8 +62,6 @@ var (
 	}
 )
 
-func (e EventType) Valid() bool { return slices.Contains(allEventTypes, e) }
-
 func AllEventTypeStrings() []string {
 	out := make([]string, len(allEventTypes))
 	for i, e := range allEventTypes {
@@ -225,15 +223,6 @@ func behaviorsFromList(list []string) Behaviors {
 		out[b] = true
 	}
 	return out
-}
-
-func (b Behaviors) Empty() bool {
-	for _, on := range b {
-		if on {
-			return false
-		}
-	}
-	return true
 }
 
 func ResolveBehaviors(page string) (Behaviors, error) {

@@ -706,10 +706,6 @@ CREATE TABLE "smtp_accounts" (
   dkim_selector TEXT NOT NULL DEFAULT '',
   dkim_private_key_enc TEXT NOT NULL DEFAULT '',
   custom_headers_json TEXT NOT NULL DEFAULT '',
-  warmup_enabled INTEGER NOT NULL DEFAULT 0 CHECK (warmup_enabled IN (0, 1)),
-  warmup_start_cap INTEGER NOT NULL DEFAULT 0,
-  warmup_daily_step INTEGER NOT NULL DEFAULT 0,
-  warmup_started_at INTEGER,
   min_interval_sec INTEGER NOT NULL DEFAULT 0,
   daily_cap INTEGER NOT NULL DEFAULT 0,
   hourly_cap INTEGER NOT NULL DEFAULT 0,
@@ -763,11 +759,6 @@ CREATE TABLE "smtp_pool_members" (
   -- spread by weight (RR ignores it beyond presence).
   priority INTEGER NOT NULL DEFAULT 0,
   weight INTEGER NOT NULL DEFAULT 1,
-  -- daily_cap 0 = unlimited; otherwise this member carries at most cap sends
-  -- per configured deployment day (defaults to UTC+8 / Asia/Shanghai).
-  daily_cap INTEGER NOT NULL DEFAULT 0,
-  hourly_cap INTEGER NOT NULL DEFAULT 0,
-  min_interval_sec INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (pool_id, smtp_account_id),
   FOREIGN KEY (smtp_account_id) REFERENCES smtp_accounts(id) ON DELETE RESTRICT
 );
@@ -790,13 +781,13 @@ CREATE INDEX idx_issued_payloads_recipe ON issued_payloads(recipe_id);
 CREATE INDEX idx_issued_payloads_status ON issued_payloads(status, created_at DESC);
 CREATE INDEX idx_issued_payloads_key_status ON issued_payloads(key_id, status);
 CREATE UNIQUE INDEX idx_payload_runs_session ON payload_runs(payload_id, session_id);
-CREATE INDEX idx_payload_runs_payload ON payload_runs(payload_id);
 CREATE INDEX idx_payload_runs_host ON payload_runs(host_id, received_at DESC);
 CREATE INDEX idx_payload_observations_run ON payload_observations(run_id);
 CREATE INDEX idx_payload_observations_payload ON payload_observations(payload_id, created_at DESC);
 CREATE INDEX idx_payload_observations_host ON payload_observations(host_id, created_at DESC);
 CREATE INDEX idx_beacon_hosts_last_seen ON beacon_hosts(last_seen_at DESC, id DESC);
 CREATE INDEX idx_host_payload_links_payload ON host_payload_links(payload_id);
+CREATE INDEX idx_host_payload_links_campaign ON host_payload_links(campaign_id);
 CREATE INDEX idx_host_identities_host ON host_identities(host_id);
 CREATE INDEX idx_evidence_links_payload ON evidence_links(payload_id, category, received_at DESC);
 CREATE INDEX idx_evidence_links_host ON evidence_links(host_id, received_at DESC);
@@ -822,7 +813,7 @@ CREATE INDEX idx_campaign_targets_campaign_status ON campaign_targets(campaign_i
 CREATE INDEX idx_campaign_targets_status_send ON campaign_targets(status, send_status);
 CREATE INDEX idx_campaign_targets_claimed
 ON campaign_targets(claim_at) WHERE send_status = 'claimed';
-CREATE INDEX idx_campaign_targets_pending_created ON campaign_targets(campaign_id, send_status, status, created_at, id);
+CREATE INDEX idx_campaign_targets_pending_created ON campaign_targets(campaign_id, created_at, id) WHERE status = 'active' AND send_status = 'pending';
 CREATE INDEX idx_campaign_targets_person ON campaign_targets(person_id);
 CREATE INDEX idx_campaign_targets_roster ON campaign_targets(roster_id);
 CREATE INDEX idx_campaign_tracking_tokens_campaign_target
@@ -856,8 +847,6 @@ CREATE TABLE "drill_kits" (
   created_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
-CREATE INDEX idx_drill_kits_kind_updated
-  ON drill_kits(kind, updated_at DESC);
 CREATE TABLE "mcp_tool_call_stats" (
   tool_name TEXT NOT NULL,
   tool_group TEXT NOT NULL,
@@ -902,17 +891,13 @@ CREATE INDEX idx_email_templates_type_created_at
 CREATE INDEX idx_flow_sessions_active ON flow_sessions(status, last_active_at);
 CREATE INDEX idx_flow_sessions_campaign ON flow_sessions(campaign_id);
 CREATE INDEX idx_flow_sessions_target_active ON flow_sessions(target_id, last_active_at);
-CREATE INDEX idx_llm_configs_created_at ON llm_configs(created_at);
-CREATE INDEX idx_mcp_tokens_created_at ON mcp_tokens(created_at);
+CREATE INDEX idx_memberships_roster_id ON memberships(roster_id) WHERE roster_id != '';
 CREATE INDEX idx_notifications_created ON notifications(created_at);
 CREATE INDEX idx_org_units_path ON org_units(path);
 CREATE INDEX idx_roster_members_person ON roster_members(person_id);
 CREATE INDEX idx_rosters_org_unit ON rosters(org_unit_id);
 CREATE INDEX idx_rosters_updated_at ON rosters(updated_at);
-CREATE INDEX idx_scenarios_status ON scenarios(status);
 CREATE INDEX idx_site_hostnames_site ON site_hostnames(site_id);
-CREATE INDEX idx_site_services_created_at
-  ON site_services(created_at);
 CREATE INDEX idx_site_visit_logs_created ON site_visit_logs(created_at);
 CREATE INDEX idx_site_visit_logs_person
     ON site_visit_logs(person_id);

@@ -110,12 +110,9 @@ export function GlobalAiProvider({ children }: { children: ReactNode }) {
     <GlobalAiContext.Provider value={value}>
       {children}
       {open && activeHostId === null && (
-        <aside
-          aria-label="AI"
-          className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-border-strong bg-surface shadow-dialog"
-        >
+        <div className="fixed inset-y-0 right-0 z-50 w-full max-w-[460px] shadow-2xl">
           <GlobalAiPanelView />
-        </aside>
+        </div>
       )}
     </GlobalAiContext.Provider>
   );

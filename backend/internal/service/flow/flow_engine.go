@@ -325,10 +325,6 @@ func isVarMarkerKey(key string) bool {
 	return true
 }
 
-func substituteVars(content string, vars map[string]string) string {
-	return substituteTemplateVars(content, vars, false, false)
-}
-
 // substituteTemplateVars performs single-pass {{.key}} substitution with HTML
 // escaping. When stripUnknown is true, unknown markers matching {{.[A-Za-z0-9_.]+}}
 // are removed in the same pass without touching substituted values or running a

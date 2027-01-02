@@ -5,7 +5,7 @@
   --editor-font-size: 13px;
 
   --canvas: #f8fafc; --sidebar: #ffffff; --surface: #ffffff;
-  --surface-muted: #f8fafc; --surface-hover: #f1f5f9; --surface-active: #e2e8f0;
+  --surface-muted: #f8fafc; --surface-hover: #f1f5f9;
   --segment-active: #ffffff; --segment-active-border: rgba(15, 23, 42, 0.1);
   --tooltip-bg: #0f172a; --tooltip-ink: #f8fafc; --overlay: rgba(15, 23, 42, 0.42);
 
@@ -27,7 +27,6 @@
   --shadow-popover: 0 10px 30px -6px rgba(15, 23, 42, 0.14), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
   --shadow-dialog: 0 24px 64px -12px rgba(15, 23, 42, 0.22), 0 4px 16px -4px rgba(15, 23, 42, 0.08);
 
-  --radius-sm: 0.25rem; --radius-md: 0.375rem; --radius-lg: 0.4375rem; --radius-xl: 0.625rem;
   --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1); --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --sidebar-width: 14.75rem; --topbar-height: 3.125rem; --content-max: 88rem; --content-narrow: 64rem;
   --chart-1: #0d9488; --chart-2: #0284c7; --chart-3: #d97706; --chart-4: #7c3aed; --chart-grid: rgba(15, 23, 42, 0.06);
@@ -36,7 +35,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --canvas: #0c131d; --sidebar: #0f1724; --surface: #131c29;
-  --surface-muted: #182334; --surface-hover: #1e2c40; --surface-active: #25354c;
+  --surface-muted: #182334; --surface-hover: #1e2c40;
   --segment-active: #1e2c40; --segment-active-border: rgba(148, 163, 184, 0.24);
   --tooltip-bg: #182334; --tooltip-ink: #f8fafc; --overlay: rgba(5, 10, 18, 0.72);
 

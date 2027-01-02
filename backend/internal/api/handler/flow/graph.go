@@ -90,47 +90,6 @@ func runScenarioValidation(ctx context.Context, sc store.Scenario, pages []store
 	}
 }
 
-func (h *Handler) FlowGraph(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	sc, ok := h.getScenario(w, r, id)
-	if !ok {
-		return
-	}
-	pages, _, err := h.store.ListScenarioPagesMeta(r.Context(), id)
-	if failInt(w, r, "list failed", err) {
-		return
-	}
-	allTrans, err := h.store.ListAllScenarioTransitions(r.Context(), id)
-	if failInt(w, r, "list failed", err) {
-		return
-	}
-	nodes, edges := make([]dto.FlowGraphNode, 0, len(pages)), make([]dto.FlowGraphEdge, 0, len(allTrans))
-	pathToID, pageIDs := make(map[string]string, len(pages)), make(map[string]bool, len(pages))
-	for _, p := range pages {
-		pCfg := domainflow.ParsePageConfig(p.ConfigJSON)
-		var pos *domainflow.CanvasNodePos
-		if cp, ok := sc.Config.CanvasLayout[p.ID]; ok {
-			pos = &cp
-		}
-		nodes = append(nodes, dto.FlowGraphNode{ID: p.ID, Path: p.Path, Title: p.Title, PageType: p.PageType, IsEntry: p.ID == sc.EntryPageID, SubmitPolicy: string(pCfg.EffectiveSubmitPolicy()), MaxSubmits: pCfg.EffectiveMaxSubmits(), Position: pos})
-		pathToID[domainflow.CanonicalPagePath(p.Path)], pageIDs[p.ID] = p.ID, true
-	}
-	for _, t := range allTrans {
-		if !pageIDs[t.FromPageID] || t.ActionType == string(domainflow.ActionFeedback) || t.ActionType == string(domainflow.ActionRedirect) {
-			continue
-		}
-		condSum := t.TriggerType + tern(t.ConditionsJSON != "" && t.ConditionsJSON != "{}", i18n.T(r.Context(), "flow.graph_cond_suffix"), "")
-		refs, _ := domainflow.ExtractTransitionTargetRefs(t.ActionType, t.ActionConfig)
-		for idx, ref := range refs {
-			if targetID := tern(pageIDs[ref.TargetPageID], ref.TargetPageID, pathToID[domainflow.CanonicalPagePath(ref.Path)]); targetID != "" {
-				kind := tern(ref.Action == string(domainflow.ActionLanding) || ref.Action == string(domainflow.ActionEndFlow), "exit", tern(t.ActionType == string(domainflow.ActionPipeline), "pipeline", "navigate"))
-				edges = append(edges, dto.FlowGraphEdge{ID: tern(idx > 0, fmt.Sprintf("%s:%d", t.ID, idx), t.ID), Source: t.FromPageID, Target: targetID, TriggerType: t.TriggerType, ConditionSum: condSum, ActionType: t.ActionType, Label: t.TriggerType, Priority: t.Priority, Kind: kind})
-			}
-		}
-	}
-	response.WriteJSON(w, http.StatusOK, dto.ScenarioFlowGraphResponse{Scenario: sc, Nodes: nodes, Edges: edges})
-}
-
 func (h *Handler) buildPublishStatus(ctx context.Context, sc store.Scenario) (dto.ScenarioPublishStatusResponse, error) {
 	running, err := h.runningSitesForScenario(ctx, sc.ID)
 	if err != nil {

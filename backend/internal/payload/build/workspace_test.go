@@ -249,10 +249,21 @@ int main() {
 	if strings.Contains(issued.BehaviorSnapshotJSON, "content_base64") || strings.Contains(issued.RecipeSnapshotJSON, "content_base64") {
 		t.Fatal("issued payload snapshots must not embed inline base64 bytes")
 	}
-	rec, err := st.GetBuildRecord(ctx, res1.BuildID)
-	if err != nil {
-		t.Fatal(err)
+	findRec := func(buildID string) model.BuildRecord {
+		t.Helper()
+		recs, _, err := st.ListBuildRecords(ctx, "", "", "", 1, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range recs {
+			if r.ID == buildID {
+				return r
+			}
+		}
+		t.Fatalf("build record %s not found", buildID)
+		return model.BuildRecord{}
 	}
+	rec := findRec(res1.BuildID)
 	if strings.Contains(rec.SnapshotJSON, "content_base64") {
 		t.Fatal("build record snapshot must not embed inline base64 bytes")
 	}
@@ -278,10 +289,7 @@ int main() {
 	if res3.HitTier != "L0" {
 		t.Fatalf("resource-only change hit tier = %q, want L0 (L0 base reused, L1 repackaged)", res3.HitTier)
 	}
-	rec3, err := st.GetBuildRecord(ctx, res3.BuildID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rec3 := findRec(res3.BuildID)
 	var timings3 map[string]int64
 	if err := json.Unmarshal([]byte(rec3.StageTimingsJSON), &timings3); err != nil {
 		t.Fatal(err)

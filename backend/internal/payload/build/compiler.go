@@ -1,7 +1,6 @@
 package build
 
 import (
-	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -198,11 +197,6 @@ func ValidateCompilerPath(value string) error {
 	return err
 }
 
-func (c *Compiler) ValidateCompilerPath(value string) error {
-	_, err := resolveConfiguredCompiler(value)
-	return err
-}
-
 func (c *Compiler) resolve(arch model.Arch) (string, error) {
 	if !arch.Valid() {
 		return "", fmt.Errorf("unsupported architecture %q", arch)
@@ -293,14 +287,6 @@ func (c *Compiler) Fingerprint(arch model.Arch) string {
 	}
 	c.mu.Unlock()
 	return fp
-}
-
-func (c *Compiler) Compile(ctx context.Context, arch model.Arch, source string) ([]byte, error) {
-	return c.CompileWithHeaders(ctx, arch, source, nil)
-}
-
-func (c *Compiler) CompileWithHeaders(ctx context.Context, arch model.Arch, source string, customHeaders []model.RuntimeHeader) ([]byte, error) {
-	return c.CompileWorkspace(ctx, arch, source, customHeaders, nil, nil)
 }
 
 func sanitizeCompilerOutput(raw, tmpDir string) string {

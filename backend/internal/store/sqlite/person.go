@@ -832,7 +832,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				continue
 			}
 
-			personID, created, err := upsertPersonRow(ctx, exec, row, addresses, knownAddrOwner, now)
+			personID, err := updateExistingPersonRow(ctx, exec, row, addresses, knownAddrOwner, now)
 			if err != nil {
 				return fmt.Errorf("导入第 %d 行（%s）失败: %w", i+1, strings.Join(rowMailboxes(addresses), ", "), err)
 			}
@@ -846,20 +846,13 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 					reclaims = append(reclaims, reclaimPair{a.Address, personID})
 				}
 			}
-			if created {
-				if !createdIDs[personID] {
-					createdIDs[personID] = true
-					result.Created++
-				}
-			} else if !createdIDs[personID] && !updatedIDs[personID] {
+			if !createdIDs[personID] && !updatedIDs[personID] {
 				updatedIDs[personID] = true
 				result.Updated++
 			}
 			result.PersonIDs = append(result.PersonIDs, personID)
 			if row.OrgUnitID == "" {
-				if created {
-					unplacedNewIDs[personID] = true
-				} else if !unplacedNewIDs[personID] {
+				if !unplacedNewIDs[personID] {
 					unplacedCheckIDs[personID] = true
 				}
 				continue
@@ -949,56 +942,44 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 	return result, nil
 }
 
-func upsertPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, knownAddrOwner map[string]string, now doctime.Instant) (string, bool, error) {
+func updateExistingPersonRow(ctx context.Context, exec sqlExecutor, row PersonImportRow, addresses []PersonAddress, knownAddrOwner map[string]string, now doctime.Instant) (string, error) {
 	var personID string
 	addrOwners := make([]string, len(addresses))
 	for i, a := range addresses {
 		key := normalizeAddressKey(a.Address)
 		if owner, found := knownAddrOwner[key]; found {
 			if personID != "" && personID != owner {
-				return "", false, fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
+				return "", fmt.Errorf("%w: %s", ErrPersonExists, a.Address)
 			}
 			personID = owner
 			addrOwners[i] = owner
 		}
 	}
-	if personID != "" {
-		name, notes, status := strings.TrimSpace(row.DisplayName), row.Notes, row.Status
-		if _, err := exec.ExecContext(ctx,
-			`UPDATE persons SET display_name = CASE WHEN ? = '' THEN display_name ELSE ? END, notes = CASE WHEN ? = '' THEN notes ELSE ? END, status = CASE WHEN ? = '' THEN status ELSE ? END, updated_at = ? WHERE id = ?`,
-			name, name, notes, notes, status, status, now, personID); err != nil {
-			return "", false, fmt.Errorf("update imported person: %w", err)
-		}
-		for i, a := range addresses {
-			if addrOwners[i] == personID {
-				if a.IsPrimary {
-					if err := promoteExistingAddress(ctx, exec, personID, a.Address, now); err != nil {
-						return "", false, err
-					}
-				}
-				continue
-			}
-			if a.IsPrimary {
-				if _, err := exec.ExecContext(ctx, `UPDATE person_addresses SET is_primary = 0, updated_at = ? WHERE person_id = ? AND is_primary = 1`, now, personID); err != nil {
-					return "", false, fmt.Errorf("demote imported primary: %w", err)
-				}
-			}
-			if err := insertAddressesOpts(ctx, exec, personID, []PersonAddress{a}, now, false); err != nil {
-				return "", false, err
-			}
-		}
-		return personID, false, nil
-	}
-	var id string
-	if err := ensureID(&id); err != nil {
-		return "", false, fmt.Errorf("generate token: %w", err)
-	}
+	name, notes, status := strings.TrimSpace(row.DisplayName), row.Notes, row.Status
 	if _, err := exec.ExecContext(ctx,
-		`INSERT INTO persons (id, display_name, status, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, strings.TrimSpace(row.DisplayName), defaultStr(row.Status, domainperson.StatusActive), row.Notes, now, now); err != nil {
-		return "", false, fmt.Errorf("create imported person: %w", err)
+		`UPDATE persons SET display_name = CASE WHEN ? = '' THEN display_name ELSE ? END, notes = CASE WHEN ? = '' THEN notes ELSE ? END, status = CASE WHEN ? = '' THEN status ELSE ? END, updated_at = ? WHERE id = ?`,
+		name, name, notes, notes, status, status, now, personID); err != nil {
+		return "", fmt.Errorf("update imported person: %w", err)
 	}
-	return id, true, insertAddressesOpts(ctx, exec, id, ensureHasPrimary(addresses), now, false)
+	for i, a := range addresses {
+		if addrOwners[i] == personID {
+			if a.IsPrimary {
+				if err := promoteExistingAddress(ctx, exec, personID, a.Address, now); err != nil {
+					return "", err
+				}
+			}
+			continue
+		}
+		if a.IsPrimary {
+			if _, err := exec.ExecContext(ctx, `UPDATE person_addresses SET is_primary = 0, updated_at = ? WHERE person_id = ? AND is_primary = 1`, now, personID); err != nil {
+				return "", fmt.Errorf("demote imported primary: %w", err)
+			}
+		}
+		if err := insertAddressesOpts(ctx, exec, personID, []PersonAddress{a}, now, false); err != nil {
+			return "", err
+		}
+	}
+	return personID, nil
 }
 
 func rowMailboxes(addresses []PersonAddress) []string {

@@ -67,7 +67,7 @@ func TestDeleteListenerInUseDoesNotStopRunningListener(t *testing.T) {
 	}
 
 	stub := &stubListenerService{running: map[string]bool{lis.ID: true}}
-	h := New(st, nil, nil, "")
+	h := New(st, nil, nil)
 	h.listenerSvc = stub
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/beacon/listeners/"+lis.ID, nil)

@@ -102,12 +102,9 @@ func TestScenarioPagesTransitionsAndTrackBehaviors(t *testing.T) {
 		t.Fatalf("UpdateTransition = %d", r.Code)
 	}
 
-	// Validate, FlowGraph, Export -> Import round-trip, Duplicate, BatchDelete.
+	// Validate, Export -> Import round-trip, Duplicate, BatchDelete.
 	if r := doFlowReq(h.ValidateScenario, http.MethodPost, "/", "", map[string]string{"id": sc.ID}); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"valid":true`) {
 		t.Fatalf("ValidateScenario = %d (%s)", r.Code, r.Body.String())
-	}
-	if r := doFlowReq(h.FlowGraph, http.MethodGet, "/", "", map[string]string{"id": sc.ID}); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), p2.ID) {
-		t.Fatalf("FlowGraph = %d", r.Code)
 	}
 	exp := doFlowReq(h.ExportScenario, http.MethodGet, "/", "", map[string]string{"id": sc.ID})
 	if exp.Code != http.StatusOK {

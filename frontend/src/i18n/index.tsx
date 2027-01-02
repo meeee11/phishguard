@@ -141,11 +141,6 @@ export async function initI18n(): Promise<void> {
   const dict = await ensureLocaleChunks(locale, [...requestedChunks]);
   activeDictSnapshot = dict;
   syncDocumentLang(locale);
-  if (!document.title) {
-    const appName = dict['app.name'];
-    const appSub = dict['app.subtitle'];
-    if (appName && appSub) document.title = `${appName} · ${appSub}`;
-  }
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

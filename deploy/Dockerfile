@@ -20,6 +20,7 @@ WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci
 COPY VERSION /src/VERSION
+COPY deploy/scripts/sync-version.mjs /src/deploy/scripts/sync-version.mjs
 COPY frontend/ ./
 RUN npm run build:embed
 # Vite outDir (../backend/internal/frontend/frontend_dist) resolves to

@@ -46,7 +46,7 @@ func c2PayloadAllowed(g *Guard, payloadID string) bool {
 	if g == nil {
 		return true
 	}
-	ok, _, _ := g.CheckC2Payload(payloadID)
+	ok, _ := g.CheckC2Payload(payloadID)
 	return ok
 }
 
@@ -164,18 +164,18 @@ func TestConfigValidateBoundsAndNilSafety(t *testing.T) {
 
 func TestCheckC2DecisionDistinguishesRateLimitAndManualBan(t *testing.T) {
 	g := newTestGuard(2, 60, 60)
-	if ok, _, _ := g.CheckC2Payload("p-check"); !ok {
+	if ok, _ := g.CheckC2Payload("p-check"); !ok {
 		t.Fatal("first payload hit should be allowed")
 	}
-	if ok, _, _ := g.CheckC2Payload("p-check"); !ok {
+	if ok, _ := g.CheckC2Payload("p-check"); !ok {
 		t.Fatal("second payload hit should be allowed")
 	}
-	allowed, retry, banned := g.CheckC2Payload("p-check")
-	if allowed || banned || retry != 60*time.Second {
-		t.Fatalf("rate limited payload decision = allowed=%v retry=%v banned=%v", allowed, retry, banned)
+	allowed, retry := g.CheckC2Payload("p-check")
+	if allowed || retry != 60*time.Second {
+		t.Fatalf("rate limited payload decision = allowed=%v retry=%v", allowed, retry)
 	}
 	g.AddManualBan("198.51.100.77", "test", 1)
-	allowed, _, banned = g.CheckC2IP("198.51.100.77")
+	allowed, _, banned := g.CheckC2IP("198.51.100.77")
 	if allowed || !banned {
 		t.Fatalf("manual ban decision = allowed=%v banned=%v", allowed, banned)
 	}
