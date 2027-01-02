@@ -14,6 +14,7 @@ import (
 	domainflow "phishguard/internal/domain/flow"
 	domaintracking "phishguard/internal/domain/tracking"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 //go:embed runtime.js
@@ -306,9 +307,9 @@ func buildFlowJSWithConfig(page store.ScenarioPage, pc domainflow.PageConfig, de
 	tc := buildRuntimeTrackConfig(pc)
 	rc := runtimeScriptConfig{
 		PageID:          page.ID,
-		FlowBase:        "/" + defaultStr(norm.FlowPrefix, "flow") + "/",
-		EventBase:       "/" + defaultStr(norm.EventPrefix, "event") + "/",
-		AssetsBase:      "/" + defaultStr(norm.AssetsPrefix, "assets") + "/",
+		FlowBase:        "/" + util.FirstNonEmpty(norm.FlowPrefix, "flow") + "/",
+		EventBase:       "/" + util.FirstNonEmpty(norm.EventPrefix, "event") + "/",
+		AssetsBase:      "/" + util.FirstNonEmpty(norm.AssetsPrefix, "assets") + "/",
 		MountPrefix:     norm.MountPrefix,
 		TokenParam:      tokenParam,
 		CookieSession:   opts.CookieSession,
@@ -320,7 +321,7 @@ func buildFlowJSWithConfig(page store.ScenarioPage, pc domainflow.PageConfig, de
 	}
 	if delaySeconds > 0 {
 		rc.DelaySeconds = delaySeconds
-		rc.DelayMessage = defaultStr(delayMessage, "请稍候...")
+		rc.DelayMessage = util.FirstNonEmpty(delayMessage, "请稍候...")
 		rc.DelayAutoUI = page.PageType == "delay" && !opts.AutoTimerSilent
 	}
 	rtURL := rc.AssetsBase + externalRuntimeFile

@@ -18,16 +18,12 @@ import (
 	"phishguard/internal/api/shared"
 	domainsite "phishguard/internal/domain/site"
 	"phishguard/internal/logutil"
+	"phishguard/internal/ratelimit"
 	"phishguard/internal/redact"
 	"phishguard/internal/service/events"
 	"phishguard/internal/store"
 	"phishguard/pkg/safeweb"
 )
-
-type callbackRateWindow struct {
-	windowStart time.Time
-	count       int
-}
 
 type compiledCallbackRule struct {
 	path                string
@@ -171,39 +167,24 @@ func (sr *Runner) allowCallbackRate(siteID, clientIPKey string, limit int) bool 
 	sr.callbackRateMu.Lock()
 	defer sr.callbackRateMu.Unlock()
 	if sr.callbackRates == nil {
-		sr.callbackRates = make(map[string]callbackRateWindow, 16)
+		sr.callbackRates = ratelimit.NewMap[*ratelimit.FixedWindow](3072)
 	}
-	if len(sr.callbackRates) > 2048 && now.Sub(sr.lastCallbackPrune) >= 5*time.Second {
+	expired := func(w *ratelimit.FixedWindow) bool { return w.WindowExpired(now, time.Minute) }
+	if now.Sub(sr.lastCallbackPrune) >= 5*time.Second {
 		sr.lastCallbackPrune = now
-		for k, w := range sr.callbackRates {
-			if now.Sub(w.windowStart) >= time.Minute {
-				delete(sr.callbackRates, k)
-			}
-		}
-		if len(sr.callbackRates) > 4096 {
-			drop := len(sr.callbackRates) - 3072
-			for k := range sr.callbackRates {
-				if strings.HasPrefix(k, "ip:") {
-					delete(sr.callbackRates, k)
-					drop--
-					if drop <= 0 {
-						break
-					}
-				}
-			}
-		}
+		sr.callbackRates.EvictExpired(expired)
 	}
 	checkKey := func(key string, capLimit int) bool {
-		w := sr.callbackRates[key]
-		if w.windowStart.IsZero() || now.Sub(w.windowStart) >= time.Minute {
-			sr.callbackRates[key] = callbackRateWindow{windowStart: now, count: 1}
-			return true
+		w, ok := sr.callbackRates.Get(key)
+		if !ok {
+			w = &ratelimit.FixedWindow{}
+			sr.callbackRates.Put(key, w)
+			sr.callbackRates.Evict(expired, func(v *ratelimit.FixedWindow) bool { return !expired(v) && v.Count >= perIPLimit })
 		}
-		if w.count >= capLimit {
+		if !w.WindowStart.IsZero() && !w.WindowExpired(now, time.Minute) && w.Count >= capLimit {
 			return false
 		}
-		w.count++
-		sr.callbackRates[key] = w
+		w.Bump(now, time.Minute)
 		return true
 	}
 	if clientIPKey != "" && !checkKey("ip:"+siteID+":"+clientIPKey, perIPLimit) {
@@ -217,11 +198,9 @@ func (sr *Runner) clearCallbackRate(siteID string) {
 		return
 	}
 	sr.callbackRateMu.Lock()
-	for k := range sr.callbackRates {
-		if k == "site:"+siteID || strings.HasPrefix(k, "ip:"+siteID+":") {
-			delete(sr.callbackRates, k)
-		}
-	}
+	sr.callbackRates.DeleteFunc(func(k string, _ *ratelimit.FixedWindow) bool {
+		return k == "site:"+siteID || strings.HasPrefix(k, "ip:"+siteID+":")
+	})
 	sr.callbackRateMu.Unlock()
 }
 

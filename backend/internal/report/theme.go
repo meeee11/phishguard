@@ -9,14 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"phishguard/internal/util"
 )
 
-func pick[T any](cond bool, a, b T) T {
-	if cond {
-		return a
-	}
-	return b
-}
+func pick[T any](cond bool, a, b T) T { return util.Pick(cond, a, b) }
 
 type Color struct{ R, G, B uint8 }
 

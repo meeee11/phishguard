@@ -13,6 +13,7 @@ import (
 	domainorg "phishguard/internal/domain/org"
 	domainperson "phishguard/internal/domain/person"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 type (
@@ -335,7 +336,7 @@ func (s *Store) ListPersonsByAddresses(ctx context.Context, addresses []string) 
 			wanted = append(wanted, key)
 		}
 	}
-	wanted = dedupeStrings(wanted)
+	wanted = util.DedupeStrings(wanted)
 	if len(wanted) == 0 {
 		return []Person{}, nil
 	}
@@ -350,7 +351,7 @@ func (s *Store) ListPersonsByAddresses(ctx context.Context, addresses []string) 
 	}); err != nil {
 		return nil, err
 	}
-	personIDs = dedupeStrings(personIDs)
+	personIDs = util.DedupeStrings(personIDs)
 	if len(personIDs) == 0 {
 		return []Person{}, nil
 	}
@@ -729,7 +730,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				allAddrKeys = append(allAddrKeys, normalizeAddressKey(a.Address))
 			}
 		}
-		allAddrKeys = dedupeStrings(allAddrKeys)
+		allAddrKeys = util.DedupeStrings(allAddrKeys)
 
 		knownAddrOwner := make(map[string]string, len(allAddrKeys))
 		if err := chunked(allAddrKeys, func(chunk []string) error {
@@ -1091,18 +1092,6 @@ func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnit
 		`UPDATE memberships SET valid_to = MAX(valid_from, ?), updated_at = ? WHERE id IN (SELECT m.id FROM memberships m WHERE m.person_id = ? AND m.org_unit_id <> ? AND `+activeMembershipCond+`)`,
 		now, now, personID, orgUnitID)
 	return int(closed), wrapErr("close previous memberships", err)
-}
-
-func dedupeStrings(in []string) []string {
-	seen := make(map[string]struct{}, len(in))
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		if _, dup := seen[v]; !dup {
-			seen[v] = struct{}{}
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 func (s *Store) SearchPersons(ctx context.Context, search string, limit int) ([]store.PersonSearchRow, error) {

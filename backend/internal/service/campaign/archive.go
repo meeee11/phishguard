@@ -41,19 +41,6 @@ const (
 	archiveReadme           = "PHISHGUARD campaign archive\nContents: manifest.json, campaign.json, report.pdf (or report-error.txt), tables/*.ndjson, exports/*.csv, files/evidence/.\nRestore from the archived campaign screen using the server copy or by uploading this ZIP.\n"
 )
 
-func validArchivePayloadID(s string) bool {
-	if s == "" || len(s) > 128 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
-}
-
 type countingWriter struct {
 	w io.Writer
 	n int64
@@ -758,7 +745,7 @@ func (s *Service) RestoreCampaign(ctx context.Context, id, uploadPath string) (s
 	for _, tbl := range manifest.TableOrder {
 		orderSet[tbl] = true
 	}
-	for _, tbl := range canonicalArchiveTableOrder {
+	for _, tbl := range store.CampaignArchiveTables {
 		if manifest.Counts[tbl] > 0 && (strings.TrimSpace(manifest.TableFiles[tbl]) == "" || !orderSet[tbl]) {
 			_ = rc.Close()
 			s.cleanupExtractedEvidence(ctx, createdEvidence, heldBlobLocks)
@@ -833,13 +820,6 @@ func openNDJSONTableStream(reader *zip.Reader, manifest archiveManifest, entryPa
 	return hdr.Columns, next, rc.Close, nil
 }
 
-var canonicalArchiveTableOrder = []string{
-	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
-	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
-	"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
-	"drop_events", "site_callback_captures",
-}
-
 func (s *Service) restoreArchiveTables(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {
 	if len(manifest.TableOrder) == 0 {
 		return apperr.NewValidationKey(msg.M("campaign.archive_corrupt", nil))
@@ -899,7 +879,7 @@ func allowedEvidencePayloads(reader *zip.Reader, manifest archiveManifest, campa
 			if len(row) <= pidIdx || len(row) <= cidIdx {
 				continue
 			}
-			if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID && row[pidIdx].Kind == 's' && validArchivePayloadID(row[pidIdx].S) {
+			if row[cidIdx].Kind == 's' && row[cidIdx].S == campaignID && row[pidIdx].Kind == 's' && store.ValidArchivePayloadID(row[pidIdx].S) {
 				allowed[row[pidIdx].S] = true
 			}
 		}

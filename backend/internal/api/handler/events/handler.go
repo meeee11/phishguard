@@ -152,9 +152,7 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, unsub := h.broker.SubscribeAfterID(topics, r.Header.Get("Last-Event-ID"))
 	defer unsub()
-	for k, v := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"} {
-		w.Header().Set(k, v)
-	}
+	response.WriteSSEHeaders(w)
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 	w.WriteHeader(http.StatusOK)

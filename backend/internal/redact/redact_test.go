@@ -93,20 +93,49 @@ func TestFrontendSensitiveFieldsParity(t *testing.T) {
 	}
 	src := string(raw)
 
-	reField := regexp.MustCompile(`SENSITIVE_FIELD_RE\s*=\s*/\(([^)]+)\)/i`)
-	m := reField.FindStringSubmatch(src)
-	if len(m) != 2 {
-		t.Fatalf("could not parse SENSITIVE_FIELD_RE from %s", tsPath)
+	reSub := regexp.MustCompile(`(?s)SENSITIVE_SUBSTRING_TOKENS\s*=\s*\[(.*?)\]`)
+	subMatch := reSub.FindStringSubmatch(src)
+	if len(subMatch) != 2 {
+		t.Fatalf("could not parse SENSITIVE_SUBSTRING_TOKENS from %s", tsPath)
 	}
-	frontendRE := regexp.MustCompile("(?i)(" + m[1] + ")")
-
-	// Every backend SensitiveFieldToken must be recognized as sensitive by frontend UI masking.
-	for _, tok := range SensitiveFieldTokens {
-		if tok == "session_id" || tok == "cookie" {
-			continue // HTTP transport tokens rarely appear as form submission fields
+	reWord := regexp.MustCompile(`(?s)SENSITIVE_WORD_TOKENS\s*=\s*new Set\(\[(.*?)\]\)`)
+	wordMatch := reWord.FindStringSubmatch(src)
+	if len(wordMatch) != 2 {
+		t.Fatalf("could not parse SENSITIVE_WORD_TOKENS from %s", tsPath)
+	}
+	reLit := regexp.MustCompile(`'([^']+)'`)
+	var frontendSubTokens, frontendWordTokens []string
+	for _, m := range reLit.FindAllStringSubmatch(subMatch[1], -1) {
+		frontendSubTokens = append(frontendSubTokens, m[1])
+	}
+	for _, m := range reLit.FindAllStringSubmatch(wordMatch[1], -1) {
+		frontendWordTokens = append(frontendWordTokens, m[1])
+	}
+	matchesFrontend := func(tok string) bool {
+		s := strings.ToLower(tok)
+		for _, sub := range frontendSubTokens {
+			if strings.Contains(s, sub) {
+				return true
+			}
 		}
-		if !frontendRE.MatchString(tok) {
-			t.Errorf("frontend SENSITIVE_FIELD_RE does not match backend sensitive token %q", tok)
+		return hasDelimitedWord(s, frontendWordTokens)
+	}
+
+	// Every backend SensitiveFieldToken, PasswordFieldToken, and SensitiveWordToken
+	// must be recognized as sensitive by frontend UI masking.
+	for _, tok := range SensitiveFieldTokens {
+		if !matchesFrontend(tok) {
+			t.Errorf("frontend sensitiveFields.ts does not match backend SensitiveFieldToken %q", tok)
+		}
+	}
+	for _, tok := range PasswordFieldTokens {
+		if !matchesFrontend(tok) {
+			t.Errorf("frontend sensitiveFields.ts does not match backend PasswordFieldToken %q", tok)
+		}
+	}
+	for _, tok := range SensitiveWordTokens {
+		if !matchesFrontend(tok) {
+			t.Errorf("frontend sensitiveFields.ts does not match backend SensitiveWordToken %q", tok)
 		}
 	}
 

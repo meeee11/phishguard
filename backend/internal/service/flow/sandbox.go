@@ -192,13 +192,6 @@ func (m *sandboxMemStore) WriteDropEvent(_ context.Context, e store.DropEvent) e
 	return nil
 }
 
-func defaultStr(val, fallback string) string {
-	if s := strings.TrimSpace(val); s != "" {
-		return s
-	}
-	return fallback
-}
-
 func marshalJSONStr(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
@@ -266,7 +259,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 		}
 	}
 
-	sampleEmail, sampleName, sampleOrg, sampleTags := defaultStr(req.SampleEmail, "alice@example.com"), defaultStr(req.SampleName, "Alice"), defaultStr(req.SampleOrgPath, "Engineering"), strings.TrimSpace(req.SampleTags)
+	sampleEmail, sampleName, sampleOrg, sampleTags := util.FirstNonEmpty(req.SampleEmail, "alice@example.com"), util.FirstNonEmpty(req.SampleName, "Alice"), util.FirstNonEmpty(req.SampleOrgPath, "Engineering"), strings.TrimSpace(req.SampleTags)
 	rawVars := make(map[string]string, len(req.Variables)+len(req.SessionState))
 	maps.Copy(rawVars, req.SessionState)
 	for k, v := range req.Variables {
@@ -348,7 +341,7 @@ func (e *FlowEngine) SimulateSandbox(ctx context.Context, scenarioID string, req
 			case trRes.MatchedTransitionID == "":
 				result.ActionType, result.FeedbackMode, result.ActionMessage = string(domainflow.ActionFeedback), string(domainflow.FeedbackAlert), rendered.Message
 			default:
-				result.ActionType, result.ActionMessage = defaultStr(trRes.MatchedActionType, rendered.Action), rendered.Message
+				result.ActionType, result.ActionMessage = util.FirstNonEmpty(trRes.MatchedActionType, rendered.Action), rendered.Message
 			}
 			if rendered.Redirect != "" {
 				shouldRender = followRedirect(rendered.Redirect, true)

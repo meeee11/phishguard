@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"html"
 	"maps"
-	"net"
-	"strconv"
 	"strings"
 
 	domainflow "phishguard/internal/domain/flow"
@@ -323,23 +321,10 @@ type trackingTarget struct {
 }
 
 func trackingBaseURL(site store.SiteService) string {
-	if publicURL := strings.TrimSpace(site.PublicURL); publicURL != "" {
-		return strings.TrimRight(publicURL, "/")
+	if strings.TrimSpace(site.BindAddr) == "" && strings.TrimSpace(site.PublicURL) == "" && site.ServingMode != string(domainsite.ServingModeDomain) {
+		site.BindAddr = "127.0.0.1"
 	}
-	if site.ServingMode == string(domainsite.ServingModeDomain) && len(site.Hostnames) > 0 {
-		if host := strings.TrimSpace(site.Hostnames[0]); host != "" {
-			return defaultString(site.Scheme, string(domainsite.SchemeHTTP)) + "://" + host
-		}
-	}
-	host := defaultString(site.BindAddr, "127.0.0.1")
-	if trimmed := strings.Trim(host, "[]"); trimmed == "" || trimmed == "*" || (net.ParseIP(trimmed) != nil && net.ParseIP(trimmed).IsUnspecified()) {
-		return ""
-	}
-	scheme := string(domainsite.SchemeHTTP)
-	if strings.TrimSpace(site.Scheme) == string(domainsite.SchemeHTTPS) {
-		scheme = string(domainsite.SchemeHTTPS)
-	}
-	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(site.Port))
+	return site.BaseURL(false)
 }
 
 func trackingTargetForSite(site store.SiteService) trackingTarget {

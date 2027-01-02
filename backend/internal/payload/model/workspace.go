@@ -548,12 +548,11 @@ inline const FileInfo* find(const std::string& path) {
 
 inline bool exists(const std::string& path) { return find(path) != nullptr; }
 
-inline bool read(const std::string& path, std::vector<uint8_t>& out) {
+inline bool read_rcdata(LPCWSTR res_name, std::vector<uint8_t>& out) {
     out.clear();
-    const FileInfo* e = find(path);
-    if (!e) return false;
-    HRSRC hr = FindResourceExW(NULL, MAKEINTRESOURCEW(10), e->resource, 0x0409);
-    if (!hr) hr = FindResourceW(NULL, e->resource, MAKEINTRESOURCEW(10));
+    if (!res_name || !res_name[0]) return false;
+    HRSRC hr = FindResourceExW(NULL, MAKEINTRESOURCEW(10), res_name, 0x0409);
+    if (!hr) hr = FindResourceW(NULL, res_name, MAKEINTRESOURCEW(10));
     if (!hr) return false;
     DWORD sz = SizeofResource(NULL, hr);
     if (sz == 0) return true;
@@ -564,6 +563,12 @@ inline bool read(const std::string& path, std::vector<uint8_t>& out) {
     const uint8_t* b = static_cast<const uint8_t*>(ptr);
     out.assign(b, b + sz);
     return true;
+}
+
+inline bool read(const std::string& path, std::vector<uint8_t>& out) {
+    out.clear();
+    const FileInfo* e = find(path);
+    return e && read_rcdata(e->resource, out);
 }
 
 inline uint64_t size(const std::string& path) {
@@ -584,19 +589,38 @@ inline std::wstring wide_from_utf8(const std::string& s) {
     return w;
 }
 
-inline bool write_bytes(const std::wstring& full_path, const std::vector<uint8_t>& data) {
+inline std::wstring sanitize_filename(std::wstring name, const wchar_t* fallback = L"file.bin") {
+    for (auto& ch : name) {
+        if (ch == L'\\' || ch == L'/' || ch == L':' || ch < 0x20) ch = L'_';
+    }
+    return name.empty() ? std::wstring(fallback) : name;
+}
+
+inline std::wstring temp_target_path(const std::wstring& file_name, const wchar_t* fallback = L"file.bin") {
+    wchar_t tmp[MAX_PATH * 2];
+    DWORD n = GetTempPathW(MAX_PATH * 2, tmp);
+    if (n == 0 || n >= MAX_PATH * 2) return std::wstring();
+    return std::wstring(tmp, n) + L"pg_" + std::to_wstring(static_cast<unsigned long>(GetCurrentProcessId())) + L"_" + sanitize_filename(file_name, fallback);
+}
+
+inline bool write_bytes(const std::wstring& full_path, const uint8_t* data, size_t size) {
+    if (!data && size > 0) return false;
     HANDLE hf = CreateFileW(full_path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hf == INVALID_HANDLE_VALUE) return false;
     bool ok = true;
     size_t off = 0;
-    while (off < data.size()) {
-        DWORD chunk = static_cast<DWORD>(data.size() - off > (1u << 20) ? (1u << 20) : (data.size() - off));
+    while (off < size) {
+        DWORD chunk = static_cast<DWORD>(size - off > (1u << 20) ? (1u << 20) : (size - off));
         DWORD written = 0;
-        if (!WriteFile(hf, data.data() + off, chunk, &written, NULL) || written == 0) { ok = false; break; }
+        if (!WriteFile(hf, data + off, chunk, &written, NULL) || written == 0) { ok = false; break; }
         off += written;
     }
     CloseHandle(hf);
     return ok;
+}
+
+inline bool write_bytes(const std::wstring& full_path, const std::vector<uint8_t>& data) {
+    return write_bytes(full_path, data.empty() ? nullptr : data.data(), data.size());
 }
 
 inline bool write_to(const std::string& path, const std::wstring& dst_full_path) {
@@ -611,16 +635,11 @@ inline bool drop_temp(const std::string& path, std::wstring& out_full_path) {
     out_full_path.clear();
     std::vector<uint8_t> data;
     if (!read(path, data)) return false;
-    wchar_t tmp[MAX_PATH * 2];
-    DWORD n = GetTempPathW(MAX_PATH * 2, tmp);
-    if (n == 0 || n >= MAX_PATH * 2) return false;
     std::string base = path;
     size_t slash = base.find_last_of("/\\");
     if (slash != std::string::npos) base = base.substr(slash + 1);
-    std::wstring wbase = wide_from_utf8(base);
-    if (wbase.empty()) wbase = L"file.bin";
-    std::wstring full = std::wstring(tmp, n) + L"pg_" + std::to_wstring(static_cast<unsigned long>(GetCurrentProcessId())) + L"_" + wbase;
-    if (!write_bytes(full, data)) return false;
+    std::wstring full = temp_target_path(wide_from_utf8(base));
+    if (full.empty() || !write_bytes(full, data)) return false;
     out_full_path = full;
     return true;
 }

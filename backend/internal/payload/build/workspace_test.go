@@ -141,7 +141,7 @@ int main() {
 		t.Fatalf("CompileWorkspace failed: %v", err)
 	}
 	// Simulate L1 resource embedding (done by Service.applyPackaging in full builds).
-	exe, err = (&peutil.Service{}).ApplyPackagingBytes(exe, peutil.PackageOptions{
+	exe, err = peutil.ApplyPackagingBytes(exe, peutil.PackageOptions{
 		SetRCDATA: map[string][]byte{
 			model.WorkspaceResourceName("resources/decoy.pdf"): pdfBytes,
 		},

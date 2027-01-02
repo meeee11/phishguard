@@ -14,6 +14,7 @@ import (
 	domainkit "phishguard/internal/domain/kit"
 	flowservice "phishguard/internal/service/flow"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 	"phishguard/pkg/apperr"
 	"phishguard/pkg/i18n"
 	"phishguard/pkg/msg"
@@ -91,42 +92,40 @@ func (h *Handler) instantiateScenario(ctx context.Context, snap domainkit.Scenar
 }
 
 func (h *Handler) DuplicateScenario(w http.ResponseWriter, r *http.Request) {
-	orig, pages, transitions, ok := h.loadGraph(w, r, r.PathValue("id"))
-	if !ok {
-		return
-	}
-	byPage, pageSet := make(map[string][]domainkit.ScenarioTransitionSnapshot, len(pages)), make(map[string]bool, len(pages))
-	for _, p := range pages {
-		pageSet[p.ID] = true
-	}
-	for _, t := range transitions {
-		if !pageSet[t.FromPageID] {
-			failInt(w, r, "clone failed", fmt.Errorf("transition %s references a missing source page", t.ID))
-			return
+	crud.Serve(w, r, func() {
+		orig, pages, transitions := h.mustLoadGraph(r.Context(), r.PathValue("id"))
+		byPage, pageSet := make(map[string][]domainkit.ScenarioTransitionSnapshot, len(pages)), make(map[string]bool, len(pages))
+		for _, p := range pages {
+			pageSet[p.ID] = true
 		}
-		byPage[t.FromPageID] = append(byPage[t.FromPageID], domainkit.ScenarioTransitionSnapshot{TriggerType: t.TriggerType, TriggerConfig: t.TriggerConfig, ConditionsJSON: t.ConditionsJSON, Priority: t.Priority, ActionType: t.ActionType, ActionConfig: t.ActionConfig})
-	}
-	snap := domainkit.ScenarioSnapshot{
-		Name: orig.Name + " (副本)", Description: orig.Description, LayoutHTML: orig.LayoutHTML, ThemeCSS: orig.ThemeCSS,
-		AccessPolicy: orig.AccessPolicy, CompletionPath: orig.CompletionPath,
-		Config: &domainkit.ScenarioConfigSnapshot{ReentryPolicy: orig.Config.ReentryPolicy, DecisionHosts: append([]string(nil), orig.Config.DecisionHosts...)},
-		Pages:  make([]domainkit.ScenarioPageSnapshot, len(pages)),
-	}
-	oldIDs := make([]string, len(pages))
-	for i, p := range pages {
-		oldIDs[i] = p.ID
-		if p.ID == orig.EntryPageID {
-			snap.EntryPagePath = p.Path
+		for _, t := range transitions {
+			if !pageSet[t.FromPageID] {
+				crud.CheckInt(fmt.Errorf("transition %s references a missing source page", t.ID), "clone failed")
+			}
+			byPage[t.FromPageID] = append(byPage[t.FromPageID], domainkit.ScenarioTransitionSnapshot{TriggerType: t.TriggerType, TriggerConfig: t.TriggerConfig, ConditionsJSON: t.ConditionsJSON, Priority: t.Priority, ActionType: t.ActionType, ActionConfig: t.ActionConfig})
 		}
-		reqTok := p.RequireToken
-		snap.Pages[i] = domainkit.ScenarioPageSnapshot{Path: p.Path, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON, TrackBehaviors: p.TrackBehaviors, RequireToken: &reqTok, SortOrder: p.SortOrder, Transitions: byPage[p.ID]}
-	}
-	if newSc, err := h.instantiateScenario(r.Context(), snap, flowservice.InstantiateOptions{
-		OldPageIDs: oldIDs, LayoutByOldID: orig.Config.CanvasLayout,
-	}); !failInt(w, r, "clone failed", err) {
+		snap := domainkit.ScenarioSnapshot{
+			Name: orig.Name + " (副本)", Description: orig.Description, LayoutHTML: orig.LayoutHTML, ThemeCSS: orig.ThemeCSS,
+			AccessPolicy: orig.AccessPolicy, CompletionPath: orig.CompletionPath,
+			Config: &domainkit.ScenarioConfigSnapshot{ReentryPolicy: orig.Config.ReentryPolicy, DecisionHosts: append([]string(nil), orig.Config.DecisionHosts...)},
+			Pages:  make([]domainkit.ScenarioPageSnapshot, len(pages)),
+		}
+		oldIDs := make([]string, len(pages))
+		for i, p := range pages {
+			oldIDs[i] = p.ID
+			if p.ID == orig.EntryPageID {
+				snap.EntryPagePath = p.Path
+			}
+			reqTok := p.RequireToken
+			snap.Pages[i] = domainkit.ScenarioPageSnapshot{Path: p.Path, Title: p.Title, PageType: p.PageType, HTMLContent: p.HTMLContent, ConfigJSON: p.ConfigJSON, TrackBehaviors: p.TrackBehaviors, RequireToken: &reqTok, SortOrder: p.SortOrder, Transitions: byPage[p.ID]}
+		}
+		newSc, err := h.instantiateScenario(r.Context(), snap, flowservice.InstantiateOptions{
+			OldPageIDs: oldIDs, LayoutByOldID: orig.Config.CanvasLayout,
+		})
+		crud.CheckInt(err, "clone failed")
 		h.auditLog(r, "scenario_duplicated", newSc.ID, auditMetaName(newSc.Name))
 		response.WriteJSON(w, http.StatusCreated, dto.ScenarioSingleResponse{Scenario: newSc})
-	}
+	})
 }
 
 func (h *Handler) ListBlueprints(w http.ResponseWriter, r *http.Request) {
@@ -134,33 +133,29 @@ func (h *Handler) ListBlueprints(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) CreateFromBlueprint(w http.ResponseWriter, r *http.Request) {
-	var req dto.CreateScenarioFromBlueprintRequest
-	if fail(w, r, crud.Decode(r, &req)) {
-		return
-	}
-	lang := i18n.Lang(r.Context())
-	kit, summary, found := builtin.GetScenarioBlueprint(strings.TrimSpace(req.BlueprintID), string(lang))
-	if failCond(w, r, condKey{Bad: !found || kit.Scenario == nil, Key: "scenario.blueprint_not_found"}) {
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	defaultName := tern(lang == i18n.EN && summary.NameEN != "", summary.NameEN, summary.Name)
-	defaultDesc := tern(lang == i18n.EN && summary.DescEN != "", summary.DescEN, summary.Description)
-	if createdSc, err := h.instantiateScenario(r.Context(), *kit.Scenario, flowservice.InstantiateOptions{
-		NameOverride: tern(name != "", name, defaultName), FallbackDescription: defaultDesc,
-	}); !failInt(w, r, "create from blueprint failed", err) {
+	crud.Serve(w, r, func() {
+		req := crud.MustDecode[dto.CreateScenarioFromBlueprintRequest](r)
+		lang := i18n.Lang(r.Context())
+		kit, summary, found := builtin.GetScenarioBlueprint(strings.TrimSpace(req.BlueprintID), string(lang))
+		crud.ReqVal(found && kit.Scenario != nil, "scenario.blueprint_not_found")
+		name := strings.TrimSpace(req.Name)
+		defaultName := util.Pick(lang == i18n.EN && summary.NameEN != "", summary.NameEN, summary.Name)
+		defaultDesc := util.Pick(lang == i18n.EN && summary.DescEN != "", summary.DescEN, summary.Description)
+		createdSc, err := h.instantiateScenario(r.Context(), *kit.Scenario, flowservice.InstantiateOptions{
+			NameOverride: util.Pick(name != "", name, defaultName), FallbackDescription: defaultDesc,
+		})
+		crud.CheckInt(err, "create from blueprint failed")
 		h.auditLog(r, "scenario_created", createdSc.ID, auditMetaName(createdSc.Name))
 		response.WriteJSON(w, http.StatusCreated, createdSc)
-	}
+	})
 }
 
 func (h *Handler) ExportScenario(w http.ResponseWriter, r *http.Request) {
-	snap, _, err := flowservice.CaptureScenarioSnapshot(r.Context(), h.store, r.PathValue("id"))
-	if err != nil {
-		crud.WriteLookupError(w, r, err, "scenario.not_found", "scenario.query_failed")
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, snap)
+	crud.Serve(w, r, func() {
+		snap, _, err := flowservice.CaptureScenarioSnapshot(r.Context(), h.store, r.PathValue("id"))
+		crud.MustLookupErr(err, "scenario.not_found", "scenario.query_failed")
+		response.WriteJSON(w, http.StatusOK, snap)
+	})
 }
 
 func validateImportScenario(_ context.Context, imp *dto.ScenarioImportRequest) (domainkit.ScenarioSnapshot, error) {
@@ -168,7 +163,7 @@ func validateImportScenario(_ context.Context, imp *dto.ScenarioImportRequest) (
 		return domainkit.ScenarioSnapshot{}, apperr.NewValidationKey(msg.M("scenario.unsupported_version", msg.Params{"version": imp.FormatVersion}))
 	}
 	if strings.TrimSpace(imp.Name) == "" {
-		return domainkit.ScenarioSnapshot{}, errKey(apperr.ErrValidation, "scenario.name_required")
+		return domainkit.ScenarioSnapshot{}, apperr.NewValidationKey(msg.M("scenario.name_required", nil))
 	}
 	snap := importReqToKitSnapshot(*imp)
 	if _, aerr := flowservice.ValidateScenarioSnapshot(&snap, 400, 0, 0, false); aerr != nil {
@@ -178,16 +173,13 @@ func validateImportScenario(_ context.Context, imp *dto.ScenarioImportRequest) (
 }
 
 func (h *Handler) HandleScenarioImport(w http.ResponseWriter, r *http.Request) {
-	var imp dto.ScenarioImportRequest
-	if fail(w, r, crud.Decode(r, &imp)) {
-		return
-	}
-	snap, err := validateImportScenario(r.Context(), &imp)
-	if fail(w, r, err) {
-		return
-	}
-	if sc, err := h.instantiateScenario(r.Context(), snap, flowservice.InstantiateOptions{}); !failInt(w, r, "import failed", err) {
+	crud.Serve(w, r, func() {
+		imp := crud.MustDecode[dto.ScenarioImportRequest](r)
+		snap, err := validateImportScenario(r.Context(), &imp)
+		crud.Check(err)
+		sc, err := h.instantiateScenario(r.Context(), snap, flowservice.InstantiateOptions{})
+		crud.CheckInt(err, "import failed")
 		h.auditLog(r, "scenario_imported", sc.ID, auditMetaName(sc.Name))
 		response.WriteJSON(w, http.StatusCreated, dto.ScenarioImportResponse{Scenario: sc, Pages: len(snap.Pages)})
-	}
+	})
 }

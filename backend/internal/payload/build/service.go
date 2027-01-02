@@ -7,11 +7,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +40,6 @@ type Service struct {
 	store    Store
 	keyring  *crypto.BeaconKeyring
 	attach   AttachmentResolver
-	pe       *peutil.Service
 	cacheDir string
 
 	cacheMu     sync.Mutex
@@ -76,7 +73,6 @@ func New(st Store, kr *crypto.BeaconKeyring, compiler *Compiler, attach Attachme
 		store:    st,
 		keyring:  kr,
 		attach:   attach,
-		pe:       &peutil.Service{},
 		cache:    map[string][]byte{},
 		inflight: map[string]*cacheInflight{},
 	}
@@ -817,7 +813,7 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		opts.SetRCDATA = resBytes
 	}
 
-	out, err := s.pe.ApplyPackagingBytes(base, opts)
+	out, err := peutil.ApplyPackagingBytes(base, opts)
 	if err != nil {
 		return nil, fmt.Errorf("package resources: %w", err)
 	}
@@ -876,7 +872,7 @@ func (s *Service) injectAndSign(exe []byte, cfgBlockPadded []byte, rb *ResolvedB
 		if err != nil {
 			return nil, fmt.Errorf("resolve signature attachment: %w", err)
 		}
-		out, err = s.pe.AddSignatureBytes(out, cert)
+		out, err = peutil.AddSignatureBytes(out, cert)
 		if err != nil {
 			return nil, fmt.Errorf("attach signature blob: %w", err)
 		}
@@ -1005,29 +1001,10 @@ func (s *Service) readDiskCache(key string) ([]byte, bool) {
 }
 
 func (s *Service) writeDiskCache(key string, data []byte) {
-	path := s.cachePath(key)
-	if path == "" || len(data) > cacheEntryMaxData {
+	if s.cachePath(key) == "" || len(data) > cacheEntryMaxData {
 		return
 	}
-	if err := os.MkdirAll(s.cacheDir, 0o700); err != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(s.cacheDir, ".cache-*")
-	if err != nil {
-		return
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := util.WriteFileAtomic(s.cacheDir, key+".bin", ".cache-*", data); err != nil {
 		return
 	}
 	s.pruneDiskCache()
@@ -1039,46 +1016,9 @@ func (s *Service) pruneDiskCache() {
 	}
 	s.diskCacheMu.Lock()
 	defer s.diskCacheMu.Unlock()
-	entries, err := os.ReadDir(s.cacheDir)
-	if err != nil {
-		return
-	}
-	type item struct {
-		path string
-		size int64
-		mod  time.Time
-	}
-	var items []item
-	var total int64
-	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".bin") {
-			continue
-		}
-		info, ierr := ent.Info()
-		if ierr != nil {
-			continue
-		}
-		items = append(items, item{
-			path: filepath.Join(s.cacheDir, ent.Name()),
-			size: info.Size(),
-			mod:  info.ModTime(),
-		})
-		total += info.Size()
-	}
-	remaining := len(items)
-	if remaining <= diskCacheMaxFiles && total <= diskCacheMaxBytes {
-		return
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].mod.Before(items[j].mod) })
-	for _, it := range items {
-		if remaining <= diskCacheMaxFiles && total <= diskCacheMaxBytes {
-			break
-		}
-		if rerr := os.Remove(it.path); rerr == nil || errors.Is(rerr, os.ErrNotExist) {
-			total -= it.size
-			remaining--
-		}
-	}
+	util.PruneDirLRU(s.cacheDir, diskCacheMaxFiles, diskCacheMaxBytes, func(ent os.DirEntry) bool {
+		return strings.HasSuffix(ent.Name(), ".bin")
+	})
 }
 
 func (s *Service) recordFailure(ctx context.Context, buildID string, rb *ResolvedBuild, req BuildRequest, targetLabel string, buildErr error, durMs int64, timings map[string]int64, hitTier string) {

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -34,246 +35,224 @@ const (
 	attachmentDownloadWindow = 10 * time.Minute
 )
 
-var archiveErrRules = []errMap{
-	{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
-	{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.already_archived"},
-	{Target: store.ErrCampaignNotArchivable, Code: apperr.ErrConflict, Key: "campaign.archive_not_allowed"},
-	{Target: store.ErrCampaignNotArchived, Code: apperr.ErrConflict, Key: "campaign.not_archived"},
-}
-
-func (h *Handler) rejectIfMCPSendingDisabled(w http.ResponseWriter, r *http.Request) bool {
-	if shared.MCPDisallowSending(r.Context()) {
-		fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled by operator policy"))
-		return true
-	}
-	return false
-}
-
-func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
-	if h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	shared.RunCommanded(w, r, "campaign.send", func(w http.ResponseWriter, r *http.Request) {
-		cid, ok := h.mutableID(w, r)
-		if !ok {
-			return
-		}
-		precheck, err := h.svc.BuildPrecheck(r.Context(), cid)
-		if failLookup(w, r, err, "campaign.not_found", "campaign.query_failed") {
-			return
-		}
-		if !precheck.Ready {
-			writePrecheckFailed(w, r, precheck)
-			return
-		}
-		if job, err := h.svc.EnqueueImmediateSend(r.Context(), cid); !failMapped(w, r, err, "job create failed", errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_send"}) {
-			h.afterChange(r, "campaign_send", cid, fmt.Sprintf(`{"job_id":"%s","queued":1}`, job.ID), false, false)
-			response.WriteJSON(w, http.StatusAccepted, dto.SendCampaignResponse{Queued: 1, JobID: job.ID})
-		}
-	})
-}
-
-func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
-	if h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	_ = setDeadline(w, campaignservice.ManualResendWindow, false)
-	outcome, err := h.svc.ManualResend(r.Context(), cid, r.PathValue("targetId"))
-	if failLookup(w, r, err, "campaign.not_found", "campaign.query_failed",
-		errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_resend"},
-		errMap{Target: campaignservice.ErrTargetPending, Code: apperr.ErrPrecondition, Key: "campaign.target_pending_cannot_resend"},
-		errMap{Target: campaignservice.ErrTargetBusy, Code: apperr.ErrConflict, Key: "campaign.target_busy"},
-		errMap{Target: campaignservice.ErrTargetNotFound, Code: apperr.ErrNotFound, Key: "campaign.target_not_found"}) {
-		return
-	}
-	switch {
-	case outcome.SendErr != nil:
-		failMapped(w, r, outcome.SendErr, "resend failed",
-			errMap{Target: campaignservice.ErrNoHealthySender, Code: apperr.ErrServiceUnavailable, Key: "campaign.no_healthy_sender"},
-			errMap{Target: campaignservice.ErrRoutedSenderUnavailable, Code: apperr.ErrServiceUnavailable, Key: "campaign.no_healthy_sender"})
-	case outcome.RecordErr != nil:
-		fail(w, r, errKey(apperr.ErrInternal, "campaign.resend_outcome_unrecorded"))
-	case outcome.Withdrawn:
-		fail(w, r, errKey(apperr.ErrConflict, "campaign.target_removed_during_send"))
-	default:
-		body, _ := json.Marshal(map[string]string{"target": outcome.Email})
-		h.afterChange(r, "campaign_resend", cid, string(body), false, false)
-		response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: "sent"})
-	}
-}
-
-func (h *Handler) BatchResendTargets(w http.ResponseWriter, r *http.Request) {
-	if h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	req, ok := crud.DecodeJSON[dto.BatchIDsRequest](w, r)
-	if !ok {
-		return
-	}
-	ids := shared.NormalizeBatchIDs(req.IDs, 200)
-	if len(ids) == 0 {
-		fail(w, r, apperr.NewValidationKey(msg.M("batch.ids_required", nil)))
-		return
-	}
-	_ = setDeadline(w, time.Duration(min(len(ids), 20))*campaignservice.ManualResendWindow, false)
-	ctx := r.Context()
-	rules := []crud.ErrRule{
+var (
+	archiveErrRules = []crud.ErrRule{
 		{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.not_found"},
+		{Target: store.ErrCampaignAlreadyArchived, Make: apperr.NewConflictKey, Key: "campaign.already_archived"},
+		{Target: store.ErrCampaignNotArchivable, Make: apperr.NewConflictKey, Key: "campaign.archive_not_allowed"},
+		{Target: store.ErrCampaignNotArchived, Make: apperr.NewConflictKey, Key: "campaign.not_archived"},
+	}
+	sendEndedRules = []crud.ErrRule{
+		{Target: campaignservice.ErrCampaignEnded, Make: apperr.NewPreconditionKey, Key: "campaign.finished_cannot_send"},
+	}
+	resendErrRules = []crud.ErrRule{
 		{Target: campaignservice.ErrCampaignEnded, Make: apperr.NewPreconditionKey, Key: "campaign.finished_cannot_resend"},
 		{Target: campaignservice.ErrTargetPending, Make: apperr.NewPreconditionKey, Key: "campaign.target_pending_cannot_resend"},
 		{Target: campaignservice.ErrTargetBusy, Make: apperr.NewConflictKey, Key: "campaign.target_busy"},
 		{Target: campaignservice.ErrTargetNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.target_not_found"},
+	}
+	resendSenderRules = []crud.ErrRule{
 		{Target: campaignservice.ErrNoHealthySender, Make: apperr.NewServiceUnavailableKey, Key: "campaign.no_healthy_sender"},
 		{Target: campaignservice.ErrRoutedSenderUnavailable, Make: apperr.NewServiceUnavailableKey, Key: "campaign.no_healthy_sender"},
 	}
-	type itemRes struct {
-		id  string
-		err error
+	testSendPrecondRules = []crud.ErrRule{
+		{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.not_found"},
+		{Target: store.ErrCampaignAlreadyArchived, Make: apperr.NewConflictKey, Key: "campaign.archived_read_only"},
+		{Target: campaignservice.ErrPreviewSenderMissing, Make: apperr.NewPreconditionKey, Key: "campaign.test_send_sender_missing"},
+		{Target: campaignservice.ErrPreviewTemplateMissing, Make: apperr.NewPreconditionKey, Key: "campaign.test_send_template_missing"},
+		{Target: campaignservice.ErrPreviewTemplateEmpty, Make: apperr.NewPreconditionKey, Key: "campaign.test_send_template_empty"},
 	}
-	results := make([]itemRes, len(ids))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, tid := range ids {
-		wg.Add(1)
-		go func(idx int, targetID string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			outcome, err := h.svc.ManualResend(ctx, cid, targetID)
-			if err == nil {
-				switch {
-				case outcome.SendErr != nil:
-					err = outcome.SendErr
-				case outcome.RecordErr != nil:
-					err = errKey(apperr.ErrInternal, "campaign.resend_outcome_unrecorded")
-				case outcome.Withdrawn:
-					err = errKey(apperr.ErrConflict, "campaign.target_removed_during_send")
-				}
+)
+
+func (h *Handler) mustAllowMCPSending(r *http.Request) {
+	if shared.MCPDisallowSending(r.Context()) {
+		crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled by operator policy"))
+	}
+}
+
+func (h *Handler) SendEmails(w http.ResponseWriter, r *http.Request) {
+	if shared.MCPDisallowSending(r.Context()) {
+		response.WriteAppError(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled by operator policy"))
+		return
+	}
+	shared.RunCommanded(w, r, "campaign.send", func(w http.ResponseWriter, r *http.Request) {
+		crud.Serve(w, r, func() {
+			cid := h.mustMutableID(r)
+			precheck, err := h.svc.BuildPrecheck(r.Context(), cid)
+			crud.MustLookupErr(err, "campaign.not_found", "campaign.query_failed")
+			if !precheck.Ready {
+				writePrecheckFailed(w, r, precheck)
+				return
 			}
-			results[idx] = itemRes{id: targetID, err: err}
-		}(i, tid)
-	}
-	wg.Wait()
-	resp := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
-	for _, rItem := range results {
-		if rItem.err != nil {
-			resp.Failed = append(resp.Failed, dto.BatchItemError{ID: rItem.id, Error: crud.BatchItemErrorMessage(ctx, rItem.err, rules...)})
-		} else {
-			resp.Succeeded = append(resp.Succeeded, rItem.id)
+			job, err := h.svc.EnqueueImmediateSend(r.Context(), cid)
+			crud.MustMappedErr(err, "job create failed", sendEndedRules)
+			h.afterChange(r, "campaign_send", cid, fmt.Sprintf(`{"job_id":"%s","queued":1}`, job.ID), false, false)
+			response.WriteJSON(w, http.StatusAccepted, dto.SendCampaignResponse{Queued: 1, JobID: job.ID})
+		})
+	})
+}
+
+func (h *Handler) ResendEmail(w http.ResponseWriter, r *http.Request) {
+	crud.Serve(w, r, func() {
+		h.mustAllowMCPSending(r)
+		cid := h.mustMutableID(r)
+		_ = setDeadline(w, campaignservice.ManualResendWindow, false)
+		outcome, err := h.svc.ManualResend(r.Context(), cid, r.PathValue("targetId"))
+		crud.MustLookupMappedErr(err, "campaign.not_found", "campaign.query_failed", resendErrRules)
+		switch {
+		case outcome.SendErr != nil:
+			crud.MustMappedErr(outcome.SendErr, "resend failed", resendSenderRules)
+		case outcome.RecordErr != nil:
+			crud.Fail(apperr.NewKey(apperr.ErrInternal, msg.M("campaign.resend_outcome_unrecorded", nil)))
+		case outcome.Withdrawn:
+			crud.Fail(apperr.NewConflictKey(msg.M("campaign.target_removed_during_send", nil)))
+		default:
+			body, _ := json.Marshal(map[string]string{"target": outcome.Email})
+			h.afterChange(r, "campaign_resend", cid, string(body), false, false)
+			response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: "sent"})
 		}
-	}
-	if len(resp.Succeeded) > 0 {
-		h.afterChange(r, "campaign_batch_resend", cid, fmt.Sprintf(`{"count":%d,"failed":%d}`, len(resp.Succeeded), len(resp.Failed)), false, false)
-	}
-	response.WriteJSON(w, http.StatusOK, resp)
+	})
+}
+
+func (h *Handler) BatchResendTargets(w http.ResponseWriter, r *http.Request) {
+	crud.Serve(w, r, func() {
+		h.mustAllowMCPSending(r)
+		cid := h.mustMutableID(r)
+		req := crud.MustDecode[dto.BatchIDsRequest](r)
+		ids := shared.NormalizeBatchIDs(req.IDs, 200)
+		crud.ReqVal(len(ids) > 0, "batch.ids_required")
+		_ = setDeadline(w, time.Duration(min(len(ids), 20))*campaignservice.ManualResendWindow, false)
+		ctx := r.Context()
+		rules := append([]crud.ErrRule{{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.not_found"}}, append(resendErrRules, resendSenderRules...)...)
+		type itemRes struct {
+			id  string
+			err error
+		}
+		results := make([]itemRes, len(ids))
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for i, tid := range ids {
+			wg.Add(1)
+			go func(idx int, targetID string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				outcome, err := h.svc.ManualResend(ctx, cid, targetID)
+				if err == nil {
+					switch {
+					case outcome.SendErr != nil:
+						err = outcome.SendErr
+					case outcome.RecordErr != nil:
+						err = apperr.NewKey(apperr.ErrInternal, msg.M("campaign.resend_outcome_unrecorded", nil))
+					case outcome.Withdrawn:
+						err = apperr.NewConflictKey(msg.M("campaign.target_removed_during_send", nil))
+					}
+				}
+				results[idx] = itemRes{id: targetID, err: err}
+			}(i, tid)
+		}
+		wg.Wait()
+		resp := dto.BatchResultResponse{Succeeded: []string{}, Failed: []dto.BatchItemError{}}
+		for _, rItem := range results {
+			if rItem.err != nil {
+				resp.Failed = append(resp.Failed, dto.BatchItemError{ID: rItem.id, Error: crud.BatchItemErrorMessage(ctx, rItem.err, rules...)})
+			} else {
+				resp.Succeeded = append(resp.Succeeded, rItem.id)
+			}
+		}
+		if len(resp.Succeeded) > 0 {
+			h.afterChange(r, "campaign_batch_resend", cid, fmt.Sprintf(`{"count":%d,"failed":%d}`, len(resp.Succeeded), len(resp.Failed)), false, false)
+		}
+		response.WriteJSON(w, http.StatusOK, resp)
+	})
 }
 
 func (h *Handler) RetryFailedTargets(w http.ResponseWriter, r *http.Request) {
-	if h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	if f, ferr := h.store.GetCampaignFunnel(r.Context(), cid); ferr == nil && f.Failed > 0 {
-		precheck, perr := h.svc.BuildPrecheck(r.Context(), cid)
-		if failLookup(w, r, perr, "campaign.not_found", "campaign.query_failed") {
+	crud.Serve(w, r, func() {
+		h.mustAllowMCPSending(r)
+		cid := h.mustMutableID(r)
+		if f, ferr := h.store.GetCampaignFunnel(r.Context(), cid); ferr == nil && f.Failed > 0 {
+			precheck, perr := h.svc.BuildPrecheck(r.Context(), cid)
+			crud.MustLookupErr(perr, "campaign.not_found", "campaign.query_failed")
+			if !precheck.Ready {
+				writePrecheckFailed(w, r, precheck)
+				return
+			}
+		}
+		count, job, err := h.svc.RetryFailedTargets(r.Context(), cid)
+		crud.MustLookupMappedErr(err, "campaign.not_found", "campaign.retry_failed", sendEndedRules)
+		if job.ID == "" {
+			response.WriteJSON(w, http.StatusOK, dto.RetryFailedResponse{Retried: 0, Message: i18n.T(r.Context(), "campaign.no_failed_targets")})
 			return
 		}
-		if !precheck.Ready {
-			writePrecheckFailed(w, r, precheck)
-			return
-		}
-	}
-	count, job, err := h.svc.RetryFailedTargets(r.Context(), cid)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.retry_failed", errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_send"}) {
-		return
-	}
-	if job.ID == "" {
-		response.WriteJSON(w, http.StatusOK, dto.RetryFailedResponse{Retried: 0, Message: i18n.T(r.Context(), "campaign.no_failed_targets")})
-		return
-	}
-	h.afterChange(r, "campaign_retry_failed", cid, fmt.Sprintf(`{"retried":%d,"job_id":"%s"}`, count, job.ID), false, false)
-	response.WriteJSON(w, http.StatusOK, dto.RetryFailedResponse{Retried: count, JobID: job.ID})
+		h.afterChange(r, "campaign_retry_failed", cid, fmt.Sprintf(`{"retried":%d,"job_id":"%s"}`, count, job.ID), false, false)
+		response.WriteJSON(w, http.StatusOK, dto.RetryFailedResponse{Retried: count, JobID: job.ID})
+	})
 }
 
 func (h *Handler) TestSend(w http.ResponseWriter, r *http.Request) {
-	if h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	req, ok := crud.DecodeValid[dto.CampaignTestSendRequest](w, r)
-	if !ok {
-		return
-	}
-	_ = setDeadline(w, campaignservice.PreviewSendWindow, false)
-	res, err := h.svc.SendCampaignPreviewEmail(r.Context(), cid, req.Email, req.DisplayName)
-	if fail(w, r, matchErr(err,
-		errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
-		errMap{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.archived_read_only"},
-		errMap{Target: campaignservice.ErrPreviewSenderMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_sender_missing"},
-		errMap{Target: campaignservice.ErrPreviewTemplateMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_missing"},
-		errMap{Target: campaignservice.ErrPreviewTemplateEmpty, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_empty"})) {
-		return
-	}
-	meta := map[string]any{"recipient": req.Email, "smtp_account": res.SMTPAccountName, "success": err == nil}
-	out := dto.CampaignTestSendResponse{Success: err == nil, SMTPAccountName: res.SMTPAccountName, DKIMSigned: res.DKIMSigned, HeadersApplied: res.HeadersApplied, InlineQRCount: res.InlineQRCount, AttachmentCount: res.AttachmentCount}
-	if err != nil {
-		out.Message = i18n.RenderCtx(r.Context(), msg.M("campaign.test_send_failed", msg.Params{"error": err.Error()}))
-	} else {
-		meta["dkim_signed"] = res.DKIMSigned
-		out.Message = i18n.RenderCtx(r.Context(), msg.M("campaign.test_send_success", msg.Params{"email": req.Email}))
-	}
-	detail, _ := json.Marshal(meta)
-	h.auditLog(r, "campaign_test_send", cid, string(detail))
-	response.WriteJSON(w, http.StatusOK, out)
+	crud.Serve(w, r, func() {
+		h.mustAllowMCPSending(r)
+		cid := h.mustMutableID(r)
+		req := crud.MustDecodeValid[dto.CampaignTestSendRequest](r)
+		_ = setDeadline(w, campaignservice.PreviewSendWindow, false)
+		res, err := h.svc.SendCampaignPreviewEmail(r.Context(), cid, req.Email, req.DisplayName)
+		if err != nil {
+			for _, rule := range testSendPrecondRules {
+				if errors.Is(err, rule.Target) {
+					crud.Fail(rule.Make(msg.M(rule.Key, nil)))
+				}
+			}
+		}
+		meta := map[string]any{"recipient": req.Email, "smtp_account": res.SMTPAccountName, "success": err == nil}
+		out := dto.CampaignTestSendResponse{Success: err == nil, SMTPAccountName: res.SMTPAccountName, DKIMSigned: res.DKIMSigned, HeadersApplied: res.HeadersApplied, InlineQRCount: res.InlineQRCount, AttachmentCount: res.AttachmentCount}
+		if err != nil {
+			out.Message = i18n.RenderCtx(r.Context(), msg.M("campaign.test_send_failed", msg.Params{"error": err.Error()}))
+		} else {
+			meta["dkim_signed"] = res.DKIMSigned
+			out.Message = i18n.RenderCtx(r.Context(), msg.M("campaign.test_send_success", msg.Params{"email": req.Email}))
+		}
+		detail, _ := json.Marshal(meta)
+		h.auditLog(r, "campaign_test_send", cid, string(detail))
+		response.WriteJSON(w, http.StatusOK, out)
+	})
 }
 
 func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
-	_ = setDeadline(w, archiveIODeadline, true)
-	id := r.PathValue("id")
-	if info, err := h.svc.ArchiveCampaign(r.Context(), id, actorName(r.Context())); !failMapped(w, r, err, "campaign.archive_failed", archiveErrRules...) {
+	crud.Serve(w, r, func() {
+		_ = setDeadline(w, archiveIODeadline, true)
+		id := r.PathValue("id")
+		info, err := h.svc.ArchiveCampaign(r.Context(), id, shared.ActorName(r.Context(), ""))
+		crud.MustMappedErr(err, "campaign.archive_failed", archiveErrRules)
 		h.afterChange(r, "campaign_archived", id, fmt.Sprintf(`{"archive_size":%d}`, info.Size), true, false)
 		response.WriteJSON(w, http.StatusOK, info)
-	}
+	})
 }
 
 func (h *Handler) HandleRestore(w http.ResponseWriter, r *http.Request) {
-	_ = setDeadline(w, archiveIODeadline, true)
-	id := r.PathValue("id")
-	uploadPath, cleanup, err := receiveArchiveUpload(w, r)
-	if fail(w, r, err) {
-		return
-	}
-	defer cleanup()
-	if c, err := h.svc.RestoreCampaign(r.Context(), id, uploadPath); !failMapped(w, r, err, "campaign.restore_failed", archiveErrRules...) {
+	crud.Serve(w, r, func() {
+		_ = setDeadline(w, archiveIODeadline, true)
+		id := r.PathValue("id")
+		uploadPath, cleanup, err := receiveArchiveUpload(w, r)
+		crud.Check(err)
+		defer cleanup()
+		c, err := h.svc.RestoreCampaign(r.Context(), id, uploadPath)
+		crud.MustMappedErr(err, "campaign.restore_failed", archiveErrRules)
 		h.afterChange(r, "campaign_restored", id, "{}", true, false)
 		response.WriteJSON(w, http.StatusOK, c)
-	}
+	})
 }
 
 func (h *Handler) HandleArchiveDownload(w http.ResponseWriter, r *http.Request) {
-	_ = setDeadline(w, archiveIODeadline, true)
-	id := r.PathValue("id")
-	path, name, size, err := h.svc.ArchiveFilePath(r.Context(), id)
-	if failMapped(w, r, err, "campaign.archive_failed", archiveErrRules...) {
-		return
-	}
-	h.auditLog(r, "campaign_archive_downloaded", id, fmt.Sprintf(`{"archive_size":%d}`, size))
-	response.WriteDownloadHeaders(w, "application/zip", name, size)
-	http.ServeFile(w, r, path)
+	crud.Serve(w, r, func() {
+		_ = setDeadline(w, archiveIODeadline, true)
+		id := r.PathValue("id")
+		path, name, size, err := h.svc.ArchiveFilePath(r.Context(), id)
+		crud.MustMappedErr(err, "campaign.archive_failed", archiveErrRules)
+		h.auditLog(r, "campaign_archive_downloaded", id, fmt.Sprintf(`{"archive_size":%d}`, size))
+		response.WriteDownloadHeaders(w, "application/zip", name, size)
+		http.ServeFile(w, r, path)
+	})
 }
 
 func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(), error) {
@@ -283,14 +262,14 @@ func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveUpload)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		return "", noop, errKey(apperr.ErrValidation, "campaign.archive_upload_invalid")
+		return "", noop, apperr.NewValidationKey(msg.M("campaign.archive_upload_invalid", nil))
 	}
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
 	}
 	file, _, err := r.FormFile("archive")
 	if err != nil {
-		return "", noop, errKey(apperr.ErrValidation, "campaign.archive_upload_missing")
+		return "", noop, apperr.NewValidationKey(msg.M("campaign.archive_upload_missing", nil))
 	}
 	defer file.Close()
 	tmp, err := os.CreateTemp("", "phishguard-restore-*.zip")
@@ -301,27 +280,26 @@ func receiveArchiveUpload(w http.ResponseWriter, r *http.Request) (string, func(
 	_, cpErr := io.Copy(tmp, file)
 	if closeErr := tmp.Close(); cpErr != nil || closeErr != nil {
 		clean()
-		return "", noop, apperr.NewInternal("store restore file", tern(cpErr != nil, cpErr, closeErr))
+		return "", noop, apperr.NewInternal("store restore file", util.Pick(cpErr != nil, cpErr, closeErr))
 	}
 	return name, clean, nil
 }
 
 func (h *Handler) DistributionLinks(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	var req dto.CampaignLinksRequest
-	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{Bad: len(req.Targets) == 0 && !req.All, Key: "campaign.distribution_selection_required"}) {
-		return
-	}
-	links, err := h.svc.GenerateDistributionLinks(r.Context(), cid, req.Targets, req.All, req.MarkSent)
-	if fail(w, r, err) {
-		return
-	}
-	h.afterChange(r, "campaign_links_generated", cid, fmt.Sprintf(`{"count":%d,"mark_sent":%v}`, len(links), req.MarkSent), false, false)
-	items := make([]dto.DistributionLinkItem, len(links))
-	for i, l := range links {
-		items[i] = dto.DistributionLinkItem{TargetID: l.TargetID, Email: l.Email, DisplayName: l.DisplayName, URL: l.URL}
-	}
-	response.WriteJSON(w, http.StatusOK, dto.DistributionLinksResponse{Links: items})
+	crud.Serve(w, r, func() {
+		cid := h.mustMutableID(r)
+		var req dto.CampaignLinksRequest
+		crud.Check(crud.DecodeOptional(r, &req))
+		crud.ReqVal(len(req.Targets) > 0 || req.All, "campaign.distribution_selection_required")
+		links, err := h.svc.GenerateDistributionLinks(r.Context(), cid, req.Targets, req.All, req.MarkSent)
+		crud.Check(err)
+		h.afterChange(r, "campaign_links_generated", cid, fmt.Sprintf(`{"count":%d,"mark_sent":%v}`, len(links), req.MarkSent), false, false)
+		items := make([]dto.DistributionLinkItem, len(links))
+		for i, l := range links {
+			items[i] = dto.DistributionLinkItem{TargetID: l.TargetID, Email: l.Email, DisplayName: l.DisplayName, URL: l.URL}
+		}
+		response.WriteJSON(w, http.StatusOK, dto.DistributionLinksResponse{Links: items})
+	})
 }
 
 func (h *Handler) decorateLinkStatuses(ctx context.Context, cid string, statuses []store.TargetLinkStatus, logErr bool) []dto.TargetLinkRow {
@@ -371,118 +349,116 @@ func (h *Handler) ExportLinks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) RevokeLinks(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	var req dto.CampaignRevokeLinksRequest
-	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) || failCond(w, r, condKey{Bad: len(req.Targets) == 0, Key: "campaign.link_revoke_selection"}) {
-		return
-	}
-	if revoked, err := h.svc.RevokeTargetLinks(r.Context(), cid, req.Targets); !failInt(w, r, "link revoke failed", err) {
+	crud.Serve(w, r, func() {
+		cid := h.mustMutableID(r)
+		var req dto.CampaignRevokeLinksRequest
+		crud.Check(crud.DecodeOptional(r, &req))
+		crud.ReqVal(len(req.Targets) > 0, "campaign.link_revoke_selection")
+		revoked, err := h.svc.RevokeTargetLinks(r.Context(), cid, req.Targets)
+		crud.CheckInt(err, "link revoke failed")
 		h.afterChange(r, "campaign_links_revoked", cid, fmt.Sprintf(`{"tokens":%d,"targets":%d}`, revoked, len(req.Targets)), false, false)
 		response.WriteJSON(w, http.StatusOK, dto.RevokeLinksResponse{Revoked: revoked})
-	}
+	})
 }
 
 func (h *Handler) AttachmentStatus(w http.ResponseWriter, r *http.Request) {
-	if status, err := h.svc.AttachmentDistributionStatus(r.Context(), r.PathValue("id")); !fail(w, r, err) {
+	crud.Serve(w, r, func() {
+		status, err := h.svc.AttachmentDistributionStatus(r.Context(), r.PathValue("id"))
+		crud.Check(err)
 		response.WriteJSON(w, http.StatusOK, status)
-	}
+	})
 }
 
 func (h *Handler) AttachmentDownload(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	tid := strings.TrimSpace(r.URL.Query().Get("target_id"))
-	if !ok || failCond(w, r, condKey{Bad: tid == "", Key: "campaign.target_id_missing"}) {
-		return
-	}
-	if err := setDeadline(w, attachmentDownloadWindow, false); err != nil {
-		logutil.Errorf("extend write deadline campaign=%s target=%s: %v", cid, tid, err)
-	}
-	atts, err := h.svc.BuildTargetAttachments(r.Context(), cid, []string{tid}, false, false)
-	if fail(w, r, err) {
-		return
-	}
-	att := atts[0]
-	h.auditLog(r, "campaign_attachment_downloaded", cid, fmt.Sprintf(`{"target":%q,"email":%q,"payload_id":%q,"output":%q}`, tid, att.Email, att.PayloadID, att.Filename))
-	response.WriteDownloadHeaders(w, att.ContentType, att.Filename, int64(len(att.Data)))
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(att.Data); err != nil {
-		logutil.Errorf("write attachment download %s: %v", att.Filename, err)
-	}
+	crud.Serve(w, r, func() {
+		cid := h.mustMutableID(r)
+		tid := strings.TrimSpace(r.URL.Query().Get("target_id"))
+		crud.ReqVal(tid != "", "campaign.target_id_missing")
+		if err := setDeadline(w, attachmentDownloadWindow, false); err != nil {
+			logutil.Errorf("extend write deadline campaign=%s target=%s: %v", cid, tid, err)
+		}
+		atts, err := h.svc.BuildTargetAttachments(r.Context(), cid, []string{tid}, false, false)
+		crud.Check(err)
+		att := atts[0]
+		h.auditLog(r, "campaign_attachment_downloaded", cid, fmt.Sprintf(`{"target":%q,"email":%q,"payload_id":%q,"output":%q}`, tid, att.Email, att.PayloadID, att.Filename))
+		response.WriteDownloadHeaders(w, att.ContentType, att.Filename, int64(len(att.Data)))
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(att.Data); err != nil {
+			logutil.Errorf("write attachment download %s: %v", att.Filename, err)
+		}
+	})
 }
 
 func (h *Handler) AttachmentExport(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	var req dto.CampaignLinksRequest
-	if !ok || fail(w, r, crud.DecodeOptional(r, &req)) {
-		return
-	}
-	withExport(w, r, func() {
-		if err := setDeadline(w, attachmentDownloadWindow, false); err != nil {
-			logutil.Errorf("extend write deadline campaign=%s: %v", cid, err)
-		}
-		if failCond(w, r, condKey{Bad: len(req.Targets) == 0 && !req.All, Key: "campaign.distribution_selection_required"}) {
-			return
-		}
-		var (
-			zw          *zip.Writer
-			headersSent bool
-			used        = make(map[string]bool)
-			writeFailed bool
-		)
-		count, err := h.svc.StreamTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent, func(att campaignservice.TargetAttachment) error {
-			if !headersSent {
-				response.WriteDownloadHeaders(w, "application/zip", "campaign-attachments-"+cid+".zip", -1)
-				w.WriteHeader(http.StatusOK)
-				zw = zip.NewWriter(w)
-				headersSent = true
+	crud.Serve(w, r, func() {
+		cid := h.mustMutableID(r)
+		var req dto.CampaignLinksRequest
+		crud.Check(crud.DecodeOptional(r, &req))
+		withExport(w, r, func() {
+			if err := setDeadline(w, attachmentDownloadWindow, false); err != nil {
+				logutil.Errorf("extend write deadline campaign=%s: %v", cid, err)
 			}
-			name := attachmentZipEntryName(att)
-			if used[name] {
-				name = attachmentZipEntryName(campaignservice.TargetAttachment{TargetID: att.TargetID, Filename: att.Filename, Email: sanitizeAttachmentNamePart(att.Email, 60) + "__" + sanitizeAttachmentNamePart(att.TargetID, 16)})
-				for used[name] {
-					name = "dup_" + name
+			crud.ReqVal(len(req.Targets) > 0 || req.All, "campaign.distribution_selection_required")
+			var (
+				zw          *zip.Writer
+				headersSent bool
+				used        = make(map[string]bool)
+				writeFailed bool
+			)
+			count, err := h.svc.StreamTargetAttachments(r.Context(), cid, req.Targets, req.All, req.MarkSent, func(att campaignservice.TargetAttachment) error {
+				if !headersSent {
+					response.WriteDownloadHeaders(w, "application/zip", "campaign-attachments-"+cid+".zip", -1)
+					w.WriteHeader(http.StatusOK)
+					zw = zip.NewWriter(w)
+					headersSent = true
 				}
-			}
-			used[name] = true
-			entry, err := zw.Create(name)
-			if err != nil {
-				writeFailed = true
-				return err
-			}
-			if _, err = entry.Write(att.Data); err != nil {
-				writeFailed = true
-				return err
-			}
-			return nil
-		})
-		if err != nil {
-			if !headersSent {
-				fail(w, r, err)
-				return
-			}
-			if !writeFailed {
-				logutil.Errorf("attachment export build failed mid-stream campaign=%s written=%d: %v", cid, count, err)
-				if zw != nil {
-					if sentinel, serr := zw.Create("_EXPORT_ERROR.txt"); serr == nil {
-						_, _ = io.WriteString(sentinel, fmt.Sprintf("Export aborted after %d attachment(s). This archive is INCOMPLETE; check server logs and retry.\n", count))
+				name := attachmentZipEntryName(att)
+				if used[name] {
+					name = attachmentZipEntryName(campaignservice.TargetAttachment{TargetID: att.TargetID, Filename: att.Filename, Email: sanitizeAttachmentNamePart(att.Email, 60) + "__" + sanitizeAttachmentNamePart(att.TargetID, 16)})
+					for used[name] {
+						name = "dup_" + name
 					}
-					_ = zw.Close()
 				}
-			} else {
-				logutil.Errorf("attachment export zip write failed campaign=%s written=%d: %v", cid, count, err)
-			}
-			return
-		}
-		if zw != nil {
-			if cerr := zw.Close(); cerr != nil {
-				logutil.Errorf("attachment export close zip failed campaign=%s written=%d: %v", cid, count, cerr)
+				used[name] = true
+				entry, err := zw.Create(name)
+				if err != nil {
+					writeFailed = true
+					return err
+				}
+				if _, err = entry.Write(att.Data); err != nil {
+					writeFailed = true
+					return err
+				}
+				return nil
+			})
+			if err != nil {
+				if !headersSent {
+					crud.Fail(err)
+				}
+				if !writeFailed {
+					logutil.Errorf("attachment export build failed mid-stream campaign=%s written=%d: %v", cid, count, err)
+					if zw != nil {
+						if sentinel, serr := zw.Create("_EXPORT_ERROR.txt"); serr == nil {
+							_, _ = io.WriteString(sentinel, fmt.Sprintf("Export aborted after %d attachment(s). This archive is INCOMPLETE; check server logs and retry.\n", count))
+						}
+						_ = zw.Close()
+					}
+				} else {
+					logutil.Errorf("attachment export zip write failed campaign=%s written=%d: %v", cid, count, err)
+				}
 				return
 			}
-		}
-		if req.MarkSent {
-			h.InvalidateWarRoom(cid)
-		}
-		h.auditLog(r, "campaign_attachments_exported", cid, fmt.Sprintf(`{"count":%d,"mark_sent":%v}`, count, req.MarkSent))
+			if zw != nil {
+				if cerr := zw.Close(); cerr != nil {
+					logutil.Errorf("attachment export close zip failed campaign=%s written=%d: %v", cid, count, cerr)
+					return
+				}
+			}
+			if req.MarkSent {
+				h.InvalidateWarRoom(cid)
+			}
+			h.auditLog(r, "campaign_attachments_exported", cid, fmt.Sprintf(`{"count":%d,"mark_sent":%v}`, count, req.MarkSent))
+		})
 	})
 }
 

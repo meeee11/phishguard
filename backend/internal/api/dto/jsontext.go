@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 
-	"phishguard/pkg/i18n"
 	"phishguard/pkg/validator"
 )
 
@@ -64,8 +63,8 @@ func mapSlice[A, B any](in []A, fn func(A) B) []B {
 	return out
 }
 
-func valErr(ctx context.Context, v *validator.Validator, field, key string) {
-	v.Custom(field, func() string { return i18n.T(ctx, key) })
+func valErr(_ context.Context, v *validator.Validator, field, key string) {
+	v.CustomKey(field, key, nil)
 }
 
 func valName(v *validator.Validator, name string, maxLen int) {

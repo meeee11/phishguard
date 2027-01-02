@@ -24,6 +24,7 @@ import (
 	"phishguard/internal/store"
 	"phishguard/pkg/apperr"
 	"phishguard/pkg/i18n"
+	"phishguard/pkg/msg"
 )
 
 type precheckErrorResponse struct {
@@ -103,57 +104,28 @@ func (h *Handler) afterChange(r *http.Request, action, id, meta string, publish,
 		h.wake()
 	}
 }
-func (h *Handler) getCampaign(w http.ResponseWriter, r *http.Request, id string) (store.Campaign, bool) {
-	return crud.GetByID(w, r, id, h.store.GetCampaign, "campaign.not_found", "campaign.query_failed")
+func (h *Handler) mustCampaign(ctx context.Context, id string) store.Campaign {
+	c, err := h.store.GetCampaign(ctx, id)
+	return crud.Lookup("campaign.not_found", "campaign.query_failed", c, err)
 }
-func (h *Handler) getMutableCampaign(w http.ResponseWriter, r *http.Request, id string) (store.Campaign, bool) {
-	c, ok := h.getCampaign(w, r, id)
-	if ok && c.ArchivedAt.Valid() {
-		return c, !fail(w, r, errKey(apperr.ErrConflict, "campaign.already_archived"))
+func (h *Handler) mustMutableCampaign(ctx context.Context, id string) store.Campaign {
+	c := h.mustCampaign(ctx, id)
+	if c.ArchivedAt.Valid() {
+		crud.Fail(apperr.NewConflictKey(msg.M("campaign.already_archived", nil)))
 	}
-	return c, ok
+	return c
 }
-func (h *Handler) ensureCampaignMutable(w http.ResponseWriter, r *http.Request, id string) bool {
-	if h.store == nil {
-		return true
+func (h *Handler) ensureCampaignMutable(ctx context.Context, id string) {
+	if h.store != nil {
+		h.mustMutableCampaign(ctx, id)
 	}
-	_, ok := h.getMutableCampaign(w, r, id)
-	return ok
 }
-func (h *Handler) mutableID(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (h *Handler) mustMutableID(r *http.Request) string {
 	cid := r.PathValue("id")
-	return cid, h.ensureCampaignMutable(w, r, cid)
+	h.ensureCampaignMutable(r.Context(), cid)
+	return cid
 }
-
-type (
-	condKey = crud.CondKey
-	errMap  = crud.ErrMap
-)
-
-func tern[T any](cond bool, a, b T) T { return crud.Tern(cond, a, b) }
-func nonNil[T any](s []T) []T         { return crud.NonNil(s) }
-func errKey(code apperr.ErrorCode, key string) error {
-	return crud.ErrKey(code, key)
-}
-func fail(w http.ResponseWriter, r *http.Request, err error) bool {
-	return crud.WriteErr(w, r, err)
-}
-func failInt(w http.ResponseWriter, r *http.Request, phrase string, err error) bool {
-	return crud.WriteInternal(w, r, phrase, err)
-}
-func failCond(w http.ResponseWriter, r *http.Request, checks ...condKey) bool {
-	return crud.WriteCond(w, r, checks...)
-}
-func matchErr(err error, rules ...errMap) error { return crud.MatchErr(err, rules...) }
-func failMapped(w http.ResponseWriter, r *http.Request, err error, phrase string, rules ...errMap) bool {
-	return crud.WriteMapped(w, r, err, phrase, rules...)
-}
-func failLookup(w http.ResponseWriter, r *http.Request, err error, notFoundKey, failKey string, rules ...errMap) bool {
-	return crud.WriteLookupMapped(w, r, err, notFoundKey, failKey, rules...)
-}
-func writeOrInternal(w http.ResponseWriter, r *http.Request, status int, v any, err error, phrase string) {
-	crud.WriteOrInternal(w, r, status, v, err, phrase)
-}
+func nonNil[T any](s []T) []T { return crud.NonNil(s) }
 func withExport(w http.ResponseWriter, r *http.Request, fn func()) {
 	if done, ok := shared.BeginExport(w, r); ok {
 		defer done()
@@ -174,14 +146,13 @@ func writePrecheckFailed(w http.ResponseWriter, r *http.Request, p campaignservi
 	})
 }
 func normalizeCampaign(ctx context.Context, c *store.Campaign) error {
-	for _, ck := range []condKey{
-		{Bad: c.SendPerEmailIntervalSeconds < 0 || c.SendPerEmailIntervalMaxSeconds < 0, Key: "campaign.interval_negative"},
-		{Bad: c.SendPerEmailIntervalSeconds > 3600 || c.SendPerEmailIntervalMaxSeconds > 3600, Key: "campaign.interval_too_large"},
-		{Bad: c.SendPerEmailIntervalMaxSeconds > 0 && c.SendPerEmailIntervalMaxSeconds < c.SendPerEmailIntervalSeconds, Key: "campaign.interval_max_below_min"},
-	} {
-		if ck.Bad {
-			return apperr.NewValidation(i18n.T(ctx, ck.Key))
-		}
+	switch {
+	case c.SendPerEmailIntervalSeconds < 0 || c.SendPerEmailIntervalMaxSeconds < 0:
+		return apperr.NewValidation(i18n.T(ctx, "campaign.interval_negative"))
+	case c.SendPerEmailIntervalSeconds > 3600 || c.SendPerEmailIntervalMaxSeconds > 3600:
+		return apperr.NewValidation(i18n.T(ctx, "campaign.interval_too_large"))
+	case c.SendPerEmailIntervalMaxSeconds > 0 && c.SendPerEmailIntervalMaxSeconds < c.SendPerEmailIntervalSeconds:
+		return apperr.NewValidation(i18n.T(ctx, "campaign.interval_max_below_min"))
 	}
 	if c.BatchSchedule != "" {
 		norm, err := domaincampaign.NormalizeBatchSchedule(c.BatchSchedule)
@@ -208,162 +179,138 @@ func (h *Handler) validateBuildRecipe(ctx context.Context, c *store.Campaign) er
 	return nil
 }
 
-func (h *Handler) resolveOrgUnit(w http.ResponseWriter, r *http.Request, rawID string) (store.OrgUnit, bool) {
+func (h *Handler) mustOrgUnit(ctx context.Context, rawID string) store.OrgUnit {
 	id := strings.TrimSpace(rawID)
 	if id == "" {
-		return store.OrgUnit{}, true
+		return store.OrgUnit{}
 	}
-	return crud.GetByID(w, r, id, h.store.GetUnit, "org.not_found", "org.query_failed")
+	u, err := h.store.GetUnit(ctx, id)
+	return crud.Lookup("org.not_found", "org.query_failed", u, err)
+}
+
+var senderRouteErrRules = []crud.ErrRule{
+	{Target: store.ErrCampaignSenderRouteMissing, Make: apperr.NewValidationKey, Key: "smtp.pool_route_missing"},
 }
 
 // --- CRUD, Lifecycle, Targets & Stats ---
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	page, pageSize := shared.PageParams(r)
-	q := r.URL.Query()
-	search, status, drillType := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("status")), strings.ToLower(strings.TrimSpace(q.Get("type")))
-	if failCond(w, r,
-		condKey{Bad: status != "" && status != "archived" && !store.CampaignStatus(status).Valid(), Key: "campaign.invalid_status_filter"},
-		condKey{Bad: drillType != "" && !domaincampaign.ValidDrillType(drillType), Key: "campaign.invalid_status_filter"},
-	) {
-		return
-	}
-	list, total, err := h.store.ListCampaigns(store.WithCampaignType(shared.SortContext(r), drillType), search, status, page, pageSize)
-	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "campaign.query_failed")
+	crud.Serve(w, r, func() {
+		page, pageSize := shared.PageParams(r)
+		q := r.URL.Query()
+		search, status, drillType := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("status")), strings.ToLower(strings.TrimSpace(q.Get("type")))
+		crud.ReqVal(status == "" || status == "archived" || store.CampaignStatus(status).Valid(), "campaign.invalid_status_filter")
+		crud.ReqVal(drillType == "" || domaincampaign.ValidDrillType(drillType), "campaign.invalid_status_filter")
+		list, total, err := h.store.ListCampaigns(store.WithCampaignType(shared.SortContext(r), drillType), search, status, page, pageSize)
+		crud.WriteListResponse(w, r, list, total, page, pageSize, err, "campaign.query_failed")
+	})
 }
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
-	if c, ok := h.getCampaign(w, r, r.PathValue("id")); ok {
-		response.WriteJSON(w, http.StatusOK, c)
-	}
+	crud.Serve(w, r, func() {
+		response.WriteJSON(w, http.StatusOK, h.mustCampaign(r.Context(), r.PathValue("id")))
+	})
 }
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
-	req, ok := crud.DecodeValid[dto.CreateCampaignRequest](w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	c, rosterID, targetUnitID := req.Campaign(), strings.TrimSpace(req.RosterID), strings.TrimSpace(req.OrgUnitTargetID)
-	if shared.MCPDisallowSending(ctx) && (c.Status == string(store.StatusScheduled) || c.Status == string(store.StatusRunning)) {
-		fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot create a scheduled or running campaign"))
-		return
-	}
-	if fail(w, r, normalizeCampaign(ctx, &c)) {
-		return
-	}
-	if fail(w, r, h.validateBuildRecipe(ctx, &c)) {
-		return
-	}
-	orgUnit, ok := h.resolveOrgUnit(w, r, req.OrgUnitID)
-	if !ok {
-		return
-	}
-	if strings.TrimSpace(c.OrgName) == "" && orgUnit.Name != "" {
-		c.OrgName = orgUnit.Name
-	}
-	if targetUnitID != "" && targetUnitID != strings.TrimSpace(req.OrgUnitID) {
-		if _, ok := h.resolveOrgUnit(w, r, targetUnitID); !ok {
-			return
+	crud.Serve(w, r, func() {
+		req := crud.MustDecodeValid[dto.CreateCampaignRequest](r)
+		ctx := r.Context()
+		c, rosterID, targetUnitID := req.Campaign(), strings.TrimSpace(req.RosterID), strings.TrimSpace(req.OrgUnitTargetID)
+		if shared.MCPDisallowSending(ctx) && (c.Status == string(store.StatusScheduled) || c.Status == string(store.StatusRunning)) {
+			crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot create a scheduled or running campaign"))
 		}
-	}
-	if rosterID != "" {
-		if _, ok := crud.GetByID(w, r, rosterID, h.store.GetRoster, "roster.not_found", "roster.query_failed"); !ok {
-			return
+		crud.Check(normalizeCampaign(ctx, &c))
+		crud.Check(h.validateBuildRecipe(ctx, &c))
+		orgUnit := h.mustOrgUnit(ctx, req.OrgUnitID)
+		if strings.TrimSpace(c.OrgName) == "" && orgUnit.Name != "" {
+			c.OrgName = orgUnit.Name
 		}
-	}
-	emails, created := req.TargetsList(), store.Campaign{}
-	createErr := func() error {
-		if len(emails) == 0 && rosterID == "" && targetUnitID == "" && len(req.PersonIDs) == 0 {
-			var e error
-			created, e = h.svc.CreateCampaign(ctx, c)
-			return e
+		if targetUnitID != "" && targetUnitID != strings.TrimSpace(req.OrgUnitID) {
+			h.mustOrgUnit(ctx, targetUnitID)
 		}
-		return h.store.RunInTx(ctx, func(tx context.Context) error {
-			var terr error
-			if created, terr = h.svc.CreateCampaign(tx, c); terr != nil {
+		if rosterID != "" {
+			_, err := h.store.GetRoster(ctx, rosterID)
+			crud.MustLookupErr(err, "roster.not_found", "roster.query_failed")
+		}
+		emails, created := req.TargetsList(), store.Campaign{}
+		createErr := func() error {
+			if len(emails) == 0 && rosterID == "" && targetUnitID == "" && len(req.PersonIDs) == 0 {
+				var e error
+				created, e = h.svc.CreateCampaign(ctx, c)
+				return e
+			}
+			return h.store.RunInTx(ctx, func(tx context.Context) error {
+				var terr error
+				if created, terr = h.svc.CreateCampaign(tx, c); terr != nil {
+					return terr
+				}
+				add := func(n, _ int, e error) error { created.TargetCount += n; return e }
+				if len(emails) > 0 {
+					n, e := h.store.AddTargetsWithRoster(tx, created.ID, emails, rosterID)
+					terr = add(n, 0, e)
+				} else if rosterID != "" {
+					terr = add(h.store.AddTargetsFromRoster(tx, created.ID, rosterID))
+				}
+				if terr == nil && targetUnitID != "" {
+					terr = add(h.store.AddTargetsFromOrgUnit(tx, created.ID, targetUnitID, req.IncludeDescendants == nil || *req.IncludeDescendants))
+				}
+				if terr == nil && len(req.PersonIDs) > 0 {
+					terr = add(h.store.AddTargetsByPersonIDs(tx, created.ID, req.PersonIDs))
+				}
 				return terr
-			}
-			add := func(n, _ int, e error) error { created.TargetCount += n; return e }
-			if len(emails) > 0 {
-				n, e := h.store.AddTargetsWithRoster(tx, created.ID, emails, rosterID)
-				terr = add(n, 0, e)
-			} else if rosterID != "" {
-				terr = add(h.store.AddTargetsFromRoster(tx, created.ID, rosterID))
-			}
-			if terr == nil && targetUnitID != "" {
-				terr = add(h.store.AddTargetsFromOrgUnit(tx, created.ID, targetUnitID, req.IncludeDescendants == nil || *req.IncludeDescendants))
-			}
-			if terr == nil && len(req.PersonIDs) > 0 {
-				terr = add(h.store.AddTargetsByPersonIDs(tx, created.ID, req.PersonIDs))
-			}
-			return terr
-		})
-	}()
-	if !failMapped(w, r, createErr, "create failed", errMap{Target: store.ErrCampaignSenderRouteMissing, Code: apperr.ErrValidation, Key: "smtp.pool_route_missing"}) {
+			})
+		}()
+		crud.MustMappedErr(createErr, "create failed", senderRouteErrRules)
 		h.afterChange(r, "campaign_created", created.ID, "{}", true, true)
 		response.WriteJSON(w, http.StatusCreated, created)
-	}
+	})
 }
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
-	existing, ok := h.getMutableCampaign(w, r, r.PathValue("id"))
-	if !ok {
-		return
-	}
-	req, ok := crud.DecodeJSON[dto.UpdateCampaignRequest](w, r)
-	if !ok || !crud.EnsureRevision(w, r, req.ExpectedRevision, existing.UpdatedAt.UnixMilli()) {
-		return
-	}
-	if v := req.Validate(r.Context()); !v.Valid() {
-		response.WriteValidationErrors(w, r, v.Errors())
-		return
-	}
-	var resolvedOrg store.OrgUnit
-	if req.OrgUnitID != nil {
-		u, ok := h.resolveOrgUnit(w, r, *req.OrgUnitID)
-		if !ok {
+	crud.Serve(w, r, func() {
+		ctx := r.Context()
+		existing := h.mustMutableCampaign(ctx, r.PathValue("id"))
+		req := crud.MustDecode[dto.UpdateCampaignRequest](r)
+		if !crud.EnsureRevision(w, r, req.ExpectedRevision, existing.UpdatedAt.UnixMilli()) {
 			return
 		}
-		resolvedOrg = u
-	}
-	before := existing
-	req.ApplyTo(&existing)
-	if req.OrgUnitID != nil {
-		trimmedOrgID := strings.TrimSpace(*req.OrgUnitID)
-		if trimmedOrgID == "" && req.OrgName == nil {
-			existing.OrgName = ""
-		} else if trimmedOrgID != "" &&
-			(req.OrgName == nil || strings.TrimSpace(*req.OrgName) == "") &&
-			(trimmedOrgID != before.OrgUnitID || strings.TrimSpace(existing.OrgName) == "") &&
-			resolvedOrg.Name != "" {
-			existing.OrgName = resolvedOrg.Name
+		crud.MustValid(req.Validate(ctx))
+		var resolvedOrg store.OrgUnit
+		if req.OrgUnitID != nil {
+			resolvedOrg = h.mustOrgUnit(ctx, *req.OrgUnitID)
 		}
-	}
-	if fail(w, r, normalizeCampaign(r.Context(), &existing)) {
-		return
-	}
-	if fail(w, r, h.validateBuildRecipe(r.Context(), &existing)) {
-		return
-	}
-	scheduleChanged := !existing.ScheduledAt.Equal(before.ScheduledAt) || existing.BatchSchedule != before.BatchSchedule
-	cadenceChanged := (existing.SendBatchSize != before.SendBatchSize || existing.SendIntervalSeconds != before.SendIntervalSeconds) &&
-		existing.ScheduledAt.Valid() && existing.BatchSchedule == ""
-	replaceJobs := scheduleChanged || cadenceChanged
-	if shared.MCPDisallowSending(r.Context()) {
-		becomesActive := existing.Status == string(store.StatusScheduled) || existing.Status == string(store.StatusRunning)
-		wasNonDraft := before.Status != string(store.StatusDraft)
-		if (becomesActive && before.Status == string(store.StatusDraft)) || (wasNonDraft && replaceJobs) {
-			fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot arm or reschedule an active campaign"))
-			return
+		before := existing
+		req.ApplyTo(&existing)
+		if req.OrgUnitID != nil {
+			trimmedOrgID := strings.TrimSpace(*req.OrgUnitID)
+			if trimmedOrgID == "" && req.OrgName == nil {
+				existing.OrgName = ""
+			} else if trimmedOrgID != "" &&
+				(req.OrgName == nil || strings.TrimSpace(*req.OrgName) == "") &&
+				(trimmedOrgID != before.OrgUnitID || strings.TrimSpace(existing.OrgName) == "") &&
+				resolvedOrg.Name != "" {
+				existing.OrgName = resolvedOrg.Name
+			}
 		}
-	}
-	c, err := h.svc.UpdateCampaign(r.Context(), existing, replaceJobs)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.update_failed", errMap{Target: store.ErrCampaignSenderRouteMissing, Code: apperr.ErrValidation, Key: "smtp.pool_route_missing"}) {
-		return
-	}
-	auditFields := func(x store.Campaign) map[string]any {
-		return map[string]any{"name": x.Name, "org_name": x.OrgName, "org_unit_id": x.OrgUnitID, "smtp_account_id": x.SMTPAccountID, "smtp_pool_id": x.SMTPPoolID, "email_template_id": x.EmailTemplateID, "build_recipe_id": x.BuildRecipeID, "site_service_id": x.SiteServiceID, "send_batch_size": x.SendBatchSize, "send_interval_seconds": x.SendIntervalSeconds, "scheduled_at": x.ScheduledAt.UnixMilli(), "batch_schedule": x.BatchSchedule, "track_pixel": x.TrackPixel, "redact_passwords": x.RedactPasswords}
-	}
-	h.afterChange(r, "campaign_updated", c.ID, shared.AuditChangeDiff(c.Name, auditFields(before), auditFields(c)), true, true)
-	response.WriteJSON(w, http.StatusOK, c)
+		crud.Check(normalizeCampaign(ctx, &existing))
+		crud.Check(h.validateBuildRecipe(ctx, &existing))
+		scheduleChanged := !existing.ScheduledAt.Equal(before.ScheduledAt) || existing.BatchSchedule != before.BatchSchedule
+		cadenceChanged := (existing.SendBatchSize != before.SendBatchSize || existing.SendIntervalSeconds != before.SendIntervalSeconds) &&
+			existing.ScheduledAt.Valid() && existing.BatchSchedule == ""
+		replaceJobs := scheduleChanged || cadenceChanged
+		if shared.MCPDisallowSending(ctx) {
+			becomesActive := existing.Status == string(store.StatusScheduled) || existing.Status == string(store.StatusRunning)
+			wasNonDraft := before.Status != string(store.StatusDraft)
+			if (becomesActive && before.Status == string(store.StatusDraft)) || (wasNonDraft && replaceJobs) {
+				crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot arm or reschedule an active campaign"))
+			}
+		}
+		c, err := h.svc.UpdateCampaign(ctx, existing, replaceJobs)
+		crud.MustLookupMappedErr(err, "campaign.not_found", "campaign.update_failed", senderRouteErrRules)
+		auditFields := func(x store.Campaign) map[string]any {
+			return map[string]any{"name": x.Name, "org_name": x.OrgName, "org_unit_id": x.OrgUnitID, "smtp_account_id": x.SMTPAccountID, "smtp_pool_id": x.SMTPPoolID, "email_template_id": x.EmailTemplateID, "build_recipe_id": x.BuildRecipeID, "site_service_id": x.SiteServiceID, "send_batch_size": x.SendBatchSize, "send_interval_seconds": x.SendIntervalSeconds, "scheduled_at": x.ScheduledAt.UnixMilli(), "batch_schedule": x.BatchSchedule, "track_pixel": x.TrackPixel, "redact_passwords": x.RedactPasswords}
+		}
+		h.afterChange(r, "campaign_updated", c.ID, shared.AuditChangeDiff(c.Name, auditFields(before), auditFields(c)), true, true)
+		response.WriteJSON(w, http.StatusOK, c)
+	})
 }
 func removeArchiveFile(label, id, path string) {
 	if path != "" {
@@ -373,12 +320,14 @@ func removeArchiveFile(label, id, path string) {
 	}
 }
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if archivePath, err := h.svc.DeleteCampaign(r.Context(), id); !failInt(w, r, "delete failed", err) {
+	crud.Serve(w, r, func() {
+		id := r.PathValue("id")
+		archivePath, err := h.svc.DeleteCampaign(r.Context(), id)
+		crud.CheckInt(err, "delete failed")
 		removeArchiveFile("delete", id, archivePath)
 		h.afterChange(r, "campaign_deleted", id, "{}", true, false)
 		w.WriteHeader(http.StatusNoContent)
-	}
+	})
 }
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
@@ -394,34 +343,35 @@ func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 
 var statusActionMap = map[string]string{"start": string(store.StatusRunning), "pause": string(store.StatusPaused), "complete": string(store.StatusCompleted), "cancel": string(store.StatusCancelled)}
 
+var statusTransitionRules = []crud.ErrRule{
+	{Target: campaignservice.ErrInvalidCampaignTransition, Make: apperr.NewConflictKey, Key: "campaign.status_not_allowed"},
+	{Target: campaignservice.ErrResumeUncoveredTargets, Make: apperr.NewPreconditionKey, Key: "campaign.resume_has_unplanned"},
+}
+
 func (h *Handler) setCampaignStatus(w http.ResponseWriter, r *http.Request, id, action string) {
-	if action == "start" && h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	campaign, ok := h.getMutableCampaign(w, r, id)
-	targetStatus := statusActionMap[action]
-	if !ok || failCond(w, r, condKey{Bad: (action == "complete" || action == "cancel") && campaign.Status == string(store.StatusDraft), Key: "campaign.draft_cannot_finish"}) {
-		return
-	}
-	if !campaignservice.CanTransitionCampaign(campaign.Status, targetStatus) {
-		fail(w, r, errKey(apperr.ErrConflict, "campaign.status_not_allowed"))
-		return
-	}
-	if action == "start" {
-		precheck, err := h.svc.BuildPrecheck(r.Context(), id)
-		if failInt(w, r, "precheck failed", err) {
-			return
+	crud.Serve(w, r, func() {
+		if action == "start" {
+			h.mustAllowMCPSending(r)
 		}
-		if !precheck.Ready && !canResumePausedActivityWithoutPending(campaign, precheck) {
-			writePrecheckFailed(w, r, precheck)
-			return
+		campaign := h.mustMutableCampaign(r.Context(), id)
+		targetStatus := statusActionMap[action]
+		crud.ReqVal(!((action == "complete" || action == "cancel") && campaign.Status == string(store.StatusDraft)), "campaign.draft_cannot_finish")
+		if !campaignservice.CanTransitionCampaign(campaign.Status, targetStatus) {
+			crud.Fail(apperr.NewConflictKey(msg.M("campaign.status_not_allowed", nil)))
 		}
-	}
-	updated, err := h.svc.SetCampaignStatusAndSyncJobs(r.Context(), id, targetStatus)
-	if !failMapped(w, r, err, "status change failed", errMap{Target: campaignservice.ErrInvalidCampaignTransition, Code: apperr.ErrConflict, Key: "campaign.status_not_allowed"}, errMap{Target: campaignservice.ErrResumeUncoveredTargets, Code: apperr.ErrPrecondition, Key: "campaign.resume_has_unplanned"}) {
+		if action == "start" {
+			precheck, err := h.svc.BuildPrecheck(r.Context(), id)
+			crud.CheckInt(err, "precheck failed")
+			if !precheck.Ready && !canResumePausedActivityWithoutPending(campaign, precheck) {
+				writePrecheckFailed(w, r, precheck)
+				return
+			}
+		}
+		updated, err := h.svc.SetCampaignStatusAndSyncJobs(r.Context(), id, targetStatus)
+		crud.MustMappedErr(err, "status change failed", statusTransitionRules)
 		h.afterChange(r, "campaign_"+action, id, "{}", true, true)
 		response.WriteJSON(w, http.StatusOK, dto.StatusResponse{Status: updated.Status})
-	}
+	})
 }
 func canResumePausedActivityWithoutPending(c store.Campaign, p campaignservice.PrecheckResult) bool {
 	return c.Status == string(store.StatusPaused) && p.NoPendingTargets &&
@@ -429,19 +379,27 @@ func canResumePausedActivityWithoutPending(c store.Campaign, p campaignservice.P
 		!slices.ContainsFunc(p.Items, func(it campaignservice.PrecheckItem) bool { return it.Blocking && it.Key != "targets" })
 }
 func (h *Handler) Precheck(w http.ResponseWriter, r *http.Request) {
-	v, err := h.svc.BuildPrecheck(r.Context(), r.PathValue("id"))
-	writeOrInternal(w, r, http.StatusOK, v, err, "precheck failed")
+	crud.Serve(w, r, func() {
+		v, err := h.svc.BuildPrecheck(r.Context(), r.PathValue("id"))
+		crud.CheckInt(err, "precheck failed")
+		response.WriteJSON(w, http.StatusOK, v)
+	})
 }
 func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if clone, err := h.store.CloneCampaign(r.Context(), id); !failLookup(w, r, err, "campaign.not_found", "campaign.clone_failed") {
+	crud.Serve(w, r, func() {
+		id := r.PathValue("id")
+		clone, err := h.store.CloneCampaign(r.Context(), id)
+		crud.MustLookupErr(err, "campaign.not_found", "campaign.clone_failed")
 		h.afterChange(r, "campaign_cloned", clone.ID, fmt.Sprintf(`{"source":"%s"}`, id), true, true)
 		response.WriteJSON(w, http.StatusCreated, clone)
-	}
+	})
 }
 func (h *Handler) DeletionImpact(w http.ResponseWriter, r *http.Request) {
-	if id := r.PathValue("id"); func() bool { _, ok := h.getCampaign(w, r, id); return ok }() {
+	crud.Serve(w, r, func() {
+		id := r.PathValue("id")
+		h.mustCampaign(r.Context(), id)
 		v, err := h.store.CampaignDeletionImpact(r.Context(), id)
-		writeOrInternal(w, r, http.StatusOK, v, err, "query failed")
-	}
+		crud.CheckInt(err, "query failed")
+		response.WriteJSON(w, http.StatusOK, v)
+	})
 }

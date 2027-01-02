@@ -1,23 +1,12 @@
 package mcp
 
 import (
-	"fmt"
 	"net/url"
 	"reflect"
-	"strconv"
 
 	"phishguard/internal/api/dto"
 	flowsvc "phishguard/internal/service/flow"
 )
-
-func builderProfileBasePath(kind string) (string, error) {
-	switch kind {
-	case "behavior", "transport", "packaging":
-		return "/api/builder/" + kind + "-profiles", nil
-	default:
-		return "", fmt.Errorf("invalid profile kind %q (expected behavior, transport, or packaging)", kind)
-	}
-}
 
 func registerTools() []Tool {
 	tools := make([]Tool, 0, 128)
@@ -173,87 +162,13 @@ func registerTools() []Tool {
 	)
 
 	// 8. Payload Builder (13 tools — unified profile CRUD by kind)
+	kindParam := re("kind", "Profile kind.", "behavior", "transport", "packaging")
 	add("builder",
-		epFn("builder_profiles_list", "GET /api/builder/{kind}-profiles", "List payload builder profiles by kind (behavior, transport, or packaging).", fReadSafe|fShortPage,
-			func(a Args) (Request, error) {
-				base, err := builderProfileBasePath(a.String("kind"))
-				if err != nil {
-					return Request{}, err
-				}
-				q := url.Values{}
-				if v := a.String("q"); v != "" {
-					q.Set("q", v)
-				}
-				if a.Has("page") {
-					q.Set("page", strconv.Itoa(a.Int("page")))
-				}
-				if a.Has("page_size") {
-					q.Set("page_size", strconv.Itoa(a.Int("page_size")))
-				}
-				return Request{Method: "GET", Path: base, Query: q, ExpectedRoute: "GET " + base}, nil
-			}, re("kind", "Profile kind.", "behavior", "transport", "packaging"), ps("q", "Search name/description.")),
-		epFn("builder_profiles_get", "GET /api/builder/{kind}-profiles/{profile_id}", "Get one builder profile (optionally at a specific immutable revision).", fReadSafe,
-			func(a Args) (Request, error) {
-				base, err := builderProfileBasePath(a.String("kind"))
-				if err != nil {
-					return Request{}, err
-				}
-				pid := a.String("profile_id")
-				if err := validatePathParam("profile_id", pid); err != nil {
-					return Request{}, err
-				}
-				q := url.Values{}
-				if a.Has("revision") {
-					q.Set("revision", strconv.Itoa(a.Int("revision")))
-				}
-				return Request{Method: "GET", Path: base + "/" + url.PathEscape(pid), Query: q, ExpectedRoute: "GET " + base + "/{profile_id}"}, nil
-			}, re("kind", "Profile kind.", "behavior", "transport", "packaging"), idParam("profile_id"), pi("revision", "Optional immutable revision snapshot.")),
-		toolSpec{
-			name: "builder_profiles_create", route: "POST /api/builder/{kind}-profiles",
-			desc:     "Create an immutable-versioned builder profile (behavior: C++17 custom_source + optional workspace files/compile; transport: HTTP codec/retry; packaging: delivery tree/PE metadata). Read phishguard://guides/builder for schema details.",
-			flags:    fBodyReq,
-			params:   []Param{re("kind", "Profile kind.", "behavior", "transport", "packaging")},
-			bodyType: reflect.TypeFor[dto.SaveProfileRequest](),
-			bodyDesc: "Profile name, description, config, and optional note.",
-			build: func(a Args) (Request, error) {
-				base, err := builderProfileBasePath(a.String("kind"))
-				if err != nil {
-					return Request{}, err
-				}
-				return Request{Method: "POST", Path: base, Body: a.Raw("body"), ExpectedRoute: "POST " + base}, nil
-			},
-		},
-		toolSpec{
-			name: "builder_profiles_update", route: "PUT /api/builder/{kind}-profiles/{profile_id}",
-			desc:     "Update a builder profile (creates a new immutable revision; pass expected_revision for optimistic locking; builtin transport presets are read-only).",
-			flags:    fBodyReq,
-			params:   []Param{re("kind", "Profile kind.", "behavior", "transport", "packaging"), idParam("profile_id")},
-			bodyType: reflect.TypeFor[dto.SaveProfileRequest](),
-			bodyDesc: "Updated profile name, description, config, expected_revision, and optional note.",
-			build: func(a Args) (Request, error) {
-				base, err := builderProfileBasePath(a.String("kind"))
-				if err != nil {
-					return Request{}, err
-				}
-				pid := a.String("profile_id")
-				if err := validatePathParam("profile_id", pid); err != nil {
-					return Request{}, err
-				}
-				return Request{Method: "PUT", Path: base + "/" + url.PathEscape(pid), Body: a.Raw("body"), ExpectedRoute: "PUT " + base + "/{profile_id}"}, nil
-			},
-		},
-		epFn("builder_profiles_delete", "DELETE /api/builder/{kind}-profiles/{profile_id}", "Delete a builder profile (refused for builtin presets or profiles referenced by a recipe).", fConfirm,
-			func(a Args) (Request, error) {
-				base, err := builderProfileBasePath(a.String("kind"))
-				if err != nil {
-					return Request{}, err
-				}
-				pid := a.String("profile_id")
-				if err := validatePathParam("profile_id", pid); err != nil {
-					return Request{}, err
-				}
-				return Request{Method: "DELETE", Path: base + "/" + url.PathEscape(pid), ExpectedRoute: "DELETE " + base + "/{profile_id}"}, nil
-			}, re("kind", "Profile kind.", "behavior", "transport", "packaging"), idParam("profile_id")),
+		epShort("builder_profiles_list", "GET /api/builder/{kind}-profiles", "List payload builder profiles by kind (behavior, transport, or packaging).", kindParam, ps("q", "Search name/description.")),
+		ep("builder_profiles_get", "GET /api/builder/{kind}-profiles/{profile_id}", "Get one builder profile (optionally at a specific immutable revision).", kindParam, pi("revision", "Optional immutable revision snapshot.")),
+		epBody[dto.SaveProfileRequest]("builder_profiles_create", "POST /api/builder/{kind}-profiles", "Create an immutable-versioned builder profile (behavior: C++17 custom_source + optional workspace files/compile; transport: HTTP codec/retry; packaging: delivery tree/PE metadata). Read phishguard://guides/builder for schema details.", "Profile name, description, config, and optional note.", fBodyReq, kindParam),
+		epBody[dto.SaveProfileRequest]("builder_profiles_update", "PUT /api/builder/{kind}-profiles/{profile_id}", "Update a builder profile (creates a new immutable revision; pass expected_revision for optimistic locking; builtin transport presets are read-only).", "Updated profile name, description, config, expected_revision, and optional note.", fBodyReq, kindParam),
+		epD("builder_profiles_delete", "DELETE /api/builder/{kind}-profiles/{profile_id}", "Delete a builder profile (refused for builtin presets or profiles referenced by a recipe).", kindParam),
 		epShort("builder_recipes_list", "GET /api/builder/recipes", "List build recipes.", ps("q", "Search name/description.")),
 		ep("builder_recipe_get", "GET /api/builder/recipes/{recipe_id}", "Get one build recipe (optionally ?revision=N).", pi("revision", "Optional immutable revision snapshot.")),
 		epBody[dto.SaveRecipeRequest]("builder_recipe_create", "POST /api/builder/recipes", "Create a build recipe with explicit behavior/packaging/transport refs and endpoint binding.", "Recipe configuration.", fBodyReq),

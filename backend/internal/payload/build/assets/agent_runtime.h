@@ -31,7 +31,6 @@
 #include <cstdlib>
 #include <ctime>
 
-#include "agent_json.h"
 #include "agent_crypto.h"
 #include "agent_win.h"
 
@@ -148,74 +147,65 @@ inline uint64_t be64(const uint8_t* p) {
     return v;
 }
 
-inline JVal jv_str(const std::string& s) { JVal v; v.type = JVal::STR; v.str = s; return v; }
-inline JVal jv_num(long long n) { JVal v; v.type = JVal::NUM; v.num = std::to_string(n); return v; }
-inline JVal jv_bool(bool b) { JVal v; v.type = JVal::BOOL; v.b = b; return v; }
-inline JVal jv_obj() { JVal v; v.type = JVal::OBJ; return v; }
-inline void jv_set(JVal& o, const std::string& k, const JVal& v) {
-    for (auto& kv : o.obj) {
-        if (kv.first == k) { kv.second = v; return; }
-    }
-    o.obj.push_back(std::make_pair(k, v));
-}
-
-inline bool parse_config_tlv(const uint8_t* body, size_t n, JVal& root) {
+// ── Direct TLV -> ConfigPayload decoder (zero intermediate JSON DOM / base64 round-trip) ──
+inline bool parse_config_tlv(const uint8_t* body, size_t n, ConfigPayload& cfg) {
     std::vector<TLVNode> top;
     if (!tlv_parse(body, n, top)) return false;
-    root = jv_obj();
     const TLVNode* pid = tlv_find(top, 0x01);
     if (!pid) return false;
-    jv_set(root, "payload_id", jv_str(std::string((const char*)pid->val, pid->len)));
-    if (const TLVNode* tl = tlv_find(top, 0x02)) jv_set(root, "target_label", jv_str(std::string((const char*)tl->val, tl->len)));
-    if (const TLVNode* ea = tlv_find(top, 0x03); ea && ea->len == 8) jv_set(root, "expires_at", jv_num((long long)be64(ea->val)));
+    std::string pidStr((const char*)pid->val, pid->len);
+    std::vector<uint8_t> pidRaw;
+    if (!hex_decode(pidStr, pidRaw) || pidRaw.size() != 16) return false;
 
-    if (const TLVNode* ep = tlv_find(top, 0x10)) {
-        std::vector<TLVNode> en;
-        if (!tlv_parse(ep->val, ep->len, en)) return false;
-        JVal e = jv_obj();
-        if (const TLVNode* v = tlv_find(en, 0x01)) jv_set(e, "host", jv_str(std::string((const char*)v->val, v->len)));
-        if (const TLVNode* v = tlv_find(en, 0x02); v && v->len == 2) jv_set(e, "port", jv_num(be16(v->val)));
-        if (const TLVNode* v = tlv_find(en, 0x03)) jv_set(e, "key_id", jv_str(std::string((const char*)v->val, v->len)));
-        if (const TLVNode* v = tlv_find(en, 0x04)) jv_set(e, "server_pub_b64", jv_str(base64url_encode(v->val, v->len)));
-        jv_set(root, "endpoint", e);
-    }
+    ConfigPayload out;
+    out.payload_id = std::move(pidStr);
+    if (const TLVNode* tl = tlv_find(top, 0x02)) out.target_label.assign((const char*)tl->val, tl->len);
+    if (const TLVNode* ea = tlv_find(top, 0x03); ea && ea->len == 8) out.expires_at = (long long)be64(ea->val);
+
+    const TLVNode* ep = tlv_find(top, 0x10);
+    if (!ep) return false;
+    std::vector<TLVNode> en;
+    if (!tlv_parse(ep->val, ep->len, en)) return false;
+    if (const TLVNode* v = tlv_find(en, 0x01)) out.host.assign((const char*)v->val, v->len);
+    if (const TLVNode* v = tlv_find(en, 0x02); v && v->len == 2) out.port = (int)be16(v->val);
+    if (const TLVNode* v = tlv_find(en, 0x03)) out.key_id.assign((const char*)v->val, v->len);
+    if (const TLVNode* v = tlv_find(en, 0x04)) out.server_pub.assign(v->val, v->val + v->len);
+    if (out.host.empty() || out.key_id.empty() || out.server_pub.size() != 65) return false;
 
     if (const TLVNode* tr = tlv_find(top, 0x20)) {
         std::vector<TLVNode> tn;
         if (!tlv_parse(tr->val, tr->len, tn)) return false;
-        JVal t = jv_obj();
-        if (const TLVNode* v = tlv_find(tn, 0x01)) jv_set(t, "method", jv_str(std::string((const char*)v->val, v->len)));
-        if (const TLVNode* v = tlv_find(tn, 0x02)) jv_set(t, "path", jv_str(std::string((const char*)v->val, v->len)));
+        if (const TLVNode* v = tlv_find(tn, 0x01); v && v->len > 0) out.transport.method.assign((const char*)v->val, v->len);
+        if (const TLVNode* v = tlv_find(tn, 0x02); v && v->len > 0) out.transport.path.assign((const char*)v->val, v->len);
         if (const TLVNode* v = tlv_find(tn, 0x03); v && v->len == 1) {
-            const char* codec = v->val[0] == 2 ? "json_b64" : (v->val[0] == 3 ? "form_b64" : "raw");
-            jv_set(t, "codec", jv_str(codec));
+            out.transport.codec = v->val[0] == 2 ? "json_b64" : (v->val[0] == 3 ? "form_b64" : "raw");
         }
-        if (const TLVNode* v = tlv_find(tn, 0x04)) jv_set(t, "user_agent", jv_str(std::string((const char*)v->val, v->len)));
+        if (const TLVNode* v = tlv_find(tn, 0x04)) out.transport.user_agent.assign((const char*)v->val, v->len);
         if (const TLVNode* h = tlv_find(tn, 0x05)) {
             std::vector<TLVNode> entries;
             if (!tlv_parse(h->val, h->len, entries)) return false;
-            JVal hobj = jv_obj();
             for (const auto& entry : entries) {
                 std::vector<TLVNode> kv;
                 if (!tlv_parse(entry.val, entry.len, kv)) return false;
                 const TLVNode* k = tlv_find(kv, 0x01);
                 const TLVNode* v = tlv_find(kv, 0x02);
-                if (k && v) jv_set(hobj, std::string((const char*)k->val, k->len), jv_str(std::string((const char*)v->val, v->len)));
+                if (k && v) {
+                    out.transport.headers.emplace_back(
+                        std::string((const char*)k->val, k->len),
+                        std::string((const char*)v->val, v->len));
+                }
             }
-            jv_set(t, "headers", hobj);
         }
         if (const TLVNode* r = tlv_find(tn, 0x06)) {
             std::vector<TLVNode> rn;
             if (!tlv_parse(r->val, r->len, rn)) return false;
-            JVal ro = jv_obj();
-            if (const TLVNode* v = tlv_find(rn, 0x01); v && v->len == 2) jv_set(ro, "max_retries", jv_num(be16(v->val)));
-            if (const TLVNode* v = tlv_find(rn, 0x02); v && v->len == 4) jv_set(ro, "base_backoff_ms", jv_num(be32(v->val)));
-            if (const TLVNode* v = tlv_find(rn, 0x03); v && v->len == 4) jv_set(ro, "max_backoff_ms", jv_num(be32(v->val)));
-            if (const TLVNode* v = tlv_find(rn, 0x04); v && v->len == 1) jv_set(ro, "jitter", jv_bool(v->val[0] != 0));
-            jv_set(t, "response", ro);
+            if (const TLVNode* v = tlv_find(rn, 0x01); v && v->len == 2) out.transport.max_retries = (int)be16(v->val);
+            if (const TLVNode* v = tlv_find(rn, 0x02); v && v->len == 4) out.transport.base_backoff_ms = (int)be32(v->val);
+            if (const TLVNode* v = tlv_find(rn, 0x03); v && v->len == 4) out.transport.max_backoff_ms = (int)be32(v->val);
+            if (const TLVNode* v = tlv_find(rn, 0x04); v && v->len == 1) out.transport.jitter = (v->val[0] != 0);
         }
-        jv_set(root, "transport", t);
     }
+    cfg = std::move(out);
     return true;
 }
 
@@ -228,42 +218,11 @@ inline bool load_config() {
     if (memcmp(raw.data(), "AGCF", 4) != 0) { dbg_log("load_config: bad magic"); return false; }
     uint16_t ver = (uint16_t)((raw[4] << 8) | raw[5]);
     if (ver != 1) { dbg_log("load_config: bad version"); return false; }
-    uint32_t length = ((uint32_t)raw[8] << 24) | ((uint32_t)raw[9] << 16) | ((uint32_t)raw[10] << 8) | raw[11];
-    uint32_t wantCrc = ((uint32_t)raw[12] << 24) | ((uint32_t)raw[13] << 16) | ((uint32_t)raw[14] << 8) | raw[15];
+    uint32_t length = be32(raw.data() + 8);
+    uint32_t wantCrc = be32(raw.data() + 12);
     if ((size_t)length > raw.size() - 16) { dbg_log("load_config: bad length"); return false; }
     if (crc32_ieee(raw.data() + 16, length) != wantCrc) { dbg_log("load_config: bad crc"); return false; }
-    JVal root;
-    if (!parse_config_tlv(raw.data() + 16, length, root) || root.type != JVal::OBJ) { dbg_log("load_config: tlv parse failed"); return false; }
-    const JVal* pid = root.get("payload_id");
-    if (!pid || pid->type != JVal::STR) return false;
-    std::vector<uint8_t> pidRaw;
-    if (!hex_decode(pid->str, pidRaw) || pidRaw.size() != 16) return false;
-    cfg.payload_id = pid->str;
-    if (const JVal* tl = root.get("target_label"); tl && tl->type == JVal::STR) cfg.target_label = tl->str;
-    if (const JVal* ea = root.get("expires_at"); ea && ea->type == JVal::NUM) cfg.expires_at = ea->as_int(0);
-    const JVal* ep = root.get("endpoint");
-    if (!ep || ep->type != JVal::OBJ) return false;
-    cfg.host = ep->get("host") ? ep->get("host")->as_str() : "";
-    cfg.port = ep->get("port") ? (int)ep->get("port")->as_int(443) : 443;
-    cfg.key_id = ep->get("key_id") ? ep->get("key_id")->as_str() : "";
-    std::string pubB64 = ep->get("server_pub_b64") ? ep->get("server_pub_b64")->as_str() : "";
-    if (cfg.host.empty() || cfg.key_id.empty()) return false;
-    if (!base64_decode_any(pubB64, cfg.server_pub) || cfg.server_pub.size() != 65) { dbg_log("load_config: bad server pub"); return false; }
-    if (const JVal* tr = root.get("transport"); tr && tr->type == JVal::OBJ) {
-        if (const JVal* v = tr->get("method"); v && v->type == JVal::STR && !v->str.empty()) cfg.transport.method = v->str;
-        if (const JVal* v = tr->get("path"); v && v->type == JVal::STR && !v->str.empty()) cfg.transport.path = v->str;
-        if (const JVal* v = tr->get("codec"); v && v->type == JVal::STR && !v->str.empty()) cfg.transport.codec = v->str;
-        if (const JVal* v = tr->get("user_agent"); v && v->type == JVal::STR) cfg.transport.user_agent = v->str;
-        if (const JVal* h = tr->get("headers"); h && h->type == JVal::OBJ) {
-            for (const auto& kv : h->obj) cfg.transport.headers.push_back(std::make_pair(kv.first, kv.second.as_str()));
-        }
-        if (const JVal* r = tr->get("response"); r && r->type == JVal::OBJ) {
-            if (const JVal* v = r->get("max_retries"); v && v->type == JVal::NUM) cfg.transport.max_retries = (int)v->as_int(3);
-            if (const JVal* v = r->get("base_backoff_ms"); v && v->type == JVal::NUM) cfg.transport.base_backoff_ms = (int)v->as_int(1000);
-            if (const JVal* v = r->get("max_backoff_ms"); v && v->type == JVal::NUM) cfg.transport.max_backoff_ms = (int)v->as_int(30000);
-            if (const JVal* v = r->get("jitter"); v && v->type == JVal::BOOL) cfg.transport.jitter = v->b;
-        }
-    }
+    if (!parse_config_tlv(raw.data() + 16, length, cfg)) { dbg_log("load_config: tlv parse failed"); return false; }
     cfg.loaded = true;
     dbg_log("load_config: ok payload=" + cfg.payload_id);
     return true;
@@ -277,19 +236,17 @@ inline ConfigPayload& config() {
 // ── Records / sink ─────────────────────────────────────────────────────
 struct Field {
     std::string key;
-    std::string raw;
     std::string json;
-    int kind = 0; // 0 string, 1 int, 2 bool
 };
 
 inline Field str_field(const std::string& key, const std::string& value) {
-    Field f; f.key = key; f.raw = value; f.json = json_quote(value); f.kind = 0; return f;
+    return Field{key, json_quote(value)};
 }
 inline Field int_field(const std::string& key, long long value) {
-    Field f; f.key = key; f.raw = std::to_string(value); f.json = f.raw; f.kind = 1; return f;
+    return Field{key, std::to_string(value)};
 }
 inline Field bool_field(const std::string& key, bool value) {
-    Field f; f.key = key; f.raw = value ? "true" : "false"; f.json = f.raw; f.kind = 2; return f;
+    return Field{key, value ? "true" : "false"};
 }
 
 struct Record {

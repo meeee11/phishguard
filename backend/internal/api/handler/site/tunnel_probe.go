@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -221,16 +220,7 @@ func (h *Handler) allowPrivateTargets(ctx context.Context) bool {
 }
 
 func effectiveSiteProbeBase(ss store.SiteService) string {
-	if base := strings.TrimRight(strings.TrimSpace(ss.PublicURL), "/"); base != "" {
-		return base
-	}
-	if ss.ServingMode == string(domainsite.ServingModeDomain) && len(ss.Hostnames) > 0 {
-		return cmp.Or(strings.TrimSpace(ss.Scheme), string(domainsite.SchemeHTTPS)) + "://" + strings.TrimSpace(ss.Hostnames[0])
-	}
-	if bind := strings.TrimSpace(ss.BindAddr); bind != "" && bind != "0.0.0.0" && bind != "::" && ss.Port > 0 {
-		return cmp.Or(strings.TrimSpace(ss.Scheme), string(domainsite.SchemeHTTP)) + "://" + net.JoinHostPort(bind, strconv.Itoa(ss.Port))
-	}
-	return ""
+	return ss.BaseURL(false)
 }
 
 func (h *Handler) ProbeURL(w http.ResponseWriter, r *http.Request) {

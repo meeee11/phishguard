@@ -13,9 +13,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
 	"phishguard/internal/api/response"
 	"phishguard/internal/api/shared"
 	"phishguard/internal/crypto"
@@ -25,6 +27,7 @@ import (
 	"phishguard/internal/payload/proto"
 	llmsvc "phishguard/internal/service/llm"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 	"phishguard/pkg/apperr"
 )
 
@@ -40,7 +43,8 @@ type Options struct {
 
 type Handler struct {
 	Options
-	Keyring *crypto.BeaconKeyring
+	Keyring    *crypto.BeaconKeyring
+	artifactMu sync.Mutex
 }
 
 func New(opts Options) *Handler { return &Handler{Options: opts} }
@@ -48,7 +52,28 @@ func New(opts Options) *Handler { return &Handler{Options: opts} }
 func (h *Handler) SetKeyring(kr *crypto.BeaconKeyring) { h.Keyring = kr }
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	response.WriteJSON(w, status, map[string]any{"detail": msg})
+	var ae *apperr.AppError
+	switch status {
+	case http.StatusNotFound:
+		ae = apperr.NewNotFound(msg)
+	case http.StatusConflict:
+		ae = apperr.NewConflict(msg)
+	case http.StatusPreconditionFailed:
+		ae = apperr.NewPrecondition(msg)
+	case http.StatusUnprocessableEntity:
+		ae = apperr.NewValidation(msg)
+	case http.StatusBadRequest:
+		ae = apperr.NewValidation(msg)
+		ae.HTTP = http.StatusBadRequest
+	case http.StatusServiceUnavailable:
+		ae = apperr.NewServiceUnavailable(msg)
+	case http.StatusBadGateway:
+		ae = apperr.NewServiceUnavailable(msg)
+		ae.HTTP = http.StatusBadGateway
+	default:
+		ae = apperr.NewInternal("builder handler error", errors.New(msg))
+	}
+	response.WriteAppError(w, r, ae)
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -56,8 +81,11 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(dst); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body: "+err.Error())
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	}
+	if err := crud.Decode(r, dst); err != nil {
+		response.WriteAppError(w, r, err)
 		return false
 	}
 	return true
@@ -73,15 +101,7 @@ func decodeProfileRequest(w http.ResponseWriter, r *http.Request, kind string, d
 	return decodeJSONLimit(w, r, dst, limit)
 }
 
-func auditActor(r *http.Request) string {
-	if user, ok := shared.ActorFromContext(r.Context()); ok && strings.TrimSpace(user.Username) != "" {
-		return strings.TrimSpace(user.Username)
-	}
-	if user, ok := shared.InternalActorFromContext(r.Context()); ok && strings.TrimSpace(user.Username) != "" {
-		return strings.TrimSpace(user.Username)
-	}
-	return ""
-}
+func auditActor(r *http.Request) string { return shared.ActorName(r.Context(), "") }
 
 // ---- catalog / schema / toolchain ----
 
@@ -924,27 +944,7 @@ func (h *Handler) persistArtifact(payloadID string, data []byte) bool {
 	if strings.TrimSpace(h.ArtifactDir) == "" || len(data) == 0 || !proto.ValidPayloadID(payloadID) {
 		return false
 	}
-	if err := os.MkdirAll(h.ArtifactDir, 0o700); err != nil {
-		return false
-	}
-	tmp, err := os.CreateTemp(h.ArtifactDir, ".artifact-*")
-	if err != nil {
-		return false
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return false
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return false
-	}
-	finalPath := filepath.Join(h.ArtifactDir, payloadID)
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		cleanup()
+	if err := util.WriteFileAtomic(h.ArtifactDir, payloadID, ".artifact-*", data); err != nil {
 		return false
 	}
 	h.pruneArtifacts()
@@ -959,46 +959,11 @@ func (h *Handler) pruneArtifacts() {
 	if strings.TrimSpace(h.ArtifactDir) == "" {
 		return
 	}
-	entries, err := os.ReadDir(h.ArtifactDir)
-	if err != nil {
-		return
-	}
-	type item struct {
-		path string
-		size int64
-		mod  time.Time
-	}
-	var items []item
-	var total int64
-	for _, ent := range entries {
-		if ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
-			continue
-		}
-		info, ierr := ent.Info()
-		if ierr != nil {
-			continue
-		}
-		items = append(items, item{
-			path: filepath.Join(h.ArtifactDir, ent.Name()),
-			size: info.Size(),
-			mod:  info.ModTime(),
-		})
-		total += info.Size()
-	}
-	if len(items) <= maxArtifactFiles && total <= maxArtifactBytes {
-		return
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].mod.Before(items[j].mod) })
-	remaining := len(items)
-	for _, it := range items {
-		if remaining <= maxArtifactFiles && total <= maxArtifactBytes {
-			break
-		}
-		if os.Remove(it.path) == nil {
-			total -= it.size
-			remaining--
-		}
-	}
+	h.artifactMu.Lock()
+	defer h.artifactMu.Unlock()
+	util.PruneDirLRU(h.ArtifactDir, maxArtifactFiles, maxArtifactBytes, func(ent os.DirEntry) bool {
+		return !strings.HasPrefix(ent.Name(), ".")
+	})
 }
 
 func (h *Handler) DownloadPayloadArtifact(w http.ResponseWriter, r *http.Request) {

@@ -189,6 +189,13 @@ func (s *Store) GetProfileRevision(ctx context.Context, kind, id string, revisio
 	return p, nil
 }
 
+func insertResourceRevision(ctx context.Context, exec sqlExecutor, kind, resourceID string, revision int, name, description, cfgJSON, note, createdBy string, now doctime.Instant) error {
+	sum := sha256.Sum256([]byte(cfgJSON))
+	return execOp(ctx, exec, "snapshot "+kind+" revision",
+		`INSERT INTO resource_revisions (kind, resource_id, revision, name, description, content_sha256, config_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		kind, resourceID, revision, name, description, hex.EncodeToString(sum[:]), cfgJSON, note, createdBy, now)
+}
+
 func (s *Store) CreateProfile(ctx context.Context, kind string, rec model.ProfileRecord, note, createdBy string) (model.ProfileRecord, error) {
 	table, err := profileTable(kind)
 	if err != nil {
@@ -208,7 +215,6 @@ func (s *Store) CreateProfile(ctx context.Context, kind string, rec model.Profil
 	if cfg == "" {
 		cfg = "{}"
 	}
-	sum := sha256.Sum256([]byte(cfg))
 	builtin := 0
 	if kind == model.KindTransport && rec.Builtin {
 		builtin = 1
@@ -226,9 +232,7 @@ func (s *Store) CreateProfile(ctx context.Context, kind string, rec model.Profil
 				return err
 			}
 		}
-		return execOp(txCtx, exec, "snapshot profile revision",
-			`INSERT INTO resource_revisions (kind, resource_id, revision, name, description, content_sha256, config_json, note, created_by, created_at) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
-			kind, rec.ID, rec.Name, rec.Description, hex.EncodeToString(sum[:]), cfg, note, createdBy, now)
+		return insertResourceRevision(txCtx, exec, kind, rec.ID, 1, rec.Name, rec.Description, cfg, note, createdBy, now)
 	})
 	if err != nil {
 		return rec, wrapErr("create profile", err)
@@ -278,10 +282,7 @@ func (s *Store) UpdateProfile(ctx context.Context, kind string, rec model.Profil
 		if n, _ := res.RowsAffected(); n == 0 {
 			return store.ErrRevisionConflict
 		}
-		sum := sha256.Sum256([]byte(cfg))
-		if err := execOp(txCtx, exec, "snapshot profile revision",
-			`INSERT INTO resource_revisions (kind, resource_id, revision, name, description, content_sha256, config_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			kind, rec.ID, next, rec.Name, rec.Description, hex.EncodeToString(sum[:]), cfg, note, createdBy, now); err != nil {
+		if err := insertResourceRevision(txCtx, exec, kind, rec.ID, next, rec.Name, rec.Description, cfg, note, createdBy, now); err != nil {
 			return err
 		}
 		rec.Revision = next
@@ -466,10 +467,7 @@ func (s *Store) CreateRecipe(ctx context.Context, b model.BuildRecipe, note, cre
 			return err
 		}
 		snap, _ := json.Marshal(b)
-		sum := sha256.Sum256(snap)
-		return execOp(txCtx, exec, "snapshot recipe revision",
-			`INSERT INTO resource_revisions (kind, resource_id, revision, name, description, content_sha256, config_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			model.KindRecipe, b.ID, b.Revision, b.Name, b.Description, hex.EncodeToString(sum[:]), string(snap), note, createdBy, now)
+		return insertResourceRevision(txCtx, exec, model.KindRecipe, b.ID, b.Revision, b.Name, b.Description, string(snap), note, createdBy, now)
 	})
 	if err != nil {
 		return b, wrapErr("create recipe", err)
@@ -505,10 +503,7 @@ func (s *Store) UpdateRecipe(ctx context.Context, b model.BuildRecipe, expectedR
 		b.Revision = next
 		b.UpdatedAt = now
 		snap, _ := json.Marshal(b)
-		sum := sha256.Sum256(snap)
-		return execOp(txCtx, exec, "snapshot recipe revision",
-			`INSERT INTO resource_revisions (kind, resource_id, revision, name, description, content_sha256, config_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			model.KindRecipe, b.ID, next, b.Name, b.Description, hex.EncodeToString(sum[:]), string(snap), note, createdBy, now)
+		return insertResourceRevision(txCtx, exec, model.KindRecipe, b.ID, next, b.Name, b.Description, string(snap), note, createdBy, now)
 	})
 	if err != nil {
 		return b, wrapErr("update recipe", err)

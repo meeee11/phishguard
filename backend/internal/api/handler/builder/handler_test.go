@@ -124,16 +124,16 @@ func TestProfileOptimisticLockInUseAndRecipePinPreservation(t *testing.T) {
 	var dp model.ProfileRecord
 	_ = json.Unmarshal(pkgRec.Body.Bytes(), &dp)
 
-	recipe := model.BuildRecipe{
-		Name: "r1", Arch: model.ArchX64,
-		Refs: model.RecipeRefs{
+	recipeBody, _ := json.Marshal(map[string]any{
+		"name": "r1",
+		"arch": model.ArchX64,
+		"refs": model.RecipeRefs{
 			Behavior:  model.ResourceRef{ID: ap.ID, Revision: 2, Pin: "pinned"},
 			Packaging: model.ResourceRef{ID: dp.ID, Revision: 1, Pin: "pinned"},
 		},
-		Endpoint:   model.EndpointBinding{CallbackHost: "127.0.0.1", CallbackPort: 443},
-		OutputName: "a.exe",
-	}
-	recipeBody, _ := json.Marshal(recipe)
+		"endpoint":    model.EndpointBinding{CallbackHost: "127.0.0.1", CallbackPort: 443},
+		"output_name": "a.exe",
+	})
 	rReq := httptest.NewRequest(http.MethodPost, "/api/builder/recipes", bytes.NewReader(recipeBody))
 	rRec := httptest.NewRecorder()
 	h.CreateRecipe(rRec, rReq)

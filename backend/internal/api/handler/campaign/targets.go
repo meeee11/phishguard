@@ -22,6 +22,7 @@ import (
 	domaintracking "phishguard/internal/domain/tracking"
 	campaignservice "phishguard/internal/service/campaign"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 	"phishguard/pkg/apperr"
 	"phishguard/pkg/contract"
 	"phishguard/pkg/i18n"
@@ -35,7 +36,7 @@ const (
 )
 
 func roundPct(n, d int) float64 {
-	return tern(d <= 0 || n <= 0, 0.0, math.Round(float64(n)*1000/float64(d))/10)
+	return util.Pick(d <= 0 || n <= 0, 0.0, math.Round(float64(n)*1000/float64(d))/10)
 }
 
 func (h *Handler) ListTargets(w http.ResponseWriter, r *http.Request) {
@@ -46,107 +47,96 @@ func (h *Handler) ListTargets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) AddTargets(w http.ResponseWriter, r *http.Request) {
-	c, ok := h.getMutableCampaign(w, r, r.PathValue("id"))
-	if !ok {
-		return
-	}
-	if shared.MCPDisallowSending(r.Context()) && (c.Status == string(store.StatusRunning) || c.Status == string(store.StatusScheduled)) {
-		fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot add targets to a running or scheduled campaign"))
-		return
-	}
-	cid := c.ID
-	req, ok := crud.DecodeValid[dto.AddCampaignTargetsRequest](w, r)
-	if !ok {
-		return
-	}
-	ctx, rid, ou := r.Context(), strings.TrimSpace(req.RosterID), strings.TrimSpace(req.OrgUnitID)
-	var count, skipped int
-	var source string
-	var err error
-	switch {
-	case rid != "":
-		source = "roster"
-		count, skipped, err = h.store.AddTargetsFromRoster(ctx, cid, rid)
-	case ou != "":
-		source = "org_unit"
-		count, skipped, err = h.store.AddTargetsFromOrgUnit(ctx, cid, ou, req.IncludeDescendants)
-	case len(req.PersonIDs) > 0:
-		source = "person_ids"
-		count, skipped, err = h.store.AddTargetsByPersonIDs(ctx, cid, req.PersonIDs)
-	default:
-		source = "addresses"
-		count, err = h.store.AddTargets(ctx, cid, req.AddressesList())
-	}
-	if errors.Is(err, store.ErrTooManyTargets) {
-		fail(w, r, apperr.NewValidationKey(msg.M(contract.CampaignEnrollLimit, msg.Params{"max": 20000})))
-		return
-	}
-	if !failMapped(w, r, err, "add targets failed", errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.targets_source_not_found"}) {
+	crud.Serve(w, r, func() {
+		c := h.mustMutableCampaign(r.Context(), r.PathValue("id"))
+		if shared.MCPDisallowSending(r.Context()) && (c.Status == string(store.StatusRunning) || c.Status == string(store.StatusScheduled)) {
+			crud.Fail(apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot add targets to a running or scheduled campaign"))
+		}
+		cid := c.ID
+		req := crud.MustDecodeValid[dto.AddCampaignTargetsRequest](r)
+		ctx, rid, ou := r.Context(), strings.TrimSpace(req.RosterID), strings.TrimSpace(req.OrgUnitID)
+		var count, skipped int
+		var source string
+		var err error
+		switch {
+		case rid != "":
+			source = "roster"
+			count, skipped, err = h.store.AddTargetsFromRoster(ctx, cid, rid)
+		case ou != "":
+			source = "org_unit"
+			count, skipped, err = h.store.AddTargetsFromOrgUnit(ctx, cid, ou, req.IncludeDescendants)
+		case len(req.PersonIDs) > 0:
+			source = "person_ids"
+			count, skipped, err = h.store.AddTargetsByPersonIDs(ctx, cid, req.PersonIDs)
+		default:
+			source = "addresses"
+			count, err = h.store.AddTargets(ctx, cid, req.AddressesList())
+		}
+		if errors.Is(err, store.ErrTooManyTargets) {
+			crud.Fail(apperr.NewValidationKey(msg.M(contract.CampaignEnrollLimit, msg.Params{"max": 20000})))
+		}
+		crud.MustMappedErr(err, "add targets failed", []crud.ErrRule{{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "campaign.targets_source_not_found"}})
 		h.afterChange(r, "campaign_targets_added", cid, fmt.Sprintf(`{"count":%d,"skipped":%d,"source":%q}`, count, skipped, source), false, true)
 		response.WriteJSON(w, http.StatusCreated, dto.AddTargetsResponse{Added: count, Skipped: skipped})
-	}
+	})
 }
 
 func (h *Handler) RemoveTarget(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	tid := r.PathValue("targetId")
-	removed, err := h.svc.RemoveTargets(r.Context(), cid, []string{tid})
-	if failInt(w, r, "remove target failed", err) {
-		return
-	}
-	if removed == 0 {
-		fail(w, r, errKey(apperr.ErrNotFound, "campaign.target_not_found"))
-		return
-	}
-	h.afterChange(r, "campaign_target_removed", cid, fmt.Sprintf(`{"target":%q}`, tid), false, false)
-	w.WriteHeader(http.StatusNoContent)
+	crud.Serve(w, r, func() {
+		cid := h.mustMutableID(r)
+		tid := r.PathValue("targetId")
+		removed, err := h.svc.RemoveTargets(r.Context(), cid, []string{tid})
+		crud.CheckInt(err, "remove target failed")
+		crud.ReqNF(removed > 0, "campaign.target_not_found")
+		h.afterChange(r, "campaign_target_removed", cid, fmt.Sprintf(`{"target":%q}`, tid), false, false)
+		w.WriteHeader(http.StatusNoContent)
+	})
 }
 
 func (h *Handler) BatchRemoveTargets(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	var req struct {
-		IDs []string `json:"ids"`
-	}
-	if !ok || fail(w, r, crud.Decode(r, &req)) || failCond(w, r, condKey{Bad: len(req.IDs) == 0, Key: "campaign.target_ids_required"}, condKey{Bad: len(req.IDs) > 1000, Key: "campaign.remove_limit"}) {
-		return
-	}
-	if removed, err := h.svc.RemoveTargets(r.Context(), cid, req.IDs); !failInt(w, r, "remove targets failed", err) {
+	crud.Serve(w, r, func() {
+		cid := h.mustMutableID(r)
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		crud.Check(crud.Decode(r, &req))
+		crud.ReqVal(len(req.IDs) > 0, "campaign.target_ids_required")
+		crud.ReqVal(len(req.IDs) <= 1000, "campaign.remove_limit")
+		removed, err := h.svc.RemoveTargets(r.Context(), cid, req.IDs)
+		crud.CheckInt(err, "remove targets failed")
 		h.afterChange(r, "campaign_targets_removed", cid, fmt.Sprintf(`{"count":%d}`, removed), false, false)
 		response.WriteJSON(w, http.StatusOK, dto.RemoveTargetsResponse{Removed: removed})
-	}
+	})
 }
 
 func (h *Handler) OrgUnitStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := h.store.GetCampaignOrgUnitStats(r.Context(), r.PathValue("id"))
-	if failInt(w, r, "org stats failed", err) {
-		return
-	}
-	unassigned := i18n.T(r.Context(), "stats.unassigned")
-	for i := range stats {
-		stats[i].Company, stats[i].Department = cmp.Or(stats[i].Company, unassigned), cmp.Or(stats[i].Department, unassigned)
-	}
-	response.WriteJSON(w, http.StatusOK, dto.OrgUnitStatsResponse{Departments: nonNil(stats)})
+	crud.Serve(w, r, func() {
+		stats, err := h.store.GetCampaignOrgUnitStats(r.Context(), r.PathValue("id"))
+		crud.CheckInt(err, "org stats failed")
+		unassigned := i18n.T(r.Context(), "stats.unassigned")
+		for i := range stats {
+			stats[i].Company, stats[i].Department = cmp.Or(stats[i].Company, unassigned), cmp.Or(stats[i].Department, unassigned)
+		}
+		response.WriteJSON(w, http.StatusOK, dto.OrgUnitStatsResponse{Departments: nonNil(stats)})
+	})
 }
 
 func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
-	cid, q := r.PathValue("id"), r.URL.Query()
-	page, pageSize := shared.PageParams(r)
-	search, stage := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("stage"))
-	if failCond(w, r, condKey{Bad: !domaintracking.ValidStatsStage(stage), Key: "campaign.stats_stage_invalid"}) {
-		return
-	}
-	list, total, err := h.store.GetCampaignStats(r.Context(), cid, search, stage, page, pageSize)
-	if err == nil && len(list) > 0 {
-		if clicks, lerr := h.store.GetLabelClickCounts(r.Context(), cid); lerr == nil {
-			for i := range list {
-				list[i].LinkLabelClicks = clicks[list[i].TargetID]
+	crud.Serve(w, r, func() {
+		cid, q := r.PathValue("id"), r.URL.Query()
+		page, pageSize := shared.PageParams(r)
+		search, stage := strings.TrimSpace(q.Get("q")), strings.TrimSpace(q.Get("stage"))
+		crud.ReqVal(domaintracking.ValidStatsStage(stage), "campaign.stats_stage_invalid")
+		list, total, err := h.store.GetCampaignStats(r.Context(), cid, search, stage, page, pageSize)
+		if err == nil && len(list) > 0 {
+			if clicks, lerr := h.store.GetLabelClickCounts(r.Context(), cid); lerr == nil {
+				for i := range list {
+					list[i].LinkLabelClicks = clicks[list[i].TargetID]
+				}
 			}
 		}
-	}
-	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "campaign.stats_failed")
+		crud.WriteListResponse(w, r, list, total, page, pageSize, err, "campaign.stats_failed")
+	})
 }
 
 func (h *Handler) LinkStats(w http.ResponseWriter, r *http.Request) {
@@ -192,68 +182,66 @@ func (h *Handler) TargetEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Funnel(w http.ResponseWriter, r *http.Request) {
-	v, err := h.store.GetCampaignFunnel(r.Context(), r.PathValue("id"))
-	writeOrInternal(w, r, http.StatusOK, v, err, "funnel failed")
+	crud.Serve(w, r, func() {
+		v, err := h.store.GetCampaignFunnel(r.Context(), r.PathValue("id"))
+		crud.CheckInt(err, "funnel failed")
+		response.WriteJSON(w, http.StatusOK, v)
+	})
 }
 
 func (h *Handler) CompareCampaigns(w http.ResponseWriter, r *http.Request) {
-	raw := strings.TrimSpace(r.URL.Query().Get("ids"))
-	ids := shared.NormalizeBatchIDs(strings.Split(raw, ","), 10)
-	if failCond(w, r, condKey{Bad: raw == "" || len(ids) == 0, Key: "batch.ids_required"}) {
-		return
-	}
-	ctx := r.Context()
-	funnels, err := h.store.GetCampaignFunnels(ctx, ids)
-	if failInt(w, r, "compare funnel failed", err) {
-		return
-	}
-	unassigned := i18n.T(ctx, "stats.unassigned")
-	type compareSlot struct {
-		item map[string]any
-		ok   bool
-		err  error
-	}
-	slots := make([]compareSlot, len(ids))
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		wg.Add(1)
-		go func(idx int, cid string) {
-			defer wg.Done()
-			c, err := h.store.GetCampaign(ctx, cid)
-			if err != nil {
-				return
-			}
-			orgStats, err := h.store.GetCampaignOrgUnitStats(ctx, cid)
-			if err != nil {
-				slots[idx].err = err
-				return
-			}
-			for j := range orgStats {
-				orgStats[j].Company, orgStats[j].Department = cmp.Or(orgStats[j].Company, unassigned), cmp.Or(orgStats[j].Department, unassigned)
-			}
-			funnel := funnels[cid]
-			denom := tern(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
-			slots[idx] = compareSlot{
-				ok: true,
-				item: map[string]any{
-					"id": c.ID, "name": c.Name, "org_name": c.OrgName, "status": c.Status, "archived_at": c.ArchivedAt, "created_at": c.CreatedAt, "target_count": c.TargetCount,
-					"funnel": funnel, "open_rate": roundPct(funnel.Opened, denom), "click_rate": roundPct(funnel.Clicked, denom), "submit_rate": roundPct(funnel.Submitted, denom), "org_unit_stats": nonNil(orgStats),
-				},
-			}
-		}(i, id)
-	}
-	wg.Wait()
-	items := make([]map[string]any, 0, len(ids))
-	for _, sl := range slots {
-		if sl.err != nil {
-			failInt(w, r, "compare org stats failed", sl.err)
-			return
+	crud.Serve(w, r, func() {
+		raw := strings.TrimSpace(r.URL.Query().Get("ids"))
+		ids := shared.NormalizeBatchIDs(strings.Split(raw, ","), 10)
+		crud.ReqVal(raw != "" && len(ids) > 0, "batch.ids_required")
+		ctx := r.Context()
+		funnels, err := h.store.GetCampaignFunnels(ctx, ids)
+		crud.CheckInt(err, "compare funnel failed")
+		unassigned := i18n.T(ctx, "stats.unassigned")
+		type compareSlot struct {
+			item map[string]any
+			ok   bool
+			err  error
 		}
-		if sl.ok {
-			items = append(items, sl.item)
+		slots := make([]compareSlot, len(ids))
+		var wg sync.WaitGroup
+		for i, id := range ids {
+			wg.Add(1)
+			go func(idx int, cid string) {
+				defer wg.Done()
+				c, err := h.store.GetCampaign(ctx, cid)
+				if err != nil {
+					return
+				}
+				orgStats, err := h.store.GetCampaignOrgUnitStats(ctx, cid)
+				if err != nil {
+					slots[idx].err = err
+					return
+				}
+				for j := range orgStats {
+					orgStats[j].Company, orgStats[j].Department = cmp.Or(orgStats[j].Company, unassigned), cmp.Or(orgStats[j].Department, unassigned)
+				}
+				funnel := funnels[cid]
+				denom := util.Pick(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
+				slots[idx] = compareSlot{
+					ok: true,
+					item: map[string]any{
+						"id": c.ID, "name": c.Name, "org_name": c.OrgName, "status": c.Status, "archived_at": c.ArchivedAt, "created_at": c.CreatedAt, "target_count": c.TargetCount,
+						"funnel": funnel, "open_rate": roundPct(funnel.Opened, denom), "click_rate": roundPct(funnel.Clicked, denom), "submit_rate": roundPct(funnel.Submitted, denom), "org_unit_stats": nonNil(orgStats),
+					},
+				}
+			}(i, id)
 		}
-	}
-	response.WriteJSON(w, http.StatusOK, map[string]any{"campaigns": items})
+		wg.Wait()
+		items := make([]map[string]any, 0, len(ids))
+		for _, sl := range slots {
+			crud.CheckInt(sl.err, "compare org stats failed")
+			if sl.ok {
+				items = append(items, sl.item)
+			}
+		}
+		response.WriteJSON(w, http.StatusOK, map[string]any{"campaigns": items})
+	})
 }
 
 func (h *Handler) Jobs(w http.ResponseWriter, r *http.Request) {
@@ -263,38 +251,34 @@ func (h *Handler) Jobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) JobTargets(w http.ResponseWriter, r *http.Request) {
-	ctx, cid, jobID := r.Context(), r.PathValue("id"), r.PathValue("jobId")
-	c, ok := h.getCampaign(w, r, cid)
-	if !ok {
-		return
-	}
-	job, err := h.store.GetCampaignSendJob(ctx, jobID)
-	if err != nil || job.CampaignID != cid {
-		if err == nil || errors.Is(err, store.ErrNotFound) {
-			fail(w, r, errKey(apperr.ErrNotFound, "campaign.send_job_not_found"))
-			return
+	crud.Serve(w, r, func() {
+		ctx, cid, jobID := r.Context(), r.PathValue("id"), r.PathValue("jobId")
+		c := h.mustCampaign(ctx, cid)
+		job, err := h.store.GetCampaignSendJob(ctx, jobID)
+		if err != nil || job.CampaignID != cid {
+			if err == nil || errors.Is(err, store.ErrNotFound) {
+				crud.Fail(apperr.NewNotFoundKey(msg.M("campaign.send_job_not_found", nil)))
+			}
+			crud.CheckInt(err, "get send job failed")
 		}
-		failInt(w, r, "get send job failed", err)
-		return
-	}
-	entries, _ := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
-	resp := dto.CampaignJobTargetsResponse{JobID: job.ID, Kind: job.Kind, Status: job.Status, BatchNo: job.BatchNo, BatchSize: effectiveJobBatchSize(job, c), AllocationMode: "unassigned", Targets: []dto.CampaignJobTargetItem{}}
-	if curatedIDs := curatedTargetIDsForJob(job, c, entries); len(curatedIDs) > 0 {
-		resp.Targets, resp.Total, resp.Truncated, err = h.resolveCuratedJobTargets(ctx, cid, job, curatedIDs)
-		resp.AllocationMode = "curated"
-	} else if job.Status == string(store.JobPending) {
-		resp.Targets, resp.Total, resp.Truncated, err = h.resolvePendingPoolJobTargets(ctx, c, job, entries)
-		resp.AllocationMode = "pool_preview"
-	} else if job.Status == string(store.JobSucceeded) || job.Status == string(store.JobFailed) || job.Status == string(store.JobRunning) {
-		resp.Targets, resp.Total, resp.Truncated, err = h.resolveExecutedJobTargets(ctx, cid, job)
-		if len(resp.Targets) > 0 || job.Status == string(store.JobRunning) {
-			resp.AllocationMode = "executed_logs"
+		entries, _ := domaincampaign.ParseBatchSchedule(c.BatchSchedule)
+		resp := dto.CampaignJobTargetsResponse{JobID: job.ID, Kind: job.Kind, Status: job.Status, BatchNo: job.BatchNo, BatchSize: effectiveJobBatchSize(job, c), AllocationMode: "unassigned", Targets: []dto.CampaignJobTargetItem{}}
+		if curatedIDs := curatedTargetIDsForJob(job, c, entries); len(curatedIDs) > 0 {
+			resp.Targets, resp.Total, resp.Truncated, err = h.resolveCuratedJobTargets(ctx, cid, job, curatedIDs)
+			resp.AllocationMode = "curated"
+		} else if job.Status == string(store.JobPending) {
+			resp.Targets, resp.Total, resp.Truncated, err = h.resolvePendingPoolJobTargets(ctx, c, job, entries)
+			resp.AllocationMode = "pool_preview"
+		} else if job.Status == string(store.JobSucceeded) || job.Status == string(store.JobFailed) || job.Status == string(store.JobRunning) {
+			resp.Targets, resp.Total, resp.Truncated, err = h.resolveExecutedJobTargets(ctx, cid, job)
+			if len(resp.Targets) > 0 || job.Status == string(store.JobRunning) {
+				resp.AllocationMode = "executed_logs"
+			}
 		}
-	}
-	if !failInt(w, r, "resolve job targets failed", err) {
+		crud.CheckInt(err, "resolve job targets failed")
 		resp.Targets = nonNil(resp.Targets)
 		response.WriteJSON(w, http.StatusOK, resp)
-	}
+	})
 }
 
 func curatedTargetIDsForJob(job store.CampaignSendJob, c store.Campaign, entries []store.BatchEntry) []string {
@@ -311,7 +295,7 @@ func curatedTargetIDsForJob(job store.CampaignSendJob, c store.Campaign, entries
 }
 
 func effectiveJobBatchSize(job store.CampaignSendJob, c store.Campaign) int {
-	return tern(job.BatchSize > 0, job.BatchSize, campaignservice.BatchSizeForCampaign(c))
+	return util.Pick(job.BatchSize > 0, job.BatchSize, campaignservice.BatchSizeForCampaign(c))
 }
 
 func targetToJobItem(t store.CampaignTarget) dto.CampaignJobTargetItem {
@@ -408,7 +392,7 @@ func (h *Handler) resolveExecutedJobTargets(ctx context.Context, cid string, job
 			}
 		}
 	}
-	return items, tern(truncated, max(len(items), job.SentCount+job.FailedCount), len(items)), truncated, nil
+	return items, util.Pick(truncated, max(len(items), job.SentCount+job.FailedCount), len(items)), truncated, nil
 }
 
 func (h *Handler) resolvePendingPoolJobTargets(ctx context.Context, c store.Campaign, job store.CampaignSendJob, entries []store.BatchEntry) ([]dto.CampaignJobTargetItem, int, bool, error) {
@@ -419,13 +403,13 @@ func (h *Handler) resolvePendingPoolJobTargets(ctx context.Context, c store.Camp
 	needed, found := 0, false
 	for _, j := range pendingJobs {
 		cIDs := curatedTargetIDsForJob(j, c, entries)
-		needed += tern(len(cIDs) > 0, len(cIDs), effectiveJobBatchSize(j, c))
+		needed += util.Pick(len(cIDs) > 0, len(cIDs), effectiveJobBatchSize(j, c))
 		if j.ID == job.ID {
 			found = true
 			break
 		}
 	}
-	if needed = min(tern(found, needed, effectiveJobBatchSize(job, c)), maxPoolPreviewScan); needed <= 0 {
+	if needed = min(util.Pick(found, needed, effectiveJobBatchSize(job, c)), maxPoolPreviewScan); needed <= 0 {
 		return []dto.CampaignJobTargetItem{}, 0, false, nil
 	}
 	remaining, err := h.store.ListPendingTargets(ctx, c.ID, needed)

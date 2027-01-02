@@ -13,6 +13,7 @@ import (
 	domainflow "phishguard/internal/domain/flow"
 	flowservice "phishguard/internal/service/flow"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 	"phishguard/pkg/apperr"
 	"phishguard/pkg/contract"
 	"phishguard/pkg/i18n"
@@ -20,34 +21,27 @@ import (
 )
 
 func (h *Handler) Transitions(w http.ResponseWriter, r *http.Request) {
-	sid, pid, ctx := r.PathValue("id"), r.PathValue("pid"), r.Context()
-	switch r.Method {
-	case http.MethodGet:
-		if _, err := h.pageInScenario(ctx, sid, pid); err != nil {
-			crud.WriteLookupError(w, r, err, "page.not_found", "page.query_failed")
-			return
-		}
-		list, total, err := h.store.ListScenarioTransitions(ctx, pid)
-		crud.WriteListResponse(w, r, list, total, 1, total, err, "transition.list_failed")
-	case http.MethodPost:
-		var req dto.CreateScenarioTransitionRequest
-		if fail(w, r, crud.Decode(r, &req)) {
-			return
-		}
-		page, err := h.pageInScenario(ctx, sid, pid)
-		if err != nil {
-			crud.WriteLookupError(w, r, err, "page.not_found", "page.query_failed")
-			return
-		}
-		t := transReqToStore(req, page.ScenarioID, pid, "active")
-		if fail(w, r, h.requireEditable(ctx, sid, true)) || fail(w, r, h.prepareTransition(ctx, sid, &t, false)) {
-			return
-		}
-		if created, err := h.store.CreateScenarioTransition(ctx, t); !failInt(w, r, "create failed", err) {
+	crud.Serve(w, r, func() {
+		sid, pid, ctx := r.PathValue("id"), r.PathValue("pid"), r.Context()
+		switch r.Method {
+		case http.MethodGet:
+			_, err := h.pageInScenario(ctx, sid, pid)
+			crud.MustLookupErr(err, "page.not_found", "page.query_failed")
+			list, total, err := h.store.ListScenarioTransitions(ctx, pid)
+			crud.WriteListResponse(w, r, list, total, 1, total, err, "transition.list_failed")
+		case http.MethodPost:
+			req := crud.MustDecode[dto.CreateScenarioTransitionRequest](r)
+			page, err := h.pageInScenario(ctx, sid, pid)
+			crud.MustLookupErr(err, "page.not_found", "page.query_failed")
+			t := transReqToStore(req, page.ScenarioID, pid, "active")
+			crud.Check(h.requireEditable(ctx, sid, true))
+			crud.Check(h.prepareTransition(ctx, sid, &t, false))
+			created, err := h.store.CreateScenarioTransition(ctx, t)
+			crud.CheckInt(err, "create failed")
 			h.afterScenarioWrite(ctx, sid)
 			response.WriteJSON(w, http.StatusCreated, created)
 		}
-	}
+	})
 }
 
 func (h *Handler) prepareTransition(ctx context.Context, sid string, t *store.ScenarioTransition, checkStatus bool) error {
@@ -55,7 +49,7 @@ func (h *Handler) prepareTransition(ctx context.Context, sid string, t *store.Sc
 		return aerr
 	}
 	if checkStatus && t.Status != "active" && t.Status != "disabled" {
-		return errKey(apperr.ErrValidation, "transition.invalid_status")
+		return apperr.NewValidationKey(msg.M("transition.invalid_status", nil))
 	}
 	if err := h.validateNavigateTarget(ctx, sid, *t); err != nil {
 		return apperr.NewValidation(err.Error())
@@ -65,40 +59,35 @@ func (h *Handler) prepareTransition(ctx context.Context, sid string, t *store.Sc
 }
 
 func (h *Handler) TransitionByID(w http.ResponseWriter, r *http.Request) {
-	sid, pid, tid, ctx := r.PathValue("id"), r.PathValue("pid"), r.PathValue("tid"), r.Context()
-	if r.Method == http.MethodDelete && fail(w, r, h.requireEditable(ctx, sid, true)) {
-		return
-	}
-	t, err := h.transitionInPage(ctx, sid, pid, tid)
-	if err != nil {
-		crud.WriteLookupError(w, r, err, "page.rule_not_found", "page.rule_query_failed")
-		return
-	}
-	switch r.Method {
-	case http.MethodDelete:
-		if !failInt(w, r, "delete failed", h.store.DeleteScenarioTransition(ctx, tid)) {
+	crud.Serve(w, r, func() {
+		sid, pid, tid, ctx := r.PathValue("id"), r.PathValue("pid"), r.PathValue("tid"), r.Context()
+		if r.Method == http.MethodDelete {
+			crud.Check(h.requireEditable(ctx, sid, true))
+		}
+		t, err := h.transitionInPage(ctx, sid, pid, tid)
+		crud.MustLookupErr(err, "page.rule_not_found", "page.rule_query_failed")
+		switch r.Method {
+		case http.MethodDelete:
+			crud.CheckInt(h.store.DeleteScenarioTransition(ctx, tid), "delete failed")
 			h.afterScenarioWrite(ctx, sid)
 			w.WriteHeader(http.StatusNoContent)
+		case http.MethodPut:
+			crud.Check(h.requireEditable(ctx, sid, true))
+			patch := crud.MustDecode[dto.UpdateScenarioTransitionRequest](r)
+			setTrim(&t.TriggerType, patch.TriggerType)
+			setJSON(&t.TriggerConfig, patch.TriggerConfig)
+			setJSON(&t.ConditionsJSON, patch.ConditionsJSON)
+			setOpt(&t.Priority, patch.Priority)
+			setTrim(&t.ActionType, patch.ActionType)
+			setJSON(&t.ActionConfig, patch.ActionConfig)
+			setTrim(&t.Status, patch.Status)
+			crud.Check(h.prepareTransition(ctx, sid, &t, true))
+			updated, err := h.store.UpdateScenarioTransition(ctx, t)
+			crud.CheckInt(err, "update failed")
+			h.afterScenarioWrite(ctx, sid)
+			response.WriteJSON(w, http.StatusOK, updated)
 		}
-	case http.MethodPut:
-		var patch dto.UpdateScenarioTransitionRequest
-		if fail(w, r, h.requireEditable(ctx, sid, true)) || fail(w, r, crud.Decode(r, &patch)) {
-			return
-		}
-		setTrim(&t.TriggerType, patch.TriggerType)
-		setJSON(&t.TriggerConfig, patch.TriggerConfig)
-		setJSON(&t.ConditionsJSON, patch.ConditionsJSON)
-		setOpt(&t.Priority, patch.Priority)
-		setTrim(&t.ActionType, patch.ActionType)
-		setJSON(&t.ActionConfig, patch.ActionConfig)
-		setTrim(&t.Status, patch.Status)
-		if !fail(w, r, h.prepareTransition(ctx, sid, &t, true)) {
-			if updated, err := h.store.UpdateScenarioTransition(ctx, t); !failInt(w, r, "update failed", err) {
-				h.afterScenarioWrite(ctx, sid)
-				response.WriteJSON(w, http.StatusOK, updated)
-			}
-		}
-	}
+	})
 }
 
 func (h *Handler) transitionInPage(ctx context.Context, sid, pid, tid string) (store.ScenarioTransition, error) {
@@ -118,7 +107,7 @@ func (h *Handler) validateNavigateTarget(ctx context.Context, sid string, tr sto
 		return err
 	}
 	if len(refs) == 0 {
-		return tern[error](isNavAction(tr.ActionType), errors.New(i18n.RenderCtx(ctx, msg.M(contract.FlowActionPathRequired, msg.Params{"action": tr.ActionType}))), nil)
+		return util.Pick[error](isNavAction(tr.ActionType), errors.New(i18n.RenderCtx(ctx, msg.M(contract.FlowActionPathRequired, msg.Params{"action": tr.ActionType}))), nil)
 	}
 	for _, ref := range refs {
 		if ref.TargetPageID != "" {

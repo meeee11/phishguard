@@ -31,13 +31,6 @@ const (
 	warRoomFeedCap = 50
 )
 
-func warRoomTern[T any](cond bool, a, b T) T {
-	if cond {
-		return a
-	}
-	return b
-}
-
 func runWarRoomQuery[T any](wg *sync.WaitGroup, sem chan struct{}, cid, name string, dst *T, fallback T, fn func() (T, error)) {
 	wg.Add(1)
 	go func() {
@@ -154,7 +147,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 	if !startedAt.Valid() && c.Status != string(domaincampaign.StatusDraft) {
 		startedAt = c.CreatedAt
 	}
-	denom := warRoomTern(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
+	denom := util.Pick(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
 	openRate, clickRate, downloadRate, submitRate, qrRate := wrPct1(funnel.Opened, denom), wrPct1(funnel.Clicked, denom), wrPct1(funnel.Downloaded, denom), wrPct1(funnel.Submitted, denom), wrPct1(funnel.QRScanned, denom)
 	osCounts, geoAgg := make(map[string]int, 8), make(map[string]*domaincampaign.WarRoomGeoRegion, 16)
 	type uaPair struct{ os, browser string }
@@ -235,7 +228,7 @@ func (s *Service) BuildWarRoom(ctx context.Context, cid string) (domaincampaign.
 }
 
 func wrRoundPct(n, d int) float64 {
-	return warRoomTern(d <= 0 || n <= 0, 0.0, math.Round(float64(n)*1000/float64(d))/10)
+	return util.Pick(d <= 0 || n <= 0, 0.0, math.Round(float64(n)*1000/float64(d))/10)
 }
 func wrPct1(n, d int) float64 { return min(wrRoundPct(n, d), 100) }
 func clampRisk(sr, cr, or float64) int {
@@ -246,7 +239,7 @@ func wrShortID(id string) string { return id[:min(len(id), 8)] }
 func buildWarRoomDepartments(ctx context.Context, orgStats []store.OrgUnitStat) []domaincampaign.WarRoomDepartmentRow {
 	out, unassigned := make([]domaincampaign.WarRoomDepartmentRow, 0, len(orgStats)), i18n.T(ctx, "report.unassigned")
 	for _, s := range orgStats {
-		d := warRoomTern(s.Sent > 0, s.Sent, s.Targets)
+		d := util.Pick(s.Sent > 0, s.Sent, s.Targets)
 		cr, sr, or := wrPct1(s.Clicked, d), wrPct1(s.Submitted, d), wrPct1(s.Opened, d)
 		name := cmp.Or(strings.TrimSpace(s.Department), strings.TrimSpace(s.Path), strings.TrimSpace(s.Company), unassigned)
 		out = append(out, domaincampaign.WarRoomDepartmentRow{OrgUnitID: s.OrgUnitID, Name: name, Path: s.Path, Targets: s.Targets, Sent: s.Sent, Opened: s.Opened, Clicked: s.Clicked, Submitted: s.Submitted, ClickRate: cr, SubmitRate: sr, RiskScore: clampRisk(sr, cr, or)})
@@ -367,7 +360,7 @@ func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid strin
 				pt, ok := byDay[dc.Day]
 				if !ok {
 					parsed, _ := time.ParseInLocation("2006-01-02", dc.Day, loc)
-					pt = &domaincampaign.WarRoomTimelinePoint{Label: warRoomTern(len(dc.Day) == 10, dc.Day[min(5, len(dc.Day)):], dc.Day), At: doctime.New(parsed)}
+					pt = &domaincampaign.WarRoomTimelinePoint{Label: util.Pick(len(dc.Day) == 10, dc.Day[min(5, len(dc.Day)):], dc.Day), At: doctime.New(parsed)}
 					byDay[dc.Day] = pt
 				}
 				incTimeline(pt, dc.Stage, dc.Count)
@@ -381,8 +374,8 @@ func buildWarRoomTimeline(ctx context.Context, repo warRoomRepository, cid strin
 		}
 	}
 	is5m := minT.IsZero() || maxT.Sub(minT) <= 3*time.Hour
-	mode, step, n := warRoomTern(is5m, "5m", "1h"), warRoomTern(is5m, 5*time.Minute, time.Hour), 24
-	ref := warRoomTern(!maxT.IsZero() && now.Sub(maxT) > time.Duration(n)*step, maxT.In(loc), now.In(loc))
+	mode, step, n := util.Pick(is5m, "5m", "1h"), util.Pick(is5m, 5*time.Minute, time.Hour), 24
+	ref := util.Pick(!maxT.IsZero() && now.Sub(maxT) > time.Duration(n)*step, maxT.In(loc), now.In(loc))
 	// Align by subtracting local minute/second/ns remainders from ref so both
 	// fractional-hour zones (e.g. +05:30) and DST fall-back repeated hours stay exact.
 	remMin := ref.Minute()
@@ -474,12 +467,12 @@ func extractFeedDetail(eventType, metadataJSON string) string {
 func maskTargetIdentity(displayName, email, fallbackID string) string {
 	if name := strings.TrimSpace(displayName); name != "" {
 		r := []rune(name)
-		return warRoomTern(len(r) <= 2, string(r[0])+"*", string(r[0])+strings.Repeat("*", min(max(len(r)-2, 0), 3))+string(r[len(r)-1]))
+		return util.Pick(len(r) <= 2, string(r[0])+"*", string(r[0])+strings.Repeat("*", min(max(len(r)-2, 0), 3))+string(r[len(r)-1]))
 	}
 	if addr := strings.TrimSpace(email); addr != "" {
 		if at := strings.IndexByte(addr, '@'); at > 0 {
 			local := []rune(addr[:at])
-			return string(local[:warRoomTern(len(local) <= 2, 1, 2)]) + "***" + addr[at:]
+			return string(local[:util.Pick(len(local) <= 2, 1, 2)]) + "***" + addr[at:]
 		}
 		return "***"
 	}
@@ -518,15 +511,15 @@ func formatCompactGeo(country, province, city, district, zone, display string, i
 		return z
 	}
 	if isPrivate {
-		return warRoomTern(display != "" && !isEN, display, warRoomTern(isEN, "Private / LAN", "内网 / LAN"))
+		return util.Pick(display != "" && !isEN, display, util.Pick(isEN, "Private / LAN", "内网 / LAN"))
 	}
 	parts := make([]string, 0, 3)
-	for _, v := range warRoomTern(province != "" || city != "", []string{province, city, district}, []string{country}) {
+	for _, v := range util.Pick(province != "" || city != "", []string{province, city, district}, []string{country}) {
 		if v = strings.TrimSpace(v); v != "" && v != "0" && !slices.Contains(parts, v) && len(parts) < 3 {
 			parts = append(parts, v)
 		}
 	}
-	return warRoomTern(len(parts) > 0, strings.Join(parts, " · "), strings.TrimSpace(display))
+	return util.Pick(len(parts) > 0, strings.Join(parts, " · "), strings.TrimSpace(display))
 }
 
 func classifyGeoBucket(country, province, city, zone, display string, isPrivate, isEN bool) (string, string) {
@@ -534,7 +527,7 @@ func classifyGeoBucket(country, province, city, zone, display string, isPrivate,
 		return "zone:" + z, z
 	}
 	if isPrivate {
-		return "private", warRoomTern(isEN, "Private / LAN", "内网 / LAN")
+		return "private", util.Pick(isEN, "Private / LAN", "内网 / LAN")
 	}
 	p, c := strings.TrimSpace(province), strings.TrimSpace(city)
 	if p != "" && c != "" && p != c {
@@ -543,5 +536,5 @@ func classifyGeoBucket(country, province, city, zone, display string, isPrivate,
 	if v := cmp.Or(p, c, strings.TrimSpace(country), strings.TrimSpace(display)); v != "" {
 		return v, v
 	}
-	return "unknown", warRoomTern(isEN, "Unknown Region", "未知地区")
+	return "unknown", util.Pick(isEN, "Unknown Region", "未知地区")
 }

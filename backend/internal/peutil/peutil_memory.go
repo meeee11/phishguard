@@ -28,7 +28,7 @@ type PackageOptions struct {
 
 // ApplyPackagingBytes applies all requested PE resource mutations in a single
 // ResourceSet pass, returning a freshly checksummed PE image.
-func (s *Service) ApplyPackagingBytes(base []byte, opts PackageOptions) ([]byte, error) {
+func ApplyPackagingBytes(base []byte, opts PackageOptions) ([]byte, error) {
 	var srcRS *winres.ResourceSet
 	if len(opts.ResourcesEXE) > 0 {
 		rs, err := winres.LoadFromEXE(bytes.NewReader(opts.ResourcesEXE))
@@ -95,12 +95,16 @@ func (s *Service) ApplyPackagingBytes(base []byte, opts PackageOptions) ([]byte,
 	})
 }
 
-func (s *Service) AddSignatureBytes(data, cert []byte) ([]byte, error) {
-	_, _, tableOff, err := readPECertInfo(bytes.NewReader(data))
+func AddSignatureBytes(data, cert []byte) ([]byte, error) {
+	hdr, err := parsePEHeaderLayout(data)
 	if err != nil {
 		return nil, err
 	}
-	if tableOff < 0 || tableOff+8 > int64(len(data)) {
+	if hdr.rvaCount <= 4 {
+		return nil, errors.New("PE optional header lacks certificate directory entry")
+	}
+	tableOff := hdr.dirBase + 4*8
+	if tableOff < 0 || tableOff+8 > len(data) {
 		return nil, fmt.Errorf("invalid certificate table offset %d (file size %d)", tableOff, len(data))
 	}
 	pad := (8 - len(data)%8) % 8

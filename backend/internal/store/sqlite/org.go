@@ -142,30 +142,6 @@ func isUniqueViolation(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "unique constraint failed")
 }
 
-func placeholders(n int) string {
-	if n <= 0 {
-		return "NULL"
-	}
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
-}
-
-func toAnySlice[T any](ids []T) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = id
-	}
-	return out
-}
-
-func chunked[T any](ids []T, fn func(chunk []T) error) error {
-	for start := 0; start < len(ids); start += chunkSize {
-		if err := fn(ids[start:min(start+chunkSize, len(ids))]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *Store) CreateUnit(ctx context.Context, u OrgUnit) (OrgUnit, error) {
 	u.Name = strings.TrimSpace(u.Name)
 	if u.Name == "" {
@@ -274,6 +250,19 @@ func (s *Store) MoveUnit(ctx context.Context, id, newParentID string) (OrgUnit, 
 	return s.GetUnit(ctx, id)
 }
 
+func queryOrgUnitDeletionImpact(ctx context.Context, exec sqlExecutor, id string, now doctime.Instant) (OrgDeletionImpact, error) {
+	var imp OrgDeletionImpact
+	err := exec.QueryRowContext(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM org_units WHERE parent_id = ?),
+			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND (valid_to IS NULL OR valid_to > ?)),
+			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL AND valid_to <= ?),
+			(SELECT COUNT(*) FROM rosters WHERE org_unit_id = ?),
+			(SELECT COUNT(*) FROM campaigns WHERE org_unit_id = ?)`,
+		id, id, now, id, now, id, id).Scan(&imp.Children, &imp.ActiveMemberships, &imp.EndedMemberships, &imp.RostersScoped, &imp.CampaignsScoped)
+	return imp, err
+}
+
 func (s *Store) DeleteUnit(ctx context.Context, id string, purgeHistory bool) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
@@ -281,34 +270,27 @@ func (s *Store) DeleteUnit(ctx context.Context, id string, purgeHistory bool) er
 			return err
 		}
 		now := doctime.Now()
-		var children, active, ended, rostersHere, campaignsHere int
-		if err := exec.QueryRowContext(ctx, `
-			SELECT
-				(SELECT COUNT(*) FROM org_units WHERE parent_id = ?),
-				(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND (valid_to IS NULL OR valid_to > ?)),
-				(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL AND valid_to <= ?),
-				(SELECT COUNT(*) FROM rosters WHERE org_unit_id = ?),
-				(SELECT COUNT(*) FROM campaigns WHERE org_unit_id = ?)`,
-			id, id, now, id, now, id, id).Scan(&children, &active, &ended, &rostersHere, &campaignsHere); err != nil {
+		imp, err := queryOrgUnitDeletionImpact(ctx, exec, id, now)
+		if err != nil {
 			return fmt.Errorf("delete org unit: %w", err)
 		}
-		if children > 0 || active > 0 {
+		if imp.Children > 0 || imp.ActiveMemberships > 0 {
 			return ErrOrgUnitInUse
 		}
-		if (ended > 0 || rostersHere > 0 || campaignsHere > 0) && !purgeHistory {
+		if (imp.EndedMemberships > 0 || imp.RostersScoped > 0 || imp.CampaignsScoped > 0) && !purgeHistory {
 			return ErrOrgUnitHasHistory
 		}
-		if ended > 0 {
+		if imp.EndedMemberships > 0 {
 			if _, err := exec.ExecContext(ctx, `DELETE FROM memberships WHERE org_unit_id = ?`, id); err != nil {
 				return fmt.Errorf("delete org unit history: %w", err)
 			}
 		}
-		if rostersHere > 0 {
+		if imp.RostersScoped > 0 {
 			if _, err := exec.ExecContext(ctx, `UPDATE rosters SET org_unit_id = '', updated_at = ? WHERE org_unit_id = ?`, now, id); err != nil {
 				return fmt.Errorf("detach rosters from unit: %w", err)
 			}
 		}
-		if campaignsHere > 0 {
+		if imp.CampaignsScoped > 0 {
 			if _, err := exec.ExecContext(ctx, `UPDATE campaigns SET org_unit_id = '', updated_at = ? WHERE org_unit_id = ?`, now, id); err != nil {
 				return fmt.Errorf("detach campaigns from unit: %w", err)
 			}
@@ -348,16 +330,7 @@ func (s *Store) GetOrgStats(ctx context.Context, month string, asOf int64) (doma
 }
 
 func (s *Store) GetOrgUnitDeletionImpact(ctx context.Context, id string) (OrgDeletionImpact, error) {
-	now := doctime.Now()
-	var imp OrgDeletionImpact
-	err := s.reader(ctx).QueryRowContext(ctx, `
-		SELECT
-			(SELECT COUNT(*) FROM org_units WHERE parent_id = ?),
-			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND (valid_to IS NULL OR valid_to > ?)),
-			(SELECT COUNT(*) FROM memberships WHERE org_unit_id = ? AND valid_to IS NOT NULL AND valid_to <= ?),
-			(SELECT COUNT(*) FROM rosters WHERE org_unit_id = ?),
-			(SELECT COUNT(*) FROM campaigns WHERE org_unit_id = ?)`,
-		id, id, now, id, now, id, id).Scan(&imp.Children, &imp.ActiveMemberships, &imp.EndedMemberships, &imp.RostersScoped, &imp.CampaignsScoped)
+	imp, err := queryOrgUnitDeletionImpact(ctx, s.reader(ctx), id, doctime.Now())
 	return imp, wrapErr("org unit deletion impact", err)
 }
 

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -18,7 +17,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -492,8 +490,8 @@ func (m *Manager) runBinaryDownload(toolsDir, fallbackURL string) error {
 }
 
 func buildLocalTargetWithPorts(ss store.SiteService, httpPort, tlsPort int) (string, string, bool, error) {
-	insecure := strings.EqualFold(strings.TrimSpace(ss.Scheme), "https")
-	scheme := util.Pick(insecure, "https", "http")
+	scheme := ss.EffectiveScheme()
+	insecure := scheme == string(domainsite.SchemeHTTPS)
 	if ss.ServingMode == string(domainsite.ServingModeDomain) {
 		if len(ss.Hostnames) == 0 || strings.TrimSpace(ss.Hostnames[0]) == "" {
 			return "", "", false, errors.New("domain-mode site has no configured hostname")
@@ -513,11 +511,9 @@ func buildLocalTargetWithPorts(ss store.SiteService, httpPort, tlsPort int) (str
 	if ss.Port <= 0 {
 		return "", "", false, errors.New("site has no valid port")
 	}
-	host := strings.TrimSpace(ss.BindAddr)
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = "127.0.0.1"
-	}
-	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, strconv.Itoa(ss.Port))), "", insecure, nil
+	localSS := ss
+	localSS.PublicURL = ""
+	return localSS.BaseURL(true), "", insecure, nil
 }
 
 func sanitizeSecret(s, tok string) string {

@@ -61,6 +61,15 @@ func ActorFromContext(ctx context.Context) (store.User, bool) {
 	u, ok := ctx.Value(actorContextKey{}).(store.User)
 	return u, ok
 }
+func ActorName(ctx context.Context, fallback string) string {
+	if u, ok := ActorFromContext(ctx); ok && strings.TrimSpace(u.Username) != "" {
+		return strings.TrimSpace(u.Username)
+	}
+	if u, ok := InternalActorFromContext(ctx); ok && strings.TrimSpace(u.Username) != "" {
+		return strings.TrimSpace(u.Username)
+	}
+	return fallback
+}
 func WithInternalActor(ctx context.Context, user store.User) context.Context {
 	return context.WithValue(ctx, internalActorContextKey{}, user)
 }
@@ -108,70 +117,101 @@ func SessionExpiryFromContext(ctx context.Context) (time.Time, bool) {
 	return t, ok && !t.IsZero()
 }
 
+type trustedProxyState struct {
+	parsed    proxytrust.Trusted
+	spec      string
+	origin    string
+	flagSpec  string
+	storedSet bool
+}
+
 var (
-	trustedProxies          atomic.Pointer[proxytrust.Trusted]
-	trustedProxiesFlagSpec  atomic.Value
-	trustedProxiesStoredSet atomic.Value
-	trustedProxiesSpec      atomic.Value
-	trustedProxiesOrigin    atomic.Value
-	warnedForwardedHeader   sync.Once
-	loopbackTrusted, _      = proxytrust.Parse("127.0.0.1,::1")
-	DefaultExportGuard      = NewExportGuard(exportRequestsPerMinute, exportMaxConcurrent)
+	trustedProxyMu        sync.Mutex
+	trustedProxies        atomic.Pointer[trustedProxyState]
+	warnedForwardedHeader sync.Once
+	loopbackTrusted, _    = proxytrust.Parse("127.0.0.1,::1")
+	DefaultExportGuard    = NewExportGuard(exportRequestsPerMinute, exportMaxConcurrent)
 )
 
-func applyTrustedProxies(spec, origin string) error {
-	parsed, err := proxytrust.Parse(spec)
-	if err != nil {
+func loadTrustedProxyState() trustedProxyState {
+	if st := trustedProxies.Load(); st != nil {
+		return *st
+	}
+	return trustedProxyState{origin: TrustedProxiesFromDefault}
+}
+
+func updateTrustedProxyState(fn func(*trustedProxyState) error) error {
+	trustedProxyMu.Lock()
+	defer trustedProxyMu.Unlock()
+	next := loadTrustedProxyState()
+	if err := fn(&next); err != nil {
 		return err
 	}
-	trustedProxies.Store(&parsed)
-	trustedProxiesSpec.Store(spec)
-	trustedProxiesOrigin.Store(origin)
+	trustedProxies.Store(&next)
 	return nil
 }
 
 func SetTrustedProxies(spec string) error {
-	if err := applyTrustedProxies(spec, TrustedProxiesFromFlag); err != nil {
-		return err
-	}
-	trustedProxiesFlagSpec.Store(spec)
-	return nil
+	return updateTrustedProxyState(func(st *trustedProxyState) error {
+		parsed, err := proxytrust.Parse(spec)
+		if err != nil {
+			return err
+		}
+		st.parsed, st.spec, st.origin, st.flagSpec = parsed, spec, TrustedProxiesFromFlag, spec
+		return nil
+	})
 }
 
 func SetTrustedProxiesFromSettings(spec string) error {
-	if err := applyTrustedProxies(spec, TrustedProxiesFromSettings); err != nil {
-		return err
-	}
-	trustedProxiesStoredSet.Store(true)
-	return nil
+	return updateTrustedProxyState(func(st *trustedProxyState) error {
+		parsed, err := proxytrust.Parse(spec)
+		if err != nil {
+			return err
+		}
+		st.parsed, st.spec, st.origin, st.storedSet = parsed, spec, TrustedProxiesFromSettings, true
+		return nil
+	})
 }
 
-func ResetTrustedProxiesToDefault()        { _ = applyTrustedProxies("", TrustedProxiesFromDefault) }
-func TrustedProxiesSpec() string           { s, _ := trustedProxiesSpec.Load().(string); return s }
-func TrustedProxiesFlag() string           { s, _ := trustedProxiesFlagSpec.Load().(string); return s }
-func TrustedProxiesStored() bool           { b, _ := trustedProxiesStoredSet.Load().(bool); return b }
-func MarkTrustedProxiesStored(stored bool) { trustedProxiesStoredSet.Store(stored) }
+func ResetTrustedProxiesToDefault() {
+	_ = updateTrustedProxyState(func(st *trustedProxyState) error {
+		st.parsed, st.spec, st.origin = proxytrust.Trusted{}, "", TrustedProxiesFromDefault
+		return nil
+	})
+}
+func TrustedProxiesSpec() string { return loadTrustedProxyState().spec }
+func TrustedProxiesFlag() string { return loadTrustedProxyState().flagSpec }
+func TrustedProxiesStored() bool { return loadTrustedProxyState().storedSet }
+func MarkTrustedProxiesStored(stored bool) {
+	_ = updateTrustedProxyState(func(st *trustedProxyState) error {
+		st.storedSet = stored
+		return nil
+	})
+}
 func TrustedProxiesOrigin() string {
-	if origin, _ := trustedProxiesOrigin.Load().(string); origin != "" {
+	if origin := loadTrustedProxyState().origin; origin != "" {
 		return origin
 	}
 	return TrustedProxiesFromDefault
 }
-func TrustedProxiesConfigured() bool { p := trustedProxies.Load(); return p != nil && !p.Empty() }
+func TrustedProxiesConfigured() bool {
+	st := trustedProxies.Load()
+	return st != nil && !st.parsed.Empty()
+}
 
 func IsTrustedProxyPeer(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	p := trustedProxies.Load()
-	if p == nil || p.Empty() {
+	st := trustedProxies.Load()
+	if st == nil || st.parsed.Empty() {
 		return false
 	}
 	peer, err := netip.ParseAddr(PeerIP(r))
 	if err != nil {
 		return false
 	}
-	return p.Contains(peer.Unmap())
+	return st.parsed.Contains(peer.Unmap())
 }
 
 func peerTrustedForTunnelCF(r *http.Request, peer netip.Addr) bool {
@@ -208,8 +248,8 @@ func ClientIP(r *http.Request) string {
 			logutil.Warnf("X-Forwarded-For present (socket peer %s) but no trusted proxy is configured; using socket peer.", PeerIP(r))
 		})
 	}
-	if p := trustedProxies.Load(); p != nil {
-		return p.ClientIP(r.RemoteAddr, r.Header)
+	if st := trustedProxies.Load(); st != nil {
+		return st.parsed.ClientIP(r.RemoteAddr, r.Header)
 	}
 	return (proxytrust.Trusted{}).ClientIP(r.RemoteAddr, r.Header)
 }
@@ -245,7 +285,7 @@ func RequestIsTLS(r *http.Request) bool {
 	if peerTrustedForTunnelCF(r, peer) {
 		return true
 	}
-	if p := trustedProxies.Load(); p != nil && p.Contains(peer) {
+	if st := trustedProxies.Load(); st != nil && st.parsed.Contains(peer) {
 		return true
 	}
 	return false

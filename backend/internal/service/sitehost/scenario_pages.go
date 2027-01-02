@@ -3,7 +3,6 @@ package sitehost
 import (
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -186,7 +185,7 @@ func compileSiteConfig(cfg domainsite.Config) *compiledSiteConfig {
 		case domainsite.MountKindStaticText:
 			ct := cmp.Or(m.ContentType, "text/plain; charset=utf-8")
 			cm.ctHeader, cm.statusCode = []string{ct}, clampStatus(m.StatusCode, 200, 599, http.StatusOK)
-			cm.compressedBody = newCompressedBody([]byte(m.Body), isCompressibleContentType(ct))
+			cm.compressedBody = newCompressedBody([]byte(m.Body), util.IsCompressibleContentType(ct))
 		case domainsite.MountKindRedirect:
 			if m.RedirectURL == "" || !safeweb.ValidRedirectTarget(m.RedirectURL) {
 				continue
@@ -891,13 +890,6 @@ func (sc siteCtx) checkPageAccess(w http.ResponseWriter, r *http.Request, requir
 	return tok, raw, tracked, preview, true
 }
 
-var htmlGzipPool = sync.Pool{
-	New: func() any {
-		w, _ := gzip.NewWriterLevel(io.Discard, 4)
-		return w
-	},
-}
-
 var htmlBufPool = sync.Pool{
 	New: func() any {
 		return bytes.NewBuffer(make([]byte, 0, 8<<10))
@@ -915,12 +907,10 @@ func writeHTMLResp(w http.ResponseWriter, r *http.Request, body string, cookieMo
 	if len(body) >= 1024 && r != nil && util.RequestAcceptsGzip(r) {
 		buf := htmlBufPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		gz := htmlGzipPool.Get().(*gzip.Writer)
-		gz.Reset(buf)
+		gz := util.GetGzipWriter(buf)
 		_, werr := io.WriteString(gz, body)
 		cerr := gz.Close()
-		gz.Reset(io.Discard)
-		htmlGzipPool.Put(gz)
+		util.PutGzipWriter(gz)
 		if werr == nil && cerr == nil && buf.Len() > 0 && buf.Len() < len(body) {
 			if isCookie {
 				hdr["Vary"] = []string{"Accept-Encoding, Cookie"}
@@ -1669,7 +1659,7 @@ func (sr *Runner) serveAssetFile(w http.ResponseWriter, r *http.Request, dir str
 	if etag != "" {
 		hdr["Etag"] = []string{etag}
 		if !privateNoStore && etagMatched(r, etag) {
-			if isCompressibleContentType(asset.ContentType) && asset.SizeBytes >= 1024 {
+			if util.IsCompressibleContentType(asset.ContentType) && asset.SizeBytes >= 1024 {
 				hdr["Vary"] = varyAcceptEncHeader
 			}
 			w.WriteHeader(http.StatusNotModified)

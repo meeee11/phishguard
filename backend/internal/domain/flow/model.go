@@ -12,6 +12,7 @@ import (
 
 	"phishguard/internal/doctime"
 	"phishguard/internal/redact"
+	"phishguard/internal/util"
 	"phishguard/pkg/safeweb"
 )
 
@@ -458,7 +459,7 @@ func (c *ScenarioConfig) Normalize() {
 	}
 	c.ReentryPolicy = ReentryPolicy(strings.TrimSpace(string(c.ReentryPolicy)))
 	if len(c.DecisionHosts) > 0 {
-		c.DecisionHosts = dedupeStrings(c.DecisionHosts, normalizeDecisionHost, nil)
+		c.DecisionHosts = util.DedupeStringsBy(c.DecisionHosts, normalizeDecisionHost, nil)
 	}
 	if len(c.CanvasLayout) == 0 {
 		c.CanvasLayout = nil
@@ -533,7 +534,7 @@ func (tc *PageTrackingConfig) Normalize() {
 		tc.Rules = clean
 	}
 	if len(tc.ExcludeFields) > 0 {
-		tc.ExcludeFields = dedupeStrings(tc.ExcludeFields, strings.TrimSpace, strings.ToLower)
+		tc.ExcludeFields = util.DedupeStringsBy(tc.ExcludeFields, strings.TrimSpace, strings.ToLower)
 	}
 }
 
@@ -833,21 +834,4 @@ func visitPageTargetMaps(actionType string, rawMap map[string]any, fn func(map[s
 			}
 		}
 	}
-}
-
-func dedupeStrings(in []string, norm, keyFn func(string) string) []string {
-	seen, out := make(map[string]bool, len(in)), make([]string, 0, len(in))
-	for _, raw := range in {
-		if s := norm(raw); s != "" {
-			key := s
-			if keyFn != nil {
-				key = keyFn(s)
-			}
-			if !seen[key] {
-				seen[key] = true
-				out = append(out, s)
-			}
-		}
-	}
-	return out
 }

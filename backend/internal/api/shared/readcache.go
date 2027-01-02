@@ -3,13 +3,11 @@ package shared
 import (
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -23,16 +21,7 @@ import (
 
 var (
 	errReadCachePanicked = errors.New("cached computation panicked")
-	readCacheGzipPool    = sync.Pool{New: func() any {
-		gw, _ := gzip.NewWriterLevel(io.Discard, 4)
-		return gw
-	}}
-	readCacheGzipBufPool = sync.Pool{New: func() any {
-		var buf bytes.Buffer
-		buf.Grow(4096)
-		return &buf
-	}}
-	readCacheJSONPool = sync.Pool{New: func() any {
+	readCacheBufPool     = sync.Pool{New: func() any {
 		var buf bytes.Buffer
 		buf.Grow(4096)
 		return &buf
@@ -85,20 +74,18 @@ func buildReadCacheEntry(data []byte, scope string, now time.Time, ttl time.Dura
 	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
 	var gz []byte
 	if len(data) >= readCacheMinGzipBytes {
-		buf := readCacheGzipBufPool.Get().(*bytes.Buffer)
+		buf := readCacheBufPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		gw := readCacheGzipPool.Get().(*gzip.Writer)
-		gw.Reset(buf)
+		gw := util.GetGzipWriter(buf)
 		_, werr := gw.Write(data)
 		cerr := gw.Close()
-		gw.Reset(io.Discard)
-		readCacheGzipPool.Put(gw)
+		util.PutGzipWriter(gw)
 		if werr == nil && cerr == nil && buf.Len() < len(data) {
 			gz = bytes.Clone(buf.Bytes())
 		}
 		if buf.Cap() <= 256<<10 {
 			buf.Reset()
-			readCacheGzipBufPool.Put(buf)
+			readCacheBufPool.Put(buf)
 		}
 	}
 	staleTTL := max(ttl*4, 6*time.Second)
@@ -230,14 +217,14 @@ func (c *ReadCache) runCall(key, scope string, curEpoch, curScopeEpoch uint64, c
 }
 
 func encodeJSONNoEscape(v any) ([]byte, error) {
-	buf := readCacheJSONPool.Get().(*bytes.Buffer)
+	buf := readCacheBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	err := enc.Encode(v)
 	if err != nil {
 		if buf.Cap() <= 256<<10 {
-			readCacheJSONPool.Put(buf)
+			readCacheBufPool.Put(buf)
 		}
 		return nil, err
 	}
@@ -245,7 +232,7 @@ func encodeJSONNoEscape(v any) ([]byte, error) {
 	out := make([]byte, len(raw))
 	copy(out, raw)
 	if buf.Cap() <= 256<<10 {
-		readCacheJSONPool.Put(buf)
+		readCacheBufPool.Put(buf)
 	}
 	return out, nil
 }

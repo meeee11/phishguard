@@ -26,6 +26,7 @@ import (
 	"phishguard/internal/logutil"
 	"phishguard/internal/redact"
 	"phishguard/internal/store"
+	"phishguard/internal/ttlcache"
 	"phishguard/internal/util"
 	"phishguard/pkg/contract"
 	"phishguard/pkg/i18n"
@@ -36,7 +37,7 @@ import (
 const (
 	scenarioCacheTTL, sessionNotFoundCacheTTL                              = 30 * time.Second, 5 * time.Second
 	sessionTTL, cleanupInterval                                            = 30 * time.Minute, 60 * time.Second
-	sessionCacheShards, sessionCacheMaxPerShd                              = 64, (100_000 + 63) / 64
+	sessionCacheMaxPerShd                                                  = (100_000 + ttlcache.NumShards - 1) / ttlcache.NumShards
 	webhookQueueDepth, webhookDrainTimeout                                 = 64, 5 * time.Second
 	decisionBreakerThreshold, decisionBreakerCap                           = 5, 128
 	decisionBreakerCooldown, decisionMaxRespBytes                          = 30 * time.Second, 16 << 10
@@ -163,13 +164,6 @@ func (e *RedirectRequiredError) Error() string { return "redirect required: " + 
 
 // ── Sharded Session Cache ──
 
-type sessionCacheShard struct {
-	mu       sync.RWMutex
-	sessions map[string]sessionEntry
-	epoch    atomic.Uint64
-	_        [16]byte
-}
-
 type sessionEntry struct {
 	session   *store.FlowSession
 	notFound  bool
@@ -177,67 +171,28 @@ type sessionEntry struct {
 }
 
 type sessionCache struct {
-	shards   [sessionCacheShards]sessionCacheShard
+	m        ttlcache.Sharded[string, sessionEntry]
 	ttl      time.Duration
-	stopCh   chan struct{}
-	stopWg   sync.WaitGroup
-	stopOnce sync.Once
+	stopFunc func()
 }
 
-func sessionShardIndex(tokenHash string) uint32 {
-	var h uint32 = 2166136261
-	for i := 0; i < len(tokenHash) && i < 8; i++ {
-		h = (h ^ uint32(tokenHash[i])) * 16777619
+func sessionShardHash(tokenHash string) uint32 {
+	if len(tokenHash) > 8 {
+		tokenHash = tokenHash[:8]
 	}
-	return (h ^ (h >> 6)) & (sessionCacheShards - 1)
+	h := ttlcache.FNV32a(tokenHash)
+	return h ^ (h >> 6)
 }
 
 func newSessionCache(ttl, interval time.Duration) *sessionCache {
-	c := &sessionCache{ttl: ttl, stopCh: make(chan struct{})}
-	c.stopWg.Add(1)
-	go func() {
-		defer c.stopWg.Done()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-c.stopCh:
-				return
-			case <-ticker.C:
-				now := time.Now()
-				for i := range c.shards {
-					c.shards[i].mu.Lock()
-					c.shards[i].evictExpiredLocked(now)
-					c.shards[i].mu.Unlock()
-				}
-			}
-		}
-	}()
+	c := &sessionCache{ttl: ttl}
+	c.stopFunc = ttlcache.StartSweep(interval, func() { c.m.Prune(nil) })
 	return c
 }
 
-func (sh *sessionCacheShard) evictExpiredLocked(now time.Time) {
-	for k, e := range sh.sessions {
-		if now.After(e.expiresAt) {
-			delete(sh.sessions, k)
-		}
-	}
-}
-
 func (c *sessionCache) getState(tokenHash string) (*store.FlowSession, bool, bool) {
-	sh := &c.shards[sessionShardIndex(tokenHash)]
-	sh.mu.RLock()
-	entry, ok := sh.sessions[tokenHash]
-	sh.mu.RUnlock()
+	entry, ok := c.m.Get(sessionShardHash(tokenHash), tokenHash)
 	if !ok {
-		return nil, false, false
-	}
-	if now := time.Now(); now.After(entry.expiresAt) {
-		sh.mu.Lock()
-		if cur, still := sh.sessions[tokenHash]; still && now.After(cur.expiresAt) {
-			delete(sh.sessions, tokenHash)
-		}
-		sh.mu.Unlock()
 		return nil, false, false
 	}
 	if entry.notFound {
@@ -248,7 +203,7 @@ func (c *sessionCache) getState(tokenHash string) (*store.FlowSession, bool, boo
 }
 
 func (c *sessionCache) shardEpoch(tokenHash string) uint64 {
-	return c.shards[sessionShardIndex(tokenHash)].epoch.Load()
+	return c.m.Epoch(sessionShardHash(tokenHash))
 }
 
 func (c *sessionCache) putEntryIfEpoch(tokenHash string, entry sessionEntry, forceEvict bool, expectedEpoch uint64) {
@@ -256,38 +211,14 @@ func (c *sessionCache) putEntryIfEpoch(tokenHash string, entry sessionEntry, for
 }
 
 func (c *sessionCache) putEntryMode(tokenHash string, entry sessionEntry, forceEvict bool, expectedEpoch uint64, checkEpoch, bumpEpoch bool) {
-	now := time.Now()
-	sh := &c.shards[sessionShardIndex(tokenHash)]
-	sh.mu.Lock()
-	defer sh.mu.Unlock()
-	if checkEpoch && sh.epoch.Load() != expectedEpoch {
-		return
-	}
-	if sh.sessions == nil {
-		sh.sessions = make(map[string]sessionEntry, 16)
-	}
-	if cur, ok := sh.sessions[tokenHash]; entry.notFound && ok && !cur.notFound && now.Before(cur.expiresAt) {
-		return
-	}
-	if len(sh.sessions) >= sessionCacheMaxPerShd {
-		sh.evictExpiredLocked(now)
-		if len(sh.sessions) >= sessionCacheMaxPerShd {
-			if !forceEvict {
-				return
+	c.m.MutateEpoch(sessionShardHash(tokenHash), tokenHash, sessionCacheMaxPerShd, max(sessionCacheMaxPerShd/10, 1),
+		expectedEpoch, checkEpoch, bumpEpoch, forceEvict,
+		func(cur ttlcache.Entry[sessionEntry], ok bool, now time.Time) (ttlcache.Entry[sessionEntry], bool) {
+			if entry.notFound && ok && !cur.Val.notFound && now.Before(cur.ExpiresAt) {
+				return cur, false
 			}
-			target := sessionCacheMaxPerShd - max(sessionCacheMaxPerShd/10, 1)
-			for k := range sh.sessions {
-				delete(sh.sessions, k)
-				if len(sh.sessions) <= target {
-					break
-				}
-			}
-		}
-	}
-	sh.sessions[tokenHash] = entry
-	if bumpEpoch {
-		sh.epoch.Add(1)
-	}
+			return ttlcache.Entry[sessionEntry]{Val: entry, ExpiresAt: entry.expiresAt}, true
+		})
 }
 
 func (c *sessionCache) Set(tokenHash string, fs *store.FlowSession) {
@@ -298,16 +229,13 @@ func (c *sessionCache) Set(tokenHash string, fs *store.FlowSession) {
 }
 
 func (c *sessionCache) Delete(tokenHash string) {
-	sh := &c.shards[sessionShardIndex(tokenHash)]
-	sh.mu.Lock()
-	sh.epoch.Add(1)
-	delete(sh.sessions, tokenHash)
-	sh.mu.Unlock()
+	c.m.Delete(sessionShardHash(tokenHash), tokenHash)
 }
 
 func (c *sessionCache) stop() {
-	c.stopOnce.Do(func() { close(c.stopCh) })
-	c.stopWg.Wait()
+	if c.stopFunc != nil {
+		c.stopFunc()
+	}
 }
 
 // ── Template Substitution ──
@@ -959,7 +887,7 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 				}
 				if result != nil && result.Redirect != "" {
 					isInternal := strings.HasPrefix(result.Redirect, "/") && !strings.HasPrefix(result.Redirect, "//") && !strings.HasPrefix(result.Redirect, "/\\") && !strings.Contains(result.Redirect, "\\")
-					hop := defaultStr(target, canonicalClickPath(result.Redirect))
+					hop := util.FirstNonEmpty(target, canonicalClickPath(result.Redirect))
 					if isInternal && hop != "" && slices.Contains(chain, hop) {
 						e.persistPageLoadChain(ctx, session, chain, "restore")
 						e.recordDrop(ctx, session, store.DropTriggerRejected, "flow", "page_load 回环已阻断（"+page.Path+"）")
@@ -1370,7 +1298,7 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 
 func (e *FlowEngine) ProcessTrigger(ctx context.Context, session *store.FlowSession, page store.ScenarioPage, triggerType string, data map[string]string, meta ...SubmitMeta) (*TransitionResult, error) {
 	reqMeta := firstOrZero(meta)
-	reqMeta.ButtonAction = defaultStr(reqMeta.ButtonAction, strings.TrimSpace(data["action"]))
+	reqMeta.ButtonAction = util.FirstNonEmpty(reqMeta.ButtonAction, data["action"])
 	return e.withActivePageAction(ctx, session, page.ID, func() (*TransitionResult, error) {
 		session.MarkPageLeft(util.Now().Format(time.RFC3339Nano), triggerType)
 		session.SetVariable(pageLoadChainKey, "")
@@ -1411,7 +1339,7 @@ func (e *FlowEngine) evaluateAndExecuteCompiled(
 	}
 	var wantPath, wantAction string
 	if triggerType == "button_click" {
-		wantPath, wantAction = canonicalClickPath(data["path"]), defaultStr(data["action"], strings.TrimSpace(reqMeta.ButtonAction))
+		wantPath, wantAction = canonicalClickPath(data["path"]), util.FirstNonEmpty(data["action"], reqMeta.ButtonAction)
 	}
 	var deps varDepMask
 	anyCandidate := false

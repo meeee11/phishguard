@@ -60,6 +60,17 @@ func (m *Map[V]) Delete(key string) {
 	}
 }
 
+func (m *Map[V]) DeleteFunc(pred func(string, V) bool) {
+	if m == nil || pred == nil {
+		return
+	}
+	for k, v := range m.entries {
+		if pred(k, v) {
+			delete(m.entries, k)
+		}
+	}
+}
+
 func (m *Map[V]) Cap() int {
 	if m == nil {
 		return 0

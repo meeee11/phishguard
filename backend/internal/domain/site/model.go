@@ -8,10 +8,12 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"phishguard/internal/doctime"
+	"phishguard/internal/util"
 	"phishguard/pkg/safeweb"
 )
 
@@ -88,6 +90,46 @@ type SiteService struct {
 	StartedAt        string          `json:"started_at,omitempty"`
 	CreatedAt        doctime.Instant `json:"created_at"`
 	UpdatedAt        doctime.Instant `json:"updated_at"`
+}
+
+// EffectiveScheme returns "https" when Scheme is explicitly HTTPS, otherwise "http".
+func (s SiteService) EffectiveScheme() string {
+	if strings.EqualFold(strings.TrimSpace(s.Scheme), string(SchemeHTTPS)) {
+		return string(SchemeHTTPS)
+	}
+	return string(SchemeHTTP)
+}
+
+// BaseURL computes the site's externally reachable base URL (without trailing slash).
+// When fallbackLoopback is true, wildcard/empty bind addresses resolve to 127.0.0.1
+// (suitable for local preview); when false, wildcard addresses return "".
+func (s SiteService) BaseURL(fallbackLoopback bool) string {
+	if pub := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/"); pub != "" {
+		return pub
+	}
+	if s.ServingMode == string(ServingModeDomain) && len(s.Hostnames) > 0 {
+		if host := strings.TrimSpace(s.Hostnames[0]); host != "" {
+			return s.EffectiveScheme() + "://" + host
+		}
+	}
+	host := strings.TrimSpace(s.BindAddr)
+	trimmed := strings.Trim(host, "[]")
+	isWildcard := trimmed == "*" || (trimmed != "" && net.ParseIP(trimmed) != nil && net.ParseIP(trimmed).IsUnspecified())
+	if trimmed == "" {
+		if !fallbackLoopback {
+			return ""
+		}
+		host = "127.0.0.1"
+	} else if isWildcard {
+		if !fallbackLoopback {
+			return ""
+		}
+		host = "127.0.0.1"
+	}
+	if s.Port <= 0 {
+		return ""
+	}
+	return s.EffectiveScheme() + "://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(s.Port))
 }
 
 type Stats struct {
@@ -769,19 +811,7 @@ func normalizeMountPrefix(raw string) string {
 }
 
 func dedupeStrings(in []string, norm, keyFn func(string) string, nilIfEmpty bool) []string {
-	seen, out := make(map[string]bool, len(in)), make([]string, 0, len(in))
-	for _, raw := range in {
-		if s := norm(raw); s != "" {
-			key := s
-			if keyFn != nil {
-				key = keyFn(s)
-			}
-			if !seen[key] {
-				seen[key] = true
-				out = append(out, s)
-			}
-		}
-	}
+	out := util.DedupeStringsBy(in, norm, keyFn)
 	if nilIfEmpty && len(out) == 0 {
 		return nil
 	}

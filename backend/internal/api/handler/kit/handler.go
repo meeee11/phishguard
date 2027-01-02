@@ -137,8 +137,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			Source: domainkit.SourceCustom, Name: defaultName, Description: strings.TrimSpace(req.Description),
 			Category: strings.TrimSpace(req.Category), Channel: strings.TrimSpace(req.Channel),
 			Difficulty: strings.TrimSpace(req.Difficulty), AccentColor: req.AccentColor,
-			Tags: cleanStringSlice(req.Tags), Highlights: cleanStringSlice(req.Highlights),
-			Email: emailSnap, Scenario: scenarioSnap, CreatedBy: actorName(r),
+			Tags: util.DedupeStringsBy(req.Tags, strings.TrimSpace, nil), Highlights: util.DedupeStringsBy(req.Highlights, strings.TrimSpace, nil),
+			Email: emailSnap, Scenario: scenarioSnap, CreatedBy: shared.ActorName(r.Context(), "admin"),
 		}, "drill_kit_created", "create drill kit failed")
 	})
 }
@@ -164,10 +164,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			existing.AccentColor = *req.AccentColor
 		}
 		if req.Tags != nil {
-			existing.Tags = cleanStringSlice(req.Tags)
+			existing.Tags = util.DedupeStringsBy(req.Tags, strings.TrimSpace, nil)
 		}
 		if req.Highlights != nil {
-			existing.Highlights = cleanStringSlice(req.Highlights)
+			existing.Highlights = util.DedupeStringsBy(req.Highlights, strings.TrimSpace, nil)
 		}
 		switch {
 		case req.ClearEmail:
@@ -222,7 +222,7 @@ func (h *Handler) Clone(w http.ResponseWriter, r *http.Request) {
 		id, req := r.PathValue("id"), mustDecodeOptional[dto.CloneDrillKitRequest](r)
 		src, err := h.loadKit(r.Context(), id, requestLocale(r, req.Locale))
 		src = crud.Lookup("kit.not_found", "kit.query_failed", src, err)
-		src.ID, src.Source, src.CreatedBy, src.Name = "", domainkit.SourceCustom, actorName(r), util.FirstNonEmpty(req.Name, src.Name+" (Copy)")
+		src.ID, src.Source, src.CreatedBy, src.Name = "", domainkit.SourceCustom, shared.ActorName(r.Context(), "admin"), util.FirstNonEmpty(req.Name, src.Name+" (Copy)")
 		created, err := h.store.CreateDrillKit(r.Context(), src)
 		crud.CheckInt(err, "clone drill kit failed")
 		h.writeAudit(r, "drill_kit_cloned", created.ID, map[string]any{"name": created.Name, "source_id": id})
@@ -306,8 +306,8 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 			Source: domainkit.SourceCustom, Name: strings.TrimSpace(doc.Name), Description: strings.TrimSpace(doc.Description),
 			Category: strings.TrimSpace(doc.Category), Channel: strings.TrimSpace(doc.Channel),
 			Difficulty: strings.TrimSpace(doc.Difficulty), AccentColor: doc.AccentColor,
-			Tags: cleanStringSlice(doc.Tags), Highlights: cleanStringSlice(doc.Highlights),
-			Email: doc.Email, Scenario: doc.Scenario, CreatedBy: actorName(r),
+			Tags: util.DedupeStringsBy(doc.Tags, strings.TrimSpace, nil), Highlights: util.DedupeStringsBy(doc.Highlights, strings.TrimSpace, nil),
+			Email: doc.Email, Scenario: doc.Scenario, CreatedBy: shared.ActorName(r.Context(), "admin"),
 		}, "drill_kit_imported", "import drill kit failed")
 	})
 }
@@ -388,24 +388,6 @@ func validateKitForSave(k *domainkit.DrillKit) error {
 		}
 	}
 	return nil
-}
-
-func cleanStringSlice(in []string) []string {
-	out, seen := make([]string, 0, len(in)), make(map[string]bool, len(in))
-	for _, s := range in {
-		if s = strings.TrimSpace(s); s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func actorName(r *http.Request) string {
-	if u, ok := shared.ActorFromContext(r.Context()); ok && strings.TrimSpace(u.Username) != "" {
-		return u.Username
-	}
-	return "admin"
 }
 
 func (h *Handler) writeAudit(r *http.Request, action, id string, meta map[string]any) {

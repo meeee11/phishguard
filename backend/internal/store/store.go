@@ -25,6 +25,29 @@ import (
 	"phishguard/internal/payload/model"
 )
 
+// CampaignArchiveTables is the canonical FK-safe table order shared by archive
+// export/restore in both the SQLite store and campaign service layers.
+var CampaignArchiveTables = []string{
+	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
+	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
+	"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
+	"drop_events", "site_callback_captures",
+}
+
+// ValidArchivePayloadID checks whether s is safe to use as an archive evidence path segment.
+func ValidArchivePayloadID(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 type (
 	User                      = domainuser.User
 	Session                   = domainuser.Session

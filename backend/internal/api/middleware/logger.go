@@ -35,7 +35,26 @@ func (rw *responseWriter) Write(b []byte) (int, error) {
 
 func (rw *flushResponseWriter) Flush() { rw.ResponseWriter.(http.Flusher).Flush() }
 
+func findResponseWriter(w http.ResponseWriter) *responseWriter {
+	for cur := w; cur != nil; {
+		switch rw := cur.(type) {
+		case *responseWriter:
+			return rw
+		case *flushResponseWriter:
+			return rw.responseWriter
+		case interface{ Unwrap() http.ResponseWriter }:
+			cur = rw.Unwrap()
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
 func wrapResponseWriter(w http.ResponseWriter) (*responseWriter, http.ResponseWriter) {
+	if existing := findResponseWriter(w); existing != nil {
+		return existing, w
+	}
 	rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
 	if _, ok := w.(http.Flusher); ok {
 		return rw, &flushResponseWriter{responseWriter: rw}

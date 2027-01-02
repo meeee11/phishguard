@@ -3,14 +3,12 @@ package sitehost
 import (
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -35,6 +33,7 @@ import (
 	flowengine "phishguard/internal/service/flow"
 	notification "phishguard/internal/service/notification"
 	"phishguard/internal/store"
+	"phishguard/internal/ttlcache"
 	"phishguard/internal/util"
 	"phishguard/pkg/contract"
 	"phishguard/pkg/i18n"
@@ -125,8 +124,8 @@ func (sr *Runner) cachedTargetInfo(ctx context.Context, campaignID, targetID str
 		return "", ""
 	}
 	key := [2]string{campaignID, targetID}
-	idx := fnv32a(campaignID) ^ fnv32a(targetID)
-	if ent, ok := sr.targetInfo.get(idx, key); ok {
+	idx := ttlcache.FNV32a(campaignID) ^ ttlcache.FNV32a(targetID)
+	if ent, ok := sr.targetInfo.Get(idx, key); ok {
 		return ent.email, ent.personID
 	}
 	target, err := sr.store.GetTarget(ctx, campaignID, targetID)
@@ -134,15 +133,15 @@ func (sr *Runner) cachedTargetInfo(ctx context.Context, campaignID, targetID str
 		return "", ""
 	}
 	ent := targetInfoEntry{email: target.Email, personID: target.PersonID}
-	sr.targetInfo.mutate(idx, key, 64, 8, func(_ ttlVal[targetInfoEntry], _ bool, now time.Time) ttlVal[targetInfoEntry] {
-		return ttlVal[targetInfoEntry]{val: ent, expiresAt: now.Add(5 * time.Minute)}
+	sr.targetInfo.Mutate(idx, key, 64, 8, func(_ ttlcache.Entry[targetInfoEntry], _ bool, now time.Time) (ttlcache.Entry[targetInfoEntry], bool) {
+		return ttlcache.Entry[targetInfoEntry]{Val: ent, ExpiresAt: now.Add(5 * time.Minute)}, true
 	})
 	return ent.email, ent.personID
 }
 
 func (sr *Runner) cachedSiteAssetMeta(ctx context.Context, siteID, name string) (store.SiteAsset, error) {
 	key := [2]string{siteID, name}
-	if ent, ok := sr.assetMeta.get(key); ok && time.Now().Before(ent.expiresAt) {
+	if ent, ok := sr.assetMeta.Get(key); ok && time.Now().Before(ent.expiresAt) {
 		if ent.notFound {
 			return store.SiteAsset{}, store.ErrNotFound
 		}
@@ -159,11 +158,11 @@ func (sr *Runner) cachedSiteAssetMeta(ctx context.Context, siteID, name string) 
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			sr.assetMeta.setBounded(key, assetMetaEntry{notFound: true, expiresAt: time.Now().Add(10 * time.Second)}, 1024)
+			sr.assetMeta.SetBounded(key, assetMetaEntry{notFound: true, expiresAt: time.Now().Add(10 * time.Second)}, 1024)
 		}
 		return store.SiteAsset{}, err
 	}
-	sr.assetMeta.setBounded(key, assetMetaEntry{asset: asset, expiresAt: time.Now().Add(30 * time.Second)}, 1024)
+	sr.assetMeta.SetBounded(key, assetMetaEntry{asset: asset, expiresAt: time.Now().Add(30 * time.Second)}, 1024)
 	return asset, nil
 }
 
@@ -183,7 +182,7 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 			return tok, digest, true
 		}
 		if sr.tokenCache != nil {
-			sr.tokenCache.del(uint32(digest[0]), digest)
+			sr.tokenCache.Delete(uint32(digest[0]), digest)
 		}
 		return store.TrackingToken{}, digest, false
 	}
@@ -234,14 +233,14 @@ func (sr *Runner) campaignSiteEntryFor(ctx context.Context, campaignID string) (
 	if campaignID == "" {
 		return campaignSiteEntry{}, false
 	}
-	if ent, ok := sr.campaignSites.get(campaignID); ok && !time.Now().After(ent.expiresAt) {
+	if ent, ok := sr.campaignSites.Get(campaignID); ok && !time.Now().After(ent.expiresAt) {
 		return ent, true
 	}
 	if sr.store == nil {
 		return campaignSiteEntry{}, false
 	}
 	ent, err := sr.sfCampaignSite.Do(campaignID, func() (campaignSiteEntry, error) {
-		if ent, ok := sr.campaignSites.get(campaignID); ok && !time.Now().After(ent.expiresAt) {
+		if ent, ok := sr.campaignSites.Get(campaignID); ok && !time.Now().After(ent.expiresAt) {
 			return ent, nil
 		}
 		c, err := sr.store.GetCampaign(ctx, campaignID)
@@ -250,7 +249,7 @@ func (sr *Runner) campaignSiteEntryFor(ctx context.Context, campaignID string) (
 		}
 		now := time.Now()
 		ent := campaignSiteEntry{siteID: c.SiteServiceID, status: c.Status, name: c.Name, redactPasswords: c.RedactPasswords != 0, expiresAt: now.Add(30 * time.Second)}
-		sr.campaignSites.updateAlive(4096, func(v campaignSiteEntry) bool { return !now.After(v.expiresAt) }, func(m map[string]campaignSiteEntry) {
+		sr.campaignSites.UpdateAlive(4096, func(v campaignSiteEntry) bool { return !now.After(v.expiresAt) }, func(m map[string]campaignSiteEntry) {
 			m[campaignID] = ent
 		})
 		return ent, nil
@@ -267,7 +266,7 @@ func (sr *Runner) tokenAllowedForSite(r *http.Request, ctx context.Context, tok 
 	if tok.TokenType != tokenType || siteID == "" {
 		return false
 	}
-	if ent, ok := sr.campaignSites.get(tok.CampaignID); ok && !time.Now().After(ent.expiresAt) {
+	if ent, ok := sr.campaignSites.Get(tok.CampaignID); ok && !time.Now().After(ent.expiresAt) {
 		return ent.siteID == siteID
 	}
 	if ctx == nil {
@@ -317,7 +316,7 @@ func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingT
 			campaignEvent: ev,
 		}) {
 			if sr.tokenCache != nil {
-				sr.tokenCache.del(uint32(digest[0]), digest)
+				sr.tokenCache.Delete(uint32(digest[0]), digest)
 			}
 		}
 		return
@@ -409,7 +408,7 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scena
 		}
 	}
 	idx, key := redirectKey(parent.ID, scenarioID, isScanner)
-	if st, ok := sr.redirectPageTokens.m.get(idx, key); ok {
+	if st, ok := sr.redirectPageTokens.m.Get(idx, key); ok {
 		now := time.Now()
 		if st.pageRaw != "" && now.Before(st.pageExp) {
 			if isScanner || sr.flowEngine == nil {
@@ -471,7 +470,7 @@ func (sc siteCtx) resolveRedirectBasePathWithScenario(ctx context.Context, scena
 
 func (sr *Runner) updateSiteMeta(siteID string, fn func(siteMetaEntry, time.Time) siteMetaEntry) {
 	now := time.Now()
-	sr.siteMeta.updateAlive(0, func(v siteMetaEntry) bool { return now.Before(v.expires) }, func(m map[string]siteMetaEntry) {
+	sr.siteMeta.UpdateAlive(0, func(v siteMetaEntry) bool { return now.Before(v.expires) }, func(m map[string]siteMetaEntry) {
 		m[siteID] = fn(m[siteID], now)
 	})
 }
@@ -485,14 +484,14 @@ func (sr *Runner) seedSiteMeta(ss store.SiteService) {
 }
 
 func (sr *Runner) cachedSiteMeta(ctx context.Context, siteID string) (siteMetaEntry, bool) {
-	if ent, ok := sr.siteMeta.get(siteID); ok && ent.hasMeta && time.Now().Before(ent.expires) {
+	if ent, ok := sr.siteMeta.Get(siteID); ok && ent.hasMeta && time.Now().Before(ent.expires) {
 		return ent, true
 	}
 	if sr.store == nil {
 		return siteMetaEntry{}, false
 	}
 	ent, err := sr.sfSiteMeta.Do(siteID, func() (siteMetaEntry, error) {
-		if ent, ok := sr.siteMeta.get(siteID); ok && ent.hasMeta && time.Now().Before(ent.expires) {
+		if ent, ok := sr.siteMeta.Get(siteID); ok && ent.hasMeta && time.Now().Before(ent.expires) {
 			return ent, nil
 		}
 		ss, err := sr.store.GetSiteService(ctx, siteID)
@@ -1592,7 +1591,7 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 			// first_seen_at is never committed if the event insert fails. If it still
 			// fails, evict the in-memory first-seen claim so a subsequent visit retries.
 			if err := sr.store.RunInTx(execCtx, execFirst); err != nil && item.hasDigest && sr.tokenCache != nil {
-				sr.tokenCache.del(uint32(item.tokenDigest[0]), item.tokenDigest)
+				sr.tokenCache.Delete(uint32(item.tokenDigest[0]), item.tokenDigest)
 			}
 		case asyncWriteTargetDwell:
 			if err := sr.store.RecordTargetDwell(execCtx, item.dwellTargetID, item.dwellMs, item.dwellFields, item.dwellAt); err != nil {
@@ -1666,7 +1665,6 @@ func (sr *Runner) ensureAsyncWriter() *asyncWriter {
 // ── Lock-free caches, sharded TTL maps, rate limiters & HTTP compression ────
 
 const (
-	cacheShards               = 64
 	redirectPageTokenCacheTTL = 10 * time.Minute
 	redirectMaxMintsPerWindow = 5
 	redirectMintWindow        = 10 * time.Minute
@@ -1684,14 +1682,6 @@ var (
 	}{{200, 5 * time.Second}, {600, 5 * time.Second}, {120, 5 * time.Second}, {120, 5 * time.Second}}
 	tokThrottleMins = [4]time.Duration{500 * time.Millisecond, 5 * time.Second, 2 * time.Second, 5 * time.Minute}
 )
-
-func fnv32a(s string) uint32 {
-	var h uint32 = 2166136261
-	for i := 0; i < len(s); i++ {
-		h = (h ^ uint32(s[i])) * 16777619
-	}
-	return h
-}
 
 func sha256Digest(s string) [32]byte {
 	if len(s) <= 128 {
@@ -1715,134 +1705,6 @@ func lazyInit[T any](mu *sync.Mutex, p *atomic.Pointer[T], mk func() *T) *T {
 	return v
 }
 
-type rwCache[K comparable, V any] struct {
-	mu    sync.RWMutex
-	items map[K]V
-}
-
-func (m *rwCache[K, V]) get(key K) (zero V, _ bool) {
-	m.mu.RLock()
-	v, ok := m.items[key]
-	m.mu.RUnlock()
-	return v, ok
-}
-func (m *rwCache[K, V]) clear() {
-	m.mu.Lock()
-	clear(m.items)
-	m.mu.Unlock()
-}
-func (m *rwCache[K, V]) delete(key K) {
-	m.mu.Lock()
-	delete(m.items, key)
-	m.mu.Unlock()
-}
-func (m *rwCache[K, V]) deleteFunc(pred func(K, V) bool) {
-	m.mu.Lock()
-	maps.DeleteFunc(m.items, pred)
-	m.mu.Unlock()
-}
-func (m *rwCache[K, V]) updateAlive(capLimit int, alive func(V) bool, fn func(map[K]V)) {
-	m.mu.Lock()
-	if m.items == nil {
-		m.items = make(map[K]V, 16)
-	}
-	if capLimit > 0 && len(m.items) >= capLimit {
-		maps.DeleteFunc(m.items, func(_ K, v V) bool { return !alive(v) })
-		if len(m.items) >= capLimit {
-			clear(m.items)
-		}
-	}
-	fn(m.items)
-	m.mu.Unlock()
-}
-func (m *rwCache[K, V]) setBounded(key K, val V, capLimit int) {
-	m.mu.Lock()
-	if m.items == nil || (capLimit > 0 && len(m.items) >= capLimit) {
-		m.items = make(map[K]V, 16)
-	}
-	m.items[key] = val
-	m.mu.Unlock()
-}
-
-type ttlVal[V any] struct {
-	val       V
-	expiresAt time.Time
-}
-type ttlShard[K comparable, V any] struct {
-	mu    sync.RWMutex
-	items map[K]ttlVal[V]
-	_     [24]byte
-}
-type shardedTTL[K comparable, V any] struct{ shards [cacheShards]ttlShard[K, V] }
-
-func (s *shardedTTL[K, V]) ensureCapLocked(sh *ttlShard[K, V], now time.Time, perShard, evictFrac int) {
-	if sh.items == nil {
-		sh.items = make(map[K]ttlVal[V], 16)
-		return
-	}
-	if len(sh.items) < perShard {
-		return
-	}
-	maps.DeleteFunc(sh.items, func(_ K, e ttlVal[V]) bool { return now.After(e.expiresAt) })
-	for drop := max(evictFrac, 1); len(sh.items) >= perShard && drop > 0; drop-- {
-		for k := range sh.items {
-			delete(sh.items, k)
-			break
-		}
-	}
-}
-
-func (s *shardedTTL[K, V]) get(idx uint32, key K) (zero V, _ bool) {
-	sh := &s.shards[idx&(cacheShards-1)]
-	sh.mu.RLock()
-	e, ok := sh.items[key]
-	sh.mu.RUnlock()
-	if !ok {
-		return zero, false
-	}
-	if now := time.Now(); now.After(e.expiresAt) {
-		sh.mu.Lock()
-		if cur, still := sh.items[key]; still && now.After(cur.expiresAt) {
-			delete(sh.items, key)
-		}
-		sh.mu.Unlock()
-		return zero, false
-	}
-	return e.val, true
-}
-
-func (s *shardedTTL[K, V]) mutate(idx uint32, key K, perShard, evictFrac int, fn func(ttlVal[V], bool, time.Time) ttlVal[V]) {
-	now, sh := time.Now(), &s.shards[idx&(cacheShards-1)]
-	sh.mu.Lock()
-	s.ensureCapLocked(sh, now, perShard, evictFrac)
-	cur, ok := sh.items[key]
-	sh.items[key] = fn(cur, ok, now)
-	sh.mu.Unlock()
-}
-
-func (s *shardedTTL[K, V]) del(idx uint32, key K) {
-	if s == nil {
-		return
-	}
-	sh := &s.shards[idx&(cacheShards-1)]
-	sh.mu.Lock()
-	delete(sh.items, key)
-	sh.mu.Unlock()
-}
-
-func (s *shardedTTL[K, V]) prune(match func(K, V) bool) int {
-	removed, now := 0, time.Now()
-	for i := range s.shards {
-		sh := &s.shards[i]
-		sh.mu.Lock()
-		before := len(sh.items)
-		maps.DeleteFunc(sh.items, func(k K, e ttlVal[V]) bool { return (match != nil && match(k, e.val)) || now.After(e.expiresAt) })
-		removed += before - len(sh.items)
-		sh.mu.Unlock()
-	}
-	return removed
-}
-
 const tokenNotFoundTTL = 15 * time.Second
 
 type tokenCacheEntry struct {
@@ -1851,36 +1713,21 @@ type tokenCacheEntry struct {
 }
 
 type tokenCache struct {
-	shardedTTL[[32]byte, tokenCacheEntry]
+	ttlcache.Sharded[[32]byte, tokenCacheEntry]
 	ttl      time.Duration
-	stopCh   chan struct{}
-	stopWg   sync.WaitGroup
-	stopOnce sync.Once
+	stopFunc func()
 }
 
 func newTokenCache(ttl, cleanupInterval time.Duration) *tokenCache {
-	c := &tokenCache{ttl: ttl, stopCh: make(chan struct{})}
-	c.stopWg.Add(1)
-	go func() {
-		defer c.stopWg.Done()
-		t := time.NewTicker(cleanupInterval)
-		defer t.Stop()
-		for {
-			select {
-			case <-c.stopCh:
-				return
-			case <-t.C:
-				c.prune(nil)
-			}
-		}
-	}()
+	c := &tokenCache{ttl: ttl}
+	c.stopFunc = ttlcache.StartSweep(cleanupInterval, func() { c.Prune(nil) })
 	return c
 }
 func (c *tokenCache) getDigest(d [32]byte) (store.TrackingToken, bool, bool) {
 	if c == nil {
 		return store.TrackingToken{}, false, false
 	}
-	ent, ok := c.get(uint32(d[0]), d)
+	ent, ok := c.Get(uint32(d[0]), d)
 	if !ok {
 		return store.TrackingToken{}, false, false
 	}
@@ -1888,9 +1735,9 @@ func (c *tokenCache) getDigest(d [32]byte) (store.TrackingToken, bool, bool) {
 }
 func (c *tokenCache) setDigest(d [32]byte, tok store.TrackingToken) {
 	if c != nil {
-		const perShard = (100_000 + cacheShards - 1) / cacheShards
-		c.mutate(uint32(d[0]), d, perShard, perShard/10, func(_ ttlVal[tokenCacheEntry], _ bool, now time.Time) ttlVal[tokenCacheEntry] {
-			return ttlVal[tokenCacheEntry]{tokenCacheEntry{tok: tok}, now.Add(c.ttl)}
+		const perShard = (100_000 + ttlcache.NumShards - 1) / ttlcache.NumShards
+		c.Mutate(uint32(d[0]), d, perShard, perShard/10, func(_ ttlcache.Entry[tokenCacheEntry], _ bool, now time.Time) (ttlcache.Entry[tokenCacheEntry], bool) {
+			return ttlcache.Entry[tokenCacheEntry]{Val: tokenCacheEntry{tok: tok}, ExpiresAt: now.Add(c.ttl)}, true
 		})
 	}
 }
@@ -1901,30 +1748,34 @@ func (c *tokenCache) claimFirstSeen(d [32]byte, tok store.TrackingToken, seenAt 
 	if c == nil {
 		return true
 	}
-	const perShard = (100_000 + cacheShards - 1) / cacheShards
+	const perShard = (100_000 + ttlcache.NumShards - 1) / ttlcache.NumShards
 	claimed := false
-	c.mutate(uint32(d[0]), d, perShard, perShard/10, func(cur ttlVal[tokenCacheEntry], exists bool, now time.Time) ttlVal[tokenCacheEntry] {
-		if exists && !cur.val.notFound && now.Before(cur.expiresAt) && cur.val.tok.FirstSeenAt.Valid() {
-			return cur
+	c.Mutate(uint32(d[0]), d, perShard, perShard/10, func(cur ttlcache.Entry[tokenCacheEntry], exists bool, now time.Time) (ttlcache.Entry[tokenCacheEntry], bool) {
+		if exists && !cur.Val.notFound && now.Before(cur.ExpiresAt) && cur.Val.tok.FirstSeenAt.Valid() {
+			return cur, false
 		}
 		tok.FirstSeenAt, tok.LastSeenAt = seenAt, seenAt
 		claimed = true
-		return ttlVal[tokenCacheEntry]{tokenCacheEntry{tok: tok}, now.Add(c.ttl)}
+		return ttlcache.Entry[tokenCacheEntry]{Val: tokenCacheEntry{tok: tok}, ExpiresAt: now.Add(c.ttl)}, true
 	})
 	return claimed
 }
 func (c *tokenCache) setNotFoundDigest(d [32]byte) {
 	if c != nil {
-		const perShard = (100_000 + cacheShards - 1) / cacheShards
-		c.mutate(uint32(d[0]), d, perShard, perShard/10, func(cur ttlVal[tokenCacheEntry], exists bool, now time.Time) ttlVal[tokenCacheEntry] {
-			if exists && !cur.val.notFound && now.Before(cur.expiresAt) {
-				return cur
+		const perShard = (100_000 + ttlcache.NumShards - 1) / ttlcache.NumShards
+		c.Mutate(uint32(d[0]), d, perShard, perShard/10, func(cur ttlcache.Entry[tokenCacheEntry], exists bool, now time.Time) (ttlcache.Entry[tokenCacheEntry], bool) {
+			if exists && !cur.Val.notFound && now.Before(cur.ExpiresAt) {
+				return cur, false
 			}
-			return ttlVal[tokenCacheEntry]{tokenCacheEntry{notFound: true}, now.Add(tokenNotFoundTTL)}
+			return ttlcache.Entry[tokenCacheEntry]{Val: tokenCacheEntry{notFound: true}, ExpiresAt: now.Add(tokenNotFoundTTL)}, true
 		})
 	}
 }
-func (c *tokenCache) stop() { c.stopOnce.Do(func() { close(c.stopCh) }); c.stopWg.Wait() }
+func (c *tokenCache) stop() {
+	if c.stopFunc != nil {
+		c.stopFunc()
+	}
+}
 
 type campaignSiteEntry struct {
 	siteID, status, name string
@@ -1942,13 +1793,13 @@ type redirectState struct {
 	mintCount                                  int
 }
 type redirectPageTokenCache struct {
-	m shardedTTL[redirectPageTokenKey, redirectState]
+	m ttlcache.Sharded[redirectPageTokenKey, redirectState]
 }
 
 func redirectKey(parentTokenID, scenarioID string, scanner bool) (uint32, redirectPageTokenKey) {
-	h := fnv32a(parentTokenID)
+	h := ttlcache.FNV32a(parentTokenID)
 	if scenarioID != "" {
-		h = (h ^ fnv32a(scenarioID)) * 16777619
+		h = (h ^ ttlcache.FNV32a(scenarioID)) * 16777619
 	}
 	if scanner {
 		h = (h ^ 0x5a) * 16777619
@@ -1957,24 +1808,21 @@ func redirectKey(parentTokenID, scenarioID string, scanner bool) (uint32, redire
 }
 func (c *redirectPageTokenCache) clearPage(parentTokenID, scenarioID string, scanner bool) {
 	idx, key := redirectKey(parentTokenID, scenarioID, scanner)
-	sh := &c.m.shards[idx&(cacheShards-1)]
-	sh.mu.Lock()
-	if cur, ok := sh.items[key]; ok {
-		cur.val.pageRaw = ""
-		sh.items[key] = cur
-	}
-	sh.mu.Unlock()
+	c.m.UpdateExisting(idx, key, func(cur *ttlcache.Entry[redirectState]) {
+		cur.Val.pageRaw = ""
+	})
 }
 func (c *redirectPageTokenCache) recordPageAndMint(parentTokenID, scenarioID string, scanner bool, campaignID, targetID, pageRaw string, ttl time.Duration) {
 	idx, key := redirectKey(parentTokenID, scenarioID, scanner)
-	c.m.mutate(idx, key, (8192+cacheShards-1)/cacheShards, 1, func(cur ttlVal[redirectState], ok bool, now time.Time) ttlVal[redirectState] {
-		st := cur.val
+	const perShard = (8192 + ttlcache.NumShards - 1) / ttlcache.NumShards
+	c.m.Mutate(idx, key, perShard, 1, func(cur ttlcache.Entry[redirectState], ok bool, now time.Time) (ttlcache.Entry[redirectState], bool) {
+		st := cur.Val
 		if !ok || now.After(st.mintExp) {
 			st.mintCount, st.mintExp = 0, now.Add(redirectMintWindow)
 		}
 		st.campaignID, st.targetID, st.pageRaw, st.pageExp, st.lastPageRaw = campaignID, targetID, pageRaw, now.Add(ttl), pageRaw
 		st.mintCount++
-		return ttlVal[redirectState]{st, pick(st.pageExp.After(st.mintExp), st.pageExp, st.mintExp)}
+		return ttlcache.Entry[redirectState]{Val: st, ExpiresAt: pick(st.pageExp.After(st.mintExp), st.pageExp, st.mintExp)}, true
 	})
 }
 
@@ -1983,29 +1831,15 @@ type compressedBody struct {
 	lenHdr, gzipLenHdr []string
 }
 
-func isCompressibleContentType(ct string) bool {
-	ct = strings.ToLower(ct)
-	return strings.HasPrefix(ct, "text/") || strings.Contains(ct, "javascript") || strings.Contains(ct, "json") || strings.Contains(ct, "xml")
-}
-
-var compressedBodyGzipPool = sync.Pool{
-	New: func() any {
-		gz, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
-		return gz
-	},
-}
-
 func newCompressedBody(body []byte, compressible bool) compressedBody {
 	cb := compressedBody{body: body, lenHdr: []string{strconv.Itoa(len(body))}}
 	if compressible && len(body) >= 1024 {
 		var buf bytes.Buffer
 		buf.Grow(len(body) / 2)
-		gz := compressedBodyGzipPool.Get().(*gzip.Writer)
-		gz.Reset(&buf)
+		gz := util.GetGzipWriter(&buf)
 		_, werr := gz.Write(body)
 		cerr := gz.Close()
-		gz.Reset(io.Discard)
-		compressedBodyGzipPool.Put(gz)
+		util.PutGzipWriter(gz)
 		if werr == nil && cerr == nil && buf.Len() > 0 && buf.Len() < len(body) {
 			cb.gzip, cb.gzipLenHdr = buf.Bytes(), []string{strconv.Itoa(buf.Len())}
 		}
@@ -2063,7 +1897,7 @@ func (c *assetBlobCache) get(key assetBlobKey) (*compressedBody, bool) {
 	return b, ok
 }
 func (c *assetBlobCache) put(key assetBlobKey, data []byte, contentType string) *compressedBody {
-	cb := newCompressedBody(data, isCompressibleContentType(contentType))
+	cb := newCompressedBody(data, util.IsCompressibleContentType(contentType))
 	blob, size := &cb, int64(len(cb.body)+len(cb.gzip))
 	if size > assetCacheMaxFileBytes {
 		return blob
@@ -2077,8 +1911,13 @@ func (c *assetBlobCache) put(key assetBlobKey, data []byte, contentType string) 
 		c.totalBytes -= int64(len(prev.body) + len(prev.gzip))
 	}
 	if c.totalBytes+size > assetCacheMaxTotalBytes {
-		clear(c.entries)
-		c.totalBytes = 0
+		for k, v := range c.entries {
+			delete(c.entries, k)
+			c.totalBytes -= int64(len(v.body) + len(v.gzip))
+			if c.totalBytes+size <= assetCacheMaxTotalBytes {
+				break
+			}
+		}
 	}
 	c.entries[key], c.totalBytes = blob, c.totalBytes+size
 	return blob
@@ -2098,14 +1937,14 @@ type renderedRespEntry struct {
 
 func (sr *Runner) cachedRenderedResp(key renderedRespKey, content string) *renderedRespEntry {
 	key.contentLen = len(content)
-	if ent, ok := sr.renderCache.get(key); ok {
+	if ent, ok := sr.renderCache.Get(key); ok {
 		return ent
 	}
 	body := []byte(content)
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	ent := &renderedRespEntry{newCompressedBody(body, true), etag, []string{etag}}
-	sr.renderCache.setBounded(key, ent, 512)
+	sr.renderCache.SetBounded(key, ent, 512)
 	return ent
 }
 
@@ -2115,37 +1954,62 @@ type resolvedBehaviorsEntry struct {
 }
 
 func (sr *Runner) resolveBehaviors(pageRaw string) (domaintracking.Behaviors, error) {
-	if ent, ok := sr.behaviorsCache.get(pageRaw); ok {
+	if ent, ok := sr.behaviorsCache.Get(pageRaw); ok {
 		return ent.behaviors, ent.err
 	}
 	b, err := domaintracking.ResolveBehaviors(pageRaw)
-	sr.behaviorsCache.setBounded(pageRaw, resolvedBehaviorsEntry{b, err}, 256)
+	sr.behaviorsCache.SetBounded(pageRaw, resolvedBehaviorsEntry{b, err}, 256)
 	return b, err
 }
 
 type ipWindowLimiter struct {
-	shardedTTL[string, int]
+	ttlcache.Sharded[string, int]
 	count, lastSweepNano atomic.Int64
 }
 
 func (sr *Runner) allowIP(kind int, key string) bool {
 	spec := ipLimiterSpecs[kind]
 	l := lazyInit(&sr.limiterMu, &sr.ipLimiters[kind], func() *ipWindowLimiter { return &ipWindowLimiter{} })
-	now, h := time.Now(), fnv32a(key)
-	sh := &l.shards[(h^(h>>6))&(cacheShards-1)]
-	sh.mu.Lock()
-	e, ok := sh.items[key]
-	if !ok && l.count.Load() >= 8192 {
-		sh.mu.Unlock()
-		if nowNano, last := now.UnixNano(), l.lastSweepNano.Load(); nowNano-last >= int64(time.Second) && l.lastSweepNano.CompareAndSwap(last, nowNano) {
-			l.count.Add(-int64(l.prune(nil)))
+	h := ttlcache.FNV32a(key)
+	hash := h ^ (h >> 6)
+	allowed := false
+	needSweep := false
+	l.WithShard(hash, func(items *map[string]ttlcache.Entry[int], now time.Time) {
+		_, ok := (*items)[key]
+		if !ok && l.count.Load() >= 8192 {
+			needSweep = true
+			return
 		}
-		sh.mu.Lock()
-		if e, ok = sh.items[key]; !ok && l.count.Load() >= 8192 {
-			// Evict an expired or arbitrary slot in this shard instead of failing closed globally across all sites.
+		if !ok {
+			if *items == nil {
+				*items = make(map[string]ttlcache.Entry[int], 8)
+			}
+			(*items)[key] = ttlcache.Entry[int]{Val: 1, ExpiresAt: now.Add(spec.win)}
+			l.count.Add(1)
+			allowed = 1 <= spec.max
+			return
+		}
+		e := (*items)[key]
+		if !now.Before(e.ExpiresAt) {
+			e = ttlcache.Entry[int]{Val: 0, ExpiresAt: now.Add(spec.win)}
+		}
+		e.Val++
+		(*items)[key] = e
+		allowed = e.Val <= spec.max
+	})
+	if !needSweep {
+		return allowed
+	}
+	now := time.Now()
+	if nowNano, last := now.UnixNano(), l.lastSweepNano.Load(); nowNano-last >= int64(time.Second) && l.lastSweepNano.CompareAndSwap(last, nowNano) {
+		l.count.Add(-int64(l.Prune(nil)))
+	}
+	l.WithShard(hash, func(items *map[string]ttlcache.Entry[int], now time.Time) {
+		e, ok := (*items)[key]
+		if !ok && l.count.Load() >= 8192 {
 			var evictKey string
-			for k, v := range sh.items {
-				if !now.Before(v.expiresAt) {
+			for k, v := range *items {
+				if !now.Before(v.ExpiresAt) {
 					evictKey = k
 					break
 				}
@@ -2154,38 +2018,40 @@ func (sr *Runner) allowIP(kind int, key string) bool {
 				}
 			}
 			if evictKey != "" {
-				delete(sh.items, evictKey)
+				delete(*items, evictKey)
 				l.count.Add(-1)
 			}
 		}
-	}
-	if !ok {
-		if sh.items == nil {
-			sh.items = make(map[string]ttlVal[int], 8)
+		if !ok {
+			if *items == nil {
+				*items = make(map[string]ttlcache.Entry[int], 8)
+			}
+			e = ttlcache.Entry[int]{Val: 0, ExpiresAt: now.Add(spec.win)}
+			l.count.Add(1)
+		} else if !now.Before(e.ExpiresAt) {
+			e = ttlcache.Entry[int]{Val: 0, ExpiresAt: now.Add(spec.win)}
 		}
-		e = ttlVal[int]{0, now.Add(spec.win)}
-		l.count.Add(1)
-	} else if !now.Before(e.expiresAt) {
-		e = ttlVal[int]{0, now.Add(spec.win)}
-	}
-	e.val++
-	sh.items[key] = e
-	sh.mu.Unlock()
-	return e.val <= spec.max
+		e.Val++
+		(*items)[key] = e
+		allowed = e.Val <= spec.max
+	})
+	return allowed
 }
 
 func (sr *Runner) allowTokDigest(kind int, digest [32]byte) bool {
-	const perShard = (10_000 + cacheShards - 1) / cacheShards
-	t := lazyInit(&sr.limiterMu, &sr.tokThrottles[kind], func() *shardedTTL[[32]byte, struct{}] { return &shardedTTL[[32]byte, struct{}]{} })
-	now, sh := time.Now(), &t.shards[uint32(digest[0])&(cacheShards-1)]
-	sh.mu.Lock()
-	defer sh.mu.Unlock()
-	if e, ok := sh.items[digest]; ok && now.Before(e.expiresAt) {
-		return false
-	}
-	t.ensureCapLocked(sh, now, perShard, perShard/10)
-	sh.items[digest] = ttlVal[struct{}]{expiresAt: now.Add(tokThrottleMins[kind])}
-	return true
+	const perShard = (10_000 + ttlcache.NumShards - 1) / ttlcache.NumShards
+	t := lazyInit(&sr.limiterMu, &sr.tokThrottles[kind], func() *ttlcache.Sharded[[32]byte, struct{}] {
+		return &ttlcache.Sharded[[32]byte, struct{}]{}
+	})
+	allowed := false
+	t.Mutate(uint32(digest[0]), digest, perShard, perShard/10, func(cur ttlcache.Entry[struct{}], ok bool, now time.Time) (ttlcache.Entry[struct{}], bool) {
+		if ok && now.Before(cur.ExpiresAt) {
+			return cur, false
+		}
+		allowed = true
+		return ttlcache.Entry[struct{}]{ExpiresAt: now.Add(tokThrottleMins[kind])}, true
+	})
+	return allowed
 }
 func (sr *Runner) allowTokRaw(kind int, raw string) bool {
 	return sr.allowTokDigest(kind, sha256Digest(raw))

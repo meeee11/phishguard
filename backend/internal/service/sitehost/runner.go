@@ -33,11 +33,13 @@ import (
 	"phishguard/internal/dropevent"
 	"phishguard/internal/guard"
 	"phishguard/internal/logutil"
+	"phishguard/internal/ratelimit"
 	"phishguard/internal/secret"
 	"phishguard/internal/service/events"
 	flowengine "phishguard/internal/service/flow"
 	notification "phishguard/internal/service/notification"
 	"phishguard/internal/store"
+	"phishguard/internal/ttlcache"
 	"phishguard/internal/util"
 )
 
@@ -95,7 +97,7 @@ type Runner struct {
 	writerClosed                              atomic.Bool
 	siteOpLocks                               util.KeyedLock
 	callbackRateMu                            sync.Mutex
-	callbackRates                             map[string]callbackRateWindow
+	callbackRates                             *ratelimit.Map[*ratelimit.FixedWindow]
 	lastCallbackPrune                         time.Time
 	servers                                   map[string]*http.Server
 	startedAt                                 map[string]time.Time
@@ -103,7 +105,7 @@ type Runner struct {
 	broker                                    *events.Broker
 	flowEngine                                *flowengine.FlowEngine
 	ipLimiters                                [4]atomic.Pointer[ipWindowLimiter]
-	tokThrottles                              [4]atomic.Pointer[shardedTTL[[32]byte, struct{}]]
+	tokThrottles                              [4]atomic.Pointer[ttlcache.Sharded[[32]byte, struct{}]]
 	writerPtr                                 atomic.Pointer[asyncWriter]
 	notifier                                              notification.Notifier
 	submittedNotified, downloadNotified, clickNotified    map[string]struct{}
@@ -111,10 +113,10 @@ type Runner struct {
 	ingress                                   *guard.Guard
 	drops                                     *dropevent.Recorder
 	tokenCache                                *tokenCache
-	campaignSites                             rwCache[string, campaignSiteEntry]
+	campaignSites                             ttlcache.Map[string, campaignSiteEntry]
 	redirectPageTokens                        redirectPageTokenCache
-	targetInfo                                shardedTTL[[2]string, targetInfoEntry]
-	assetMeta                                 rwCache[[2]string, assetMetaEntry]
+	targetInfo                                ttlcache.Sharded[[2]string, targetInfoEntry]
+	assetMeta                                 ttlcache.Map[[2]string, assetMetaEntry]
 	sfToken                                   util.Singleflight[[32]byte, tokenLookupResult]
 	sfCampaignSite                            util.Singleflight[string, campaignSiteEntry]
 	sfSiteMeta                                util.Singleflight[string, siteMetaEntry]
@@ -122,10 +124,10 @@ type Runner struct {
 	previewTokens                             map[string]previewAccess
 	proxyCache                                map[string]*httputil.ReverseProxy
 	proxyTransport                            *http.Transport
-	siteMeta                                  rwCache[string, siteMetaEntry]
+	siteMeta                                  ttlcache.Map[string, siteMetaEntry]
 	assetCache                                assetBlobCache
-	renderCache                               rwCache[renderedRespKey, *renderedRespEntry]
-	behaviorsCache                            rwCache[string, resolvedBehaviorsEntry]
+	renderCache                               ttlcache.Map[renderedRespKey, *renderedRespEntry]
+	behaviorsCache                            ttlcache.Map[string, resolvedBehaviorsEntry]
 	vhostRegistry                             map[string]vhostEntry
 	vhostSnap                                 atomic.Pointer[map[string]vhostEntry]
 	vhostSites                                map[string][]string
@@ -379,9 +381,9 @@ func (sr *Runner) ReloadSiteConfig(id string) error {
 	}
 	unlock := sr.lockSiteOp(id)
 	defer unlock()
-	sr.siteMeta.delete(id)
+	sr.siteMeta.Delete(id)
 	sr.InvalidateSiteAssets(id)
-	sr.renderCache.clear()
+	sr.renderCache.Clear()
 	sr.liveMu.RLock()
 	live := sr.liveHandlers[id]
 	sr.liveMu.RUnlock()
@@ -507,7 +509,7 @@ func (sr *Runner) buildMuxWithConfig(id string, ss store.SiteService, cfg *compi
 
 func (sr *Runner) finalizeStop(id string) error {
 	sr.writerPtr.Load().flush()
-	sr.siteMeta.delete(id)
+	sr.siteMeta.Delete(id)
 	sr.InvalidateSiteAssets(id)
 	sr.clearCallbackRate(id)
 	sr.markStopped(id)
@@ -570,15 +572,7 @@ func (sr *Runner) PreviewLink(id string, ttl time.Duration) (string, time.Time, 
 	maps.DeleteFunc(sr.previewTokens, func(_ string, a previewAccess) bool { return now.After(a.expiresAt) })
 	sr.previewTokens[secret.SHA256Hex(raw)] = previewAccess{id, expiresAt}
 	sr.previewMu.Unlock()
-	base := ss.PublicURL
-	if base == "" {
-		if ss.ServingMode == string(domainsite.ServingModeDomain) && len(ss.Hostnames) > 0 {
-			base = ss.Scheme + "://" + ss.Hostnames[0]
-		} else {
-			host := pick(ss.BindAddr == "" || ss.BindAddr == "0.0.0.0" || ss.BindAddr == "::", "127.0.0.1", ss.BindAddr)
-			base = pick(ss.Scheme == string(domainsite.SchemeHTTPS), "https", "http") + "://" + net.JoinHostPort(host, strconv.Itoa(ss.Port))
-		}
-	}
+	base := ss.BaseURL(true)
 	u, err := url.Parse(base)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("解析站点公开地址: %w", err)
@@ -624,16 +618,16 @@ func (sr *Runner) InvalidateCampaignTokens(campaignID string) int {
 	if sr == nil || campaignID == "" {
 		return 0
 	}
-	sr.redirectPageTokens.m.prune(func(_ redirectPageTokenKey, st redirectState) bool {
+	sr.redirectPageTokens.m.Prune(func(_ redirectPageTokenKey, st redirectState) bool {
 		return st.campaignID == campaignID
 	})
-	sr.targetInfo.prune(func(k [2]string, _ targetInfoEntry) bool {
+	sr.targetInfo.Prune(func(k [2]string, _ targetInfoEntry) bool {
 		return k[0] == campaignID
 	})
 	if sr.tokenCache == nil {
 		return 0
 	}
-	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
+	return sr.tokenCache.Prune(func(_ [32]byte, ent tokenCacheEntry) bool {
 		return !ent.notFound && ent.tok.CampaignID == campaignID
 	})
 }
@@ -646,14 +640,14 @@ func (sr *Runner) InvalidateTargetTokens(campaignID string, targetIDs []string) 
 	for _, id := range targetIDs {
 		wanted[id] = struct{}{}
 	}
-	sr.redirectPageTokens.m.prune(func(_ redirectPageTokenKey, st redirectState) bool {
+	sr.redirectPageTokens.m.Prune(func(_ redirectPageTokenKey, st redirectState) bool {
 		_, ok := wanted[st.targetID]
 		return st.campaignID == campaignID && ok
 	})
 	if sr.tokenCache == nil {
 		return 0
 	}
-	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
+	return sr.tokenCache.Prune(func(_ [32]byte, ent tokenCacheEntry) bool {
 		if ent.notFound {
 			return false
 		}
@@ -666,17 +660,17 @@ func (sr *Runner) InvalidateSiteAssets(siteID string) {
 	if sr == nil || siteID == "" {
 		return
 	}
-	sr.assetMeta.deleteFunc(func(k [2]string, _ assetMetaEntry) bool { return k[0] == siteID })
+	sr.assetMeta.DeleteFunc(func(k [2]string, _ assetMetaEntry) bool { return k[0] == siteID })
 }
 
 func (sr *Runner) InvalidateCampaignSite(campaignID string) {
 	if sr != nil && campaignID != "" {
-		sr.campaignSites.delete(campaignID)
+		sr.campaignSites.Delete(campaignID)
 	}
 }
 func (sr *Runner) InvalidateScenarioRenderCache() {
 	if sr != nil {
-		sr.renderCache.clear()
+		sr.renderCache.Clear()
 	}
 }
 func (sr *Runner) NormalizePersistedStatuses(ctx context.Context) (int, error) {

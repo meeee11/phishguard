@@ -53,72 +53,72 @@ func (h *Handler) ExportSendLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ExportStats(w http.ResponseWriter, r *http.Request) {
-	withExport(w, r, func() {
-		cid, ctx := r.PathValue("id"), r.Context()
-		var (
-			list     []store.TargetStats
-			first    = [4]map[string]string{{}, {}, {}, {}}
-			subLines = map[string][]string{}
-		)
-		setMin := func(idx int, tid, at string) {
-			if at == "" {
-				return
-			}
-			if old, ok := first[idx][tid]; !ok || at < old {
-				first[idx][tid] = at
-			}
-		}
-		err := shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
-			var err error
-			list, _, err = h.store.GetCampaignStats(snapCtx, cid, "", "", 0, 0)
-			if err != nil {
-				return fmt.Errorf("stats: %w", err)
-			}
-			ftMap, ferr := h.store.GetCampaignTargetFirstTouchTimes(snapCtx, cid)
-			if ferr != nil {
-				return fmt.Errorf("first touch times: %w", ferr)
-			}
-			for tid, ft := range ftMap {
-				setMin(0, tid, response.CSVTime(ft.OpenedAt))
-				setMin(1, tid, response.CSVTime(ft.ClickedAt))
-				setMin(2, tid, response.CSVTime(ft.InteractedAt))
-				setMin(3, tid, response.CSVTime(ft.DownloadedAt))
-			}
-			return shared.ForEachPage(
-				func(p int) ([]store.CampaignEvent, int, error) {
-					return h.store.ListCampaignEventsByType(snapCtx, cid, string(domaintracking.EventFormSubmitted), p, shared.ExportPageSize)
-				},
-				func(events []store.CampaignEvent) error {
-					for _, e := range events {
-						if e.TargetID == "" || e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
-							continue
-						}
-						at := response.CSVTime(e.CreatedAt)
-						subLines[e.TargetID] = append(subLines[e.TargetID], at+" "+formatSortedKV(domaintracking.FormFieldsFromMetadata(e.MetadataJSON)))
-					}
-					return nil
-				})
-		})
-		if failInt(w, r, "stats export failed", err) {
-			return
-		}
-		for _, lines := range subLines {
-			sort.Strings(lines)
-		}
-		yesStr, noStr := i18n.T(ctx, "export.yes"), i18n.T(ctx, "export.no")
-		yn := func(n int) string { return tern(n > 0, yesStr, noStr) }
-		headers := translateCols(ctx, "export.col_display_name", "export.col_email", "export.col_company", "export.col_department", "export.col_opened_yn", "export.col_opened_first", "export.col_clicked_yn", "export.col_clicked_first", "export.col_interacted_yn", "export.col_interacted_first", "export.col_dwell_seconds", "export.col_page_links", "export.col_downloaded_yn", "export.col_downloaded_first", "export.col_submitted_yn", "export.col_submission_details")
-		response.ExportCSV(w, fmt.Sprintf("campaign_stats_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
-			for _, s := range list {
-				dwell := ""
-				if s.DwellMs > 0 {
-					dwell = fmt.Sprintf("%.1f", float64(s.DwellMs)/1000)
+	crud.Serve(w, r, func() {
+		withExport(w, r, func() {
+			cid, ctx := r.PathValue("id"), r.Context()
+			var (
+				list     []store.TargetStats
+				first    = [4]map[string]string{{}, {}, {}, {}}
+				subLines = map[string][]string{}
+			)
+			setMin := func(idx int, tid, at string) {
+				if at == "" {
+					return
 				}
-				write(s.DisplayName, s.Email, s.Company, s.Department, yn(s.EmailOpened), first[0][s.TargetID], yn(s.LinkClicked), first[1][s.TargetID], yn(s.FieldsTouched), first[2][s.TargetID], dwell, strconv.Itoa(s.PageLinkClicked), yn(s.FileDownloaded), first[3][s.TargetID], yn(s.FormSubmitted), strings.Join(subLines[s.TargetID], "\n"))
+				if old, ok := first[idx][tid]; !ok || at < old {
+					first[idx][tid] = at
+				}
 			}
-			return nil
+			err := shared.RunInReadSnapshot(ctx, h.store, func(snapCtx context.Context) error {
+				var err error
+				list, _, err = h.store.GetCampaignStats(snapCtx, cid, "", "", 0, 0)
+				if err != nil {
+					return fmt.Errorf("stats: %w", err)
+				}
+				ftMap, ferr := h.store.GetCampaignTargetFirstTouchTimes(snapCtx, cid)
+				if ferr != nil {
+					return fmt.Errorf("first touch times: %w", ferr)
+				}
+				for tid, ft := range ftMap {
+					setMin(0, tid, response.CSVTime(ft.OpenedAt))
+					setMin(1, tid, response.CSVTime(ft.ClickedAt))
+					setMin(2, tid, response.CSVTime(ft.InteractedAt))
+					setMin(3, tid, response.CSVTime(ft.DownloadedAt))
+				}
+				return shared.ForEachPage(
+					func(p int) ([]store.CampaignEvent, int, error) {
+						return h.store.ListCampaignEventsByType(snapCtx, cid, string(domaintracking.EventFormSubmitted), p, shared.ExportPageSize)
+					},
+					func(events []store.CampaignEvent) error {
+						for _, e := range events {
+							if e.TargetID == "" || e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
+								continue
+							}
+							at := response.CSVTime(e.CreatedAt)
+							subLines[e.TargetID] = append(subLines[e.TargetID], at+" "+formatSortedKV(domaintracking.FormFieldsFromMetadata(e.MetadataJSON)))
+						}
+						return nil
+					})
+			})
+			crud.CheckInt(err, "stats export failed")
+			for _, lines := range subLines {
+				sort.Strings(lines)
+			}
+			yesStr, noStr := i18n.T(ctx, "export.yes"), i18n.T(ctx, "export.no")
+			yn := func(n int) string { return util.Pick(n > 0, yesStr, noStr) }
+			headers := translateCols(ctx, "export.col_display_name", "export.col_email", "export.col_company", "export.col_department", "export.col_opened_yn", "export.col_opened_first", "export.col_clicked_yn", "export.col_clicked_first", "export.col_interacted_yn", "export.col_interacted_first", "export.col_dwell_seconds", "export.col_page_links", "export.col_downloaded_yn", "export.col_downloaded_first", "export.col_submitted_yn", "export.col_submission_details")
+			response.ExportCSV(w, fmt.Sprintf("campaign_stats_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
+				for _, s := range list {
+					dwell := ""
+					if s.DwellMs > 0 {
+						dwell = fmt.Sprintf("%.1f", float64(s.DwellMs)/1000)
+					}
+					write(s.DisplayName, s.Email, s.Company, s.Department, yn(s.EmailOpened), first[0][s.TargetID], yn(s.LinkClicked), first[1][s.TargetID], yn(s.FieldsTouched), first[2][s.TargetID], dwell, strconv.Itoa(s.PageLinkClicked), yn(s.FileDownloaded), first[3][s.TargetID], yn(s.FormSubmitted), strings.Join(subLines[s.TargetID], "\n"))
+				}
+				return nil
+			})
+			h.auditLog(r, "campaign_stats_exported", cid, fmt.Sprintf(`{"count":%d}`, len(list)))
 		})
-		h.auditLog(r, "campaign_stats_exported", cid, fmt.Sprintf(`{"count":%d}`, len(list)))
 	})
 }
 
@@ -186,7 +186,8 @@ func (h *Handler) exportEvents(w http.ResponseWriter, r *http.Request, cid, tid 
 	} else {
 		var err error
 		idents, err = h.store.ListTargetIdentities(ctx, cid)
-		if failInt(w, r, "list target identities failed", err) {
+		if err != nil {
+			crud.Internal(w, r, "list target identities failed", err)
 			return
 		}
 	}
@@ -208,10 +209,10 @@ func (h *Handler) exportEvents(w http.ResponseWriter, r *http.Request, cid, tid 
 		},
 		func(_ context.Context, batch []store.CampaignEvent, write func(...string)) int {
 			for _, e := range batch {
-				id, k := idents[tern(tid != "", tid, e.TargetID)], "export.event_"+e.EventType
+				id, k := idents[util.Pick(tid != "", tid, e.TargetID)], "export.event_"+e.EventType
 				lbl := i18n.T(ctx, k)
 				pageStr, det := eventPageAndDetails(e)
-				write(response.CSVTime(e.CreatedAt), tern(lbl != k, lbl, e.EventType), tern(e.ScannerSuspected != 0, yesStr, noStr), id.DisplayName, id.Email, id.Company, id.Department, e.IP, e.UserAgent, pageStr, formatSortedKV(det))
+				write(response.CSVTime(e.CreatedAt), util.Pick(lbl != k, lbl, e.EventType), util.Pick(e.ScannerSuspected != 0, yesStr, noStr), id.DisplayName, id.Email, id.Company, id.Department, e.IP, e.UserAgent, pageStr, formatSortedKV(det))
 			}
 			return len(batch)
 		},
@@ -231,11 +232,11 @@ func (h *Handler) ExportTargetEvents(w http.ResponseWriter, r *http.Request) {
 
 func normalizeFormPagePath(raw string) string {
 	t := strings.TrimSpace(raw)
-	return tern(t == "" || strings.HasPrefix(t, "/"), t, "/"+t)
+	return util.Pick(t == "" || strings.HasPrefix(t, "/"), t, "/"+t)
 }
 
 func normalizeFormMode(raw string) string {
-	return tern(strings.EqualFold(strings.TrimSpace(raw), "entry"), "entry", "target")
+	return util.Pick(strings.EqualFold(strings.TrimSpace(raw), "entry"), "entry", "target")
 }
 
 func sortedBoolKeys(m map[string]bool) []string {
@@ -377,10 +378,10 @@ func (h *Handler) collectFormSubmissions(ctx context.Context, cid, search, mode,
 					for k := range fields {
 						fieldSet[k] = true
 					}
-					loc, gk := lookupIP(ev.IP), tern(entryMode, ev.ID, ev.TargetID)
+					loc, gk := lookupIP(ev.IP), util.Pick(entryMode, ev.ID, ev.TargetID)
 					g, ok := groups[gk]
 					if !ok {
-						g = &formRow{FormSubmissionRow: dto.FormSubmissionRow{EventID: tern(entryMode, ev.ID, ""), TargetID: ev.TargetID, Email: ident.Email, DisplayName: ident.DisplayName, Fields: map[string]string{}}, pageSeen: map[string]bool{}}
+						g = &formRow{FormSubmissionRow: dto.FormSubmissionRow{EventID: util.Pick(entryMode, ev.ID, ""), TargetID: ev.TargetID, Email: ident.Email, DisplayName: ident.DisplayName, Fields: map[string]string{}}, pageSeen: map[string]bool{}}
 						groups[gk] = g
 					}
 					g.timedSteps = append(g.timedSteps, timedStep{
@@ -512,48 +513,48 @@ func (h *Handler) enrichFormSubmissionsGeo(rows []dto.FormSubmissionRow) {
 }
 
 func (h *Handler) FormSubmissions(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	mode := normalizeFormMode(q.Get("mode"))
-	rows, fieldKeys, pages, err := h.collectFormSubmissions(r.Context(), r.PathValue("id"), q.Get("q"), mode, q.Get("page_path"), false)
-	if failInt(w, r, "submissions failed", err) {
-		return
-	}
-	total := len(rows)
-	page, pageSize := shared.PageParams(r)
-	start := (page - 1) * pageSize
-	rows = tern(start >= total, []dto.FormSubmissionRow{}, rows[min(start, total):min(start+pageSize, total)])
-	h.enrichFormSubmissionsGeo(rows)
-	response.WriteJSON(w, http.StatusOK, dto.FormSubmissionsResponse{Submissions: rows, Total: total, Page: page, PageSize: pageSize, FieldKeys: fieldKeys, Pages: pages, Mode: mode})
+	crud.Serve(w, r, func() {
+		q := r.URL.Query()
+		mode := normalizeFormMode(q.Get("mode"))
+		rows, fieldKeys, pages, err := h.collectFormSubmissions(r.Context(), r.PathValue("id"), q.Get("q"), mode, q.Get("page_path"), false)
+		crud.CheckInt(err, "submissions failed")
+		total := len(rows)
+		page, pageSize := shared.PageParams(r)
+		start := (page - 1) * pageSize
+		rows = util.Pick(start >= total, []dto.FormSubmissionRow{}, rows[min(start, total):min(start+pageSize, total)])
+		h.enrichFormSubmissionsGeo(rows)
+		response.WriteJSON(w, http.StatusOK, dto.FormSubmissionsResponse{Submissions: rows, Total: total, Page: page, PageSize: pageSize, FieldKeys: fieldKeys, Pages: pages, Mode: mode})
+	})
 }
 
 func (h *Handler) ExportFormSubmissions(w http.ResponseWriter, r *http.Request) {
-	withExport(w, r, func() {
-		ctx, q := r.Context(), r.URL.Query()
-		mode, pageFilter := normalizeFormMode(q.Get("mode")), q.Get("page_path")
-		rows, fieldKeys, pages, err := h.collectFormSubmissions(ctx, r.PathValue("id"), q.Get("q"), mode, pageFilter, true)
-		if failInt(w, r, "submissions export failed", err) {
-			return
-		}
-		includePageCol := mode == "entry" || len(pages) > 1 || strings.TrimSpace(pageFilter) != ""
-		headers := translateCols(ctx, "export.col_email", "export.col_display_name")
-		if includePageCol {
-			headers = append(headers, i18n.T(ctx, "export.col_page"))
-		}
-		headers = append(append(headers, translateCols(ctx, "export.col_time", "export.col_ip", "export.col_location", "export.col_user_agent")...), fieldKeys...)
-		response.ExportCSV(w, fmt.Sprintf("form_submissions_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
-			for _, row := range rows {
-				cols := append(make([]string, 0, len(headers)), row.Email, row.DisplayName)
-				if includePageCol {
-					cols = append(cols, tern(row.PageTitle != "" && row.PagePath != "", row.PageTitle+" ("+row.PagePath+")", cmp.Or(row.PagePath, strings.Join(row.Pages, ", "))))
-				}
-				cols = append(cols, row.SubmittedAt, row.IP, row.Location, row.UserAgent)
-				for _, k := range fieldKeys {
-					cols = append(cols, row.Fields[k])
-				}
-				write(cols...)
+	crud.Serve(w, r, func() {
+		withExport(w, r, func() {
+			ctx, q := r.Context(), r.URL.Query()
+			mode, pageFilter := normalizeFormMode(q.Get("mode")), q.Get("page_path")
+			rows, fieldKeys, pages, err := h.collectFormSubmissions(ctx, r.PathValue("id"), q.Get("q"), mode, pageFilter, true)
+			crud.CheckInt(err, "submissions export failed")
+			includePageCol := mode == "entry" || len(pages) > 1 || strings.TrimSpace(pageFilter) != ""
+			headers := translateCols(ctx, "export.col_email", "export.col_display_name")
+			if includePageCol {
+				headers = append(headers, i18n.T(ctx, "export.col_page"))
 			}
-			return nil
+			headers = append(append(headers, translateCols(ctx, "export.col_time", "export.col_ip", "export.col_location", "export.col_user_agent")...), fieldKeys...)
+			response.ExportCSV(w, fmt.Sprintf("form_submissions_%s.csv", util.Now().Format("20060102_150405")), headers, func(write func(...string)) error {
+				for _, row := range rows {
+					cols := append(make([]string, 0, len(headers)), row.Email, row.DisplayName)
+					if includePageCol {
+						cols = append(cols, util.Pick(row.PageTitle != "" && row.PagePath != "", row.PageTitle+" ("+row.PagePath+")", cmp.Or(row.PagePath, strings.Join(row.Pages, ", "))))
+					}
+					cols = append(cols, row.SubmittedAt, row.IP, row.Location, row.UserAgent)
+					for _, k := range fieldKeys {
+						cols = append(cols, row.Fields[k])
+					}
+					write(cols...)
+				}
+				return nil
+			})
+			h.auditLog(r, "campaign_submissions_exported", r.PathValue("id"), fmt.Sprintf(`{"count":%d,"mode":%q,"page_path":%q}`, len(rows), mode, pageFilter))
 		})
-		h.auditLog(r, "campaign_submissions_exported", r.PathValue("id"), fmt.Sprintf(`{"count":%d,"mode":%q,"page_path":%q}`, len(rows), mode, pageFilter))
 	})
 }

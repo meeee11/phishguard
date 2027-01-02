@@ -2,7 +2,6 @@ package flow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -49,13 +48,14 @@ func (h *Handler) requireEditable(ctx context.Context, sid string, allowSnapshot
 	if len(running) == 0 || (allowSnapshot && h.canEditWhileRunning(ctx, sid)) {
 		return nil
 	}
-	return errKey(apperr.ErrConflict, "scenario.in_use")
+	return apperr.NewConflictKey(msg.M("scenario.in_use", nil))
 }
 
 func (h *Handler) ValidateScenario(w http.ResponseWriter, r *http.Request) {
-	if sc, pages, allTrans, ok := h.loadGraph(w, r, r.PathValue("id")); ok {
+	crud.Serve(w, r, func() {
+		sc, pages, allTrans := h.mustLoadGraph(r.Context(), r.PathValue("id"))
 		response.WriteJSON(w, http.StatusOK, runScenarioValidation(r.Context(), sc, pages, allTrans))
-	}
+	})
 }
 
 func runScenarioValidation(ctx context.Context, sc store.Scenario, pages []store.ScenarioPage, allTrans []store.ScenarioTransition) dto.ScenarioValidationResponse {
@@ -103,78 +103,74 @@ func (h *Handler) buildPublishStatus(ctx context.Context, sc store.Scenario) (dt
 }
 
 func (h *Handler) GetPublishStatus(w http.ResponseWriter, r *http.Request) {
-	if sc, ok := h.getScenario(w, r, r.PathValue("id")); ok {
+	crud.Serve(w, r, func() {
+		sc := h.mustScenario(r.Context(), r.PathValue("id"))
 		st, err := h.buildPublishStatus(r.Context(), sc)
-		writeOrInternal(w, r, http.StatusOK, st, err, "publish status failed")
-	}
+		crud.CheckInt(err, "publish status failed")
+		response.WriteJSON(w, http.StatusOK, st)
+	})
 }
 
 func (h *Handler) PublishScenario(w http.ResponseWriter, r *http.Request) {
-	id, ctx := r.PathValue("id"), r.Context()
-	var (
-		sc      store.Scenario
-		nextVer int
-	)
-	txErr := h.store.RunInTx(ctx, func(tx context.Context) error {
-		loadedSc, err := h.store.GetScenario(tx, id)
-		if err != nil {
-			return err
-		}
-		pages, _, err := h.store.ListScenarioPages(tx, id)
-		if err != nil {
-			return err
-		}
-		allTrans, err := h.store.ListAllScenarioTransitions(tx, id)
-		if err != nil {
-			return err
-		}
-		if v := runScenarioValidation(tx, loadedSc, pages, allTrans); !v.Valid {
-			msgText := "scenario validation failed"
-			if len(v.Issues) > 0 {
-				msgText = v.Issues[0].Message
+	crud.Serve(w, r, func() {
+		id, ctx := r.PathValue("id"), r.Context()
+		var (
+			sc      store.Scenario
+			nextVer int
+		)
+		txErr := h.store.RunInTx(ctx, func(tx context.Context) error {
+			loadedSc, err := h.store.GetScenario(tx, id)
+			if err != nil {
+				return err
 			}
-			return apperr.NewValidation(msgText)
-		}
-		nextVer = loadedSc.Config.PublishedVersion + 1
-		nowStr := time.Now().UTC().Format(time.RFC3339)
-		loadedSc.Config.PublishedVersion = nextVer
-		loadedSc.Config.PublishedAt = nowStr
-		loadedSc.Config.DraftDirty = false
-		snap := domainflow.ScenarioPublishedSnapshot{Version: nextVer, PublishedAt: nowStr, Scenario: loadedSc, Pages: pages, Transitions: allTrans}
-		if err := h.store.SaveScenarioPublishedSnapshot(tx, id, snap); err != nil {
-			return err
-		}
-		if err := h.store.UpdateScenarioConfig(tx, id, loadedSc.Config); err != nil {
-			return err
-		}
-		sc = loadedSc
-		return nil
+			pages, _, err := h.store.ListScenarioPages(tx, id)
+			if err != nil {
+				return err
+			}
+			allTrans, err := h.store.ListAllScenarioTransitions(tx, id)
+			if err != nil {
+				return err
+			}
+			if v := runScenarioValidation(tx, loadedSc, pages, allTrans); !v.Valid {
+				msgText := "scenario validation failed"
+				if len(v.Issues) > 0 {
+					msgText = v.Issues[0].Message
+				}
+				return apperr.NewValidation(msgText)
+			}
+			nextVer = loadedSc.Config.PublishedVersion + 1
+			nowStr := time.Now().UTC().Format(time.RFC3339)
+			loadedSc.Config.PublishedVersion = nextVer
+			loadedSc.Config.PublishedAt = nowStr
+			loadedSc.Config.DraftDirty = false
+			snap := domainflow.ScenarioPublishedSnapshot{Version: nextVer, PublishedAt: nowStr, Scenario: loadedSc, Pages: pages, Transitions: allTrans}
+			if err := h.store.SaveScenarioPublishedSnapshot(tx, id, snap); err != nil {
+				return err
+			}
+			if err := h.store.UpdateScenarioConfig(tx, id, loadedSc.Config); err != nil {
+				return err
+			}
+			sc = loadedSc
+			return nil
+		})
+		crud.MustLookupMappedErr(txErr, "scenario.not_found", "publish failed", nil)
+		h.invalidateCaches()
+		h.auditLog(r, "scenario_published", id, fmt.Sprintf(`{"name":%q,"version":%d}`, sc.Name, nextVer))
+		st, err := h.buildPublishStatus(ctx, sc)
+		crud.CheckInt(err, "publish status failed")
+		response.WriteJSON(w, http.StatusOK, st)
 	})
-	if txErr != nil {
-		var ae *apperr.AppError
-		if errors.As(txErr, &ae) {
-			fail(w, r, ae)
-			return
-		}
-		crud.WriteLookupError(w, r, txErr, "scenario.not_found", "publish failed")
-		return
-	}
-	h.invalidateCaches()
-	h.auditLog(r, "scenario_published", id, fmt.Sprintf(`{"name":%q,"version":%d}`, sc.Name, nextVer))
-	st, err := h.buildPublishStatus(ctx, sc)
-	writeOrInternal(w, r, http.StatusOK, st, err, "publish status failed")
 }
 
 func (h *Handler) UpdateLayout(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	sc, ok := h.getScenario(w, r, id)
-	var req dto.ScenarioLayoutUpdateRequest
-	if !ok || fail(w, r, crud.Decode(r, &req)) {
-		return
-	}
-	sc.Config.CanvasLayout = req.CanvasLayout
-	sc.Config.Normalize()
-	if !failVal(w, r, sc.Config.Validate()) {
-		writeOrInternal(w, r, http.StatusOK, dto.ActionOKResponse{OK: true}, h.store.UpdateScenarioConfig(r.Context(), id, sc.Config), "save layout failed")
-	}
+	crud.Serve(w, r, func() {
+		id := r.PathValue("id")
+		sc := h.mustScenario(r.Context(), id)
+		req := crud.MustDecode[dto.ScenarioLayoutUpdateRequest](r)
+		sc.Config.CanvasLayout = req.CanvasLayout
+		sc.Config.Normalize()
+		crud.CheckVal(sc.Config.Validate())
+		crud.CheckInt(h.store.UpdateScenarioConfig(r.Context(), id, sc.Config), "save layout failed")
+		response.WriteJSON(w, http.StatusOK, dto.ActionOKResponse{OK: true})
+	})
 }

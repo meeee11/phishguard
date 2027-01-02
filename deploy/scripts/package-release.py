@@ -17,57 +17,28 @@ import hashlib
 import io
 import os
 import shutil
-import struct
-import subprocess
-import sys
 import tarfile
 import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from build import (
+    build_binary,
+    build_frontend,
+    build_ldflags,
+    collect_bundle_files,
+    git_info,
+    pack_update,
+    read_app_version,
+    resolve_update_pubkey,
+)
+
 DEFAULT_TARGETS = [
     ("windows", "amd64"),
     ("linux", "amd64"),
     ("linux", "arm64"),
 ]
-
-ROOT_DOC_FILES = [
-    "README.md",
-    "README_EN.md",
-    "CHANGELOG.md",
-    "LICENSE",
-    "SECURITY.md",
-]
-
-
-def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> str:
-    print(f"+ {' '.join(cmd)}")
-    proc = subprocess.run(cmd, cwd=str(cwd), env=env, text=True)
-    if proc.returncode != 0:
-        raise SystemExit(f"command failed ({proc.returncode}): {' '.join(cmd)}")
-    return ""
-
-
-def git_info(repo_root: Path) -> tuple[str, str]:
-    try:
-        commit = subprocess.check_output(
-            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-        dirty = (
-            "true"
-            if subprocess.check_output(
-                ["git", "-C", str(repo_root), "status", "--porcelain"],
-                text=True,
-                stderr=subprocess.DEVNULL,
-            ).strip()
-            else "false"
-        )
-        return commit, dirty
-    except Exception:
-        return "", "false"
 
 
 def make_quickstart(version: str, goos: str) -> bytes:
@@ -116,49 +87,6 @@ Windows 下服务启动后按回车可隐藏终端窗口并在后台继续运行
   - 问题反馈与最新版本：https://github.com/meeee11/phishguard/releases
 """
     return text.encode("utf-8")
-
-
-def collect_bundle_files(repo_root: Path) -> list[tuple[str, Path]]:
-    entries: list[tuple[str, Path]] = []
-    for name in ROOT_DOC_FILES:
-        p = repo_root / name
-        if p.is_file():
-            entries.append((name, p))
-
-    docs_dir = repo_root / "docs"
-    if docs_dir.is_dir():
-        for p in sorted(docs_dir.rglob("*.md")):
-            rel = p.relative_to(repo_root).as_posix()
-            entries.append((rel, p))
-        shots_dir = docs_dir / "screenshots"
-        if shots_dir.is_dir():
-            for p in sorted(shots_dir.glob("*.png")):
-                rel = p.relative_to(repo_root).as_posix()
-                entries.append((rel, p))
-
-    skills_dir = repo_root / "skills"
-    if skills_dir.is_dir():
-        for p in sorted(skills_dir.rglob("*")):
-            if p.is_file():
-                rel = p.relative_to(repo_root).as_posix()
-                entries.append((rel, p))
-
-    pwd_script = repo_root / "deploy" / "scripts" / "change-admin-password.py"
-    if pwd_script.is_file():
-        entries.append(("deploy/scripts/change-admin-password.py", pwd_script))
-
-    return entries
-
-
-def patch_pe_timestamp(bin_path: Path) -> None:
-    """Stamp Windows PE TimeDateStamp so Go's zeroed timestamp does not render as 1601-01-01."""
-    data = bytearray(bin_path.read_bytes())
-    if len(data) < 0x40:
-        return
-    pe_off = struct.unpack_from("<i", data, 0x3C)[0]
-    if pe_off > 0 and pe_off + 12 <= len(data) and data[pe_off : pe_off + 4] == b"PE\x00\x00":
-        struct.pack_into("<I", data, pe_off + 8, int(time.time()))
-        bin_path.write_bytes(data)
 
 
 def package_zip(
@@ -224,8 +152,7 @@ def main() -> None:
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
-    version_raw = (repo_root / "VERSION").read_text(encoding="utf-8").strip().lstrip("vV")
-    app_version = f"v{version_raw}"
+    app_version = read_app_version(repo_root)
     commit, dirty = git_info(repo_root)
     build_time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -237,25 +164,9 @@ def main() -> None:
     bin_tmp_dir.mkdir(parents=True, exist_ok=True)
 
     if not args.skip_frontend:
-        npm_bin = "npm.cmd" if os.name == "nt" else "npm"
-        run([npm_bin, "run", "build:embed"], cwd=repo_root / "frontend")
+        build_frontend(repo_root)
 
-    ldflags_parts = [
-        "-s",
-        "-w",
-        f"-X phishguard/internal/version.Version={app_version}",
-        f"-X phishguard/internal/version.BuildTime={build_time}",
-    ]
-    if commit:
-        ldflags_parts.append(f"-X phishguard/internal/version.Commit={commit}")
-    ldflags_parts.append(f"-X phishguard/internal/version.Dirty={dirty}")
-    update_pubkey = (args.update_pubkey or os.environ.get("PHISHGUARD_UPDATE_PUBKEY", "")).strip()
-    if update_pubkey:
-        pk_path = Path(update_pubkey)
-        if pk_path.is_file():
-            update_pubkey = pk_path.read_text(encoding="utf-8").strip()
-        ldflags_parts.append(f"-X phishguard/internal/updater.PublicKeyBase64={update_pubkey}")
-    ldflags = " ".join(ldflags_parts)
+    ldflags = build_ldflags(app_version, build_time, commit, dirty or "false", resolve_update_pubkey(args.update_pubkey))
 
     update_privkey = (args.update_privkey or os.environ.get("PHISHGUARD_UPDATE_PRIVKEY", "")).strip()
     want_pgupdate = args.package_update or bool(update_privkey)
@@ -269,20 +180,7 @@ def main() -> None:
         ext = ".exe" if goos == "windows" else ""
         bin_name = f"phishguard{ext}"
         bin_out = bin_tmp_dir / f"phishguard-{goos}-{goarch}{ext}"
-
-        env = os.environ.copy()
-        env["CGO_ENABLED"] = "0"
-        env["GOOS"] = goos
-        env["GOARCH"] = goarch
-        env["GOCACHE"] = str(repo_root / ".gocache")
-
-        run(
-            ["go", "build", "-trimpath", "-ldflags", ldflags, "-o", str(bin_out), "./cmd/phishguard"],
-            cwd=repo_root / "backend",
-            env=env,
-        )
-        if goos == "windows":
-            patch_pe_timestamp(bin_out)
+        build_binary(repo_root, goos, goarch, ldflags, bin_out)
 
         folder = f"phishguard-{app_version}-{goos}-{goarch}"
         quickstart = make_quickstart(app_version, goos)
@@ -298,24 +196,10 @@ def main() -> None:
 
         if want_pgupdate:
             pgupdate_path = out_dir / f"{folder}.pgupdate"
-            pack_env = os.environ.copy()
-            pack_env.pop("GOOS", None)
-            pack_env.pop("GOARCH", None)
-            pack_env["GOCACHE"] = str(repo_root / ".gocache")
-            pack_cmd = [
-                "go", "run", "./cmd/packupdate",
-                "-binary", str(bin_out),
-                "-version", app_version,
-                "-os", goos,
-                "-arch", goarch,
-                "-priv-key", update_privkey,
-                "-out", str(pgupdate_path),
-            ]
-            if commit:
-                pack_cmd.extend(["-commit", commit])
-            if args.release_notes.strip():
-                pack_cmd.extend(["-notes", args.release_notes.strip()])
-            run(pack_cmd, cwd=repo_root / "backend", env=pack_env)
+            pack_update(
+                repo_root, bin_out, app_version, goos, goarch, update_privkey, pgupdate_path,
+                commit=commit, notes=args.release_notes,
+            )
             archives.append(pgupdate_path)
             print(f"packaged: {pgupdate_path.name} ({pgupdate_path.stat().st_size / (1024 * 1024):.2f} MiB)")
 

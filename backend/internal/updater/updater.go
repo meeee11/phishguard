@@ -315,50 +315,36 @@ func (s *Service) resolvePublicKeyLocked() (ed25519.PublicKey, string, string, b
 	return nil, "none", "", true
 }
 
+func decodeKeyBytes(s string, validLens ...int) ([]byte, bool) {
+	hasLen := func(n int) bool {
+		for _, want := range validLens {
+			if n == want {
+				return true
+			}
+		}
+		return false
+	}
+	if b, err := hex.DecodeString(s); err == nil && hasLen(len(b)) {
+		return b, true
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil && hasLen(len(b)) {
+			return b, true
+		}
+	}
+	return nil, false
+}
+
 // ParsePublicKey decodes a base64 or hex Ed25519 public key (32 bytes).
 func ParsePublicKey(raw string) (ed25519.PublicKey, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil, newErr(ErrCodeInvalidPubKey, "public key is empty")
 	}
-	if len(s) == ed25519.PublicKeySize*2 {
-		if b, err := hex.DecodeString(s); err == nil && len(b) == ed25519.PublicKeySize {
-			return ed25519.PublicKey(b), nil
-		}
-	}
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding} {
-		if b, err := enc.DecodeString(s); err == nil && len(b) == ed25519.PublicKeySize {
-			return ed25519.PublicKey(b), nil
-		}
+	if b, ok := decodeKeyBytes(s, ed25519.PublicKeySize); ok {
+		return ed25519.PublicKey(b), nil
 	}
 	return nil, newErr(ErrCodeInvalidPubKey, "expected 32-byte base64 or hex Ed25519 public key")
-}
-
-// ParsePrivateKey decodes a base64 or hex Ed25519 private key (64 bytes, or 32-byte seed).
-func ParsePrivateKey(raw string) (ed25519.PrivateKey, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return nil, errors.New("private key is empty")
-	}
-	decode := func() ([]byte, bool) {
-		if b, err := hex.DecodeString(s); err == nil && (len(b) == ed25519.PrivateKeySize || len(b) == ed25519.SeedSize) {
-			return b, true
-		}
-		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
-			if b, err := enc.DecodeString(s); err == nil && (len(b) == ed25519.PrivateKeySize || len(b) == ed25519.SeedSize) {
-				return b, true
-			}
-		}
-		return nil, false
-	}
-	b, ok := decode()
-	if !ok {
-		return nil, errors.New("expected 64-byte private key or 32-byte seed in base64/hex")
-	}
-	if len(b) == ed25519.SeedSize {
-		return ed25519.NewKeyFromSeed(b), nil
-	}
-	return ed25519.PrivateKey(b), nil
 }
 
 func PublicKeyFingerprint(pk ed25519.PublicKey) string {
@@ -863,109 +849,6 @@ func (s *Service) CheckOnline(ctx context.Context, overrideURL string) (OnlineCh
 	}, nil
 }
 
-// PackPackage creates a signed .pgupdate archive from a compiled binary.
-func PackPackage(binaryPath string, manifest Manifest, privKey ed25519.PrivateKey, outPath string) (Manifest, error) {
-	if len(privKey) != ed25519.PrivateKeySize {
-		return Manifest{}, errors.New("invalid Ed25519 private key length")
-	}
-	bf, err := os.Open(binaryPath)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("open binary: %w", err)
-	}
-	defer bf.Close()
-	st, err := bf.Stat()
-	if err != nil {
-		return Manifest{}, fmt.Errorf("stat binary: %w", err)
-	}
-	if st.Size() <= 0 || st.Size() > MaxBinaryBytes {
-		return Manifest{}, fmt.Errorf("binary size %d out of range", st.Size())
-	}
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-		return Manifest{}, err
-	}
-	outFile, err := os.Create(outPath)
-	if err != nil {
-		return Manifest{}, err
-	}
-	cleanupOut := true
-	defer func() {
-		if cleanupOut {
-			_ = os.Remove(outPath)
-		}
-	}()
-	zw := zip.NewWriter(outFile)
-
-	// Stream the binary into the archive while computing its SHA-256 in a single read pass.
-	bfh := &zip.FileHeader{Name: BinaryFilename, Method: zip.Deflate, Modified: time.Now().UTC()}
-	bfh.SetMode(0o755)
-	bw, err := zw.CreateHeader(bfh)
-	if err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	h := sha256.New()
-	written, err := io.Copy(io.MultiWriter(bw, h), bf)
-	if err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, fmt.Errorf("pack binary: %w", err)
-	}
-	manifest.Schema = 1
-	manifest.Version = version.Normalize(manifest.Version)
-	if manifest.BinaryName == "" {
-		manifest.BinaryName = filepath.Base(binaryPath)
-	}
-	manifest.BinarySize = written
-	manifest.BinarySHA256 = hex.EncodeToString(h.Sum(nil))
-	if manifest.BuiltAt == "" {
-		manifest.BuiltAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	if err := validateManifest(&manifest); err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	sig := ed25519.Sign(privKey, manifestBytes)
-	sigText := base64.StdEncoding.EncodeToString(sig) + "\n"
-
-	writeEntry := func(name string, data []byte, method uint16) error {
-		fh := &zip.FileHeader{Name: name, Method: method, Modified: time.Now().UTC()}
-		w, err := zw.CreateHeader(fh)
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(data)
-		return err
-	}
-	if err := writeEntry(ManifestFilename, manifestBytes, zip.Deflate); err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	if err := writeEntry(SignatureFilename, []byte(sigText), zip.Store); err != nil {
-		_ = zw.Close()
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	if err := zw.Close(); err != nil {
-		_ = outFile.Close()
-		return Manifest{}, err
-	}
-	if err := outFile.Close(); err != nil {
-		return Manifest{}, err
-	}
-	cleanupOut = false
-	return manifest, nil
-}
-
 // openVerifiedUpdateArchive opens a .pgupdate ZIP archive, enforces strict flat
 // non-symlink entry layout, verifies manifest.json.sig, and validates manifest.json.
 func openVerifiedUpdateArchive(pkgPath string, pubKey ed25519.PublicKey) (*zip.ReadCloser, Manifest, *zip.File, error) {
@@ -1039,29 +922,6 @@ func openVerifiedUpdateArchive(pkgPath string, pubKey ed25519.PublicKey) (*zip.R
 		return nil, Manifest{}, nil, err
 	}
 	return zr, m, binZF, nil
-}
-
-// VerifyPackageFile verifies an offline .pgupdate archive against a public key without staging.
-func VerifyPackageFile(pkgPath string, pubKey ed25519.PublicKey) (Manifest, error) {
-	zr, m, bZF, err := openVerifiedUpdateArchive(pkgPath, pubKey)
-	if err != nil {
-		return Manifest{}, err
-	}
-	defer zr.Close()
-	rc, err := bZF.Open()
-	if err != nil {
-		return Manifest{}, err
-	}
-	defer rc.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(rc, MaxBinaryBytes+1))
-	if err != nil {
-		return Manifest{}, err
-	}
-	if n != m.BinarySize || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), m.BinarySHA256) {
-		return Manifest{}, newErr(ErrCodeChecksumMismatch, "binary size/sha256 mismatch")
-	}
-	return m, nil
 }
 
 func VerifySignature(pubKey ed25519.PublicKey, payload, sigRaw []byte) error {
@@ -1309,51 +1169,48 @@ func sanitizeFileToken(s string) string {
 	return b.String()
 }
 
+type backupFileEntry struct {
+	name string
+	size int64
+	mod  time.Time
+}
+
+func scanBackups(dir string) []backupFileEntry {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	list := make([]backupFileEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "pre-update-") || !strings.HasSuffix(e.Name(), ".db") {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			list = append(list, backupFileEntry{name: e.Name(), size: info.Size(), mod: info.ModTime()})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].mod.After(list[j].mod) })
+	return list
+}
+
 func (s *Service) listBackupsLocked() []BackupInfo {
 	if s.dataDir == "" {
 		return []BackupInfo{}
 	}
-	dir := filepath.Join(s.dataDir, "backups")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return []BackupInfo{}
+	scanned := scanBackups(filepath.Join(s.dataDir, "backups"))
+	out := make([]BackupInfo, 0, len(scanned))
+	for _, b := range scanned {
+		out = append(out, BackupInfo{
+			Name:      b.name,
+			SizeBytes: b.size,
+			CreatedAt: b.mod.UTC().Format(time.RFC3339),
+		})
 	}
-	out := make([]BackupInfo, 0, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "pre-update-") || !strings.HasSuffix(e.Name(), ".db") {
-			continue
-		}
-		if info, err := e.Info(); err == nil {
-			out = append(out, BackupInfo{
-				Name:      e.Name(),
-				SizeBytes: info.Size(),
-				CreatedAt: info.ModTime().UTC().Format(time.RFC3339),
-			})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
 	return out
 }
 
 func rotateBackups(dir string, keep int) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	type item struct {
-		name string
-		mod  time.Time
-	}
-	var list []item
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "pre-update-") || !strings.HasSuffix(e.Name(), ".db") {
-			continue
-		}
-		if info, err := e.Info(); err == nil {
-			list = append(list, item{name: e.Name(), mod: info.ModTime()})
-		}
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].mod.After(list[j].mod) })
+	list := scanBackups(dir)
 	for i := keep; i < len(list); i++ {
 		_ = os.Remove(filepath.Join(dir, list[i].name))
 	}

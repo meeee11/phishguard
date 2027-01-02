@@ -40,28 +40,6 @@ struct PdfOpenResult {
 
 namespace detail {
 
-inline std::wstring sanitize_file_name(std::wstring name) {
-    for (auto& ch : name) {
-        if (ch == L'\\' || ch == L'/' || ch == L':' || ch < 0x20) ch = L'_';
-    }
-    return name.empty() ? std::wstring(L"decoy.pdf") : name;
-}
-
-inline bool write_all(const std::wstring& full_path, const uint8_t* data, size_t size) {
-    HANDLE hf = CreateFileW(full_path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hf == INVALID_HANDLE_VALUE) return false;
-    bool ok = true;
-    size_t off = 0;
-    while (off < size) {
-        DWORD chunk = static_cast<DWORD>((size - off) > (1u << 20) ? (1u << 20) : (size - off));
-        DWORD written = 0;
-        if (!WriteFile(hf, data + off, chunk, &written, NULL) || written == 0) { ok = false; break; }
-        off += written;
-    }
-    CloseHandle(hf);
-    return ok;
-}
-
 inline std::wstring exe_directory() {
     wchar_t buf[MAX_PATH * 4];
     DWORD n = GetModuleFileNameW(NULL, buf, MAX_PATH * 4);
@@ -69,13 +47,6 @@ inline std::wstring exe_directory() {
     std::wstring full(buf, n);
     size_t pos = full.find_last_of(L"\\/");
     return pos == std::wstring::npos ? L"" : full.substr(0, pos + 1);
-}
-
-inline std::wstring temp_target_path(const std::wstring& file_name) {
-    wchar_t tmp[MAX_PATH * 2];
-    DWORD n = GetTempPathW(MAX_PATH * 2, tmp);
-    if (n == 0 || n >= MAX_PATH * 2) return std::wstring();
-    return std::wstring(tmp, n) + L"pg_" + std::to_wstring(static_cast<unsigned long>(GetCurrentProcessId())) + L"_" + sanitize_file_name(file_name);
 }
 
 inline unsigned long launch_open(const std::wstring& file_path, bool& fallback_used) {
@@ -97,30 +68,13 @@ inline unsigned long launch_open(const std::wstring& file_path, bool& fallback_u
     return static_cast<unsigned long>(code);
 }
 
-inline bool read_named_rcdata(LPCWSTR res_name, std::vector<uint8_t>& out) {
-    out.clear();
-    HRSRC hr = FindResourceExW(NULL, MAKEINTRESOURCEW(10), res_name, 0x0409);
-    if (!hr) hr = FindResourceW(NULL, res_name, MAKEINTRESOURCEW(10));
-    if (!hr) return false;
-    DWORD sz = SizeofResource(NULL, hr);
-    if (sz == 0) return true;
-    HGLOBAL hg = LoadResource(NULL, hr);
-    if (!hg) return false;
-    const void* ptr = LockResource(hg);
-    if (!ptr) return false;
-    const uint8_t* b = static_cast<const uint8_t*>(ptr);
-    out.assign(b, b + sz);
-    return true;
-}
-
 } // namespace detail
 
 // Extract bytes to %TEMP% (or launch directly) and optionally open with default PDF viewer.
 inline PdfOpenResult from_bytes(const uint8_t* data, size_t size, const std::wstring& file_name, bool launch = true) {
     PdfOpenResult res;
-    std::wstring full = detail::temp_target_path(file_name);
-    if (full.empty() || (!data && size > 0)) return res;
-    if (!detail::write_all(full, data, size)) return res;
+    std::wstring full = agentws::temp_target_path(file_name, L"decoy.pdf");
+    if (full.empty() || !agentws::write_bytes(full, data, size)) return res;
     res.dropped = true;
     res.path = full;
     if (launch) {
@@ -148,9 +102,8 @@ inline PdfOpenResult open_workspace(const std::string& workspace_path, bool laun
 // Open a PDF stored under an arbitrary named PE RT_RCDATA resource (e.g. from windres or resource merge).
 inline PdfOpenResult open_rcdata(const wchar_t* resource_name, const std::wstring& out_file_name, bool launch = true) {
     PdfOpenResult res;
-    if (!resource_name || !resource_name[0]) return res;
     std::vector<uint8_t> data;
-    if (!detail::read_named_rcdata(resource_name, data)) return res;
+    if (!agentws::read_rcdata(resource_name, data)) return res;
     return from_bytes(data.empty() ? nullptr : data.data(), data.size(), out_file_name, launch);
 }
 

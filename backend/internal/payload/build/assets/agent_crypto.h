@@ -75,33 +75,6 @@ inline std::string base64url_encode(const uint8_t* data, size_t len) {
     return out;
 }
 
-inline int b64_val(char c) {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+' || c == '-') return 62;
-    if (c == '/' || c == '_') return 63;
-    return -1;
-}
-
-inline bool base64_decode_any(const std::string& in, std::vector<uint8_t>& out) {
-    out.clear();
-    uint32_t acc = 0;
-    int bits = 0;
-    for (char c : in) {
-        if (c == '=' || c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
-        int v = b64_val(c);
-        if (v < 0) return false;
-        acc = (acc << 6) | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            out.push_back((uint8_t)((acc >> bits) & 0xFF));
-        }
-    }
-    return true;
-}
-
 inline uint32_t crc32_ieee(const uint8_t* data, size_t len) {
     uint32_t crc = 0xFFFFFFFFu;
     for (size_t i = 0; i < len; ++i) {
@@ -124,27 +97,10 @@ inline void append_u32_be(std::string& s, uint32_t v) {
     s.push_back((char)(v & 0xFF));
 }
 
-inline bool sha256_bytes(const uint8_t* data, size_t len, uint8_t out[32]) {
+inline bool cng_sha256_impl(ULONG algFlags, const uint8_t* key, size_t keyLen,
+                            const uint8_t* data, size_t dataLen, uint8_t out[32]) {
     BCRYPT_ALG_HANDLE hAlg = NULL;
-    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0) return false;
-    DWORD objLen = 0, cb = 0;
-    if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&objLen, sizeof(objLen), &cb, 0) < 0) {
-        BCryptCloseAlgorithmProvider(hAlg, 0);
-        return false;
-    }
-    std::vector<uint8_t> obj(objLen);
-    BCRYPT_HASH_HANDLE hHash = NULL;
-    NTSTATUS st = BCryptCreateHash(hAlg, &hHash, obj.data(), objLen, NULL, 0, 0);
-    if (st >= 0) st = BCryptHashData(hHash, (PUCHAR)data, (ULONG)len, 0);
-    if (st >= 0) st = BCryptFinishHash(hHash, out, 32, 0);
-    if (hHash) BCryptDestroyHash(hHash);
-    BCryptCloseAlgorithmProvider(hAlg, 0);
-    return st >= 0;
-}
-
-inline bool hmac_sha256(const uint8_t* key, size_t keyLen, const uint8_t* data, size_t dataLen, uint8_t out[32]) {
-    BCRYPT_ALG_HANDLE hAlg = NULL;
-    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG) < 0) return false;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, algFlags) < 0) return false;
     DWORD objLen = 0, cb = 0;
     if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&objLen, sizeof(objLen), &cb, 0) < 0) {
         BCryptCloseAlgorithmProvider(hAlg, 0);
@@ -158,6 +114,14 @@ inline bool hmac_sha256(const uint8_t* key, size_t keyLen, const uint8_t* data, 
     if (hHash) BCryptDestroyHash(hHash);
     BCryptCloseAlgorithmProvider(hAlg, 0);
     return st >= 0;
+}
+
+inline bool sha256_bytes(const uint8_t* data, size_t len, uint8_t out[32]) {
+    return cng_sha256_impl(0, NULL, 0, data, len, out);
+}
+
+inline bool hmac_sha256(const uint8_t* key, size_t keyLen, const uint8_t* data, size_t dataLen, uint8_t out[32]) {
+    return cng_sha256_impl(BCRYPT_ALG_HANDLE_HMAC_FLAG, key, keyLen, data, dataLen, out);
 }
 
 inline bool hkdf_sha256(const uint8_t* ikm, size_t ikmLen, const uint8_t* salt, size_t saltLen,
@@ -183,54 +147,6 @@ inline bool ec_key_blob_from_uncompressed(const uint8_t pub[65], std::vector<uin
     memcpy(blob.data() + 4, &cbKey, 4);
     memcpy(blob.data() + 8, pub + 1, 64);
     return true;
-}
-
-// ecdh_p256_shared_private reproduces the shared secret for a fixed client
-// private scalar and uncompressed ephemeral public point.
-inline bool ecdh_p256_shared_private(const uint8_t serverPub[65], const uint8_t ephPriv[32],
-                                     const uint8_t ephPub[65], uint8_t shared[32]) {
-    if (!serverPub || !ephPriv || !ephPub || serverPub[0] != 0x04 || ephPub[0] != 0x04) return false;
-    BCRYPT_ALG_HANDLE hAlg = NULL;
-    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_ECDH_P256_ALGORITHM, NULL, 0) < 0) return false;
-    BCRYPT_KEY_HANDLE hEph = NULL, hServer = NULL;
-    BCRYPT_SECRET_HANDLE hSecret = NULL;
-    bool ok = false;
-    do {
-        std::vector<uint8_t> privBlob(8 + 96, 0);
-        uint32_t magic = BCRYPT_ECDH_PRIVATE_P256_MAGIC;
-        uint32_t cbKey = 32;
-        memcpy(privBlob.data(), &magic, 4);
-        memcpy(privBlob.data() + 4, &cbKey, 4);
-        memcpy(privBlob.data() + 8, ephPub + 1, 64);
-        memcpy(privBlob.data() + 72, ephPriv, 32);
-        if (BCryptImportKeyPair(hAlg, NULL, BCRYPT_ECCPRIVATE_BLOB, &hEph, privBlob.data(), (ULONG)privBlob.size(), 0) < 0) {
-            std::vector<uint8_t> reversed(ephPriv, ephPriv + 32);
-            for (int i = 0; i < 16; ++i) {
-                uint8_t t = reversed[i];
-                reversed[i] = reversed[31 - i];
-                reversed[31 - i] = t;
-            }
-            memcpy(privBlob.data() + 72, reversed.data(), 32);
-            if (BCryptImportKeyPair(hAlg, NULL, BCRYPT_ECCPRIVATE_BLOB, &hEph, privBlob.data(), (ULONG)privBlob.size(), 0) < 0) break;
-        }
-        std::vector<uint8_t> srvBlob;
-        if (!ec_key_blob_from_uncompressed(serverPub, srvBlob)) break;
-        if (BCryptImportKeyPair(hAlg, NULL, BCRYPT_ECCPUBLIC_BLOB, &hServer, srvBlob.data(), (ULONG)srvBlob.size(), 0) < 0) break;
-        if (BCryptSecretAgreement(hEph, hServer, &hSecret, 0) < 0) break;
-        ULONG cbSecret = 0;
-        if (BCryptDeriveKey(hSecret, L"TRUNCATE", NULL, shared, 32, &cbSecret, 0) < 0 || cbSecret != 32) break;
-        for (int i = 0; i < 16; ++i) {
-            uint8_t t = shared[i];
-            shared[i] = shared[31 - i];
-            shared[31 - i] = t;
-        }
-        ok = true;
-    } while (false);
-    if (hSecret) BCryptDestroySecret(hSecret);
-    if (hEph) BCryptDestroyKey(hEph);
-    if (hServer) BCryptDestroyKey(hServer);
-    BCryptCloseAlgorithmProvider(hAlg, 0);
-    return ok;
 }
 
 // ecdh_p256_shared generates an ephemeral P-256 keypair, returns its

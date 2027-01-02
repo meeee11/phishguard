@@ -291,6 +291,15 @@ func WriteDownloadHeaders(w http.ResponseWriter, contentType, filename string, s
 	}
 }
 
+// WriteSSEHeaders sets standard Server-Sent Events headers (no proxy buffering).
+func WriteSSEHeaders(w http.ResponseWriter) {
+	hdr := w.Header()
+	hdr.Set("Content-Type", "text/event-stream")
+	hdr.Set("Cache-Control", "no-cache")
+	hdr.Set("Connection", "keep-alive")
+	hdr.Set("X-Accel-Buffering", "no")
+}
+
 func CSVTime(ts doctime.Instant) string {
 	if !ts.Valid() {
 		return ""

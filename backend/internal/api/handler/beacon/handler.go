@@ -2,7 +2,6 @@ package beacon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"phishguard/internal/api/dto"
+	"phishguard/internal/api/handler/crud"
 	"phishguard/internal/api/response"
 	"phishguard/internal/api/shared"
 	"phishguard/internal/logutil"
@@ -21,6 +21,7 @@ import (
 	eventssvc "phishguard/internal/service/events"
 	"phishguard/internal/store"
 	"phishguard/internal/telemetry"
+	"phishguard/pkg/apperr"
 )
 
 type ListenerService interface {
@@ -48,7 +49,31 @@ func New(st store.Store, svc *telemetry.Service, audit shared.AuditFn) *Handler 
 func (h *Handler) SetBroker(b *eventssvc.Broker) { h.broker = b }
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	response.WriteJSON(w, status, map[string]any{"detail": msg})
+	var ae *apperr.AppError
+	switch status {
+	case http.StatusNotFound:
+		ae = apperr.NewNotFound(msg)
+	case http.StatusConflict:
+		ae = apperr.NewConflict(msg)
+	case http.StatusUnprocessableEntity:
+		ae = apperr.NewValidation(msg)
+	case http.StatusServiceUnavailable:
+		ae = apperr.NewServiceUnavailable(msg)
+	default:
+		ae = apperr.NewInternal("beacon handler error", errors.New(msg))
+	}
+	response.WriteAppError(w, r, ae)
+}
+
+func decodeBeaconJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	}
+	if err := crud.Decode(r, dst); err != nil {
+		response.WriteAppError(w, r, err)
+		return false
+	}
+	return true
 }
 
 func (h *Handler) ListListeners(w http.ResponseWriter, r *http.Request) {
@@ -96,8 +121,7 @@ func validateListenerReq(req *listenerRequest, creating bool) error {
 
 func (h *Handler) CreateListener(w http.ResponseWriter, r *http.Request) {
 	var req listenerRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
+	if !decodeBeaconJSON(w, r, 64<<10, &req) {
 		return
 	}
 	if err := validateListenerReq(&req, true); err != nil {
@@ -148,8 +172,7 @@ func (h *Handler) UpdateListener(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req listenerRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
+	if !decodeBeaconJSON(w, r, 64<<10, &req) {
 		return
 	}
 	if h.listenerSvc != nil && h.listenerSvc.IsRunning(id) {
@@ -408,8 +431,7 @@ func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	targetID := r.PathValue("id")
 	var req dto.BuilderMergeHostRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
+	if !decodeBeaconJSON(w, r, 64<<10, &req) {
 		return
 	}
 	sourceID := strings.TrimSpace(req.SourceHostID)
@@ -504,8 +526,7 @@ func (h *Handler) PinEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	var req dto.BuilderPinEvidenceRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
-		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
+	if !decodeBeaconJSON(w, r, 16<<10, &req) {
 		return
 	}
 	if err := h.svc.SetEvidencePinned(r.Context(), id, req.Pinned); err != nil {

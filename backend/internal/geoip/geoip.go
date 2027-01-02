@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"phishguard/internal/logutil"
+	"phishguard/internal/ttlcache"
 	"phishguard/pkg/safeweb"
 )
 
@@ -30,11 +31,8 @@ const (
 	metaFileName              = "meta.json"
 	MaxUploadBytes            = 150 << 20
 	lookupCacheCap            = 16384
+	regionCacheCap            = 8192
 	downloadTimeout           = 10 * time.Minute
-	geoCacheShards            = 64
-	geoCacheShardCap          = lookupCacheCap / geoCacheShards
-	regionCacheShards         = 32
-	regionCacheShardCap       = 512
 	xdbStructure20            = 2
 	xdbStructure30            = 3
 	xdbVectorIndexPol         = 1
@@ -280,12 +278,6 @@ func parseXDBHeader(buf []byte, fileSize int64) (xdbHeader, error) {
 	return xdbHeader{CreatedAt: createdAt, IPVersion: ipVer, SegSize: segSize}, nil
 }
 
-type regionCacheShard struct {
-	mu    sync.RWMutex
-	items map[uint64]Location
-	_     [24]byte // cache-line padding to avoid false sharing
-}
-
 const (
 	xdbSegBufMax = 64 << 10 // 64 KiB pooled buffer for single-ReadAt vector block scans
 )
@@ -303,7 +295,7 @@ type xdbReader struct {
 	vectorIndex []byte
 	fileSize    int64
 	header      xdbHeader
-	regionCache [regionCacheShards]regionCacheShard
+	regionCache ttlcache.Map[uint64, Location]
 }
 
 func (r *xdbReader) close() {
@@ -368,17 +360,9 @@ func (r *xdbReader) lookupRegionPtrLocked(dataPtr uint32, dataLen int) (Location
 		return Location{}, fmt.Errorf("%w: region pointer out of range", errInvalidXDB)
 	}
 	key := (uint64(dataPtr) << 16) | uint64(uint16(dataLen))
-	shard := &r.regionCache[(dataPtr^(dataPtr>>7))&(regionCacheShards-1)]
-
-	shard.mu.RLock()
-	if shard.items != nil {
-		if loc, ok := shard.items[key]; ok {
-			shard.mu.RUnlock()
-			return loc, nil
-		}
+	if loc, ok := r.regionCache.Get(key); ok {
+		return loc, nil
 	}
-	shard.mu.RUnlock()
-
 	if r.file == nil {
 		return Location{}, nil
 	}
@@ -393,14 +377,7 @@ func (r *xdbReader) lookupRegionPtrLocked(dataPtr uint32, dataLen int) (Location
 		return Location{}, fmt.Errorf("%w: read region: %v", errInvalidXDB, err)
 	}
 	loc := parseRegionString(string(raw))
-	shard.mu.Lock()
-	if shard.items == nil {
-		shard.items = make(map[uint64]Location, 64)
-	} else if len(shard.items) >= regionCacheShardCap {
-		clear(shard.items)
-	}
-	shard.items[key] = loc
-	shard.mu.Unlock()
+	r.regionCache.SetBounded(key, loc, regionCacheCap)
 	return loc, nil
 }
 
@@ -416,6 +393,54 @@ func (r *xdbReader) vectorRange(b0, b1 byte, segSize int64) (uint32, uint32, boo
 	return sPtr, ePtr, true, nil
 }
 
+// searchSegmentRangeLocked performs binary search over XDB segments [sPtr..ePtr]
+// of fixed width segSize, reading the whole block once when it fits within xdbSegBufMax.
+// cmpSeg returns -1 if target < seg.start, +1 if target > seg.end, or 0 on match.
+func (r *xdbReader) searchSegmentRangeLocked(sPtr, ePtr uint32, segSize int, cmpSeg func(seg []byte) int) (dataPtr uint32, dataLen int, found bool, err error) {
+	hi := int((ePtr - sPtr) / uint32(segSize))
+	dataLenOff, dataPtrOff := segSize-6, segSize-4
+	blockLen := int(ePtr-sPtr) + segSize
+	if blockLen <= xdbSegBufMax {
+		bp := xdbSegBufPool.Get().(*[]byte)
+		defer xdbSegBufPool.Put(bp)
+		block := (*bp)[:blockLen]
+		if _, err := r.file.ReadAt(block, int64(sPtr)); err != nil {
+			return 0, 0, false, err
+		}
+		for l, h := 0, hi; l <= h; {
+			m := (l + h) >> 1
+			p := m * segSize
+			seg := block[p : p+segSize]
+			if c := cmpSeg(seg); c < 0 {
+				h = m - 1
+			} else if c > 0 {
+				l = m + 1
+			} else {
+				return binary.LittleEndian.Uint32(seg[dataPtrOff : dataPtrOff+4]),
+					int(binary.LittleEndian.Uint16(seg[dataLenOff : dataLenOff+2])), true, nil
+			}
+		}
+		return 0, 0, false, nil
+	}
+	var segBuf [xdbIPv6SegSize]byte
+	seg := segBuf[:segSize]
+	for l, h := 0, hi; l <= h; {
+		m := (l + h) >> 1
+		if _, err := r.file.ReadAt(seg, int64(sPtr+uint32(m*segSize))); err != nil {
+			return 0, 0, false, err
+		}
+		if c := cmpSeg(seg); c < 0 {
+			h = m - 1
+		} else if c > 0 {
+			l = m + 1
+		} else {
+			return binary.LittleEndian.Uint32(seg[dataPtrOff : dataPtrOff+4]),
+				int(binary.LittleEndian.Uint16(seg[dataLenOff : dataLenOff+2])), true, nil
+		}
+	}
+	return 0, 0, false, nil
+}
+
 func (r *xdbReader) searchLocation(addr netip.Addr) (Location, error) {
 	if r == nil || len(r.vectorIndex) == 0 {
 		return Location{}, nil
@@ -426,142 +451,56 @@ func (r *xdbReader) searchLocation(addr netip.Addr) (Location, error) {
 	if r.file == nil {
 		return Location{}, nil
 	}
+	var (
+		dataPtr uint32
+		dataLen int
+		found   bool
+		err     error
+	)
 	if addr.Is4() && r.header.IPVersion == xdbIPv4Version {
 		a4 := addr.As4()
-		sPtr, ePtr, ok, err := r.vectorRange(a4[0], a4[1], xdbIPv4SegSize)
-		if !ok || err != nil {
-			return Location{}, err
+		sPtr, ePtr, ok, verr := r.vectorRange(a4[0], a4[1], xdbIPv4SegSize)
+		if !ok || verr != nil {
+			return Location{}, verr
 		}
 		ip := binary.BigEndian.Uint32(a4[:])
-		blockLen := int(ePtr-sPtr) + xdbIPv4SegSize
-		if blockLen <= xdbSegBufMax {
-			bp := xdbSegBufPool.Get().(*[]byte)
-			block := (*bp)[:blockLen]
-			_, err := r.file.ReadAt(block, int64(sPtr))
-			if err != nil {
-				xdbSegBufPool.Put(bp)
-				return Location{}, err
-			}
-			var dataPtr uint32
-			var dataLen int
-			found := false
-			for l, h := 0, int((ePtr-sPtr)/xdbIPv4SegSize); l <= h; {
-				m := (l + h) >> 1
-				p := uint32(m) * xdbIPv4SegSize
-				if ip < binary.LittleEndian.Uint32(block[p:p+4]) {
-					h = m - 1
-				} else if ip > binary.LittleEndian.Uint32(block[p+4:p+8]) {
-					l = m + 1
-				} else {
-					dataLen = int(binary.LittleEndian.Uint16(block[p+8 : p+10]))
-					dataPtr = binary.LittleEndian.Uint32(block[p+10 : p+14])
-					found = true
-					break
-				}
-			}
-			xdbSegBufPool.Put(bp)
-			if found {
-				return r.lookupRegionPtrLocked(dataPtr, dataLen)
-			}
-			return Location{}, nil
-		}
-		var seg [xdbIPv4SegSize]byte
-		for l, h := 0, int((ePtr-sPtr)/xdbIPv4SegSize); l <= h; {
-			m := (l + h) >> 1
-			p := sPtr + uint32(m)*xdbIPv4SegSize
-			if _, err := r.file.ReadAt(seg[:], int64(p)); err != nil {
-				return Location{}, err
-			}
+		dataPtr, dataLen, found, err = r.searchSegmentRangeLocked(sPtr, ePtr, xdbIPv4SegSize, func(seg []byte) int {
 			if ip < binary.LittleEndian.Uint32(seg[0:4]) {
-				h = m - 1
-			} else if ip > binary.LittleEndian.Uint32(seg[4:8]) {
-				l = m + 1
-			} else {
-				return r.lookupRegionPtrLocked(binary.LittleEndian.Uint32(seg[10:14]), int(binary.LittleEndian.Uint16(seg[8:10])))
+				return -1
 			}
-		}
+			if ip > binary.LittleEndian.Uint32(seg[4:8]) {
+				return 1
+			}
+			return 0
+		})
 	} else if addr.Is6() && r.header.IPVersion == xdbIPv6Version {
 		a16 := addr.As16()
-		sPtr, ePtr, ok, err := r.vectorRange(a16[0], a16[1], xdbIPv6SegSize)
-		if !ok || err != nil {
-			return Location{}, err
+		sPtr, ePtr, ok, verr := r.vectorRange(a16[0], a16[1], xdbIPv6SegSize)
+		if !ok || verr != nil {
+			return Location{}, verr
 		}
 		ipHi, ipLo := binary.BigEndian.Uint64(a16[0:8]), binary.BigEndian.Uint64(a16[8:16])
-		blockLen := int(ePtr-sPtr) + xdbIPv6SegSize
-		if blockLen <= xdbSegBufMax {
-			bp := xdbSegBufPool.Get().(*[]byte)
-			block := (*bp)[:blockLen]
-			_, err := r.file.ReadAt(block, int64(sPtr))
-			if err != nil {
-				xdbSegBufPool.Put(bp)
-				return Location{}, err
-			}
-			var dataPtr uint32
-			var dataLen int
-			found := false
-			for l, h := 0, int((ePtr-sPtr)/xdbIPv6SegSize); l <= h; {
-				m := (l + h) >> 1
-				p := uint32(m) * xdbIPv6SegSize
-				sHi := binary.BigEndian.Uint64(block[p : p+8])
-				if ipHi < sHi || (ipHi == sHi && ipLo < binary.BigEndian.Uint64(block[p+8:p+16])) {
-					h = m - 1
-				} else if eHi := binary.BigEndian.Uint64(block[p+16 : p+24]); ipHi > eHi || (ipHi == eHi && ipLo > binary.BigEndian.Uint64(block[p+24:p+32])) {
-					l = m + 1
-				} else {
-					dataLen = int(binary.LittleEndian.Uint16(block[p+32 : p+34]))
-					dataPtr = binary.LittleEndian.Uint32(block[p+34 : p+38])
-					found = true
-					break
-				}
-			}
-			xdbSegBufPool.Put(bp)
-			if found {
-				return r.lookupRegionPtrLocked(dataPtr, dataLen)
-			}
-			return Location{}, nil
-		}
-		var seg [xdbIPv6SegSize]byte
-		for l, h := 0, int((ePtr-sPtr)/xdbIPv6SegSize); l <= h; {
-			m := (l + h) >> 1
-			p := sPtr + uint32(m)*xdbIPv6SegSize
-			if _, err := r.file.ReadAt(seg[:], int64(p)); err != nil {
-				return Location{}, err
-			}
+		dataPtr, dataLen, found, err = r.searchSegmentRangeLocked(sPtr, ePtr, xdbIPv6SegSize, func(seg []byte) int {
 			sHi := binary.BigEndian.Uint64(seg[0:8])
 			if ipHi < sHi || (ipHi == sHi && ipLo < binary.BigEndian.Uint64(seg[8:16])) {
-				h = m - 1
-			} else if eHi := binary.BigEndian.Uint64(seg[16:24]); ipHi > eHi || (ipHi == eHi && ipLo > binary.BigEndian.Uint64(seg[24:32])) {
-				l = m + 1
-			} else {
-				return r.lookupRegionPtrLocked(binary.LittleEndian.Uint32(seg[34:38]), int(binary.LittleEndian.Uint16(seg[32:34])))
+				return -1
 			}
-		}
+			eHi := binary.BigEndian.Uint64(seg[16:24])
+			if ipHi > eHi || (ipHi == eHi && ipLo > binary.BigEndian.Uint64(seg[24:32])) {
+				return 1
+			}
+			return 0
+		})
 	}
-	return Location{}, nil
-}
-
-type geoCacheShard struct {
-	mu    sync.RWMutex
-	items map[netip.Addr]Location
-	_     [24]byte // cache-line padding to eliminate false sharing across cores
+	if err != nil || !found {
+		return Location{}, err
+	}
+	return r.lookupRegionPtrLocked(dataPtr, dataLen)
 }
 
 type xdbSnapshot struct {
 	v4, v6 *xdbReader
-	cache  [geoCacheShards]geoCacheShard
-}
-
-func geoShardIndex(addr netip.Addr) uint32 {
-	var h uint32
-	if addr.Is4() {
-		a4 := addr.As4()
-		h = uint32(a4[0])*16777619 ^ uint32(a4[1])*31 ^ uint32(a4[2])*17 ^ uint32(a4[3])
-	} else {
-		a16 := addr.As16()
-		h = uint32(a16[0])*31 ^ uint32(a16[1])*17 ^ uint32(a16[2])*13 ^ uint32(a16[3])*7 ^
-			uint32(a16[12])*31 ^ uint32(a16[13])*17 ^ uint32(a16[14])*13 ^ uint32(a16[15])
-	}
-	return (h ^ (h >> 6)) & (geoCacheShards - 1)
+	cache  ttlcache.Map[netip.Addr, Location]
 }
 
 type dbSlot struct {
@@ -809,15 +748,9 @@ func (s *Service) Lookup(rawIP string) Location {
 	}
 	snap := s.snap.Load()
 	if snap != nil {
-		shard := &snap.cache[geoShardIndex(addr)]
-		shard.mu.RLock()
-		if shard.items != nil {
-			if cached, found := shard.items[addr]; found {
-				shard.mu.RUnlock()
-				return cached
-			}
+		if cached, found := snap.cache.Get(addr); found {
+			return cached
 		}
-		shard.mu.RUnlock()
 	}
 
 	var loc Location
@@ -843,15 +776,7 @@ func (s *Service) Lookup(rawIP string) Location {
 		}
 	}
 	if cacheable && snap != nil {
-		shard := &snap.cache[geoShardIndex(addr)]
-		shard.mu.Lock()
-		if shard.items == nil {
-			shard.items = make(map[netip.Addr]Location, 16)
-		} else if len(shard.items) >= geoCacheShardCap {
-			clear(shard.items)
-		}
-		shard.items[addr] = loc
-		shard.mu.Unlock()
+		snap.cache.SetBounded(addr, loc, lookupCacheCap)
 	}
 	return loc
 }

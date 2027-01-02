@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -191,8 +192,8 @@ func epPage(n, r, d string, pr ...Param) toolSpec {
 func epShort(n, r, d string, pr ...Param) toolSpec {
 	return toolSpec{name: n, route: r, desc: d, flags: fShortPage, params: pr}
 }
-func epBody[T any](n, r, d, bd string, f specFlag) toolSpec {
-	return toolSpec{name: n, route: r, desc: d, flags: f, bodyType: reflect.TypeFor[T](), bodyDesc: bd}
+func epBody[T any](n, r, d, bd string, f specFlag, pr ...Param) toolSpec {
+	return toolSpec{name: n, route: r, desc: d, flags: f, params: pr, bodyType: reflect.TypeFor[T](), bodyDesc: bd}
 }
 func epFn(n, r, d string, f specFlag, build func(Args) (Request, error), pr ...Param) toolSpec {
 	return toolSpec{name: n, route: r, desc: d, flags: f, params: pr, build: build}
@@ -231,13 +232,17 @@ func compileTool(group string, sp toolSpec) Tool {
 		explicit[pr.Name] = pr
 	}
 	pathSet := make(map[string]bool, len(vars))
+	pathParams := make([]Param, len(vars))
 	var params, nonPath []Param
-	for _, v := range vars {
+	for i, v := range vars {
 		pathSet[v] = true
 		if pr, ok := explicit[v]; ok {
+			pathParams[i] = pr
 			params = append(params, pr)
 		} else {
-			params = append(params, idParam(v))
+			idp := idParam(v)
+			pathParams[i] = idp
+			params = append(params, idp)
 		}
 	}
 	addNonPath := func(prs ...Param) { params = append(params, prs...); nonPath = append(nonPath, prs...) }
@@ -258,21 +263,35 @@ func compileTool(group string, sp toolSpec) Tool {
 	if build == nil {
 		rawBody := sp.bodyType != nil
 		build = func(a Args) (Request, error) {
-			path := tmpl
+			path, expectedRoute := tmpl, sp.route
 			if len(vars) > 0 {
-				var sb strings.Builder
+				var sb, expSB strings.Builder
 				sb.WriteString(lits[0])
+				expSB.WriteString(method)
+				expSB.WriteByte(' ')
+				expSB.WriteString(lits[0])
 				for i, v := range vars {
 					rawVal := a.String(v)
 					if err := validatePathParam(v, rawVal); err != nil {
 						return Request{}, err
 					}
+					if enums := pathParams[i].Enum; len(enums) > 0 {
+						if !slices.Contains(enums, rawVal) {
+							return Request{}, fmt.Errorf("invalid %s %q (expected %s)", v, rawVal, strings.Join(enums, ", "))
+						}
+						expSB.WriteString(rawVal)
+					} else {
+						expSB.WriteByte('{')
+						expSB.WriteString(v)
+						expSB.WriteByte('}')
+					}
 					sb.WriteString(url.PathEscape(rawVal))
 					sb.WriteString(lits[i+1])
+					expSB.WriteString(lits[i+1])
 				}
-				path = sb.String()
+				path, expectedRoute = sb.String(), expSB.String()
 			}
-			r := Request{Method: method, Path: path, ExpectedRoute: sp.route}
+			r := Request{Method: method, Path: path, ExpectedRoute: expectedRoute}
 			if len(nonPath) == 0 {
 				return r, nil
 			}

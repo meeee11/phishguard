@@ -4,7 +4,6 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -159,41 +158,12 @@ func Lang(next http.Handler) http.Handler {
 	})
 }
 
-func trimSpaceASCII(s string) string {
-	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n') {
-		s = s[1:]
-	}
-	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t' || s[len(s)-1] == '\r' || s[len(s)-1] == '\n') {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-func hasASCIIPrefixFold(s, prefix string) bool {
-	if len(s) < len(prefix) {
-		return false
-	}
-	for i := 0; i < len(prefix); i++ {
-		a := s[i]
-		if a >= 'A' && a <= 'Z' {
-			a += 'a' - 'A'
-		}
-		if a != prefix[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // ── Pooled Gzip Compression ────────────────────────────────────────────
 
-var (
-	gzipWriterPool = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(io.Discard, 4); return w }}
-	gzipRWPool     = sync.Pool{New: func() any { return &gzipResponseWriter{} }}
-)
+var gzipRWPool = sync.Pool{New: func() any { return &gzipResponseWriter{} }}
 
 type gzipResponseWriter struct {
-	*responseWriter
+	http.ResponseWriter
 	statusCode, bufLen              int
 	hasStatus, decided, compressing bool
 	gz                              *gzip.Writer
@@ -202,11 +172,10 @@ type gzipResponseWriter struct {
 
 type gzipFlushResponseWriter struct{ *gzipResponseWriter }
 
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+
 func (g *gzipResponseWriter) reset(w http.ResponseWriter) {
-	if g.responseWriter == nil {
-		g.responseWriter = &responseWriter{}
-	}
-	*g.responseWriter = responseWriter{ResponseWriter: w, status: http.StatusOK}
+	g.ResponseWriter = w
 	g.statusCode, g.hasStatus, g.decided, g.compressing, g.gz, g.bufLen = http.StatusOK, false, false, false, nil, 0
 }
 
@@ -216,8 +185,9 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 	}
 	g.statusCode, g.hasStatus = code, true
 	hdr := g.Header()
+	ct := hdr.Get("Content-Type")
 	if code < 200 || code == http.StatusNoContent || code == http.StatusNotModified || code == http.StatusPartialContent ||
-		hdr.Get("Content-Range") != "" || hdr.Get("Content-Encoding") != "" || !isCompressibleContentType(hdr.Get("Content-Type")) {
+		hdr.Get("Content-Range") != "" || hdr.Get("Content-Encoding") != "" || (ct != "" && !util.IsCompressibleContentType(ct)) {
 		g.commitPassthrough()
 	}
 }
@@ -242,7 +212,7 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 		ct = http.DetectContentType(p)
 		hdr.Set("Content-Type", ct)
 	}
-	if ct != "" && !isCompressibleContentType(ct) {
+	if ct != "" && !util.IsCompressibleContentType(ct) {
 		g.commitPassthrough()
 		return g.ResponseWriter.Write(p)
 	}
@@ -264,8 +234,7 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 		hdr.Add("Vary", "Accept-Encoding")
 	}
 	g.ResponseWriter.WriteHeader(g.statusCode)
-	gz := gzipWriterPool.Get().(*gzip.Writer)
-	gz.Reset(g.ResponseWriter)
+	gz := util.GetGzipWriter(g.ResponseWriter)
 	g.gz = gz
 	if g.bufLen > 0 {
 		if _, err := gz.Write(g.inlineBuf[:g.bufLen]); err != nil {
@@ -295,13 +264,12 @@ func (g *gzipResponseWriter) finish(aborted bool) {
 		if !aborted {
 			_ = g.gz.Close()
 		}
-		g.gz.Reset(io.Discard)
-		gzipWriterPool.Put(g.gz)
+		util.PutGzipWriter(g.gz)
 		g.gz = nil
 	} else if !aborted && !g.decided && (g.hasStatus || g.bufLen > 0) {
 		g.commitPassthrough()
 	}
-	g.responseWriter.ResponseWriter = nil
+	g.ResponseWriter = nil
 	gzipRWPool.Put(g)
 }
 
@@ -332,18 +300,4 @@ func Compress(next http.Handler) http.Handler {
 		next.ServeHTTP(ww, r)
 		aborted = false
 	})
-}
-
-func isCompressibleContentType(ct string) bool {
-	if ct == "" {
-		return true
-	}
-	if semi := strings.IndexByte(ct, ';'); semi >= 0 {
-		ct = ct[:semi]
-	}
-	ct = trimSpaceASCII(ct)
-	return !strings.EqualFold(ct, "text/event-stream") &&
-		(hasASCIIPrefixFold(ct, "application/json") || hasASCIIPrefixFold(ct, "application/problem+json") ||
-			hasASCIIPrefixFold(ct, "application/javascript") || hasASCIIPrefixFold(ct, "application/xml") ||
-			hasASCIIPrefixFold(ct, "text/") || strings.EqualFold(ct, "image/svg+xml"))
 }

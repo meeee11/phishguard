@@ -318,17 +318,6 @@ func (s *Store) ListTargetEventsFiltered(ctx context.Context, campaignID, target
 		args, page, pageSize, scanCampaignEvent)
 }
 
-func escapeLike(value string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func (s *Store) ListWarRoomLiveFeed(ctx context.Context, campaignID string, limit int) ([]CampaignEvent, error) {
 	if limit <= 0 {
 		limit = 50

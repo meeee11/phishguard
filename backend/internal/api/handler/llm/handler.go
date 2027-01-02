@@ -243,9 +243,7 @@ func StreamChatSSE(w http.ResponseWriter, r *http.Request, provider llmsvc.Provi
 	defer cancelStream()
 	ch, err := provider.ChatCompletionStream(streamCtx, creq)
 	crud.CheckInt(err, "stream failed")
-	for k, v := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"} {
-		w.Header().Set(k, v)
-	}
+	response.WriteSSEHeaders(w)
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	const chunkIdleTimeout = 90 * time.Second

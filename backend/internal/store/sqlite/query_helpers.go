@@ -26,6 +26,55 @@ func defaultStr(s, def string) string {
 	return s
 }
 
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func escapeLike(value string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
+}
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return "NULL"
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func toAnySlice[T any](ids []T) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		out[i] = id
+	}
+	return out
+}
+
+func chunkedSize[T any](ids []T, size int, fn func(chunk []T) error) error {
+	if size <= 0 {
+		size = defaultChunkSize
+	}
+	for start := 0; start < len(ids); start += size {
+		if err := fn(ids[start:min(start+size, len(ids))]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func chunked[T any](ids []T, fn func(chunk []T) error) error {
+	return chunkedSize(ids, chunkSize, fn)
+}
+
 func wrapErr(op string, err error) error {
 	if err == nil || errors.Is(err, ErrNotFound) {
 		return err
@@ -133,24 +182,72 @@ func execMustAffect(ctx context.Context, exec sqlExecutor, query string, args ..
 	return nil
 }
 
+func execOp(ctx context.Context, exec sqlExecutor, op, q string, args ...any) error {
+	_, err := exec.ExecContext(ctx, q, args...)
+	return wrapErr(op, err)
+}
+
+func execRet[T any](ctx context.Context, exec sqlExecutor, v T, op, q string, args ...any) (T, error) {
+	if err := execOp(ctx, exec, op, q, args...); err != nil {
+		var z T
+		return z, err
+	}
+	return v, nil
+}
+
+func execMustRet[T any](ctx context.Context, exec sqlExecutor, v T, op, q string, args ...any) (T, error) {
+	if err := execMustAffect(ctx, exec, q, args...); err != nil {
+		var z T
+		return z, wrapErr(op, err)
+	}
+	return v, nil
+}
+
+func listLikePage[T any](ctx context.Context, exec sqlExecutor, table, cols, orderBy, search string, searchCols []string, page, pageSize int, scan func(rowScanner) (T, error)) ([]T, int, error) {
+	var w whereBuilder
+	w.like(search, searchCols...)
+	where := w.sql()
+	return listPage(ctx, exec, `SELECT COUNT(*) FROM `+table+where, `SELECT `+cols+` FROM `+table+where+` ORDER BY `+orderBy, w.args, page, pageSize, scan)
+}
+
+func searchLike[T any](ctx context.Context, exec sqlExecutor, table, cols, orderBy, search string, searchCols []string, limit int, scan func(rowScanner) (T, error)) ([]T, error) {
+	pat, parts, args := "%"+escapeLike(search)+"%", make([]string, len(searchCols)), make([]any, 0, len(searchCols)+1)
+	for i, c := range searchCols {
+		parts[i], args = c+` LIKE ? ESCAPE '\'`, append(args, pat)
+	}
+	return queryAll(ctx, exec, `SELECT `+cols+` FROM `+table+` WHERE `+strings.Join(parts, ` OR `)+` ORDER BY `+orderBy+` LIMIT ?`, append(args, defaultLimit(limit, 10)), scan)
+}
+
+func querySet(ctx context.Context, exec sqlExecutor, q string, args ...any) (map[string]struct{}, error) {
+	out := map[string]struct{}{}
+	return out, forEachRow(ctx, exec, q, args, func(r rowScanner) error {
+		var v string
+		if err := r.Scan(&v); err != nil {
+			return err
+		}
+		out[v] = struct{}{}
+		return nil
+	})
+}
+
+func queryMultiMap(ctx context.Context, exec sqlExecutor, q string, args ...any) (map[string][]string, error) {
+	out := map[string][]string{}
+	return out, forEachRow(ctx, exec, q, args, func(r rowScanner) error {
+		var k, v string
+		if err := r.Scan(&k, &v); err != nil {
+			return err
+		}
+		out[k] = append(out[k], v)
+		return nil
+	})
+}
+
 func deleteByID(ctx context.Context, exec sqlExecutor, table, id string) error {
 	return execMustAffect(ctx, exec, "DELETE FROM "+table+" WHERE id = ?", id)
 }
 
 func chunkStrings(ids []string, size int, fn func([]string) error) error {
-	if size <= 0 {
-		size = defaultChunkSize
-	}
-	for i := 0; i < len(ids); i += size {
-		end := i + size
-		if end > len(ids) {
-			end = len(ids)
-		}
-		if err := fn(ids[i:end]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return chunkedSize(ids, size, fn)
 }
 
 type whereBuilder struct {

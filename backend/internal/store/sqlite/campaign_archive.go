@@ -19,32 +19,14 @@ const (
 )
 
 var (
-	campaignArchiveTables = []string{
-		"campaign_targets", "campaign_tracking_tokens", "campaign_events",
-		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
-		"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
-		"drop_events", "site_callback_captures",
-	}
-	campaignPruneTables = []string{
+	campaignArchiveTables = store.CampaignArchiveTables
+	campaignPruneTables   = []string{
 		"campaign_events", "campaign_send_logs", "campaign_send_jobs",
 		"flow_sessions", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
 		"host_payload_links", "build_records", "issued_payloads", "drop_events", "campaign_tracking_tokens",
 		"site_callback_captures",
 	}
 )
-
-func validArchivePayloadID(s string) bool {
-	if s == "" || len(s) > 128 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
-}
 
 func (s *Store) GetCampaignArchive(ctx context.Context, id string) (store.CampaignArchive, error) {
 	a, err := getOne(ctx, s.reader(ctx), `SELECT archived_at, archive_file, archive_size, archive_summary FROM campaigns WHERE id = ?`, []any{id},
@@ -62,7 +44,7 @@ func (s *Store) CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]st
 	}
 	out := make([]string, 0, len(raw))
 	for _, pid := range raw {
-		if validArchivePayloadID(pid) {
+		if store.ValidArchivePayloadID(pid) {
 			out = append(out, pid)
 		}
 	}
@@ -339,12 +321,12 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 				return fmt.Errorf("restore %s: row campaign_id mismatch (expected %q)", table, expectedCampaignID)
 			}
 		}
-		if payloadColIdx >= 0 && row[payloadColIdx].Kind == 's' && row[payloadColIdx].S != "" && !validArchivePayloadID(row[payloadColIdx].S) {
+		if payloadColIdx >= 0 && row[payloadColIdx].Kind == 's' && row[payloadColIdx].S != "" && !store.ValidArchivePayloadID(row[payloadColIdx].S) {
 			return fmt.Errorf("restore %s: invalid payload_id %q", table, row[payloadColIdx].S)
 		}
 		if payloadOwned {
 			pidCell := row[ownerPayloadIdx]
-			if pidCell.Kind != 's' || !validArchivePayloadID(pidCell.S) {
+			if pidCell.Kind != 's' || !store.ValidArchivePayloadID(pidCell.S) {
 				return fmt.Errorf("restore %s: invalid or missing payload_id", table)
 			}
 			var exists int

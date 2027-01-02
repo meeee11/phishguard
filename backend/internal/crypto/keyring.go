@@ -159,24 +159,8 @@ func writeKeyringFile(dir, keyID string, priv *ecdh.PrivateKey) error {
 	}
 	path := filepath.Join(dir, keyID+".pem")
 	data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("beacon keyring: create %s: %w", filepath.Base(path), err)
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	return f.Close()
+	_, err = writeExclusiveFile(path, data, "beacon keyring "+filepath.Base(path))
+	return err
 }
 
 func (k *BeaconKeyring) ActiveKey() (string, *ecdh.PrivateKey) {

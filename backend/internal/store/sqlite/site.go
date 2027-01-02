@@ -13,6 +13,7 @@ import (
 	domaintracking "phishguard/internal/domain/tracking"
 	"phishguard/internal/secret"
 	"phishguard/internal/store"
+	"phishguard/internal/util"
 )
 
 type (
@@ -470,7 +471,7 @@ func (s *Store) attachScenarioNames(ctx context.Context, sites []SiteService) er
 	for i := range sites {
 		raw[i] = sites[i].ScenarioID
 	}
-	ids := uniqueNonEmpty(raw)
+	ids := util.DedupeStringsBy(raw, nil, nil)
 	if len(ids) == 0 {
 		return nil
 	}

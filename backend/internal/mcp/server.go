@@ -347,18 +347,13 @@ func (s *Server) serveMessage(w http.ResponseWriter, r *http.Request, settings S
 			resp = s.handleToolsCall(r, req, settings, tok)
 			break
 		}
-		acqTimer := time.NewTimer(callSemAcquireTimeout)
-		select {
-		case s.callSem <- struct{}{}:
-			acqTimer.Stop()
-			defer func() { <-s.callSem }()
-			resp = s.handleToolsCall(r, req, settings, tok)
-		case <-acqTimer.C:
+		release, ok, _ := acquireSem(r.Context(), s.callSem, callSemAcquireTimeout)
+		if !ok {
 			resp = rpcErr(req.ID, errInternal, "server busy: too many concurrent MCP tool calls")
-		case <-r.Context().Done():
-			acqTimer.Stop()
-			resp = rpcErr(req.ID, errInternal, "server busy: too many concurrent MCP tool calls")
+			break
 		}
+		defer release()
+		resp = s.handleToolsCall(r, req, settings, tok)
 	default:
 		resp = rpcErr(req.ID, errMethodNotFound, "method not found: "+req.Method)
 	}
@@ -455,6 +450,20 @@ func (s *Server) buildFullToolsList(settings Settings, readOnly bool) []toolInfo
 	return tools
 }
 
+func acquireSem(ctx context.Context, sem chan struct{}, timeout time.Duration) (release func(), ok, cancelled bool) {
+	timer := time.NewTimer(timeout)
+	select {
+	case sem <- struct{}{}:
+		timer.Stop()
+		return func() { <-sem }, true, false
+	case <-timer.C:
+		return nil, false, false
+	case <-ctx.Done():
+		timer.Stop()
+		return nil, false, true
+	}
+}
+
 func isSlowMCPTool(name string) bool {
 	return name == "builder_build"
 }
@@ -536,17 +545,14 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 		return abort("Refused: destructive tool called without confirm=true. Re-read the target and set confirm=true to proceed.")
 	}
 	if isSlowMCPTool(tool.Name) && s.slowCallSem != nil {
-		slowTimer := time.NewTimer(callSemAcquireTimeout)
-		select {
-		case s.slowCallSem <- struct{}{}:
-			slowTimer.Stop()
-			defer func() { <-s.slowCallSem }()
-		case <-slowTimer.C:
+		release, ok, cancelled := acquireSem(r.Context(), s.slowCallSem, callSemAcquireTimeout)
+		if !ok {
+			if cancelled {
+				return abort("request cancelled while waiting for slow MCP execution slot")
+			}
 			return abort("server busy: too many concurrent slow build/LLM MCP calls; retry shortly")
-		case <-r.Context().Done():
-			slowTimer.Stop()
-			return abort("request cancelled while waiting for slow MCP execution slot")
 		}
+		defer release()
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), toolCallLimit)
 	defer cancel()
@@ -743,6 +749,12 @@ func parseArgs(tool Tool, raw json.RawMessage) (Args, *rpcResponse) {
 	for _, pr := range tool.Params {
 		if pr.Required && !args.Has(pr.Name) {
 			return bad("missing required argument: " + pr.Name + formatAllowedArgsHint(tool))
+		}
+		if len(pr.Enum) > 0 && args.Has(pr.Name) {
+			v := args.String(pr.Name)
+			if (pr.Required || v != "") && !slices.Contains(pr.Enum, v) {
+				return bad(fmt.Sprintf("invalid %s %q (expected %s)", pr.Name, v, strings.Join(pr.Enum, ", ")))
+			}
 		}
 	}
 	for k := range args {

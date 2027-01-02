@@ -76,9 +76,3 @@ func (s *Store) PruneStaleNotifications(ctx context.Context, before doctime.Inst
 	n, err := execAffected(ctx, s.executor(ctx), `DELETE FROM notifications WHERE id IN (SELECT id FROM notifications WHERE read = 1 AND created_at < ? LIMIT ?)`, before, limit)
 	return n, wrapErr("prune stale notifications", err)
 }
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
