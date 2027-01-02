@@ -23,6 +23,9 @@ func normalizeLLMConfig(c *LLMConfig) {
 	if len(c.Models) == 0 && c.Model != "" {
 		c.Models = []string{c.Model}
 	}
+	if c.Models == nil {
+		c.Models = []string{}
+	}
 }
 func scanLLMConfig(r rowScanner) (LLMConfig, error) {
 	var c LLMConfig

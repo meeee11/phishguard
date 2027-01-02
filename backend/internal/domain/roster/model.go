@@ -7,7 +7,7 @@ type Roster struct {
 	OrgUnitID   string          `json:"org_unit_id"`
 	Name        string          `json:"name"`
 	Notes       string          `json:"notes"`
-	OrgUnitName string          `json:"org_unit_name,omitempty"`
+	OrgUnitName string          `json:"org_unit_name"`
 	MemberCount int             `json:"member_count"`
 	UsageCount  int             `json:"usage_count"`
 	CreatedAt   doctime.Instant `json:"created_at"`

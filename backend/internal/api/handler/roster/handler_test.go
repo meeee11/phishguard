@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"phishguard/internal/api/dto"
 	"phishguard/internal/store"
 	"phishguard/internal/store/sqlite"
 )
@@ -51,7 +50,7 @@ func TestRosterCRUDAndMembersSmoke(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
 	}
-	var created dto.RosterResponse
+	var created store.Roster
 	_ = json.NewDecoder(rec.Body).Decode(&created)
 	if rec := doReq(h.Get, http.MethodGet, "/api/rosters/"+created.ID, "", map[string]string{"id": created.ID}); rec.Code != http.StatusOK {
 		t.Fatalf("get = %d", rec.Code)

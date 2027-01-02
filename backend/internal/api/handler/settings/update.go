@@ -22,11 +22,6 @@ type SystemUpdateConfig struct {
 	ManifestURL string `json:"manifest_url"`
 }
 
-func (h *Handler) SetUpdater(u *updater.Service) { h.updater = u }
-func (h *Handler) SetPasswordVerifier(fn func(r *http.Request, password string) (string, error)) {
-	h.verifyPassword = fn
-}
-
 func (h *Handler) requireUpdater() {
 	if h.updater == nil {
 		crud.Fail(apperr.NewServiceUnavailableKey(msg.M("error.not_configured", nil)))

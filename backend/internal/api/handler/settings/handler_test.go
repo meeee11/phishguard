@@ -143,8 +143,10 @@ func TestSettingsConnectivityAndCoreCRUD(t *testing.T) {
 func TestSettingsWebhooksSSRFAndEncryption(t *testing.T) {
 	st, invalidated := newMemStore(), 0
 	h := New(st, nil)
-	h.SetSecretService(shared.NewSecretService(make([]byte, 32)))
-	h.SetOnWebhooksChanged(func() { invalidated++ })
+	h.Configure(Options{
+		SecretService:     shared.NewSecretService(make([]byte, 32)),
+		OnWebhooksChanged: func() { invalidated++ },
+	})
 	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"webhook":{"enabled":true,"url":"http://example.com/hook"}}`); r.Code != 422 {
 		t.Fatalf("http webhook = %d, want 422", r.Code)
 	}
@@ -175,9 +177,11 @@ func TestSettingsAccessGuardAndVhostPorts(t *testing.T) {
 	st.sites = []store.SiteService{{ID: "s1", Name: "PortSite", ServingMode: string(domainsite.ServingModePort), Port: 8088}}
 	runner := &fakeVhostRunner{httpPort: 80, tlsPort: 443}
 	h := New(st, nil)
-	h.SetAccessGuard(g)
-	h.SetAdminListenAddr("127.0.0.1:9000")
-	h.SetVhostPorts(runner)
+	h.Configure(Options{
+		AccessGuard:     g,
+		AdminListenAddr: "127.0.0.1:9000",
+		VhostPorts:      runner,
+	})
 	if r := doReq(h.HandleAccessGuardBans, http.MethodPost, "/api/settings/access-guard/bans", `{"ip":"203.0.113.9","note":"abuse","hours":12}`); r.Code != 200 || len(g.ManualBans()) != 1 {
 		t.Fatalf("manual ban = %d bans=%d", r.Code, len(g.ManualBans()))
 	}
@@ -222,8 +226,10 @@ func TestSettingsGeoIPIntranetZonesCRUDAndLookup(t *testing.T) {
 	geo := geoip.New(t.TempDir())
 	defer geo.Close()
 	h := New(st, nil)
-	h.SetGeoIP(geo)
-	h.SetOnGeoIPChanged(func() { invalidated++ })
+	h.Configure(Options{
+		GeoIP:          geo,
+		OnGeoIPChanged: func() { invalidated++ },
+	})
 
 	if r := doReq(h.HandleGeoIP, http.MethodGet, "/api/settings/geoip", ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"intranet_zones":[]`) {
 		t.Fatalf("geoip initial GET = %d %s", r.Code, r.Body.String())
@@ -244,7 +250,7 @@ func TestSettingsGeoIPIntranetZonesCRUDAndLookup(t *testing.T) {
 	geo2 := geoip.New(t.TempDir())
 	defer geo2.Close()
 	h2 := New(st, nil)
-	h2.SetGeoIP(geo2)
+	h2.Configure(Options{GeoIP: geo2})
 	h2.LoadGeoIPIntranetZones(st.vals[GeoIPIntranetZonesSettingKey])
 	if loc := geo2.Lookup("10.20.14.88"); loc.Zone != "Beijing HQ" {
 		t.Fatalf("reloaded lookup = %+v, want Beijing HQ", loc)

@@ -50,7 +50,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	list, total, err := h.store.ListRosters(r.Context(),
 		strings.TrimSpace(q.Get("org_unit_id")), shared.BoolParam(r, "include_descendants", true),
 		strings.TrimSpace(q.Get("q")), page, pageSize)
-	crud.WriteListResponse(w, r, dto.RosterResponsesFromStore(list), total, page, pageSize, err, "roster.query_failed")
+	crud.WriteListResponse(w, r, list, total, page, pageSize, err, "roster.query_failed")
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -61,14 +61,14 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		created, err := h.store.CreateRoster(r.Context(), store.Roster{Name: req.Name, Notes: req.Notes, OrgUnitID: orgUnitID})
 		checkRoster(err, "roster.create_failed")
 		crud.Audit(h.audit, r, "roster_created", "roster", created.ID, fmt.Sprintf(`{"name":%q}`, created.Name))
-		response.WriteJSON(w, http.StatusCreated, dto.RosterResponseFromStore(created))
+		response.WriteJSON(w, http.StatusCreated, created)
 	})
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		roster := mustRoster(h.store.GetRoster(r.Context(), r.PathValue("id")))
-		response.WriteJSON(w, http.StatusOK, dto.RosterResponseFromStore(roster))
+		response.WriteJSON(w, http.StatusOK, roster)
 	})
 }
 
@@ -90,7 +90,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		updated, err := h.store.UpdateRoster(r.Context(), cur)
 		checkRoster(err, "roster.update_failed")
 		crud.Audit(h.audit, r, "roster_updated", "roster", id, fmt.Sprintf(`{"name":%q}`, updated.Name))
-		response.WriteJSON(w, http.StatusOK, dto.RosterResponseFromStore(updated))
+		response.WriteJSON(w, http.StatusOK, updated)
 	})
 }
 
@@ -115,7 +115,10 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		roster := mustRoster(h.store.GetRoster(r.Context(), id))
 		usages := mustRoster(h.store.ListCampaignsByRoster(r.Context(), id))
-		response.WriteJSON(w, http.StatusOK, dto.RosterUsageResponseFromStore(roster, usages))
+		if usages == nil {
+			usages = []store.RosterUsage{}
+		}
+		response.WriteJSON(w, http.StatusOK, dto.RosterUsageResponse{Roster: roster, Campaigns: usages})
 	})
 }
 

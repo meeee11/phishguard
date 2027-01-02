@@ -115,55 +115,51 @@ func (s *Store) ListRunningListeners(ctx context.Context) ([]model.Listener, err
 	return queryAll(ctx, s.reader(ctx), `SELECT `+listenerCols+` FROM beacon_listeners WHERE status = 'running' ORDER BY created_at ASC`, nil, scanListener)
 }
 
-// ---- Profiles (unified revisioned resources) ----
+// ---- Profiles (unified revisioned resources in builder_profiles) ----
 
-func profileTable(kind string) (string, error) {
+const profileCols = `id, kind, name, description, revision, schema_version, builtin, config_json, created_at, updated_at`
+
+func validateProfileKind(kind string) error {
 	switch kind {
-	case model.KindBehavior:
-		return "behavior_profiles", nil
-	case model.KindTransport:
-		return "transport_profiles", nil
-	case model.KindPackaging:
-		return "packaging_profiles", nil
+	case model.KindBehavior, model.KindTransport, model.KindPackaging:
+		return nil
 	}
-	return "", fmt.Errorf("unknown profile kind %q", kind)
+	return fmt.Errorf("unknown profile kind %q", kind)
 }
 
-func profileSelectCols(kind string) string {
-	if kind == model.KindTransport {
-		return `id, name, description, revision, schema_version, COALESCE(builtin,0), config_json, created_at, updated_at`
+func scanProfile(r rowScanner) (model.ProfileRecord, error) {
+	var p model.ProfileRecord
+	var builtin int
+	err := r.Scan(&p.ID, &p.Kind, &p.Name, &p.Description, &p.Revision, &p.SchemaVersion, &builtin, &p.ConfigJSON, &p.CreatedAt, &p.UpdatedAt)
+	p.Builtin = builtin != 0
+	if len(p.ConfigJSON) > 0 {
+		p.Config = json.RawMessage(p.ConfigJSON)
 	}
-	return `id, name, description, revision, schema_version, 0 AS builtin, config_json, created_at, updated_at`
-}
-
-func scanProfile(kind string) func(rowScanner) (model.ProfileRecord, error) {
-	return func(r rowScanner) (model.ProfileRecord, error) {
-		var p model.ProfileRecord
-		var builtin int
-		err := r.Scan(&p.ID, &p.Name, &p.Description, &p.Revision, &p.SchemaVersion, &builtin, &p.ConfigJSON, &p.CreatedAt, &p.UpdatedAt)
-		p.Kind = kind
-		p.Builtin = builtin != 0
-		if len(p.ConfigJSON) > 0 {
-			p.Config = json.RawMessage(p.ConfigJSON)
-		}
-		return p, err
-	}
+	return p, err
 }
 
 func (s *Store) ListProfiles(ctx context.Context, kind, search string, page, pageSize int) ([]model.ProfileRecord, int, error) {
-	table, err := profileTable(kind)
-	if err != nil {
+	if err := validateProfileKind(kind); err != nil {
 		return nil, 0, err
 	}
-	return listLikePage(ctx, s.reader(ctx), table, profileSelectCols(kind), "updated_at DESC, rowid DESC", strings.TrimSpace(search), []string{"name", "description"}, page, pageSize, scanProfile(kind))
+	where := `WHERE kind = ?`
+	args := []any{kind}
+	if q := strings.TrimSpace(search); q != "" {
+		like := "%" + escapeLike(q) + "%"
+		where += ` AND (name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\')`
+		args = append(args, like, like)
+	}
+	return listPage(ctx, s.reader(ctx),
+		`SELECT COUNT(*) FROM builder_profiles `+where,
+		`SELECT `+profileCols+` FROM builder_profiles `+where+` ORDER BY updated_at DESC, rowid DESC`,
+		args, page, pageSize, scanProfile)
 }
 
 func (s *Store) GetProfile(ctx context.Context, kind, id string) (model.ProfileRecord, error) {
-	table, err := profileTable(kind)
-	if err != nil {
+	if err := validateProfileKind(kind); err != nil {
 		return model.ProfileRecord{}, err
 	}
-	p, err := getOne(ctx, s.reader(ctx), `SELECT `+profileSelectCols(kind)+` FROM `+table+` WHERE id = ?`, []any{id}, scanProfile(kind))
+	p, err := getOne(ctx, s.reader(ctx), `SELECT `+profileCols+` FROM builder_profiles WHERE kind = ? AND id = ?`, []any{kind, id}, scanProfile)
 	if err != nil {
 		return p, wrapErr("get profile", err)
 	}
@@ -171,18 +167,14 @@ func (s *Store) GetProfile(ctx context.Context, kind, id string) (model.ProfileR
 }
 
 func (s *Store) GetProfileRevision(ctx context.Context, kind, id string, revision int) (model.ProfileRecord, error) {
-	table, err := profileTable(kind)
-	if err != nil {
+	if err := validateProfileKind(kind); err != nil {
 		return model.ProfileRecord{}, err
 	}
-	q := `SELECT p.id, r.name, r.description, r.revision, p.schema_version, `
-	if kind == model.KindTransport {
-		q += `COALESCE(p.builtin,0),`
-	} else {
-		q += `0,`
-	}
-	q += ` r.config_json, p.created_at, r.created_at FROM ` + table + ` p JOIN resource_revisions r ON r.kind = ? AND r.resource_id = p.id AND r.revision = ? WHERE p.id = ?`
-	p, err := getOne(ctx, s.reader(ctx), q, []any{kind, revision, id}, scanProfile(kind))
+	q := `SELECT p.id, p.kind, r.name, r.description, r.revision, p.schema_version, p.builtin, r.config_json, p.created_at, r.created_at
+		FROM builder_profiles p
+		JOIN resource_revisions r ON r.kind = p.kind AND r.resource_id = p.id AND r.revision = ?
+		WHERE p.kind = ? AND p.id = ?`
+	p, err := getOne(ctx, s.reader(ctx), q, []any{revision, kind, id}, scanProfile)
 	if err != nil {
 		return p, wrapErr("get profile revision", err)
 	}
@@ -197,8 +189,7 @@ func insertResourceRevision(ctx context.Context, exec sqlExecutor, kind, resourc
 }
 
 func (s *Store) CreateProfile(ctx context.Context, kind string, rec model.ProfileRecord, note, createdBy string) (model.ProfileRecord, error) {
-	table, err := profileTable(kind)
-	if err != nil {
+	if err := validateProfileKind(kind); err != nil {
 		return rec, err
 	}
 	if err := ensureID(&rec.ID); err != nil {
@@ -215,22 +206,13 @@ func (s *Store) CreateProfile(ctx context.Context, kind string, rec model.Profil
 	if cfg == "" {
 		cfg = "{}"
 	}
-	builtin := 0
-	if kind == model.KindTransport && rec.Builtin {
-		builtin = 1
-	}
-	err = s.RunInTx(ctx, func(txCtx context.Context) error {
+	builtin := boolToInt(rec.Builtin)
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
-		if kind == model.KindTransport {
-			if err := execOp(txCtx, exec, "create profile", `INSERT INTO transport_profiles (id, name, description, revision, schema_version, builtin, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
-				rec.ID, rec.Name, rec.Description, rec.SchemaVersion, builtin, cfg, now, now); err != nil {
-				return err
-			}
-		} else {
-			if err := execOp(txCtx, exec, "create profile", `INSERT INTO `+table+` (id, name, description, revision, schema_version, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?)`,
-				rec.ID, rec.Name, rec.Description, rec.SchemaVersion, cfg, now, now); err != nil {
-				return err
-			}
+		if err := execOp(txCtx, exec, "create profile",
+			`INSERT INTO builder_profiles (`+profileCols+`) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+			rec.ID, kind, rec.Name, rec.Description, rec.SchemaVersion, builtin, cfg, now, now); err != nil {
+			return err
 		}
 		return insertResourceRevision(txCtx, exec, kind, rec.ID, 1, rec.Name, rec.Description, cfg, note, createdBy, now)
 	})
@@ -243,8 +225,7 @@ func (s *Store) CreateProfile(ctx context.Context, kind string, rec model.Profil
 }
 
 func (s *Store) UpdateProfile(ctx context.Context, kind string, rec model.ProfileRecord, expectedRevision int, note, createdBy string) (model.ProfileRecord, error) {
-	table, err := profileTable(kind)
-	if err != nil {
+	if err := validateProfileKind(kind); err != nil {
 		return rec, err
 	}
 	cfg := strings.TrimSpace(rec.ConfigJSON)
@@ -252,30 +233,25 @@ func (s *Store) UpdateProfile(ctx context.Context, kind string, rec model.Profil
 		cfg = "{}"
 	}
 	now := doctime.Now()
-	err = s.RunInTx(ctx, func(txCtx context.Context) error {
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
 		var curRev, builtin int
-		var scanErr error
-		if kind == model.KindTransport {
-			scanErr = exec.QueryRowContext(txCtx, `SELECT revision, builtin FROM `+table+` WHERE id = ?`, rec.ID).Scan(&curRev, &builtin)
-		} else {
-			scanErr = exec.QueryRowContext(txCtx, `SELECT revision FROM `+table+` WHERE id = ?`, rec.ID).Scan(&curRev)
-		}
+		scanErr := exec.QueryRowContext(txCtx, `SELECT revision, builtin FROM builder_profiles WHERE kind = ? AND id = ?`, kind, rec.ID).Scan(&curRev, &builtin)
 		if scanErr != nil {
 			if errors.Is(scanErr, sql.ErrNoRows) {
 				return ErrNotFound
 			}
 			return scanErr
 		}
-		if kind == model.KindTransport && builtin != 0 {
+		if builtin != 0 {
 			return fmt.Errorf("builtin transport preset is read-only")
 		}
 		if expectedRevision > 0 && expectedRevision != curRev {
 			return store.ErrRevisionConflict
 		}
 		next := curRev + 1
-		res, err := exec.ExecContext(txCtx, `UPDATE `+table+` SET name=?, description=?, revision=?, schema_version=?, config_json=?, updated_at=? WHERE id=? AND revision=?`,
-			rec.Name, rec.Description, next, rec.SchemaVersion, cfg, now, rec.ID, curRev)
+		res, err := exec.ExecContext(txCtx, `UPDATE builder_profiles SET name=?, description=?, revision=?, schema_version=?, config_json=?, updated_at=? WHERE kind=? AND id=? AND revision=?`,
+			rec.Name, rec.Description, next, rec.SchemaVersion, cfg, now, kind, rec.ID, curRev)
 		if err != nil {
 			return err
 		}
@@ -298,20 +274,17 @@ func (s *Store) UpdateProfile(ctx context.Context, kind string, rec model.Profil
 }
 
 func (s *Store) DeleteProfile(ctx context.Context, kind, id string) error {
-	table, err := profileTable(kind)
-	if err != nil {
+	if err := validateProfileKind(kind); err != nil {
 		return err
 	}
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
-		if kind == model.KindTransport {
-			p, err := getOne(txCtx, exec, `SELECT `+profileSelectCols(kind)+` FROM `+table+` WHERE id = ?`, []any{id}, scanProfile(kind))
-			if err != nil {
-				return wrapErr("get profile", err)
-			}
-			if p.Builtin {
-				return fmt.Errorf("builtin transport preset cannot be deleted")
-			}
+		var builtin int
+		if err := exec.QueryRowContext(txCtx, `SELECT builtin FROM builder_profiles WHERE kind = ? AND id = ?`, kind, id).Scan(&builtin); err != nil {
+			return wrapErr("get profile", err)
+		}
+		if builtin != 0 {
+			return fmt.Errorf("builtin transport preset cannot be deleted")
 		}
 		// Refuse deletion when any recipe references this resource.
 		var jsonPath string
@@ -323,7 +296,6 @@ func (s *Store) DeleteProfile(ctx context.Context, kind, id string) error {
 		case model.KindPackaging:
 			jsonPath = "$.packaging.id"
 		}
-		inUseErr := store.ErrProfileInUse
 		if jsonPath != "" {
 			n, err := queryCount(txCtx, exec,
 				`SELECT COUNT(*) FROM build_recipes WHERE json_valid(refs_json) AND json_extract(refs_json, ?) = ?`,
@@ -332,10 +304,10 @@ func (s *Store) DeleteProfile(ctx context.Context, kind, id string) error {
 				return wrapErr("check profile usage", err)
 			}
 			if n > 0 {
-				return inUseErr
+				return store.ErrProfileInUse
 			}
 		}
-		if err := deleteByID(txCtx, exec, table, id); err != nil {
+		if err := execMustAffect(txCtx, exec, `DELETE FROM builder_profiles WHERE kind = ? AND id = ?`, kind, id); err != nil {
 			return err
 		}
 		return execOp(txCtx, exec, "delete profile revisions", `DELETE FROM resource_revisions WHERE kind=? AND resource_id=?`, kind, id)
@@ -693,21 +665,12 @@ func (s *Store) CountActiveIssuedPayloadsByKey(ctx context.Context, keyID string
 	return n, nil
 }
 
-// Search helpers used by global search (lightweight metadata projection; omits multi-MB config_json).
-func (s *Store) SearchProfiles(ctx context.Context, kind, search string, limit int) ([]model.ProfileRecord, error) {
-	table, err := profileTable(kind)
-	if err != nil {
-		return nil, err
-	}
-	cols := `id, name, description, revision, schema_version, 0 AS builtin, created_at, updated_at`
-	if kind == model.KindTransport {
-		cols = `id, name, description, revision, schema_version, COALESCE(builtin,0), created_at, updated_at`
-	}
-	return searchLike(ctx, s.reader(ctx), table, cols, "updated_at DESC, rowid DESC", search, []string{"name", "description"}, limit, func(r rowScanner) (model.ProfileRecord, error) {
+// SearchAllProfiles searches across behavior, transport, and packaging profiles in one lightweight query (omitting config_json).
+func (s *Store) SearchAllProfiles(ctx context.Context, search string, limit int) ([]model.ProfileRecord, error) {
+	return searchLike(ctx, s.reader(ctx), "builder_profiles", `id, kind, name, description, revision, schema_version, builtin, created_at, updated_at`, "updated_at DESC, rowid DESC", search, []string{"name", "description"}, limit, func(r rowScanner) (model.ProfileRecord, error) {
 		var p model.ProfileRecord
 		var builtin int
-		err := r.Scan(&p.ID, &p.Name, &p.Description, &p.Revision, &p.SchemaVersion, &builtin, &p.CreatedAt, &p.UpdatedAt)
-		p.Kind = kind
+		err := r.Scan(&p.ID, &p.Kind, &p.Name, &p.Description, &p.Revision, &p.SchemaVersion, &builtin, &p.CreatedAt, &p.UpdatedAt)
 		p.Builtin = builtin != 0
 		return p, err
 	})

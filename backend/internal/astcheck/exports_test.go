@@ -1,242 +1,484 @@
-// Package astcheck holds repository-wide checks that are cheaper to express by
-// parsing the tree than by running it. It has no non-test code on purpose: the
-// checks are the deliverable.
+// Package astcheck holds repository-wide static checks powered by go/types.
+// It has no non-test code on purpose: the checks are the deliverable.
 package astcheck
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 )
 
-// TestNoUnreachableExports fails when an exported symbol is declared but never
-// used anywhere in the module. Go's compiler only reports unused *local*
-// variables, so a leftover handler, helper or method survives forever and gets
-// re-read as if it were live: this is the guard for that (the frontend has the
-// same check in scripts/check-unused-exports.mjs).
-//
-// A symbol only tests touch is reported separately: that is a deliberate shape
-// for test hooks, and an accident for everything else.
-func TestNoUnreachableExports(t *testing.T) {
-	root := filepath.Join("..", "..")
+type goListPkg struct {
+	ImportPath   string
+	Name         string
+	Dir          string
+	Export       string
+	Standard     bool
+	GoFiles      []string
+	TestGoFiles  []string
+	XTestGoFiles []string
+	Imports      []string
+	TestImports  []string
+	XTestImports []string
+}
 
-	type decl struct {
-		label, name, file string
+// TestNoUnreachableSymbols uses go/types across the full module to verify that
+// every non-test exported symbol (func/method/type/var/const) and unexported
+// package-level function/method is genuinely referenced by symbol identity —
+// closing the name-collision and unexported-dead-code blind spots of flat AST
+// identifier counting.
+func TestNoUnreachableSymbols(t *testing.T) {
+	root := filepath.Join("..", "..")
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatalf("abs root: %v", err)
 	}
-	var decls []decl
-	usages := map[string]int{}     // name -> uses anywhere in the module
-	testUsages := map[string]int{} // name -> uses inside _test.go files
+
+	// Ask `go list -deps -export -json` for package layout and compiled export
+	// data of external/stdlib dependencies (fast with warm build cache).
+	cmd := exec.Command("go", "list", "-deps", "-export", "-test", "-json", "./cmd/...", "./internal/...", "./pkg/...")
+	cmd.Dir = absRoot
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("go list failed: %v\n%s", err, stderr.String())
+	}
+
+	exportPaths := map[string]string{}
+	localPkgs := map[string]*goListPkg{}
+	dec := json.NewDecoder(&stdout)
+	for {
+		var p goListPkg
+		if err := dec.Decode(&p); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("decode go list: %v", err)
+		}
+		if p.Export != "" {
+			exportPaths[p.ImportPath] = p.Export
+		}
+		// Skip synthetic test-main / .test packages; keep real module packages.
+		if strings.HasPrefix(p.ImportPath, "phishguard/") && !strings.HasSuffix(p.ImportPath, ".test") && !strings.Contains(p.ImportPath, " [") {
+			cp := p
+			localPkgs[p.ImportPath] = &cp
+		}
+	}
+	if len(localPkgs) == 0 {
+		t.Fatal("no local packages discovered")
+	}
 
 	fset := token.NewFileSet()
-	for _, dir := range []string{"internal", "cmd", "pkg"} {
-		err := filepath.Walk(filepath.Join(root, dir), func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") {
-				return err
-			}
-			file, perr := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if perr != nil {
-				return perr
-			}
-			isTest := strings.HasSuffix(path, "_test.go")
-			rel := relPath(root, path)
-			// Test files declare TestXxx/BenchmarkXxx/ExampleXxx, which the
-			// testing package calls reflectively — they are entry points, not
-			// library surface.
-			if !isTest {
-				for _, name := range exportedDecls(file) {
-					decls = append(decls, decl{
-						label: file.Name.Name + "." + name + " (" + rel + ")",
-						name:  name,
-						file:  rel,
-					})
-				}
-			}
-			for name, n := range usesOnly(file) {
-				usages[name] += n
-				if isTest {
-					testUsages[name] += n
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", dir, err)
+	gcImp := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		ep, ok := exportPaths[path]
+		if !ok || ep == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(ep)
+	})
+
+	checked := map[string]*types.Package{}
+	prodUses := map[types.Object]int{}
+	testUses := map[types.Object]int{}
+	allInterfaces := []*types.Interface{}
+	seenIfaces := map[*types.Interface]bool{}
+
+	recordInterface := func(t types.Type) {
+		if iface, ok := t.Underlying().(*types.Interface); ok && iface.NumMethods() > 0 && !seenIfaces[iface] {
+			seenIfaces[iface] = true
+			allInterfaces = append(allInterfaces, iface)
 		}
 	}
-	if len(decls) == 0 {
-		t.Fatal("no declarations found; the walk root is wrong")
+	collectInterfacesFromPkg := func(pkg *types.Package) {
+		if pkg == nil {
+			return
+		}
+		scope := pkg.Scope()
+		for _, name := range scope.Names() {
+			if tn, ok := scope.Lookup(name).(*types.TypeName); ok {
+				recordInterface(tn.Type())
+			}
+		}
 	}
 
-	var dead, testOnly []string
-	seen := map[string]bool{}
-	offender := map[string]bool{}
-	for _, d := range decls {
-		if seen[d.label] {
-			continue
+	var checkPkg func(importPath string) (*types.Package, error)
+	var imp types.Importer = importerFunc(func(path string) (*types.Package, error) {
+		if _, isLocal := localPkgs[path]; isLocal {
+			return checkPkg(path)
 		}
-		seen[d.label] = true
-		if usages[d.name] == 0 || (testUsages[d.name] == usages[d.name] && strings.Contains(d.file, "internal/")) {
-			offender[d.label] = true
+		pkg, err := gcImp.Import(path)
+		if err == nil {
+			collectInterfacesFromPkg(pkg)
 		}
-		if usages[d.name] == 0 {
-			if _, known := interfaceHooks[d.label]; !known {
-				dead = append(dead, d.label)
+		return pkg, err
+	})
+
+	recordInfo := func(info *types.Info, isTestFile func(pos token.Pos) bool) {
+		addUse := func(obj types.Object, pos token.Pos) {
+			if obj == nil {
+				return
 			}
-			continue
+			// Normalize generic instantiations back to origin declarations.
+			if fn, ok := obj.(*types.Func); ok {
+				obj = fn.Origin()
+			}
+			if isTestFile(pos) {
+				testUses[obj]++
+			} else {
+				prodUses[obj]++
+			}
 		}
-		if testUsages[d.name] == usages[d.name] && strings.Contains(d.file, "internal/") {
-			if _, known := keep[d.label]; !known {
-				testOnly = append(testOnly, d.label)
+		for id, obj := range info.Uses {
+			addUse(obj, id.Pos())
+		}
+		for selExpr, sel := range info.Selections {
+			addUse(sel.Obj(), selExpr.Pos())
+		}
+		for _, tv := range info.Types {
+			if tv.Type != nil {
+				recordInterface(tv.Type)
 			}
 		}
 	}
-	sort.Strings(dead)
-	sort.Strings(testOnly)
-	if len(dead) > 0 {
-		t.Errorf("exported but never used anywhere — delete it:\n  %s", strings.Join(dead, "\n  "))
+
+	parseDirFiles := func(dir string, names []string) ([]*ast.File, error) {
+		out := make([]*ast.File, 0, len(names))
+		for _, name := range names {
+			f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, f)
+		}
+		return out, nil
 	}
-	if len(testOnly) > 0 {
-		t.Errorf("exported but only tests use it — delete it, or keep it and add it to the keep-list with a reason:\n  %s",
-			strings.Join(testOnly, "\n  "))
+
+	type checkedLocal struct {
+		lp        *goListPkg
+		pkg       *types.Package
+		prodFiles []*ast.File
+	}
+	checkedLocals := map[string]*checkedLocal{}
+
+	checkPkg = func(importPath string) (*types.Package, error) {
+		if pkg, ok := checked[importPath]; ok {
+			return pkg, nil
+		}
+		lp := localPkgs[importPath]
+		files, err := parseDirFiles(lp.Dir, lp.GoFiles)
+		if err != nil {
+			return nil, err
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+		}
+		cfg := types.Config{Importer: imp}
+		pkg, err := cfg.Check(importPath, fset, files, info)
+		if err != nil {
+			return nil, fmt.Errorf("typecheck %s: %w", importPath, err)
+		}
+		checked[importPath] = pkg
+		checkedLocals[importPath] = &checkedLocal{lp: lp, pkg: pkg, prodFiles: files}
+		collectInterfacesFromPkg(pkg)
+		recordInfo(info, func(token.Pos) bool { return false })
+		return pkg, nil
+	}
+
+	// 1. Typecheck all production local packages in deterministic order.
+	paths := make([]string, 0, len(localPkgs))
+	for p := range localPkgs {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if _, err := checkPkg(p); err != nil {
+			t.Fatalf("check %s: %v", p, err)
+		}
+	}
+
+	// 2. Also typecheck in-package TestGoFiles & external XTestGoFiles so test
+	// references are recorded accurately against the same types.Object instances
+	// (matching external refs directly, and in-package test refs by pkg+name+recv).
+	inPkgTestUsed := map[string]bool{}
+	symKey := func(obj types.Object) string {
+		pkgPath := ""
+		if obj.Pkg() != nil {
+			pkgPath = obj.Pkg().Path()
+		}
+		if fn, ok := obj.(*types.Func); ok {
+			sig := fn.Type().(*types.Signature)
+			if recv := sig.Recv(); recv != nil {
+				rt := recv.Type()
+				if ptr, ok := rt.(*types.Pointer); ok {
+					rt = ptr.Elem()
+				}
+				if named, ok := rt.(*types.Named); ok {
+					return pkgPath + "." + named.Obj().Name() + "." + fn.Name()
+				}
+			}
+		}
+		return pkgPath + "." + obj.Name()
+	}
+
+	for _, p := range paths {
+		cl := checkedLocals[p]
+		lp := cl.lp
+		if len(lp.TestGoFiles) > 0 {
+			testFiles, err := parseDirFiles(lp.Dir, lp.TestGoFiles)
+			if err != nil {
+				t.Fatalf("parse tests %s: %v", p, err)
+			}
+			// Re-parse prod files cleanly for combined package test typecheck
+			prodFiles, err := parseDirFiles(lp.Dir, lp.GoFiles)
+			if err != nil {
+				t.Fatalf("reparse prod %s: %v", p, err)
+			}
+			testFileSet := map[*token.File]bool{}
+			for _, tf := range testFiles {
+				testFileSet[fset.File(tf.Pos())] = true
+			}
+			info := &types.Info{
+				Uses:       map[*ast.Ident]types.Object{},
+				Selections: map[*ast.SelectorExpr]*types.Selection{},
+			}
+			cfg := types.Config{Importer: imp}
+			if _, err := cfg.Check(p, fset, append(prodFiles, testFiles...), info); err != nil {
+				t.Fatalf("typecheck tests %s: %v", p, err)
+			}
+			for id, obj := range info.Uses {
+				if obj == nil || !testFileSet[fset.File(id.Pos())] {
+					continue
+				}
+				if fn, ok := obj.(*types.Func); ok {
+					obj = fn.Origin()
+				}
+				inPkgTestUsed[symKey(obj)] = true
+			}
+			for selExpr, sel := range info.Selections {
+				if !testFileSet[fset.File(selExpr.Pos())] {
+					continue
+				}
+				obj := sel.Obj()
+				if fn, ok := obj.(*types.Func); ok {
+					obj = fn.Origin()
+				}
+				inPkgTestUsed[symKey(obj)] = true
+			}
+		}
+		if len(lp.XTestGoFiles) > 0 {
+			xFiles, err := parseDirFiles(lp.Dir, lp.XTestGoFiles)
+			if err != nil {
+				t.Fatalf("parse xtests %s: %v", p, err)
+			}
+			info := &types.Info{
+				Uses:       map[*ast.Ident]types.Object{},
+				Selections: map[*ast.SelectorExpr]*types.Selection{},
+			}
+			cfg := types.Config{Importer: imp}
+			if _, err := cfg.Check(p+"_test", fset, xFiles, info); err != nil {
+				t.Fatalf("typecheck xtests %s: %v", p, err)
+			}
+			recordInfo(info, func(token.Pos) bool { return true })
+		}
+	}
+
+	// Build stdlib/reflection interface method sets for automatic interface-hook detection.
+	stdInterfaceHooks := map[string]bool{
+		"Error": true, "String": true, "GoString": true,
+		"MarshalJSON": true, "UnmarshalJSON": true, "MarshalText": true, "UnmarshalText": true,
+		"Scan": true, "Value": true, "Unwrap": true, "Is": true, "As": true,
+		"ServeHTTP": true, "Flush": true, "Hijack": true, "ReadFrom": true,
+		"Read": true, "Write": true, "Close": true,
+		"Len": true, "Less": true, "Swap": true,
+	}
+
+	// Helper: reports whether concrete method `fn` implements any method of any
+	// interface whose method name matches AND which appears in the module or stdlib.
+	implementsAnyInterface := func(fn *types.Func) bool {
+		sig := fn.Type().(*types.Signature)
+		recv := sig.Recv()
+		if recv == nil {
+			return false
+		}
+		if stdInterfaceHooks[fn.Name()] {
+			return true
+		}
+		rt := recv.Type()
+		ptrRT := rt
+		if _, isPtr := rt.(*types.Pointer); !isPtr {
+			ptrRT = types.NewPointer(rt)
+		}
+		for _, iface := range allInterfaces {
+			hasMethod := false
+			for i := 0; i < iface.NumMethods(); i++ {
+				if iface.Method(i).Name() == fn.Name() {
+					hasMethod = true
+					break
+				}
+			}
+			if !hasMethod {
+				continue
+			}
+			if types.Implements(rt, iface) || types.Implements(ptrRT, iface) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 3. Audit every declared exported symbol AND every unexported func/method
+	// in non-test local files.
+	var deadExports, testOnlyExports, deadUnexported []string
+	seenKeep := map[string]bool{}
+
+	for _, p := range paths {
+		cl := checkedLocals[p]
+		pkg := cl.pkg
+		scope := pkg.Scope()
+
+		checkObj := func(obj types.Object) {
+			pos := fset.Position(obj.Pos())
+			rel := relPath(absRoot, pos.Filename)
+			if strings.HasSuffix(rel, "_test.go") {
+				return
+			}
+			name := obj.Name()
+			if name == "_" || name == "main" || name == "init" {
+				return
+			}
+			fn, isFunc := obj.(*types.Func)
+			isMethod := isFunc && fn.Type().(*types.Signature).Recv() != nil
+
+			// Only check unexported functions/methods (not unexported consts/vars/types
+			// which are often iota sentinels or private helper fields/types).
+			if !obj.Exported() {
+				if !isFunc {
+					return
+				}
+				if isMethod && implementsAnyInterface(fn) {
+					return
+				}
+				pCount := prodUses[obj]
+				tCount := testUses[obj]
+				if inPkgTestUsed[symKey(obj)] {
+					tCount++
+				}
+				if pCount == 0 && tCount == 0 {
+					deadUnexported = append(deadUnexported, fmt.Sprintf("%s (%s:%d)", symKey(obj), rel, pos.Line))
+				}
+				return
+			}
+
+			// Exported symbol check
+			if isMethod && implementsAnyInterface(fn) {
+				return
+			}
+			pCount := prodUses[obj]
+			tCount := testUses[obj]
+			if inPkgTestUsed[symKey(obj)] {
+				tCount++
+			}
+			label := pkg.Name() + "." + name + " (" + rel + ")"
+			if isMethod {
+				if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+					rt := recv.Type()
+					if ptr, ok := rt.(*types.Pointer); ok {
+						rt = ptr.Elem()
+					}
+					if named, ok := rt.(*types.Named); ok {
+						label = pkg.Name() + "." + named.Obj().Name() + "." + name + " (" + rel + ")"
+					}
+				}
+			}
+
+			if pCount == 0 && tCount == 0 {
+				deadExports = append(deadExports, label)
+				return
+			}
+			if pCount == 0 && tCount > 0 && strings.Contains(rel, "internal/") {
+				if _, ok := keepTestOnly[label]; ok {
+					seenKeep[label] = true
+				} else {
+					testOnlyExports = append(testOnlyExports, label)
+				}
+			}
+		}
+
+		for _, name := range scope.Names() {
+			obj := scope.Lookup(name)
+			checkObj(obj)
+			if tn, ok := obj.(*types.TypeName); ok {
+				if named, ok := tn.Type().(*types.Named); ok {
+					for i := 0; i < named.NumMethods(); i++ {
+						checkObj(named.Method(i))
+					}
+				}
+			}
+		}
+	}
+
+	sort.Strings(deadExports)
+	sort.Strings(testOnlyExports)
+	sort.Strings(deadUnexported)
+
+	if len(deadExports) > 0 {
+		t.Errorf("exported symbol has zero references (go/types) — delete it:\n  %s", strings.Join(deadExports, "\n  "))
+	}
+	if len(testOnlyExports) > 0 {
+		t.Errorf("exported symbol is only referenced by tests — delete it or document in keepTestOnly:\n  %s", strings.Join(testOnlyExports, "\n  "))
+	}
+	if len(deadUnexported) > 0 {
+		t.Errorf("unexported func/method has zero references — delete it:\n  %s", strings.Join(deadUnexported, "\n  "))
 	}
 
 	var stale []string
-	for label := range interfaceHooks {
-		if !offender[label] {
-			stale = append(stale, label)
-		}
-	}
-	for label := range keep {
-		if !offender[label] {
+	for label := range keepTestOnly {
+		if !seenKeep[label] {
 			stale = append(stale, label)
 		}
 	}
 	sort.Strings(stale)
 	if len(stale) > 0 {
-		t.Errorf("listed as dead but no longer is — remove from the list:\n  %s", strings.Join(stale, "\n  "))
+		t.Errorf("keepTestOnly entry is no longer test-only — remove it:\n  %s", strings.Join(stale, "\n  "))
 	}
-	t.Logf("dead-export baseline: %d interface hooks, %d kept with a reason", len(interfaceHooks), len(keep))
+	t.Logf("go/types dead-symbol audit: %d local packages checked, %d documented test seams", len(localPkgs), len(keepTestOnly))
 }
 
-var (
-	// Interface hooks reached only via stdlib reflection (encoding/json, etc.)
-	// with zero direct call sites anywhere in the module. Every entry must carry
-	// a justification, and stale entries fail the test automatically.
-	interfaceHooks = map[string]string{
-		"doctime.MarshalJSON (internal/doctime/instant.go)": "encoding/json hook: Marshal calls it through the json.Marshaler interface, so no line in the tree names it. It is the type's WIRE FORMAT (Unix milliseconds, or null when unset) and deleting it would silently downgrade Instant to a struct dump.",
-		"store.MarshalJSON (internal/store/archive.go)":     "encoding/json hook on ArchiveCell: json.Marshal calls it by interface; it defines the manifest's typed-cell wire format.",
-	}
+type importerFunc func(path string) (*types.Package, error)
 
-	// A method that exists because a stdlib mechanism calls it by reflection
-	// (errors.Is/As, http.ResponseController, encoding/json, database/sql) is
-	// live even though no line names it, and a documented test seam is live for
-	// the suite that owns it.
-	keep = map[string]string{
-		"build.DecodeConfigBlock (internal/payload/build/program.go)": "test/dev decoder used to verify AGCF resource round-trips and tamper detection",
-		"proto.SealRandom (internal/payload/proto/protocol.go)":             "test client envelope sealer used by telemetry/e2e contract tests",
-		"proto.EncodeArtifactBody (internal/payload/proto/protocol.go)":     "reference frame encoder mirroring the C++ runtime; exercised by contract tests",
-		"proto.EncodeInnerFrame (internal/payload/proto/protocol.go)":       "reference inner-frame encoder mirroring the C++ runtime; exercised by contract tests",
-		"report.GlyphCount (internal/report/pdf.go)":                        "test seam: asserts one outline per glyph is shared across sizes and colours",
-		"store.UnmarshalJSON (internal/store/archive.go)":                   "encoding/json hook on ArchiveCell: json.Unmarshal calls it by interface; the only by-name mention is another package's test of the same method name, so the name-based sweep sees it as test-only",
-		"dto.UnmarshalJSON (internal/api/dto/jsontext.go)":                  "encoding/json hook on JSONText: json.Unmarshal calls it through json.Unmarshaler so JSON-string fields also accept native JSON objects/arrays",
-		"logutil.Default (internal/logutil/logutil.go)":                     "test seam: a capturing logger has to be restored, and SetDefault without a getter would leave every later test in the process writing into the capture",
+func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }
 
-		// doctime.Instant is a codec, so UnmarshalJSON is reached by interface
-		// rather than by name.
-		"doctime.UnmarshalJSON (internal/doctime/instant.go)": "encoding/json hook: Unmarshal calls it through the json.Unmarshaler interface",
-	}
-)
+// Documented test seams under internal/ that exist solely for test harnesses.
+var keepTestOnly = map[string]string{
+	"build.DecodeConfigBlock (internal/payload/build/program.go)":   "test/dev decoder used to verify AGCF resource round-trips and tamper detection",
+	"proto.SealRandom (internal/payload/proto/protocol.go)":         "test client envelope sealer used by telemetry/e2e contract tests",
+	"proto.EncodeArtifactBody (internal/payload/proto/protocol.go)": "reference frame encoder mirroring the C++ runtime; exercised by contract tests",
+	"proto.EncodeInnerFrame (internal/payload/proto/protocol.go)":   "reference inner-frame encoder mirroring the C++ runtime; exercised by contract tests",
+	"report.pdfSink.GlyphCount (internal/report/pdf.go)":            "test seam: asserts one outline per glyph is shared across sizes and colours",
+	"logutil.Default (internal/logutil/logutil.go)":                 "test seam: restores capturing logger after SetDefault in tests",
+	"mcp.Server.Tools (internal/mcp/server.go)":                     "test seam: enumerates registered MCP tools for schema/route contract tests",
+	"ratelimit.Map.Cap (internal/ratelimit/ratelimit.go)":           "test seam: asserts configured entry cap in rate-limiter unit tests",
+	"sqlite.Store.DB (internal/store/sqlite/infra.go)":              "test seam: exposes underlying *sql.DB for SQLite store integration assertions",
+}
 
 func relPath(root, path string) string {
 	if r, err := filepath.Rel(root, path); err == nil {
 		return filepath.ToSlash(r)
 	}
 	return path
-}
-
-// exportedDecls returns the exported names a file declares, including methods
-// on exported and unexported receivers alike: a method nobody calls is just as
-// dead wherever it hangs.
-func exportedDecls(file *ast.File) []string {
-	var out []string
-	for _, node := range file.Decls {
-		switch d := node.(type) {
-		case *ast.FuncDecl:
-			if d.Name.IsExported() {
-				out = append(out, d.Name.Name)
-			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch s := spec.(type) {
-				case *ast.TypeSpec:
-					if s.Name.IsExported() {
-						out = append(out, s.Name.Name)
-					}
-				case *ast.ValueSpec:
-					for _, n := range s.Names {
-						if n.IsExported() {
-							out = append(out, n.Name)
-						}
-					}
-				}
-			}
-		}
-	}
-	return out
-}
-
-// usesOnly counts identifier mentions that are not declarations: a local
-// variable, a parameter, a struct field or a receiver name tells us nothing
-// about whether a symbolic is reachable.
-func usesOnly(file *ast.File) map[string]int {
-	declared := map[*ast.Ident]bool{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		switch n := node.(type) {
-		case *ast.FuncDecl:
-			declared[n.Name] = true
-		case *ast.TypeSpec:
-			declared[n.Name] = true
-		case *ast.ValueSpec:
-			for _, id := range n.Names {
-				declared[id] = true
-			}
-		case *ast.Field:
-			for _, id := range n.Names {
-				declared[id] = true
-			}
-		case *ast.AssignStmt:
-			if n.Tok == token.DEFINE {
-				for _, lhs := range n.Lhs {
-					if id, ok := lhs.(*ast.Ident); ok {
-						declared[id] = true
-					}
-				}
-			}
-		case *ast.RangeStmt:
-			if n.Tok == token.DEFINE {
-				for _, side := range []ast.Expr{n.Key, n.Value} {
-					if id, ok := side.(*ast.Ident); ok {
-						declared[id] = true
-					}
-				}
-			}
-		}
-		return true
-	})
-
-	out := map[string]int{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		id, ok := node.(*ast.Ident)
-		if !ok || declared[id] || id.Name == "_" || id.Name == "" {
-			return true
-		}
-		out[id.Name]++
-		return true
-	})
-	return out
 }

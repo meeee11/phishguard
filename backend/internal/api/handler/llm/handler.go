@@ -66,14 +66,14 @@ func checkEndpointPolicy(allowPrivate bool, apiBase string) *apperr.AppError {
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	if c, ok := crud.GetByID(w, r, r.PathValue("id"), h.store.GetLLMConfig, "llm.not_found", "llm.query_failed"); ok {
-		response.WriteJSON(w, http.StatusOK, dto.LLMConfigResponseFromStore(c))
+		response.WriteJSON(w, http.StatusOK, c)
 	}
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := shared.PageParams(r)
 	configs, total, err := h.store.ListLLMConfigs(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
-	crud.WriteListResponse(w, r, dto.LLMConfigResponsesFromStore(configs), total, page, pageSize, err, "llm.query_failed")
+	crud.WriteListResponse(w, r, configs, total, page, pageSize, err, "llm.query_failed")
 }
 
 func (h *Handler) mustCheckEncrypt(ctx context.Context, apiBase, plainKey string, dst *string) {
@@ -95,7 +95,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		created, err := h.store.CreateLLMConfig(r.Context(), cfg)
 		crud.CheckInt(err, "create failed")
 		crud.Audit(h.audit, r, "llm_config_created", "llm_config", created.ID, "{}")
-		response.WriteJSON(w, http.StatusCreated, dto.LLMConfigResponseFromStore(created))
+		response.WriteJSON(w, http.StatusCreated, created)
 	})
 }
 
@@ -118,7 +118,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		updated, err := h.store.UpdateLLMConfig(r.Context(), existing)
 		crud.CheckInt(err, "update failed")
 		crud.Audit(h.audit, r, "llm_config_updated", "llm_config", updated.ID, "{}")
-		response.WriteJSON(w, http.StatusOK, dto.LLMConfigResponseFromStore(updated))
+		response.WriteJSON(w, http.StatusOK, updated)
 	})
 }
 

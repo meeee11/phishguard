@@ -800,11 +800,11 @@ export interface OrgUnitResponse {
   kind: string;
   name: string;
   path: string;
-  name_path: string;
-  depth: number;
   code: string;
   industry: string;
   notes: string;
+  name_path: string;
+  depth: number;
   child_count: number;
   member_count: number;
   created_at: MillisTime;
@@ -956,9 +956,9 @@ export interface ImportPeopleResponse {
 export interface RosterResponse {
   id: string;
   org_unit_id: string;
-  org_unit_name: string;
   name: string;
   notes: string;
+  org_unit_name: string;
   member_count: number;
   usage_count: number;
   created_at: MillisTime;

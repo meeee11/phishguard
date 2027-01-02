@@ -23,7 +23,6 @@ import (
 	"phishguard/internal/api/shared"
 	"phishguard/internal/config"
 	"phishguard/internal/crypto"
-	"phishguard/internal/graceful"
 	"phishguard/internal/logutil"
 	"phishguard/internal/store"
 	"phishguard/internal/store/sqlite"
@@ -231,20 +230,20 @@ waitLoop:
 	stopSignals()
 	schedCancel()
 
-	// graceful.Close runs closers in LIFO order: close broker/HTTP/server first,
+	// closeGracefully runs closers in LIFO order: close broker/HTTP/server first,
 	// then flush & release SQLite cached prepared statements (s.Close) BEFORE closing db/readDB.
 	// Close the rotating log writer AFTER reporting any graceful shutdown error so it is never lost.
-	closers := []graceful.Closer{graceful.DBCloser(db)}
+	closers := []shutdownCloser{dbCloser(db)}
 	if readDB != nil {
-		closers = append(closers, graceful.DBCloser(readDB))
+		closers = append(closers, dbCloser(readDB))
 	}
 	closers = append(closers,
-		graceful.CloserFunc(s.Close),
-		graceful.CloserFunc(func() error { server.Close(); return nil }),
-		graceful.HTTPServerCloser(httpServer),
-		graceful.CloserFunc(func() error { server.CloseBroker(); return nil }),
+		shutdownCloserFunc(s.Close),
+		shutdownCloserFunc(func() error { server.Close(); return nil }),
+		httpServerCloser(httpServer),
+		shutdownCloserFunc(func() error { server.CloseBroker(); return nil }),
 	)
-	if err := graceful.Close(30*time.Second, closers...); err != nil {
+	if err := closeGracefully(30*time.Second, closers...); err != nil {
 		logger.Errorf("graceful shutdown: %v", err)
 	}
 	_ = rw.Close()

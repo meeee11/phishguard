@@ -66,6 +66,7 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 		"idx_perf_csj_failed_finished", "idx_perf_scenarios_entry_page",
 		"idx_perf_smtp_pool_members_account", "idx_campaigns_build_recipe_id",
 		"idx_memberships_roster_id", "idx_host_payload_links_campaign",
+		"idx_builder_profiles_kind_updated",
 	} {
 		var n int
 		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, idx).Scan(&n))
@@ -83,6 +84,7 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 		"idx_payload_runs_payload", "idx_drill_kits_kind_updated",
 		"idx_llm_configs_created_at", "idx_mcp_tokens_created_at",
 		"idx_site_services_created_at", "idx_scenarios_status",
+		"behavior_profiles", "transport_profiles", "packaging_profiles",
 	} {
 		var n int
 		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name=?`, name).Scan(&n))

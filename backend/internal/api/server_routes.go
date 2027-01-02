@@ -152,6 +152,68 @@ func isCachePreservingMutation(subPath string) bool {
 		(strings.HasPrefix(subPath, "/api/site-services/") && strings.HasSuffix(subPath, "/simulate"))
 }
 
+// Route-level middleware exemptions centralized next to registerRoutes().
+func streamingTimeoutExemptPaths(ap string) []string {
+	return []string{
+		ap + "/api/events/stream",
+		ap + "/api/llm/generate-stream",
+		ap + "/api/llm/copilot/chat",
+		ap + "/api/llm/copilot/execute",
+		ap + "/api/scenarios/ai/generate",
+		ap + "/api/scenarios/ai/generate-page-stream",
+		ap + "/mcp",
+	}
+}
+
+func isArchiveUpload(ap string) func(*http.Request) bool {
+	prefix := ap + "/api/campaigns/"
+	return func(r *http.Request) bool {
+		p := r.URL.Path
+		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" ||
+			p == ap+"/api/settings/update/stage" ||
+			p == ap+"/api/builder/build" ||
+			p == ap+"/api/campaigns/bundle/import" ||
+			(strings.HasPrefix(p, prefix) && strings.HasSuffix(p, "/restore")))
+	}
+}
+
+func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
+	prefix := ap + "/api/campaigns/"
+	sitePrefix := ap + "/api/site-services/"
+	return func(r *http.Request) bool {
+		p := r.URL.Path
+		if r.Method == http.MethodPost {
+			switch p {
+			case ap + "/api/settings/db/backup", ap + "/api/settings/db/vacuum",
+				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload", ap + "/api/settings/geoip/download",
+				ap + "/api/settings/update/stage", ap + "/api/settings/update/apply", ap + "/api/settings/update/check",
+				ap + "/api/site-services/tunnel/install",
+				ap + "/api/builder/build", ap + "/api/builder/generate-source", ap + "/api/builder/ai/draft":
+				return true
+			}
+			if strings.HasPrefix(p, ap+"/api/smtp-pools/") && strings.HasSuffix(p, "/test") {
+				return true
+			}
+		}
+		if r.Method == http.MethodGet {
+			if strings.HasSuffix(p, "/export") {
+				return true
+			}
+			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" && strings.HasSuffix(p, "/timeline") {
+				return true
+			}
+			if strings.HasPrefix(p, ap+"/api/site-visit-logs/") && r.URL.Query().Get("export") == "1" {
+				return true
+			}
+		}
+		if !strings.HasPrefix(p, prefix) {
+			return false
+		}
+		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || p == ap+"/api/campaigns/bundle/import")) ||
+			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report")))
+	}
+}
+
 // buildRouter enforces fail-closed API access via explicit public vs authenticated sub-routers:
 // any /api/ request not matched by an explicit method+path entry on publicAPIMux unconditionally
 // passes through RequireAuth + CSRF before reaching authedAPIMux (including 404/405 probing).

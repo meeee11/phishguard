@@ -235,35 +235,6 @@ func (r GenerateLLMRequest) Validate(ctx context.Context) *validator.Validator {
 	return v
 }
 
-type LLMConfigResponse struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Provider  string          `json:"provider"`
-	APIBase   string          `json:"api_base"`
-	APIFormat string          `json:"api_format"`
-	Models    []string        `json:"models"`
-	Model     string          `json:"model"`
-	Status    string          `json:"status"`
-	Notes     string          `json:"notes"`
-	CreatedAt doctime.Instant `json:"created_at"`
-	UpdatedAt doctime.Instant `json:"updated_at"`
-}
-
-func LLMConfigResponseFromStore(c store.LLMConfig) LLMConfigResponse {
-	models := c.Models
-	if models == nil {
-		models = []string{}
-	}
-	return LLMConfigResponse{
-		ID: c.ID, Name: c.Name, Provider: c.Provider, APIBase: c.APIBase, APIFormat: c.APIFormat,
-		Models: models, Model: c.Model, Status: c.Status, Notes: c.Notes, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
-	}
-}
-
-func LLMConfigResponsesFromStore(configs []store.LLMConfig) []LLMConfigResponse {
-	return mapSlice(configs, LLMConfigResponseFromStore)
-}
-
 type CreateMCPTokenRequest struct {
 	Name     string `json:"name"`
 	ReadOnly bool   `json:"read_only"`

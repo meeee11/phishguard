@@ -305,12 +305,9 @@ func (h *Handler) requireSvc(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (h *Handler) ListHosts(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	items, total, err := h.svc.QueryHosts(r.Context(), telemetry.HostQuery{
+	items, total, err := h.store.QueryHosts(r.Context(), telemetry.HostQuery{
 		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
 		ListenerID: q.Get("listener_id"), Search: q.Get("q"), Activity: q.Get("activity"), Sort: q.Get("sort"),
 	})
@@ -322,12 +319,9 @@ func (h *Handler) ListHosts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	items, total, err := h.svc.QueryRuns(r.Context(), telemetry.RunQuery{
+	items, total, err := h.store.QueryRuns(r.Context(), telemetry.RunQuery{
 		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
 		ListenerID: q.Get("listener_id"), PayloadID: q.Get("payload_id"),
 		HostID: q.Get("host_id"), Search: q.Get("q"),
@@ -347,11 +341,8 @@ type runDetailResponse struct {
 }
 
 func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	id := r.PathValue("id")
-	run, err := h.svc.GetRun(r.Context(), id)
+	run, err := h.store.GetRun(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, http.StatusNotFound, "run not found")
@@ -362,12 +353,12 @@ func (h *Handler) GetRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var hostPtr *model.Host
 	if run.HostID != "" {
-		if host, herr := h.svc.GetHost(r.Context(), run.HostID); herr == nil {
+		if host, herr := h.store.GetHost(r.Context(), run.HostID); herr == nil {
 			hostPtr = &host
 		}
 	}
-	obs, _ := h.svc.ListRunObservations(r.Context(), id)
-	evs, _ := h.svc.ListRunEvidence(r.Context(), id)
+	obs, _ := h.store.ListObservationsByRun(r.Context(), id)
+	evs, _ := h.store.ListEvidenceByRun(r.Context(), id)
 	if obs == nil {
 		obs = []model.Observation{}
 	}
@@ -388,19 +379,16 @@ type hostDetailResponse struct {
 }
 
 func (h *Handler) GetHost(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	id := r.PathValue("id")
-	host, err := h.svc.GetHost(r.Context(), id)
+	host, err := h.store.GetHost(r.Context(), id)
 	if err != nil {
 		writeErr(w, r, http.StatusNotFound, "host not found")
 		return
 	}
-	links, _ := h.svc.ListHostLinks(r.Context(), id)
-	evidence, _ := h.svc.ListHostEvidence(r.Context(), id)
-	observations, _ := h.svc.ListHostObservations(r.Context(), id)
-	runs, _ := h.svc.ListHostRuns(r.Context(), id)
+	links, _ := h.store.ListHostPayloadLinks(r.Context(), id)
+	evidence, _ := h.store.ListEvidenceByHost(r.Context(), id)
+	observations, _ := h.store.ListObservationsByHost(r.Context(), id, 500)
+	runs, _ := h.store.ListRunsByHost(r.Context(), id, 200)
 	response.WriteJSON(w, http.StatusOK, hostDetailResponse{
 		Host: host, Links: links, Observations: observations, Evidence: evidence, Runs: runs,
 	})
@@ -411,7 +399,7 @@ func (h *Handler) DeleteHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if _, err := h.svc.GetHost(r.Context(), id); err != nil {
+	if _, err := h.store.GetHost(r.Context(), id); err != nil {
 		writeErr(w, r, http.StatusNotFound, "host not found")
 		return
 	}
@@ -426,9 +414,6 @@ func (h *Handler) DeleteHost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	targetID := r.PathValue("id")
 	var req dto.BuilderMergeHostRequest
 	if !decodeBeaconJSON(w, r, 64<<10, &req) {
@@ -439,7 +424,7 @@ func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusUnprocessableEntity, "source_host_id is required")
 		return
 	}
-	host, err := h.svc.MergeHosts(r.Context(), targetID, sourceID)
+	host, err := h.store.MergeHosts(r.Context(), targetID, sourceID)
 	if err != nil {
 		if errors.Is(err, store.ErrHostMergeSame) {
 			writeErr(w, r, http.StatusUnprocessableEntity, err.Error())
@@ -459,17 +444,14 @@ func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) EvidenceByPayload(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	pid := r.PathValue("payloadId")
-	items, err := h.svc.ListPayloadEvidence(r.Context(), pid)
+	items, err := h.store.ListEvidenceByPayload(r.Context(), pid)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	obs, _ := h.svc.ListPayloadObservations(r.Context(), pid)
-	runs, _ := h.svc.ListPayloadRuns(r.Context(), pid)
+	obs, _ := h.store.ListObservationsByPayload(r.Context(), pid)
+	runs, _ := h.store.ListRunsByPayload(r.Context(), pid)
 	response.WriteJSON(w, http.StatusOK, map[string]any{
 		"payload_id": pid, "evidence": items, "observations": obs, "runs": runs,
 	})
@@ -480,7 +462,7 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	eid := r.PathValue("id")
-	ev, ok, err := h.svc.GetEvidence(r.Context(), eid)
+	ev, ok, err := h.store.GetEvidence(r.Context(), eid)
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -521,15 +503,12 @@ func (h *Handler) DownloadEvidence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) PinEvidence(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	id := r.PathValue("id")
 	var req dto.BuilderPinEvidenceRequest
 	if !decodeBeaconJSON(w, r, 16<<10, &req) {
 		return
 	}
-	if err := h.svc.SetEvidencePinned(r.Context(), id, req.Pinned); err != nil {
+	if err := h.store.SetEvidencePinned(r.Context(), id, req.Pinned); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, http.StatusNotFound, "evidence not found")
 			return
@@ -548,10 +527,7 @@ func (h *Handler) PinEvidence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) EvidenceQuota(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
-	q, err := h.svc.EvidenceQuota(r.Context())
+	q, err := h.store.EvidenceQuota(r.Context())
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -560,19 +536,16 @@ func (h *Handler) EvidenceQuota(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) RevokePayload(w http.ResponseWriter, r *http.Request) {
-	if !h.requireSvc(w, r) {
-		return
-	}
 	payloadID := strings.TrimSpace(r.PathValue("payloadId"))
 	if !proto.ValidPayloadID(payloadID) {
 		writeErr(w, r, http.StatusUnprocessableEntity, "invalid payload_id")
 		return
 	}
-	if _, err := h.svc.GetPayload(r.Context(), payloadID); err != nil {
+	if _, err := h.store.GetIssuedPayload(r.Context(), payloadID); err != nil {
 		writeErr(w, r, http.StatusNotFound, "payload not found")
 		return
 	}
-	if err := h.svc.RevokePayload(r.Context(), payloadID); err != nil {
+	if err := h.store.RevokeIssuedPayload(r.Context(), payloadID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, http.StatusConflict, "payload already revoked or expired")
 			return

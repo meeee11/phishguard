@@ -35,7 +35,6 @@ const (
 	sessionCleanupMaxBatches  = 10
 	sessionCacheTTL           = 30 * time.Second
 	sessionCacheMaxEntries    = 256
-	sessionCacheShards        = 16
 	loginAttemptWindow        = 5 * time.Minute
 	accountBlockDuration      = 15 * time.Minute
 	sourceBlockDuration       = time.Minute
@@ -582,21 +581,16 @@ func writeLoginThrottled(w http.ResponseWriter, r *http.Request, retryAfter time
 	response.WriteAppError(w, r, apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", nil)))
 }
 
-// ── Lock-free Sharded Session Cache ────────────────────────────────────
+// ── Admin Session Cache ────────────────────────────────────────────────
 
 type (
 	sessionCacheEntry struct {
 		user                  store.User
 		sessionExpr, deadline time.Time
 	}
-	sessionShardMap map[[sha256.Size]byte]sessionCacheEntry
-	sessionShard    struct {
-		snap atomic.Pointer[sessionShardMap]
-		mu   sync.Mutex
-	}
 	sessionCache struct {
-		shards      [sessionCacheShards]sessionShard
-		count       atomic.Int64
+		mu          sync.RWMutex
+		entries     map[[sha256.Size]byte]sessionCacheEntry
 		revokeEpoch atomic.Uint64
 	}
 )
@@ -613,35 +607,23 @@ func sessionTokenHash(token string) [sha256.Size]byte {
 	return sum
 }
 
-func (c *sessionCache) shardFor(sum [sha256.Size]byte) *sessionShard {
-	return &c.shards[sum[0]&(sessionCacheShards-1)]
-}
-
 func (c *sessionCache) getWithExpiry(token string) (store.User, time.Time, bool) {
 	sum := sessionTokenHash(token)
-	sh := c.shardFor(sum)
-	snap := sh.snap.Load()
-	if snap == nil {
-		return store.User{}, time.Time{}, false
-	}
-	e, ok := (*snap)[sum]
+	c.mu.RLock()
+	e, ok := c.entries[sum]
+	c.mu.RUnlock()
 	if !ok {
 		return store.User{}, time.Time{}, false
 	}
 	if now := time.Now(); now.After(e.deadline) || now.After(e.sessionExpr) {
-		c.deleteHash(sh, sum)
+		c.mu.Lock()
+		if cur, exists := c.entries[sum]; exists && (now.After(cur.deadline) || now.After(cur.sessionExpr)) {
+			delete(c.entries, sum)
+		}
+		c.mu.Unlock()
 		return store.User{}, time.Time{}, false
 	}
 	return e.user, e.sessionExpr, true
-}
-
-func (c *sessionCache) ensureCap(now time.Time, limit int64) {
-	if c.count.Load() >= limit {
-		c.evictExpired(now)
-		if c.count.Load() >= limit {
-			c.dropAll()
-		}
-	}
 }
 
 func (c *sessionCache) putIfEpoch(token string, user store.User, sessionExpr time.Time, expectedEpoch uint64) {
@@ -649,108 +631,55 @@ func (c *sessionCache) putIfEpoch(token string, user store.User, sessionExpr tim
 		return
 	}
 	now, sum := time.Now(), sessionTokenHash(token)
-	c.ensureCap(now, sessionCacheMaxEntries)
-	sh := c.shardFor(sum)
-	sh.mu.Lock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.revokeEpoch.Load() != expectedEpoch {
-		sh.mu.Unlock()
 		return
 	}
-	old, existed := sh.snap.Load(), false
-	next := make(sessionShardMap, 1)
-	if old != nil {
-		next = make(sessionShardMap, len(*old)+1)
-		for k, v := range *old {
-			next[k] = v
-		}
-		_, existed = (*old)[sum]
+	if c.entries == nil {
+		c.entries = make(map[[sha256.Size]byte]sessionCacheEntry, 16)
 	}
-	next[sum] = sessionCacheEntry{user: user, sessionExpr: sessionExpr, deadline: now.Add(sessionCacheTTL)}
-	sh.snap.Store(&next)
-	sh.mu.Unlock()
-	if !existed && c.count.Add(1) > sessionCacheMaxEntries {
-		c.ensureCap(now, sessionCacheMaxEntries+1)
-	}
-}
-
-func (c *sessionCache) deleteHash(sh *sessionShard, sum [sha256.Size]byte) {
-	sh.mu.Lock()
-	old := sh.snap.Load()
-	if old == nil {
-		sh.mu.Unlock()
-		return
-	}
-	if _, ok := (*old)[sum]; !ok {
-		sh.mu.Unlock()
-		return
-	}
-	if len(*old) <= 1 {
-		sh.snap.Store(nil)
-	} else {
-		next := make(sessionShardMap, len(*old)-1)
-		for k, v := range *old {
-			if k != sum {
-				next[k] = v
+	if _, exists := c.entries[sum]; !exists && len(c.entries) >= sessionCacheMaxEntries {
+		for k, v := range c.entries {
+			if now.After(v.deadline) || now.After(v.sessionExpr) {
+				delete(c.entries, k)
 			}
 		}
-		sh.snap.Store(&next)
-	}
-	sh.mu.Unlock()
-	c.count.Add(-1)
-}
-
-func (c *sessionCache) evictExpired(now time.Time) {
-	var removed int64
-	for i := range c.shards {
-		sh := &c.shards[i]
-		sh.mu.Lock()
-		if old := sh.snap.Load(); old != nil && len(*old) > 0 {
-			next := make(sessionShardMap, len(*old))
-			for k, v := range *old {
-				if !now.After(v.deadline) && !now.After(v.sessionExpr) {
-					next[k] = v
+		if len(c.entries) >= sessionCacheMaxEntries {
+			// Evict oldest ~25% without bumping revokeEpoch (capacity trim != revocation).
+			target := max(1, len(c.entries)/4)
+			for k := range c.entries {
+				delete(c.entries, k)
+				if target--; target == 0 {
+					break
 				}
 			}
-			if diff := len(*old) - len(next); diff > 0 {
-				if len(next) == 0 {
-					sh.snap.Store(nil)
-				} else {
-					sh.snap.Store(&next)
-				}
-				removed += int64(diff)
-			}
 		}
-		sh.mu.Unlock()
 	}
-	if removed > 0 {
-		c.count.Add(-removed)
-	}
+	c.entries[sum] = sessionCacheEntry{user: user, sessionExpr: sessionExpr, deadline: now.Add(sessionCacheTTL)}
 }
 
 func (c *sessionCache) drop(token string) {
 	c.revokeEpoch.Add(1)
 	sum := sessionTokenHash(token)
-	c.deleteHash(c.shardFor(sum), sum)
+	c.mu.Lock()
+	delete(c.entries, sum)
+	c.mu.Unlock()
 }
 
 func (c *sessionCache) dropAll() {
 	c.revokeEpoch.Add(1)
-	var removed int64
-	for i := range c.shards {
-		sh := &c.shards[i]
-		sh.mu.Lock()
-		if old := sh.snap.Load(); old != nil {
-			removed += int64(len(*old))
-			sh.snap.Store(nil)
-		}
-		sh.mu.Unlock()
-	}
-	if removed > 0 {
-		c.count.Add(-removed)
-	}
+	c.mu.Lock()
+	clear(c.entries)
+	c.mu.Unlock()
 }
 
-func (c *sessionCache) len() int { return int(c.count.Load()) }
+func (c *sessionCache) len() int {
+	c.mu.RLock()
+	n := len(c.entries)
+	c.mu.RUnlock()
+	return n
+}
 
 // ── Login Rate Limiter ─────────────────────────────────────────────────
 

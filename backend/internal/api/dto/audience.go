@@ -60,35 +60,6 @@ func (r MoveOrgUnitRequest) Validate(ctx context.Context) *validator.Validator {
 	return v
 }
 
-type OrgUnitResponse struct {
-	ID          string          `json:"id"`
-	ParentID    string          `json:"parent_id"`
-	Kind        string          `json:"kind"`
-	Name        string          `json:"name"`
-	Path        string          `json:"path"`
-	NamePath    string          `json:"name_path"`
-	Depth       int             `json:"depth"`
-	Code        string          `json:"code"`
-	Industry    string          `json:"industry"`
-	Notes       string          `json:"notes"`
-	ChildCount  int             `json:"child_count"`
-	MemberCount int             `json:"member_count"`
-	CreatedAt   doctime.Instant `json:"created_at"`
-	UpdatedAt   doctime.Instant `json:"updated_at"`
-}
-
-func OrgUnitResponseFromStore(u store.OrgUnit) OrgUnitResponse {
-	return OrgUnitResponse{
-		ID: u.ID, ParentID: u.ParentID, Kind: u.Kind, Name: u.Name, Path: u.Path, NamePath: u.NamePath,
-		Depth: u.Depth, Code: u.Code, Industry: u.Industry, Notes: u.Notes, ChildCount: u.ChildCount,
-		MemberCount: u.MemberCount, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
-	}
-}
-
-func OrgUnitResponsesFromStore(units []store.OrgUnit) []OrgUnitResponse {
-	return mapSlice(units, OrgUnitResponseFromStore)
-}
-
 type MembershipResponse struct {
 	ID              string          `json:"id"`
 	PersonID        string          `json:"person_id"`
@@ -472,26 +443,9 @@ func (r AddRosterMembersRequest) ResolvedMembers() []store.RosterMember {
 }
 
 type (
-	RosterResponse struct {
-		ID          string          `json:"id"`
-		OrgUnitID   string          `json:"org_unit_id"`
-		OrgUnitName string          `json:"org_unit_name"`
-		Name        string          `json:"name"`
-		Notes       string          `json:"notes"`
-		MemberCount int             `json:"member_count"`
-		UsageCount  int             `json:"usage_count"`
-		CreatedAt   doctime.Instant `json:"created_at"`
-		UpdatedAt   doctime.Instant `json:"updated_at"`
-	}
-	RosterUsageCampaign struct {
-		CampaignID   string `json:"campaign_id"`
-		CampaignName string `json:"campaign_name"`
-		Status       string `json:"status"`
-		TargetCount  int    `json:"target_count"`
-	}
 	RosterUsageResponse struct {
-		Roster    RosterResponse        `json:"roster"`
-		Campaigns []RosterUsageCampaign `json:"campaigns"`
+		Roster    store.Roster        `json:"roster"`
+		Campaigns []store.RosterUsage `json:"campaigns"`
 	}
 	RosterMemberResponse struct {
 		PersonID    string `json:"person_id"`
@@ -500,33 +454,7 @@ type (
 		DisplayName string `json:"display_name"`
 		Status      string `json:"status"`
 	}
-	PersonRosterRefResponse struct {
-		RosterID    string          `json:"roster_id"`
-		RosterName  string          `json:"roster_name"`
-		MemberCount int             `json:"member_count"`
-		LastAddedAt doctime.Instant `json:"last_added_at"`
-	}
 )
-
-func RosterResponseFromStore(r store.Roster) RosterResponse {
-	return RosterResponse{
-		ID: r.ID, OrgUnitID: r.OrgUnitID, OrgUnitName: r.OrgUnitName, Name: r.Name, Notes: r.Notes,
-		MemberCount: r.MemberCount, UsageCount: r.UsageCount, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-	}
-}
-
-func RosterResponsesFromStore(list []store.Roster) []RosterResponse {
-	return mapSlice(list, RosterResponseFromStore)
-}
-
-func RosterUsageResponseFromStore(roster store.Roster, usages []store.RosterUsage) RosterUsageResponse {
-	return RosterUsageResponse{
-		Roster: RosterResponseFromStore(roster),
-		Campaigns: mapSlice(usages, func(u store.RosterUsage) RosterUsageCampaign {
-			return RosterUsageCampaign{CampaignID: u.CampaignID, CampaignName: u.CampaignName, Status: u.Status, TargetCount: u.TargetCount}
-		}),
-	}
-}
 
 func RosterMemberResponseFromStore(m store.RosterMember) RosterMemberResponse {
 	return RosterMemberResponse{PersonID: m.PersonID, AddressID: m.AddressID, Address: m.Address, DisplayName: m.DisplayName, Status: m.Status}
@@ -534,12 +462,4 @@ func RosterMemberResponseFromStore(m store.RosterMember) RosterMemberResponse {
 
 func RosterMemberResponsesFromStore(list []store.RosterMember) []RosterMemberResponse {
 	return mapSlice(list, RosterMemberResponseFromStore)
-}
-
-func PersonRosterRefsFromStore(refs []store.PersonRosterRef) []PersonRosterRefResponse {
-	return mapSlice(refs, func(ref store.PersonRosterRef) PersonRosterRefResponse {
-		return PersonRosterRefResponse{
-			RosterID: ref.RosterID, RosterName: ref.RosterName, MemberCount: ref.MemberCount, LastAddedAt: ref.LastAddedAt,
-		}
-	})
 }

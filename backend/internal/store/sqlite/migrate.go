@@ -129,8 +129,8 @@ func seedBuiltinTransportProfiles(ctx context.Context, tx *sql.Tx, now doctime.I
 		}
 		sum := sha256.Sum256(raw)
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO transport_profiles (id, name, description, revision, schema_version, builtin, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, 1, ?, ?, ?)`,
-			builtinIDs[i], builtinNames[i], "系统内置只读传输预设", model.SchemaVersion, string(raw), now, now,
+			`INSERT OR IGNORE INTO builder_profiles (id, kind, name, description, revision, schema_version, builtin, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, 1, ?, ?, ?)`,
+			builtinIDs[i], model.KindTransport, builtinNames[i], "系统内置只读传输预设", model.SchemaVersion, string(raw), now, now,
 		); err != nil {
 			return fmt.Errorf("seed builtin transport %s: %w", builtinIDs[i], err)
 		}

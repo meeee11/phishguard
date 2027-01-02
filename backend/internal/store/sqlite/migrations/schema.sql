@@ -47,17 +47,9 @@ CREATE TABLE "beacon_listeners" (
   started_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
-CREATE TABLE "behavior_profiles" (
+CREATE TABLE "builder_profiles" (
   id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  revision INTEGER NOT NULL DEFAULT 1,
-  schema_version INTEGER NOT NULL DEFAULT 1,
-  config_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL);
-CREATE TABLE "transport_profiles" (
-  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('behavior', 'transport', 'packaging')),
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   revision INTEGER NOT NULL DEFAULT 1,
@@ -66,15 +58,7 @@ CREATE TABLE "transport_profiles" (
   config_json TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
-CREATE TABLE "packaging_profiles" (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  revision INTEGER NOT NULL DEFAULT 1,
-  schema_version INTEGER NOT NULL DEFAULT 1,
-  config_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL);
+CREATE INDEX idx_builder_profiles_kind_updated ON builder_profiles(kind, updated_at DESC);
 CREATE TABLE "resource_revisions" (
   kind TEXT NOT NULL,
   resource_id TEXT NOT NULL,

@@ -185,10 +185,12 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 	siteH.SetSecretService(secretSvc)
 	siteH.SetAssetsDir(filepath.Join(dataDir, "site_assets"))
 	settingsH := settings.New(st, auditLogger.Write)
-	settingsH.SetSecretService(secretSvc)
-	settingsH.SetGeoIP(geoipSvc)
-	settingsH.SetOnWebhooksChanged(notifSvc.InvalidateChannelCache)
-	settingsH.SetDataDir(dataDir)
+	settingsH.Configure(settings.Options{
+		SecretService:     secretSvc,
+		GeoIP:             geoipSvc,
+		OnWebhooksChanged: notifSvc.InvalidateChannelCache,
+		DataDir:           dataDir,
+	})
 	auditH := audit.New(st)
 	auditH.SetAudit(auditLogger.Write)
 	dropH := drop.New(st)
@@ -243,10 +245,7 @@ func NewServerWithStore(adminPath string, st store.Store, masterKey []byte, data
 		middleware.RequestID,
 		middleware.SecurityHeadersScoped(ap, strings.Join(cspSources, " ")),
 		middleware.LimitRequestBody(32<<20, isArchiveUpload(ap)),
-		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap),
-			ap+"/api/events/stream", ap+"/api/llm/generate-stream",
-			ap+"/api/llm/copilot/chat", ap+"/api/llm/copilot/execute",
-			ap+"/api/scenarios/ai/generate", ap+"/api/scenarios/ai/generate-page-stream", ap+"/mcp"),
+		middleware.APIContextTimeoutFunc(isLongRunningArchiveOp(ap), streamingTimeoutExemptPaths(ap)...),
 		middleware.Lang, middleware.Logger, middleware.Recovery, middleware.Compress,
 	)
 	if st != nil {
@@ -274,9 +273,11 @@ func (s *Server) initServices(st store.Store, masterKey []byte, dataDir, attachm
 		Audit: s.auditLogger.Write, LLM: s.llmHandler.ResolveProvider,
 		ArtifactDir: filepath.Join(dataDir, "payload_artifacts"),
 	})
-	s.settingsHandler.SetApplyMinGW(func(x64, x86 string) {
-		compiler.Configure(x64, x86)
-		buildSvc.InvalidateBaseCache()
+	s.settingsHandler.Configure(settings.Options{
+		ApplyMinGW: func(x64, x86 string) {
+			compiler.Configure(x64, x86)
+			buildSvc.InvalidateBaseCache()
+		},
 	})
 	beaconSvc.StartEvidenceGC(s.closeCtx)
 	x64, x86 := settings.ReadMinGW(context.Background(), st)
@@ -357,8 +358,6 @@ func (s *Server) initServices(st store.Store, masterKey []byte, dataDir, attachm
 		}
 		return sb.String()
 	})
-	s.settingsHandler.SetApplyRetention(s.authHandler.SetRetentionPolicy)
-	s.settingsHandler.SetRunRetention(s.authHandler.RunRetentionNow)
 	s.updaterSvc = updater.NewService(dataDir)
 	s.updaterSvc.SetRuntimeProbe(func(ctx context.Context) (int, int, int) {
 		runningCampaigns := 0
@@ -372,12 +371,16 @@ func (s *Server) initServices(st store.Store, masterKey []byte, dataDir, attachm
 	if st != nil {
 		s.updaterSvc.SetBackupDB(st.BackupTo)
 	}
-	s.settingsHandler.SetUpdater(s.updaterSvc)
-	s.settingsHandler.SetPasswordVerifier(func(r *http.Request, password string) (string, error) {
-		if s.authHandler == nil {
-			return "", apperr.NewServiceUnavailableKey(msg.M("error.not_configured", nil))
-		}
-		return s.authHandler.VerifyCurrentUserPassword(r, password)
+	s.settingsHandler.Configure(settings.Options{
+		ApplyRetention: s.authHandler.SetRetentionPolicy,
+		RunRetention:   s.authHandler.RunRetentionNow,
+		Updater:        s.updaterSvc,
+		VerifyPassword: func(r *http.Request, password string) (string, error) {
+			if s.authHandler == nil {
+				return "", apperr.NewServiceUnavailableKey(msg.M("error.not_configured", nil))
+			}
+			return s.authHandler.VerifyCurrentUserPassword(r, password)
+		},
 	})
 }
 
@@ -410,8 +413,15 @@ func loadSettingJSON[T any](st store.Store, ctx context.Context, key string, dst
 func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guard) {
 	ctx := context.Background()
 	s.beaconService.SetGuard(ingressGuard)
-	s.settingsHandler.SetAccessGuard(ingressGuard)
 	s.ingressGuard = ingressGuard
+	s.settingsHandler.Configure(settings.Options{
+		AccessGuard:       ingressGuard,
+		OnGeoIPChanged:    s.campaignHandler.InvalidateAllWarRooms,
+		ApplyACME:         s.siteRunner.ConfigureACME,
+		VhostPorts:        s.siteRunner,
+		ApplyNotification: s.siteRunner.SetCredentialAlertOnce,
+		ApplyConnectivity: mailer.SetAllowPrivateRelay,
+	})
 	cfg := guard.DefaultConfig()
 	if loadSettingJSON(st, ctx, "access_guard", &cfg) {
 		_ = ingressGuard.UpdateConfig(cfg)
@@ -433,7 +443,6 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	if s.campaign != nil {
 		s.campaign.SetOnEmailBanned(ingressGuard.AddBlockedEmail)
 	}
-	s.settingsHandler.SetOnGeoIPChanged(s.campaignHandler.InvalidateAllWarRooms)
 	s.flowEngine.SetEmailBlocker(ingressGuard.EmailBlocked)
 	s.flowEngine.SetEmailBlockActive(ingressGuard.HasBlockedEmails)
 	var tp struct {
@@ -447,7 +456,6 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	logutil.Infof("trusted proxies in effect from %s: %q (startup flag %q)",
 		shared.TrustedProxiesOrigin(), shared.TrustedProxiesSpec(), shared.TrustedProxiesFlag())
 
-	s.settingsHandler.SetApplyACME(s.siteRunner.ConfigureACME)
 	var acme struct {
 		Enabled bool   `json:"enabled"`
 		Email   string `json:"email"`
@@ -455,20 +463,17 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 	if loadSettingJSON(st, ctx, "acme", &acme) && acme.Enabled {
 		s.siteRunner.ConfigureACME(true, acme.Email)
 	}
-	s.settingsHandler.SetVhostPorts(s.siteRunner)
 	var vp domainsite.VhostPortsConfig
 	if loadSettingJSON(st, ctx, settings.VhostPortsSettingKey, &vp) &&
 		vp.HTTPPort >= 1 && vp.HTTPPort <= 65535 && vp.TLSPort >= 1 && vp.TLSPort <= 65535 && vp.HTTPPort != vp.TLSPort {
 		s.siteRunner.SetVhostPorts(vp.HTTPPort, vp.TLSPort)
 	}
-	s.settingsHandler.SetApplyNotification(s.siteRunner.SetCredentialAlertOnce)
 	var notif struct {
 		CredentialAlertOnce *bool `json:"credential_alert_once"`
 	}
 	if loadSettingJSON(st, ctx, "notification", &notif) && notif.CredentialAlertOnce != nil {
 		s.siteRunner.SetCredentialAlertOnce(*notif.CredentialAlertOnce)
 	}
-	s.settingsHandler.SetApplyConnectivity(mailer.SetAllowPrivateRelay)
 	mailer.SetAllowPrivateRelay(shared.ReadBoolSetting(ctx, st, "connectivity", "allow_private_targets", true))
 	if st != nil {
 		s.authHandler.SetRetentionPolicy(settings.ReadRetentionPolicy(ctx, st))
@@ -490,55 +495,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.buildRouter().ServeHTTP(w, r)
-}
-
-func isArchiveUpload(ap string) func(*http.Request) bool {
-	prefix := ap + "/api/campaigns/"
-	return func(r *http.Request) bool {
-		p := r.URL.Path
-		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" ||
-			p == ap+"/api/settings/update/stage" ||
-			p == ap+"/api/builder/build" ||
-			p == ap+"/api/campaigns/bundle/import" ||
-			(strings.HasPrefix(p, prefix) && strings.HasSuffix(p, "/restore")))
-	}
-}
-
-func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
-	prefix := ap + "/api/campaigns/"
-	sitePrefix := ap + "/api/site-services/"
-	return func(r *http.Request) bool {
-		p := r.URL.Path
-		if r.Method == http.MethodPost {
-			switch p {
-			case ap + "/api/settings/db/backup", ap + "/api/settings/db/vacuum",
-				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload", ap + "/api/settings/geoip/download",
-				ap + "/api/settings/update/stage", ap + "/api/settings/update/apply", ap + "/api/settings/update/check",
-				ap + "/api/site-services/tunnel/install",
-				ap + "/api/builder/build", ap + "/api/builder/generate-source", ap + "/api/builder/ai/draft":
-				return true
-			}
-			if strings.HasPrefix(p, ap+"/api/smtp-pools/") && strings.HasSuffix(p, "/test") {
-				return true
-			}
-		}
-		if r.Method == http.MethodGet {
-			if strings.HasSuffix(p, "/export") {
-				return true
-			}
-			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" && strings.HasSuffix(p, "/timeline") {
-				return true
-			}
-			if strings.HasPrefix(p, ap+"/api/site-visit-logs/") && r.URL.Query().Get("export") == "1" {
-				return true
-			}
-		}
-		if !strings.HasPrefix(p, prefix) {
-			return false
-		}
-		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || p == ap+"/api/campaigns/bundle/import")) ||
-			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report")))
-	}
 }
 
 func (s *Server) SetDev(v bool) { s.dev.Store(v) }
@@ -563,7 +519,7 @@ func (s *Server) SetListenAddr(addr string) {
 		s.siteConflicts.SetAdminListenAddr(addr)
 	}
 	if s.settingsHandler != nil {
-		s.settingsHandler.SetAdminListenAddr(addr)
+		s.settingsHandler.Configure(settings.Options{AdminListenAddr: addr})
 	}
 }
 

@@ -7,7 +7,7 @@ type LLMConfig struct {
 	Name            string          `json:"name"`
 	Provider        string          `json:"provider"`
 	APIBase         string          `json:"api_base"`
-	APIKeyEncrypted string          `json:"api_key_encrypted,omitempty"`
+	APIKeyEncrypted string          `json:"-"`
 	APIFormat       string          `json:"api_format"`
 	Models          []string        `json:"models"`
 	Model           string          `json:"model"`

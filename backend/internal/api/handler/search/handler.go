@@ -93,21 +93,9 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 			return mapHits(xs, e, func(t store.EmailTemplate) Result { return Result{"template", t.ID, t.Name, t.Type, t.Status} })
 		},
 		func(c context.Context) ([]Result, error) {
-			xs, e := h.store.SearchProfiles(c, "behavior", q, limit)
+			xs, e := h.store.SearchAllProfiles(c, q, limit*3)
 			return mapHits(xs, e, func(p store.ProfileRecord) Result {
-				return Result{"behavior_profile", p.ID, p.Name, p.Description, fmt.Sprintf("r%d", p.Revision)}
-			})
-		},
-		func(c context.Context) ([]Result, error) {
-			xs, e := h.store.SearchProfiles(c, "transport", q, limit)
-			return mapHits(xs, e, func(p store.ProfileRecord) Result {
-				return Result{"transport_profile", p.ID, p.Name, p.Description, fmt.Sprintf("r%d", p.Revision)}
-			})
-		},
-		func(c context.Context) ([]Result, error) {
-			xs, e := h.store.SearchProfiles(c, "packaging", q, limit)
-			return mapHits(xs, e, func(p store.ProfileRecord) Result {
-				return Result{"packaging_profile", p.ID, p.Name, p.Description, fmt.Sprintf("r%d", p.Revision)}
+				return Result{p.Kind + "_profile", p.ID, p.Name, p.Description, fmt.Sprintf("r%d", p.Revision)}
 			})
 		},
 		func(c context.Context) ([]Result, error) {

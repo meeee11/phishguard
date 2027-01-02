@@ -180,7 +180,7 @@ type (
 		Memberships []MembershipResponse `json:"memberships"`
 	}
 	PersonRostersResponse struct {
-		Rosters []PersonRosterRefResponse `json:"rosters"`
+		Rosters []store.PersonRosterRef `json:"rosters"`
 	}
 	PersonFormSubmissionItem struct {
 		EventID        string `json:"event_id"`
@@ -304,8 +304,8 @@ type (
 		Count int `json:"count"`
 	}
 	OrgUnitListResponse struct {
-		Units []OrgUnitResponse `json:"units"`
-		Stats *store.OrgStats   `json:"stats,omitempty"`
+		Units []store.OrgUnit `json:"units"`
+		Stats *store.OrgStats `json:"stats,omitempty"`
 	}
 	BatchIDsRequest struct {
 		IDs []string `json:"ids"`

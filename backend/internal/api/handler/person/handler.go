@@ -439,7 +439,11 @@ func (h *Handler) AssignMembership(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Rosters(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		response.WriteJSON(w, http.StatusOK, dto.PersonRostersResponse{Rosters: dto.PersonRosterRefsFromStore(mustPerson(h.store.ListPersonRosters(r.Context(), r.PathValue("id"))))})
+		rosters := mustPerson(h.store.ListPersonRosters(r.Context(), r.PathValue("id")))
+		if rosters == nil {
+			rosters = []store.PersonRosterRef{}
+		}
+		response.WriteJSON(w, http.StatusOK, dto.PersonRostersResponse{Rosters: rosters})
 	})
 }
 

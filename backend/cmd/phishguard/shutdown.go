@@ -1,4 +1,4 @@
-package graceful
+package main
 
 import (
 	"context"
@@ -9,13 +9,13 @@ import (
 	"phishguard/internal/logutil"
 )
 
-type Closer interface{ Close() error }
-type CloserFunc func() error
+type shutdownCloser interface{ Close() error }
+type shutdownCloserFunc func() error
 
-func (f CloserFunc) Close() error { return f() }
+func (f shutdownCloserFunc) Close() error { return f() }
 
-func HTTPServerCloser(srv *http.Server) Closer {
-	return CloserFunc(func() error {
+func httpServerCloser(srv *http.Server) shutdownCloser {
+	return shutdownCloserFunc(func() error {
 		logutil.Infof("shutting down HTTP server on %s", srv.Addr)
 		tctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -23,14 +23,14 @@ func HTTPServerCloser(srv *http.Server) Closer {
 	})
 }
 
-func DBCloser(db *sql.DB) Closer {
-	return CloserFunc(func() error {
+func dbCloser(db *sql.DB) shutdownCloser {
+	return shutdownCloserFunc(func() error {
 		logutil.Infof("closing database connections")
 		return db.Close()
 	})
 }
 
-func Close(timeout time.Duration, closers ...Closer) error {
+func closeGracefully(timeout time.Duration, closers ...shutdownCloser) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	done := make(chan error, 1)

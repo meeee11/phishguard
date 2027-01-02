@@ -86,7 +86,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			units, err = h.store.ListUnits(r.Context())
 		}
 		crud.CheckInt(err, "query failed")
-		payload := dto.OrgUnitListResponse{Units: dto.OrgUnitResponsesFromStore(units)}
+		if units == nil {
+			units = []store.OrgUnit{}
+		}
+		payload := dto.OrgUnitListResponse{Units: units}
 		if shared.BoolParam(r, "stats", false) {
 			stats, err := h.store.GetOrgStats(r.Context(), util.Now().Format("2006-01"), asOf)
 			crud.CheckInt(err, "stats failed")
@@ -98,7 +101,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		response.WriteJSON(w, http.StatusOK, dto.OrgUnitResponseFromStore(mustOrg(h.store.GetUnit(r.Context(), r.PathValue("id")))))
+		response.WriteJSON(w, http.StatusOK, mustOrg(h.store.GetUnit(r.Context(), r.PathValue("id"))))
 	})
 }
 
@@ -111,7 +114,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		})
 		checkOrg(err, "org.create_failed")
 		crud.Audit(h.audit, r, "org_unit_created", "org_unit", created.ID, fmt.Sprintf(`{"name":%q,"parent":%q,"kind":%q}`, created.Name, created.ParentID, created.Kind))
-		response.WriteJSON(w, http.StatusCreated, dto.OrgUnitResponseFromStore(created))
+		response.WriteJSON(w, http.StatusCreated, created)
 	})
 }
 
@@ -127,7 +130,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		updated, err := h.store.UpdateUnit(r.Context(), cur)
 		checkOrg(err, "org.update_failed")
 		crud.Audit(h.audit, r, "org_unit_updated", "org_unit", updated.ID, fmt.Sprintf(`{"name":%q}`, updated.Name))
-		response.WriteJSON(w, http.StatusOK, dto.OrgUnitResponseFromStore(updated))
+		response.WriteJSON(w, http.StatusOK, updated)
 	})
 }
 
@@ -137,7 +140,7 @@ func (h *Handler) Move(w http.ResponseWriter, r *http.Request) {
 		moved, err := h.store.MoveUnit(r.Context(), r.PathValue("id"), parentID)
 		checkOrg(err, "org.move_failed")
 		crud.Audit(h.audit, r, "org_unit_moved", "org_unit", moved.ID, fmt.Sprintf(`{"parent":%q}`, parentID))
-		response.WriteJSON(w, http.StatusOK, dto.OrgUnitResponseFromStore(moved))
+		response.WriteJSON(w, http.StatusOK, moved)
 	})
 }
 
