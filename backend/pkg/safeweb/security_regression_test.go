@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R3-02: IPv6 zone identifiers must never bypass IsAlwaysBlockedAddr, IsAllowedAddr, or ResolveHost.
+// IPv6 zone identifiers must never bypass IsAlwaysBlockedAddr, IsAllowedAddr, or ResolveHost.
 func TestIPv6ZoneIdentifiersAlwaysBlocked(t *testing.T) {
 	zoned := []string{
 		"fd00:ec2::254%eth0",

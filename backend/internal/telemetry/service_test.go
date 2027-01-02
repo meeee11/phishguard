@@ -265,7 +265,7 @@ func TestHostResolverCompositeAndMachineConflict(t *testing.T) {
 	}
 	var conflictTables int
 	if err := e.st.DB().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='host_merge_conflicts'`).Scan(&conflictTables); err != nil || conflictTables != 0 {
-		t.Fatalf("expected unused host_merge_conflicts table removed by migration v6, got %d err=%v", conflictTables, err)
+		t.Fatalf("expected retired host_merge_conflicts table absent from schema, got %d err=%v", conflictTables, err)
 	}
 }
 

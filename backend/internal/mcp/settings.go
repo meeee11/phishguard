@@ -11,9 +11,8 @@ import (
 const SettingsKey = "mcp"
 
 var knownGroups = []string{
-	"campaigns", "sites", "smtp", "templates", "scenarios", "attachments",
-	"org-units", "persons", "rosters", "notifications", "audit", "drops",
-	"beacon", "exetools", "llm", "settings", "dashboard", "search", "ops",
+	"overview", "audience", "content", "sites",
+	"smtp", "campaigns", "beacon", "builder",
 }
 
 func KnownGroups() []string    { return slices.Clone(knownGroups) }

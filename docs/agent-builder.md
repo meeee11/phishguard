@@ -1,6 +1,6 @@
-# 自定义 C++ 载荷构建、v4 加密回连协议与遥测
+# 自定义 C++ 载荷构建、加密回连协议与遥测
 
-本文描述 PHISHGUARD v4 载荷构建架构。构建行为由四类资源描述：行为由用户提供 C++17 源码（`BehaviorProfile.custom_source`，支持可选多文件工作区 `files` 与白名单编译选项 `compile`），由服务端 MinGW-w64 编译；端点与传输配置在构建时以确定性 TLV 注入 `AGENTCFG` PE 资源。旧版声明式 Behavior 配置（模块/动作/条件解释器）已整体移除。
+本文描述 PHISHGUARD 载荷构建架构。构建行为由四类资源描述：行为由用户提供 C++17 源码（`BehaviorProfile.custom_source`，支持可选多文件工作区 `files` 与白名单编译选项 `compile`），由服务端 MinGW-w64 编译；端点与传输配置在构建时以确定性 TLV 注入 `AGENTCFG` PE 资源。
 
 ## 1. 四类资源与统一 Revision 治理
 
@@ -25,7 +25,7 @@
 
 ```json
 {
-  "schema_version": 4,
+  "schema_version": 1,
   "custom_source": "#include \"include/helper.h\"\nint main() {\n  if (!agentrt::load_config()) return 11;\n  std::wstring doc;\n  if (agentws::drop_temp(\"resources/decoy.pdf\", doc)) ShellExecuteW(NULL, L\"open\", doc.c_str(), NULL, NULL, SW_SHOW);\n  return helper_value();\n}\n",
   "compile": {
     "std": "c++17",
@@ -75,7 +75,7 @@
 - **API 返回与快照体积治理**：
   - `GET /api/builder/behavior-profiles`（列表接口）对含工作区的 Profile 自动把 `files` 项替换为 `{path, size, sha256, role}` 摘要（不返回 `content`/`content_base64` 字节）；`GET /api/builder/behavior-profiles/{id}`（详情接口）与 Revision 查询返回完整内联内容，控制台选中 Behavior 时自动拉详情填充编辑器。
   - 保存 Behavior Profile 的 JSON 请求体上限单独放宽到 **24 MiB**（其它 Profile 仍为 4 MiB；全局上限 32 MiB）。文本走 `content`、二进制走 `content_base64`。
-  - 逐目标写入的 `issued_payloads` / `payload_builds` 快照中的 `behavior_snapshot.files` 一律存 `{path, size, sha256, role}` 摘要而非 Base64 字节，避免按目标数放大 SQLite 体积。
+  - 逐目标写入的 `issued_payloads` / `build_records` 快照中的 `behavior_snapshot.files` 一律存 `{path, size, sha256, role}` 摘要而非 Base64 字节，避免按目标数放大 SQLite 体积。
 
 ### 编译命令与选项（`compile`）
 
@@ -88,7 +88,7 @@
   - `libraries`：裸库名（正则 `^[A-Za-z0-9_][A-Za-z0-9_+-]{0,63}$`，≤64 个）→ `-l<name>`，排在基础系统库之前；
   - `flags_preset`：固定白名单 key：`fno-exceptions`、`fno-rtti`、`static-libgcc`、`static-libstdc++`、`fvisibility-hidden`、`ffunction-sections`、`fdata-sections`。
 - **明确禁止自由 flags 字符串**：`-fplugin`、`-specs`、`-B`、`-wrapper`、`-Wl,-plugin`、`@file` response file 等可在编译服务器加载外部代码或改写的参数不在模型中暴露，非法键或未知 preset 直接被 Schema / 语义校验拒绝。
-- **MCP 安全边界**：`builder_behavior_profile_create/update` 的 `config` 可传 `files` 与 `compile`，但必须通过上述同一套 `ValidateBehaviorProfile` 白名单与 `jsonschema/v6` 校验；宿主级命令钩子或替换编译器命令字符串不开放。
+- **MCP 安全边界**：`builder_profiles_create` / `builder_profiles_update`（`kind="behavior"`）的 `config` 可传 `files` 与 `compile`，但必须通过上述同一套 `ValidateBehaviorProfile` 白名单与 `jsonschema/v6` 校验；宿主级命令钩子、自定义共享头文件与 ECDH 密钥环管理仅在控制台开放。
 - AI 源码生成 `POST /api/builder/generate-source` 额外接受可选 `workspace_paths: string[]`，会把工作区文件路径和 `agentws` 用法追加进系统提示词，方便 AI 写出匹配当前工作区的 `main()`。
 
 ### PackagingProfile 与交付
@@ -98,16 +98,16 @@
 - 外观元数据：图标附件、资源附件、`strip_manifest`、版本信息、签名附件（仅在 L2 阶段附加，不进入 L1 缓存键）。
 - 构建产物附带 `manifest_json`（入口、路径、SHA-256、密码策略摘要），通过 `X-Deliverable-Manifest-B64` 响应头返回。
 
-## 2. 回连协议 v4
+## 2. 加密回连协议
 
 协议分为四层，加密算法与帧布局固定由服务端实现，用户只配置业务行为、传输外形与包装外观。
 
-### 2.1 外层信封（`magic=0x04, suite=0x01`）
+### 2.1 外层信封（`magic=0x01, suite=0x01`）
 
 所有多字节整数为大端序，`K = key_id_len ∈ [1,64]`、`P = plain_len`：
 
 ```text
-offset 0      : magic(1)=0x04
+offset 0      : magic(1)=0x01
 offset 1      : suite(1)=0x01 (ECDH P-256 / HKDF-SHA256 / AES-256-GCM)
 offset 2      : key_id_len(1)=K
 offset 3      : key_id(K)              (默认 32 字符 hex = sha256(pub65)[:16] hex)
@@ -120,11 +120,11 @@ offset 100+K+P: tag(16)
 ```
 
 - **AAD**：`header = raw[0 : 100+K]`（严格止于 `plain_len` 末尾，不含 ciphertext/tag）。
-- **密钥派生**：`ikm = ECDH(eph_priv, server_pub)`（32 字节 X 坐标）；`info = "pg-env-v4" || header`；`session_key = HKDF-SHA256(ikm, salt=header.salt, info=info, len=32)`。
+- **密钥派生**：`ikm = ECDH(eph_priv, server_pub)`（32 字节 X 坐标）；`info = "pg-env-v1" || header`；`session_key = HKDF-SHA256(ikm, salt=header.salt, info=info, len=32)`。
 - **密钥环**：`data/beacon_keys/` 存 ECDH P-256 私钥；`key_id` 为公钥哈希前缀。仍被活跃/未过期签发凭证引用的密钥或当前活跃密钥禁止删除（`409`）；轮换与删除写审计日志。
 - **内层帧头**（39 字节 BE）：
   `version(1)=1 | payload_id(16 raw) | session(8) | seq(8, >=1) | msg_type(1) | flags(1) | body_len(4) | body`
-  - `msg_type=1`：规范事件 JSON `{"schema_version":4,"records":[{"module","type","fields":{...}}]}`；
+  - `msg_type=1`：规范事件 JSON `{"schema_version":1,"records":[{"module","type","fields":{...}}]}`；
   - `msg_type=2`：证据二进制 TLV `catLen(2)|cat|nameLen(2)|name|data`。
 
 ### 2.2 TransportCodec 与请求约束
@@ -153,17 +153,17 @@ offset 100+K+P: tag(16)
 | 偏移 | 长度 | 内容 |
 |---|---|---|
 | 0 | 4 | ASCII `"AGCF"` |
-| 4 | 2 | `version=4` (u16 BE) |
+| 4 | 2 | `version=1` (u16 BE) |
 | 6 | 2 | `flags` (u16 BE, 保留 0) |
 | 8 | 4 | `payload_len` (u32 BE, 上限 262144) |
 | 12 | 4 | `crc32` (u32 BE, CRC-32 IEEE，覆盖 `raw[16:16+payload_len]`) |
 | 16 | N | 确定性 TLV 编码的配置（端点、传输） |
 
-TLV 基础帧：`tag(u8) | len(u32 BE) | value(len)`；容器内按 tag 升序。顶层 tag：`0x01 payload_id`、`0x02 target_label`、`0x03 expires_at_unix_ms(i64)`、`0x10 endpoint`、`0x20 transport`。字符串须为合法 UTF-8 且 ≤ 16 KiB。测试向量位于 `backend/internal/payload/proto/testdata/vectors_v4.json` 与 `config_vectors_v4.json`（含精确 ConfigBlock 字节、CRC32 与 TLV 解码校验）。
+TLV 基础帧：`tag(u8) | len(u32 BE) | value(len)`；容器内按 tag 升序。顶层 tag：`0x01 payload_id`、`0x02 target_label`、`0x03 expires_at_unix_ms(i64)`、`0x10 endpoint`、`0x20 transport`。字符串须为合法 UTF-8 且 ≤ 16 KiB。测试向量位于 `backend/internal/payload/proto/testdata/vectors_v1.json` 与 `config_vectors_v1.json`（含精确 ConfigBlock 字节、CRC32 与 TLV 解码校验）。
 
 ### 3.2 自定义源码运行时与固定阶段顺序
 
-`agent_runtime.h` 是固定头文件，仅包含配置解析、v4 封装、`TransportCodec` 发送与采集辅助函数；BehaviorProfile 的 `custom_source` 由 MinGW-w64 与 `agent_runtime.h` 一起完整编译为可执行体，行为逻辑由源码中的 `main()` 实现。
+`agent_runtime.h` 是固定头文件，仅包含配置解析、加密封装、`TransportCodec` 发送与采集辅助函数；BehaviorProfile 的 `custom_source` 由 MinGW-w64 与 `agent_runtime.h` 一起完整编译为可执行体，行为逻辑由源码中的 `main()` 实现。
 
 固定构建顺序：
 
@@ -185,7 +185,7 @@ resolve(recipe, refs) → validate_schema → compile_tlv_config_block
 
 - 单例缓存为内存 LRU（32 项 / 48 MiB）+ 磁盘 CAS（`data/builder_cache/`，128 文件 / 512 MiB 上限），同一键使用 singleflight，单次缓存条目超过 24 MiB 不落缓存。
 - 命中层级语义：`L1` 命中表示已包装基座直接复用；只改 `resources/` 内容或只改包装元数据时 L0 基座复用但需重做 L1 内存打包，此时 `hit_tier = L0` 且 `compile_ms == 0`（`compile_ms` 只在实际执行 C++ 编译时非零）。
-- `/api/builder/check` 仅做只读计划预览：解析引用与校验（含工作区路径/自定义头冲突、`windres` 可用性、编译选项白名单）、探测 L0/L1 缓存层级（`cache_tier`/`estimated_hit_tier`），返回历史同构构建的 `p50_stage_ms` 与 `p50_total_ms`，**绝不触发实际构建**。
+- `/api/builder/check` 仅做只读计划预览：解析引用与校验（含工作区路径/自定义头冲突、`windres` 可用性、编译选项白名单）、探测 L0/L1 缓存层级（`cache_tier`），返回历史同构构建的 `p50_stage_ms` 与 `p50_total_ms`，**绝不触发实际构建**。
 - 构建产物：手动 `source=manual` 留存到 `data/payload_artifacts/<payload_id>`，可通过 `GET /api/builder/payloads/{payload_id}/artifact` 下载；构建记录 `build_records` 保存命中层级、阶段耗时、解析引用快照与失败原因。
 
 ## 4. 服务端遥测、身份归并与 Evidence CAS
@@ -201,17 +201,11 @@ resolve(recipe, refs) → validate_schema → compile_tlv_config_block
   - `GET /api/telemetry/evidence?page=&page_size=&campaign_id=&payload_id=&host_id=&run_id=&category=&pinned=`
   - 额外：`/telemetry/evidence/quota`、`POST /telemetry/evidence/{id}/pin`、`GET /telemetry/evidence/{id}/content`、`GET /telemetry/payloads/{payloadId}/evidence`、`POST /telemetry/hosts/{id}/merge`、`GET/POST/PUT/DELETE /api/builder/headers`、`GET/POST/DELETE /api/builder/keyring`。
 
-## 5. SQLite v4 一次性迁移
-
-- 使用增量 migration 版本 4（`payload_v4_architecture`）；升级前自动热备数据库并执行零写入预检（校验旧配方引用的 profile 存在）。
-- 确定性转换：内置传输以 `@v1` ID 种子化；旧 `wire` 规范化后按 `wire_hash` 去重并生成 `tp-mig-<hash12>`（等价内置预设则直接引用内置 ID）；旧 `(executable metadata, delivery)` 组合按 `pkg_hash` 去重生成 `pp-mig-<hash12>`；旧 `agent_profiles` 保留 ID 并以 `custom_source`（缺失时写入最小骨架）生成仅含 C++ 源码的 BehaviorProfile，旧声明式 modules/actions 不再迁移；`build_recipes` 保留原 ID 避免 campaign 外键断链；旧 listener 统一置为 `stopped`；旧 host 回填 `host_identities`；旧证据文件在启动时迁入 CAS 并回填 `evidence_links.campaign_id`；旧 active 凭证统一置 `expired` 仅作历史只读查询；生成首对 v4 ECDH 活跃密钥。
-- Campaign 归档/恢复按 v4 表维护 `evidence_links` 引用计数与 CAS 文件。
-
-## 6. 控制台、MCP 与审计
+## 5. 控制台、MCP 与审计
 
 - 控制台「载荷构建」页提供 3 步引导、多文件 C++17 工作区 IDE（含内置/自定义共享头文件管理）、包装与传输预设（默认 `builtin-https-raw@v1`）以及默认解析最新 Profile 修订的构建配方与只读构建计划预览（缓存层级、p50 耗时、交付树）；四类对象均有 `rN · 版本历史` 抽屉（查看/结构化 Diff/Restore）；AI 生成采用 Staged Candidate 预览后采纳，不自动覆盖。
 - 遥测观测页默认提供「按单次回调」与「按主机」双视图，支持关联目标列、单次回调抽屉、主机合并、证据 Pin 与配额条。
-- MCP 工具组 `beacon` 暴露监听器、遥测 hosts/runs（含 `beacon_runs_get` 单次回调详情与 `listener_id`/`q`/`run_id` 筛选）/observations/evidence/quota/merge/pin 与载荷吊销；工具组 `exetools`（分组键保留以兼容 19 组契约）承载 `builder_*` 工具：catalog/schema/defaults/toolchain、内置/自定义头文件（`builder_headers_list` / `builder_header_create/update/delete`）、ECDH 密钥环（`builder_keyring_list/rotate/delete`）、三类 Profile 与 Recipe CRUD、修订浏览/Diff/Restore、`builder_build`（返回构建元数据，产物二进制在控制台下载）、`builder_check`、`builder_generate_source`（C++ 行为源码生成）、`builder_ai_draft`（transport/packaging/recipe 草稿）、构建历史与签发载荷。
+- MCP 工具组 `beacon`（11 工具）暴露监听器管理、主机列表/详情、单次回调运行列表/详情（附带观测与证据）及载荷吊销；工具组 `builder`（13 工具）提供按 `kind`（`behavior` / `transport` / `packaging`）统一的 Profile CRUD（`builder_profiles_*`）、构建配方 CRUD（`builder_recipe*`）、工具链自检（`builder_toolchain`）、只读计划预检（`builder_check`）与触发构建（`builder_build`，返回构建元数据，产物二进制在控制台下载）。自定义共享头文件、版本 Diff/Restore 与 ECDH 密钥环在 Web 控制台管理。
 - 构建、配置增删改/恢复、AI 草稿、头文件变更、密钥轮换/删除、主机合并/删除、证据 Pin、载荷吊销等动作全部写入审计日志。
 
 > 本功能仅用于经明确书面授权的安全演练与红队评估。请勿用于未授权目标。

@@ -107,7 +107,9 @@ func probeArgsFor(t Tool) Args {
 		if !pr.Required {
 			continue
 		}
-		if v, ok := map[string]any{"string": "probe", "integer": 1, "number": 1, "boolean": true}[pr.Type]; ok {
+		if pr.Type == "string" && len(pr.Enum) > 0 {
+			args[pr.Name] = pr.Enum[0]
+		} else if v, ok := map[string]any{"string": "probe", "integer": 1, "number": 1, "boolean": true}[pr.Type]; ok {
 			args[pr.Name] = v
 		} else if pr.Type == "object" {
 			args[pr.Name] = map[string]any{}

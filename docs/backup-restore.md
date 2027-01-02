@@ -8,7 +8,7 @@ phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`�
 |---|---|---|
 | `phishguard.db`（+ `-wal` / `-shm`） | SQLite 主库：活动、目标、模板、场景、人员库、审计日志、会话 | **全部业务数据丢失** |
 | `master.key` | 敏感字段加密主密钥（SMTP 密码、DKIM 私钥、LLM API Key、Webhook 密钥、Cloudflare 固定隧道 Token） | 已存的上述加密凭据**无法解密**，需重新录入 |
-| `beacon_keys/` | 信标 v4 加密回连的 ECDH P-256 密钥环目录（含活跃密钥指针 `active` 与私钥 PEM） | 已分发 v4 载荷的加密回连无法解密（新构建不受影响） |
+| `beacon_keys/` | 信标加密回连的 ECDH P-256 密钥环目录（含活跃密钥指针 `active` 与私钥 PEM） | 已分发载荷的加密回连无法解密（新构建不受影响） |
 | `builder_cache/` | 载荷构建 L0/L1 内容寻址磁盘缓存（可再生） | 仅首次重编需重跑 MinGW，无业务数据损失 |
 | `payload_artifacts/` | 手动构建（`source=manual`）留存的可下载载荷产物 | 历史手动构建包无法再次下载（构建记录与配置仍在） |
 | `config.toml` | 管理路径、时区配置（默认 `Asia/Shanghai` / UTC+8） | 管理路径变化（管理端 URL 改变） |
@@ -35,11 +35,11 @@ phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`�
      tar czf /backup/phishguard-backup.tar.gz /data
    ```
 
-2. **在线备份（不能停机时）**：SQLite 处于 WAL 模式，直接拷贝 `phishguard.db` 可能拿到不一致快照。可直接在控制台「系统设置 → 运行概览」一键下载一致性 SQLite 数据库快照（`POST /api/settings/db/backup`），或在服务器使用 SQLite 自带的备份接口：
+2. **在线备份（不能停机时）**：SQLite 处于 WAL 模式，直接拷贝 `phishguard.db` 可能拿到不一致快照。可直接在控制台「系统设置 → 运行与维护 → 运行概览」一键下载一致性 SQLite 数据库快照（`POST /api/settings/db/backup`），或在服务器使用 SQLite 自带的备份接口：
    ```bash
    sqlite3 data/phishguard.db ".backup 'phishguard.db.backup'"
    ```
-   控制台运维面板同时支持配置审计日志/访问日志/事件归档/通知的数据留存天数（`auto_cleanup` **默认关闭**，绝不静默删除业务数据，后台默认仅执行无损 `PRAGMA optimize` / `incremental_vacuum` 与过期登录会话清理），并可按需手动执行留存清理与 `VACUUM` 压缩。
+   控制台运维面板同时支持配置审计日志、站点访问日志与站内通知的数据留存天数（`auto_cleanup` **默认关闭**，绝不静默删除业务数据，后台默认仅执行无损 `PRAGMA optimize` / `incremental_vacuum` 与过期登录会话清理），并可按需手动执行留存清理与 `VACUUM` 压缩。
    再连同 `master.key`、`beacon_keys/`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一起打包（这些均为静态文件，可直接在线拷贝）。
 
 ## 恢复步骤
@@ -54,7 +54,7 @@ phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`�
 
 ## 迁移到新机器与版本升级
 
-等价于“恢复”：整目录拷贝 + 启动二进制。**数据库结构模型（统一基线 + 版本化增量迁移）**：数据库以 `schema.sql` 作为基线（写入 `schema_stamp` 完整性印章），并通过 `schema_migrations` 自动执行版本化增量升级（当前已包含 v1–v7，如演练编号、按部门路由、Payload Builder v4、运行时共享头文件等）；每次自动迁移前都会先创建一致性热备（`phishguard.db.pre-migrate-<时间戳>.bak`）并执行零写入预检。若检测到过旧（早于 `v2.17.0`）或损坏的库结构会拒绝启动以防数据错乱；跨大版本迁移请先整目录备份或通过导出的模板、场景、`.pgbundle` 素材包与演练归档快照迁移。
+等价于“恢复”：整目录拷贝 + 启动二进制。**数据库结构模型（统一基线 + 完整性印章）**：数据库以 `schema.sql` 作为统一基线（写入 `schema_stamp` 完整性印章），并在后续版本引入增量迁移前自动创建一致性热备（`phishguard.db.pre-migrate-<时间戳>.bak`）与校验和检查。若检测到未知或损坏的库结构会拒绝启动以防数据错乱；跨环境迁移请先整目录备份，或通过导出的模板、场景、`.pgbundle` 素材包与演练归档快照迁移。
 
 ## 演练归档包（第二层备份）
 

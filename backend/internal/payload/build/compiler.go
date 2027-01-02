@@ -156,9 +156,9 @@ func compilerCandidates(arch model.Arch) []string {
 
 func compilerEnv(arch model.Arch) []string {
 	if arch == model.ArchX86 {
-		return []string{"PHISHGUARD_MINGW_X86", "MINGW_X86_CXX"}
+		return []string{"PHISHGUARD_MINGW_X86"}
 	}
-	return []string{"PHISHGUARD_MINGW_X64", "MINGW_X64_CXX"}
+	return []string{"PHISHGUARD_MINGW_X64"}
 }
 
 func isAllowedCompilerName(path string) bool {
@@ -293,14 +293,6 @@ func (c *Compiler) Fingerprint(arch model.Arch) string {
 	}
 	c.mu.Unlock()
 	return fp
-}
-
-func buildCompileArgs(tmpDir, srcPath, rsrcPath, exePath string) []string {
-	args := []string{srcPath, rsrcPath, "-o", exePath, "-ffile-prefix-map=" + tmpDir + "=."}
-	if slash := filepath.ToSlash(tmpDir); slash != tmpDir {
-		args = append(args, "-ffile-prefix-map="+slash+"=.")
-	}
-	return append(args, compilerFlags()...)
 }
 
 func (c *Compiler) Compile(ctx context.Context, arch model.Arch, source string) ([]byte, error) {

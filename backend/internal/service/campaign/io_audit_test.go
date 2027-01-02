@@ -134,7 +134,7 @@ func TestArchiveCJKEvidenceStreamingAndCallbackRestoreAfterSiteDelete(t *testing
 		t.Fatalf("archive entries missing: cjk=%v ndjson=%v tokenCSV=%v", hasCJK, hasNDJSON, hasTokenCSV)
 	}
 
-	// Delete the site service BEFORE restoring (P1-20) AND pre-populate an identical evidence file (P2-19).
+	// Delete the site service BEFORE restoring and pre-populate an identical evidence file.
 	if err := st.DeleteSiteService(ctx, site.ID); err != nil {
 		t.Fatalf("DeleteSiteService: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestBundlePreservesPolicyAndDefaultsRequireToken(t *testing.T) {
 		t.Fatalf("expected RedactPasswords=1 TrackPixel=0 preserved, got redact=%d pixel=%d", importedCamp.RedactPasswords, importedCamp.TrackPixel)
 	}
 
-	// Crafted bundle omitting require_token on a page must default to 1 (P1-25).
+	// Crafted bundle omitting require_token on a page must default to 1.
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	writeZ := func(name, body string) {
@@ -245,7 +245,7 @@ func TestReportManualDistributionRatesAndRedactedSecretClassification(t *testing
 	if !strings.Contains(html, "100%") || strings.Contains(html, i18n.T(ctx, "report.appendix_no_secret")) {
 		t.Fatalf("expected 100%% secret-field classification for redacted/mima submissions")
 	}
-	// Link hotspots heading must render even when uncapped (P2-17).
+	// Link hotspots heading must render even when uncapped.
 	if !strings.Contains(html, i18n.T(ctx, "report.page_links_heading")) {
 		t.Fatalf("expected link hotspots heading %q in HTML report", i18n.T(ctx, "report.page_links_heading"))
 	}
@@ -269,7 +269,7 @@ func TestPersonReimportPreservesMembershipAndDedupesCounts(t *testing.T) {
 	if res1.Created != 1 || res1.Updated != 0 {
 		t.Fatalf("in-file duplicate inflated counts: created=%d updated=%d (want 1, 0)", res1.Created, res1.Updated)
 	}
-	// Second import omitting title & tags into same org unit must preserve Lead & vip,sec (P2-11).
+	// Second import omitting title & tags into same org unit must preserve Lead & vip,sec.
 	res2, err := st.ImportPersons(ctx, []store.PersonImportRow{
 		{DisplayName: "Alice", Addresses: []store.PersonAddress{{Address: "alice@acme.test", IsPrimary: true}}, OrgUnitID: unitID},
 	}, "", "", "", "import", "replace")

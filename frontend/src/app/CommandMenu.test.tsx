@@ -24,7 +24,7 @@ describe('CommandMenu global search', () => {
     vi.clearAllMocks();
   });
 
-  it('renders v4 profile search types and unknown types without crashing and navigates to matching builder tabs', async () => {
+  it('renders builder profile search types and unknown types without crashing and navigates to matching builder tabs', async () => {
     const user = userEvent.setup();
     mocks.searchGlobal.mockResolvedValue({
       results: [

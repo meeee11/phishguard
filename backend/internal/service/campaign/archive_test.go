@@ -182,19 +182,19 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	unownedEntry := "files/evidence/blobs/aa/aa/" + unownedSHA
 	if _, err := casSvc.extractEvidence(&writeSingleZip(unownedEntry, []byte("x")).Reader,
 		archiveManifest{Files: []archiveManifestFile{{Path: unownedEntry, Size: 1}}},
-		map[string]bool{payloadID: true}, map[string]bool{evSHA: true}); err == nil {
+		map[string]bool{evSHA: true}); err == nil {
 		t.Fatal("expected extractEvidence to reject unowned CAS blob")
 	}
 	malformedEntry := "files/evidence/blobs/not/hex/evil.png"
 	if _, err := casSvc.extractEvidence(&writeSingleZip(malformedEntry, []byte("x")).Reader,
 		archiveManifest{Files: []archiveManifestFile{{Path: malformedEntry, Size: 1}}},
-		map[string]bool{payloadID: true}, map[string]bool{evSHA: true}); err == nil {
+		map[string]bool{evSHA: true}); err == nil {
 		t.Fatal("expected extractEvidence to reject malformed CAS blob path")
 	}
 	tamperedEntry := "files/evidence/" + evRel
 	if _, err := casSvc.extractEvidence(&writeSingleZip(tamperedEntry, []byte("tampered!")).Reader,
 		archiveManifest{Files: []archiveManifestFile{{Path: tamperedEntry, Size: 9}}},
-		map[string]bool{payloadID: true}, map[string]bool{evSHA: true}); err == nil {
+		map[string]bool{evSHA: true}); err == nil {
 		t.Fatal("expected extractEvidence to reject digest-mismatched CAS blob")
 	}
 
@@ -222,7 +222,7 @@ func TestArchiveCampaignRoundtripAndGuards(t *testing.T) {
 	testSvc := New(st, nil, nil, nil)
 	testSvc.SetArchiveDirs(archiveDir, targetDir)
 	manifest := archiveManifest{Files: []archiveManifestFile{{Path: evilPath, Size: 4}}}
-	if _, err := testSvc.extractEvidence(&mzr.Reader, manifest, map[string]bool{payloadID: true}, nil); err == nil {
+	if _, err := testSvc.extractEvidence(&mzr.Reader, manifest, nil); err == nil {
 		t.Fatal("expected extractEvidence to reject traversal entry outside allowed payload scope")
 	}
 	if _, err := os.Stat(filepath.Join(targetDir, "other", "other", "evil.png")); !errors.Is(err, os.ErrNotExist) {
@@ -311,7 +311,7 @@ func TestArchivePayloadTraversalAndManifestAliasingRejected(t *testing.T) {
 		}
 	}
 
-	// Duplicate manifest entries aliasing the same ZIP entry must be rejected (P1-9).
+	// Duplicate manifest entries aliasing the same ZIP entry must be rejected.
 	dupManifest := archiveManifest{
 		Files: []archiveManifestFile{
 			{Path: "README.txt", Size: 1},

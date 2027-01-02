@@ -204,7 +204,7 @@ export interface KeyringKey { key_id: string; active: boolean }
 export interface KeyringResponse { active_key_id: string; keys: KeyringKey[] }
 export interface BuildCheckResponse {
   ok: boolean; error?: string; callback_host?: string; callback_port?: number; arch?: string;
-  key_id?: string; output_name?: string; cache_warm?: boolean; cache_tier?: string; estimated_hit_tier?: string;
+  key_id?: string; output_name?: string; cache_warm?: boolean; cache_tier?: string;
   p50_stage_ms?: Record<string, number>; p50_total_ms?: number;
   behavior_revision?: number; transport_revision?: number; packaging_revision?: number; recipe_revision?: number;
 }

@@ -341,11 +341,6 @@
       });
   });
 
-  window.doSubmit = function () {
-    var f = document.querySelector('form');
-    if (f) f.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-  };
-
   function isExcludedField(el) {
     if (!el) return true;
     if (el.hasAttribute && el.hasAttribute('data-no-track')) return true;

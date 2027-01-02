@@ -141,9 +141,6 @@ func decodeServerPubForTLV(b64 string) ([]byte, error) {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(b64)
 	if err != nil {
-		raw, err = base64.StdEncoding.DecodeString(b64)
-	}
-	if err != nil {
 		return nil, fmt.Errorf("decode endpoint server_pub_b64: %w", err)
 	}
 	if len(raw) != 65 && len(raw) != 0 {

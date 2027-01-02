@@ -57,24 +57,26 @@ func TestSchemaReflectionAndEnums(t *testing.T) {
 	if oneOf, _ := acSchema["oneOf"].([]any); len(oneOf) != 2 {
 		t.Fatalf("action_config schema = %v, want oneOf[string, object]", acSchema)
 	}
-	// Outbound probe / paid LLM / audit-writing tools must NOT be read-safe.
+	// Mutating / build / destructive tools must NOT be read-safe.
 	for _, name := range []string{
-		"builder_generate_source", "llm_configs_probe", "llm_models_probe", "builder_build",
-		"builder_header_create", "builder_header_update", "builder_header_delete",
-		"builder_keyring_rotate", "builder_keyring_delete",
+		"builder_build", "builder_profiles_create", "builder_profiles_update",
+		"builder_profiles_delete", "beacon_payload_revoke",
 	} {
 		if deriveReadOnly(byName[name]) {
 			t.Fatalf("%s must not be read-only", name)
 		}
 	}
 	// Read-only builder/beacon query tools MUST be read-safe.
-	for _, name := range []string{"scenarios_sandbox_render", "builder_headers_list", "builder_keyring_list", "beacon_runs_get"} {
+	for _, name := range []string{
+		"scenarios_sandbox_render", "builder_profiles_list", "builder_profiles_get",
+		"builder_check", "beacon_runs_get",
+	} {
 		if !deriveReadOnly(byName[name]) {
 			t.Fatalf("%s should be read-only", name)
 		}
 	}
-	// Destructive builder header/keyring mutations MUST require confirm=true.
-	for _, name := range []string{"builder_header_delete", "builder_keyring_rotate", "builder_keyring_delete"} {
+	// Destructive builder/beacon mutations MUST require confirm=true.
+	for _, name := range []string{"builder_profiles_delete", "builder_recipe_delete", "builder_build", "beacon_payload_revoke"} {
 		if !byName[name].RequiresConfirm {
 			t.Fatalf("%s must require confirm=true", name)
 		}
@@ -96,13 +98,16 @@ func TestParseArgsFlatPacking(t *testing.T) {
 	if body == nil || body["name"] != "Q4 Drill" || body["org_name"] != "SecOps" {
 		t.Fatalf("packed body = %v", body)
 	}
-	// Flat top-level fields on settings_*_set also work.
-	args, errResp = parseArgs(byName["settings_notification_set"], json.RawMessage(`{"credential_alert_once":false}`))
+	// Flat top-level fields combined with path enum param (kind) also auto-pack into body.
+	args, errResp = parseArgs(byName["builder_profiles_create"], json.RawMessage(`{"kind":"behavior","name":"Demo","config":{"schema_version":1,"custom_source":"int main(){return 0;}"}}`))
 	if errResp != nil {
-		t.Fatalf("flat settings args rejected: %v", errResp.Error)
+		t.Fatalf("flat builder_profiles_create args rejected: %v", errResp.Error)
 	}
-	if b, _ := args.Raw("body").(map[string]any); b == nil || b["credential_alert_once"] != false {
-		t.Fatalf("flat settings body = %v", b)
+	if args.String("kind") != "behavior" {
+		t.Fatalf("kind = %q, want behavior", args.String("kind"))
+	}
+	if b, _ := args.Raw("body").(map[string]any); b == nil || b["name"] != "Demo" {
+		t.Fatalf("packed builder profile body = %v", b)
 	}
 	// Unknown typo keys are still strictly rejected and include allowed-arg self-healing hints.
 	if _, errResp := parseArgs(byName["campaigns_create"], json.RawMessage(`{"name":"Q4","bogus_field":1}`)); errResp == nil ||
@@ -175,12 +180,10 @@ func TestMaskSensitiveFieldsAndBilingualSearch(t *testing.T) {
 		query, want string
 	}{
 		{"查看演练报告", "campaign_debrief"},
-		{"演练报告", "campaigns_report_json"},
+		{"演练报告", "campaign_debrief"},
 		{"创建受众名单", "audience_prepare_roster"},
 		{"垃圾邮件检测", "templates_spam_check"},
-		{"内网网段", "settings_geoip_zones_set"},
-		{"头文件", "builder_headers_list"},
-		{"密钥轮换", "builder_keyring_rotate"},
+		{"载荷构建", "builder_build"},
 		{"反连回调", "beacon_runs_get"},
 	} {
 		if !hasMatch(tc.query, tc.want) {
@@ -249,8 +252,8 @@ func TestIdempotencyRegistry(t *testing.T) {
 	}
 }
 
-func TestMCPAuditV3GuardsAndCompaction(t *testing.T) {
-	// P0-3: smtp_pools_test respects validate_only and blocks real test sends when AllowSending is false.
+func TestMCPGuardsAndCompaction(t *testing.T) {
+	// smtp_pools_test respects validate_only and blocks real test sends when AllowSending is false.
 	if !requiresSendingEnabled("smtp_pools_test", Args{"body": map[string]any{"test_email": "victim@example.com"}}) {
 		t.Fatal("smtp_pools_test without validate_only must require sending enabled")
 	}
@@ -258,7 +261,7 @@ func TestMCPAuditV3GuardsAndCompaction(t *testing.T) {
 		t.Fatal("smtp_pools_test with validate_only=true must NOT require sending enabled")
 	}
 
-	// P0-3: parseArgs must reject duplicate case-folded keys at top level and inside body.
+	// parseArgs must reject duplicate case-folded keys at top level and inside body.
 	var poolTestTool Tool
 	for _, tool := range registerTools() {
 		if tool.Name == "smtp_pools_test" {
@@ -276,7 +279,7 @@ func TestMCPAuditV3GuardsAndCompaction(t *testing.T) {
 		t.Fatal("expected parseArgs to reject nested duplicate case-folded keys")
 	}
 
-	// P1-22: compactAssetRows handles top-level []any responses (e.g. GET /api/smtp-pools) and computes member_count.
+	// compactAssetRows handles top-level []any responses (e.g. GET /api/smtp-pools) and computes member_count.
 	rawPools := []any{
 		map[string]any{"id": "pool-1", "name": "Primary", "strategy": "failover", "members": []any{map[string]any{"id": "m1"}, map[string]any{"id": "m2"}}},
 	}
@@ -340,27 +343,22 @@ func TestBeaconAndBuilderExtensionRequestBuilding(t *testing.T) {
 	if runsReq.Query.Get("listener_id") != "lis-1" || runsReq.Query.Get("q") != "WS-01" {
 		t.Fatalf("beacon_runs_list query = %v", runsReq.Query)
 	}
-	// beacon_observations_list and beacon_evidence_list forward run_id.
-	obsReq, err := byName["beacon_observations_list"].Build(Args{"run_id": "run-1"})
-	if err != nil || obsReq.Query.Get("run_id") != "run-1" {
-		t.Fatalf("beacon_observations_list build = (%v, %v)", obsReq.Query, err)
+	// Unified builder_profiles_* dispatches by kind and rejects unknown kinds.
+	for _, kind := range []string{"behavior", "transport", "packaging"} {
+		listReq, err := byName["builder_profiles_list"].Build(Args{"kind": kind, "q": "demo"})
+		if err != nil || listReq.Path != "/api/builder/"+kind+"-profiles" || listReq.Query.Get("q") != "demo" {
+			t.Fatalf("builder_profiles_list(%s) = (%+v, %v)", kind, listReq, err)
+		}
+		getReq, err := byName["builder_profiles_get"].Build(Args{"kind": kind, "profile_id": "p-1", "revision": float64(2)})
+		if err != nil || getReq.Path != "/api/builder/"+kind+"-profiles/p-1" || getReq.Query.Get("revision") != "2" {
+			t.Fatalf("builder_profiles_get(%s) = (%+v, %v)", kind, getReq, err)
+		}
+		updReq, err := byName["builder_profiles_update"].Build(Args{"kind": kind, "profile_id": "p-1", "body": map[string]any{"name": "n"}})
+		if err != nil || updReq.Method != http.MethodPut || updReq.Path != "/api/builder/"+kind+"-profiles/p-1" {
+			t.Fatalf("builder_profiles_update(%s) = (%+v, %v)", kind, updReq, err)
+		}
 	}
-	evReq, err := byName["beacon_evidence_list"].Build(Args{"run_id": "run-1"})
-	if err != nil || evReq.Query.Get("run_id") != "run-1" {
-		t.Fatalf("beacon_evidence_list build = (%v, %v)", evReq.Query, err)
-	}
-	// builder_header_update preserves explicit empty description for clearing.
-	updReq, err := byName["builder_header_update"].Build(Args{
-		"name": "custom_util.h", "description": "", "content": "#pragma once\n",
-	})
-	if err != nil {
-		t.Fatalf("builder_header_update build: %v", err)
-	}
-	if updReq.Method != http.MethodPut || updReq.Path != "/api/builder/headers/custom_util.h" {
-		t.Fatalf("builder_header_update target = %s %s", updReq.Method, updReq.Path)
-	}
-	body, _ := updReq.Body.(map[string]any)
-	if desc, exists := body["description"]; !exists || desc != "" || body["content"] != "#pragma once\n" {
-		t.Fatalf("builder_header_update body = %#v", body)
+	if _, err := byName["builder_profiles_list"].Build(Args{"kind": "invalid"}); err == nil {
+		t.Fatal("expected builder_profiles_list to reject unknown kind")
 	}
 }

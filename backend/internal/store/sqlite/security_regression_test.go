@@ -13,7 +13,7 @@ import (
 	"phishguard/internal/payload/model"
 )
 
-// P1-16: A membership with a future valid_to is active across queries, promotion, delete guards, and EndMembership.
+// A membership with a future valid_to is active across queries, promotion, delete guards, and EndMembership.
 func TestFutureValidToMembershipLifecycle(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)
 
@@ -66,7 +66,7 @@ func TestFutureValidToMembershipLifecycle(t *testing.T) {
 	}
 }
 
-// P1-17 & P2-22b: Re-importing an existing person via an alias address must NOT hijack their primary email,
+// Re-importing an existing person via an alias address must NOT hijack their primary email,
 // and result.Unplaced must only count distinct persons who actually have no active membership.
 func TestImportPersonsAliasPreservesPrimaryAndUnplacedAccurate(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)
@@ -115,7 +115,7 @@ func TestImportPersonsAliasPreservesPrimaryAndUnplacedAccurate(t *testing.T) {
 	}
 }
 
-// P2-22a: ListUnitsAt respects historical asOf timestamp for member counts.
+// ListUnitsAt respects historical asOf timestamp for member counts.
 func TestListUnitsAtRespectsAsOf(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)
 
@@ -141,7 +141,7 @@ func TestListUnitsAtRespectsAsOf(t *testing.T) {
 	}
 }
 
-// R3-01 [P0]: CampaignFirstTouchByDay and all 4 queries of GetCampaignWarRoomAggregates
+// CampaignFirstTouchByDay and all 4 queries of GetCampaignWarRoomAggregates
 // must execute cleanly on live (non-archived) campaigns without SQL syntax errors.
 func TestLiveCampaignEventsSourceQueriesWorkWithoutArchive(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)
@@ -184,12 +184,12 @@ func TestLiveCampaignEventsSourceQueriesWorkWithoutArchive(t *testing.T) {
 	}
 }
 
-// R3-19, R3-20, R3-42, R3-43: doctime bounds, AssignMembership is_primary guard,
+// doctime bounds, AssignMembership is_primary guard,
 // EndMembership future clamp, and overlap-free movePersonToUnitTx.
-func TestMembershipRound3Invariants(t *testing.T) {
+func TestMembershipInvariants(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)
 
-	// R3-19: doctime.Instant.Valid() rejects > maxEpochMillis.
+	// doctime.Instant.Valid() rejects > maxEpochMillis.
 	if doctime.New(time.UnixMilli(1700000000000000)).Valid() {
 		t.Fatal("expected microsecond epoch timestamp (> year 9999) to have Valid() == false")
 	}
@@ -206,7 +206,7 @@ func TestMembershipRound3Invariants(t *testing.T) {
 	activeA, err := st.AssignMembership(ctx, Membership{PersonID: p.ID, OrgUnitID: uA.ID, IsPrimary: true})
 	mustOK(t, err)
 
-	// R3-20: AssignMembership with is_primary=true on future or ended placement must fail
+	// AssignMembership with is_primary=true on future or ended placement must fail
 	// with ErrMembershipEnded and must NOT demote UnitA's active primary placement.
 	futureStart := doctime.New(time.Now().Add(7 * 24 * time.Hour))
 	if _, err := st.AssignMembership(ctx, Membership{PersonID: p.ID, OrgUnitID: uB.ID, ValidFrom: futureStart, IsPrimary: true}); !errors.Is(err, ErrMembershipEnded) {
@@ -223,7 +223,7 @@ func TestMembershipRound3Invariants(t *testing.T) {
 		t.Fatal("active primary placement was erroneously demoted")
 	}
 
-	// R3-42: EndMembership on a future-scheduled placement must clamp valid_to >= valid_from.
+	// EndMembership on a future-scheduled placement must clamp valid_to >= valid_from.
 	fut, err := st.AssignMembership(ctx, Membership{PersonID: p.ID, OrgUnitID: uB.ID, ValidFrom: futureStart})
 	mustOK(t, err)
 	mustOK(t, st.EndMembership(ctx, fut.ID))
@@ -233,7 +233,7 @@ func TestMembershipRound3Invariants(t *testing.T) {
 		t.Fatalf("EndMembership created inverted window: valid_from=%d valid_to=%d", endedFut.ValidFrom.UnixMilli(), endedFut.ValidTo.UnixMilli())
 	}
 
-	// R3-43: movePersonToUnitTx with a future-only placement in the same unit must insert
+	// movePersonToUnitTx with a future-only placement in the same unit must insert
 	// a non-overlapping active placement capped at the future placement's valid_from.
 	uC, err := st.CreateUnit(ctx, OrgUnit{Kind: "department", ParentID: co.ID, Name: "UnitC"})
 	mustOK(t, err)
@@ -271,7 +271,7 @@ func TestMembershipRound3Invariants(t *testing.T) {
 	}
 }
 
-// R3-21: invalid_token_suspected = 1 events must be excluded from person risk profile,
+// invalid_token_suspected = 1 events must be excluded from person risk profile,
 // person form submissions, page funnel, branch distribution, and site usage/stats.
 func TestInvalidTokenSuspectedExcludedFromAnalytics(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)

@@ -15,7 +15,7 @@ import (
 	"phishguard/internal/store"
 )
 
-// R3-05: detectDuplicateFoldedKey must catch Unicode SimpleFold collisions (matching encoding/json).
+// detectDuplicateFoldedKey must catch Unicode SimpleFold collisions (matching encoding/json).
 func TestDetectDuplicateFoldedKeyCatchesUnicodeSimpleFold(t *testing.T) {
 	// U+017F (Latin Small Letter Long S) folds to 's'/'S' under unicode.SimpleFold.
 	body := map[string]any{
@@ -52,7 +52,7 @@ func TestIdempotencyOverflowBlocksDuplicateReplay(t *testing.T) {
 	}
 }
 
-func TestMaskSensitiveToolResultMasksDirectSubmissionAndFlowTools(t *testing.T) {
+func TestMaskSensitiveToolResultMasksSubmissionTools(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
 		body map[string]any
@@ -73,45 +73,6 @@ func TestMaskSensitiveToolResultMasksDirectSubmissionAndFlowTools(t *testing.T) 
 				"data": []any{
 					map[string]any{
 						"fields": map[string]any{"username": "alice", "otp_code": "884422"},
-					},
-				},
-			},
-		},
-		{
-			tool: "flow_status",
-			body: map[string]any{
-				"variables": map[string]any{"email": "alice@corp.test", "passcode": "TopSecretPin"},
-			},
-		},
-		{
-			tool: "campaigns_target_events",
-			body: map[string]any{
-				"data": []any{
-					map[string]any{
-						"event_type":    "form_submitted",
-						"metadata_json": `{"email":"alice@corp.test","password":"MySecretPassword123","fields":{"otp_code":"884422"}}`,
-					},
-				},
-			},
-		},
-		{
-			tool: "flow_journey",
-			body: map[string]any{
-				"data": []any{
-					map[string]any{
-						"event_type": "form_submitted",
-						"metadata":   `{"email":"alice@corp.test","passcode":"TopSecretPin"}`,
-					},
-				},
-			},
-		},
-		{
-			tool: "sites_timeline",
-			body: map[string]any{
-				"data": []any{
-					map[string]any{
-						"event_type":    "form_submitted",
-						"metadata_json": `{"email":"alice@corp.test","password":"MySecretPassword123"}`,
 					},
 				},
 			},
@@ -196,7 +157,7 @@ func (s *liveTestMCPStore) RecordMCPToolCall(_ context.Context, rec domainmcp.To
 func TestMCPServerReadsLiveSettingsTokensAndRecordsStatsImmediately(t *testing.T) {
 	rawToken := "live-token-secret-123"
 	st := &liveTestMCPStore{
-		settingsJSON: `{"enabled":true,"groups":["dashboard"]}`,
+		settingsJSON: `{"enabled":true,"groups":["overview"]}`,
 		token: domainmcp.Token{
 			ID: "tok-live", Name: "live", TokenHash: secret.SHA256Hex(rawToken),
 		},
@@ -219,14 +180,14 @@ func TestMCPServerReadsLiveSettingsTokensAndRecordsStatsImmediately(t *testing.T
 	}
 
 	// 1. Call a tool and verify both token touch and tool call stat are written immediately (no flush needed).
-	rec := call(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dashboard_summary","arguments":{}}}`)
+	rec := call(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ops_status","arguments":{}}}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
 	}
 	if len(st.touched) != 1 || st.touched[0] != "tok-live" {
 		t.Fatalf("expected immediate TouchMCPTokenLastUsed, got %v", st.touched)
 	}
-	if len(st.recorded) != 1 || st.recorded[0].ToolName != "dashboard_summary" || !st.recorded[0].Success {
+	if len(st.recorded) != 1 || st.recorded[0].ToolName != "ops_status" || !st.recorded[0].Success {
 		t.Fatalf("expected immediate RecordMCPToolCall, got %+v", st.recorded)
 	}
 

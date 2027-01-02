@@ -16,9 +16,9 @@ type failingReader struct{}
 func (failingReader) Read([]byte) (int, error) { return 0, errors.New("broken pipe") }
 func (failingReader) Close() error             { return nil }
 
-// R3-22: RunCommanded must not cache 4xx errors, must not evict in-flight locks at capacity,
+// RunCommanded must not cache 4xx errors, must not evict in-flight locks at capacity,
 // must distinguish >64 KiB replay from parameter mismatch, and must reject body-read errors.
-func TestRunCommandedRound3Invariants(t *testing.T) {
+func TestRunCommandedInvariants(t *testing.T) {
 	orig := Commands
 	Commands = &commandRegistry{entries: map[string]commandEntry{}, now: time.Now}
 	defer func() { Commands = orig }()

@@ -10,7 +10,7 @@ import (
 	domainsite "phishguard/internal/domain/site"
 )
 
-func TestAuditWave2_CompletedDebriefRenderAndScannerSubmitAndInvalidUATokenPreserve(t *testing.T) {
+func TestCompletedDebriefRenderAndScannerSubmitAndInvalidUATokenPreserve(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	ss, camp, target, sc, formPg, donePg := setupTrackingFixture(t, env)
@@ -114,7 +114,7 @@ func TestAuditWave2_CompletedDebriefRenderAndScannerSubmitAndInvalidUATokenPrese
 	}
 }
 
-func TestAuditWave2_SanitizeLinkEventStripsTokens(t *testing.T) {
+func TestSanitizeLinkEventStripsTokens(t *testing.T) {
 	cleaned, href := sanitizeLinkEventMetadata(`{"href":"https://site.test/step2?state=secretTok1234567890&foo=bar&t=tok2"}`, "state")
 	if strings.Contains(cleaned, "secretTok1234567890") || strings.Contains(href, "tok2") || !strings.Contains(href, "foo=bar") {
 		t.Fatalf("sanitizeLinkEventMetadata leaked token or broke query: cleaned=%s href=%s", cleaned, href)

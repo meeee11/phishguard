@@ -117,12 +117,8 @@ func toStringSet(items []string) map[string]bool {
 
 func copilotMCPSettings() Settings {
 	return Settings{
-		Enabled: true,
-		Groups: []string{
-			"campaigns", "sites", "smtp", "templates", "scenarios",
-			"attachments", "org-units", "persons", "rosters",
-			"dashboard", "search", "ops",
-		},
+		Enabled:      true,
+		Groups:       []string{"overview", "audience", "content", "sites", "smtp", "campaigns"},
 		AllowSending: false,
 	}
 }
@@ -218,14 +214,14 @@ func blockedToolReason(tool Tool) string {
 	switch tool.Name {
 	case "campaigns_start", "campaigns_test_send", "campaigns_resend", "campaigns_retry_failed", "campaigns_pause":
 		return "Starting, pausing, or sending emails for a campaign is blocked in AI Copilot for safety. Create or inspect drafts here, then launch manually from the Campaigns console."
-	case "sites_start", "sites_stop", "sites_tunnel_start", "sites_tunnel_stop", "sites_certificate_set":
-		return "Starting/stopping landing sites, tunnels, or certificates is blocked in AI Copilot. Please operate directly from the Landing Sites console."
-	case "smtp_accounts_create", "smtp_accounts_update", "smtp_accounts_test", "smtp_pools_test":
-		return "Managing SMTP credentials or sending SMTP test emails is blocked in AI Copilot. Please configure and test senders in the SMTP console."
+	case "sites_start", "sites_stop":
+		return "Starting or stopping landing sites is blocked in AI Copilot. Please operate directly from the Landing Sites console."
+	case "smtp_accounts_test", "smtp_pools_test":
+		return "Running SMTP sends or probes is blocked in AI Copilot. Please configure and test senders in the SMTP console."
 	}
 	switch tool.Group {
-	case "settings", "llm", "beacon", "exetools", "audit", "notifications":
-		return "System settings, credentials, beacons, payload builds, and governance operations are blocked in AI Copilot."
+	case "beacon", "builder":
+		return "Beacons and payload builds are blocked in AI Copilot."
 	default:
 		return "Tool " + tool.Name + " is not enabled for AI Copilot execution. Please perform this action in the web console."
 	}
@@ -371,8 +367,10 @@ func CopilotRouteHint(toolName string, args map[string]any) string {
 		return "/targets?tab=people"
 	case strings.HasPrefix(toolName, "roster") || toolName == "audience_prepare_roster":
 		return "/targets?tab=rosters"
-	case strings.HasPrefix(toolName, "settings_") || strings.HasPrefix(toolName, "llm_"):
-		return "/settings"
+	case strings.HasPrefix(toolName, "builder_"):
+		return "/builder"
+	case strings.HasPrefix(toolName, "beacon_"):
+		return "/beacon"
 	default:
 		return "/dashboard"
 	}

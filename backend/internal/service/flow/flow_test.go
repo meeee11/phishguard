@@ -20,7 +20,7 @@ func TestCompiledExpressionsAndHelpers(t *testing.T) {
 		name, raw string
 		want      bool
 	}{
-		{"empty", "", true}, {"empty_obj", "{}", true}, {"empty_arr", "[]", true}, {"invalid_json", "{bad", false},
+		{"empty", "", true}, {"empty_obj", "{}", true}, {"empty_arr", "[]", false}, {"invalid_json", "{bad", false},
 		{"eq_and_contains", `{"logic":"and","rules":[{"field":"$input.email","op":"eq","value":"alice@corp.test"},{"field":"$input.email","op":"contains","value":"@corp"},{"field":"$input.email","op":"starts_with","value":"alice"},{"field":"$input.email","op":"ends_with","value":".test"},{"field":"$input.email","op":"not_contains","value":"evil"},{"field":"$input.email","op":"neq","value":"bob"}]}`, true},
 		{"or_and_not", `{"logic":"or","rules":[{"field":"$input.role","op":"eq","value":"guest"},{"logic":"not","rules":[{"field":"$input.role","op":"eq","value":"guest"}]}]}`, true},
 		{"empty_checks", `{"logic":"and","rules":[{"field":"$input.empty","op":"is_empty"},{"field":"$input.email","op":"is_not_empty"}]}`, true},
@@ -105,8 +105,7 @@ func TestBuildFlowJSAndSandboxBridge(t *testing.T) {
 	rtFile, rtRaw, _, _ := ExternalRuntimeAsset()
 	rtStr := string(rtRaw)
 	for _, want := range []string{
-		"u.origin !== location.origin", "input_typed", "input_blurred", "window.doSubmit",
-		"{ cancelable: true, bubbles: true }", "setBusy(form, true)",
+		"u.origin !== location.origin", "input_typed", "input_blurred", "setBusy(form, true)",
 		"isExcludedField(el)", "keepalive: true", "auxclick", "a.href = buildNavURL(raw)",
 	} {
 		if !strings.Contains(rtStr, want) {

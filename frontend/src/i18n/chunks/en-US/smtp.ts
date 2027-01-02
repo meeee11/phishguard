@@ -119,7 +119,7 @@ export const smtp = {
   "smtp.poolModal.previewTitle": 'Concurrent Throughput Estimate',
   "smtp.poolModal.previewSummary": '{count} member(s) (est. peak concurrency ~{rate} emails/min assuming 25s where unconfigured)',
   "smtp.poolModal.previewShares": 'Weighted shares: {shares}',
-  "smtp.poolModal.routesMovedHint": 'Per-department mailbox routing now lives inside each Campaign (Delivery tab / Edit Setup) and composes cleanly with multi-wave schedules.',
+  "smtp.poolModal.routesMovedHint": 'To route mail by department, configure per-department sender rules inside each Campaign (Delivery tab / Edit Setup), which compose cleanly with multi-wave schedules.',
   "smtp.pools.searchPlaceholder": 'Search pools by name or strategy…',
   "smtp.poolModal.emptyMembersHint": 'Add at least 1 SMTP account to configure this pool.',
   "smtp.status.disabled": 'Disabled',

@@ -215,7 +215,7 @@ describe('BuilderPage', () => {
 
     await user.click(screen.getByRole('tab', { name: /源码模板/ }));
     expect(await screen.findByText('自定义 C++17 源码')).toBeInTheDocument();
-    // Declarative block builder toggle is removed from Behavior tab.
+    // Behavior tab only exposes C++17 source editing.
     expect(screen.queryByRole('radio', { name: '可视化积木' })).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/配置名称/), 'Corp Cpp Agent');
@@ -286,7 +286,7 @@ describe('BuilderPage', () => {
 
     renderBuilder('/builder');
     expect(await screen.findByDisplayValue('Prod Recipe')).toBeInTheDocument();
-    // Pin controls & upgrade button are removed; latest revision badge (r3) is shown directly.
+    // Latest revision badge (r3) is shown directly without pin controls.
     expect(screen.queryByText('钉住')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /当前钉住/ })).not.toBeInTheDocument();
 
@@ -335,7 +335,7 @@ describe('BuilderPage', () => {
       changes: [{ op: 'replace', path: '/custom_source', from: 'old', to: 'new' }],
     });
 
-    renderBuilder('/builder?tab=agents');
+    renderBuilder('/builder?tab=behavior');
     expect(await screen.findByDisplayValue('Corp Agent')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '版本历史' }));
     expect(await screen.findByText(/版本历史 · Corp Agent/)).toBeInTheDocument();

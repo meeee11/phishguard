@@ -79,8 +79,8 @@ func (s *Store) DeleteListener(ctx context.Context, id string) error {
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
 		n, err := queryCount(txCtx, exec,
-			`SELECT COUNT(*) FROM build_recipes WHERE json_valid(endpoint_json) AND (json_extract(endpoint_json, '$.listener_id') = ? OR json_extract(endpoint_json, '$.endpoint.listener_id') = ?)`,
-			id, id)
+			`SELECT COUNT(*) FROM build_recipes WHERE json_valid(endpoint_json) AND json_extract(endpoint_json, '$.listener_id') = ?`,
+			id)
 		if err != nil {
 			return wrapErr("check listener usage", err)
 		}
@@ -307,15 +307,15 @@ func (s *Store) DeleteProfile(ctx context.Context, kind, id string) error {
 		}
 		// Refuse deletion when any recipe references this resource.
 		var jsonPath string
-		var inUseErr error
 		switch kind {
 		case model.KindBehavior:
-			jsonPath, inUseErr = "$.behavior.id", store.ErrAgentProfileInUse
+			jsonPath = "$.behavior.id"
 		case model.KindTransport:
-			jsonPath, inUseErr = "$.transport.id", store.ErrProfileInUse
+			jsonPath = "$.transport.id"
 		case model.KindPackaging:
-			jsonPath, inUseErr = "$.packaging.id", store.ErrDeliveryProfileInUse
+			jsonPath = "$.packaging.id"
 		}
+		inUseErr := store.ErrProfileInUse
 		if jsonPath != "" {
 			n, err := queryCount(txCtx, exec,
 				`SELECT COUNT(*) FROM build_recipes WHERE json_valid(refs_json) AND json_extract(refs_json, ?) = ?`,
@@ -695,7 +695,7 @@ func (s *Store) CountActiveIssuedPayloadsByKey(ctx context.Context, keyID string
 	return n, nil
 }
 
-// Search compatibility helpers used by global search.
+// Search helpers used by global search.
 func (s *Store) SearchProfiles(ctx context.Context, kind, search string, limit int) ([]model.ProfileRecord, error) {
 	table, err := profileTable(kind)
 	if err != nil {

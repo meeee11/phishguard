@@ -139,13 +139,14 @@ describe('CampaignDetailPage', () => {
     const user = userEvent.setup();
     vi.mocked(getCampaign).mockResolvedValue(makeCampaign({
       status: 'completed', archived_at: 1700500000000, archive_size: 2 * 1024 * 1024, target_count: 120,
-      archive_summary: JSON.stringify({ campaign_targets: 120, campaign_events: 45, campaign_events_archive: 30, report: 1 }),
+      archive_summary: JSON.stringify({ campaign_targets: 120, campaign_events: 75, build_records: 14, report: 1 }),
     }));
     vi.mocked(restoreCampaign).mockResolvedValue(makeCampaign({ status: 'completed', target_count: 120 }));
     renderWithProviders(<CampaignDetailPage />, { initialEntries: ['/campaigns/cmp-1'], routePath: '/campaigns/:id' });
 
     expect(await screen.findByText('冷存储归档快照')).toBeInTheDocument();
     expect(screen.getByText('75')).toBeInTheDocument();
+    expect(screen.getByText('14')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: '数据概览' })).not.toBeInTheDocument();
 
     const zipFile = new File(['PK-bytes'], 'backup.zip', { type: 'application/zip' });

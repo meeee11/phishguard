@@ -24,7 +24,7 @@
   - [3. 可编程落地站点、入口链接格式与严格会话隔离](#3-可编程落地站点入口链接格式与严格会话隔离)
   - [4. 多页交互场景引擎、沙箱自动预演与表单脱敏](#4-多页交互场景引擎沙箱自动预演与表单脱敏)
   - [5. SOC 实时作战指挥大屏、多格式报告与冷归档](#5-soc-实时作战指挥大屏多格式报告与冷归档)
-  - [6. C++ 载荷构建、v4 加密回连与遥测归因](#6-c-载荷构建v4-加密回连与遥测归因)
+  - [6. C++ 载荷构建、加密回连与遥测归因](#6-c-载荷构建加密回连与遥测归因)
   - [7. 内置 MCP 服务与 Agent Skill](#7-内置-mcp-服务与-agent-skill)
   - [8. 签名离线升级与性能内存治理](#8-签名离线升级与性能内存治理)
 - [安全基线](#安全基线)
@@ -49,8 +49,8 @@
 | **可编程落地站点** | 独立端口 HTTP/HTTPS + 可配共享域名虚拟主机、可自定义入口链接格式、**严格隔离的 Cookie / URL 会话传输**、自定义前缀/子路径挂载/响应头/兜底、白名单回调捕获（CORS/CSRF/OAuth）、CIDR/GeoIP/时间窗围栏、策略仿真器、Cloudflare Quick/Named Tunnel |
 | **预检、金丝雀与投递** | 排程保存与启动上膛分离、结构化发前预检、**隔离式金丝雀测试（Canary）实时链路验收**、At-Most-Once 四阶段投递、点名/池子双模式分批波次、SMTP 发送池路由与中继连接复用 |
 | **态势、报告与归档** | 1920×1080 120fps SOC 实时作战指挥大屏（抗心跳洪水聚合）、PDF / 自包含 HTML / Word (`.docx`) / JSON 四格式原生报告（严格隐藏明文口令）、SHA-256 可验证冷存储 ZIP 归档与恢复 |
-| **C++ 载荷构建与回连** | 四类不可变版本化资源（Behavior/Transport/Packaging/Recipe），支持多文件 C++17 工作区 IDE、`resources/` 内嵌资源、`agent_pdf.h` 与自定义共享头文件；L0/L1/L2 内容寻址缓存、ECDH P-256 信封 v4 + 3 种 TransportCodec、按单次回调与主机双视图遥测 + Evidence CAS 配额/GC |
-| **AI 自动化与运维** | 内置 Streamable HTTP MCP 服务端（19 工具组 / 277 工具、`?mode=compact` 精简发现）、配套 Agent Skill、Ed25519 签名 `.pgupdate` 离线原地升级 |
+| **C++ 载荷构建与回连** | 四类不可变版本化资源（Behavior/Transport/Packaging/Recipe），支持多文件 C++17 工作区 IDE、`resources/` 内嵌资源、`agent_pdf.h` 与自定义共享头文件；L0/L1/L2 内容寻址缓存、ECDH P-256 加密信封 + 3 种 TransportCodec、按单次回调与主机双视图遥测 + Evidence CAS 配额/GC |
+| **AI 自动化与运维** | 内置 Streamable HTTP MCP 服务端（8 工具组 / 124 工具、`?mode=compact` 精简发现）、控制台上下文感知全局 Copilot 助手、配套 Agent Skill、Ed25519 签名 `.pgupdate` 离线原地升级 |
 
 ---
 
@@ -66,7 +66,7 @@
 |---|---|
 | ![控制台](docs/screenshots/02-dashboard.png) | ![演练详情](docs/screenshots/04-campaign-detail.png) |
 
-| 载荷构建台（v4 多文件 C++17 工作区 IDE） | 反连管理（按单次回调视图 + 关联目标 + 监听器） |
+| 载荷构建台（多文件 C++17 工作区 IDE） | 反连管理（按单次回调视图 + 关联目标 + 监听器） |
 |---|---|
 | ![载荷构建台](docs/screenshots/15-builder.png) | ![反连管理](docs/screenshots/16-beacon.png) |
 
@@ -82,7 +82,7 @@
 |---|---|
 | ![演练活动](docs/screenshots/03-campaigns.png) | ![分发链接](docs/screenshots/13-distribution-links.png) |
 
-| 组织树与受众治理 | 系统设置（MCP 19 组 / 277 工具 / 安全与更新） |
+| 组织树与受众治理 | 系统设置（MCP 8 组 / 124 工具 / 安全与更新） |
 |---|---|
 | ![组织架构](docs/screenshots/05-organization.png) | ![系统设置](docs/screenshots/12-settings.png) |
 
@@ -168,7 +168,7 @@ PHISHGUARD 在运行时严格拆分**管理平面**与**演练（受害者）平
 │ 管理平面（随机路径 /manage-<random>，独立监听器，支持原生 TLS / 反代）       │
 │  ├── 嵌入式 Web 控制台（React 19 / SOC 大屏，SSE 实时刷新，中英双语）        │
 │  ├── 管理 REST API + 字段级 Before→After 审计 + 四通道告警 + 离线签名升级    │
-│  └── 内置 MCP 服务（/manage-<random>/mcp，19 工具组 / 277 工具，令牌隔离）  │
+│  └── 内置 MCP 服务（/manage-<random>/mcp，8 工具组 / 124 工具，令牌隔离）  │
 └──────────────────────────────────┬────────────────────────────────────────┘
                                    │ SQLite（WAL 单写并发读池 + 统一 schema.sql + master.key 加密 + 印章校验）
 ┌──────────────────────────────────▼────────────────────────────────────────┐
@@ -237,7 +237,7 @@ sequenceDiagram
     end
 
     opt 附件演练：执行逐目标 EXE 载荷
-        U->>S: 加密回连 · C2 独立自签 TLS 端口（ECDH P-256 + HKDF + AES-256-GCM v4 帧）
+        U->>S: 加密回连 · C2 独立自签 TLS 端口（ECDH P-256 + HKDF + AES-256-GCM 帧）
         S->>F: 64 帧事务序号窗防重放 + 落库主机/单次回调/观测与 HiDPI 截图，经编译审计归因到 (演练, 目标)
         F-->>C: 管理台实时展示单次回调、受控主机与截图证据
     end
@@ -280,7 +280,7 @@ sequenceDiagram
   - **Cookie 模式**：首跳校验后写入 `HttpOnly; SameSite=Lax`（HTTPS 下自动 `Secure`）的 `sid` Cookie 并 302 至干净地址；站内页面、资源、`POST /<flow>/submit`、`GET /<flow>/trigger` 与 `POST /<event>` **仅认 `sid` Cookie** 并强制同源 CSRF 防护（校验 `Sec-Fetch-Site`、`Origin`、`Referer`），拒绝任何 URL/路径传 token 请求；HTML/JS 中完全不出现会话令牌；反代（`proxy`）页面自动双向隔离 `sid` Cookie，防止泄露给上游或被上游 `Set-Cookie` 覆盖。
   - **URL 模式**：站内仅认配置的 URL 参数（`?<url_param>=` / `?t=`）与路径令牌路由，不读 `sid` Cookie，拒绝无 token 的 Cookie 端点。
 - **完整站点托管能力**：支持独立端口 HTTP/HTTPS、可在线重绑端口的共享域名虚拟主机、自定义前缀、子路径挂载（副场景 / 静态文本 / 重定向）、**显式白名单回调捕获**（CORS 策略 / 请求体限长 / 敏感键自动脱敏 / `?t=` 自动归人）、CIDR / 离线 GeoIP / 时间窗访问围栏、无副作用请求仿真器（`POST /api/site-services/{id}/simulate`）以及一站式 **Cloudflare Quick / Named Tunnel**；站点配置与 TLS 证书支持运行中零停机热更新。
-- **抗扫描降噪与事件分层**：内置邮件安全网关、URL 沙箱与 IM 链接预览机器人特征识别（Aho-Corasick DFA），异常或被拦流量记入 `drop_events`；演练结束 90 天后自动分批归档历史事件至 `campaign_events_archive` 并透明 `UNION` 查询。
+- **抗扫描降噪**：内置邮件安全网关、URL 沙箱与 IM 链接预览机器人特征识别（Aho-Corasick DFA），异常或被拦流量记入 `drop_events`。
 
 ### 4. 多页交互场景引擎、沙箱自动预演与表单脱敏
 
@@ -295,20 +295,20 @@ sequenceDiagram
 - **四格式原生报告**：同一数据源生成 **PDF**、**独立自包含 HTML**（支持控制台内联沙箱预览）、**Word（`.docx`，纯 Go OOXML）**与 **JSON**，含图表、页内链接/下载热点与 ATT&CK 映射，所有格式均严格隐藏明文口令。
 - **可验证冷存储归档**：已结束演练一键打包为含 `manifest.json`、PDF 报告、逐表 CSV、证据文件与逐文件 SHA-256 校验和的 ZIP 归档包，校验通过后剪枝重表并执行 `VACUUM`；支持防 ZIP 炸弹校验恢复，恢复后历史追踪令牌保持撤销态。
 
-### 6. C++ 载荷构建、v4 加密回连与遥测归因
+### 6. C++ 载荷构建、加密回连与遥测归因
 
 - **四类资源**：BehaviorProfile（C++17 行为源码 `custom_source` + 可选不可变**工作区 `files`** 与**白名单编译选项 `compile`**，服务端 MinGW-w64 编译）、TransportProfile（POST/PUT、路径/头/UA、`raw|json_b64|form_b64` 编解码与退避策略，含 `@v1` 只读内置预设）、PackagingProfile（EXE/LNK/ZIP 交付树、AES-256 固定/逐目标密码、图标/资源/Manifest/版本/签名元数据）与 BuildRecipe（唯一 Arch 与显式 pinned/latest 引用）；统一不可变 Revision、Diff、Restore 与乐观锁。
 - **构建工作区与目录树**：Behavior 工作区支持在控制台以**目录树**浏览、新建、上传文件/目录与编辑；`resources/` 以外文件按相对子路径暂存到编译目录（支持多级 `#include`、多个 `.cpp` 联合编译链接、`.a` 静态库自动链接、`.rc` 经 `windres` 编译）；`resources/` 下文件自动作为 `RT_RCDATA` 资源内嵌进 EXE，由自动生成的 `agent_workspace.h` 提供 `agentws::read` / `agentws::drop_temp` 运行时读取与释放，并新增可选内置头 **`agent_pdf.h`**（`agentpdf::open_workspace` / `open_rcdata` / `open_relative` 一键释放并打开 PDF、无默认阅读器时 Explorer 兜底、先打开不阻塞网络），改 `resources/` 内容只重做 L1 内存资源打包不重编译 C++。结构化 `compile` 支持标准/优化级别/子系统/宏/包含目录/额外库/白名单编译开关，全程 argv 不经 shell。
 - **固定运行时头与三层内容寻址缓存**：Behavior 源码连同 `agent_runtime.h` 编译；L0 按源码/工作区代码与头映射/编译选项/工具链指纹哈希寻址、L1 含 PE 外观元数据与 `resources/` 资源内容的打包基座、L2 逐目标内存注入 `AGENTCFG` 256 KiB 载荷 ConfigBlock（端点/传输配置）+ 签名 + 校验和 + 交付打包；传输/端点/密钥变更命中 L1/L2，`compile_ms == 0`；只读构建计划预览缓存层级与历史 p50 耗时。
-- **固定 v4 加密回连**：外层 `0x04` 信封采用 ECDH P-256 + HKDF-SHA256 + AES-256-GCM（完整头部 AAD），三种 TransportCodec 与 12/16 MiB 请求上限；单事务 64 帧滑动序号窗口、`204/410/429/503/400/403/413` 状态机；服务端 HostResolver（`machine_id_hash` + 复合指纹 + 克隆冲突检测）、Evidence CAS 引用计数/Pin/配额 GC 与服务端分页遥测查询。
-- **AI 生成与迁移**：`POST /api/builder/generate-source` 生成 C++ 行为源码，`POST /api/builder/ai/draft` 为 transport/packaging/recipe 注入 Schema 并自动修复一次；SQLite v4 一次性迁移带零写入预检、热备、wire/pkg 哈希去重与旧协议凭证停用。
+- **固定加密回连协议**：外层 `0x01` 信封采用 ECDH P-256 + HKDF-SHA256 + AES-256-GCM（完整头部 AAD），三种 TransportCodec 与 12/16 MiB 请求上限；单事务 64 帧滑动序号窗口、`204/410/429/503/400/403/413` 状态机；服务端 HostResolver（`machine_id_hash` + 复合指纹 + 克隆冲突检测）、Evidence CAS 引用计数/Pin/配额 GC 与服务端分页遥测查询。
+- **AI 辅助生成**：`POST /api/builder/generate-source` 生成 C++ 行为源码，`POST /api/builder/ai/draft` 为 transport/packaging/recipe 注入 Schema 并自动修复一次。
 
 ### 7. 内置 MCP 服务与 Agent Skill
 
-PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`19 个工具组 / 277 个工具`，含 Resources 与 Prompts）：
+PHISHGUARD 内置基于 Streamable HTTP + JSON-RPC 2.0 的 **MCP（Model Context Protocol）服务端**（兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`，`8 个工具组 / 124 个核心工具`，含 Resources 与 Prompts）：
 
-- **精简发现与权限隔离**：默认推荐 `?mode=compact`（`tools/list` 仅暴露最多 6 个高频入口，支持中英同义词检索与 Schema 裁剪，节省约 97% 上下文 Token），配合 `?groups=...` 仅能收窄暴露范围。
-- **安全护栏**：默认关闭；支持严格只读令牌；全局 `allow_sending` 默认关闭（关闭时仅允许筹备草稿、预检与 `validate_only` 探活）；破坏性操作强制 `confirm: true`；写操作支持 `command_id` 幂等；带 `Origin` 头时执行同源校验防 DNS Rebinding；宿主基础设施边界（MCP 开关、内网策略、ACME、反代信任段、虚拟主机端口、编译器路径）在 MCP 侧严格只读；审计日志记为 `admin via mcp:<令牌名>`。
+- **精简发现与权限隔离**：默认推荐 `?mode=compact`（`tools/list` 仅暴露最多 6 个高频入口，支持中英同义词检索与 Schema 裁剪），配合 `?groups=...` 仅能收窄暴露范围。
+- **安全护栏**：默认关闭；支持严格只读令牌；全局 `allow_sending` 默认关闭（关闭时仅允许筹备草稿、预检与 `validate_only` 探活）；破坏性操作强制 `confirm: true`；写操作支持 `command_id` 幂等；带 `Origin` 头时执行同源校验防 DNS Rebinding；系统设置、SMTP 凭据、TLS 私钥、Cloudflare Tunnel、LLM 端点与信标密钥环均仅限控制台管理、不暴露给 MCP；审计日志记为 `admin via mcp:<令牌名>`。
 
 ```jsonc
 {
@@ -399,7 +399,7 @@ location / {
   # 在线改密模式（旧会话缓存存在至多 30 秒窗口）：
   python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
   ```
-- **备份与升级**：数据目录 `data/` 包含 `phishguard.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；数据库采用统一 `schema.sql` 与 `schema_stamp` 完整性印章守卫，详见 [docs/backup-restore.md](docs/backup-restore.md)。
+- **备份与升级**：数据目录 `data/` 包含 `phishguard.db`、`master.key`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/`、`geoip/` 与 `tools/`。可通过控制台「系统设置 → 运行与维护 → 运行概览」下载一致性快照，或通过「系统设置 → 系统更新」应用签名的 `.pgupdate` 包；数据库采用统一 `schema.sql` 与 `schema_stamp` 完整性印章守卫，详见 [docs/backup-restore.md](docs/backup-restore.md)。
 
 ---
 
@@ -408,7 +408,7 @@ location / {
 | 层 | 核心技术 |
 | :--- | :--- |
 | **后端** | Go 1.25 · 标准库 `net/http` · 纯 Go SQLite（`modernc.org/sqlite`） |
-| **前端（`frontend`）** | React 19 · TypeScript 6 · Vite 8（Rolldown） · Tailwind CSS 4 · TanStack Query / Table · Radix UI · React Router 7 · React Flow · CodeMirror 6 · 零依赖 SVG 图表 |
+| **前端（`frontend`）** | React 19 · TypeScript 6 · Vite 8（Rolldown） · Tailwind CSS 4 · TanStack Query · Radix UI · React Router 7 · React Flow · CodeMirror 6 · 零依赖 SVG 图表 |
 | **构建与契约** | 前端 `go:embed` 单二进制 · `VERSION` 单一版本真源 · `cmd/genapitypes` 自动生成前后端 TypeScript 契约 |
 
 ```text
@@ -421,11 +421,11 @@ location / {
 │   ├── cmd/packupdate/        # Ed25519 签名 .pgupdate 离线更新打包/验签工具
 │   ├── internal/
 │   │   ├── api/               # 管理路由、中间件、DTO 与资源 handler
-│   │   ├── mcp/               # 内置 MCP（JSON-RPC、19 组 / 277 工具、compact 发现）
+│   │   ├── mcp/               # 内置 MCP（JSON-RPC、8 组 / 124 工具、compact 发现与 Copilot 桥接）
 │   │   ├── service/           # campaign / mailer / sitehost / flow (含嵌入 runtime.js) /
 │   │   │                      #   notification / events / llm
 │   │   ├── payload/           # model / proto / build（含工作区编译、L0/L1 CAS、AGENTCFG 与 agent_workspace.h）
-│   │   ├── telemetry/         # v4 回连解封、主机身份归并（HostResolver）与 Evidence CAS
+│   │   ├── telemetry/         # 加密回连解封、主机身份归并（HostResolver）与 Evidence CAS
 │   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 统一 schema.sql & 印章校验）
 │   │   ├── updater/           # 签名离线更新校验、备份与原子替换
 │   │   ├── domain/            # 领域模型与状态不变量
@@ -466,7 +466,7 @@ bash deploy/scripts/test.sh && bash deploy/scripts/test-frontend.sh
 | [docs/api-contract.md](docs/api-contract.md) | HTTP API 约定（RFC 9457 错误信封、幂等键、乐观锁并发） |
 | [docs/backup-restore.md](docs/backup-restore.md) | 备份、恢复、迁移与冷存储归档包规范 |
 | [docs/architecture-i18n-and-time.md](docs/architecture-i18n-and-time.md) | 架构约定、双语 i18n、默认 UTC+8 时间模型与契约生成 |
-| [docs/agent-builder.md](docs/agent-builder.md) | C++ 载荷构建、v4 加密回连协议、遥测与交付配置 |
+| [docs/agent-builder.md](docs/agent-builder.md) | C++ 载荷构建、加密回连协议、遥测与交付配置 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 | [SECURITY.md](SECURITY.md) | 安全策略、漏洞反馈与部署安全基线 |
 

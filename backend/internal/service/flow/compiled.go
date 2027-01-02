@@ -101,7 +101,7 @@ type expressionRule struct {
 
 func compileExpressionJSON(raw string) *compiledExpr {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "{}" || trimmed == "[]" {
+	if trimmed == "" || trimmed == "{}" {
 		return &compiledExpr{alwaysTrue: true}
 	}
 	if strings.HasPrefix(trimmed, "[") {

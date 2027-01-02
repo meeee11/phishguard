@@ -81,9 +81,8 @@ command_id。浏览器超时不证明命令未执行，客户端不得自动用�
 | `detail` | 安全、本次实例化的人类可读说明；不用于程序分支 |
 | `request_id` | 与响应头 `X-Request-ID` 一致 |
 | `code` | 粗粒度状态类（`NOT_FOUND` / `CONFLICT` / `VALIDATION_ERROR` 等 10 个），用于粗分支 |
-| `key` + `params` | **细粒度机器契约**：客户端用自己的字典渲染 key（前端 `ApiError.serverKey`），不解析 detail 文字 |
+| `key` + `params` | **细粒度机器契约**：客户端用自己的字典渲染 key（前端 `ApiError.key`），不解析 detail 文字 |
 | `fields` | 422 逐字段错误：字段路径 → 本地化键列表 |
-| `message` | **已废弃**的 `detail` 别名，供 MCP/脚本客户端读取 |
 
 规则：
 
@@ -106,8 +105,8 @@ context 与日志，并出现在错误体的 `request_id`。报障时提供该 I
 - 请求解码与更新语义：`internal/api/handler/crud`。
 - 并发与幂等：`expected_revision` 对 campaign/smtp/template 使用 `updated_at` 毫秒值，对 builder 版本化资源使用整数 `revision`；`command_id` 由 `internal/api/shared` 提供 15 分钟进程内登记，同键同指纹回放、同键异体 409、在途 409 + `Retry-After`，失败结果不缓存。
 - CSV：`internal/csvutil` 负责编码、分隔符、跨行引号和物理行号；`POST /api/persons/import-csv` 返回逐行诊断与跳过明细。
-- 契约生成：在 `backend/` 下运行 `go run ./cmd/genapitypes -out ../frontend/src/api/generated.ts`；Registry 显式登记生成类型，`v3_test.go` 校验漂移，另有 `internal/api/TestFrontendEndpointsMatchRoutes` 守卫 `frontend` 端点表与 Go 路由面一致。
-- 前端入口：`frontend/src/api/client.ts`（及 `endpoints.ts`）的错误解析，对应 `ApiError.problemType / requestId / serverKey / fields / precheck / rowErrors`。
+- 契约生成：在 `backend/` 下运行 `go run ./cmd/genapitypes -out ../frontend/src/api/generated.ts`；Registry 显式登记生成类型，`generator_test.go` 校验漂移，另有 `internal/api/TestFrontendEndpointsMatchRoutes` 守卫 `frontend` 端点表与 Go 路由面一致。
+- 前端入口：`frontend/src/api/client.ts`（及 `errors.ts` / `endpoints.ts`）的错误解析，对应 `ApiError.key / params / fields / requestId / precheckItems / rowErrors`。
 - 后端入口：`internal/api/response` 的 `WriteAppError`、`NewEnvelope` 和 `WriteProblemExtended`。
 
 ## 6. 与 MCP 端点的关系

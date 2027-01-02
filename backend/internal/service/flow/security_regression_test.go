@@ -17,9 +17,9 @@ import (
 	"phishguard/internal/store/sqlite"
 )
 
-func openAuditRound2FlowEnv(t *testing.T) (*FlowEngine, *sqlite.Store) {
+func openFlowRegressionEnv(t *testing.T) (*FlowEngine, *sqlite.Store) {
 	t.Helper()
-	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), filepath.Join(t.TempDir(), "flow_r2.db"))
+	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), filepath.Join(t.TempDir(), "flow_reg.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -30,10 +30,10 @@ func openAuditRound2FlowEnv(t *testing.T) (*FlowEngine, *sqlite.Store) {
 	return eng, st
 }
 
-// P1-8: writeSubmissionEvent must include MountPrefix in metadata_json.path.
+// writeSubmissionEvent must include MountPrefix in metadata_json.path.
 func TestWriteSubmissionEventPrependsMountPrefix(t *testing.T) {
 	ctx := context.Background()
-	eng, st := openAuditRound2FlowEnv(t)
+	eng, st := openFlowRegressionEnv(t)
 
 	acc, _ := st.CreateSMTPAccount(ctx, store.SMTPAccount{Name: "a", Host: "127.0.0.1", Port: 25, TLSMode: "none", FromAddress: "a@x.test", Status: "active"})
 	tpl, _ := st.CreateEmailTemplate(ctx, store.EmailTemplate{Name: "t", Subject: "s", HTMLBody: "<p>{{.ClickURL}}</p>", Status: "active"})
@@ -65,7 +65,7 @@ func TestWriteSubmissionEventPrependsMountPrefix(t *testing.T) {
 	}
 }
 
-// P1-21 (1): executeDecisionHTTP must NOT allow upstream JSON to overwrite ok/status/error,
+// executeDecisionHTTP must NOT allow upstream JSON to overwrite ok/status/error,
 // and must NOT extract body fields on non-2xx responses.
 func TestExecuteDecisionHTTPProtectsReservedKeysAndSkipsNon2xx(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +80,7 @@ func TestExecuteDecisionHTTPProtectsReservedKeysAndSkipsNon2xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	eng, _ := openAuditRound2FlowEnv(t)
+	eng, _ := openFlowRegressionEnv(t)
 	eng.ValidateURL = func(string) error { return nil }
 	eng.HTTPClient = srv.Client()
 	scCfg := domainflow.ScenarioConfig{DecisionHosts: []string{strings.TrimPrefix(srv.URL, "http://")}}
@@ -101,7 +101,7 @@ func TestExecuteDecisionHTTPProtectsReservedKeysAndSkipsNon2xx(t *testing.T) {
 	}
 }
 
-// P1-21 (2): ActionWebhook fallback page references must work across extract/rewrite.
+// ActionWebhook fallback page references must work across extract/rewrite.
 func TestActionWebhookFallbackRefsExtractRewriteRemap(t *testing.T) {
 	refsA, err := domainflow.ExtractTransitionTargetRefs(string(domainflow.ActionWebhook), `{"url":"https://hook.test","fallback":"step2"}`)
 	if err != nil || len(refsA) != 1 || refsA[0].Path != "step2" {
@@ -113,7 +113,7 @@ func TestActionWebhookFallbackRefsExtractRewriteRemap(t *testing.T) {
 	}
 }
 
-// P1-21 (5) & P2-17: Sandbox page_load ending sets Ended=true; extractConditionFieldHints skips NOT and strips $input.;
+// Sandbox page_load ending sets Ended=true; extractConditionFieldHints skips NOT and strips $input.;
 // SubmitUnlimited allows resubmits until explicit LockPage.
 func TestSandboxHintsAndSubmitUnlimitedLock(t *testing.T) {
 	hints := map[string]string{}
@@ -128,7 +128,7 @@ func TestSandboxHintsAndSubmitUnlimitedLock(t *testing.T) {
 
 	// SubmitUnlimited: feedback retries stay unlocked; navigate (LockPage=true) locks page and blocks subsequent submit.
 	ctx := context.Background()
-	eng, st := openAuditRound2FlowEnv(t)
+	eng, st := openFlowRegressionEnv(t)
 	sc, _ := st.CreateScenario(ctx, store.Scenario{Name: "unlim", Status: "active"})
 	p1, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
 		ScenarioID: sc.ID, Path: "p1", PageType: "form",
@@ -170,10 +170,10 @@ func TestSandboxHintsAndSubmitUnlimitedLock(t *testing.T) {
 	_ = p2
 }
 
-// R3-06: emailBlocked must suppress writeEvent, decision_http, ProcessTrigger, and RenderPage page_load.
+// emailBlocked must suppress writeEvent, decision_http, ProcessTrigger, and RenderPage page_load.
 func TestEmailBlockedSuppressesEventsAndDecisionHTTP(t *testing.T) {
 	ctx := context.Background()
-	eng, st := openAuditRound2FlowEnv(t)
+	eng, st := openFlowRegressionEnv(t)
 	eng.SetEmailBlocker(func(email string) bool { return strings.EqualFold(email, "blocked@x.test") })
 
 	acc, _ := st.CreateSMTPAccount(ctx, store.SMTPAccount{Name: "a", Host: "127.0.0.1", Port: 25, TLSMode: "none", FromAddress: "a@x.test", Status: "active"})
@@ -221,7 +221,7 @@ func TestEmailBlockedSuppressesEventsAndDecisionHTTP(t *testing.T) {
 	}
 }
 
-// R3-12: Stale session cache put must be rejected after shard epoch bumps on Delete/Set.
+// Stale session cache put must be rejected after shard epoch bumps on Delete/Set.
 func TestSessionCacheEpochRejectsStalePut(t *testing.T) {
 	cache := newSessionCache(time.Minute, time.Hour)
 	defer cache.stop()
@@ -237,9 +237,9 @@ func TestSessionCacheEpochRejectsStalePut(t *testing.T) {
 	}
 }
 
-// R3-13: executeDecisionHTTP checks decisionBreaker before URL/DNS validation.
+// executeDecisionHTTP checks decisionBreaker before URL/DNS validation.
 func TestDecisionHTTPChecksBreakerBeforeValidateURL(t *testing.T) {
-	eng, _ := openAuditRound2FlowEnv(t)
+	eng, _ := openFlowRegressionEnv(t)
 	validateCalls := 0
 	eng.ValidateURL = func(string) error {
 		validateCalls++
@@ -261,8 +261,8 @@ func TestDecisionHTTPChecksBreakerBeforeValidateURL(t *testing.T) {
 	}
 }
 
-// R3-32: Condition compiler strict coercions and edge cases.
-func TestConditionCompilerRound3EdgeCases(t *testing.T) {
+// Condition compiler strict coercions and edge cases.
+func TestConditionCompilerEdgeCases(t *testing.T) {
 	vars := &varLookup{maps: [8]map[string]string{
 		nsInput: {"a": "", "d": " 2026-06-15 "},
 	}}
@@ -285,7 +285,7 @@ func TestConditionCompilerRound3EdgeCases(t *testing.T) {
 	}
 }
 
-// R3-33: Word-boundary short sensitive tokens and set_var literal constants.
+// Word-boundary short sensitive tokens and set_var literal constants.
 func TestSensitiveFieldWordBoundariesAndLiteralSetVar(t *testing.T) {
 	if redact.IsSensitiveField("shipping_address") || redact.IsSensitiveField("opinion") {
 		t.Fatal("expected shipping_address and opinion NOT to match sensitive field tokens")
@@ -303,11 +303,11 @@ func TestSensitiveFieldWordBoundariesAndLiteralSetVar(t *testing.T) {
 	}
 }
 
-// R3-35: SimulateSandbox skips RenderPage after non-redirecting alert/feedback and
+// SimulateSandbox skips RenderPage after non-redirecting alert/feedback and
 // returns ErrNoPublishedSnapshot when UsePublished is true without a snapshot.
 func TestSimulateSandboxNonRedirectAndMissingSnapshot(t *testing.T) {
 	ctx := context.Background()
-	eng, st := openAuditRound2FlowEnv(t)
+	eng, st := openFlowRegressionEnv(t)
 
 	sc, _ := st.CreateScenario(ctx, store.Scenario{Name: "sb-sc", Status: "active"})
 	p1, _ := st.CreateScenarioPage(ctx, store.ScenarioPage{
@@ -334,7 +334,7 @@ func TestSimulateSandboxNonRedirectAndMissingSnapshot(t *testing.T) {
 	}
 }
 
-// R3-36: substituteLayoutVars avoids sentinel collisions and assemblePageHTML preserves ThemeCSS without </head>.
+// substituteLayoutVars avoids sentinel collisions and assemblePageHTML preserves ThemeCSS without </head>.
 func TestLayoutVarsSentinelFreeAndThemeCSSFallback(t *testing.T) {
 	layout := `<div>{{.target.Name}}</div><main>{{.content}}</main>`
 	got := substituteLayoutVars(layout, map[string]string{"target.Name": "\x00PG_CONTENT\x00"})

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R3-27: ValidateAdminPath must reject dot-segment paths /. and /.. alongside /.
+// ValidateAdminPath must reject dot-segment paths /. and /.. alongside /.
 func TestValidateAdminPathRejectsDotSegments(t *testing.T) {
 	for _, bad := range []string{"/", "/.", "/.."} {
 		if err := ValidateAdminPath(bad); err == nil {

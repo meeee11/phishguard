@@ -57,9 +57,9 @@ func TestCustomSourceCompilesAndInjectsAGCF(t *testing.T) {
 		t.Fatalf("compile custom source: %v", err)
 	}
 	placeholder := make([]byte, ConfigCapacity)
-	copy(placeholder, []byte("AGCF"))
-	placeholder[4] = 0
-	placeholder[5] = 4
+	copy(placeholder, []byte(ConfigMagic))
+	placeholder[4] = byte(ConfigVersion >> 8)
+	placeholder[5] = byte(ConfigVersion)
 	exe, err = peutil.AddRCDATAResource(exe, "AGENTCFG", placeholder)
 	if err != nil {
 		t.Fatalf("add AGCF resource: %v", err)
@@ -92,19 +92,7 @@ func TestCustomSourceCompilesAndInjectsAGCF(t *testing.T) {
 	}
 }
 
-func TestBuildCompileArgsPrefixMapAndFingerprintCache(t *testing.T) {
-	tmpDir := filepath.Join("C:", "temp", "phishguard-agentbuild-123")
-	args := buildCompileArgs(tmpDir, filepath.Join(tmpDir, "agent.cpp"), filepath.Join(tmpDir, "rsrc_stub.s"), filepath.Join(tmpDir, "agent.exe"))
-	foundPrefix := false
-	for _, a := range args {
-		if a == "-ffile-prefix-map="+tmpDir+"=." {
-			foundPrefix = true
-		}
-	}
-	if !foundPrefix {
-		t.Fatalf("expected -ffile-prefix-map in compile args: %v", args)
-	}
-
+func TestCompilerFingerprintCache(t *testing.T) {
 	comp := NewCompiler()
 	fp1 := comp.Fingerprint(model.ArchX64)
 	fp2 := comp.Fingerprint(model.ArchX64)

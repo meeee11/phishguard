@@ -49,7 +49,7 @@ func New(opts Options) *Handler { return &Handler{Options: opts} }
 func (h *Handler) SetKeyring(kr *crypto.BeaconKeyring) { h.Keyring = kr }
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	response.WriteJSON(w, status, map[string]any{"detail": msg, "error": msg})
+	response.WriteJSON(w, status, map[string]any{"detail": msg})
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -410,7 +410,7 @@ func (h *Handler) DeleteProfile(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, r, http.StatusNotFound, kind+" profile not found")
-		case errors.Is(err, store.ErrAgentProfileInUse), errors.Is(err, store.ErrDeliveryProfileInUse), errors.Is(err, store.ErrProfileInUse):
+		case errors.Is(err, store.ErrProfileInUse):
 			writeErr(w, r, http.StatusConflict, err.Error())
 		default:
 			if strings.Contains(strings.ToLower(err.Error()), "builtin") {
@@ -848,7 +848,7 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 		"behavior_revision": rb.BehaviorRecord.Revision, "transport_revision": rb.TransportRecord.Revision,
 		"packaging_revision": rb.PackagingRecord.Revision,
 		"recipe_revision":    rb.Recipe.Revision,
-		"cache_tier":         tier, "estimated_hit_tier": tier, "cache_warm": tier != "none",
+		"cache_tier":         tier, "cache_warm": tier != "none",
 	}
 	p50Stages, p50Total := h.buildStageP50(r.Context(), rb.Recipe.ID)
 	resp["p50_stage_ms"] = p50Stages

@@ -78,7 +78,7 @@ const SHELL_ROUTES: ReadonlyArray<readonly [string, ReactNode]> = [
   ['/dashboard', <DashboardPage />],
   ['/campaigns', <CampaignsPage />],
   ['/campaigns/:id', <CampaignDetailPage />],
-  ['/targets', <AudiencePage defaultTab="people" />],
+  ['/targets', <AudiencePage />],
   ['/kits', <KitsPage />],
   ['/org/:id', <OrgUnitDetailPage />],
   ['/rosters/:id', <RosterDetailPage />],

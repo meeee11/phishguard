@@ -28,42 +28,37 @@
 7. **破坏性二次确认（`confirm: true`）**：
    - 标注 `destructiveHint: true` 的工具必须显式传 `confirm: true`，否则服务端拒绝执行。
 8. **局部更新（PUT）与参数自修复**：
-   - 演练/站点/模板/SMTP/人员/场景页与流转（`scenario_page_update`、`scenario_transition_update`）等 `*_update` 工具：省略字段 = 保持原值；传 `""` = 清空该字段；**显式传 `null` 会触发 422 校验错误**。
+   - 演练/站点/模板/人员/场景页与流转（`scenario_page_update`、`scenario_transition_update`）等 `*_update` 工具：省略字段 = 保持原值；传 `""` = 清空该字段；**显式传 `null` 会触发 422 校验错误**。
    - 结构化请求体工具同时接受标准 `{"body": {...}}` 与顶层扁平字段；若传错键名或漏必填项，服务端 `-32602` 报错会自动附带允许的参数清单与扁平字段列表，便于 1 轮修正。
-   - 系统设置 `settings_*_set`（PUT）与 `smtp_pools_update` 为**全量覆盖**语义：修改前必须先调用对应的 `*_get` 读取原对象，修改目标键后整包写回。
 9. **乐观锁冲突（`expected_revision`）**：
-   - `campaigns_update` / `templates_update` / `smtp_accounts_update` 等传入上次读取的 `updated_at`（UTC 毫秒整数），载荷构建器 v4 的 Profile / Recipe 更新传入整数 `revision`；若期间被他人修改，服务端返回 `409`，应重新读取最新快照后合并再写。
+   - `campaigns_update` / `templates_update` / `smtp_accounts_update` 等传入上次读取的 `updated_at`（UTC 毫秒整数），载荷构建器的 Profile / Recipe 更新传入整数 `revision`；若期间被他人修改，服务端返回 `409`，应重新读取最新快照后合并再写。
 10. **错误解析与内置规范资源**：
     - 失败响应遵循 RFC 9457 Problem Details，优先判断 `key`（稳定错误码）和 `fields`（字段级校验错误映射），不要依赖中英文错误文案做字符串匹配。
-    - 可随时通过 `resources/read` 读取 `phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder-v4`。
+    - 可随时通过 `resources/read` 读取 `phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder`。
 
 ---
 
-## 二、常用 MCP 工具速查表（按领域分组）
+## 二、全量 MCP 工具速查表（8 个工具组 / 124 个工具）
 
-| 分组 | 常用读工具 | 常用写工具 | 破坏性工具（需 `confirm: true`） |
+| 分组 | 读工具 | 写工具 | 破坏性工具（需 `confirm: true`） |
 | :--- | :--- | :--- | :--- |
-| **概览与运维** | `drill_overview`, `dashboard_summary`, `dashboard_readiness`, `dashboard_timeseries`, `global_search`, `ops_health_detail`, `ops_status`, `check_port` | — | — |
-| **组织与受众** | `org_units_list`, `org_units_get`, `org_unit_members`, `org_unit_risk_trend`, `persons_list`, `persons_get`, `persons_resolve_addresses`, `persons_risk`, `persons_submissions`, `rosters_list`, `roster_versions_list`, `roster_version_get`, `roster_version_diff` | `audience_prepare_roster`, `org_units_create`, `org_units_update`, `org_units_move`, `persons_create`, `persons_update`, `persons_import`, `persons_memberships_assign`, `rosters_create`, `roster_versions_create`, `roster_version_members_add`, `roster_version_publish` | `org_units_delete`, `persons_delete`, `rosters_delete`, `roster_version_delete` |
-| **场景编排** | `scenarios_list`, `scenarios_get`, `scenarios_blueprints`, `scenarios_publish_status`, `scenarios_validate`, `scenarios_sandbox_render`, `scenarios_flow_graph`, `scenarios_export`, `scenario_page_get`, `scenario_transitions_list`, `kits_page_presets`, `flow_funnel`, `flow_branches`, `flow_journey`, `flow_status` | `scenarios_create`, `scenarios_ai_generate`, `scenarios_create_from_blueprint`, `scenarios_update`, `scenarios_publish`, `scenarios_duplicate`, `scenarios_import`, `scenario_pages_create`, `scenario_page_update`, `scenario_transitions_create`, `scenario_transition_update` | `scenarios_delete`, `scenario_page_delete`, `scenario_transition_delete` |
-| **落地站点** | `sites_list`, `sites_get`, `sites_network_interfaces`, `sites_routes`, `sites_simulate`, `sites_timeline`, `sites_callbacks_list`, `sites_certificate_list`, `sites_probe_url`, `sites_tunnel_status` | `sites_create`, `sites_update`, `sites_start`, `sites_stop`, `sites_preview_link`, `sites_tunnel_start`, `sites_tunnel_stop`, `sites_tunnel_preview_link`, `sites_certificate_set` | `sites_delete`, `sites_callback_delete`, `sites_callbacks_clear`, `sites_certificate_delete` |
-| **邮件模板与附件** | `templates_list`, `templates_get`, `templates_export`, `templates_spam_check`, `kits_list`, `kits_get`, `kits_export`, `attachments_list`, `attachments_get` | `templates_create`, `templates_update`, `templates_clone`, `templates_import`, `kits_create`, `kits_update`, `kits_clone`, `kits_instantiate`, `kits_import` | `templates_delete`, `kits_delete`, `attachments_delete` |
-| **SMTP 与发信池** | `smtp_accounts_list`, `smtp_accounts_get`, `smtp_accounts_dns_check`, `smtp_pools_list`, `smtp_pools_get` | `smtp_accounts_create`, `smtp_accounts_update`, `smtp_accounts_set_default`, `smtp_accounts_clear_default`, `smtp_accounts_test`*, `smtp_pools_create`, `smtp_pools_update`, `smtp_pools_test`* | `smtp_accounts_delete`, `smtp_pools_delete` |
-| **演练活动** | `campaign_summary`, `campaign_debrief`, `campaigns_report_json`, `campaigns_list`, `campaigns_get`, `campaigns_precheck`, `campaigns_deletion_impact`, `campaigns_jobs`, `campaigns_job_targets`, `campaigns_funnel`, `campaigns_link_stats`, `campaigns_war_room`, `campaigns_compare`, `campaigns_stats`, `campaigns_org_unit_stats`, `campaigns_form_submissions`, `campaigns_targets_list`, `campaigns_target_events`, `campaigns_logs`, `campaigns_links_list`, `campaigns_attachment_status` | `campaigns_create`, `campaigns_update`, `campaigns_clone`, `campaigns_test_send`*, `campaigns_targets_add`, `campaigns_links_generate`, `campaigns_start`*, `campaigns_pause`, `campaigns_complete`, `campaigns_cancel`, `campaigns_restore`, `campaigns_resend`*, `campaigns_retry_failed`* | `campaigns_delete`, `campaigns_archive`, `campaigns_target_remove`, `campaigns_targets_batch_remove`, `campaigns_links_revoke` |
-| **载荷与回连** | `beacon_listeners_list`, `beacon_listeners_get`, `beacon_hosts_list`, `beacon_hosts_get`, `beacon_host_evidence`, `beacon_payload_evidence`, `beacon_runs_list`, `beacon_runs_get`, `beacon_observations_list`, `beacon_evidence_list`, `beacon_evidence_quota`, `builder_catalog`, `builder_schema_get`, `builder_toolchain`, `builder_defaults`, `builder_headers_list`, `builder_keyring_list`, `builder_behavior_profiles_list`, `builder_behavior_profile_get`, `builder_transport_profiles_list`, `builder_transport_profile_get`, `builder_packaging_profiles_list`, `builder_packaging_profile_get`, `builder_revisions_list`, `builder_revision_get`, `builder_revision_diff`, `builder_recipes_list`, `builder_recipe_get`, `builder_builds_list`, `builder_build_get`, `builder_payloads_list`, `builder_payload_get` | `beacon_listeners_create`, `beacon_listeners_update`, `beacon_listeners_start`, `beacon_listeners_stop`, `beacon_evidence_pin`, `builder_header_create`, `builder_header_update`, `builder_behavior_profile_create`, `builder_behavior_profile_update`, `builder_transport_profile_create`, `builder_transport_profile_update`, `builder_packaging_profile_create`, `builder_packaging_profile_update`, `builder_revision_restore`, `builder_recipe_create`, `builder_recipe_update`, `builder_check`, `builder_generate_source`, `builder_ai_draft` | `beacon_listeners_delete`, `beacon_payload_revoke`, `beacon_host_delete`, `beacon_host_merge`, `builder_header_delete`, `builder_keyring_rotate`, `builder_keyring_delete`, `builder_behavior_profile_delete`, `builder_transport_profile_delete`, `builder_packaging_profile_delete`, `builder_recipe_delete`, `builder_build` |
-| **LLM 模型接口** | `llm_configs_list`, `llm_configs_get`, `llm_configs_probe`, `llm_models_probe` | `llm_configs_create`, `llm_configs_update`, `llm_generate` | `llm_configs_delete` |
-| **治理与设置** | `settings_mcp`, `mcp_tool_stats`, `settings_geoip_status`, `settings_geoip_lookup`, `settings_llm_get`, `settings_connectivity_get`, `settings_notification_get`, `settings_webhooks_get`, `settings_retention_get`, `settings_ua_filters_get`, `settings_blocked_emails_get`, `settings_bounces_list`, `settings_access_guard_get`, `notifications_list`, `audit_logs_list`, `drop_events_list` | `settings_geoip_zones_set`, `settings_notification_set`, `settings_webhooks_set`, `settings_webhooks_test`, `settings_retention_set`, `settings_ua_filters_set`, `settings_blocked_emails_add`, `settings_bounces_add`, `settings_access_guard_set`, `settings_access_guard_ban_add`, `settings_access_guard_unban` | `settings_retention_run`, `settings_blocked_emails_remove`, `settings_bounces_remove`, `settings_access_guard_ban_remove` |
+| **`overview`（概览与审计 · 6）** | `drill_overview`, `global_search`, `ops_status`, `dashboard_timeseries`, `audit_logs_list`, `drop_events_list` | — | — |
+| **`audience`（组织与受众 · 16）** | `org_units_list`, `org_unit_risk_trend`, `persons_list`, `persons_get`, `persons_risk`, `persons_submissions`, `rosters_list`, `roster_versions_list`, `roster_version_get` | `audience_prepare_roster`, `org_units_create`, `org_units_update`, `persons_create`, `persons_update`, `persons_import` | `org_units_delete` |
+| **`content`（模板与场景 · 31）** | `kits_list`, `kits_get`, `templates_list`, `templates_get`, `templates_spam_check`, `attachments_list`, `scenarios_list`, `scenarios_get`, `scenarios_blueprints`, `scenarios_validate`, `scenarios_sandbox_render`, `scenario_page_get`, `scenario_transitions_list` | `kits_create`, `kits_instantiate`, `templates_create`, `templates_update`, `templates_clone`, `scenarios_create_from_blueprint`, `scenarios_create`, `scenarios_update`, `scenarios_import`, `scenarios_publish`, `scenario_pages_create`, `scenario_page_update`, `scenario_transitions_create`, `scenario_transition_update` | `templates_delete`, `scenarios_delete`, `scenario_page_delete`, `scenario_transition_delete` |
+| **`sites`（站点托管 · 12）** | `sites_list`, `sites_get`, `check_port`, `sites_routes`, `sites_simulate`, `sites_probe_url`, `sites_callbacks_list` | `sites_create`, `sites_update`, `sites_start`, `sites_stop` | `sites_delete` |
+| **`smtp`（发信与探活 · 7）** | `smtp_accounts_list`, `smtp_accounts_get`, `smtp_accounts_dns_check`, `smtp_pools_list`, `smtp_pools_get` | `smtp_accounts_test`*, `smtp_pools_test`* | — |
+| **`campaigns`（演练活动 · 28）** | `campaigns_list`, `campaigns_get`, `campaign_summary`, `campaign_debrief`, `campaigns_precheck`, `campaigns_targets_list`, `campaigns_links_list`, `campaigns_jobs`, `campaigns_stats`, `campaigns_org_unit_stats`, `campaigns_form_submissions`, `campaigns_logs`, `campaigns_compare` | `campaigns_create`, `campaigns_update`, `campaigns_clone`, `campaigns_start`*, `campaigns_test_send`*, `campaigns_pause`, `campaigns_resend`*, `campaigns_retry_failed`*, `campaigns_targets_add`, `campaigns_links_generate` | `campaigns_delete`, `campaigns_complete`, `campaigns_cancel`, `campaigns_targets_batch_remove`, `campaigns_links_revoke` |
+| **`beacon`（反连遥测 · 11）** | `beacon_listeners_list`, `beacon_hosts_list`, `beacon_hosts_get`, `beacon_runs_list`, `beacon_runs_get` | `beacon_listeners_create`, `beacon_listeners_update`, `beacon_listeners_start`, `beacon_listeners_stop` | `beacon_listeners_delete`, `beacon_payload_revoke` |
+| **`builder`（载荷构建 · 13）** | `builder_profiles_list`, `builder_profiles_get`, `builder_recipes_list`, `builder_recipe_get`, `builder_toolchain`, `builder_check` | `builder_profiles_create`, `builder_profiles_update`, `builder_recipe_create`, `builder_recipe_update` | `builder_profiles_delete`, `builder_recipe_delete`, `builder_build` |
 
-> 注：带 `*` 的工具受 `allow_sending` 全局开关限制（其中 `smtp_accounts_test` / `smtp_pools_test` 在传 `validate_only: true` 时免受限制）。
+> 注：带 `*` 的工具受 `allow_sending` 全局开关限制（其中 `smtp_accounts_test` / `smtp_pools_test` 在传 `validate_only: true` 时免受限制）；`builder_profiles_*` 通过 `kind` 参数统一操作 `behavior` / `transport` / `packaging` 三类配置。
 
 ---
 
 ## 三、刻意不走 MCP 的操作（需引导用户到 Web 控制台完成）
 
-MCP 仅传输纯 JSON，以下涉及二进制多段上传或宿主基础设施/安全根权限的操作**没有对应 MCP 工具**，遇到时应直接告知用户在控制台操作：
-1. **上传附件文件**（`附件库 → 上传附件`）
-2. **上传 CSV 文件导入人员**（MCP 请改用 `audience_prepare_roster` 或 `persons_import` 传 JSON 行）
-3. **上传或维护落地站点静态资源与 Favicon**（如 Logo/Favicon 图片）
-4. **EXE 载荷产物的二进制下载与图标/资源/签名附件上传**（MCP 支持配置管理、源码生成及 `builder_build` 触发构建并返回元数据，二进制产物需在 Web 控制台下载）
-5. **开关 MCP 服务、调整暴露工具组、创建/吊销 MCP 令牌、开关「允许 MCP 触发发信」、修改私网放行策略（LLM/连通性）、ACME、反代信任 IP、共享虚拟主机端口、MinGW 路径与 SQLite VACUUM**（`系统设置`）
-6. **下载超过 256 KiB 的归档 ZIP 包、PDF/Word/HTML 报告或大型附件**（AI 复盘请用 `campaign_debrief` 或 `campaigns_report_json`）
+以下涉及二进制上传、大文件导出或凭据/宿主基础设施权限的操作**没有对应 MCP 工具**，遇到时应直接告知用户在控制台操作：
+1. **上传附件文件、CSV 人员文件、站点静态资源与 Favicon**（人员导入请改用 `audience_prepare_roster` 或 `persons_import` 传 JSON 行）
+2. **下载 EXE/ZIP 载荷二进制、PDF/Word/HTML 报告、演练冷归档 ZIP 包或大型附件**（AI 复盘请用 `campaign_debrief`）
+3. **新增/修改/删除 SMTP 账号凭据与发信池、上传 TLS 私钥证书、配置 Cloudflare Tunnel Token、管理 LLM 端点与信标 ECDH 密钥环**
+4. **全部系统设置**（MCP 开关与令牌、通知/Webhook、数据留存、UA 过滤、GeoIP、Access Guard、私网策略、ACME、反代信任 IP、共享虚拟主机端口、MinGW 路径与 SQLite 维护）

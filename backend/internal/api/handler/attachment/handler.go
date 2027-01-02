@@ -342,9 +342,9 @@ func (h *Handler) findAttachmentReferences(ctx context.Context, id string, prelo
 			continue
 		}
 		if p.Kind == "packaging" {
-			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_delivery_profile", msg.Params{"name": p.Name})))
+			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_packaging_profile", msg.Params{"name": p.Name})))
 		} else {
-			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_agent_profile", msg.Params{"name": p.Name})))
+			add(i18n.RenderCtx(ctx, msg.M("attachment.ref_behavior_profile", msg.Params{"name": p.Name})))
 		}
 	}
 	return refs, nil

@@ -17,4 +17,4 @@
 - **Cursor**：复制到 `.cursor/skills/phishguard-mcp-ops/`（或全局 `~/.cursor/skills/phishguard-mcp-ops/`）
 - **其他不支持自动发现 Skill 的外部大模型**：直接把 [`phishguard-mcp-ops/SKILL.md`](phishguard-mcp-ops/SKILL.md) 与 `references/` 目录中的 Markdown 文档作为系统提示或上下文提供给模型。
 
-> 提示：使用前需由管理员在 PHISHGUARD 控制台「系统设置 → MCP」启用端点、按需勾选工具组并创建 Bearer 令牌；默认关闭「允许 AI 发送」，仅允许筹备草稿与无损探活。
+> 提示：使用前需由管理员在 PHISHGUARD 控制台「系统设置 → AI 与 MCP → MCP 代理服务」启用端点、按需勾选工具组并创建 Bearer 令牌；默认关闭「允许 AI 发送」，仅允许筹备草稿与无损探活。

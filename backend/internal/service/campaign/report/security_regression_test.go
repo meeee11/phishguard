@@ -10,7 +10,7 @@ import (
 	"phishguard/pkg/i18n"
 )
 
-// R3-30 & R3-31: English department finding must print "clicked of denom" (not inverted),
+// English department finding must print "clicked of denom" (not inverted),
 // and appendix truncation notice must print MaxAppendixRows (not omitted count).
 func TestReportEnglishDeptFindingAndAppendixNotice(t *testing.T) {
 	subs := make([]Submission, 12)

@@ -184,7 +184,6 @@ cp "$repo_root/CHANGELOG.md" "$dist_dir/CHANGELOG.md"
 [ -f "$repo_root/LICENSE" ] && cp "$repo_root/LICENSE" "$dist_dir/LICENSE"
 [ -f "$repo_root/SECURITY.md" ] && cp "$repo_root/SECURITY.md" "$dist_dir/SECURITY.md"
 for doc_md in "$repo_root"/docs/*.md; do
-  [[ "$(basename "$doc_md")" == "architecture-v4-upgrade.md" ]] && continue
   cp "$doc_md" "$dist_dir/docs/"
 done
 if compgen -G "$repo_root/docs/screenshots/*.png" > /dev/null; then

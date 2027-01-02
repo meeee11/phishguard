@@ -52,24 +52,25 @@ var builtinResources = []builtinResource{
 
 ## 1. Safety & Governance Gates
 - Only authorized internal security-awareness drills are permitted.
-- Destructive tools require confirm=true; check *_deletion_impact first when available.
+- Destructive tools require confirm=true.
 - Sending switch (allow_sending, default false): when off, campaigns_start, campaigns_test_send, campaigns_resend, campaigns_retry_failed, real-send smtp_accounts_test/smtp_pools_test, and schedule edits on already-armed (scheduled/running) campaigns are blocked. Creating or editing draft schedules and validate_only=true SMTP probes are allowed.
+- System settings, SMTP credentials, TLS certificates, Cloudflare tunnels, LLM endpoints, and beacon keyrings are intentionally managed in the web console only (not exposed over MCP).
 - Mask sensitive captured fields (passwords/OTPs/tokens) when summarizing campaigns_form_submissions unless explicitly asked otherwise.
 
 ## 2. Standard Workflow (Minimal Tool Calls)
 1. **Inventory**: Call drill_overview first (1 call replaces readiness + ops + mcp settings + asset listing). Reuse existing healthy SMTP/sites/templates/scenarios whenever possible.
 2. **Audience**: Prefer audience_prepare_roster (1 call atomically upserts people with auto-created org_path placements, creates/appends the roster version, and publishes it). Passing the returned roster_version_id to campaigns_create automatically enrolls all members.
 3. **Scenario & Template (Fast Paths First)**:
-   - Prefer kits_list -> kits_instantiate for ready-made bundles, scenarios_create_from_blueprint for templates, or scenarios_ai_generate for one-shot AI scenario generation.
-   - After manual edits, always run scenarios_validate and optionally dry-run with scenarios_sandbox_render before serving.
+   - Prefer kits_list -> kits_instantiate for ready-made bundles, scenarios_create_from_blueprint for templates, or scenarios_import for atomic multi-page creation.
+   - After edits, always run scenarios_validate and optionally dry-run with scenarios_sandbox_render before serving.
 4. **Landing Site**:
    - Port mode: default bind_addr="0.0.0.0" (use 127.0.0.1 only for local-only tests). Always set a reachable public_url.
-   - Check local port availability with check_port, start with sites_start, dry-run routing/policy with sites_simulate, and verify reachability with sites_probe_url + sites_preview_link.
+   - Check local port availability with check_port, start with sites_start, dry-run routing/policy with sites_simulate, and verify reachability with sites_probe_url.
 5. **Campaign Assembly**:
    - Create draft with campaigns_create -> run campaigns_precheck (fix all blocking=true issues).
    - Default stop point: deliver a precheck-passing ready draft. Only call campaigns_test_send or campaigns_start if explicitly instructed and allow_sending=true.
 6. **Monitoring & Debrief**:
-   - Use campaign_summary for live progress (config + precheck + funnel + jobs in 1 call) and campaign_debrief for post-drill debriefs (1 call for structured JSON report + auto-masked form submissions). Drill further with campaigns_war_room, campaigns_report_json, campaigns_logs, and drop_events_list as needed.
+   - Use campaign_summary for live progress (config + precheck + funnel + jobs in 1 call) and campaign_debrief for post-drill debriefs (1 call for structured JSON report + auto-masked form submissions). Drill further with campaigns_stats, campaigns_logs, and drop_events_list as needed.
 
 ## 3. Universal API Contracts
 - Pagination: page is 1-based; page_size max is 100. Loop pages while page * page_size < total.
@@ -165,18 +166,17 @@ var builtinResources = []builtinResource{
 		text: `# PHISHGUARD Payload Builder (MCP Quick Reference)
 
 ## 1. Resource Model (4 immutable-versioned kinds)
-- **behavior**: {schema_version: 1, custom_source: "<C++17 source>", files?: [...], compile?: {...}}; compiled with MinGW-w64 and must implement int main(). Built-in read-only headers (inspect full source via builder_headers_list): agent_runtime.h (auto-included: config(), Sink/Record/Field, records_json(), send_events_frame(), send_pending_artifacts()), agent_win.h, agent_crypto.h, agent_json.h, and opt-in agent_pdf.h (agentpdf::open_workspace / open_relative). Workspace files under resources/ are embedded as PE RT_RCDATA and accessible via auto-generated agent_workspace.h (agentws::read / drop_temp / exists); user-defined shared headers can be managed via builder_header_create / update / delete.
-- **transport**: method POST|PUT, path, headers, user_agent, codec raw|json_b64|form_b64, response retry policy. Builtin presets are read-only: builtin-https-raw@v1, builtin-https-json@v1, builtin-https-form@v1.
-- **packaging**: metadata (icon/resources/signature attachments, strip_manifest, version_info) + delivery tree (executable/document/text/shortcut, none|zip, none|aes256, fixed|per_target password).
-- **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin=latest (default streamlined flow) or pinned (revision>=1 required); endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1.
+- **behavior** (kind="behavior"): {schema_version: 1, custom_source: "<C++17 source>", files?: [{path, content|content_base64}], compile?: {std, optimization, subsystem, defines, include_dirs, libraries, flags_preset}}; compiled with MinGW-w64 and must implement int main(). Built-in read-only headers automatically available: agent_runtime.h (auto-included: agentrt::load_config(), config(), Sink/Record/Field, records_json(), send_events_frame(), send_pending_artifacts()), agent_win.h, agent_crypto.h, agent_json.h, and opt-in agent_pdf.h (agentpdf::open_workspace / open_relative). Workspace files under resources/ embed as PE RT_RCDATA accessible via auto-generated agent_workspace.h (agentws::read / drop_temp / exists).
+- **transport** (kind="transport"): {schema_version: 1, transport: "https_post", method: "POST"|"PUT", path, headers?, user_agent?, codec: "raw"|"json_b64"|"form_b64", response: {max_retries, base_backoff_ms, max_backoff_ms, jitter}}. Builtin presets are read-only: builtin-https-raw@v1, builtin-https-json@v1, builtin-https-form@v1.
+- **packaging** (kind="packaging"): {schema_version: 1, metadata: {icon_attachment_id?, resources_attachment_id?, signature_attachment_id?, strip_manifest?, version_info?}, delivery: {schema_version: 1, entry, nodes: [{id, type: "executable"|"document"|"text"|"shortcut", filename, ...}], container?: {type: "none"|"zip", encryption?: "none"|"aes256", password_mode?: "none"|"fixed"|"per_target", password?}}}.
+- **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin="latest" or pin="pinned" (revision>=1 required); endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1.
 
 ## 2. Workflow
-1. Call builder_catalog, builder_defaults, builder_headers_list, and builder_schema_get(kind) before authoring configs or C++ behavior code.
-2. Reuse existing profiles/recipes via list tools; create only when needed. Use builder_generate_source for behavior C++ candidates and builder_ai_draft for transport/packaging/recipe; review the result, then create explicitly — AI generation never saves.
-3. Every save creates an immutable revision (rN). Updates take expected_revision (integer) and return 409 on conflict. Never silently repin recipe refs on update; when upgrading a pinned ref, compute diff first via builder_revision_diff, then PUT with the explicit new ref.
-4. Inspect history with builder_revisions_list / builder_revision_get / builder_revision_diff; restore by appending via builder_revision_restore (never rewrites old revisions).
-5. Validate build plan with builder_check (read-only: cache tier + historical p50 timings, no build). builder_build requires confirm=true, returns metadata (build_id/payload_id/sha256/hit_tier); download binary from console. Inspect or rotate ECDH keys via builder_keyring_list / builder_keyring_rotate (confirm=true) / builder_keyring_delete (confirm=true).
-6. Telemetry: use beacon_hosts_list / beacon_runs_list (supports listener_id & q) / beacon_runs_get(run_id) / beacon_observations_list (supports run_id) / beacon_evidence_list (supports run_id) (server-side pagination, loop while page*page_size<total), beacon_evidence_quota, beacon_evidence_pin, beacon_host_merge (source_host_id into path target). Revoking a payload is irreversible (beacon_payload_revoke).
+1. Check compiler readiness with builder_toolchain.
+2. Manage all three profile kinds via the unified tools builder_profiles_list / builder_profiles_get / builder_profiles_create / builder_profiles_update / builder_profiles_delete (pass kind: "behavior" | "transport" | "packaging"). Manage recipes via builder_recipes_list / builder_recipe_get / builder_recipe_create / builder_recipe_update / builder_recipe_delete.
+3. Every save creates an immutable revision (rN). Updates take expected_revision (integer) and return 409 on conflict. Never silently repin recipe refs on update.
+4. Validate build plan with builder_check (read-only: cache tier + historical p50 timings, no build). builder_build requires confirm=true and returns metadata (build_id/payload_id/sha256/hit_tier); download binary from console. Manage custom shared headers, revision diff/restore, and ECDH keyrings in the web console.
+5. Telemetry: manage listeners via beacon_listeners_*, inspect callbacks via beacon_hosts_list / beacon_hosts_get and beacon_runs_list / beacon_runs_get (each returns associated observations and evidence; server-side pagination). Revoking a payload is irreversible (beacon_payload_revoke, confirm=true).
 
 ## 3. Protocol & Status Semantics (server-enforced)
 - Envelope magic 0x01: ECDH P-256 + HKDF-SHA256(info="pg-env-v1"||header) + AES-256-GCM with full header AAD.
@@ -264,7 +264,7 @@ Execution steps:
 1. Call drill_overview first to inspect readiness, allow_sending status, and existing reusable SMTP/sites/templates/scenarios/rosters.
 2. Prepare new targets in one step via audience_prepare_roster (or reuse an existing published roster_version_id from drill_overview).
 3. Check phishguard://guides/template-variables and phishguard://guides/scenario-schema if creating custom content.
-4. Prefer kits_list -> kits_instantiate, scenarios_create_from_blueprint, or scenarios_ai_generate over building pages one by one.
+4. Prefer kits_list -> kits_instantiate, scenarios_create_from_blueprint, or scenarios_import over building pages one by one.
 5. Validate the scenario with scenarios_validate and dry-run key steps with scenarios_sandbox_render; verify email deliverability with templates_spam_check.
 6. Bind/start the landing site (check_port if creating a new port-mode site; ensure public_url is reachable), then verify with sites_simulate and sites_probe_url.
 7. Create the campaign draft via campaigns_create, run campaigns_precheck, and fix any blocking issues.
@@ -275,9 +275,9 @@ Execution steps:
 		cid := strings.TrimSpace(args["campaign_id"])
 		text := fmt.Sprintf(`Analyze PHISHGUARD campaign %q and produce a structured security-awareness debrief:
 1. Call campaign_debrief(campaign_id=%q) for the structured JSON report (funnel, org-unit risk, link hotspots, daily trend, drop reasons, previous-drill comparison) plus auto-masked form submissions.
-2. Call campaign_summary(campaign_id=%q) and campaigns_war_room(campaign_id=%q) if live send jobs, waves, or geo/device breakdowns are needed.
+2. Call campaign_summary(campaign_id=%q) if live precheck, send jobs, or wave schedules are needed.
 3. Check drop_events_list(campaign_id=%q) to inspect individual scanner-filtered or blocked events if drop counts are elevated.
-4. Deliver: (a) executive funnel KPIs, (b) highest-risk departments & recurring patterns, (c) delivery/filtering anomalies, and (d) concrete remediation recommendations. Keep captured credentials masked unless explicitly asked otherwise.`, cid, cid, cid, cid, cid)
+4. Deliver: (a) executive funnel KPIs, (b) highest-risk departments & recurring patterns, (c) delivery/filtering anomalies, and (d) concrete remediation recommendations. Keep captured credentials masked unless explicitly asked otherwise.`, cid, cid, cid, cid)
 		return "Analyze phishing drill outcomes and risk hotspots", []promptMessage{{Role: "user", Content: textContent{Type: "text", Text: text}}}, true
 
 	case "troubleshoot_delivery":
@@ -287,11 +287,10 @@ Execution steps:
 			scope = fmt.Sprintf("campaign %q", cid)
 		}
 		text := fmt.Sprintf(`Diagnose email delivery and tracking issues for %s:
-1. Check campaigns_precheck and campaigns_logs (if campaign_id is provided) to identify exact SMTP errors or skipped targets.
+1. Check campaigns_precheck and campaigns_logs (if campaign_id is provided) to identify exact SMTP errors, bounce suppressions, or skipped targets.
 2. Check smtp_accounts_list, run smtp_accounts_test with validate_only=true, and run smtp_accounts_dns_check for MX/SPF/DMARC/DKIM issues.
-3. Check settings_bounces_list and drop_events_list for hard-bounce suppressions, blocked emails, or scanner filters.
-4. Check settings_connectivity_get if private/loopback targets are failing.
-5. Summarize root causes with exact RFC 9457 error keys and concrete fixes.`, scope)
+3. Check drop_events_list for blocked emails, scanner filters, or invalid-token drops.
+4. Summarize root causes with exact RFC 9457 error keys and concrete fixes (guide the admin to System Settings in the web console for bounce list or connectivity policy changes).`, scope)
 		return "Troubleshoot phishing drill delivery and tracking issues", []promptMessage{{Role: "user", Content: textContent{Type: "text", Text: text}}}, true
 	}
 	return "", nil, false

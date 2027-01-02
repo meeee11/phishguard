@@ -18,8 +18,6 @@ const VALID_BUILDER_TABS: ReadonlySet<string> = new Set([
 ]);
 
 export function parseBuilderTab(raw: string | null): BuilderTab {
-  if (raw === 'agents') return 'behavior';
-  if (raw === 'deliveries') return 'packaging';
   return raw && VALID_BUILDER_TABS.has(raw) ? (raw as BuilderTab) : 'build';
 }
 

@@ -5,7 +5,7 @@ import { renderWithProviders } from '@/test/renderWithProviders';
 import { formatAuditMetadataSummary } from './auditLabels';
 import { AuditInspectSheet } from './AuditInspectSheet';
 
-describe('Audit privacy redaction (P1-12)', () => {
+describe('Audit privacy redaction', () => {
   it('redacts sensitive changes[].before/after in both diff table and JSON metadata when maskSensitive is true', () => {
     const log: AuditLog = {
       id: 'log-1',

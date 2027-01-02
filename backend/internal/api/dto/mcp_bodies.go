@@ -146,7 +146,7 @@ type (
 		Pinned bool `json:"pinned" mcp:"desc=True to pin evidence against automatic quota pruning, false to unpin"`
 	}
 	BuilderAIDraftRequest struct {
-		Kind     string   `json:"kind" mcp:"enum=transport|packaging|recipe;desc=Resource kind to draft (behavior is C++: use builder_generate_source)"`
+		Kind     string   `json:"kind" mcp:"enum=transport|packaging|recipe;desc=Resource kind to draft"`
 		Prompt   string   `json:"prompt" mcp:"desc=Natural-language description of desired configuration"`
 		Current  JSONText `json:"current" mcp:"optional;json=object;desc=Existing draft to modify"`
 		ConfigID string   `json:"config_id" mcp:"optional;desc=LLM endpoint config ID"`
@@ -163,9 +163,6 @@ type (
 		Source       string `json:"source" mcp:"optional;enum=manual|campaign|distribution"`
 		OutputName   string `json:"output_name" mcp:"optional"`
 		ExpiresInSec int    `json:"expires_in_sec" mcp:"optional;desc=Payload credential TTL in seconds (0 = no expiry)"`
-	}
-	NotificationSettingsRequest struct {
-		CredentialAlertOnce bool `json:"credential_alert_once" mcp:"desc=Emit only one submission alert per target per campaign"`
 	}
 	UAFilterRuleRequest struct {
 		ID      string `json:"id" mcp:"optional;desc=Rule ID (auto-generated if omitted)"`

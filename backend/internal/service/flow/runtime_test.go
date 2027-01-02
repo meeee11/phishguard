@@ -520,7 +520,7 @@ func TestSimulateSandboxAutoplayHints(t *testing.T) {
 }
 
 func TestConditionToStringScalarTypesAndPageLoadCyclePreservesState(t *testing.T) {
-	// P1-15: toString handles boolean and integer JSON condition values instead of returning "".
+	// toString handles boolean and integer JSON condition values instead of returning "".
 	if got := toString(true); got != "true" {
 		t.Fatalf("toString(true) = %q, want \"true\"", got)
 	}
@@ -531,7 +531,7 @@ func TestConditionToStringScalarTypesAndPageLoadCyclePreservesState(t *testing.T
 		t.Fatalf("toString(42) = %q, want \"42\"", got)
 	}
 
-	// P1-6: page_load cycle detection blocks BEFORE mutating session.CurrentPageID or finishing session.
+	// page_load cycle detection blocks BEFORE mutating session.CurrentPageID or finishing session.
 	ctx := context.Background()
 	eng, st := newRuntimeEngine(t)
 	camp, tgt := addCampaignTarget(t, st, "cycle@example.test")

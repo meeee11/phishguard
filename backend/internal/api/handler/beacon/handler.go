@@ -21,7 +21,6 @@ import (
 	eventssvc "phishguard/internal/service/events"
 	"phishguard/internal/store"
 	"phishguard/internal/telemetry"
-	"phishguard/internal/util"
 )
 
 type ListenerService interface {
@@ -50,7 +49,7 @@ func New(st store.Store, svc *telemetry.Service, audit shared.AuditFn, evidenceD
 func (h *Handler) SetBroker(b *eventssvc.Broker) { h.broker = b }
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	response.WriteJSON(w, status, map[string]any{"detail": msg, "error": msg})
+	response.WriteJSON(w, status, map[string]any{"detail": msg})
 }
 
 func (h *Handler) ListListeners(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +67,6 @@ type listenerRequest struct {
 	BindAddr     string  `json:"bind_addr"`
 	CallbackHost *string `json:"callback_host"`
 	Port         int     `json:"port"`
-	Status       *string `json:"status"`
 	CodecMode    *string `json:"codec_mode"`
 }
 
@@ -294,11 +292,9 @@ func (h *Handler) ListHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	search := util.FirstNonEmpty(q.Get("q"), q.Get("search"))
-	campaignID := util.FirstNonEmpty(q.Get("campaign_id"), q.Get("campaign"))
 	items, total, err := h.svc.QueryHosts(r.Context(), telemetry.HostQuery{
-		Page: page, PageSize: pageSize, CampaignID: campaignID,
-		ListenerID: q.Get("listener_id"), Search: search, Activity: q.Get("activity"), Sort: q.Get("sort"),
+		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
+		ListenerID: q.Get("listener_id"), Search: q.Get("q"), Activity: q.Get("activity"), Sort: q.Get("sort"),
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
@@ -313,12 +309,10 @@ func (h *Handler) ListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	page, pageSize := shared.PageParams(r)
 	q := r.URL.Query()
-	search := util.FirstNonEmpty(q.Get("q"), q.Get("search"))
-	campaignID := util.FirstNonEmpty(q.Get("campaign_id"), q.Get("campaign"))
 	items, total, err := h.svc.QueryRuns(r.Context(), telemetry.RunQuery{
-		Page: page, PageSize: pageSize, CampaignID: campaignID,
+		Page: page, PageSize: pageSize, CampaignID: q.Get("campaign_id"),
 		ListenerID: q.Get("listener_id"), PayloadID: q.Get("payload_id"),
-		HostID: q.Get("host_id"), Search: search,
+		HostID: q.Get("host_id"), Search: q.Get("q"),
 	})
 	if err != nil {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
@@ -454,23 +448,17 @@ func (h *Handler) DeleteHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type mergeHostRequest struct {
-	dto.BuilderMergeHostRequest
-	OtherHostID string `json:"other_host_id"`
-	HostID      string `json:"host_id"`
-}
-
 func (h *Handler) MergeHosts(w http.ResponseWriter, r *http.Request) {
 	if !h.requireSvc(w, r) {
 		return
 	}
 	targetID := r.PathValue("id")
-	var req mergeHostRequest
+	var req dto.BuilderMergeHostRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 		writeErr(w, r, http.StatusUnprocessableEntity, "invalid JSON body")
 		return
 	}
-	sourceID := util.FirstNonEmpty(req.SourceHostID, req.OtherHostID, req.HostID)
+	sourceID := strings.TrimSpace(req.SourceHostID)
 	if sourceID == "" {
 		writeErr(w, r, http.StatusUnprocessableEntity, "source_host_id is required")
 		return

@@ -1,7 +1,7 @@
 # Build context for deploy/Dockerfile is the repository root (`context: ..`
 # in docker-compose.yml), so without this file every `docker build` ships the
 # whole working tree to the daemon — including the data directory that holds
-# master.key and beacon_rsa.pem. Those bytes then sit in the daemon's context
+# master.key and beacon_keys/. Those bytes then sit in the daemon's context
 # cache (and in the build history of a remote builder) even though no COPY
 # line ever puts them in an image.
 #
@@ -19,8 +19,8 @@
 # bare `node_modules` would only cover the top-level one.
 
 # ── 1. Secrets, runtime state, local scratch ──────────────────────────────
-# The data dir carries the master encryption key, the beacon RSA keypair, the
-# SQLite database and logs. Same rules as .gitignore, for the same reason.
+# The data dir carries the master encryption key, the beacon ECDH keyring
+# (beacon_keys/), the SQLite database and logs. Same rules as .gitignore, for the same reason.
 data/
 data-*/
 backend/data*/

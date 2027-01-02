@@ -1,20 +1,130 @@
 package mcp
 
 import (
+	"fmt"
 	"net/url"
 	"reflect"
+	"strconv"
 
 	"phishguard/internal/api/dto"
-	"phishguard/internal/guard"
-	"phishguard/internal/service/cftunnel"
 	flowsvc "phishguard/internal/service/flow"
 )
 
+func builderProfileBasePath(kind string) (string, error) {
+	switch kind {
+	case "behavior", "transport", "packaging":
+		return "/api/builder/" + kind + "-profiles", nil
+	default:
+		return "", fmt.Errorf("invalid profile kind %q (expected behavior, transport, or packaging)", kind)
+	}
+}
+
 func registerTools() []Tool {
-	tools := make([]Tool, 0, 260)
+	tools := make([]Tool, 0, 128)
 	add := func(g string, specs ...toolSpec) { tools = addSpecs(tools, g, specs...) }
 
-	// Campaigns
+	// 1. Overview & Audit (6 read-only tools)
+	add("overview",
+		epCustom("drill_overview", "One-call platform snapshot: readiness checklist, ops status, MCP settings (incl. allow_sending), compact inventories of SMTP/sites/scenarios/templates/rosters, and recent campaigns. Call this first before planning any drill.", fReadSafe, runDrillOverview),
+		ep("global_search", "GET /api/search", "Global search across campaigns, sites, people, templates, and scenarios.", rs("q", "Search text."), pi("limit", "Max results per type.")),
+		ep("ops_status", "GET /api/operations/status", "Operational status snapshot (scheduler, listeners, background workers)."),
+		ep("dashboard_timeseries", "GET /api/dashboard/timeseries", "Delivery trend time series (sent/opened/clicked/submitted per day).", pi("days", "Window in days.")),
+		epPage("audit_logs_list", "GET /api/audit-logs", "Audit trail: who did what to which resource, paginated and filterable.", ps("action", "Filter by action name (e.g. campaign.send, settings_updated)."), ps("resource_type", "Filter by resource type."), ps("q", "Free-text search over the log rows."), ps("from", "Created-from instant/date."), ps("to", "Created-to instant/date.")),
+		epPage("drop_events_list", "GET /api/drop-events", "List intentional drops/exclusions (blocked addresses, scanner-filtered events, invalid tokens).", ps("campaign_id", "Filter by campaign."), ps("kind", "Filter by drop kind.")),
+	)
+
+	// 2. Audience & Organization (16 tools)
+	add("audience",
+		epCustom("audience_prepare_roster", "One-call audience setup: atomically upsert people (with auto-created org_path placements), create or append a roster version, and publish it so roster_version_id is immediately ready for campaigns_create.", 0, runAudiencePrepareRoster,
+			ps("roster_name", "Target roster name (creates a new roster or appends a new version to an existing uniquely named roster; required unless roster_id is provided)."),
+			ps("roster_id", "Optional existing roster ID to append the new version to instead of matching by roster_name."),
+			Param{Name: "people", Type: "array", Required: true, Description: "Array of people to upsert (each object needs email or addresses, plus optional display_name, org_path, org_unit_id, title, tags).", Schema: schemaFor(reflect.TypeFor[[]dto.CreatePersonRequest]())},
+			ps("note", "Optional version note."),
+			pe("placement_mode", "How org placement updates existing memberships: move (default) or add.", "move", "add"),
+			pb("publish", "Publish the created roster version immediately (default true).")),
+		ep("org_units_list", "GET /api/org-units", "List the organization tree (company → departments).", pb("stats", "Include org stats (required for as_of to take effect)."), ps("as_of", "Historical view date (YYYY-MM-DD, RFC3339, or epoch ms); default now.")),
+		epBody[dto.CreateOrgUnitRequest]("org_units_create", "POST /api/org-units", "Create an organization unit.", "Unit name and parent.", fBodyReq),
+		epBody[dto.UpdateOrgUnitRequest]("org_units_update", "PUT /api/org-units/{org_unit_id}", "Update an organization unit.", "Fields to change.", 0),
+		epD("org_units_delete", "DELETE /api/org-units/{org_unit_id}", "Delete an organization unit (refused while it has child units or active members)."),
+		ep("org_unit_risk_trend", "GET /api/org-units/{org_unit_id}/risk-trend", "Cross-campaign risk trend (open/click/submit rates over time) for an organization unit.", pb01("include_descendants", "Include child units (default true).")),
+		epPage("persons_list", "GET /api/persons", "List/search people (the drill target directory).", ps("q", "Search over name/email."), ps("org_unit_id", "Restrict to a unit's subtree."), ps("status", "Filter by person status."), ps("roster_version_id", "Restrict to a roster version's members.")),
+		ep("persons_get", "GET /api/persons/{person_id}", "Get one person with addresses and placements."),
+		epBody[dto.CreatePersonRequest]("persons_create", "POST /api/persons", "Create a person. Passing org_unit_id or org_path automatically creates an active org membership placement.", "Person fields incl. mailboxes and optional org_unit_id/org_path.", fBodyReq),
+		epBody[dto.UpdatePersonRequest]("persons_update", "PUT /api/persons/{person_id}", "Update a person.", "Fields to change.", 0),
+		epBody[dto.ImportPeopleRequest]("persons_import", "POST /api/persons/import", "Bulk-import people as JSON rows (idempotent by address; per-row diagnostics on failure).", "Import rows.", fBodyReq),
+		ep("persons_risk", "GET /api/persons/{person_id}/risk", "Cross-campaign risk profile of a person (which drills caught them, when)."),
+		epPage("persons_submissions", "GET /api/persons/{person_id}/submissions", "Paginated historical form submissions across all drills for one person (auto-masked)."),
+		epPage("rosters_list", "GET /api/rosters", "List rosters (versioned target lists).", ps("q", "Search over name."), ps("org_unit_id", "Restrict to a unit.")),
+		ep("roster_versions_list", "GET /api/rosters/{roster_id}/versions", "List a roster's versions."),
+		ep("roster_version_get", "GET /api/roster-versions/{version_id}", "Get one roster version with its members."),
+	)
+
+	// 3. Content: Kits, Email Templates, Scenarios & Attachments (31 tools)
+	add("content",
+		ep("kits_list", "GET /api/kits", "List Template Hub items (built-in and custom bundles, standalone email templates, and standalone scenarios).", ps("source", "Filter by source (builtin|custom)."), ps("kind", "Filter by kind (bundle|email|scenario)."), ps("category", "Filter by category."), ps("channel", "Filter by channel (link|qr|multi_link|attachment)."), ps("difficulty", "Filter by difficulty (easy|medium|hard)."), ps("has_email", "Set to '1' to return only items containing an email template."), ps("has_scenario", "Set to '1' to return only items containing a scenario."), ps("q", "Search query over name, description, and tags."), ps("locale", "Preferred locale for built-in items (zh-CN|en-US).")),
+		ep("kits_get", "GET /api/kits/{kit_id}", "Get full details (including email and/or scenario snapshots) for one built-in or custom kit.", ps("locale", "Preferred locale (zh-CN|en-US).")),
+		epBody[dto.CreateDrillKitRequest]("kits_create", "POST /api/kits", "Create a custom Template Hub item directly or by capturing existing email_template/scenario/campaign IDs.", "Kit fields or source asset IDs.", fBodyReq),
+		ep("kits_instantiate", "POST /api/kits/{kit_id}/instantiate", "Atomically instantiate a kit into working email_template and/or scenario records ready for drills.", pb("create_email", "Whether to create an email template (defaults to kit.has_email)."), pb("create_scenario", "Whether to create a scenario (defaults to kit.has_scenario)."), pKeep("name_prefix", "Optional name prefix for created assets."), pKeep("email_name", "Optional explicit email template name."), pKeep("scenario_name", "Optional explicit scenario name."), pKeep("accent_color", "Optional hex accent color (#RRGGBB)."), pKeep("locale", "Locale when instantiating a built-in kit (zh-CN|en-US).")),
+		epPage("templates_list", "GET /api/email-templates", "List email templates.", ps("q", "Search over name/subject."), ps("type", "Filter by template type."), ps("status", "Filter by status.")),
+		ep("templates_get", "GET /api/email-templates/{template_id}", "Get one email template (subject/body/attachment bindings)."),
+		epBody[dto.CreateEmailTemplateRequest]("templates_create", "POST /api/email-templates", "Create an email template. Tracking pixels/links are injected at send time — do not hand-write them.", "Template fields.", fBodyReq),
+		epBody[dto.UpdateEmailTemplateRequest]("templates_update", "PUT /api/email-templates/{template_id}", "Update an email template.", "Fields to change.", 0),
+		ep("templates_clone", "POST /api/email-templates/{template_id}/clone", "Clone an existing email template into a new draft copy."),
+		epD("templates_delete", "DELETE /api/email-templates/{template_id}", "Delete an email template (refused while campaigns use it)."),
+		epFn("templates_spam_check", "POST /api/email-templates/spam-check", "Evaluate heuristic deliverability and spam-filter triggers on an email subject/body without persisting changes.", fReadSafe,
+			func(a Args) (Request, error) {
+				return Request{Method: "POST", Path: "/api/email-templates/spam-check", ExpectedRoute: "POST /api/email-templates/spam-check", Body: map[string]any{"subject": a.String("subject"), "html_body": a.String("html_body"), "text_body": a.String("text_body")}}, nil
+			}, ps("subject", "Email subject line to evaluate."), ps("html_body", "HTML email body to evaluate."), ps("text_body", "Optional plain-text email body.")),
+		epPage("attachments_list", "GET /api/attachments", "List uploaded email attachments and payload asset files (for binding attachment IDs; upload binary files via the web console).", ps("q", "Search over filename, content type, or SHA-256.")),
+		epPage("scenarios_list", "GET /api/scenarios/catalog", "Enriched paginated list of existing scenarios (with status, entry path, page/transition counts, and site bindings). For enum definitions read resource phishguard://guides/scenario-schema.", ps("q", "Search over scenario name/description."), ps("status", "Filter by scenario status (active|draft|archived).")),
+		ep("scenarios_get", "GET /api/scenarios/{scenario_id}", "Get one scenario with its metadata and pages (fetch per-page transitions via scenario_transitions_list)."),
+		ep("scenarios_blueprints", "GET /api/scenarios/blueprints", "List built-in scenario workflow blueprints."),
+		ep("scenarios_create_from_blueprint", "POST /api/scenarios/from-blueprint", "Create a ready-to-edit scenario from a built-in blueprint.", rs("blueprint_id", "Blueprint id from scenarios_blueprints."), ps("name", "Optional custom scenario name.")),
+		epBody[dto.CreateScenarioRequest]("scenarios_create", "POST /api/scenarios", "Create a scenario container. Prefer kits_instantiate, scenarios_create_from_blueprint, or scenarios_import for faster multi-page creation; set entry_page_id afterwards via scenarios_update.", "Scenario fields; name is required.", fBodyReq),
+		epBody[dto.UpdateScenarioRequest]("scenarios_update", "PUT /api/scenarios/{scenario_id}", "Update scenario metadata or its entry page (`entry_page_id`).", "Fields to change (absent = keep).", 0),
+		epD("scenarios_delete", "DELETE /api/scenarios/{scenario_id}", "Delete a scenario (refused while sites/campaigns use it)."),
+		epBody[dto.ScenarioImportRequest]("scenarios_import", "POST /api/scenarios/import", "Atomically create a complete multi-page scenario document (format_version \"1.0\", name, entry_page_path, pages[] with nested transitions[]).", "Complete scenario document.", fBodyReq),
+		ep("scenarios_validate", "GET /api/scenarios/{scenario_id}/validate", "Validate a scenario's graph (dangling transitions, missing entry/completion targets, trigger rules). Errors must be fixed before a site serves it."),
+		epBody[flowsvc.SandboxRequest]("scenarios_sandbox_render", "POST /api/scenarios/{scenario_id}/sandbox/render", "Dry-run render a scenario page and simulate triggers/transitions/pipelines in an isolated sandbox without writing telemetry.", "Optional page selector, session state, trigger_type, and form_data.", fReadSafe),
+		ep("scenarios_publish", "POST /api/scenarios/{scenario_id}/publish", "Validate and atomically publish an immutable scenario snapshot for zero-downtime hot reload on running sites."),
+		epBody[dto.CreateScenarioPageRequest]("scenario_pages_create", "POST /api/scenarios/{scenario_id}/pages", "Add a page. `path` is the URL segment and `html_content` carries the markup; form inputs need a `name` attribute to be captured.", "Page definition (path, page_type, html_content, ...).", fBodyReq),
+		ep("scenario_page_get", "GET /api/scenarios/{scenario_id}/pages/{page_id}", "Get one scenario page."),
+		epBody[dto.UpdateScenarioPageRequest]("scenario_page_update", "PUT /api/scenarios/{scenario_id}/pages/{page_id}", "Partially update one scenario page (absent fields keep their current value).", "Only the fields to change.", 0),
+		epD("scenario_page_delete", "DELETE /api/scenarios/{scenario_id}/pages/{page_id}", "Delete one scenario page."),
+		ep("scenario_transitions_list", "GET /api/scenarios/{scenario_id}/pages/{page_id}/transitions", "List transitions of one page."),
+		epBody[dto.CreateScenarioTransitionRequest]("scenario_transitions_create", "POST /api/scenarios/{scenario_id}/pages/{page_id}/transitions", "Add a transition to a page. Higher priority runs first. trigger_config, conditions_json, and action_config accept native JSON objects or serialized JSON strings.", "Transition definition.", fBodyReq),
+		epBody[dto.UpdateScenarioTransitionRequest]("scenario_transition_update", "PUT /api/scenarios/{scenario_id}/pages/{page_id}/transitions/{transition_id}", "Partially update one transition (absent fields keep their value).", "Only the fields to change.", 0),
+		epD("scenario_transition_delete", "DELETE /api/scenarios/{scenario_id}/pages/{page_id}/transitions/{transition_id}", "Delete one transition."),
+	)
+
+	// 4. Landing Sites (12 tools)
+	add("sites",
+		epPage("sites_list", "GET /api/site-services", "List landing-site services with derived runtime status.", ps("q", "Search over name/hostname."), ps("status", "Filter by status.")),
+		ep("sites_get", "GET /api/site-services/{site_id}", "Get one site service (mode, ports/hostnames, routing, status)."),
+		epBody[dto.CreateSiteServiceRequest]("sites_create", "POST /api/site-services", "Create a landing-site service (port or domain mode).", "Site configuration.", fBodyReq),
+		epBody[dto.UpdateSiteServiceRequest]("sites_update", "PUT /api/site-services/{site_id}", "Update a site service.", "Fields to change.", 0),
+		epD("sites_delete", "DELETE /api/site-services/{site_id}", "Delete a site service (must be stopped first)."),
+		ep("sites_start", "POST /api/site-services/{site_id}/start", "Start serving a site (binds its listener / joins the shared vhost)."),
+		ep("sites_stop", "POST /api/site-services/{site_id}/stop", "Stop serving a site."),
+		epR("check_port", "POST /api/check-port", "Check whether a local TCP port is free to bind on bind_addr (defaults to 127.0.0.1 when omitted). Only checks local bind availability — pair with sites_probe_url for external reachability.", ps("bind_addr", "Local IP address to probe (optional; defaults to 127.0.0.1)."), ri("port", "Port to probe (1-65535).")),
+		ep("sites_routes", "GET /api/site-services/{site_id}/routes", "List the site's effective routes (custom prefixes, primary scenario pages, extra mounts, assets, system routes)."),
+		epBody[dto.SiteSimulateRequest]("sites_simulate", "POST /api/site-services/{site_id}/simulate", "Dry-run a synthetic visitor request against the site's compiled configuration (access policy CIDR/GeoIP/time window, custom route prefixes, extra mounts, scenario pages, fallback, headers) without touching the network or writing telemetry.", "Synthetic visitor request (ip, path, optional method/user_agent/has_token/at).", fBodyReq|fReadSafe),
+		epR("sites_probe_url", "POST /api/site-services/{site_id}/probe-url", "Probe the site's effective public_url from this server via a side-effect-free HEAD /<open_prefix>/probe request (checks DNS, TCP, TLS, and PHISHGUARD listener fingerprint)."),
+		epPage("sites_callbacks_list", "GET /api/site-services/{site_id}/callbacks", "List auto-redacted callback captures (CORS / CSRF / redirect_url / OAuth drill evidence) recorded by allowlisted rules on this site.", ps("q", "Search over path, query, body preview, email, IP, or origin."), pe("attributed", "Filter by target token attribution.", "all", "true", "false")),
+	)
+
+	// 5. SMTP & Probes (7 tools — credential creation/rotation stays in web console)
+	add("smtp",
+		epPage("smtp_accounts_list", "GET /api/smtp-accounts", "List SMTP accounts (credentials are never returned).", ps("q", "Search over name/host."), ps("health", "Filter by health state.")),
+		ep("smtp_accounts_get", "GET /api/smtp-accounts/{account_id}", "Get one SMTP account."),
+		epBody[dto.TestSMTPConnectionRequest]("smtp_accounts_test", "POST /api/smtp-accounts/{account_id}/test", "Test SMTP connectivity and credentials. Pass validate_only=true to verify TCP/TLS/EHLO/AUTH without sending an email (relay mode; works even when \"Allow MCP to send\" is off). Sending a real test_email requires \"Allow MCP to send\".", "Test configuration (test_email or validate_only=true).", fBodyReq),
+		epR("smtp_accounts_dns_check", "POST /api/smtp-accounts/{account_id}/dns-check", "Run a live MX, SPF, DMARC, and DKIM DNS deliverability check for the SMTP account's sending domain."),
+		ep("smtp_pools_list", "GET /api/smtp-pools", "List sender pools (multi-account round-robin, weighted, or failover scheduling)."),
+		ep("smtp_pools_get", "GET /api/smtp-pools/{pool_id}", "Get one sender pool with its members and hydrated account guardrails."),
+		epBody[dto.TestSMTPConnectionRequest]("smtp_pools_test", "POST /api/smtp-pools/{pool_id}/test", "Batch-test all member accounts in a sender pool. Pass validate_only=true for non-sending handshake probes; sending a real test_email requires \"Allow MCP to send\".", "Test configuration (test_email or validate_only=true).", fBodyReq),
+	)
+
+	// 6. Campaigns (28 tools)
 	add("campaigns",
 		epPage("campaigns_list", "GET /api/campaigns", "List campaigns (newest first), paginated.", ps("q", "Search over campaign names."), ps("status", "Filter by lifecycle status: draft|scheduled|running|paused|completed|cancelled, or archived for the cold-storage view.")),
 		ep("campaigns_get", "GET /api/campaigns/{campaign_id}", "Get one campaign with its full configuration."),
@@ -23,367 +133,147 @@ func registerTools() []Tool {
 			idParam("campaign_id"),
 			pb("include_submissions", "Include auto-masked form submission rows (default true)."),
 			pi("submission_limit", "Max form submission rows to include (default 50, max 100).")),
-		epBody[dto.CreateCampaignRequest]("campaigns_create", "POST /api/campaigns", "Create a campaign (draft). Bind a target roster, SMTP account, email template and landing site.", "Campaign fields; see schema.", fBodyReq),
-		epBody[dto.UpdateCampaignRequest]("campaigns_update", "PUT /api/campaigns/{campaign_id}", "Update a campaign. Absent fields keep their value; empty string clears; explicit null is rejected. Note: batch_schedule uses FULL REPLACEMENT (to append a wave, first read existing waves via campaigns_get and re-send the complete array); on an already-armed scheduled/running campaign, changing batch_schedule or scheduled_at cancels and rebuilds all pending jobs under a new schedule version.", "Fields to change.", 0),
-		epD("campaigns_delete", "DELETE /api/campaigns/{campaign_id}", "Delete a campaign and its dependent data. Check campaigns_deletion_impact first."),
+		epBody[dto.CreateCampaignRequest]("campaigns_create", "POST /api/campaigns", "Create a campaign (draft). Bind a target roster, SMTP account/pool, email template and landing site.", "Campaign fields; see schema.", fBodyReq),
+		epBody[dto.UpdateCampaignRequest]("campaigns_update", "PUT /api/campaigns/{campaign_id}", "Update a campaign. Absent fields keep their value; empty string clears; explicit null is rejected. Note: batch_schedule uses FULL REPLACEMENT; on an already-armed scheduled/running campaign, changing batch_schedule or scheduled_at cancels and rebuilds all pending jobs under a new schedule version.", "Fields to change.", 0),
 		ep("campaigns_clone", "POST /api/campaigns/{campaign_id}/clone", "Duplicate a campaign as a new draft."),
-		ep("campaigns_start", "POST /api/campaigns/{campaign_id}/start", "Start a drill (or arm a draft's saved scheduled_at/batch_schedule into status=scheduled, or resume a scheduled/paused campaign). Runs precheck first; a not-ready campaign is rejected with blockers. Requires \"Allow MCP to send\" in System Settings → MCP."),
-		epBody[dto.CampaignTestSendRequest]("campaigns_test_send", "POST /api/campaigns/{campaign_id}/test-send", "Send a single preview email for this campaign to verify rendering, DKIM, inline QR, and attachments before launching. Requires \"Allow MCP to send\" in System Settings → MCP.", "Recipient email and optional display_name.", fBodyReq),
+		epD("campaigns_delete", "DELETE /api/campaigns/{campaign_id}", "Delete a campaign and its dependent data."),
+		ep("campaigns_precheck", "GET /api/campaigns/{campaign_id}/precheck", "Run the send precheck: readiness, blockers and warnings (SMTP health, template/site bindings, MX reachability)."),
+		ep("campaigns_start", "POST /api/campaigns/{campaign_id}/start", "Start a drill (or arm a draft's saved scheduled_at/batch_schedule into status=scheduled, or resume a scheduled/paused campaign). Runs precheck first. Requires \"Allow MCP to send\" in System Settings → AI & MCP."),
+		epBody[dto.CampaignTestSendRequest]("campaigns_test_send", "POST /api/campaigns/{campaign_id}/test-send", "Send a single preview email for this campaign to verify rendering, DKIM, inline QR, and attachments before launching. Requires \"Allow MCP to send\".", "Recipient email and optional display_name.", fBodyReq),
 		ep("campaigns_pause", "POST /api/campaigns/{campaign_id}/pause", "Pause a running campaign; unsent targets stay pending for resume."),
 		epD("campaigns_complete", "POST /api/campaigns/{campaign_id}/complete", "Mark a campaign completed (stops further sending)."),
 		epD("campaigns_cancel", "POST /api/campaigns/{campaign_id}/cancel", "Cancel a campaign (stopped, distinct from completed)."),
-		epD("campaigns_archive", "POST /api/campaigns/{campaign_id}/archive", "Archive a finished drill (completed/cancelled only): revokes its tracking links, packs its rows and evidence into a server-side ZIP, prunes them from the live database, and stamps the campaign as archived. Reversible with campaigns_restore; download the ZIP from the console."),
-		ep("campaigns_restore", "POST /api/campaigns/{campaign_id}/restore", "Restore an archived drill from its server-side ZIP: re-inserts the pruned rows and evidence files and clears the archive stamp."),
-		ep("campaigns_precheck", "GET /api/campaigns/{campaign_id}/precheck", "Run the send precheck: readiness, blockers and warnings (SMTP health, template/site bindings, MX reachability)."),
-		ep("campaigns_deletion_impact", "GET /api/campaigns/{campaign_id}/deletion-impact", "Preview what deleting this campaign would remove (events, logs, links)."),
-		ep("campaigns_jobs", "GET /api/campaigns/{campaign_id}/jobs", "List the campaign's send jobs/schedule batches with their state."),
-		ep("campaigns_job_targets", "GET /api/campaigns/{campaign_id}/jobs/{job_id}/targets", "Inspect which recipients a send job or scheduled wave will send to (curated targets or pending-pool preview) or already sent to (execution logs)."),
-		ep("campaigns_funnel", "GET /api/campaigns/{campaign_id}/funnel", "Delivery funnel counters: sent → opened → clicked → submitted."),
-		ep("campaigns_war_room", "GET /api/campaigns/{campaign_id}/war-room", "Real-time tactical War Room telemetry snapshot for a campaign (risk index, funnel, pulse timeline, top departments, geo hotspots, device breakdown, waves, shield, and live feed)."),
-		ep("campaigns_compare", "GET /api/analytics/campaigns/compare", "Side-by-side comparison of up to 10 campaigns (funnel rates and org-unit breakdown).", rs("ids", "Comma-separated campaign IDs to compare (up to 10).")),
-		epPage("campaigns_stats", "GET /api/campaigns/{campaign_id}/stats", "Per-target outcome statistics, paginated, with stage/UA filters.", ps("stage", "Filter by behavior stage (sent|opened|clicked|interacted|page_linked|downloaded|submitted)."), ps("ua_filter", "UA filter mode."), ps("q", "Search over target name/address.")),
-		ep("campaigns_link_stats", "GET /api/campaigns/{campaign_id}/link-stats", "Aggregated page-level link click and file download hotspot statistics for a campaign."),
+		ep("campaigns_resend", "POST /api/campaigns/{campaign_id}/resend/{target_id}", "Resend the email to one target (e.g. after a transient failure). Requires \"Allow MCP to send\"."),
+		ep("campaigns_retry_failed", "POST /api/campaigns/{campaign_id}/retry-failed", "Requeue all failed targets of a campaign for another attempt. Requires \"Allow MCP to send\"."),
 		epPage("campaigns_targets_list", "GET /api/campaigns/{campaign_id}/targets", "List the campaign's targets with per-target send status.", ps("q", "Search over target name/address."), ps("send_status", "Filter by send status (pending|sent|failed|skipped...).")),
 		epBody[dto.AddCampaignTargetsRequest]("campaigns_targets_add", "POST /api/campaigns/{campaign_id}/targets", "Add targets to a campaign using ONE source (priority order: roster_version_id > org_unit_id > person_ids > addresses). Only pass the chosen source field; include_descendants (default false) only applies to org_unit_id.", "Target source (provide one of roster_version_id, org_unit_id, person_ids, or addresses).", fBodyReq),
-		epBody[dto.BatchIDsRequest]("campaigns_targets_batch_remove", "POST /api/campaigns/{campaign_id}/targets/batch-remove", "Remove up to 1000 targets from a campaign by id.", "Target ids to remove.", fBodyReq|fConfirm),
-		epD("campaigns_target_remove", "DELETE /api/campaigns/{campaign_id}/targets/{target_id}", "Remove one target from a campaign."),
-		ep("campaigns_target_events", "GET /api/campaigns/{campaign_id}/targets/{target_id}/events", "Behavior timeline of one target (opens, clicks, submissions, payload execution)."),
-		ep("campaigns_resend", "POST /api/campaigns/{campaign_id}/resend/{target_id}", "Resend the email to one target (e.g. after a transient failure). Requires the operator to enable \"Allow MCP to send\"."),
-		ep("campaigns_retry_failed", "POST /api/campaigns/{campaign_id}/retry-failed", "Requeue all failed targets of a campaign for another attempt. Requires the operator to enable \"Allow MCP to send\"."),
-		ep("campaigns_org_unit_stats", "GET /api/campaigns/{campaign_id}/org-unit-stats", "Outcome statistics aggregated by target organization unit."),
-		epPage("campaigns_form_submissions", "GET /api/campaigns/{campaign_id}/form-submissions", "Credentials/forms captured by the campaign's scenario pages, with per-page summaries (pages[]) and chronological step history (steps[]).", ps("q", "Search over target email, name, page path/title, or field values."), Param{Name: "mode", Type: "string", Enum: []string{"target", "entry"}, Description: "target (default, merged per target with full steps[]) or entry (one row per submission event, no overwrites)."}, ps("page_path", "Filter to one scenario form page path (e.g. /login or /mfa); narrows field_keys to that page.")),
-		epFn("campaigns_report_json", "GET /api/campaigns/{campaign_id}/report", "Generate the structured JSON drill report (funnel, org-unit risk, link hotspots, daily trend, drop reasons, and previous-drill comparison). Download PDF/DOCX/HTML reports from the web console.", fReadSafe,
-			func(a Args) (Request, error) {
-				return Request{
-					Method: "GET",
-					Path:   "/api/campaigns/" + url.PathEscape(a.String("campaign_id")) + "/report",
-					Query:  url.Values{"format": {"json"}, "download": {"0"}},
-				}, nil
-			}, idParam("campaign_id")),
-		epPage("campaigns_logs", "GET /api/campaigns/{campaign_id}/logs", "Send logs (per-message delivery attempts)."),
+		epBody[dto.BatchIDsRequest]("campaigns_targets_batch_remove", "POST /api/campaigns/{campaign_id}/targets/batch-remove", "Remove 1 to 1000 targets from a campaign by id.", "Target ids to remove.", fBodyReq|fConfirm),
 		epPage("campaigns_links_list", "GET /api/campaigns/{campaign_id}/links", "List distribution links (non-email channel) with per-target status.", ps("q", "Search over targets.")),
-		epBody[dto.CampaignLinksRequest]("campaigns_links_generate", "POST /api/campaigns/{campaign_id}/links", "Generate tracked distribution links for selected targets (spread via WeChat/SMS/QR yourself).", "Target ids, or all=true; mark_sent flags targets as externally delivered.", fBodyReq),
+		epBody[dto.CampaignLinksRequest]("campaigns_links_generate", "POST /api/campaigns/{campaign_id}/links", "Generate tracked distribution links for selected targets (spread via WeChat/SMS/QR).", "Target ids, or all=true; mark_sent flags targets as externally delivered.", fBodyReq),
 		epBody[dto.CampaignRevokeLinksRequest]("campaigns_links_revoke", "POST /api/campaigns/{campaign_id}/links/revoke", "Revoke distribution links for the given targets (links and open pixels stop working immediately).", "Target ids whose links to revoke.", fBodyReq|fConfirm),
-		ep("campaigns_attachment_status", "GET /api/campaigns/{campaign_id}/attachments/status", "Per-target build status of the campaign's EXE attachment (download binary archives from the web console).", ps("target_id", "Optional single-target filter.")),
+		ep("campaigns_jobs", "GET /api/campaigns/{campaign_id}/jobs", "List the campaign's send jobs/schedule batches with their state."),
+		epPage("campaigns_stats", "GET /api/campaigns/{campaign_id}/stats", "Per-target outcome statistics, paginated, with stage/UA filters.", ps("stage", "Filter by behavior stage (sent|opened|clicked|interacted|page_linked|downloaded|submitted)."), ps("ua_filter", "UA filter mode."), ps("q", "Search over target name/address.")),
+		ep("campaigns_org_unit_stats", "GET /api/campaigns/{campaign_id}/org-unit-stats", "Outcome statistics aggregated by target organization unit."),
+		epPage("campaigns_form_submissions", "GET /api/campaigns/{campaign_id}/form-submissions", "Credentials/forms captured by the campaign's scenario pages (auto-masked), with per-page summaries (pages[]) and chronological step history (steps[]).", ps("q", "Search over target email, name, page path/title, or field values."), Param{Name: "mode", Type: "string", Enum: []string{"target", "entry"}, Description: "target (default, merged per target with full steps[]) or entry (one row per submission event, no overwrites)."}, ps("page_path", "Filter to one scenario form page path (e.g. /login or /mfa); narrows field_keys to that page.")),
+		epPage("campaigns_logs", "GET /api/campaigns/{campaign_id}/logs", "Send logs (per-message delivery attempts)."),
+		ep("campaigns_compare", "GET /api/analytics/campaigns/compare", "Side-by-side comparison of up to 10 campaigns (funnel rates and org-unit breakdown).", rs("ids", "Comma-separated campaign IDs to compare (up to 10).")),
 	)
-	// Sites
-	add("sites",
-		epPage("sites_list", "GET /api/site-services", "List landing-site services with derived runtime status.", ps("q", "Search over name/hostname."), ps("status", "Filter by status.")),
-		ep("sites_get", "GET /api/site-services/{site_id}", "Get one site service (mode, ports/hostnames, routing, status)."),
-		epBody[dto.CreateSiteServiceRequest]("sites_create", "POST /api/site-services", "Create a landing-site service (port or domain mode).", "Site configuration.", fBodyReq),
-		epBody[dto.UpdateSiteServiceRequest]("sites_update", "PUT /api/site-services/{site_id}", "Update a site service.", "Fields to change.", 0),
-		epD("sites_delete", "DELETE /api/site-services/{site_id}", "Delete a site service (must be stopped; check sites_deletion_impact first)."),
-		ep("sites_deletion_impact", "GET /api/site-services/{site_id}/deletion-impact", "Preview what deleting this site would remove (routes, assets, visit logs)."),
-		ep("sites_start", "POST /api/site-services/{site_id}/start", "Start serving a site (binds its listener / joins the shared vhost)."),
-		ep("sites_stop", "POST /api/site-services/{site_id}/stop", "Stop serving a site."),
-		ep("sites_preview_link", "POST /api/site-services/{site_id}/preview-link", "Mint a preview link for a site page (operator-side preview, not a tracked target link)."),
-		epR("sites_probe_url", "POST /api/site-services/{site_id}/probe-url", "Probe the site's effective public_url from this server via a side-effect-free HEAD /<open_prefix>/probe request (default /o/probe; checks DNS, TCP, TLS, and PHISHGUARD listener fingerprint). Note: server-side self-probe may fail on cloud VMs without EIP hairpin NAT and cannot guarantee external security-group ingress; pair with external verification of sites_preview_link."),
-		ep("sites_routes", "GET /api/site-services/{site_id}/routes", "List the site's effective routes (custom prefixes, primary scenario pages, extra mounts, assets, system routes)."),
-		epBody[dto.SiteSimulateRequest]("sites_simulate", "POST /api/site-services/{site_id}/simulate", "Dry-run a synthetic visitor request against the site's compiled configuration (access policy CIDR/GeoIP/time window, custom route prefixes, extra mounts, scenario pages, fallback, and custom response headers) without touching the network or writing telemetry.", "Synthetic visitor request (ip, path, optional method/user_agent/has_token/at).", fBodyReq|fReadSafe),
-		epShort("sites_timeline", "GET /api/site-services/{site_id}/timeline", "Site activity timeline (page requests merged with the campaign events of targets that hit this site).", ps("target", "Filter by one target."), ps("event", "Filter by event type (visit keeps page requests)."), pb("targets", "true = return only the distinct targets present in the timeline.")),
-		ep("sites_certificate_list", "GET /api/site-services/{site_id}/certificate", "List the site's certificates (per-hostname certs in domain mode or the 'port' cert in port-mode HTTPS; uploaded PEMs override ACME/self-signed)."),
-		ep("sites_certificate_set", "POST /api/site-services/{site_id}/certificate", "Install an uploaded certificate for one hostname (domain mode) or 'port' (port-mode HTTPS), with zero-downtime live hot-reload on running sites. PEM text is JSON-carried, so this needs no file upload.", rs("hostname", "Hostname the certificate serves (or 'port' for port-mode HTTPS)."), rs("certificate", "PEM-encoded certificate chain (text)."), rs("private_key", "PEM-encoded private key (text).")),
-		epD("sites_certificate_delete", "DELETE /api/site-services/{site_id}/certificate", "Remove a site's uploaded certificate for one hostname (or 'port' for port-mode HTTPS), with zero-downtime live hot-reload.", rs("hostname", "Hostname whose uploaded certificate to remove (or 'port' for port-mode HTTPS).")),
-		epPage("sites_callbacks_list", "GET /api/site-services/{site_id}/callbacks", "List auto-redacted callback captures (CORS / CSRF / redirect_url / OAuth drill evidence) recorded by allowlisted rules on this site.", ps("q", "Search over path, query, body preview, email, IP, or origin."), pe("attributed", "Filter by target token attribution.", "all", "true", "false")),
-		epD("sites_callback_delete", "DELETE /api/site-services/{site_id}/callbacks/{capture_id}", "Delete one callback capture record.", rs("capture_id", "Capture id from sites_callbacks_list.")),
-		epD("sites_callbacks_clear", "DELETE /api/site-services/{site_id}/callbacks", "Delete all callback capture records for this site."),
-		ep("sites_network_interfaces", "GET /api/network-interfaces", "List the host's network interfaces (for choosing site bind addresses)."),
-		epR("check_port", "POST /api/check-port", "Check whether a local TCP port is free to bind on bind_addr (defaults to 127.0.0.1 when omitted) to avoid port conflicts. Only checks local bind availability — does NOT verify cloud security groups, host firewalls, or external reachability (use sites_probe_url + external preview verification for reachability).", ps("bind_addr", "Local IP address to probe (optional; defaults to 127.0.0.1)."), ri("port", "Port to probe (1-65535).")),
-		ep("sites_tunnel_status", "GET /api/site-services/{site_id}/tunnel", "Read the Cloudflare Tunnel runtime status for one landing site."),
-		epBody[cftunnel.StartOptions]("sites_tunnel_start", "POST /api/site-services/{site_id}/tunnel/start", "Start a Cloudflare Quick or Named Tunnel for a running landing site.", "Optional tunnel mode, protocol, sync_public_url, and tunnel_token.", 0),
-		ep("sites_tunnel_stop", "POST /api/site-services/{site_id}/tunnel/stop", "Stop the running Cloudflare Tunnel for a landing site."),
-		ep("sites_tunnel_preview_link", "POST /api/site-services/{site_id}/tunnel/preview-link", "Mint a preview link routed through the site's active Cloudflare Tunnel URL."),
-	)
-	// SMTP
-	add("smtp",
-		epPage("smtp_accounts_list", "GET /api/smtp-accounts", "List SMTP accounts (credentials are never returned).", ps("q", "Search over name/host."), ps("health", "Filter by health state.")),
-		ep("smtp_accounts_get", "GET /api/smtp-accounts/{account_id}", "Get one SMTP account."),
-		epBody[dto.CreateSMTPAccountRequest]("smtp_accounts_create", "POST /api/smtp-accounts", "Create an SMTP account (relay or direct-MX).", "Account configuration incl. credentials.", fBodyReq),
-		epBody[dto.UpdateSMTPAccountRequest]("smtp_accounts_update", "PUT /api/smtp-accounts/{account_id}", "Update an SMTP account; password left blank/absent keeps the stored one.", "Fields to change.", 0),
-		epD("smtp_accounts_delete", "DELETE /api/smtp-accounts/{account_id}", "Delete an SMTP account (refused while campaigns use it)."),
-		epBody[dto.TestSMTPConnectionRequest]("smtp_accounts_test", "POST /api/smtp-accounts/{account_id}/test", "Test SMTP connectivity and credentials. Pass validate_only=true to verify TCP/TLS/EHLO/AUTH without sending an email (relay mode only; works even when \"Allow MCP to send\" is off). Sending a real test_email requires \"Allow MCP to send\".", "Test configuration (test_email or validate_only=true).", fBodyReq),
-		epR("smtp_accounts_dns_check", "POST /api/smtp-accounts/{account_id}/dns-check", "Run a live MX, SPF, DMARC, and DKIM DNS deliverability check for the SMTP account's sending domain."),
-		ep("smtp_accounts_set_default", "POST /api/smtp-accounts/{account_id}/default", "Mark an account as the default sender."),
-		ep("smtp_accounts_clear_default", "DELETE /api/smtp-accounts/{account_id}/default", "Remove the default-sender mark from an account."),
-		ep("smtp_pools_list", "GET /api/smtp-pools", "List sender pools (multi-account round-robin, weighted, or failover scheduling)."),
-		ep("smtp_pools_get", "GET /api/smtp-pools/{pool_id}", "Get one sender pool with its members and hydrated account guardrails."),
-		epBody[dto.SmtpPoolRequest]("smtp_pools_create", "POST /api/smtp-pools", "Create a sender pool.", "Pool members and scheduling strategy (per-account caps live on smtp_accounts; per-department routing lives on campaigns.sender_routes).", fBodyReq),
-		epBody[dto.SmtpPoolRequest]("smtp_pools_update", "PUT /api/smtp-pools/{pool_id}", "Update a sender pool.", "Full pool configuration (replaces).", fBodyReq),
-		epD("smtp_pools_delete", "DELETE /api/smtp-pools/{pool_id}", "Delete a sender pool."),
-		epBody[dto.TestSMTPConnectionRequest]("smtp_pools_test", "POST /api/smtp-pools/{pool_id}/test", "Batch-test all member accounts in a sender pool. Pass validate_only=true for non-sending handshake probes; sending a real test_email requires \"Allow MCP to send\".", "Test configuration (test_email or validate_only=true).", fBodyReq),
-	)
-	// Email templates
-	add("templates",
-		epPage("templates_list", "GET /api/email-templates", "List email templates.", ps("q", "Search over name/subject."), ps("type", "Filter by template type."), ps("status", "Filter by status.")),
-		ep("templates_get", "GET /api/email-templates/{template_id}", "Get one email template (subject/body/attachment bindings)."),
-		epBody[dto.CreateEmailTemplateRequest]("templates_create", "POST /api/email-templates", "Create an email template. Tracking pixels/links are injected at send time — do not hand-write them.", "Template fields.", fBodyReq),
-		epBody[dto.UpdateEmailTemplateRequest]("templates_update", "PUT /api/email-templates/{template_id}", "Update an email template.", "Fields to change.", 0),
-		epD("templates_delete", "DELETE /api/email-templates/{template_id}", "Delete an email template (refused while campaigns use it)."),
-		ep("templates_clone", "POST /api/email-templates/{template_id}/clone", "Clone an existing email template into a new draft copy."),
-		ep("templates_export", "GET /api/email-templates/{template_id}/export", "Export one email template as portable JSON (re-importable via templates_import)."),
-		epBody[dto.TemplateImportRequest]("templates_import", "POST /api/email-templates/import", "Import one portable template (template) or a batch of up to 50 templates (templates).", "Portable template document.", fBodyReq),
-		epFn("templates_spam_check", "POST /api/email-templates/spam-check", "Evaluate heuristic deliverability and spam-filter triggers on an email subject/body without persisting changes.", fReadSafe,
-			func(a Args) (Request, error) {
-				return Request{Method: "POST", Path: "/api/email-templates/spam-check", Body: map[string]any{"subject": a.String("subject"), "html_body": a.String("html_body"), "text_body": a.String("text_body")}}, nil
-			}, ps("subject", "Email subject line to evaluate."), ps("html_body", "HTML email body to evaluate."), ps("text_body", "Optional plain-text email body.")),
-	)
-	// Scenarios & flow analytics
-	add("scenarios",
-		epPage("scenarios_list", "GET /api/scenarios/catalog", "Enriched paginated list of existing scenarios (with status, entry path, page/transition counts, and site bindings). For enum definitions read resource phishguard://guides/scenario-schema.", ps("q", "Search over scenario name/description."), ps("status", "Filter by scenario status (active|draft|archived).")),
-		ep("scenarios_get", "GET /api/scenarios/{scenario_id}", "Get one scenario with its metadata and pages (transitions come from scenario_transitions_list or scenarios_flow_graph)."),
-		epBody[dto.CreateScenarioRequest]("scenarios_create", "POST /api/scenarios", "Create a scenario container. Prefer kits_instantiate, scenarios_create_from_blueprint, or scenarios_ai_generate for faster creation; set entry_page_id afterwards via scenarios_update.", "Scenario fields; name is required.", fBodyReq),
-		epBody[dto.GenerateScenarioAIRequest]("scenarios_ai_generate", "POST /api/scenarios/ai/generate", "Generate a complete multi-page scenario in one step using the configured LLM, with automatic graph validation, anti-slop visual styling, quality scoring, and repair.", "Prompt and generation options.", fBodyReq),
-		epBody[dto.UpdateScenarioRequest]("scenarios_update", "PUT /api/scenarios/{scenario_id}", "Update scenario metadata or its entry page. `entry_page_id` is how a page becomes the flow's entry.", "Fields to change (absent = keep).", 0),
-		epD("scenarios_delete", "DELETE /api/scenarios/{scenario_id}", "Delete a scenario (refused while sites/campaigns use it)."),
-		ep("scenarios_duplicate", "POST /api/scenarios/{scenario_id}/duplicate", "Duplicate a scenario."),
-		ep("scenarios_export", "GET /api/scenarios/{scenario_id}/export", "Export a scenario as portable JSON (feed it to scenarios_import to copy across instances)."),
-		epBody[dto.ScenarioImportRequest]("scenarios_import", "POST /api/scenarios/import", "Atomically import a complete scenario document (format_version, name, entry_page_path, pages[] with nested transitions[]).", "Scenario document matching scenarios_export.", fBodyReq),
-		epBody[flowsvc.SandboxRequest]("scenarios_sandbox_render", "POST /api/scenarios/{scenario_id}/sandbox/render", "Dry-run render a scenario page and simulate triggers/transitions/pipelines in an isolated sandbox without writing telemetry.", "Optional page selector, session state, trigger_type, and form_data.", fReadSafe),
-		ep("scenarios_validate", "GET /api/scenarios/{scenario_id}/validate", "Validate a scenario's graph (dangling transitions, missing entry/completion targets, trigger rules). Errors must be fixed before a site serves it."),
-		ep("scenarios_flow_graph", "GET /api/scenarios/{scenario_id}/flow-graph", "The scenario's graph (nodes/edges) for visualization or analysis."),
-		ep("scenarios_blueprints", "GET /api/scenarios/blueprints", "List built-in scenario workflow blueprints."),
-		ep("scenarios_create_from_blueprint", "POST /api/scenarios/from-blueprint", "Create a ready-to-edit scenario from a built-in blueprint.", rs("blueprint_id", "Blueprint id from scenarios_blueprints."), ps("name", "Optional custom scenario name.")),
-		ep("scenarios_publish_status", "GET /api/scenarios/{scenario_id}/publish", "Get draft/published snapshot status for a scenario."),
-		ep("scenarios_publish", "POST /api/scenarios/{scenario_id}/publish", "Validate and atomically publish an immutable scenario snapshot for zero-downtime hot reload on running sites."),
-		epBody[dto.CreateScenarioPageRequest]("scenario_pages_create", "POST /api/scenarios/{scenario_id}/pages", "Add a page. `path` is the URL segment (canonicalized server-side) and `html_content` carries the markup; form inputs need a `name` attribute to be captured.", "Page definition (path, page_type, html_content, ...).", fBodyReq),
-		ep("scenario_page_get", "GET /api/scenarios/{scenario_id}/pages/{page_id}", "Get one scenario page."),
-		epBody[dto.UpdateScenarioPageRequest]("scenario_page_update", "PUT /api/scenarios/{scenario_id}/pages/{page_id}", "Partially update one scenario page (absent fields keep their current value; stop bound running sites before editing unless draft-publish mode is active).", "Only the fields to change.", 0),
-		epD("scenario_page_delete", "DELETE /api/scenarios/{scenario_id}/pages/{page_id}", "Delete one scenario page."),
-		ep("scenario_transitions_list", "GET /api/scenarios/{scenario_id}/pages/{page_id}/transitions", "List transitions of one page."),
-		epBody[dto.CreateScenarioTransitionRequest]("scenario_transitions_create", "POST /api/scenarios/{scenario_id}/pages/{page_id}/transitions", "Add a transition to a page. Higher priority runs first. trigger_config, conditions_json, and action_config accept native JSON objects or serialized JSON strings.", "Transition definition.", fBodyReq),
-		epBody[dto.UpdateScenarioTransitionRequest]("scenario_transition_update", "PUT /api/scenarios/{scenario_id}/pages/{page_id}/transitions/{transition_id}", "Partially update one transition (absent fields keep their value).", "Only the fields to change.", 0),
-		epD("scenario_transition_delete", "DELETE /api/scenarios/{scenario_id}/pages/{page_id}/transitions/{transition_id}", "Delete one transition."),
-		ep("flow_funnel", "GET /api/flow/funnel", "Flow funnel for one campaign: page visits → form submissions.", rs("campaign_id", "Campaign whose flow sessions to aggregate.")),
-		ep("flow_branches", "GET /api/flow/branches", "Branch statistics for one campaign: which transitions targets actually took.", rs("campaign_id", "Campaign whose flow sessions to aggregate.")),
-		ep("flow_journey", "GET /api/flow/journey", "One target's journey through the scenario pages, keyed by its flow token.", rs("token", "Flow token of the target session.")),
-		ep("flow_status", "GET /api/flow/status", "Live flow-session status for one target, by flow token or target id.", ps("token", "Flow token of the target session."), ps("target_id", "Target id (alternative to token).")),
-	)
-	// Template Hub (kits)
-	add("templates", ep("kits_list", "GET /api/kits", "List Template Hub items (built-in demo fixtures and user-created custom bundles, standalone email templates, and standalone scenarios).", ps("source", "Filter by source (builtin|custom)."), ps("kind", "Filter by kind (bundle|email|scenario)."), ps("category", "Filter by category."), ps("channel", "Filter by channel (link|qr|multi_link|attachment)."), ps("difficulty", "Filter by difficulty (easy|medium|hard)."), ps("has_email", "Set to '1' to return only items containing an email template."), ps("has_scenario", "Set to '1' to return only items containing a scenario."), ps("q", "Search query over name, description, and tags."), ps("locale", "Preferred locale for built-in items (zh-CN|en-US).")))
-	add("scenarios", ep("kits_page_presets", "GET /api/kits/page-presets", "List built-in reusable starter page presets for scenario authoring.", ps("locale", "Preferred locale (zh-CN|en-US).")))
-	add("templates",
-		ep("kits_get", "GET /api/kits/{kit_id}", "Get full details (including email and/or scenario snapshots) for one built-in or custom kit.", ps("locale", "Preferred locale (zh-CN|en-US).")),
-		epBody[dto.CreateDrillKitRequest]("kits_create", "POST /api/kits", "Create a custom Template Hub item (bundle, standalone email, or standalone scenario) directly or by capturing existing email_template/scenario/campaign IDs.", "Kit fields or source asset IDs.", fBodyReq),
-		epBody[dto.UpdateDrillKitRequest]("kits_update", "PUT /api/kits/{kit_id}", "Update a user-created custom kit's metadata or snapshots (built-in items are read-only).", "Kit fields to update.", 0),
-		epD("kits_delete", "DELETE /api/kits/{kit_id}", "Delete a user-created custom kit."),
-		ep("kits_clone", "POST /api/kits/{kit_id}/clone", "Clone any built-in or custom kit into a new editable custom kit.", ps("name", "Optional name for the cloned custom kit."), ps("locale", "Locale when cloning a built-in kit (zh-CN|en-US).")),
-		ep("kits_instantiate", "POST /api/kits/{kit_id}/instantiate", "Atomically instantiate a kit into working email_template and/or scenario records ready for drills.", pb("create_email", "Whether to create an email template (defaults to kit.has_email)."), pb("create_scenario", "Whether to create a scenario (defaults to kit.has_scenario)."), pKeep("name_prefix", "Optional name prefix for created assets."), pKeep("email_name", "Optional explicit email template name."), pKeep("scenario_name", "Optional explicit scenario name."), pKeep("accent_color", "Optional hex accent color (#RRGGBB)."), pKeep("locale", "Locale when instantiating a built-in kit (zh-CN|en-US).")),
-		ep("kits_export", "GET /api/kits/{kit_id}/export", "Export any built-in or custom kit as a portable JSON document.", ps("locale", "Locale when exporting a built-in kit.")),
-		epBody[dto.DrillKitExportDocument]("kits_import", "POST /api/kits/import", "Import a portable kit JSON document as a new custom Template Hub item.", "Portable kit document matching kits_export.", fBodyReq),
-	)
-	// Attachments
-	add("attachments",
-		epPage("attachments_list", "GET /api/attachments", "List uploaded email attachments and payload asset files. Upload binary files via the web console.", ps("q", "Search over filename, content type, or SHA-256.")),
-		ep("attachments_get", "GET /api/attachments/{attachment_id}", "Get one attachment's metadata."),
-		epD("attachments_delete", "DELETE /api/attachments/{attachment_id}", "Delete an attachment."),
-	)
-	// Organization units
-	add("org-units",
-		ep("org_units_list", "GET /api/org-units", "List the organization tree (company → departments).", pb("stats", "Include org stats (required for as_of to take effect)."), ps("as_of", "Historical view date (YYYY-MM-DD, RFC3339, or epoch ms); default now.")),
-		ep("org_units_get", "GET /api/org-units/{org_unit_id}", "Get one organization unit."),
-		epBody[dto.CreateOrgUnitRequest]("org_units_create", "POST /api/org-units", "Create an organization unit.", "Unit name and parent.", fBodyReq),
-		epBody[dto.UpdateOrgUnitRequest]("org_units_update", "PUT /api/org-units/{org_unit_id}", "Update an organization unit.", "Fields to change.", 0),
-		epD("org_units_delete", "DELETE /api/org-units/{org_unit_id}", "Delete an organization unit (refused with members; check org_units_deletion_impact first)."),
-		ep("org_units_deletion_impact", "GET /api/org-units/{org_unit_id}/deletion-impact", "Preview what deleting this unit would cascade to."),
-		epBody[dto.MoveOrgUnitRequest]("org_units_move", "POST /api/org-units/{org_unit_id}/move", "Move a unit under a different parent.", "New parent (empty = root).", fBodyReq),
-		epShort("org_unit_members", "GET /api/org-units/{org_unit_id}/members", "People currently placed in a unit (direct or subtree).", ps("q", "Search over name/email."), ps("as_of", "Historical view instant/date.")),
-		ep("org_unit_memberships_list", "GET /api/org-units/{org_unit_id}/memberships", "Placement records (with time ranges) inside a unit."),
-		ep("org_unit_membership_end", "DELETE /api/org-units/{org_unit_id}/memberships/{membership_id}", "Close one placement record (person leaves the unit)."),
-		ep("org_unit_membership_promote", "PUT /api/org-units/{org_unit_id}/memberships/{membership_id}/primary", "Make one placement the person's primary."),
-		ep("org_unit_risk_trend", "GET /api/org-units/{org_unit_id}/risk-trend", "Cross-campaign risk trend (open/click/submit rates over time) for an organization unit.", pb01("include_descendants", "Include child units (default true).")),
-	)
-	// Persons
-	add("persons",
-		epPage("persons_list", "GET /api/persons", "List/search people (the drill target directory).", ps("q", "Search over name/email."), ps("org_unit_id", "Restrict to a unit's subtree."), ps("status", "Filter by person status."), ps("roster_version_id", "Restrict to a roster version's members.")),
-		ep("persons_get", "GET /api/persons/{person_id}", "Get one person with addresses and placements."),
-		epBody[dto.CreatePersonRequest]("persons_create", "POST /api/persons", "Create a person. Passing org_unit_id or org_path automatically creates an active org membership placement (no separate membership call needed for initial placement).", "Person fields incl. mailboxes and optional org_unit_id/org_path.", fBodyReq),
-		epBody[dto.UpdatePersonRequest]("persons_update", "PUT /api/persons/{person_id}", "Update a person.", "Fields to change.", 0),
-		epD("persons_delete", "DELETE /api/persons/{person_id}", "Delete a person."),
-		epBody[dto.ImportPeopleRequest]("persons_import", "POST /api/persons/import", "Bulk-import people as JSON rows (idempotent by address; per-row diagnostics on failure).", "Import rows.", fBodyReq),
-		epR("persons_resolve_addresses", "POST /api/persons/resolve", "Resolve email addresses to existing people (pre-flight for imports/targets).", req("addresses", "array", "Email addresses to resolve (array of strings).")),
-		ep("persons_memberships_list", "GET /api/persons/{person_id}/memberships", "A person's placement history."),
-		epBody[dto.AssignMembershipRequest]("persons_memberships_assign", "POST /api/persons/{person_id}/memberships", "Place a person in a unit (time-ranged record).", "Unit and placement window.", fBodyReq),
-		ep("persons_rosters", "GET /api/persons/{person_id}/rosters", "Rosters a person belongs to (current version)."),
-		ep("persons_risk", "GET /api/persons/{person_id}/risk", "Cross-campaign risk profile of a person (which drills caught them, when)."),
-		epPage("persons_submissions", "GET /api/persons/{person_id}/submissions", "Paginated historical form submissions across all drills for one person."),
-	)
-	// Rosters & versions
-	add("rosters",
-		epCustom("audience_prepare_roster", "One-call audience setup: atomically upsert people (with auto-created org_path placements), create or append a roster version, and publish it so roster_version_id is immediately ready for campaigns_create. Requires both 'persons' and 'rosters' groups.", 0, runAudiencePrepareRoster,
-			ps("roster_name", "Target roster name (creates a new roster or appends a new version to an existing uniquely named roster; required unless roster_id is provided)."),
-			ps("roster_id", "Optional existing roster ID to append the new version to instead of matching by roster_name."),
-			Param{Name: "people", Type: "array", Required: true, Description: "Array of people to upsert (each object needs email or addresses, plus optional display_name, org_path, org_unit_id, title, tags).", Schema: schemaFor(reflect.TypeFor[[]dto.CreatePersonRequest]())},
-			ps("note", "Optional version note."),
-			pe("placement_mode", "How org placement updates existing memberships: move (default) or add.", "move", "add"),
-			pb("publish", "Publish the created roster version immediately (default true).")),
-		epPage("rosters_list", "GET /api/rosters", "List rosters (versioned target lists).", ps("q", "Search over name."), ps("org_unit_id", "Restrict to a unit.")),
-		ep("rosters_get", "GET /api/rosters/{roster_id}", "Get one roster."),
-		epBody[dto.CreateRosterRequest]("rosters_create", "POST /api/rosters", "Create a roster container (starts with version_count=0; call roster_versions_create with at least one member to create version 1).", "Roster name etc.", fBodyReq),
-		epBody[dto.UpdateRosterRequest]("rosters_update", "PUT /api/rosters/{roster_id}", "Update roster metadata.", "Fields to change.", 0),
-		epD("rosters_delete", "DELETE /api/rosters/{roster_id}", "Delete a roster and its versions (refused while campaigns bind a version)."),
-		ep("roster_versions_list", "GET /api/rosters/{roster_id}/versions", "List a roster's versions."),
-		epBody[dto.CreateRosterVersionRequest]("roster_versions_create", "POST /api/rosters/{roster_id}/versions", "Create a new draft version of a roster.", "Version basis/description.", fBodyReq),
-		ep("roster_version_get", "GET /api/roster-versions/{version_id}", "Get one roster version with its members."),
-		epD("roster_version_delete", "DELETE /api/roster-versions/{version_id}", "Delete a draft roster version (published versions are refused)."),
-		ep("roster_version_publish", "POST /api/roster-versions/{version_id}/publish", "Publish a draft roster version (becomes the roster's active version)."),
-		ep("roster_version_usage", "GET /api/roster-versions/{version_id}/usage", "Which campaigns use this roster version."),
-		epFn("roster_version_diff", "GET /api/roster-versions/diff", "Member diff between two roster versions.", fReadSafe,
-			func(a Args) (Request, error) {
-				return Request{
-					Method: "GET",
-					Path:   "/api/roster-versions/diff",
-					Query:  url.Values{"from": {a.String("from_version_id")}, "to": {a.String("to_version_id")}},
-				}, nil
-			}, rs("from_version_id", "Baseline version id."), rs("to_version_id", "Comparison version id.")),
-		epBody[dto.AddRosterMembersRequest]("roster_version_members_add", "POST /api/roster-versions/{version_id}/members", "Add people to a draft roster version.", "Person ids to add.", fBodyReq),
-		ep("roster_version_members_remove", "DELETE /api/roster-versions/{version_id}/members/{person_id}", "Remove one person from a draft roster version."),
-	)
-	// Settings
-	add("settings",
-		ep("settings_mcp", "GET /api/settings/mcp", "Read the MCP service settings (enabled flag, exposed tool groups, allow_sending). Read-only through MCP: changing them is an operator action in System Settings → MCP."),
-		ep("mcp_tool_stats", "GET /api/mcp/stats", "Read aggregated MCP tool invocation counts (overall summary, per-tool call/success/error counts and avg latency, per-group and per-token totals).", ps("group", "Optional tool group filter."), ps("token_id", "Optional MCP token ID filter."), ps("q", "Optional search substring over tool name or group.")),
-		ep("settings_geoip_status", "GET /api/settings/geoip", "Read offline GeoIP database installation, download status, and configured intranet CIDR zones."),
-		ep("settings_geoip_lookup", "GET /api/settings/geoip/lookup", "Resolve an IP address using custom intranet CIDR zones and the installed offline GeoIP database.", rs("ip", "IPv4 or IPv6 address to look up.")),
-		epBody[dto.GeoIPZonesSettingsRequest]("settings_geoip_zones_set", "PUT /api/settings/geoip/zones", "Replace custom intranet/egress CIDR-to-location label mappings (longest-prefix match wins).", "Intranet CIDR zones configuration.", fBodyReq),
-		ep("settings_llm_get", "GET /api/settings/llm", "Read the LLM private-endpoint policy (allow_private_endpoints; operator-only to change in System Settings)."),
-		ep("settings_connectivity_get", "GET /api/settings/connectivity", "Read the connectivity policy (allow_private_targets for internal/loopback probe and webhook targets; operator-only to change in System Settings)."),
-		ep("settings_notification_get", "GET /api/settings/notification", "Read notification behaviour (credential_alert_once)."),
-		epBody[dto.NotificationSettingsRequest]("settings_notification_set", "PUT /api/settings/notification", "Replace notification behaviour settings.", "Notification settings.", fBodyReq),
-		ep("settings_webhooks_get", "GET /api/settings/webhooks", "Read multi-channel notification webhooks (feishu, wecom, dingtalk, custom webhook)."),
-		epBody[dto.UpdateNotificationWebhooksRequest]("settings_webhooks_set", "PUT /api/settings/webhooks", "Replace multi-channel notification webhooks. Read current config via settings_webhooks_get first; omit secret to keep existing stored secret.", "Multi-channel webhook settings.", fBodyReq),
-		epBody[dto.WebhookTestRequest]("settings_webhooks_test", "POST /api/settings/webhooks/test", "Send a test notification through one configured (or unsaved) webhook channel (feishu, wecom, dingtalk, webhook).", "Channel and optional unsaved url/secret override.", fBodyReq),
-		ep("settings_retention_get", "GET /api/settings/retention", "Read data retention windows in days (audit_log_days, visit_log_days, notification_days)."),
-		epBody[dto.RetentionPolicy]("settings_retention_set", "PUT /api/settings/retention", "Replace data retention windows in days.", "Retention policy settings.", fBodyReq),
-		epD("settings_retention_run", "POST /api/settings/retention/run", "Execute the configured data retention purge immediately (deletes expired logs/notifications/sessions per policy)."),
-		ep("settings_ua_filters_get", "GET /api/settings/ua-filters", "Read visitor-side User-Agent filter rules."),
-		epBody[dto.UAFiltersSettingsRequest]("settings_ua_filters_set", "PUT /api/settings/ua-filters", "Replace visitor-side User-Agent filter rules (read current rules first).", "Full UA filter rule list.", fBodyReq),
-		ep("settings_blocked_emails_get", "GET /api/settings/blocked-emails", "Read the email blocklist (silently drops submissions and callbacks from listed addresses; does not skip sends)."),
-		ep("settings_blocked_emails_add", "POST /api/settings/blocked-emails", "Add one email address to the submission/callback blocklist.", rs("email", "Email address to block."), ps("note", "Optional reason or note.")),
-		epFn("settings_blocked_emails_remove", "DELETE /api/settings/blocked-emails", "Remove one email address from the blocklist.", fConfirm,
-			func(a Args) (Request, error) {
-				return Request{Method: "DELETE", Path: "/api/settings/blocked-emails", Body: map[string]any{"email": a.String("email")}}, nil
-			}, rs("email", "Email address to remove from the blocklist.")),
-		epPage("settings_bounces_list", "GET /api/settings/bounces", "List suppressed hard-bounced email addresses.", ps("q", "Search over email or bounce reason.")),
-		ep("settings_bounces_add", "POST /api/settings/bounces", "Add an email address to the hard-bounce suppression list.", rs("email", "Email address to suppress."), ps("reason", "Optional suppression reason (defaults to manual suppression).")),
-		epD("settings_bounces_remove", "DELETE /api/settings/bounces", "Remove an email address from the bounce suppression list so future drills can send to it again.", rs("email", "Email address to unsuppress.")),
-		ep("settings_access_guard_get", "GET /api/settings/access-guard", "Read access-guard configuration, active rate-limit events, drop stats, and manual_bans list."),
-		epBody[guard.Config]("settings_access_guard_set", "PUT /api/settings/access-guard", "Replace the access-guard rate-limit configuration (read current config via settings_access_guard_get first).", "Access-guard configuration object.", fBodyReq),
-		ep("settings_access_guard_ban_add", "POST /api/settings/access-guard/bans", "Add a manual IP ban in access-guard (1 to 720 hours; default 24).", rs("ip", "IPv4 or IPv6 address to ban."), ps("note", "Optional reason."), pi("hours", "Ban duration in hours (1-720, default 24).")),
-		epFn("settings_access_guard_ban_remove", "DELETE /api/settings/access-guard/bans", "Remove a manual IP ban listed in settings_access_guard_get.manual_bans.", fConfirm,
-			func(a Args) (Request, error) {
-				return Request{Method: "DELETE", Path: "/api/settings/access-guard/bans", Body: map[string]any{"ip": a.String("ip")}}, nil
-			}, rs("ip", "IP address to unban.")),
-		ep("settings_access_guard_unban", "POST /api/settings/access-guard/unban", "Lift one automatic rate-limit block listed in settings_access_guard_get.events (for manual IP bans use settings_access_guard_ban_remove).",
-			re("rule", "Guard rule name from events[].rule.", guard.RuleC2Payload, guard.RuleC2IP, guard.RuleAnonVisitIP, guard.RuleFormTarget, guard.RuleFormIP),
-			rs("key", "Blocked key (IP, payload, or target) from events[].key.")),
-	)
-	// Dashboard, Search, Notifications, Audit, Drops, Ops
-	add("dashboard",
-		epCustom("drill_overview", "One-call platform snapshot: readiness checklist, ops status, MCP settings (incl. allow_sending), compact inventories of SMTP/sites/scenarios/templates/rosters, and recent campaigns. Call this first before planning any drill.", fReadSafe, runDrillOverview),
-		ep("dashboard_summary", "GET /api/dashboard/summary", "Console overview: KPIs and the running-campaign stage bars."),
-		ep("dashboard_readiness", "GET /api/dashboard/readiness", "Readiness checklist: what blocks the next drill (SMTP/site/template gaps)."),
-		ep("dashboard_timeseries", "GET /api/dashboard/timeseries", "Delivery trend time series (sent/opened/clicked/submitted per day).", pi("days", "Window in days.")),
-	)
-	add("search", ep("global_search", "GET /api/search", "Global search across campaigns, sites, people, templates, scenarios.", rs("q", "Search text."), pi("limit", "Max results per type.")))
-	add("notifications",
-		epShort("notifications_list", "GET /api/notifications", "List in-app notifications (pass unread=\"1\" to inspect unread items and total).", ps("unread", "Set to \"1\" to keep unread only."), ps("types", "Comma-separated type filter.")),
-	)
-	add("audit",
-		epPage("audit_logs_list", "GET /api/audit-logs", "Audit trail: who did what to which resource, paginated and filterable.", ps("action", "Filter by action name (e.g. campaign.send, settings_updated)."), ps("resource_type", "Filter by resource type."), ps("q", "Free-text search over the log rows."), ps("from", "Created-from instant/date."), ps("to", "Created-to instant/date.")),
-	)
-	add("drops", epPage("drop_events_list", "GET /api/drop-events", "List intentional drops/exclusions (blocked addresses, scanner-filtered events).", ps("campaign_id", "Filter by campaign."), ps("kind", "Filter by drop kind.")))
-	add("ops",
-		ep("ops_health_detail", "GET /api/healthz/detail", "Deep health: subsystem inventory (campaign counts, SMTP accounts, running sites)."),
-		ep("ops_status", "GET /api/operations/status", "Operational status snapshot (scheduler, listeners, background workers)."),
-	)
-	// Beacon telemetry
+
+	// 7. Beacon Telemetry (11 tools)
 	add("beacon",
 		epPage("beacon_listeners_list", "GET /api/beacon/listeners", "List beacon listeners with runtime status and transport codec mode.", ps("q", "Search name/bind/host/port.")),
-		ep("beacon_listeners_get", "GET /api/beacon/listeners/{listener_id}", "Get one v4 beacon listener."),
-		ep("beacon_listeners_create", "POST /api/beacon/listeners", "Create a v4 beacon listener.", rs("name", "Listener name."), ps("bind_addr", "Bind IP (default 0.0.0.0)."), ps("callback_host", "Callback host advertised to payloads."), ri("port", "Listen port."), ps("codec_mode", "Optional codec mode: raw | json_b64 | form_b64.")),
+		ep("beacon_listeners_create", "POST /api/beacon/listeners", "Create a beacon listener.", rs("name", "Listener name."), ps("bind_addr", "Bind IP (default 0.0.0.0)."), ps("callback_host", "Callback host advertised to payloads."), ri("port", "Listen port."), ps("codec_mode", "Optional codec mode: raw | json_b64 | form_b64.")),
 		ep("beacon_listeners_update", "PUT /api/beacon/listeners/{listener_id}", "Update a listener.", ps("name", "New name."), ps("bind_addr", "New bind IP."), ps("callback_host", "New callback host."), pi("port", "New port."), ps("codec_mode", "New codec mode: raw | json_b64 | form_b64 (empty = auto).")),
 		epD("beacon_listeners_delete", "DELETE /api/beacon/listeners/{listener_id}", "Delete a listener."),
 		ep("beacon_listeners_start", "POST /api/beacon/listeners/{listener_id}/start", "Start listening."),
 		ep("beacon_listeners_stop", "POST /api/beacon/listeners/{listener_id}/stop", "Stop listening."),
-		epD("beacon_payload_revoke", "POST /api/beacon/payloads/{payload_id}/revoke", "Revoke one issued payload credential."),
 		epPage("beacon_hosts_list", "GET /api/telemetry/hosts", "List aggregated callback hosts (server-side paginated).", ps("campaign_id", "Filter by campaign."), ps("listener_id", "Filter by listener."), ps("q", "Search hostname/username/domain/IP/MAC/OS/machine id."), pe("activity", "Filter by activity state.", "active", "offline", "history"), ps("sort", "Sort order.")),
 		ep("beacon_hosts_get", "GET /api/telemetry/hosts/{host_id}", "One host detail: identity links, runs, observations and evidence."),
-		epD("beacon_host_delete", "DELETE /api/telemetry/hosts/{host_id}", "Delete one aggregated host and its evidence links."),
-		epBody[dto.BuilderMergeHostRequest]("beacon_host_merge", "POST /api/telemetry/hosts/{host_id}/merge", "Merge a source host into the path target host (repoints runs/observations/evidence and records a merge audit).", "Source host to absorb into the target host.", fBodyReq|fConfirm),
-		ep("beacon_host_evidence", "GET /api/telemetry/hosts/{host_id}/evidence", "Evidence metadata list for one host."),
-		ep("beacon_payload_evidence", "GET /api/telemetry/payloads/{payload_id}/evidence", "Observations, runs and evidence for one issued payload."),
 		epPage("beacon_runs_list", "GET /api/telemetry/runs", "List payload execution runs (server-side paginated).", ps("campaign_id", "Filter by campaign."), ps("listener_id", "Filter by listener."), ps("payload_id", "Filter by payload."), ps("host_id", "Filter by host."), ps("q", "Search over hostname, username, domain, IP, payload id, or target label.")),
 		ep("beacon_runs_get", "GET /api/telemetry/runs/{run_id}", "Get one payload execution run detail: run metadata, associated host, and observations/evidence captured in this specific callback."),
-		epPage("beacon_observations_list", "GET /api/telemetry/observations", "List decoded observations (server-side paginated).", ps("campaign_id", "Filter by campaign."), ps("payload_id", "Filter by payload."), ps("host_id", "Filter by host."), ps("run_id", "Filter by execution run."), ps("module_type", "Filter by collector module type.")),
-		epPage("beacon_evidence_list", "GET /api/telemetry/evidence", "List evidence metadata (server-side paginated).", ps("campaign_id", "Filter by campaign."), ps("payload_id", "Filter by payload."), ps("host_id", "Filter by host."), ps("run_id", "Filter by execution run."), ps("category", "Filter by evidence category."), ps("pinned", "Filter pinned: 1 or 0.")),
-		ep("beacon_evidence_quota", "GET /api/telemetry/evidence/quota", "Current evidence quota usage, pinned counts and configured limits."),
-		epBody[dto.BuilderPinEvidenceRequest]("beacon_evidence_pin", "POST /api/telemetry/evidence/{evidence_id}/pin", "Pin or unpin one evidence blob so quota pruning skips it.", "Pin state.", fBodyReq),
+		epD("beacon_payload_revoke", "POST /api/beacon/payloads/{payload_id}/revoke", "Revoke one issued payload credential."),
 	)
-	// Builder / exetools group (kept group key for the 19-group contract)
-	add("exetools",
-		ep("builder_catalog", "GET /api/builder/catalog", "v4 builder catalog: runtime version, transport codecs, packaging node types and builtin transport profiles."),
-		ep("builder_schema_get", "GET /api/builder/schemas/{kind}", "JSON Schema (Draft 2020-12) for a v4 resource kind.", re("kind", "Resource kind.", "behavior", "transport", "packaging", "recipe")),
-		ep("builder_toolchain", "GET /api/builder/toolchain", "MinGW toolchain status for x64 and x86."),
-		ep("builder_defaults", "GET /api/builder/defaults", "Sample v4 behavior/transport/packaging profiles and recipe."),
-		epShort("builder_behavior_profiles_list", "GET /api/builder/behavior-profiles", "List behavior profiles.", ps("q", "Search name/description.")),
-		ep("builder_behavior_profile_get", "GET /api/builder/behavior-profiles/{profile_id}", "Get one behavior profile (optionally ?revision=N).", pi("revision", "Optional immutable revision snapshot.")),
-		epBody[dto.SaveProfileRequest]("builder_behavior_profile_create", "POST /api/builder/behavior-profiles", "Create an immutable-versioned behavior profile (config: custom_source, optional inline workspace files and allowlisted compile options).", "Behavior profile name/description/config/note.", fBodyReq),
-		epBody[dto.SaveProfileRequest]("builder_behavior_profile_update", "PUT /api/builder/behavior-profiles/{profile_id}", "Update a behavior profile (creates a new revision; never rewrites history; supports files workspace and allowlisted compile options).", "Behavior profile name/description/config/expected_revision/note.", fBodyReq),
-		epD("builder_behavior_profile_delete", "DELETE /api/builder/behavior-profiles/{profile_id}", "Delete a behavior profile (refused while referenced by a recipe)."),
-		epShort("builder_transport_profiles_list", "GET /api/builder/transport-profiles", "List custom transport profiles (builtin presets are read-only).", ps("q", "Search name/description.")),
-		ep("builder_transport_profile_get", "GET /api/builder/transport-profiles/{profile_id}", "Get one transport profile (optionally ?revision=N).", pi("revision", "Optional immutable revision snapshot.")),
-		epBody[dto.SaveProfileRequest]("builder_transport_profile_create", "POST /api/builder/transport-profiles", "Create a custom transport profile (codec + HTTP shape + retry policy).", "Transport profile name/description/config/note.", fBodyReq),
-		epBody[dto.SaveProfileRequest]("builder_transport_profile_update", "PUT /api/builder/transport-profiles/{profile_id}", "Update a custom transport profile (builtin presets are immutable).", "Transport profile name/description/config/expected_revision/note.", fBodyReq),
-		epD("builder_transport_profile_delete", "DELETE /api/builder/transport-profiles/{profile_id}", "Delete a custom transport profile (builtin presets and in-use profiles are refused)."),
-		epShort("builder_packaging_profiles_list", "GET /api/builder/packaging-profiles", "List packaging profiles.", ps("q", "Search name/description.")),
-		ep("builder_packaging_profile_get", "GET /api/builder/packaging-profiles/{profile_id}", "Get one packaging profile (optionally ?revision=N).", pi("revision", "Optional immutable revision snapshot.")),
-		epBody[dto.SaveProfileRequest]("builder_packaging_profile_create", "POST /api/builder/packaging-profiles", "Create a packaging profile (delivery tree, container, encryption, PE metadata).", "Packaging profile name/description/config/note.", fBodyReq),
-		epBody[dto.SaveProfileRequest]("builder_packaging_profile_update", "PUT /api/builder/packaging-profiles/{profile_id}", "Update a packaging profile (creates a new revision).", "Packaging profile name/description/config/expected_revision/note.", fBodyReq),
-		epD("builder_packaging_profile_delete", "DELETE /api/builder/packaging-profiles/{profile_id}", "Delete a packaging profile (refused while referenced by a recipe)."),
-		epPage("builder_revisions_list", "GET /api/builder/{kind}/{id}/revisions", "List immutable revisions for a behavior/transport/packaging profile or recipe.", re("kind", "Resource kind.", "behavior", "transport", "packaging", "recipe")),
-		ep("builder_revision_get", "GET /api/builder/{kind}/{id}/revisions/{rev}", "Get one immutable revision snapshot.", re("kind", "Resource kind.", "behavior", "transport", "packaging", "recipe")),
-		ep("builder_revision_diff", "GET /api/builder/{kind}/{id}/diff", "JSON-Pointer field diff between two revisions.", re("kind", "Resource kind.", "behavior", "transport", "packaging", "recipe"), ri("from", "Baseline revision."), ri("to", "Comparison revision.")),
-		epBody[dto.BuilderRestoreRequest]("builder_revision_restore", "POST /api/builder/{kind}/{id}/restore", "Restore an older revision by appending a new current revision.", "Revision to restore.", fBodyReq),
+
+	// 8. Payload Builder (13 tools — unified profile CRUD by kind)
+	add("builder",
+		epFn("builder_profiles_list", "GET /api/builder/{kind}-profiles", "List payload builder profiles by kind (behavior, transport, or packaging).", fReadSafe|fShortPage,
+			func(a Args) (Request, error) {
+				base, err := builderProfileBasePath(a.String("kind"))
+				if err != nil {
+					return Request{}, err
+				}
+				q := url.Values{}
+				if v := a.String("q"); v != "" {
+					q.Set("q", v)
+				}
+				if a.Has("page") {
+					q.Set("page", strconv.Itoa(a.Int("page")))
+				}
+				if a.Has("page_size") {
+					q.Set("page_size", strconv.Itoa(a.Int("page_size")))
+				}
+				return Request{Method: "GET", Path: base, Query: q, ExpectedRoute: "GET " + base}, nil
+			}, re("kind", "Profile kind.", "behavior", "transport", "packaging"), ps("q", "Search name/description.")),
+		epFn("builder_profiles_get", "GET /api/builder/{kind}-profiles/{profile_id}", "Get one builder profile (optionally at a specific immutable revision).", fReadSafe,
+			func(a Args) (Request, error) {
+				base, err := builderProfileBasePath(a.String("kind"))
+				if err != nil {
+					return Request{}, err
+				}
+				pid := a.String("profile_id")
+				if err := validatePathParam("profile_id", pid); err != nil {
+					return Request{}, err
+				}
+				q := url.Values{}
+				if a.Has("revision") {
+					q.Set("revision", strconv.Itoa(a.Int("revision")))
+				}
+				return Request{Method: "GET", Path: base + "/" + url.PathEscape(pid), Query: q, ExpectedRoute: "GET " + base + "/{profile_id}"}, nil
+			}, re("kind", "Profile kind.", "behavior", "transport", "packaging"), idParam("profile_id"), pi("revision", "Optional immutable revision snapshot.")),
+		toolSpec{
+			name: "builder_profiles_create", route: "POST /api/builder/{kind}-profiles",
+			desc:     "Create an immutable-versioned builder profile (behavior: C++17 custom_source + optional workspace files/compile; transport: HTTP codec/retry; packaging: delivery tree/PE metadata). Read phishguard://guides/builder for schema details.",
+			flags:    fBodyReq,
+			params:   []Param{re("kind", "Profile kind.", "behavior", "transport", "packaging")},
+			bodyType: reflect.TypeFor[dto.SaveProfileRequest](),
+			bodyDesc: "Profile name, description, config, and optional note.",
+			build: func(a Args) (Request, error) {
+				base, err := builderProfileBasePath(a.String("kind"))
+				if err != nil {
+					return Request{}, err
+				}
+				return Request{Method: "POST", Path: base, Body: a.Raw("body"), ExpectedRoute: "POST " + base}, nil
+			},
+		},
+		toolSpec{
+			name: "builder_profiles_update", route: "PUT /api/builder/{kind}-profiles/{profile_id}",
+			desc:     "Update a builder profile (creates a new immutable revision; pass expected_revision for optimistic locking; builtin transport presets are read-only).",
+			flags:    fBodyReq,
+			params:   []Param{re("kind", "Profile kind.", "behavior", "transport", "packaging"), idParam("profile_id")},
+			bodyType: reflect.TypeFor[dto.SaveProfileRequest](),
+			bodyDesc: "Updated profile name, description, config, expected_revision, and optional note.",
+			build: func(a Args) (Request, error) {
+				base, err := builderProfileBasePath(a.String("kind"))
+				if err != nil {
+					return Request{}, err
+				}
+				pid := a.String("profile_id")
+				if err := validatePathParam("profile_id", pid); err != nil {
+					return Request{}, err
+				}
+				return Request{Method: "PUT", Path: base + "/" + url.PathEscape(pid), Body: a.Raw("body"), ExpectedRoute: "PUT " + base + "/{profile_id}"}, nil
+			},
+		},
+		epFn("builder_profiles_delete", "DELETE /api/builder/{kind}-profiles/{profile_id}", "Delete a builder profile (refused for builtin presets or profiles referenced by a recipe).", fConfirm,
+			func(a Args) (Request, error) {
+				base, err := builderProfileBasePath(a.String("kind"))
+				if err != nil {
+					return Request{}, err
+				}
+				pid := a.String("profile_id")
+				if err := validatePathParam("profile_id", pid); err != nil {
+					return Request{}, err
+				}
+				return Request{Method: "DELETE", Path: base + "/" + url.PathEscape(pid), ExpectedRoute: "DELETE " + base + "/{profile_id}"}, nil
+			}, re("kind", "Profile kind.", "behavior", "transport", "packaging"), idParam("profile_id")),
 		epShort("builder_recipes_list", "GET /api/builder/recipes", "List build recipes.", ps("q", "Search name/description.")),
 		ep("builder_recipe_get", "GET /api/builder/recipes/{recipe_id}", "Get one build recipe (optionally ?revision=N).", pi("revision", "Optional immutable revision snapshot.")),
 		epBody[dto.SaveRecipeRequest]("builder_recipe_create", "POST /api/builder/recipes", "Create a build recipe with explicit behavior/packaging/transport refs and endpoint binding.", "Recipe configuration.", fBodyReq),
 		epBody[dto.SaveRecipeRequest]("builder_recipe_update", "PUT /api/builder/recipes/{recipe_id}", "Update a build recipe (omitted refs preserve existing pins; never silently repins).", "Recipe configuration.", fBodyReq),
 		epD("builder_recipe_delete", "DELETE /api/builder/recipes/{recipe_id}", "Delete a build recipe."),
+		ep("builder_toolchain", "GET /api/builder/toolchain", "MinGW toolchain status for x64 and x86."),
+		epBody[dto.BuilderBuildRequest]("builder_check", "POST /api/builder/check", "Resolve a recipe, validate toolchain/refs and report whether caches are warm (read-only plan preview, no full build).", "Build request.", fReadSafe),
 		toolSpec{
 			name: "builder_build", route: "POST /api/builder/build",
-			desc:     "Build one target deliverable from a recipe and issue a payload credential. Returns build metadata (build_id/payload_id/filename/sha256/manifest/cache tier); download the artifact binary from the web console because MCP binary responses are capped at 256 KiB.",
+			desc:     "Build one target deliverable from a recipe and issue a payload credential. Returns build metadata (build_id/payload_id/filename/sha256/manifest/cache tier); download the artifact binary from the web console.",
 			flags:    fConfirm | fBodyReq,
 			bodyType: reflect.TypeFor[dto.BuilderBuildRequest](),
 			bodyDesc: "Build request.",
 			build: func(a Args) (Request, error) {
-				return Request{Method: "POST", Path: "/api/builder/build", Query: url.Values{"meta": {"1"}}, Body: a.Raw("body")}, nil
+				return Request{Method: "POST", Path: "/api/builder/build", Query: url.Values{"meta": {"1"}}, Body: a.Raw("body"), ExpectedRoute: "POST /api/builder/build"}, nil
 			},
 		},
-		epBody[dto.BuilderBuildRequest]("builder_check", "POST /api/builder/check", "Resolve a recipe, validate toolchain/refs and report whether caches are warm (no full build).", "Build request.", fReadSafe),
-		epPage("builder_builds_list", "GET /api/builder/builds", "List payload build records.", ps("recipe_id", "Filter by recipe."), ps("result", "success|failure."), ps("build_kind", "base|full|target.")),
-		ep("builder_build_get", "GET /api/builder/builds/{build_id}", "Get one build record."),
-		epPage("builder_payloads_list", "GET /api/builder/payloads", "List issued payload credentials.", ps("campaign_id", "Filter by campaign.")),
-		ep("builder_payload_get", "GET /api/builder/payloads/{payload_id}", "Get one issued payload."),
-		ep("builder_generate_source", "POST /api/builder/generate-source", "Generate custom C++17 behavior source (compatible with agent_runtime.h) from a natural-language prompt via the configured LLM.", rs("prompt", "Prompt."), ps("config_id", "Optional LLM config ID."), ps("model", "Optional model override.")),
-		epBody[dto.BuilderAIDraftRequest]("builder_ai_draft", "POST /api/builder/ai/draft", "Generate a schema-validated v4 draft (transport/packaging/recipe) with one automatic repair pass; staging only, nothing is saved. Behavior profiles are C++ only: use builder_generate_source.", "Draft request.", fBodyReq),
-		ep("builder_headers_list", "GET /api/builder/headers", "List built-in read-only runtime headers (agent_runtime.h, agent_pdf.h, agent_win.h, agent_crypto.h, agent_json.h) and user-defined custom shared headers with full C++ source content."),
-		ep("builder_header_create", "POST /api/builder/headers", "Create a user-defined custom shared C++ header available to all behavior workspaces via #include.", rs("name", "Safe custom header filename ending in .h or .hpp (e.g. my_helpers.h; cannot collide with built-in headers or agent_workspace.h)."), ps("description", "Optional description (max 512 bytes)."), rs("content", "C++ header source content (max 1 MiB, no NUL bytes).")),
-		ep("builder_header_update", "PUT /api/builder/headers/{name}", "Update an existing user-defined custom shared C++ header (built-in runtime headers are read-only).", rs("name", "Custom header filename to update (e.g. my_helpers.h)."), pKeep("description", "Updated description (pass empty string to clear; max 512 bytes)."), rs("content", "Updated C++ header source content (max 1 MiB, no NUL bytes).")),
-		epD("builder_header_delete", "DELETE /api/builder/headers/{name}", "Delete a user-defined custom shared C++ header (built-in runtime headers are read-only).", rs("name", "Custom header filename to delete (e.g. my_helpers.h).")),
-		ep("builder_keyring_list", "GET /api/builder/keyring", "List ECDH P-256 beacon keyring IDs and identify the currently active key."),
-		epD("builder_keyring_rotate", "POST /api/builder/keyring/rotate", "Generate and activate a new ECDH P-256 key in the beacon keyring (existing keys remain valid for previously issued payloads until deleted)."),
-		epD("builder_keyring_delete", "DELETE /api/builder/keyring/{key_id}", "Delete an inactive key from the beacon keyring (refused while active or referenced by active issued payloads).", rs("key_id", "Key ID from builder_keyring_list.")),
 	)
-	// LLM
-	add("llm",
-		epPage("llm_configs_list", "GET /api/llm-configs", "List configured LLM endpoints (API keys never returned).", ps("q", "Search over name/model.")),
-		ep("llm_configs_get", "GET /api/llm-configs/{config_id}", "Get one LLM endpoint configuration."),
-		epBody[dto.CreateLLMConfigRequest]("llm_configs_create", "POST /api/llm-configs", "Register an OpenAI/Anthropic-compatible LLM endpoint.", "Endpoint incl. API key.", fBodyReq),
-		epBody[dto.UpdateLLMConfigRequest]("llm_configs_update", "PUT /api/llm-configs/{config_id}", "Update an LLM endpoint; api_key blank/absent keeps the stored key.", "Fields to change.", 0),
-		epD("llm_configs_delete", "DELETE /api/llm-configs/{config_id}", "Delete an LLM endpoint configuration."),
-		epBody[dto.TestLLMRequest]("llm_configs_probe", "POST /api/llm/test", "Statelessly probe an unsaved (or saved via config_id) LLM endpoint connection without persisting changes.", "Endpoint credentials/config_id and model to test.", fBodyReq),
-		epBody[dto.FetchLLMModelsRequest]("llm_models_probe", "POST /api/llm-configs/models", "Fetch the model list for a specific saved config_id or unsaved LLM endpoint.", "Endpoint parameters or config_id.", fBodyReq),
-		epBody[dto.GenerateLLMRequest]("llm_generate", "POST /api/llm/generate", "One-shot LLM text generation (e.g. drafting a training email template for review).", "Prompt and parameters.", fBodyReq),
-	)
+
 	return tools
 }

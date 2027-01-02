@@ -12,7 +12,7 @@ import (
 	"phishguard/internal/store"
 )
 
-// P1-10: ConfigureACME must pre-build and reuse acmeHTTPHandler (activating HTTP-01) and clear it on disable.
+// ConfigureACME must pre-build and reuse acmeHTTPHandler (activating HTTP-01) and clear it on disable.
 func TestACMEConfigPrebuildsAndClearsHTTPHandler(t *testing.T) {
 	env := newTestEnv(t)
 	env.runner.ConfigureACME(true, "ops@example.com")
@@ -42,7 +42,7 @@ func TestACMEConfigPrebuildsAndClearsHTTPHandler(t *testing.T) {
 	}
 }
 
-// P1-14: checkSpecialPageAccess must fail closed on default ("") access policy when session is missing or inactive.
+// checkSpecialPageAccess must fail closed on default ("") access policy when session is missing or inactive.
 func TestCheckSpecialPageAccessFailClosed(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -100,7 +100,7 @@ func TestCheckSpecialPageAccessFailClosed(t *testing.T) {
 	}
 }
 
-// P2-13: compressedBody.write must preserve existing Vary values (such as Cookie) while adding Accept-Encoding.
+// compressedBody.write must preserve existing Vary values (such as Cookie) while adding Accept-Encoding.
 func TestCompressedBodyPreservesExistingVaryHeader(t *testing.T) {
 	body := []byte(strings.Repeat("<html><body>Hello phishing drill page content!</body></html>", 40))
 	cb := newCompressedBody(body, true)

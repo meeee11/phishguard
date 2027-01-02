@@ -2,7 +2,7 @@ package guard
 
 import "testing"
 
-// R3-26: Guard.Unban must release IPv6 /64 block events when called with a concrete IPv6 address.
+// Guard.Unban must release IPv6 /64 block events when called with a concrete IPv6 address.
 func TestUnbanReleasesIPv6Slash64BlockEvent(t *testing.T) {
 	g := New()
 	g.mu.Lock()

@@ -295,7 +295,7 @@ func (s *Server) serveMessage(w http.ResponseWriter, r *http.Request, settings S
 				"- High-leverage composite tools: start with drill_overview (1 call for readiness, ops, MCP settings, and asset inventory), use audience_prepare_roster (1 call to import people + org paths + published roster), campaign_summary (config + precheck + funnel + jobs), and campaign_debrief (1-call JSON report + auto-masked form submissions).\n" +
 				"- In compact mode (?mode=compact, recommended), use mcp_search_tools (supports EN/ZH keywords) and mcp_invoke_tool to discover and call any enabled tool.\n" +
 				"- Read built-in guides via resources/read: phishguard://guides/drill-sop, phishguard://guides/template-variables, phishguard://guides/scenario-schema.\n" +
-				"- Fast paths: prefer kits_instantiate, scenarios_create_from_blueprint, or scenarios_ai_generate over manual multi-page creation.\n" +
+				"- Fast paths: prefer kits_instantiate, scenarios_create_from_blueprint, or scenarios_import over manual page-by-page creation.\n" +
 				"- Always validate with scenarios_validate / scenarios_sandbox_render, sites_simulate, and campaigns_precheck before launch.\n" +
 				"- Pagination is 1-based with page_size<=100. Destructive tools require confirm=true. Mutating tools accept command_id for idempotent retries.\n" +
 				"- Structured body tools accept arguments inside `body` or directly at top level. Errors are RFC 9457 JSON — inspect `key` and `fields`.",
@@ -456,12 +456,7 @@ func (s *Server) buildFullToolsList(settings Settings, readOnly bool) []toolInfo
 }
 
 func isSlowMCPTool(name string) bool {
-	return strings.HasPrefix(name, "llm_") ||
-		strings.Contains(name, "_ai_") ||
-		name == "builder_build" ||
-		name == "builder_generate_source" ||
-		name == "campaigns_archive" ||
-		name == "campaigns_restore"
+	return name == "builder_build"
 }
 
 func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName string, rawArgs json.RawMessage, settings Settings, tok domainmcp.Token) (resp rpcResponse) {
@@ -503,7 +498,7 @@ func (s *Server) callNamedTool(r *http.Request, reqID json.RawMessage, toolName 
 	}
 	if !settings.AllowSending && s.requiresSendingForCall(r.Context(), tool.Name, args) {
 		return toolErr("Refused: sending from MCP is disabled by the operator. " +
-			"Ask them to enable \"Allow MCP to send\" in System Settings → MCP. " +
+			"Ask them to enable \"Allow MCP to send\" in System Settings → AI & MCP. " +
 			"While it is off you can prepare drafts (including draft schedules) and run validate_only probes, but not start, test-send, resend, retry, or re-arm active schedules.")
 	}
 	var idemKey, idemFp string

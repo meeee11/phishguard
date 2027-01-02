@@ -106,7 +106,7 @@ func TestValidateAndClassifyCopilotToolPolicyTiers(t *testing.T) {
 		t.Fatalf("campaigns_create(running) = (%s, %q), want blocked", pol, reason)
 	}
 
-	// Tier 3 static blocks: sending, destructive, site lifecycle, settings.
+	// Tier 3 static blocks: sending, destructive, site lifecycle, beacon/builder.
 	for _, blocked := range []string{
 		"campaigns_start",
 		"campaigns_test_send",
@@ -114,8 +114,9 @@ func TestValidateAndClassifyCopilotToolPolicyTiers(t *testing.T) {
 		"templates_delete",
 		"sites_start",
 		"sites_stop",
-		"smtp_accounts_create",
-		"settings_webhooks_set",
+		"smtp_accounts_test",
+		"builder_build",
+		"beacon_listeners_create",
 	} {
 		pol, reason, _, _ = srv.ValidateAndClassifyCopilotTool(ctx, blocked, json.RawMessage(`{}`))
 		if pol != CopilotPolicyBlocked || reason == "" {

@@ -22,7 +22,11 @@ func probeArgs(t mcp.Tool) map[string]any {
 		}
 		switch p.Type {
 		case "string":
-			args[p.Name] = "probe"
+			if len(p.Enum) > 0 {
+				args[p.Name] = p.Enum[0]
+			} else {
+				args[p.Name] = "probe"
+			}
 		case "integer", "number":
 			args[p.Name] = 1
 		case "boolean":
@@ -102,8 +106,8 @@ func TestMCPToolRegistryMatchesRoutes(t *testing.T) {
 		}
 	}
 	known := mcp.KnownGroups()
-	if len(known) != 19 {
-		t.Fatalf("KnownGroups = %d, want 19", len(known))
+	if len(known) != 8 {
+		t.Fatalf("KnownGroups = %d, want 8", len(known))
 	}
 	for _, g := range known {
 		if !groups[g] {
@@ -305,35 +309,7 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 	if sc, _ := campSum["result"].(map[string]any)["structuredContent"].(map[string]any); sc == nil || sc["campaign"] == nil || sc["precheck"] == nil || sc["funnel"] == nil {
 		t.Fatalf("campaign_summary missing keys: %v", campSum)
 	}
-	// Previously broken 405 settings tools now work cleanly end-to-end.
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":55,"method":"tools/call","params":{"name":"settings_blocked_emails_add","arguments":{"email":"skip@example.com","note":"qa"}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_blocked_emails_add failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":56,"method":"tools/call","params":{"name":"settings_blocked_emails_remove","arguments":{"email":"skip@example.com","confirm":true}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_blocked_emails_remove failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":57,"method":"tools/call","params":{"name":"settings_access_guard_ban_add","arguments":{"ip":"203.0.113.10","note":"qa","hours":1}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_access_guard_ban_add failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":58,"method":"tools/call","params":{"name":"settings_access_guard_ban_remove","arguments":{"ip":"203.0.113.10","confirm":true}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_access_guard_ban_remove failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":59,"method":"tools/call","params":{"name":"settings_notification_set","arguments":{"value":{"credential_alert_once":true}}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_notification_set (value alias) failed: %v", out)
-	}
-	// New high-leverage tools: campaigns_report_json, campaign_debrief, and audience_prepare_roster.
-	_, repJSON := env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":591,"method":"tools/call","params":{"name":"campaigns_report_json","arguments":{"campaign_id":%q}}}`, campID))
-	if toolIsError(repJSON) {
-		t.Fatalf("campaigns_report_json failed: %v", repJSON)
-	}
-	if sc, _ := repJSON["result"].(map[string]any)["structuredContent"].(map[string]any); sc == nil || sc["funnel"] == nil || sc["campaign"] == nil {
-		t.Fatalf("campaigns_report_json missing structured fields: %v", repJSON)
-	}
+	// High-leverage composite tools: campaign_debrief and audience_prepare_roster.
 	_, debrief := env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":592,"method":"tools/call","params":{"name":"campaign_debrief","arguments":{"campaign_id":%q}}}`, campID))
 	if toolIsError(debrief) {
 		t.Fatalf("campaign_debrief failed: %v", debrief)
@@ -348,29 +324,21 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 	if sc, _ := prepRoster["result"].(map[string]any)["structuredContent"].(map[string]any); sc == nil || sc["published"] != true || sc["roster_version_id"] == "" {
 		t.Fatalf("audience_prepare_roster result incomplete: %v", prepRoster)
 	}
-	// audience_prepare_roster must enforce both 'persons' and 'rosters' group boundaries.
-	_, prepBlocked := env.rpcPath(env.token, "/manage-test/mcp?groups=rosters", `{"jsonrpc":"2.0","id":594,"method":"tools/call","params":{"name":"audience_prepare_roster","arguments":{"roster_name":"Blocked","people":[{"email":"x@acme.test"}]}}}`)
-	if !toolIsError(prepBlocked) || !strings.Contains(toolText(prepBlocked), "persons") {
-		t.Fatalf("audience_prepare_roster should fail when persons group is disabled: %v", prepBlocked)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":60,"method":"tools/call","params":{"name":"settings_bounces_add","arguments":{"email":"bounce@example.com","reason":"hard bounce"}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_bounces_add failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":61,"method":"tools/call","params":{"name":"settings_bounces_remove","arguments":{"email":"bounce@example.com","confirm":true}}}`)
-	if toolIsError(out) {
-		t.Fatalf("settings_bounces_remove failed: %v", out)
+	// audience_prepare_roster must enforce the 'audience' group boundary.
+	_, prepBlocked := env.rpcPath(env.token, "/manage-test/mcp?groups=overview", `{"jsonrpc":"2.0","id":594,"method":"tools/call","params":{"name":"audience_prepare_roster","arguments":{"roster_name":"Blocked","people":[{"email":"x@acme.test"}]}}}`)
+	if prepBlocked["error"] == nil {
+		t.Fatalf("audience_prepare_roster should be rejected when audience group is disabled: %v", prepBlocked)
 	}
 
-	// Read-only token blocks mutations (including builder_generate_source) & command_id idempotency deduplicates creates.
+	// Read-only token blocks mutations (including builder_build) & command_id idempotency deduplicates creates.
 	ro := env.createToken(t, "ro", true)
 	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"org_units_create","arguments":{"body":{"name":"nope"}}}}`)
 	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
 		t.Fatalf("read-only token write: %v", out)
 	}
-	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{"name":"builder_generate_source","arguments":{"prompt":"hello"}}}`)
+	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":62,"method":"tools/call","params":{"name":"builder_build","arguments":{"body":{"recipe_id":"r1"},"confirm":true}}}`)
 	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
-		t.Fatalf("read-only token should block builder_generate_source: %v", out)
+		t.Fatalf("read-only token should block builder_build: %v", out)
 	}
 	_, first := env.rpc(env.token, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"org_units_create","arguments":{"command_id":"c1","body":{"name":"UnitA"}}}}`)
 	_, second := env.rpc(env.token, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"org_units_create","arguments":{"command_id":"c1","body":{"name":"UnitA"}}}}`)
@@ -392,7 +360,7 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 		t.Fatalf("compact tools/list (read-only) = %d, want 5 (omits audience_prepare_roster)", len(tools))
 	}
 	// Bilingual search returns <=5 matches with schemas auto-included.
-	_, out = env.rpcPath(env.token, "/manage-test/mcp?mode=compact", `{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"mcp_search_tools","arguments":{"query":"sandbox","group":"scenarios"}}}`)
+	_, out = env.rpcPath(env.token, "/manage-test/mcp?mode=compact", `{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"mcp_search_tools","arguments":{"query":"sandbox","group":"content"}}}`)
 	if toolIsError(out) || !strings.Contains(toolText(out), "scenarios_sandbox_render") || !strings.Contains(toolText(out), "inputSchema") {
 		t.Fatalf("mcp_search_tools failed: %v", out)
 	}
@@ -419,13 +387,13 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
 		t.Fatalf("read-only token bypassed via mcp_invoke_tool: %v", out)
 	}
-	// ?groups=dashboard narrows tools/list strictly to dashboard group (4 tools).
-	_, out = env.rpcPath(env.token, "/manage-test/mcp?groups=dashboard", `{"jsonrpc":"2.0","id":74,"method":"tools/list"}`)
-	if tools, _ := out["result"].(map[string]any)["tools"].([]any); len(tools) != 4 {
-		t.Fatalf("narrowed tools/list = %d, want 4", len(tools))
+	// ?groups=overview narrows tools/list strictly to overview group (6 tools).
+	_, out = env.rpcPath(env.token, "/manage-test/mcp?groups=overview", `{"jsonrpc":"2.0","id":74,"method":"tools/list"}`)
+	if tools, _ := out["result"].(map[string]any)["tools"].([]any); len(tools) != 6 {
+		t.Fatalf("narrowed tools/list = %d, want 6", len(tools))
 	}
-	// Cannot call tools outside narrowed ?groups=dashboard.
-	_, out = env.rpcPath(env.token, "/manage-test/mcp?groups=dashboard", `{"jsonrpc":"2.0","id":75,"method":"tools/call","params":{"name":"campaigns_list","arguments":{}}}`)
+	// Cannot call tools outside narrowed ?groups=overview.
+	_, out = env.rpcPath(env.token, "/manage-test/mcp?groups=overview", `{"jsonrpc":"2.0","id":75,"method":"tools/call","params":{"name":"campaigns_list","arguments":{}}}`)
 	if out["error"] == nil {
 		t.Fatalf("expected error for tool outside narrowed groups, got %v", out)
 	}
@@ -505,18 +473,19 @@ func TestSecurityAuditRegressions(t *testing.T) {
 		t.Fatalf("expected persons_get(id=export) to fail route assertion, got %v", hijackOut)
 	}
 
-	// H-4: drill_overview respects enabled groups (cannot query disabled groups via ?groups=dashboard).
-	_, ovOut := env.rpcPath(env.token, "/manage-test/mcp?groups=dashboard", `{"jsonrpc":"2.0","id":205,"method":"tools/call","params":{"name":"drill_overview","arguments":{}}}`)
+	// H-4: drill_overview respects enabled groups (cannot query disabled groups via ?groups=overview).
+	_, ovOut := env.rpcPath(env.token, "/manage-test/mcp?groups=overview", `{"jsonrpc":"2.0","id":205,"method":"tools/call","params":{"name":"drill_overview","arguments":{}}}`)
 	if toolIsError(ovOut) {
-		t.Fatalf("drill_overview under dashboard-only failed: %v", ovOut)
+		t.Fatalf("drill_overview under overview-only failed: %v", ovOut)
 	}
 	var ovPayload map[string]any
 	_ = json.Unmarshal([]byte(toolText(ovOut)), &ovPayload)
-	if _, hasSites := ovPayload["sites"]; hasSites {
-		t.Fatalf("drill_overview leaked disabled group 'sites' under ?groups=dashboard: %v", ovPayload)
+	assets, _ := ovPayload["assets"].(map[string]any)
+	if _, hasSites := assets["sites"]; hasSites {
+		t.Fatalf("drill_overview leaked disabled group 'sites' under ?groups=overview: %v", ovPayload)
 	}
-	if _, hasSMTP := ovPayload["smtp_accounts"]; hasSMTP {
-		t.Fatalf("drill_overview leaked disabled group 'smtp_accounts' under ?groups=dashboard: %v", ovPayload)
+	if _, hasSMTP := assets["smtp_accounts"]; hasSMTP {
+		t.Fatalf("drill_overview leaked disabled group 'smtp_accounts' under ?groups=overview: %v", ovPayload)
 	}
 }
 
@@ -525,71 +494,40 @@ func TestMCPBeaconAndBuilderExtensionsEndToEnd(t *testing.T) {
 	env.srv.InitBeaconKeys()
 	ro := env.createToken(t, "ro-ext", true)
 
-	// 1. Runtime headers: list built-in headers, then create / update / delete custom header.
-	_, out := env.rpc(env.token, `{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{"name":"builder_headers_list","arguments":{}}}`)
-	if toolIsError(out) {
-		t.Fatalf("builder_headers_list failed: %v", out)
-	}
-	if !strings.Contains(toolText(out), "agent_runtime.h") || !strings.Contains(toolText(out), "agent_pdf.h") {
-		t.Fatalf("builder_headers_list missing built-in headers: %s", toolText(out))
-	}
-	// Read-only token must be refused on mutating header tools.
-	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":302,"method":"tools/call","params":{"name":"builder_header_create","arguments":{"name":"ro_block.h","content":"#pragma once\n"}}}`)
+	// 1. Unified builder_profiles_* CRUD by kind (behavior) + read-only/confirm guards.
+	_, out := env.rpc(ro, `{"jsonrpc":"2.0","id":301,"method":"tools/call","params":{"name":"builder_profiles_create","arguments":{"kind":"behavior","name":"ro-block","config":{"schema_version":1,"custom_source":"int main(){return 0;}\n"}}}}`)
 	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
-		t.Fatalf("read-only token should block builder_header_create: %v", out)
+		t.Fatalf("read-only token should block builder_profiles_create: %v", out)
 	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":303,"method":"tools/call","params":{"name":"builder_header_create","arguments":{"name":"mcp_helper.h","description":"v1","content":"#pragma once\ninline int pg_helper(){return 1;}\n"}}}`)
-	if toolIsError(out) || !strings.Contains(toolText(out), "mcp_helper.h") {
-		t.Fatalf("builder_header_create failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":304,"method":"tools/call","params":{"name":"builder_header_update","arguments":{"name":"mcp_helper.h","description":"","content":"#pragma once\ninline int pg_helper(){return 2;}\n"}}}`)
-	if toolIsError(out) || !strings.Contains(toolText(out), "return 2;") {
-		t.Fatalf("builder_header_update failed: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":305,"method":"tools/call","params":{"name":"builder_header_delete","arguments":{"name":"mcp_helper.h"}}}`)
-	if !toolIsError(out) {
-		t.Fatalf("builder_header_delete without confirm=true should fail: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":306,"method":"tools/call","params":{"name":"builder_header_delete","arguments":{"name":"mcp_helper.h","confirm":true}}}`)
+	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":302,"method":"tools/call","params":{"name":"builder_profiles_create","arguments":{"kind":"behavior","name":"MCP Demo Agent","config":{"schema_version":1,"custom_source":"int main(){return 0;}\n"}}}}`)
 	if toolIsError(out) {
-		t.Fatalf("builder_header_delete failed: %v", out)
+		t.Fatalf("builder_profiles_create failed: %v", out)
+	}
+	var createdProf struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(toolText(out)), &createdProf); err != nil || createdProf.ID == "" {
+		t.Fatalf("builder_profiles_create unexpected response: %s", toolText(out))
+	}
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":303,"method":"tools/call","params":{"name":"builder_profiles_get","arguments":{"kind":"behavior","profile_id":%q}}}`, createdProf.ID))
+	if toolIsError(out) || !strings.Contains(toolText(out), "MCP Demo Agent") {
+		t.Fatalf("builder_profiles_get failed: %v", out)
+	}
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":304,"method":"tools/call","params":{"name":"builder_profiles_update","arguments":{"kind":"behavior","profile_id":%q,"name":"MCP Demo Agent v2","expected_revision":%d,"config":{"schema_version":1,"custom_source":"int main(){return 1;}\n"}}}}`, createdProf.ID, createdProf.Revision))
+	if toolIsError(out) || !strings.Contains(toolText(out), "MCP Demo Agent v2") {
+		t.Fatalf("builder_profiles_update failed: %v", out)
+	}
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":305,"method":"tools/call","params":{"name":"builder_profiles_delete","arguments":{"kind":"behavior","profile_id":%q}}}`, createdProf.ID))
+	if !toolIsError(out) {
+		t.Fatalf("builder_profiles_delete without confirm=true should fail: %v", out)
+	}
+	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":306,"method":"tools/call","params":{"name":"builder_profiles_delete","arguments":{"kind":"behavior","profile_id":%q,"confirm":true}}}`, createdProf.ID))
+	if toolIsError(out) {
+		t.Fatalf("builder_profiles_delete failed: %v", out)
 	}
 
-	// 2. Beacon keyring: list, rotate (confirm-gated), delete previous inactive key (confirm-gated).
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":310,"method":"tools/call","params":{"name":"builder_keyring_list","arguments":{}}}`)
-	if toolIsError(out) {
-		t.Fatalf("builder_keyring_list failed: %v", out)
-	}
-	var krList struct {
-		ActiveKeyID string `json:"active_key_id"`
-	}
-	if err := json.Unmarshal([]byte(toolText(out)), &krList); err != nil || krList.ActiveKeyID == "" {
-		t.Fatalf("builder_keyring_list unexpected payload: %s", toolText(out))
-	}
-	_, out = env.rpc(ro, `{"jsonrpc":"2.0","id":311,"method":"tools/call","params":{"name":"builder_keyring_rotate","arguments":{"confirm":true}}}`)
-	if !toolIsError(out) || !strings.Contains(toolText(out), "read-only token") {
-		t.Fatalf("read-only token should block builder_keyring_rotate: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":312,"method":"tools/call","params":{"name":"builder_keyring_rotate","arguments":{}}}`)
-	if !toolIsError(out) {
-		t.Fatalf("builder_keyring_rotate without confirm=true should fail: %v", out)
-	}
-	_, out = env.rpc(env.token, `{"jsonrpc":"2.0","id":313,"method":"tools/call","params":{"name":"builder_keyring_rotate","arguments":{"confirm":true}}}`)
-	if toolIsError(out) {
-		t.Fatalf("builder_keyring_rotate failed: %v", out)
-	}
-	var krRot struct {
-		ActiveKeyID string `json:"active_key_id"`
-	}
-	if err := json.Unmarshal([]byte(toolText(out)), &krRot); err != nil || krRot.ActiveKeyID == "" || krRot.ActiveKeyID == krList.ActiveKeyID {
-		t.Fatalf("builder_keyring_rotate did not activate new key: old=%q new=%q", krList.ActiveKeyID, krRot.ActiveKeyID)
-	}
-	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":314,"method":"tools/call","params":{"name":"builder_keyring_delete","arguments":{"key_id":%q,"confirm":true}}}`, krList.ActiveKeyID))
-	if toolIsError(out) {
-		t.Fatalf("builder_keyring_delete failed: %v", out)
-	}
-
-	// 3. Beacon per-callback run detail and run_id / listener_id / q filtering.
+	// 2. Beacon per-callback run detail and listener_id / q filtering.
 	ctx := context.Background()
 	host, err := env.st.CreateHost(ctx, model.Host{Fingerprint: "composite:mcp-run", Hostname: "WS-MCP-01", Username: "alice", Domain: "CORP"})
 	if err != nil {
@@ -640,15 +578,5 @@ func TestMCPBeaconAndBuilderExtensionsEndToEnd(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(toolText(out)), &runDetail); err != nil || runDetail.Run.ID != r1.ID || runDetail.Host == nil || len(runDetail.Observations) != 1 || len(runDetail.Evidence) != 1 {
 		t.Fatalf("beacon_runs_get mismatch: %s", toolText(out))
-	}
-
-	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":322,"method":"tools/call","params":{"name":"beacon_observations_list","arguments":{"run_id":%q}}}`, r1.ID))
-	if toolIsError(out) || !strings.Contains(toolText(out), `"total":1`) {
-		t.Fatalf("beacon_observations_list run_id filter mismatch: %s", toolText(out))
-	}
-
-	_, out = env.rpc(env.token, fmt.Sprintf(`{"jsonrpc":"2.0","id":323,"method":"tools/call","params":{"name":"beacon_evidence_list","arguments":{"run_id":%q}}}`, r1.ID))
-	if toolIsError(out) || !strings.Contains(toolText(out), `"total":1`) || !strings.Contains(toolText(out), "ev-mcp-r1") {
-		t.Fatalf("beacon_evidence_list run_id filter mismatch: %s", toolText(out))
 	}
 }

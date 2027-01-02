@@ -4,11 +4,11 @@
 
 - 端点：`{adminPath}/mcp`（`adminPath` 是首启随机生成的管理路径，见启动横幅 / `config.toml`）
   - **精简发现模式（控制台默认推荐）**：`{adminPath}/mcp?mode=compact` —— `tools/list` 仅暴露最多 6 个高频入口工具（`mcp_search_tools`、`mcp_invoke_tool`、`drill_overview`、`campaign_summary`、`campaign_debrief`；读写令牌额外包含 `audience_prepare_roster`），支持中英文同义词相关性排序搜索与智能 Schema 裁剪（命中 ≤ 5 项自动带出 `inputSchema`，> 5 项省略 Schema 节省 Token），按需检索并调用全部已开放工具，节省约 97% 上下文 Token，且经过完全一致的权限/发信/幂等/确认闸门。
-  - **按客户端收敛分组**：`{adminPath}/mcp?groups=dashboard,campaigns,ops` —— 与服务端勾选分组取交集（只能收窄、绝不可越权扩大）。
+  - **按客户端收敛分组**：`{adminPath}/mcp?groups=overview,campaigns` —— 与服务端勾选分组取交集（只能收窄、绝不可越权扩大）。
 - 传输：Streamable HTTP，单个 JSON-RPC 2.0 消息一次 POST 一问一答
 - 鉴权：`Authorization: Bearer <token>`
 
-服务默认**关闭**。在「系统设置 → MCP」启用、勾选要暴露的工具组、创建令牌后生效。关闭时端点对任何请求都答 404（与不存在的路径不可区分，外部无法探测其存在）。
+服务默认**关闭**。在「系统设置 → AI 与 MCP → MCP 代理服务」启用、勾选要暴露的工具组、创建令牌后生效。关闭时端点对任何请求都答 404（与不存在的路径不可区分，外部无法探测其存在）。
 
 ---
 
@@ -16,13 +16,13 @@
 
 | 步骤 | 位置 | 说明 |
 |---|---|---|
-| 启用 | 系统设置 → MCP → 启用端点 | 关闭时已创建的令牌一并失效 |
+| 启用 | 系统设置 → AI 与 MCP → MCP 代理服务 → 启用端点 | 关闭时已创建的令牌一并失效 |
 | 选组 | 同页「暴露的工具组」 | 只有勾选的组会出现在 `tools/list`；未勾选的组对客户端不可见、不可调用 |
 | 建令牌 | 同页「创建令牌」 | 256 位随机；明文**只在创建时显示一次**，服务端只存 SHA-256 哈希；可勾选「只读」（只能调查询类工具） |
 | 撤销 | 令牌行右侧「撤销」 | 立即失效；记录保留在列表里以便审计 |
 | 允许发送 | 同页「允许 AI 发送」开关 | 默认关闭：只能建草稿（含草稿保存排程，不会自动上膛）与无损探活（`smtp_accounts_test` / `smtp_pools_test` 传 `validate_only: true`）；开启开关后 agent 才可执行启动、单发样信（`campaigns_test_send`）、修改已上膛活动排程、重发/重试与真发 SMTP 测试邮件 |
 | 查看使用 | 令牌行的「最近使用」与调用统计卡片 | 首次使用后开始记录，持久化统计各工具、分组与令牌的调用次数、错误次数与平均耗时（支持 `mcp_tool_stats` 查询及控制台重置） |
-| 设置只读 | — | `settings_mcp`、`settings_llm_get` 与 `settings_connectivity_get` 对 MCP 客户端只读（宿主安全边界、ACME、反代信任段、虚拟主机端口与编译器路径均仅限控制台修改）：agent 不能开启端点、扩大工具组、打开发送开关或放宽内网访问边界 |
+| 设置边界 | — | 系统设置、SMTP 账号凭据、TLS 私钥、Cloudflare Tunnel、LLM 端点与信标密钥环均仅限 Web 控制台管理，不通过 MCP 暴露 |
 
 安全边界：
 
@@ -86,45 +86,33 @@ curl -s http://host:8080/manage-xxxx/mcp \
 
 ---
 
-## 4. 工具组（19 个 / 277 个工具）
+## 4. 工具组（8 个 / 124 个工具）
 
-| 组 id | 覆盖 | 代表工具 |
-|---|---|---|
-| `campaigns` | 演练生命周期、一键摘要/脱敏复盘、结构化 JSON 报告、样信测试、目标与波次名单、多表单收集、链接热点、作战大屏与横向对比、分发链接、归档 / 恢复 | `campaign_summary` `campaign_debrief` `campaigns_report_json` `campaigns_create` `campaigns_precheck` `campaigns_test_send` `campaigns_start` `campaigns_jobs` `campaigns_job_targets` `campaigns_form_submissions` `campaigns_funnel` `campaigns_link_stats` `campaigns_war_room` `campaigns_compare` `campaigns_links_generate` `campaigns_archive` `campaigns_restore` |
-| `sites` | 落地页托管（独立端口 HTTP/HTTPS + 共享域名 vhost）、端口检测、自定义路由/响应头/兜底/子路径挂载、白名单回调捕获（CORS/CSRF/redirect_url 留证与脱敏）、访问策略仿真、公网自探活、Cloudflare Quick/Named Tunnel 全生命周期管理、热更新证书与时间线 | `sites_create` `sites_start` `check_port` `sites_routes` `sites_simulate` `sites_callbacks_list` `sites_probe_url` `sites_tunnel_status` `sites_tunnel_start` `sites_tunnel_stop` `sites_tunnel_preview_link` `sites_certificate_set` `sites_timeline` |
-| `smtp` | 发信账号、DNS 投递性诊断与发送池 | `smtp_accounts_create` `smtp_accounts_test` `smtp_accounts_dns_check` `smtp_pools_create` `smtp_pools_test` |
-| `templates` | 邮件模板 CRUD、克隆、导入/导出、垃圾评分检测，以及模板市场（Kits）管理与一键实例化 | `templates_list` `templates_create` `templates_clone` `templates_export` `templates_import` `templates_spam_check` `kits_list` `kits_instantiate` |
-| `scenarios` | 场景编排（AI 一键生成 / 蓝图 / 导入导出 / 页面与流转 / 沙箱推演 / 发布快照）与流程统计 | `scenarios_list` `scenarios_ai_generate` `scenarios_create_from_blueprint` `scenarios_sandbox_render` `scenarios_validate` `scenarios_publish` `scenario_pages_create` `scenario_transitions_create` |
-| `attachments` | 静态附件库元数据查询与删除（上传二进制文件请在 Web 控制台操作） | `attachments_list` `attachments_get` `attachments_delete` |
-| `org-units` | 组织树、任职记录查询/变更与部门风险趋势 | `org_units_list` `org_unit_members` `org_unit_risk_trend` |
-| `persons` | 人员目录、JSON 批量导入、任职指派、风险画像与历史表单记录 | `persons_list` `persons_import` `persons_memberships_assign` `persons_risk` `persons_submissions` |
-| `rosters` | 一键受众名单准备（`audience_prepare_roster`）、名单容器与版本管理 | `audience_prepare_roster` `rosters_create` `roster_version_publish` `roster_version_diff` |
-| `notifications` | 应用内通知只读查看 | `notifications_list` |
-| `audit` | 审计日志检索 | `audit_logs_list` |
-| `drops` | 丢弃与排除（目标数对不上先看这） | `drop_events_list` |
-| `beacon` | v4 回连监听器（codec_mode 锁定）、服务端身份归并主机、单次回调详情与运行/观测/证据分页查询（支持 `listener_id`/`run_id`/`q` 筛选）、证据配额与 Pin、主机合并、载荷吊销 | `beacon_listeners_create` `beacon_hosts_list` `beacon_host_merge` `beacon_host_evidence` `beacon_runs_list` `beacon_runs_get` `beacon_observations_list` `beacon_evidence_list` `beacon_evidence_quota` `beacon_evidence_pin` `beacon_payload_revoke` |
-| `exetools` | v4 C++ 载荷构建（分组键保留以兼容 19 组契约）：Behavior（C++17 多文件工作区）/Transport/Packaging Profile 与配方的 CRUD、内置与自定义运行时头文件管理、ECDH 密钥环查询/轮换/删除、统一不可变修订列表/查看/Diff/Restore、Schema 查询与 AI 结构化草稿（transport/packaging/recipe）、构建/只读计划预检、历史构建、签发载荷、C++ 行为源码生成、工具链自检；`builder_build` 返回构建元数据（产物二进制在控制台下载，MCP 二进制响应上限 256 KiB） | `builder_catalog` `builder_schema_get` `builder_headers_list` `builder_header_create` `builder_keyring_list` `builder_keyring_rotate` `builder_behavior_profiles_list` `builder_transport_profiles_list` `builder_packaging_profiles_list` `builder_recipe_create` `builder_revisions_list` `builder_revision_diff` `builder_generate_source` `builder_ai_draft` `builder_build` `builder_check` `builder_builds_list` `builder_payloads_list` `builder_toolchain` |
-| `llm` | LLM 端点管理、无状态探活、按配置拉模型与文本生成 | `llm_configs_create` `llm_configs_probe` `llm_models_probe` `llm_generate` |
-| `settings` | 平台自身配置（全量结构化 Schema；`settings_mcp` / `settings_llm_get` / `settings_connectivity_get` / `mcp_tool_stats` 只读；含 GeoIP 内网网段地域映射、多通道 Webhook 与测试、退信抑制、拉黑邮箱、UA 过滤、Access Guard 封禁/解封与数据留存） | `settings_connectivity_get` `settings_geoip_status` `settings_geoip_zones_set` `settings_webhooks_set` `settings_webhooks_test` `settings_bounces_list` `settings_blocked_emails_add` `settings_access_guard_ban_add` `settings_retention_run` |
-| `dashboard` | 一键全景概览（`drill_overview`）、总览 KPI、就绪度、趋势 | `drill_overview` `dashboard_summary` `dashboard_readiness` `dashboard_timeseries` |
-| `search` | 全局搜索 | `global_search` |
-| `ops` | 深度健康与运维状态 | `ops_health_detail` `ops_status` |
+| 组 id | 数量 | 覆盖 | 代表工具 |
+| :--- | :---: | :--- | :--- |
+| `overview` | 6 | 全景概览（`drill_overview`）、全局搜索、运行状态、投递趋势、审计日志与丢弃事件排查 | `drill_overview` `global_search` `ops_status` `dashboard_timeseries` `audit_logs_list` `drop_events_list` |
+| `audience` | 16 | 一键受众名单准备（`audience_prepare_roster`）、组织树与部门风险趋势、人员目录/批量导入/风险画像/历史提交（自动脱敏）、名单与版本只读查询 | `audience_prepare_roster` `org_units_list` `org_units_create` `org_unit_risk_trend` `persons_list` `persons_import` `persons_risk` `persons_submissions` `rosters_list` `roster_versions_list` `roster_version_get` |
+| `content` | 31 | 模板市场（Kits 查询/创建/实例化）、邮件模板 CRUD/克隆/垃圾评分检测、附件库只读 ID 查询、多页场景编排（蓝图/原子导入/页面与流转 CRUD/图校验/沙箱推演/热发布） | `kits_list` `kits_instantiate` `templates_create` `templates_spam_check` `attachments_list` `scenarios_list` `scenarios_create_from_blueprint` `scenarios_import` `scenarios_validate` `scenarios_sandbox_render` `scenarios_publish` `scenario_pages_create` `scenario_transitions_create` |
+| `sites` | 12 | 落地站点托管（独立端口 HTTP/HTTPS + 共享域名 vhost）、启停、端口探测、有效路由、访问策略无副作用仿真、公网自探活与白名单回调留证查看 | `sites_list` `sites_create` `sites_update` `sites_start` `sites_stop` `check_port` `sites_routes` `sites_simulate` `sites_probe_url` `sites_callbacks_list` |
+| `smtp` | 7 | 发信账号与发信池只读查看、`validate_only` 纯握手探活（与授权下测试发信）、DNS 投递体检（MX/SPF/DMARC/DKIM） | `smtp_accounts_list` `smtp_accounts_get` `smtp_accounts_test` `smtp_accounts_dns_check` `smtp_pools_list` `smtp_pools_get` `smtp_pools_test` |
+| `campaigns` | 28 | 演练全生命周期、一键摘要/脱敏复盘、预检、样信测试、目标与批量移除、分发链接、批次任务、多维统计/脱敏表单提交/投递日志与跨演练对比 | `campaign_summary` `campaign_debrief` `campaigns_create` `campaigns_precheck` `campaigns_test_send` `campaigns_start` `campaigns_pause` `campaigns_targets_add` `campaigns_links_generate` `campaigns_jobs` `campaigns_stats` `campaigns_form_submissions` `campaigns_logs` `campaigns_compare` |
+| `beacon` | 11 | 加密回连监听器管理、服务端身份归并主机与单次回调运行详情查询（附带观测与证据）、载荷吊销 | `beacon_listeners_list` `beacon_listeners_create` `beacon_listeners_start` `beacon_listeners_stop` `beacon_hosts_list` `beacon_hosts_get` `beacon_runs_list` `beacon_runs_get` `beacon_payload_revoke` |
+| `builder` | 13 | 统一 `kind` 化载荷 Profile CRUD（`behavior`/`transport`/`packaging`）、构建配方 CRUD、工具链自检、只读构建计划预检与触发构建（返回元数据，二进制产物在控制台下载） | `builder_profiles_list` `builder_profiles_get` `builder_profiles_create` `builder_profiles_update` `builder_profiles_delete` `builder_recipes_list` `builder_recipe_create` `builder_toolchain` `builder_check` `builder_build` |
 
 **刻意不暴露的端点**：
 - **Multipart 文件上传与静态资产维护**：附件上传、CSV 导入、站点静态资源上传/Favicon 绑定、GeoIP 上传、EXE PE 二进制处理工具（签名 / 图标 / 资源 / Manifest）。
-- **大体积二进制 / 冗余批量 CSV / SVG 导出**：PDF / Word / SVG 报告、EXE/ZIP 载荷、附件原字节及大段原始 CSV（避免撑爆 LLM 上下文，请在控制台下载；AI 请使用 `campaign_debrief`、`campaigns_report_json` 与分页结构化 JSON）。
-- **宿主机基础设施与全局安全红线写操作**：修改 MCP 开关、放宽 LLM/连通性内网访问策略、ACME 证书配置、反向代理信任 IP、共享虚拟主机端口、MinGW 编译器路径以及 SQLite VACUUM 等操作。
+- **大体积二进制 / 归档与导出文件**：PDF / Word / HTML 报告、EXE/ZIP 载荷、演练冷归档 ZIP 与大型附件（请在控制台操作；AI 复盘请使用 `campaign_debrief` 与分页结构化 JSON）。
+- **凭据、私钥与宿主机系统设置**：全部系统设置（MCP 开关、通知/Webhook、数据留存、UA 过滤、GeoIP、Access Guard、私网策略、ACME、反代信任段、共享端口、MinGW 路径）、SMTP 账号凭据配置、TLS 私钥上传、Cloudflare Tunnel Token、LLM 端点配置与 ECDH 密钥环管理均仅限 Web 控制台操作，防止敏感凭据或基础设施权限进入外部模型上下文。
+- **AI 套娃与纯 UI 辅助接口**：内置 LLM 生成接口（外部 AI 直接编写内容即可）、前端画布/删除影响弹窗/预览链接/铃铛通知等。
 
-> 为什么 multipart 不走 MCP：协议没有「客户端 → 服务端」的文件原语，tool arguments 就是一个 JSON 对象，二进制只在反方向存在（tool result 的 image / audio / embedded-resource blob）。唯一的带内替代是把文件 base64 后塞进字符串参数——`/mcp` 受 32 MB 请求体上限（≈24 MB 原文件），且客户端侧要把整个文件读进模型上下文（1 MB ≈ 几十万 token），大文件不可行、载荷与私钥进上下文也不安全。服务端也不接受主机路径参数（客户端与服务端通常不同机，且 agent 不得访问主机文件系统）。
->
-> 注意**不是所有「上传」都是 multipart**：证书是 PEM 文本（`sites_certificate_set`）、人员导入有 JSON 行版本（`persons_import` / `audience_prepare_roster`）、载荷构建另有 `builder_generate_source` 与 `builder_ai_draft`——这些都在工具面里。
+> 为什么 multipart 与凭据不走 MCP：MCP 工具参数是进入外部模型上下文的纯 JSON，既不适合传输大体积二进制，也不应让 TLS 私钥、SMTP 密码、LLM API Key、Webhook Secret 或 Tunnel Token 暴露在对话历史里。人员导入提供 JSON 行工具（`audience_prepare_roster` / `persons_import`），场景编排提供原子 JSON 导入（`scenarios_import`），兼顾效率与安全边界。
 
 ---
 
 ## 5. 硬约束
 
 1. **删除必须 `confirm: true`**：所有删除类工具在 schema 里带一个必填布尔 `confirm`，缺省或 `false` 直接拒答（`isError`，不会触达 API）。
-2. **只发已授权的名单，发送能力由服务端开关控制**：`campaigns_start` 前必须 `campaigns_precheck` 通过，并核对 `campaigns_targets_list` 与授权名单一致。草稿状态下通过 `campaigns_create` 或 `campaigns_update` 保存 `scheduled_at` / `batch_schedule` 仅保存计划（状态保持 `draft`，不会自动入队发信），必须显式调用 `campaigns_start` 才会上膛。发送本身受「系统设置 → MCP → 允许 AI 发送」约束，默认关闭：关闭时 `campaigns_start`、`campaigns_test_send`、`campaigns_resend`、`campaigns_retry_failed`、真发信模式的 `smtp_accounts_test` / `smtp_pools_test`（传 `validate_only: true` 可无损探活），以及对已激活（`scheduled`/`running`）活动改排程或尝试直接设 `status: scheduled|running` 一律被拒。开启后 agent 可全自动发送——开启即代表你作出了授权决定。
+2. **只发已授权的名单，发送能力由服务端开关控制**：`campaigns_start` 前必须 `campaigns_precheck` 通过，并核对 `campaigns_targets_list` 与授权名单一致。草稿状态下通过 `campaigns_create` 或 `campaigns_update` 保存 `scheduled_at` / `batch_schedule` 仅保存计划（状态保持 `draft`，不会自动入队发信），必须显式调用 `campaigns_start` 才会上膛。发送本身受「系统设置 → AI 与 MCP → MCP 代理服务 → 允许 AI 发送」约束，默认关闭：关闭时 `campaigns_start`、`campaigns_test_send`、`campaigns_resend`、`campaigns_retry_failed`、真发信模式的 `smtp_accounts_test` / `smtp_pools_test`（传 `validate_only: true` 可无损探活），以及对已激活（`scheduled`/`running`）活动改排程或尝试直接设 `status: scheduled|running` 一律被拒。开启后 agent 可全自动发送——开启即代表你作出了授权决定。
 3. **ID 只能来自工具输出**：所有 `*_id` 参数都是不透明字符串，来源于上一步 list / get 的响应。不要猜测、不要拼接、不要复用其它实例的 ID。
 4. **禁止绕过工具直改数据库**：`schema_stamp` 完整性守卫与主密钥加密不变量会因直改而破坏，导致平台运行时状态脱钩。
 
@@ -134,14 +122,14 @@ curl -s http://host:8080/manage-xxxx/mcp \
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| 任意请求 404 | 端点未启用（系统设置 → MCP），或 `adminPath` 写错 |
+| 任意请求 404 | 端点未启用（系统设置 → AI 与 MCP → MCP 代理服务），或 `adminPath` 写错 |
 | 401 `invalid or revoked token` | 令牌错误 / 已撤销 / 数据库已重建；重新创建 |
 | 405 | 用了 `GET` / `DELETE`；本服务只接受 `POST` |
 | `-32602 unknown tool` | 工具名拼错，或它所属的组未在设置里勾选 |
 | 429 | 超过每令牌 120 次/分钟 |
 | `isError` + `key: settings.mcp_*` | 管理 API 返回的业务错误；按 `key` 查词典 |
 | 二进制结果报「exceeds the 256 KiB in-context cap」 | 二进制产物过大，避免撑爆上下文；请在控制台下载 |
-| `isError`: "disabled by the operator" | 发送开关未开启（系统设置 → MCP → 允许 AI 发送）；不可启动、单发样信、重发、重试或改已激活排程（草稿保存排程允许） |
+| `isError`: "disabled by the operator" | 发送开关未开启（系统设置 → AI 与 MCP → MCP 代理服务 → 允许 AI 发送）；不可启动、单发样信、重发、重试或改已激活排程（草稿保存排程允许） |
 | `isError`: "read-only token" | 用的是只读令牌，改不了状态；写入请另建可写令牌 |
 | `isError`: "different arguments" | 同一个 `command_id` 被用于不同的参数；改用新的 id |
 | `-32602 unknown argument: command_id` | 查询类工具不接受幂等键；只在变更类工具上使用 |

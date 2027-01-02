@@ -34,16 +34,16 @@ describe('McpSection smoke', () => {
     window.localStorage.clear();
     setAdminPath('/manage-demo');
     mockCopy.mockResolvedValue(true);
-    mockApi.getMcpSettings.mockResolvedValue({ enabled: false, allow_sending: false, groups: ['dashboard'] });
+    mockApi.getMcpSettings.mockResolvedValue({ enabled: false, allow_sending: false, groups: ['overview'] });
     mockApi.listMcpGroups.mockResolvedValue({
-      groups: ['dashboard', 'campaigns', 'ops', 'audit'],
+      groups: ['overview', 'campaigns', 'content', 'sites'],
       details: [
-        { id: 'dashboard', tool_count: 3, read_count: 3, write_count: 0 }, { id: 'campaigns', tool_count: 37, read_count: 19, write_count: 18 },
-        { id: 'ops', tool_count: 3, read_count: 3, write_count: 0 }, { id: 'audit', tool_count: 4, read_count: 4, write_count: 0 },
+        { id: 'overview', tool_count: 6, read_count: 6, write_count: 0 }, { id: 'campaigns', tool_count: 28, read_count: 11, write_count: 17 },
+        { id: 'content', tool_count: 31, read_count: 12, write_count: 19 }, { id: 'sites', tool_count: 12, read_count: 7, write_count: 5 },
       ],
     });
     mockApi.listMcpTokens.mockResolvedValue({ data: [{ id: 'tok98765zzzz0000', name: 'ops-ro', read_only: true, created_at: 1700000000000, last_used_at: null, revoked_at: null }], total: 1, page: 1, page_size: 1 });
-    mockApi.updateMcpSettings.mockResolvedValue({ enabled: false, allow_sending: false, groups: ['dashboard', 'campaigns', 'ops', 'audit'] });
+    mockApi.updateMcpSettings.mockResolvedValue({ enabled: false, allow_sending: false, groups: ['overview', 'campaigns'] });
     mockApi.createMcpToken.mockResolvedValue({ id: '99887766aabbccdd', name: 'claude-desktop', read_only: true, created_at: 1700000001000, last_used_at: null, revoked_at: null, token: 'ft_live_secret_once_token' });
     mockApi.getMcpStats.mockResolvedValue({
       summary: { total_calls: 15, success_calls: 14, error_calls: 1, active_tools: 1, last_called_at: 1700001000000 },
@@ -64,13 +64,13 @@ describe('McpSection smoke', () => {
     fireEvent.click(screen.getByRole('button', { name: '精简发现模式' }));
     expect(screen.getByText(`${window.location.origin}/manage-demo/mcp?mode=compact`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '监控复盘预设' }));
-    expect(screen.getByText('工具分组 +3 / -0')).toBeInTheDocument();
+    expect(screen.getByText('工具分组 +1 / -0')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
     expect(saveBtn).toBeDisabled();
     expect(mockToast.info).toHaveBeenCalledWith('已取消修改并还原为已保存配置');
     fireEvent.click(screen.getByRole('button', { name: '监控复盘预设' }));
     fireEvent.click(saveBtn);
-    await waitFor(() => expect(mockApi.updateMcpSettings).toHaveBeenCalledWith({ enabled: false, allow_sending: false, groups: ['dashboard', 'campaigns', 'ops', 'audit'] }));
+    await waitFor(() => expect(mockApi.updateMcpSettings).toHaveBeenCalledWith({ enabled: false, allow_sending: false, groups: ['overview', 'campaigns'] }));
     expect(await screen.findByText('刚刚已保存')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '生成令牌' }));
     fireEvent.change(screen.getByPlaceholderText('如：Claude Desktop 只读查询'), { target: { value: 'claude-desktop' } });

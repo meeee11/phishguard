@@ -385,10 +385,7 @@ CREATE TABLE "campaigns" (
   -- org_name is the label printed on the report, frozen at creation so a
   -- rename never rewrites a past report.
   org_unit_id TEXT NOT NULL DEFAULT '',
-  -- The six lifecycle states of domain/campaign.CampaignStatus, and no
-  -- others: 'pending_approval'/'approved' were listed here without any
-  -- writer, reader, or domain constant — a row could exist that Valid() and
-  -- CanTransitionTo both refuse, wedging every status operation on it.
+  -- Lifecycle states matching domain/campaign.CampaignStatus.
   status TEXT NOT NULL CHECK (status IN (
     'draft',
     'scheduled',
@@ -414,7 +411,7 @@ CREATE TABLE "campaigns" (
   send_per_email_interval_seconds INTEGER NOT NULL DEFAULT 0,
   send_per_email_interval_max_seconds INTEGER NOT NULL DEFAULT 0,
   schedule_version INTEGER NOT NULL DEFAULT 0,
-  -- Was TEXT NOT NULL DEFAULT ''; nullable now (see the header).
+  -- UTC Unix milliseconds; NULL when unscheduled.
   scheduled_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,

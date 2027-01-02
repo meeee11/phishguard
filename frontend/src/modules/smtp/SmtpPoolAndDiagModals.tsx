@@ -225,7 +225,7 @@ export function SmtpPoolModal({ open, onOpenChange, editingPool }: { open: boole
 export function SmtpTestModal({ target, onClose }: { target: SMTPAccountResponse | null; onClose: () => void }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const testErrs = useFieldErrors<'to' | 'email' | 'test_email'>();
+  const testErrs = useFieldErrors<'test_email'>();
   const [testEmail, setTestEmail] = useState('');
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -246,7 +246,7 @@ export function SmtpTestModal({ target, onClose }: { target: SMTPAccountResponse
     onError: err => { testErrs.setFromError(err); const message = getErrorMessage(err); setTestResult({ ok: false, message }); toast.error(message); },
   });
 
-  const errorText = testErrs.errors.to || testErrs.errors.email || testErrs.errors.test_email;
+  const errorText = testErrs.errors.test_email;
 
   return (
     <Modal

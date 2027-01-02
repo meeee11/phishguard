@@ -110,7 +110,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 		}()
 	}
 
-	if allowGroup("dashboard") {
+	if allowGroup("overview") {
 		spawn(func() {
 			readiness, st, eb := callJSON(ctx, call, http.MethodGet, "/api/dashboard/readiness", nil, nil, "GET /api/dashboard/readiness")
 			recordPartialErr("readiness", st, eb)
@@ -118,8 +118,6 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			out["readiness"] = readiness
 			mu.Unlock()
 		})
-	}
-	if allowGroup("ops") {
 		spawn(func() {
 			ops, st, eb := callJSON(ctx, call, http.MethodGet, "/api/operations/status", nil, nil, "GET /api/operations/status")
 			recordPartialErr("ops", st, eb)
@@ -127,8 +125,6 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			out["ops"] = ops
 			mu.Unlock()
 		})
-	}
-	if allowGroup("settings") {
 		spawn(func() {
 			mcpCfg, st, eb := callJSON(ctx, call, http.MethodGet, "/api/settings/mcp", nil, nil, "GET /api/settings/mcp")
 			recordPartialErr("mcp", st, eb)
@@ -162,7 +158,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			mu.Unlock()
 		})
 	}
-	if allowGroup("scenarios") {
+	if allowGroup("content") {
 		spawn(func() {
 			scenariosRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/scenarios/catalog", q20, nil, "GET /api/scenarios/catalog")
 			recordPartialErr("scenarios", st, eb)
@@ -170,8 +166,6 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			assets["scenarios"] = compactAssetRows(scenariosRaw, []string{"id", "name", "status", "entry_path", "page_count", "transition_count"})
 			mu.Unlock()
 		})
-	}
-	if allowGroup("templates") {
 		spawn(func() {
 			templatesRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/email-templates", q20, nil, "GET /api/email-templates")
 			recordPartialErr("templates", st, eb)
@@ -180,7 +174,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			mu.Unlock()
 		})
 	}
-	if allowGroup("rosters") {
+	if allowGroup("audience") {
 		spawn(func() {
 			rostersRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/rosters", q20, nil, "GET /api/rosters")
 			recordPartialErr("rosters", st, eb)
@@ -365,82 +359,12 @@ func maskFormSubmissionsPayload(raw any) any {
 	return root
 }
 
-func maskMetadataJSONString(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed[0] != '{' {
-		return raw
-	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj == nil {
-		return raw
-	}
-	maskFieldsMap(obj)
-	for _, nestedKey := range []string{"fields", "page_fields", "submitted_fields", "variables"} {
-		if m, ok := obj[nestedKey].(map[string]any); ok {
-			maskFieldsMap(m)
-		}
-	}
-	if steps, ok := obj["steps"].([]any); ok {
-		for _, st := range steps {
-			if sm, ok := st.(map[string]any); ok {
-				if sf, ok := sm["fields"].(map[string]any); ok {
-					maskFieldsMap(sf)
-				}
-			}
-		}
-	}
-	b, err := json.Marshal(obj)
-	if err != nil {
-		return raw
-	}
-	return string(b)
-}
-
-func maskEventMetadataPayload(raw any) any {
-	maskRows := func(rows []any) {
-		for _, item := range rows {
-			rm, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, key := range []string{"metadata_json", "metadata"} {
-				if s, ok := rm[key].(string); ok && s != "" {
-					rm[key] = maskMetadataJSONString(s)
-				} else if m, ok := rm[key].(map[string]any); ok {
-					maskFieldsMap(m)
-					if f, ok := m["fields"].(map[string]any); ok {
-						maskFieldsMap(f)
-					}
-				}
-			}
-		}
-	}
-	if rows, ok := raw.([]any); ok {
-		maskRows(rows)
-		return rows
-	}
-	root, ok := raw.(map[string]any)
-	if !ok {
-		return raw
-	}
-	for _, listKey := range []string{"data", "items", "events"} {
-		if rows, ok := root[listKey].([]any); ok {
-			maskRows(rows)
-		}
-	}
-	return root
-}
-
 func maskSensitiveToolResult(toolName string, res callToolResult) callToolResult {
 	if res.IsError {
 		return res
 	}
-	var maskFn func(any) any
 	switch toolName {
-	case "campaigns_form_submissions", "persons_submissions", "flow_status":
-		maskFn = maskFormSubmissionsPayload
-	case "campaigns_target_events", "flow_journey", "sites_timeline":
-		maskFn = maskEventMetadataPayload
+	case "campaigns_form_submissions", "persons_submissions":
 	default:
 		return res
 	}
@@ -454,7 +378,7 @@ func maskSensitiveToolResult(toolName string, res callToolResult) callToolResult
 	} else {
 		return res
 	}
-	masked := maskFn(raw)
+	masked := maskFormSubmissionsPayload(raw)
 	b, err := json.Marshal(masked)
 	if err != nil {
 		return res
@@ -537,8 +461,8 @@ func runCampaignDebrief(ctx context.Context, call InternalCaller, args Args) cal
 }
 
 func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Args) callToolResult {
-	if settings, ok := mcpSettingsFromContext(ctx); ok && (!settings.GroupAllowed("persons") || !settings.GroupAllowed("rosters")) {
-		return callText("Refused: audience_prepare_roster requires both 'persons' and 'rosters' MCP tool groups to be enabled.", true, nil)
+	if settings, ok := mcpSettingsFromContext(ctx); ok && !settings.GroupAllowed("audience") {
+		return callText("Refused: audience_prepare_roster requires the 'audience' MCP tool group to be enabled.", true, nil)
 	}
 	rosterName := strings.TrimSpace(args.String("roster_name"))
 	rosterID := strings.TrimSpace(args.String("roster_id"))

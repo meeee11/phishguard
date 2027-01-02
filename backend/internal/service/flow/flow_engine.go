@@ -2287,7 +2287,7 @@ func (e *FlowEngine) isPageAccessible(policy string, page store.ScenarioPage, se
 	}
 	var visited []struct{ Path string }
 	_ = json.Unmarshal([]byte(session.VisitedPages), &visited)
-	return slices.ContainsFunc(visited, func(v struct{ Path string }) bool { return v.Path == "/"+page.Path || v.Path == page.Path })
+	return slices.ContainsFunc(visited, func(v struct{ Path string }) bool { return v.Path == "/"+page.Path })
 }
 
 func (e *FlowEngine) loadTargetAttrs(ctx context.Context, campaignID, targetID string) map[string]string {

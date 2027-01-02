@@ -99,7 +99,7 @@ describe('BeaconPage', () => {
         { id: 'ev-1', payload_id: '0123456789abcdef0123456789abcdef', run_id: 'r1', host_id: 'host-1', category: 'screenshots', name: 'shot_01.jpg', storage_name: 'shot_01.jpg', content_type: 'image/jpeg', size_bytes: 20480, sha256: 'deadbeef', received_at: Date.now(), created_at: Date.now() },
       ],
       runs: [
-        { id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1', session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v4', started_at: Date.now() - 30_000, received_at: Date.now(), created_at: Date.now() },
+        { id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1', session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v1', started_at: Date.now() - 30_000, received_at: Date.now(), created_at: Date.now() },
       ],
     });
     mocks.deleteHost.mockResolvedValue(undefined);
@@ -114,7 +114,7 @@ describe('BeaconPage', () => {
     mocks.listRuns.mockResolvedValue({
       data: [{
         id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1',
-        session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v4',
+        session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v1',
         started_at: Date.now() - 30_000, received_at: Date.now(), created_at: Date.now(),
         hostname: 'WS-FIN-01', username: 'alice', domain: 'CORP',
         target_label: 'alice@corp.test', artifact_filename: 'Audit.exe',
@@ -125,7 +125,7 @@ describe('BeaconPage', () => {
     mocks.getRun.mockResolvedValue({
       run: {
         id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', listener_id: 'lis-1', host_id: 'host-1',
-        session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v4',
+        session_id: 'aabbccdd11223344', source_ip: '203.0.113.10', client_version: 'v1',
         started_at: Date.now() - 30_000, received_at: Date.now(), created_at: Date.now(),
         hostname: 'WS-FIN-01', username: 'alice', domain: 'CORP',
         target_label: 'alice@corp.test', observation_count: 1, evidence_count: 1,
@@ -179,7 +179,7 @@ describe('BeaconPage', () => {
 
     // Switch to Payloads tab and verify per-link checkins and run metadata (client_version + listener + started_at)
     await user.click(screen.getByRole('radio', { name: /程序与运行/ }));
-    expect(await screen.findByText('客户端 v4')).toBeInTheDocument();
+    expect(await screen.findByText('客户端 v1')).toBeInTheDocument();
     expect(screen.getByText(/0123456789abcdef…/)).toBeInTheDocument();
     expect(screen.getByText(/开始于/)).toBeInTheDocument();
   });

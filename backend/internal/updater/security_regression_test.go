@@ -18,7 +18,7 @@ import (
 	"testing"
 )
 
-// R3-04: Apply must reject staged binary if public key rotated or staged file was tampered on disk.
+// Apply must reject staged binary if public key rotated or staged file was tampered on disk.
 func TestUpdaterApplyRejectsKeyRotationAndTamperedStagedFile(t *testing.T) {
 	_, priv1, pub1B64 := genTestKeys(t)
 	_, _, pub2B64 := genTestKeys(t)

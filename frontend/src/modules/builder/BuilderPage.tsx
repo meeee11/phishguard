@@ -175,8 +175,8 @@ export function BuilderPage() {
   const builtinHeaders = useMemo<RuntimeHeader[]>(() => headersQuery.data?.builtin ?? [], [headersQuery.data]);
   const customHeaders = useMemo<RuntimeHeader[]>(() => headersQuery.data?.custom ?? [], [headersQuery.data]);
   const builtinTransports: TransportPreset[] = useMemo(
-    () => catalog?.builtin_transports ?? defaultsQuery.data?.builtin_transports ?? [],
-    [catalog, defaultsQuery.data],
+    () => catalog?.builtin_transports ?? [],
+    [catalog],
   );
 
   const allTransports = useMemo<TransportOption[]>(() => {

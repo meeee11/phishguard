@@ -115,8 +115,8 @@
   - `webhook`：`'{"url":"https://..."}'`
 - `priority`：**数值越大优先级越高**（例如有条件重试规则设 `20`，无条件兜底规则设 `10`）。
 - 常见条件表达式（`conditions_json` 字符串示例）：
-  - 单条规则：`'{"field":"password","op":"not_empty"}'` 或 `'{"field":"otp_code","op":"regex","value":"^[0-9]{6}$"}'`
-  - 组合规则：`'{"logic":"and","rules":[{"field":"username","op":"contains","value":"@"},{"field":"password","op":"not_empty"}]}'`
+  - 单条规则：`'{"field":"$input.password","op":"is_not_empty"}'` 或 `'{"field":"$input.otp_code","op":"regex","value":"^[0-9]{6}$"}'`
+  - 组合规则：`'{"logic":"and","rules":[{"field":"$input.username","op":"contains","value":"@"},{"field":"$input.password","op":"is_not_empty"}]}'`
 
 ### 5. 必做校验
 场景页面与流转全部建完并设置好 `entry_page_id` 后，**必须调用 `scenarios_validate`**；存在任何 error 必须修复后再启动绑定站点。

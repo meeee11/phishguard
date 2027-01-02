@@ -27,9 +27,9 @@ type stubRunningSiteChecker struct{}
 
 func (stubRunningSiteChecker) IsRunning(string) bool { return true }
 
-func openAuditRound2CampaignEnv(t *testing.T) (*Service, *sqlite.Store) {
+func openCampaignRegressionEnv(t *testing.T) (*Service, *sqlite.Store) {
 	t.Helper()
-	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), filepath.Join(t.TempDir(), "r2.db"))
+	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), filepath.Join(t.TempDir(), "campaign_reg.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -38,11 +38,11 @@ func openAuditRound2CampaignEnv(t *testing.T) (*Service, *sqlite.Store) {
 	return New(st, stubRunningSiteChecker{}, nil, nil), st
 }
 
-// P0-2: Bumping ScheduleVersion while keeping an already-sent batch must carry forward
+// Bumping ScheduleVersion while keeping an already-sent batch must carry forward
 // its succeeded batch job so the scheduler never re-sends that batch.
 func TestScheduleVersionBumpCarriesForwardSucceededBatchJobs(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 
 	acc, err := st.CreateSMTPAccount(ctx, store.SMTPAccount{
 		Name: "a1", Host: "127.0.0.1", Port: 2525, TLSMode: "none", FromAddress: "a1@test.local", Status: "active",
@@ -71,7 +71,7 @@ func TestScheduleVersionBumpCarriesForwardSucceededBatchJobs(t *testing.T) {
 		{BatchSize: 1, ScheduledAt: b2At},
 	})
 	camp, err := st.CreateCampaign(ctx, store.Campaign{
-		Name: "r2-batch-carry", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, SiteServiceID: site.ID,
+		Name: "batch-carry", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, SiteServiceID: site.ID,
 		Status:        string(store.StatusRunning),
 		BatchSchedule: string(schedV1), ScheduleVersion: 1,
 	})
@@ -121,7 +121,7 @@ func TestScheduleVersionBumpCarriesForwardSucceededBatchJobs(t *testing.T) {
 	}
 }
 
-// P1-1: poolBatchCoord must not stall when recycleQueue has items and must wake peers on worker exit.
+// poolBatchCoord must not stall when recycleQueue has items and must wake peers on worker exit.
 func TestPoolBatchCoordRecycleQueueAndWorkerExit(t *testing.T) {
 	healthy := []domainsmtp.PoolMember{
 		{SMTPAccountID: "a1", Priority: 1, Weight: 1},
@@ -130,7 +130,7 @@ func TestPoolBatchCoordRecycleQueueAndWorkerExit(t *testing.T) {
 	coord := newPoolBatchCoord(domainsmtp.PoolRoundRobin, healthy, nil)
 	p1, p2 := coord.byID["a1"], coord.byID["a2"]
 	// Put an excluded item directly in recycleQueue targeting excludeID="a1", with a1 alive & idle.
-	// With our P1-1 fix, p1 must wait (not prematurely return done=true while a2 is alive),
+	// p1 must wait (not prematurely return done=true while a2 is alive),
 	// AND once p1 exits, p2 wakes up cleanly.
 	coord.mu.Lock()
 	coord.recycleQueue = append(coord.recycleQueue, queuedTarget{target: store.CampaignTarget{ID: "t1"}, excludeID: "a1"})
@@ -160,11 +160,11 @@ func TestPoolBatchCoordRecycleQueueAndWorkerExit(t *testing.T) {
 	}
 }
 
-// P1-6: Pool precheck must warn (not block) when some pool members are disabled,
+// Pool precheck must warn (not block) when some pool members are disabled,
 // and block only when zero active members remain.
 func TestPrecheckPoolDisabledMemberWarnsInsteadOfBlocking(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 
 	a1, err := st.CreateSMTPAccount(ctx, store.SMTPAccount{
 		Name: "active-1", Host: "smtp.example.com", Port: 587, TLSMode: "starttls", FromAddress: "a1@example.com", Status: "active",
@@ -223,7 +223,7 @@ func TestPrecheckPoolDisabledMemberWarnsInsteadOfBlocking(t *testing.T) {
 	}
 }
 
-// P2-4: partitionUnrouted must deduct already-assigned routed targets from capLeft.
+// partitionUnrouted must deduct already-assigned routed targets from capLeft.
 func TestPartitionUnroutedDeductsRoutedCapacity(t *testing.T) {
 	healthy := []domainsmtp.PoolMember{
 		{SMTPAccountID: "a1", Weight: 1, DailyCap: 2},
@@ -249,10 +249,10 @@ func TestPartitionUnroutedDeductsRoutedCapacity(t *testing.T) {
 	}
 }
 
-// P1-7: Funnel, target stats, org unit stats, link stats, and war room must exclude invalid_token_suspected=1.
+// Funnel, target stats, org unit stats, link stats, and war room must exclude invalid_token_suspected=1.
 func TestStatsAndWarRoomExcludeInvalidTokenSuspected(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 
 	acc, _ := st.CreateSMTPAccount(ctx, store.SMTPAccount{Name: "a", Host: "127.0.0.1", Port: 25, TLSMode: "none", FromAddress: "a@x.test", Status: "active"})
 	tpl, _ := st.CreateEmailTemplate(ctx, store.EmailTemplate{Name: "t", Subject: "s", HTMLBody: "<p>Hello</p>", Status: "active"})
@@ -316,11 +316,11 @@ func TestStatsAndWarRoomExcludeInvalidTokenSuspected(t *testing.T) {
 	}
 }
 
-// R3-07: RetryFailedTargets with 0 failed targets on a paused scheduled campaign
+// RetryFailedTargets with 0 failed targets on a paused scheduled campaign
 // must be a no-op and must never flip the campaign to running or blast pending targets.
 func TestRetryFailedTargetsZeroFailedDoesNotBlastScheduledCampaign(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 
 	acc, err := st.CreateSMTPAccount(ctx, store.SMTPAccount{Name: "a1", Host: "127.0.0.1", Port: 2525, TLSMode: "none", FromAddress: "a1@test.local", Status: "active"})
 	if err != nil {
@@ -365,11 +365,11 @@ func TestRetryFailedTargetsZeroFailedDoesNotBlastScheduledCampaign(t *testing.T)
 	}
 }
 
-// R3-09: RestoreCampaign must reject an empty v2 archive (TableFiles: {}) without
+// RestoreCampaign must reject an empty archive (TableFiles: {}) without
 // unarchiving the campaign or deleting the server's valid archive ZIP.
-func TestRestoreCampaignRejectsEmptyV2ArchiveAndPreservesServerZip(t *testing.T) {
+func TestRestoreCampaignRejectsEmptyArchiveAndPreservesServerZip(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 	archiveDir := t.TempDir()
 	svc.SetArchiveDirs(archiveDir, t.TempDir())
 
@@ -381,7 +381,7 @@ func TestRestoreCampaignRejectsEmptyV2ArchiveAndPreservesServerZip(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	camp, err := st.CreateCampaign(ctx, store.Campaign{Name: "arch-v2", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, Status: string(store.StatusCompleted)})
+	camp, err := st.CreateCampaign(ctx, store.Campaign{Name: "arch-empty", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, Status: string(store.StatusCompleted)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestRestoreCampaignRejectsEmptyV2ArchiveAndPreservesServerZip(t *testing.T)
 	}
 }
 
-// R3-10: detectImportedContentType preserves real MIME types for web assets & Office docs.
+// detectImportedContentType preserves real MIME types for web assets & Office docs.
 func TestDetectImportedContentTypePreservesWebAndOfficeMIME(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -453,10 +453,10 @@ func TestDetectImportedContentTypePreservesWebAndOfficeMIME(t *testing.T) {
 	}
 }
 
-// R3-29: ArchiveCampaign and DeleteCampaign must invoke canaryClearHook.
+// ArchiveCampaign and DeleteCampaign must invoke canaryClearHook.
 func TestArchiveAndDeleteCampaignInvokeCanaryClearHook(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 	svc.SetArchiveDirs(t.TempDir(), t.TempDir())
 
 	var cleared []string
@@ -480,9 +480,9 @@ func TestArchiveAndDeleteCampaignInvokeCanaryClearHook(t *testing.T) {
 	}
 }
 
-func TestArchiveCampaignRedactsV4PackagingAndRecipePasswords(t *testing.T) {
+func TestArchiveCampaignRedactsPackagingAndRecipePasswords(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 	archiveDir := t.TempDir()
 	svc.SetArchiveDirs(archiveDir, t.TempDir())
 
@@ -495,7 +495,7 @@ func TestArchiveCampaignRedactsV4PackagingAndRecipePasswords(t *testing.T) {
 		t.Fatal(err)
 	}
 	camp, err := st.CreateCampaign(ctx, store.Campaign{
-		Name: "arch-v4-redact", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, Status: string(store.StatusCompleted),
+		Name: "arch-redact", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, Status: string(store.StatusCompleted),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -556,7 +556,7 @@ func TestArchiveCampaignRedactsV4PackagingAndRecipePasswords(t *testing.T) {
 
 func TestCompleteCampaignSendJobStaleScheduleVersionGuard(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 
 	camp, err := st.CreateCampaign(ctx, store.Campaign{Name: "stale-ver", Status: string(store.StatusRunning), ScheduleVersion: 1})
 	if err != nil {
@@ -605,7 +605,7 @@ func TestCompleteCampaignSendJobStaleScheduleVersionGuard(t *testing.T) {
 
 func TestCleanupExtractedEvidencePreservesReferencedCASOnCancelledContext(t *testing.T) {
 	ctx := context.Background()
-	svc, st := openAuditRound2CampaignEnv(t)
+	svc, st := openCampaignRegressionEnv(t)
 	evDir := t.TempDir()
 	svc.SetArchiveDirs(t.TempDir(), evDir)
 

@@ -119,7 +119,7 @@ export const smtp = {
   "smtp.poolModal.previewTitle": '发件池并发预估',
   "smtp.poolModal.previewSummary": '共 {count} 个有效成员（按未填单号间隔默认 25s 估算峰值并发约 {rate} 封/分）',
   "smtp.poolModal.previewShares": '加权份额：{shares}',
-  "smtp.poolModal.routesMovedHint": '按部门指定发信邮箱已迁移至「演练活动 → 投递控制 / 编辑配置」，可按单场演练灵活配置并与多波次排程自由组合。',
+  "smtp.poolModal.routesMovedHint": '如需按部门指定发信邮箱，可在「演练活动 → 投递控制 / 编辑配置」中按单场演练配置，并与多波次排程自由组合。',
   "smtp.pools.searchPlaceholder": '搜索发送池名称或策略…',
   "smtp.poolModal.emptyMembersHint": '请至少添加 1 个 SMTP 账号作为发送池成员。',
   "smtp.status.disabled": '已停用',

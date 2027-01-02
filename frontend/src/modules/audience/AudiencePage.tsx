@@ -28,11 +28,11 @@ const RosterFormModal = lazyMod(() => loadRostersTab().then(m => m.RosterFormMod
 
 type AudienceTab = 'org' | 'people' | 'rosters';
 
-export function AudiencePage({ defaultTab = 'org' }: { defaultTab?: AudienceTab }) {
+export function AudiencePage() {
   const { t } = useT();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab') ?? '';
-  const tab = (['org', 'people', 'rosters'].includes(rawTab) ? rawTab : defaultTab) as AudienceTab;
+  const tab = (['org', 'people', 'rosters'].includes(rawTab) ? rawTab : 'people') as AudienceTab;
 
   const setTab = (next: string) => {
     const sp = new URLSearchParams(searchParams);

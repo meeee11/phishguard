@@ -72,7 +72,7 @@ export type DrillKitKind = (typeof DRILL_KIT_KINDS)[number];
 export const DRILL_KIT_SOURCES = ["builtin", "custom"] as const;
 export type DrillKitSource = (typeof DRILL_KIT_SOURCES)[number];
 
-export const MCP_GROUPS = ["campaigns", "sites", "smtp", "templates", "scenarios", "attachments", "org-units", "persons", "rosters", "notifications", "audit", "drops", "beacon", "exetools", "llm", "settings", "dashboard", "search", "ops"] as const;
+export const MCP_GROUPS = ["overview", "audience", "content", "sites", "smtp", "campaigns", "beacon", "builder"] as const;
 export type MCPGroup = (typeof MCP_GROUPS)[number];
 
 export const SSE_TOPICS = ["dashboard", "notifications", "beacon", "audit", "security"] as const;

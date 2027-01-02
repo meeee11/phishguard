@@ -22,9 +22,9 @@ import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
 import { MetricTile, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
 
 const TOOL_CONTEXT_WARN_THRESHOLD = 80;
-const MONITOR_PRESET: readonly string[] = ['dashboard', 'search', 'campaigns', 'drops', 'ops', 'audit'];
-const AUTHOR_PRESET: readonly string[] = ['dashboard', 'sites', 'templates', 'scenarios'];
-const DRILL_PRESET: readonly string[] = ['dashboard', 'search', 'campaigns', 'sites', 'smtp', 'templates', 'scenarios', 'org-units', 'persons', 'rosters', 'drops', 'ops'];
+const MONITOR_PRESET: readonly string[] = ['overview', 'campaigns'];
+const AUTHOR_PRESET: readonly string[] = ['overview', 'content', 'sites'];
+const DRILL_PRESET: readonly string[] = ['overview', 'audience', 'content', 'sites', 'smtp', 'campaigns'];
 const MCP_GROUP_SET: ReadonlySet<string> = new Set(MCP_GROUPS);
 const groupLabelKey = (g: string): TranslationKey | null => (MCP_GROUP_SET.has(g) ? (`settings.int.mcpGroup.${g as MCPGroup}` satisfies TranslationKey) : null);
 

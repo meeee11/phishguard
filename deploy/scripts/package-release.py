@@ -26,8 +26,6 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-EXCLUDED_RELEASE_DOCS = {"architecture-v4-upgrade.md"}
-
 DEFAULT_TARGETS = [
     ("windows", "amd64"),
     ("linux", "amd64"),
@@ -130,8 +128,6 @@ def collect_bundle_files(repo_root: Path) -> list[tuple[str, Path]]:
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
         for p in sorted(docs_dir.rglob("*.md")):
-            if p.name in EXCLUDED_RELEASE_DOCS:
-                continue
             rel = p.relative_to(repo_root).as_posix()
             entries.append((rel, p))
         shots_dir = docs_dir / "screenshots"

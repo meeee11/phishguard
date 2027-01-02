@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -476,9 +477,6 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		stageTimings["delivery_ms"] = time.Since(t0).Milliseconds()
 		sha := sha256HexBytes(del.Data)
 		manifestJSON := del.ManifestJSON()
-		if del.Password != "" {
-			manifestJSON = maybeAddPasswordMeta(manifestJSON, true)
-		}
 		behaviorSnap := string(model.BehaviorSnapshotForAudit(rb.Behavior))
 		transportSnap, _ := json.Marshal(rb.Transport)
 		packagingSnap := rb.PackagingRecord.ConfigJSON
@@ -639,8 +637,8 @@ func (s *Service) buildRuntimeBase(ctx context.Context, rb *ResolvedBuild) ([]by
 	}
 	if _, size, ok := peutil.FindResourceData(exe, "AGENTCFG"); !ok || size != ConfigCapacity {
 		placeholder := make([]byte, ConfigCapacity)
-		copy(placeholder, []byte("AGCF"))
-		placeholder[5] = 4
+		copy(placeholder, []byte(ConfigMagic))
+		binary.BigEndian.PutUint16(placeholder[4:6], ConfigVersion)
 		exe, err = peutil.AddRCDATAResource(exe, "AGENTCFG", placeholder)
 		if err != nil {
 			return nil, fmt.Errorf("inject AGENTCFG resource: %w", err)
@@ -762,8 +760,8 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		opts.VersionInfo = &vi
 	}
 	placeholder := make([]byte, ConfigCapacity)
-	copy(placeholder, []byte("AGCF"))
-	placeholder[5] = 4
+	copy(placeholder, []byte(ConfigMagic))
+	binary.BigEndian.PutUint16(placeholder[4:6], ConfigVersion)
 	opts.EnsureRCDATA = map[string][]byte{"AGENTCFG": placeholder}
 
 	resBytes := make(map[string][]byte)
@@ -1066,19 +1064,6 @@ func (s *Service) recordFailure(ctx context.Context, buildID string, rb *Resolve
 	rec.RefsJSON = string(refsJSON)
 	rec.EndpointJSON = string(endpointJSON)
 	_, _ = s.store.SaveBuildRecord(ctx, rec)
-}
-
-func maybeAddPasswordMeta(manifestJSON string, hasPassword bool) string {
-	if !hasPassword {
-		return manifestJSON
-	}
-	var m map[string]any
-	if json.Unmarshal([]byte(manifestJSON), &m) != nil {
-		return manifestJSON
-	}
-	m["password_required"] = true
-	b, _ := json.Marshal(m)
-	return string(b)
 }
 
 // ValidateRecipeForSave validates recipe references and packaging/listener

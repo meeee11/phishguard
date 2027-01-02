@@ -45,7 +45,7 @@ describe('AudiencePage', () => {
 
   it('renders org tree, switches tabs, and triggers primary interactions', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<AudiencePage defaultTab="org" />, { initialEntries: ['/targets?tab=org'] });
+    renderWithProviders(<AudiencePage />, { initialEntries: ['/targets?tab=org'] });
 
     expect(await screen.findByText('Engineering')).toBeInTheDocument();
     const moveBtns = screen.getAllByTitle('移动节点');

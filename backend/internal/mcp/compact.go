@@ -31,10 +31,10 @@ type compactPinnedTool struct {
 }
 
 var compactPinnedTools = []compactPinnedTool{
-	{name: "drill_overview", requiredGroups: []string{"dashboard"}},
+	{name: "drill_overview", requiredGroups: []string{"overview"}},
 	{name: "campaign_summary", requiredGroups: []string{"campaigns"}},
 	{name: "campaign_debrief", requiredGroups: []string{"campaigns"}},
-	{name: "audience_prepare_roster", requiredGroups: []string{"rosters", "persons"}, requiresWrite: true},
+	{name: "audience_prepare_roster", requiredGroups: []string{"audience"}, requiresWrite: true},
 }
 
 func (s *Server) compactToolsList(settings Settings, tok domainmcp.Token) []toolInfo {
@@ -47,7 +47,7 @@ func (s *Server) compactToolsList(settings Settings, tok domainmcp.Token) []tool
 			"type": "object",
 			"properties": map[string]any{
 				"query":          map[string]any{"type": "string", "description": "English or Chinese keyword(s) matched with synonym expansion against tool name, group, and description (space-separated AND terms; omit to browse by group)."},
-				"group":          map[string]any{"type": "string", "description": "Optional tool group filter (e.g. campaigns, sites, scenarios, templates, smtp, rosters, settings)."},
+				"group":          map[string]any{"type": "string", "description": "Optional tool group filter (overview, audience, content, sites, smtp, campaigns, beacon, builder)."},
 				"read_only":      map[string]any{"type": "boolean", "description": "If true, return only read-only tools."},
 				"include_schema": map[string]any{"type": "boolean", "description": "Include full JSON inputSchema for each match (omit for smart default: true when <=5 matches, false when >5 matches)."},
 				"limit":          map[string]any{"type": "integer", "description": "Max matches to return (default 15, max 40)."},
@@ -121,52 +121,43 @@ var searchSynonyms = map[string][]string{
 	"person": {"people", "member", "target"}, "people": {"person", "roster"}, "人员": {"person", "people", "member"}, "员工": {"person", "people", "target"},
 	"target": {"recipient", "member"}, "目标": {"target", "roster"}, "收件人": {"target", "recipient"},
 	"org": {"org_unit", "department", "membership"}, "department": {"org_unit"}, "部门": {"org_unit", "org"}, "组织": {"org_unit", "org"},
-	// Sites / tunnels / callbacks / certs
+	// Sites / callbacks / ports
 	"site": {"landing", "vhost", "route"}, "landing": {"site", "scenario"}, "站点": {"site", "landing"}, "落地页": {"site", "scenario", "page"},
-	"tunnel": {"cloudflare"}, "隧道": {"tunnel"}, "证书": {"certificate"}, "cert": {"certificate"},
 	"callback": {"cors", "csrf", "redirect", "oauth", "beacon", "run"}, "回调": {"callback", "beacon", "run"},
 	"port": {"check_port", "bind"}, "端口": {"port", "check_port"},
 	// Scenarios / flows
-	"scenario": {"flow", "page", "transition", "blueprint"}, "flow": {"scenario", "funnel", "branch", "journey"},
-	"场景": {"scenario", "flow"}, "页面": {"page", "scenario"}, "流转": {"transition", "flow"}, "蓝图": {"blueprint"},
+	"scenario": {"content", "page", "transition", "blueprint"}, "flow": {"scenario"},
+	"场景": {"scenario", "content"}, "页面": {"page", "scenario"}, "流转": {"transition", "scenario"}, "蓝图": {"blueprint"},
 	"沙箱": {"sandbox"}, "演习": {"campaign", "drill"},
 	// Templates / kits / attachments
-	"template": {"kit", "email"}, "kit": {"template", "scenario"}, "模板": {"template", "kit"}, "套件": {"kit"},
+	"template": {"kit", "email", "content"}, "kit": {"template", "scenario", "content"}, "模板": {"template", "kit", "content"}, "套件": {"kit"},
 	"spam": {"deliverability", "spam_check"}, "垃圾邮件": {"spam", "spam_check"},
-	"attachment": {"file", "upload"}, "附件": {"attachment", "file"},
-	// SMTP / delivery / bounces
+	"attachment": {"file", "content"}, "附件": {"attachment", "file"},
+	// SMTP / delivery
 	"smtp": {"sender", "mail", "email", "pool"}, "sender": {"smtp", "pool"}, "发信": {"smtp", "send", "test_send"}, "邮件": {"email", "template", "smtp"},
 	"邮箱": {"smtp", "email", "person"}, "发件": {"smtp", "sender"},
-	"dns": {"mx", "spf", "dmarc", "dkim"}, "退信": {"bounce"}, "bounce": {"bounces"},
-	"黑名单": {"blocked", "ban"}, "拦截": {"drop", "guard", "ban", "filter"}, "过滤器": {"ua_filter", "filter"},
+	"dns": {"mx", "spf", "dmarc", "dkim"},
+	"拦截": {"drop"},
 	// Credentials / submissions
 	"credential": {"submission", "form"}, "password": {"submission", "form"}, "form": {"submission", "page"},
 	"凭据": {"submission", "form"}, "密码": {"submission", "form"}, "表单": {"submission", "form"},
-	// GeoIP / intranet zones / settings / webhooks / audit
-	"geoip": {"cidr", "zone", "ip", "location"}, "cidr": {"geoip", "zone"}, "zone": {"geoip", "cidr"},
-	"内网": {"geoip", "zone", "connectivity", "private"}, "网段": {"geoip", "zone", "cidr"}, "归属地": {"geoip", "zone"},
-	"webhook": {"feishu", "wecom", "dingtalk", "notification"}, "告警": {"webhook", "notification"}, "通知": {"notification", "webhook"},
-	"飞书": {"webhook"}, "企微": {"webhook"}, "钉钉": {"webhook"},
-	"audit": {"log"}, "审计": {"audit"}, "日志": {"log", "audit"},
-	"设置": {"settings"}, "保留": {"retention"}, "清理": {"retention", "clear", "delete"},
-	// Beacon / exetools / LLM
-	"beacon": {"listener", "victim", "payload", "run", "host", "evidence"}, "回连": {"beacon", "victim", "listener", "run", "host"}, "反连": {"beacon", "listener", "run", "host"},
-	"载荷": {"beacon", "exetools", "payload", "builder"}, "构建": {"builder", "build", "recipe", "exetools"},
-	"木马": {"beacon", "exetools"}, "编译": {"exetools", "mingw", "builder", "header"},
-	"header": {"headers", "runtime", "builder"}, "头文件": {"header", "headers", "builder"},
-	"keyring": {"key", "rotate", "builder"}, "密钥环": {"keyring", "key", "rotate"}, "密钥": {"keyring", "key", "rotate"}, "轮换": {"rotate", "keyring"},
-	"llm": {"ai", "model", "generate"}, "ai": {"llm", "generate"}, "模型": {"llm", "model"},
+	// Overview / audit / drops
+	"audit": {"log", "overview"}, "审计": {"audit", "overview"}, "日志": {"log", "audit"},
+	// Beacon / builder
+	"beacon": {"listener", "payload", "run", "host"}, "回连": {"beacon", "listener", "run", "host"}, "反连": {"beacon", "listener", "run", "host"},
+	"载荷": {"beacon", "payload", "builder"}, "构建": {"builder", "build", "recipe", "profile"},
+	"木马": {"beacon", "builder"}, "编译": {"mingw", "builder", "toolchain"},
 	// Common actions
 	"create": {"add", "import", "generate", "prepare", "instantiate"}, "新建": {"create", "add", "prepare"}, "创建": {"create", "add", "prepare"},
-	"update": {"set", "edit"}, "修改": {"update", "set"}, "更新": {"update", "set"}, "配置": {"settings", "set", "update"},
-	"delete": {"remove", "clear", "revoke"}, "删除": {"delete", "remove"}, "撤销": {"revoke"},
+	"update": {"edit"}, "修改": {"update"}, "更新": {"update"}, "配置": {"update", "profile", "recipe"},
+	"delete": {"remove", "revoke"}, "删除": {"delete", "remove"}, "撤销": {"revoke"},
 	"start": {"launch", "send", "resume"}, "启动": {"start"}, "发送": {"send", "start", "test_send", "resend"},
 	"pause": {"stop"}, "暂停": {"pause"}, "停止": {"stop", "cancel"},
 	"validate": {"precheck", "check", "probe", "simulate", "test"}, "检查": {"precheck", "validate", "check", "probe"}, "校验": {"validate", "precheck"},
 	"测试": {"test", "probe", "simulate", "sandbox"}, "预检": {"precheck"}, "模拟": {"simulate", "sandbox"},
-	"导入": {"import", "prepare"}, "导出": {"export", "report"},
-	"归档": {"archive"}, "恢复": {"restore"}, "克隆": {"clone", "duplicate"}, "复制": {"clone", "duplicate"},
-	"预览": {"preview", "sandbox"}, "发布": {"publish"},
+	"导入": {"import", "prepare"},
+	"克隆": {"clone"}, "复制": {"clone"},
+	"预览": {"sandbox"}, "发布": {"publish"},
 }
 
 var cjkSynonymKeys = func() []string {

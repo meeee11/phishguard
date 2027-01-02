@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R3-16: DrillKit.Normalize must initialize nil Transitions slices so JSON export
+// DrillKit.Normalize must initialize nil Transitions slices so JSON export
 // never emits "transitions": null (which breaks re-import under strict null rejection).
 func TestDrillKitNormalizeInitializesNilTransitions(t *testing.T) {
 	k := DrillKit{
