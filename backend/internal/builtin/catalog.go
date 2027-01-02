@@ -316,7 +316,7 @@ func (lk loadedKit) materialize(locale string, resolveAccent bool) domainkit.Dri
 			}
 		}
 		out.Scenario = &domainkit.ScenarioSnapshot{
-			FormatVersion: "2.0", Name: out.Name, Description: out.Description, LayoutHTML: ls.LayoutHTML, ThemeCSS: maybeAccent(ls.themeCSS, accent, resolveAccent),
+			FormatVersion: "1.0", Name: out.Name, Description: out.Description, LayoutHTML: ls.LayoutHTML, ThemeCSS: maybeAccent(ls.themeCSS, accent, resolveAccent),
 			EntryPagePath: ls.EntryPagePath, AccessPolicy: string(ls.AccessPolicy), CompletionPath: ls.CompletionPath,
 			Config: &domainkit.ScenarioConfigSnapshot{ReentryPolicy: ls.ReentryPolicy, DecisionHosts: append([]string(nil), ls.DecisionHosts...), CanvasLayout: layout},
 			Pages:  pages,

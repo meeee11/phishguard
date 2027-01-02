@@ -56,7 +56,7 @@ describe('BuilderPayloadsTab', () => {
       payload_id: 'fedcba9876543210fedcba9876543210',
       observations: [{
         id: 'obs-1', run_id: 'run-1', payload_id: 'fedcba9876543210fedcba9876543210', host_id: 'h-1',
-        instance: 'os', module_type: 'system.os', schema_version: 4,
+        instance: 'os', module_type: 'system.os', schema_version: 1,
         data_json: '{"os_version":"Windows 11","os_build":"22631.3880"}',
         captured_at: Date.now(), created_at: Date.now(),
       }],
@@ -68,7 +68,7 @@ describe('BuilderPayloadsTab', () => {
       }],
       runs: [{
         id: 'run-1', payload_id: 'fedcba9876543210fedcba9876543210', listener_id: 'lis-1', host_id: 'h-1',
-        session_id: 'sess-9988', source_ip: '198.51.100.7', client_version: 'v4',
+        session_id: 'sess-9988', source_ip: '198.51.100.7', client_version: 'v1',
         started_at: Date.now() - 20_000, received_at: Date.now(), created_at: Date.now(),
       }],
     });
@@ -110,6 +110,6 @@ describe('BuilderPayloadsTab', () => {
 
     await user.click(screen.getByRole('radio', { name: /执行会话/ }));
     expect(await screen.findByText(/sess-9988/)).toBeInTheDocument();
-    expect(screen.getByText('客户端 v4')).toBeInTheDocument();
+    expect(screen.getByText('客户端 v1')).toBeInTheDocument();
   });
 });

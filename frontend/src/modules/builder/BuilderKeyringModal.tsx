@@ -26,16 +26,16 @@ export function BuilderKeyringModal({
 
   const handleRotate = async () => {
     const ok = await confirm({
-      title: t('builder.v4.keyringRotate'),
-      description: t('builder.v4.keyringRotateConfirm'),
-      confirmLabel: t('builder.v4.keyringRotate'),
+      title: t('builder.keyringRotate'),
+      description: t('builder.keyringRotateConfirm'),
+      confirmLabel: t('builder.keyringRotate'),
     });
     if (!ok) return;
     setBusy('rotate');
     setError('');
     try {
       const res = await rotateKeyring();
-      toast.success(t('builder.v4.keyringRotated', { id: res.active_key_id.slice(0, 12) }));
+      toast.success(t('builder.keyringRotated', { id: res.active_key_id.slice(0, 12) }));
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : t('builder.opFailed'));
@@ -47,7 +47,7 @@ export function BuilderKeyringModal({
   const handleDelete = async (keyID: string) => {
     const ok = await confirm({
       title: t('common.delete'),
-      description: t('builder.v4.keyringDeleteConfirm', { id: keyID }),
+      description: t('builder.keyringDeleteConfirm', { id: keyID }),
       confirmLabel: t('common.delete'),
       danger: true,
     });
@@ -56,7 +56,7 @@ export function BuilderKeyringModal({
     setError('');
     try {
       await deleteKeyringKey(keyID);
-      toast.success(t('builder.v4.keyringDeleted'));
+      toast.success(t('builder.keyringDeleted'));
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : t('builder.opFailed'));
@@ -75,13 +75,13 @@ export function BuilderKeyringModal({
         onOpenChange(next);
       }}
       size="lg"
-      title={t('builder.v4.keyringTitle')}
-      description={t('builder.v4.keyringDesc')}
+      title={t('builder.keyringTitle')}
+      description={t('builder.keyringDesc')}
       footer={(
         <div className="flex w-full items-center justify-between gap-2">
           <Button size="sm" variant="primary" loading={busy === 'rotate'} onClick={() => void handleRotate()}>
             <RefreshCw className="h-3.5 w-3.5" />
-            {t('builder.v4.keyringRotate')}
+            {t('builder.keyringRotate')}
           </Button>
           <Button size="sm" variant="secondary" onClick={() => onOpenChange(false)}>
             {t('common.close')}
@@ -99,7 +99,7 @@ export function BuilderKeyringModal({
                 <code className="truncate font-mono text-ink">{k.key_id}</code>
                 <CopyButton text={k.key_id} className="h-5 w-5 shrink-0" />
                 <Badge size="sm" tone={k.active ? 'success' : 'neutral'} dot>
-                  {k.active ? t('builder.v4.keyringActive') : t('builder.v4.keyringStandby')}
+                  {k.active ? t('builder.keyringActive') : t('builder.keyringStandby')}
                 </Badge>
               </div>
               {!k.active && (

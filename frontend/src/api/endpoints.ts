@@ -254,7 +254,7 @@ export const ENDPOINTS = {
   smtpPoolsDelete: { method: 'DELETE', path: '/smtp-pools/{id}' },
   smtpPoolsTest: { method: 'POST', path: '/smtp-pools/{id}/test' },
 
-  // Beacon (v2)
+  // Beacon
   beaconListenersList: { method: 'GET', path: '/beacon/listeners' },
   beaconListenersCreate: { method: 'POST', path: '/beacon/listeners' },
   beaconListenersUpdate: { method: 'PUT', path: '/beacon/listeners/{id}' },

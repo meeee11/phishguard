@@ -83,7 +83,6 @@ type ArchiveRepository interface {
 	store.ReadTxRunner
 	GetCampaignArchive(ctx context.Context, id string) (store.CampaignArchive, error)
 	CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]string, error)
-	FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []string) ([]string, error)
 	StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next store.ArchiveRowIter) error) error
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
 	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next store.ArchiveRowIter) error) error) error
@@ -435,14 +434,9 @@ func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error)
 		return "", err
 	}
 	canaryHashes, _ := s.store.ListCanarySessionHashes(ctx, id)
-	var payloadIDs []string
-	if s.archiveRepo != nil {
-		payloadIDs, _ = s.archiveRepo.CampaignEvidencePayloadIDs(ctx, id)
-	}
 	if err := s.store.DeleteCampaign(ctx, id); err != nil {
 		return "", err
 	}
-	removeEvidencePayloadDirs(s.evidenceDir, payloadIDs)
 	s.cleanupOrphanEvidenceFiles(ctx)
 	if s.tokenRevoked != nil && len(targets) > 0 {
 		s.tokenRevoked(id, targetIDsOf(targets))

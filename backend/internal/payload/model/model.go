@@ -1,4 +1,4 @@
-// Package model defines the v4 payload model: custom C++ behavior source,
+// Package model defines the payload model: custom C++ behavior source,
 // transport, packaging, recipes, revisions, builds, issued payloads and
 // telemetry projections. It is pure domain code with no I/O.
 package model
@@ -10,7 +10,7 @@ import (
 	"phishguard/internal/doctime"
 )
 
-const SchemaVersion = 4
+const SchemaVersion = 1
 
 type Arch string
 
@@ -241,11 +241,10 @@ type IssuedPayload struct {
 }
 
 const (
-	PayloadActive  = "active"
-	PayloadExpired = "expired"
+	PayloadActive = "active"
 )
 
-// Listener is the network endpoint that accepts v4 beacon callbacks.
+// Listener is the network endpoint that accepts encrypted beacon callbacks.
 type Listener struct {
 	ID           string          `json:"id"`
 	Name         string          `json:"name"`

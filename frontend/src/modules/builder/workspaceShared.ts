@@ -201,7 +201,7 @@ export function normalizeBehaviorConfigClient(cfg: BehaviorProfileConfig): Behav
     return item;
   });
   const out: BehaviorProfileConfig = {
-    schema_version: 4,
+    schema_version: 1,
     custom_source: cfg.custom_source ?? '',
   };
   const co = cfg.compile;

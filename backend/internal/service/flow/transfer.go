@@ -276,7 +276,7 @@ func CaptureScenarioSnapshot(ctx context.Context, st ScenarioTransferStore, scen
 		return nil, store.Scenario{}, err
 	}
 	snap := &domainkit.ScenarioSnapshot{
-		FormatVersion: "2.0", Name: sc.Name, Description: sc.Description, LayoutHTML: sc.LayoutHTML,
+		FormatVersion: "1.0", Name: sc.Name, Description: sc.Description, LayoutHTML: sc.LayoutHTML,
 		ThemeCSS: sc.ThemeCSS, AccessPolicy: sc.AccessPolicy, CompletionPath: sc.CompletionPath,
 		Pages: make([]domainkit.ScenarioPageSnapshot, 0, len(pages)),
 	}

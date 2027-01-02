@@ -78,7 +78,7 @@ func TestCatalogAndSchemasEndpoints(t *testing.T) {
 func TestProfileOptimisticLockInUseAndRecipePinPreservation(t *testing.T) {
 	h, st := newTestBuilderHandler(t)
 	_ = st
-	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }\n"}
+	behavior := model.BehaviorProfile{SchemaVersion: 1, CustomSource: "int main() { return 0; }\n"}
 	body, _ := json.Marshal(map[string]any{"name": "p1", "config": behavior})
 	req := httptest.NewRequest(http.MethodPost, "/api/builder/behavior-profiles", bytes.NewReader(body))
 	req.URL.Path = "/api/builder/behavior-profiles"
@@ -112,7 +112,7 @@ func TestProfileOptimisticLockInUseAndRecipePinPreservation(t *testing.T) {
 		t.Fatalf("stale update status = %d want 409 (%s)", staleRec.Code, staleRec.Body.String())
 	}
 
-	pkg := model.PackagingProfile{SchemaVersion: 4, Delivery: model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}}}
+	pkg := model.PackagingProfile{SchemaVersion: 1, Delivery: model.DeliveryProfileConfig{SchemaVersion: 1, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}}}
 	pkgBody, _ := json.Marshal(map[string]any{"name": "d1", "config": pkg})
 	pkgReq := httptest.NewRequest(http.MethodPost, "/api/builder/packaging-profiles", bytes.NewReader(pkgBody))
 	pkgReq.URL.Path = "/api/builder/packaging-profiles"
@@ -250,7 +250,7 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 		return rec
 	}
 
-	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }\n"}
+	behavior := model.BehaviorProfile{SchemaVersion: 1, CustomSource: "int main() { return 0; }\n"}
 	rec := do(http.MethodPost, "/api/builder/behavior-profiles", map[string]any{"name": "beh", "config": behavior}, "alice")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create behavior = %d %s", rec.Code, rec.Body.String())
@@ -258,7 +258,7 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 	var beh model.ProfileRecord
 	_ = json.Unmarshal(rec.Body.Bytes(), &beh)
 
-	pkg := model.PackagingProfile{SchemaVersion: 4, Delivery: model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}}}
+	pkg := model.PackagingProfile{SchemaVersion: 1, Delivery: model.DeliveryProfileConfig{SchemaVersion: 1, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}}}
 	rec = do(http.MethodPost, "/api/builder/packaging-profiles", map[string]any{"name": "pkg", "config": pkg}, "alice")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create packaging = %d %s", rec.Code, rec.Body.String())
@@ -266,7 +266,7 @@ func TestUpdateRecipePreservesOmittedRefsRecordsActorAndEmptyDiffArray(t *testin
 	var pack model.ProfileRecord
 	_ = json.Unmarshal(rec.Body.Bytes(), &pack)
 
-	transportCfg := model.TransportProfile{SchemaVersion: 4, Transport: "https_post", Method: "PUT", Path: "/custom/telemetry", Codec: "json_b64", Response: model.ResponsePolicy{MaxRetries: 2, BaseBackoffMs: 100, MaxBackoffMs: 1000, Jitter: true}}
+	transportCfg := model.TransportProfile{SchemaVersion: 1, Transport: "https_post", Method: "PUT", Path: "/custom/telemetry", Codec: "json_b64", Response: model.ResponsePolicy{MaxRetries: 2, BaseBackoffMs: 100, MaxBackoffMs: 1000, Jitter: true}}
 	rec = do(http.MethodPost, "/api/builder/transport-profiles", map[string]any{"name": "custom-transport", "config": transportCfg}, "alice")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create transport = %d %s", rec.Code, rec.Body.String())

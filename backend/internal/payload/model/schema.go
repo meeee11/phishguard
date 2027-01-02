@@ -28,7 +28,7 @@ func SchemaForKind(kind string) (json.RawMessage, error) {
 func schemaBase(kind, title string) map[string]any {
 	return map[string]any{
 		"$schema":              "https://json-schema.org/draft/2020-12/schema",
-		"$id":                  "https://phishguard.local/schemas/v4/" + kind + ".schema.json",
+		"$id":                  "https://phishguard.local/schemas/v1/" + kind + ".schema.json",
 		"title":                title,
 		"type":                 "object",
 		"additionalProperties": false,
@@ -45,7 +45,7 @@ int main() {
 `
 
 func behaviorSchema() map[string]any {
-	s := schemaBase(KindBehavior, "BehaviorProfile v4")
+	s := schemaBase(KindBehavior, "BehaviorProfile")
 	s["required"] = []any{"schema_version", "custom_source"}
 	presetKeys := CompilePresetKeys()
 	presetEnum := make([]any, 0, len(presetKeys))
@@ -53,7 +53,7 @@ func behaviorSchema() map[string]any {
 		presetEnum = append(presetEnum, k)
 	}
 	s["properties"] = map[string]any{
-		"schema_version": map[string]any{"type": "integer", "const": 4},
+		"schema_version": map[string]any{"type": "integer", "const": SchemaVersion},
 		"custom_source":  map[string]any{"type": "string", "minLength": 1},
 		"compile": map[string]any{
 			"type":                 "object",
@@ -87,10 +87,10 @@ func behaviorSchema() map[string]any {
 }
 
 func transportSchema() map[string]any {
-	s := schemaBase(KindTransport, "TransportProfile v4")
+	s := schemaBase(KindTransport, "TransportProfile")
 	s["required"] = []any{"schema_version", "codec"}
 	s["properties"] = map[string]any{
-		"schema_version": map[string]any{"type": "integer", "const": 4},
+		"schema_version": map[string]any{"type": "integer", "const": SchemaVersion},
 		"builtin":        map[string]any{"type": "boolean"},
 		"transport":      map[string]any{"type": "string", "enum": []any{"https_post"}},
 		"method":         map[string]any{"type": "string", "enum": []any{"POST", "PUT"}},
@@ -118,7 +118,7 @@ func deliverySchema() map[string]any {
 		"additionalProperties": false,
 		"required":             []any{"nodes"},
 		"properties": map[string]any{
-			"schema_version": map[string]any{"type": "integer", "const": 4},
+			"schema_version": map[string]any{"type": "integer", "const": SchemaVersion},
 			"entry":          map[string]any{"type": "string"},
 			"nodes": map[string]any{
 				"type": "array",
@@ -159,10 +159,10 @@ func deliverySchema() map[string]any {
 }
 
 func packagingSchema() map[string]any {
-	s := schemaBase(KindPackaging, "PackagingProfile v4")
+	s := schemaBase(KindPackaging, "PackagingProfile")
 	s["required"] = []any{"schema_version", "delivery"}
 	s["properties"] = map[string]any{
-		"schema_version": map[string]any{"type": "integer", "const": 4},
+		"schema_version": map[string]any{"type": "integer", "const": SchemaVersion},
 		"metadata": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -201,7 +201,7 @@ func recipeSchema() map[string]any {
 			"pin":      map[string]any{"type": "string", "enum": []any{"pinned", "latest"}},
 		},
 	}
-	s := schemaBase(KindRecipe, "BuildRecipe v4")
+	s := schemaBase(KindRecipe, "BuildRecipe")
 	s["required"] = []any{"name", "arch", "refs"}
 	s["properties"] = map[string]any{
 		"name":        map[string]any{"type": "string", "minLength": 1},

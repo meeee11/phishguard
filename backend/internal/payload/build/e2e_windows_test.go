@@ -47,7 +47,7 @@ func requireBuildZeroCompile(t *testing.T, ctx context.Context, st *sqlite.Store
 	}
 }
 
-func TestGeneratedAgentV4CallbackEndToEndAndCacheTiers(t *testing.T) {
+func TestGeneratedAgentCallbackEndToEndAndCacheTiers(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("generated PE callback test only runs on Windows")
 	}
@@ -55,7 +55,7 @@ func TestGeneratedAgentV4CallbackEndToEndAndCacheTiers(t *testing.T) {
 		t.Skip("skipping C++ compile + execution in -short mode")
 	}
 	ctx := context.Background()
-	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "e2e_v4.db"))
+	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "e2e.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,21 +90,21 @@ int main() {
     return agentrt::send_events_frame(cfg.payload_id, agentrt::records_json(sink.records)) ? 0 : 1;
 }
 `
-	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: e2eBehaviorSource}
+	behavior := model.BehaviorProfile{SchemaVersion: 1, CustomSource: e2eBehaviorSource}
 	bJSON, _ := json.Marshal(behavior)
-	apRec, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "e2e-behavior", ConfigJSON: string(bJSON), SchemaVersion: 4}, "", "")
+	apRec, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "e2e-behavior", ConfigJSON: string(bJSON), SchemaVersion: 1}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	packaging := model.PackagingProfile{
-		SchemaVersion: 4,
+		SchemaVersion: 1,
 		Delivery: model.DeliveryProfileConfig{
-			SchemaVersion: 4, Entry: "exe",
+			SchemaVersion: 1, Entry: "exe",
 			Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "agent.exe"}},
 		},
 	}
 	pJSON, _ := json.Marshal(packaging)
-	dpRec, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "e2e-packaging", ConfigJSON: string(pJSON), SchemaVersion: 4}, "", "")
+	dpRec, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "e2e-packaging", ConfigJSON: string(pJSON), SchemaVersion: 1}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ int main() {
 	tp.Path = "/api/v1/telemetry-alt"
 	tp.UserAgent = "PHISHGUARD-Cache-Test/4.0"
 	tpJSON, _ := json.Marshal(tp)
-	tpRec, err := st.CreateProfile(ctx, model.KindTransport, model.ProfileRecord{Name: "cache-transport", ConfigJSON: string(tpJSON), SchemaVersion: 4}, "", "test")
+	tpRec, err := st.CreateProfile(ctx, model.KindTransport, model.ProfileRecord{Name: "cache-transport", ConfigJSON: string(tpJSON), SchemaVersion: 1}, "", "test")
 	if err != nil {
 		t.Fatalf("create transport: %v", err)
 	}
@@ -335,7 +335,7 @@ int main() {
 	if hostCount == 0 {
 		dbg, _ := os.ReadFile(dbgPath)
 		_, allTotal, _ := st.QueryHosts(ctx, telemetry.HostQuery{Page: 1, PageSize: 20})
-		t.Fatalf("generated agent did not deliver a v4 callback (all hosts=%d debug=%s)", allTotal, string(dbg))
+		t.Fatalf("generated agent did not deliver a callback (all hosts=%d debug=%s)", allTotal, string(dbg))
 	}
 	obs, err := st.ListObservationsByPayload(ctx, res.PayloadID)
 	if err != nil || len(obs) == 0 {

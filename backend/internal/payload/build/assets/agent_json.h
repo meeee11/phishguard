@@ -1,5 +1,5 @@
 #pragma once
-// Minimal dependency-free JSON value/parser used by the v4 agent runtime to
+// Minimal dependency-free JSON value/parser used by the agent runtime to
 // decode the AGCF ConfigBlock. No dynamic evaluation is involved.
 
 #include <string>

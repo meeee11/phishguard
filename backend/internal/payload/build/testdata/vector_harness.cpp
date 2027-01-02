@@ -1,4 +1,4 @@
-// Shared-vector conformance harness for the v4 Windows client runtime.
+// Shared-vector conformance harness for the Windows client runtime.
 // Compiled with MinGW-w64 by TestCppClientSharedVectorConformance and run
 // against the same JSON vectors that the Go implementation validates.
 
@@ -110,7 +110,7 @@ static int check_envelopes(const std::string& path) {
 
         // Validate exact envelope header layout.
         if (wantHeader.size() < 3 + 1 + 16 + 65 + 12 + 4) return fail(name + ": header too short");
-        if (wantHeader[0] != 0x04 || wantHeader[1] != 0x01) return fail(name + ": bad magic/suite");
+        if (wantHeader[0] != 0x01 || wantHeader[1] != 0x01) return fail(name + ": bad magic/suite");
         size_t K = wantHeader[2];
         if (K < 1 || K > 64 || wantHeader.size() != 100 + K) return fail(name + ": bad key id length");
         std::string keyId((const char*)&wantHeader[3], K);
@@ -135,7 +135,7 @@ static int check_envelopes(const std::string& path) {
         if (!std::equal(shared, shared + 32, wantShared.begin())) return fail(name + ": shared secret mismatch");
 
         std::vector<uint8_t> info;
-        const std::string prefix = "pg-env-v4";
+        const std::string prefix = "pg-env-v1";
         info.insert(info.end(), prefix.begin(), prefix.end());
         info.insert(info.end(), wantHeader.begin(), wantHeader.end());
         uint8_t sessionKey[32];
@@ -199,7 +199,7 @@ static int check_program(const std::string& path) {
     if (!hex_bytes(blockHex->as_str(), block) || !hex_bytes(tlvHex->as_str(), tlv)) return fail("bad config vector hex");
     if (block.size() < 16 || memcmp(block.data(), "AGCF", 4) != 0) return fail("bad AGCF magic");
     uint16_t ver = (uint16_t)((block[4] << 8) | block[5]);
-    if (ver != 4) return fail("bad AGCF version");
+    if (ver != 1) return fail("bad AGCF version");
     uint32_t len = ((uint32_t)block[8] << 24) | ((uint32_t)block[9] << 16) | ((uint32_t)block[10] << 8) | block[11];
     uint32_t wantCrc = ((uint32_t)block[12] << 24) | ((uint32_t)block[13] << 16) | ((uint32_t)block[14] << 8) | block[15];
     if (len != payloadLen->as_int(-1) || block.size() != 16 + (size_t)len) return fail("AGCF payload length mismatch");
@@ -233,7 +233,7 @@ static int check_program(const std::string& path) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "usage: vector_harness <vectors_v4.json> <config_vectors_v4.json>" << std::endl;
+        std::cerr << "usage: vector_harness <vectors_v1.json> <config_vectors_v1.json>" << std::endl;
         return 2;
     }
     if (int rc = check_envelopes(argv[1])) return rc;

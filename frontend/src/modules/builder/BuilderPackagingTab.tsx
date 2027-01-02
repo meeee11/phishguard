@@ -135,11 +135,11 @@ export function BuilderPackagingTab({
             <Input
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder={t('builder.v4.searchProfiles')}
+              placeholder={t('builder.searchProfiles')}
               className="h-8 text-xs"
             />
             {filtered.length === 0 ? (
-              <p className="px-2 py-6 text-center text-xs text-ink-muted">{t('builder.v4.emptyProfiles')}</p>
+              <p className="px-2 py-6 text-center text-xs text-ink-muted">{t('builder.emptyProfiles')}</p>
             ) : (
               <div className="max-h-[60vh] space-y-1.5 overflow-y-auto pr-0.5">
                 {filtered.map(item => {
@@ -189,22 +189,22 @@ export function BuilderPackagingTab({
                 <PanelLeftOpen className="h-3.5 w-3.5" />
               </Button>
             )}
-            <CardTitle>{name || t('builder.v4.newProfile')}</CardTitle>
+            <CardTitle>{name || t('builder.newProfile')}</CardTitle>
             {revision ? (
               <Badge size="sm" tone="neutral">r{revision}</Badge>
             ) : (
-              <Badge size="sm" tone="neutral">{t('builder.v4.unsaved')}</Badge>
+              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
             )}
-            {dirty && <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>}
+            {dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="xs" variant="secondary" disabled={!editId} onClick={onOpenHistory}>
               <History className="h-3 w-3" />
-              {t('builder.v4.revisionHistory')}
+              {t('builder.revisionHistory')}
             </Button>
             <Button size="xs" variant="secondary" onClick={onOpenAi}>
               <Sparkles className="h-3 w-3" />
-              {t('builder.v4.aiDraft')}
+              {t('builder.aiDraft')}
             </Button>
             <Button
               size="iconSm"
@@ -257,7 +257,7 @@ export function BuilderPackagingTab({
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                 <FolderTree className="h-3.5 w-3.5 text-brand" aria-hidden />
-                {t('builder.v4.deliveryPreview')}
+                {t('builder.deliveryPreview')}
               </span>
               {container?.type === 'zip' && (
                 <div className="flex items-center gap-1.5 font-mono text-[11px] text-ink-muted">
@@ -303,7 +303,7 @@ export function BuilderPackagingTab({
                   onClick={() => { if (parsedJson) onTextChange(prettyJson(parsedJson)); }}
                 >
                   <Wand2 className="h-3 w-3" />
-                  {t('builder.v4.formatJson')}
+                  {t('builder.formatJson')}
                 </Button>
               </div>
             )}

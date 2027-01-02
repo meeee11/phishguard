@@ -108,7 +108,7 @@ export const scenarios = {
   "scenarios.trigger.formId": 'Target Form ID (optional)',
   "scenarios.trigger.formIdHint": 'Matches form id or data-flow-form; blank matches any form on page',
   "scenarios.trigger.buttonAction": 'Button Action ID (data-flow-action)',
-  "scenarios.trigger.buttonActionHint": 'Matches data-flow-action first; falls back to legacy data-flow-navigate path',
+  "scenarios.trigger.buttonActionHint": 'Matches data-flow-action first; falls back to data-flow-navigate path',
   "scenarios.trigger.timerSilent": 'Silent timer (skip default centered countdown overlay)',
   "scenarios.webhook.fallbackLabel": 'Post-Webhook Action / Target Page',
   "scenarios.webhook.fallbackHint": 'Leave blank to show submitted notice, or pick a page to navigate to after firing',

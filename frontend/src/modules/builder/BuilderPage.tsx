@@ -74,7 +74,7 @@ function normalizedTransportSignature(cfg: TransportProfileConfig): string {
     .sort(([a], [b]) => a.localeCompare(b));
   const resp = merged.response ?? DEFAULT_TRANSPORT_FALLBACK.response!;
   return JSON.stringify({
-    schema_version: merged.schema_version ?? 4,
+    schema_version: merged.schema_version ?? 1,
     transport: merged.transport || 'https_post',
     method: merged.method || 'POST',
     path: merged.path || '/api/v1/telemetry',
@@ -186,7 +186,7 @@ export function BuilderPage() {
       const id = builtinTransportId(bt.codec);
       if (seen.has(id)) continue;
       seen.add(id);
-      options.push({ id, name: t('builder.v4.builtinHttpsLabel', { codec: bt.codec }), revision: 1, builtin: true, codec: bt.codec });
+      options.push({ id, name: t('builder.builtinHttpsLabel', { codec: bt.codec }), revision: 1, builtin: true, codec: bt.codec });
     }
     for (const tp of transports) {
       if (seen.has(tp.id)) continue;
@@ -554,14 +554,14 @@ export function BuilderPage() {
     setBusy('save-behavior');
     setError('');
     try {
-      if (!behaviorName.trim()) throw new Error(t('builder.v4.nameRequired'));
+      if (!behaviorName.trim()) throw new Error(t('builder.nameRequired'));
       const src = behaviorDraft.custom_source ?? '';
-      if (!src.trim()) throw new Error(t('builder.v4.cppEmptyError'));
+      if (!src.trim()) throw new Error(t('builder.cppEmptyError'));
       const cfg = normalizeBehaviorConfigClient(behaviorDraft);
       const wsErr = validateBehaviorWorkspaceClient(cfg);
       if (wsErr) throw new Error(wsErr);
       const missing = missingRequiredFields(schemaBehavior.data, cfg);
-      if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
+      if (missing.length) throw new Error(t('builder.requiredMissing', { fields: missing.join(', ') }));
       const schemaErrors = schemaValidationErrors(schemaBehavior.data, cfg);
       if (schemaErrors.length) throw new Error(schemaErrors[0]);
       const body = {
@@ -594,11 +594,11 @@ export function BuilderPage() {
     setBusy('save-packaging');
     setError('');
     try {
-      if (!packagingName.trim()) throw new Error(t('builder.v4.nameRequired'));
+      if (!packagingName.trim()) throw new Error(t('builder.nameRequired'));
       const cfg = packagingMode === 'json' ? safeParse<PackagingProfileConfig>(packagingText) : packagingDraft;
-      if (!cfg) throw new Error(t('builder.v4.jsonInvalid'));
+      if (!cfg) throw new Error(t('builder.jsonInvalid'));
       const missing = missingRequiredFields(schemaPackaging.data, cfg);
-      if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
+      if (missing.length) throw new Error(t('builder.requiredMissing', { fields: missing.join(', ') }));
       const schemaErrors = schemaValidationErrors(schemaPackaging.data, cfg);
       if (schemaErrors.length) throw new Error(schemaErrors[0]);
       const body = {
@@ -628,10 +628,10 @@ export function BuilderPage() {
     setBusy('save-transport');
     setError('');
     try {
-      if (!transportName.trim()) throw new Error(t('builder.v4.nameRequired'));
-      if (transportInlineInvalid) throw new Error(t('builder.v4.inlineJsonInvalid'));
+      if (!transportName.trim()) throw new Error(t('builder.nameRequired'));
+      if (transportInlineInvalid) throw new Error(t('builder.inlineJsonInvalid'));
       const missing = missingRequiredFields(schemaTransport.data, transportDraft);
-      if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
+      if (missing.length) throw new Error(t('builder.requiredMissing', { fields: missing.join(', ') }));
       const schemaErrors = schemaValidationErrors(schemaTransport.data, transportDraft);
       if (schemaErrors.length) throw new Error(schemaErrors[0]);
       const editId = transportIsBuiltin ? '' : transportSelectedId;
@@ -648,7 +648,7 @@ export function BuilderPage() {
       setTransportName(saved.name);
       setTransportDesc(saved.description);
       setTransportDraft({ ...DEFAULT_TRANSPORT_FALLBACK, ...saved.config });
-      toast.success(t('builder.v4.transportSaved'));
+      toast.success(t('builder.transportSaved'));
       refresh();
     } catch (e) {
       setError(errText(e));
@@ -804,7 +804,7 @@ export function BuilderPage() {
     setBusy('save-recipe');
     setError('');
     try {
-      if (!recipeName.trim()) throw new Error(t('builder.v4.nameRequired'));
+      if (!recipeName.trim()) throw new Error(t('builder.nameRequired'));
       const schemaInput: SaveRecipeRequest = {
         name: recipeName.trim(), description: recipeDesc.trim(), arch: recipeArch,
         refs: {
@@ -816,7 +816,7 @@ export function BuilderPage() {
         output_name: recipeOutput.trim() || 'report.exe',
       };
       const missing = missingRequiredFields(schemaRecipe.data, schemaInput);
-      if (missing.length) throw new Error(t('builder.v4.requiredMissing', { fields: missing.join(', ') }));
+      if (missing.length) throw new Error(t('builder.requiredMissing', { fields: missing.join(', ') }));
       const schemaErrors = schemaValidationErrors(schemaRecipe.data, schemaInput);
       if (schemaErrors.length) throw new Error(schemaErrors[0]);
       const body: SaveRecipeRequest = {
@@ -840,7 +840,7 @@ export function BuilderPage() {
       setListenerId(saved.endpoint.listener_id ?? '');
       setCallbackHost(saved.endpoint.callback_host ?? '');
       setCallbackPort(saved.endpoint.callback_port ?? 0);
-      toast.success(t('builder.v4.recipeSaved'));
+      toast.success(t('builder.recipeSaved'));
       refresh();
       return saved;
     } catch (e) {
@@ -945,7 +945,7 @@ export function BuilderPage() {
       behaviorDraftVersionRef.current += 1;
       setBehaviorDraft(prev => ({
         ...prev,
-        schema_version: 4,
+        schema_version: 1,
         custom_source: cfg.custom_source ?? '',
         ...(cfg.files ? { files: cfg.files } : {}),
       }));
@@ -1068,41 +1068,41 @@ export function BuilderPage() {
   const endpointReady = Boolean(listenerId || (callbackHost.trim() && callbackPort > 0));
   const endpointDetail = selectedListenerObj
     ? `${selectedListenerObj.name} :${selectedListenerObj.port}`
-    : (callbackHost.trim() ? `${callbackHost.trim()}:${callbackPort || 443}` : t('builder.v4.statusPending'));
+    : (callbackHost.trim() ? `${callbackHost.trim()}:${callbackPort || 443}` : t('builder.statusPending'));
 
   const readinessItems = [
     {
       key: 'behavior',
-      label: t('builder.v4.readyBehavior'),
+      label: t('builder.readyBehavior'),
       ready: Boolean(recipeRefs.behavior.id),
       detail: recipeBehaviorRec
         ? `${recipeBehaviorRec.name} r${recipeBehaviorRec.revision}`
-        : t('builder.v4.statusPending'),
+        : t('builder.statusPending'),
       actionLabel: t('builder.guide.actionCreate'),
       onClick: () => jumpToProfile('behavior', recipeRefs.behavior.id),
     },
     {
       key: 'packaging',
-      label: t('builder.v4.readyPackaging'),
+      label: t('builder.readyPackaging'),
       ready: Boolean(recipeRefs.packaging.id),
       detail: recipePackagingRec
         ? `${recipePackagingRec.name} r${recipePackagingRec.revision}`
-        : t('builder.v4.statusPending'),
+        : t('builder.statusPending'),
       actionLabel: t('builder.guide.actionCreate'),
       onClick: () => jumpToProfile('packaging', recipeRefs.packaging.id),
     },
     {
       key: 'recipe',
-      label: t('builder.v4.readyRecipe'),
+      label: t('builder.readyRecipe'),
       ready: Boolean(recipeId),
       dirty: recipeDirty,
-      detail: recipeId ? `${recipeName || recipeId} r${recipeRevision ?? 1}` : t('builder.v4.statusPending'),
+      detail: recipeId ? `${recipeName || recipeId} r${recipeRevision ?? 1}` : t('builder.statusPending'),
       actionLabel: t('builder.guide.actionSave'),
       onClick: !recipeId || recipeDirty ? () => { void saveRecipe(); } : undefined,
     },
     {
       key: 'endpoint',
-      label: t('builder.v4.readyEndpoint'),
+      label: t('builder.readyEndpoint'),
       ready: endpointReady,
       detail: endpointDetail,
       actionLabel: listeners.length === 0 ? t('builder.guide.goListener') : t('builder.guide.actionSelect'),
@@ -1119,19 +1119,19 @@ export function BuilderPage() {
     },
     {
       key: 'toolchain',
-      label: t('builder.v4.readyToolchain'),
+      label: t('builder.readyToolchain'),
       ready: Boolean(toolchainQuery.data?.ok),
-      detail: toolchainQuery.data?.ok ? t('builder.v4.statusReady') : t('builder.mingwUnavailable'),
+      detail: toolchainQuery.data?.ok ? t('builder.statusReady') : t('builder.mingwUnavailable'),
     },
   ];
 
   const missingSteps = useMemo(() => {
     const out: string[] = [];
-    if (!recipeRefs.behavior.id) out.push(t('builder.v4.readyBehavior'));
-    if (!recipeRefs.packaging.id) out.push(t('builder.v4.readyPackaging'));
-    if (!recipeId) out.push(t('builder.v4.readyRecipe'));
-    if (!endpointReady) out.push(t('builder.v4.readyEndpoint'));
-    if (toolchainQuery.data && !toolchainQuery.data.ok) out.push(t('builder.v4.readyToolchain'));
+    if (!recipeRefs.behavior.id) out.push(t('builder.readyBehavior'));
+    if (!recipeRefs.packaging.id) out.push(t('builder.readyPackaging'));
+    if (!recipeId) out.push(t('builder.readyRecipe'));
+    if (!endpointReady) out.push(t('builder.readyEndpoint'));
+    if (toolchainQuery.data && !toolchainQuery.data.ok) out.push(t('builder.readyToolchain'));
     return out;
   }, [recipeRefs.behavior.id, recipeRefs.packaging.id, recipeId, endpointReady, toolchainQuery.data, t]);
 
@@ -1191,7 +1191,7 @@ export function BuilderPage() {
             {keyringQuery.data && (
               <Button size="sm" variant="secondary" onClick={() => setKeyringOpen(true)}>
                 <KeyRound className="h-3.5 w-3.5" />
-                {t('builder.v4.keyringManage')}
+                {t('builder.keyringManage')}
               </Button>
             )}
             <Button size="sm" variant="secondary" loading={recipesQuery.isFetching} onClick={refresh}>
@@ -1448,17 +1448,17 @@ export function BuilderPage() {
             } else {
               const parsed = safeParse<unknown>(packagingText);
               if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                setError(t('builder.v4.packagingVisualInvalid'));
+                setError(t('builder.packagingVisualInvalid'));
                 return;
               }
               const obj = parsed as Record<string, unknown>;
               if (obj.metadata !== undefined && (!obj.metadata || typeof obj.metadata !== 'object' || Array.isArray(obj.metadata))) {
-                setError(t('builder.v4.packagingVisualInvalid'));
+                setError(t('builder.packagingVisualInvalid'));
                 return;
               }
               const delivery = obj.delivery;
               if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) {
-                setError(t('builder.v4.packagingVisualInvalid'));
+                setError(t('builder.packagingVisualInvalid'));
                 return;
               }
               const nodes = (delivery as Record<string, unknown>).nodes;
@@ -1467,12 +1467,12 @@ export function BuilderPage() {
                 || nodes.length === 0
                 || nodes.some(n => !n || typeof n !== 'object' || Array.isArray(n) || typeof (n as Record<string, unknown>).id !== 'string' || typeof (n as Record<string, unknown>).type !== 'string')
               ) {
-                setError(t('builder.v4.packagingVisualInvalid'));
+                setError(t('builder.packagingVisualInvalid'));
                 return;
               }
               const schemaErrs = schemaValidationErrors(schemaPackaging.data, parsed);
               if (schemaErrs.length > 0) {
-                setError(schemaErrs[0] ?? t('builder.v4.packagingVisualInvalid'));
+                setError(schemaErrs[0] ?? t('builder.packagingVisualInvalid'));
                 return;
               }
               setError('');

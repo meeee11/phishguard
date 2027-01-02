@@ -32,21 +32,21 @@ type entry struct {
 	Type   reflect.Type
 }
 type tsField struct{ name, tsType, optional string }
-type v3Enum struct {
+type tsEnum struct {
 	ConstName, TypeName string
 	Values              []string
 	GoType              reflect.Type
 }
 
-func te[T ~string](constName, typeName string, vals ...T) v3Enum {
+func te[T ~string](constName, typeName string, vals ...T) tsEnum {
 	s := make([]string, len(vals))
 	for i, v := range vals {
 		s[i] = string(v)
 	}
-	return v3Enum{constName, typeName, s, reflect.TypeFor[T]()}
+	return tsEnum{constName, typeName, s, reflect.TypeFor[T]()}
 }
-func se(constName, typeName string, vals ...string) v3Enum {
-	return v3Enum{ConstName: constName, TypeName: typeName, Values: vals}
+func se(constName, typeName string, vals ...string) tsEnum {
+	return tsEnum{ConstName: constName, TypeName: typeName, Values: vals}
 }
 func renamed[T any](name string) entry { return entry{name, reflect.TypeFor[T]()} }
 
@@ -66,7 +66,7 @@ func buildRegistry(items ...any) []entry {
 var (
 	timeType       = reflect.TypeFor[time.Time]()
 	rawMessageType = reflect.TypeFor[json.RawMessage]()
-	v3Enums        = []v3Enum{
+	tsEnums        = []tsEnum{
 		te("CAMPAIGN_STATUSES", "CampaignStatus", domaincampaign.StatusDraft, domaincampaign.StatusScheduled, domaincampaign.StatusRunning, domaincampaign.StatusPaused, domaincampaign.StatusCompleted, domaincampaign.StatusCancelled),
 		te("TARGET_STATUSES", "TargetStatus", domaincampaign.TargetActive, domaincampaign.TargetRemoved),
 		te("SEND_STATUSES", "SendStatus", domaincampaign.SendPending, domaincampaign.SendClaimed, domaincampaign.SendSent, domaincampaign.SendFailed),
@@ -91,7 +91,7 @@ var (
 		se("SSE_TOPICS", "SSETopic", eventssvc.TopicDashboard, eventssvc.TopicNotifications, eventssvc.TopicBeacon, eventssvc.TopicAudit, eventssvc.TopicSecurity),
 		se("SSE_EVENT_TYPES", "SSEEventType", eventssvc.TypeCampaignStatus, eventssvc.TypeCampaignActivity, eventssvc.TypeCampaignProgress, eventssvc.TypeCampaignCanary, eventssvc.TypeSiteVisit, eventssvc.TypeSiteStatus, eventssvc.TypeNotificationNew, eventssvc.TypeBeaconListener, eventssvc.TypeBeaconCheckin, eventssvc.TypeBeaconPayload, eventssvc.TypeAuditNew, eventssvc.TypeDropNew, eventssvc.TypeSecurityGuard),
 	}
-	v3Registry = buildRegistry(
+	typeRegistry = buildRegistry(
 		dto.AuthUserSummary{}, dto.LoginResponse{}, dto.AuthMeResponse{}, dto.ChangePasswordRequest{}, dto.StatusResponse{}, dto.ActionOKResponse{}, dto.DeletedCountResponse{}, dto.BatchIDsRequest{}, dto.BatchActionRequest{}, dto.BatchItemError{}, dto.BatchResultResponse{}, dto.RetentionPolicy{}, dto.RetentionRunResult{}, dto.DBVacuumResponse{}, store.AuditLog{},
 		dto.AuditFacetsResponse{}, dto.CheckPortResponse{}, store.DropEvent{}, renamed[store.OperationalStats]("OperationalStats"), store.EventDayCount{}, renamed[domaindashboard.LiveHitEvent]("DashboardLiveHitEvent"), renamed[domaindashboard.LiveCampaign]("DashboardLiveCampaign"), renamed[domaindashboard.RiskOrgUnit]("DashboardRiskOrgUnit"), renamed[domaindashboard.CampaignTrendPoint]("DashboardCampaignTrendPoint"), renamed[dto.DashboardSummaryResponse]("DashboardSummary"), renamed[dto.DashboardTimeSeriesResponse]("DashboardTimeSeries"), renamed[store.CampaignSenderRoute]("CampaignSenderRoute"), dto.CampaignSenderRouteRequest{}, store.Campaign{}, store.CampaignTarget{}, store.CampaignEvent{}, store.CampaignSendJob{}, dto.CampaignJobTargetItem{}, dto.CampaignJobTargetsResponse{}, store.CampaignSendLog{}, domaintracking.CampaignFunnel{},
 		store.TargetStats{}, domaintracking.PageLinkStat{}, dto.CampaignLinkStatsSummary{}, dto.CampaignLinkStatsResponse{}, store.OrgUnitStat{}, store.TargetLinkStatus{}, renamed[store.CampaignDeletionImpact]("CampaignDeletionImpact"), campaignservice.PrecheckItem{}, campaignservice.PrecheckResult{}, renamed[campaignservice.BundleImportedItem]("CampaignBundleImportedItem"), renamed[campaignservice.BundleImportResult]("CampaignBundleImportResult"), dto.CreateCampaignRequest{}, dto.UpdateCampaignRequest{}, dto.AddCampaignTargetsRequest{}, dto.OrgUnitStatsResponse{}, dto.DistributionLinkItem{}, dto.DistributionLinksResponse{},
@@ -119,12 +119,12 @@ var (
 )
 
 func Generate() (string, error) {
-	namedStructs := make(map[reflect.Type]string, len(v3Registry))
-	for _, e := range v3Registry {
+	namedStructs := make(map[reflect.Type]string, len(typeRegistry))
+	for _, e := range typeRegistry {
 		namedStructs[e.Type] = e.TSName
 	}
-	namedEnums := make(map[reflect.Type]string, len(v3Enums))
-	for _, e := range v3Enums {
+	namedEnums := make(map[reflect.Type]string, len(tsEnums))
+	for _, e := range tsEnums {
 		if e.GoType != nil {
 			namedEnums[e.GoType] = e.TypeName
 		}
@@ -136,20 +136,20 @@ func Generate() (string, error) {
 		"/** UTC milliseconds; null before the instant happens (doctime.Instant). */\n" +
 		"export type MillisTime = number | null;\n\n" +
 		"export interface PaginatedResponse<T> {\n  data: T[];\n  total: number;\n  page: number;\n  page_size: number;\n}\n\n")
-	for _, e := range v3Enums {
+	for _, e := range tsEnums {
 		quoted := make([]string, len(e.Values))
 		for i, v := range e.Values {
 			quoted[i] = fmt.Sprintf("%q", v)
 		}
 		fmt.Fprintf(&b, "export const %s = [%s] as const;\nexport type %s = (typeof %s)[number];\n\n", e.ConstName, strings.Join(quoted, ", "), e.TypeName, e.ConstName)
 	}
-	for _, e := range v3Registry {
+	for _, e := range typeRegistry {
 		if e.Type.Kind() != reflect.Struct {
-			return "", fmt.Errorf("genapitypes v3: %s: expected struct, got %s", e.TSName, e.Type.Kind())
+			return "", fmt.Errorf("genapitypes: %s: expected struct, got %s", e.TSName, e.Type.Kind())
 		}
-		fields, err := v3StructFields(e.Type, namedStructs, namedEnums, strings.HasPrefix(e.TSName, "Update") && strings.HasSuffix(e.TSName, "Request"))
+		fields, err := structFields(e.Type, namedStructs, namedEnums, strings.HasPrefix(e.TSName, "Update") && strings.HasSuffix(e.TSName, "Request"))
 		if err != nil {
-			return "", fmt.Errorf("genapitypes v3: %s: %w", e.TSName, err)
+			return "", fmt.Errorf("genapitypes: %s: %w", e.TSName, err)
 		}
 		fmt.Fprintf(&b, "export interface %s {\n", e.TSName)
 		for _, f := range fields {
@@ -160,7 +160,7 @@ func Generate() (string, error) {
 	return b.String(), nil
 }
 
-func v3StructFields(t reflect.Type, namedStructs, namedEnums map[reflect.Type]string, patchPtrs bool) ([]tsField, error) {
+func structFields(t reflect.Type, namedStructs, namedEnums map[reflect.Type]string, patchPtrs bool) ([]tsField, error) {
 	var out []tsField
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
@@ -176,7 +176,7 @@ func v3StructFields(t reflect.Type, namedStructs, namedEnums map[reflect.Type]st
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct && ft != timeType {
-				embedded, err := v3StructFields(ft, namedStructs, namedEnums, patchPtrs)
+				embedded, err := structFields(ft, namedStructs, namedEnums, patchPtrs)
 				if err != nil {
 					return nil, err
 				}
@@ -197,7 +197,7 @@ func v3StructFields(t reflect.Type, namedStructs, namedEnums map[reflect.Type]st
 		if patchPtrs && ft.Kind() == reflect.Pointer {
 			optional, ft = "?", ft.Elem()
 		}
-		ts, err := v3TSType(ft, namedStructs, namedEnums)
+		ts, err := goToTSType(ft, namedStructs, namedEnums)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", name, err)
 		}
@@ -206,7 +206,7 @@ func v3StructFields(t reflect.Type, namedStructs, namedEnums map[reflect.Type]st
 	return out, nil
 }
 
-func v3TSType(t reflect.Type, namedStructs, namedEnums map[reflect.Type]string) (string, error) {
+func goToTSType(t reflect.Type, namedStructs, namedEnums map[reflect.Type]string) (string, error) {
 	switch {
 	case t.PkgPath() == "phishguard/internal/doctime" && t.Name() == "Instant":
 		return "MillisTime", nil
@@ -230,22 +230,22 @@ func v3TSType(t reflect.Type, namedStructs, namedEnums map[reflect.Type]string) 
 	case reflect.Bool:
 		return "boolean", nil
 	case reflect.Pointer:
-		inner, err := v3TSType(t.Elem(), namedStructs, namedEnums)
+		inner, err := goToTSType(t.Elem(), namedStructs, namedEnums)
 		return inner + " | null", err
 	case reflect.Slice, reflect.Array:
 		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 			return "string", nil
 		}
-		inner, err := v3TSType(t.Elem(), namedStructs, namedEnums)
+		inner, err := goToTSType(t.Elem(), namedStructs, namedEnums)
 		return inner + "[]", err
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return "", fmt.Errorf("map with %s key", t.Key().Kind())
 		}
-		inner, err := v3TSType(t.Elem(), namedStructs, namedEnums)
+		inner, err := goToTSType(t.Elem(), namedStructs, namedEnums)
 		return "Record<string, " + inner + ">", err
 	case reflect.Struct:
-		fields, err := v3StructFields(t, namedStructs, namedEnums, false)
+		fields, err := structFields(t, namedStructs, namedEnums, false)
 		if err != nil {
 			return "", err
 		}

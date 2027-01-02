@@ -63,7 +63,7 @@ describe('workspaceShared', () => {
 
   it('validates compile options allowlist rules', () => {
     const wrap = (compile: BehaviorProfileConfig['compile']) =>
-      validateBehaviorWorkspaceClient({ schema_version: 4, custom_source: 'int main(){}', compile });
+      validateBehaviorWorkspaceClient({ schema_version: 1, custom_source: 'int main(){}', compile });
     expect(wrap({ std: 'c++20', defines: ['FOO=1'], libraries: ['crypt32'] })).toBeNull();
     expect(wrap({ flags_preset: ['-fplugin=/tmp/x.so'] })).not.toBeNull();
     expect(wrap({ defines: ['FOO=1 -specs=x'] })).not.toBeNull();
@@ -74,7 +74,7 @@ describe('workspaceShared', () => {
 
   it('normalizes behavior config without losing files/compile and canonicalizes JSON keys', () => {
     const norm = normalizeBehaviorConfigClient({
-      schema_version: 4,
+      schema_version: 1,
       custom_source: 'int main(){return 0;}',
       compile: { std: 'c++20', flags_preset: ['fno-rtti', 'fno-rtti'] },
       files: [{ path: 'include\\a.h', content: '#pragma once', size: 10, sha256: 'deadbeef' }],

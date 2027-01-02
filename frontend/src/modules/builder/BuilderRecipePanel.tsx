@@ -101,7 +101,7 @@ export function BuilderRecipePanel({
             variant="ghost"
             onClick={() => onJumpToProfile(field, ref.id)}
           >
-            {t('builder.v4.editInTab')}
+            {t('builder.editInTab')}
             <ArrowUpRight className="h-3 w-3" />
           </Button>
         </div>
@@ -139,19 +139,19 @@ export function BuilderRecipePanel({
           {recipeRevision ? (
             <Badge size="sm" tone="neutral">r{recipeRevision}</Badge>
           ) : (
-            <Badge size="sm" tone="neutral">{t('builder.v4.unsaved')}</Badge>
+            <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
           )}
           <Badge size="sm" tone="info">{recipeArch}</Badge>
-          {dirty && <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>}
+          {dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Combobox
             size="sm"
             className="w-60"
-            ariaLabel={t('builder.v4.recipeSelect')}
+            ariaLabel={t('builder.recipeSelect')}
             value={recipeId}
-            placeholder={t('builder.v4.newRecipe')}
-            searchPlaceholder={t('builder.v4.recipeSearchPh')}
+            placeholder={t('builder.newRecipe')}
+            searchPlaceholder={t('builder.recipeSearchPh')}
             onValueChange={id => {
               const rec = recipes.find(r => r.id === id);
               if (rec) onSelectRecipe(rec);
@@ -166,15 +166,15 @@ export function BuilderRecipePanel({
           />
           <Button size="xs" variant="secondary" onClick={onNewRecipe}>
             <Plus className="h-3 w-3" />
-            {t('builder.v4.newRecipe')}
+            {t('builder.newRecipe')}
           </Button>
           <Button size="xs" variant="secondary" disabled={!recipeId} onClick={onOpenHistory}>
             <History className="h-3 w-3" />
-            {t('builder.v4.revisionHistory')}
+            {t('builder.revisionHistory')}
           </Button>
           <Button size="xs" variant="secondary" onClick={onOpenAi}>
             <Sparkles className="h-3 w-3" />
-            {t('builder.v4.aiDraft')}
+            {t('builder.aiDraft')}
           </Button>
           <Button
             size="iconSm"
@@ -215,20 +215,20 @@ export function BuilderRecipePanel({
         {/* Declarative References */}
         <div className="space-y-2.5 border-t border-border pt-4">
           <div>
-            <h4 className="text-xs font-semibold text-ink">{t('builder.v4.refs')}</h4>
-            <p className="text-[11px] text-ink-muted">{t('builder.v4.recipeRefsHint')}</p>
+            <h4 className="text-xs font-semibold text-ink">{t('builder.refs')}</h4>
+            <p className="text-[11px] text-ink-muted">{t('builder.recipeRefsHint')}</p>
           </div>
-          {renderProfileRefRow('behavior', t('builder.v4.behaviorRef'), t('builder.v4.selectBehavior'), behaviors)}
-          {renderProfileRefRow('packaging', t('builder.v4.packagingRef'), t('builder.v4.selectPackaging'), packagings)}
+          {renderProfileRefRow('behavior', t('builder.behaviorRef'), t('builder.selectBehavior'), behaviors)}
+          {renderProfileRefRow('packaging', t('builder.packagingRef'), t('builder.selectPackaging'), packagings)}
 
           {/* Transport Ref */}
           <div className="space-y-2 rounded-xl border border-border bg-surface-muted/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-ink">{t('builder.v4.transportRef')}</span>
+                <span className="text-xs font-semibold text-ink">{t('builder.transportRef')}</span>
                 {selectedTransport?.builtin ? (
                   <>
-                    <Badge size="sm" tone="neutral">{t('builder.v4.builtinTag')}</Badge>
+                    <Badge size="sm" tone="neutral">{t('builder.builtinTag')}</Badge>
                     <span className="text-[11px] text-ink-muted">{t('builder.guide.transportBuiltinNote')}</span>
                   </>
                 ) : selectedTransport ? (
@@ -240,13 +240,13 @@ export function BuilderRecipePanel({
                 variant="ghost"
                 onClick={() => onJumpToProfile('transport', selectedTransportId)}
               >
-                {t('builder.v4.editInTab')}
+                {t('builder.editInTab')}
                 <ArrowUpRight className="h-3 w-3" />
               </Button>
             </div>
             <Combobox
               size="sm"
-              ariaLabel={t('builder.v4.selectTransport')}
+              ariaLabel={t('builder.selectTransport')}
               value={selectedTransportId}
               onValueChange={id => {
                 onRefsChange(prev => ({
@@ -257,7 +257,7 @@ export function BuilderRecipePanel({
               options={allTransports.map(tp => ({
                 value: tp.id,
                 label: tp.name,
-                badge: tp.builtin ? t('builder.v4.builtinTag') : `r${tp.revision}`,
+                badge: tp.builtin ? t('builder.builtinTag') : `r${tp.revision}`,
                 keywords: [tp.name, tp.codec, tp.id].filter(Boolean),
               }))}
             />
@@ -266,7 +266,7 @@ export function BuilderRecipePanel({
 
         {/* Callback Endpoint Binding */}
         <div ref={endpointSectionRef} className="space-y-3 border-t border-border pt-4">
-          <h4 className="text-xs font-semibold text-ink">{t('builder.v4.readyEndpoint')}</h4>
+          <h4 className="text-xs font-semibold text-ink">{t('builder.readyEndpoint')}</h4>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label={t('builder.recipe.listener')}>
               <Combobox

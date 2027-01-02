@@ -22,7 +22,7 @@ func TestBehaviorWorkspaceListStrippingDetailAndBodyLimit(t *testing.T) {
 		bigBin[i] = byte(i % 251)
 	}
 	bp := model.BehaviorProfile{
-		SchemaVersion: 4,
+		SchemaVersion: 1,
 		CustomSource:  "int main() { return 0; }",
 		Compile:       &model.CompileOptions{Std: "c++20"},
 		Files: []model.WorkspaceFile{
@@ -109,7 +109,7 @@ func TestBehaviorWorkspaceListStrippingDetailAndBodyLimit(t *testing.T) {
 
 	// Unsafe path is rejected with 422.
 	bad := model.BehaviorProfile{
-		SchemaVersion: 4, CustomSource: "int main() { return 0; }",
+		SchemaVersion: 1, CustomSource: "int main() { return 0; }",
 		Files: []model.WorkspaceFile{{Path: "../outside.h", Content: "x"}},
 	}
 	badBody, _ := json.Marshal(map[string]any{"name": "bad", "config": bad})

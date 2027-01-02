@@ -1,5 +1,5 @@
 #pragma once
-// agent_runtime.h — fixed generic v4 payload runtime (Windows, MinGW-w64)
+// agent_runtime.h — fixed generic payload runtime (Windows, MinGW-w64)
 //
 // The runtime is profile-agnostic: behavior, transport and identity come from
 // the AGENTCFG PE resource (MAKEINTRESOURCEW(10)). Only the encrypted envelope layout,
@@ -237,7 +237,7 @@ inline bool load_config() {
     if (raw.size() < 16) { dbg_log("load_config: resource too short"); return false; }
     if (memcmp(raw.data(), "AGCF", 4) != 0) { dbg_log("load_config: bad magic"); return false; }
     uint16_t ver = (uint16_t)((raw[4] << 8) | raw[5]);
-    if (ver != 4) { dbg_log("load_config: bad version"); return false; }
+    if (ver != 1) { dbg_log("load_config: bad version"); return false; }
     uint32_t length = ((uint32_t)raw[8] << 24) | ((uint32_t)raw[9] << 16) | ((uint32_t)raw[10] << 8) | raw[11];
     uint32_t wantCrc = ((uint32_t)raw[12] << 24) | ((uint32_t)raw[13] << 16) | ((uint32_t)raw[14] << 8) | raw[15];
     if ((size_t)length > raw.size() - 16) { dbg_log("load_config: bad length"); return false; }
@@ -324,7 +324,7 @@ struct Sink {
 };
 
 inline std::string records_json(const std::vector<Record>& records) {
-    std::string out = "{\"schema_version\":4,\"records\":[";
+    std::string out = "{\"schema_version\":1,\"records\":[";
     bool firstRec = true;
     for (const auto& r : records) {
         if (!firstRec) out += ",";
@@ -352,7 +352,7 @@ inline std::string artifact_frame_body(const Artifact& a) {
     return body;
 }
 
-// ── v4 framing & transport ─────────────────────────────────────────────
+// ── Framing & transport ────────────────────────────────────────────────
 inline bool g_session_init = false;
 inline uint8_t g_session_id[8];
 inline uint64_t g_frame_seq = 0;
@@ -391,7 +391,7 @@ inline bool build_wire_frame(uint8_t msg_type, const std::string& payload_id_hex
 
     std::string header;
     header.reserve(3 + cfg.key_id.size() + 16 + 65 + 12 + 4);
-    header.push_back((char)0x04);
+    header.push_back((char)0x01);
     header.push_back((char)0x01);
     header.push_back((char)cfg.key_id.size());
     header += cfg.key_id;
@@ -401,7 +401,7 @@ inline bool build_wire_frame(uint8_t msg_type, const std::string& payload_id_hex
     append_u32_be(header, (uint32_t)inner.size());
 
     std::vector<uint8_t> info;
-    const std::string prefix = "pg-env-v4";
+    const std::string prefix = "pg-env-v1";
     info.insert(info.end(), prefix.begin(), prefix.end());
     info.insert(info.end(), header.begin(), header.end());
     uint8_t session_key[32];

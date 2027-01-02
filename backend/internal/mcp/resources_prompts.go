@@ -157,15 +157,15 @@ var builtinResources = []builtinResource{
 	},
 	{
 		info: resourceInfo{
-			URI:         "phishguard://guides/builder-v4",
-			Name:        "Payload Builder v4 Contract & Workflow",
-			Description: "Authoritative v4 resource model (C++17 behavior source), immutable revisions, protocol status codes, cache tiers, telemetry queries and safe workflow.",
+			URI:         "phishguard://guides/builder",
+			Name:        "Payload Builder Contract & Workflow",
+			Description: "Authoritative payload resource model (C++17 behavior source), immutable revisions, protocol status codes, cache tiers, telemetry queries and safe workflow.",
 			MimeType:    "text/markdown",
 		},
-		text: `# PHISHGUARD Payload Builder v4 (MCP Quick Reference)
+		text: `# PHISHGUARD Payload Builder (MCP Quick Reference)
 
 ## 1. Resource Model (4 immutable-versioned kinds)
-- **behavior**: {schema_version: 4, custom_source: "<C++17 source>", files?: [...], compile?: {...}}; compiled with MinGW-w64 and must implement int main(). Built-in read-only headers (inspect full source via builder_headers_list): agent_runtime.h (auto-included: config(), Sink/Record/Field, records_json(), send_events_frame(), send_pending_artifacts()), agent_win.h, agent_crypto.h, agent_json.h, and opt-in agent_pdf.h (agentpdf::open_workspace / open_relative). Workspace files under resources/ are embedded as PE RT_RCDATA and accessible via auto-generated agent_workspace.h (agentws::read / drop_temp / exists); user-defined shared headers can be managed via builder_header_create / update / delete.
+- **behavior**: {schema_version: 1, custom_source: "<C++17 source>", files?: [...], compile?: {...}}; compiled with MinGW-w64 and must implement int main(). Built-in read-only headers (inspect full source via builder_headers_list): agent_runtime.h (auto-included: config(), Sink/Record/Field, records_json(), send_events_frame(), send_pending_artifacts()), agent_win.h, agent_crypto.h, agent_json.h, and opt-in agent_pdf.h (agentpdf::open_workspace / open_relative). Workspace files under resources/ are embedded as PE RT_RCDATA and accessible via auto-generated agent_workspace.h (agentws::read / drop_temp / exists); user-defined shared headers can be managed via builder_header_create / update / delete.
 - **transport**: method POST|PUT, path, headers, user_agent, codec raw|json_b64|form_b64, response retry policy. Builtin presets are read-only: builtin-https-raw@v1, builtin-https-json@v1, builtin-https-form@v1.
 - **packaging**: metadata (icon/resources/signature attachments, strip_manifest, version_info) + delivery tree (executable/document/text/shortcut, none|zip, none|aes256, fixed|per_target password).
 - **recipe**: ONLY place with arch (x64|x86); explicit refs {behavior, packaging, transport?} with pin=latest (default streamlined flow) or pinned (revision>=1 required); endpoint listener/callback binding; output_name. Omitted transport defaults to builtin-https-raw@v1.
@@ -179,7 +179,7 @@ var builtinResources = []builtinResource{
 6. Telemetry: use beacon_hosts_list / beacon_runs_list (supports listener_id & q) / beacon_runs_get(run_id) / beacon_observations_list (supports run_id) / beacon_evidence_list (supports run_id) (server-side pagination, loop while page*page_size<total), beacon_evidence_quota, beacon_evidence_pin, beacon_host_merge (source_host_id into path target). Revoking a payload is irreversible (beacon_payload_revoke).
 
 ## 3. Protocol & Status Semantics (server-enforced)
-- Envelope magic 0x04: ECDH P-256 + HKDF-SHA256(info="pg-env-v4"||header) + AES-256-GCM with full header AAD.
+- Envelope magic 0x01: ECDH P-256 + HKDF-SHA256(info="pg-env-v1"||header) + AES-256-GCM with full header AAD.
 - Codecs: raw (<=12 MiB), json_b64/form_b64 (<=16 MiB); listener codec_mode locks codec. Request must match snapshot codec/method/path.
 - 204 committed or duplicate-in-window; 410 revoked/expired; 429/503 retry with backoff; 400/403/413 drop.
 - 64-frame sliding sequence window is committed atomically with telemetry rows.

@@ -69,35 +69,6 @@ func (s *Store) CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]st
 	return out, nil
 }
 
-func (s *Store) FilterUnreferencedPayloadIDs(ctx context.Context, payloadIDs []string) ([]string, error) {
-	if len(payloadIDs) == 0 {
-		return nil, nil
-	}
-	referenced := make(map[string]bool)
-	err := chunkStrings(payloadIDs, 400, func(chunk []string) error {
-		found, qerr := queryStrings(ctx, s.reader(ctx),
-			`SELECT DISTINCT payload_id FROM issued_payloads WHERE payload_id IN (`+placeholders(len(chunk))+`)`,
-			toAnySlice(chunk)...)
-		if qerr != nil {
-			return qerr
-		}
-		for _, pid := range found {
-			referenced[pid] = true
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, wrapErr("filter unreferenced payload ids", err)
-	}
-	out := make([]string, 0, len(payloadIDs))
-	for _, pid := range payloadIDs {
-		if validArchivePayloadID(pid) && !referenced[pid] {
-			out = append(out, pid)
-		}
-	}
-	return out, nil
-}
-
 func archiveTableFilter(table string) string {
 	switch table {
 	case "flow_sessions":

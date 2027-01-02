@@ -39,7 +39,7 @@ export function TransportEditor({ value, onChange, onInvalidJsonChange, schema }
         <Field label={t('builder.agent.wirePath')}>
           <Input value={cfg.path ?? ''} onChange={e => set({ path: e.target.value })} />
         </Field>
-        <Field label={t('builder.v4.codec')}>
+        <Field label={t('builder.codec')}>
           <Select
             size="sm"
             value={cfg.codec}
@@ -60,7 +60,7 @@ export function TransportEditor({ value, onChange, onInvalidJsonChange, schema }
         />
       </Field>
       <div className="grid gap-3 rounded-xl border border-border bg-surface-muted/25 p-3 sm:grid-cols-4">
-        <Field label={t('builder.v4.maxRetries')}>
+        <Field label={t('builder.maxRetries')}>
           <Input
             type="number"
             min={0}
@@ -69,7 +69,7 @@ export function TransportEditor({ value, onChange, onInvalidJsonChange, schema }
             onChange={e => setResp({ max_retries: Number(e.target.value) || 0 })}
           />
         </Field>
-        <Field label={t('builder.v4.baseBackoff')}>
+        <Field label={t('builder.baseBackoff')}>
           <Input
             type="number"
             min={0}
@@ -77,7 +77,7 @@ export function TransportEditor({ value, onChange, onInvalidJsonChange, schema }
             onChange={e => setResp({ base_backoff_ms: Number(e.target.value) || 0 })}
           />
         </Field>
-        <Field label={t('builder.v4.maxBackoff')}>
+        <Field label={t('builder.maxBackoff')}>
           <Input
             type="number"
             min={0}
@@ -90,7 +90,7 @@ export function TransportEditor({ value, onChange, onInvalidJsonChange, schema }
             checked={Boolean(resp.jitter)}
             onCheckedChange={checked => setResp({ jitter: checked })}
           />
-          {t('builder.v4.jitter')}
+          {t('builder.jitter')}
         </label>
       </div>
     </div>

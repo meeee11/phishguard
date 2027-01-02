@@ -24,7 +24,7 @@ func TestWorkspaceCacheKeyBoundaries(t *testing.T) {
 		return &ResolvedBuild{
 			Arch: model.ArchX64,
 			Behavior: model.BehaviorProfile{
-				SchemaVersion: 4,
+				SchemaVersion: 1,
 				CustomSource:  "int main() { return 0; }",
 				Files: []model.WorkspaceFile{
 					{Path: "include/a.h", Content: "#pragma once\n"},
@@ -184,7 +184,7 @@ func TestServiceBuildWorkspaceL1ReuseAndSnapshotSanitization(t *testing.T) {
 	pdfV1 := []byte("%PDF-1 fake payload one")
 	pdfV2 := []byte("%PDF-1 fake payload two longer!")
 	bpV1 := model.BehaviorProfile{
-		SchemaVersion: 4,
+		SchemaVersion: 1,
 		CustomSource: `#include "include/helper.h"
 int main() {
     if (!agentrt::load_config()) return 11;
@@ -200,15 +200,15 @@ int main() {
 		},
 	}
 	bJSON, _ := json.Marshal(bpV1)
-	beh, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "ws-beh", ConfigJSON: string(bJSON), SchemaVersion: 4}, "", "")
+	beh, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "ws-beh", ConfigJSON: string(bJSON), SchemaVersion: 1}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pJSON, _ := json.Marshal(model.PackagingProfile{
-		SchemaVersion: 4,
-		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
+		SchemaVersion: 1,
+		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 1, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
 	})
-	pkg, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "ws-pkg", ConfigJSON: string(pJSON), SchemaVersion: 4}, "", "")
+	pkg, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "ws-pkg", ConfigJSON: string(pJSON), SchemaVersion: 1}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ int main() {
 	bpV2.Files = append([]model.WorkspaceFile(nil), bpV1.Files...)
 	bpV2.Files[1] = model.WorkspaceFile{Path: "resources/decoy.pdf", ContentBase64: base64.StdEncoding.EncodeToString(pdfV2)}
 	b2JSON, _ := json.Marshal(bpV2)
-	upd, err := st.UpdateProfile(ctx, model.KindBehavior, model.ProfileRecord{ID: beh.ID, Name: beh.Name, ConfigJSON: string(b2JSON), SchemaVersion: 4}, 1, "", "")
+	upd, err := st.UpdateProfile(ctx, model.KindBehavior, model.ProfileRecord{ID: beh.ID, Name: beh.Name, ConfigJSON: string(b2JSON), SchemaVersion: 1}, 1, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

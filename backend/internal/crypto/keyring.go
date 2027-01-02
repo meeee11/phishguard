@@ -72,7 +72,7 @@ func EnsureBeaconKeyring(dataDir string) (*BeaconKeyring, error) {
 		}
 		priv, err := readECPrivateKey(filepath.Join(dir, ent.Name()))
 		if err != nil {
-			// Legacy RSA key files are intentionally ignored; v4 uses P-256.
+			// Only P-256 key files are loaded.
 			continue
 		}
 		id := KeyID(priv.PublicKey())

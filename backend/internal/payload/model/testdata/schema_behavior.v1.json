@@ -1,5 +1,5 @@
 {
-  "$id": "https://phishguard.local/schemas/v4/behavior.schema.json",
+  "$id": "https://phishguard.local/schemas/v1/behavior.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -106,7 +106,7 @@
       "type": "array"
     },
     "schema_version": {
-      "const": 4,
+      "const": 1,
       "type": "integer"
     }
   },
@@ -114,6 +114,6 @@
     "schema_version",
     "custom_source"
   ],
-  "title": "BehaviorProfile v4",
+  "title": "BehaviorProfile",
   "type": "object"
 }

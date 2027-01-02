@@ -32,7 +32,7 @@ vi.mock('@/design-system', async importOriginal => {
 });
 
 const initialCfg: BehaviorProfileConfig = {
-  schema_version: 4,
+  schema_version: 1,
   custom_source: '#include "agent_runtime.h"\nint main() { return 0; }\n',
   files: [
     { path: 'include/util.h', content: '#pragma once\nint util();\n' },

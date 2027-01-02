@@ -44,13 +44,13 @@ func TestDeleteListenerInUseDoesNotStopRunningListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	beh, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{
-		Name: "b1", ConfigJSON: `{"schema_version":4,"custom_source":"int main(){return 0;}"}`,
+		Name: "b1", ConfigJSON: `{"schema_version":1,"custom_source":"int main(){return 0;}"}`,
 	}, "init", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pkg, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{
-		Name: "p1", ConfigJSON: `{"schema_version":4,"delivery":{"schema_version":4,"entry":"exe","nodes":[{"id":"exe","type":"executable","filename":"a.exe"}]}}`,
+		Name: "p1", ConfigJSON: `{"schema_version":1,"delivery":{"schema_version":1,"entry":"exe","nodes":[{"id":"exe","type":"executable","filename":"a.exe"}]}}`,
 	}, "init", "admin")
 	if err != nil {
 		t.Fatal(err)

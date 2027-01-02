@@ -66,7 +66,7 @@ export function BuilderLiveDeck({
         <CardHeader className="px-4 py-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-brand" aria-hidden />
-            <CardTitle>{t('builder.v4.readinessTitle')}</CardTitle>
+            <CardTitle>{t('builder.readinessTitle')}</CardTitle>
           </div>
           <Badge size="sm" tone={readyCount === readiness.length ? 'success' : 'neutral'}>
             {readyCount} / {readiness.length}
@@ -94,7 +94,7 @@ export function BuilderLiveDeck({
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
                 {item.dirty && (
-                  <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>
+                  <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>
                 )}
                 {!item.ready && item.actionLabel && item.onClick ? (
                   <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-brand-ink">
@@ -117,7 +117,7 @@ export function BuilderLiveDeck({
         <CardHeader className="px-4 py-3">
           <div className="flex items-center gap-2">
             <FolderTree className="h-4 w-4 text-brand" aria-hidden />
-            <CardTitle>{t('builder.v4.buildPlan')}</CardTitle>
+            <CardTitle>{t('builder.buildPlan')}</CardTitle>
           </div>
           <Button size="xs" variant="secondary" loading={busy === 'check'} disabled={!recipeId} onClick={onPrecheck}>
             <CheckCircle2 className="h-3 w-3" />
@@ -131,10 +131,10 @@ export function BuilderLiveDeck({
                 <Badge size="sm" tone={checkResult.cache_tier === 'L1' ? 'success' : checkResult.cache_tier === 'L0' ? 'info' : 'neutral'}>
                   <Zap className="h-3 w-3" />
                   {checkResult.cache_tier === 'L1'
-                    ? t('builder.v4.hitTierL1')
+                    ? t('builder.hitTierL1')
                     : checkResult.cache_tier === 'L0'
-                      ? t('builder.v4.hitTierL0')
-                      : (checkResult.cache_warm ? t('builder.v4.cacheWarm') : t('builder.v4.cacheCold'))}
+                      ? t('builder.hitTierL0')
+                      : (checkResult.cache_warm ? t('builder.cacheWarm') : t('builder.cacheCold'))}
                 </Badge>
                 {checkResult.arch && <Badge size="sm" tone="neutral">{checkResult.arch}</Badge>}
               </div>
@@ -143,7 +143,7 @@ export function BuilderLiveDeck({
               </div>
               {(checkResult.p50_total_ms ?? 0) > 0 && (
                 <div className="space-y-1 text-ink-muted">
-                  <div>{t('builder.v4.p50Total', { ms: checkResult.p50_total_ms ?? 0 })}</div>
+                  <div>{t('builder.p50Total', { ms: checkResult.p50_total_ms ?? 0 })}</div>
                   {checkResult.p50_stage_ms && Object.keys(checkResult.p50_stage_ms).length > 0 && (
                     <div className="flex flex-wrap gap-1 font-mono text-[10px]">
                       {Object.entries(checkResult.p50_stage_ms).map(([k, v]) => (
@@ -219,7 +219,7 @@ export function BuilderLiveDeck({
             />
           </Field>
           {recipeDirty && recipeId && (
-            <Alert tone="warning" title={t('builder.v4.saveBeforeBuildHint')} />
+            <Alert tone="warning" title={t('builder.saveBeforeBuildHint')} />
           )}
           <Button
             size="md"
@@ -230,7 +230,7 @@ export function BuilderLiveDeck({
             onClick={onRunBuild}
           >
             <Hammer className="h-4 w-4" />
-            {busy === 'build' ? t('builder.v4.building') : t('builder.build.action')}
+            {busy === 'build' ? t('builder.building') : t('builder.build.action')}
           </Button>
           {missingSteps.length > 0 && (
             <p className="text-[11px] leading-relaxed text-ink-muted">
@@ -241,9 +241,9 @@ export function BuilderLiveDeck({
           {buildResult && (
             <div className="space-y-1.5 rounded-lg border border-success/40 bg-success-soft/30 p-3 text-[11px]">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <Badge size="sm" tone="success" dot>{t('builder.v4.buildResult')}</Badge>
+                <Badge size="sm" tone="success" dot>{t('builder.buildResult')}</Badge>
                 <div className="flex items-center gap-1.5">
-                  <Badge size="sm" tone="info">{t('builder.v4.hitTier')} {buildResult.hitTier || 'none'}</Badge>
+                  <Badge size="sm" tone="info">{t('builder.hitTier')} {buildResult.hitTier || 'none'}</Badge>
                   <span className="font-mono text-ink-muted tnum">{buildResult.durationMs} ms</span>
                 </div>
               </div>
@@ -270,7 +270,7 @@ export function BuilderLiveDeck({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 font-medium text-ink">
               <KeyRound className="h-3.5 w-3.5 text-brand" aria-hidden />
-              <span>{t('builder.v4.keyringManage')}</span>
+              <span>{t('builder.keyringManage')}</span>
               <Badge size="sm" tone="neutral">{keyring.keys.length}</Badge>
             </div>
             <div className="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-ink-muted">
@@ -279,7 +279,7 @@ export function BuilderLiveDeck({
             </div>
           </div>
           <Button size="xs" variant="secondary" onClick={onOpenKeyring}>
-            {t('builder.v4.keyringManage')}
+            {t('builder.keyringManage')}
           </Button>
         </div>
       )}

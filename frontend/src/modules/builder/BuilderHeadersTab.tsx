@@ -154,10 +154,10 @@ export function BuilderHeadersTab({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-mono text-xs font-semibold text-ink">{item.name}</span>
-                      <Badge size="sm" tone="neutral">{t('builder.v4.builtinTag')}</Badge>
+                      <Badge size="sm" tone="neutral">{t('builder.builtinTag')}</Badge>
                     </div>
                     <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-muted">{localizedHeaderDesc(item)}</p>
-                    <div className="mt-1 text-[10px] text-ink-faint">{t('builder.v4.cppLines', { count: lines })}</div>
+                    <div className="mt-1 text-[10px] text-ink-faint">{t('builder.cppLines', { count: lines })}</div>
                   </button>
                 );
               })}
@@ -191,7 +191,7 @@ export function BuilderHeadersTab({
                         {item.description && (
                           <p className="mt-0.5 truncate text-[11px] text-ink-muted">{item.description}</p>
                         )}
-                        <div className="mt-1 text-[10px] text-ink-faint">{t('builder.v4.cppLines', { count: lines })}</div>
+                        <div className="mt-1 text-[10px] text-ink-faint">{t('builder.cppLines', { count: lines })}</div>
                       </button>
                     );
                   })}
@@ -220,14 +220,14 @@ export function BuilderHeadersTab({
             {isBuiltinView ? (
               <Badge size="sm" tone="neutral">
                 <Lock className="h-2.5 w-2.5" aria-hidden />
-                {t('builder.v4.builtinTag')}
+                {t('builder.builtinTag')}
               </Badge>
             ) : isNew ? (
-              <Badge size="sm" tone="neutral">{t('builder.v4.unsaved')}</Badge>
+              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
             ) : (
               <Badge size="sm" tone="info">{t('builder.headers.customTag')}</Badge>
             )}
-            {!isBuiltinView && dirty && <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>}
+            {!isBuiltinView && dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -372,7 +372,7 @@ export function BuilderHeadersTab({
                   <Code2 className="h-3.5 w-3.5 text-brand" aria-hidden />
                   {t('builder.headers.sourceTitle')}
                 </span>
-                <Badge size="sm" tone="neutral">{t('builder.v4.cppLines', { count: lineCount })}</Badge>
+                <Badge size="sm" tone="neutral">{t('builder.cppLines', { count: lineCount })}</Badge>
                 <Badge size="sm" tone="neutral">{byteSize} B</Badge>
               </div>
               <div className="flex items-center gap-1.5">

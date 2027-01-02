@@ -1073,7 +1073,7 @@ func (h *Handler) DownloadPayloadArtifact(w http.ResponseWriter, r *http.Request
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
-// ---- AI: structured profile drafts + legacy source generation ----
+// ---- AI: structured profile drafts & source generation ----
 
 type generateSourceRequest struct {
 	Prompt         string   `json:"prompt"`
@@ -1082,7 +1082,7 @@ type generateSourceRequest struct {
 	WorkspacePaths []string `json:"workspace_paths,omitempty"`
 }
 
-const generateSourcePrompt = `Generate a single C++17 source file for the PHISHGUARD v4 exercise runtime (Windows, MinGW-w64, authorized security-awareness exercises only).
+const generateSourcePrompt = `Generate a single C++17 source file for the PHISHGUARD exercise runtime (Windows, MinGW-w64, authorized security-awareness exercises only).
 The file is compiled with an automatic #include "agent_runtime.h" and #include "agent_workspace.h"; implement int main().
 Optional built-in header #include "agent_pdf.h" provides agentpdf::open_workspace(path), agentpdf::open_rcdata(res_name, file_name), agentpdf::open_relative(path) to drop and open decoy PDFs (each returns agentpdf::PdfOpenResult).
 Call agentrt::load_config() before using agentrt::config(), which exposes payload_id, target_label, expires_at (unix seconds), host, port, key_id, server_pub, and transport.
@@ -1191,7 +1191,7 @@ func (h *Handler) AIDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	system := fmt.Sprintf("You generate PHISHGUARD v4 configuration JSON for kind=%s. "+
+	system := fmt.Sprintf("You generate PHISHGUARD configuration JSON for kind=%s. "+
 		"Return ONLY a JSON object that validates against the provided JSON Schema. No markdown fences, no prose.\n"+
 		"JSON Schema:\n%s\n", req.Kind, string(schema))
 	user := req.Prompt

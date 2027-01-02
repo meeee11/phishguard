@@ -1,5 +1,5 @@
 {
-  "$id": "https://phishguard.local/schemas/v4/transport.schema.json",
+  "$id": "https://phishguard.local/schemas/v1/transport.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -54,7 +54,7 @@
       "type": "object"
     },
     "schema_version": {
-      "const": 4,
+      "const": 1,
       "type": "integer"
     },
     "transport": {
@@ -71,6 +71,6 @@
     "schema_version",
     "codec"
   ],
-  "title": "TransportProfile v4",
+  "title": "TransportProfile",
   "type": "object"
 }

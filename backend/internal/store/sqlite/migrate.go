@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"phishguard/internal/doctime"
 	"phishguard/internal/logutil"
+	"phishguard/internal/payload/model"
 )
 
 //go:embed migrations/schema.sql
@@ -37,216 +39,7 @@ type schemaMigration struct {
 
 // incrementalMigrations holds append-only schema upgrades starting at version 2.
 // Version 1 is the embedded baseline migrations/schema.sql.
-var incrementalMigrations = []schemaMigration{
-	{
-		Version: 2,
-		Name:    "campaign_code",
-		SQL: `ALTER TABLE campaigns ADD COLUMN code TEXT NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS idx_campaigns_code ON campaigns(code);`,
-		ApplyTx: applyMigrationV2CampaignCode,
-	},
-	{
-		Version: 3,
-		Name:    "campaign_sender_routes",
-		SQL: `CREATE TABLE IF NOT EXISTS campaign_sender_routes (
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  org_unit_id TEXT NOT NULL,
-  smtp_account_id TEXT NOT NULL,
-  PRIMARY KEY (campaign_id, org_unit_id)
-);
-CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_account ON campaign_sender_routes(smtp_account_id);
-CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_routes(org_unit_id);`,
-		ApplyTx: applyMigrationV3CampaignSenderRoutes,
-	},
-	{
-		Version: 4,
-		Name:    "payload_v4_architecture",
-		SQL:     v4SchemaSQL,
-		ApplyTx: applyMigrationV4PayloadArchitecture,
-	},
-	{
-		Version: 5,
-		Name:    "payload_v4_indexes",
-		SQL:     v5PayloadIndexesSQL,
-		ApplyTx: applyMigrationV5PayloadIndexes,
-	},
-	{
-		Version: 6,
-		Name:    "cleanup_unused_telemetry_metadata",
-		SQL:     v6CleanupTelemetryMetadataSQL,
-		ApplyTx: applyMigrationV6CleanupTelemetryMetadata,
-	},
-	{
-		Version: 7,
-		Name:    "runtime_headers",
-		SQL: `CREATE TABLE IF NOT EXISTS runtime_headers (
-  name TEXT PRIMARY KEY COLLATE NOCASE,
-  description TEXT NOT NULL DEFAULT '',
-  content TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);`,
-	},
-	{
-		Version: 8,
-		Name:    "cleanup_legacy_routes_and_indexes",
-		SQL: `DROP INDEX IF EXISTS idx_perf_smtp_pool_routes_account;
-DROP INDEX IF EXISTS idx_perf_smtp_pool_routes_org;
-DROP TABLE IF EXISTS smtp_pool_routes;
-DROP INDEX IF EXISTS idx_resource_revisions_resource;
-CREATE INDEX IF NOT EXISTS idx_campaigns_build_recipe_id ON campaigns(build_recipe_id) WHERE build_recipe_id != '';`,
-	},
-}
-
-const v6CleanupTelemetryMetadataSQL = `
-DROP TABLE IF EXISTS host_merge_conflicts;
-ALTER TABLE host_identities DROP COLUMN confidence;
-`
-
-func applyMigrationV6CleanupTelemetryMetadata(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS host_merge_conflicts`); err != nil {
-		return fmt.Errorf("drop host_merge_conflicts: %w", err)
-	}
-	hasConf, err := columnExistsTx(ctx, tx, "host_identities", "confidence")
-	if err != nil {
-		return fmt.Errorf("check host_identities.confidence: %w", err)
-	}
-	if hasConf {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE host_identities DROP COLUMN confidence`); err != nil {
-			return fmt.Errorf("drop host_identities.confidence: %w", err)
-		}
-	}
-	return nil
-}
-
-func columnExistsTx(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, ctype string
-		var notnull int
-		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return false, err
-		}
-		if strings.EqualFold(name, column) {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
-}
-
-const v5PayloadIndexesSQL = `
-CREATE UNIQUE INDEX IF NOT EXISTS idx_payload_runs_session ON payload_runs(payload_id, session_id);
-CREATE INDEX IF NOT EXISTS idx_payload_runs_host ON payload_runs(host_id, received_at DESC);
-CREATE INDEX IF NOT EXISTS idx_payload_observations_run ON payload_observations(run_id);
-CREATE INDEX IF NOT EXISTS idx_host_payload_links_payload ON host_payload_links(payload_id);
-CREATE INDEX IF NOT EXISTS idx_beacon_hosts_last_seen ON beacon_hosts(last_seen_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_build_records_campaign ON build_records(campaign_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_build_records_payload ON build_records(payload_id);
-CREATE INDEX IF NOT EXISTS idx_issued_payloads_recipe ON issued_payloads(recipe_id);
-CREATE INDEX IF NOT EXISTS idx_issued_payloads_status ON issued_payloads(status, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_issued_payloads_key_status ON issued_payloads(key_id, status);
-CREATE INDEX IF NOT EXISTS idx_evidence_links_blob ON evidence_links(blob_sha256);
-`
-
-func applyMigrationV5PayloadIndexes(ctx context.Context, tx *sql.Tx) error {
-	// Deduplicate any duplicate (payload_id, session_id) rows created after v4 dropped
-	// idx_payload_runs_session, repointing child observations/evidence links to the
-	// surviving run_id and preserving earliest started_at before deleting duplicates.
-	dedupSQL := `
-CREATE TEMP TABLE _v5_dup_runs AS
-SELECT id AS dup_id, keep_id FROM (
-	SELECT id,
-	       FIRST_VALUE(id) OVER (PARTITION BY payload_id, session_id ORDER BY received_at DESC, rowid DESC) AS keep_id,
-	       ROW_NUMBER() OVER (PARTITION BY payload_id, session_id ORDER BY received_at DESC, rowid DESC) AS rn
-	FROM payload_runs
-) WHERE rn > 1;
-UPDATE payload_observations
-	SET run_id = (SELECT keep_id FROM _v5_dup_runs WHERE dup_id = payload_observations.run_id)
-	WHERE run_id IN (SELECT dup_id FROM _v5_dup_runs);
-UPDATE evidence_links
-	SET run_id = (SELECT keep_id FROM _v5_dup_runs WHERE dup_id = evidence_links.run_id)
-	WHERE run_id IN (SELECT dup_id FROM _v5_dup_runs);
-UPDATE payload_runs
-	SET started_at = COALESCE((
-		SELECT MIN(r2.started_at) FROM payload_runs r2
-		WHERE r2.payload_id = payload_runs.payload_id AND r2.session_id = payload_runs.session_id AND r2.started_at > 0
-	), started_at)
-	WHERE id IN (SELECT DISTINCT keep_id FROM _v5_dup_runs);
-DELETE FROM payload_runs WHERE id IN (SELECT dup_id FROM _v5_dup_runs);
-DROP TABLE _v5_dup_runs;
-`
-	if err := execSQLStatements(ctx, tx, dedupSQL); err != nil {
-		return fmt.Errorf("deduplicate payload_runs: %w", err)
-	}
-	return execSQLStatements(ctx, tx, v5PayloadIndexesSQL)
-}
-
-func applyMigrationV3CampaignSenderRoutes(ctx context.Context, tx *sql.Tx) error {
-	if err := execSQLStatements(ctx, tx, `CREATE TABLE IF NOT EXISTS campaign_sender_routes (
-  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-  org_unit_id TEXT NOT NULL,
-  smtp_account_id TEXT NOT NULL,
-  PRIMARY KEY (campaign_id, org_unit_id)
-);
-CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_account ON campaign_sender_routes(smtp_account_id);
-CREATE INDEX IF NOT EXISTS idx_campaign_sender_routes_org ON campaign_sender_routes(org_unit_id);`); err != nil {
-		return err
-	}
-	// Migrate any legacy smtp_pool_routes onto campaigns currently referencing those pools.
-	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO campaign_sender_routes (campaign_id, org_unit_id, smtp_account_id)
-		SELECT c.id, r.org_unit_id, r.smtp_account_id
-		FROM campaigns c
-		JOIN smtp_pool_routes r ON r.pool_id = c.smtp_pool_id
-		WHERE c.smtp_pool_id != ''`)
-	return err
-}
-
-func applyMigrationV2CampaignCode(ctx context.Context, tx *sql.Tx) error {
-	if err := execSQLStatements(ctx, tx, `ALTER TABLE campaigns ADD COLUMN code TEXT NOT NULL DEFAULT '';
-CREATE INDEX IF NOT EXISTS idx_campaigns_code ON campaigns(code);`); err != nil {
-		return err
-	}
-	type row struct {
-		id        string
-		createdAt doctime.Instant
-	}
-	var rows []row
-	qRows, err := tx.QueryContext(ctx, `SELECT id, created_at FROM campaigns WHERE code = '' ORDER BY created_at ASC, rowid ASC`)
-	if err != nil {
-		return err
-	}
-	defer qRows.Close()
-	for qRows.Next() {
-		var r row
-		if err := qRows.Scan(&r.id, &r.createdAt); err != nil {
-			return err
-		}
-		rows = append(rows, r)
-	}
-	if err := qRows.Err(); err != nil {
-		return err
-	}
-	seqByYear := make(map[int]int)
-	for _, r := range rows {
-		year := time.Now().In(doctime.Location()).Year()
-		if r.createdAt.Valid() {
-			year = r.createdAt.In(doctime.Location()).Year()
-		}
-		seqByYear[year]++
-		code := fmt.Sprintf("PG-%04d-%03d", year, seqByYear[year])
-		if _, err := tx.ExecContext(ctx, `UPDATE campaigns SET code = ? WHERE id = ?`, code, r.id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+var incrementalMigrations = []schemaMigration{}
 
 func schemaChecksum(sqlText string) string {
 	sum := sha256.Sum256([]byte(sqlText))
@@ -326,6 +119,31 @@ func withForeignKeysOff(ctx context.Context, db *sql.DB, op string, fn func(tx *
 	return nil
 }
 
+func seedBuiltinTransportProfiles(ctx context.Context, tx *sql.Tx, now doctime.Instant) error {
+	builtinNames := []string{"内置 HTTPS (raw)", "内置 HTTPS (JSON)", "内置 HTTPS (Form)"}
+	builtinIDs := []string{model.BuiltinTransportRawID, model.BuiltinTransportJSONID, model.BuiltinTransportFormID}
+	for i, tp := range model.BuiltinTransportProfiles() {
+		raw, err := json.Marshal(tp)
+		if err != nil {
+			return fmt.Errorf("marshal builtin transport %s: %w", builtinIDs[i], err)
+		}
+		sum := sha256.Sum256(raw)
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO transport_profiles (id, name, description, revision, schema_version, builtin, config_json, created_at, updated_at) VALUES (?, ?, ?, 1, ?, 1, ?, ?, ?)`,
+			builtinIDs[i], builtinNames[i], "系统内置只读传输预设", model.SchemaVersion, string(raw), now, now,
+		); err != nil {
+			return fmt.Errorf("seed builtin transport %s: %w", builtinIDs[i], err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO resource_revisions (kind, resource_id, revision, name, description, content_sha256, config_json, note, created_by, created_at) VALUES (?, ?, 1, ?, ?, ?, ?, ?, 'system', ?)`,
+			model.KindTransport, builtinIDs[i], builtinNames[i], "系统内置只读传输预设", hex.EncodeToString(sum[:]), string(raw), "builtin preset", now,
+		); err != nil {
+			return fmt.Errorf("seed builtin transport revision %s: %w", builtinIDs[i], err)
+		}
+	}
+	return nil
+}
+
 func applyFreshSchema(ctx context.Context, db *sql.DB) error {
 	statements, err := splitSQLStatements(schemaSQL)
 	if err != nil {
@@ -348,6 +166,9 @@ func applyFreshSchema(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("apply schema bookkeeping: %w", err)
 		}
 		now := doctime.Now()
+		if err := seedBuiltinTransportProfiles(ctx, tx, now); err != nil {
+			return fmt.Errorf("apply schema: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
 			baselineMigrationVersion, baselineMigrationName, schemaChecksum(schemaSQL), now); err != nil {
 			return fmt.Errorf("apply schema: record baseline: %w", err)
@@ -461,14 +282,6 @@ func runPendingMigrations(ctx context.Context, db *sql.DB, pending []schemaMigra
 	db.SetMaxOpenConns(1)
 	defer db.SetMaxOpenConns(prevMax)
 
-	for _, m := range pending {
-		if m.Version == 4 {
-			if err := preflightV4Migration(ctx, db); err != nil {
-				return err
-			}
-			break
-		}
-	}
 	backupPath, err := createPreMigrationBackup(ctx, db)
 	if err != nil {
 		return fmt.Errorf("pre-migration backup failed (database untouched): %w", err)

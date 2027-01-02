@@ -130,17 +130,17 @@ func TestL0CompileFailureRecordedInBuildRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	bJSON, _ := json.Marshal(model.BehaviorProfile{
-		SchemaVersion: 4, CustomSource: "int main() { return 0; }\n",
+		SchemaVersion: 1, CustomSource: "int main() { return 0; }\n",
 	})
-	ap, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "beh", ConfigJSON: string(bJSON), SchemaVersion: 4}, "", "")
+	ap, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{Name: "beh", ConfigJSON: string(bJSON), SchemaVersion: 1}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pJSON, _ := json.Marshal(model.PackagingProfile{
-		SchemaVersion: 4,
-		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
+		SchemaVersion: 1,
+		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 1, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
 	})
-	dp, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "pkg", ConfigJSON: string(pJSON), SchemaVersion: 4}, "", "")
+	dp, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{Name: "pkg", ConfigJSON: string(pJSON), SchemaVersion: 1}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,14 +184,14 @@ func TestCustomSourceL0CacheKeyIsolationAndPeek(t *testing.T) {
 	rbA := &ResolvedBuild{
 		Arch: model.ArchX64,
 		Behavior: model.BehaviorProfile{
-			SchemaVersion: 4,
+			SchemaVersion: 1,
 			CustomSource:  "int main() { return 0; }\n",
 		},
 	}
 	rbB := &ResolvedBuild{
 		Arch: model.ArchX64,
 		Behavior: model.BehaviorProfile{
-			SchemaVersion: 4,
+			SchemaVersion: 1,
 			CustomSource:  "int main() { return 1; }\n",
 		},
 	}
@@ -245,21 +245,21 @@ func TestCustomHeadersL0CacheInvalidationAndCompilation(t *testing.T) {
 		t.Fatal(err)
 	}
 	behCfg, _ := json.Marshal(model.BehaviorProfile{
-		SchemaVersion: 4,
+		SchemaVersion: 1,
 		CustomSource:  "#include \"agent_runtime.h\"\n#include \"custom_val.h\"\nint main() { return custom::code(); }\n",
 	})
 	beh, err := st.CreateProfile(ctx, model.KindBehavior, model.ProfileRecord{
-		Name: "uses-custom-header", SchemaVersion: 4, ConfigJSON: string(behCfg),
+		Name: "uses-custom-header", SchemaVersion: 1, ConfigJSON: string(behCfg),
 	}, "init", "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
 	pkgCfg, _ := json.Marshal(model.PackagingProfile{
-		SchemaVersion: 4,
-		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 4, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
+		SchemaVersion: 1,
+		Delivery:      model.DeliveryProfileConfig{SchemaVersion: 1, Entry: "exe", Nodes: []model.DeliveryNode{{ID: "exe", Type: "executable", Filename: "a.exe"}}},
 	})
 	pkg, err := st.CreateProfile(ctx, model.KindPackaging, model.ProfileRecord{
-		Name: "pkg", SchemaVersion: 4, ConfigJSON: string(pkgCfg),
+		Name: "pkg", SchemaVersion: 1, ConfigJSON: string(pkgCfg),
 	}, "init", "tester")
 	if err != nil {
 		t.Fatal(err)

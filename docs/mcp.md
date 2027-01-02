@@ -72,7 +72,7 @@ curl -s http://host:8080/manage-xxxx/mcp \
 | 通知（任意方法，无 `id`；如 `notifications/initialized`） | 202 无体 |
 | `tools/list` | 列出已暴露工具组的工具（只读令牌自动隐藏写工具；`?mode=compact` 返回最多 6 个精简发现/组合入口工具），附带 `readOnlyHint` / `destructiveHint` / `idempotentHint` 标准注解 |
 | `tools/call` | 执行一次工具调用（结构化请求体工具同时支持标准 `{"body": {...}}` 与顶层扁平参数；未知键名或缺必填项报错会自动附带允许的参数清单便于 1 轮自修复） |
-| `resources/list` / `resources/read` | 读取内置权威规范文档：`phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder-v4` |
+| `resources/list` / `resources/read` | 读取内置权威规范文档：`phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder` |
 | `prompts/list` / `prompts/get` | 获取高频标准化任务提示词：`prepare_phishing_drill`、`analyze_campaign_results`、`troubleshoot_delivery` |
 | `ping` | 健康探测 |
 

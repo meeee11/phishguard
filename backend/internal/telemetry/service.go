@@ -557,7 +557,7 @@ func (s *Service) ingestFrame(ctx context.Context, listener model.Listener, issu
 		}
 		run, err := s.store.GetOrCreateRun(txCtx, model.PayloadRun{
 			PayloadID: frame.PayloadID, ListenerID: listener.ID,
-			SessionID: hex.EncodeToString(frame.Session[:]), SourceIP: sourceIP, ClientVersion: "v4",
+			SessionID: hex.EncodeToString(frame.Session[:]), SourceIP: sourceIP, ClientVersion: "v1",
 		})
 		if err != nil {
 			return err
@@ -628,7 +628,7 @@ func (s *Service) processEventsTx(ctx context.Context, issued model.IssuedPayloa
 		dataJSON, _ := json.Marshal(rec.Fields)
 		observations = append(observations, model.Observation{
 			RunID: run.ID, PayloadID: issued.PayloadID, Instance: rec.Module, ModuleType: mt,
-			SchemaVersion: 4, DataJSON: string(dataJSON), CapturedAt: now,
+			SchemaVersion: model.SchemaVersion, DataJSON: string(dataJSON), CapturedAt: now,
 		})
 		projectSignals(mt, rec.Fields, &signals)
 	}

@@ -8,13 +8,13 @@ import (
 	"phishguard/internal/payload/model"
 )
 
-const RuntimeVersion = "agent-runtime-v4.0"
+const RuntimeVersion = "agent-runtime-v1.0"
 
 const (
 	ConfigMagic      = "AGCF"
-	ConfigVersion    = uint16(4)
+	ConfigVersion    = uint16(1)
 	ConfigHeaderLen  = 16     // magic(4) + version(2) + flags(2) + length(4) + crc32(4)
-	ConfigMaxPayload = 262144 // 256 KiB payload ceiling per v4 contract
+	ConfigMaxPayload = 262144 // 256 KiB payload ceiling per config block contract
 	ConfigCapacity   = ConfigHeaderLen + ConfigMaxPayload
 )
 

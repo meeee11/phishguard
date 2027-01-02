@@ -19,7 +19,7 @@ func TestJSONSchemaGoldenSnapshots(t *testing.T) {
 			t.Fatalf("schema %s indent: %v", kind, err)
 		}
 		pretty.WriteByte('\n')
-		path := filepath.Join("testdata", "schema_"+kind+".v4.json")
+		path := filepath.Join("testdata", "schema_"+kind+".v1.json")
 		if os.Getenv("UPDATE_SCHEMA_SNAPSHOTS") == "1" {
 			if err := os.MkdirAll("testdata", 0o755); err != nil {
 				t.Fatal(err)
@@ -52,11 +52,11 @@ func TestJSONSchemaGoldenSnapshots(t *testing.T) {
 }
 
 func TestBehaviorProfileValidation(t *testing.T) {
-	valid := BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }"}
+	valid := BehaviorProfile{SchemaVersion: SchemaVersion, CustomSource: "int main() { return 0; }"}
 	if err := ValidateBehaviorProfile(&valid); err != nil {
 		t.Fatalf("valid custom behavior rejected: %v", err)
 	}
-	empty := BehaviorProfile{SchemaVersion: 4}
+	empty := BehaviorProfile{SchemaVersion: SchemaVersion}
 	if err := ValidateBehaviorProfile(&empty); err == nil {
 		t.Fatal("empty custom source should be rejected")
 	}

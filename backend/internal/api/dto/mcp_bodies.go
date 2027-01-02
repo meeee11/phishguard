@@ -93,7 +93,7 @@ type (
 		Transitions    []CreateScenarioTransitionRequest `json:"transitions" mcp:"optional"`
 	}
 	ScenarioImportRequest struct {
-		FormatVersion  string                `json:"format_version" mcp:"desc=Export format version (must be 2.0)"`
+		FormatVersion  string                `json:"format_version" mcp:"desc=Export format version (must be 1.0)"`
 		Name           string                `json:"name" mcp:"desc=Scenario name"`
 		Description    string                `json:"description" mcp:"optional"`
 		LayoutHTML     string                `json:"layout_html" mcp:"optional"`

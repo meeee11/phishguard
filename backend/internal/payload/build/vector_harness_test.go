@@ -65,11 +65,11 @@ func TestCppClientSharedVectorConformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile C++ vector harness: %v\n%s", err, buildOut)
 	}
-	vectorsPath, err := filepath.Abs(filepath.Join("..", "proto", "testdata", "vectors_v4.json"))
+	vectorsPath, err := filepath.Abs(filepath.Join("..", "proto", "testdata", "vectors_v1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath, err := filepath.Abs(filepath.Join("..", "proto", "testdata", "config_vectors_v4.json"))
+	configPath, err := filepath.Abs(filepath.Join("..", "proto", "testdata", "config_vectors_v1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

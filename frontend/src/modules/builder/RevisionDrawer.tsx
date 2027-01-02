@@ -68,7 +68,7 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
     setError('');
     try {
       const restored = await restoreRevision(kind, resourceId, rev);
-      toast.success(t('builder.v4.restored', { rev }));
+      toast.success(t('builder.restored', { rev }));
       void revisionsQuery.refetch();
       onRestored?.(restored);
     } catch (e) {
@@ -83,13 +83,13 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
       open={open}
       onOpenChange={onOpenChange}
       width="xl"
-      title={t('builder.v4.revisionHistoryOf', { name: resourceName || resourceId })}
-      description={t('builder.v4.revisionHint')}
+      title={t('builder.revisionHistoryOf', { name: resourceName || resourceId })}
+      description={t('builder.revisionHint')}
     >
       <div className="space-y-4 text-xs">
         {error && <Alert tone="danger" title={error} />}
         {revisions.length === 0 && !revisionsQuery.isLoading ? (
-          <EmptyState icon={<History className="h-5 w-5" />} title={t('builder.v4.noRevisions')} />
+          <EmptyState icon={<History className="h-5 w-5" />} title={t('builder.noRevisions')} />
         ) : (
           <div className="space-y-2">
             {revisions.map(rev => {
@@ -111,13 +111,13 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button size="xs" variant={isFrom ? 'primary' : 'secondary'} onClick={() => setFromRev(rev.revision)}>
-                      {t('builder.v4.diffFrom')}
+                      {t('builder.diffFrom')}
                     </Button>
                     <Button size="xs" variant={isTo ? 'primary' : 'secondary'} onClick={() => setToRev(rev.revision)}>
-                      {t('builder.v4.diffTo')}
+                      {t('builder.diffTo')}
                     </Button>
                     <Button size="xs" variant="secondary" onClick={() => setViewRev(rev.revision)}>
-                      {t('builder.v4.viewRevision')}
+                      {t('builder.viewRevision')}
                     </Button>
                     <Button
                       size="xs"
@@ -126,7 +126,7 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
                       onClick={() => void restore(rev.revision)}
                     >
                       <RotateCcw className="h-3 w-3" />
-                      {t('builder.v4.restore')}
+                      {t('builder.restore')}
                     </Button>
                   </div>
                 </div>
@@ -138,7 +138,7 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
         {viewRev !== null && viewQuery.data && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <h4 className="font-semibold text-ink">r{viewRev} · {t('builder.v4.viewRevision')}</h4>
+              <h4 className="font-semibold text-ink">r{viewRev} · {t('builder.viewRevision')}</h4>
               <Button size="xs" variant="ghost" onClick={() => setViewRev(null)}>{t('common.close')}</Button>
             </div>
             <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-surface-muted/40 p-3 font-mono text-[11px] text-ink-secondary">
@@ -150,11 +150,11 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
         {fromRev !== null && toRev !== null && fromRev !== toRev && (
           <div className="space-y-1.5">
             <h4 className="font-semibold text-ink">
-              r{fromRev} → r{toRev} · {t('builder.v4.changes', { count: (diffQuery.data?.changes ?? []).length })}
+              r{fromRev} → r{toRev} · {t('builder.changes', { count: (diffQuery.data?.changes ?? []).length })}
             </h4>
             {diffQuery.isLoading && <p className="text-ink-muted">…</p>}
             {diffQuery.data && (diffQuery.data.changes ?? []).length === 0 && (
-              <Alert tone="info" title={t('builder.v4.noChanges')} />
+              <Alert tone="info" title={t('builder.noChanges')} />
             )}
             {diffQuery.data && (diffQuery.data.changes ?? []).length > 0 && (
               <div className="max-h-80 space-y-1.5 overflow-auto rounded-lg border border-border bg-surface-muted/30 p-3 font-mono text-[11px]">

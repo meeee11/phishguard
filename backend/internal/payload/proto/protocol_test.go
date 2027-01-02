@@ -103,8 +103,8 @@ func makeFrame(t *testing.T, seq uint64, body string) []byte {
 }
 
 func TestProtocolVectors(t *testing.T) {
-	path := filepath.Join("testdata", "vectors_v4.json")
-	codecEnv := []byte{0x04, 0x01, 0x02, 'k', '1', 0, 1, 2, 3, 0xff, 0xfe}
+	path := filepath.Join("testdata", "vectors_v1.json")
+	codecEnv := []byte{0x01, 0x01, 0x02, 'k', '1', 0, 1, 2, 3, 0xff, 0xfe}
 	codecVectors := make([]codecVector, 0, len(CodecIDs()))
 	for _, id := range CodecIDs() {
 		c, ok := CodecByID(id)
@@ -119,7 +119,7 @@ func TestProtocolVectors(t *testing.T) {
 			ID: id, ContentType: ct, EnvelopeHex: hex.EncodeToString(codecEnv), BodyHex: hex.EncodeToString(body),
 		})
 	}
-	vf := vectorFile{Version: 4, Vectors: []vectorEntry{
+	vf := vectorFile{Version: 1, Vectors: []vectorEntry{
 		makeVector(t, "basic", 0x11, 0x22, 0x33, 0x44, makeFrame(t, 1, `{"records":[]}`)),
 		makeVector(t, "utf8-body", 0x5a, 0x6b, 0x7c, 0x8d, makeFrame(t, 2, `{"records":[{"module":"id","type":"system.identity","fields":{"hostname":"主机"}}]}`)),
 	}, Codecs: codecVectors}
@@ -143,7 +143,7 @@ func TestProtocolVectors(t *testing.T) {
 	if err := json.Unmarshal(raw, &disk); err != nil {
 		t.Fatal(err)
 	}
-	if disk.Version != 4 || len(disk.Vectors) < 2 || len(disk.Codecs) != len(CodecIDs()) {
+	if disk.Version != 1 || len(disk.Vectors) < 2 || len(disk.Codecs) != len(CodecIDs()) {
 		t.Fatalf("unexpected vector file: %+v", disk)
 	}
 	for _, cv := range disk.Codecs {
@@ -212,7 +212,7 @@ func TestProtocolVectors(t *testing.T) {
 }
 
 func TestCodecRoundTrip(t *testing.T) {
-	env := []byte{0x04, 0x01, 0x02, 'k', '1', 0, 1, 2, 3, 0xff, 0xfe}
+	env := []byte{0x01, 0x01, 0x02, 'k', '1', 0, 1, 2, 3, 0xff, 0xfe}
 	for _, id := range CodecIDs() {
 		c, ok := CodecByID(id)
 		if !ok {

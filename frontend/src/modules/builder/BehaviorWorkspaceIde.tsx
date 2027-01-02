@@ -590,8 +590,8 @@ export function BehaviorWorkspaceIde({
           {isMainActive ? (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge size="sm" tone="brand">{t('builder.v4.cppEditorTitle')}</Badge>
-                <span className="text-[11px] text-ink-muted">{t('builder.v4.cppLines', { count: mainLines })}</span>
+                <Badge size="sm" tone="brand">{t('builder.cppEditorTitle')}</Badge>
+                <span className="text-[11px] text-ink-muted">{t('builder.cppLines', { count: mainLines })}</span>
                 <span className="text-[11px] text-ink-muted">{new TextEncoder().encode(customSource).length} B</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -605,7 +605,7 @@ export function BehaviorWorkspaceIde({
                   variant="secondary"
                   onClick={() => onChange({ ...value, custom_source: DEFAULT_CPP_SKELETON })}
                 >
-                  {t('builder.v4.cppLoadSkeleton')}
+                  {t('builder.cppLoadSkeleton')}
                 </Button>
                 <CopyButton text={customSource} className="h-7 w-7" />
               </div>

@@ -72,7 +72,7 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
         <Badge size="sm" tone="info">schema · Draft 2020-12</Badge>
       )}
       <section className="space-y-2.5">
-        <h4 className="text-xs font-semibold text-ink">{t('builder.v4.metadata')}</h4>
+        <h4 className="text-xs font-semibold text-ink">{t('builder.metadata')}</h4>
         <div className="grid gap-3 rounded-xl border border-border bg-surface-muted/25 p-3 sm:grid-cols-2">
           <Field label={t('builder.agent.iconAsset')}>
             <Select
@@ -110,27 +110,27 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
           </label>
         </div>
         <DisclosurePanel
-          title={t('builder.v4.versionInfo')}
-          summary={versionInfoCount > 0 ? t('builder.v4.versionInfoConfigured', { count: versionInfoCount }) : t('builder.v4.versionInfoSummary')}
+          title={t('builder.versionInfo')}
+          summary={versionInfoCount > 0 ? t('builder.versionInfoConfigured', { count: versionInfoCount }) : t('builder.versionInfoSummary')}
           icon={<FileText className="h-3.5 w-3.5" />}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('builder.v4.viFileDescription')}>
+            <Field label={t('builder.viFileDescription')}>
               <Input value={versionInfo.file_description ?? ''} onChange={e => setVersionInfoField('file_description', e.target.value)} />
             </Field>
-            <Field label={t('builder.v4.viProductName')}>
+            <Field label={t('builder.viProductName')}>
               <Input value={versionInfo.product_name ?? ''} onChange={e => setVersionInfoField('product_name', e.target.value)} />
             </Field>
-            <Field label={t('builder.v4.viCompanyName')}>
+            <Field label={t('builder.viCompanyName')}>
               <Input value={versionInfo.company_name ?? ''} onChange={e => setVersionInfoField('company_name', e.target.value)} />
             </Field>
-            <Field label={t('builder.v4.viOriginalFilename')}>
+            <Field label={t('builder.viOriginalFilename')}>
               <Input value={versionInfo.original_filename ?? ''} onChange={e => setVersionInfoField('original_filename', e.target.value)} />
             </Field>
-            <Field label={t('builder.v4.viFileVersion')}>
+            <Field label={t('builder.viFileVersion')}>
               <Input value={versionInfo.file_version ?? ''} placeholder="1.0.0.0" onChange={e => setVersionInfoField('file_version', e.target.value)} />
             </Field>
-            <Field label={t('builder.v4.viProductVersion')}>
+            <Field label={t('builder.viProductVersion')}>
               <Input value={versionInfo.product_version ?? ''} placeholder="1.0.0.0" onChange={e => setVersionInfoField('product_version', e.target.value)} />
             </Field>
           </div>
@@ -142,7 +142,7 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
           <h4 className="text-xs font-semibold text-ink">{t('builder.delivery.nodesTitle', { count: nodes.length })}</h4>
           <Button size="xs" variant="secondary" onClick={addNode}>
             <Plus className="h-3 w-3" />
-            {t('builder.v4.addNode')}
+            {t('builder.addNode')}
           </Button>
         </div>
         {nodes.map((n, idx) => (
@@ -151,7 +151,7 @@ export function PackagingEditor({ value, onChange, catalog, attachments, schema 
               <Field label={t('builder.delivery.nodeId')} className="w-28">
                 <Input value={n.id} onChange={e => patchNode(idx, { id: e.target.value })} />
               </Field>
-              <Field label={t('builder.v4.nodeType')} className="w-36">
+              <Field label={t('builder.nodeType')} className="w-36">
                 <Select
                   size="sm"
                   value={n.type}

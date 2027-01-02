@@ -218,7 +218,7 @@ export const sites = {
   "sites.config.liveRoutesTitle": 'Live Effective Routes',
   "sites.config.liveRoutesDesc": 'Active endpoints exposed by this site, including custom tracking prefixes, scenario pages, and route mounts.',
   "sites.config.prefixesTitle": 'Custom Route Prefixes',
-  "sites.config.prefixesDesc": 'Disguise built-in tracking and asset paths (/r, /o, /qr, /flow, /event, /assets) to blend into corporate portals. Leave blank for legacy defaults.',
+  "sites.config.prefixesDesc": 'Disguise built-in tracking and asset paths (/r, /o, /qr, /flow, /event, /assets) to blend into corporate portals. Leave blank for built-in defaults.',
   "sites.config.presetLabel": 'Presets',
   "sites.config.presetClassic": 'Classic (/r /o /qr)',
   "sites.config.presetSso": 'Enterprise SSO (/sso/auth)',

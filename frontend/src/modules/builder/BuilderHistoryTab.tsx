@@ -259,10 +259,10 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
                   {selected.hit_tier && (
                     <Badge size="sm" tone={hitTierTone(selected.hit_tier)}>
                       {selected.hit_tier === 'L1'
-                        ? t('builder.v4.hitTierL1')
+                        ? t('builder.hitTierL1')
                         : selected.hit_tier === 'L0'
-                          ? t('builder.v4.hitTierL0')
-                          : t('builder.v4.hitTierNone')}
+                          ? t('builder.hitTierL0')
+                          : t('builder.hitTierNone')}
                     </Badge>
                   )}
                 </dd>
@@ -283,7 +283,7 @@ export function BuilderHistoryTab({ recipes }: BuilderHistoryTabProps) {
               return (
                 <div className="space-y-2 rounded-xl border border-border bg-surface-muted/25 p-3.5">
                   <div className="flex items-center justify-between">
-                    <h4 className="font-semibold text-ink">{t('builder.v4.stageTimings')}</h4>
+                    <h4 className="font-semibold text-ink">{t('builder.stageTimings')}</h4>
                     <span className="font-mono text-[11px] text-ink-muted tnum">{selected.duration_ms} ms</span>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">

@@ -72,15 +72,16 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 			t.Fatalf("missing index %s", idx)
 		}
 	}
-	// Verify v8 migration dropped legacy smtp_pool_routes table and redundant indexes.
+	// Verify clean baseline schema does not contain retired tables or redundant indexes.
 	for _, name := range []string{
 		"smtp_pool_routes", "idx_perf_smtp_pool_routes_account",
 		"idx_perf_smtp_pool_routes_org", "idx_resource_revisions_resource",
+		"host_merge_conflicts", "agent_profiles", "delivery_profiles",
 	} {
 		var n int
 		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name=?`, name).Scan(&n))
 		if n != 0 {
-			t.Fatalf("legacy object %s should have been dropped by v8 migration", name)
+			t.Fatalf("retired object %s should not exist in clean baseline schema", name)
 		}
 	}
 	mustOK(t, db.Close())

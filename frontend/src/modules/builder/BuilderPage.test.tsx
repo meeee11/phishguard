@@ -82,14 +82,14 @@ vi.mock('@/api/system', async importOriginal => {
 });
 
 const customBehaviorConfig = {
-  schema_version: 4 as const,
+  schema_version: 1 as const,
   custom_source: '#include "agent_runtime.h"\nint main() { return 0; }\n',
 };
 const packagingConfig = {
-  schema_version: 4 as const,
+  schema_version: 1 as const,
   metadata: {},
   delivery: {
-    schema_version: 4,
+    schema_version: 1,
     entry: 'exe',
     nodes: [{ id: 'exe', type: 'executable', filename: 'invoice.exe', name_transform: 'rlo:pdf' }],
   },
@@ -99,19 +99,19 @@ function renderBuilder(initialUrl = '/builder') {
   return renderWithProviders(<BuilderPage />, { initialEntries: [initialUrl], routePath: '/builder' });
 }
 
-describe('BuilderPage v4', () => {
+describe('BuilderPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     let behaviors: Array<Record<string, unknown>> = [];
     mocks.getBuilderCatalog.mockResolvedValue({
-      runtime_version: 'agent-runtime-v4.0',
+      runtime_version: 'agent-runtime-v1.0',
       codecs: ['raw', 'json_b64', 'form_b64'],
       transports: ['https_post'],
       delivery_node_types: ['executable', 'document', 'text', 'shortcut'],
       delivery_containers: ['none', 'zip'],
       zip_encryptions: ['none', 'aes256'],
       builtin_transports: [{
-        schema_version: 4, builtin: true, transport: 'https_post', method: 'POST',
+        schema_version: 1, builtin: true, transport: 'https_post', method: 'POST',
         path: '/api/v1/telemetry', codec: 'raw',
         response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
       }],
@@ -119,7 +119,7 @@ describe('BuilderPage v4', () => {
     mocks.getBuilderDefaults.mockResolvedValue({
       behavior_profile: customBehaviorConfig,
       transport_profile: {
-        schema_version: 4, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw',
+        schema_version: 1, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw',
         response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
       },
       packaging_profile: packagingConfig,
@@ -133,7 +133,7 @@ describe('BuilderPage v4', () => {
       required: kind === 'behavior' ? ['schema_version', 'custom_source'] : kind === 'recipe' ? ['name', 'arch', 'refs'] : kind === 'packaging' ? ['schema_version', 'delivery'] : ['schema_version', 'codec'],
       properties: kind === 'behavior'
         ? {
-            schema_version: { type: 'integer', const: 4 }, custom_source: { type: 'string', minLength: 1 },
+            schema_version: { type: 'integer', const: 1 }, custom_source: { type: 'string', minLength: 1 },
             files: { type: 'array' }, compile: { type: 'object' },
           }
         : kind === 'recipe'
@@ -146,15 +146,15 @@ describe('BuilderPage v4', () => {
               output_name: { type: 'string' },
             }
           : kind === 'packaging'
-            ? { schema_version: { type: 'integer', const: 4 }, metadata: { type: 'object' }, delivery: { type: 'object' } }
-            : { schema_version: { type: 'integer', const: 4 }, builtin: { type: 'boolean' }, transport: { type: 'string' }, method: { type: 'string' }, path: { type: 'string' }, headers: { type: 'object' }, user_agent: { type: 'string' }, codec: { enum: ['raw', 'json_b64', 'form_b64'] }, response: { type: 'object' } },
+            ? { schema_version: { type: 'integer', const: 1 }, metadata: { type: 'object' }, delivery: { type: 'object' } }
+            : { schema_version: { type: 'integer', const: 1 }, builtin: { type: 'boolean' }, transport: { type: 'string' }, method: { type: 'string' }, path: { type: 'string' }, headers: { type: 'object' }, user_agent: { type: 'string' }, codec: { enum: ['raw', 'json_b64', 'form_b64'] }, response: { type: 'object' } },
     }));
     mocks.checkMingw.mockResolvedValue({ ok: true, error: '', compiler: 'x86_64-w64-mingw32-g++' });
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') return { data: behaviors, total: behaviors.length, page: 1, page_size: 100 };
       if (kind === 'packaging') {
         return {
-          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 1, config: packagingConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -192,12 +192,12 @@ describe('BuilderPage v4', () => {
     mocks.listAttachments.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 200 });
     mocks.listLlmConfigs.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
     mocks.createProfile.mockImplementation(async (kind: string, body: { name: string; config: unknown }) => {
-      const rec = { id: 'beh-1', kind, name: body.name, description: '', revision: 1, schema_version: 4, config: body.config, created_at: 1, updated_at: 1 };
+      const rec = { id: 'beh-1', kind, name: body.name, description: '', revision: 1, schema_version: 1, config: body.config, created_at: 1, updated_at: 1 };
       if (kind === 'behavior') behaviors = [rec as Record<string, unknown>];
       return rec;
     });
     mocks.updateProfile.mockImplementation(async (_kind: string, id: string, body: { name: string; config: unknown }) => ({
-      id, kind: 'behavior', name: body.name, description: '', revision: 2, schema_version: 4, config: body.config, created_at: 1, updated_at: 1,
+      id, kind: 'behavior', name: body.name, description: '', revision: 2, schema_version: 1, config: body.config, created_at: 1, updated_at: 1,
     }));
     mocks.generateSource.mockResolvedValue({
       source: '#include "agent_runtime.h"\nint main() { if (!agentrt::load_config()) return 11; return 0; }\n',
@@ -226,7 +226,7 @@ describe('BuilderPage v4', () => {
     expect(mocks.createProfile.mock.calls[0]![0]).toBe('behavior');
     expect(mocks.createProfile.mock.calls[0]![1].name).toBe('Corp Cpp Agent');
     expect(mocks.createProfile.mock.calls[0]![1].config).toEqual({
-      schema_version: 4,
+      schema_version: 1,
       custom_source: expect.stringContaining('agentrt::load_config'),
     });
   });
@@ -236,13 +236,13 @@ describe('BuilderPage v4', () => {
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
         return {
-          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 3, schema_version: 4, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 3, schema_version: 1, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
       if (kind === 'packaging') {
         return {
-          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 1, config: packagingConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -316,7 +316,7 @@ describe('BuilderPage v4', () => {
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
         return {
-          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 4, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 1, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -353,15 +353,15 @@ describe('BuilderPage v4', () => {
       total: 1, page: 1, page_size: 100,
     });
     const transportBase = {
-      schema_version: 4 as const, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw' as const,
+      schema_version: 1 as const, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry', codec: 'raw' as const,
       response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
     };
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'transport') {
         return {
           data: [
-            { id: 'builtin-https-raw@v1', kind: 'transport', name: '内置 HTTPS (raw)', description: '', revision: 1, builtin: true, schema_version: 4, config: transportBase, created_at: 1, updated_at: 1 },
-            { id: 'custom-tr', kind: 'transport', name: 'Custom Transport', description: '', revision: 2, builtin: false, schema_version: 4, config: transportBase, created_at: 1, updated_at: 1 },
+            { id: 'builtin-https-raw@v1', kind: 'transport', name: '内置 HTTPS (raw)', description: '', revision: 1, builtin: true, schema_version: 1, config: transportBase, created_at: 1, updated_at: 1 },
+            { id: 'custom-tr', kind: 'transport', name: 'Custom Transport', description: '', revision: 2, builtin: false, schema_version: 1, config: transportBase, created_at: 1, updated_at: 1 },
           ],
           total: 2, page: 1, page_size: 100,
         };
@@ -433,13 +433,13 @@ describe('BuilderPage v4', () => {
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
         return {
-          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 1, schema_version: 4, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 1, schema_version: 1, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
       if (kind === 'packaging') {
         return {
-          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 1, config: packagingConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -481,7 +481,7 @@ describe('BuilderPage v4', () => {
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
         return {
-          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 4, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'beh-1', kind: 'behavior', name: 'Corp Agent', description: '', revision: 2, schema_version: 1, config: customBehaviorConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -490,14 +490,14 @@ describe('BuilderPage v4', () => {
     mocks.listRevisions.mockResolvedValue({
       data: [
         { kind: 'behavior', resource_id: 'beh-1', revision: 2, name: 'Corp Agent', description: '', content_sha256: 'bbbb', config: customBehaviorConfig, note: 'v2', created_at: 2 },
-        { kind: 'behavior', resource_id: 'beh-1', revision: 1, name: 'Corp Agent', description: 'restored desc', content_sha256: 'aaaa', config: { schema_version: 4, custom_source: restoredSrc }, note: 'v1', created_at: 1 },
+        { kind: 'behavior', resource_id: 'beh-1', revision: 1, name: 'Corp Agent', description: 'restored desc', content_sha256: 'aaaa', config: { schema_version: 1, custom_source: restoredSrc }, note: 'v1', created_at: 1 },
       ],
       total: 2, page: 1, page_size: 100,
     });
     mocks.diffRevisions.mockResolvedValue({ kind: 'behavior', id: 'beh-1', from: 1, to: 2, changes: [] });
     mocks.restoreRevision.mockResolvedValue({
-      id: 'beh-1', kind: 'behavior', name: 'Corp Agent Restored', description: 'restored desc', revision: 3, schema_version: 4,
-      config: { schema_version: 4, custom_source: restoredSrc }, created_at: 1, updated_at: 3,
+      id: 'beh-1', kind: 'behavior', name: 'Corp Agent Restored', description: 'restored desc', revision: 3, schema_version: 1,
+      config: { schema_version: 1, custom_source: restoredSrc }, created_at: 1, updated_at: 3,
     });
 
     renderBuilder('/builder?tab=behavior');
@@ -542,10 +542,10 @@ describe('BuilderPage v4', () => {
     const user = userEvent.setup();
     const savedTransport = {
       id: 'tr-custom-1', kind: 'transport' as const, name: 'My Custom', description: '', revision: 1,
-      builtin: false, schema_version: 4,
+      builtin: false, schema_version: 1,
       // Backend omits empty headers (omitempty) and orders fields differently from DEFAULT_TRANSPORT_FALLBACK.
       config: {
-        schema_version: 4 as const, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry',
+        schema_version: 1 as const, transport: 'https_post', method: 'POST', path: '/api/v1/telemetry',
         codec: 'raw' as const, response: { max_retries: 3, base_backoff_ms: 1000, max_backoff_ms: 30000, jitter: true },
       },
       created_at: 1, updated_at: 1,
@@ -555,7 +555,7 @@ describe('BuilderPage v4', () => {
       if (kind === 'transport') return { data: customList, total: customList.length, page: 1, page_size: 100 };
       if (kind === 'packaging') {
         return {
-          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 4, config: packagingConfig, created_at: 1, updated_at: 1 }],
+          data: [{ id: 'pkg-1', kind: 'packaging', name: 'Zip Bundle', description: '', revision: 1, schema_version: 1, config: packagingConfig, created_at: 1, updated_at: 1 }],
           total: 1, page: 1, page_size: 100,
         };
       }
@@ -646,7 +646,7 @@ inline bool aes_gcm_encrypt(const uint8_t key[32],
   it('renders workspace directory tree and preserves files + compile options on save', async () => {
     const user = userEvent.setup();
     const wsCfg = {
-      schema_version: 4 as const,
+      schema_version: 1 as const,
       custom_source: '#include "agent_runtime.h"\n#include "include/helper.h"\nint main() { return helper(); }\n',
       compile: { std: 'c++20', optimization: 'Os', subsystem: 'console' },
       files: [
@@ -657,12 +657,12 @@ inline bool aes_gcm_encrypt(const uint8_t key[32],
     };
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
-        return { data: [{ id: 'beh-ws', kind: 'behavior', name: 'WS Agent', description: '', revision: 1, schema_version: 4, config: wsCfg, created_at: 1, updated_at: 1 }], total: 1, page: 1, page_size: 100 };
+        return { data: [{ id: 'beh-ws', kind: 'behavior', name: 'WS Agent', description: '', revision: 1, schema_version: 1, config: wsCfg, created_at: 1, updated_at: 1 }], total: 1, page: 1, page_size: 100 };
       }
       return { data: [], total: 0, page: 1, page_size: 100 };
     });
     mocks.updateProfile.mockImplementation(async (_kind: string, id: string, body: Record<string, unknown>) => ({
-      id, kind: 'behavior', name: body.name, description: body.description, revision: 2, schema_version: 4, config: body.config, created_at: 1, updated_at: 2,
+      id, kind: 'behavior', name: body.name, description: body.description, revision: 2, schema_version: 1, config: body.config, created_at: 1, updated_at: 2,
     }));
 
     renderBuilder('/builder');
@@ -683,26 +683,26 @@ inline bool aes_gcm_encrypt(const uint8_t key[32],
   it('hydrates full workspace bytes from detail endpoint when list returns summaries', async () => {
     const user = userEvent.setup();
     const strippedCfg = {
-      schema_version: 4 as const,
+      schema_version: 1 as const,
       custom_source: 'int main() { return 0; }',
       files: [{ path: 'resources/secret.pdf', size: 5, sha256: 'abc123', role: 'resource' }],
     };
     const fullCfg = {
-      schema_version: 4 as const,
+      schema_version: 1 as const,
       custom_source: 'int main() { return 0; }',
       files: [{ path: 'resources/secret.pdf', content_base64: 'aGVsbG8=' }],
     };
     mocks.listProfiles.mockImplementation(async (kind: string) => {
       if (kind === 'behavior') {
-        return { data: [{ id: 'beh-sum', kind: 'behavior', name: 'Summary Agent', description: '', revision: 3, schema_version: 4, config: strippedCfg, created_at: 1, updated_at: 1 }], total: 1, page: 1, page_size: 100 };
+        return { data: [{ id: 'beh-sum', kind: 'behavior', name: 'Summary Agent', description: '', revision: 3, schema_version: 1, config: strippedCfg, created_at: 1, updated_at: 1 }], total: 1, page: 1, page_size: 100 };
       }
       return { data: [], total: 0, page: 1, page_size: 100 };
     });
     mocks.getProfile.mockResolvedValue({
-      id: 'beh-sum', kind: 'behavior', name: 'Summary Agent', description: '', revision: 3, schema_version: 4, config: fullCfg, created_at: 1, updated_at: 1,
+      id: 'beh-sum', kind: 'behavior', name: 'Summary Agent', description: '', revision: 3, schema_version: 1, config: fullCfg, created_at: 1, updated_at: 1,
     });
     mocks.updateProfile.mockImplementation(async (_kind: string, id: string, body: Record<string, unknown>) => ({
-      id, kind: 'behavior', name: body.name, description: body.description, revision: 4, schema_version: 4, config: body.config, created_at: 1, updated_at: 2,
+      id, kind: 'behavior', name: body.name, description: body.description, revision: 4, schema_version: 1, config: body.config, created_at: 1, updated_at: 2,
     }));
 
     renderBuilder('/builder');
@@ -721,7 +721,7 @@ inline bool aes_gcm_encrypt(const uint8_t key[32],
     mocks.listProfiles.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
     mocks.listRecipes.mockResolvedValue({ data: [], total: 0, page: 1, page_size: 100 });
     mocks.createProfile.mockImplementation(async (kind: string, body: { name: string; config: unknown }) => ({
-      id: `${kind}-starter`, kind, name: body.name, description: '', revision: 1, schema_version: 4, config: body.config, created_at: 1, updated_at: 1,
+      id: `${kind}-starter`, kind, name: body.name, description: '', revision: 1, schema_version: 1, config: body.config, created_at: 1, updated_at: 1,
     }));
     mocks.createRecipe.mockImplementation(async (body: Record<string, unknown>) => ({
       id: 'rec-starter', revision: 1, created_at: 1, updated_at: 1, ...body,

@@ -38,7 +38,7 @@ func vectorConfigPayload() ConfigPayload {
 		},
 		Transport: TransportConfig{
 			Method: "POST", Path: "/api/v1/telemetry", Codec: "json_b64",
-			UserAgent: "PHISHGUARD-Runtime/4.0",
+			UserAgent: "PHISHGUARD-Runtime/1.0",
 			Headers:   map[string]string{"X-Trace": "abc", "Accept": "application/json"},
 			Response:  model.ResponsePolicy{MaxRetries: 3, BaseBackoffMs: 1000, MaxBackoffMs: 30000, Jitter: true},
 		},
@@ -59,11 +59,11 @@ func TestConfigVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	vf := configVectors{
-		Version: 4, Payload: payload,
+		Version: 1, Payload: payload,
 		BlockHex: hex.EncodeToString(block), PayloadHex: hex.EncodeToString(body),
 		PayloadLen: len(body), CRC32: crc32.ChecksumIEEE(body),
 	}
-	path := filepath.Join("..", "proto", "testdata", "config_vectors_v4.json")
+	path := filepath.Join("..", "proto", "testdata", "config_vectors_v1.json")
 	if os.Getenv("UPDATE_VECTORS") == "1" {
 		raw, merr := json.MarshalIndent(vf, "", "  ")
 		if merr != nil {
@@ -81,7 +81,7 @@ func TestConfigVectors(t *testing.T) {
 	if err := json.Unmarshal(raw, &disk); err != nil {
 		t.Fatal(err)
 	}
-	if disk.Version != 4 || disk.BlockHex == "" {
+	if disk.Version != 1 || disk.BlockHex == "" {
 		t.Fatalf("unexpected config vector file")
 	}
 	diskBlock, err := hex.DecodeString(disk.BlockHex)

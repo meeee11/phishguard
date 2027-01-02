@@ -13,7 +13,7 @@ import (
 )
 
 // The in-memory helpers below are the primary packaging API: they avoid
-// temporary files entirely and are used by the v4 build pipeline.
+// temporary files entirely and are used by the payload build pipeline.
 
 // PackageOptions describes optional in-memory PE resource mutations to apply
 // in a single winres load/rebuild pass (avoiding repeated full-EXE rewrites).

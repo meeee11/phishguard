@@ -90,10 +90,10 @@ describe('BeaconPage', () => {
         payload_status: 'active', first_seen_at: Date.now() - 60_000, last_seen_at: Date.now() - 10_000, checkin_count: 3,
       }],
       observations: [
-        { id: 'o1', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'id', module_type: 'system.identity', schema_version: 4, data_json: '{"hostname":"WS-FIN-01","username":"alice","is_admin":true,"custom_tag":"lab-zone"}', captured_at: Date.now(), created_at: Date.now() },
-        { id: 'o-os', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'os', module_type: 'system.os', schema_version: 4, data_json: '{"os_version":"Windows 11 Pro","os_build":"22631.3880","uptime_seconds":3600}', captured_at: Date.now(), created_at: Date.now() },
-        { id: 'o2', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'procs', module_type: 'process.list', schema_version: 4, data_json: '{"name":"explorer.exe","pid":1200,"exe_path":"C:\\\\Windows\\\\explorer.exe"}', captured_at: Date.now(), created_at: Date.now() },
-        { id: 'o3', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'procs', module_type: 'process.list', schema_version: 4, data_json: '{"name":"notepad.exe","pid":4242,"exe_path":"C:\\\\Windows\\\\notepad.exe"}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o1', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'id', module_type: 'system.identity', schema_version: 1, data_json: '{"hostname":"WS-FIN-01","username":"alice","is_admin":true,"custom_tag":"lab-zone"}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o-os', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'os', module_type: 'system.os', schema_version: 1, data_json: '{"os_version":"Windows 11 Pro","os_build":"22631.3880","uptime_seconds":3600}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o2', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'procs', module_type: 'process.list', schema_version: 1, data_json: '{"name":"explorer.exe","pid":1200,"exe_path":"C:\\\\Windows\\\\explorer.exe"}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o3', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'procs', module_type: 'process.list', schema_version: 1, data_json: '{"name":"notepad.exe","pid":4242,"exe_path":"C:\\\\Windows\\\\notepad.exe"}', captured_at: Date.now(), created_at: Date.now() },
       ],
       evidence: [
         { id: 'ev-1', payload_id: '0123456789abcdef0123456789abcdef', run_id: 'r1', host_id: 'host-1', category: 'screenshots', name: 'shot_01.jpg', storage_name: 'shot_01.jpg', content_type: 'image/jpeg', size_bytes: 20480, sha256: 'deadbeef', received_at: Date.now(), created_at: Date.now() },
@@ -139,7 +139,7 @@ describe('BeaconPage', () => {
         created_at: Date.now() - 60_000, updated_at: Date.now() - 10_000,
       },
       observations: [
-        { id: 'o-only-r1', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'run_only', module_type: 'custom.single_run', schema_version: 4, data_json: '{"marker":"only-this-run"}', captured_at: Date.now(), created_at: Date.now() },
+        { id: 'o-only-r1', run_id: 'r1', payload_id: '0123456789abcdef0123456789abcdef', host_id: 'host-1', instance: 'run_only', module_type: 'custom.single_run', schema_version: 1, data_json: '{"marker":"only-this-run"}', captured_at: Date.now(), created_at: Date.now() },
       ],
       evidence: [
         { id: 'ev-1', payload_id: '0123456789abcdef0123456789abcdef', run_id: 'r1', host_id: 'host-1', category: 'screenshots', name: 'shot_01.jpg', storage_name: 'shot_01.jpg', content_type: 'image/jpeg', size_bytes: 20480, sha256: 'deadbeef', received_at: Date.now(), created_at: Date.now() },

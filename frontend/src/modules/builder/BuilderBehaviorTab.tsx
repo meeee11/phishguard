@@ -56,7 +56,7 @@ export function BuilderBehaviorTab({
               size="sm"
               className="w-[260px]"
               value={selectedId}
-              placeholder={t('builder.v4.newProfile')}
+              placeholder={t('builder.newProfile')}
               ariaLabel={t('builder.ide.profilePickerLabel')}
               onValueChange={id => {
                 const hit = behaviors.find(b => b.id === id);
@@ -71,18 +71,18 @@ export function BuilderBehaviorTab({
             {revision ? (
               <Badge size="sm" tone="neutral">r{revision}</Badge>
             ) : (
-              <Badge size="sm" tone="neutral">{t('builder.v4.unsaved')}</Badge>
+              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
             )}
-            {dirty && <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>}
+            {dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="xs" variant="secondary" disabled={!editId} onClick={onOpenHistory}>
               <History className="h-3 w-3" />
-              {t('builder.v4.revisionHistory')}
+              {t('builder.revisionHistory')}
             </Button>
             <Button size="xs" variant="secondary" onClick={onOpenAi}>
               <Sparkles className="h-3 w-3" />
-              {t('builder.v4.aiCppTitle')}
+              {t('builder.aiCppTitle')}
             </Button>
             <Button
               size="iconSm"

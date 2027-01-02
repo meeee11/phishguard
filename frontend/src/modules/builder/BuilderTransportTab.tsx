@@ -70,7 +70,7 @@ export function BuilderTransportTab({
           </CardHeader>
           <CardContent className="space-y-4 px-3 py-3">
             <div className="space-y-1.5">
-              <div className="px-1 text-[11px] font-semibold text-ink-muted">{t('builder.v4.builtinGroup')}</div>
+              <div className="px-1 text-[11px] font-semibold text-ink-muted">{t('builder.builtinGroup')}</div>
               {builtins.map(item => {
                 const active = selectedId === item.id;
                 return (
@@ -87,7 +87,7 @@ export function BuilderTransportTab({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-ink">{item.name}</span>
-                      <Badge size="sm" tone="neutral">{t('builder.v4.builtinTag')}</Badge>
+                      <Badge size="sm" tone="neutral">{t('builder.builtinTag')}</Badge>
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] text-ink-muted">{item.id}</div>
                   </button>
@@ -96,9 +96,9 @@ export function BuilderTransportTab({
             </div>
 
             <div className="space-y-1.5 border-t border-border pt-3">
-              <div className="px-1 text-[11px] font-semibold text-ink-muted">{t('builder.v4.customGroup')}</div>
+              <div className="px-1 text-[11px] font-semibold text-ink-muted">{t('builder.customGroup')}</div>
               {customTransports.length === 0 ? (
-                <p className="px-2 py-4 text-center text-xs text-ink-muted">{t('builder.v4.emptyProfiles')}</p>
+                <p className="px-2 py-4 text-center text-xs text-ink-muted">{t('builder.emptyProfiles')}</p>
               ) : (
                 customTransports.map(item => {
                   const active = selectedId === item.id;
@@ -144,15 +144,15 @@ export function BuilderTransportTab({
                 <PanelLeftOpen className="h-3.5 w-3.5" />
               </Button>
             )}
-            <CardTitle>{isBuiltinView ? selectedId : (name || t('builder.v4.newTransport'))}</CardTitle>
+            <CardTitle>{isBuiltinView ? selectedId : (name || t('builder.newTransport'))}</CardTitle>
             {isBuiltinView ? (
-              <Badge size="sm" tone="neutral">{t('builder.v4.builtinTag')}</Badge>
+              <Badge size="sm" tone="neutral">{t('builder.builtinTag')}</Badge>
             ) : revision ? (
               <Badge size="sm" tone="neutral">r{revision}</Badge>
             ) : (
-              <Badge size="sm" tone="neutral">{t('builder.v4.unsaved')}</Badge>
+              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
             )}
-            {!isBuiltinView && dirty && <Badge size="sm" tone="warning">{t('builder.v4.dirtyBadge')}</Badge>}
+            {!isBuiltinView && dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -160,20 +160,20 @@ export function BuilderTransportTab({
               <Button
                 size="xs"
                 variant="primary"
-                onClick={() => onNewTransport({ ...draft, builtin: false }, t('builder.v4.customTransportCloneName', { codec: draft.codec }))}
+                onClick={() => onNewTransport({ ...draft, builtin: false }, t('builder.customTransportCloneName', { codec: draft.codec }))}
               >
                 <Copy className="h-3 w-3" />
-                {t('builder.v4.cloneAsCustom')}
+                {t('builder.cloneAsCustom')}
               </Button>
             ) : (
               <>
                 <Button size="xs" variant="secondary" disabled={!selectedId} onClick={onOpenHistory}>
                   <History className="h-3 w-3" />
-                  {t('builder.v4.revisionHistory')}
+                  {t('builder.revisionHistory')}
                 </Button>
                 <Button size="xs" variant="secondary" onClick={onOpenAi}>
                   <Sparkles className="h-3 w-3" />
-                  {t('builder.v4.aiDraft')}
+                  {t('builder.aiDraft')}
                 </Button>
                 <Button
                   size="iconSm"
@@ -187,7 +187,7 @@ export function BuilderTransportTab({
                 </Button>
                 <Button size="xs" variant="primary" loading={busy === 'save-transport'} onClick={onSave}>
                   <Save className="h-3 w-3" />
-                  {t('builder.v4.saveTransport')}
+                  {t('builder.saveTransport')}
                 </Button>
               </>
             )}
@@ -197,7 +197,7 @@ export function BuilderTransportTab({
         <CardContent className="space-y-4">
           {isBuiltinView ? (
             <>
-              <Alert tone="info" title={t('builder.v4.builtinReadonlyHint')} />
+              <Alert tone="info" title={t('builder.builtinReadonlyHint')} />
               <div className="grid gap-3 rounded-xl border border-border bg-surface-muted/20 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <div className="text-[11px] text-ink-muted">{t('builder.agent.wireMethod')}</div>
@@ -208,11 +208,11 @@ export function BuilderTransportTab({
                   <div className="mt-0.5 font-mono font-semibold text-ink">{draft.path || '/api/v1/telemetry'}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-ink-muted">{t('builder.v4.codec')}</div>
+                  <div className="text-[11px] text-ink-muted">{t('builder.codec')}</div>
                   <div className="mt-0.5 font-mono font-semibold text-ink">{draft.codec}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-ink-muted">{t('builder.v4.maxRetries')}</div>
+                  <div className="text-[11px] text-ink-muted">{t('builder.maxRetries')}</div>
                   <div className="mt-0.5 font-mono font-semibold text-ink">
                     {draft.response?.max_retries ?? 3} · {draft.response?.base_backoff_ms ?? 1000}–{draft.response?.max_backoff_ms ?? 30000} ms
                   </div>
@@ -222,7 +222,7 @@ export function BuilderTransportTab({
           ) : (
             <>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t('builder.v4.transportName')} required>
+                <Field label={t('builder.transportName')} required>
                   <Input value={name} onChange={e => onNameChange(e.target.value)} />
                 </Field>
                 <Field label={t('builder.profile.desc')}>

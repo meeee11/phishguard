@@ -19,8 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"phishguard/internal/csvutil"
 	"phishguard/internal/doctime"
@@ -35,7 +33,7 @@ import (
 )
 
 const (
-	archiveFormatVersion    = 2
+	archiveFormatVersion    = 1
 	maxArchiveManifestBytes = 32 << 20
 	maxArchiveEntryBytes    = 512 << 20
 	maxArchiveTotalBytes    = 4 << 30
@@ -54,36 +52,6 @@ func validArchivePayloadID(s string) bool {
 		}
 	}
 	return true
-}
-
-// validArchiveEvidenceCategory allows safe single-segment directory names including
-// non-ASCII categories such as "截图" alongside "evidence", "letters", and "screenshots".
-func validArchiveEvidenceCategory(s string) bool {
-	if s == "" || len(s) > 128 || s == "." || s == ".." || !utf8.ValidString(s) {
-		return false
-	}
-	if strings.ContainsAny(s, `/\:`) {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
-
-func safeEvidencePayloadDir(evidenceDir, catName, pid string) (string, bool) {
-	if !validArchiveEvidenceCategory(catName) || !validArchivePayloadID(pid) {
-		return "", false
-	}
-	catDir := filepath.Clean(filepath.Join(evidenceDir, catName))
-	target := filepath.Clean(filepath.Join(catDir, pid))
-	rel, err := filepath.Rel(catDir, target)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-		return "", false
-	}
-	return target, true
 }
 
 type countingWriter struct {
@@ -235,14 +203,6 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 		s.canaryClearHook(id, canaryHashes)
 	}
 
-	if s.evidenceDir != "" && len(payloadIDs) > 0 {
-		removable, err := s.archiveRepo.FilterUnreferencedPayloadIDs(ctx, payloadIDs)
-		if err != nil {
-			logutil.Warnf("archive %s: filter unreferenced payloads failed: %v", id, err)
-		} else if len(removable) > 0 {
-			removeEvidencePayloadDirs(s.evidenceDir, removable)
-		}
-	}
 	s.cleanupOrphanEvidenceFiles(ctx)
 	if err := s.archiveRepo.Vacuum(ctx); err != nil {
 		logutil.Warnf("archive %s: vacuum failed (archive is valid): %v", id, err)
@@ -312,26 +272,6 @@ func redactArchiveRow(table string, columns []string, row []store.ArchiveCell) [
 		}
 	}
 	return out
-}
-
-func removeEvidencePayloadDirs(evidenceDir string, payloadIDs []string) {
-	if strings.TrimSpace(evidenceDir) == "" || len(payloadIDs) == 0 {
-		return
-	}
-	cats, err := os.ReadDir(evidenceDir)
-	if err != nil {
-		return
-	}
-	for _, cat := range cats {
-		if !cat.IsDir() {
-			continue
-		}
-		for _, pid := range payloadIDs {
-			if target, ok := safeEvidencePayloadDir(evidenceDir, cat.Name(), pid); ok {
-				_ = os.RemoveAll(target)
-			}
-		}
-	}
 }
 
 func (s *Service) writeArchiveStreaming(ctx context.Context, dstPath string, campaign store.Campaign, at doctime.Instant, reportBytes []byte, reportErr error, payloadIDs []string) (int64, map[string]int, map[string]int, error) {
@@ -1068,23 +1008,17 @@ func (s *Service) extractEvidenceWithLocks(reader *zip.Reader, manifest archiveM
 		if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || path.Clean(rel) != rel || !filepath.IsLocal(filepath.FromSlash(rel)) {
 			return rollback(fmt.Errorf("archive path escapes evidence root: %s", f.Name))
 		}
-		expectedBlobSHA := ""
-		if strings.HasPrefix(rel, "blobs/") {
-			parts := strings.Split(rel, "/")
-			if len(parts) != 4 || !validArchiveBlobSHA256(parts[3]) || parts[1] != parts[3][:2] || parts[2] != parts[3][2:4] {
-				return rollback(fmt.Errorf("archive CAS evidence path is malformed: %s", f.Name))
-			}
-			if !allowedBlobs[parts[3]] {
-				return rollback(fmt.Errorf("archive CAS evidence entry %s does not belong to restored campaign links", f.Name))
-			}
-			expectedBlobSHA = parts[3]
-		} else {
-			// Legacy layout: expect <category>/<payload_id>/<filename>.
-			parts := strings.Split(rel, "/")
-			if len(parts) < 3 || !validArchiveEvidenceCategory(parts[0]) || !allowedPayloads[parts[1]] {
-				return rollback(fmt.Errorf("archive evidence entry %s does not belong to restored campaign payloads", f.Name))
-			}
+		if !strings.HasPrefix(rel, "blobs/") {
+			return rollback(fmt.Errorf("archive evidence entry %s must use CAS blobs/ layout", f.Name))
 		}
+		parts := strings.Split(rel, "/")
+		if len(parts) != 4 || !validArchiveBlobSHA256(parts[3]) || parts[1] != parts[3][:2] || parts[2] != parts[3][2:4] {
+			return rollback(fmt.Errorf("archive CAS evidence path is malformed: %s", f.Name))
+		}
+		if !allowedBlobs[parts[3]] {
+			return rollback(fmt.Errorf("archive CAS evidence entry %s does not belong to restored campaign links", f.Name))
+		}
+		expectedBlobSHA := parts[3]
 		target := filepath.Join(cleanRoot, filepath.FromSlash(rel))
 		if !strings.HasPrefix(target, rootPrefix) {
 			return rollback(fmt.Errorf("archive path escapes evidence root: %s", f.Name))

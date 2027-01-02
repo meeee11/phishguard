@@ -99,17 +99,17 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
     if (isCppMode) {
       if (cppSource === null) return;
       const draft: BehaviorProfileConfig = {
-        schema_version: 4,
+        schema_version: 1,
         custom_source: cppSource,
       };
       ctx.onAdopt(draft);
-      toast.success(t('builder.v4.aiAdopted'));
+      toast.success(t('builder.aiAdopted'));
       setCppSource(null);
       return;
     }
     if (!result) return;
     ctx.onAdopt(result.draft);
-    toast.success(t('builder.v4.aiAdopted'));
+    toast.success(t('builder.aiAdopted'));
     setResult(null);
   };
 
@@ -126,7 +126,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
         </div>
 
         <p className="text-xs leading-relaxed text-ink-secondary">
-          {isCppMode ? t('builder.v4.aiCppDesc') : t('builder.v4.aiDraftDesc')}
+          {isCppMode ? t('builder.aiCppDesc') : t('builder.aiDraftDesc')}
         </p>
 
         {error && <Alert tone="danger" title={error} />}
@@ -138,7 +138,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
           disabled={busy}
         />
 
-        <Field label={t('builder.v4.aiPrompt')}>
+        <Field label={t('builder.aiPrompt')}>
           <Textarea
             rows={4}
             value={prompt}
@@ -150,23 +150,23 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
                 void generate();
               }
             }}
-            placeholder={isCppMode ? t('builder.ai.promptPh') : t('builder.v4.aiPromptPh')}
+            placeholder={isCppMode ? t('builder.ai.promptPh') : t('builder.aiPromptPh')}
             className="text-xs"
           />
         </Field>
 
         {isCppMode && (
           <p className="rounded-lg border border-border bg-surface-muted/30 px-3 py-2 text-[11px] leading-relaxed text-ink-secondary">
-            {t('builder.v4.cppGuideAiHint')}
+            {t('builder.cppGuideAiHint')}
           </p>
         )}
 
         {isCppMode && cppSource !== null && (
           <div className="space-y-2 rounded-xl border border-border bg-surface-muted/25 p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-ink">{t('builder.v4.aiCandidate')}</span>
+              <span className="text-xs font-semibold text-ink">{t('builder.aiCandidate')}</span>
               <Button size="xs" variant="ghost" onClick={() => setCppSource(null)}>
-                {t('builder.v4.aiDiscard')}
+                {t('builder.aiDiscard')}
               </Button>
             </div>
             <CodeEditor language="cpp" height="240px" value={cppSource} onChange={() => {}} readOnly />
@@ -176,9 +176,9 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
         {!isCppMode && result && (
           <div className="space-y-2 rounded-xl border border-border bg-surface-muted/25 p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-ink">{t('builder.v4.aiCandidate')}</span>
+              <span className="text-xs font-semibold text-ink">{t('builder.aiCandidate')}</span>
               <Button size="xs" variant="ghost" onClick={() => setResult(null)}>
-                {t('builder.v4.aiDiscard')}
+                {t('builder.aiDiscard')}
               </Button>
             </div>
             {result.validation_warnings.length > 0 && (
@@ -193,7 +193,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
         {!hasCandidate && (
           <p className="flex items-center gap-1.5 text-[11px] text-ink-muted">
             <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {t('builder.v4.aiStageHint')}
+            {t('builder.aiStageHint')}
           </p>
         )}
       </div>
@@ -206,7 +206,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
             disabled={busy || !prompt.trim()}
             onClick={() => void generate()}
           >
-            {t('builder.v4.aiGenerate')}
+            {t('builder.aiGenerate')}
           </Button>
         )}
         <Button
@@ -217,7 +217,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
           onClick={() => (hasCandidate ? adopt() : void generate())}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          {hasCandidate ? t('builder.v4.aiAdopt') : t('builder.v4.aiGenerate')}
+          {hasCandidate ? t('builder.aiAdopt') : t('builder.aiGenerate')}
         </Button>
       </div>
     </div>

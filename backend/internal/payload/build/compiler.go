@@ -58,7 +58,7 @@ func AssetsDigest() string {
 }
 
 var builtinHeaderDescriptions = map[string]string{
-	"agent_runtime.h": "Entry header, AGCF config loader, telemetry Sink/Record helpers, and v4 encrypted transport",
+	"agent_runtime.h": "Entry header, AGCF config loader, telemetry Sink/Record helpers, and encrypted transport",
 	"agent_win.h":     "Windows host info, network/process queries, screenshot helper, timers, and local utilities",
 	"agent_crypto.h":  "CNG/BCrypt RNG, SHA-256, HMAC, HKDF, ECDH P-256, AES-256-GCM, hex, base64url, and CRC32",
 	"agent_json.h":    "Dependency-free JSON value DOM (JVal) and recursive-descent parser (parse_json)",

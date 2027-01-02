@@ -108,13 +108,6 @@ func main() {
 	resolvedDBPath := *dbPath
 	if resolvedDBPath == "" {
 		resolvedDBPath = filepath.Join(*dataDir, "phishguard.db")
-		if _, err := os.Stat(resolvedDBPath); os.IsNotExist(err) {
-			legacyDB := filepath.Join(*dataDir, "fishtool.db")
-			if _, lerr := os.Stat(legacyDB); lerr == nil {
-				resolvedDBPath = legacyDB
-				logger.Infof("using existing legacy database %s (rename to phishguard.db when convenient)", legacyDB)
-			}
-		}
 	}
 	db, err := sqlite.OpenSQLiteAndMigrate(context.Background(), resolvedDBPath)
 	mustLog("database migration", err)

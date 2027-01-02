@@ -296,7 +296,7 @@ func registerTools() []Tool {
 		ep("ops_health_detail", "GET /api/healthz/detail", "Deep health: subsystem inventory (campaign counts, SMTP accounts, running sites)."),
 		ep("ops_status", "GET /api/operations/status", "Operational status snapshot (scheduler, listeners, background workers)."),
 	)
-	// Beacon v4 telemetry
+	// Beacon telemetry
 	add("beacon",
 		epPage("beacon_listeners_list", "GET /api/beacon/listeners", "List beacon listeners with runtime status and transport codec mode.", ps("q", "Search name/bind/host/port.")),
 		ep("beacon_listeners_get", "GET /api/beacon/listeners/{listener_id}", "Get one v4 beacon listener."),

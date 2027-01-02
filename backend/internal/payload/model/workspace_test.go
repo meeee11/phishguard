@@ -83,7 +83,7 @@ func TestWorkspaceFilesValidationAndRoles(t *testing.T) {
 
 func TestCompileOptionsValidationAndNormalization(t *testing.T) {
 	bp := BehaviorProfile{
-		SchemaVersion: 4,
+		SchemaVersion: 1,
 		CustomSource:  "int main() { return 0; }",
 		Compile:       &CompileOptions{Std: "c++20", Defines: []string{"FOO=1"}, IncludeDirs: []string{"include/", `inc\sub\`}, FlagsPreset: []string{"fno-rtti", "fno-rtti"}},
 		Files: []WorkspaceFile{
@@ -106,7 +106,7 @@ func TestCompileOptionsValidationAndNormalization(t *testing.T) {
 		t.Fatalf("schema rejected valid behavior with workspace: %v", err)
 	}
 
-	emptyCompile := BehaviorProfile{SchemaVersion: 4, CustomSource: "int main(){return 0;}", Compile: &CompileOptions{}}
+	emptyCompile := BehaviorProfile{SchemaVersion: 1, CustomSource: "int main(){return 0;}", Compile: &CompileOptions{}}
 	NormalizeBehaviorProfile(&emptyCompile)
 	if emptyCompile.Compile != nil {
 		t.Fatal("empty compile options should normalize to nil")
@@ -130,7 +130,7 @@ func TestCompileOptionsValidationAndNormalization(t *testing.T) {
 	}
 	for i, co := range badCompile {
 		b := BehaviorProfile{
-			SchemaVersion: 4, CustomSource: "int main(){return 0;}",
+			SchemaVersion: 1, CustomSource: "int main(){return 0;}",
 			Compile: co, Files: []WorkspaceFile{{Path: "include/a.h", Content: "#pragma once"}},
 		}
 		if err := ValidateBehaviorProfile(&b); err == nil {
@@ -139,8 +139,8 @@ func TestCompileOptionsValidationAndNormalization(t *testing.T) {
 	}
 
 	badFileConfigs := []BehaviorProfile{
-		{SchemaVersion: 4, CustomSource: "int main(){return 0;}", Files: []WorkspaceFile{{Path: "../escape.h", Content: "x"}}},
-		{SchemaVersion: 4, CustomSource: "int main(){return 0;}", Files: []WorkspaceFile{{Path: "agent_runtime.h", Content: "x"}}},
+		{SchemaVersion: 1, CustomSource: "int main(){return 0;}", Files: []WorkspaceFile{{Path: "../escape.h", Content: "x"}}},
+		{SchemaVersion: 1, CustomSource: "int main(){return 0;}", Files: []WorkspaceFile{{Path: "agent_runtime.h", Content: "x"}}},
 	}
 	for i, b := range badFileConfigs {
 		if err := ValidateBehaviorProfile(&b); err == nil {
@@ -173,7 +173,7 @@ func TestWorkspaceDigestsAndAuditSnapshots(t *testing.T) {
 		t.Fatal("resource digest must change when resources/ content changes")
 	}
 
-	b := BehaviorProfile{SchemaVersion: 4, CustomSource: "int main(){return 0;}", Files: f1}
+	b := BehaviorProfile{SchemaVersion: 1, CustomSource: "int main(){return 0;}", Files: f1}
 	snap := BehaviorSnapshotForAudit(b)
 	var m map[string]any
 	if err := json.Unmarshal(snap, &m); err != nil {

@@ -53,7 +53,7 @@ export interface CompileOptionsConfig {
   flags_preset?: string[];
 }
 export interface BehaviorProfileConfig {
-  schema_version: 4;
+  schema_version: 1;
   custom_source: string;
   files?: WorkspaceFile[];
   compile?: CompileOptionsConfig;
@@ -82,7 +82,7 @@ export interface ResponsePolicy {
   jitter: boolean;
 }
 export interface TransportProfileConfig {
-  schema_version: 4;
+  schema_version: 1;
   builtin?: boolean;
   transport?: string;
   method?: string;
@@ -106,7 +106,7 @@ export interface DeliveryProfileConfig {
   };
 }
 export interface PackagingProfileConfig {
-  schema_version: 4;
+  schema_version: 1;
   metadata: {
     icon_attachment_id?: string;
     resources_attachment_id?: string;

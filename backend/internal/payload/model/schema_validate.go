@@ -33,7 +33,7 @@ func ValidateAgainstSchema(kind string, raw []byte) error {
 			return fmt.Errorf("decode generated schema: %w", err)
 		}
 		compiler := jsonschema.NewCompiler()
-		url := fmt.Sprintf("https://phishguard.local/schemas/v4/%s.schema.json", kind)
+		url := fmt.Sprintf("https://phishguard.local/schemas/v1/%s.schema.json", kind)
 		if err := compiler.AddResource(url, schemaDoc); err != nil {
 			return err
 		}

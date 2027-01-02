@@ -24,7 +24,7 @@ import (
 	"phishguard/pkg/i18n"
 )
 
-func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testing.T) {
+func TestArchiveCJKEvidenceStreamingAndCallbackRestoreAfterSiteDelete(t *testing.T) {
 	ctx := context.Background()
 	_ = i18n.Load()
 	db, err := sqlite.OpenSQLiteAndMigrate(ctx, filepath.Join(t.TempDir(), "archive-audit.db"))
@@ -69,7 +69,7 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 		t.Fatal(err)
 	}
 
-	// Store a CJK-category screenshot in the v4 evidence CAS.
+	// Store a CJK-category screenshot in the evidence CAS.
 	cjkData := []byte("cjk-screenshot-bytes")
 	cjkSum := sha256.Sum256(cjkData)
 	cjkSHA := hex.EncodeToString(cjkSum[:])
@@ -124,8 +124,8 @@ func TestArchiveCJKEvidenceStreamingV2AndCallbackRestoreAfterSiteDelete(t *testi
 			var m archiveManifest
 			_ = json.NewDecoder(rc).Decode(&m)
 			_ = rc.Close()
-			if m.FormatVersion != 2 || len(m.TableFiles) == 0 {
-				t.Fatalf("expected v2 streaming manifest, got v=%d table_files=%d", m.FormatVersion, len(m.TableFiles))
+			if m.FormatVersion != archiveFormatVersion || len(m.TableFiles) == 0 {
+				t.Fatalf("expected v%d streaming manifest, got v=%d table_files=%d", archiveFormatVersion, m.FormatVersion, len(m.TableFiles))
 			}
 		}
 	}

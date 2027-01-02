@@ -1,5 +1,5 @@
 #pragma once
-// Win32 collection and helper primitives used by the generic v4 runtime.
+// Win32 collection and helper primitives used by the generic agent runtime.
 
 #include <string>
 #include <vector>

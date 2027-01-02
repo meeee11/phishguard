@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestSecretServiceRoundTripAndLegacyAADFallback(t *testing.T) {
+func TestSecretServiceRoundTripAndAADIsolation(t *testing.T) {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
@@ -19,18 +19,20 @@ func TestSecretServiceRoundTripAndLegacyAADFallback(t *testing.T) {
 	}
 	dec, err := svc.Decrypt(enc, LabelSMTPPassword)
 	if err != nil || dec != "s3cr3t-value" {
-		t.Fatalf("Decrypt new AAD = (%q, %v)", dec, err)
+		t.Fatalf("Decrypt = (%q, %v)", dec, err)
+	}
+	if _, err := svc.Decrypt(enc, LabelLLMAPIKey); err == nil {
+		t.Fatal("expected decryption under mismatched label AAD to fail")
 	}
 
-	// Simulate ciphertext sealed with pre-rename "fishtool:" AAD.
+	// Ciphertext sealed under a foreign AAD must be rejected.
 	nonce := make([]byte, svc.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		t.Fatal(err)
 	}
-	sealed := svc.aead.Seal(nonce, nonce, []byte("legacy-secret"), []byte("fishtool:"+LabelSMTPPassword))
-	legacyCT := "v1|" + base64.StdEncoding.EncodeToString(sealed)
-	got, err := svc.Decrypt(legacyCT, LabelSMTPPassword)
-	if err != nil || got != "legacy-secret" {
-		t.Fatalf("Decrypt legacy AAD = (%q, %v)", got, err)
+	sealed := svc.aead.Seal(nonce, nonce, []byte("wrong-aad"), []byte("foreign:"+LabelSMTPPassword))
+	foreignCT := "v1|" + base64.StdEncoding.EncodeToString(sealed)
+	if _, err := svc.Decrypt(foreignCT, LabelSMTPPassword); err == nil {
+		t.Fatal("expected foreign AAD ciphertext to be rejected")
 	}
 }

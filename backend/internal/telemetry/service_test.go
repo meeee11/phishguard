@@ -79,9 +79,9 @@ func newTestEnv(t *testing.T) *testEnv {
 
 func (e *testEnv) issue(payloadID, codec string) {
 	e.t.Helper()
-	behavior := model.BehaviorProfile{SchemaVersion: 4, CustomSource: "int main() { return 0; }\n"}
+	behavior := model.BehaviorProfile{SchemaVersion: 1, CustomSource: "int main() { return 0; }\n"}
 	tp := model.TransportProfile{
-		SchemaVersion: 4, Transport: "https_post", Method: "POST", Path: "/api/v1/telemetry", Codec: codec,
+		SchemaVersion: 1, Transport: "https_post", Method: "POST", Path: "/api/v1/telemetry", Codec: codec,
 		Response: model.ResponsePolicy{MaxRetries: 1, BaseBackoffMs: 10, MaxBackoffMs: 100},
 	}
 	model.NormalizeTransportProfile(&tp)
@@ -156,7 +156,7 @@ func eventsBody(hostname, user, machineID, macs string) []byte {
 	return b
 }
 
-func TestV4CallbackEndToEndReplayHostResolutionEvidenceAndRevoke(t *testing.T) {
+func TestCallbackEndToEndReplayHostResolutionEvidenceAndRevoke(t *testing.T) {
 	e := newTestEnv(t)
 	payloadID := "0123456789abcdef0123456789abcdef"
 	e.issue(payloadID, "raw")

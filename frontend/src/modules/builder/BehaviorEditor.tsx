@@ -26,18 +26,18 @@ export function BehaviorEditor({
       />
 
       <DisclosurePanel
-        title={t('builder.v4.cppGuideTitle')}
-        summary={t('builder.v4.cppGuideSummary')}
+        title={t('builder.cppGuideTitle')}
+        summary={t('builder.cppGuideSummary')}
         icon={<BookOpen className="h-3.5 w-3.5" />}
       >
         <div className="space-y-3 text-xs leading-relaxed text-ink-secondary">
           <div className="space-y-1">
-            <div className="font-semibold text-ink">{t('builder.v4.cppGuideEntryTitle')}</div>
-            <p>{t('builder.v4.cppGuideEntryDesc')}</p>
+            <div className="font-semibold text-ink">{t('builder.cppGuideEntryTitle')}</div>
+            <p>{t('builder.cppGuideEntryDesc')}</p>
           </div>
           <div className="space-y-1">
-            <div className="font-semibold text-ink">{t('builder.v4.cppGuideIncludeTitle')}</div>
-            <p>{t('builder.v4.cppGuideIncludeDesc')}</p>
+            <div className="font-semibold text-ink">{t('builder.cppGuideIncludeTitle')}</div>
+            <p>{t('builder.cppGuideIncludeDesc')}</p>
           </div>
           {(builtinHeaders.length > 0 || customHeaders.length > 0) && onOpenHeaders && (
             <div className="space-y-1.5">
@@ -63,8 +63,8 @@ export function BehaviorEditor({
             </div>
           )}
           <div className="space-y-1">
-            <div className="font-semibold text-ink">{t('builder.v4.cppGuideRuntimeTitle')}</div>
-            <p>{t('builder.v4.cppGuideRuntimeDesc')}</p>
+            <div className="font-semibold text-ink">{t('builder.cppGuideRuntimeTitle')}</div>
+            <p>{t('builder.cppGuideRuntimeDesc')}</p>
             <div className="grid gap-1.5 rounded-lg border border-border bg-surface-muted/30 p-2.5 font-mono text-[11px] text-ink">
               <div>agentrt::load_config() / agentrt::config()</div>
               <div>agentrt::Sink · agentrt::Record · agentrt::str_field / int_field / bool_field</div>

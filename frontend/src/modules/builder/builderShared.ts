@@ -72,10 +72,10 @@ export const PACKAGING_QUICK_PRESETS: readonly PackagingPresetItem[] = [
     id: 'direct_exe',
     labelKey: 'builder.guide.presetDirect',
     config: {
-      schema_version: 4,
+      schema_version: 1,
       metadata: { strip_manifest: true },
       delivery: {
-        schema_version: 4,
+        schema_version: 1,
         entry: 'exe',
         nodes: [{ id: 'exe', type: 'executable', filename: 'report.exe' }],
         container: { type: 'none' },
@@ -86,10 +86,10 @@ export const PACKAGING_QUICK_PRESETS: readonly PackagingPresetItem[] = [
     id: 'plain_zip',
     labelKey: 'builder.guide.presetPlainZip',
     config: {
-      schema_version: 4,
+      schema_version: 1,
       metadata: { strip_manifest: true },
       delivery: {
-        schema_version: 4,
+        schema_version: 1,
         entry: 'exe',
         nodes: [
           { id: 'exe', type: 'executable', filename: 'report.exe' },
@@ -109,10 +109,10 @@ export const PACKAGING_QUICK_PRESETS: readonly PackagingPresetItem[] = [
     id: 'aes_zip',
     labelKey: 'builder.guide.presetAesZip',
     config: {
-      schema_version: 4,
+      schema_version: 1,
       metadata: { strip_manifest: true },
       delivery: {
-        schema_version: 4,
+        schema_version: 1,
         entry: 'exe',
         nodes: [
           { id: 'exe', type: 'executable', filename: 'report.exe' },
@@ -301,12 +301,12 @@ export function parseHeaderSymbols(source: string): HeaderSymbol[] {
 }
 
 export const DEFAULT_BEHAVIOR_FALLBACK: BehaviorProfileConfig = {
-  schema_version: 4,
+  schema_version: 1,
   custom_source: DEFAULT_CPP_SKELETON,
 };
 
 export const DEFAULT_TRANSPORT_FALLBACK: TransportProfileConfig = {
-  schema_version: 4,
+  schema_version: 1,
   transport: 'https_post',
   method: 'POST',
   path: '/api/v1/telemetry',
@@ -316,10 +316,10 @@ export const DEFAULT_TRANSPORT_FALLBACK: TransportProfileConfig = {
 };
 
 export const DEFAULT_PACKAGING_FALLBACK: PackagingProfileConfig = {
-  schema_version: 4,
+  schema_version: 1,
   metadata: {},
   delivery: {
-    schema_version: 4,
+    schema_version: 1,
     entry: 'exe',
     nodes: [{ id: 'exe', type: 'executable', filename: 'report.exe' }],
   },

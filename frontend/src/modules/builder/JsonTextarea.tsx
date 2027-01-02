@@ -66,7 +66,7 @@ export function JsonTextarea({ value, onChange, onValidityChange, rows = 3, clas
             validCbRef.current?.(true);
             onChange(parsed);
           } catch {
-            setError(t('builder.v4.jsonSyntaxError'));
+            setError(t('builder.jsonSyntaxError'));
             validCbRef.current?.(false);
           }
         }}

@@ -204,7 +204,7 @@ const scenarioArchitectSystemPrompt = `You are a Principal Security-Awareness Ar
 OUTPUT CONTRACT:
 Return ONLY ONE valid JSON object (no markdown fences, no commentary) matching this exact schema:
 {
-  "format_version": "2.0",
+  "format_version": "1.0",
   "name": "Concise scenario title",
   "description": "1-2 sentence drill purpose & flow summary",
   "entry_page_path": "verify",
@@ -322,7 +322,7 @@ func normalizeGeneratedScenario(ctx context.Context, sc *dto.ScenarioImportReque
 		}
 	}
 
-	sc.FormatVersion = "2.0"
+	sc.FormatVersion = "1.0"
 	sc.Name = strings.TrimSpace(rePlainTextTplMarker.ReplaceAllString(sc.Name, ""))
 	if sc.Name == "" {
 		sc.Name = pick("AI 演练场景", "AI Drill Scenario")

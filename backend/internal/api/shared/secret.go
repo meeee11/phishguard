@@ -154,11 +154,7 @@ func (s *SecretService) Decrypt(ciphertext, label string) (string, error) {
 	}
 	plain, err := s.aead.Open(nil, buf[:nonceSize], buf[nonceSize:], aad)
 	if err != nil {
-		// Backward compatibility for ciphertexts encrypted before the PHISHGUARD rename.
-		plain, err = s.aead.Open(nil, buf[:nonceSize], buf[nonceSize:], []byte("fishtool:"+label))
-		if err != nil {
-			return "", fmt.Errorf("decrypt failed: decrypt: %w", err)
-		}
+		return "", fmt.Errorf("decrypt failed: decrypt: %w", err)
 	}
 	return string(plain), nil
 }

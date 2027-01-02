@@ -1,4 +1,4 @@
-// Package proto implements the v4 encrypted callback protocol: the wire
+// Package proto implements the encrypted callback protocol: the wire
 // envelope (ECDH P-256 + HKDF-SHA256 + AES-256-GCM with full-header AAD), the
 // inner logical frames, transport codecs and shared deterministic vectors.
 package proto
@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	OuterMagic   byte = 0x04
+	OuterMagic   byte = 0x01
 	SuiteECDP256 byte = 0x01
 
 	SaltLen       = 16
@@ -32,7 +32,7 @@ const (
 
 	InnerHeaderLen     = 1 + PayloadIDSize + 8 + 8 + 1 + 1 + 4
 	MaxFramePlainBytes = 12 << 20
-	KDFInfoPrefix      = "pg-env-v4"
+	KDFInfoPrefix      = "pg-env-v1"
 )
 
 var (
@@ -40,7 +40,7 @@ var (
 	ErrInvalidFrame    = errors.New("invalid inner frame")
 )
 
-// Envelope is the parsed v4 wire envelope.
+// Envelope is the parsed wire envelope.
 type Envelope struct {
 	Version    byte
 	Suite      byte

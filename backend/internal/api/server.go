@@ -264,11 +264,6 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	beaconSvc.SetBroker(s.broker)
 	s.beaconHandler = beaconhdlr.New(st, beaconSvc, s.auditLogger.Write, evidenceDir)
 	s.beaconHandler.SetBroker(s.broker)
-	if n, merr := st.MigrateLegacyEvidenceCAS(context.Background(), evidenceDir); merr != nil {
-		logutil.Warnf("telemetry: legacy evidence CAS migration: %v", merr)
-	} else if n > 0 {
-		logutil.Infof("telemetry: migrated %d legacy evidence files into CAS", n)
-	}
 
 	compiler := payloadbuild.NewCompiler()
 	buildSvc := payloadbuild.New(st, nil, compiler, nil)

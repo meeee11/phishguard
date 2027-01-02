@@ -463,7 +463,7 @@ export function CampaignsPage() {
         <CampaignMetricStrip summary={summary} onSelectStatus={next => setRawStatus(next)} />
       ) : null}
 
-      {/* Collapsible Live Running Spotlight (restored from v2.15 operational deck) */}
+      {/* Collapsible Live Running Spotlight */}
       {runningSpotlight.length > 0 && (
         <div className="mb-5 rounded-xl border border-success-border/90 bg-success-soft/40 p-3.5">
           <button

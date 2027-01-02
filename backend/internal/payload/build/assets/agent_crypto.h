@@ -1,5 +1,5 @@
 #pragma once
-// v4 protocol cryptography and encoding helpers: ECDH P-256, HKDF-SHA256,
+// Protocol cryptography and encoding helpers: ECDH P-256, HKDF-SHA256,
 // AES-256-GCM, base64url, hex, CRC32.
 
 #include <winsock2.h>
