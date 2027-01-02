@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertCircle, Check, Copy, RotateCcw, Save } from 'lucide-react';
+import { AlertCircle, Check, RotateCcw, Save } from 'lucide-react';
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, LoadErrorAlert, Skeleton, Switch, type BadgeTone, type InputProps } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -164,16 +164,6 @@ export function MetricTile({ label, value, sub, className, labelClassName, value
       <div className={cn('mt-1 font-mono text-base font-semibold text-ink tnum', valueClassName)}>{value}</div>
       {sub !== undefined && <div className={cn('mt-1 text-[11px] text-ink-muted tnum', subClassName)}>{sub}</div>}
     </div>
-  );
-}
-
-export function CopyButton({ copied, label, variant = 'secondary', size = 'xs', onClick }: {
-  copied?: boolean; label: string; variant?: 'secondary' | 'soft'; size?: 'xs' | 'sm'; onClick: () => void;
-}) {
-  return (
-    <Button size={size} variant={variant} onClick={onClick}>
-      {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}{label}
-    </Button>
   );
 }
 

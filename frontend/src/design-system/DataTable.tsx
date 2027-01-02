@@ -1,10 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
-  type ColumnDef, type Renderable, type Row, type RowData, type SortingState,
-} from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { getErrorMessage } from '@/api/client';
+import { getErrorMessage } from '@/api/errors';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { PAGE_SIZE_OPTIONS } from '@/lib/usePageSize';
@@ -14,31 +10,79 @@ import { Checkbox } from './Checkbox';
 import { Alert, EmptyState, Skeleton } from './Feedback';
 import { Select } from './Select';
 
-declare module '@tanstack/react-table' {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  interface ColumnMeta<TData extends RowData, TValue> {
-    align?: 'left' | 'right' | 'center';
-    className?: string;
-  }
+export interface ColumnSort {
+  id: string;
+  desc: boolean;
+}
+export type SortingState = ColumnSort[];
+
+export interface ColumnMeta {
+  align?: 'left' | 'right' | 'center';
+  className?: string;
 }
 
-function renderColumnTemplate<TProps extends object>(template: Renderable<TProps> | undefined, props: TProps): ReactNode {
-  if (!template) return null;
-  if (typeof template === 'function') {
-    const proto = (template as { prototype?: { isReactComponent?: unknown } }).prototype;
-    return proto?.isReactComponent ? flexRender(template, props) : (template as (ctx: TProps) => ReactNode)(props);
-  }
-  return flexRender(template, props);
+export interface CellContext<T, V = unknown> {
+  row: { original: T; id: string; index: number };
+  getValue: () => V;
+  column: { id: string };
+}
+
+export interface HeaderContext<T> {
+  column: { id: string };
+  table?: T;
+}
+
+export interface ColumnDef<T, V = unknown> {
+  id?: string;
+  accessorKey?: (keyof T & string) | (string & {});
+  accessorFn?: (originalRow: T, index: number) => V;
+  header?: ReactNode | ((ctx: HeaderContext<T>) => ReactNode);
+  cell?: ReactNode | ((ctx: CellContext<T, V>) => ReactNode);
+  enableSorting?: boolean;
+  meta?: ColumnMeta;
+}
+
+function resolveColumnId<T>(col: ColumnDef<T, unknown>, idx: number): string {
+  return col.id ?? (typeof col.accessorKey === 'string' ? col.accessorKey : `col_${idx}`);
+}
+
+function getColumnValue<T>(col: ColumnDef<T, unknown>, row: T, index: number): unknown {
+  if (col.accessorFn) return col.accessorFn(row, index);
+  if (col.accessorKey) return (row as Record<string, unknown>)[col.accessorKey];
+  return undefined;
+}
+
+function formatPrimitiveValue(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
+  if (v instanceof Date) return v.toISOString();
+  return '';
+}
+
+function compareSortValues(a: unknown, b: unknown): number {
+  if (a === b) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b);
+  return formatPrimitiveValue(a).localeCompare(formatPrimitiveValue(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+interface TableRowItem<T> {
+  id: string;
+  index: number;
+  original: T;
 }
 
 const colAlign = (id: string, metaAlign?: 'left' | 'right' | 'center') =>
   metaAlign ?? (id === 'actions' || id === 'inspect' ? 'right' : 'left');
 
 interface DataTableRowProps<T> {
-  row: Row<T>;
+  row: TableRowItem<T>;
   rowId: string;
   rowIndex?: number;
   columns: ColumnDef<T, unknown>[];
+  columnIds: string[];
   selectable: boolean;
   isSelected: boolean;
   onRowClick?: (row: T) => void;
@@ -48,7 +92,7 @@ interface DataTableRowProps<T> {
 }
 
 function DataTableRowInner<T>({
-  row, rowId, rowIndex, selectable, isSelected, onRowClick, onRowMouseEnter, onToggleOne, selectRowLabel,
+  row, rowId, rowIndex, columns, columnIds, selectable, isSelected, onRowClick, onRowMouseEnter, onToggleOne, selectRowLabel,
 }: DataTableRowProps<T>) {
   const shiftHeldRef = useRef(false);
   return (
@@ -97,12 +141,19 @@ function DataTableRowInner<T>({
           />
         </td>
       )}
-      {row.getVisibleCells().map(cell => {
-        const meta = cell.column.columnDef.meta;
-        const align = colAlign(cell.column.id, meta?.align);
+      {columns.map((col, idx) => {
+        const colId = columnIds[idx]!;
+        const meta = col.meta;
+        const align = colAlign(colId, meta?.align);
+        const value = getColumnValue(col, row.original, row.index);
+        const rendered = col.cell === undefined
+          ? (value == null ? null : formatPrimitiveValue(value))
+          : typeof col.cell === 'function'
+            ? col.cell({ row, getValue: () => value, column: { id: colId } })
+            : col.cell;
         return (
-          <td key={cell.id} className={cn('px-4 py-3 align-middle text-ink', align === 'right' && 'text-right', align === 'center' && 'text-center', meta?.className)}>
-            {renderColumnTemplate(cell.column.columnDef.cell, cell.getContext())}
+          <td key={colId} className={cn('px-4 py-3 align-middle text-ink', align === 'right' && 'text-right', align === 'center' && 'text-center', meta?.className)}>
+            {rendered}
           </td>
         );
       })}
@@ -168,14 +219,13 @@ export function DataTable<T>({
   const hasRowMouseEnter = Boolean(onRowMouseEnter);
   const stableRowClick = useCallback((row: T) => { onRowClickRef.current?.(row); }, []);
   const stableRowMouseEnter = useCallback((row: T) => { onRowMouseEnterRef.current?.(row); }, []);
-  const stableGetRowId = useCallback((row: T) => rowKeyRef.current(row), []);
 
   const selectedOnPage = useMemo(() => {
     if (!selectable || selectedSet.size === 0) return 0;
     let count = 0;
-    for (let i = 0; i < data.length; i++) if (selectedSet.has(rowKeyRef.current(data[i]!))) count++;
+    for (let i = 0; i < data.length; i++) if (selectedSet.has(rowKey(data[i]!))) count++;
     return count;
-  }, [selectable, data, selectedSet]);
+  }, [selectable, data, selectedSet, rowKey]);
 
   const allSelected = selectable && data.length > 0 && selectedOnPage === data.length;
   const someSelected = selectable && selectedOnPage > 0 && selectedOnPage < data.length;
@@ -216,20 +266,28 @@ export function DataTable<T>({
     cb(Array.from(next));
   }, []);
 
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
-    data, columns, state: { sorting }, manualSorting, enableSorting: sortingEnabled,
-    onSortingChange: updater => {
-      const next = typeof updater === 'function' ? updater(sorting) : updater;
-      if (onControlledSortingChange) onControlledSortingChange(next);
-      else setInternalSorting(next);
-    },
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: manualSorting || !sortingEnabled ? undefined : getSortedRowModel(),
-    getRowId: stableGetRowId,
-  });
+  const columnIds = useMemo(() => columns.map((col, idx) => resolveColumnId(col, idx)), [columns]);
 
-  const rows = table.getRowModel().rows;
+  const rows = useMemo<TableRowItem<T>[]>(() => {
+    const mapped = data.map((original, index) => ({ id: rowKey(original), index, original }));
+    if (manualSorting || !sortingEnabled || sorting.length === 0) return mapped;
+    const active = sorting[0]!;
+    const colIdx = columnIds.indexOf(active.id);
+    if (colIdx < 0) return mapped;
+    const col = columns[colIdx]!;
+    return [...mapped].sort((a, b) => {
+      const cmp = compareSortValues(getColumnValue(col, a.original, a.index), getColumnValue(col, b.original, b.index));
+      return active.desc ? -cmp : cmp;
+    });
+  }, [data, rowKey, manualSorting, sortingEnabled, sorting, columnIds, columns]);
+
+  const toggleSort = useCallback((colId: string) => {
+    const cur = sorting.find(s => s.id === colId);
+    const next: SortingState = !cur ? [{ id: colId, desc: false }] : !cur.desc ? [{ id: colId, desc: true }] : [];
+    if (onControlledSortingChange) onControlledSortingChange(next);
+    else setInternalSorting(next);
+  }, [sorting, onControlledSortingChange]);
+
   const orderedRowIds = useMemo(() => rows.map(r => r.id), [rows]);
   useEffect(() => { orderedRowIdsRef.current = orderedRowIds; }, [orderedRowIds]);
   const { containerRef, virtualized, startIndex, endIndex, topSpacerHeight, bottomSpacerHeight, onScroll } =
@@ -292,7 +350,7 @@ export function DataTable<T>({
   if (!loading && data.length === 0) return <>{emptyState ?? <EmptyState title={t('common.empty')} />}</>;
 
   const visibleRows = virtualized ? rows.slice(startIndex, endIndex) : rows;
-  const totalColSpan = table.getVisibleLeafColumns().length + (selectable ? 1 : 0);
+  const totalColSpan = columns.length + (selectable ? 1 : 0);
   const selectRowLabel = t('a11y.selectRow');
   const showRefetchBar = fetching && !loading && data.length > 0;
 
@@ -324,44 +382,45 @@ export function DataTable<T>({
       {errorBanner && <div className="border-b border-border px-4 py-2.5">{errorBanner}</div>}
       <table aria-label={ariaLabel} className="w-full border-collapse text-left text-sm" aria-rowcount={virtualized ? rows.length + 1 : undefined}>
         <thead className="sticky top-0 z-10 bg-surface shadow-[inset_0_-1px_0_0_var(--border)]">
-          {table.getHeaderGroups().map(group => (
-            <tr key={group.id} className="border-b border-border bg-surface-muted/65">
-              {selectable && (
-                <th className="w-10 px-4 py-2.5">
-                  <Checkbox checked={someSelected ? 'indeterminate' : allSelected} onCheckedChange={toggleAll} aria-label={t('a11y.selectAll')} />
+          <tr className="border-b border-border bg-surface-muted/65">
+            {selectable && (
+              <th className="w-10 px-4 py-2.5">
+                <Checkbox checked={someSelected ? 'indeterminate' : allSelected} onCheckedChange={toggleAll} aria-label={t('a11y.selectAll')} />
+              </th>
+            )}
+            {columns.map((col, idx) => {
+              const colId = columnIds[idx]!;
+              const hasAccessor = Boolean(col.accessorKey || col.accessorFn);
+              const canSort = sortingEnabled && (col.enableSorting ?? hasAccessor);
+              const activeSort = sorting.find(s => s.id === colId);
+              const dir: 'asc' | 'desc' | false = activeSort ? (activeSort.desc ? 'desc' : 'asc') : false;
+              const meta = col.meta;
+              const align = colAlign(colId, meta?.align);
+              const content = typeof col.header === 'function' ? col.header({ column: { id: colId } }) : (col.header ?? null);
+              return (
+                <th
+                  key={colId}
+                  aria-sort={canSort ? (dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none') : undefined}
+                  className={cn('px-4 py-2.5 text-xs font-semibold tracking-[0.01em] whitespace-nowrap text-ink-muted', align === 'right' && 'text-right', align === 'center' && 'text-center', meta?.className)}
+                >
+                  {canSort ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleSort(colId)}
+                      className={cn(
+                        '-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-surface-hover/80 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
+                        dir && 'text-ink',
+                        align === 'right' && 'ml-auto',
+                      )}
+                    >
+                      {content}
+                      {dir === 'asc' ? <ArrowUp className="h-3 w-3 text-brand" /> : dir === 'desc' ? <ArrowDown className="h-3 w-3 text-brand" /> : <ArrowUpDown className="h-3 w-3 opacity-45" />}
+                    </button>
+                  ) : content}
                 </th>
-              )}
-              {group.headers.map(header => {
-                const canSort = header.column.getCanSort();
-                const dir = header.column.getIsSorted();
-                const meta = header.column.columnDef.meta;
-                const align = colAlign(header.column.id, meta?.align);
-                const content = renderColumnTemplate(header.column.columnDef.header, header.getContext());
-                return (
-                  <th
-                    key={header.id}
-                    aria-sort={canSort ? (dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none') : undefined}
-                    className={cn('px-4 py-2.5 text-xs font-semibold tracking-[0.01em] whitespace-nowrap text-ink-muted', align === 'right' && 'text-right', align === 'center' && 'text-center', meta?.className)}
-                  >
-                    {header.isPlaceholder ? null : canSort ? (
-                      <button
-                        type="button"
-                        onClick={header.column.getToggleSortingHandler()}
-                        className={cn(
-                          '-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-surface-hover/80 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40',
-                          dir && 'text-ink',
-                          align === 'right' && 'ml-auto',
-                        )}
-                      >
-                        {content}
-                        {dir === 'asc' ? <ArrowUp className="h-3 w-3 text-brand" /> : dir === 'desc' ? <ArrowDown className="h-3 w-3 text-brand" /> : <ArrowUpDown className="h-3 w-3 opacity-45" />}
-                      </button>
-                    ) : content}
-                  </th>
-                );
-              })}
-            </tr>
-          ))}
+              );
+            })}
+          </tr>
         </thead>
         <tbody className={cn('divide-y divide-border transition-opacity duration-150', showRefetchBar && 'opacity-65')}>
           {virtualized && topSpacerHeight > 0 && (
@@ -370,7 +429,7 @@ export function DataTable<T>({
           {visibleRows.map((row, idx) => (
             <DataTableRow
               key={row.id} row={row} rowId={row.id} rowIndex={virtualized ? startIndex + idx + 2 : undefined}
-              columns={columns} selectable={selectable} isSelected={selectedSet.has(row.id)}
+              columns={columns} columnIds={columnIds} selectable={selectable} isSelected={selectedSet.has(row.id)}
               onRowClick={hasRowClick ? stableRowClick : undefined}
               onRowMouseEnter={hasRowMouseEnter ? stableRowMouseEnter : undefined}
               onToggleOne={toggleOne} selectRowLabel={selectRowLabel}

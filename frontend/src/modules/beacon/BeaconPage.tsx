@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { toast } from 'sonner';
 import {
   Activity, Clock, Copy, Download, ExternalLink, Eye, FileJson, Filter, Hammer,
@@ -11,9 +11,8 @@ import {
 import {
   ActionMenu, Alert, Badge, Button, Card, CardHeader, CardTitle, Combobox, CopyButton, DataSurface,
   DataTable, EmptyState, Field, IconButton, Modal, ModalFooter, PageContainer, PageHeader,
-  Pagination, SearchInput, Segmented, Select, Sheet, StatCard, useConfirm,
+  Pagination, SearchInput, Segmented, Select, Sheet, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
-import { triggerBlobDownload } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import {
   deleteHost, deleteListener, getEvidenceQuota, getHost, getRun, listHosts, listListeners, listRuns,
@@ -26,11 +25,14 @@ import { cn } from '@/lib/cn';
 import { downloadCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes, formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
+import { downloadJsonFile } from '@/lib/jsonFile';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { EvidenceGalleryPanel } from './EvidenceGalleryPanel';
-import { HostObservationsPanel } from './HostObservationsPanel';
-import { ListenerFormModal, type ListenerPreset } from './ListenerFormModal';
+import type { ListenerPreset } from './ListenerFormModal';
+
+const EvidenceGalleryPanel = lazy(() => import('./EvidenceGalleryPanel').then(m => ({ default: m.EvidenceGalleryPanel })));
+const HostObservationsPanel = lazy(() => import('./HostObservationsPanel').then(m => ({ default: m.HostObservationsPanel })));
+const ListenerFormModal = lazy(() => import('./ListenerFormModal').then(m => ({ default: m.ListenerFormModal })));
 
 type ViewMode = 'hosts' | 'runs';
 type DetailTab = 'observations' | 'evidence' | 'payloads' | 'raw';
@@ -388,13 +390,11 @@ export function BeaconPage() {
 
   const exportDetailJson = () => {
     if (selectedRunId && runDetailQuery.data) {
-      const blob = new Blob([JSON.stringify(runDetailQuery.data, null, 2)], { type: 'application/json;charset=utf-8' });
-      triggerBlobDownload(blob, `run-${runDetailQuery.data.run.session_id || runDetailQuery.data.run.id}.json`);
+      downloadJsonFile(runDetailQuery.data, `run-${runDetailQuery.data.run.session_id || runDetailQuery.data.run.id}.json`);
       return;
     }
     if (!detailQuery.data) return;
-    const blob = new Blob([JSON.stringify(detailQuery.data, null, 2)], { type: 'application/json;charset=utf-8' });
-    triggerBlobDownload(blob, `host-${detailQuery.data.host.hostname || detailQuery.data.host.id}.json`);
+    downloadJsonFile(detailQuery.data, `host-${detailQuery.data.host.hostname || detailQuery.data.host.id}.json`);
   };
 
   const openMerge = async () => {
@@ -1228,13 +1228,17 @@ export function BeaconPage() {
         );
       })()}
 
-      <ListenerFormModal
-        open={listenerModalOpen}
-        onOpenChange={setListenerModalOpen}
-        editing={editingListener}
-        preset={listenerPreset}
-        onSaved={refresh}
-      />
+      <Suspense fallback={null}>
+        {listenerModalOpen && (
+          <ListenerFormModal
+            open={listenerModalOpen}
+            onOpenChange={setListenerModalOpen}
+            editing={editingListener}
+            preset={listenerPreset}
+            onSaved={refresh}
+          />
+        )}
+      </Suspense>
 
       {/* Host / Run Detail Sheet */}
       <Sheet
@@ -1377,10 +1381,12 @@ export function BeaconPage() {
           )}
 
           {displayHost && detailTab === 'observations' && (
-            <HostObservationsPanel
-              host={displayHost}
-              observations={scopedObservations}
-            />
+            <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
+              <HostObservationsPanel
+                host={displayHost}
+                observations={scopedObservations}
+              />
+            </Suspense>
           )}
 
           {detailTab === 'evidence' && (
@@ -1423,10 +1429,12 @@ export function BeaconPage() {
                   </div>
                 );
               })()}
-              <EvidenceGalleryPanel
-                evidence={scopedEvidence}
-                onTogglePin={ev => void toggleEvidencePin(ev)}
-              />
+              <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
+                <EvidenceGalleryPanel
+                  evidence={scopedEvidence}
+                  onTogglePin={ev => void toggleEvidencePin(ev)}
+                />
+              </Suspense>
             </div>
           )}
 
@@ -1545,16 +1553,19 @@ export function BeaconPage() {
             </div>
           )}
 
-          {detailTab === 'raw' && (selectedRunId ? runDetailQuery.data : detailQuery.data) && (
-            <div className="space-y-2">
-              <div className="flex justify-end">
-                <CopyButton text={JSON.stringify(selectedRunId ? runDetailQuery.data : detailQuery.data, null, 2)} label={t('beacon.drawer.copyRaw')} />
+          {detailTab === 'raw' && (selectedRunId ? runDetailQuery.data : detailQuery.data) && (() => {
+            const rawJson = JSON.stringify(selectedRunId ? runDetailQuery.data : detailQuery.data, null, 2);
+            return (
+              <div className="space-y-2">
+                <div className="flex justify-end">
+                  <CopyButton text={rawJson} label={t('beacon.drawer.copyRaw')} />
+                </div>
+                <pre className="max-h-[65vh] overflow-auto rounded-xl border border-border bg-surface-muted/40 p-3.5 font-mono text-[11px] text-ink-secondary">
+                  {rawJson}
+                </pre>
               </div>
-              <pre className="max-h-[65vh] overflow-auto rounded-xl border border-border bg-surface-muted/40 p-3.5 font-mono text-[11px] text-ink-secondary">
-                {JSON.stringify(selectedRunId ? runDetailQuery.data : detailQuery.data, null, 2)}
-              </pre>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </Sheet>
       <Modal

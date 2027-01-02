@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { FileImage, Star, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -10,6 +10,7 @@ import { Badge, Button, CopyButton, DataSurface, DataTable, EmptyState, IconButt
 import { useT } from '@/i18n';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { useConfirmDelete } from '@/lib/useConfirmAction';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { toastErr } from './siteShared';
 
 const MAX_SITE_ASSET_BYTES = 10 * 1024 * 1024;
@@ -23,9 +24,7 @@ export function SiteAssetsTab({ siteId, faviconAssetId, publicUrl, assetsPrefix 
   const qc = useQueryClient();
   const confirmDelete = useConfirmDelete();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dragDepthRef = useRef(0);
   const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
 
   const assetsQuery = useQuery({ queryKey: queryKeys.sites.assets(siteId), queryFn: () => listSiteAssets(siteId), enabled: Boolean(siteId) });
 
@@ -93,33 +92,16 @@ export function SiteAssetsTab({ siteId, faviconAssetId, publicUrl, assetsPrefix 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [t, faviconAssetId, cleanPrefix, cleanBase, siteId, confirmDelete]);
 
+  const { dragActive: dragging, dragProps: assetDragProps } = useFileDrop({
+    disabled: uploading,
+    requireFiles: true,
+    onDropFiles: files => { void handleUploadFiles(files); },
+  });
+
   return (
     <>
       <input ref={fileInputRef} type="file" multiple className="hidden" onChange={e => { if (e.target.files?.length) void handleUploadFiles(e.target.files); e.target.value = ''; }} />
-      <div
-        className="relative"
-        onDragEnter={e => {
-          if (!e.dataTransfer?.types?.includes('Files')) return;
-          e.preventDefault();
-          dragDepthRef.current += 1;
-          setDragging(true);
-        }}
-        onDragOver={e => {
-          if (!e.dataTransfer?.types?.includes('Files')) return;
-          e.preventDefault();
-          if (!dragging) setDragging(true);
-        }}
-        onDragLeave={() => {
-          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-          if (dragDepthRef.current === 0) setDragging(false);
-        }}
-        onDrop={e => {
-          e.preventDefault();
-          dragDepthRef.current = 0;
-          setDragging(false);
-          if (!uploading && e.dataTransfer?.files?.length) void handleUploadFiles(e.dataTransfer.files);
-        }}
-      >
+      <div className="relative" {...assetDragProps}>
         <DataSurface
           toolbar={
             <>

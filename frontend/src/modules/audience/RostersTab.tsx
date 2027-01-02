@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { ListChecks, Pencil, Trash2 } from 'lucide-react';
 import { batchDeleteRosters, createRoster, deleteRoster, listRosters, updateRoster } from '@/api/audience';
 import type { OrgUnitResponse, RosterResponse } from '@/api/generated';

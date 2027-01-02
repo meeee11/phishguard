@@ -1,14 +1,10 @@
 import type { ApiRowError } from '@/api/client';
-import { Alert, Badge, Combobox, CopyButton, Field, Segmented, type ComboboxOption } from '@/design-system';
+import { Alert, Badge, Combobox, Field, Segmented, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime, toDate } from '@/lib/format';
 import type { SenderKind } from './campaignHelpers';
 import { campaignStatusKey, campaignStatusTone } from './statusMeta';
-
-export function CopyIconButton({ value, iconClass }: { value: string; iconClass?: string }) {
-  return <CopyButton text={value} size="iconSm" variant="ghost" stopPropagation className={iconClass ? 'h-6 w-6' : undefined} />;
-}
 
 export function CampaignStatusBadge({ status, size, className }: { status: string; size?: 'sm' | 'md'; className?: string }) {
   const { t } = useT();

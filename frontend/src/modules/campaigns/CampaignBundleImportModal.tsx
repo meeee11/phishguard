@@ -13,6 +13,7 @@ import { Alert, Badge, Button, Field, Input, Modal, Switch } from '@/design-syst
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes } from '@/lib/format';
+import { useFileDrop } from '@/lib/useFileDrop';
 
 export function CampaignBundleImportModal({
   open,
@@ -27,14 +28,22 @@ export function CampaignBundleImportModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
-  const [dragOver, setDragOver] = useState(false);
   const [namePrefix, setNamePrefix] = useState('');
   const [createCampaign, setCreateCampaign] = useState(true);
   const [result, setResult] = useState<CampaignBundleImportResult | null>(null);
 
+  const acceptFile = (candidate: File | null | undefined) => {
+    if (!candidate) return;
+    setFile(candidate);
+    setResult(null);
+  };
+  const { dragActive: dragOver, dragProps: bundleDragProps, reset: resetDrag } = useFileDrop({
+    onDropFiles: files => acceptFile(files[0]),
+  });
+
   const reset = () => {
     setFile(null);
-    setDragOver(false);
+    resetDrag();
     setNamePrefix('');
     setCreateCampaign(true);
     setResult(null);
@@ -65,12 +74,6 @@ export function CampaignBundleImportModal({
       toast.error(getErrorMessage(err, t('campaign.bundle.importFailed')));
     },
   });
-
-  const acceptFile = (candidate: File | null | undefined) => {
-    if (!candidate) return;
-    setFile(candidate);
-    setResult(null);
-  };
 
   return (
     <Modal
@@ -219,13 +222,7 @@ export function CampaignBundleImportModal({
           </div>
 
           <div
-            onDragOver={e => { e.preventDefault(); setDragOver(true); }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={e => {
-              e.preventDefault();
-              setDragOver(false);
-              acceptFile(e.dataTransfer.files?.[0]);
-            }}
+            {...bundleDragProps}
             onClick={() => fileInputRef.current?.click()}
             role="button"
             tabIndex={0}

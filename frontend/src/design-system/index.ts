@@ -17,6 +17,6 @@ export { ActionMenu, type ActionMenuItem, type ActionMenuProps } from './ActionM
 export { Popover, PopoverTrigger, PopoverContent } from './Popover';
 export { TooltipProvider, Tooltip } from './Tooltip';
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmContext';
-export { DataTable, Pagination, SelectionBar, type DataTableProps, type PaginationProps, type SelectionBarProps } from './DataTable';
+export { DataTable, Pagination, SelectionBar, type ColumnDef, type DataTableProps, type PaginationProps, type SelectionBarProps, type SortingState } from './DataTable';
 export { Alert, EmptyState, LoadErrorAlert, LoadNotice, Skeleton, Spinner, QueryBoundary, type AlertProps, type AlertTone, type EmptyStateProps, type LoadErrorAlertProps, type QueryBoundaryProps } from './Feedback';
 export { CodeEditor, type CodeEditorHandle, type CodeEditorProps, type CodeLanguage } from './CodeEditor';

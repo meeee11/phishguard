@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Eye, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';

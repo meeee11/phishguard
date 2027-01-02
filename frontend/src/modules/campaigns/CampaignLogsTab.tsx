@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { AlertCircle, ChevronRight, Download, Layers, ScrollText, Server, Users } from 'lucide-react';
 import { campaignDownloads, getCampaignJobTargets, listCampaignJobs, listCampaignSendLogs } from '@/api/campaigns';
 import type { CampaignJobTargetItem, CampaignSendJob, CampaignSendLog } from '@/api/generated';

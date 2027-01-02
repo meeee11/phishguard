@@ -1,8 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { Globe, MapPin, Monitor } from 'lucide-react';
-import { Badge } from '@/design-system';
+import { Badge, CopyButton } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { CopyIconButton } from './campaignUi';
 
 export interface SubmissionClientMetaData {
   ip?: string; country?: string; province?: string; city?: string; district?: string; isp?: string; location?: string; user_agent?: string;
@@ -30,7 +29,7 @@ export function SubmissionClientMeta({ meta, onNavigateSettings }: { meta: Submi
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted"><Globe className="h-3 w-3 shrink-0" />{t('campaign.detail.forms.ipLabel')}</span>
             <span className="font-mono text-xs font-medium text-ink tnum">{ip}</span>
           </div>
-          <CopyIconButton value={ip} iconClass="h-3 w-3" />
+          <CopyButton text={ip} stopPropagation className="h-6 w-6" />
         </div>
       )}
       {(geoChips.length > 0 || locationText || ip) && (
@@ -58,7 +57,7 @@ export function SubmissionClientMeta({ meta, onNavigateSettings }: { meta: Submi
             <div className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted"><Monitor className="h-3 w-3 shrink-0" />{t('campaign.detail.forms.uaLabel')}</div>
             <div className="mt-0.5 font-mono text-[11px] leading-relaxed break-all text-ink-secondary">{ua}</div>
           </div>
-          <CopyIconButton value={ua} iconClass="h-3 w-3" />
+          <CopyButton text={ua} stopPropagation className="h-6 w-6" />
         </div>
       )}
     </div>

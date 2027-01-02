@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Copy, Download, Link2, QrCode } from 'lucide-react';
 import {
   campaignDownloads, downloadTargetAttachment, exportTargetAttachmentsZip,
@@ -11,7 +11,7 @@ import { getErrorMessage, triggerBlobDownload } from '@/api/client';
 import { fetchSampleQrBlob } from '@/api/content';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Alert, Badge, Button, Card, CardDescription, CardHeader, CardTitle, Checkbox,
+  Alert, Badge, Button, Card, CardDescription, CardHeader, CardTitle, Checkbox, CopyButton,
   DataSurface, DataTable, EmptyState, Modal, Pagination, SearchInput, SelectionBar, Spinner, useConfirm,
 } from '@/design-system';
 import { useT } from '@/i18n';
@@ -20,7 +20,7 @@ import { exportSelectedCsv } from '@/lib/csv';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useTableState } from '@/lib/useTableState';
 import { runBlobDownload, useExportAction } from './campaignHelpers';
-import { CopyIconButton, TargetCell } from './campaignUi';
+import { TargetCell } from './campaignUi';
 
 export function CampaignDistributionTab({ campaignId }: { campaignId: string }) {
   const { t } = useT();
@@ -110,7 +110,7 @@ export function CampaignDistributionTab({ campaignId }: { campaignId: string }) 
         r.url ? (
           <div className="flex items-center gap-1.5">
             <code className="max-w-md truncate rounded bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-ink">{r.url}</code>
-            <CopyIconButton value={r.url} />
+            <CopyButton text={r.url} stopPropagation />
             <Button size="iconSm" variant="ghost" title={t('campaign.detail.dist.qrCode')} aria-label={t('campaign.detail.dist.qrCode')} onClick={() => setQrTarget({ email: r.email, url: r.url! })}><QrCode className="h-3.5 w-3.5" /></Button>
           </div>
         ) : <span className="text-xs text-ink-muted">—</span>,

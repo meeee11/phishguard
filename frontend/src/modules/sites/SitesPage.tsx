@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import type { ColumnDef, SortingState } from '@/design-system';
 import { Activity, Cloud, Copy, Download, ExternalLink, Globe, Pencil, Play, Plus, Server, ShieldCheck, Square, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PaginatedResponse, SiteService } from '@/api/generated';

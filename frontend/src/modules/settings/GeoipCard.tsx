@@ -11,6 +11,7 @@ import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useConfirmAction } from '@/lib/useConfirmAction';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { QueryBody, SettingsCard } from './settingsUi';
 
 const SAMPLE_ZONES_ZH: GeoIPIntranetZone[] = [
@@ -31,10 +32,8 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
   const qc = useQueryClient();
   const askConfirm = useConfirmAction();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const dragDepthRef = useRef(0);
   const wasDownloadingRef = useRef(false);
 
-  const [draggingXdb, setDraggingXdb] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<'full' | 'lite'>('full');
   const [includeIpv6, setIncludeIpv6] = useState(false);
   const [testIp, setTestIp] = useState('');
@@ -131,31 +130,14 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
     uploadMutation.mutate(file);
   };
 
+  const { dragActive: draggingXdb, dragProps: xdbDragProps } = useFileDrop({
+    disabled: Boolean(status?.downloading) || uploadMutation.isPending,
+    requireFiles: true,
+    onDropFiles: files => handleXdbFile(files[0]),
+  });
+
   return (
-    <div
-      className="relative"
-      onDragEnter={e => {
-        if (!e.dataTransfer?.types?.includes('Files') || status?.downloading || uploadMutation.isPending) return;
-        e.preventDefault();
-        dragDepthRef.current += 1;
-        setDraggingXdb(true);
-      }}
-      onDragOver={e => {
-        if (!e.dataTransfer?.types?.includes('Files') || status?.downloading || uploadMutation.isPending) return;
-        e.preventDefault();
-        if (!draggingXdb) setDraggingXdb(true);
-      }}
-      onDragLeave={() => {
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-        if (dragDepthRef.current === 0) setDraggingXdb(false);
-      }}
-      onDrop={e => {
-        e.preventDefault();
-        dragDepthRef.current = 0;
-        setDraggingXdb(false);
-        handleXdbFile(e.dataTransfer?.files?.[0]);
-      }}
-    >
+    <div className="relative" {...xdbDragProps}>
     <SettingsCard
       title={t('settings.sec.geoipTitle')} description={t('settings.sec.geoipDesc')} contentClassName="space-y-4"
       badges={status ? (

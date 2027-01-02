@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import type { ColumnDef, SortingState } from '@/design-system';
 import { Download } from 'lucide-react';
 import { Alert, Badge, Button, Checkbox, DataSurface, DataTable, Modal, ModalFooter, Pagination, SelectionBar } from '@/design-system';
 import { useT } from '@/i18n';

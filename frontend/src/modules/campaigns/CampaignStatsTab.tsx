@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import {
   AlertTriangle, ArrowRight, Building2, CheckCircle2, ChevronRight, Compass, Download, ExternalLink,
   GitBranch, Link2, Mail, MailOpen, MousePointerClick, Pencil, Phone, Radio, Send, ShieldAlert,

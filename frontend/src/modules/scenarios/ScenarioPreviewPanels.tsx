@@ -13,7 +13,7 @@ import { formatShortDate } from '@/lib/format';
 import { composeKitScenarioPagePreview } from '@/modules/kits/kitMeta';
 import { ScaledPreviewCanvas } from '@/modules/templates/ScaledPreviewCanvas';
 import { TemplatePreviewFrame } from '@/modules/templates/TemplatePreviewFrame';
-import { STATUS_KEY, labelOf, statusTone } from './scenarioFlowUtils';
+import { STATUS_KEY, labelOf, statusTone } from './scenarioMeta';
 
 function pickEntryPage(pages: ScenarioPage[], entryPageId?: string): ScenarioPage | null {
   if (pages.length === 0) return null;

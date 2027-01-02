@@ -2,13 +2,13 @@ import type { Scenario, ScenarioPage, ScenarioTransition } from '@/api/generated
 import type { TranslationKey } from '@/i18n';
 import { splitTokenList } from '@/lib/format';
 import { composeHtmlDocument } from '@/lib/htmlUtils';
+import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone, type ScenarioTFn } from './scenarioMeta';
 
-type TFn = (key: TranslationKey, params?: Record<string, string | number>) => string;
+export { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone };
+
+type TFn = ScenarioTFn;
 type Obj = Record<string, unknown>;
 
-export const ACCESS_POLICY_KEY: Record<string, TranslationKey> = {
-  visited_or_current: 'scenarios.policy.visitedOrCurrent', current_only: 'scenarios.policy.currentOnly', open: 'scenarios.policy.open',
-};
 export const REENTRY_POLICY_KEY: Record<string, TranslationKey> = {
   '': 'scenarios.reentry.default', reuse_session: 'scenarios.reentry.reuseSession',
   new_session_on_completed: 'scenarios.reentry.newOnCompleted', always_fresh: 'scenarios.reentry.alwaysFresh',
@@ -38,9 +38,6 @@ export const PIPELINE_STEP_KEY: Record<string, TranslationKey> = {
   decision_http: 'scenarios.pipeline.step.decisionHttp', navigate: 'scenarios.pipeline.step.navigate',
   feedback: 'scenarios.pipeline.step.feedback', landing: 'scenarios.pipeline.step.landing',
   end_flow: 'scenarios.pipeline.step.endFlow', redirect: 'scenarios.pipeline.step.redirect',
-};
-export const STATUS_KEY: Record<string, TranslationKey> = {
-  active: 'scenarios.status.active', draft: 'scenarios.status.draft', archived: 'scenarios.status.archived',
 };
 export const VALIDATION_ISSUE_KEY: Record<string, TranslationKey> = {
   no_pages: 'scenarios.validate.no_pages', no_entry: 'scenarios.validate.no_entry', orphan: 'scenarios.validate.orphan',
@@ -75,11 +72,6 @@ export const TRACK_BEHAVIOR_LABEL_KEY: Record<TrackBehaviorKey, TranslationKey> 
   download: 'scenarios.pageEditor.behavior.download', button_click: 'scenarios.pageEditor.behavior.button_click',
 };
 
-export const labelOf = (t: TFn, map: Record<string, TranslationKey>, key: string) => (map[key] ? t(map[key]) : key);
-export const selectOpts = (t: TFn, keys: readonly string[], map: Record<string, TranslationKey>) =>
-  keys.map(value => ({ value, label: labelOf(t, map, value) }));
-export const statusTone = (s: string): 'success' | 'warning' | 'neutral' =>
-  s === 'active' ? 'success' : s === 'draft' ? 'warning' : 'neutral';
 export const str = (v: unknown, fallback = '') => (typeof v === 'string' && v ? v : fallback);
 export const strRaw = (v: unknown) => (typeof v === 'string' ? v : '');
 export const posInt = (v: unknown, fallback: number) => (typeof v === 'number' && v > 0 ? v : fallback);

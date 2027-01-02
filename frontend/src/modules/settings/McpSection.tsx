@@ -1,17 +1,16 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { BarChart3, KeyRound, Plus, RefreshCw, RotateCcw, ScrollText, Terminal, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { MCP_GROUPS, type MCPGroup, type MCPGroupInfo } from '@/api/generated';
 import { createMcpToken, getMcpSettings, getMcpStats, listMcpGroups, listMcpTokens, resetMcpStats, revokeMcpToken, updateMcpSettings } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, CardContent, Checkbox, DataTable, DisclosurePanel, EmptyState, IconButton, LoadErrorAlert, Modal, SearchInput, Select, Skeleton, type SelectOption } from '@/design-system';
+import { Alert, Badge, Button, CardContent, Checkbox, CopyButton, DataTable, DisclosurePanel, EmptyState, IconButton, LoadErrorAlert, Modal, SearchInput, Select, Skeleton, type SelectOption } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { getAdminPath } from '@/lib/adminPath';
-import { useCopyFeedback } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useConfirmAction } from '@/lib/useConfirmAction';
@@ -20,7 +19,7 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
-import { CopyButton, MetricTile, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
+import { MetricTile, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
 
 const TOOL_CONTEXT_WARN_THRESHOLD = 80;
 const MONITOR_PRESET: readonly string[] = ['dashboard', 'search', 'campaigns', 'drops', 'ops', 'audit'];
@@ -40,7 +39,6 @@ export function McpSection() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const askConfirm = useConfirmAction();
-  const { copiedKey, setCopiedKey, copy } = useCopyFeedback();
   const mcpSaved = useSavedFeedback();
 
   const mcpQuery = useQuery({ queryKey: queryKeys.settings.mcp, queryFn: getMcpSettings });
@@ -201,7 +199,7 @@ export function McpSection() {
   ], [t, tokenCallMap, navigate, revokingId, handleRevoke]);
 
   const hasToolCounts = groupDetailMap.size > 0;
-  const closeFreshToken = () => { setFreshToken(null); setCopiedKey(null); };
+  const closeFreshToken = () => { setFreshToken(null); };
   const kpiTiles = [
     { label: t('settings.int.mcpStatsTotalCalls'), value: statsSummary.total_calls.toLocaleString(), subCls: 'truncate', sub: statsSummary.last_called_at ? t('settings.int.mcpStatsLastCalledAt', { time: formatDateTime(statsSummary.last_called_at) }) : t('settings.int.mcpStatsNoCallsYet') },
     { label: t('settings.int.mcpStatsSuccessCalls'), value: statsSummary.success_calls.toLocaleString(), valCls: 'text-success', sub: successRate !== null ? t('settings.int.mcpStatsSuccessRate', { rate: successRate }) : '—' },
@@ -252,7 +250,7 @@ export function McpSection() {
               <div className="flex items-center gap-1.5">
                 <Button size="xs" variant={compactSnippet ? 'secondary' : 'ghost'} onClick={() => setCompactSnippet(true)}>{t('settings.int.mcpModeCompact')}</Button>
                 <Button size="xs" variant={compactSnippet ? 'ghost' : 'secondary'} onClick={() => setCompactSnippet(false)}>{t('settings.int.mcpModeStandard')}</Button>
-                <CopyButton copied={copiedKey === 'endpoint'} label={t('common.copy')} onClick={() => void copy(endpoint, t('settings.int.mcpEndpointCopied'), 'endpoint')} />
+                <CopyButton text={endpoint} variant="secondary" label={t('common.copy')} successMessage={t('settings.int.mcpEndpointCopied')} />
               </div>
             </div>
             <code className="mt-1.5 block break-all rounded-md border border-border/70 bg-surface px-2.5 py-1.5 font-mono text-xs text-ink">{endpoint}</code>
@@ -377,7 +375,7 @@ export function McpSection() {
             icon={<Terminal className="h-3.5 w-3.5" />}
             title={t('settings.int.mcpSnippetTitle')}
             summary={t('settings.ux.mcpSnippetSummary')}
-            headerAction={<CopyButton copied={copiedKey === 'placeholder'} label={t('settings.int.mcpCopySnippetBtn')} onClick={() => void copy(placeholderSnippet, t('settings.int.mcpSnippetCopied'), 'placeholder')} />}
+            headerAction={<CopyButton text={placeholderSnippet} variant="secondary" label={t('settings.int.mcpCopySnippetBtn')} successMessage={t('settings.int.mcpSnippetCopied')} />}
           >
             <p className="text-xs text-ink-muted">{t('settings.int.mcpSnippetDesc')}</p>
             <pre className="mt-2.5 overflow-x-auto rounded-md border border-border/70 bg-surface p-3 font-mono text-[11px] leading-relaxed text-ink">{placeholderSnippet}</pre>
@@ -409,12 +407,12 @@ export function McpSection() {
             <Alert tone="warning" title={t('settings.int.onceAlertTitle')}>{t('settings.int.onceAlertBody')}</Alert>
             <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-muted p-3">
               <code className="flex-1 cursor-text select-all break-all font-mono text-xs text-ink">{freshToken}</code>
-              <CopyButton copied={copiedKey === 'token'} label={t('common.copy')} onClick={() => void copy(freshToken, t('settings.int.tokenCopiedToast'), 'token')} />
+              <CopyButton text={freshToken} variant="secondary" label={t('common.copy')} successMessage={t('settings.int.tokenCopiedToast')} />
             </div>
             <div className="space-y-2 rounded-lg border border-border bg-surface-muted/40 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-ink-secondary">{t('settings.int.mcpSnippetDesc')}</span>
-                <CopyButton copied={copiedKey === 'snippet'} variant="soft" label={t('settings.int.mcpCopyReadySnippetBtn')} onClick={() => void copy(buildClientSnippet(endpoint, freshToken), t('settings.int.mcpSnippetCopied'), 'snippet')} />
+                <CopyButton text={buildClientSnippet(endpoint, freshToken)} variant="soft" label={t('settings.int.mcpCopyReadySnippetBtn')} successMessage={t('settings.int.mcpSnippetCopied')} />
               </div>
               <pre className="max-h-48 overflow-auto overscroll-contain select-all rounded-md border border-border/70 bg-surface p-2.5 font-mono text-[11px] leading-relaxed text-ink">{buildClientSnippet(endpoint, freshToken)}</pre>
             </div>

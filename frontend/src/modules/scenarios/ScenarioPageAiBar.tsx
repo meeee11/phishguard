@@ -1,21 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Square, Undo2, Wand2, Wrench, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getErrorMessage } from '@/api/client';
 import {
   generateScenarioPageAiStream, type ScenarioAISiblingPage, type ScenarioAiStylePreset, type ScenarioPageAiMode,
 } from '@/api/content';
 import { Badge, Button, Input, Segmented, Select } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { consumeThrottledStream } from '@/lib/sseStream';
+import { useAiHtmlStream } from '@/lib/useAiHtmlStream';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
 import { AiStylePresetPicker } from './AiStylePresetPicker';
 import {
-  analyzePageQuality, applyQuickFixErrorSlot, applyQuickFixViewport, stripHtmlCodeFence,
+  analyzePageQuality, applyQuickFixErrorSlot, applyQuickFixViewport,
   type ClientPageQualityIssue, type PageQualityIssueCode,
 } from './pageQuality';
 
@@ -104,18 +103,14 @@ export function ScenarioPageAiBar({
   const [prompt, setPrompt] = useState('');
   const [configId, setConfigId] = useState('');
   const [model, setModel] = useState('');
-  const [streaming, setStreaming] = useState(false);
-  const [staged, setStaged] = useState<{ html: string; stopped: boolean } | null>(null);
-  const [prevHtml, setPrevHtml] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const stagedAccRef = useRef('');
-  const onCandidateChangeRef = useRef(onCandidateChange);
-  useEffect(() => { onCandidateChangeRef.current = onCandidateChange; }, [onCandidateChange]);
-
-  useEffect(() => () => {
-    abortRef.current?.abort();
-    onCandidateChangeRef.current?.(null);
-  }, []);
+  const ai = useAiHtmlStream({
+    currentHtml: htmlContent,
+    onApplyHtml,
+    onCandidateChange,
+    successToast: t('scenarios.ai.pageGeneratedToast'),
+    stoppedToast: t('templates.aiStoppedToast'),
+  });
+  const { streaming, staged, prevHtml } = ai;
 
   const { options: llmConfigOptions } = useLlmConfigOptions(aiOpen);
 
@@ -143,100 +138,23 @@ export function ScenarioPageAiBar({
       return;
     }
 
-    abortRef.current?.abort();
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    stagedAccRef.current = '';
-    setStaged({ html: '', stopped: false });
-    onCandidateChangeRef.current?.('');
-    setStreaming(true);
-    try {
-      const stream = generateScenarioPageAiStream({
-        prompt: activePrompt,
-        mode: activeMode,
-        page_type: pageType,
-        page_title: pageTitle,
-        page_path: pagePath,
-        submit_policy: submitPolicy,
-        style_preset: stylePreset,
-        language: locale,
-        current_html: activeMode === 'generate' ? undefined : htmlContent,
-        quality_issues: activeMode === 'fix' ? quality.issues.map(describeIssue) : undefined,
-        scenario_name: scenarioName,
-        theme_css: themeCss,
-        sibling_pages: siblingPages,
-        config_id: configId || undefined,
-        model: model.trim() || undefined,
-      }, ctrl.signal);
-      const acc = await consumeThrottledStream(stream, {
-        isActive: () => abortRef.current === ctrl && !ctrl.signal.aborted,
-        onFlush: raw => {
-          stagedAccRef.current = raw;
-          const cleaned = stripHtmlCodeFence(raw);
-          setStaged({ html: cleaned, stopped: false });
-          onCandidateChangeRef.current?.(cleaned);
-        },
-      });
-      if (abortRef.current === ctrl && !ctrl.signal.aborted) {
-        const cleaned = stripHtmlCodeFence(acc);
-        if (cleaned.trim()) {
-          stagedAccRef.current = cleaned;
-          setStaged({ html: cleaned, stopped: false });
-          onCandidateChangeRef.current?.(cleaned);
-          toast.success(t('scenarios.ai.pageGeneratedToast'));
-        } else {
-          setStaged(null);
-          onCandidateChangeRef.current?.(null);
-        }
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError' && abortRef.current === ctrl) {
-        toast.error(getErrorMessage(err));
-        const partial = stripHtmlCodeFence(stagedAccRef.current);
-        if (partial.trim()) {
-          setStaged({ html: partial, stopped: true });
-          onCandidateChangeRef.current?.(partial);
-        } else {
-          setStaged(null);
-          onCandidateChangeRef.current?.(null);
-        }
-      }
-    } finally {
-      if (abortRef.current === ctrl) {
-        abortRef.current = null;
-        setStreaming(false);
-      }
-    }
-  };
-
-  const handleStopStream = () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setStreaming(false);
-    const partial = stripHtmlCodeFence(stagedAccRef.current);
-    if (partial.trim()) {
-      setStaged({ html: partial, stopped: true });
-      onCandidateChangeRef.current?.(partial);
-    } else {
-      setStaged(null);
-      onCandidateChangeRef.current?.(null);
-    }
-    toast.info(t('templates.aiStoppedToast'));
-  };
-
-  const handleAcceptCandidate = () => {
-    if (!staged) return;
-    setPrevHtml(htmlContent);
-    onApplyHtml(staged.html);
-    stagedAccRef.current = '';
-    setStaged(null);
-    onCandidateChangeRef.current?.(null);
-  };
-
-  const handleDiscardCandidate = () => {
-    stagedAccRef.current = '';
-    setStaged(null);
-    onCandidateChangeRef.current?.(null);
+    await ai.start(signal => generateScenarioPageAiStream({
+      prompt: activePrompt,
+      mode: activeMode,
+      page_type: pageType,
+      page_title: pageTitle,
+      page_path: pagePath,
+      submit_policy: submitPolicy,
+      style_preset: stylePreset,
+      language: locale,
+      current_html: activeMode === 'generate' ? undefined : htmlContent,
+      quality_issues: activeMode === 'fix' ? quality.issues.map(describeIssue) : undefined,
+      scenario_name: scenarioName,
+      theme_css: themeCss,
+      sibling_pages: siblingPages,
+      config_id: configId || undefined,
+      model: model.trim() || undefined,
+    }, signal));
   };
 
   const handleQuickFix = (code: PageQualityIssueCode) => {
@@ -362,7 +280,7 @@ export function ScenarioPageAiBar({
               className="h-8 min-w-[220px] flex-1 bg-surface text-xs"
             />
             {streaming ? (
-              <Button size="sm" variant="dangerOutline" onClick={handleStopStream}>
+              <Button size="sm" variant="dangerOutline" onClick={ai.stop}>
                 <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
               </Button>
             ) : (
@@ -414,7 +332,7 @@ export function ScenarioPageAiBar({
           {prevHtml !== null && !streaming && staged === null && (
             <div className="flex items-center justify-between gap-2 border-t border-brand-border/40 pt-2 text-xs text-ink-secondary">
               <span>{t('scenarios.ai.replacedHint')}</span>
-              <Button size="xs" variant="ghost" onClick={() => { onApplyHtml(prevHtml); setPrevHtml(null); }}>
+              <Button size="xs" variant="ghost" onClick={ai.undo}>
                 <Undo2 className="h-3 w-3" />{t('templates.aiUndo')}
               </Button>
             </div>
@@ -453,15 +371,15 @@ export function ScenarioPageAiBar({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {streaming ? (
-              <Button size="xs" variant="dangerOutline" onClick={handleStopStream}>
+              <Button size="xs" variant="dangerOutline" onClick={ai.stop}>
                 <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
               </Button>
             ) : (
               <>
-                <Button size="xs" variant="secondary" onClick={handleDiscardCandidate}>
+                <Button size="xs" variant="secondary" onClick={ai.discard}>
                   <X className="h-3 w-3" />{t('scenarios.ai.discardCandidate')}
                 </Button>
-                <Button size="xs" variant="primary" disabled={!staged?.html.trim()} onClick={handleAcceptCandidate}>
+                <Button size="xs" variant="primary" disabled={!staged?.html.trim()} onClick={ai.accept}>
                   <Check className="h-3 w-3" />{t('scenarios.ai.acceptCandidate')}
                 </Button>
               </>

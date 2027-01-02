@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Collapsible from '@radix-ui/react-collapsible';
 import {
   ArrowRight, CheckCircle2, ChevronDown, FlaskConical, Globe, MailCheck,
   MousePointerClick, RefreshCw, Rocket, RotateCcw, Send, ShieldCheck, Trash2, XCircle,
@@ -514,31 +513,31 @@ export function CampaignCanaryCard({
                   </div>
 
                   {events.length > 0 && (
-                    <Collapsible.Root open={eventsOpen} onOpenChange={setEventsOpen} className="rounded-lg border border-border bg-surface-muted/20">
-                      <Collapsible.Trigger asChild>
-                        <button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
-                          <span>{t('campaign.canary.eventsToggle', { count: events.length })}</span>
-                          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', eventsOpen && 'rotate-180')} />
-                        </button>
-                      </Collapsible.Trigger>
-                      <Collapsible.Content className="max-h-56 divide-y divide-border overflow-y-auto border-t border-border">
-                        {events.map(ev => {
-                          const evKey = CANARY_EVENT_KEYS[ev.event_type];
-                          const detail = summarizeEventMeta(ev);
-                          return (
-                            <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-                              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <Badge size="sm" tone={eventTone(ev.event_type)}>{evKey ? t(evKey) : ev.event_type}</Badge>
-                                <span className="font-mono text-[11px] text-ink">{ev.target_email || ev.canary_target_id}</span>
-                                {ev.ip && <span className="font-mono text-[11px] text-ink-muted">{ev.ip}</span>}
-                                {detail && <span className="max-w-xs truncate font-mono text-[11px] text-ink-secondary" title={detail}>{detail}</span>}
+                    <div className="rounded-lg border border-border bg-surface-muted/20">
+                      <button type="button" aria-expanded={eventsOpen} onClick={() => setEventsOpen(v => !v)} className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
+                        <span>{t('campaign.canary.eventsToggle', { count: events.length })}</span>
+                        <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', eventsOpen && 'rotate-180')} />
+                      </button>
+                      {eventsOpen && (
+                        <div className="max-h-56 divide-y divide-border overflow-y-auto border-t border-border">
+                          {events.map(ev => {
+                            const evKey = CANARY_EVENT_KEYS[ev.event_type];
+                            const detail = summarizeEventMeta(ev);
+                            return (
+                              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <Badge size="sm" tone={eventTone(ev.event_type)}>{evKey ? t(evKey) : ev.event_type}</Badge>
+                                  <span className="font-mono text-[11px] text-ink">{ev.target_email || ev.canary_target_id}</span>
+                                  {ev.ip && <span className="font-mono text-[11px] text-ink-muted">{ev.ip}</span>}
+                                  {detail && <span className="max-w-xs truncate font-mono text-[11px] text-ink-secondary" title={detail}>{detail}</span>}
+                                </div>
+                                <span className="font-mono text-[11px] text-ink-muted tnum">{formatDateTime(ev.created_at, true)}</span>
                               </div>
-                              <span className="font-mono text-[11px] text-ink-muted tnum">{formatDateTime(ev.created_at, true)}</span>
-                            </div>
-                          );
-                        })}
-                      </Collapsible.Content>
-                    </Collapsible.Root>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

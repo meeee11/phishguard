@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { ChevronRight, Download } from 'lucide-react';
 import { campaignDownloads, getCampaignStats } from '@/api/campaigns';
 import type { TargetStats } from '@/api/generated';

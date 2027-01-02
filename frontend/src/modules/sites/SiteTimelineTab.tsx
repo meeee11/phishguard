@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Activity, Download } from 'lucide-react';
 import type { SiteTimelineItem, SiteVisitLog } from '@/api/generated';
 import { downloadSiteTimelineCsv, downloadSiteVisitLogsCsv, getSiteTimeline, getSiteTimelineTargets, listSiteVisitLogs } from '@/api/infra';

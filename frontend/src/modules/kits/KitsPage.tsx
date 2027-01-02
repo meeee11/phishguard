@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Link2, Paperclip, Plus, QrCode, RotateCcw, Upload } from 'lucide-react';
 import { toast } from 'sonner';
@@ -12,6 +12,7 @@ import {
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { useDebouncedUrlSearch, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { KitCard } from './KitCard';
 import {
@@ -38,7 +39,6 @@ export function KitsPage() {
   const qc = useQueryClient();
   const { confirm } = useConfirm();
   const importInputRef = useRef<HTMLInputElement>(null);
-  const dragDepthRef = useRef(0);
 
   const [source, setSource] = useUrlSearchParam('source', '');
   const [kind, setKind] = useUrlSearchParam('kind', '');
@@ -47,7 +47,6 @@ export function KitsPage() {
   const [difficulty, setDifficulty] = useUrlSearchParam('difficulty', '');
   const [sortBy, setSortBy] = useUrlSearchParam('sort', 'default');
   const [search, setSearch, debouncedSearch, commitSearch] = useDebouncedUrlSearch('q', 250);
-  const [dragActive, setDragActive] = useState(false);
   const [previewKit, setPreviewKit] = useState<DrillKit | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingKit, setEditingKit] = useState<DrillKit | null>(null);
@@ -125,31 +124,11 @@ export function KitsPage() {
     commitSearch('');
   };
 
-  const dragHandlers = {
-    onDragEnter: (e: DragEvent<HTMLDivElement>) => {
-      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
-      e.preventDefault();
-      if (!importMutation.isPending) {
-        dragDepthRef.current += 1;
-        setDragActive(true);
-      }
-    },
-    onDragOver: (e: DragEvent<HTMLDivElement>) => {
-      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
-      e.preventDefault();
-      if (!importMutation.isPending && !dragActive) setDragActive(true);
-    },
-    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-      if (dragDepthRef.current === 0) setDragActive(false);
-    },
-    onDrop: (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      dragDepthRef.current = 0;
-      setDragActive(false);
-      if (importMutation.isPending) return;
-      const file = e.dataTransfer.files?.[0];
+  const { dragActive, dragProps: dragHandlers } = useFileDrop({
+    disabled: importMutation.isPending,
+    requireFiles: true,
+    onDropFiles: files => {
+      const file = files[0];
       if (!file) return;
       if (!file.name.toLowerCase().endsWith('.json') && file.type !== 'application/json') {
         toast.error(t('kits.importFailed'));
@@ -157,7 +136,7 @@ export function KitsPage() {
       }
       importMutation.mutate(file);
     },
-  };
+  });
 
   const categoryOptions = useMemo(
     () => KIT_CATEGORIES.map(c => ({ value: c, label: t(kitCategoryLabelKey(c)) })),

@@ -17,7 +17,7 @@ const loadRostersTab = () => import('./RostersTab');
 const lazyMod = <P,>(load: () => Promise<ComponentType<P>>) => lazy(() => load().then(c => ({ default: c })));
 
 const OrgTreeTab = lazyMod(() => loadOrgTreeTab().then(m => m.OrgTreeTab));
-const OrgUnitFormModal = lazyMod(() => loadOrgTreeTab().then(m => m.OrgUnitFormModal));
+const OrgUnitFormModal = lazyMod(() => import('./OrgUnitFormModal').then(m => m.OrgUnitFormModal));
 const MoveOrgUnitModal = lazyMod(() => loadOrgTreeTab().then(m => m.MoveOrgUnitModal));
 const PeopleTab = lazyMod(() => loadPeopleTab().then(m => m.PeopleTab));
 const PersonFormModal = lazyMod(() => import('./PersonFormModal').then(m => m.PersonFormModal));

@@ -43,7 +43,7 @@ const dead = [];
 for (const file of prodFiles) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/');
   if (SKIP_FILES.has(rel)) continue;
-  if (!rel.startsWith('src/api/') && !rel.startsWith('src/lib/') && !rel.startsWith('src/modules/')) continue;
+  if (!rel.startsWith('src/api/') && !rel.startsWith('src/lib/') && !rel.startsWith('src/modules/') && !rel.startsWith('src/design-system/') && !rel.startsWith('src/app/')) continue;
 
   const content = consumerContents.get(file) ?? '';
   for (const match of content.matchAll(EXPORT_RE)) {
@@ -68,7 +68,7 @@ for (const file of prodFiles) {
 }
 
 if (dead.length > 0) {
-  console.error('Unused exports detected in src/api, src/lib, or src/modules:');
+  console.error('Unused exports detected in src/api, src/lib, src/modules, src/design-system, or src/app:');
   for (const item of dead) console.error(`  - ${item}`);
   process.exit(1);
 }

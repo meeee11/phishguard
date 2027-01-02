@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import {
   Columns2, Copy, Download, FileCode2, GitBranch, Layers, LayoutGrid, LayoutTemplate,
   Package, PackagePlus, PanelRightOpen, Play, Plus, Sparkles, Trash2, Upload, Workflow,
@@ -29,7 +29,7 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSplitGalleryView, type SplitGalleryViewMode } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
 import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
-import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone } from './scenarioFlowUtils';
+import { ACCESS_POLICY_KEY, STATUS_KEY, labelOf, selectOpts, statusTone } from './scenarioMeta';
 import { ScenarioGalleryGrid, ScenarioSidePreview } from './ScenarioPreviewPanels';
 
 const KitEditorModal = lazy(() => import('@/modules/kits/KitEditorModal').then(m => ({ default: m.KitEditorModal })));

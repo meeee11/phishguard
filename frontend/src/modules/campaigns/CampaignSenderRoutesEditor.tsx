@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import * as Collapsible from '@radix-ui/react-collapsible';
 import { ArrowRight, ChevronDown, GitBranch, Plus, X } from 'lucide-react';
 import { Badge, Button, Combobox, IconButton, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
@@ -56,27 +55,25 @@ export function CampaignSenderRoutesEditor({
     onChange(rows.map(r => (r._key === key ? { ...r, ...patch } : r)));
 
   return (
-    <Collapsible.Root
-      open={open}
-      onOpenChange={setOpen}
+    <div
       className={cn('rounded-xl border border-border bg-surface-muted/25', error && 'border-danger-border', className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <Collapsible.Trigger asChild>
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-semibold text-ink transition-colors hover:text-brand"
-          >
-            <GitBranch className="h-3.5 w-3.5 shrink-0 text-brand" />
-            <span className="truncate">{t('campaign.senderRoutes.title')}</span>
-            {validCount > 0 && (
-              <Badge size="sm" tone="brand" className="shrink-0">
-                {t('campaign.senderRoutes.countBadge', { count: validCount })}
-              </Badge>
-            )}
-            <ChevronDown className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform', open && 'rotate-180')} />
-          </button>
-        </Collapsible.Trigger>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(v => !v)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-semibold text-ink transition-colors hover:text-brand"
+        >
+          <GitBranch className="h-3.5 w-3.5 shrink-0 text-brand" />
+          <span className="truncate">{t('campaign.senderRoutes.title')}</span>
+          {validCount > 0 && (
+            <Badge size="sm" tone="brand" className="shrink-0">
+              {t('campaign.senderRoutes.countBadge', { count: validCount })}
+            </Badge>
+          )}
+          <ChevronDown className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform', open && 'rotate-180')} />
+        </button>
         {open && !disabled && (
           <Button size="xs" variant="secondary" disabled={!canAdd} onClick={handleAdd}>
             <Plus className="h-3 w-3" />
@@ -85,7 +82,8 @@ export function CampaignSenderRoutesEditor({
         )}
       </div>
 
-      <Collapsible.Content className="space-y-2.5 border-t border-border/70 px-3.5 py-3">
+      {open && (
+      <div className="space-y-2.5 border-t border-border/70 px-3.5 py-3">
         <p className="text-[11px] leading-relaxed text-ink-muted">{t('campaign.senderRoutes.strictHint')}</p>
         {error && (
           <p className="text-xs text-danger-ink" role="alert">
@@ -150,7 +148,8 @@ export function CampaignSenderRoutesEditor({
             ))}
           </div>
         )}
-      </Collapsible.Content>
-    </Collapsible.Root>
+      </div>
+      )}
+    </div>
   );
 }

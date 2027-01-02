@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { AlertTriangle, FileCode2, Globe, Info, Plus, RefreshCw, RotateCcw, Route, Save, Shield, Sparkles, X } from 'lucide-react';
 import type { SiteConfig, SiteFallbackConfig, SiteHeaderKV, SiteRouteMount, SiteRoutePrefixes, SiteService } from '@/api/generated';
 import { getSiteRoutes } from '@/api/infra';

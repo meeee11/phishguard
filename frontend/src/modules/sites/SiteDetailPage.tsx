@@ -12,11 +12,11 @@ import { useT } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
 import { formatDateTime } from '@/lib/format';
 import { siteTopic, useLiveInvalidation } from '@/lib/sse';
-import { SiteTimelineTab } from './SiteTimelineTab';
 import { SiteTunnelCard } from './SiteTunnelCard';
 import { confirmAndDeleteSite, confirmStartSite, formatSiteAddr, resolveSiteUrl, toastErr } from './siteShared';
 import { SiteStatusBadge, UrlActions } from './siteUi';
 
+const SiteTimelineTab = lazy(() => import('./SiteTimelineTab').then(m => ({ default: m.SiteTimelineTab })));
 const SiteAssetsTab = lazy(() => import('./SiteAssetsTab').then(m => ({ default: m.SiteAssetsTab })));
 const SiteCallbacksTab = lazy(() => import('./SiteCallbacksTab').then(m => ({ default: m.SiteCallbacksTab })));
 const SiteFormModal = lazy(() => import('./SiteFormModal').then(m => ({ default: m.SiteFormModal })));
@@ -198,8 +198,8 @@ export function SiteDetailPage() {
                 ]}
               />
 
-              {tab === 'timeline' && <SiteTimelineTab siteId={id} onTotalChange={setTimelineTotal} />}
               <Suspense fallback={<Skeleton className="animate-delayed-reveal h-64 w-full rounded-xl" />}>
+                {tab === 'timeline' && <SiteTimelineTab siteId={id} onTotalChange={setTimelineTotal} />}
                 {tab === 'routes' && <SiteRoutesTab site={site} />}
                 {tab === 'policy' && <SitePolicyTab site={site} />}
                 {tab === 'callbacks' && <SiteCallbacksTab site={site} />}

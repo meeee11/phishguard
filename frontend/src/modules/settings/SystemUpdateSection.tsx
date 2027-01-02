@@ -12,15 +12,15 @@ import {
   type SystemUpdateApplyResult, type SystemUpdateOnlineCheck, type SystemUpdateStatus,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, DisclosurePanel, Field, Input, PasswordInput } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, CopyButton, DisclosurePanel, Field, Input, PasswordInput } from '@/design-system';
 import { useT } from '@/i18n';
-import { useCopyFeedback } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback } from './settingsHooks';
-import { CopyButton, MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
+import { MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
 
 const RESTART_POLL_INTERVAL_MS = 1500;
 const RESTART_TIMEOUT_SEC = 60;
@@ -51,7 +51,6 @@ export function SystemUpdateSection() {
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const savedBadge = useSavedFeedback();
-  const { copiedKey, copy } = useCopyFeedback();
 
   const statusQuery = useQuery({
     queryKey: queryKeys.settings.update,
@@ -60,7 +59,6 @@ export function SystemUpdateSection() {
 
   const status = statusQuery.data;
 
-  const [dragOver, setDragOver] = useState(false);
   const [password, setPassword] = useState('');
   const [configPassword, setConfigPassword] = useState('');
   const [allowDowngrade, setAllowDowngrade] = useState(false);
@@ -242,6 +240,11 @@ export function SystemUpdateSection() {
     && !restarting,
   );
 
+  const { dragActive: dragOver, dragProps: updateDragProps } = useFileDrop({
+    disabled: !status?.can_self_update || !status?.public_key_configured,
+    onDropFiles: files => handleFile(files[0]),
+  });
+
   return (
     <div className="space-y-4">
       {restarting && (
@@ -381,18 +384,7 @@ export function SystemUpdateSection() {
                     fileInputRef.current?.click();
                   }
                 }}
-                onDragOver={e => {
-                  e.preventDefault();
-                  if (status.can_self_update && status.public_key_configured) setDragOver(true);
-                }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={e => {
-                  e.preventDefault();
-                  setDragOver(false);
-                  if (status.can_self_update && status.public_key_configured) {
-                    handleFile(e.dataTransfer.files?.[0]);
-                  }
-                }}
+                {...updateDragProps}
                 className={cn(
                   'flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed px-6 py-8 text-center transition-colors',
                   !status.can_self_update || !status.public_key_configured
@@ -652,11 +644,11 @@ export function SystemUpdateSection() {
               <div className="space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-[11px] text-ink">
                   <code className="min-w-0 flex-1 break-all">{PACK_GEN_KEY_CMD}</code>
-                  <CopyButton label={t('common.copy')} copied={copiedKey === 'gen'} onClick={() => { void copy(PACK_GEN_KEY_CMD, t('common.copied'), 'gen'); }} />
+                  <CopyButton text={PACK_GEN_KEY_CMD} variant="secondary" label={t('common.copy')} />
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 font-mono text-[11px] text-ink">
                   <code className="min-w-0 flex-1 break-all">{PACK_BUILD_CMD}</code>
-                  <CopyButton label={t('common.copy')} copied={copiedKey === 'pack'} onClick={() => { void copy(PACK_BUILD_CMD, t('common.copied'), 'pack'); }} />
+                  <CopyButton text={PACK_BUILD_CMD} variant="secondary" label={t('common.copy')} />
                 </div>
               </div>
             </DisclosurePanel>

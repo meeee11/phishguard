@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import type { ColumnDef, SortingState } from '@/design-system';
 import {
   BookOpen, Columns2, Copy, Download, Eye, EyeOff, FileJson, FileText, LayoutGrid,
   Link2, Mail, Maximize2, Monitor, Moon, MoreHorizontal, PackagePlus, PanelRightClose,

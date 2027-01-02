@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Activity, ChevronRight, Download, Eye, EyeOff, FileText, Layers, ShieldCheck } from 'lucide-react';
 import { campaignDownloads, getFormSubmissions, type FormSubmissionMode } from '@/api/campaigns';
 import type { FormSubmissionPageSummary, FormSubmissionRow, FormSubmissionStep, TargetStats } from '@/api/generated';
@@ -12,9 +12,10 @@ import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
 import { useTableState } from '@/lib/useTableState';
 import { useExportAction } from './campaignHelpers';
-import { CopyIconButton, MonoTimeCell, TargetCell } from './campaignUi';
+import { MonoTimeCell, TargetCell } from './campaignUi';
 import { isSensitiveFormField, parseRedactedPasswordLen } from './sensitiveFields';
 import { SubmissionClientMeta } from './SubmissionClientMeta';
+import { SubmittedFieldsList } from './SubmittedFieldsList';
 
 const MAX_INLINE_FIELDS = 4;
 const COLLAPSED_INLINE_FIELDS = 3;
@@ -292,40 +293,13 @@ export function CampaignFormsTab({ campaignId, onInspectTarget }: { campaignId: 
                       </div>
                     </div>
                     <SubmissionClientMeta meta={step} onNavigateSettings={() => setInspectForm(null)} />
-                    <div className="divide-y divide-border">
-                      {entries.length === 0 ? <EmptyState title={t('common.empty')} className="py-6" /> : entries.map(([k, v]) => {
-                        const cellKey = `${stepId}:${k}`;
-                        const redactedLen = parseRedactedPasswordLen(v);
-                        const sensitive = isSensitiveFormField(k);
-                        const revealed = redactedLen !== null || !maskSensitive || !sensitive || revealedKeys.has(cellKey);
-                        const toggleLabel = t(revealed ? 'campaign.detail.forms.maskOne' : 'campaign.detail.forms.revealOne');
-                        return (
-                          <div key={k} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
-                            <div className="min-w-0 flex-1">
-                              <div className="font-mono text-[11px] font-medium text-ink-muted">{k}</div>
-                              {redactedLen !== null ? (
-                                <div className="mt-1">
-                                  <Badge size="sm" tone="success" title={t('campaign.privacy.redactedTooltip')}>
-                                    <ShieldCheck className="h-3 w-3" />
-                                    {t('campaign.privacy.redactedValue', { len: redactedLen })}
-                                  </Badge>
-                                </div>
-                              ) : (
-                                <div className="mt-0.5 font-mono text-xs break-all text-ink">{v ? (revealed ? v : '••••••••') : '—'}</div>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              {redactedLen === null && v && sensitive && maskSensitive && (
-                                <Button size="iconSm" variant="ghost" title={toggleLabel} aria-label={toggleLabel} onClick={() => toggleFieldReveal(cellKey)}>
-                                  {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                                </Button>
-                              )}
-                              {redactedLen === null && v && revealed && <CopyIconButton value={v} />}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <SubmittedFieldsList
+                      entries={entries}
+                      keyPrefix={stepId}
+                      maskSensitive={maskSensitive}
+                      revealedKeys={revealedKeys}
+                      onToggleReveal={toggleFieldReveal}
+                    />
                   </div>
                 );
               })}

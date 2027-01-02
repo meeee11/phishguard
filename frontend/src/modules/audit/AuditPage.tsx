@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import type { ColumnDef, SortingState } from '@/design-system';
 import { ClipboardList, Download, ExternalLink, Eye, EyeOff, Radio, RotateCcw, ShieldBan } from 'lucide-react';
 import { toast } from 'sonner';
 import { listCampaigns } from '@/api/campaigns';

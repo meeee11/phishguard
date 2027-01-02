@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Activity, AlertCircle, Building2, Download, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { batchRemoveCampaignTargets, batchResendCampaignTargets, listCampaignTargets, removeCampaignTarget, resendTargetEmail } from '@/api/campaigns';

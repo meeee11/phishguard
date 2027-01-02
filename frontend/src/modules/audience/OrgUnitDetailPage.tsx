@@ -1,7 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { ChevronRight, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import {
   assignOrgUnitMembership, batchEndOrgUnitMemberships, endOrgUnitMembership,
@@ -25,7 +25,8 @@ import { useTableState } from '@/lib/useTableState';
 import { ActiveBadge, AudienceTableSurface, OrgPurgeDeleteModal, PersonIdentity, SelectionCsvBar } from './audienceShared';
 import { parseDateMs, parseEndOfDayMs, useOrgUnitDelete } from './audienceUtils';
 import { OrgRiskTrendChart } from './OrgRiskTrendChart';
-import { OrgUnitFormModal } from './OrgTreeTab';
+
+const OrgUnitFormModal = lazy(() => import('./OrgUnitFormModal').then(m => ({ default: m.OrgUnitFormModal })));
 
 const INITIAL_ASSIGN = { personId: '', title: '', tags: '', validFrom: '', validTo: '', primary: true };
 
@@ -324,7 +325,9 @@ export function OrgUnitDetailPage() {
               </div>
             </Modal>
 
-            <OrgUnitFormModal open={editOpen} onOpenChange={setEditOpen} editingUnit={unit} initialParentId={unit.parent_id} orderedUnits={allUnitsQuery.data?.units ?? []} />
+            <Suspense fallback={null}>
+              {editOpen && <OrgUnitFormModal open={editOpen} onOpenChange={setEditOpen} editingUnit={unit} initialParentId={unit.parent_id} orderedUnits={allUnitsQuery.data?.units ?? []} />}
+            </Suspense>
             <OrgPurgeDeleteModal target={orgDelete.purgeTarget} onClose={orgDelete.closePurge} checked={orgDelete.purgeChecked} onCheckedChange={orgDelete.setPurgeChecked} purging={orgDelete.purging} onConfirm={() => void orgDelete.confirmPurge()} />
           </>
           );

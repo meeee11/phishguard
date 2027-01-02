@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Shield, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SiteService } from '@/api/generated';

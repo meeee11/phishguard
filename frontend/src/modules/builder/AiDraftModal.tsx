@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -8,8 +7,8 @@ import {
 import {
   aiDraft, generateSource, type AIDraftResponse, type BehaviorProfileConfig, type ResourceKind,
 } from '@/api/builder';
-import { listLlmConfigs } from '@/api/system';
 import { useT } from '@/i18n';
+import { useLlmConfigOptions } from '@/lib/useLlmConfigOptions';
 import { prettyJson } from './builderShared';
 
 interface AiDraftModalProps {
@@ -37,13 +36,7 @@ export function AiDraftModal({ open, onOpenChange, kind, current, onAdopt }: AiD
     setCppSource(null);
   }, [open, kind]);
 
-  const llmQuery = useQuery({
-    queryKey: ['llm-configs', 'builder-ai-draft'],
-    queryFn: () => listLlmConfigs(1, 100),
-    enabled: open,
-    staleTime: 60_000,
-  });
-  const configs = llmQuery.data?.data ?? [];
+  const { configs } = useLlmConfigOptions(open);
 
   const hasCandidate = isCppMode ? cppSource !== null : result !== null;
 

@@ -1,5 +1,14 @@
 import { apiBinaryResponse, apiCall, apiRequest, type BinaryApiResult } from './client';
 import type { EndpointKey } from './endpoints';
+import type {
+  BuildRecipe as GeneratedBuildRecipe,
+  BuildRecord as GeneratedBuildRecord,
+  IssuedPayload as GeneratedIssuedPayload,
+  PaginatedResponse,
+  ProfileRecord as GeneratedProfileRecord,
+} from './generated';
+
+export type { PaginatedResponse };
 
 export interface TransportPreset {
   schema_version: number;
@@ -114,18 +123,10 @@ export interface PackagingProfileConfig {
 export type ProfileKind = 'behavior' | 'transport' | 'packaging';
 export type ResourceKind = ProfileKind | 'recipe';
 
-export interface ProfileRecord<C = unknown> {
-  id: string;
+export type ProfileRecord<C = unknown> = Omit<GeneratedProfileRecord, 'kind' | 'config'> & {
   kind: ProfileKind;
-  name: string;
-  description: string;
-  revision: number;
-  schema_version: number;
-  builtin?: boolean;
   config: C;
-  created_at: number | null;
-  updated_at: number | null;
-}
+};
 export type BehaviorProfile = ProfileRecord<BehaviorProfileConfig>;
 export type TransportProfile = ProfileRecord<TransportProfileConfig>;
 export type PackagingProfile = ProfileRecord<PackagingProfileConfig>;
@@ -145,18 +146,10 @@ export interface EndpointBinding {
   callback_host?: string;
   callback_port?: number;
 }
-export interface BuildRecipe {
-  id: string;
-  name: string;
-  description: string;
-  revision: number;
+export type BuildRecipe = Omit<GeneratedBuildRecipe, 'arch' | 'refs'> & {
   arch: 'x64' | 'x86';
   refs: RecipeRefs;
-  endpoint: EndpointBinding;
-  output_name: string;
-  created_at: number | null;
-  updated_at: number | null;
-}
+};
 export interface RevisionSummary {
   kind: ResourceKind;
   resource_id: string;
@@ -182,38 +175,8 @@ export interface RevisionDiff {
   to: number;
   changes: RevisionChange[];
 }
-export interface BuildRecord {
-  id: string;
-  recipe_id: string;
-  recipe_revision: number;
-  arch: string;
-  build_kind?: string;
-  campaign_id: string;
-  target_id: string;
-  target_label: string;
-  payload_id: string;
-  result: string;
-  error_message: string;
-  duration_ms: number;
-  hit_tier?: string;
-  stage_timings_json: string;
-  snapshot_json: string;
-  output_kind: string;
-  artifact_filename: string;
-  artifact_sha256: string;
-  manifest_json: string;
-  created_at: number | null;
-}
-export interface IssuedPayload {
-  payload_id: string; build_id: string; recipe_id: string; campaign_id: string; target_id: string;
-  target_label: string; source: string; key_id: string; output_kind: string; artifact_filename: string;
-  artifact_sha256: string; manifest_json: string;
-  behavior_snapshot_json?: string; transport_snapshot_json?: string;
-  packaging_snapshot_json?: string; recipe_snapshot_json?: string;
-  artifact_password?: string; status: string; revoked_at?: number | null; expires_at?: number | null;
-  created_at: number | null;
-}
-export interface PaginatedResponse<T> { data: T[]; total: number; page: number; page_size: number }
+export type BuildRecord = GeneratedBuildRecord;
+export type IssuedPayload = GeneratedIssuedPayload;
 
 export interface SaveProfileRequest<C> {
   name: string;

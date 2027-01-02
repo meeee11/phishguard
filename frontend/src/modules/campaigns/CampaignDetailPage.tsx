@@ -14,7 +14,7 @@ import {
   downloadCampaignReportPdf, getCampaign, getCampaignDeletionImpact, getCampaignFunnel,
   getCampaignPrecheck, restoreCampaign, setCampaignLifecycle,
 } from '@/api/campaigns';
-import { getErrorMessage, parseErrorEnvelope, resolveErrorMessage } from '@/api/client';
+import { apiRequest, getErrorMessage } from '@/api/client';
 import type { TargetStats } from '@/api/generated';
 import { getSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
@@ -102,28 +102,20 @@ export function CampaignDetailPage() {
     }
     const ctrl = new AbortController();
     setHtmlPreview({ loading: true, doc: '', error: '' });
-    void fetch(campaignUrls.reportHtmlPreview(id, report.nonce || undefined), { credentials: 'same-origin', signal: ctrl.signal })
-      .then(async res => {
-        if (ctrl.signal.aborted) return;
-        const ct = (res.headers.get('content-type') ?? '').toLowerCase();
-        if (!res.ok || !ct.includes('text/html')) {
-          const envelope = await parseErrorEnvelope(res);
-          const hasMessage = Boolean(envelope.key || envelope.detail || envelope.error);
-          setHtmlPreview({
-            loading: false,
-            doc: '',
-            error: hasMessage ? resolveErrorMessage(res.status, envelope) : (envelope.title || t('campaign.detail.report.previewLoadError')),
-          });
-          return;
-        }
-        const html = await res.text();
+    void apiRequest<string>('campaignsReportPdf', {
+      params: { id },
+      query: report.nonce ? { format: 'html', inline: 1, v: report.nonce } : { format: 'html', inline: 1 },
+      responseType: 'text',
+      signal: ctrl.signal,
+    })
+      .then(html => {
         if (!ctrl.signal.aborted) {
           setHtmlPreview({ loading: false, doc: html, error: '' });
         }
       })
-      .catch(() => {
+      .catch(err => {
         if (!ctrl.signal.aborted) {
-          setHtmlPreview({ loading: false, doc: '', error: t('campaign.detail.report.previewLoadError') });
+          setHtmlPreview({ loading: false, doc: '', error: getErrorMessage(err, t('campaign.detail.report.previewLoadError')) });
         }
       });
     return () => ctrl.abort();

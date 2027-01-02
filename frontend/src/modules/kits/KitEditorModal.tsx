@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Upload } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,6 +16,7 @@ import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { splitTokenList } from '@/lib/format';
 import { readJsonFile } from '@/lib/jsonFile';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import {
   DEFAULT_KIT_ACCENT, KIT_ACCENT_SWATCHES, KIT_CATEGORIES, KIT_CHANNELS, KIT_DIFFICULTIES,
@@ -81,11 +82,9 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
   const { t } = useT();
   const qc = useQueryClient();
   const scenarioJsonInputRef = useRef<HTMLInputElement>(null);
-  const scenarioDragDepthRef = useRef(0);
   const hydratedKeyRef = useRef<string | null>(null);
   const [f, setF] = useState<KitFormState>(EMPTY_FORM);
   const [initialSig, setInitialSig] = useState('');
-  const [scenarioDragActive, setScenarioDragActive] = useState(false);
   const patch = (next: Partial<KitFormState>) => setF(prev => ({ ...prev, ...next }));
 
   const emailsQuery = useQuery({
@@ -189,31 +188,13 @@ export function KitEditorModal({ open, onOpenChange, editing, initialSource, onS
   const isDirty = useMemo(() => Boolean(open && initialSig && JSON.stringify(f) !== initialSig), [open, initialSig, f]);
   useSaveShortcut(Boolean(open && canSubmit && !saveMutation.isPending), () => saveMutation.mutate(), { active: open });
 
-  const scenarioDragHandlers = {
-    onDragEnter: (e: DragEvent<HTMLDivElement>) => {
-      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
-      e.preventDefault();
-      scenarioDragDepthRef.current += 1;
-      setScenarioDragActive(true);
-    },
-    onDragOver: (e: DragEvent<HTMLDivElement>) => {
-      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
-      e.preventDefault();
-      if (!scenarioDragActive) setScenarioDragActive(true);
-    },
-    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      scenarioDragDepthRef.current = Math.max(0, scenarioDragDepthRef.current - 1);
-      if (scenarioDragDepthRef.current === 0) setScenarioDragActive(false);
-    },
-    onDrop: (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      scenarioDragDepthRef.current = 0;
-      setScenarioDragActive(false);
-      const file = e.dataTransfer.files?.[0];
+  const { dragActive: scenarioDragActive, dragProps: scenarioDragHandlers } = useFileDrop({
+    requireFiles: true,
+    onDropFiles: files => {
+      const file = files[0];
       if (file) void handleUploadScenarioJson(file);
     },
-  };
+  });
 
   return (
     <Modal

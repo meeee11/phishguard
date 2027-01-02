@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { generateUUID } from '@/lib/uuid';
 import { toRosterOptions } from './audienceUtils';
 
@@ -128,7 +129,6 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<CsvPreviewSummary | null>(null);
   const [commandId, setCommandId] = useState('');
-  const [dragging, setDragging] = useState(false);
   const [form, setForm] = useState(INITIAL_CSV);
   const [result, setResult] = useState<ImportPeopleCsvResponse | null>(null);
   const [rowErrors, setRowErrors] = useState<Array<{ line: number; email?: string; message: string }>>([]);
@@ -150,6 +150,13 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
         if (previewSeqRef.current === seq) setPreview(null);
       });
   };
+  const { dragActive: dragging, dragProps: csvDragProps } = useFileDrop<HTMLButtonElement>({
+    onDropFiles: files => {
+      const f = files[0];
+      if (f) selectFile(f);
+    },
+  });
+
   const patchForm = (fn: (prev: typeof INITIAL_CSV) => typeof INITIAL_CSV) => {
     setForm(fn);
     if (csvFile) setCommandId(generateUUID());
@@ -287,8 +294,7 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
           ) : (
             <button
               type="button" onClick={() => fileInputRef.current?.click()}
-              onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-              onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files?.[0]; if (f) selectFile(f); }}
+              {...csvDragProps}
               className={cn('flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-7 text-center transition-colors', dragging ? 'border-brand bg-brand-soft/35' : 'border-border-strong bg-surface-muted/35 hover:border-brand/60 hover:bg-surface-hover/70')}
             >
               <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-ink-muted shadow-xs"><Upload className="h-4 w-4" aria-hidden /></span>

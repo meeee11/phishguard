@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import { Building2, CheckCircle2, Copy, Download, ExternalLink, GitCompareArrows, Plus, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import {

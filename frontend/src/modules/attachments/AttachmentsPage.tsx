@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef } from '@tanstack/react-table';
+import type { ColumnDef } from '@/design-system';
 import {
   Download, Eye, FileArchive, FileImage, FileText, HardDrive,
   Paperclip, ShieldCheck, Trash2, Upload, Wrench,
@@ -23,6 +23,7 @@ import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useFileDrop } from '@/lib/useFileDrop';
 import { usePageSize } from '@/lib/usePageSize';
 import { isPreviewableAttachment } from './attachmentUtils';
 
@@ -60,7 +61,6 @@ export function AttachmentsPage() {
   const qc = useQueryClient();
   const { confirm } = useConfirm();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const dragDepthRef = useRef(0);
 
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
@@ -71,7 +71,6 @@ export function AttachmentsPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number; currentName: string } | null>(null);
-  const [dragActive, setDragActive] = useState(false);
   const [previewItem, setPreviewItem] = useState<Attachment | null>(null);
 
   const batchDelete = useBatchAction({
@@ -137,17 +136,10 @@ export function AttachmentsPage() {
     }
   };
 
-  const dragHandlers = {
-    onDragEnter: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); if (!uploading) { dragDepthRef.current += 1; setDragActive(true); } },
-    onDragOver: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); if (!uploading && !dragActive) setDragActive(true); },
-    onDragLeave: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); dragDepthRef.current = Math.max(0, dragDepthRef.current - 1); if (dragDepthRef.current === 0) setDragActive(false); },
-    onDrop: (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      dragDepthRef.current = 0;
-      setDragActive(false);
-      if (!uploading && e.dataTransfer.files?.length) void handleUploadFiles(e.dataTransfer.files);
-    },
-  };
+  const { dragActive, dragProps: dragHandlers } = useFileDrop({
+    disabled: uploading,
+    onDropFiles: files => { void handleUploadFiles(files); },
+  });
 
   const handleDownload = (a: Attachment) =>
     void downloadAttachmentFile(a.id, a.name).catch(err => toast.error(getErrorMessage(err)));

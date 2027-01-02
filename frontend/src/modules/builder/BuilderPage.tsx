@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -7,7 +7,7 @@ import {
 import { toast } from 'sonner';
 import {
   Alert, Badge, Button, Card, CopyButton, PageContainer, PageHeader, PageTabs,
-  Popover, PopoverContent, PopoverTrigger, useConfirm,
+  Popover, PopoverContent, PopoverTrigger, Skeleton, useConfirm,
 } from '@/design-system';
 import {
   buildArtifact, checkBuild, checkMingw, createProfile, createRecipe, createRuntimeHeader,
@@ -26,19 +26,19 @@ import { queryKeys } from '@/api/queryKeys';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
 import { useT } from '@/i18n';
-import { AiDraftModal } from './AiDraftModal';
-import { BuilderBehaviorTab } from './BuilderBehaviorTab';
-import { BuilderHeadersTab } from './BuilderHeadersTab';
-import { BuilderHistoryTab } from './BuilderHistoryTab';
-import { BuilderKeyringModal } from './BuilderKeyringModal';
-import { BuilderLiveDeck } from './BuilderLiveDeck';
-import { BuilderPackagingTab } from './BuilderPackagingTab';
-import { BuilderPayloadsTab } from './BuilderPayloadsTab';
-import {
-  BuilderRecipePanel, type BuildResultSummary, type RecipeRefsDraft, type TransportOption,
-} from './BuilderRecipePanel';
-import { BuilderTransportTab } from './BuilderTransportTab';
-import { RevisionDrawer } from './RevisionDrawer';
+import type { BuildResultSummary, RecipeRefsDraft, TransportOption } from './BuilderRecipePanel';
+
+const AiDraftModal = lazy(() => import('./AiDraftModal').then(m => ({ default: m.AiDraftModal })));
+const BuilderBehaviorTab = lazy(() => import('./BuilderBehaviorTab').then(m => ({ default: m.BuilderBehaviorTab })));
+const BuilderHeadersTab = lazy(() => import('./BuilderHeadersTab').then(m => ({ default: m.BuilderHeadersTab })));
+const BuilderHistoryTab = lazy(() => import('./BuilderHistoryTab').then(m => ({ default: m.BuilderHistoryTab })));
+const BuilderKeyringModal = lazy(() => import('./BuilderKeyringModal').then(m => ({ default: m.BuilderKeyringModal })));
+const BuilderLiveDeck = lazy(() => import('./BuilderLiveDeck').then(m => ({ default: m.BuilderLiveDeck })));
+const BuilderPackagingTab = lazy(() => import('./BuilderPackagingTab').then(m => ({ default: m.BuilderPackagingTab })));
+const BuilderPayloadsTab = lazy(() => import('./BuilderPayloadsTab').then(m => ({ default: m.BuilderPayloadsTab })));
+const BuilderRecipePanel = lazy(() => import('./BuilderRecipePanel').then(m => ({ default: m.BuilderRecipePanel })));
+const BuilderTransportTab = lazy(() => import('./BuilderTransportTab').then(m => ({ default: m.BuilderTransportTab })));
+const RevisionDrawer = lazy(() => import('./RevisionDrawer').then(m => ({ default: m.RevisionDrawer })));
 import {
   DEFAULT_BEHAVIOR_FALLBACK, DEFAULT_CUSTOM_HEADER_SKELETON, DEFAULT_PACKAGING_FALLBACK,
   DEFAULT_TRANSPORT_FALLBACK, missingRequiredFields, schemaValidationErrors, parseBuilderTab,
@@ -1277,6 +1277,7 @@ export function BuilderPage() {
         ]}
       />
 
+      <Suspense fallback={<Skeleton className="animate-delayed-reveal h-96 w-full rounded-xl" />}>
       {tab === 'build' && (
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
           <BuilderRecipePanel
@@ -1480,7 +1481,10 @@ export function BuilderPage() {
 
       {tab === 'history' && <BuilderHistoryTab recipes={recipes} />}
       {tab === 'payloads' && <BuilderPayloadsTab onError={setError} />}
+      </Suspense>
 
+      <Suspense fallback={null}>
+      {revDrawer.open && (
       <RevisionDrawer
         open={revDrawer.open}
         onOpenChange={open => setRevDrawer(prev => ({ ...prev, open }))}
@@ -1507,6 +1511,8 @@ export function BuilderPage() {
           refresh();
         }}
       />
+      )}
+      {aiState.open && (
       <AiDraftModal
         open={aiState.open}
         onOpenChange={open => setAiState(prev => ({ ...prev, open }))}
@@ -1519,12 +1525,16 @@ export function BuilderPage() {
         }
         onAdopt={draft => adoptAiDraft(aiState.kind, draft)}
       />
+      )}
+      {keyringOpen && (
       <BuilderKeyringModal
         open={keyringOpen}
         onOpenChange={setKeyringOpen}
         keyring={keyringQuery.data}
         onChanged={refresh}
       />
+      )}
+      </Suspense>
     </PageContainer>
   );
 }

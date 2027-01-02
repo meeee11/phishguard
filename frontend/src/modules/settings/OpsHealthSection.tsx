@@ -4,13 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, Cpu, Database, Folder, HardDrive, Layers, RefreshCw, Server } from 'lucide-react';
 import { getHealthDetail, getMetricsText, getOperationsStatus, type OperationsStatus } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Card, CardFooter, DisclosurePanel, QueryBoundary, Skeleton, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, Card, CardFooter, CopyButton, DisclosurePanel, QueryBoundary, Skeleton, type BadgeTone } from '@/design-system';
 import { useT, type Locale } from '@/i18n';
-import { useCopyFeedback } from '@/lib/clipboard';
 import { formatBytes, formatDateTime, formatDurationSeconds, formatNumber, formatShortTime } from '@/lib/format';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
 import { OpsMaintenanceCard } from './OpsMaintenanceCard';
-import { CopyButton, MetricTile, QueryBody, SettingsCard } from './settingsUi';
+import { MetricTile, QueryBody, SettingsCard } from './settingsUi';
 
 const HEALTH_CHECK_LABELS: Record<string, [string, string]> = {
   database: ['数据库 (SQLite)', 'Database (SQLite)'], sqlite: ['数据库 (SQLite)', 'Database (SQLite)'],
@@ -268,7 +267,6 @@ export function OpsSection() {
 
 export function HealthSection() {
   const { t, locale } = useT();
-  const { copiedKey, copy } = useCopyFeedback();
 
   const healthQuery = useQuery({ queryKey: queryKeys.ops.healthDetail, queryFn: getHealthDetail, refetchInterval: 30_000 });
   const metricsQuery = useQuery({ queryKey: queryKeys.ops.metricsText, queryFn: getMetricsText, refetchInterval: 30_000, gcTime: 30_000 });
@@ -345,7 +343,7 @@ export function HealthSection() {
             title={t('settings.health.showMetrics')}
             icon={<Activity className="h-4 w-4" />}
             summary={t('settings.ux.rawMetricsSummary', { lines: rawMetricsLineCount })}
-            headerAction={metricsQuery.data ? <CopyButton copied={copiedKey === 'metrics'} label={t('common.copy')} onClick={() => void copy(metricsQuery.data, t('common.copied'), 'metrics')} /> : undefined}
+            headerAction={metricsQuery.data ? <CopyButton text={metricsQuery.data} variant="secondary" label={t('common.copy')} /> : undefined}
           >
             <pre className="max-h-96 overflow-auto overscroll-contain rounded-lg border border-border bg-surface-muted/40 p-3 font-mono text-[11px] leading-relaxed text-ink-secondary">
               {metricsQuery.data || t('settings.health.noMetrics')}

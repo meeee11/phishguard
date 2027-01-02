@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import type { ColumnDef, SortingState } from '@/design-system';
 import {
   Archive, ArchiveRestore, ArrowUpRight, BarChart3, Building2, ChevronDown, ChevronRight, Copy,
   Download, LayoutGrid, List, Package, Pause, Play, Plus, Radio, Send, Trash2,

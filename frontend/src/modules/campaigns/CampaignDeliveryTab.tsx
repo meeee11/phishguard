@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Collapsible from '@radix-ui/react-collapsible';
 import {
   AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, Clock, FileText, Layers,
   MailCheck, Plus, RotateCcw, Save, Send, Shield, Trash2, Users, XCircle, Zap,
@@ -458,26 +457,26 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
                     <Switch checked={cfg.trackPixel} onCheckedChange={v => patch('trackPixel', v)} label={t('campaign.schedule.trackPixel')} />
-                    <Collapsible.Root open={advancedOpen} onOpenChange={setAdvancedOpen} className="w-full">
-                      <Collapsible.Trigger asChild>
-                        <button type="button" className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
-                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
-                          <span>{t('campaign.schedule.advanced')}</span>
-                        </button>
-                      </Collapsible.Trigger>
-                      <Collapsible.Content className="mt-3 grid gap-3 rounded-lg border border-border bg-surface-muted/35 p-3.5 sm:grid-cols-2">
-                        {advancedFields.map(f => (
-                          <Field key={f.key} label={f.label} error={fieldErrs.errors[f.key]}>
-                            <Input type="number" min={f.min} value={cfg[f.field]} hasError={Boolean(fieldErrs.errors[f.key])} onChange={e => { patch(f.field, e.target.value); fieldErrs.clearField(f.key); }} />
-                          </Field>
-                        ))}
-                        <p className="text-[11px] leading-relaxed text-ink-muted sm:col-span-2">
-                          {boundChannel && boundChannel.floorSec > 0
-                            ? t('campaign.delivery.floorHint', { sec: boundChannel.floorSec })
-                            : t('campaign.delivery.jitterHint')}
-                        </p>
-                      </Collapsible.Content>
-                    </Collapsible.Root>
+                    <div className="w-full">
+                      <button type="button" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen(v => !v)} className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
+                        <span>{t('campaign.schedule.advanced')}</span>
+                      </button>
+                      {advancedOpen && (
+                        <div className="mt-3 grid gap-3 rounded-lg border border-border bg-surface-muted/35 p-3.5 sm:grid-cols-2">
+                          {advancedFields.map(f => (
+                            <Field key={f.key} label={f.label} error={fieldErrs.errors[f.key]}>
+                              <Input type="number" min={f.min} value={cfg[f.field]} hasError={Boolean(fieldErrs.errors[f.key])} onChange={e => { patch(f.field, e.target.value); fieldErrs.clearField(f.key); }} />
+                            </Field>
+                          ))}
+                          <p className="text-[11px] leading-relaxed text-ink-muted sm:col-span-2">
+                            {boundChannel && boundChannel.floorSec > 0
+                              ? t('campaign.delivery.floorHint', { sec: boundChannel.floorSec })
+                              : t('campaign.delivery.jitterHint')}
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -554,28 +553,28 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
                     </div>
                   )}
                   {passedItems.length > 0 && (
-                    <Collapsible.Root open={showPassedChecks} onOpenChange={setShowPassedChecks} className="rounded-lg border border-border bg-surface-muted/25">
-                      <Collapsible.Trigger asChild>
-                        <button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
-                          <span className="flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 text-success" /><span>{t('campaign.precheck.passedSummary', { count: passedItems.length })}</span></span>
-                          <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted">
-                            <span>{t(showPassedChecks ? 'campaign.precheck.hidePassed' : 'campaign.precheck.showPassed')}</span>
-                            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showPassedChecks ? 'rotate-180' : ''}`} />
-                          </span>
-                        </button>
-                      </Collapsible.Trigger>
-                      <Collapsible.Content className="divide-y divide-border border-t border-border">
-                        {passedItems.map(item => (
-                          <div key={item.key} className="flex items-start gap-2 px-3 py-2 text-xs">
-                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
-                            <div className="min-w-0">
-                              <span className="font-medium text-ink">{item.label}</span>
-                              {item.message && <span className="ml-1.5 text-[11px] text-ink-muted">{item.message}</span>}
+                    <div className="rounded-lg border border-border bg-surface-muted/25">
+                      <button type="button" aria-expanded={showPassedChecks} onClick={() => setShowPassedChecks(v => !v)} className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
+                        <span className="flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 text-success" /><span>{t('campaign.precheck.passedSummary', { count: passedItems.length })}</span></span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted">
+                          <span>{t(showPassedChecks ? 'campaign.precheck.hidePassed' : 'campaign.precheck.showPassed')}</span>
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showPassedChecks ? 'rotate-180' : ''}`} />
+                        </span>
+                      </button>
+                      {showPassedChecks && (
+                        <div className="divide-y divide-border border-t border-border">
+                          {passedItems.map(item => (
+                            <div key={item.key} className="flex items-start gap-2 px-3 py-2 text-xs">
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+                              <div className="min-w-0">
+                                <span className="font-medium text-ink">{item.label}</span>
+                                {item.message && <span className="ml-1.5 text-[11px] text-ink-muted">{item.message}</span>}
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                      </Collapsible.Content>
-                    </Collapsible.Root>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </CardContent>
               </Card>
