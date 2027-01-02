@@ -1,18 +1,47 @@
-# PHISHGUARD
+<div align="center">
 
-**自托管的企业钓鱼演练与安全意识培训平台** · Self-hosted Enterprise Phishing Drill & Security Awareness Platform
+<img src="docs/screenshots/phishguard-icon.svg" alt="PHISHGUARD" width="60" height="60" />
 
-`v2.20.0` · Go 1.25 · React 19 · 单文件二进制 · SQLite · 零外部运行时依赖
+<h1>PHISHGUARD</h1>
 
-**简体中文** | [English](README_EN.md)
+<p><strong>自托管、单文件二进制的企业级钓鱼演练与安全意识工程化平台</strong></p>
 
-> ⚠️ **授权使用声明 / AUTHORIZED USE ONLY**
+<p><em>一套工具覆盖组织治理、多页交互场景、可控投递、SOC 实时战况大屏、C++ 载荷构建与合规归档</em></p>
+
+<p>
+  <img src="https://img.shields.io/badge/Platform-Linux%20%C2%B7%20Windows%20%C2%B7%20Docker-2563EB?style=flat-square&labelColor=3F3F46" alt="Platform" />
+  <a href="https://github.com/meeee11/phishguard/releases"><img src="https://img.shields.io/badge/Version-v2.20.0-0D9488?style=flat-square&labelColor=3F3F46" alt="Version" /></a>
+  <img src="https://img.shields.io/badge/Stack-Go%201.25%20%7C%20React%2019%20%7C%20SQLite-0F766E?style=flat-square&labelColor=3F3F46" alt="Stack" />
+  <img src="https://img.shields.io/badge/MCP-123%20Tools%20%7C%20AI%20Copilot-7C3AED?style=flat-square&labelColor=3F3F46" alt="MCP" />
+  <br />
+  <img src="https://img.shields.io/badge/Security-Self--Hosted%20%7C%20AES--256--GCM%20%7C%20ECDH%20P--256%20%7C%20Ed25519-1E293B?style=flat-square&labelColor=3F3F46" alt="Security" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-334155?style=flat-square&labelColor=3F3F46" alt="License" /></a>
+</p>
+
+<p>
+  <strong>简体中文</strong> &nbsp;·&nbsp;
+  <a href="README_EN.md">English</a> &nbsp;·&nbsp;
+  <a href="#快速部署与首次演练">快速部署</a> &nbsp;·&nbsp;
+  <a href="#界面预览">界面预览</a> &nbsp;·&nbsp;
+  <a href="#系统架构与交互链路">系统架构</a> &nbsp;·&nbsp;
+  <a href="https://github.com/meeee11/phishguard/releases">GitHub Releases</a>
+</p>
+
+<br />
+
+<img src="docs/screenshots/01-dashboard.png" alt="PHISHGUARD 安全运营控制台" width="92%" />
+
+</div>
+
+<br />
+
+> [!IMPORTANT]
+> **授权使用声明 / AUTHORIZED USE ONLY**
 > 本项目仅限**已获得明确书面授权的**企业安全意识培训、内部钓鱼演练与授权红队评估使用，严禁用于任何未授权攻击或凭据窃取。使用者须自行承担全部合规与法律责任。
-> **For AUTHORIZED enterprise security training, internal phishing drills, and authorized red-team assessments ONLY. Unauthorized use is strictly prohibited.**
+> *For AUTHORIZED enterprise security training, internal phishing drills, and authorized red-team assessments ONLY. Unauthorized use is strictly prohibited.*
 
----
-
-## 目录
+<details>
+<summary><strong>目录导航（展开查看全部章节）</strong></summary>
 
 - [平台定位与核心能力](#平台定位与核心能力)
 - [界面预览](#界面预览)
@@ -33,6 +62,8 @@
 - [文档索引](#文档索引)
 - [合规与免责声明 / Compliance & Disclaimer](#合规与免责声明--compliance--disclaimer)
 - [许可证 / License](#许可证--license)
+
+</details>
 
 ---
 
@@ -57,35 +88,31 @@
 
 ## 界面预览
 
-> 截图取自本地演示实例（标准桌面 `1440×900` / 作战大屏 `1920×1080`，支持浅色/深色/跟随系统主题、**青翠绿 / 深钴蓝 / 经典靛紫**三套主题色、三档字号与中英双语切换）。
+> 全部截图取自 `v2.20.0` 演示实例（标准桌面 `1440×900` @ 1.5× / 作战大屏 `1920×1080`，支持浅色/深色/跟随系统主题、**青翠绿 / 深钴蓝 / 经典靛紫**三套主题色、三档字号与中英双语切换）。
 
-**SOC 实时作战指挥大屏（单屏零滚动 HUD · 120fps GPU 合成 · SSE 实时推送 · 快捷键 `F` 全屏 / `P` 脱敏 / `M` 音效 / `Space` 动效 / `R` 刷新）**
+**SOC 实时作战指挥大屏（单屏零滚动 HUD · 120fps GPU 合成 · SSE 实时推送 · 园区 GeoIP 分布 · 快捷键 `F` 全屏 / `P` 脱敏 / `M` 音效 / `Space` 动效 / `R` 刷新）**
 
-![SOC 实时作战指挥大屏](docs/screenshots/14-war-room.png)
+![SOC 实时作战指挥大屏](docs/screenshots/02-war-room.png)
 
-| 控制台总览 | 演练详情（5 节点拓扑 + 漏斗 + 风险诊断） |
+**演练详情总览（5 节点链路健康拓扑 · 6 级转化漏斗 · 风险态势评估与高危部门排行）**
+
+![演练详情总览](docs/screenshots/03-campaign-detail.png)
+
+| 多页交互场景状态机（React Flow 编排与快照热发布） | 邮件模板与分屏实时预览（变量插值与多链接追踪） |
 |---|---|
-| ![控制台](docs/screenshots/02-dashboard.png) | ![演练详情](docs/screenshots/04-campaign-detail.png) |
+| ![多页交互场景状态机](docs/screenshots/04-scenario-flow.png) | ![邮件模板与分屏实时预览](docs/screenshots/05-templates-studio.png) |
 
-| 演练程序生成（多文件 C++17 工作区 IDE） | 反连管理（按单次回调视图 + 关联目标 + 监听器） |
+| 可编程落地站点（实时行为时间线 · Tunnel · 反代配置） | 站点白名单回调捕获（OAuth / CORS / CSRF 规则与自动脱敏） |
 |---|---|
-| ![演练程序生成](docs/screenshots/15-builder.png) | ![反连管理](docs/screenshots/16-beacon.png) |
+| ![可编程落地站点](docs/screenshots/06-sites-programmable.png) | ![站点白名单回调捕获](docs/screenshots/07-site-callbacks.png) |
 
-| 多页场景编排与快照热发布 | 邮件模板（内联主题 + 分屏实时预览） |
+| 演练程序生成（多文件 C++17 工作区 IDE · RT_RCDATA PDF · 编译参数） | 加密反连管理（TLS 监听节点 · 在线主机 · 目标归因遥测） |
 |---|---|
-| ![场景编辑器](docs/screenshots/07-scenario-editor.png) | ![邮件模板](docs/screenshots/11-templates.png) |
+| ![演练程序生成](docs/screenshots/08-builder-ide.png) | ![加密反连管理](docs/screenshots/09-beacon-telemetry.png) |
 
-| 落地站点托管、入口链接与公网隧道 | 站点白名单回调捕获（CORS / CSRF / OAuth） |
+| 组织架构树、人员库与演练名单（历史时间切片） | 内置 Streamable HTTP MCP 代理服务（8 组 / 123 工具与实时调用统计） |
 |---|---|
-| ![站点管理](docs/screenshots/08-sites.png) | ![站点回调捕获](docs/screenshots/10-site-callbacks.png) |
-
-| 演练活动管理（演练编号与汇总指标条） | 多渠道分发链接与二维码 |
-|---|---|
-| ![演练活动](docs/screenshots/03-campaigns.png) | ![分发链接](docs/screenshots/13-distribution-links.png) |
-
-| 组织树、人员库与演练名单 | 系统设置（6 栏统一视图 · 封禁/推送/AI 与 MCP） |
-|---|---|
-| ![组织架构](docs/screenshots/05-organization.png) | ![系统设置](docs/screenshots/12-settings.png) |
+| ![组织架构与目标治理](docs/screenshots/10-organization.png) | ![内置 MCP 代理服务与 AI 治理](docs/screenshots/11-ai-mcp.png) |
 
 ---
 

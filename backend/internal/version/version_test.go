@@ -88,7 +88,7 @@ func TestVersionConsistency(t *testing.T) {
 		t.Errorf("read package-lock.json: %v", err)
 	}
 
-	badge := "`" + vTag + "` · Go"
+	badge := "img.shields.io/badge/Version-" + strings.ReplaceAll(vTag, "-", "--") + "-"
 	for _, name := range []string{"README.md", "README_EN.md"} {
 		if b, err := os.ReadFile(filepath.Join(repoRoot, name)); err != nil {
 			t.Fatalf("read %s: %v", name, err)

@@ -1,17 +1,46 @@
-# PHISHGUARD
+<div align="center">
 
-**Self-hosted Enterprise Phishing Drill & Security Awareness Platform**
+<img src="docs/screenshots/phishguard-icon.svg" alt="PHISHGUARD" width="60" height="60" />
 
-`v2.20.0` · Go 1.25 · React 19 · Single Binary · SQLite · Zero External Runtime Dependencies
+<h1>PHISHGUARD</h1>
 
-[简体中文](README.md) | **English**
+<p><strong>Self-Hosted, Single-Binary Enterprise Phishing Drill &amp; Security Awareness Platform</strong></p>
 
-> ⚠️ **AUTHORIZED USE ONLY**
+<p><em>One platform spanning audience governance, multi-page scenarios, controlled delivery, live SOC War Room, C++ payload builds &amp; verifiable archives</em></p>
+
+<p>
+  <img src="https://img.shields.io/badge/Platform-Linux%20%C2%B7%20Windows%20%C2%B7%20Docker-2563EB?style=flat-square&labelColor=3F3F46" alt="Platform" />
+  <a href="https://github.com/meeee11/phishguard/releases"><img src="https://img.shields.io/badge/Version-v2.20.0-0D9488?style=flat-square&labelColor=3F3F46" alt="Version" /></a>
+  <img src="https://img.shields.io/badge/Stack-Go%201.25%20%7C%20React%2019%20%7C%20SQLite-0F766E?style=flat-square&labelColor=3F3F46" alt="Stack" />
+  <img src="https://img.shields.io/badge/MCP-123%20Tools%20%7C%20AI%20Copilot-7C3AED?style=flat-square&labelColor=3F3F46" alt="MCP" />
+  <br />
+  <img src="https://img.shields.io/badge/Security-Self--Hosted%20%7C%20AES--256--GCM%20%7C%20ECDH%20P--256%20%7C%20Ed25519-1E293B?style=flat-square&labelColor=3F3F46" alt="Security" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-334155?style=flat-square&labelColor=3F3F46" alt="License" /></a>
+</p>
+
+<p>
+  <a href="README.md">简体中文</a> &nbsp;·&nbsp;
+  <strong>English</strong> &nbsp;·&nbsp;
+  <a href="#deployment--quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
+  <a href="#architecture--interaction-flow">Architecture</a> &nbsp;·&nbsp;
+  <a href="https://github.com/meeee11/phishguard/releases">GitHub Releases</a>
+</p>
+
+<br />
+
+<img src="docs/screenshots/01-dashboard.png" alt="PHISHGUARD Console Dashboard" width="92%" />
+
+</div>
+
+<br />
+
+> [!IMPORTANT]
+> **AUTHORIZED USE ONLY**
 > This project is strictly intended for **explicitly authorized** enterprise security awareness training, internal phishing drills, and authorized red-team assessments. Unauthorized phishing, credential harvesting, or malware distribution is strictly prohibited. Users assume full legal and compliance responsibility.
 
----
-
-## Table of Contents
+<details>
+<summary><strong>Table of Contents</strong></summary>
 
 - [Overview & Core Capabilities](#overview--core-capabilities)
 - [Screenshots](#screenshots)
@@ -32,6 +61,8 @@
 - [Documentation Index](#documentation-index)
 - [Compliance & Disclaimer](#compliance--disclaimer)
 - [License](#license)
+
+</details>
 
 ---
 
@@ -56,35 +87,31 @@ Running a serious enterprise security-awareness program takes far more than send
 
 ## Screenshots
 
-> Captured from a local demo instance (`1440×900` desktop / `1920×1080` War Room), supporting light/dark/system themes, **Teal / Cobalt / Indigo** accents, three font scales, and Chinese/English UI switching.
+> Captured from a `v2.20.0` demo instance (`1440×900` @ 1.5× desktop / `1920×1080` War Room), supporting light/dark/system themes, **Teal / Cobalt / Indigo** accents, three font scales, and Chinese/English UI switching.
 
-**Live SOC War Room (single-viewport HUD · 120fps GPU compositing · SSE live push · hotkeys `F` fullscreen / `P` privacy mask / `M` audio / `Space` motion / `R` refresh)**
+**Live SOC War Room (single-viewport HUD · 120fps GPU compositing · SSE live push · Campus GeoIP · hotkeys `F` fullscreen / `P` privacy mask / `M` audio / `Space` motion / `R` refresh)**
 
-![Live SOC War Room](docs/screenshots/14-war-room.png)
+![Live SOC War Room](docs/screenshots/02-war-room.png)
 
-| Console Dashboard | Campaign Detail (5-Node Topology, Funnel & Risk Diagnosis) |
+**Campaign Detail (5-Node Health Topology, 6-Stage Conversion Funnel & Risk Posture Diagnosis)**
+
+![Campaign Detail](docs/screenshots/03-campaign-detail.png)
+
+| Multi-Page Scenario State Machine (React Flow & Hot-Publish) | Email Templates & Split Live Preview (Variable & Link Tracking) |
 |---|---|
-| ![Dashboard](docs/screenshots/02-dashboard.png) | ![Campaign Detail](docs/screenshots/04-campaign-detail.png) |
+| ![Scenario Flow Editor](docs/screenshots/04-scenario-flow.png) | ![Email Templates Studio](docs/screenshots/05-templates-studio.png) |
 
-| Payload Builder (Multi-File C++17 Workspace IDE) | Callback Manager (By-Run View, Attribution & Listeners) |
+| Programmable Landing Sites (Live Event Timeline, Tunnel & Reverse Proxy) | Allowlisted Callback Capture (OAuth / CORS / CSRF Rules & Redaction) |
 |---|---|
-| ![Payload Builder](docs/screenshots/15-builder.png) | ![Callback Manager](docs/screenshots/16-beacon.png) |
+| ![Programmable Landing Site](docs/screenshots/06-sites-programmable.png) | ![Site Callback Capture](docs/screenshots/07-site-callbacks.png) |
 
-| Multi-Page Scenario Editor & Hot-Publish | Email Templates (Inline Subjects & Split Live Preview) |
+| Payload Builder (Multi-File C++17 Workspace IDE, RT_RCDATA PDF & Compiler Flags) | Encrypted Callback Manager (TLS Listeners, Online Hosts & Target Attribution) |
 |---|---|
-| ![Scenario Editor](docs/screenshots/07-scenario-editor.png) | ![Email Templates](docs/screenshots/11-templates.png) |
+| ![Payload Builder IDE](docs/screenshots/08-builder-ide.png) | ![Beacon Telemetry](docs/screenshots/09-beacon-telemetry.png) |
 
-| Landing Site Hosting, Entry Links & Tunnels | Allowlisted Site Callback Capture (CORS / CSRF / OAuth) |
+| Org Tree, People Directory & Drill Rosters (Point-in-Time History) | Built-in Streamable HTTP MCP Server (8 Groups / 123 Tools & Live Stats) |
 |---|---|
-| ![Landing Sites](docs/screenshots/08-sites.png) | ![Site Callback Capture](docs/screenshots/10-site-callbacks.png) |
-
-| Campaign Management (Codes & Aggregate Metrics) | Multi-Channel Distribution Links & QR Codes |
-|---|---|
-| ![Campaigns](docs/screenshots/03-campaigns.png) | ![Distribution Links](docs/screenshots/13-distribution-links.png) |
-
-| Org Tree, People Directory & Drill Rosters | System Settings (6-Tab Unified Layout · Bans / Webhooks / AI & MCP) |
-|---|---|
-| ![Organization Tree](docs/screenshots/05-organization.png) | ![System Settings](docs/screenshots/12-settings.png) |
+| ![Organization Tree](docs/screenshots/10-organization.png) | ![Built-in MCP Server & AI Governance](docs/screenshots/11-ai-mcp.png) |
 
 ---
 

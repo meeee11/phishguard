@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128" role="img" aria-labelledby="pg-title">
+  <title id="pg-title">PhishGuard</title>
+  <defs>
+    <linearGradient id="pg-rim" gradientUnits="userSpaceOnUse" x1="95" y1="12" x2="29" y2="99">
+      <stop stop-color="#2DD4BF"/>
+      <stop offset=".52" stop-color="#14B8A6"/>
+      <stop offset="1" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="pg-return" gradientUnits="userSpaceOnUse" x1="109" y1="48" x2="52" y2="114">
+      <stop stop-color="#10B981"/>
+      <stop offset=".55" stop-color="#0D9488"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <path id="pg-shield" fill="url(#pg-rim)" d="
+    M64 96 C43 83 32 70 32 53 V42 L64 29
+    L96.8 42.3 Q99 43.2 100.7 41.5 L115 27.2 Q116.9 25.3 114.4 24.3
+    L67.8 5.5 Q64 4 60.2 5.5 L12.6 24.7 Q8 26.55 8 31.5 V53
+    C8 74.7 17.31 90.52 34.386 104.473 L53 112 L68 103 Z"/>
+  <path id="pg-fold" fill="url(#pg-return)" d="
+    M34.386 104.473 C43 105.05 53.5 101.5 64 96 S84.5 83 90 77
+    H54.5 Q51.8 77 53.7 75.1 L71 57.8 Q72.8 56 75.35 56
+    H117.2 Q119.98 56 119.796 58.453
+    C117.668 86.279 98.99 104.122 67.5 121.7 Q64 123.65 60.5 121.7
+    C50.45 116.09 41.705 110.453 34.386 104.473 Z"/>
+</svg>

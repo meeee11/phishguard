@@ -144,13 +144,16 @@ syncJson('frontend/package-lock.json', lock => {
   }
 });
 
-// 3. Root README version badges (`vX.Y.Z` · Go ...)
+// 3. Root README version badges (shields.io Version-vX.Y.Z badge + release archive examples)
 if (!frontendOnly) {
+  const badgeVer = version.replace(/-/g, '--');
   for (const readme of ['README.md', 'README_EN.md']) {
     syncText(readme, text => {
-      const re = /(`v)([^`]+)(`\s*·\s*Go\b)/;
-      if (!re.test(text)) return null;
-      return text.replace(re, `$1${version}$3`);
+      const badgeRe = /(img\.shields\.io\/badge\/Version-v)([^?\s]+?)(-[0-9A-Fa-f]{6}\?)/;
+      if (!badgeRe.test(text)) return null;
+      let next = text.replace(badgeRe, `$1${badgeVer}$3`);
+      next = next.replace(/(phishguard-v)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(-(?:linux|windows)-)/g, `$1${version}$2`);
+      return next;
     });
   }
 }
