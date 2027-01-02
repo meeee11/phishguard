@@ -1,14 +1,14 @@
 import { apiDelById, apiIdBody, apiPaged, apiRequest, apiWithBody, endpointUrl } from './client';
 import type {
-  DeletedCountResponse, Evidence, Host, Listener, MillisTime,
+  DeletedCountResponse, Evidence, Host, HostPayloadLink, Listener, MillisTime,
   Observation, PaginatedResponse, PayloadRun, StatusResponse,
 } from './generated';
 
-export type { DeletedCountResponse, Evidence, MillisTime, Observation, PaginatedResponse, PayloadRun, StatusResponse };
+export type { DeletedCountResponse, Evidence, HostPayloadLink, MillisTime, Observation, PaginatedResponse, PayloadRun, StatusResponse };
 
 export type BeaconListener = Omit<Listener, 'status'> & { status: 'running' | 'stopped' };
 
-export interface CreateListenerRequest {
+interface CreateListenerRequest {
   name: string;
   bind_addr?: string;
   callback_host?: string;
@@ -16,7 +16,7 @@ export interface CreateListenerRequest {
   port: number;
 }
 
-export interface UpdateListenerRequest {
+interface UpdateListenerRequest {
   name?: string;
   bind_addr?: string;
   callback_host?: string;
@@ -26,19 +26,7 @@ export interface UpdateListenerRequest {
 
 export type BeaconHost = Host;
 
-export interface HostPayloadLink {
-  host_id: string;
-  payload_id: string;
-  campaign_id: string;
-  target_id: string;
-  target_label: string;
-  payload_status?: string;
-  first_seen_at: MillisTime;
-  last_seen_at: MillisTime;
-  checkin_count: number;
-}
-
-export interface HostDetail {
+interface HostDetail {
   host: BeaconHost;
   links: HostPayloadLink[];
   observations: Observation[];
@@ -46,14 +34,14 @@ export interface HostDetail {
   runs: PayloadRun[];
 }
 
-export interface RunDetail {
+interface RunDetail {
   run: PayloadRun;
   host?: BeaconHost | null;
   observations: Observation[];
   evidence: Evidence[];
 }
 
-export interface PayloadEvidenceResponse {
+interface PayloadEvidenceResponse {
   payload_id: string;
   evidence: Evidence[];
   observations: Observation[];
@@ -93,7 +81,7 @@ export const revokeBeaconPayload = (payloadId: string) =>
   apiRequest<StatusResponse>('beaconPayloadRevoke', { params: { payloadId } });
 export const evidenceUrl = (id: string) => endpointUrl('beaconEvidenceFile', { id });
 
-export interface EvidenceQuota {
+interface EvidenceQuota {
   files: number;
   pinned_files: number;
   bytes: number;

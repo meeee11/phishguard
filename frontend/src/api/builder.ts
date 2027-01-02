@@ -2,13 +2,22 @@ import { apiBinaryResponse, apiCall, apiRequest, type BinaryApiResult } from './
 import type { EndpointKey } from './endpoints';
 import type {
   BuildRecipe as GeneratedBuildRecipe,
-  BuildRecord as GeneratedBuildRecord,
-  IssuedPayload as GeneratedIssuedPayload,
+  BuildRecord,
+  CompileOptionsConfig,
+  EndpointBinding,
+  IssuedPayload,
+  JSONChange,
+  PackageMetadataConfig,
   PaginatedResponse,
   ProfileRecord as GeneratedProfileRecord,
+  ResourceRevision,
+  ResponsePolicy,
+  RuntimeHeader,
 } from './generated';
 
-export type { PaginatedResponse };
+export type {
+  BuildRecord, CompileOptionsConfig, EndpointBinding, IssuedPayload, PaginatedResponse, ResponsePolicy, RuntimeHeader,
+};
 
 export interface TransportPreset {
   schema_version: number;
@@ -30,9 +39,9 @@ export interface CatalogResponse {
   zip_encryptions: string[];
   builtin_transports: TransportPreset[];
 }
-export interface ToolchainStatus { ok: boolean; compiler: string; error?: string }
-export interface ToolchainResponse { architectures: Record<string, ToolchainStatus> }
-export interface MingwCheckResponse { ok: boolean; error: string; compiler: string }
+interface ToolchainStatus { ok: boolean; compiler: string; error?: string }
+interface ToolchainResponse { architectures: Record<string, ToolchainStatus> }
+interface MingwCheckResponse { ok: boolean; error: string; compiler: string }
 
 export interface WorkspaceFile {
   path: string;
@@ -43,43 +52,20 @@ export interface WorkspaceFile {
   sha256?: string;
   role?: string;
 }
-export interface CompileOptionsConfig {
-  std?: string;
-  optimization?: string;
-  subsystem?: string;
-  defines?: string[];
-  include_dirs?: string[];
-  libraries?: string[];
-  flags_preset?: string[];
-}
 export interface BehaviorProfileConfig {
   schema_version: 1;
   custom_source: string;
   files?: WorkspaceFile[];
   compile?: CompileOptionsConfig;
 }
-export interface RuntimeHeader {
-  name: string;
-  description: string;
-  content: string;
-  builtin: boolean;
-  created_at?: number | null;
-  updated_at?: number | null;
-}
 export interface RuntimeHeadersResponse {
   builtin: RuntimeHeader[];
   custom: RuntimeHeader[];
 }
-export interface SaveRuntimeHeaderRequest {
+interface SaveRuntimeHeaderRequest {
   name?: string;
   description?: string;
   content: string;
-}
-export interface ResponsePolicy {
-  max_retries: number;
-  base_backoff_ms: number;
-  max_backoff_ms: number;
-  jitter: boolean;
 }
 export interface TransportProfileConfig {
   schema_version: 1;
@@ -107,16 +93,7 @@ export interface DeliveryProfileConfig {
 }
 export interface PackagingProfileConfig {
   schema_version: 1;
-  metadata: {
-    icon_attachment_id?: string;
-    resources_attachment_id?: string;
-    strip_manifest?: boolean;
-    signature_attachment_id?: string;
-    version_info?: {
-      file_description?: string; product_name?: string; company_name?: string;
-      file_version?: string; product_version?: string; original_filename?: string;
-    };
-  };
+  metadata: PackageMetadataConfig;
   delivery: DeliveryProfileConfig;
 }
 
@@ -133,49 +110,25 @@ export interface ResourceRef {
   revision?: number;
   pin: 'pinned' | 'latest';
 }
-export interface RecipeRefs {
+interface RecipeRefs {
   behavior: ResourceRef;
   packaging: ResourceRef;
   transport?: ResourceRef | null;
 }
-export interface EndpointBinding {
-  listener_id?: string;
-  callback_host?: string;
-  callback_port?: number;
-}
-export type BuildRecipe = Omit<GeneratedBuildRecipe, 'arch' | 'refs'> & {
-  arch: 'x64' | 'x86';
+export type BuildRecipe = Omit<GeneratedBuildRecipe, 'refs'> & {
   refs: RecipeRefs;
 };
-export interface RevisionSummary {
-  kind: ResourceKind;
-  resource_id: string;
-  revision: number;
-  name: string;
-  description: string;
-  content_sha256: string;
-  config?: unknown;
-  note?: string;
-  created_by?: string;
-  created_at: number | null;
-}
-export interface RevisionChange {
-  op: 'add' | 'remove' | 'replace';
-  path: string;
-  from?: unknown;
-  to?: unknown;
-}
-export interface RevisionDiff {
+type RevisionSummary = Omit<ResourceRevision, 'kind'> & { kind: ResourceKind };
+type RevisionChange = Omit<JSONChange, 'op'> & { op: 'add' | 'remove' | 'replace' };
+interface RevisionDiff {
   kind: ResourceKind;
   id: string;
   from: number;
   to: number;
   changes: RevisionChange[];
 }
-export type BuildRecord = GeneratedBuildRecord;
-export type IssuedPayload = GeneratedIssuedPayload;
 
-export interface SaveProfileRequest<C> {
+interface SaveProfileRequest<C> {
   name: string;
   description?: string;
   config: C;
@@ -192,12 +145,12 @@ export interface SaveRecipeRequest {
   expected_revision?: number;
   note?: string;
 }
-export interface BuilderBuildRequest {
+interface BuilderBuildRequest {
   recipe_id: string; listener_id?: string; callback_host?: string; callback_port?: number;
   campaign_id?: string; target_id?: string; target_label?: string; source?: string; output_name?: string;
   expires_in_sec?: number;
 }
-export interface KeyringKey { key_id: string; active: boolean }
+interface KeyringKey { key_id: string; active: boolean }
 export interface KeyringResponse { active_key_id: string; keys: KeyringKey[] }
 export interface BuildCheckResponse {
   ok: boolean; error?: string; callback_host?: string; callback_port?: number; arch?: string;
@@ -205,11 +158,11 @@ export interface BuildCheckResponse {
   p50_stage_ms?: Record<string, number>; p50_total_ms?: number;
   behavior_revision?: number; transport_revision?: number; packaging_revision?: number; recipe_revision?: number;
 }
-export interface BuildArtifactMeta {
+interface BuildArtifactMeta {
   blob: Blob; filename: string; payloadId: string; buildId: string; sha256: string;
   buildKind: string; durationMs: number; manifest: unknown; password: string; headers: Headers; hitTier: string;
 }
-export interface AIDraftRequest {
+interface AIDraftRequest {
   kind: ResourceKind;
   prompt: string;
   current?: unknown;
@@ -222,13 +175,13 @@ export interface AIDraftResponse {
   repaired: boolean;
   model: string;
 }
-export interface GenerateSourceRequest {
+interface GenerateSourceRequest {
   prompt: string;
   config_id?: string;
   model?: string;
   workspace_paths?: string[];
 }
-export interface GenerateSourceResponse {
+interface GenerateSourceResponse {
   source: string;
 }
 

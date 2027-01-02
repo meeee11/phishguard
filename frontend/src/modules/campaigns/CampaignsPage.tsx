@@ -218,7 +218,7 @@ export function CampaignsPage() {
       },
       {
         accessorKey: 'status',
-        header: t('campaign.col.status'),
+        header: t('common.status'),
         cell: ({ row: { original: c } }) => (
           <div className="whitespace-nowrap">
             <CampaignStatusBadge status={c.archived_at ? 'archived' : c.status} size="sm" />
@@ -370,7 +370,7 @@ export function CampaignsPage() {
   const handleExportSelected = () => {
     exportSelectedCsv(
       selectedIds, rows, r => r.id, 'campaigns_selected.csv',
-      [t('campaign.list.colNameId'), t('campaign.col.name'), t('campaign.col.status'), t('campaign.col.targets'), t('campaign.detail.funnel.sent'), t('campaign.detail.funnel.opened'), t('campaign.detail.funnel.clicked'), t('campaign.detail.funnel.submitted'), t('common.createdAt')],
+      [t('campaign.list.colNameId'), t('campaign.col.name'), t('common.status'), t('campaign.col.targets'), t('campaign.detail.funnel.sent'), t('campaign.detail.funnel.opened'), t('campaign.detail.funnel.clicked'), t('campaign.detail.funnel.submitted'), t('common.createdAt')],
       r => [r.code ?? '', r.name, t(campaignStatusKey(r.archived_at ? 'archived' : r.status)), r.target_count ?? 0, r.sent_count ?? 0, r.opened_count ?? 0, r.clicked_count ?? 0, r.submitted_count ?? 0, formatDateTime(r.created_at)],
     );
   };
@@ -435,7 +435,7 @@ export function CampaignsPage() {
   return (
     <PageContainer>
       <PageHeader
-        title={t('campaign.title')}
+        title={t('nav.campaigns')}
         description={t('campaign.subtitle')}
         actions={
           <>
@@ -463,7 +463,7 @@ export function CampaignsPage() {
       >
         {/* Single-row integrated toolbar: flush underline status tabs + right filter/view cluster */}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border-strong/70 bg-surface px-4">
-          <div className="-mb-px flex flex-wrap items-center gap-5" role="radiogroup" aria-label={t('campaign.col.status')}>
+          <div className="-mb-px flex flex-wrap items-center gap-5" role="radiogroup" aria-label={t('common.status')}>
             {statusTabs.map((tab, idx) => {
               const active = status === tab.value;
               const showCount = tab.count !== undefined && tab.count > 0;

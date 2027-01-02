@@ -8,7 +8,7 @@ import { cn } from '@/lib/cn';
 import { isDefaultPageTrackingConfig, parseJsonObj, parsePageTrackingConfig } from './scenarioFlowUtils';
 import { PageMetaBadges } from './scenarioUi';
 
-export interface PageNodeData extends Record<string, unknown> {
+interface PageNodeData extends Record<string, unknown> {
   page: ScenarioPage; isEntry: boolean; onEditCode: (pageId: string) => void; onAddTransition: (pageId: string) => void;
 }
 export type ScenarioFlowNode = Node<PageNodeData, 'pageNode'>;

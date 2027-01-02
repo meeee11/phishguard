@@ -80,12 +80,12 @@ export function SmtpAccountsTab(p: {
             <div className="group/addr min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium text-ink">{a.name}</span>
-                {a.status === 'disabled' && <Badge size="sm" tone="warning">{t('smtp.status.disabled')}</Badge>}
+                {a.status === 'disabled' && <Badge size="sm" tone="warning">{t('common.disabled')}</Badge>}
                 {a.is_default && <Badge size="sm" tone="brand">{t('smtp.col.defaultBadge')}</Badge>}
                 {a.dkim_enabled && <Badge size="sm" tone="success">{t('smtp.col.dkimBadge')}</Badge>}
                 {a.daily_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeDaily', { cap: a.daily_cap })}</Badge>}
-                {a.hourly_cap > 0 && <Badge size="sm" tone="info">{t('smtp.rateLimit.badgeHourly', { cap: a.hourly_cap })}</Badge>}
-                {a.min_interval_sec > 0 && <Badge size="sm" tone="neutral">{t('smtp.rateLimit.badgeInterval', { sec: a.min_interval_sec })}</Badge>}
+                {a.hourly_cap > 0 && <Badge size="sm" tone="info">{t('smtp.hourlyCapSuffix', { cap: a.hourly_cap })}</Badge>}
+                {a.min_interval_sec > 0 && <Badge size="sm" tone="neutral">{t('smtp.intervalSuffix', { sec: a.min_interval_sec })}</Badge>}
                 {headerCount > 0 && <Badge size="sm" tone="neutral">{t('smtp.col.headersBadge', { count: headerCount })}</Badge>}
               </div>
               <div className="flex items-center gap-1 font-mono text-xs text-ink-muted">

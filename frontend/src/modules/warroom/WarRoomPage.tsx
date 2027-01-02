@@ -9,6 +9,7 @@ import { getCampaignWarRoom, listCampaigns } from '@/api/campaigns';
 import { getErrorMessage } from '@/api/client';
 import type { WarRoomFeedItem } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
+import { KpiSparkline } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
@@ -16,7 +17,7 @@ import { formatDateTime, formatDurationSeconds, formatNumber, formatRelativeTime
 import { campaignTopic, useLiveInvalidation } from '@/lib/sse';
 import { campaignStatusKey } from '@/modules/campaigns/statusMeta';
 import { WarRoomAmbientField, type WarRoomPosture } from './WarRoomAmbientField';
-import { ConversionFunnelViz, DeviceDonutRing, KpiSparkline, PulseAreaChart, RiskGaugeArc, type FunnelStage, type RadarBlip } from './WarRoomCharts';
+import { ConversionFunnelViz, DeviceDonutRing, PulseAreaChart, RiskGaugeArc, type FunnelStage, type RadarBlip } from './WarRoomCharts';
 import { DepartmentLeaderboard, GeoHotspotsPanel, LiveEventFeed, LiveTelemetryTicker, WavePipelineStrip } from './WarRoomPanels';
 import { DEFAULT_STATUS_PILL, PULSE_SERIES_LEGEND, STATUS_PILL_CLASSES, getEventMeta, playTacticalChime, startVisibleInterval } from './warRoomMeta';
 import './warroom.css';
@@ -204,7 +205,7 @@ function RateSparkBody({ rate, count, valueClass, countClass = 'text-slate-400',
         <span className={cn('text-3xl font-bold tracking-tight 2xl:text-4xl', valueClass)}><AnimatedRate value={rate} /></span>
         <span className={cn('text-xs', countClass)}>({formatNumber(count)})</span>
       </div>
-      <KpiSparkline values={sparkValues} colorVar={colorVar} />
+      <KpiSparkline values={sparkValues} colorVar={colorVar} variant="pulse" />
     </div>
   );
 }

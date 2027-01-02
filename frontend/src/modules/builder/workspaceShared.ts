@@ -248,13 +248,13 @@ function sortKeys(v: unknown): unknown {
   return v;
 }
 
-export interface WorkspaceTreeDir {
+interface WorkspaceTreeDir {
   kind: 'dir';
   name: string;
   path: string;
   children: WorkspaceTreeNode[];
 }
-export interface WorkspaceTreeFile {
+interface WorkspaceTreeFile {
   kind: 'file';
   name: string;
   path: string;

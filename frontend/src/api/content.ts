@@ -15,7 +15,7 @@ import type {
   ScenarioValidationIssue, ScenarioValidationResponse, UpdateEmailTemplateRequest,
 } from './generated';
 
-export interface SpamCheckIssue { code: string; severity: 'high' | 'medium' | 'low'; points: number; message: string; hint: string }
+interface SpamCheckIssue { code: string; severity: 'high' | 'medium' | 'low'; points: number; message: string; hint: string }
 export interface SpamCheckResponse { score: number; max_score: number; level: 'low' | 'medium' | 'high'; issues: SpamCheckIssue[] }
 
 export const listEmailTemplates = (
@@ -89,7 +89,6 @@ export const updateScenarioTransition = (id: string, pid: string, tid: string, b
 export const deleteScenarioTransition = (id: string, pid: string, tid: string) =>
   apiRequest<void>('scenarioTransitionDelete', { params: { id, pid, tid }, responseType: 'void' });
 
-export type ScenarioPageAiMode = 'generate' | 'refine' | 'polish' | 'fix';
 export type ScenarioAiStylePreset = 'corporate_portal' | 'security_notice' | 'verification_card' | 'awareness_debrief' | 'minimal_modern';
 export type {
   GenerateScenarioAIRequest, GenerateScenarioPageAIRequest, PageQualityIssue, PageQualityReport,

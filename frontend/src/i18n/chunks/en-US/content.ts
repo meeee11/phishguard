@@ -1,5 +1,4 @@
 export const content = {
-  "templates.title": 'Email Templates',
   "templates.subtitle": 'Subjects are hidden in the list but visible in previews and exports.',
   "templates.subjectsVisible": 'Manage reusable email templates with variables, labeled links, and inline QR codes in split or gallery view.',
   "templates.hideSubject": 'Hide list subjects',
@@ -11,7 +10,6 @@ export const content = {
   "templates.viewMode": 'View mode',
   "templates.view.split": 'Split View',
   "templates.view.gallery": 'Gallery',
-  "templates.livePreviewTitle": 'Live Preview',
   "templates.livePreviewActive": 'Preview · {name}',
   "templates.previewSubjectMasked": 'List subject is currently hidden',
   "templates.revealSubjectBtn": 'Show subject',
@@ -163,7 +161,6 @@ export const content = {
   "templates.guide.tip1": '• Use inline CSS and 600px table layouts in HTML emails; avoid external stylesheets, JavaScript, or <form> tags.',
   "templates.guide.tip2": '• Never use undefined placeholders (like {{.URL}} or {{.Name}}) — backend validation and precheck reject them; always use {{.ClickURL}} or named site entry formats.',
   "templates.guide.tip3": '• Always populate the Plain Text alternative and run Spam Check + AI Writing Studio before saving.',
-  "kits.title": 'Template Hub',
   "kits.subtitle": 'Manage built-in samples and custom drill kits with preview, instantiation, and import/export',
   "kits.newBtn": 'Add Custom Item',
   "kits.importBtn": 'Import JSON',

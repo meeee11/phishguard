@@ -1,9 +1,9 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Globe, Mail } from 'lucide-react';
+import { SandboxedHtmlFrame } from '@/design-system';
 import { cn } from '@/lib/cn';
-import { PREVIEW_CSP_POLICY } from './TemplatePreviewFrame';
 
-export interface ScaledPreviewCanvasProps {
+interface ScaledPreviewCanvasProps {
   srcDoc: string;
   variant: 'email' | 'browser';
   title: string;
@@ -118,12 +118,11 @@ export const ScaledPreviewCanvas = memo(function ScaledPreviewCanvas({
         <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-hidden bg-white">
           {hasDoc ? (
             visible ? (
-              <iframe
+              <SandboxedHtmlFrame
                 title={title}
-                sandbox=""
-                referrerPolicy="no-referrer"
                 tabIndex={-1}
-                srcDoc={PREVIEW_CSP_POLICY + THUMB_RESET_STYLE + srcDoc}
+                prefixHtml={THUMB_RESET_STYLE}
+                srcDoc={srcDoc}
                 style={{
                   width: `${virtualW}px`,
                   height: `${scaledHeight}px`,

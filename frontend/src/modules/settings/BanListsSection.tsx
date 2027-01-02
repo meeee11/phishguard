@@ -7,7 +7,7 @@ import {
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, EmptyState, Field, Pagination, SearchInput, Segmented, Select, Skeleton,
+  Badge, Button, EmptyState, Field, Pagination, QueryBoundary, SearchInput, Segmented, Select, Skeleton,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { formatDateTime, formatNumber } from '@/lib/format';
@@ -16,7 +16,7 @@ import { useAppMutation } from '@/lib/useAppMutation';
 import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFieldErrors } from '@/lib/useFieldErrors';
-import { QueryBody, SettingsCard, SettingsSummaryStrip, TextField } from './settingsUi';
+import { SettingsCard, SettingsSummaryStrip, TextField } from './settingsUi';
 
 type IpBanSourceFilter = '' | 'auto' | 'manual';
 
@@ -187,7 +187,7 @@ export function BanListsSection() {
   const totalDrops = formDrops + c2Drops + anonDrops + emailDrops;
 
   const sourceOptions = useMemo(() => [
-    { value: '' as const, label: t('settings.sec.sourceAll') },
+    { value: '' as const, label: t('common.all') },
     { value: 'auto' as const, label: t('settings.sec.sourceAuto') },
     { value: 'manual' as const, label: t('settings.sec.sourceManual') },
   ], [t]);
@@ -212,15 +212,15 @@ export function BanListsSection() {
       <SettingsSummaryStrip
         items={[
           {
-            label: t('settings.ux.banSummaryIp'),
+            label: t('settings.sec.banIpTitle'),
             value: formatNumber(allIpRows.length),
             sub: t('settings.ux.banSummaryIpSub', { auto: autoIpCount, manual: manualIpCount }),
             tone: allIpRows.length > 0 ? 'warning' : 'neutral',
           },
           {
-            label: t('settings.ux.banSummaryEmail'),
+            label: t('settings.sec.banEmailTitle'),
             value: formatNumber(emailCounts.total),
-            sub: t('settings.ux.banSummaryEmailSub', { auto: emailCounts.auto, manual: emailCounts.manual }),
+            sub: t('settings.ux.banSummaryIpSub', { auto: emailCounts.auto, manual: emailCounts.manual }),
             tone: emailCounts.total > 0 ? 'brand' : 'neutral',
           },
           {
@@ -303,12 +303,13 @@ export function BanListsSection() {
           </div>
         </div>
 
-        <QueryBody
+        <QueryBoundary
+          inline
           isLoading={guardQuery.isLoading}
           isError={guardQuery.isError}
           error={guardQuery.error}
           onRetry={() => void guardQuery.refetch()}
-          skeleton={<Skeleton className="h-24 w-full rounded-lg" />}
+          loadingFallback={<Skeleton className="h-24 w-full rounded-lg" />}
         >
           {filteredIpRows.length === 0 ? (
             <EmptyState
@@ -360,7 +361,7 @@ export function BanListsSection() {
               ))}
             </div>
           )}
-        </QueryBody>
+        </QueryBoundary>
       </SettingsCard>
 
       {/* ── Card 2: Banned Emails ── */}
@@ -422,12 +423,13 @@ export function BanListsSection() {
           </div>
         </div>
 
-        <QueryBody
+        <QueryBoundary
+          inline
           isLoading={bannedEmailsQuery.isLoading}
           isError={bannedEmailsQuery.isError}
           error={bannedEmailsQuery.error}
           onRetry={() => void bannedEmailsQuery.refetch()}
-          skeleton={<Skeleton className="h-24 w-full rounded-lg" />}
+          loadingFallback={<Skeleton className="h-24 w-full rounded-lg" />}
         >
           {emailRows.length === 0 ? (
             <EmptyState
@@ -478,7 +480,7 @@ export function BanListsSection() {
               {emailTotal > 10 && <Pagination page={emailPage} pageSize={10} total={emailTotal} onPageChange={setEmailPage} />}
             </>
           )}
-        </QueryBody>
+        </QueryBoundary>
       </SettingsCard>
     </div>
   );

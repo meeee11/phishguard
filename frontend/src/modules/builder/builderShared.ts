@@ -59,7 +59,7 @@ inline std::string tag_label() {
 } // namespace custom
 `;
 
-export interface PackagingPresetItem {
+interface PackagingPresetItem {
   id: 'direct_exe' | 'plain_zip' | 'aes_zip';
   labelKey: 'builder.guide.presetDirect' | 'builder.guide.presetPlainZip' | 'builder.guide.presetAesZip';
   config: PackagingProfileConfig;
@@ -130,7 +130,7 @@ export const PACKAGING_QUICK_PRESETS: readonly PackagingPresetItem[] = [
 
 export type HeaderSymbolKind = 'function' | 'struct' | 'enum' | 'var';
 
-export interface HeaderSymbol {
+interface HeaderSymbol {
   kind: HeaderSymbolKind;
   name: string;
   qualifiedName: string;
@@ -323,7 +323,7 @@ export const DEFAULT_PACKAGING_FALLBACK: PackagingProfileConfig = {
   },
 };
 
-export interface SchemaLike {
+interface SchemaLike {
   required?: unknown;
   properties?: Record<string, unknown>;
 }

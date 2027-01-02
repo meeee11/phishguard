@@ -78,7 +78,7 @@ export function AuditInspectSheet({ log, maskSensitive = false, onClose }: { log
               { label: t('audit.drawer.ip'), value: ipDisplay, className: 'font-mono' },
               { label: t('audit.drawer.resourceType'), value: <>{getAuditResourceLabel(log.resource_type, locale)} <span className="font-mono text-[11px] text-ink-muted">({log.resource_type})</span></> },
               {
-                label: t('audit.drawer.resourceId'),
+                label: t('audit.csv.resourceId'),
                 className: 'flex items-center gap-1.5 break-all font-mono',
                 value: (
                   <>

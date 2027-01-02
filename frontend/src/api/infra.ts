@@ -10,9 +10,9 @@ import type {
   SmtpPoolRequest, StatusResponse, UpdateSMTPAccountRequest, UpdateSiteServiceRequest,
 } from './generated';
 
-export interface NetInterfaceInfo { name: string; address: string; ips: string[] }
-export interface SiteRouteInfo { path: string; method: string; desc: string; type: string }
-export interface SiteCertStatus { hostname: string; source: string; not_after?: string; days_left?: number }
+interface NetInterfaceInfo { name: string; address: string; ips: string[] }
+interface SiteRouteInfo { path: string; method: string; desc: string; type: string }
+interface SiteCertStatus { hostname: string; source: string; not_after?: string; days_left?: number }
 export type {
   CheckPortResponse, SiteAssetsResponse, SiteCallbackCapture, SiteCallbackCaptureConfig,
   SiteCallbackCaptureRule, SiteCallbackCapturesResponse, SiteFaviconResponse,

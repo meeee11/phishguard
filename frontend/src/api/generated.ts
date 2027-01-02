@@ -66,6 +66,9 @@ export type ScenarioAccessPolicy = (typeof SCENARIO_ACCESS_POLICIES)[number];
 export const BEACON_LISTENER_STATUSES = ["running", "stopped"] as const;
 export type BeaconListenerStatus = (typeof BEACON_LISTENER_STATUSES)[number];
 
+export const PAYLOAD_ARCHES = ["x64", "x86"] as const;
+export type PayloadArch = (typeof PAYLOAD_ARCHES)[number];
+
 export const DRILL_KIT_KINDS = ["bundle", "email", "scenario"] as const;
 export type DrillKitKind = (typeof DRILL_KIT_KINDS)[number];
 
@@ -1883,6 +1886,166 @@ export interface SMTPPoolTestResponse {
   results: SMTPPoolTestMemberResult[];
 }
 
+export interface CompileOptionsConfig {
+  std?: string;
+  optimization?: string;
+  subsystem?: string;
+  defines?: string[];
+  include_dirs?: string[];
+  libraries?: string[];
+  flags_preset?: string[];
+}
+
+export interface RuntimeHeader {
+  name: string;
+  description: string;
+  content: string;
+  builtin: boolean;
+  created_at?: MillisTime;
+  updated_at?: MillisTime;
+}
+
+export interface ResponsePolicy {
+  max_retries: number;
+  base_backoff_ms: number;
+  max_backoff_ms: number;
+  jitter: boolean;
+}
+
+export interface VersionInfoConfig {
+  file_description?: string;
+  product_name?: string;
+  company_name?: string;
+  file_version?: string;
+  product_version?: string;
+  original_filename?: string;
+}
+
+export interface PackageMetadataConfig {
+  icon_attachment_id?: string;
+  resources_attachment_id?: string;
+  strip_manifest?: boolean;
+  signature_attachment_id?: string;
+  version_info?: VersionInfoConfig | null;
+}
+
+export interface DeliveryNode {
+  id: string;
+  type: string;
+  filename: string;
+  directory?: string;
+  name_transform?: string;
+  source?: string;
+  asset_id?: string;
+  content?: string;
+  target?: string;
+  arguments?: string;
+  working_dir?: string;
+  description?: string;
+}
+
+export interface DeliveryContainer {
+  type: string;
+  filename?: string;
+  compression?: string;
+  encryption?: string;
+  password_mode?: string;
+  password?: string;
+}
+
+export interface DeliveryProfileConfig {
+  schema_version: number;
+  entry?: string;
+  nodes: DeliveryNode[];
+  container?: DeliveryContainer | null;
+}
+
+export interface ResourceRef {
+  id: string;
+  revision?: number;
+  pin: string;
+}
+
+export interface RecipeRefs {
+  behavior: ResourceRef;
+  packaging: ResourceRef;
+  transport?: ResourceRef | null;
+}
+
+export interface EndpointBinding {
+  listener_id?: string;
+  callback_host?: string;
+  callback_port?: number;
+}
+
+export interface ResourceRevision {
+  kind: string;
+  resource_id: string;
+  revision: number;
+  name: string;
+  description: string;
+  content_sha256: string;
+  config?: unknown;
+  note?: string;
+  created_by?: string;
+  created_at: MillisTime;
+}
+
+export interface JSONChange {
+  op: string;
+  path: string;
+  from?: unknown;
+  to?: unknown;
+}
+
+export interface HostPayloadLink {
+  host_id: string;
+  payload_id: string;
+  campaign_id: string;
+  target_id: string;
+  target_label: string;
+  payload_status?: string;
+  first_seen_at: MillisTime;
+  last_seen_at: MillisTime;
+  checkin_count: number;
+}
+
+export interface GuardRule {
+  enabled: boolean;
+  max: number;
+  window_sec: number;
+  block_sec: number;
+}
+
+export interface AccessGuardConfig {
+  c2: { payload: GuardRule; ip: GuardRule };
+  anon_visit_log: { record: boolean; ip: GuardRule };
+  form_submit: { target: GuardRule; ip: GuardRule };
+}
+
+export interface AccessGuardEvent {
+  id: string;
+  at: string;
+  entry: string;
+  dimension: string;
+  rule: string;
+  key: string;
+  hits: number;
+  until: string;
+  manual: boolean;
+  note?: string;
+  released: boolean;
+  active: boolean;
+}
+
+export interface AccessGuardManualBan {
+  ip: string;
+  note: string;
+  created_at?: string;
+  until?: string;
+  permanent?: boolean;
+}
+
 export interface Listener {
   id: string;
   name: string;
@@ -1914,9 +2077,9 @@ export interface BuildRecipe {
   name: string;
   description: string;
   revision: number;
-  arch: string;
-  refs: { behavior: { id: string; revision?: number; pin: string }; packaging: { id: string; revision?: number; pin: string }; transport?: { id: string; revision?: number; pin: string } | null };
-  endpoint: { listener_id?: string; callback_host?: string; callback_port?: number };
+  arch: PayloadArch;
+  refs: RecipeRefs;
+  endpoint: EndpointBinding;
   output_name: string;
   created_at: MillisTime;
   updated_at: MillisTime;

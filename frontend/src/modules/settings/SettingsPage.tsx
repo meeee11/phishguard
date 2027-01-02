@@ -129,7 +129,7 @@ export function SettingsPage() {
 
   return (
     <PageContainer>
-      <PageHeader title={t('settings.title')} className="mb-4" />
+      <PageHeader title={t('nav.settings')} className="mb-4" />
 
       <PageTabs
         value={activeNav.id}

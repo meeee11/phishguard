@@ -58,8 +58,8 @@ export function EvidenceGalleryPanel({ evidence, onTogglePin }: EvidenceGalleryP
           value={filter}
           onChange={v => { setFilter(v); setLightboxIdx(null); }}
           options={[
-            { value: 'all', label: t('beacon.evidence.filterAll'), count: evidence.length },
-            { value: 'shots', label: t('beacon.evidence.filterShots'), count: allShotsCount },
+            { value: 'all', label: t('common.all'), count: evidence.length },
+            { value: 'shots', label: t('beacon.drawer.tabShots'), count: allShotsCount },
             { value: 'files', label: t('beacon.evidence.filterFiles'), count: allFilesCount },
             { value: 'pinned', label: t('beacon.evidence.filterPinned'), count: pinnedCount },
           ]}

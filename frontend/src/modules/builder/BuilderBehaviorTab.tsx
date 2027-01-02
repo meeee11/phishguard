@@ -1,10 +1,11 @@
-import { History, Plus, Save, Sparkles, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import {
-  Badge, Button, Card, CardContent, Combobox, Field, Input,
+  Button, Card, CardContent, Combobox, Field, Input,
 } from '@/design-system';
 import type { BehaviorProfileConfig, ProfileRecord, RuntimeHeader } from '@/api/builder';
 import { useT } from '@/i18n';
 import { BehaviorEditor } from './BehaviorEditor';
+import { BuilderProfileToolbarActions, BuilderRevisionBadges } from './BuilderRailLayout';
 
 interface BuilderBehaviorTabProps {
   behaviors: Array<ProfileRecord<BehaviorProfileConfig>>;
@@ -68,36 +69,20 @@ export function BuilderBehaviorTab({
               <Plus className="h-3 w-3" />
               {t('builder.profile.new')}
             </Button>
-            {revision ? (
-              <Badge size="sm" tone="neutral">r{revision}</Badge>
-            ) : (
-              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
-            )}
-            {dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
+            <BuilderRevisionBadges revision={revision ?? 0} dirty={dirty} />
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button size="xs" variant="secondary" disabled={!editId} onClick={onOpenHistory}>
-              <History className="h-3 w-3" />
-              {t('builder.revisionHistory')}
-            </Button>
-            <Button size="xs" variant="secondary" onClick={onOpenAi}>
-              <Sparkles className="h-3 w-3" />
-              {t('builder.aiCppTitle')}
-            </Button>
-            <Button
-              size="iconSm"
-              variant="ghost"
-              disabled={!editId || busy === `del:${editId}`}
-              title={t('common.delete')}
-              aria-label={t('common.delete')}
-              onClick={onDelete}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-            <Button size="xs" variant="primary" loading={busy === 'save-behavior'} onClick={onSave}>
-              <Save className="h-3 w-3" />
-              {t('builder.profile.save')}
-            </Button>
+            <BuilderProfileToolbarActions
+              hasId={Boolean(editId)}
+              deleting={busy === `del:${editId}`}
+              saving={busy === 'save-behavior'}
+              aiLabel={t('builder.aiCppTitle')}
+              saveLabel={t('builder.profile.save')}
+              onOpenHistory={onOpenHistory}
+              onOpenAi={onOpenAi}
+              onDelete={onDelete}
+              onSave={onSave}
+            />
           </div>
         </div>
 
@@ -105,7 +90,7 @@ export function BuilderBehaviorTab({
           <Field label={t('builder.profile.name')} required>
             <Input value={name} onChange={e => onNameChange(e.target.value)} className="h-9 text-xs" />
           </Field>
-          <Field label={t('builder.profile.desc')}>
+          <Field label={t('common.description')}>
             <Input value={desc} onChange={e => onDescChange(e.target.value)} className="h-9 text-xs" />
           </Field>
         </div>

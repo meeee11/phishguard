@@ -9,7 +9,7 @@ import {
 import { queryKeys } from '@/api/queryKeys';
 import {
   Badge, Button, CardContent, DisclosurePanel, EmptyState, IconButton, Input,
-  LoadErrorAlert, NumberInput, Skeleton, Switch,
+  LoadErrorAlert, NumberInput, QueryBoundary, Skeleton, Switch,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
@@ -17,7 +17,7 @@ import { useAppMutation } from '@/lib/useAppMutation';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
-import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SettingsSummaryStrip, TextField } from './settingsUi';
+import { SaveActions, SettingsCard, SettingsChangeBar, SettingsSummaryStrip, TextField } from './settingsUi';
 
 type RuleKey = 'formTarget' | 'formIp' | 'c2Ip' | 'c2Payload' | 'anon';
 const DEFAULT_FORM_TARGET: GuardRule = { enabled: true, max: 10, window_sec: 600, block_sec: 3600 };
@@ -323,7 +323,7 @@ export function ProtectionRulesSection() {
           </Button>
         </div>
 
-        <QueryBody isLoading={uaQuery.isLoading} isError={uaQuery.isError} error={uaQuery.error} onRetry={() => void uaQuery.refetch()}>
+        <QueryBoundary inline isLoading={uaQuery.isLoading} isError={uaQuery.isError} error={uaQuery.error} onRetry={() => void uaQuery.refetch()}>
           {uaRules.length === 0 ? (
             <EmptyState icon={<ShieldAlert className="h-4 w-4" />} title={t('settings.sec.uaEmpty')} className="py-6" />
           ) : (
@@ -345,7 +345,7 @@ export function ProtectionRulesSection() {
               })}
             </div>
           )}
-        </QueryBody>
+        </QueryBoundary>
 
         <DisclosurePanel
           title={t('settings.sec.uaTesterTitle')}

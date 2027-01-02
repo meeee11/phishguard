@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export interface UseEditorHistoryOptions<T> {
+interface UseEditorHistoryOptions<T> {
   capture: () => T;
   apply: (snapshot: T) => void;
   equals?: (a: T, b: T) => boolean;
@@ -21,7 +21,7 @@ function estimateSnapshotBytes(val: unknown, depth = 0): number {
   for (const v of Object.values(val as Record<string, unknown>)) total += estimateSnapshotBytes(v, depth + 1);
   return total;
 }
-export interface EditorHistory<T> {
+interface EditorHistory<T> {
   commit: () => void;
   commitNow: (explicit?: T) => void;
   resetHistory: (baseline?: T) => void;

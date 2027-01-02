@@ -8,7 +8,7 @@ import type { RuleDraft } from './siteCallbackUtils';
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const;
 
-export interface SiteCallbackRulesCardProps {
+interface SiteCallbackRulesCardProps {
   enabled: boolean;
   onEnabledChange: (enabled: boolean) => void;
   maxPerMin: string;

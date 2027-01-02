@@ -1,5 +1,4 @@
 export const content = {
-  "templates.title": '邮件模板',
   "templates.subtitle": '列表已隐藏主题，预览和导出仍包含主题。',
   "templates.subjectsVisible": '管理可复用钓鱼邮件模板、变量插值、多链接标签与内嵌二维码，支持分屏预览与画廊视图。',
   "templates.hideSubject": '隐藏列表主题',
@@ -11,7 +10,6 @@ export const content = {
   "templates.viewMode": '视图模式',
   "templates.view.split": '列表预览',
   "templates.view.gallery": '画廊视图',
-  "templates.livePreviewTitle": '实时预览',
   "templates.livePreviewActive": '预览 · {name}',
   "templates.previewSubjectMasked": '列表主题处于隐藏状态',
   "templates.revealSubjectBtn": '显示主题',
@@ -163,7 +161,6 @@ export const content = {
   "templates.guide.tip1": '• HTML 邮件请尽量使用内联 style 和 600px table 布局，避免外部 CSS、JavaScript 或 <form>（大多数邮件客户端会剥离或判垃圾）。',
   "templates.guide.tip2": '• 切勿使用未定义占位符（如 {{.URL}}、{{.Name}}），后端校验与演练预检会拦截；始终优先使用 {{.ClickURL}} 或落地站点命名入口格式。',
   "templates.guide.tip3": '• 始终填写「纯文本」正文（或点一键提取），保存前可用顶部「垃圾率评分」检测并借助「AI 写作助手」降噪修复。',
-  "kits.title": '模板中心',
   "kits.subtitle": '管理内置样板与自定义演练套装，支持预览、复用与导入导出',
   "kits.newBtn": '新建自定义条目',
   "kits.importBtn": '导入 JSON',

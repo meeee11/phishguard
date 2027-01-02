@@ -140,7 +140,7 @@ export function CampaignRecordsTab({ campaignId, onInspectTarget }: { campaignId
               options={[
                 { value: '', label: t('common.all') }, { value: 'sent', label: t('campaign.detail.funnel.sent') },
                 { value: 'opened', label: t('campaign.detail.funnel.opened') }, { value: 'clicked', label: t('campaign.detail.funnel.clicked') },
-                { value: 'page_linked', label: t('campaign.records.stagePageLinked') }, { value: 'downloaded', label: t('campaign.records.stageDownloaded') },
+                { value: 'page_linked', label: t('campaign.records.col.pageLinks') }, { value: 'downloaded', label: t('campaign.records.stageDownloaded') },
                 { value: 'interacted', label: t('campaign.overview.interactedLabel') }, { value: 'submitted', label: t('campaign.detail.stats.stageSubmitted') },
               ]}
             />

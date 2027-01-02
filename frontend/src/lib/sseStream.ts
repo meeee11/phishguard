@@ -2,38 +2,23 @@ import { ApiError, notifyUnauthorized, parseErrorEnvelope, resolveErrorMessage }
 import { getActiveLocale } from '@/i18n';
 import { withAdminApiPath } from '@/lib/adminPath';
 
-interface SseLineResult {
+export interface SseParsedLine<T> {
   done?: boolean;
-  chunk?: string;
-}
-
-function parseAiSseDataLine(rawLine: string): SseLineResult {
-  const line = rawLine.trimEnd();
-  if (!line.startsWith('data: ')) return {};
-  const payload = line.slice(6);
-  if (payload === '[DONE]') return { done: true };
-  try {
-    const parsed = JSON.parse(payload) as { c?: string; error?: string };
-    if (parsed.error) throw new Error(parsed.error);
-    if (typeof parsed.c === 'string' && parsed.c.length > 0) return { chunk: parsed.c };
-    return {};
-  } catch (err) {
-    if (err instanceof SyntaxError) return {};
-    throw err;
-  }
+  value?: T;
 }
 
 /**
- * Streams chunked AI text from a JSON-encoded SSE endpoint (`data: {"c":"..."}` / `data: [DONE]`).
+ * Streams newline-delimited SSE payloads (`data: ...` / `data: [DONE]`) from an admin API endpoint.
  * Handles 401 session expiration, RFC 7807 error envelopes, AbortSignal cancellation,
  * UTF-8 boundary buffering, and guaranteed reader lock release.
  */
-export async function* streamAiSseChunks(
+export async function* streamJsonSse<T>(
   endpointPath: string,
   method: string,
   body: unknown,
+  parseLine: (rawLine: string) => SseParsedLine<T>,
   signal?: AbortSignal,
-): AsyncGenerator<string> {
+): AsyncGenerator<T> {
   const res = await fetch(withAdminApiPath(endpointPath), {
     method,
     credentials: 'same-origin',
@@ -60,18 +45,18 @@ export async function* streamAiSseChunks(
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const rawLine of lines) {
-        const resLine = parseAiSseDataLine(rawLine);
+        const resLine = parseLine(rawLine);
         if (resLine.done) return;
-        if (resLine.chunk) yield resLine.chunk;
+        if (resLine.value !== undefined) yield resLine.value;
       }
     }
     if (!signal?.aborted) {
       buffer += decoder.decode();
       if (buffer) {
         for (const rawLine of buffer.split('\n')) {
-          const resLine = parseAiSseDataLine(rawLine);
+          const resLine = parseLine(rawLine);
           if (resLine.done) return;
-          if (resLine.chunk) yield resLine.chunk;
+          if (resLine.value !== undefined) yield resLine.value;
         }
       }
     }
@@ -79,6 +64,34 @@ export async function* streamAiSseChunks(
     signal?.removeEventListener('abort', onAbort);
     reader.releaseLock();
   }
+}
+
+function parseAiSseDataLine(rawLine: string): SseParsedLine<string> {
+  const line = rawLine.trimEnd();
+  if (!line.startsWith('data: ')) return {};
+  const payload = line.slice(6);
+  if (payload === '[DONE]') return { done: true };
+  try {
+    const parsed = JSON.parse(payload) as { c?: string; error?: string };
+    if (parsed.error) throw new Error(parsed.error);
+    if (typeof parsed.c === 'string' && parsed.c.length > 0) return { value: parsed.c };
+    return {};
+  } catch (err) {
+    if (err instanceof SyntaxError) return {};
+    throw err;
+  }
+}
+
+/**
+ * Streams chunked AI text from a JSON-encoded SSE endpoint (`data: {"c":"..."}` / `data: [DONE]`).
+ */
+export function streamAiSseChunks(
+  endpointPath: string,
+  method: string,
+  body: unknown,
+  signal?: AbortSignal,
+): AsyncGenerator<string> {
+  return streamJsonSse(endpointPath, method, body, parseAiSseDataLine, signal);
 }
 
 /**

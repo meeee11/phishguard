@@ -9,7 +9,7 @@ import type {
   RosterUsageResponse, UpdateOrgUnitRequest, UpdatePersonRequest, UpdateRosterRequest,
 } from './generated';
 
-export interface PeopleFilterQuery {
+interface PeopleFilterQuery {
   q?: string; org_unit_id?: string; include_descendants?: boolean; roster_id?: string;
   tag?: string; status?: string; unplaced?: boolean; sort_by?: string; sort_dir?: 'asc' | 'desc';
 }

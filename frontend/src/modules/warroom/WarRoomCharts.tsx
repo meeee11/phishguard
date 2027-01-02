@@ -414,30 +414,3 @@ export const DeviceDonutRing = memo(function DeviceDonutRing({ devices }: { devi
     </div>
   );
 });
-
-export const KpiSparkline = memo(function KpiSparkline({ values, colorVar }: { values: number[]; colorVar: string }) {
-  const uid = useId();
-  const { linePath, areaPath, lastPt } = useMemo(() => {
-    const slice = values.length > 16 ? values.slice(-16) : values;
-    if (slice.length < 2) return { linePath: '', areaPath: '', lastPt: null as { x: number; y: number } | null };
-    const peak = Math.max(1, ...slice);
-    const coords = slice.map((v, i) => ({ x: (i / (slice.length - 1)) * 64 + 1, y: 19 - (Math.max(0, v) / peak) * 16 }));
-    const lp = buildMonotonePath(coords);
-    return { linePath: lp, areaPath: closeAreaPath(lp, coords, '21.0'), lastPt: coords[coords.length - 1] ?? null };
-  }, [values]);
-
-  if (!linePath || !lastPt) return null;
-  return (
-    <svg viewBox="0 0 68 22" className="h-[22px] w-[68px] shrink-0 overflow-visible" aria-hidden="true">
-      <defs>
-        <linearGradient id={`spark-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={`var(${colorVar})`} stopOpacity="0.38" /><stop offset="100%" stopColor={`var(${colorVar})`} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={areaPath} fill={`url(#spark-${uid})`} />
-      <path d={linePath} fill="none" stroke={`var(${colorVar})`} strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx={lastPt.x} cy={lastPt.y} r="3.8" fill={`var(${colorVar})`} opacity="0.3" className="war-room-blip-pulse" />
-      <circle cx={lastPt.x} cy={lastPt.y} r="1.9" fill={`var(${colorVar})`} />
-    </svg>
-  );
-});

@@ -195,7 +195,7 @@ export function BuilderRecipePanel({
           <Field label={t('builder.recipe.name')} required>
             <Input value={recipeName} onChange={e => onNameChange(e.target.value)} placeholder={t('builder.recipe.namePh')} />
           </Field>
-          <Field label={t('builder.recipe.desc')}>
+          <Field label={t('common.description')}>
             <Input value={recipeDesc} onChange={e => onDescChange(e.target.value)} />
           </Field>
           <Field label={t('builder.recipe.outputName')}>

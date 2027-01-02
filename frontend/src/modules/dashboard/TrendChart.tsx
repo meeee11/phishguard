@@ -6,7 +6,7 @@ import { useT } from '@/i18n';
 import { buildMonotonePath } from '@/lib/chartPath';
 import { cn } from '@/lib/cn';
 
-export interface TrendChartProps { data: EventDayCount[]; days?: number; }
+interface TrendChartProps { data: EventDayCount[]; days?: number; }
 
 const SERIES_LEGEND = [
   { key: 'sent', labelKey: 'dashboard.trend.sent', colorVar: 'var(--chart-1)' },

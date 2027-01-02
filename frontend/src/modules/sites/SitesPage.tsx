@@ -140,7 +140,7 @@ export function SitesPage() {
       },
     },
     {
-      accessorKey: 'status', header: t('sites.col.status'),
+      accessorKey: 'status', header: t('common.status'),
       cell: ({ row: { original: s } }) => (
         <div className="flex flex-wrap items-center gap-1.5">
           <SiteStatusBadge status={s.status} size="sm" />
@@ -209,7 +209,7 @@ export function SitesPage() {
 
   return (
     <PageContainer>
-      <PageHeader title={t('sites.title')} description={t('sites.subtitle')} actions={<Button variant="primary" size="sm" onClick={() => openModal()}><Plus className="h-3.5 w-3.5" />{t('sites.new')}</Button>} />
+      <PageHeader title={t('nav.sites')} description={t('sites.subtitle')} actions={<Button variant="primary" size="sm" onClick={() => openModal()}><Plus className="h-3.5 w-3.5" />{t('sites.new')}</Button>} />
 
       {statsQuery.isLoading ? (
         <div className="animate-delayed-reveal mb-6 grid gap-4 @xl/page:grid-cols-2 @4xl/page:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[98px] rounded-xl" />)}</div>

@@ -13,6 +13,7 @@ import {
   DataTable, EmptyState, Field, IconButton, Modal, ModalFooter, PageContainer, PageHeader,
   Pagination, SearchInput, Segmented, Select, Sheet, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
+import { getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import {
   deleteHost, deleteListener, getEvidenceQuota, getHost, getRun, listHosts, listListeners, listRuns,
@@ -29,6 +30,7 @@ import { downloadJsonFile } from '@/lib/jsonFile';
 import { useLiveInvalidation } from '@/lib/sse';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import type { ListenerPreset } from './ListenerFormModal';
+import { BeaconOnboardingCard } from './BeaconOnboardingCard';
 
 const EvidenceGalleryPanel = lazy(() => import('./EvidenceGalleryPanel').then(m => ({ default: m.EvidenceGalleryPanel })));
 const HostObservationsPanel = lazy(() => import('./HostObservationsPanel').then(m => ({ default: m.HostObservationsPanel })));
@@ -163,7 +165,7 @@ export function BeaconPage() {
   const [mergeSourceId, setMergeSourceId] = useState('');
   const [mergeCandidates, setMergeCandidates] = useState<BeaconHost[]>([]);
 
-  const errText = (e: unknown): string => (e instanceof Error ? e.message : t('beacon.listenerOpFailed'));
+  const errText = (e: unknown): string => getErrorMessage(e, t('beacon.listenerOpFailed'));
 
   useEffect(() => {
     const paramView = parseViewMode(searchParams.get('view'));
@@ -458,7 +460,7 @@ export function BeaconPage() {
         [
           t('beacon.hostsHostname'), t('beacon.hostsUsername'), t('beacon.obs.domain'),
           t('beacon.colTargets'), t('beacon.hostsOsVersion'), t('beacon.hostsPublicIp'), t('beacon.drawer.netInternal'),
-          t('beacon.hostsMac'), t('beacon.fingerprint'), t('beacon.hostsFirstSeen'), t('beacon.hostsLastSeen'),
+          t('beacon.hostsMac'), t('beacon.fingerprint'), t('beacon.hostsFirstSeen'), t('beacon.colLastSeen'),
         ],
         all.map(h => [
           h.hostname, h.username, h.domain, (h.target_labels ?? []).join('; '), h.os_version, h.public_ip, h.internal_ips,
@@ -813,7 +815,7 @@ export function BeaconPage() {
     <PageContainer>
       <PageHeader
         layout="responsive"
-        title={t('beacon.title')}
+        title={t('nav.beacon')}
         description={t('beacon.subtitle')}
         badge={runningCount > 0 ? (
           <Badge tone="success" dot pulse size="sm">
@@ -846,7 +848,7 @@ export function BeaconPage() {
       <section className="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-card @4xl/page:grid-cols-4">
         <StatCard
           grouped
-          label={t('beacon.kpi.listeners')}
+          label={t('beacon.listeners')}
           value={<span>{formatNumber(runningCount)}<span className="text-base font-normal text-ink-muted"> / {formatNumber(listeners.length)}</span></span>}
           tone={runningCount > 0 ? 'success' : 'neutral'}
           icon={<Radio className="size-4" />}
@@ -927,7 +929,7 @@ export function BeaconPage() {
                       value={activity}
                       onChange={v => { setActivity(v); setPage(1); syncUrl({ activity: v, page: 1 }); }}
                       options={[
-                        { value: '', label: t('beacon.activity.all') },
+                        { value: '', label: t('common.all') },
                         { value: 'active', label: t('beacon.activity.active') },
                         { value: 'offline', label: t('beacon.activity.offline') },
                         { value: 'history', label: t('beacon.activity.history') },
@@ -1032,45 +1034,7 @@ export function BeaconPage() {
           if (noHostsAtAll) {
             return (
               <div className="space-y-5">
-                <Card>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-                    <div>
-                      <h3 className="text-sm font-semibold text-ink">{t('beacon.onboardingTitle')}</h3>
-                      <p className="mt-0.5 text-xs text-ink-muted">{t('beacon.onboardingDesc')}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'HTTPS-443', port: 443 })}>
-                        <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset443')}
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'Test-8443', port: 8443 })}>
-                        <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset8443')}
-                      </Button>
-                      <Button size="sm" variant="primary" onClick={() => openCreate()}>
-                        <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="grid gap-3 p-4 md:grid-cols-3">
-                    {[
-                      { num: '01', title: t('beacon.onboardingStep1Title'), desc: t('beacon.onboardingStep1Desc'), icon: Radio },
-                      { num: '02', title: t('beacon.onboardingStep2Title'), desc: t('beacon.onboardingStep2Desc'), icon: Hammer },
-                      { num: '03', title: t('beacon.onboardingStep3Title'), desc: t('beacon.onboardingStep3Desc'), icon: Server },
-                    ].map(step => {
-                      const Icon = step.icon;
-                      return (
-                        <div key={step.num} className="rounded-xl border border-border bg-surface-muted/25 p-3.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-mono text-[11px] font-semibold text-brand-ink">{step.num}</span>
-                            <Icon className="h-4 w-4 text-ink-muted" aria-hidden />
-                          </div>
-                          <p className="mt-2 text-xs font-semibold text-ink">{step.title}</p>
-                          <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">{step.desc}</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </Card>
-
+                <BeaconOnboardingCard showSteps onOpenCreate={openCreate} />
                 <DataSurface>
                   <EmptyState
                     icon={<Monitor className="h-5 w-5" />}
@@ -1084,25 +1048,7 @@ export function BeaconPage() {
 
           return (
             <div className="space-y-4">
-              <Card>
-                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-ink">{t('beacon.onboardingTitle')}</h3>
-                    <p className="mt-0.5 text-xs text-ink-muted">{t('beacon.onboardingDesc')}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'HTTPS-443', port: 443 })}>
-                      <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset443')}
-                    </Button>
-                    <Button size="sm" variant="secondary" onClick={() => openCreate({ name: 'Test-8443', port: 8443 })}>
-                      <Radio className="h-3.5 w-3.5" />{t('beacon.quickPreset8443')}
-                    </Button>
-                    <Button size="sm" variant="primary" onClick={() => openCreate()}>
-                      <Plus className="h-3.5 w-3.5" />{t('beacon.newListener')}
-                    </Button>
-                  </div>
-                </div>
-              </Card>
+              <BeaconOnboardingCard onOpenCreate={openCreate} />
               {hostsWorkspace}
             </div>
           );
@@ -1151,7 +1097,7 @@ export function BeaconPage() {
                   value={listenerStatusFilter}
                   onChange={setListenerStatusFilter}
                   options={[
-                    { value: 'all', label: t('beacon.activity.all'), count: listeners.length },
+                    { value: 'all', label: t('common.all'), count: listeners.length },
                     { value: 'running', label: t('beacon.listenerRunning'), count: runningCount },
                     { value: 'stopped', label: t('beacon.listenerStopped'), count: stoppedCount },
                   ]}
@@ -1328,7 +1274,7 @@ export function BeaconPage() {
               <CopyButton text={selectedHost.fingerprint} className="h-5 w-5" />
             </span>
             <span>· {t('beacon.hostsFirstSeen')}: {formatDateTime(selectedHost.first_seen_at)}</span>
-            <span>· {t('beacon.hostsLastSeen')}: {formatDateTime(selectedHost.last_seen_at)}</span>
+            <span>· {t('beacon.colLastSeen')}: {formatDateTime(selectedHost.last_seen_at)}</span>
           </span>
         ) : activeRun ? (
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
@@ -1521,7 +1467,7 @@ export function BeaconPage() {
                             </div>
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-ink-muted tnum">
                               <span>{t('beacon.hostsFirstSeen')}: {formatDateTime(link.first_seen_at)}</span>
-                              <span>{t('beacon.hostsLastSeen')}: {formatDateTime(link.last_seen_at)}</span>
+                              <span>{t('beacon.colLastSeen')}: {formatDateTime(link.last_seen_at)}</span>
                             </div>
                           </div>
                           <Button size="xs" variant="dangerOutline" disabled={isRevoked} loading={busy === `rev:${link.payload_id}`} onClick={() => void revoke(link.payload_id)}>

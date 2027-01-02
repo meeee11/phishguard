@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-export interface SaveShortcutOptions {
+interface SaveShortcutOptions {
   /** Skip firing when any dialog/modal is currently open (for page-level forms). */
   ignoreInDialog?: boolean;
   /**

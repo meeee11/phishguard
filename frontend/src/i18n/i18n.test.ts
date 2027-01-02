@@ -107,7 +107,6 @@ describe('i18n dictionary contract', () => {
       'i18n/zh-CN.ts',
       'i18n/en-US.ts',
       'i18n/i18n.test.ts',
-      'i18n/serverMirrors.test.ts',
     ]);
     const walk = (dir: string): string[] => {
       const out: string[] = [];
@@ -126,7 +125,7 @@ describe('i18n dictionary contract', () => {
       .map(f => readFileSync(f, 'utf8'))
       .join('\n');
 
-    const dynPrefixes = new Set<string>(['server.']);
+    const dynPrefixes = new Set<string>();
     for (const m of consumerText.matchAll(/`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynPrefixes.add(m[1]!);
     for (const m of consumerText.matchAll(/['"]([a-zA-Z0-9_.-]+\.)['"]\s*\+/g)) dynPrefixes.add(m[1]!);
 

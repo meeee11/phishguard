@@ -1,10 +1,7 @@
 import { useMemo, useState } from 'react';
+import { FolderTree, Wand2 } from 'lucide-react';
 import {
-  FolderTree, History, PanelLeftClose, PanelLeftOpen, Plus, Save, Sparkles, Trash2, Wand2,
-} from 'lucide-react';
-import {
-  Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle,
-  Field, Input, Segmented, Textarea,
+  Alert, Badge, Button, Field, Input, Segmented, Textarea,
 } from '@/design-system';
 import type {
   CatalogResponse, PackagingProfileConfig, ProfileRecord,
@@ -12,6 +9,7 @@ import type {
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import type { BuilderEditorMode } from './builderShared';
+import { BuilderProfileToolbarActions, BuilderRailLayout, BuilderRevisionBadges } from './BuilderRailLayout';
 import { PackagingEditor } from './PackagingEditor';
 import { PACKAGING_QUICK_PRESETS, prettyJson, sampleDeliveryPath, schemaValidationErrors } from './builderShared';
 
@@ -52,7 +50,6 @@ export function BuilderPackagingTab({
 }: BuilderPackagingTabProps) {
   const { t } = useT();
   const [search, setSearch] = useState('');
-  const [railCollapsed, setRailCollapsed] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -110,125 +107,75 @@ export function BuilderPackagingTab({
   const entryId = previewDelivery.entry || previewNodes[0]?.id;
 
   return (
-    <div className={cn('grid items-start gap-5', railCollapsed ? 'grid-cols-1' : 'lg:grid-cols-[272px_minmax(0,1fr)]')}>
-      {!railCollapsed && (
-        <Card className="lg:sticky lg:top-6">
-          <CardHeader className="px-3.5 py-3">
-            <CardTitle>{t('builder.tab.packaging')}</CardTitle>
-            <div className="flex items-center gap-1">
-              <Button size="xs" variant="secondary" onClick={() => onSelectProfile(undefined)}>
-                <Plus className="h-3 w-3" />
-                {t('builder.profile.new')}
-              </Button>
-              <Button
-                size="iconSm"
-                variant="ghost"
-                title={t('builder.sidebar.collapse')}
-                aria-label={t('builder.sidebar.collapse')}
-                onClick={() => setRailCollapsed(true)}
-              >
-                <PanelLeftClose className="h-3.5 w-3.5" />
-              </Button>
+    <BuilderRailLayout
+      railTitle={t('builder.tab.packaging')}
+      onNew={() => onSelectProfile(undefined)}
+      railContentClassName="space-y-2.5"
+      railContent={(
+        <>
+          <Input
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder={t('builder.searchProfiles')}
+            className="h-8 text-xs"
+          />
+          {filtered.length === 0 ? (
+            <p className="px-2 py-6 text-center text-xs text-ink-muted">{t('builder.emptyProfiles')}</p>
+          ) : (
+            <div className="max-h-[60vh] space-y-1.5 overflow-y-auto pr-0.5">
+              {filtered.map(item => {
+                const active = item.id === editId;
+                const isZip = item.config.delivery?.container?.type === 'zip';
+                const nodesCount = item.config.delivery?.nodes?.length ?? 0;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectProfile(item)}
+                    className={cn(
+                      'w-full rounded-lg border px-3 py-2.5 text-left transition-colors',
+                      active
+                        ? 'border-brand-border bg-brand-soft/35'
+                        : 'border-transparent bg-surface-muted/30 hover:border-border hover:bg-surface-hover/70',
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-ink">{item.name}</span>
+                      <Badge size="sm" tone={active ? 'brand' : 'neutral'}>r{item.revision}</Badge>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
+                      <Badge size="sm" tone="neutral">{isZip ? 'ZIP' : 'EXE'}</Badge>
+                      <span>{nodesCount} nodes</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          </CardHeader>
-          <CardContent className="space-y-2.5 px-3 py-3">
-            <Input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder={t('builder.searchProfiles')}
-              className="h-8 text-xs"
-            />
-            {filtered.length === 0 ? (
-              <p className="px-2 py-6 text-center text-xs text-ink-muted">{t('builder.emptyProfiles')}</p>
-            ) : (
-              <div className="max-h-[60vh] space-y-1.5 overflow-y-auto pr-0.5">
-                {filtered.map(item => {
-                  const active = item.id === editId;
-                  const isZip = item.config.delivery?.container?.type === 'zip';
-                  const nodesCount = item.config.delivery?.nodes?.length ?? 0;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectProfile(item)}
-                      className={cn(
-                        'w-full rounded-lg border px-3 py-2.5 text-left transition-colors',
-                        active
-                          ? 'border-brand-border bg-brand-soft/35'
-                          : 'border-transparent bg-surface-muted/30 hover:border-border hover:bg-surface-hover/70',
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-ink">{item.name}</span>
-                        <Badge size="sm" tone={active ? 'brand' : 'neutral'}>r{item.revision}</Badge>
-                      </div>
-                      <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted">
-                        <Badge size="sm" tone="neutral">{isZip ? 'ZIP' : 'EXE'}</Badge>
-                        <span>{nodesCount} nodes</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          )}
+        </>
       )}
-
-      <Card>
-        <CardHeader className="flex-wrap gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {railCollapsed && (
-              <Button
-                size="iconSm"
-                variant="ghost"
-                title={t('builder.sidebar.expand')}
-                aria-label={t('builder.sidebar.expand')}
-                onClick={() => setRailCollapsed(false)}
-              >
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-              </Button>
-            )}
-            <CardTitle>{name || t('builder.newProfile')}</CardTitle>
-            {revision ? (
-              <Badge size="sm" tone="neutral">r{revision}</Badge>
-            ) : (
-              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
-            )}
-            {dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button size="xs" variant="secondary" disabled={!editId} onClick={onOpenHistory}>
-              <History className="h-3 w-3" />
-              {t('builder.revisionHistory')}
-            </Button>
-            <Button size="xs" variant="secondary" onClick={onOpenAi}>
-              <Sparkles className="h-3 w-3" />
-              {t('builder.aiDraft')}
-            </Button>
-            <Button
-              size="iconSm"
-              variant="ghost"
-              disabled={!editId || busy === `del:${editId}`}
-              title={t('common.delete')}
-              aria-label={t('common.delete')}
-              onClick={onDelete}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-            <Button size="xs" variant="primary" loading={busy === 'save-packaging'} onClick={onSave}>
-              <Save className="h-3 w-3" />
-              {t('builder.profile.save')}
-            </Button>
-          </div>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
+      mainTitle={name || t('builder.newProfile')}
+      mainBadges={<BuilderRevisionBadges revision={revision ?? 0} dirty={dirty} />}
+      mainActions={(
+        <BuilderProfileToolbarActions
+          hasId={Boolean(editId)}
+          deleting={busy === `del:${editId}`}
+          saving={busy === 'save-packaging'}
+          aiLabel={t('builder.aiDraft')}
+          saveLabel={t('builder.profile.save')}
+          onOpenHistory={onOpenHistory}
+          onOpenAi={onOpenAi}
+          onDelete={onDelete}
+          onSave={onSave}
+        />
+      )}
+      mainContentClassName="space-y-4"
+    >
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('builder.profile.name')} required>
               <Input value={name} onChange={e => onNameChange(e.target.value)} />
             </Field>
-            <Field label={t('builder.profile.desc')}>
+            <Field label={t('common.description')}>
               <Input value={desc} onChange={e => onDescChange(e.target.value)} />
             </Field>
           </div>
@@ -330,8 +277,6 @@ export function BuilderPackagingTab({
               schema={schema}
             />
           )}
-        </CardContent>
-      </Card>
-    </div>
+    </BuilderRailLayout>
   );
 }

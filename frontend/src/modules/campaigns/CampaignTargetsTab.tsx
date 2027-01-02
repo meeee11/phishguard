@@ -204,7 +204,7 @@ export function CampaignTargetsTab({
 
   const statusTabs = [
     { value: '', label: t('common.all'), count: funnel?.target_total ?? targetsQuery.data?.total },
-    { value: 'pending', label: t('campaign.detail.targets.pending'), count: funnel?.pending },
+    { value: 'pending', label: t('campaign.logStatus.pending'), count: funnel?.pending },
     { value: 'claimed', label: t('campaign.sendStatus.claimed'), count: undefined as number | undefined },
     {
       value: 'sent',

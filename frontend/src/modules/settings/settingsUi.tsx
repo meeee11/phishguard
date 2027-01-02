@@ -1,17 +1,9 @@
 import type { ReactNode } from 'react';
 import { AlertCircle, Check, RotateCcw, Save } from 'lucide-react';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, LoadErrorAlert, Skeleton, Switch, type BadgeTone, type InputProps } from '@/design-system';
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, Switch, type BadgeTone, type InputProps } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatClockHM } from '@/lib/format';
-
-export function QueryBody({ isLoading, isError, error, onRetry, errorTitle, skeleton, children }: {
-  isLoading: boolean; isError: boolean; error: unknown; onRetry: () => void; errorTitle?: string; skeleton?: ReactNode; children: ReactNode;
-}) {
-  if (isLoading) return <>{skeleton ?? <Skeleton className="h-24 w-full rounded-lg" />}</>;
-  if (isError) return <LoadErrorAlert error={error} onRetry={onRetry} title={errorTitle} />;
-  return <>{children}</>;
-}
 
 export function SettingsCard({ title, description, icon, badges, dirty, dirtyLabel, saving, savedAt, justSaved, instant, actions, contentClassName, rawBody, children }: {
   title: ReactNode; description?: ReactNode; icon?: ReactNode; badges?: ReactNode;

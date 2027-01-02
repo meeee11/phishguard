@@ -12,10 +12,9 @@ import { startSite } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Badge, Button, Card, CardContent, CardHeader, CardTitle,
-  EmptyState, LoadNotice, PageContainer, PageHeader, PrivacyToggle, QueryBoundary, Segmented, Skeleton, StatCard, useConfirm,
+  EmptyState, KpiSparkline, LoadNotice, PageContainer, PageHeader, PrivacyToggle, QueryBoundary, Segmented, Skeleton, StatCard, useConfirm,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
-import { buildMonotonePath } from '@/lib/chartPath';
 import { cn } from '@/lib/cn';
 import { formatDateInput, formatNumber, formatPercent } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
@@ -40,54 +39,6 @@ const RANK_STYLE = [
   { badge: 'bg-warning-soft text-warning-ink', bar: 'bg-warning', rate: 'text-warning-ink' },
   { badge: 'bg-brand-soft text-brand-ink', bar: 'bg-brand', rate: 'text-brand-ink' },
 ] as const;
-
-const SPARK_W = 88;
-const SPARK_H = 38;
-
-function KpiSparkline({ values, colorVar }: { values: readonly number[]; colorVar: string }) {
-  const gradId = `kpi-sp-${useId().replace(/:/g, '')}`;
-  const peak = values.length > 0 ? Math.max(...values) : 0;
-
-  if (values.length < 2 || peak <= 0) {
-    return (
-      <svg width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} className="block overflow-visible">
-        <line
-          x1={4} y1={SPARK_H - 8} x2={SPARK_W - 4} y2={SPARK_H - 8}
-          stroke={colorVar} strokeWidth={1.5} strokeDasharray="3 3" strokeOpacity={0.3} strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  const padX = 3;
-  const padTop = 5;
-  const padBottom = 3;
-  const plotW = SPARK_W - padX * 2;
-  const plotH = SPARK_H - padTop - padBottom;
-  const baseY = SPARK_H - padBottom;
-  const pts = values.map((v, i) => ({
-    x: padX + (i / (values.length - 1)) * plotW,
-    y: baseY - (Math.max(0, v) / peak) * plotH,
-  }));
-  const linePath = buildMonotonePath(pts);
-  const first = pts[0]!;
-  const last = pts[pts.length - 1]!;
-  const areaPath = `${linePath} L ${last.x.toFixed(1)} ${baseY.toFixed(1)} L ${first.x.toFixed(1)} ${baseY.toFixed(1)} Z`;
-
-  return (
-    <svg width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} className="block overflow-visible">
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={colorVar} stopOpacity={0.24} />
-          <stop offset="100%" stopColor={colorVar} stopOpacity={0.01} />
-        </linearGradient>
-      </defs>
-      <path d={areaPath} fill={`url(#${gradId})`} />
-      <path d={linePath} fill="none" stroke={colorVar} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={last.x} cy={last.y} r={2.2} fill={colorVar} />
-    </svg>
-  );
-}
 
 function KpiOnlineRing({ running, total }: { running: number; total: number }) {
   const size = 42;
@@ -485,10 +436,10 @@ export function DashboardPage() {
                         <thead>
                           <tr className="border-b border-border bg-surface-muted/45 text-[11px] font-medium text-ink-muted">
                             <th className="px-5 py-2.5 font-medium">{t('dashboard.recent.colName')}</th>
-                            <th className="px-3 py-2.5 font-medium">{t('dashboard.recent.colStatus')}</th>
+                            <th className="px-3 py-2.5 font-medium">{t('common.status')}</th>
                             <th className="px-3 py-2.5 text-right font-medium">{t('dashboard.recent.colTargets')}</th>
                             <th className="px-3 py-2.5 text-right font-medium">{t('dashboard.recent.colRiskRate')}</th>
-                            <th className="px-5 py-2.5 text-right font-medium">{t('dashboard.recent.colCreated')}</th>
+                            <th className="px-5 py-2.5 text-right font-medium">{t('common.createdAt')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">

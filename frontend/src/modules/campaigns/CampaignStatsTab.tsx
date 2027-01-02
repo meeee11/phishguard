@@ -351,7 +351,7 @@ export function CampaignStatsTab({
         },
         {
           key: 'pending',
-          label: t('campaign.overview.pendingLabel'),
+          label: t('campaign.logStatus.pending'),
           value: formatNumber(funnel.pending),
           valueCls: funnel.pending > 0 ? 'text-ink group-hover:text-brand-ink' : 'text-ink-secondary',
           onClick: () => onSelectTargetStatus('pending'),
@@ -359,7 +359,7 @@ export function CampaignStatsTab({
         ...(funnel.failed > 0
           ? [{
               key: 'failed',
-              label: t('campaign.overview.failedLabel'),
+              label: t('campaign.logStatus.failed'),
               value: formatNumber(funnel.failed),
               valueCls: 'text-danger-ink',
               onClick: () => onSelectTargetStatus('failed'),

@@ -12,7 +12,7 @@ export type {
   InstantiateDrillKitResponse, PagePreset, PagePresetsResponse, ScenarioConfigSnapshot,
   ScenarioPageSnapshot, ScenarioSnapshot, ScenarioTransitionSnapshot, UpdateDrillKitRequest,
 };
-export interface ListDrillKitsParams {
+interface ListDrillKitsParams {
   source?: string; kind?: string; category?: string; channel?: string; difficulty?: string;
   has_email?: boolean; has_scenario?: boolean; q?: string; locale?: string;
 }

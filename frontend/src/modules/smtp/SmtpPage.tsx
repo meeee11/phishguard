@@ -62,17 +62,17 @@ export function SmtpPage() {
   const stats = statsQuery.data;
   const statCards: StatCardProps[] = stats
     ? [
-        { label: t('smtp.stat.accounts'), value: formatNumber(stats.accounts), sub: t('smtp.stat.healthySub', { count: stats.healthy }), icon: <Mail className="h-4 w-4" />, tone: 'brand' },
+        { label: t('smtp.tab.accounts'), value: formatNumber(stats.accounts), sub: t('smtp.stat.healthySub', { count: stats.healthy }), icon: <Mail className="h-4 w-4" />, tone: 'brand' },
         { label: t('smtp.stat.sentTotal'), value: formatNumber(stats.sent_total), sub: t('smtp.stat.sentMonthSub', { count: stats.sent_month }), icon: <Send className="h-4 w-4" />, tone: 'info' },
         { label: t('smtp.stat.healthRate'), value: stats.accounts > 0 ? `${Math.round((stats.healthy / stats.accounts) * 100)}%` : '—', sub: t('smtp.stat.healthRateSub'), icon: <CheckCircle2 className="h-4 w-4" />, tone: 'success' },
-        { label: t('smtp.stat.pools'), value: poolsQuery.data ? formatNumber(poolsQuery.data.length) : '—', sub: t('smtp.stat.poolsSub'), icon: <Layers className="h-4 w-4" />, tone: 'warning' },
+        { label: t('smtp.tab.pools'), value: poolsQuery.data ? formatNumber(poolsQuery.data.length) : '—', sub: t('smtp.stat.poolsSub'), icon: <Layers className="h-4 w-4" />, tone: 'warning' },
       ]
     : [];
 
   return (
     <PageContainer>
       <PageHeader
-        title={t('smtp.title')} description={t('smtp.subtitle')}
+        title={t('nav.smtp')} description={t('smtp.subtitle')}
         actions={
           <Button variant="primary" size="sm" onClick={() => (tab === 'accounts' ? openAcct() : openPool())}>
             <Plus className="h-3.5 w-3.5" />{t(tab === 'accounts' ? 'smtp.newAccount' : 'smtp.newPool')}

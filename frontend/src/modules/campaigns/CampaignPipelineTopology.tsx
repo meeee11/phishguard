@@ -183,7 +183,7 @@ export function CampaignPipelineTopology({
       },
       {
         id: 'template',
-        title: t('campaign.topology.nodeTemplate'),
+        title: t('campaign.wizard.emailTemplate'),
         meta: templateName,
         subDetail: hasTemplate
           ? (campaign.custom_headers && Object.keys(campaign.custom_headers).length > 0
@@ -323,7 +323,7 @@ export function CampaignPipelineTopology({
             {!precheckLoading && <RefreshCw className="h-3 w-3" />}{t('campaign.topology.recheck')}
           </Button>
           <Button variant="ghost" size="xs" onClick={toggleExpanded}>
-            {t(expanded ? 'campaign.topology.collapse' : 'campaign.topology.expand')}
+            {t(expanded ? 'common.collapse' : 'common.expand')}
           </Button>
         </div>
       </div>

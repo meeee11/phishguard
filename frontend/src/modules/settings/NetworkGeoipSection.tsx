@@ -6,7 +6,7 @@ import {
   updateConnectivityPolicySettings, updateTrustedProxies, updateVhostPorts,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Field, LoadErrorAlert, Skeleton, Switch, Textarea } from '@/design-system';
+import { Alert, Badge, Button, Field, LoadErrorAlert, QueryBoundary, Skeleton, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { splitTokenList } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -15,7 +15,7 @@ import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { GeoipCard } from './GeoipCard';
 import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
-import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
+import { SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 interface VhostDraft { http: string; tls: string; }
 const toProxySpec = (d: { spec?: string }) => d.spec ?? '';
@@ -158,7 +158,7 @@ export function NetworkGeoipSection() {
           }
           contentClassName="space-y-3"
         >
-          <QueryBody isLoading={vhostQuery.isLoading} isError={vhostQuery.isError} error={vhostQuery.error} onRetry={() => void vhostQuery.refetch()} skeleton={<Skeleton className="h-16 w-full rounded-lg" />}>
+          <QueryBoundary inline isLoading={vhostQuery.isLoading} isError={vhostQuery.isError} error={vhostQuery.error} onRetry={() => void vhostQuery.refetch()} loadingFallback={<Skeleton className="h-16 w-full rounded-lg" />}>
             <SettingsChangeBar dirty={vhost.dirty} changes={vhostChanges} hasError={!portsValid || sameVhostPort} />
             <div className="grid max-w-lg gap-3 sm:grid-cols-2">
               <TextField
@@ -179,7 +179,7 @@ export function NetworkGeoipSection() {
               <Button size="xs" variant="secondary" onClick={() => setVhostPreset('80', '443')}>{t('settings.network.vhostPresetStandard')}</Button>
               <Button size="xs" variant="secondary" onClick={() => setVhostPreset('8080', '8443')}>{t('settings.network.vhostPresetProxy')}</Button>
             </div>
-          </QueryBody>
+          </QueryBoundary>
         </SettingsCard>
 
         <SettingsCard
@@ -198,7 +198,7 @@ export function NetworkGeoipSection() {
           }
           contentClassName="space-y-3"
         >
-          <QueryBody isLoading={proxyQuery.isLoading} isError={proxyQuery.isError} error={proxyQuery.error} onRetry={() => void proxyQuery.refetch()} skeleton={<Skeleton className="h-20 w-full rounded-lg" />}>
+          <QueryBoundary inline isLoading={proxyQuery.isLoading} isError={proxyQuery.isError} error={proxyQuery.error} onRetry={() => void proxyQuery.refetch()} loadingFallback={<Skeleton className="h-20 w-full rounded-lg" />}>
             <SettingsChangeBar dirty={proxy.dirty} changes={proxyChanges} />
             <Field label={t('settings.sec.proxyLabel')} error={proxyErrs.errors.spec}>
               <Textarea
@@ -207,7 +207,7 @@ export function NetworkGeoipSection() {
                 placeholder="127.0.0.1, 10.0.0.0/8, 172.16.0.0/12" className="font-mono text-xs"
               />
             </Field>
-          </QueryBody>
+          </QueryBoundary>
         </SettingsCard>
       </div>
     </div>

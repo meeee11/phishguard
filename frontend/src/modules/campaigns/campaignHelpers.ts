@@ -6,8 +6,8 @@ import type { useConfirm } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { splitTokenList, toDatetimeLocalValue, toRFC3339 } from '@/lib/format';
 
-export type TFunc = ReturnType<typeof useT>['t'];
-export type ConfirmFn = ReturnType<typeof useConfirm>['confirm'];
+type TFunc = ReturnType<typeof useT>['t'];
+type ConfirmFn = ReturnType<typeof useConfirm>['confirm'];
 export type SenderKind = 'account' | 'pool';
 export type TargetSource = 'emails' | 'org' | 'roster' | 'people';
 export interface PickedPerson { id: string; label: string; email: string }

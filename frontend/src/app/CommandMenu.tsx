@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
@@ -9,15 +8,13 @@ import {
   Search, Send, Server, Settings, ShieldAlert, Sun, Users, Workflow, Wrench, X,
   type LucideIcon,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { searchGlobal, type SearchResult } from '@/api/dashboard';
-import { markAllNotificationsRead } from '@/api/system';
-import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Skeleton } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { useAuth } from '@/modules/auth/AuthContext';
+import { useNotificationMutations } from '@/modules/notifications/useNotificationMutations';
 import { prefetchRoute } from './routeLoaders';
 
 interface CommandMenuProps { open: boolean; onOpenChange: (open: boolean) => void; onOpenShortcuts?: () => void }
@@ -95,7 +92,7 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
   const { t, dynamicT, locale, setLocale } = useT();
   const { resolvedTheme, setTheme, accent, setAccent } = useAppearance();
   const navigate = useNavigate();
-  const qc = useQueryClient();
+  const { markAllMutation } = useNotificationMutations({ toastOnMarkAll: true });
   const { logout } = useAuth();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -166,10 +163,7 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
       icon: <CheckCheck className="h-4 w-4 text-ink-secondary" />,
       onSelect: () => {
         onOpenChange(false);
-        qc.setQueryData(queryKeys.notifications.unreadCount, { count: 0 });
-        void markAllNotificationsRead()
-          .then(() => { toast.success(t('notifications.markedAllToast')); void qc.invalidateQueries({ queryKey: queryKeys.notifications.all }); })
-          .catch(err => { void qc.invalidateQueries({ queryKey: queryKeys.notifications.all }); toast.error(getErrorMessage(err)); });
+        markAllMutation.mutate();
       },
     },
     ...(onOpenShortcuts ? [{
@@ -182,7 +176,7 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
       icon: <LogOut className="h-4 w-4 text-danger" />,
       onSelect: () => { onOpenChange(false); void logout().then(() => void navigate('/login')); },
     },
-  ], [t, resolvedTheme, accent, locale, setTheme, setAccent, setLocale, qc, logout, navigate, onOpenChange, onOpenShortcuts, go]);
+  ], [t, resolvedTheme, accent, locale, setTheme, setAccent, setLocale, markAllMutation, logout, navigate, onOpenChange, onOpenShortcuts, go]);
 
   const tokens = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query]);
   const filteredNavItems = useMemo(

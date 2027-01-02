@@ -304,10 +304,10 @@ const LiveEventFeedCard = memo(function LiveEventFeedCard({
   );
 });
 
-const FILTER_DEFS: ReadonlyArray<{ id: FeedFilter; labelKey: 'warRoom.feedFilterAll' | 'warRoom.feedFilterSubmit' | 'warRoom.feedFilterClick' | 'warRoom.feedFilterOpen' }> = [
-  { id: 'all', labelKey: 'warRoom.feedFilterAll' },
-  { id: 'submit', labelKey: 'warRoom.feedFilterSubmit' },
-  { id: 'click', labelKey: 'warRoom.feedFilterClick' },
+const FILTER_DEFS: ReadonlyArray<{ id: FeedFilter; labelKey: 'common.all' | 'warRoom.deptSubmitLabel' | 'warRoom.deptClickLabel' | 'warRoom.feedFilterOpen' }> = [
+  { id: 'all', labelKey: 'common.all' },
+  { id: 'submit', labelKey: 'warRoom.deptSubmitLabel' },
+  { id: 'click', labelKey: 'warRoom.deptClickLabel' },
   { id: 'open', labelKey: 'warRoom.feedFilterOpen' },
 ];
 

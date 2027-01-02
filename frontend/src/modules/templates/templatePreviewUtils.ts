@@ -24,7 +24,7 @@ export type TemplateStatus = 'active' | 'draft' | 'archived';
 const TRACKING_LINK_RE = /\{\{\s*\.(ClickURL(?:_[A-Za-z0-9_\u4e00-\u9fff]+)?(?::[A-Za-z0-9_.-]+)?|ClickToken(?:_[A-Za-z0-9_\u4e00-\u9fff]+)?|TrackingBaseURL)\s*\}\}/;
 const QR_VAR_RE = /\{\{\s*\.QRCode/;
 
-export interface TemplateFeatures {
+interface TemplateFeatures {
   hasQr: boolean;
   hasLink: boolean;
   labelCount: number;

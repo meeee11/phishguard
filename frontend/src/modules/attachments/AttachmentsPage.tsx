@@ -21,6 +21,7 @@ import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
+import { runBatchAction } from '@/lib/batch';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFileDrop } from '@/lib/useFileDrop';
@@ -106,22 +107,12 @@ export function AttachmentsPage() {
     );
     if (!valid.length) return;
     setUploading(true);
-    let okCount = 0;
-    let failed = 0;
-    let firstError: unknown = null;
     try {
-      for (let i = 0; i < valid.length; i++) {
-        const file = valid[i]!;
-        setUploadProgress({ done: i, total: valid.length, currentName: file.name });
-        try {
-          await uploadAttachment(file);
-          okCount += 1;
-        } catch (err) {
-          failed += 1;
-          if (firstError === null) firstError = err;
-        }
-        setUploadProgress({ done: i + 1, total: valid.length, currentName: file.name });
-      }
+      const { succeeded: okCount, failed, firstError } = await runBatchAction(
+        valid,
+        file => uploadAttachment(file),
+        (done, total, file) => setUploadProgress({ done, total, currentName: file.name }),
+      );
       if (okCount > 0) void qc.invalidateQueries({ queryKey: queryKeys.attachments.all });
       if (firstError) {
         toast.warning(okCount > 0
@@ -319,7 +310,7 @@ export function AttachmentsPage() {
         onChange={e => { if (e.target.files?.length) void handleUploadFiles(e.target.files); e.target.value = ''; }}
       />
       <PageHeader
-        title={t('attachments.title')}
+        title={t('nav.attachments')}
         description={t('attachments.subtitle')}
         actions={
           !isPristineEmpty ? (

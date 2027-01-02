@@ -1,6 +1,6 @@
-export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
 
-export interface EndpointDef {
+interface EndpointDef {
   readonly method: HttpMethod;
   readonly path: string;
 }

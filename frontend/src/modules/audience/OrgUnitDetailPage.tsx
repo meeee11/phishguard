@@ -161,7 +161,7 @@ export function OrgUnitDetailPage() {
         ),
       },
       {
-        accessorKey: 'active', header: t('orgUnit.col.status'),
+        accessorKey: 'active', header: t('common.status'),
         cell: ({ row }) => <ActiveBadge active={row.original.active} activeLabel={t('orgUnit.status.active')} inactiveLabel={t('orgUnit.status.ended')} />,
       },
       {
@@ -263,7 +263,7 @@ export function OrgUnitDetailPage() {
                   count={tbl.selectedIds.length} onClear={() => tbl.setSelectedIds([])}
                   onExport={() => exportSelectedCsv(
                     tbl.selectedIds, membershipsQuery.data?.data ?? [], m => m.id, `org_${id}_members_selected.csv`,
-                    [t('orgUnit.col.member'), t('audience.people.emailLabel'), t('orgUnit.col.unit'), t('audience.org.memberTitle'), t('orgUnit.col.status'), t('orgUnit.col.validFrom')],
+                    [t('orgUnit.col.member'), t('audience.people.emailLabel'), t('orgUnit.col.unit'), t('audience.org.memberTitle'), t('common.status'), t('orgUnit.col.validFrom')],
                     m => [m.person_name || m.primary_address || '', m.primary_address || '', m.unit_name || unit.name, m.title || '', m.active ? t('orgUnit.status.active') : t('orgUnit.status.ended'), formatDateTime(m.valid_from)],
                   )}
                   afterExport={

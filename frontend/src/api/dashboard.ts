@@ -1,9 +1,9 @@
 import { apiCall, apiRequest } from './client';
 import type { DashboardSummary, DashboardTimeSeries } from './generated';
 
-export interface ReadinessStep { key: 'org' | 'people' | 'smtp' | 'template' | 'scenario' | 'site'; done: boolean; note?: string }
-export interface DashboardReadiness { campaigns: number; steps: ReadinessStep[]; ready: boolean }
-export type SearchResultType =
+interface ReadinessStep { key: 'org' | 'people' | 'smtp' | 'template' | 'scenario' | 'site'; done: boolean; note?: string }
+interface DashboardReadiness { campaigns: number; steps: ReadinessStep[]; ready: boolean }
+type SearchResultType =
   | 'campaign' | 'site' | 'scenario' | 'listener' | 'template'
   | 'behavior_profile' | 'transport_profile' | 'packaging_profile' | 'build_recipe'
   | 'smtp' | 'attachment' | 'pool' | 'person' | 'roster' | 'org_unit'

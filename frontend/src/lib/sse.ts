@@ -8,7 +8,7 @@ export type SSETopicParam = SSETopic | `campaign:${string}` | `site:${string}`;
 export const campaignTopic = (id: string): `campaign:${string}` => `campaign:${id}`;
 export const siteTopic = (id: string): `site:${string}` => `site:${id}`;
 
-export interface StreamEvent {
+interface StreamEvent {
   topic: SSETopicParam; type: SSEEventType; campaign_id?: string; site_id?: string; at?: string; seq?: number;
 }
 

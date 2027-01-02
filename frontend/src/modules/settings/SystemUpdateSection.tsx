@@ -1,26 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowRight, ArrowUpCircle, BookOpen, CheckCircle2, CloudDownload, Cpu, Database,
   ExternalLink, KeyRound, PackageCheck, RefreshCw, ShieldCheck, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getErrorMessage } from '@/api/client';
 import {
   applySystemUpdate, checkSystemUpdateOnline, discardSystemUpdateStage, getSystemUpdateStatus,
   saveSystemUpdateConfig, stageSystemUpdatePackage,
   type SystemUpdateApplyResult, type SystemUpdateOnlineCheck, type SystemUpdateStatus,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, CopyButton, Field, Input, Modal, ModalFooter, PasswordInput } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, CopyButton, Field, Input, Modal, ModalFooter, PasswordInput, QueryBoundary } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFileDrop } from '@/lib/useFileDrop';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback } from './settingsHooks';
-import { MetricTile, QueryBody, SaveActions, SettingsCard } from './settingsUi';
+import { MetricTile, SaveActions, SettingsCard } from './settingsUi';
 
 const RESTART_POLL_INTERVAL_MS = 1500;
 const RESTART_TIMEOUT_SEC = 60;
@@ -42,7 +42,7 @@ function pubkeySourceKey(src: SystemUpdateStatus['public_key_source']) {
     case 'embedded': return 'settings.update.pubkeySource.embedded' as const;
     case 'env': return 'settings.update.pubkeySource.env' as const;
     case 'setting': return 'settings.update.pubkeySource.setting' as const;
-    default: return 'settings.update.pubkeySource.none' as const;
+    default: return 'settings.ux.notConfigured' as const;
   }
 }
 
@@ -155,21 +155,20 @@ export function SystemUpdateSection() {
     ),
   );
 
-  const configMutation = useMutation({
+  const configMutation = useAppMutation({
     mutationFn: () => saveSystemUpdateConfig({
       public_key: status?.public_key_editable ? pubkeyVal.trim() : '',
       manifest_url: manifestUrlVal.trim(),
       current_password: pubkeyDirty ? configPassword : undefined,
     }),
+    successToast: t('common.saved'),
     onSuccess: updated => {
       qc.setQueryData(queryKeys.settings.update, updated);
       setPubkeyDraft(null);
       setManifestUrlDraft(null);
       setConfigPassword('');
       savedBadge.markSaved();
-      toast.success(t('common.saved'));
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
 
   useUnsavedTabGuard(configDirty && !configMutation.isPending);
@@ -179,7 +178,7 @@ export function SystemUpdateSection() {
     { ignoreInDialog: true },
   );
 
-  const checkOnlineMutation = useMutation({
+  const checkOnlineMutation = useAppMutation({
     mutationFn: () => checkSystemUpdateOnline(manifestUrlVal.trim()),
     onSuccess: res => {
       setOnlineResult(res);
@@ -189,32 +188,29 @@ export function SystemUpdateSection() {
           : t('settings.update.onlineUpToDate', { version: res.latest_version }),
       );
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
 
-  const stageMutation = useMutation({
+  const stageMutation = useAppMutation({
     mutationFn: (file: File) => stageSystemUpdatePackage(file),
+    invalidate: [queryKeys.settings.update],
+    successToast: t('settings.update.stagedSuccess'),
     onSuccess: () => {
       setPassword('');
       setAllowDowngrade(false);
-      void qc.invalidateQueries({ queryKey: queryKeys.settings.update });
-      toast.success(t('settings.update.stagedSuccess'));
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
 
-  const discardMutation = useMutation({
+  const discardMutation = useAppMutation({
     mutationFn: discardSystemUpdateStage,
+    invalidate: [queryKeys.settings.update],
+    successToast: t('settings.update.discarded'),
     onSuccess: () => {
       setPassword('');
       setAllowDowngrade(false);
-      void qc.invalidateQueries({ queryKey: queryKeys.settings.update });
-      toast.success(t('settings.update.discarded'));
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
 
-  const applyMutation = useMutation({
+  const applyMutation = useAppMutation({
     mutationFn: () => {
       if (!status?.staged) throw new Error('No staged update');
       return applySystemUpdate({
@@ -235,7 +231,6 @@ export function SystemUpdateSection() {
         toast.success(t('settings.update.restartedOk', { version: res.to_version }));
       }
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
 
   const handleFile = (file: File | undefined | null) => {
@@ -287,7 +282,8 @@ export function SystemUpdateSection() {
           </Button>
         }
       >
-        <QueryBody
+        <QueryBoundary
+          inline
           isLoading={statusQuery.isLoading}
           isError={statusQuery.isError}
           error={statusQuery.error}
@@ -314,7 +310,7 @@ export function SystemUpdateSection() {
                 />
                 <MetricTile
                   label={<span className="inline-flex items-center gap-1.5"><KeyRound className="size-3.5" aria-hidden />{t('settings.update.pubkeyStatus')}</span>}
-                  value={t(status.public_key_configured ? 'settings.update.pubkeyConfigured' : 'settings.update.pubkeyMissing')}
+                  value={t(status.public_key_configured ? 'settings.ux.configured' : 'settings.ux.notConfigured')}
                   valueClassName={status.public_key_configured ? 'text-success-ink' : 'text-warning-ink'}
                   sub={
                     status.public_key_fingerprint
@@ -329,7 +325,7 @@ export function SystemUpdateSection() {
               )}
             </div>
           )}
-        </QueryBody>
+        </QueryBoundary>
       </SettingsCard>
 
       {/* Card 2: Offline .pgupdate Upload -> Preflight -> Apply */}

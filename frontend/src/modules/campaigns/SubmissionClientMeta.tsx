@@ -3,7 +3,7 @@ import { Globe, MapPin, Monitor } from 'lucide-react';
 import { Badge, CopyButton } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 
-export interface SubmissionClientMetaData {
+interface SubmissionClientMetaData {
   ip?: string; country?: string; province?: string; city?: string; district?: string; isp?: string; location?: string; user_agent?: string;
 }
 

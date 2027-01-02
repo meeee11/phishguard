@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@/design-system';
 import {
   Columns2, Copy, Download, FileCode2, GitBranch, Layers, LayoutGrid, LayoutTemplate,
@@ -24,6 +24,7 @@ import { cn } from '@/lib/cn';
 import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSplitGalleryView, type SplitGalleryViewMode } from '@/lib/useLocalStorageState';
@@ -87,26 +88,32 @@ export function ScenarioListPage() {
   const blueprints = useMemo(() => blueprintsQuery.data?.blueprints ?? [], [blueprintsQuery.data?.blueprints]);
   useEffect(() => { if (blueprintOpen && !selectedBlueprintId && blueprints.length) setSelectedBlueprintId(blueprints[0]!.id); }, [blueprintOpen, selectedBlueprintId, blueprints]);
 
-  const afterCreate = (id: string, msg: string) => { toast.success(msg); void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all }); void navigate(`/scenarios/${id}`); };
-  const createFromBlueprintMutation = useMutation({
+  const openCreated = (id: string) => { void navigate(`/scenarios/${id}`); };
+  const createFromBlueprintMutation = useAppMutation({
     mutationFn: () => createScenarioFromBlueprint(selectedBlueprintId, blueprintName.trim() || undefined),
-    onSuccess: created => { setBlueprintOpen(false); setBlueprintName(''); afterCreate(created.id, t('scenarios.blueprints.createdToast')); },
-    onError: err => toast.error(getErrorMessage(err)),
+    invalidate: [queryKeys.scenarios.all],
+    successToast: t('scenarios.blueprints.createdToast'),
+    onSuccess: created => { setBlueprintOpen(false); setBlueprintName(''); openCreated(created.id); },
   });
-  const createMutation = useMutation({
+  const createMutation = useAppMutation({
     mutationFn: () => createScenario({ name: form.name.trim(), description: form.description.trim(), access_policy: form.accessPolicy, status: 'draft' }),
-    onSuccess: created => { createErrs.clearAll(); setCreateOpen(false); afterCreate(created.id, t('common.created')); },
-    onError: err => { createErrs.setFromError(err); toast.error(getErrorMessage(err)); },
+    invalidate: [queryKeys.scenarios.all],
+    fieldErrors: createErrs,
+    successToast: t('common.created'),
+    onSuccess: created => { setCreateOpen(false); openCreated(created.id); },
   });
-  const duplicateMutation = useMutation({
+  const duplicateMutation = useAppMutation({
     mutationFn: (id: string) => duplicateScenario(id),
-    onSuccess: res => afterCreate(res.scenario.id, t('scenarios.duplicatedToast')),
-    onError: err => toast.error(getErrorMessage(err)),
+    invalidate: [queryKeys.scenarios.all],
+    successToast: t('scenarios.duplicatedToast'),
+    onSuccess: res => openCreated(res.scenario.id),
   });
-  const importMutation = useMutation({
+  const importMutation = useAppMutation({
     mutationFn: async (file: File) => importScenario(await readJsonFile(file)),
-    onSuccess: res => afterCreate(res.scenario.id, t('scenarios.importedToast', { name: res.scenario.name, pages: res.pages })),
-    onError: err => toast.error(getErrorMessage(err, t('scenarios.importFailed'))),
+    invalidate: [queryKeys.scenarios.all],
+    successToast: res => t('scenarios.importedToast', { name: res.scenario.name, pages: res.pages }),
+    errorFallback: t('scenarios.importFailed'),
+    onSuccess: res => openCreated(res.scenario.id),
   });
 
   const handleExport = useCallback(async (id: string, scenarioName: string) => {
@@ -162,7 +169,7 @@ export function ScenarioListPage() {
       },
     },
     {
-      accessorKey: 'status', header: t('scenarios.col.status'),
+      accessorKey: 'status', header: t('common.status'),
       cell: ({ row }) => {
         const cfg = row.original.config;
         const pubVer = cfg?.published_version ?? 0;
@@ -229,7 +236,11 @@ export function ScenarioListPage() {
   const scenariosListAiCtx = useMemo<ScenariosListAiContextData>(() => ({
     kind: 'scenarios-list',
     id: 'scenarios-list',
-    onCreated: (id, name, pagesCount) => afterCreate(id, t('scenarios.importedToast', { name, pages: pagesCount })),
+    onCreated: (id, name, pagesCount) => {
+      toast.success(t('scenarios.importedToast', { name, pages: pagesCount }));
+      void qc.invalidateQueries({ queryKey: queryKeys.scenarios.all });
+      openCreated(id);
+    },
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [t]);
   useRegisterAiContext(scenariosListAiCtx, 1);
@@ -238,7 +249,7 @@ export function ScenarioListPage() {
     <PageContainer>
       <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importMutation.mutate(f); e.target.value = ''; }} />
       <PageHeader
-        title={t('scenarios.title')}
+        title={t('nav.scenarios')}
         description={t('scenarios.subtitle')}
         actions={
           <>

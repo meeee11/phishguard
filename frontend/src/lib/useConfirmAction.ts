@@ -13,7 +13,7 @@ export function useConfirmAction() {
   }, [confirm]);
 }
 
-export interface ConfirmDeleteParams {
+interface ConfirmDeleteParams {
   title?: string;
   description: string;
   confirmLabel?: string;

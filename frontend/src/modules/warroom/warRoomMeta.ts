@@ -3,11 +3,11 @@ import {
 } from 'lucide-react';
 
 export type FeedFilter = 'all' | 'submit' | 'click' | 'open';
-export type EventLabelKey =
+type EventLabelKey =
   | 'warRoom.eventPayload' | 'warRoom.eventSubmitted' | 'warRoom.eventDownloaded' | 'warRoom.eventQr'
   | 'warRoom.eventClicked' | 'warRoom.eventPageLink' | 'warRoom.eventCompleted' | 'warRoom.eventOpened';
 
-export interface EventMeta {
+interface EventMeta {
   icon: typeof KeyRound;
   labelKey: EventLabelKey;
   bar: string;

@@ -13,16 +13,15 @@ import { SCENARIO_PAGE_TYPES } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
   ActionMenu, Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor, CopyButton, DisclosurePanel, EmptyState,
-  Field, Input, Modal, ModalFooter, PageContainer, PageHeader, PageTabs, QueryBoundary, SectionCard, Segmented, Select, Switch, Tooltip,
+  Field, Input, Modal, ModalFooter, PageContainer, PageHeader, PageTabs, QueryBoundary, SandboxedHtmlFrame, SectionCard, Segmented, Select, Switch, Tooltip,
   useConfirm, type CodeEditorHandle, type TabItem,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { useDraftPersist } from '@/lib/useDraftPersist';
+import { useDraftPersist } from './useDraftPersist';
 import { useEditorHistory } from '@/lib/useEditorHistory';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useUnsavedChangesGuard } from '@/lib/useUnsavedChangesGuard';
-import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { PageTrackingConfigurator } from './PageTrackingConfigurator';
 import { ScenarioPageAiBar } from './ScenarioPageAiBar';
 import { useScenarioRunningLock, useUndoRedoShortcuts } from './scenarioEditorHooks';
@@ -86,11 +85,9 @@ const ScenarioPreviewIframe = memo(function ScenarioPreviewIframe({
   srcDoc: string; viewport: 'desktop' | 'tablet' | 'mobile'; fullscreen: boolean;
 }) {
   return (
-    <iframe
+    <SandboxedHtmlFrame
       title={fullscreen ? 'Scenario Page Fullscreen Preview' : 'Scenario Page Preview'}
-      sandbox=""
-      referrerPolicy="no-referrer"
-      srcDoc={srcDoc ? PREVIEW_CSP_POLICY + srcDoc : ''}
+      srcDoc={srcDoc}
       className={cn(
         'w-full rounded-lg border border-border-strong bg-white',
         fullscreen ? 'h-[calc(94vh-220px)] min-h-[480px] shadow-sm' : 'h-[clamp(440px,calc(100vh-330px),700px)] shadow-xs',

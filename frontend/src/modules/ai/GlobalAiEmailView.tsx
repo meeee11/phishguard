@@ -1,13 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Paperclip, QrCode, Sparkles, Square, Wand2, Wrench } from 'lucide-react';
-import { toast } from 'sonner';
+import { useMemo, useState } from 'react';
+import { Paperclip, QrCode } from 'lucide-react';
 import type { SpamCheckResponse } from '@/api/content';
 import { generateLlmContentStream } from '@/api/system';
-import { Badge, Button, Segmented, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
-import { useAiHtmlStream } from '@/lib/useAiHtmlStream';
-import { AiQuickPromptChips, AiStagedCandidateBanner, AiUndoStrip } from './AiStudio';
+import { AiHtmlWorkbenchView } from './AiHtmlWorkbenchView';
 import { useGlobalAi, type EmailAiContextData, type EmailAiMode } from './globalAiStore';
 
 const QUICK_PROMPTS: ReadonlyArray<{ key: TranslationKey; qr?: boolean; payload?: boolean }> = [
@@ -83,96 +80,19 @@ function buildEmailAiUserPrompt(opts: {
   return parts.join('\n');
 }
 
-interface TurnEntry {
-  id: number;
-  mode: EmailAiMode;
-  prompt: string;
-}
-
 export function GlobalAiEmailView({ ctx }: { ctx: EmailAiContextData }) {
   const { t, locale } = useT();
-  const { llmPref, intent, consumeIntent } = useGlobalAi();
-  const [mode, setMode] = useState<EmailAiMode>('generate');
-  const [prompt, setPrompt] = useState('');
+  const { llmPref } = useGlobalAi();
   const [includeQr, setIncludeQr] = useState(false);
   const [includePayload, setIncludePayload] = useState(false);
-  const [turns, setTurns] = useState<TurnEntry[]>([]);
-  const seqRef = useRef(0);
 
-  const ai = useAiHtmlStream({
-    currentHtml: ctx.htmlBody,
-    onApplyHtml: ctx.onApplyHtml,
-    onCandidateChange: ctx.onCandidateChange,
-    successToast: t('templates.aiGenerated'),
-    stoppedToast: t('templates.aiStoppedToast'),
-  });
-  const { streaming, staged, prevHtml } = ai;
-
-  const runStream = async (overrideMode?: EmailAiMode, overridePrompt?: string) => {
-    if (streaming) return;
-    const activeMode = overrideMode ?? mode;
-    const activePrompt = (overridePrompt ?? prompt).trim();
-    if ((activeMode === 'generate' || activeMode === 'refine') && !activePrompt) return;
-    if ((activeMode === 'refine' || activeMode === 'polish' || activeMode === 'fix') && !ctx.htmlBody.trim()) {
-      toast.info(t('templates.ai.needCurrentHtml'));
-      return;
-    }
-
-    seqRef.current += 1;
-    const label = activePrompt || t(`templates.ai.mode.${activeMode}`);
-    setTurns(prev => [...prev.slice(-7), { id: seqRef.current, mode: activeMode, prompt: label }]);
-
-    const userPrompt = buildEmailAiUserPrompt({
-      mode: activeMode,
-      prompt: activePrompt,
-      subject: ctx.subject,
-      htmlBody: ctx.htmlBody,
-      includeQr,
-      includePayload,
-      spamIssues: ctx.spamIssues,
-      locale,
-    });
-    await ai.start(signal => generateLlmContentStream(userPrompt, signal, {
-      config_id: llmPref.configId || undefined,
-      model: llmPref.model.trim() || undefined,
-      system_prompt: EMAIL_AI_SYSTEM_PROMPT,
-      max_tokens: 4096,
-    }));
-  };
-
-  const runStreamRef = useRef(runStream);
-  useEffect(() => { runStreamRef.current = runStream; });
-
-  useEffect(() => {
-    if (!intent) return;
-    if (intent.mode) setMode(intent.mode);
-    const shouldRun = Boolean(intent.autoRun);
-    const targetMode = intent.mode;
-    consumeIntent(intent.seq);
-    if (shouldRun && targetMode) {
-      void runStreamRef.current(targetMode, '');
-    }
-  }, [intent, consumeIntent]);
-
-  const handleAccept = () => {
-    ai.accept();
-    setMode('refine');
-    setPrompt('');
-  };
-
-  const canRun = !streaming && (
-    mode === 'polish' || mode === 'fix'
-      ? Boolean(ctx.htmlBody.trim())
-      : Boolean(prompt.trim())
-  );
-
-  const quickPromptItems = useMemo(
+  const quickPrompts = useMemo(
     () => QUICK_PROMPTS.map(item => {
       const label = t(item.key);
       return {
         id: item.key,
         label,
-        onSelect: () => {
+        onSelect: (setPrompt: (v: string) => void) => {
           setPrompt(label);
           if (item.qr !== undefined) setIncludeQr(item.qr);
           if (item.payload !== undefined) setIncludePayload(item.payload);
@@ -183,130 +103,93 @@ export function GlobalAiEmailView({ ctx }: { ctx: EmailAiContextData }) {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4">
-        <Segmented<EmailAiMode>
-          size="sm"
-          value={mode}
-          onChange={setMode}
-          className="w-full justify-between"
-          options={[
-            { value: 'generate', label: t('templates.ai.mode.generate') },
-            { value: 'refine', label: t('templates.ai.mode.refine') },
-            { value: 'polish', label: t('templates.ai.mode.polish') },
-            { value: 'fix', label: ctx.spamIssues.length > 0 ? `${t('templates.ai.mode.fix')} (${ctx.spamIssues.length})` : t('templates.ai.mode.fix') },
-          ]}
-        />
-
-        {(mode === 'generate' || mode === 'refine') && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              aria-pressed={includeQr}
-              onClick={() => setIncludeQr(v => !v)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
-                includeQr
-                  ? 'border-brand bg-brand-soft text-brand-ink'
-                  : 'border-border bg-surface text-ink-secondary hover:border-brand-border hover:text-brand-ink',
-              )}
-            >
-              <QrCode className="h-3 w-3" />
-              {t('templates.ai.optIncludeQr')}
-            </button>
-            <button
-              type="button"
-              aria-pressed={includePayload}
-              onClick={() => setIncludePayload(v => !v)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
-                includePayload
-                  ? 'border-brand bg-brand-soft text-brand-ink'
-                  : 'border-border bg-surface text-ink-secondary hover:border-brand-border hover:text-brand-ink',
-              )}
-            >
-              <Paperclip className="h-3 w-3" />
-              {t('templates.ai.optIncludePayload')}
-            </button>
-          </div>
-        )}
-
-        <AiStagedCandidateBanner
-          streaming={streaming}
-          staged={staged}
-          streamingText={t('templates.ai.streamingPreviewBanner')}
-          readyText={t('templates.ai.stagedReadyBanner')}
-          stoppedText={t('templates.ai.stagedStoppedBanner')}
-          stopLabel={t('templates.aiStop')}
-          acceptLabel={t('templates.ai.acceptCandidate')}
-          discardLabel={t('templates.ai.discardCandidate')}
-          onStop={ai.stop}
-          onAccept={handleAccept}
-          onDiscard={ai.discard}
-        />
-
-        {prevHtml !== null && !streaming && staged === null && (
-          <AiUndoStrip hint={t('templates.aiReplacedHint')} undoLabel={t('templates.aiUndo')} onUndo={ai.undo} />
-        )}
-
-        {turns.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-ink-muted">{t('ai.global.recentTurns')}</div>
-            <div className="space-y-1.5">
-              {turns.map(item => (
-                <div key={item.id} className="rounded-lg border border-border bg-surface-muted/35 px-2.5 py-2 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <Badge size="sm" tone="brand">{t(`templates.ai.mode.${item.mode}`)}</Badge>
-                    <span className="min-w-0 flex-1 truncate text-ink">{item.prompt}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <AiQuickPromptChips
-          variant="compact"
-          label={t('templates.ai.quickPromptsLabel')}
-          items={quickPromptItems}
-          disabled={streaming}
-        />
-      </div>
-
-      <div className="shrink-0 space-y-2 border-t border-border bg-surface-muted/30 p-3.5">
-        <Textarea
-          rows={3}
-          value={prompt}
-          disabled={streaming}
-          onChange={e => setPrompt(e.target.value)}
-          onKeyDown={e => {
-            if ((e.ctrlKey || e.metaKey || !e.shiftKey) && e.key === 'Enter' && canRun) {
-              e.preventDefault();
-              void runStream();
-            }
-          }}
-          placeholder={
-            mode === 'polish' ? t('templates.ai.promptPlaceholderPolish')
-              : mode === 'fix' ? t('templates.ai.promptPlaceholderFix')
-                : mode === 'refine' ? t('templates.ai.promptPlaceholderRefine')
-                  : t('templates.aiPromptPlaceholder')
-          }
-          className="bg-surface text-xs"
-        />
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-muted">{t('ai.global.liveProjectHint')}</span>
-          {streaming ? (
-            <Button size="sm" variant="dangerOutline" onClick={ai.stop}>
-              <Square className="h-3 w-3 fill-current" />{t('templates.aiStop')}
-            </Button>
-          ) : (
-            <Button size="sm" variant="primary" disabled={!canRun} onClick={() => void runStream()}>
-              {mode === 'polish' ? <Wand2 className="h-3.5 w-3.5" /> : mode === 'fix' ? <Wrench className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {mode === 'polish' ? t('templates.ai.runPolish') : mode === 'fix' ? t('templates.ai.runFix') : t('templates.aiGenerate')}
-            </Button>
-          )}
+    <AiHtmlWorkbenchView
+      currentHtml={ctx.htmlBody}
+      onApplyHtml={ctx.onApplyHtml}
+      onCandidateChange={ctx.onCandidateChange}
+      quickPrompts={quickPrompts}
+      createStream={({ mode, prompt, signal }) => {
+        const userPrompt = buildEmailAiUserPrompt({
+          mode,
+          prompt,
+          subject: ctx.subject,
+          htmlBody: ctx.htmlBody,
+          includeQr,
+          includePayload,
+          spamIssues: ctx.spamIssues,
+          locale,
+        });
+        return generateLlmContentStream(userPrompt, signal, {
+          config_id: llmPref.configId || undefined,
+          model: llmPref.model.trim() || undefined,
+          system_prompt: EMAIL_AI_SYSTEM_PROMPT,
+          max_tokens: 4096,
+        });
+      }}
+      renderOptions={mode => (mode === 'generate' || mode === 'refine') && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={includeQr}
+            onClick={() => setIncludeQr(v => !v)}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
+              includeQr
+                ? 'border-brand bg-brand-soft text-brand-ink'
+                : 'border-border bg-surface text-ink-secondary hover:border-brand-border hover:text-brand-ink',
+            )}
+          >
+            <QrCode className="h-3 w-3" />
+            {t('templates.ai.optIncludeQr')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={includePayload}
+            onClick={() => setIncludePayload(v => !v)}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors',
+              includePayload
+                ? 'border-brand bg-brand-soft text-brand-ink'
+                : 'border-border bg-surface text-ink-secondary hover:border-brand-border hover:text-brand-ink',
+            )}
+          >
+            <Paperclip className="h-3 w-3" />
+            {t('templates.ai.optIncludePayload')}
+          </button>
         </div>
-      </div>
-    </div>
+      )}
+      labels={{
+        modeLabels: {
+          generate: t('templates.ai.mode.generate'),
+          refine: t('templates.ai.mode.refine'),
+          polish: t('templates.ai.mode.polish'),
+          fix: t('templates.ai.mode.fix'),
+        },
+        fixBadgeCount: ctx.spamIssues.length,
+        needCurrentHtml: t('templates.ai.needCurrentHtml'),
+        successToast: t('templates.aiGenerated'),
+        stoppedToast: t('templates.aiStoppedToast'),
+        streamingText: t('templates.ai.streamingPreviewBanner'),
+        readyText: t('templates.ai.stagedReadyBanner'),
+        stoppedText: t('templates.ai.stagedStoppedBanner'),
+        stopLabel: t('templates.aiStop'),
+        acceptLabel: t('templates.ai.acceptCandidate'),
+        discardLabel: t('templates.ai.discardCandidate'),
+        undoHint: t('templates.aiReplacedHint'),
+        undoLabel: t('templates.aiUndo'),
+        quickPromptsLabel: t('templates.ai.quickPromptsLabel'),
+        placeholders: {
+          generate: t('templates.aiPromptPlaceholder'),
+          refine: t('templates.ai.promptPlaceholderRefine'),
+          polish: t('templates.ai.promptPlaceholderPolish'),
+          fix: t('templates.ai.promptPlaceholderFix'),
+        },
+        runLabels: {
+          generate: t('templates.aiGenerate'),
+          polish: t('templates.ai.runPolish'),
+          fix: t('templates.ai.runFix'),
+        },
+      }}
+    />
   );
 }

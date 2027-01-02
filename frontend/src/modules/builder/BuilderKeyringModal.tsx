@@ -7,6 +7,7 @@ import {
 import {
   deleteKeyringKey, rotateKeyring, type KeyringResponse,
 } from '@/api/builder';
+import { getErrorMessage } from '@/api/client';
 import { useT } from '@/i18n';
 
 interface BuilderKeyringModalProps {
@@ -38,7 +39,7 @@ export function BuilderKeyringModal({
       toast.success(t('builder.keyringRotated', { id: res.active_key_id.slice(0, 12) }));
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('builder.opFailed'));
+      setError(getErrorMessage(e, t('common.opFailed')));
     } finally {
       setBusy('');
     }
@@ -59,7 +60,7 @@ export function BuilderKeyringModal({
       toast.success(t('builder.keyringDeleted'));
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('builder.opFailed'));
+      setError(getErrorMessage(e, t('common.opFailed')));
     } finally {
       setBusy('');
     }

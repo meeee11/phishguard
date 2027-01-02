@@ -189,7 +189,7 @@ export function SitePolicyTab({ site }: { site: SiteService }) {
           }
         >
           <div className="space-y-4">
-            {CIDR_EDITORS.map(c => <TagListEditor key={c.key} label={t(c.label)} hint={t(c.hint)} placeholder={t('sites.policy.cidrPlaceholder')} addLabel={t('sites.policy.addTag')} values={draft[c.key]} mono tone={c.tone} onChange={v => setDraft(p => ({ ...p, [c.key]: v }))} />)}
+            {CIDR_EDITORS.map(c => <TagListEditor key={c.key} label={t(c.label)} hint={t(c.hint)} placeholder={t('sites.policy.cidrPlaceholder')} addLabel={t('common.add')} values={draft[c.key]} mono tone={c.tone} onChange={v => setDraft(p => ({ ...p, [c.key]: v }))} />)}
           </div>
           <div className="space-y-4 border-t border-border pt-4">
             {geoipQuery.data && !geoipQuery.data.installed && (
@@ -197,7 +197,7 @@ export function SitePolicyTab({ site }: { site: SiteService }) {
                 {t('sites.policy.geoipMissingDesc')}
               </Alert>
             )}
-            {REGION_EDITORS.map(c => <TagListEditor key={c.key} label={t(c.label)} hint={t(c.hint)} placeholder={t('sites.policy.regionPlaceholder')} addLabel={t('sites.policy.addTag')} values={draft[c.key]} tone={c.tone} onChange={v => setDraft(p => ({ ...p, [c.key]: v }))} />)}
+            {REGION_EDITORS.map(c => <TagListEditor key={c.key} label={t(c.label)} hint={t(c.hint)} placeholder={t('sites.policy.regionPlaceholder')} addLabel={t('common.add')} values={draft[c.key]} tone={c.tone} onChange={v => setDraft(p => ({ ...p, [c.key]: v }))} />)}
           </div>
           <div className="space-y-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

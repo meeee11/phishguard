@@ -17,8 +17,8 @@ const PLOT_H = CHART_H - PAD.top - PAD.bottom;
 
 const SERIES = [
   { yKey: 'yOpen', rate: 'open_rate', count: 'opened', stroke: 'var(--info)', bg: 'bg-info', ink: 'text-info-ink', label: 'campaign.compare.openRate' },
-  { yKey: 'yClick', rate: 'click_rate', count: 'clicked', stroke: 'var(--warning)', bg: 'bg-warning', ink: 'text-warning-ink', label: 'campaign.compare.clickRate' },
-  { yKey: 'ySubmit', rate: 'submit_rate', count: 'submitted', stroke: 'var(--risk)', bg: 'bg-risk', ink: 'text-risk-ink', label: 'campaign.compare.submitRate' },
+  { yKey: 'yClick', rate: 'click_rate', count: 'clicked', stroke: 'var(--warning)', bg: 'bg-warning', ink: 'text-warning-ink', label: 'campaign.col.clickRate' },
+  { yKey: 'ySubmit', rate: 'submit_rate', count: 'submitted', stroke: 'var(--risk)', bg: 'bg-risk', ink: 'text-risk-ink', label: 'campaign.list.submitRate' },
 ] as const;
 
 export function OrgRiskTrendChart({ orgUnitId }: { orgUnitId: string }) {

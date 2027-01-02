@@ -295,7 +295,7 @@ export function ScenarioEditorPage() {
             <PageHeader
               layout="stacked"
               backTo="/scenarios"
-              backLabel={t('scenarios.title')}
+              backLabel={t('nav.scenarios')}
               title={sc.name}
               description={sc.description || t('scenarios.editor.canvasDesc')}
               badge={

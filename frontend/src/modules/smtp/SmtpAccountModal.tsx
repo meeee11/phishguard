@@ -107,7 +107,7 @@ export function SmtpAccountModal({
         const record = saved.dkim_dns_record;
         toast.success(t('smtp.dkim.savedWithDnsToast'), {
           duration: 10_000,
-          action: { label: t('smtp.dkim.copyTxtShort'), onClick: () => { void copyWithToast(record, t('common.copied'), t('common.copyFailed')); } },
+          action: { label: t('smtp.dkim.copyTxt'), onClick: () => { void copyWithToast(record, t('common.copied'), t('common.copyFailed')); } },
         });
       } else toast.success(t('common.saved'));
       void qc.invalidateQueries({ queryKey: queryKeys.smtp.all });
@@ -185,7 +185,7 @@ export function SmtpAccountModal({
       <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           {textField('name', 'name', t('smtp.col.name'), { required: true, placeholder: t('smtp.acctModal.namePlaceholder') })}
-          <Field label={t('smtp.acctModal.deliveryMode')}>
+          <Field label={t('smtp.csv.mode')}>
             <Segmented<string>
               value={form.mode} onChange={v => patch({ mode: v === 'direct_mx' ? 'direct_mx' : 'relay' })}
               className="h-9 w-full [&>button]:flex-1 [&>button]:justify-center"
@@ -271,8 +271,8 @@ export function SmtpAccountModal({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-12">
-              {textField('host', 'host', t('smtp.acctModal.host'), { required: true, className: 'sm:col-span-6', placeholder: 'smtp.example.com', mono: true })}
-              {textField('portInput', 'port', t('smtp.acctModal.port'), { type: 'text', inputMode: 'numeric', className: 'sm:col-span-2', placeholder: '587', mono: true, transform: v => v.replace(/\D/g, '').slice(0, 5) })}
+              {textField('host', 'host', t('smtp.csv.host'), { required: true, className: 'sm:col-span-6', placeholder: 'smtp.example.com', mono: true })}
+              {textField('portInput', 'port', t('smtp.csv.port'), { type: 'text', inputMode: 'numeric', className: 'sm:col-span-2', placeholder: '587', mono: true, transform: v => v.replace(/\D/g, '').slice(0, 5) })}
               <Field label={t('smtp.acctModal.tlsMode')} className="sm:col-span-4">
                 <Select value={form.tlsMode} onValueChange={handleTlsModeChange} options={[{ value: 'starttls', label: 'STARTTLS (587)' }, { value: 'tls', label: 'SMTPS / TLS (465)' }, { value: 'none', label: t('smtp.acctModal.tlsNone') }]} />
               </Field>

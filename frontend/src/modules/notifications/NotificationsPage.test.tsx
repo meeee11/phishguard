@@ -76,7 +76,7 @@ describe('NotificationsPage', () => {
     // Mark single unread notification as read
     await user.click(screen.getByRole('button', { name: zhCN['notifications.markRead'] }));
     await waitFor(() => {
-      expect(mockSysApi.markNotificationRead).toHaveBeenCalledWith('n-1', expect.anything());
+      expect(mockSysApi.markNotificationRead).toHaveBeenCalledWith('n-1');
     });
 
     // Toggle unread-only filter

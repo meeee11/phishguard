@@ -1,5 +1,5 @@
 import type { PrecheckItem } from './generated';
-import { getApiLocale, resolveServerMessage } from './localeBridge';
+import { getApiLocale } from './localeBridge';
 
 export type QueryParams = Record<string, string | number | boolean | string[] | undefined | null>;
 export interface ApiRowError { line: number; email?: string; message: string }
@@ -47,10 +47,6 @@ export async function parseErrorEnvelope(res: Response): Promise<ErrorEnvelope> 
 }
 
 export function resolveErrorMessage(status: number, body: ErrorEnvelope): string {
-  if (body.key) {
-    const localized = resolveServerMessage(body.key, body.params);
-    if (localized) return localized;
-  }
   if (body.detail) return body.detail;
   const en = getApiLocale() === 'en-US';
   if (status === 401) return en ? 'Authentication required' : '请先登录';
@@ -70,13 +66,7 @@ export function extractFieldErrors(err: unknown): Record<string, string> {
 }
 
 export function getErrorMessage(err: unknown, fallback?: string): string {
-  if (err instanceof ApiError) {
-    if (err.key) {
-      const localized = resolveServerMessage(err.key, err.params);
-      if (localized) return localized;
-    }
-    return err.message;
-  }
+  if (err instanceof ApiError) return err.message;
   if (err instanceof Error && err.message) return err.message;
   return fallback ?? (getApiLocale() === 'en-US' ? 'Operation failed' : '操作失败');
 }

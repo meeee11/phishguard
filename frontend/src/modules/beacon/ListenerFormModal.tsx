@@ -7,6 +7,7 @@ import {
 import {
   createListener, startListener, updateListener, type BeaconListener,
 } from '@/api/beacon';
+import { getErrorMessage } from '@/api/client';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 
@@ -81,7 +82,7 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
             await startListener(created.id);
             toast.success(t('beacon.listenerStartSuccess'));
           } catch (startErr) {
-            toast.warning(startErr instanceof Error ? startErr.message : t('beacon.listenerOpFailed'));
+            toast.warning(getErrorMessage(startErr, t('beacon.listenerOpFailed')));
           }
         } else {
           toast.success(t('beacon.listenerCreateSuccess'));
@@ -90,7 +91,7 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
       onSaved();
       onOpenChange(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('beacon.listenerOpFailed'));
+      setError(getErrorMessage(e, t('beacon.listenerOpFailed')));
     } finally {
       setBusy(false);
     }
@@ -101,7 +102,7 @@ export function ListenerFormModal({ open, onOpenChange, editing, preset, onSaved
       open={open}
       onOpenChange={onOpenChange}
       size="md"
-      title={editing ? t('beacon.listenerEditTitle') : t('beacon.listenerCreateTitle')}
+      title={editing ? t('beacon.listenerEditTitle') : t('beacon.newListener')}
       footer={(
         <ModalFooter
           onCancel={() => onOpenChange(false)}

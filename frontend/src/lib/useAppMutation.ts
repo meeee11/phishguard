@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient, type QueryKey, type UseM
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 
-export interface FieldErrorSink {
+interface FieldErrorSink {
   clearAll: () => void;
   setFromError: (err: unknown) => unknown;
 }
@@ -11,7 +11,7 @@ export function invalidateQueryKeys(qc: QueryClient, ...keys: readonly QueryKey[
   for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
 }
 
-export interface AppMutationOptions<TData = unknown, TVars = void, TContext = unknown> {
+interface AppMutationOptions<TData = unknown, TVars = void, TContext = unknown> {
   mutationFn: (vars: TVars) => Promise<TData>;
   invalidate?: readonly QueryKey[];
   successToast?: string | ((data: TData, vars: TVars) => string | null | undefined);

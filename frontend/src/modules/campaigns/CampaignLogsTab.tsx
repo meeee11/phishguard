@@ -72,7 +72,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const jobsColumns = useMemo<ColumnDef<CampaignSendJob, unknown>[]>(
     () => [
       { accessorKey: 'kind', header: t('campaign.delivery.jobsCol.kind'), cell: ({ row: { original: r } }) => <span className="text-xs font-medium text-ink">{JOB_KIND_KEY[r.kind] ? t(JOB_KIND_KEY[r.kind]!) : r.kind}{r.batch_no > 0 ? ` #${r.batch_no}` : ''}</span> },
-      { accessorKey: 'status', header: t('campaign.delivery.jobsCol.status'), cell: ({ row: { original: r } }) => <Badge size="sm" tone={JOB_TONES[r.status] ?? 'neutral'} dot pulse={r.status === 'running'}>{JOB_STATUS_KEY[r.status] ? t(JOB_STATUS_KEY[r.status]!) : r.status}</Badge> },
+      { accessorKey: 'status', header: t('common.status'), cell: ({ row: { original: r } }) => <Badge size="sm" tone={JOB_TONES[r.status] ?? 'neutral'} dot pulse={r.status === 'running'}>{JOB_STATUS_KEY[r.status] ? t(JOB_STATUS_KEY[r.status]!) : r.status}</Badge> },
       { accessorKey: 'batch_size', header: t('campaign.delivery.jobsCol.batchSize'), meta: { align: 'right' }, cell: ({ row: { original: r } }) => <span className="font-mono text-xs whitespace-nowrap text-ink-secondary tnum">{r.batch_size > 0 ? t('campaign.delivery.jobsBatchSizePeople', { count: r.batch_size }) : '—'}</span> },
       {
         accessorKey: 'sent_count', header: t('campaign.delivery.jobsCol.result'), meta: { align: 'right' },
@@ -175,7 +175,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
   const resetLogFilters = () => { logsTbl.setSearch(''); setLogsStatus(''); logsTbl.setPage(1); };
 
   const subTabs = [
-    { key: 'logs' as const, label: t('campaign.delivery.logsTitle'), count: logsTotal, Icon: ScrollText, dotCls: '' },
+    { key: 'logs' as const, label: t('campaign.archive.count.logs'), count: logsTotal, Icon: ScrollText, dotCls: '' },
     {
       key: 'jobs' as const,
       label: t('campaign.delivery.jobsTitle'),
@@ -199,7 +199,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
       >
         {/* Single unified top bar: flush underline Logs / Jobs tabs + contextual right controls */}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/80 bg-surface px-4">
-          <div className="-mb-px flex flex-wrap items-center gap-5" role="tablist" aria-label={t('campaign.delivery.logsTitle')}>
+          <div className="-mb-px flex flex-wrap items-center gap-5" role="tablist" aria-label={t('campaign.archive.count.logs')}>
             {subTabs.map(tab => {
               const Icon = tab.Icon;
               const active = activeSubTab === tab.key;
@@ -248,7 +248,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
                 onClick={() => void exp.runExport('logs', () => campaignDownloads.logsCsv(campaignId))}
               >
                 {!exp.isExporting('logs') && <Download className="h-3.5 w-3.5" />}
-                {t('campaign.delivery.logsExport')}
+                {t('common.exportCsv')}
               </Button>
             </div>
           ) : (
@@ -338,7 +338,7 @@ export function CampaignLogsTab({ campaignId }: { campaignId: string }) {
                     <div><div className="text-[11px] text-ink-muted">{t('campaign.delivery.jobsDrawer.metricBatchSize')}</div><div className="mt-0.5 font-mono text-sm font-semibold text-ink tnum">{jobTargetsQuery.data.batch_size}</div></div>
                     <div><div className="text-[11px] text-ink-muted">{t('campaign.delivery.jobsDrawer.metricRecipients')}</div><div className="mt-0.5 font-mono text-sm font-semibold text-ink tnum">{jobTargetsQuery.data.total}</div></div>
                     <div>
-                      <div className="text-[11px] text-ink-muted">{t('campaign.delivery.jobsDrawer.metricOutcome')}</div>
+                      <div className="text-[11px] text-ink-muted">{t('campaign.delivery.jobsCol.result')}</div>
                       <div className="mt-0.5 font-mono text-sm font-semibold tnum"><span className="text-ink">{inspectJob.sent_count}</span><span className="text-ink-muted"> / </span><span className={inspectJob.failed_count > 0 ? 'text-danger-ink' : 'text-ink-muted'}>{inspectJob.failed_count}</span></div>
                     </div>
                   </div>

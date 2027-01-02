@@ -6,7 +6,7 @@ import { checkMingw } from '@/api/builder';
 import { WEBHOOK_EVENT_TYPES, type NotificationWebhooksResponse, type UpdateNotificationWebhooksRequest, type WebhookEventType } from '@/api/generated';
 import { getAcmeSettings, getMingwSettings, getNotificationSettings, getNotificationWebhooks, testNotificationWebhook, updateAcmeSettings, updateMingwSettings, updateNotificationSettings, updateNotificationWebhooks } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, PasswordInput, Skeleton, Switch } from '@/design-system';
+import { Badge, Button, Field, PasswordInput, QueryBoundary, Skeleton, Switch } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useAppMutation } from '@/lib/useAppMutation';
@@ -14,7 +14,7 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
-import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
+import { SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 type WebhookChannelKey = 'feishu' | 'wecom' | 'dingtalk' | 'webhook';
 interface ChannelDraft { enabled: boolean; url: string; secret: string; secretSet: boolean; clearSecret: boolean; events: WebhookEventType[]; }
@@ -220,9 +220,10 @@ export function NotificationsWebhooksSection() {
         }
         contentClassName="space-y-4"
       >
-        <QueryBody
+        <QueryBoundary
+          inline
           isLoading={webhooksQuery.isLoading} isError={webhooksQuery.isError} error={webhooksQuery.error} onRetry={() => void webhooksQuery.refetch()}
-          skeleton={<div className="grid gap-4 xl:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)}</div>}
+          loadingFallback={<div className="grid gap-4 xl:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)}</div>}
         >
           <SettingsChangeBar dirty={webhooks.dirty} hasError={hasInvalidEvents} changes={webhookChanges} />
           <div className="grid gap-4 xl:grid-cols-2">
@@ -314,7 +315,7 @@ export function NotificationsWebhooksSection() {
                             </span>
                             <div className="flex flex-wrap items-center gap-1">
                               {([
-                                ['all', 'settings.int.eventsPresetAll', ALL_EVENTS],
+                                ['all', 'common.all', ALL_EVENTS],
                                 ['critical', 'settings.int.eventsPresetCritical', CRITICAL_EVENTS],
                                 ['hits', 'settings.int.eventsPresetHits', HIT_EVENTS],
                               ] as const).map(([presetId, presetLabelKey, presetEvents]) => {
@@ -403,7 +404,7 @@ export function NotificationsWebhooksSection() {
               );
             })}
           </div>
-        </QueryBody>
+        </QueryBoundary>
       </SettingsCard>
     </div>
   );
@@ -476,7 +477,7 @@ function AcmeCard({
         />
       }
     >
-      <QueryBody isLoading={acmeQuery.isLoading} isError={acmeQuery.isError} error={acmeQuery.error} onRetry={() => void acmeQuery.refetch()}>
+      <QueryBoundary inline isLoading={acmeQuery.isLoading} isError={acmeQuery.isError} error={acmeQuery.error} onRetry={() => void acmeQuery.refetch()}>
         <SettingsChangeBar dirty={acme.dirty} changes={changes} />
         <Switch checked={enabled} onCheckedChange={v => acme.setDraft(prev => ({ enabled: v, email: prev?.email ?? '' }))} label={t('settings.int.acmeSwitch')} />
         <div className={cn(!enabled && !email.trim() && 'opacity-70')}>
@@ -487,7 +488,7 @@ function AcmeCard({
             placeholder="ops@company.com" className="font-mono text-xs"
           />
         </div>
-      </QueryBody>
+      </QueryBoundary>
     </SettingsCard>
   );
 }
@@ -559,13 +560,13 @@ function MingwCard({
       {mingwCheckQuery.data?.ok && mingwCheckQuery.data.compiler && (
         <div className="rounded-lg border border-success-border/60 bg-success-soft/35 px-3 py-2 font-mono text-xs text-success-ink">{mingwCheckQuery.data.compiler}</div>
       )}
-      <QueryBody isLoading={mingwQuery.isLoading} isError={mingwQuery.isError} error={mingwQuery.error} onRetry={() => void mingwQuery.refetch()} skeleton={<Skeleton className="h-28 w-full" />}>
+      <QueryBoundary inline isLoading={mingwQuery.isLoading} isError={mingwQuery.isError} error={mingwQuery.error} onRetry={() => void mingwQuery.refetch()} loadingFallback={<Skeleton className="h-28 w-full" />}>
         <SettingsChangeBar dirty={mingw.dirty} changes={changes} />
         <div className="grid gap-4 md:grid-cols-2">
           <TextField label={t('settings.int.mingw64')} error={mingwErrs.errors.x64} value={x64} onChange={v => { mingw.setDraft(prev => ({ x64: v, x86: prev?.x86 ?? '' })); mingwErrs.clearField('x64'); }} placeholder={t('settings.int.autoDetectPlaceholder')} className="font-mono text-xs" />
           <TextField label={t('settings.int.mingw32')} error={mingwErrs.errors.x86} value={x86} onChange={v => { mingw.setDraft(prev => ({ x64: prev?.x64 ?? '', x86: v })); mingwErrs.clearField('x86'); }} placeholder={t('settings.int.autoDetectPlaceholder')} className="font-mono text-xs" />
         </div>
-      </QueryBody>
+      </QueryBoundary>
     </SettingsCard>
   );
 }

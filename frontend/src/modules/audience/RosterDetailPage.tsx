@@ -216,7 +216,7 @@ export function RosterDetailPage() {
                 actions={
                   <>
                     <Button size="sm" variant="secondary" onClick={() => { void downloadRosterCsv(roster.id).catch(err => toast.error(getErrorMessage(err))); }}>
-                      <Download className="h-3.5 w-3.5" />{t('audience.people.exportCsv')}
+                      <Download className="h-3.5 w-3.5" />{t('common.exportCsv')}
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => { setImportOrgId(''); setImportOrgOpen(true); }}>
                       <Building2 className="h-3.5 w-3.5" />{t('audience.roster.importOrg')}

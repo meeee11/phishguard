@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { ACCENT_STORAGE_KEY, FONT_SIZE_STORAGE_KEY, THEME_META_COLOR, THEME_STORAGE_KEY } from './appearancePrePaint';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
-export type ResolvedTheme = 'light' | 'dark';
+type ResolvedTheme = 'light' | 'dark';
 export type AccentTheme = 'teal' | 'cobalt' | 'indigo';
 export type FontSizeScale = 'compact' | 'default' | 'comfortable';
 

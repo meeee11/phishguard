@@ -8,7 +8,7 @@ import { useT, type Locale } from '@/i18n';
 import { formatBytes, formatDateTime, formatDurationSeconds, formatNumber, formatShortTime } from '@/lib/format';
 import { campaignStatusKey, campaignStatusTone } from '@/modules/campaigns/statusMeta';
 import { OpsMaintenanceCard } from './OpsMaintenanceCard';
-import { MetricTile, QueryBody, SettingsCard } from './settingsUi';
+import { MetricTile, SettingsCard } from './settingsUi';
 
 const HEALTH_CHECK_LABELS: Record<string, [string, string]> = {
   database: ['数据库 (SQLite)', 'Database (SQLite)'], sqlite: ['数据库 (SQLite)', 'Database (SQLite)'],
@@ -277,9 +277,10 @@ export function HealthSection() {
         title={t('settings.health.metricsTitle')} description={t('settings.health.metricsDesc')}
         contentClassName="space-y-4"
       >
-        <QueryBody
+        <QueryBoundary
+          inline
           isLoading={metricsQuery.isLoading} isError={metricsQuery.isError} error={metricsQuery.error} onRetry={() => void metricsQuery.refetch()}
-          skeleton={<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-20 rounded-lg" />)}</div>}
+          loadingFallback={<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-20 rounded-lg" />)}</div>}
         >
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <MetricTile label={t('settings.ops.jobsProcessed')} value={formatNumber(parsedMetrics.get('phishguard_scheduler_jobs_processed_total') ?? 0)} />
@@ -304,7 +305,7 @@ export function HealthSection() {
               {metricsQuery.data || t('settings.health.noMetrics')}
             </pre>
           </DisclosurePanel>
-        </QueryBody>
+        </QueryBoundary>
       </SettingsCard>
     </div>
   );

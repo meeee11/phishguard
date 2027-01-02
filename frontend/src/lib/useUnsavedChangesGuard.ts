@@ -3,7 +3,7 @@ import { useBlocker } from 'react-router-dom';
 import { useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 
-export interface UnsavedChangesGuardOptions {
+interface UnsavedChangesGuardOptions {
   dirty: boolean;
   title?: string;
   description?: string;

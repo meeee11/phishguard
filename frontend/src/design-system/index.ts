@@ -20,3 +20,5 @@ export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmConte
 export { DataTable, Pagination, SelectionBar, type ColumnDef, type DataTableProps, type PaginationProps, type SelectionBarProps, type SortingState } from './DataTable';
 export { Alert, EmptyState, LoadErrorAlert, LoadNotice, Skeleton, Spinner, QueryBoundary, type AlertProps, type AlertTone, type EmptyStateProps, type LoadErrorAlertProps, type QueryBoundaryProps } from './Feedback';
 export { CodeEditor, type CodeEditorHandle, type CodeEditorProps, type CodeLanguage } from './CodeEditor';
+export { KpiSparkline, type KpiSparklineProps } from './KpiSparkline';
+export { SandboxedHtmlFrame, PREVIEW_CSP_POLICY, type SandboxedHtmlFrameProps } from './SandboxedHtmlFrame';

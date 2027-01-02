@@ -5,14 +5,14 @@ import { toast } from 'sonner';
 import type { GeoIPIntranetZone, GeoIPLocation } from '@/api/generated';
 import { getGeoipStatus, lookupGeoip, removeGeoipDatabase, startGeoipDownload, updateGeoipIntranetZones, uploadGeoipDatabase } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, DisclosurePanel, Input, Skeleton, Switch, type BadgeTone } from '@/design-system';
+import { Alert, Badge, Button, DisclosurePanel, Input, QueryBoundary, Skeleton, Switch, type BadgeTone } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useFileDrop } from '@/lib/useFileDrop';
-import { QueryBody, SettingsCard } from './settingsUi';
+import { SettingsCard } from './settingsUi';
 
 const SAMPLE_ZONES_ZH: GeoIPIntranetZone[] = [
   { cidr: '10.20.14.0/24', label: '北京总部 · 研发办公网' },
@@ -167,7 +167,7 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
         </div>
       }
     >
-      <QueryBody isLoading={geoQuery.isLoading} isError={geoQuery.isError} error={geoQuery.error} onRetry={() => void geoQuery.refetch()} skeleton={<Skeleton className="h-28 w-full rounded-lg" />}>
+      <QueryBoundary inline isLoading={geoQuery.isLoading} isError={geoQuery.isError} error={geoQuery.error} onRetry={() => void geoQuery.refetch()} loadingFallback={<Skeleton className="h-28 w-full rounded-lg" />}>
         {status && (
           <>
             {status.installed && (
@@ -332,7 +332,7 @@ export function GeoipCard({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) 
             </DisclosurePanel>
           </>
         )}
-      </QueryBody>
+      </QueryBoundary>
     </SettingsCard>
     {draggingXdb && (
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-brand bg-brand-soft/85 px-6 text-center backdrop-blur-[2px]">

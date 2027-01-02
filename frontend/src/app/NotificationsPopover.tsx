@@ -1,17 +1,16 @@
 import { memo, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, Bell, Check } from 'lucide-react';
-import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
-import type { Notification, PaginatedResponse } from '@/api/generated';
-import { getUnreadNotificationCount, listNotifications, markAllNotificationsRead, markNotificationRead } from '@/api/system';
+import { getUnreadNotificationCount, listNotifications } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import { Button, Popover, PopoverContent, PopoverTrigger, Skeleton, Tooltip } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime } from '@/lib/format';
 import { useLiveInvalidation } from '@/lib/sse';
+import { useNotificationMutations } from '@/modules/notifications/useNotificationMutations';
 import { prefetchRoute } from './routeLoaders';
 
 const COUNT_KEY = queryKeys.notifications.unreadCount;
@@ -38,42 +37,7 @@ export const NotificationsPopover = memo(function NotificationsPopover({
   });
   useEffect(() => { onSseStatusChange?.(sseConnected); }, [sseConnected, onSseStatusChange]);
 
-  const applyOptimistic = async (targetId?: string) => {
-    await qc.cancelQueries({ queryKey: queryKeys.notifications.all });
-    const prevCount = qc.getQueryData<{ count: number }>(COUNT_KEY);
-    const prevRecent = qc.getQueryData<PaginatedResponse<Notification>>(RECENT_KEY);
-    if (!targetId) qc.setQueryData(COUNT_KEY, { count: 0 });
-    else if ((prevRecent?.data.some(n => n.id === targetId && !n.read) ?? true) && prevCount && prevCount.count > 0) {
-      qc.setQueryData(COUNT_KEY, { count: prevCount.count - 1 });
-    }
-    if (prevRecent) {
-      qc.setQueryData<PaginatedResponse<Notification>>(RECENT_KEY, {
-        ...prevRecent,
-        data: prevRecent.data.map(n => (!targetId || n.id === targetId ? { ...n, read: true } : n)),
-      });
-    }
-    return { prevCount, prevRecent };
-  };
-
-  const rollback = (err: unknown, ctx?: { prevCount?: { count: number }; prevRecent?: PaginatedResponse<Notification> }) => {
-    if (ctx?.prevCount !== undefined) qc.setQueryData(COUNT_KEY, ctx.prevCount);
-    if (ctx?.prevRecent !== undefined) qc.setQueryData(RECENT_KEY, ctx.prevRecent);
-    toast.error(getErrorMessage(err));
-  };
-  const invalidate = () => { void qc.invalidateQueries({ queryKey: queryKeys.notifications.all }); };
-
-  const markOneMutation = useMutation({
-    mutationFn: (id: string) => markNotificationRead(id),
-    onMutate: id => applyOptimistic(id),
-    onError: (err, _id, ctx) => rollback(err, ctx),
-    onSettled: invalidate,
-  });
-  const markAllMutation = useMutation({
-    mutationFn: markAllNotificationsRead,
-    onMutate: () => applyOptimistic(),
-    onError: (err, _vars, ctx) => rollback(err, ctx),
-    onSettled: invalidate,
-  });
+  const { markReadMutation: markOneMutation, markAllMutation } = useNotificationMutations();
 
   const prefetchRecent = () => {
     void qc.prefetchQuery({ queryKey: RECENT_KEY, queryFn: () => listNotifications(1, 6, false), staleTime: 30_000 });
@@ -85,7 +49,7 @@ export const NotificationsPopover = memo(function NotificationsPopover({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip content={t('notifications.title')} side="bottom">
+      <Tooltip content={t('nav.notifications')} side="bottom">
         <PopoverTrigger asChild>
           <Button
             variant="ghost" size="icon"
@@ -103,7 +67,7 @@ export const NotificationsPopover = memo(function NotificationsPopover({
       </Tooltip>
       <PopoverContent className="w-80 max-w-[calc(100vw-1rem)] p-0">
         <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-ink">{t('notifications.title')}</span>
+          <span className="text-xs font-semibold text-ink">{t('nav.notifications')}</span>
           {unreadCount > 0 && (
             <button type="button" disabled={markAllMutation.isPending} onClick={() => markAllMutation.mutate()} className="text-[11px] font-medium text-brand-ink hover:underline disabled:opacity-50">
               {t('notifications.markAllRead')}

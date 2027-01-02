@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export interface DraftPersistHandle<T> {
+interface DraftPersistHandle<T> {
   restored: boolean;
   clear: (cleanBaseline?: T) => void;
 }
-export interface UseDraftPersistOptions<T> {
+interface UseDraftPersistOptions<T> {
   debounceMs?: number;
   enabled?: boolean;
   validate?: (raw: unknown) => raw is T;

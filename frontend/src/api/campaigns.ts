@@ -11,9 +11,9 @@ import type {
   TargetLinkRow, TargetStats, UpdateCampaignRequest,
 } from './generated';
 
-export type CampaignLifecycleAction = 'start' | 'pause' | 'complete' | 'cancel';
-export interface CampaignArchiveInfo { archived_at: MillisTime; size: number; counts: Record<string, number> }
-export interface AttachmentDistributionStatus { enabled: boolean; reason: string }
+type CampaignLifecycleAction = 'start' | 'pause' | 'complete' | 'cancel';
+interface CampaignArchiveInfo { archived_at: MillisTime; size: number; counts: Record<string, number> }
+interface AttachmentDistributionStatus { enabled: boolean; reason: string }
 export type FormSubmissionMode = 'target' | 'entry';
 export type {
   AddTargetsResponse, DistributionLinkItem, DistributionLinksResponse, FormSubmissionsResponse,

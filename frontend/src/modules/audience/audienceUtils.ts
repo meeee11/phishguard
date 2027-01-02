@@ -10,7 +10,7 @@ import { useT, type InterpolationParams, type TranslationKey } from '@/i18n';
 import { invalidateQueryKeys } from '@/lib/useAppMutation';
 import { runConfirmedDelete } from '@/lib/useConfirmAction';
 
-export type TFunc = (key: TranslationKey, params?: InterpolationParams) => string;
+type TFunc = (key: TranslationKey, params?: InterpolationParams) => string;
 export interface EditableAddressRow { address: string; kind: 'work' | 'personal' | 'other'; is_primary: boolean }
 export interface PurgeTarget { unit: { id: string; name: string }; impact: OrgDeletionImpact }
 

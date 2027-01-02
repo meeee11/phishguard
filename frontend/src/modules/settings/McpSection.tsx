@@ -8,7 +8,7 @@ import { getErrorMessage } from '@/api/client';
 import { MCP_GROUPS, type MCPGroup, type MCPGroupInfo } from '@/api/generated';
 import { createMcpToken, getMcpSettings, getMcpStats, listMcpGroups, listMcpTokens, resetMcpStats, revokeMcpToken, updateMcpSettings } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, CardContent, Checkbox, CopyButton, DataTable, DisclosurePanel, EmptyState, IconButton, LoadErrorAlert, Modal, SearchInput, Select, Skeleton, type SelectOption } from '@/design-system';
+import { Alert, Badge, Button, CardContent, Checkbox, CopyButton, DataTable, DisclosurePanel, EmptyState, IconButton, LoadErrorAlert, Modal, QueryBoundary, SearchInput, Select, Skeleton, type SelectOption } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { getAdminPath } from '@/lib/adminPath';
 import { formatDateTime } from '@/lib/format';
@@ -19,7 +19,7 @@ import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
-import { MetricTile, QueryBody, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
+import { MetricTile, SaveActions, SettingsCard, SettingsChangeBar, SwitchBox, TextField } from './settingsUi';
 
 const TOOL_CONTEXT_WARN_THRESHOLD = 80;
 const MONITOR_PRESET: readonly string[] = ['overview', 'campaigns'];
@@ -136,7 +136,7 @@ export function McpSection() {
     { accessorKey: 'tool_name', header: t('settings.int.mcpStatsColTool'), cell: ({ row }) => <code className="font-mono text-xs font-medium text-ink">{row.original.tool_name}</code> },
     { accessorKey: 'group', header: t('settings.int.mcpStatsColGroup'), cell: ({ row }) => <Badge size="sm" tone="neutral">{groupLabel(row.original.group)}</Badge> },
     {
-      accessorKey: 'call_count', header: t('settings.int.mcpStatsColCalls'),
+      accessorKey: 'call_count', header: t('settings.int.colCallCount'),
       cell: ({ row }) => (
         <div className="flex items-center gap-2.5">
           <span className="min-w-[2.5rem] font-mono text-xs font-semibold text-ink tnum">{row.original.call_count.toLocaleString()}</span>
@@ -165,7 +165,7 @@ export function McpSection() {
       accessorKey: 'name', header: t('settings.int.colTokenName'),
       cell: ({ row }) => <div className="min-w-0"><div className="truncate font-medium text-ink">{row.original.name}</div><div className="font-mono text-[11px] text-ink-muted">#{row.original.id.slice(0, 8)}</div></div>,
     },
-    { accessorKey: 'read_only', header: t('settings.int.colPermission'), cell: ({ row }) => <Badge size="sm" tone={row.original.read_only ? 'info' : 'warning'}>{row.original.read_only ? t('settings.int.permReadOnly') : t('settings.int.permReadWrite')}</Badge> },
+    { accessorKey: 'read_only', header: t('settings.int.colPermission'), cell: ({ row }) => <Badge size="sm" tone={row.original.read_only ? 'info' : 'warning'}>{row.original.read_only ? t('common.readOnly') : t('settings.int.permReadWrite')}</Badge> },
     { accessorKey: 'revoked_at', header: t('common.status'), cell: ({ row }) => <Badge size="sm" tone={row.original.revoked_at ? 'neutral' : 'success'} dot>{row.original.revoked_at ? t('settings.int.statusRevoked') : t('settings.int.statusActive')}</Badge> },
     {
       id: 'call_count', header: t('settings.int.colCallCount'),
@@ -179,7 +179,7 @@ export function McpSection() {
         );
       },
     },
-    { accessorKey: 'created_at', header: t('settings.int.colCreatedAt'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{formatDateTime(row.original.created_at)}</span> },
+    { accessorKey: 'created_at', header: t('common.createdAt'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{formatDateTime(row.original.created_at)}</span> },
     { accessorKey: 'last_used_at', header: t('settings.int.colLastUsed'), cell: ({ row }) => <span className="font-mono text-xs text-ink-muted tnum">{row.original.last_used_at ? formatDateTime(row.original.last_used_at) : t('settings.int.neverUsed')}</span> },
     {
       id: 'actions', header: t('common.actions'),
@@ -213,7 +213,7 @@ export function McpSection() {
         title={t('settings.int.mcpTitle')} description={t('settings.int.mcpDesc')}
         dirty={mcp.dirty} dirtyLabel={t('settings.int.mcpUnsavedBadge')}
         saving={saveMutation.isPending} savedAt={mcpSaved.savedAt} justSaved={mcpSaved.justSaved}
-        badges={mcpQuery.data ? <Badge size="sm" tone={mcpQuery.data.enabled ? 'success' : 'neutral'} dot>{mcpQuery.data.enabled ? t('settings.int.mcpStatusEnabled') : t('settings.int.mcpStatusDisabled')}</Badge> : undefined}
+        badges={mcpQuery.data ? <Badge size="sm" tone={mcpQuery.data.enabled ? 'success' : 'neutral'} dot>{mcpQuery.data.enabled ? t('common.enabled') : t('settings.int.mcpStatusDisabled')}</Badge> : undefined}
         actions={
           <SaveActions
             dirty={mcp.dirty}
@@ -226,9 +226,10 @@ export function McpSection() {
         }
         contentClassName="space-y-5"
       >
-        <QueryBody
+        <QueryBoundary
+          inline
           isLoading={mcpQuery.isLoading} isError={mcpQuery.isError} error={mcpQuery.error} errorTitle={t('settings.int.mcpLoadFailed')} onRetry={() => void mcpQuery.refetch()}
-          skeleton={<div className="space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-32 w-full" /></div>}
+          loadingFallback={<div className="space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-32 w-full" /></div>}
         >
           <SettingsChangeBar dirty={mcp.dirty} changes={mcpChanges} />
           <div className="grid gap-4 sm:grid-cols-2">
@@ -293,7 +294,7 @@ export function McpSection() {
               })}
             </div>
           </div>
-        </QueryBody>
+        </QueryBoundary>
       </SettingsCard>
 
       <SettingsCard

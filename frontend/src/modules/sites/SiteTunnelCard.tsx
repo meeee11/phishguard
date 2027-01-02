@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ChevronDown, ChevronRight, Cloud, Download, ExternalLink, KeyRound, Play, ServerCog, Settings2, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import type { SiteService } from '@/api/generated';
@@ -9,7 +9,8 @@ import { Alert, Badge, Button, Card, CardContent, CopyButton, Field, Segmented, 
 import { useT } from '@/i18n';
 import { copyWithToast } from '@/lib/clipboard';
 import { formatBytes } from '@/lib/format';
-import { buildReverseProxySnippet, toastErr } from './siteShared';
+import { useAppMutation } from '@/lib/useAppMutation';
+import { buildReverseProxySnippet } from './siteShared';
 import { ProtocolSegmented, SecretTokenInput, UrlActions } from './siteUi';
 
 type TunnelMode = 'quick' | 'named';
@@ -57,36 +58,35 @@ export function SiteTunnelCard({ site, onPreviewLink, onEditSite }: {
     wasDownloadingRef.current = status.downloading;
   }, [status, t]);
 
-  const installMutation = useMutation({
+  const installMutation = useAppMutation({
     mutationFn: () => installCloudflaredBinary(),
     onSuccess: next => { qc.setQueryData(queryKeys.sites.tunnel(siteId), { ...next, site_id: siteId }); wasDownloadingRef.current = true; toast.info(t('sites.tunnel.downloadStarted')); },
-    onError: toastErr,
   });
 
-  const startMutation = useMutation({
+  const startMutation = useAppMutation({
     mutationFn: () =>
       tunnelMode === 'named'
         ? startSiteTunnel(siteId, { mode: 'named', protocol, ...(tunnelToken.trim() ? { tunnel_token: tunnelToken.trim() } : {}) })
         : startSiteTunnel(siteId, { mode: 'quick', protocol, sync_public_url: syncPublicUrl }),
+    invalidate: [queryKeys.sites.all],
+    successToast: t('sites.tunnel.startedToast'),
     onSuccess: next => {
       setTunnelToken('');
       qc.setQueryData(queryKeys.sites.tunnel(siteId), next);
-      void qc.invalidateQueries({ queryKey: queryKeys.sites.all });
-      toast.success(t('sites.tunnel.startedToast'));
     },
-    onError: err => { void qc.invalidateQueries({ queryKey: queryKeys.sites.tunnel(siteId) }); toastErr(err); },
+    onError: () => { void qc.invalidateQueries({ queryKey: queryKeys.sites.tunnel(siteId) }); },
   });
 
-  const stopMutation = useMutation({
+  const stopMutation = useAppMutation({
     mutationFn: () => stopSiteTunnel(siteId),
-    onSuccess: next => { qc.setQueryData(queryKeys.sites.tunnel(siteId), next); void qc.invalidateQueries({ queryKey: queryKeys.sites.all }); toast.success(t('sites.tunnel.stoppedToast')); },
-    onError: toastErr,
+    invalidate: [queryKeys.sites.all],
+    successToast: t('sites.tunnel.stoppedToast'),
+    onSuccess: next => { qc.setQueryData(queryKeys.sites.tunnel(siteId), next); },
   });
 
-  const previewMutation = useMutation({
+  const previewMutation = useAppMutation({
     mutationFn: () => createSiteTunnelPreviewLink(siteId),
     onSuccess: res => { onPreviewLink({ url: res.url, expiresAt: res.expires_at }); void copyWithToast(res.url, t('sites.tunnel.previewCopiedToast'), t('common.copyFailed')); },
-    onError: toastErr,
   });
 
   const proxySnippet = useMemo(() => (proxyOpen ? buildReverseProxySnippet(site, proxyKind) : ''), [proxyOpen, site, proxyKind]);

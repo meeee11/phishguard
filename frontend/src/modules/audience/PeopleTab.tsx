@@ -210,7 +210,7 @@ export function PeopleTab({
             </div>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="secondary" onClick={() => { setResolveInput(''); setResolveResult(null); setResolveOpen(true); }}><Sparkles className="h-3.5 w-3.5" />{t('audience.people.resolveTitle')}</Button>
-              <Button size="sm" variant="secondary" onClick={() => { void downloadPeopleCsv(activeFilter).catch(err => toast.error(getErrorMessage(err))); }}><Download className="h-3.5 w-3.5" />{t('audience.people.exportCsv')}</Button>
+              <Button size="sm" variant="secondary" onClick={() => { void downloadPeopleCsv(activeFilter).catch(err => toast.error(getErrorMessage(err))); }}><Download className="h-3.5 w-3.5" />{t('common.exportCsv')}</Button>
             </div>
           </>
         }

@@ -199,7 +199,7 @@ export function PersonFormModal({
               <Field label={t('audience.people.orgLabel')} error={personErrs.errors.org_unit_id}>
                 <Combobox value={form.orgUnitId} onValueChange={orgUnitId => { setForm(s => ({ ...s, orgUnitId })); personErrs.clearField('org_unit_id'); }} allowEmpty emptyLabel={t('audience.people.noOrg')} searchPlaceholder={t('audience.people.searchOrg')} options={toOrgOptions(orderedUnits)} />
               </Field>
-              <Field label={t('audience.people.tagsLabel')}>
+              <Field label={t('audience.org.memberTags')}>
                 <Input value={form.tagsText} onChange={e => setForm(s => ({ ...s, tagsText: e.target.value }))} placeholder={t('audience.people.tagsPlaceholder')} />
               </Field>
             </div>

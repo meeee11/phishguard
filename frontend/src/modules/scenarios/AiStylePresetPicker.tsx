@@ -3,7 +3,7 @@ import type { ScenarioAiStylePreset } from '@/api/content';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 
-export type AiStyleOptionValue = 'auto' | ScenarioAiStylePreset;
+type AiStyleOptionValue = 'auto' | ScenarioAiStylePreset;
 
 interface StylePresetMeta {
   value: AiStyleOptionValue;

@@ -26,7 +26,7 @@ const ROUTE_TYPE_KEY: Record<string, TranslationKey> = {
   scenario_page: 'sites.detail.routeType.scenarioPage', tracking: 'sites.detail.routeType.tracking',
   flow: 'sites.detail.routeType.flow', asset: 'sites.detail.routeType.asset',
   system: 'sites.detail.routeType.system', mount: 'sites.detail.routeType.mount',
-  fallback: 'sites.detail.routeType.fallback', callback: 'sites.detail.routeType.callback',
+  fallback: 'sites.detail.routeType.fallback', callback: 'sites.detail.tab.callbacks',
 };
 const PREFIX_FIELDS = [
   { field: 'click', labelKey: 'sites.config.prefixClick', placeholder: 'r' },
@@ -380,12 +380,12 @@ export function SiteRoutesTab({ site }: { site: SiteService }) {
         {fallback.mode === 'redirect' && (
           <div className="grid gap-3 sm:grid-cols-12">
             <Field label={t('sites.config.fallbackRedirectUrl')} className="sm:col-span-9"><Input value={fallback.redirect_url} onChange={e => setFallback(f => ({ ...f, redirect_url: e.target.value }))} placeholder="https://www.company.com" className="font-mono text-xs" /></Field>
-            <Field label={t('sites.config.fallbackStatusCode')} className="sm:col-span-3"><Select value={fallback.status_code || '302'} onValueChange={status_code => setFallback(f => ({ ...f, status_code }))} options={REDIRECT_STATUS_OPTS.slice(0, 3)} /></Field>
+            <Field label={t('sites.config.mountStatusCode')} className="sm:col-span-3"><Select value={fallback.status_code || '302'} onValueChange={status_code => setFallback(f => ({ ...f, status_code }))} options={REDIRECT_STATUS_OPTS.slice(0, 3)} /></Field>
           </div>
         )}
         {fallback.mode === 'html' && (
           <div className="space-y-3">
-            <Field label={t('sites.config.fallbackStatusCode')} className="max-w-[180px]"><Input type="number" min={200} max={599} value={fallback.status_code} onChange={e => setFallback(f => ({ ...f, status_code: e.target.value }))} onBlur={() => { if (!fallback.status_code.trim()) setFallback(f => ({ ...f, status_code: '200' })); }} className="font-mono text-xs" /></Field>
+            <Field label={t('sites.config.mountStatusCode')} className="max-w-[180px]"><Input type="number" min={200} max={599} value={fallback.status_code} onChange={e => setFallback(f => ({ ...f, status_code: e.target.value }))} onBlur={() => { if (!fallback.status_code.trim()) setFallback(f => ({ ...f, status_code: '200' })); }} className="font-mono text-xs" /></Field>
             <Field label={t('sites.config.fallbackHtmlLabel')} hint={`${fallbackHtmlBytes} / ${MAX_FALLBACK_HTML_BYTES} B`}>
               <Textarea rows={5} value={fallback.html} onChange={e => setFallback(f => ({ ...f, html: e.target.value }))} placeholder={t('sites.config.fallbackHtmlPlaceholder')} className="font-mono text-xs" />
             </Field>

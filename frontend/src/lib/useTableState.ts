@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useDebouncedValue } from './useDebouncedValue';
 import { usePageSize } from './usePageSize';
 
-export interface TableStateOptions {
+interface TableStateOptions {
   initialSearch?: string;
   resetKey?: string;
 }

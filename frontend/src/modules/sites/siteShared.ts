@@ -11,8 +11,8 @@ import { useT, type I18nContextValue, type TranslationKey } from '@/i18n';
 import { safeHttpUrl } from '@/lib/format';
 import { runConfirmedDelete } from '@/lib/useConfirmAction';
 
-export type SiteT = I18nContextValue['t'];
-export type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
+type SiteT = I18nContextValue['t'];
+type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
 
 export const toastErr = (err: unknown) => { toast.error(getErrorMessage(err)); };
 

@@ -64,8 +64,8 @@ export function ScenarioPagesSheet({
                   <code className="block truncate font-mono text-xs text-ink-muted">{p.path}</code>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button size="iconSm" variant="ghost" title={t('scenarios.editor.moveUp')} aria-label={t('scenarios.editor.moveUp')} disabled={idx === 0 || lockedByRunningSite} onClick={() => movePageOrder(idx, -1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
-                  <Button size="iconSm" variant="ghost" title={t('scenarios.editor.moveDown')} aria-label={t('scenarios.editor.moveDown')} disabled={idx === sorted.length - 1 || lockedByRunningSite} onClick={() => movePageOrder(idx, 1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
+                  <Button size="iconSm" variant="ghost" title={t('common.moveUp')} aria-label={t('common.moveUp')} disabled={idx === 0 || lockedByRunningSite} onClick={() => movePageOrder(idx, -1)}><ArrowUp className="h-3.5 w-3.5" /></Button>
+                  <Button size="iconSm" variant="ghost" title={t('common.moveDown')} aria-label={t('common.moveDown')} disabled={idx === sorted.length - 1 || lockedByRunningSite} onClick={() => movePageOrder(idx, 1)}><ArrowDown className="h-3.5 w-3.5" /></Button>
                   <Button size="xs" variant="secondary" onClick={() => void navigate(`/scenarios/${scenarioId}/pages/${p.id}`)}><Code2 className="h-3 w-3" />{t('scenarios.editor.codeBtn')}</Button>
                   <Button size="iconSm" variant="ghost" title={t('common.delete')} aria-label={t('common.delete')} disabled={lockedByRunningSite} onClick={() => void handleDelete(p)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
                 </div>

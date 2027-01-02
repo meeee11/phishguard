@@ -165,10 +165,10 @@ export function SiteFormModal({ open, onOpenChange, editing }: { open: boolean; 
           <div className="space-y-2">
             {form.scheme === 'https' && <Alert tone="info">{t('sites.modal.portHttpsHint')}</Alert>}
             <div className="grid items-start gap-3 sm:grid-cols-12">
-              <Field label={t('sites.modal.bindAddr')} className="sm:col-span-5" error={fieldErrs.errors.bind_addr}>
+              <Field label={t('sites.csv.bindAddr')} className="sm:col-span-5" error={fieldErrs.errors.bind_addr}>
                 <Input value={form.bindAddr} hasError={Boolean(fieldErrs.errors.bind_addr)} onChange={e => { patch({ bindAddr: e.target.value }); fieldErrs.clearField('bind_addr'); }} placeholder="0.0.0.0" className="font-mono" />
               </Field>
-              <Field label={t('sites.modal.port')} className="sm:col-span-4" error={fieldErrs.errors.port}>
+              <Field label={t('sites.csv.port')} className="sm:col-span-4" error={fieldErrs.errors.port}>
                 <Input type="text" inputMode="numeric" value={form.portInput} hasError={Boolean(fieldErrs.errors.port)} onChange={e => { patch({ portInput: e.target.value.replace(/\D/g, '').slice(0, 5) }); fieldErrs.clearField('port'); }} placeholder="8088" className="font-mono" />
               </Field>
               <div className="sm:col-span-3 sm:mt-[22px]">

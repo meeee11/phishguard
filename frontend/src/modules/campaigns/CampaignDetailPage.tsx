@@ -238,7 +238,7 @@ export function CampaignDetailPage() {
             <>
               <PageHeader
                 backTo="/campaigns"
-                backLabel={t('campaign.title')}
+                backLabel={t('nav.campaigns')}
                 title={campaign.name}
                 description={campaign.notes || t('campaign.detail.createdAt', { time: formatDateTime(campaign.created_at) })}
                 badge={

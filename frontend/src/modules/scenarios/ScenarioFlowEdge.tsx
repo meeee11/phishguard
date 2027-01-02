@@ -3,7 +3,7 @@ import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps }
 import type { ScenarioTransition } from '@/api/generated';
 import { cn } from '@/lib/cn';
 
-export interface ScenarioEdgeData extends Record<string, unknown> {
+interface ScenarioEdgeData extends Record<string, unknown> {
   transition: ScenarioTransition; labelText: string; parallelIndex: number; parallelCount: number;
   isSelfLoop: boolean; hasCondition: boolean; onEdit?: (tr: ScenarioTransition) => void;
 }

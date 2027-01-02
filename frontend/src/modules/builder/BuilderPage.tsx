@@ -9,6 +9,7 @@ import {
   Alert, Badge, Button, Card, CopyButton, PageContainer, PageHeader, PageTabs,
   Popover, PopoverContent, PopoverTrigger, Skeleton, useConfirm,
 } from '@/design-system';
+import { getErrorMessage } from '@/api/client';
 import {
   buildArtifact, checkBuild, checkMingw, createProfile, createRecipe, createRuntimeHeader,
   deleteProfile, deleteRecipe, deleteRuntimeHeader, getBuilderCatalog, getBuilderDefaults,
@@ -108,7 +109,7 @@ export function BuilderPage() {
   const [tab, setTab] = useState<BuilderTab>(() => parseBuilderTab(searchParams.get('tab')));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const errText = (e: unknown): string => (e instanceof Error ? e.message : t('builder.opFailed'));
+  const errText = (e: unknown): string => getErrorMessage(e, t('common.opFailed'));
 
   const [keyringOpen, setKeyringOpen] = useState(false);
 
@@ -855,7 +856,7 @@ export function BuilderPage() {
       setListenerId(saved.endpoint.listener_id ?? '');
       setCallbackHost(saved.endpoint.callback_host ?? '');
       setCallbackPort(saved.endpoint.callback_port ?? 0);
-      toast.success(t('builder.recipeSaved'));
+      toast.success(t('builder.readyRecipe'));
       invalidateKind('recipe');
       return saved;
     } catch (e) {
@@ -1226,7 +1227,7 @@ export function BuilderPage() {
     <PageContainer variant="full" className="max-w-[1480px]">
       <PageHeader
         layout="responsive"
-        title={t('builder.title')}
+        title={t('nav.builder')}
         description={t('builder.subtitle')}
         badge={toolchainBadge}
         actions={(
@@ -1245,7 +1246,7 @@ export function BuilderPage() {
             </Button>
             <Button size="sm" variant="secondary" loading={recipesQuery.isFetching} onClick={refreshAll}>
               {!recipesQuery.isFetching && <RefreshCw className="h-3.5 w-3.5" />}
-              {t('builder.refresh')}
+              {t('common.refresh')}
             </Button>
           </>
         )}
@@ -1306,7 +1307,7 @@ export function BuilderPage() {
                 title: t('builder.guide.step3Title'),
                 desc: t('builder.guide.step3Desc'),
                 done: recipes.length > 0 && endpointReady,
-                statusText: recipes.length > 0 && endpointReady ? t('builder.guide.stepReady') : t('builder.guide.stepPending'),
+                statusText: recipes.length > 0 && endpointReady ? t('builder.statusReady') : t('builder.guide.stepPending'),
                 cta: listeners.length === 0 ? t('builder.guide.goListener') : t('builder.tab.build'),
                 action: 'build',
               },

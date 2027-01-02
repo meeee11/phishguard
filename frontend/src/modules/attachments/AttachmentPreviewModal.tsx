@@ -24,7 +24,7 @@ async function readBlobText(blob: Blob): Promise<string> {
   });
 }
 
-export interface AttachmentPreviewModalProps {
+interface AttachmentPreviewModalProps {
   item: Attachment | null;
   onClose: () => void;
   onDownload: (item: Attachment) => void;

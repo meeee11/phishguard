@@ -8,9 +8,8 @@ import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
 import { instantiateDrillKit, type DrillKit, type InstantiateDrillKitResponse } from '@/api/kits';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, Field, Input, Modal, Segmented } from '@/design-system';
+import { Alert, Badge, Button, Checkbox, Field, Input, Modal, SandboxedHtmlFrame, Segmented } from '@/design-system';
 import { useT } from '@/i18n';
-import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import {
   renderTemplatePreviewHtml, substituteTemplatePreviewText, useSampleQrDataUrl,
 } from '@/modules/templates/templatePreviewUtils';
@@ -185,7 +184,7 @@ export function KitPreviewModal({
                   )}
                 </div>
                 <div className="flex justify-center rounded-xl border border-border bg-surface-muted/30 p-3">
-                  <iframe title={t('kits.preview.emailFrameTitle')} sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + emailPreviewDoc} className={`h-[430px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-260px)] ${frameWidth}`} />
+                  <SandboxedHtmlFrame title={t('kits.preview.emailFrameTitle')} srcDoc={emailPreviewDoc} className={`h-[430px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-260px)] ${frameWidth}`} />
                 </div>
               </div>
             )}
@@ -223,7 +222,7 @@ export function KitPreviewModal({
                   )}
                 </div>
                 <div className="flex justify-center rounded-xl border border-border bg-surface-muted/30 p-3">
-                  <iframe title={t('kits.preview.scenarioFrameTitle')} sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + scenarioPreviewDoc} className={`h-[400px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-310px)] ${frameWidth}`} />
+                  <SandboxedHtmlFrame title={t('kits.preview.scenarioFrameTitle')} srcDoc={scenarioPreviewDoc} className={`h-[400px] rounded-lg border border-border-strong bg-white shadow-xs transition-[width] duration-200 group-data-[expanded=true]/modal:h-[calc(94vh-310px)] ${frameWidth}`} />
                 </div>
               </div>
             )}

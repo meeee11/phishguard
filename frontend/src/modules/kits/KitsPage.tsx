@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Link2, Paperclip, Plus, QrCode, RotateCcw, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/api/client';
@@ -12,6 +12,7 @@ import {
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useFileDrop } from '@/lib/useFileDrop';
 import { useDebouncedUrlSearch, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import { KitCard } from './KitCard';
@@ -36,7 +37,6 @@ function ChannelPillIcon({ channel, active }: { channel: string; active: boolean
 
 export function KitsPage() {
   const { t, locale } = useT();
-  const qc = useQueryClient();
   const { confirm } = useConfirm();
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -52,28 +52,30 @@ export function KitsPage() {
   const [editingKit, setEditingKit] = useState<DrillKit | null>(null);
 
   const openEditor = useCallback((kit: DrillKit | null) => { setEditingKit(kit); setEditorOpen(true); }, []);
-  const invalidateKits = useCallback(() => { void qc.invalidateQueries({ queryKey: queryKeys.kits.all }); }, [qc]);
-  const onOpError = useCallback((err: unknown) => { toast.error(getErrorMessage(err, t('common.opFailed'))); }, [t]);
 
   const kitsQuery = useQuery({
     queryKey: queryKeys.kits.list(locale, source, kind, channel, category, difficulty, debouncedSearch),
     queryFn: () => listDrillKits({ source, kind, channel, category, difficulty, q: debouncedSearch, locale }),
     placeholderData: prev => prev,
   });
-  const cloneMutation = useMutation({
+  const cloneMutation = useAppMutation({
     mutationFn: (k: DrillKit) => cloneDrillKit(k.id, { locale }),
-    onSuccess: () => { toast.success(t('kits.clonedToast')); invalidateKits(); },
-    onError: onOpError,
+    invalidate: [queryKeys.kits.all],
+    successToast: t('kits.clonedToast'),
+    errorFallback: t('common.opFailed'),
   });
-  const deleteMutation = useMutation({
+  const deleteMutation = useAppMutation({
     mutationFn: (id: string) => deleteDrillKit(id),
-    onSuccess: () => { toast.success(t('kits.deletedToast')); setPreviewKit(null); invalidateKits(); },
-    onError: onOpError,
+    invalidate: [queryKeys.kits.all],
+    successToast: t('kits.deletedToast'),
+    errorFallback: t('common.opFailed'),
+    onSuccess: () => setPreviewKit(null),
   });
-  const importMutation = useMutation({
+  const importMutation = useAppMutation({
     mutationFn: async (file: File) => importDrillKit(await readJsonFile(file)),
-    onSuccess: created => { toast.success(t('kits.importedToast', { name: created.name })); invalidateKits(); },
-    onError: err => toast.error(getErrorMessage(err, t('kits.importFailed'))),
+    invalidate: [queryKeys.kits.all],
+    successToast: created => t('kits.importedToast', { name: created.name }),
+    errorFallback: t('kits.importFailed'),
   });
 
   const handleExport = useCallback(async (k: DrillKit) => {
@@ -82,9 +84,9 @@ export function KitsPage() {
       downloadJsonFile(doc, `${k.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.kit.json`);
       toast.success(t('kits.exportedToast'));
     } catch (err) {
-      onOpError(err);
+      toast.error(getErrorMessage(err, t('common.opFailed')));
     }
-  }, [locale, t, onOpError]);
+  }, [locale, t]);
 
   const { mutate: cloneKitMutate } = cloneMutation;
   const { mutate: deleteKitMutate } = deleteMutation;
@@ -168,7 +170,7 @@ export function KitsPage() {
   return (
     <PageContainer>
       <PageHeader
-        title={t('kits.title')}
+        title={t('nav.kits')}
         description={t('kits.subtitle')}
         badge={
           !kitsQuery.isLoading ? (

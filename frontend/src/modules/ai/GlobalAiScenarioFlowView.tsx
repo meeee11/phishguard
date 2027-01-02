@@ -12,14 +12,13 @@ import {
 } from '@/api/content';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Alert, Badge, Button, Field, Input, Modal, ModalFooter, Segmented, Select, Switch, Textarea,
+  Alert, Badge, Button, Field, Input, Modal, ModalFooter, SandboxedHtmlFrame, Segmented, Select, Switch, Textarea,
 } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { AiStylePresetPicker } from '@/modules/scenarios/AiStylePresetPicker';
 import { ACTION_KEY, PAGE_TYPE_KEY, TRIGGER_KEY, composeScenarioPreviewHtml, labelOf } from '@/modules/scenarios/scenarioFlowUtils';
 import { ViewportSegmented } from '@/modules/scenarios/scenarioUi';
-import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { AiQuickPromptChips } from './AiStudio';
 import { useGlobalAi, type ScenariosListAiContextData } from './globalAiStore';
 
@@ -352,11 +351,9 @@ export function GlobalAiScenarioFlowView({ listCtx }: { listCtx: ScenariosListAi
                 <Maximize2 className="h-3.5 w-3.5" />
               </Button>
             </div>
-            <iframe
+            <SandboxedHtmlFrame
               title={`AI Scenario Page Preview - ${activePage.path}`}
-              sandbox=""
-              referrerPolicy="no-referrer"
-              srcDoc={PREVIEW_CSP_POLICY + previewHtml}
+              srcDoc={previewHtml}
               className="h-[240px] w-full rounded-lg border border-border-strong bg-white shadow-2xs"
             />
           </div>
@@ -391,11 +388,9 @@ export function GlobalAiScenarioFlowView({ listCtx }: { listCtx: ScenariosListAi
             <ViewportSegmented value={previewViewport} onChange={setPreviewViewport} includeTablet />
           </div>
           <div className="flex justify-center rounded-xl border border-border bg-surface-muted/45 p-3">
-            <iframe
+            <SandboxedHtmlFrame
               title="AI Scenario Page Fullscreen Preview"
-              sandbox=""
-              referrerPolicy="no-referrer"
-              srcDoc={PREVIEW_CSP_POLICY + previewHtml}
+              srcDoc={previewHtml}
               className={cn(
                 'h-[520px] w-full rounded-lg border border-border-strong bg-white shadow-xs',
                 previewViewport === 'mobile' ? 'max-w-[390px]' : previewViewport === 'tablet' ? 'max-w-[768px]' : '',

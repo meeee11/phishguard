@@ -1,6 +1,6 @@
 import type { MillisTime } from '@/api/generated';
 
-export type TimeLike = MillisTime | string | Date | undefined;
+type TimeLike = MillisTime | string | Date | undefined;
 const UTC8_OFFSET_MS = 8 * 60 * 60 * 1000;
 const pad2 = (n: number) => String(n).padStart(2, '0');
 

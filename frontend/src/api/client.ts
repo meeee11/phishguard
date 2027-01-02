@@ -5,13 +5,11 @@ import {
   type ApiRowError, type ErrorEnvelope, type QueryParams,
 } from './errors';
 import type { PaginatedResponse } from './generated';
-import {
-  getApiLocale, registerApiLocaleProvider, registerServerMessageResolver,
-} from './localeBridge';
+import { getApiLocale, registerApiLocaleProvider } from './localeBridge';
 
 export {
   ApiError, extractFieldErrors, getErrorMessage, parseErrorEnvelope,
-  registerApiLocaleProvider, registerServerMessageResolver, resolveErrorMessage,
+  registerApiLocaleProvider, resolveErrorMessage,
   type ApiRowError, type ErrorEnvelope, type QueryParams,
 };
 
@@ -46,7 +44,7 @@ function parseRetryAfter(res: Response): number | undefined {
   return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
-export interface RequestOptions {
+interface RequestOptions {
   params?: Record<string, string | number>;
   query?: QueryParams;
   body?: unknown;
@@ -58,7 +56,7 @@ export interface RequestOptions {
   acceptStatuses?: readonly number[];
 }
 
-export interface BlobDownloadResult { blob: Blob; filename: string; warning?: string }
+interface BlobDownloadResult { blob: Blob; filename: string; warning?: string }
 
 async function withEndpointFetch<T>(
   endpointKey: EndpointKey,

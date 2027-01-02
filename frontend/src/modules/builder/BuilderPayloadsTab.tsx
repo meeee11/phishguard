@@ -78,7 +78,7 @@ export function BuilderPayloadsTab({ onError }: BuilderPayloadsTabProps) {
       void telemetryQuery.refetch();
       void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
     } catch (e) {
-      onError(getErrorMessage(e, t('builder.opFailed')));
+      onError(getErrorMessage(e, t('common.opFailed')));
     }
   };
 
@@ -91,7 +91,7 @@ export function BuilderPayloadsTab({ onError }: BuilderPayloadsTabProps) {
         fallbackFilename: p.artifact_filename || `${p.payload_id}.bin`,
       });
     } catch (e) {
-      onError(getErrorMessage(e, t('builder.opFailed')));
+      onError(getErrorMessage(e, t('common.opFailed')));
     } finally {
       setDownloadingId('');
     }
@@ -113,7 +113,7 @@ export function BuilderPayloadsTab({ onError }: BuilderPayloadsTabProps) {
       void qc.invalidateQueries({ queryKey: queryKeys.builder.payloadsAll });
       void qc.invalidateQueries({ queryKey: queryKeys.beacon.all });
     } catch (e) {
-      onError(getErrorMessage(e, t('builder.opFailed')));
+      onError(getErrorMessage(e, t('common.opFailed')));
     } finally {
       setRevokingId('');
     }
@@ -189,7 +189,7 @@ export function BuilderPayloadsTab({ onError }: BuilderPayloadsTabProps) {
     },
     {
       accessorKey: 'status',
-      header: t('builder.payloads.colStatus'),
+      header: t('common.status'),
       cell: ({ row: { original: p } }) => (
         <Badge size="sm" tone={p.status === 'active' ? 'success' : 'danger'} dot>
           {p.status}

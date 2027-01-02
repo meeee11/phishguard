@@ -1,4 +1,4 @@
-export interface ChartPoint {
+interface ChartPoint {
   x: number;
   y: number;
 }

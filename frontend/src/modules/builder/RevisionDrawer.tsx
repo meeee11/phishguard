@@ -9,6 +9,7 @@ import {
   diffRevisions, getRevision, listRevisions, restoreRevision,
   type BuildRecipe, type ProfileRecord, type ResourceKind,
 } from '@/api/builder';
+import { getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
 import { useT } from '@/i18n';
 import { formatDateTime } from '@/lib/format';
@@ -72,7 +73,7 @@ export function RevisionDrawer({ open, onOpenChange, kind, resourceId, resourceN
       void revisionsQuery.refetch();
       onRestored?.(restored);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('builder.opFailed'));
+      setError(getErrorMessage(e, t('common.opFailed')));
     } finally {
       setRestoring(null);
     }

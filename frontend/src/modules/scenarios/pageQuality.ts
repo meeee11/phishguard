@@ -1,6 +1,6 @@
 export { stripHtmlCodeFence } from '@/lib/htmlUtils';
 
-export type PageQualitySeverity = 'error' | 'warning' | 'info';
+type PageQualitySeverity = 'error' | 'warning' | 'info';
 
 export type PageQualityIssueCode =
   | 'empty_html'
@@ -28,7 +28,7 @@ export interface ClientPageQualityIssue {
   quickFixable?: boolean;
 }
 
-export interface ClientPageQualityReport {
+interface ClientPageQualityReport {
   score: number;
   errorCount: number;
   warningCount: number;
@@ -36,7 +36,7 @@ export interface ClientPageQualityReport {
   issues: ClientPageQualityIssue[];
 }
 
-export interface ClientPageQualityInput {
+interface ClientPageQualityInput {
   pageType: string;
   htmlContent: string;
   submitPolicy?: string;
@@ -189,12 +189,12 @@ export function analyzePageQuality(input: ClientPageQualityInput): ClientPageQua
       if (!hasSubmitControl(formScope)) add('warning', 'form_missing_submit_btn');
     }
 
-    if ((input.submitPolicy === 'allow_retry' || input.hasInlineFeedback) && !/\bdata-flow-error\b|\bid\s*=\s*(?:"flow-error"|'flow-error'|flow-error\b)/i.test(raw)) {
+    if ((input.submitPolicy === 'allow_retry' || input.hasInlineFeedback) && !/\bdata-flow-error\b/i.test(raw)) {
       add('warning', 'retry_missing_error_slot', undefined, true);
     }
   }
 
-  if (pt === 'delay' && !/\bdata-flow-countdown\b|\bid\s*=\s*(?:"flow-countdown"|'flow-countdown'|flow-countdown\b)/i.test(raw)) {
+  if (pt === 'delay' && !/\bdata-flow-countdown\b/i.test(raw)) {
     add('info', 'delay_missing_countdown');
   }
 

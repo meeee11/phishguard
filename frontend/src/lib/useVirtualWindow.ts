@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type RefObject, type UIEvent } from 'react';
 
-export interface VirtualWindowOptions {
+interface VirtualWindowOptions {
   itemCount: number;
   estimateRowHeight: number;
   overscan?: number;
   threshold?: number;
   fallbackViewportHeight?: number;
 }
-export interface VirtualWindowResult<T extends HTMLElement> {
+interface VirtualWindowResult<T extends HTMLElement> {
   containerRef: RefObject<T | null>;
   virtualized: boolean;
   startIndex: number;

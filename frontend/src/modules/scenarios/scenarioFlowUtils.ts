@@ -36,8 +36,8 @@ export const ACTION_KEY: Record<string, TranslationKey> = {
 export const PIPELINE_STEP_KEY: Record<string, TranslationKey> = {
   set_var: 'scenarios.pipeline.step.setVar', webhook: 'scenarios.pipeline.step.webhook',
   decision_http: 'scenarios.pipeline.step.decisionHttp', navigate: 'scenarios.pipeline.step.navigate',
-  feedback: 'scenarios.pipeline.step.feedback', landing: 'scenarios.pipeline.step.landing',
-  end_flow: 'scenarios.pipeline.step.endFlow', redirect: 'scenarios.pipeline.step.redirect',
+  feedback: 'scenarios.actionType.feedback', landing: 'scenarios.actionType.landing',
+  end_flow: 'scenarios.actionType.endFlow', redirect: 'scenarios.actionType.redirect',
 };
 export const VALIDATION_ISSUE_KEY: Record<string, TranslationKey> = {
   no_pages: 'scenarios.validate.no_pages', no_entry: 'scenarios.validate.no_entry', orphan: 'scenarios.validate.orphan',
@@ -232,8 +232,8 @@ export function serializeTransitionDraft(d: TransitionDraft): Partial<ScenarioTr
 // ── Page Tracking Config & DOM Scanner ─────────────────────────────────
 
 export type PageTrackingMode = 'all_except' | 'only_selected';
-export type PageTrackingRuleKind = 'link' | 'download' | 'button' | 'selector' | 'url';
-export type PageTrackingRuleMatch = 'href' | 'id' | 'text' | 'selector' | 'url_contains' | 'url_prefix';
+type PageTrackingRuleKind = 'link' | 'download' | 'button' | 'selector' | 'url';
+type PageTrackingRuleMatch = 'href' | 'id' | 'text' | 'selector' | 'url_contains' | 'url_prefix';
 export interface PageTrackingRule {
   kind: PageTrackingRuleKind; match: PageTrackingRuleMatch; value: string; track: boolean; label?: string; goal?: boolean;
 }
@@ -297,8 +297,8 @@ const pageTrackingEquals = (a: PageTrackingConfig, b: PageTrackingConfig) =>
     return r.kind === o.kind && r.match === o.match && r.value === o.value && r.track === o.track && (r.label || '') === (o.label || '') && Boolean(r.goal) === Boolean(o.goal);
   });
 
-export type ScannedElementCategory = 'link' | 'download' | 'button' | 'input';
-export type ScannedLinkKind = 'external' | 'internal' | 'download' | 'mailto' | 'tel';
+type ScannedElementCategory = 'link' | 'download' | 'button' | 'input';
+type ScannedLinkKind = 'external' | 'internal' | 'download' | 'mailto' | 'tel';
 export interface ScannedTrackableElement {
   key: string; category: ScannedElementCategory; linkKind?: ScannedLinkKind; match: 'href' | 'id' | 'text' | 'field';
   value: string; displayText: string; href?: string; fieldType?: string;
@@ -369,7 +369,7 @@ export function scanTrackableElements(html: string): ScannedTrackableElement[] {
   return Array.from(byKey.values());
 }
 
-export interface EvaluatedElementState {
+interface EvaluatedElementState {
   tracked: boolean; label: string; goal: boolean; categoryDisabled: boolean;
   explicitRule?: PageTrackingRule; matchedBroadRule?: PageTrackingRule;
   reason: 'data-no-track' | 'behavior_off' | 'rule_include' | 'rule_exclude' | 'data-track' | 'whitelist' | 'default';

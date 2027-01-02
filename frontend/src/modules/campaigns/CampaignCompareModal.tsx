@@ -13,8 +13,8 @@ import { campaignStatusKey, campaignStatusTone } from './statusMeta';
 
 const RATE_SERIES: ReadonlyArray<readonly [TranslationKey, 'open_rate' | 'click_rate' | 'submit_rate', string]> = [
   ['campaign.compare.openRate', 'open_rate', 'bg-info'],
-  ['campaign.compare.clickRate', 'click_rate', 'bg-warning'],
-  ['campaign.compare.submitRate', 'submit_rate', 'bg-risk'],
+  ['campaign.col.clickRate', 'click_rate', 'bg-warning'],
+  ['campaign.list.submitRate', 'submit_rate', 'bg-risk'],
 ];
 
 export function CampaignCompareModal({ open, onOpenChange, campaignIds }: { open: boolean; onOpenChange: (open: boolean) => void; campaignIds: string[] }) {
@@ -27,7 +27,7 @@ export function CampaignCompareModal({ open, onOpenChange, campaignIds }: { open
     if (!items.length) return;
     downloadCsv(
       'campaigns_compare.csv',
-      [t('campaign.col.name'), t('campaign.col.status'), t('campaign.col.targets'), t('campaign.detail.funnel.sent'), t('campaign.detail.funnel.opened'), t('campaign.detail.funnel.clicked'), t('campaign.detail.funnel.downloaded'), t('campaign.detail.funnel.submitted'), t('campaign.compare.openRate'), t('campaign.compare.clickRate'), t('campaign.compare.submitRate'), t('common.createdAt')],
+      [t('campaign.col.name'), t('common.status'), t('campaign.col.targets'), t('campaign.detail.funnel.sent'), t('campaign.detail.funnel.opened'), t('campaign.detail.funnel.clicked'), t('campaign.detail.funnel.downloaded'), t('campaign.detail.funnel.submitted'), t('campaign.compare.openRate'), t('campaign.col.clickRate'), t('campaign.list.submitRate'), t('common.createdAt')],
       items.map(i => [i.name, t(campaignStatusKey(i.status)), i.target_count, i.funnel.sent, i.funnel.opened, i.funnel.clicked, i.funnel.downloaded, i.funnel.submitted, fmtRate(i.open_rate), fmtRate(i.click_rate), fmtRate(i.submit_rate), formatDateTime(i.created_at)]),
     );
   };
@@ -94,8 +94,8 @@ export function CampaignCompareModal({ open, onOpenChange, campaignIds }: { open
                   <th className="px-3 py-2.5 text-right">{t('campaign.col.targets')}</th>
                   <th className="px-3 py-2.5 text-right">{t('campaign.compare.funnelCol')}</th>
                   <th className="px-3 py-2.5 text-right">{t('campaign.compare.openRate')}</th>
-                  <th className="px-3 py-2.5 text-right">{t('campaign.compare.clickRate')}</th>
-                  <th className="px-3 py-2.5 text-right">{t('campaign.compare.submitRate')}</th>
+                  <th className="px-3 py-2.5 text-right">{t('campaign.col.clickRate')}</th>
+                  <th className="px-3 py-2.5 text-right">{t('campaign.list.submitRate')}</th>
                   <th className="px-3 py-2.5 text-right">{t('campaign.compare.deptCol')}</th>
                 </tr>
               </thead>

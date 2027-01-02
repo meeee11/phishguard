@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
-  BookOpen, Code2, FileCode2, Lock, PanelLeftClose, PanelLeftOpen, Plus, Save, Search, Trash2,
+  BookOpen, Code2, FileCode2, Lock, Plus, Save, Search, Trash2,
 } from 'lucide-react';
 import {
-  Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, CodeEditor,
-  CopyButton, DisclosurePanel, Field, Input,
+  Alert, Badge, Button, CodeEditor, CopyButton, DisclosurePanel, Field, Input,
 } from '@/design-system';
 import type { RuntimeHeader } from '@/api/builder';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
+import { BuilderRailLayout } from './BuilderRailLayout';
 import {
   DEFAULT_CUSTOM_HEADER_SKELETON, parseHeaderSymbols, type HeaderSymbolKind,
 } from './builderShared';
@@ -55,7 +55,6 @@ export function BuilderHeadersTab({
 }: BuilderHeadersTabProps) {
   const { t } = useT();
   const [search, setSearch] = useState('');
-  const [railCollapsed, setRailCollapsed] = useState(false);
   const [symbolQuery, setSymbolQuery] = useState('');
   const [symbolKind, setSymbolKind] = useState<'all' | HeaderSymbolKind>('all');
 
@@ -105,29 +104,12 @@ export function BuilderHeadersTab({
   const activeBuiltin = isBuiltinView ? builtinHeaders.find(h => h.name === selectedName) : undefined;
 
   return (
-    <div className={cn('grid items-start gap-5', railCollapsed ? 'grid-cols-1' : 'lg:grid-cols-[272px_minmax(0,1fr)]')}>
-      {!railCollapsed && (
-        <Card className="lg:sticky lg:top-6">
-          <CardHeader className="px-3.5 py-3">
-            <CardTitle>{t('builder.headers.title')}</CardTitle>
-            <div className="flex items-center gap-1">
-              <Button size="xs" variant="secondary" onClick={onNewHeader}>
-                <Plus className="h-3 w-3" />
-                {t('builder.profile.new')}
-              </Button>
-              <Button
-                size="iconSm"
-                variant="ghost"
-                title={t('builder.sidebar.collapse')}
-                aria-label={t('builder.sidebar.collapse')}
-                onClick={() => setRailCollapsed(true)}
-              >
-                <PanelLeftClose className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4 px-3 py-3">
+    <BuilderRailLayout
+      railTitle={t('builder.headers.title')}
+      onNew={onNewHeader}
+      railContentClassName="space-y-4"
+      railContent={(
+        <>
             <Input
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -198,74 +180,62 @@ export function BuilderHeadersTab({
                 </div>
               )}
             </div>
-          </CardContent>
-        </Card>
+        </>
       )}
-
-      <Card>
-        <CardHeader className="flex-wrap gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {railCollapsed && (
+      mainTitle={displayTitle}
+      mainTitleClassName={includeTarget ? 'font-mono' : undefined}
+      mainBadges={(
+        <>
+          {isBuiltinView ? (
+            <Badge size="sm" tone="neutral">
+              <Lock className="h-2.5 w-2.5" aria-hidden />
+              {t('builder.builtinTag')}
+            </Badge>
+          ) : isNew ? (
+            <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
+          ) : (
+            <Badge size="sm" tone="info">{t('builder.headers.customTag')}</Badge>
+          )}
+          {!isBuiltinView && dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
+        </>
+      )}
+      mainActions={(
+        <>
+          {includeTarget && (
+            <CopyButton
+              text={`#include "${includeTarget}"`}
+              label={t('builder.headers.copyInclude')}
+              variant="secondary"
+              size="xs"
+            />
+          )}
+          {isBuiltinView ? (
+            <Button size="xs" variant="primary" onClick={onNewHeader}>
+              <Plus className="h-3 w-3" />
+              {t('builder.headers.newTitle')}
+            </Button>
+          ) : (
+            <>
               <Button
                 size="iconSm"
                 variant="ghost"
-                title={t('builder.sidebar.expand')}
-                aria-label={t('builder.sidebar.expand')}
-                onClick={() => setRailCollapsed(false)}
+                disabled={isNew || !selectedName || busy === `del-header:${selectedName}`}
+                title={t('common.delete')}
+                aria-label={t('common.delete')}
+                onClick={onDelete}
               >
-                <PanelLeftOpen className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" />
               </Button>
-            )}
-            <CardTitle className={includeTarget ? 'font-mono' : undefined}>{displayTitle}</CardTitle>
-            {isBuiltinView ? (
-              <Badge size="sm" tone="neutral">
-                <Lock className="h-2.5 w-2.5" aria-hidden />
-                {t('builder.builtinTag')}
-              </Badge>
-            ) : isNew ? (
-              <Badge size="sm" tone="neutral">{t('builder.unsaved')}</Badge>
-            ) : (
-              <Badge size="sm" tone="info">{t('builder.headers.customTag')}</Badge>
-            )}
-            {!isBuiltinView && dirty && <Badge size="sm" tone="warning">{t('builder.dirtyBadge')}</Badge>}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {includeTarget && (
-              <CopyButton
-                text={`#include "${includeTarget}"`}
-                label={t('builder.headers.copyInclude')}
-                variant="secondary"
-                size="xs"
-              />
-            )}
-            {isBuiltinView ? (
-              <Button size="xs" variant="primary" onClick={onNewHeader}>
-                <Plus className="h-3 w-3" />
-                {t('builder.headers.newAction')}
+              <Button size="xs" variant="primary" loading={busy === 'save-header'} onClick={onSave}>
+                <Save className="h-3 w-3" />
+                {t('builder.headers.save')}
               </Button>
-            ) : (
-              <>
-                <Button
-                  size="iconSm"
-                  variant="ghost"
-                  disabled={isNew || !selectedName || busy === `del-header:${selectedName}`}
-                  title={t('common.delete')}
-                  aria-label={t('common.delete')}
-                  onClick={onDelete}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-                <Button size="xs" variant="primary" loading={busy === 'save-header'} onClick={onSave}>
-                  <Save className="h-3 w-3" />
-                  {t('builder.headers.save')}
-                </Button>
-              </>
-            )}
-          </div>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
+            </>
+          )}
+        </>
+      )}
+      mainContentClassName="space-y-4"
+    >
           {isBuiltinView ? (
             <Alert tone="info" title={activeBuiltin ? localizedHeaderDesc(activeBuiltin) : undefined}>
               {t('builder.headers.builtinReadonlyHint')}
@@ -316,7 +286,7 @@ export function BuilderHeadersTab({
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
                   {([
-                    ['all', t('builder.headers.kindAll')],
+                    ['all', t('common.all')],
                     ['function', t('builder.headers.kindFunction')],
                     ['struct', t('builder.headers.kindStruct')],
                     ['enum', t('builder.headers.kindEnum')],
@@ -399,8 +369,6 @@ export function BuilderHeadersTab({
               aria-label={t('builder.headers.sourceTitle')}
             />
           </div>
-        </CardContent>
-      </Card>
-    </div>
+    </BuilderRailLayout>
   );
 }

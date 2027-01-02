@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import {
   aiDraft, generateSource, type AIDraftResponse, type BehaviorProfileConfig, type ResourceKind,
 } from '@/api/builder';
+import { getErrorMessage } from '@/api/client';
 import { Alert, Badge, Button, CodeEditor, Field, Textarea } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { AiQuickPromptChips } from './AiStudio';
@@ -88,7 +89,7 @@ export function GlobalAiBuilderView({ ctx }: { ctx: BuilderAiContextData }) {
         setResult(res);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('builder.opFailed'));
+      setError(getErrorMessage(e, t('common.opFailed')));
     } finally {
       setBusy(false);
     }

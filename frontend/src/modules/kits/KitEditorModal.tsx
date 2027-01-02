@@ -23,7 +23,7 @@ import {
   kitCategoryLabelKey, kitChannelLabelKey, kitDifficultyLabelKey,
 } from './kitMeta';
 
-export interface KitEditorInitialSource {
+interface KitEditorInitialSource {
   kind?: DrillKitKind;
   name?: string;
   description?: string;

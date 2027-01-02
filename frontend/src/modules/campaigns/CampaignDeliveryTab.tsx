@@ -165,8 +165,8 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
       if (!acct) return null;
       const badges: Array<{ key: string; label: string }> = [];
       if (acct.daily_cap > 0) badges.push({ key: 'daily', label: t('smtp.rateLimit.badgeDaily', { cap: acct.daily_cap }) });
-      if (acct.hourly_cap > 0) badges.push({ key: 'hourly', label: t('smtp.rateLimit.badgeHourly', { cap: acct.hourly_cap }) });
-      if (acct.min_interval_sec > 0) badges.push({ key: 'interval', label: t('smtp.rateLimit.badgeInterval', { sec: acct.min_interval_sec }) });
+      if (acct.hourly_cap > 0) badges.push({ key: 'hourly', label: t('smtp.hourlyCapSuffix', { cap: acct.hourly_cap }) });
+      if (acct.min_interval_sec > 0) badges.push({ key: 'interval', label: t('smtp.intervalSuffix', { sec: acct.min_interval_sec }) });
       return {
         kind: 'account' as const,
         title: t('campaign.delivery.guardrailAccountLabel', { name: acct.name }),

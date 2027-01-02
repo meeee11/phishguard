@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { registerApiLocaleProvider, registerServerMessageResolver } from '@/api/localeBridge';
+import { registerApiLocaleProvider } from '@/api/localeBridge';
 import type { TranslationKey } from './zh-CN';
 
 export type Locale = 'zh-CN' | 'en-US';
@@ -122,10 +122,6 @@ function syncDocumentLang(locale: Locale) {
 }
 
 registerApiLocaleProvider(() => activeLocaleSnapshot);
-registerServerMessageResolver((key, params) => {
-  const tpl = lookupTemplate(activeDictSnapshot, `server.${key}`);
-  return tpl ? formatMessage(tpl, params) : null;
-});
 
 // eslint-disable-next-line react-refresh/only-export-components
 export async function loadI18nChunks(...chunks: I18nChunk[]): Promise<void> {

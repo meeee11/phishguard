@@ -12,13 +12,12 @@ import {
   type Scenario, type ScenarioPage,
 } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Checkbox, DisclosurePanel, EmptyState, Field, Input, Modal, ModalFooter, NumberInput, Select, Textarea, useConfirm } from '@/design-system';
+import { Badge, Button, Checkbox, DisclosurePanel, EmptyState, Field, Input, Modal, ModalFooter, NumberInput, SandboxedHtmlFrame, Select, Textarea, useConfirm } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { splitTokenList } from '@/lib/format';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
-import { PREVIEW_CSP_POLICY } from '@/modules/templates/TemplatePreviewFrame';
 import { ConditionBuilder } from './ConditionBuilder';
 import {
   ACTION_KEY, FEEDBACK_MODE_KEY, PAGE_TYPE_KEY, PIPELINE_STEP_KEY, PIPELINE_STEP_TYPES, TRIGGER_KEY,
@@ -562,7 +561,7 @@ export function ScenarioPreviewModal({
         </div>
         <div className="flex justify-center overflow-auto overscroll-contain rounded-lg border border-border bg-surface-muted/40 p-3">
           {previewDoc ? (
-            <iframe title={t('scenarios.editor.previewFrameTitle')} sandbox="" referrerPolicy="no-referrer" srcDoc={PREVIEW_CSP_POLICY + previewDoc} className={cn('h-[520px] rounded-lg border border-border bg-surface shadow-sm', viewport === 'mobile' ? 'w-[375px]' : 'w-full')} />
+            <SandboxedHtmlFrame title={t('scenarios.editor.previewFrameTitle')} srcDoc={previewDoc} className={cn('h-[520px] rounded-lg border border-border bg-surface shadow-sm', viewport === 'mobile' ? 'w-[375px]' : 'w-full')} />
           ) : (
             <div className="py-16"><EmptyState title={t('scenarios.editor.previewEmptyHtml')} /></div>
           )}

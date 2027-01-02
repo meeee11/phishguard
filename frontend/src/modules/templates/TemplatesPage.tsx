@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@/design-system';
 import {
   BookOpen, Columns2, Copy, Download, Eye, EyeOff, FileJson, FileText, LayoutGrid,
@@ -24,6 +24,7 @@ import { cn } from '@/lib/cn';
 import { exportSelectedCsv } from '@/lib/csv';
 import { formatDateTime } from '@/lib/format';
 import { downloadJsonFile, readJsonFile } from '@/lib/jsonFile';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { useSplitGalleryView, type SplitGalleryViewMode } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
@@ -112,7 +113,7 @@ export function TemplatesPage() {
   const qrSource = previewTarget ?? (showSidePreview ? activePreview : null);
   const sampleQrDataUrl = useSampleQrDataUrl(Boolean(qrSource?.html_body?.includes('{{.QRCode')));
 
-  const toggleStatusMutation = useMutation({
+  const toggleStatusMutation = useAppMutation({
     mutationFn: (tpl: EmailTemplate) => updateEmailTemplate(tpl.id, { status: tpl.status === 'active' ? 'draft' : 'active' }),
     onMutate: async tpl => {
       await qc.cancelQueries({ queryKey: queryKeys.templates.all });
@@ -125,23 +126,22 @@ export function TemplatesPage() {
       );
       return { prevLists };
     },
-    onError: (err, _tpl, ctx) => {
+    onError: (_err, _tpl, ctx) => {
       for (const [key, data] of ctx?.prevLists ?? []) qc.setQueryData(key, data);
-      toast.error(getErrorMessage(err));
     },
     onSettled: invalidateTemplates,
   });
 
-  const cloneMutation = useMutation({
+  const cloneMutation = useAppMutation({
     mutationFn: (id: string) => cloneEmailTemplate(id),
-    onSuccess: cloned => { toast.success(t('templates.cloned', { name: cloned.name })); invalidateTemplates(); },
-    onError: err => toast.error(getErrorMessage(err)),
+    invalidate: [queryKeys.templates.all],
+    successToast: cloned => t('templates.cloned', { name: cloned.name }),
   });
 
-  const importMutation = useMutation({
+  const importMutation = useAppMutation({
     mutationFn: async (file: File) => importEmailTemplates(await readJsonFile(file)),
-    onSuccess: res => { toast.success(t('templates.imported', { count: res.count })); invalidateTemplates(); },
-    onError: err => toast.error(getErrorMessage(err)),
+    invalidate: [queryKeys.templates.all],
+    successToast: res => t('templates.imported', { count: res.count }),
   });
 
   const handleExportJson = useCallback(async (tpl: EmailTemplate) => {
@@ -307,7 +307,7 @@ export function TemplatesPage() {
     <PageContainer>
       <PageHeader
         layout="responsive"
-        title={t('templates.title')}
+        title={t('nav.templates')}
         description={<span aria-live="polite">{t(hideSubjects ? 'templates.subtitle' : 'templates.subjectsVisible')}</span>}
         badge={<PrivacyToggle label={t('templates.hideSubject')} pressed={hideSubjects} onChange={setHideSubjects} />}
         actions={
@@ -432,7 +432,7 @@ export function TemplatesPage() {
               </div>
             ) : listQuery.error && rows.length === 0 ? (
               <div className="p-4">
-                <LoadNotice label={t('templates.title')} stale={false} onRetry={() => void listQuery.refetch()} />
+                <LoadNotice label={t('nav.templates')} stale={false} onRetry={() => void listQuery.refetch()} />
               </div>
             ) : rows.length === 0 ? (
               <div className="py-10">
@@ -446,7 +446,7 @@ export function TemplatesPage() {
               <>
                 {listQuery.error && (
                   <div className="px-4 pt-4">
-                    <LoadNotice label={t('templates.title')} stale onRetry={() => void listQuery.refetch()} />
+                    <LoadNotice label={t('nav.templates')} stale onRetry={() => void listQuery.refetch()} />
                   </div>
                 )}
                 <TemplateGalleryGrid
@@ -468,7 +468,7 @@ export function TemplatesPage() {
             )
           ) : (
             <DataTable
-              ariaLabel={t('templates.title')}
+              ariaLabel={t('nav.templates')}
               className="@max-md/page:[&_:is(th,td)]:px-2"
               selectable
               selectedIds={selectedIds}
@@ -478,7 +478,7 @@ export function TemplatesPage() {
               loading={listQuery.isLoading}
               fetching={listQuery.isFetching}
               error={listQuery.error}
-              errorFallback={<LoadNotice label={t('templates.title')} stale={Boolean(listQuery.data)} onRetry={() => void listQuery.refetch()} />}
+              errorFallback={<LoadNotice label={t('nav.templates')} stale={Boolean(listQuery.data)} onRetry={() => void listQuery.refetch()} />}
               manualSorting
               sorting={sorting}
               onSortingChange={next => { setSorting(next); setPage(1); }}
@@ -502,7 +502,7 @@ export function TemplatesPage() {
         {/* Right sticky 1:1 live content preview pane in split mode */}
         {showSidePreview && activePreview && (
           <aside
-            aria-label={t('templates.livePreviewTitle')}
+            aria-label={t('templates.tab.preview')}
             className="flex flex-col overflow-hidden rounded-xl border border-border-strong/75 bg-surface shadow-card @5xl/page:sticky @5xl/page:top-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/30 px-4 py-3">

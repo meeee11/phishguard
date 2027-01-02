@@ -102,7 +102,7 @@ export function SiteDetailPage() {
             <>
               <PageHeader
                 backTo="/sites"
-                backLabel={t('sites.title')}
+                backLabel={t('nav.sites')}
                 title={site.name}
                 description={
                   <span className="inline-flex max-w-full items-center gap-1.5">

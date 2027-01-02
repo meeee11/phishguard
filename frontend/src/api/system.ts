@@ -1,19 +1,16 @@
 import {
-  ApiError, apiById, apiCall, apiDelById, apiDownloadBlob, apiIdBody, apiPaged, apiRequest,
-  apiVoid, apiWithBody, downloadEndpointFile, fileFormData, notifyUnauthorized,
-  parseErrorEnvelope, resolveErrorMessage,
+  apiById, apiCall, apiDelById, apiDownloadBlob, apiIdBody, apiPaged, apiRequest,
+  apiVoid, apiWithBody, downloadEndpointFile, fileFormData,
 } from './client';
 import { ENDPOINTS } from './endpoints';
-import { getActiveLocale } from '@/i18n';
-import { withAdminApiPath } from '@/lib/adminPath';
-import { streamAiSseChunks } from '@/lib/sseStream';
+import { streamAiSseChunks, streamJsonSse, type SseParsedLine } from '@/lib/sseStream';
 import type {
-  ActionOKResponse, AuditFacetsResponse, AuditLog, BannedEmail, BannedEmailsResponse,
-  BatchResultResponse, CreateLLMConfigRequest, CreateMCPTokenRequest, DBVacuumResponse,
-  DeletedCountResponse, DropEvent, FetchLLMModelsRequest, GeoIPDBFileInfo, GeoIPIntranetZone,
-  GeoIPLocation, GeoIPStatus, LLMConfigResponse, LLMModelsResponse, MCPGroupCallStat,
-  MCPGroupsResponse, MCPRevokeResponse, MCPStatsResetResponse, MCPStatsResponse,
-  MCPStatsSummary, MCPTokenCallStat, MCPTokenCreatedResponse, MCPTokenResponse,
+  AccessGuardConfig, AccessGuardEvent, AccessGuardManualBan, ActionOKResponse, AuditFacetsResponse,
+  AuditLog, BannedEmail, BannedEmailsResponse, BatchResultResponse, CreateLLMConfigRequest,
+  CreateMCPTokenRequest, DBVacuumResponse, DeletedCountResponse, DropEvent, FetchLLMModelsRequest,
+  GeoIPDBFileInfo, GeoIPIntranetZone, GeoIPLocation, GeoIPStatus, GuardRule, LLMConfigResponse,
+  LLMModelsResponse, MCPGroupCallStat, MCPGroupsResponse, MCPRevokeResponse, MCPStatsResetResponse,
+  MCPStatsResponse, MCPStatsSummary, MCPTokenCallStat, MCPTokenCreatedResponse, MCPTokenResponse,
   MCPToolCallStat, MillisTime, Notification, NotificationStats, NotificationWebhooksResponse,
   PaginatedResponse, RetentionPolicy, RetentionRunResult, SystemUpdateApplyResult,
   SystemUpdateBackup, SystemUpdateManifest, SystemUpdateOnlineCheck, SystemUpdatePreflight,
@@ -36,9 +33,9 @@ export const simulateNotification = apiCall<Notification>('notificationsSimulate
 export const batchNotificationAction = (action: 'read' | 'delete', ids: string[]) =>
   apiRequest<BatchResultResponse>('notificationsBatchAction', { body: { action, ids } });
 
-export interface AuditFilter { q?: string; action?: string; resource_type?: string; from?: string; to?: string; sort_by?: string; sort_dir?: 'asc' | 'desc' }
+interface AuditFilter { q?: string; action?: string; resource_type?: string; from?: string; to?: string; sort_by?: string; sort_dir?: 'asc' | 'desc' }
 export type { ActionOKResponse, LLMModelsResponse, MCPGroupsResponse };
-export interface DropEventsPage extends PaginatedResponse<DropEvent> { counts: Record<string, number> }
+interface DropEventsPage extends PaginatedResponse<DropEvent> { counts: Record<string, number> }
 
 export const listAuditLogs = (page = 1, pageSize = 20, filter: AuditFilter = {}) =>
   apiRequest<PaginatedResponse<AuditLog>>('auditLogsList', { query: { page, page_size: pageSize, ...filter } });
@@ -60,7 +57,7 @@ export const testLlmConfig = (id: string) =>
 export const testLlmUnsaved = apiWithBody<{ success: boolean; message: string }, TestLLMRequest>('llmTestBody');
 export const fetchLlmModels = apiWithBody<LLMModelsResponse, FetchLLMModelsRequest>('llmConfigsModelsPost');
 
-export interface LlmGenerateOverrides {
+interface LlmGenerateOverrides {
   config_id?: string;
   model?: string;
   system_prompt?: string;
@@ -134,67 +131,30 @@ export interface CopilotExecuteResult {
   resource?: CopilotResourceLink;
 }
 
-export async function* streamCopilotChat(
+function parseCopilotSseLine(rawLine: string): SseParsedLine<CopilotStreamEvent> {
+  const line = rawLine.trimEnd();
+  if (!line.startsWith('data: ')) return {};
+  const payload = line.slice(6);
+  if (payload === '[DONE]') return { done: true };
+  try {
+    const parsed = JSON.parse(payload) as CopilotStreamEvent;
+    return parsed && typeof parsed.type === 'string' ? { value: parsed } : {};
+  } catch {
+    return {};
+  }
+}
+
+export function streamCopilotChat(
   params: CopilotChatParams,
   signal?: AbortSignal,
 ): AsyncGenerator<CopilotStreamEvent> {
-  const res = await fetch(withAdminApiPath(ENDPOINTS.llmCopilotChat.path), {
-    method: ENDPOINTS.llmCopilotChat.method,
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'Accept-Language': getActiveLocale() },
-    body: JSON.stringify(params),
+  return streamJsonSse(
+    ENDPOINTS.llmCopilotChat.path,
+    ENDPOINTS.llmCopilotChat.method,
+    params,
+    parseCopilotSseLine,
     signal,
-  });
-  if (!res.ok) {
-    const envelope = await parseErrorEnvelope(res);
-    if (res.status === 401) notifyUnauthorized();
-    throw new ApiError(res.status, resolveErrorMessage(res.status, envelope), envelope);
-  }
-  const reader = res.body?.getReader();
-  if (!reader) return;
-  const onAbort = () => { void reader.cancel().catch(() => {}); };
-  signal?.addEventListener('abort', onAbort, { once: true });
-  const decoder = new TextDecoder();
-  let buffer = '';
-  const parseLine = (rawLine: string): { done?: boolean; event?: CopilotStreamEvent } => {
-    const line = rawLine.trimEnd();
-    if (!line.startsWith('data: ')) return {};
-    const payload = line.slice(6);
-    if (payload === '[DONE]') return { done: true };
-    try {
-      const parsed = JSON.parse(payload) as CopilotStreamEvent;
-      return parsed && typeof parsed.type === 'string' ? { event: parsed } : {};
-    } catch {
-      return {};
-    }
-  };
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done || signal?.aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const rawLine of lines) {
-        const parsed = parseLine(rawLine);
-        if (parsed.done) return;
-        if (parsed.event) yield parsed.event;
-      }
-    }
-    if (!signal?.aborted) {
-      buffer += decoder.decode();
-      if (buffer) {
-        for (const rawLine of buffer.split('\n')) {
-          const parsed = parseLine(rawLine);
-          if (parsed.done) return;
-          if (parsed.event) yield parsed.event;
-        }
-      }
-    }
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
-    reader.releaseLock();
-  }
+  );
 }
 
 export const executeCopilotAction = (actionId: string, decision: 'approve' | 'reject') =>
@@ -225,40 +185,24 @@ export interface OperationsStatus {
     running_jobs: number; failed_jobs: number; last_failure_at?: MillisTime;
   };
 }
-export interface HealthDetail { status: 'ok' | 'degraded'; checks: Record<string, string> }
+interface HealthDetail { status: 'ok' | 'degraded'; checks: Record<string, string> }
 export interface UAFilterRule { id: string; name: string; pattern: string; enabled: boolean }
-export interface GuardRule { enabled: boolean; max: number; window_sec: number; block_sec: number }
-export interface AccessGuardConfig {
-  c2: { payload: GuardRule; ip: GuardRule };
-  anon_visit_log: { record: boolean; ip: GuardRule };
-  form_submit?: { target: GuardRule; ip: GuardRule };
-}
-export interface AccessGuardEvent {
-  id: string; at: string; entry: string; dimension: string; rule: string; key: string;
-  hits: number; until: string; manual: boolean; note?: string; released: boolean; active: boolean;
-}
-export interface AccessGuardManualBan {
-  ip: string;
-  note: string;
-  created_at?: string;
-  until?: string;
-  permanent?: boolean;
-}
-export interface AccessGuardStatus {
+export type { AccessGuardConfig, AccessGuardEvent, AccessGuardManualBan, GuardRule };
+interface AccessGuardStatus {
   config: AccessGuardConfig;
   events: AccessGuardEvent[];
   stats: Record<string, number>;
   manual_bans: AccessGuardManualBan[];
 }
 export type BannedEmailSourceFilter = '' | 'auto' | 'manual';
-export interface MCPSettings { enabled: boolean; groups: string[]; allow_sending: boolean }
+interface MCPSettings { enabled: boolean; groups: string[]; allow_sending: boolean }
 export type {
   MCPGroupCallStat, MCPStatsResetResponse, MCPStatsResponse, MCPStatsSummary,
   MCPTokenCallStat, MCPToolCallStat, SystemUpdateApplyResult, SystemUpdateBackup,
   SystemUpdateManifest, SystemUpdateOnlineCheck, SystemUpdatePreflight, SystemUpdateRecord,
   SystemUpdateStaged, SystemUpdateStatus,
 };
-export interface MCPStatsFilter { group?: string; token_id?: string; q?: string }
+interface MCPStatsFilter { group?: string; token_id?: string; q?: string }
 
 export const getOperationsStatus = apiCall<OperationsStatus>('operationsStatus');
 export async function getHealthDetail(): Promise<HealthDetail> {

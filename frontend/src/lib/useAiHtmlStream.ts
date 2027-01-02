@@ -9,7 +9,7 @@ export interface StagedHtmlCandidate {
   stopped: boolean;
 }
 
-export interface UseAiHtmlStreamOptions {
+interface UseAiHtmlStreamOptions {
   currentHtml: string;
   onApplyHtml: (nextHtml: string) => void;
   onCandidateChange?: (candidateHtml: string | null) => void;

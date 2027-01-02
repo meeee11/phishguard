@@ -7,7 +7,7 @@ import {
 import {
   Alert, Badge, Button, CodeEditor, CopyButton, Input, Modal, useConfirm,
 } from '@/design-system';
-import { triggerBlobDownload } from '@/api/client';
+import { getErrorMessage, triggerBlobDownload } from '@/api/client';
 import type {
   BehaviorProfileConfig, CompileOptionsConfig, WorkspaceFile,
 } from '@/api/builder';
@@ -239,7 +239,7 @@ export function BehaviorWorkspaceIde({
       onChange({ ...value, files: next });
       if (firstNewIdx !== undefined) openWorkspaceTab(next[firstNewIdx]!.path);
     } catch (e) {
-      setUploadError(e instanceof Error ? e.message : String(e));
+      setUploadError(getErrorMessage(e));
     } finally {
       setReading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';

@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@/design-system';
 import { Eye, RefreshCw, ShieldCheck, Trash2, UserCheck, UserX, Webhook } from 'lucide-react';
-import { toast } from 'sonner';
-import { getErrorMessage } from '@/api/client';
 import {
   clearSiteCallbacks, deleteSiteCallback, listSiteCallbacks, updateSite,
   type SiteCallbackCapture, type SiteCallbackCaptureConfig,
@@ -16,6 +14,7 @@ import {
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { formatDateTime, formatNumber, splitTokenList } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { usePageSize } from '@/lib/usePageSize';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
@@ -91,7 +90,7 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
     placeholderData: prev => prev,
   });
 
-  const saveConfigMutation = useMutation({
+  const saveConfigMutation = useAppMutation({
     mutationFn: () => {
       const nextCb = buildPayload(enabled, maxPerMin, redactKeysText, rules);
       return updateSite(site.id, {
@@ -101,6 +100,8 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
         },
       });
     },
+    invalidate: [queryKeys.sites.routes(site.id), queryKeys.sites.all],
+    successToast: t('sites.callbacks.savedToast'),
     onSuccess: updated => {
       const cb = updated.config?.callback_capture;
       const nextEnabled = Boolean(cb?.enabled);
@@ -112,36 +113,28 @@ export function SiteCallbacksTab({ site }: { site: SiteService }) {
       setRedactKeysText(nextRedact);
       setRules(nextRules);
       setSyncedSig(JSON.stringify(buildPayload(nextEnabled, nextMax, nextRedact, nextRules)));
-      toast.success(t('sites.callbacks.savedToast'));
       qc.setQueryData(queryKeys.sites.detail(site.id), updated);
-      void qc.invalidateQueries({ queryKey: queryKeys.sites.routes(site.id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.sites.all });
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
 
   useUnsavedTabGuard(isDirty && !saveConfigMutation.isPending);
   useSaveShortcut(Boolean(isDirty && !saveConfigMutation.isPending), () => saveConfigMutation.mutate(), { ignoreInDialog: true });
 
-  const deleteOneMutation = useMutation({
+  const deleteOneMutation = useAppMutation({
     mutationFn: (cid: string) => deleteSiteCallback(site.id, cid),
+    invalidate: [queryKeys.sites.callbacksAll(site.id)],
+    successToast: t('common.deleted'),
     onSuccess: (_res, cid) => {
-      toast.success(t('common.deleted'));
       setInspectItem(prev => (prev?.id === cid ? null : prev));
-      void qc.invalidateQueries({ queryKey: queryKeys.sites.callbacksAll(site.id) });
     },
-    onError: err => toast.error(getErrorMessage(err)),
   });
   const { mutate: deleteOneMutate } = deleteOneMutation;
 
-  const clearAllMutation = useMutation({
+  const clearAllMutation = useAppMutation({
     mutationFn: () => clearSiteCallbacks(site.id),
-    onSuccess: res => {
-      toast.success(t('sites.callbacks.clearedToast', { count: res.deleted }));
-      setInspectItem(null);
-      void qc.invalidateQueries({ queryKey: queryKeys.sites.callbacksAll(site.id) });
-    },
-    onError: err => toast.error(getErrorMessage(err)),
+    invalidate: [queryKeys.sites.callbacksAll(site.id)],
+    successToast: res => t('sites.callbacks.clearedToast', { count: res.deleted }),
+    onSuccess: () => setInspectItem(null),
   });
 
   const addPreset = (preset: 'redirect' | 'cors' | 'csrf') => {

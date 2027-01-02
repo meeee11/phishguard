@@ -101,14 +101,28 @@ export function LoadNotice({ label, stale, onRetry, className }: {
   );
 }
 
-export interface QueryBoundaryProps<T> {
-  isLoading: boolean; error: unknown; data: T | undefined; onRetry?: () => void;
-  loadingFallback?: ReactNode; errorFallback?: ReactNode; children: (data: T) => ReactNode;
+export interface QueryBoundaryProps<T = unknown> {
+  isLoading: boolean;
+  isError?: boolean;
+  error: unknown;
+  data?: T;
+  onRetry?: () => void;
+  errorTitle?: string;
+  inline?: boolean;
+  loadingFallback?: ReactNode;
+  errorFallback?: ReactNode;
+  children: ReactNode | ((data: T) => ReactNode);
 }
 
-export function QueryBoundary<T>({ isLoading, error, data, onRetry, loadingFallback, errorFallback, children }: QueryBoundaryProps<T>) {
+export function QueryBoundary<T = unknown>({
+  isLoading, isError, error, data, onRetry, errorTitle, inline, loadingFallback, errorFallback, children,
+}: QueryBoundaryProps<T>) {
   const { t } = useT();
-  if (isLoading && data === undefined) {
+  const hasError = isError ?? Boolean(error);
+  const isRenderProp = typeof children === 'function';
+
+  if (isLoading && (isRenderProp ? data === undefined : true)) {
+    if (inline) return <>{loadingFallback ?? <Skeleton className="h-24 w-full rounded-lg" />}</>;
     return (
       <div className="animate-delayed-reveal">
         {loadingFallback ?? (
@@ -121,14 +135,20 @@ export function QueryBoundary<T>({ isLoading, error, data, onRetry, loadingFallb
   }
   const defaultError = (tone: AlertTone) => (
     <Alert
-      tone={tone} title={t('common.loadFailed')}
+      tone={tone} title={errorTitle ?? t('common.loadFailed')}
       action={onRetry && <Button size="xs" variant="secondary" onClick={onRetry}><RefreshCw className="h-3 w-3" />{t('common.retry')}</Button>}
     >
       {getErrorMessage(error, t('common.loadFailed'))}
     </Alert>
   );
-  if (error && data === undefined) return errorFallback ?? <div className="p-5">{defaultError('danger')}</div>;
-  if (data === undefined) return null;
-  if (error) return <div className="space-y-4">{errorFallback ?? defaultError('warning')}{children(data)}</div>;
-  return <>{children(data)}</>;
+  if (hasError && (!isRenderProp || data === undefined)) {
+    if (errorFallback) return <>{errorFallback}</>;
+    return inline ? defaultError('danger') : <div className="p-5">{defaultError('danger')}</div>;
+  }
+  if (isRenderProp) {
+    if (data === undefined) return null;
+    if (hasError) return <div className="space-y-4">{errorFallback ?? defaultError('warning')}{children(data)}</div>;
+    return <>{children(data)}</>;
+  }
+  return <>{children}</>;
 }

@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ApiError, apiRequest, extractFieldErrors,
-  registerApiLocaleProvider, registerServerMessageResolver,
+  ApiError, apiRequest, extractFieldErrors, registerApiLocaleProvider,
 } from './client';
 import { setAdminPath } from '@/lib/adminPath';
 
 afterEach(() => {
   vi.restoreAllMocks();
-  registerServerMessageResolver(() => null);
   registerApiLocaleProvider(() => 'zh-CN');
   setAdminPath('');
 });
@@ -30,21 +28,20 @@ describe('api/client contract & boundary helpers', () => {
     expect(extractFieldErrors(new Error('plain'))).toEqual({});
   });
 
-  it('resolves server error key through registered i18n mirror resolver before detail fallback', async () => {
+  it('forwards active Accept-Language and surfaces server-localized RFC 9457 detail', async () => {
     setAdminPath('/manage-abc');
     registerApiLocaleProvider(() => 'en-US');
-    registerServerMessageResolver((key, params) =>
-      key === 'campaign.enroll_limit' ? `Enroll at most ${params?.max} targets` : null,
-    );
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
-      JSON.stringify({ status: 422, detail: '单次入列不能超过 500 个目标', key: 'campaign.enroll_limit', params: { max: 500 }, fields: { targets: ['too many'] } }),
+      JSON.stringify({ status: 422, detail: 'Enroll at most 500 targets at a time', key: 'campaign.enroll_limit', params: { max: 500 }, fields: { targets: ['too many'] } }),
       { status: 422, headers: { 'Content-Type': 'application/problem+json' } },
     ));
     await expect(apiRequest('campaignsCreate', { body: { name: 'demo' } })).rejects.toMatchObject({
-      name: 'ApiError', status: 422, message: 'Enroll at most 500 targets',
+      name: 'ApiError', status: 422, message: 'Enroll at most 500 targets at a time',
       key: 'campaign.enroll_limit', fields: { targets: ['too many'] },
     });
     expect(fetchMock).toHaveBeenCalledWith('/manage-abc/api/campaigns', expect.objectContaining({ method: 'POST' }));
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('Accept-Language')).toBe('en-US');
   });
 
   it('falls back to RFC 9457 detail when key is absent', async () => {

@@ -1,13 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowUpRight, Bell, BellRing, Check, CheckCheck, Clock, Play, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
-import { getErrorMessage } from '@/api/client';
-import type { Notification, NotificationStats, PaginatedResponse } from '@/api/generated';
+import type { Notification } from '@/api/generated';
 import {
-  batchNotificationAction, clearReadNotifications, deleteNotification, getNotificationStats,
-  getNotificationWebhooks, listNotifications, markAllNotificationsRead, markNotificationRead, simulateNotification,
+  batchNotificationAction, getNotificationStats, getNotificationWebhooks, listNotifications, simulateNotification,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import {
@@ -17,9 +14,11 @@ import {
 import { useT, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatNumber, formatRelativeTime } from '@/lib/format';
+import { useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
 import { usePageSize } from '@/lib/usePageSize';
 import { useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
+import { useNotificationMutations } from './useNotificationMutations';
 
 const LEVEL_KEY: Record<string, TranslationKey> = {
   info: 'notifications.level.info', warning: 'notifications.level.warning',
@@ -32,12 +31,6 @@ const TYPE_KEY: Record<string, TranslationKey> = {
 };
 const levelTone = (l: string): 'danger' | 'warning' | 'info' | 'neutral' =>
   l === 'error' || l === 'critical' ? 'danger' : l === 'warning' ? 'warning' : l === 'info' ? 'info' : 'neutral';
-
-type SnapCtx = {
-  prevLists: Array<[QueryKey, PaginatedResponse<Notification> | undefined]>;
-  prevStats: NotificationStats | undefined;
-  prevCount: { count: number } | undefined;
-};
 
 export function NotificationsPage() {
   const { t, locale } = useT();
@@ -75,78 +68,14 @@ export function NotificationsPage() {
     ? (['feishu', 'wecom', 'dingtalk', 'webhook'] as const).filter(k => webhooksQuery.data[k]?.enabled && Boolean(webhooksQuery.data[k]?.url)).length
     : 0;
 
-  const snapshot = async (): Promise<SnapCtx> => {
-    await qc.cancelQueries({ queryKey: queryKeys.notifications.all });
-    return {
-      prevLists: qc.getQueriesData<PaginatedResponse<Notification>>({ queryKey: queryKeys.notifications.listAll }),
-      prevStats: qc.getQueryData<NotificationStats>(queryKeys.notifications.stats),
-      prevCount: qc.getQueryData<{ count: number }>(queryKeys.notifications.unreadCount),
-    };
-  };
-  const rollback = (err: unknown, ctx?: SnapCtx) => {
-    for (const [k, d] of ctx?.prevLists ?? []) qc.setQueryData(k, d);
-    if (ctx?.prevStats !== undefined) qc.setQueryData(queryKeys.notifications.stats, ctx.prevStats);
-    if (ctx?.prevCount !== undefined) qc.setQueryData(queryKeys.notifications.unreadCount, ctx.prevCount);
-    toast.error(getErrorMessage(err));
-  };
-  const patchLists = (fn: (o: PaginatedResponse<Notification>) => PaginatedResponse<Notification>) =>
-    qc.setQueriesData<PaginatedResponse<Notification>>({ queryKey: queryKeys.notifications.listAll }, o => (o && Array.isArray(o.data) ? fn(o) : o));
+  const {
+    markReadMutation, markAllMutation, deleteMutation, clearReadMutation,
+  } = useNotificationMutations({ unreadOnly, rows, toastOnMarkAll: true });
 
-  const markReadMutation = useMutation({
-    mutationFn: markNotificationRead,
-    onMutate: async id => {
-      const ctx = await snapshot();
-      patchLists(o => ({ ...o, data: unreadOnly ? o.data.filter(i => i.id !== id) : o.data.map(i => (i.id === id ? { ...i, read: true } : i)) }));
-      if (ctx.prevStats && ctx.prevStats.unread > 0) qc.setQueryData(queryKeys.notifications.stats, { ...ctx.prevStats, unread: ctx.prevStats.unread - 1 });
-      if (ctx.prevCount && ctx.prevCount.count > 0) qc.setQueryData(queryKeys.notifications.unreadCount, { count: ctx.prevCount.count - 1 });
-      return ctx;
-    },
-    onError: (err, _id, ctx) => rollback(err, ctx),
-    onSettled: invalidate,
-  });
-
-  const markAllMutation = useMutation({
-    mutationFn: markAllNotificationsRead,
-    onMutate: async () => {
-      const ctx = await snapshot();
-      patchLists(o => ({ ...o, data: unreadOnly ? [] : o.data.map(i => ({ ...i, read: true })) }));
-      if (ctx.prevStats) qc.setQueryData(queryKeys.notifications.stats, { ...ctx.prevStats, unread: 0 });
-      qc.setQueryData(queryKeys.notifications.unreadCount, { count: 0 });
-      return ctx;
-    },
-    onSuccess: () => toast.success(t('notifications.markedAllToast')),
-    onError: (err, _v, ctx) => rollback(err, ctx),
-    onSettled: invalidate,
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: deleteNotification,
-    onMutate: async id => {
-      const ctx = await snapshot();
-      const target = rows.find(r => r.id === id);
-      patchLists(o => ({ ...o, total: Math.max(0, o.total - 1), data: o.data.filter(i => i.id !== id) }));
-      if (ctx.prevStats) {
-        qc.setQueryData(queryKeys.notifications.stats, {
-          ...ctx.prevStats,
-          total: Math.max(0, ctx.prevStats.total - 1),
-          unread: target && !target.read ? Math.max(0, ctx.prevStats.unread - 1) : ctx.prevStats.unread,
-        });
-      }
-      return ctx;
-    },
-    onError: (err, _id, ctx) => rollback(err, ctx),
-    onSettled: invalidate,
-  });
-
-  const clearReadMutation = useMutation({
-    mutationFn: clearReadNotifications,
-    onSuccess: res => { toast.success(t('notifications.clearedReadToast', { count: res.deleted })); invalidate(); },
-    onError: err => toast.error(getErrorMessage(err)),
-  });
-  const simulateMutation = useMutation({
+  const simulateMutation = useAppMutation({
     mutationFn: simulateNotification,
-    onSuccess: () => { toast.success(t('notifications.simulatedToast')); invalidate(); },
-    onError: err => toast.error(getErrorMessage(err)),
+    invalidate: [queryKeys.notifications.all],
+    successToast: t('notifications.simulatedToast'),
   });
 
   const selectedSet = new Set(selectedIds);
@@ -163,7 +92,7 @@ export function NotificationsPage() {
   return (
     <PageContainer>
       <PageHeader
-        title={t('notifications.title')}
+        title={t('nav.notifications')}
         description={t('notifications.subtitle')}
         actions={
           <>

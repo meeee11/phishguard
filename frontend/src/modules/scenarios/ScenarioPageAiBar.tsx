@@ -1,13 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
-import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, ShieldCheck, Sparkles, Wand2, Wrench,
-} from 'lucide-react';
+import { CheckCircle2, ShieldCheck, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ScenarioAISiblingPage } from '@/api/content';
 import { Badge, Button } from '@/design-system';
 import { useT, type TranslationKey } from '@/i18n';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useGlobalAi, useRegisterAiContext, type ScenarioPageAiContextData } from '@/modules/ai/globalAiStore';
+import { AiQualityIssueBar } from '@/modules/ai/AiQualityIssueBar';
+import { useRegisterAiContext, type ScenarioPageAiContextData } from '@/modules/ai/globalAiStore';
 import {
   analyzePageQuality, applyQuickFixErrorSlot, applyQuickFixViewport,
   type ClientPageQualityIssue, type PageQualityIssueCode,
@@ -53,7 +52,7 @@ const ISSUE_HINT_KEY: Record<PageQualityIssueCode, TranslationKey> = {
   missing_focus_visible: 'scenarios.quality.hint.missing_focus_visible',
 };
 
-export interface ScenarioPageAiBarProps {
+interface ScenarioPageAiBarProps {
   pageId: string;
   htmlContent: string;
   stagedHtml?: string | null;
@@ -76,7 +75,6 @@ export function ScenarioPageAiBar({
   expectedActions, scenarioName, themeCss, siblingPages, disabled, onApplyHtml, onCandidateChange,
 }: ScenarioPageAiBarProps) {
   const { t } = useT();
-  const { open: aiOpen, toggle: toggleAi, openWith } = useGlobalAi();
   const [issuesOpen, setIssuesOpen] = useState(false);
 
   const effectiveHtml = stagedHtml ?? htmlContent;
@@ -131,74 +129,50 @@ export function ScenarioPageAiBar({
   };
 
   return (
-    <div className="mb-4 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-2">
+    <AiQualityIssueBar
+      className="mb-4"
+      left={(
+        <>
           <Badge tone={scoreTone} size="sm" className="tnum">
             {quality.issues.length === 0 ? <CheckCircle2 className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
             {t('scenarios.quality.scoreLabel', { score: quality.score })}
           </Badge>
-          {quality.issues.length === 0 ? (
+          {quality.issues.length === 0 && (
             <span className="text-xs text-ink-muted">{t('scenarios.quality.allPassed')}</span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIssuesOpen(v => !v)}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted hover:text-ink"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-              <span>{t('scenarios.quality.issueSummary', { count: quality.issues.length })}</span>
-              {issuesOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            </button>
           )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {quality.issues.length > 0 && !disabled && (
-            <Button
-              size="xs"
-              variant="secondary"
-              disabled={!htmlContent.trim()}
-              onClick={() => openWith({ panelTab: 'context', mode: 'fix', autoRun: true })}
-            >
-              <Wrench className="h-3 w-3" />{t('scenarios.quality.aiFixAll')}
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant={aiOpen ? 'primary' : 'secondary'}
-            disabled={disabled}
-            onClick={() => (aiOpen ? toggleAi() : openWith({ panelTab: 'context' }))}
-          >
-            <Sparkles className="h-3 w-3" />
-            {t('scenarios.ai.pageStudioToggle')}
-          </Button>
-        </div>
-      </div>
-
-      {issuesOpen && quality.issues.length > 0 && (
-        <div className="rounded-xl border border-border bg-surface p-3 shadow-2xs">
-          <ul className="divide-y divide-border/70">
-            {quality.issues.map((iss, idx) => (
-              <li key={`${iss.code}-${idx}`} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink">
-                    <Badge size="sm" tone={iss.severity === 'error' ? 'danger' : iss.severity === 'warning' ? 'warning' : 'info'}>
-                      {iss.severity === 'error' ? t('scenarios.quality.severity.error') : iss.severity === 'warning' ? t('scenarios.quality.severity.warning') : t('scenarios.quality.severity.info')}
-                    </Badge>
-                    <span>{describeIssue(iss)}</span>
-                  </div>
-                  <p className="text-[11px] leading-relaxed text-ink-muted">{t(ISSUE_HINT_KEY[iss.code])}</p>
-                </div>
-                {iss.quickFixable && !disabled && (
-                  <Button size="xs" variant="ghost" onClick={() => handleQuickFix(iss.code)}>
-                    <Wand2 className="h-3 w-3" />{t('scenarios.quality.quickFix')}
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
+        </>
       )}
-    </div>
+      issueCount={quality.issues.length}
+      issueSummaryLabel={t('scenarios.quality.issueSummary', { count: quality.issues.length })}
+      issuesOpen={issuesOpen}
+      onToggleIssues={() => setIssuesOpen(v => !v)}
+      showFixAll={quality.issues.length > 0 && !disabled}
+      fixAllDisabled={!htmlContent.trim()}
+      fixAllLabel={t('scenarios.quality.aiFixAll')}
+      studioLabel={t('scenarios.ai.pageStudioToggle')}
+      studioDisabled={disabled}
+      issuesPanel={(
+        <ul className="divide-y divide-border/70">
+          {quality.issues.map((iss, idx) => (
+            <li key={`${iss.code}-${idx}`} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink">
+                  <Badge size="sm" tone={iss.severity === 'error' ? 'danger' : iss.severity === 'warning' ? 'warning' : 'info'}>
+                    {iss.severity === 'error' ? t('scenarios.quality.severity.error') : iss.severity === 'warning' ? t('scenarios.quality.severity.warning') : t('scenarios.quality.severity.info')}
+                  </Badge>
+                  <span>{describeIssue(iss)}</span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-ink-muted">{t(ISSUE_HINT_KEY[iss.code])}</p>
+              </div>
+              {iss.quickFixable && !disabled && (
+                <Button size="xs" variant="ghost" onClick={() => handleQuickFix(iss.code)}>
+                  <Wand2 className="h-3 w-3" />{t('scenarios.quality.quickFix')}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    />
   );
 }

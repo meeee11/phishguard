@@ -4,7 +4,7 @@ import { getErrorMessage } from '@/api/client';
 import type { BatchResultResponse } from '@/api/generated';
 import { useT } from '@/i18n';
 
-export interface BatchActionOptions {
+interface BatchActionOptions {
   execute: (ids: string[]) => Promise<BatchResultResponse>;
   onDone?: (result: BatchResultResponse) => void;
   successMessage?: (result: BatchResultResponse) => string;

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type DragEvent } from 'react';
 
-export interface UseFileDropOptions {
+interface UseFileDropOptions {
   disabled?: boolean;
   requireFiles?: boolean;
   onDropFiles: (files: FileList) => void;

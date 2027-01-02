@@ -30,7 +30,7 @@ const ADV_MATCH_KEY: Record<AdvMatch, TranslationKey> = {
 const isAdvMatch = (m: string): m is AdvMatch => m === 'selector' || m === 'url_contains' || m === 'url_prefix';
 
 function kindBadgeMeta(el: ScannedTrackableElement): { tone: BadgeTone; Icon: typeof Link2; key: TranslationKey } {
-  if (el.category === 'download') return { tone: 'risk', Icon: Download, key: 'scenarios.tracking.kind.download' };
+  if (el.category === 'download') return { tone: 'risk', Icon: Download, key: 'common.download' };
   if (el.category === 'button') return { tone: 'neutral', Icon: MousePointerClick, key: 'scenarios.tracking.kind.button' };
   if (el.category === 'input') return { tone: 'neutral', Icon: FormInput, key: 'scenarios.tracking.kind.input' };
   if (el.linkKind === 'internal') return { tone: 'brand', Icon: Link2, key: 'scenarios.tracking.kind.internal' };

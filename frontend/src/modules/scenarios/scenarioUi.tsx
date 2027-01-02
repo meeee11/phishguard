@@ -46,7 +46,7 @@ export function PageMetaBadges({ page, isEntry, defaultMaxSubmits = 5 }: { page:
   const sp = typeof cfg.submit_policy === 'string' ? cfg.submit_policy : '';
   return (
     <>
-      {isEntry && <Badge size="sm" tone="brand">{t('scenarios.editor.entryBadge')}</Badge>}
+      {isEntry && <Badge size="sm" tone="brand">{t('scenarios.aiModal.entryTag')}</Badge>}
       <Badge size="sm" tone="neutral">{labelOf(t, PAGE_TYPE_KEY, page.page_type)}</Badge>
       {page.page_type === 'form' && sp === 'allow_retry' && <Badge size="sm" tone="info">{t('scenarios.submitPolicy.badgeRetry', { max: posInt(cfg.max_submits, defaultMaxSubmits) })}</Badge>}
       {page.page_type === 'form' && sp === 'unlimited' && <Badge size="sm" tone="warning">{t('scenarios.submitPolicy.badgeUnlimited')}</Badge>}
