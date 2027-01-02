@@ -1579,12 +1579,7 @@ func (w *asyncWriter) loop() {
 				break drain
 			}
 		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
+		timer.Stop()
 		w.commitBatch(batch)
 		if barrier != nil {
 			close(barrier)

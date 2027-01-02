@@ -46,12 +46,12 @@
    - 过滤后若**只剩 1 个**真实物理网口 IP，直接使用并在汇报中明确告知用户；
    - 过滤后若仍有**多个真实物理网口**（例如同时连了公司有线以太网 `10.x` 和无线 WLAN `192.168.x`）且收件人网络不明确，**停下用一张简表一次性让用户确认**（不要拆成多轮问答）。
 4. **二维码长度与可达性红线**：
-   - 模板含 `{{.QRCode}}` 时，`len(public_url) + len("/qr/") + 32 <= 213` 字节；若 `public_url` 为私网/回环 IP，须提前向用户说明外网/手机扫码会打不开。
+   - 模板含 `{{.QRCode}}` 时，`len(public_url) + len("/qr/") + 20 <= 213` 字节；若 `public_url` 为私网/回环 IP，须提前向用户说明外网/手机扫码会打不开。
 
 ### 站点启停与热更新约束
 - 刚创建的站点处于 `stopped` 状态，必须调用 `sites_start` 启动后，演练发前检查 `site_service` 才能通过。
 - **零停机热更新**：站点运行期间，修改 `config`（入口链接与会话模式/路由前缀/响应头/兜底/访问策略/子路径挂载/回调捕获）、`public_url`、`name`、`scenario_id`，以及通过 `sites_certificate_set` / `sites_certificate_delete` 替换域名或端口 HTTPS 证书均**即时生效无需停站**。
-- **需停站的操作**：仅修改监听绑定字段（`serving_mode` / `bind_addr` / `port` / `scheme` / `hostnames`）或编辑已绑定场景内部的页面与流转前，需先 `sites_stop`，改完后再 `sites_start`。
+- **需停站的操作**：仅修改监听绑定字段（`serving_mode` / `bind_addr` / `port` / `scheme` / `hostnames`）前需先 `sites_stop`，改完后再 `sites_start`；已绑定场景的页面与流转编辑可通过 `scenarios_publish` 零停机发布新快照。
 
 ---
 

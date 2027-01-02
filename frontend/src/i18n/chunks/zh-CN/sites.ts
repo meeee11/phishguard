@@ -201,8 +201,6 @@ export const sites = {
   "sites.modal.tunnelTokenWillClear": '保存后将删除当前站点已存储的 Cloudflare Tunnel Token。',
   "sites.tunnel.startNamedBtn": '启动固定隧道',
   "sites.tunnel.namedRunningHint": '固定隧道已接入 Cloudflare 边缘网络，请通过 Zero Trust 控制台绑定的自定义域名访问本站点。',
-  "sites.tunnel.showToken": '显示 Token',
-  "sites.tunnel.hideToken": '隐藏 Token',
   "sites.tunnel.proxyGenToggle": '反向代理配置生成 (Nginx / Caddy)',
   "sites.tunnel.proxyGenDesc": '已按当前站点监听地址与域名生成反代片段；上线后请将反代服务器 IP 加入「系统设置 → 代理与 IP 归属地」可信代理网段以获取真实访客 IP。',
   "sites.tunnel.proxyCopySnippet": '复制配置片段',

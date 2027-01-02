@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { zhCN } from './zh-CN';
 import { enUS } from './en-US';
@@ -96,5 +98,43 @@ describe('i18n dictionary contract', () => {
       else localStorage.setItem(LOCALE_STORAGE_KEY, prev);
       await initI18n();
     }
+  });
+
+  it('has no unreferenced translation keys in frontend source', () => {
+    const srcDir = path.resolve(process.cwd(), 'src');
+    const excludeFiles = new Set([
+      'i18n/zh-CN.ts',
+      'i18n/en-US.ts',
+      'i18n/i18n.test.ts',
+      'i18n/serverMirrors.test.ts',
+    ]);
+    const walk = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        if (statSync(full).isDirectory()) out.push(...walk(full));
+        else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
+      }
+      return out;
+    };
+    const consumerText = walk(srcDir)
+      .filter(f => {
+        const rel = path.relative(srcDir, f).replace(/\\/g, '/');
+        return !rel.startsWith('i18n/chunks/') && !excludeFiles.has(rel);
+      })
+      .map(f => readFileSync(f, 'utf8'))
+      .join('\n');
+
+    const dynPrefixes = new Set<string>(['server.']);
+    for (const m of consumerText.matchAll(/`([a-zA-Z0-9_.-]+\.)\$\{/g)) dynPrefixes.add(m[1]!);
+    for (const m of consumerText.matchAll(/['"]([a-zA-Z0-9_.-]+\.)['"]\s*\+/g)) dynPrefixes.add(m[1]!);
+
+    const unused: string[] = [];
+    for (const key of Object.keys(zhCN)) {
+      if (consumerText.includes(key)) continue;
+      if ([...dynPrefixes].some(p => key.startsWith(p))) continue;
+      unused.push(key);
+    }
+    expect(unused).toEqual([]);
   });
 });

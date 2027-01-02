@@ -110,10 +110,12 @@ func (s *Service) hasCache(key string) bool {
 	if ok {
 		return true
 	}
-	if _, ok := s.readDiskCache(key); ok {
-		return true
+	path := s.cachePath(key)
+	if path == "" {
+		return false
 	}
-	return false
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0 && info.Size() <= cacheEntryMaxData
 }
 
 func (s *Service) InvalidateBaseCache() {

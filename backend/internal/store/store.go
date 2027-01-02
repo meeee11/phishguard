@@ -261,7 +261,6 @@ type ProfileRepo interface {
 
 type RuntimeHeaderRepo interface {
 	ListRuntimeHeaders(ctx context.Context) ([]RuntimeHeader, error)
-	GetRuntimeHeader(ctx context.Context, name string) (RuntimeHeader, error)
 	CreateRuntimeHeader(ctx context.Context, h RuntimeHeader) (RuntimeHeader, error)
 	UpdateRuntimeHeader(ctx context.Context, h RuntimeHeader) (RuntimeHeader, error)
 	DeleteRuntimeHeader(ctx context.Context, name string) error
@@ -318,7 +317,6 @@ type HostRepo interface {
 	DeleteHost(ctx context.Context, id string) ([]string, error)
 	MergeHosts(ctx context.Context, targetID, sourceID string) (Host, error)
 	ListHostPayloadLinks(ctx context.Context, hostID string) ([]HostPayloadLink, error)
-	ListHosts(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]Host, int, error)
 	QueryHosts(ctx context.Context, q HostQuery) ([]Host, int, error)
 	SearchHosts(ctx context.Context, search string, limit int) ([]Host, error)
 }

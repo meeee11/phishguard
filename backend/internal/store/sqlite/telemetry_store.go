@@ -141,12 +141,6 @@ func (s *Store) ListObservationsByRun(ctx context.Context, runID string) ([]mode
 	return queryAll(ctx, s.reader(ctx), `SELECT id, run_id, payload_id, host_id, instance, module_type, schema_version, data_json, captured_at, created_at FROM payload_observations WHERE run_id=? ORDER BY created_at DESC, rowid DESC`, []any{runID}, scanObservation)
 }
 
-func scanRun(r rowScanner) (model.PayloadRun, error) {
-	var p model.PayloadRun
-	err := r.Scan(&p.ID, &p.PayloadID, &p.ListenerID, &p.HostID, &p.SessionID, &p.SourceIP, &p.ClientVersion, &p.StartedAt, &p.ReceivedAt, &p.CreatedAt)
-	return p, err
-}
-
 const runEnrichedSelect = `SELECT pr.id, pr.payload_id, pr.listener_id, pr.host_id, pr.session_id, pr.source_ip, pr.client_version, pr.started_at, pr.received_at, pr.created_at,
 	COALESCE(h.hostname,''), COALESCE(h.username,''), COALESCE(h.domain,''), COALESCE(h.os_version,''),
 	COALESCE(ip.target_label,''), COALESCE(ip.campaign_id,''), COALESCE(ip.artifact_filename,''),
@@ -696,8 +690,6 @@ func (s *Store) EvidenceQuota(ctx context.Context) (model.EvidenceQuota, error) 
 	return q, err
 }
 
-const _ = time.Second
-
 func (s *Store) PruneEvidenceLinks(ctx context.Context, payloadID, category string, maxFiles, keep int, campaignID string, campaignMax, campaignKeep int) ([]string, []model.EvidenceBlob, error) {
 	var removedLinks []string
 	var orphans []model.EvidenceBlob
@@ -778,6 +770,21 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 	var orphans []model.EvidenceBlob
 	err := s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
+		deleteLinksAndDecrement := func(ids []string, counts map[string]int) error {
+			if len(ids) > 0 {
+				if err := chunkStrings(ids, defaultChunkSize, func(chunk []string) error {
+					return execOp(txCtx, exec, "gc evidence links", `DELETE FROM evidence_links WHERE id IN (`+placeholders(len(chunk))+`)`, toAnySlice(chunk)...)
+				}); err != nil {
+					return err
+				}
+			}
+			for sha, count := range counts {
+				if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256=?`, count, sha); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		type linkRow struct{ id, sha string }
 		scanLink := func(r rowScanner) (linkRow, error) {
 			var l linkRow
@@ -788,17 +795,14 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 		if err != nil {
 			return err
 		}
-		counts := map[string]int{}
+		ttlIDs := make([]string, 0, len(rows))
+		ttlCounts := make(map[string]int, len(rows))
 		for _, l := range rows {
-			if err := execOp(txCtx, exec, "gc evidence link", `DELETE FROM evidence_links WHERE id=?`, l.id); err != nil {
-				return err
-			}
-			counts[l.sha]++
+			ttlIDs = append(ttlIDs, l.id)
+			ttlCounts[l.sha]++
 		}
-		for sha, count := range counts {
-			if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - ?) WHERE sha256=?`, count, sha); err != nil {
-				return err
-			}
+		if err := deleteLinksAndDecrement(ttlIDs, ttlCounts); err != nil {
+			return err
 		}
 		// 2) Global bytes quota: evict oldest unpinned links until under budget.
 		if maxBytes > 0 {
@@ -807,29 +811,41 @@ func (s *Store) GCExpiredEvidence(ctx context.Context, before doctime.Instant, m
 				return err
 			}
 			if total > maxBytes {
-				rows, err := queryAll(txCtx, exec, `SELECT id, blob_sha256 FROM evidence_links WHERE pinned = 0 ORDER BY received_at ASC, rowid ASC LIMIT 10000`, nil, scanLink)
+				type quotaRow struct {
+					id, sha string
+					size    int64
+					refs    int
+				}
+				qRows, err := queryAll(txCtx, exec, `SELECT l.id, l.blob_sha256, b.size_bytes, b.ref_count FROM evidence_links l JOIN evidence_blobs b ON b.sha256 = l.blob_sha256 WHERE l.pinned = 0 ORDER BY l.received_at ASC, l.rowid ASC LIMIT 10000`, nil, func(r rowScanner) (quotaRow, error) {
+					var q quotaRow
+					return q, r.Scan(&q.id, &q.sha, &q.size, &q.refs)
+				})
 				if err != nil {
 					return err
 				}
-				for _, l := range rows {
+				remRefs := make(map[string]int, len(qRows))
+				evictIDs := make([]string, 0)
+				evictCounts := make(map[string]int)
+				for _, q := range qRows {
 					if total <= maxBytes {
 						break
 					}
-					var size int64
-					if err := exec.QueryRowContext(txCtx, `SELECT size_bytes FROM evidence_blobs WHERE sha256=?`, l.sha).Scan(&size); err != nil {
-						continue
+					curRefs, seen := remRefs[q.sha]
+					if !seen {
+						curRefs = q.refs
 					}
-					var refs int
-					_ = exec.QueryRowContext(txCtx, `SELECT ref_count FROM evidence_blobs WHERE sha256=?`, l.sha).Scan(&refs)
-					if err := execOp(txCtx, exec, "gc evidence link", `DELETE FROM evidence_links WHERE id=?`, l.id); err != nil {
-						return err
+					evictIDs = append(evictIDs, q.id)
+					evictCounts[q.sha]++
+					if curRefs > 0 {
+						curRefs--
+						if curRefs == 0 {
+							total -= q.size
+						}
 					}
-					if err := execOp(txCtx, exec, "gc decrement blob", `UPDATE evidence_blobs SET ref_count = MAX(0, ref_count - 1) WHERE sha256=?`, l.sha); err != nil {
-						return err
-					}
-					if refs <= 1 {
-						total -= size
-					}
+					remRefs[q.sha] = curRefs
+				}
+				if err := deleteLinksAndDecrement(evictIDs, evictCounts); err != nil {
+					return err
 				}
 			}
 		}
@@ -1006,12 +1022,6 @@ func (s *Store) QueryEvidence(ctx context.Context, q model.EvidenceQuery) ([]mod
 	countSQL := `SELECT COUNT(*) FROM evidence_links l JOIN evidence_blobs b ON b.sha256 = l.blob_sha256` + where
 	dataSQL := evidenceSelect + where + ` ORDER BY l.received_at DESC, l.rowid DESC`
 	return listPage(ctx, s.reader(ctx), countSQL, dataSQL, w.args, q.Page, q.PageSize, scanEvidence)
-}
-
-// Legacy compatibility wrappers retained for existing search/beacon handlers
-// during the v4 rollout.
-func (s *Store) ListHosts(ctx context.Context, listenerID, search, activity string, page, pageSize int) ([]model.Host, int, error) {
-	return s.QueryHosts(ctx, model.HostQuery{Page: page, PageSize: pageSize, ListenerID: listenerID, Search: search, Activity: activity})
 }
 
 func (s *Store) SearchHosts(ctx context.Context, search string, limit int) ([]model.Host, error) {

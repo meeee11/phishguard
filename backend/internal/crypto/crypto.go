@@ -23,7 +23,6 @@ import (
 
 const (
 	masterKeyFileName     = "master.key"
-	beaconKeyFileName     = "beacon_rsa.pem"
 	beaconTLSCertFileName = "beacon_tls.pem"
 )
 
@@ -61,53 +60,6 @@ func EnsureMasterKey(dataDir string) ([]byte, error) {
 		return LoadMasterKey(dataDir)
 	}
 	return DeriveKeyFromToken(token), nil
-}
-
-func EnsureBeaconKeyPair(dataDir string) (*rsa.PrivateKey, error) {
-	path := filepath.Join(dataDir, beaconKeyFileName)
-	parse := func(raw []byte) (*rsa.PrivateKey, error) {
-		block, _ := pem.Decode(raw)
-		if block == nil || block.Type != "RSA PRIVATE KEY" {
-			return nil, fmt.Errorf("parse beacon key: invalid PEM")
-		}
-		priv, err := x509.ParsePKCS1PrivateKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("parse beacon key: %w", err)
-		}
-		if priv.N.BitLen() != 2048 {
-			return nil, fmt.Errorf("parse beacon key: unexpected modulus size %d", priv.N.BitLen())
-		}
-		return priv, nil
-	}
-	if raw, err := os.ReadFile(path); err == nil {
-		return parse(raw)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("read beacon key: %w", err)
-	}
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, fmt.Errorf("generate beacon key pair: %w", err)
-	}
-	existed, err := writeExclusiveFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}), "beacon key")
-	if err != nil {
-		return nil, err
-	}
-	if existed {
-		raw, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil, fmt.Errorf("read beacon key after create race: %w", rerr)
-		}
-		return parse(raw)
-	}
-	return priv, nil
-}
-
-func BeaconPublicKeyHex(pub *rsa.PublicKey) (string, string) {
-	if pub == nil {
-		return "", ""
-	}
-	e := uint32(pub.E)
-	return hex.EncodeToString(pub.N.Bytes()), hex.EncodeToString([]byte{byte(e >> 16), byte(e >> 8), byte(e)})
 }
 
 func generateSelfSignedPEM(years int) ([]byte, []byte, error) {

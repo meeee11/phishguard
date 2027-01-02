@@ -192,7 +192,7 @@ export default defineConfig(({ mode }) => {
               },
               {
                 name: 'codemirror-core',
-                test: /[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands|search|autocomplete)|@lezer[\\/](common|highlight|lr)|@marijn|style-mod|w3c-keyname|crelt)[\\/]/,
+                test: /[\\/]node_modules[\\/](@codemirror[\\/](state|view|language|commands|search|autocomplete|theme-one-dark)|@lezer[\\/](common|highlight|lr)|@marijn|style-mod|w3c-keyname|crelt)[\\/]/,
                 priority: 65,
               },
               {
@@ -211,20 +211,21 @@ export default defineConfig(({ mode }) => {
                 priority: 55,
               },
               // 3. Lazy Radix overlay sub-layers (higher priority than cmdk/Dialog/Popover
-              // so Popover on Login/AppShell never pulls cmdk or Dialog).
+              // so Popover on Login/AppShell never pulls cmdk or Dialog, and ds-primitives
+              // Checkbox/Switch/Tabs only depend on radix-core, never popper or dialog).
               {
                 name: 'radix-core',
-                test: /[\\/]node_modules[\\/]@radix-ui[\\/](primitive|number|react-(context|use-layout-effect|primitive|use-effect-event|use-controllable-state|id|use-callback-ref|collection|direction|roving-focus|use-is-hydrated))[\\/]/,
+                test: /[\\/]node_modules[\\/]@radix-ui[\\/](primitive|number|react-(context|use-layout-effect|primitive|use-effect-event|use-controllable-state|id|use-callback-ref|collection|direction|roving-focus|use-is-hydrated|use-size|presence))[\\/]/,
                 priority: 52,
               },
               {
                 name: 'radix-popper',
-                test: /[\\/]node_modules[\\/](@floating-ui|@radix-ui[\\/]react-(popper|arrow|use-size))[\\/]/,
+                test: /[\\/]node_modules[\\/](@floating-ui|@radix-ui[\\/]react-(popper|arrow))[\\/]/,
                 priority: 50,
               },
               {
                 name: 'radix-layer',
-                test: /[\\/]node_modules[\\/](react-remove-scroll|aria-hidden|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|tslib|@radix-ui[\\/]react-(dialog|dismissable-layer|focus-scope|focus-guards|portal|presence|visually-hidden))[\\/]/,
+                test: /[\\/]node_modules[\\/](react-remove-scroll|aria-hidden|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|tslib|@radix-ui[\\/]react-(dialog|dismissable-layer|focus-scope|focus-guards|portal|visually-hidden))[\\/]/,
                 priority: 48,
               },
               {
@@ -245,22 +246,22 @@ export default defineConfig(({ mode }) => {
               // cmdk, DataTable, ui-icons, and CodeEditor.
               {
                 name: 'ds-entry',
-                test: /[\\/]src[\\/](design-system[\\/](Button|Card|Feedback|ConfirmContext)\.(ts|tsx)|lib[\\/](cn|adminPath|appearance|appearancePrePaint)\.(ts|tsx)|api[\\/]localeBridge\.ts)$/,
+                test: /[\\/]src[\\/](design-system[\\/](Button|Card|Feedback|FieldInput|fieldContext|ConfirmContext)\.(ts|tsx)|lib[\\/](cn|adminPath|appearance|appearancePrePaint)\.(ts|tsx)|api[\\/](localeBridge|errors)\.ts)$/,
                 priority: 19,
               },
               {
                 name: 'ds-primitives',
-                test: /[\\/]src[\\/]design-system[\\/](Badge|Checkbox|PageLayout|Segmented|Switch|Tabs)\.(ts|tsx)$/,
+                test: /[\\/]src[\\/](design-system[\\/](Badge|Checkbox|CopyButton|DisclosurePanel|FormControls|PageLayout|Segmented|Switch|Tabs)\.(ts|tsx))$/,
                 priority: 18,
               },
               {
                 name: 'ds-overlays',
-                test: /[\\/]src[\\/]design-system[\\/](ActionMenu|ConfirmDialog|ModalSheet|Popover|Select|Tooltip)\.(ts|tsx)$/,
+                test: /[\\/]src[\\/](design-system[\\/](ActionMenu|Combobox|ConfirmDialog|DateTimePicker|ModalSheet|Popover|Select|Tooltip)\.(ts|tsx))$/,
                 priority: 17,
               },
               {
                 name: 'app-shared',
-                test: /[\\/]src[\\/](lib[\\/](batch|chartPath|clipboard|csv|fetchAllPages|format|htmlUtils|jsonFile|sse|sseStream|useAppMutation|useBatchAction|useConfirmAction|useDebouncedValue|useDraftPersist|useEditorHistory|useFieldErrors|useLlmConfigOptions|useLocalStorageState|usePageSize|useSaveShortcut|useTableState|useUnsavedChangesGuard|useUrlSearchState|useVirtualWindow|uuid)\.ts|api[\\/](client|endpoints|queryKeys)\.ts)$/,
+                test: /[\\/]src[\\/](lib[\\/](clipboard|csv|fetchAllPages|format|htmlUtils|jsonFile|sse|useAppMutation|useBatchAction|useConfirmAction|useDebouncedValue|useFieldErrors|useLocalStorageState|usePageSize|useSaveShortcut|useTableState|useUnsavedChangesGuard|useUrlSearchState|useVirtualWindow)\.ts|api[\\/](client|endpoints|queryKeys)\.ts)$/,
                 priority: 15,
               },
             ],

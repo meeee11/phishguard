@@ -206,6 +206,9 @@ type Service struct {
 	httpClient       *http.Client
 	staged           *stagedEntry
 	applying         bool
+	writableDir      string
+	writableOK       bool
+	writableChecked  time.Time
 }
 
 func NewService(dataDir string) *Service {
@@ -223,6 +226,7 @@ func (s *Service) setExecutablePath(path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.exePathOverride = path
+	s.writableChecked = time.Time{}
 }
 
 func (s *Service) setVersionFunc(fn func() version.Info) {
@@ -389,7 +393,7 @@ func checkDirWritable(dir string) bool {
 	return true
 }
 
-func (s *Service) selfUpdateCapabilityLocked() (exePath string, canUpdate bool, reason string) {
+func (s *Service) selfUpdateCapabilityLocked(fresh bool) (exePath string, canUpdate bool, reason string) {
 	exe, err := s.resolvedExecutable()
 	if err != nil {
 		return "", false, "executable_unresolved"
@@ -401,7 +405,13 @@ func (s *Service) selfUpdateCapabilityLocked() (exePath string, canUpdate bool, 
 	if s.exePathOverride == "" && isRunningInContainer() {
 		return exe, false, "container"
 	}
-	if !checkDirWritable(filepath.Dir(exe)) {
+	dir := filepath.Dir(exe)
+	if fresh || s.writableDir != dir || time.Since(s.writableChecked) > time.Minute {
+		s.writableDir = dir
+		s.writableOK = checkDirWritable(dir)
+		s.writableChecked = time.Now()
+	}
+	if !s.writableOK {
 		return exe, false, "dir_not_writable"
 	}
 	return exe, true, ""
@@ -420,7 +430,7 @@ func (s *Service) Status() StatusResponse {
 	s.cleanupExpiredStageLocked()
 
 	cur := s.currentVersionFn()
-	exe, canUpdate, reason := s.selfUpdateCapabilityLocked()
+	exe, canUpdate, reason := s.selfUpdateCapabilityLocked(false)
 	pk, pkSrc, pkRaw, pkEditable := s.resolvePublicKeyLocked()
 
 	resp := StatusResponse{
@@ -495,7 +505,7 @@ func (s *Service) StagePackage(ctx context.Context, filename string, r io.Reader
 	}
 	pkCopy := append(ed25519.PublicKey(nil), pk...)
 	keyGen := s.keyGen
-	exePath, canUpdate, reason := s.selfUpdateCapabilityLocked()
+	exePath, canUpdate, reason := s.selfUpdateCapabilityLocked(true)
 	if !canUpdate {
 		s.mu.Unlock()
 		return StagedSummary{}, newErr(ErrCodeSelfUpdateDisabled, "self-update unavailable: %s", reason)
@@ -646,7 +656,7 @@ func (s *Service) Apply(ctx context.Context, stageID string, allowDowngrade bool
 		s.mu.Unlock()
 		return ApplyResult{}, newErr(ErrCodeInvalidSignature, "trusted public key changed since staging; please re-upload the update package")
 	}
-	exePath, canUpdate, reason := s.selfUpdateCapabilityLocked()
+	exePath, canUpdate, reason := s.selfUpdateCapabilityLocked(true)
 	if !canUpdate {
 		s.mu.Unlock()
 		return ApplyResult{}, newErr(ErrCodeSelfUpdateDisabled, "self-update unavailable: %s", reason)

@@ -806,14 +806,16 @@ func (s *Server) dispatchInternal(ctx context.Context, outer *http.Request, inte
 	if tokenLabel != "" {
 		ctx = shared.WithMCPProvenance(ctx, tokenLabel)
 	}
-	if s.actorResolver == nil {
-		return http.StatusInternalServerError, http.Header{"Content-Type": []string{"text/plain"}}, []byte("cannot resolve admin principal: resolver not configured")
+	if _, hasActor := shared.InternalActorFromContext(ctx); !hasActor {
+		if s.actorResolver == nil {
+			return http.StatusInternalServerError, http.Header{"Content-Type": []string{"text/plain"}}, []byte("cannot resolve admin principal: resolver not configured")
+		}
+		actor, err := s.actorResolver(ctx)
+		if err != nil {
+			return http.StatusInternalServerError, http.Header{"Content-Type": []string{"text/plain"}}, []byte("cannot resolve admin principal: " + err.Error())
+		}
+		ctx = shared.WithInternalActor(ctx, actor)
 	}
-	actor, err := s.actorResolver(ctx)
-	if err != nil {
-		return http.StatusInternalServerError, http.Header{"Content-Type": []string{"text/plain"}}, []byte("cannot resolve admin principal: " + err.Error())
-	}
-	ctx = shared.WithInternalActor(ctx, actor)
 	var bodyReader io.Reader
 	if internal.Body != nil {
 		b, err := json.Marshal(internal.Body)
@@ -852,6 +854,13 @@ func (s *Server) dispatchInternal(ctx context.Context, outer *http.Request, inte
 func (s *Server) executeComposite(ctx context.Context, outer *http.Request, tool Tool, args Args, tokenLabel string) callToolResult {
 	if s.dispatch == nil || s.actorResolver == nil {
 		return callText("mcp server wiring incomplete (dispatch/actor not set)", true, nil)
+	}
+	if _, hasActor := shared.InternalActorFromContext(ctx); !hasActor {
+		actor, err := s.actorResolver(ctx)
+		if err != nil {
+			return callText("cannot resolve admin principal: "+err.Error(), true, nil)
+		}
+		ctx = shared.WithInternalActor(ctx, actor)
 	}
 	caller := func(callCtx context.Context, req Request) (int, http.Header, []byte) {
 		return s.dispatchInternal(callCtx, outer, req, tokenLabel)

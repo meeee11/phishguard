@@ -11,7 +11,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -122,11 +121,7 @@ func EnsureBeaconKeyring(dataDir string) (*BeaconKeyring, error) {
 }
 
 func generateECPrivateKey() (*ecdh.PrivateKey, error) {
-	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	return ecdsaKey.ECDH()
+	return ecdh.P256().GenerateKey(rand.Reader)
 }
 
 func readECPrivateKey(path string) (*ecdh.PrivateKey, error) {
@@ -158,11 +153,7 @@ func readECPrivateKey(path string) (*ecdh.PrivateKey, error) {
 }
 
 func writeKeyringFile(dir, keyID string, priv *ecdh.PrivateKey) error {
-	ecdsaKey, err := ecdsaKeyFromECDH(priv)
-	if err != nil {
-		return err
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(ecdsaKey)
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
 		return fmt.Errorf("marshal private key: %w", err)
 	}
@@ -186,19 +177,6 @@ func writeKeyringFile(dir, keyID string, priv *ecdh.PrivateKey) error {
 		return err
 	}
 	return f.Close()
-}
-
-func ecdsaKeyFromECDH(priv *ecdh.PrivateKey) (*ecdsa.PrivateKey, error) {
-	raw := priv.Bytes()
-	if len(raw) != 32 {
-		return nil, errors.New("unexpected P-256 private key length")
-	}
-	x, y := elliptic.Unmarshal(elliptic.P256(), priv.PublicKey().Bytes())
-	if x == nil {
-		return nil, errors.New("invalid P-256 public key")
-	}
-	d := new(big.Int).SetBytes(raw)
-	return &ecdsa.PrivateKey{PublicKey: ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, D: d}, nil
 }
 
 func (k *BeaconKeyring) ActiveKey() (string, *ecdh.PrivateKey) {

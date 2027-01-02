@@ -82,7 +82,7 @@
   - `external` / `proxy`：外链或反代页
 - `html_content`：页面 HTML 正文
 - `track_behaviors`：**JSON 数组字符串**（服务端亦兼容直接传原生 JSON 数组），合法元素子集（8 项）：`focus`、`blur`、`input`、`heartbeat`、`page_leave`、`link_click`、`download`、`button_click`
-  - 留空 `""` 沿用站点配置；页面配置非空时覆盖站点配置；传 `"[]"` 关闭本页所有行为采集
+  - 留空 `""` 使用系统默认行为采集集合；传 `"[]"` 关闭本页所有行为采集
 - `config_json`：可选页面扩展配置 JSON 对象，除页面类型配置外支持 `tracking` 细粒度追踪规则：
   - `tracking.mode`：`"all_except"`（黑名单，默认）或 `"only_selected"`（白名单）
   - `tracking.rules`：按 `href` / `id` / `text` / `selector` / `url_contains` / `url_prefix` 精确控制 `track`（`true`/`false`）、`label`（自定义统计标签）与 `goal`（是否关键转化目标）

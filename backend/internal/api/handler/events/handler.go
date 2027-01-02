@@ -39,7 +39,7 @@ func isCoalesceableSSEType(evType string) bool {
 }
 
 var (
-	topicPattern      = regexp.MustCompile(`^(dashboard|notifications|beacon|exetools|audit|security|campaign:[\w-]+|site:[\w-]+)$`)
+	topicPattern      = regexp.MustCompile(`^(dashboard|notifications|beacon|audit|security|campaign:[\w-]+|site:[\w-]+)$`)
 	sseConnectedFrame = []byte(": connected\n\n")
 	ssePingFrame      = []byte(": ping\n\n")
 )
@@ -177,12 +177,7 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 	pendingOrder := make([]coalesceKey, 0, 8)
 	var batchBuf []byte
 	flushTimer := time.NewTimer(sseCoalesceDelay)
-	if !flushTimer.Stop() {
-		select {
-		case <-flushTimer.C:
-		default:
-		}
-	}
+	flushTimer.Stop()
 	defer flushTimer.Stop()
 	var flushC <-chan time.Time
 
@@ -202,12 +197,7 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 			batchBuf = append(batchBuf, extra.SSEFrame()...)
 		}
 		if flushC != nil {
-			if !flushTimer.Stop() {
-				select {
-				case <-flushTimer.C:
-				default:
-				}
-			}
+			flushTimer.Stop()
 			flushC = nil
 		}
 		return send(batchBuf)

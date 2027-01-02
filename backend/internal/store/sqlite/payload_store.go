@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"phishguard/internal/doctime"
 	"phishguard/internal/payload/model"
@@ -757,15 +756,6 @@ func (s *Store) ListRuntimeHeaders(ctx context.Context) ([]model.RuntimeHeader, 
 	return items, nil
 }
 
-func (s *Store) GetRuntimeHeader(ctx context.Context, name string) (model.RuntimeHeader, error) {
-	h, err := getOne(ctx, s.reader(ctx),
-		`SELECT `+runtimeHeaderCols+` FROM runtime_headers WHERE name = ?`, []any{strings.TrimSpace(name)}, scanRuntimeHeader)
-	if err != nil {
-		return h, wrapErr("get runtime header", err)
-	}
-	return h, nil
-}
-
 func (s *Store) CreateRuntimeHeader(ctx context.Context, h model.RuntimeHeader) (model.RuntimeHeader, error) {
 	if err := model.ValidateCustomHeader(&h); err != nil {
 		return model.RuntimeHeader{}, err
@@ -789,16 +779,13 @@ func (s *Store) UpdateRuntimeHeader(ctx context.Context, h model.RuntimeHeader) 
 		return model.RuntimeHeader{}, err
 	}
 	now := doctime.Now()
-	n, err := execAffected(ctx, s.executor(ctx),
-		`UPDATE runtime_headers SET description = ?, content = ?, updated_at = ? WHERE name = ?`,
-		h.Description, h.Content, now, h.Name)
+	out, err := getOne(ctx, s.executor(ctx),
+		`UPDATE runtime_headers SET description = ?, content = ?, updated_at = ? WHERE name = ? RETURNING `+runtimeHeaderCols,
+		[]any{h.Description, h.Content, now, h.Name}, scanRuntimeHeader)
 	if err != nil {
 		return model.RuntimeHeader{}, wrapErr("update runtime header", err)
 	}
-	if n == 0 {
-		return model.RuntimeHeader{}, ErrNotFound
-	}
-	return s.GetRuntimeHeader(ctx, h.Name)
+	return out, nil
 }
 
 func (s *Store) DeleteRuntimeHeader(ctx context.Context, name string) error {
@@ -812,6 +799,3 @@ func (s *Store) DeleteRuntimeHeader(ctx context.Context, name string) error {
 	}
 	return nil
 }
-
-// Ensure imports used.
-var _ = time.Now

@@ -1,9 +1,9 @@
 import { Fragment, lazy, Suspense, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ApiError, getErrorMessage } from '@/api/client';
+import { ApiError, getErrorMessage } from '@/api/errors';
 import { Button } from '@/design-system/Button';
 import { Alert } from '@/design-system/Feedback';
-import { Field, Input } from '@/design-system/FormControls';
+import { Field, Input } from '@/design-system/FieldInput';
 import { BrandMark } from '@/app/BrandMark';
 import type { LegalTab } from '@/app/legalContent';
 import { prefetchAppShell } from '@/app/routeLoaders';

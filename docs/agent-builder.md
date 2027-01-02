@@ -18,7 +18,7 @@
   - `POST /api/builder/{behavior|transport|packaging|recipe}/{id}/restore`
 - **并发控制**：更新必须传 `expected_revision`（或带版本条件的请求），冲突返回 `409`。`PUT /api/builder/recipes/{id}` 不会隐式升级未传入或保持 `pinned` 的引用。
 - **内置传输预设**（只读、不可 PUT/DELETE，可克隆为自定义配置）：`builtin-https-raw@v1`、`builtin-https-json@v1`、`builtin-https-form@v1`。Recipe 省略 `refs.transport` 时默认绑定 `builtin-https-raw@v1`（`revision=1, pin=pinned`）。
-- **能力与 Schema**：`GET /api/builder/catalog` 返回运行时版本、编解码器、交付节点类型与内置传输；`GET /api/builder/schemas/{kind}` 返回 Draft 2020-12 JSON Schema（前端用 Ajv2020 校验，Go 侧使用 `santhosh-tekuri/jsonschema/v6` 校验，AI 草稿走同一套 Schema + 语义校验）。
+- **能力与 Schema**：`GET /api/builder/catalog` 返回运行时版本、编解码器、交付节点类型与内置传输；`GET /api/builder/schemas/{kind}` 返回 Draft 2020-12 JSON Schema（前端使用内置 Schema 校验器，Go 侧使用 `santhosh-tekuri/jsonschema/v6` 校验，AI 草稿走同一套 Schema + 语义校验）。
 - **结构化 AI 草稿**：`POST /api/builder/ai/draft` 支持 `transport`、`packaging`、`recipe`，输入 `{kind, prompt, current?, config_id?, model?}`，服务端注入对应 Schema，对模型输出做 1 轮失败路径回喂修复，返回 `{draft, validation_warnings, repaired, model}`；只做候选预览，不自动保存，并写 `ai_draft` 审计日志。Behavior 的 AI 源码生成走 `POST /api/builder/generate-source`。
 
 ### BehaviorProfile 结构
@@ -62,7 +62,7 @@
 
 - **不可变快照**：工作区文件内嵌在 `BehaviorProfile.files` 中，随 Behavior 的不可变 Revision 一起版本化（`pinned`/`latest`、Diff、Restore 原生生效，无额外数据库表）。
 - **路径与存储规则**：每个文件以 `path`（相对 POSIX 路径，用 `/` 分隔）+ `content`（UTF-8 文本）或 `content_base64`（标准 Base64，二进制用）表示，二者互斥。配额：最多 **64** 个文件、单文件解码后 ≤ **4 MiB**、整个工作区解码后总计 ≤ **8 MiB**、路径 ≤ 200 字节且目录深度 ≤ 8。
-- **路径安全限制**：拒绝绝对路径、`..` / `.` 段、空段、反斜杠残留、盘符与 `:`（防 NTFS ADS）、控制字符、Windows 禁止字符（`:*?"<>|`）、首尾空格或结尾点、Windows 设备保留名（`CON`/`NUL`/`COM1` 等）及运行时保留文件名（`agent.cpp`、`agent.exe`、`rsrc_stub.s`、`agent_workspace.h`、4 个内置头名、`.pgbuild`）。同时拦截大小写不敏感重名与“文件同时是其它文件父目录”冲突；与全局自定义头文件同名也会在预检时报错。
+- **路径安全限制**：拒绝绝对路径、`..` / `.` 段、空段、反斜杠残留、盘符与 `:`（防 NTFS ADS）、控制字符、Windows 禁止字符（`:*?"<>|`）、首尾空格或结尾点、Windows 设备保留名（`CON`/`NUL`/`COM1` 等）及运行时保留文件名（`agent.cpp`、`agent.exe`、`rsrc_stub.s`、`agent_workspace.h`、5 个内置头名、`.pgbuild`）。同时拦截大小写不敏感重名与“文件同时是其它文件父目录”冲突；与全局自定义头文件同名也会在预检时报错。
 - **两类用途与目录约定**（严格按目录隔离以保证缓存正确性）：
   - **`resources/` 目录（运行期内嵌资源）**：不写入编译临时目录（因此**不能**被 `#include`），在 **L1 打包阶段**作为 `RT_RCDATA` 资源（名称 `WS_<SHA-256(path)前16位大写hex>`，语言 `0x0409`）批量合并进 EXE。**修改 `resources/` 内文件内容只使 L1 失效（L0 命中、`compile_ms=0`，不会重跑 g++）**；只有新增/删除/重命名资源路径才会改变 `agent_workspace.h` 映射表并触发一次 L0 重编译。
   - **`resources/` 以外的所有文件（编译期文件）**：按相对路径连同子目录一起写入编译临时目录（`<tmpDir>/<path>`）。`.cpp`/`.cc`/`.cxx` 自动加入 g++ 编译链接（与 `agent.cpp` 一起链接，多个 `main` 由链接器报错）；`.a` 静态库自动按路径顺序传给链接器；`.rc` 自动调用 MinGW `windres`（优先取编译器同目录 `windres` / `<triple>-windres`，以 `-I <tmpDir> -F pe-x86-64|pe-i386 -O coff` 编译为 `.o` 后链接）；其它文件（`.h/.hpp/.inc/.ipp` 等）保留在临时目录中供 `#include "相对路径"` 引用（g++ 带 `-I<tmpDir>`，子目录 `.cpp` 也可从根引用头文件）。这类文件全部计入 L0 缓存键。
@@ -94,7 +94,7 @@
 ### PackagingProfile 与交付
 
 - 节点类型：`executable`（`BehaviorProfile` C++ 源码编译产物）、`document`、`text`、`shortcut`（LNK）；支持 `filename`、`directory`、`name_transform`（含 `rlo` 反转后缀）、`asset_id`、`content`、`target`、`arguments`、`working_dir`、`description`。
-- 容器：`container.type = none|zip`，`encryption = none|aes256`，`password_mode = none|fixed|per_target`；逐目标密码随构建响应/签发记录返回（`artifact_password`），可通过邮件模板变量 `{{AttachmentPassword}}`、`{{AttachmentName}}` 使用。
+- 容器：`container.type = none|zip`，`encryption = none|aes256`，`password_mode = none|fixed|per_target`；逐目标密码随构建响应/签发记录返回（`artifact_password`），可通过邮件模板变量 `{{.AttachmentPassword}}`、`{{.AttachmentName}}` 使用。
 - 外观元数据：图标附件、资源附件、`strip_manifest`、版本信息、签名附件（仅在 L2 阶段附加，不进入 L1 缓存键）。
 - 构建产物附带 `manifest_json`（入口、路径、SHA-256、密码策略摘要），通过 `X-Deliverable-Manifest-B64` 响应头返回。
 

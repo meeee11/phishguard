@@ -507,8 +507,6 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 		return r.Method == http.MethodPost && (p == ap+"/api/settings/geoip/upload" ||
 			p == ap+"/api/settings/update/stage" ||
 			p == ap+"/api/builder/build" ||
-			p == ap+"/api/builder/pe/inspect" ||
-			p == ap+"/api/builder/pe/transform" ||
 			p == ap+"/api/campaigns/bundle/import" ||
 			(strings.HasPrefix(p, prefix) && strings.HasSuffix(p, "/restore")))
 	}
@@ -517,7 +515,6 @@ func isArchiveUpload(ap string) func(*http.Request) bool {
 func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 	prefix := ap + "/api/campaigns/"
 	sitePrefix := ap + "/api/site-services/"
-	beaconExportPrefix := ap + "/api/beacon/export"
 	return func(r *http.Request) bool {
 		p := r.URL.Path
 		if r.Method == http.MethodPost {
@@ -526,7 +523,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 				ap + "/api/settings/retention/run", ap + "/api/settings/geoip/upload", ap + "/api/settings/geoip/download",
 				ap + "/api/settings/update/stage", ap + "/api/settings/update/apply", ap + "/api/settings/update/check",
 				ap + "/api/site-services/tunnel/install",
-				ap + "/api/builder/build", ap + "/api/builder/generate-source", ap + "/api/builder/ai/draft", ap + "/api/builder/pe/transform":
+				ap + "/api/builder/build", ap + "/api/builder/generate-source", ap + "/api/builder/ai/draft":
 				return true
 			}
 			if strings.HasPrefix(p, ap+"/api/smtp-pools/") && strings.HasSuffix(p, "/test") {
@@ -534,7 +531,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 			}
 		}
 		if r.Method == http.MethodGet {
-			if strings.HasSuffix(p, "/export") || strings.HasPrefix(p, beaconExportPrefix) {
+			if strings.HasSuffix(p, "/export") {
 				return true
 			}
 			if strings.HasPrefix(p, sitePrefix) && r.URL.Query().Get("export") == "1" && strings.HasSuffix(p, "/timeline") {

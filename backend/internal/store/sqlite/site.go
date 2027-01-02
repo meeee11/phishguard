@@ -249,7 +249,8 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 		}
 	}
 	total := 0
-	if paged {
+	skipCount := paged && store.SkipCountFromContext(ctx)
+	if paged && !skipCount {
 		var countParts []string
 		var countArgs []any
 		if includeVisits {
@@ -268,7 +269,11 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 	}
 	topK := limit + offset
 	if paged && target == "" && topK > 0 && topK <= 1000 && len(siteCampaignIDs) <= 20 {
-		return s.streamSiteTimelinePage(ctx, siteID, eventFilter, included, siteCampaignIDs, includeVisits, includeEvents, offset, limit, topK, total)
+		items, n, err := s.streamSiteTimelinePage(ctx, siteID, eventFilter, included, siteCampaignIDs, includeVisits, includeEvents, offset, limit, topK, total)
+		if err == nil && skipCount {
+			n = len(items)
+		}
+		return items, n, err
 	}
 	visitSelect := `SELECT vl.id AS row_id, vl.created_at, 'visit' AS src, '' AS event_type, vl.path, vl.target_email AS email, vl.ip, vl.user_agent, vl.referer, vl.tracked, vl.method, vl.status, vl.duration_ms, vl.bytes, vl.host, vl.xff, '' AS metadata_json FROM site_visit_logs vl` + visitWhere
 	eventSelect := `SELECT e.id AS row_id, e.created_at, 'event' AS src, e.event_type, e.path AS path, COALESCE(t.address, '') AS email, COALESCE(e.ip, '') AS ip, COALESCE(e.user_agent, '') AS user_agent, COALESCE(e.referer, '') AS referer, 1 AS tracked, '' AS method, 0 AS status, 0 AS duration_ms, 0 AS bytes, '' AS host, '' AS xff, COALESCE(e.metadata_json, '') AS metadata_json FROM campaign_events e JOIN campaign_targets t ON t.id = e.target_id` + eventWhere
@@ -307,7 +312,7 @@ func (s *Store) GetSiteTimeline(ctx context.Context, siteID, target, eventFilter
 	if err != nil {
 		return nil, 0, fmt.Errorf("site timeline: %w", err)
 	}
-	if !paged {
+	if !paged || skipCount {
 		total = len(items)
 	}
 	return items, total, nil

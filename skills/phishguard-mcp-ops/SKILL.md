@@ -52,7 +52,7 @@ description: >-
 3. `scenario_transitions_create` 添加流转规则（`action_config` / `trigger_config` / `conditions_json` 推荐使用序列化 JSON 字符串，服务端现也兼容直接传原生 JSON 对象/数组）。
 4. `scenarios_update` 显式设置 `entry_page_id` 指向入口页。
 5. **必须执行 `scenarios_validate`**，确保无断链、无缺失入口页等错误后再绑定站点。
-6. 若需修改已被**运行中站点**绑定的场景，必须先 `sites_stop`，改完校验通过后再 `sites_start`。
+6. 若需修改已被**运行中站点**绑定的场景，可在线编辑并调用 `scenarios_publish` 零停机发布新快照（或先 `sites_stop` 改完后再 `sites_start`）。
 
 ### Step 3：落地站点创建与 `public_url` 决策（详细规则见 [sites-smtp-and-network.md](./references/sites-smtp-and-network.md)）
 1. 先看已有站点（`sites_list`）或用户是否已给出目标域名/IP；若无，再调用 `sites_network_interfaces` 获取本机网卡。
@@ -60,7 +60,7 @@ description: >-
    - `port` 模式下，`bind_addr` 默认填 **`"0.0.0.0"`**（全网卡监听，避免切网后不可达；仅当用户明确要求“仅本机自测”时才填 `"127.0.0.1"`）。
    - **`public_url` 绝对不可留空**（`bind_addr="0.0.0.0"` 且 `public_url=""` 会直接阻塞发前检查）。
    - **多网卡消歧规则**：若本机存在多个候选内网 IP（例如有线以太网 `10.x` 与无线 WLAN `192.168.x`）且用户未指定收件人所在网络，**必须停下一次性询问用户**，并按“网卡名称 + IP + 适用场景”给出清晰建议；若用户已明确内网/Wi-Fi/公网域名/仅本机自测，则直接按决策表填写，不再多余反问。
-   - **二维码可达性检查**：只要邮件模板包含 `{{.QRCode}}`，`public_url` 必须手机可达（不能是 `127.0.0.1`），且总长度 `len(public_url) + 4 + 32 <= 213` 字节。
+   - **二维码可达性检查**：只要邮件模板包含 `{{.QRCode}}`，`public_url` 必须手机可达（不能是 `127.0.0.1`），且总长度 `len(public_url) + 4 + 20 <= 213` 字节。
 3. 创建前可用 `check_port` 探测**本机端口是否空闲**（注意：`check_port` 仅测本机 `127.0.0.1` 绑定，无法感知云安全组/防火墙拦截）；`sites_create` 后调用 `sites_start` 启动站点（支持 `port` 模式 HTTP/HTTPS 与 `domain` 模式共享虚拟主机，共享端口可在控制台系统设置中在线调整）。启动后：
    - 修改高级配置 `config`（自定义路由前缀、响应头、兜底页、CIDR/GeoIP/时间窗访问策略、额外子路径挂载、`ingress` 隧道策略）、`cf_tunnel_token`/`clear_cf_tunnel_token`（AES-256-GCM 加密持久化 Cloudflare 固定隧道 Token）、`public_url`、`name`、`scenario_id` 及 TLS 证书均支持**运行中零停机热更新**（仅更改监听绑定字段 `serving_mode`/`bind_addr`/`port`/`scheme`/`hostnames` 需要先 `sites_stop`；页面行为监控优先在各场景页面的 `track_behaviors` 中配置）。
    - 可调用 `sites_simulate` 在零副作用沙箱中演练访客 IP/路径/令牌的访问策略与路由命中，再用 `sites_probe_url` 做服务端自探活（自动适配自定义 `open` 前缀，校验 DNS/TCP/TLS 与站点指纹），并务必在**外部/客户端视角**验证 `sites_preview_link` 可达，排除云安全组或 EIP 回流盲区。
@@ -103,7 +103,7 @@ description: >-
 | 规则 | 正确做法 | 常见错误 |
 | :--- | :--- | :--- |
 | **分页拉全量** | `page_size` 最大为 **`100`**；按 `page * page_size < total` 循环翻页 | 传 `page_size: 500` 以为拿到全量 |
-| **乐观锁字段** | `expected_revision` 传对象当前的 **`updated_at`（UTC 毫秒整数）**；`0` 或省略表示跳过校验 | 寻找名为 `revision` 的字段或传字符串 |
+| **乐观锁字段** | 演练/模板/SMTP 等资产传对象当前的 **`updated_at`（UTC 毫秒整数）**；载荷构建器 v4（Profile/Recipe）传对象的整数 **`revision`**；`0` 或省略表示跳过校验 | 对非 Builder 资源找 `revision` 字段，或传字符串 |
 | **写操作幂等** | 每次逻辑写操作传全新唯一 `command_id`；重试传同一个 ID | 复用同一个 `command_id` 去改不同参数（服务端拒收） |
 | **局部更新（PUT）** | `*_update`（含 `scenario_page_update` / `scenario_transition_update`）只需传改动字段，不改的**直接省略**；清空字符串传 `""` | 重传全量 HTML 或显式传 `null`（422 报错） |
 | **SMTP 连通性探测** | 优先调 `smtp_accounts_test` 传 `validate_only: true` 验证握手与认证（不产生垃圾邮件） | 每次验证配置都真发测试邮件 |

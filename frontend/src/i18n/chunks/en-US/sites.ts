@@ -201,8 +201,6 @@ export const sites = {
   "sites.modal.tunnelTokenWillClear": 'The stored Cloudflare Tunnel Token will be removed when you save.',
   "sites.tunnel.startNamedBtn": 'Start Named Tunnel',
   "sites.tunnel.namedRunningHint": 'Named Tunnel is connected to Cloudflare Edge. Reach this site via the Public Hostname configured in your Cloudflare Zero Trust dashboard.',
-  "sites.tunnel.showToken": 'Show token',
-  "sites.tunnel.hideToken": 'Hide token',
   "sites.tunnel.proxyGenToggle": 'Reverse Proxy Config (Nginx / Caddy)',
   "sites.tunnel.proxyGenDesc": 'Generated for this site listen address and public hostname. Remember to add your proxy server IP under Settings → Network (Trusted Proxies) to preserve real visitor IPs.',
   "sites.tunnel.proxyCopySnippet": 'Copy Snippet',

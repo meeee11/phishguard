@@ -32,10 +32,10 @@
    - 结构化请求体工具同时接受标准 `{"body": {...}}` 与顶层扁平字段；若传错键名或漏必填项，服务端 `-32602` 报错会自动附带允许的参数清单与扁平字段列表，便于 1 轮修正。
    - 系统设置 `settings_*_set`（PUT）与 `smtp_pools_update` 为**全量覆盖**语义：修改前必须先调用对应的 `*_get` 读取原对象，修改目标键后整包写回。
 9. **乐观锁冲突（`expected_revision`）**：
-   - `campaigns_update` / `templates_update` / `smtp_accounts_update` 若传入 `expected_revision`（上次读取的 `updated_at` UTC 毫秒整数）且期间被他人修改，服务端返回 `409`；此时应重新读取最新快照后合并再写。
+   - `campaigns_update` / `templates_update` / `smtp_accounts_update` 等传入上次读取的 `updated_at`（UTC 毫秒整数），载荷构建器 v4 的 Profile / Recipe 更新传入整数 `revision`；若期间被他人修改，服务端返回 `409`，应重新读取最新快照后合并再写。
 10. **错误解析与内置规范资源**：
     - 失败响应遵循 RFC 9457 Problem Details，优先判断 `key`（稳定错误码）和 `fields`（字段级校验错误映射），不要依赖中英文错误文案做字符串匹配。
-    - 可随时通过 `resources/read` 读取 `phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`。
+    - 可随时通过 `resources/read` 读取 `phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder-v4`。
 
 ---
 
@@ -64,6 +64,6 @@ MCP 仅传输纯 JSON，以下涉及二进制多段上传或宿主基础设施/�
 1. **上传附件文件**（`附件库 → 上传附件`）
 2. **上传 CSV 文件导入人员**（MCP 请改用 `audience_prepare_roster` 或 `persons_import` 传 JSON 行）
 3. **上传或维护落地站点静态资源与 Favicon**（如 Logo/Favicon 图片）
-4. **EXE 载荷的二进制签名/换图标/去清单/直接编译下载**（MCP 仅支持模板/配置管理与源码生成）
+4. **EXE 载荷产物的二进制下载与图标/资源/签名附件上传**（MCP 支持配置管理、源码生成及 `builder_build` 触发构建并返回元数据，二进制产物需在 Web 控制台下载）
 5. **开关 MCP 服务、调整暴露工具组、创建/吊销 MCP 令牌、开关「允许 MCP 触发发信」、修改私网放行策略（LLM/连通性）、ACME、反代信任 IP、共享虚拟主机端口、MinGW 路径与 SQLite VACUUM**（`系统设置`）
 6. **下载超过 256 KiB 的归档 ZIP 包、PDF/Word/HTML 报告或大型附件**（AI 复盘请用 `campaign_debrief` 或 `campaigns_report_json`）

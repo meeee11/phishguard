@@ -107,6 +107,11 @@ type Manager struct {
 	cancel          context.CancelFunc
 	closed          bool
 	wg              sync.WaitGroup
+	binCacheMu      sync.Mutex
+	binCachePath    string
+	binCacheSrc     string
+	binCacheDir     string
+	binCacheAt      time.Time
 }
 
 func New(toolsDir string) *Manager {
@@ -253,17 +258,38 @@ func (m *Manager) readToolsDir() string {
 	return m.toolsDir
 }
 
+func (m *Manager) invalidateBinaryCache() {
+	m.binCacheMu.Lock()
+	m.binCacheAt = time.Time{}
+	m.binCacheMu.Unlock()
+}
+
 func (m *Manager) resolveBinary() (string, string) {
-	if toolsDir := m.readToolsDir(); toolsDir != "" {
+	toolsDir := m.readToolsDir()
+	m.binCacheMu.Lock()
+	if !m.binCacheAt.IsZero() && m.binCacheDir == toolsDir && time.Since(m.binCacheAt) < 30*time.Second {
+		p, s := m.binCachePath, m.binCacheSrc
+		m.binCacheMu.Unlock()
+		return p, s
+	}
+	m.binCacheMu.Unlock()
+
+	var binPath, binSrc string
+	if toolsDir != "" {
 		candidate := filepath.Join(toolsDir, pickStr(runtime.GOOS == "windows", "cloudflared.exe", "cloudflared"))
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Size() > 0 {
-			return candidate, "managed"
+			binPath, binSrc = candidate, "managed"
 		}
 	}
-	if sysPath, err := exec.LookPath("cloudflared"); err == nil && sysPath != "" {
-		return sysPath, "system"
+	if binPath == "" {
+		if sysPath, err := exec.LookPath("cloudflared"); err == nil && sysPath != "" {
+			binPath, binSrc = sysPath, "system"
+		}
 	}
-	return "", ""
+	m.binCacheMu.Lock()
+	m.binCacheDir, m.binCachePath, m.binCacheSrc, m.binCacheAt = toolsDir, binPath, binSrc, time.Now()
+	m.binCacheMu.Unlock()
+	return binPath, binSrc
 }
 
 func (m *Manager) Status(siteID string) SiteTunnelStatus {
@@ -467,6 +493,7 @@ func (m *Manager) runBinaryDownload(toolsDir, fallbackURL string) error {
 		return fmt.Errorf("install cloudflared: %w", err)
 	}
 	installed = true
+	m.invalidateBinaryCache()
 	return nil
 }
 

@@ -146,8 +146,6 @@ var (
 		"proto.SealRandom (internal/payload/proto/protocol.go)":             "test client envelope sealer used by telemetry/e2e contract tests",
 		"proto.EncodeArtifactBody (internal/payload/proto/protocol.go)":     "reference frame encoder mirroring the C++ runtime; exercised by contract tests",
 		"proto.EncodeInnerFrame (internal/payload/proto/protocol.go)":       "reference inner-frame encoder mirroring the C++ runtime; exercised by contract tests",
-		"crypto.BeaconPublicKeyHex (internal/crypto/crypto.go)":             "legacy RSA helper retained for crypto package tests and migration diagnostics",
-		"crypto.EnsureBeaconKeyPair (internal/crypto/crypto.go)":            "legacy key helper retained for crypto package tests and migration diagnostics",
 		"mailer.Unwrap (internal/service/mailer/message.go)":                "error-chain hook: errors.Is/As walk it, nothing calls it by name",
 		"middleware.Unwrap (internal/api/middleware/logger.go)":             "http.ResponseController hook: the stdlib unwraps it",
 		"api.Unwrap (internal/api/server_routes.go)":                        "http.ResponseController hook: statusCaptureWriter unwraps it for SetWriteDeadline/Flush",

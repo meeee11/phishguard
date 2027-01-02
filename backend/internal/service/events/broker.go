@@ -15,7 +15,6 @@ const (
 	TopicDashboard     = "dashboard"
 	TopicNotifications = "notifications"
 	TopicBeacon        = "beacon"
-	TopicExeTools      = "exetools"
 	TopicAudit         = "audit"
 	TopicSecurity      = "security"
 
@@ -29,7 +28,6 @@ const (
 	TypeBeaconListener   = "beacon.listener"
 	TypeBeaconCheckin    = "beacon.checkin"
 	TypeBeaconPayload    = "beacon.payload"
-	TypeExeToolsBuild    = "exetools.build"
 	TypeAuditNew         = "audit.new"
 	TypeDropNew          = "drop.new"
 	TypeSecurityGuard    = "security.guard"

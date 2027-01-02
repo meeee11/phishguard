@@ -283,7 +283,7 @@ sequenceDiagram
 
 ### 4. Multi-Page Scenario Engine, Sandbox Autoplay, and Form Redaction
 
-- **Visual state-machine authoring**: React Flow graph editor supporting 6 page types (`form`, `static`, `redirect`, `delay`, `external`, `proxy`), 4 triggers (`form_submit`, `button_click`, `auto_timer`, `page_load`), nested boolean condition trees, 6 actions, `visited_or_current` / `current_only` / `open` access policies, and `completion_path` routing.
+- **Visual state-machine authoring**: React Flow graph editor supporting 6 page types (`form`, `static`, `redirect`, `delay`, `external`, `proxy`), 4 triggers (`form_submit`, `button_click`, `auto_timer`, `page_load`), nested boolean condition trees, 7 actions, `visited_or_current` / `current_only` / `open` access policies, and `completion_path` routing.
 - **External content-addressed client runtime (`/assets/_rt.<hash>.js`)**: Authors write plain HTML forms and links without custom tracking scripts; the backend serves `runtime.js` as a cacheable immutable asset and injects only a compact JSON config (verified by live Vitest/jsdom execution tests). Telemetry pauses while the tab is hidden and folds active dwell time (`dwell_ms`, surfaced in target records and CSV exports) on pagehide, submit, or 60s intervals, paired with visual in-page tracking rule scanning in the editor.
 - **In-memory sandbox autoplay + snapshot hot-publish**: Static graph validation blocks broken edges; immutable snapshots (`scenario_published_snapshots`) allow zero-downtime hot-publishing; the in-memory sandbox supports **virtual-cursor autoplay** (under strict CSP SHA-256 hash), live tracking-rule inspection, and collapsible split live preview & gallery views across Templates, Scenarios, and Template Hub.
 - **Custom form capture & optional server-side password redaction**: Captures arbitrary field names with By-Target and By-Submission views, per-field reveal toggles, and optional campaign/page `redact_passwords` switches (off by default; when enabled, replaces passwords with `[REDACTED:len=N]` in both client and server before persistence).
@@ -422,12 +422,14 @@ location / {
 │   │   ├── api/               # Admin router, middleware, DTOs & resource handlers
 │   │   ├── mcp/               # Built-in MCP (JSON-RPC, 19 groups / 277 tools, compact discovery)
 │   │   ├── service/           # campaign / mailer / sitehost / flow (incl. embedded runtime.js) /
-│   │   │                      #   payload/{model,proto,build} / telemetry / notification / events / llm
+│   │   │                      #   notification / events / llm
+│   │   ├── payload/           # model / proto / build (workspace compile, L0/L1 CAS, AGENTCFG & agent_workspace.h)
+│   │   ├── telemetry/         # v4 callback ingestion, HostResolver & Evidence CAS
 │   │   ├── store/             # SQLite layer (WAL reader pool + tx stmtCache + unified schema.sql & stamp guard)
 │   │   ├── updater/           # Signed offline update verification, backup & atomic swap
 │   │   ├── domain/            # Domain models and state invariants
 │   │   ├── frontend/          # go:embed precompressed (.br/.gz) zero-heap SPA serving
-│   │   └── astcheck/ auth/ config/ crypto/ csvutil/ geoip/ guard/ redact/ report/ secret/ version/
+│   │   └── astcheck/ auth/ builtin/ config/ crypto/ csvutil/ geoip/ guard/ peutil/ redact/ report/ secret/ version/
 │   └── pkg/                   # i18n, validator, safeweb, apperr, proxytrust, qrcode…
 ├── frontend/src/              # Embedded console (modules, design system, generated contracts, i18n, Vitest)
 ├── skills/                    # AI client Agent Skill (phishguard-mcp-ops)

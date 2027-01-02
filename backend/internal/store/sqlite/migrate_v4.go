@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"strings"
 
 	"phishguard/internal/doctime"
-	"phishguard/internal/logutil"
 	"phishguard/internal/payload/model"
 )
 
@@ -256,13 +254,6 @@ type legacyIssuedRow struct {
 	createdAt                                                               doctime.Instant
 }
 
-type legacyHostRow struct {
-	id, fingerprint, hostname, username, domain, osVersion string
-	macs, ips, publicIP                                    string
-	firstSeen, lastSeen, createdAt, updatedAt              doctime.Instant
-	checkin                                                int
-}
-
 type legacyEvidenceRow struct {
 	id, payloadID, runID, hostID, category, name, storageName, contentType string
 	sha256                                                                 string
@@ -463,7 +454,6 @@ func applyMigrationV4PayloadArchitecture(ctx context.Context, tx *sql.Tx) error 
 			return fmt.Errorf("drop legacy table %s: %w", t, err)
 		}
 	}
-	_ = logutil.Infof
 	return nil
 }
 
@@ -968,9 +958,6 @@ func (s *Store) MigrateLegacyEvidenceCAS(ctx context.Context, evidenceDir string
 		moved++
 	}
 	// Clean up blobs with zero refs left over.
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM evidence_blobs WHERE ref_count <= 0 AND rel_path NOT LIKE 'blobs/%'`); err != nil {
-		return moved, err
-	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM evidence_blobs WHERE ref_count <= 0`); err != nil {
 		return moved, err
 	}
@@ -1017,5 +1004,3 @@ func writeLegacyBlob(base, rel string, data []byte) error {
 	}
 	return nil
 }
-
-var _ = errors.New

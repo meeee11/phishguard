@@ -242,10 +242,6 @@ var workspaceReservedNames = map[string]bool{
 	"agent.exe":         true,
 	"rsrc_stub.s":       true,
 	"agent_workspace.h": true,
-	"agent_runtime.h":   true,
-	"agent_win.h":       true,
-	"agent_crypto.h":    true,
-	"agent_json.h":      true,
 }
 
 var windowsReservedDeviceNames = map[string]bool{
@@ -296,7 +292,7 @@ func ValidateWorkspacePath(p string) error {
 			return fmt.Errorf("workspace path segment .pgbuild is reserved for build artifacts")
 		}
 		base := strings.ToLower(seg)
-		if workspaceReservedNames[base] {
+		if workspaceReservedNames[base] || IsBuiltinHeaderName(base) {
 			return fmt.Errorf("workspace path %q uses reserved runtime filename %q", p, seg)
 		}
 	}

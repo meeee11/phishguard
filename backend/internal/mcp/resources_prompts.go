@@ -109,7 +109,7 @@ var builtinResources = []builtinResource{
 2. NEVER hardcode IP/host URLs in email bodies — always use {{.ClickURL}}, a named {{.ClickURL:<Format>}}, or a relative path built from {{.TrackingBaseURL}} and {{.ClickToken}}.
 3. NEVER invent undefined placeholders (e.g. {{.Name}}, {{display_name}}, {{.URL}}) — backend rejects with 422.
 4. Valid template status enum: active | draft | archived (never inactive).
-5. When using {{.QRCode}}, ensure the bound site's public_url is reachable by mobile devices (not 127.0.0.1) and len(public_url) + 36 <= 213 bytes.
+5. When using {{.QRCode}}, ensure the bound site's public_url is reachable by mobile devices (not 127.0.0.1) and len(public_url) + 24 <= 213 bytes.
 6. Run templates_spam_check before finalizing to catch spam triggers and missing text_body.
 `,
 	},

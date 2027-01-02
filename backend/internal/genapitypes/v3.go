@@ -88,8 +88,8 @@ var (
 		te("DRILL_KIT_KINDS", "DrillKitKind", domainkit.KindBundle, domainkit.KindEmail, domainkit.KindScenario),
 		te("DRILL_KIT_SOURCES", "DrillKitSource", domainkit.SourceBuiltin, domainkit.SourceCustom),
 		se("MCP_GROUPS", "MCPGroup", mcp.KnownGroups()...),
-		se("SSE_TOPICS", "SSETopic", eventssvc.TopicDashboard, eventssvc.TopicNotifications, eventssvc.TopicBeacon, eventssvc.TopicExeTools, eventssvc.TopicAudit, eventssvc.TopicSecurity),
-		se("SSE_EVENT_TYPES", "SSEEventType", eventssvc.TypeCampaignStatus, eventssvc.TypeCampaignActivity, eventssvc.TypeCampaignProgress, eventssvc.TypeCampaignCanary, eventssvc.TypeSiteVisit, eventssvc.TypeSiteStatus, eventssvc.TypeNotificationNew, eventssvc.TypeBeaconListener, eventssvc.TypeBeaconCheckin, eventssvc.TypeBeaconPayload, eventssvc.TypeExeToolsBuild, eventssvc.TypeAuditNew, eventssvc.TypeDropNew, eventssvc.TypeSecurityGuard),
+		se("SSE_TOPICS", "SSETopic", eventssvc.TopicDashboard, eventssvc.TopicNotifications, eventssvc.TopicBeacon, eventssvc.TopicAudit, eventssvc.TopicSecurity),
+		se("SSE_EVENT_TYPES", "SSEEventType", eventssvc.TypeCampaignStatus, eventssvc.TypeCampaignActivity, eventssvc.TypeCampaignProgress, eventssvc.TypeCampaignCanary, eventssvc.TypeSiteVisit, eventssvc.TypeSiteStatus, eventssvc.TypeNotificationNew, eventssvc.TypeBeaconListener, eventssvc.TypeBeaconCheckin, eventssvc.TypeBeaconPayload, eventssvc.TypeAuditNew, eventssvc.TypeDropNew, eventssvc.TypeSecurityGuard),
 	}
 	v3Registry = buildRegistry(
 		dto.AuthUserSummary{}, dto.LoginResponse{}, dto.AuthMeResponse{}, dto.ChangePasswordRequest{}, dto.StatusResponse{}, dto.ActionOKResponse{}, dto.DeletedCountResponse{}, dto.BatchIDsRequest{}, dto.BatchActionRequest{}, dto.BatchItemError{}, dto.BatchResultResponse{}, dto.RetentionPolicy{}, dto.RetentionRunResult{}, dto.DBVacuumResponse{}, store.AuditLog{},

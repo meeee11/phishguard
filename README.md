@@ -284,7 +284,7 @@ sequenceDiagram
 
 ### 4. 多页交互场景引擎、沙箱自动预演与表单脱敏
 
-- **可视化状态机编排**：基于 React Flow 编排 6 类页面（`form` / `static` / `redirect` / `delay` / `external` / `proxy`）、4 类触发器（`form_submit` / `button_click` / `auto_timer` / `page_load`）、嵌套布尔条件树与 6 类动作；支持 `visited_or_current` / `current_only` / `open` 三档访问策略与完结页重定向。
+- **可视化状态机编排**：基于 React Flow 编排 6 类页面（`form` / `static` / `redirect` / `delay` / `external` / `proxy`）、4 类触发器（`form_submit` / `button_click` / `auto_timer` / `page_load`）、嵌套布尔条件树与 7 类动作；支持 `visited_or_current` / `current_only` / `open` 三档访问策略与完结页重定向。
 - **外置内容寻址客户端运行时（`/assets/_rt.<hash>.js`）**：页面作者只需编写标准 HTML 表单与链接，无需手写追踪代码；服务端将 `runtime.js` 作为可长效缓存的独立静态资产挂载，页面仅注入轻量 JSON 配置与外链脚本（配套 Vitest/jsdom 行为测试），页面不可见时自动暂停心跳并在离开/提交/每 60 秒汇总上报停留时长（`dwell_ms`，在活动记录与 CSV 中直接展示），页面编辑器内置可视化追踪项扫描与规则配置。
 - **纯内存沙箱自动预演 + 快照热发布**：静态图校验拦断链/入口缺失；支持不可变发布快照（`scenario_published_snapshots`）零中断热更新在线站点；纯内存沙箱支持**虚拟光标自动步进预演**（受严格 CSP SHA-256 哈希保护）、规则命中实时诊断，模板/场景/模板中心均支持可折叠分屏实时预览与画廊视图。
 - **自定义表单与可选密码不落盘**：不限字段名，支持按目标与按提交记录双视图；敏感字段默认掩码并支持逐字段显隐；提供演练级/页面级 `redact_passwords` 开关（默认关闭，开启后在客户端与服务端双重替换为 `[REDACTED:len=N]` 后落盘）。
@@ -425,11 +425,12 @@ location / {
 │   │   ├── service/           # campaign / mailer / sitehost / flow (含嵌入 runtime.js) /
 │   │   │                      #   notification / events / llm
 │   │   ├── payload/           # model / proto / build（含工作区编译、L0/L1 CAS、AGENTCFG 与 agent_workspace.h）
+│   │   ├── telemetry/         # v4 回连解封、主机身份归并（HostResolver）与 Evidence CAS
 │   │   ├── store/             # SQLite 存储层（WAL 读池 + 事务 stmtCache + 统一 schema.sql & 印章校验）
 │   │   ├── updater/           # 签名离线更新校验、备份与原子替换
 │   │   ├── domain/            # 领域模型与状态不变量
 │   │   ├── frontend/          # go:embed 预压缩（.br/.gz）零堆直出前端
-│   │   └── astcheck/ auth/ config/ crypto/ csvutil/ geoip/ guard/ redact/ report/ secret/ version/
+│   │   └── astcheck/ auth/ builtin/ config/ crypto/ csvutil/ geoip/ guard/ peutil/ redact/ report/ secret/ version/
 │   └── pkg/                   # i18n、validator、safeweb、apperr、proxytrust、qrcode…
 ├── frontend/src/              # 嵌入式管理控制台（模块、设计系统、生成契约、i18n、Vitest 测试）
 ├── skills/                    # AI 客户端 Agent Skill（phishguard-mcp-ops）

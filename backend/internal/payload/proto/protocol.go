@@ -7,6 +7,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,8 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"golang.org/x/crypto/hkdf"
 )
 
 const (
@@ -101,11 +100,7 @@ func deriveSessionKey(shared, salt, header []byte) ([]byte, error) {
 	info := make([]byte, 0, len(KDFInfoPrefix)+len(header))
 	info = append(info, KDFInfoPrefix...)
 	info = append(info, header...)
-	key := make([]byte, 32)
-	if _, err := io.ReadFull(hkdf.New(sha256.New, shared, salt, info), key); err != nil {
-		return nil, err
-	}
-	return key, nil
+	return hkdf.Key(sha256.New, shared, salt, string(info), 32)
 }
 
 // Open decrypts an envelope using the server's static ECDH private key.

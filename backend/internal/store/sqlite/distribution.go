@@ -8,6 +8,7 @@ import (
 	"phishguard/internal/doctime"
 	domaintracking "phishguard/internal/domain/tracking"
 	"phishguard/internal/secret"
+	"phishguard/internal/store"
 )
 
 type TargetLinkStatus = domaintracking.TargetLinkStatus
@@ -88,13 +89,18 @@ func (s *Store) GetTargetLinkStatuses(ctx context.Context, campaignID, search st
 	w.add(`t.campaign_id = ? AND t.status = 'active'`, campaignID)
 	w.like(search, "t.address", "t.display_name", "t.org_path_snapshot")
 	where := w.sql()
-	total, err := countIfPaged(ctx, exec, `SELECT COUNT(*) FROM campaign_targets t`+where, w.args, pageSize)
-	if err != nil {
-		return nil, 0, fmt.Errorf("target link statuses: %w", err)
-	}
 	limit, offset, paged := pageLimitOffset(page, pageSize)
-	if paged && (total == 0 || offset >= total) {
-		return []TargetLinkStatus{}, total, nil
+	skipCount := paged && store.SkipCountFromContext(ctx)
+	total := 0
+	if paged && !skipCount {
+		var err error
+		total, err = countIfPaged(ctx, exec, `SELECT COUNT(*) FROM campaign_targets t`+where, w.args, pageSize)
+		if err != nil {
+			return nil, 0, fmt.Errorf("target link statuses: %w", err)
+		}
+		if total == 0 || offset >= total {
+			return []TargetLinkStatus{}, total, nil
+		}
 	}
 	targetPage, qArgs := `SELECT t.id, t.address, COALESCE(t.display_name, '') AS display_name, t.send_status, t.created_at, t.rowid AS target_rowid FROM campaign_targets t`+where+` ORDER BY t.created_at, t.rowid`, append([]any{}, w.args...)
 	if paged {
@@ -110,7 +116,7 @@ func (s *Store) GetTargetLinkStatuses(ctx context.Context, campaignID, search st
 	if err != nil {
 		return nil, 0, fmt.Errorf("target link statuses: %w", err)
 	}
-	if !paged {
+	if !paged || skipCount {
 		total = len(out)
 	}
 	return out, total, nil

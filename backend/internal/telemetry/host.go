@@ -173,15 +173,11 @@ func (s *Service) resolveHostTx(ctx context.Context, sig hostSignals, issued mod
 		host = updated
 	}
 
-	bind := func(kind, valueHash string) error {
+	bind := func(kind, valueHash string, existing *model.Host) error {
 		if valueHash == "" {
 			return nil
 		}
-		existing, ok, err := s.store.GetHostByIdentity(ctx, kind, valueHash)
-		if err != nil {
-			return err
-		}
-		if ok && existing.ID != host.ID {
+		if existing != nil && existing.ID != host.ID {
 			return nil
 		}
 		return s.store.BindHostIdentity(ctx, model.HostIdentity{
@@ -190,11 +186,11 @@ func (s *Service) resolveHostTx(ctx context.Context, sig hostSignals, issued mod
 		})
 	}
 	if !machineCloneConflict {
-		if err := bind("machine_guid_hash", machineHash); err != nil {
+		if err := bind("machine_guid_hash", machineHash, hostMachine); err != nil {
 			return model.Host{}, false, err
 		}
 	}
-	if err := bind("composite", compositeHash); err != nil {
+	if err := bind("composite", compositeHash, hostComposite); err != nil {
 		return model.Host{}, false, err
 	}
 

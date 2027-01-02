@@ -25,13 +25,6 @@ func TestMasterAndBeaconKeysAndCerts(t *testing.T) {
 		t.Fatal("empty existing master.key must fail")
 	}
 
-	priv, err := EnsureBeaconKeyPair(dir)
-	if err != nil || priv.N.BitLen() != 2048 {
-		t.Fatalf("EnsureBeaconKeyPair: %v", err)
-	}
-	if nHex, eHex := BeaconPublicKeyHex(&priv.PublicKey); len(nHex) != 512 || len(eHex) != 6 {
-		t.Fatalf("unexpected BeaconPublicKeyHex lengths: %d %d", len(nHex), len(eHex))
-	}
 	if _, err := EnsureBeaconTLSCert(dir); err != nil {
 		t.Fatalf("EnsureBeaconTLSCert: %v", err)
 	}

@@ -359,7 +359,7 @@ func registerTools() []Tool {
 				return Request{Method: "POST", Path: "/api/builder/build", Query: url.Values{"meta": {"1"}}, Body: a.Raw("body")}, nil
 			},
 		},
-		epBody[dto.BuilderBuildRequest]("builder_check", "POST /api/builder/check", "Resolve a recipe, validate toolchain/refs and report whether caches are warm (no full build).", "Build request.", 0),
+		epBody[dto.BuilderBuildRequest]("builder_check", "POST /api/builder/check", "Resolve a recipe, validate toolchain/refs and report whether caches are warm (no full build).", "Build request.", fReadSafe),
 		epPage("builder_builds_list", "GET /api/builder/builds", "List payload build records.", ps("recipe_id", "Filter by recipe."), ps("result", "success|failure."), ps("build_kind", "base|full|target.")),
 		ep("builder_build_get", "GET /api/builder/builds/{build_id}", "Get one build record."),
 		epPage("builder_payloads_list", "GET /api/builder/payloads", "List issued payload credentials.", ps("campaign_id", "Filter by campaign.")),

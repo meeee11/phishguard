@@ -265,12 +265,6 @@ func StreamChatSSE(w http.ResponseWriter, r *http.Request, provider llmsvc.Provi
 			if !ok {
 				return
 			}
-			if !idleTimer.Stop() {
-				select {
-				case <-idleTimer.C:
-				default:
-				}
-			}
 			idleTimer.Reset(chunkIdleTimeout)
 			_ = controller.SetWriteDeadline(time.Now().Add(chunkIdleTimeout + writeDeadlinePad))
 			if chunk.Err != "" {

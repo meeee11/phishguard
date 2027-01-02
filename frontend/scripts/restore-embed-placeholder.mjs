@@ -12,11 +12,11 @@ It exists only so that \`//go:embed frontend_dist\` compiles on a clean
 checkout: go:embed rejects a directory that holds no embeddable files, and the
 actual build output is gitignored.
 
-Vite (emptyOutDir: true) deletes this file during \`npm run build\`; the
-postbuild hook regenerates it so the working tree stays clean. It is never
-served — every root-level path outside assets/ falls through to index.html.
+Vite (emptyOutDir: true) deletes this file during \`npm run build:embed\`; this
+script regenerates it so the working tree stays clean. It is never served —
+every root-level path outside assets/ falls through to index.html.
 
-Run \`npm run build\` (or deploy/scripts/build.sh) to produce the real bundle.
+Run \`npm run build:embed\` (or deploy/scripts/build.sh) to produce the real bundle.
 `;
 
 mkdirSync(distDir, { recursive: true });

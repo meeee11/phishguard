@@ -75,10 +75,10 @@ export type DrillKitSource = (typeof DRILL_KIT_SOURCES)[number];
 export const MCP_GROUPS = ["campaigns", "sites", "smtp", "templates", "scenarios", "attachments", "org-units", "persons", "rosters", "notifications", "audit", "drops", "beacon", "exetools", "llm", "settings", "dashboard", "search", "ops"] as const;
 export type MCPGroup = (typeof MCP_GROUPS)[number];
 
-export const SSE_TOPICS = ["dashboard", "notifications", "beacon", "exetools", "audit", "security"] as const;
+export const SSE_TOPICS = ["dashboard", "notifications", "beacon", "audit", "security"] as const;
 export type SSETopic = (typeof SSE_TOPICS)[number];
 
-export const SSE_EVENT_TYPES = ["campaign.status", "campaign.activity", "campaign.progress", "campaign.canary", "site.visit", "site.status", "notification.new", "beacon.listener", "beacon.checkin", "beacon.payload", "exetools.build", "audit.new", "drop.new", "security.guard"] as const;
+export const SSE_EVENT_TYPES = ["campaign.status", "campaign.activity", "campaign.progress", "campaign.canary", "site.visit", "site.status", "notification.new", "beacon.listener", "beacon.checkin", "beacon.payload", "audit.new", "drop.new", "security.guard"] as const;
 export type SSEEventType = (typeof SSE_EVENT_TYPES)[number];
 
 export interface AuthUserSummary {
