@@ -196,13 +196,82 @@ flowchart LR
   Build --> DB
 ```
 
+### 访客交互全链路（支持严格 Cookie 模式与 URL 模式）
+
+邮件首跳（`click` / `qr` 令牌）在两种模式下均兼容自然格式（如 `{entry}?state={token}`、`/sso/{token}`）与经典 `/r/{token}`、`/qr/{token}`；**首跳换发 `page` 会话后，站内所有页面与交互严格遵循站点所选会话模式，互不混用**：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 受演练用户
+    participant S as 演练平面（落地站点 / C2）
+    participant F as 流程引擎与存储（Flow / SQLite）
+    participant C as 管理台（SSE / 四通道推送）
+
+    Note over U,C: 阶段 1：邮件打开、首跳点击或扫码
+    U->>S: 加载打开像素 · GET /o/{open_token}（按演练可选，默认注入于 </body> 前）
+    S->>F: SHA-256 查缓存/库 + 扫描器识别，写入 email_opened
+    F-->>C: SSE 实时刷新打开计数
+    S-->>U: 200 OK（1×1 透明 GIF，HEAD 探针不计事件）
+
+    U->>S: 首跳点击（自然格式如 /{entry}?state={click}、/sso/{click} 或 /r/{click} / /qr/{qr}）
+    S->>F: IP 限流/封禁校验 + 站点归属校验 + 写入 link_clicked / qr_scanned，铸造会话级 page_token
+    F-->>C: SSE 实时刷新点击计数（订阅了 link_clicked 的 Webhook 渠道同步推送）
+    alt 站点为 Cookie 会话模式
+        S-->>U: 302 Found → /{entry_path} + Set-Cookie sid={page_token} (HttpOnly, SameSite=Lax)
+    else 站点为 URL 会话模式
+        S-->>U: 302 Found → /{entry_path}?{url_param}={page_token}
+    end
+
+    Note over U,C: 阶段 2：落地页渲染与页内遥测（Cookie / URL 严格隔离）
+    U->>S: 访问落地页 · Cookie 模式 GET /{page}（带 sid） / URL 模式 GET /{page}?{param}={tok}
+    S->>F: 仅按当前模式校验 page_token 与 access_policy，创建/恢复 FlowSession，写入 page_visited
+    F-->>S: 变量 HTML 转义回填 + 引用外置 /assets/_rt.<hash>.js 与 JSON 配置（绝不向 HTML 泄露会话令牌）
+    S-->>U: 200 OK（渲染仿真页）
+
+    U->>S: 失焦输入/链接点击/下载/60s 可见汇总与离开停留时长 · Cookie: POST /event（同源校验） / URL: POST /event/{tok}
+    S->>F: 独立 IP 限流 + 事件白名单校验，物化停留时长 dwell_ms 与核心事件至 SQLite
+    S-->>U: 204 No Content（静默响应，不暴露令牌状态）
+
+    Note over U,C: 阶段 3：表单提交、状态流转与实时告警
+    U->>S: 提交表单 · Cookie: POST /flow/submit（同源校验） / URL: POST /flow/{tok}/submit
+    S->>F: 限流/封禁校验 + 500ms 去重 + 校验当前页（过期页记 drop_events）+ 可选密码脱敏 + 写入 form_submitted
+    F-->>C: 推送 SSE + 触发站内通知与按渠道订阅的飞书/企微/钉钉/Webhook 推送
+    F->>F: 求值布尔条件表达式树并推进 FlowSession
+    S-->>U: 200 JSON 动作指令（navigate / alert / feedback / landing / redirect / end_flow）
+
+    opt 按钮触发或定时流转
+        U->>S: Cookie: GET /flow/trigger（同源校验） / URL: GET /flow/{tok}/trigger
+        S->>F: 校验当前页声明的触发器与策略，推进流程
+        S-->>U: 200 JSON 下一步指令
+    end
+
+    opt 附件演练：执行逐目标 EXE 载荷
+        U->>S: 加密回连 · C2 独立自签 TLS 端口（ECDH P-256 + HKDF + AES-256-GCM 帧）
+        S->>F: 64 帧事务序号窗防重放 + 落库主机/单次回调/观测与 HiDPI 截图，经编译审计归因到 (演练, 目标)
+        F-->>C: 管理台实时展示单次回调、受控主机与截图证据
+    end
+```
+
+| 动作 | Cookie 模式端点（站内仅认 `sid` Cookie） | URL 模式端点（站内仅认 URL/路径令牌） | 关键防呆与安全机制 |
+| :--- | :--- | :--- | :--- |
+| **打开邮件** | `GET /o/{open_token}` | `GET /o/{open_token}` | `HEAD` 探针不计事件；返回 `no-store` 1×1 GIF；扫描器打标 |
+| **首跳点击 / 扫码** | 自然格式（如 `/sso/{click}`、`{entry}?state={click}`）或 `/r/{click}`、`/qr/{qr}` | 同左（两种模式均支持全部首跳形式） | 无效或跨站令牌返回 `404`；`HEAD` 不消耗令牌；签发独立 `page_token` |
+| **访问落地页** | `GET /{page_path}`（仅校验 `HttpOnly sid` Cookie） | `GET /{page_path}?{url_param}={tok}`（支持 `?t=`，不读 Cookie） | 校验 `access_policy` 与完结页跳转；HTML 源码绝不内联令牌 |
+| **页内微交互** | `POST /event`（含 `/event/`，校验同源 + `sid` Cookie） | `POST /event/{tok}` | 跨模式路径直接 `404`；跨站请求静默丢弃；独立限流 + 16 KiB 上限 |
+| **表单提交** | `POST /flow/submit`（校验同源 + `sid` Cookie） | `POST /flow/{tok}/submit` | 跨模式路径 `404`；跨站 `Origin`/`Sec-Fetch-Site` 返回 `403`；500ms 去重 + 过期页拦截 |
+| **按钮 / 定时触发** | `GET /flow/trigger`（校验同源 + `sid` Cookie） | `GET /flow/{tok}/trigger` | 仅放行页面 HTML 已声明的 `button_click` 或配置好的 `auto_timer` |
+| **静态资源下载** | `GET /assets/{name}`（带 `sid` Cookie + 前端事件去重） | `GET /assets/{name}?{param}={tok}&dl=1` | 客户端/服务端 2 秒窗口共享去重键，避免下载事件双计 |
+
+> 上述内置前缀（`/o`、`/r`、`/qr`、`/flow`、`/event`、`/assets`）均可在站点「路由与入口配置」中自定义。
+
 ---
 
 ## 核心工程设计
 
 ### 1. 组织树、人员库与演练名单
 
-- **身份与组织解耦**：系统维护统一组织树（`org_units`）、人员实体（`people`）、多邮箱地址（`person_addresses`）与带生效/结束时间窗的组织归属记录（`memberships`），支持员工转岗、兼职与离职而不篡改历史演练归属。
+- **身份与组织解耦**：系统维护统一组织树（`org_units`）、人员实体（`persons`）、多邮箱地址（`person_addresses`）与带生效/结束时间窗的组织归属记录（`memberships`），支持员工转岗、兼职与离职而不篡改历史演练归属。
 - **扁平化演练名单（`rosters` / `roster_members`）**：可按部门批量导入、搜索、增删成员并导出 CSV，直观管理不同专项演练受众集合，支持随时查看名单被哪些演练引用。
 - **入池快照冻结**：演练添加目标（来自演练名单、组织节点、人员库或直接粘贴邮箱）时，将目标邮箱、姓名与当时的 `org_path_snapshot` 冻结写入 `campaign_targets`，确保后续组织架构调整不会改写历史演练报表。
 

@@ -195,13 +195,82 @@ flowchart LR
   Build --> DB
 ```
 
+### End-to-End Target Interaction Flow (Strict Cookie vs. URL Session Transport)
+
+Email first-hop links (`click` / `qr` tokens) work with both natural entry formats (e.g., `{entry}?state={token}`, `/sso/{token}`) and classic `/r/{token}` / `/qr/{token}` in either mode. **Once exchanged for a `page` session, all in-site requests strictly follow the site's configured transport mode with zero cross-mode fallback:**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Target User
+    participant S as Drill Plane (Landing Site / C2)
+    participant F as Flow Engine & Storage (Flow / SQLite)
+    participant C as Management Console (SSE / 4-Channel Webhooks)
+
+    Note over U,C: Stage 1: Email Open, First-Hop Click, or QR Scan
+    U->>S: Load open pixel · GET /o/{open_token} (per-campaign toggle, default injected before </body>)
+    S->>F: SHA-256 cache/DB lookup + scanner detection, record email_opened
+    F-->>C: Push live SSE open counter update
+    S-->>U: 200 OK (1x1 transparent GIF, HEAD probes ignored)
+
+    U->>S: First-hop click (natural /{entry}?state={click}, /sso/{click}, or /r/{click} / /qr/{qr})
+    S->>F: IP rate limit/ban check + site ownership check + record link_clicked / qr_scanned, mint page_token
+    F-->>C: Push live SSE click counter (+ real-time Webhook for channels subscribed to link_clicked)
+    alt Site configured in Cookie session mode
+        S-->>U: 302 Found → /{entry_path} + Set-Cookie sid={page_token} (HttpOnly, SameSite=Lax)
+    else Site configured in URL session mode
+        S-->>U: 302 Found → /{entry_path}?{url_param}={page_token}
+    end
+
+    Note over U,C: Stage 2: Landing Page Render & Telemetry (Strict Mode Isolation)
+    U->>S: Visit page · Cookie: GET /{page} (with sid cookie) / URL: GET /{page}?{param}={tok}
+    S->>F: Validate page_token strictly for active mode + access_policy, create/resume FlowSession, write page_visited
+    F-->>S: Render HTML-escaped variables + external /assets/_rt.<hash>.js & JSON config (zero inline tokens)
+    S-->>U: 200 OK (rendered page)
+
+    U->>S: Blur inputs/links/downloads/60s visible summary & pagehide dwell · Cookie: POST /event (same-origin) / URL: POST /event/{tok}
+    S->>F: Dedicated IP rate limit + allowlisted event validation, materialize dwell_ms & core events in SQLite
+    S-->>U: 204 No Content (silent uniform response, zero token oracle)
+
+    Note over U,C: Stage 3: Form Submit, State Transitions & Live Alerts
+    U->>S: Submit form · Cookie: POST /flow/submit (same-origin) / URL: POST /flow/{tok}/submit
+    S->>F: Rate limit/ban check + 500ms dedup + current-page check (stale tab → drop_events) + optional password redaction + write form_submitted
+    F-->>C: Push SSE + in-app notification & per-channel subscribed Feishu/WeCom/DingTalk/Webhook alerts
+    F->>F: Evaluate boolean condition tree and advance FlowSession
+    S-->>U: 200 JSON action directive (navigate / alert / feedback / landing / redirect / end_flow)
+
+    opt Button Click or Auto-Timer Trigger
+        U->>S: Cookie: GET /flow/trigger (same-origin) / URL: GET /flow/{tok}/trigger
+        S->>F: Verify declared trigger & policy on current page, advance flow
+        S-->>U: 200 JSON next action directive
+    end
+
+    opt Attachment Drill: Execute Per-Target EXE Payload
+        U->>S: Encrypted callback · C2 dedicated self-signed TLS port (ECDH P-256 + HKDF + AES-256-GCM)
+        S->>F: Transactional 64-frame seq window + persist runs/hosts/observations & HiDPI screenshots attributed to (campaign, target)
+        F-->>C: Live per-callback view, host inventory, and screenshot evidence in console
+    end
+```
+
+| Action | Cookie Mode Endpoint (`sid` Cookie Only) | URL Mode Endpoint (URL/Path Token Only) | Safeguards & Validation |
+| :--- | :--- | :--- | :--- |
+| **Email open** | `GET /o/{open_token}` | `GET /o/{open_token}` | `HEAD` probes ignored; returns `no-store` 1×1 GIF; scanner tagging |
+| **First-hop click / QR** | Natural formats (`/sso/{click}`, `{entry}?state={click}`) or `/r/{click}`, `/qr/{qr}` | Same (both modes accept all first-hop forms) | Invalid/cross-site tokens return `404`; `HEAD` does not consume token; mints isolated `page_token` |
+| **View landing page** | `GET /{page_path}` (reads `HttpOnly sid` cookie only) | `GET /{page_path}?{url_param}={tok}` (also `?t=`, ignores cookies) | Enforces `access_policy` & completion redirect; never inlines tokens in HTML |
+| **Page telemetry** | `POST /event` (or `/event/`, same-origin + `sid` cookie) | `POST /event/{tok}` | Cross-mode paths return `404`; cross-site requests silently dropped; 16 KiB body cap |
+| **Form submit** | `POST /flow/submit` (same-origin + `sid` cookie) | `POST /flow/{tok}/submit` | Cross-mode paths return `404`; cross-site `Origin`/`Sec-Fetch-Site` returns `403`; 500ms dedup & stale-page guard |
+| **Button / timer trigger** | `GET /flow/trigger` (same-origin + `sid` cookie) | `GET /flow/{tok}/trigger` | Validates HTML-declared `button_click` or configured `auto_timer` on current page |
+| **Asset download** | `GET /assets/{name}` (`sid` cookie + client event dedup) | `GET /assets/{name}?{param}={tok}&dl=1` | Shared 2-second client/server dedup key prevents double-counted downloads |
+
+> All built-in route prefixes (`/o`, `/r`, `/qr`, `/flow`, `/event`, `/assets`) are customizable per site.
+
 ---
 
 ## Core Engineering Designs
 
 ### 1. Org Tree, People Directory & Drill Rosters
 
-- **Decoupled Identity & Org History**: Maintains a hierarchical org tree (`org_units`), person entities (`people`), multiple email addresses (`person_addresses`), and time-bounded org placements (`memberships`) so transfers, dual roles, and departures never rewrite historical drill attribution.
+- **Decoupled Identity & Org History**: Maintains a hierarchical org tree (`org_units`), person entities (`persons`), multiple email addresses (`person_addresses`), and time-bounded org placements (`memberships`) so transfers, dual roles, and departures never rewrite historical drill attribution.
 - **Flat Drill Rosters (`rosters` / `roster_members`)**: Group employees by department import or individual search, export CSVs, and inspect linked campaigns—zero version-publishing friction.
 - **Snapshot-on-Enroll Targets**: Enrolling targets into a campaign freezes each target's email, display name, and `org_path_snapshot` onto `campaign_targets` so future reorganizations never distort past metrics.
 
