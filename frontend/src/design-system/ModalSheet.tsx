@@ -126,7 +126,7 @@ function DialogShell({
           className={contentClassName(expanded)}
         >
           <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-4 py-3 sm:gap-4 sm:px-5 sm:py-4">
-            <div className="max-h-[22dvh] min-w-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+            <div className="-my-1 max-h-[22dvh] min-w-0 flex-1 overflow-y-auto overscroll-contain py-1 [overflow-wrap:anywhere]">
               <DialogPrimitive.Title className="text-base font-semibold tracking-[-0.01em] text-ink">{title}</DialogPrimitive.Title>
               {description && <DialogPrimitive.Description className="mt-1 text-xs leading-relaxed text-ink-secondary">{description}</DialogPrimitive.Description>}
             </div>

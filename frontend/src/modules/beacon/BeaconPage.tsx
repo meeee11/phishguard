@@ -1273,16 +1273,22 @@ export function BeaconPage() {
           </span>
         ) : t('beacon.hostsDetail')}
         description={selectedHost ? (
-          <span className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span>{t('beacon.fingerprint')}: <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-ink">{selectedHost.fingerprint}</code></span>
-            <CopyButton text={selectedHost.fingerprint} className="h-4 w-4" />
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+            <span className="inline-flex items-center gap-1">
+              <span>{t('beacon.fingerprint')}:</span>
+              <code className="inline-block rounded bg-surface-muted px-1.5 py-0.5 font-mono leading-tight text-ink">{selectedHost.fingerprint}</code>
+              <CopyButton text={selectedHost.fingerprint} className="h-5 w-5" />
+            </span>
             <span>· {t('beacon.hostsFirstSeen')}: {formatDateTime(selectedHost.first_seen_at)}</span>
             <span>· {t('beacon.hostsLastSeen')}: {formatDateTime(selectedHost.last_seen_at)}</span>
           </span>
         ) : activeRun ? (
-          <span className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span>{t('beacon.hostsPayloadId')}: <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-ink">{activeRun.payload_id}</code></span>
-            <CopyButton text={activeRun.payload_id} className="h-4 w-4" />
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+            <span className="inline-flex items-center gap-1">
+              <span>{t('beacon.hostsPayloadId')}:</span>
+              <code className="inline-block rounded bg-surface-muted px-1.5 py-0.5 font-mono leading-tight text-ink">{activeRun.payload_id}</code>
+              <CopyButton text={activeRun.payload_id} className="h-5 w-5" />
+            </span>
             <span>· {activeRun.source_ip || '—'}</span>
             <span>· {formatDateTime(activeRun.received_at, true)}</span>
           </span>

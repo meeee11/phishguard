@@ -58,14 +58,14 @@ func (h *Handler) AddTargets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, rv, ou := r.Context(), strings.TrimSpace(req.RosterVersionID), strings.TrimSpace(req.OrgUnitID)
+	ctx, rid, ou := r.Context(), strings.TrimSpace(req.RosterID), strings.TrimSpace(req.OrgUnitID)
 	var count, skipped int
 	var source string
 	var err error
 	switch {
-	case rv != "":
-		source = "roster_version"
-		count, skipped, err = h.store.AddTargetsFromRosterVersion(ctx, cid, rv)
+	case rid != "":
+		source = "roster"
+		count, skipped, err = h.store.AddTargetsFromRoster(ctx, cid, rid)
 	case ou != "":
 		source = "org_unit"
 		count, skipped, err = h.store.AddTargetsFromOrgUnit(ctx, cid, ou, req.IncludeDescendants)

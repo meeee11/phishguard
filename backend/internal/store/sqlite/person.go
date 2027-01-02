@@ -135,12 +135,12 @@ func buildPersonFilter(f PersonFilter, orgPath string, memberMode bool) ([]strin
 	if st := strings.TrimSpace(f.Status); st != "" {
 		addP(`p.status = ?`, st)
 	}
-	if rv := strings.TrimSpace(f.RosterVersionID); rv != "" {
+	if rid := strings.TrimSpace(f.RosterID); rid != "" {
 		col := "p.id"
 		if memberMode {
 			col = "m.person_id"
 		}
-		wb.add(`EXISTS (SELECT 1 FROM roster_members rm WHERE rm.version_id = ? AND rm.person_id = `+col+`)`, rv)
+		wb.add(`EXISTS (SELECT 1 FROM roster_members rm WHERE rm.roster_id = ? AND rm.person_id = `+col+`)`, rid)
 	}
 	if unit := strings.TrimSpace(f.OrgUnitID); unit != "" {
 		if memberMode {
@@ -406,12 +406,6 @@ func (s *Store) UpdatePerson(ctx context.Context, p Person) (Person, error) {
 func (s *Store) DeletePerson(ctx context.Context, id string) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
-		if pinned, err := queryCount(ctx, exec,
-			`SELECT COUNT(*) FROM roster_members rm JOIN roster_versions rv ON rv.id = rm.version_id WHERE rm.person_id = ? AND rv.status = 'published'`, id); err != nil {
-			return fmt.Errorf("delete person: %w", err)
-		} else if pinned > 0 {
-			return ErrPersonInPublishedRoster
-		}
 		if err := wrapErr("delete person", deleteByID(ctx, exec, "persons", id)); err != nil {
 			return err
 		}
@@ -693,15 +687,11 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 		exec := s.executor(ctx)
 		now := doctime.Now()
 
-		targetRosterID, err := resolveImportRoster(ctx, exec, rosterID, rosterName, now)
+		targetRosterID, err := resolveImportRoster(ctx, exec, rosterID, rosterName, note, now)
 		if err != nil {
 			return err
 		}
-		versionID, versionNo, err := reserveRosterVersion(ctx, exec, targetRosterID, note, now)
-		if err != nil {
-			return err
-		}
-		result.RosterID, result.VersionID, result.VersionNo = targetRosterID, versionID, versionNo
+		result.RosterID = targetRosterID
 		if len(rows) == 0 {
 			return nil
 		}
@@ -831,11 +821,11 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 					if err := ensureID(&mid); err != nil {
 						return fmt.Errorf("generate token: %w", err)
 					}
-					ms, err := lazyPrep(&insertMemStmt, `INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_version_id, valid_from, valid_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
+					ms, err := lazyPrep(&insertMemStmt, `INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_id, valid_from, valid_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
 					if err != nil {
 						return fmt.Errorf("prepare assign imported membership: %w", err)
 					}
-					if _, err := ms.ExecContext(ctx, mid, pid, row.OrgUnitID, strings.TrimSpace(row.Title), normalizeTagsString(row.Tags), effectiveSource, versionID, now, now, now); err != nil {
+					if _, err := ms.ExecContext(ctx, mid, pid, row.OrgUnitID, strings.TrimSpace(row.Title), normalizeTagsString(row.Tags), effectiveSource, targetRosterID, now, now, now); err != nil {
 						return fmt.Errorf("assign imported membership: %w", err)
 					}
 				}
@@ -876,7 +866,7 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 			}
 			delete(unplacedNewIDs, personID)
 			delete(unplacedCheckIDs, personID)
-			closed, err := movePersonToUnitTx(ctx, exec, personID, row.OrgUnitID, row.Title, row.Tags, source, versionID, placementMode != domainperson.ImportModeAdd, now)
+			closed, err := movePersonToUnitTx(ctx, exec, personID, row.OrgUnitID, row.Title, row.Tags, source, targetRosterID, placementMode != domainperson.ImportModeAdd, now)
 			if err != nil {
 				return err
 			}
@@ -938,11 +928,18 @@ func (s *Store) ImportPersons(ctx context.Context, rows []PersonImportRow, roste
 				return err
 			}
 		}
-		if versionID != "" {
-			if err := insertRosterMembersForVersion(ctx, exec, versionID, result.PersonIDs, knownPrimary); err != nil {
+		if targetRosterID != "" {
+			if err := insertRosterMembersForRoster(ctx, exec, targetRosterID, result.PersonIDs, knownPrimary, now); err != nil {
 				return err
 			}
-			result.MemberCount = len(dedupeStrings(result.PersonIDs))
+			if _, err := exec.ExecContext(ctx, `UPDATE rosters SET updated_at = ? WHERE id = ?`, now, targetRosterID); err != nil {
+				return fmt.Errorf("touch import roster: %w", err)
+			}
+			cnt, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM roster_members WHERE roster_id = ?`, targetRosterID)
+			if err != nil {
+				return fmt.Errorf("count import roster members: %w", err)
+			}
+			result.MemberCount = cnt
 		}
 		return nil
 	})
@@ -1012,7 +1009,7 @@ func rowMailboxes(addresses []PersonAddress) []string {
 	return out
 }
 
-func resolveImportRoster(ctx context.Context, exec sqlExecutor, rosterID, rosterName string, now doctime.Instant) (string, error) {
+func resolveImportRoster(ctx context.Context, exec sqlExecutor, rosterID, rosterName, note string, now doctime.Instant) (string, error) {
 	if id := strings.TrimSpace(rosterID); id != "" {
 		if exists, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM rosters WHERE id = ?`, id); err != nil {
 			return "", fmt.Errorf("resolve import roster: %w", err)
@@ -1034,38 +1031,20 @@ func resolveImportRoster(ctx context.Context, exec sqlExecutor, rosterID, roster
 	if err := ensureID(&newID); err != nil {
 		return "", fmt.Errorf("generate token: %w", err)
 	}
-	_, err := exec.ExecContext(ctx, `INSERT INTO rosters (id, org_unit_id, name, notes, created_at, updated_at) VALUES (?, '', ?, '', ?, ?)`, newID, name, now, now)
+	_, err := exec.ExecContext(ctx, `INSERT INTO rosters (id, org_unit_id, name, notes, created_at, updated_at) VALUES (?, '', ?, ?, ?, ?)`, newID, name, strings.TrimSpace(note), now, now)
 	return newID, wrapErr("create import roster", err)
 }
 
-func reserveRosterVersion(ctx context.Context, exec sqlExecutor, rosterID, note string, now doctime.Instant) (string, int, error) {
-	if rosterID == "" {
-		return "", 0, nil
-	}
-	next, err := queryCount(ctx, exec, `SELECT COALESCE(MAX(version_no), 0) + 1 FROM roster_versions WHERE roster_id = ?`, rosterID)
-	if err != nil {
-		return "", 0, fmt.Errorf("reserve roster version: %w", err)
-	}
-	var id string
-	if err := ensureID(&id); err != nil {
-		return "", 0, fmt.Errorf("generate token: %w", err)
-	}
-	_, err = exec.ExecContext(ctx,
-		`INSERT INTO roster_versions (id, roster_id, version_no, status, note, created_at) VALUES (?, ?, ?, 'draft', ?, ?)`,
-		id, rosterID, next, strings.TrimSpace(note), now)
-	return id, next, wrapErr("reserve roster version", err)
-}
-
-func insertRosterMembersForVersion(ctx context.Context, exec sqlExecutor, versionID string, personIDs []string, knownPrimary map[string]resolvedAddressInfo) error {
+func insertRosterMembersForRoster(ctx context.Context, exec sqlExecutor, rosterID string, personIDs []string, knownPrimary map[string]resolvedAddressInfo, now doctime.Instant) error {
 	members := make([]RosterMember, len(personIDs))
 	for i, id := range personIDs {
 		members[i] = RosterMember{PersonID: id}
 	}
-	_, err := insertRosterMembersWithKnownPrimary(ctx, exec, versionID, members, knownPrimary)
+	_, err := insertRosterMembersWithKnownPrimary(ctx, exec, rosterID, members, knownPrimary, now)
 	return err
 }
 
-func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnitID, title, tags, source, rosterVersionID string, exclusive bool, now doctime.Instant) (int, error) {
+func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnitID, title, tags, source, rosterID string, exclusive bool, now doctime.Instant) (int, error) {
 	source = defaultStr(source, domainorg.SourceImport)
 	title, tags = strings.TrimSpace(title), normalizeTagsString(tags)
 	currentID, err := queryScalar[string](ctx, exec,
@@ -1074,8 +1053,8 @@ func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnit
 	switch {
 	case err == nil:
 		if _, err := exec.ExecContext(ctx,
-			`UPDATE memberships SET title = CASE WHEN ? = '' THEN title ELSE ? END, tags = CASE WHEN ? = '' THEN tags ELSE ? END, source = ?, roster_version_id = ?, updated_at = ? WHERE id = ?`,
-			title, title, tags, tags, source, rosterVersionID, now, currentID); err != nil {
+			`UPDATE memberships SET title = CASE WHEN ? = '' THEN title ELSE ? END, tags = CASE WHEN ? = '' THEN tags ELSE ? END, source = ?, roster_id = ?, updated_at = ? WHERE id = ?`,
+			title, title, tags, tags, source, rosterID, now, currentID); err != nil {
 			return 0, fmt.Errorf("refresh imported membership: %w", err)
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -1096,8 +1075,8 @@ func movePersonToUnitTx(ctx context.Context, exec sqlExecutor, personID, orgUnit
 			return 0, fmt.Errorf("generate token: %w", err)
 		}
 		if _, err := exec.ExecContext(ctx,
-			`INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_version_id, valid_from, valid_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, personID, orgUnitID, title, tags, source, rosterVersionID, now, validTo, now, now); err != nil {
+			`INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_id, valid_from, valid_to, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, personID, orgUnitID, title, tags, source, rosterID, now, validTo, now, now); err != nil {
 			return 0, fmt.Errorf("assign imported membership: %w", err)
 		}
 	default:

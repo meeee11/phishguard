@@ -9,7 +9,7 @@ import (
 
 var allKeys = []msg.Key{
 	CampaignEnrollLimit, CampaignReportTooMany, CampaignExportTooManyTargets,
-	RosterVersionFull, ScenarioInUseSites, SMTPInUseCampaigns, TemplateInUseCampaigns,
+	RosterFull, ScenarioInUseSites, SMTPInUseCampaigns, TemplateInUseCampaigns,
 	CampaignAttachmentBuildFailed, DropUnknownKind, ErrorImportRow, ErrorQueryFailedFor,
 	TemplateNotFoundNamed,
 	CompilerPathInvalid, SettingsInvalidTrustedProxies, SettingsMCPUnknownGroup, PersonResolveLimit,

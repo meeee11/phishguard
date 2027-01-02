@@ -13,7 +13,7 @@ vi.mock('@/api/audience', () => ({
   endOrgUnitMembership: vi.fn(), promoteOrgUnitMembership: vi.fn(), listPersonRosters: vi.fn(),
   importPeopleCsv: vi.fn(), downloadPeopleCsv: vi.fn(), listRosters: vi.fn(), getRoster: vi.fn(),
   createRoster: vi.fn(), updateRoster: vi.fn(), deleteRoster: vi.fn(), batchDeleteRosters: vi.fn(),
-  addRosterVersionMembers: vi.fn(),
+  addRosterMembers: vi.fn(),
 }));
 
 import { listOrgUnits, listPeople, listPeopleFacets, listRosters, updateRoster } from '@/api/audience';
@@ -21,7 +21,7 @@ import { listOrgUnits, listPeople, listPeopleFacets, listRosters, updateRoster }
 const TS = 1700000000000;
 const ROSTER = {
   id: 'r-1', name: 'Q4 Core Targets', org_unit_id: 'u-root', org_unit_name: 'HQ',
-  notes: 'Initial scope', latest_version_no: 2, version_count: 2, created_at: TS, updated_at: TS,
+  notes: 'Initial scope', member_count: 12, usage_count: 1, created_at: TS, updated_at: TS,
 };
 
 describe('AudiencePage', () => {
@@ -60,7 +60,7 @@ describe('AudiencePage', () => {
     await user.click(await screen.findByRole('option', { name: '离职 / 停用' }));
     await waitFor(() => expect(listPeople).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ status: 'disabled' })));
 
-    await user.click(screen.getByRole('tab', { name: /名单版本/ }));
+    await user.click(screen.getByRole('tab', { name: /演练名单/ }));
     expect(await screen.findByText('Q4 Core Targets')).toBeInTheDocument();
     await user.click(screen.getByTitle('编辑'));
     const input = await screen.findByDisplayValue('Q4 Core Targets');

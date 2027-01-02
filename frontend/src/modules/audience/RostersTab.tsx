@@ -51,8 +51,19 @@ export function RostersTab({ onEditRoster }: { onEditRoster: (roster: RosterResp
         ),
       },
       {
-        accessorKey: 'latest_version_no', header: t('audience.rosters.col.latest'),
-        cell: ({ row }) => <Badge size="sm" tone="brand">{t('audience.rosters.versionBadge', { latest: row.original.latest_version_no, count: row.original.version_count })}</Badge>,
+        accessorKey: 'member_count', header: t('audience.rosters.col.members'),
+        cell: ({ row }) => (
+          <Badge size="sm" tone={row.original.member_count > 0 ? 'brand' : 'neutral'}>
+            {t('campaign.wizard.memberCount', { count: row.original.member_count })}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: 'usage_count', header: t('audience.rosters.col.usage'),
+        cell: ({ row }) =>
+          row.original.usage_count > 0
+            ? <span className="font-mono text-xs text-ink-secondary tnum">{t('audience.rosters.usageBadge', { count: row.original.usage_count })}</span>
+            : <span className="text-xs text-ink-muted">—</span>,
       },
       {
         accessorKey: 'updated_at', header: t('common.updatedAt'),
@@ -90,8 +101,8 @@ export function RostersTab({ onEditRoster }: { onEditRoster: (roster: RosterResp
           count={tbl.selectedIds.length} onClear={() => tbl.setSelectedIds([])}
           onExport={() => exportSelectedCsv(
             tbl.selectedIds, rostersQuery.data?.data ?? [], r => r.id, 'rosters_selected.csv',
-            [t('audience.rosters.col.name'), t('audience.people.col.org'), t('audience.rosters.col.latest'), t('common.updatedAt')],
-            r => [r.name, r.org_unit_name || '', `v${r.latest_version_no} (${r.version_count})`, formatDateTime(r.updated_at)],
+            [t('audience.rosters.col.name'), t('audience.people.col.org'), t('audience.rosters.col.members'), t('audience.rosters.col.usage'), t('common.updatedAt')],
+            r => [r.name, r.org_unit_name || '', String(r.member_count), String(r.usage_count), formatDateTime(r.updated_at)],
           )}
           afterExport={
             <Button

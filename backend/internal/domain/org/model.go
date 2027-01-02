@@ -34,7 +34,7 @@ type Membership struct {
 	Title           string          `json:"title"`
 	Tags            string          `json:"tags"`
 	Source          string          `json:"source"`
-	RosterVersionID string          `json:"roster_version_id"`
+	RosterID        string          `json:"roster_id"`
 	ValidFrom       doctime.Instant `json:"valid_from"`
 	ValidTo         doctime.Instant `json:"valid_to"`
 	IsPrimary       bool            `json:"is_primary"`

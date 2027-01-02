@@ -453,33 +453,6 @@ func TestDetectImportedContentTypePreservesWebAndOfficeMIME(t *testing.T) {
 	}
 }
 
-// ArchiveCampaign and DeleteCampaign must invoke canaryClearHook.
-func TestArchiveAndDeleteCampaignInvokeCanaryClearHook(t *testing.T) {
-	ctx := context.Background()
-	svc, st := openCampaignRegressionEnv(t)
-	svc.SetArchiveDirs(t.TempDir(), t.TempDir())
-
-	var cleared []string
-	svc.SetCanaryClearHook(func(cid string, _ []string) {
-		cleared = append(cleared, cid)
-	})
-
-	acc, _ := st.CreateSMTPAccount(ctx, store.SMTPAccount{Name: "a1", Host: "127.0.0.1", Port: 2525, TLSMode: "none", FromAddress: "a1@test.local", Status: "active"})
-	tpl, _ := st.CreateEmailTemplate(ctx, store.EmailTemplate{Name: "tpl", Subject: "Hi", HTMLBody: "<p>Hello</p>", Status: "active"})
-	c1, _ := st.CreateCampaign(ctx, store.Campaign{Name: "arch-canary", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, Status: string(store.StatusCompleted)})
-	c2, _ := st.CreateCampaign(ctx, store.Campaign{Name: "del-canary", SMTPAccountID: acc.ID, EmailTemplateID: tpl.ID, Status: string(store.StatusDraft)})
-
-	if _, err := svc.ArchiveCampaign(ctx, c1.ID, "tester"); err != nil {
-		t.Fatalf("ArchiveCampaign: %v", err)
-	}
-	if _, err := svc.DeleteCampaign(ctx, c2.ID); err != nil {
-		t.Fatalf("DeleteCampaign: %v", err)
-	}
-	if len(cleared) != 2 || cleared[0] != c1.ID || cleared[1] != c2.ID {
-		t.Fatalf("canaryClearHook calls = %v, want [%s %s]", cleared, c1.ID, c2.ID)
-	}
-}
-
 func TestArchiveCampaignRedactsPackagingAndRecipePasswords(t *testing.T) {
 	ctx := context.Background()
 	svc, st := openCampaignRegressionEnv(t)

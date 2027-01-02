@@ -34,7 +34,7 @@ func doReq(fn http.HandlerFunc, method, path, body string, pathVals map[string]s
 	return rec
 }
 
-func TestRosterCRUDAndVersionsSmoke(t *testing.T) {
+func TestRosterCRUDAndMembersSmoke(t *testing.T) {
 	h, st := newTestHandler(t)
 	ctx := context.Background()
 	p1, err := st.CreatePerson(ctx, store.Person{DisplayName: "Alice", Addresses: []store.PersonAddress{{Address: "alice@example.com", IsPrimary: true}}})
@@ -47,7 +47,7 @@ func TestRosterCRUDAndVersionsSmoke(t *testing.T) {
 	}
 
 	// Create + Get + List + Update
-	rec := doReq(h.Create, http.MethodPost, "/api/rosters", `{"name":"Finance Q1","notes":"v1"}`, nil)
+	rec := doReq(h.Create, http.MethodPost, "/api/rosters", `{"name":"Finance Q1","notes":"initial"}`, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
 	}
@@ -63,36 +63,23 @@ func TestRosterCRUDAndVersionsSmoke(t *testing.T) {
 		t.Fatalf("update = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Create v1, publish it (freezes mutations), create v2 with p2, diff v1->v2
-	v1Rec := doReq(h.CreateVersion, http.MethodPost, "/api/rosters/"+created.ID+"/versions", `{"person_ids":["`+p1.ID+`"]}`, map[string]string{"id": created.ID})
-	if v1Rec.Code != http.StatusCreated {
-		t.Fatalf("v1 = %d %s", v1Rec.Code, v1Rec.Body.String())
+	// Add members, list members, remove member, export, delete roster
+	if rec := doReq(h.AddMembers, http.MethodPost, "/api/rosters/"+created.ID+"/members", `{"person_ids":["`+p1.ID+`","`+p2.ID+`"]}`, map[string]string{"id": created.ID}); rec.Code != http.StatusOK {
+		t.Fatalf("add members = %d %s", rec.Code, rec.Body.String())
 	}
-	var v1 dto.RosterVersionResponse
-	_ = json.NewDecoder(v1Rec.Body).Decode(&v1)
-	if rec := doReq(h.PublishVersion, http.MethodPost, "/api/roster-versions/"+v1.ID+"/publish", "", map[string]string{"vid": v1.ID}); rec.Code != http.StatusOK {
-		t.Fatalf("publish = %d", rec.Code)
+	if rec := doReq(h.ListMembers, http.MethodGet, "/api/rosters/"+created.ID+"/members", "", map[string]string{"id": created.ID}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "alice@example.com") {
+		t.Fatalf("list members = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := doReq(h.AddMembers, http.MethodPost, "/api/roster-versions/"+v1.ID+"/members", `{"person_ids":["`+p2.ID+`"]}`, map[string]string{"vid": v1.ID}); rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("mutate published = %d, want 422", rec.Code)
+	if rec := doReq(h.RemoveMember, http.MethodDelete, "/api/rosters/"+created.ID+"/members/"+p1.ID, "", map[string]string{"id": created.ID, "pid": p1.ID}); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove member = %d %s", rec.Code, rec.Body.String())
 	}
-	v2Rec := doReq(h.CreateVersion, http.MethodPost, "/api/rosters/"+created.ID+"/versions", `{"person_ids":["`+p2.ID+`"]}`, map[string]string{"id": created.ID})
-	var v2 dto.RosterVersionResponse
-	_ = json.NewDecoder(v2Rec.Body).Decode(&v2)
-	diffRec := doReq(h.HandleVersionDiff, http.MethodGet, "/api/roster-versions/diff?from="+v1.ID+"&to="+v2.ID, "", nil)
-	if diffRec.Code != http.StatusOK {
-		t.Fatalf("diff = %d %s", diffRec.Code, diffRec.Body.String())
+	if rec := doReq(h.Usage, http.MethodGet, "/api/rosters/"+created.ID+"/usage", "", map[string]string{"id": created.ID}); rec.Code != http.StatusOK {
+		t.Fatalf("usage = %d %s", rec.Code, rec.Body.String())
 	}
-	var diff dto.RosterDiffResponse
-	_ = json.NewDecoder(diffRec.Body).Decode(&diff)
-	if len(diff.Added) != 1 || len(diff.Removed) != 1 {
-		t.Fatalf("diff = %+v", diff)
+	if rec := doReq(h.Export, http.MethodGet, "/api/rosters/"+created.ID+"/export", "", map[string]string{"id": created.ID}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bob@example.com") {
+		t.Fatalf("export = %d %s", rec.Code, rec.Body.String())
 	}
-	// Published roster cannot be deleted; draft version can.
-	if rec := doReq(h.Delete, http.MethodDelete, "/api/rosters/"+created.ID, "", map[string]string{"id": created.ID}); rec.Code != http.StatusConflict {
-		t.Fatalf("delete published roster = %d, want 409", rec.Code)
-	}
-	if rec := doReq(h.DeleteVersion, http.MethodDelete, "/api/roster-versions/"+v2.ID, "", map[string]string{"vid": v2.ID}); rec.Code != http.StatusNoContent {
-		t.Fatalf("delete draft version = %d, want 204", rec.Code)
+	if rec := doReq(h.Delete, http.MethodDelete, "/api/rosters/"+created.ID, "", map[string]string{"id": created.ID}); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete roster = %d, want 204", rec.Code)
 	}
 }

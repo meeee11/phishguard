@@ -324,7 +324,7 @@ export function AppShell() {
                       'group relative flex items-center rounded-md text-[13px]',
                       collapsed ? 'justify-center px-0 py-1.5' : 'gap-2.5 px-2.5 py-1.5',
                       active
-                        ? cn('bg-surface font-semibold text-ink shadow-xs ring-1 ring-border', !collapsed && 'before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2.5px] before:rounded-r-full before:bg-brand')
+                        ? cn('bg-brand-soft font-semibold text-brand-ink ring-1 ring-brand-border/70', !collapsed && 'before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-r-full before:bg-brand')
                         : 'font-medium text-ink-secondary transition-colors duration-100 hover:bg-surface-hover/85 hover:text-ink',
                     )}
                   >

@@ -2,8 +2,8 @@ package store
 
 import "errors"
 
-// MaxRosterMembersPerVersion bounds cumulative members in one roster version.
-const MaxRosterMembersPerVersion = 20000
+// MaxRosterMembers bounds cumulative members in one roster.
+const MaxRosterMembers = 20000
 
 // Storage contract sentinel errors mapped by identity in callers (404/409/422).
 var (
@@ -19,15 +19,10 @@ var (
 	ErrOrgUnitCycle               = errors.New("cannot move an org unit into its own subtree")
 	ErrOrgUnitHasHistory          = errors.New("org unit still has placement history")
 	ErrOrgUnitKind                = errors.New("org unit kind does not fit its position")
-	ErrRosterVersionFrozen        = errors.New("published roster versions cannot be edited")
-	ErrRosterVersionPublished     = errors.New("published roster versions cannot be deleted")
-	ErrRosterVersionInUse         = errors.New("roster version is referenced by campaign targets")
-	ErrRosterHasPublishedVersion  = errors.New("roster contains published versions")
-	ErrRosterInUse                = errors.New("roster versions are referenced by campaign targets")
 	ErrSMTPAccountInUse           = errors.New("smtp account is still referenced by campaigns")
 	ErrEmailTemplateInUse         = errors.New("email template is still referenced by campaigns")
 	ErrAddressNotOwned            = errors.New("address does not belong to this person")
-	ErrRosterVersionFull          = errors.New("roster version is full")
+	ErrRosterFull                 = errors.New("roster is full")
 	ErrTooManyTargets             = errors.New("too many targets in one enrollment")
 	ErrCampaignTerminal           = errors.New("campaign is in a terminal state")
 	ErrCampaignAlreadyArchived    = errors.New("campaign is already archived")
@@ -35,12 +30,9 @@ var (
 	ErrCampaignNotArchived        = errors.New("campaign is not archived")
 	ErrCampaignArchiveChanged     = errors.New("campaign rows changed while packaging the archive")
 	ErrTargetClaimLost            = errors.New("target claim was lost before its outcome was recorded")
-	ErrPersonInPublishedRoster    = errors.New("person is a member of a published roster version")
 	ErrMembershipOverlap          = errors.New("membership window overlaps an existing placement")
 	ErrMembershipWindowInvalid    = errors.New("membership window is invalid (ends before it starts)")
 	ErrMultiplePrimaryAddresses   = errors.New("a person has at most one primary address")
-	ErrRosterDiffCrossRoster      = errors.New("cannot diff versions of different rosters")
-	ErrRosterDiffOrder            = errors.New("diff from-version must not be newer than the to-version")
 	ErrRosterNameExists           = errors.New("roster name already exists")
 	ErrSmtpPoolNameExists         = errors.New("smtp pool name already exists")
 	ErrSmtpPoolInUse              = errors.New("smtp pool is still referenced by campaigns")

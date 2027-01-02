@@ -56,7 +56,6 @@ var (
 		{Target: store.ErrMembershipWindowInvalid, Make: apperr.NewValidationKey, Key: "org.membership_window_invalid"},
 		{Target: store.ErrOrgUnitInUse, Make: apperr.NewValidationKey, Key: "org.in_use"},
 		{Target: store.ErrMultiplePrimaryAddresses, Make: apperr.NewValidationKey, Key: "person.multiple_primary"},
-		{Target: store.ErrPersonInPublishedRoster, Make: apperr.NewConflictKey, Key: "person.in_published_roster"},
 	}
 )
 
@@ -82,7 +81,7 @@ func personFilterFromQuery(r *http.Request, defaultDesc bool) store.PersonFilter
 	return store.PersonFilter{
 		Search: strings.TrimSpace(q.Get("q")), Address: strings.TrimSpace(q.Get("address")),
 		OrgUnitID: strings.TrimSpace(q.Get("org_unit_id")), IncludeDescendants: shared.BoolParam(r, "include_descendants", defaultDesc),
-		RosterVersionID: strings.TrimSpace(q.Get("roster_version_id")), Tag: strings.TrimSpace(q.Get("tag")),
+		RosterID: strings.TrimSpace(q.Get("roster_id")), Tag: strings.TrimSpace(q.Get("tag")),
 		Status: strings.TrimSpace(q.Get("status")), Unplaced: shared.BoolParam(r, "unplaced", false),
 	}
 }
@@ -148,14 +147,14 @@ func (h *Handler) mustExecImport(r *http.Request, req dto.ImportPeopleRequest) s
 func toImportResp(res store.PersonImportResult) dto.ImportPeopleResponse {
 	return dto.ImportPeopleResponse{
 		Created: res.Created, Updated: res.Updated, Unplaced: res.Unplaced, RosterID: res.RosterID,
-		VersionID: res.VersionID, VersionNo: res.VersionNo, MemberCount: res.MemberCount, ClosedPlacements: res.ClosedPlacements,
+		MemberCount: res.MemberCount, ClosedPlacements: res.ClosedPlacements,
 	}
 }
 
 func (h *Handler) importRows(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		res := h.mustExecImport(r, crud.MustDecodeValid[dto.ImportPeopleRequest](r))
-		crud.Audit(h.audit, r, "people_import", "person", "", fmt.Sprintf(`{"created":%d,"updated":%d,"unplaced":%d,"version":%q}`, res.Created, res.Updated, res.Unplaced, res.VersionID))
+		crud.Audit(h.audit, r, "people_import", "person", "", fmt.Sprintf(`{"created":%d,"updated":%d,"unplaced":%d,"roster":%q}`, res.Created, res.Updated, res.Unplaced, res.RosterID))
 		response.WriteJSON(w, http.StatusOK, toImportResp(res))
 	})
 }
@@ -408,11 +407,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		err := h.store.DeletePerson(ctx, id)
-		if errors.Is(err, store.ErrPersonInPublishedRoster) {
-			return apperr.NewConflictKey(msg.M("person.in_published_roster", nil))
-		}
-		return err
+		return h.store.DeletePerson(ctx, id)
 	}, h.audit, "persons_batch_deleted", "person")
 }
 

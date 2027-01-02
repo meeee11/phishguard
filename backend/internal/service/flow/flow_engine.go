@@ -89,9 +89,6 @@ type FlowStore interface {
 	GetTrackingTokenByHash(context.Context, string) (store.TrackingToken, error)
 	GetCampaign(context.Context, string) (store.Campaign, error)
 	GetTarget(context.Context, string, string) (store.CampaignTarget, error)
-	GetCanaryTarget(context.Context, string, string) (store.CanaryTarget, error)
-	GetCanaryTokenByHash(context.Context, string) (store.CanaryToken, error)
-	RecordCanaryEvent(context.Context, store.CanaryEvent) (store.CanaryEvent, error)
 	WriteCampaignEvent(context.Context, store.CampaignEvent) error
 	WriteDropEvent(context.Context, store.DropEvent) error
 }
@@ -412,7 +409,6 @@ type FlowEngine struct {
 	webhookWG, cleanupWG sync.WaitGroup
 	webhookOnce          sync.Once
 	formSubmitNotifier   func(ctx context.Context, campaignID, targetID string, fields map[string]string)
-	canaryEventNotifier  func(ctx context.Context, campaignID string)
 	emailBlocker         func(email string) bool
 	emailBlockActive     func() bool
 	drops                *dropevent.Recorder
@@ -613,21 +609,6 @@ func (e *FlowEngine) hasEmailBlocker() bool {
 
 func (e *FlowEngine) SetFormSubmitNotifier(fn func(ctx context.Context, campaignID, targetID string, fields map[string]string)) {
 	e.formSubmitNotifier = fn
-}
-
-func (e *FlowEngine) SetCanaryEventNotifier(fn func(ctx context.Context, campaignID string)) {
-	e.canaryEventNotifier = fn
-}
-
-func (e *FlowEngine) InvalidateCanarySessions(hashes []string) {
-	if e == nil || e.Cache == nil {
-		return
-	}
-	for _, h := range hashes {
-		if h != "" {
-			e.Cache.Delete(h)
-		}
-	}
 }
 
 func (e *FlowEngine) validateURL(ctx context.Context, raw string) error {
@@ -839,7 +820,7 @@ func (e *FlowEngine) persistSession(ctx context.Context, session *store.FlowSess
 }
 
 func (e *FlowEngine) applyEmailBlockContext(ctx context.Context, session *store.FlowSession, channel, detail string) (context.Context, bool) {
-	if !e.hasEmailBlocker() || session == nil || session.CampaignID == "" || session.TargetID == "" || domaintracking.IsCanaryTargetID(session.TargetID) {
+	if !e.hasEmailBlocker() || session == nil || session.CampaignID == "" || session.TargetID == "" {
 		return ctx, false
 	}
 	if blocked, _ := e.drops.EmailBlocked(ctx, e.emailBlocker, session.CampaignID, session.TargetID, channel, detail); blocked {
@@ -849,9 +830,6 @@ func (e *FlowEngine) applyEmailBlockContext(ctx context.Context, session *store.
 }
 
 func (e *FlowEngine) recordDrop(ctx context.Context, session *store.FlowSession, kind, channel, detail string) {
-	if session != nil && domaintracking.IsCanaryTargetID(session.TargetID) {
-		return
-	}
 	e.drops.Record(ctx, store.DropEvent{
 		Kind: kind, CampaignID: session.CampaignID, TargetID: session.TargetID, Channel: channel, Detail: detail,
 	})
@@ -917,9 +895,6 @@ func (e *FlowEngine) RenderPage(ctx context.Context, session *store.FlowSession,
 		}
 
 		sessionVars := parseSessionVars(session.VariablesJSON)
-		if domaintracking.IsCanaryTargetID(session.TargetID) {
-			ctx = context.WithValue(ctx, ctxNoWebhook, true)
-		}
 		ctx, _ = e.applyEmailBlockContext(ctx, session, "flow", "邮箱在黑名单中，页面加载动作不入库")
 		ctx = context.WithValue(ctx, ctxFlowReqMeta, renderOpts.Meta)
 		chain := pageLoadChainFromVars(sessionVars)
@@ -1276,7 +1251,7 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			return alertResult(contract.FlowAlertDuplicateSubmit), nil
 		}
 		emailBlocked := false
-		if e.hasEmailBlocker() && session.CampaignID != "" && session.TargetID != "" && !domaintracking.IsCanaryTargetID(session.TargetID) {
+		if e.hasEmailBlocker() && session.CampaignID != "" && session.TargetID != "" {
 			emailBlocked, _ = e.drops.EmailBlocked(ctx, e.emailBlocker, session.CampaignID, session.TargetID, "form", "邮箱在黑名单中，提交未入库")
 		}
 		// Strip client-submitted keys that collide with internal session variables (__sc:, __v:, _page_load_chain, etc.).
@@ -1680,7 +1655,7 @@ func (e *FlowEngine) executePipeline(ctx context.Context, sc store.Scenario, ses
 			}
 			traceStep(true, "", st.Key+"="+val)
 		case string(domainflow.ActionWebhook):
-			if st.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
+			if st.URL != "" && !webhookSuppressed(ctx) {
 				e.enqueueWebhookCtx(ctx, st.URL, *session)
 			}
 			traceStep(true, "", st.URL)
@@ -1737,7 +1712,7 @@ func (e *FlowEngine) executeCompiledAction(ctx context.Context, sc store.Scenari
 		res, _, err := e.executeStepAction(ctx, session, cfg.asStep(tr.ActionType))
 		return res, err
 	case "webhook":
-		if cfg.URL != "" && !webhookSuppressed(ctx) && !domaintracking.IsCanaryTargetID(session.TargetID) {
+		if cfg.URL != "" && !webhookSuppressed(ctx) {
 			e.enqueueWebhookCtx(ctx, cfg.URL, *session)
 		}
 		if fb := strings.TrimSpace(cfg.Fallback); fb != "" {
@@ -2009,26 +1984,6 @@ func (e *FlowEngine) writeEvent(ctx context.Context, session *store.FlowSession,
 	if session == nil || session.CampaignID == "" || session.TargetID == "" || emailBlockedMode(ctx) {
 		return nil
 	}
-	if domaintracking.IsCanaryTargetID(session.TargetID) {
-		tokID := ""
-		if reqMeta, ok := ctx.Value(ctxFlowReqMeta).(SubmitMeta); ok && reqMeta.TokenID != "" {
-			tokID = reqMeta.TokenID
-		} else if session.PageTokenHash != "" {
-			if tok, err := e.Store.GetCanaryTokenByHash(ctx, session.PageTokenHash); err == nil {
-				tokID = tok.ID
-			}
-		}
-		if _, err := e.Store.RecordCanaryEvent(ctx, store.CanaryEvent{
-			CampaignID: session.CampaignID, CanaryTargetID: session.TargetID, TokenID: tokID,
-			EventType: ev.EventType, PageID: ev.PageID, IP: ev.IP, UserAgent: ev.UserAgent, MetadataJSON: ev.MetadataJSON,
-		}); err != nil {
-			return err
-		}
-		if fn := e.canaryEventNotifier; fn != nil {
-			fn(ctx, session.CampaignID)
-		}
-		return nil
-	}
 	ev.CampaignID, ev.TargetID = session.CampaignID, session.TargetID
 	if reqMeta, ok := ctx.Value(ctxFlowReqMeta).(SubmitMeta); ok && reqMeta.TokenID != "" {
 		ev.TokenID = reqMeta.TokenID
@@ -2156,7 +2111,7 @@ func (e *FlowEngine) writeSubmissionEventDeferred(ctx context.Context, session *
 		e.recordDrop(ctx, session, kind, "form", detail)
 	}
 	if reqMeta.ScannerSuspected == 0 {
-		if fn := e.formSubmitNotifier; fn != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
+		if fn := e.formSubmitNotifier; fn != nil {
 			cid, tid := session.CampaignID, session.TargetID
 			return func(notifyCtx context.Context) { fn(notifyCtx, cid, tid, formData) }
 		}
@@ -2292,12 +2247,6 @@ func (e *FlowEngine) isPageAccessible(policy string, page store.ScenarioPage, se
 
 func (e *FlowEngine) loadTargetAttrs(ctx context.Context, campaignID, targetID string) map[string]string {
 	if campaignID != "" && targetID != "" {
-		if domaintracking.IsCanaryTargetID(targetID) {
-			if ct, err := e.Store.GetCanaryTarget(ctx, campaignID, targetID); err == nil {
-				return map[string]string{"email": ct.Email, "display_name": ct.DisplayName, "status": "canary", "org_path": "", "tags": "canary"}
-			}
-			return map[string]string{}
-		}
 		if t, err := e.Store.GetTarget(ctx, campaignID, targetID); err == nil {
 			return map[string]string{"email": t.Email, "display_name": t.DisplayName, "status": t.Status, "org_path": t.OrgPathSnapshot, "tags": t.Tags}
 		}

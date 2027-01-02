@@ -7,7 +7,7 @@ const (
 	CampaignEnrollLimit            = msg.Key("campaign.enroll_limit")
 	CampaignReportTooMany          = msg.Key("campaign.report_too_many")
 	CampaignExportTooManyTargets   = msg.Key("campaign.export_too_many_targets")
-	RosterVersionFull              = msg.Key("roster.version_full")
+	RosterFull                     = msg.Key("roster.full")
 	ScenarioInUseSites             = msg.Key("scenario.in_use_sites")
 	SMTPInUseCampaigns             = msg.Key("smtp.in_use_campaigns")
 	TemplateInUseCampaigns         = msg.Key("template.in_use_campaigns")

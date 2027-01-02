@@ -91,6 +91,7 @@ describe('CampaignWizardModal', () => {
         name: 'Q1 安全意识演练',
         smtp_account_id: 'smtp-def',
         smtp_pool_id: '',
+        track_pixel: 1,
         targets: ['alice@example.com', 'bob@example.com'],
       }));
     });

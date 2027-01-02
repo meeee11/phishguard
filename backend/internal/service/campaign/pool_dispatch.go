@@ -538,15 +538,15 @@ func (s *Service) sendPoolBatch(
 	}
 	noHealthy := fmt.Errorf("%w: 池内全部发件邮箱暂不可用（熔断或达上限），批次已暂停", ErrNoHealthySender)
 
-	// Prefetch bounce suppression once per batch so workers avoid N per-email DB queries.
+	// Prefetch banned emails once per batch so workers avoid N per-email DB queries.
 	if scope != nil && len(targets) > 0 {
 		emails := make([]string, len(targets))
 		for i, t := range targets {
 			emails[i] = t.Email
 		}
-		if bm, berr := s.store.ListBouncedEmails(ctx, emails); berr == nil {
-			scope.bounced = bm
-			scope.bouncedLoaded = true
+		if bm, berr := s.store.ListBannedEmailsByAddrs(ctx, emails); berr == nil {
+			scope.banned = bm
+			scope.bannedLoaded = true
 		}
 	}
 

@@ -105,37 +105,6 @@ func init() {
 	}
 }
 
-func canaryToTrackingToken(ct store.CanaryToken) store.TrackingToken {
-	return store.TrackingToken{
-		ID: ct.ID, CampaignID: ct.CampaignID, TargetID: ct.CanaryTargetID,
-		TokenHash: ct.TokenHash, TokenType: ct.TokenType, ParentTokenID: ct.ParentTokenID,
-		Label: ct.Label, Status: "active", ExpiresAt: ct.ExpiresAt,
-		FirstSeenAt: ct.FirstSeenAt, LastSeenAt: ct.LastSeenAt, CreatedAt: ct.CreatedAt,
-		IsCanary: true,
-	}
-}
-
-func (sr *Runner) PublishCampaignCanary(campaignID string) {
-	if sr == nil || sr.broker == nil || campaignID == "" {
-		return
-	}
-	sr.broker.Publish(events.Event{Topic: events.CampaignTopic(campaignID), Type: events.TypeCampaignCanary, CampaignID: campaignID})
-}
-
-func (sr *Runner) recordCanaryEvent(ctx context.Context, tok store.TrackingToken, eventType, ip, ua, pageID, meta string) {
-	if tok.CampaignID == "" || tok.TargetID == "" {
-		return
-	}
-	if _, err := sr.store.RecordCanaryEvent(ctx, store.CanaryEvent{
-		CampaignID: tok.CampaignID, CanaryTargetID: tok.TargetID, TokenID: tok.ID,
-		EventType: eventType, PageID: pageID, IP: ip, UserAgent: ua, MetadataJSON: meta,
-	}); err != nil {
-		logutil.Errorf("RecordCanaryEvent(%s) campaign=%s target=%s: %v", eventType, tok.CampaignID, tok.TargetID, err)
-		return
-	}
-	sr.PublishCampaignCanary(tok.CampaignID)
-}
-
 type tokenLookupResult struct {
 	tok store.TrackingToken
 	ok  bool
@@ -235,16 +204,6 @@ func (sr *Runner) lookupTokenDigest(r *http.Request, ctx context.Context, raw st
 		tok, err := sr.store.GetTrackingTokenByHash(ctx, hashHex)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				if ct, cerr := sr.store.GetCanaryTokenByHash(ctx, hashHex); cerr == nil {
-					tok = canaryToTrackingToken(ct)
-					if active(tok) {
-						sr.tokenCache.setDigest(digest, tok)
-						return tokenLookupResult{tok: tok, ok: true}, nil
-					}
-					return tokenLookupResult{}, nil
-				} else if !errors.Is(cerr, store.ErrNotFound) {
-					return tokenLookupResult{}, nil
-				}
 				sr.tokenCache.setNotFoundDigest(digest)
 			}
 			return tokenLookupResult{}, nil
@@ -332,28 +291,6 @@ func (sr *Runner) lookupTokenWithDigest(r *http.Request, prefix, tokenType, site
 
 func (sc siteCtx) recordFirstOrScannerEvent(r *http.Request, tok store.TrackingToken, digest [32]byte, eventType string, suspicious DetectScanResult) {
 	sr := sc.sr
-	if tok.IsCanary {
-		now := doctime.Now()
-		ctx := context.WithoutCancel(r.Context())
-		if eventType == string(domaintracking.EventEmailOpened) && tok.LastSeenAt.Valid() && now.Time.Sub(tok.LastSeenAt.Time) < 5*time.Second {
-			return
-		}
-		_ = sr.store.MarkCanaryTokenSeen(ctx, tok.ID)
-		if !tok.FirstSeenAt.Valid() {
-			tok.FirstSeenAt = now
-		}
-		tok.LastSeenAt = now
-		sr.tokenCache.setDigest(digest, tok)
-		extra := map[string]any{}
-		if tok.Label != "" {
-			extra["label"] = tok.Label
-		}
-		if suspicious.ScannerSuspected != 0 {
-			extra["scanner_suspected"] = 1
-		}
-		sr.recordCanaryEvent(ctx, tok, eventType, shared.ClientIP(r), r.UserAgent(), "", campaignEventMetadataJSON(r, "{}", extra))
-		return
-	}
 	var shouldRecord bool
 	var ctx context.Context
 	if suspicious.ScannerSuspected != 0 || suspicious.InvalidTokenSuspected != 0 {
@@ -498,25 +435,6 @@ func (sr *Runner) resolveRedirectPageToken(reqCtx context.Context, siteID, scena
 		cacheTTL = min(cacheTTL, scannerPageTokenTTL)
 	}
 	pageDigest := sha256Digest(pageRaw)
-	if parent.IsCanary {
-		ct := store.CanaryToken{
-			CampaignID: parent.CampaignID, CanaryTargetID: parent.TargetID,
-			TokenHash: secret.SHA256Hex(pageRaw), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
-		}
-		if isScanner {
-			ct.ExpiresAt = doctime.New(util.Now().Add(scannerPageTokenTTL))
-		}
-		pageTok, err := sr.store.CreateCanaryToken(context.WithoutCancel(reqCtx), ct)
-		if err != nil || pageTok.ID == "" {
-			if err != nil {
-				logutil.Errorf("CreateCanaryToken(page) parent=%s: %v", parent.ID, err)
-			}
-			return "", false
-		}
-		sr.tokenCache.setDigest(pageDigest, canaryToTrackingToken(pageTok))
-		sr.redirectPageTokens.recordPageAndMint(parent.ID, scenarioID, isScanner, parent.CampaignID, parent.TargetID, pageRaw, cacheTTL)
-		return pageRaw, true
-	}
 	newTok := store.TrackingToken{
 		CampaignID: parent.CampaignID, TargetID: parent.TargetID,
 		TokenHash: hex.EncodeToString(pageDigest[:]), TokenType: string(domaintracking.TokenPage), ParentTokenID: parent.ID,
@@ -656,7 +574,7 @@ func (sc siteCtx) handleEvent(w http.ResponseWriter, r *http.Request, prefix str
 	// Fold high-frequency page_heartbeat / page_left directly onto campaign_targets.dwell_ms
 	// without polluting campaign_events, copying 22 HTTP headers, or triggering SSE storms.
 	if req.EventType == string(domaintracking.EventPageHeartbeat) || req.EventType == string(domaintracking.EventPageLeft) {
-		if !tok.IsCanary && tok.TargetID != "" {
+		if tok.TargetID != "" {
 			dwellMs := int64(max(req.DurationMs, 0))
 			var fields []string
 			if trimmed := strings.TrimSpace(req.MetadataJSON); trimmed != "" && trimmed != "{}" {
@@ -1079,7 +997,7 @@ func (sc siteCtx) flowHandlerSubmit(w http.ResponseWriter, r *http.Request, toke
 			return
 		}
 	}
-	if sr.ingress != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
+	if sr.ingress != nil {
 		if dec := sr.ingress.CheckFormSubmit(cmp.Or(sr.drops.TargetEmail(flowCtx, session.CampaignID, session.TargetID), session.TargetID), shared.ClientIPKey(r)); !dec.Allowed {
 			if dec.Tripped {
 				sr.recordFlowDrop(flowCtx, session, store.DropDuplicateSubmit, "form", fmt.Sprintf("触发表单提交访问防护（%s，命中 %d 次），已临时静默拦截", dec.Rule, dec.Hits))
@@ -1168,7 +1086,7 @@ func (sc siteCtx) flowHandlerTrigger(w http.ResponseWriter, r *http.Request, tok
 }
 
 func (sr *Runner) recordFlowDrop(ctx context.Context, session *store.FlowSession, kind, channel, detail string) {
-	if sr.drops != nil && session != nil && !domaintracking.IsCanaryTargetID(session.TargetID) {
+	if sr.drops != nil && session != nil {
 		sr.drops.Record(ctx, store.DropEvent{Kind: kind, CampaignID: session.CampaignID, TargetID: session.TargetID, Channel: channel, Detail: detail})
 	}
 }
@@ -1232,13 +1150,6 @@ func (sc siteCtx) recordPageVisit(r *http.Request, tok store.TrackingToken, trac
 	sr := sc.sr
 	if tracked {
 		ip, bgCtx := shared.ClientIP(r), context.WithoutCancel(r.Context())
-		if tok.IsCanary {
-			_ = sr.store.MarkCanaryTokenSeen(bgCtx, tok.ID)
-			fields := map[string]any{"path": r.URL.Path}
-			maps.Copy(fields, extra)
-			sr.recordCanaryEvent(bgCtx, tok, "page_visited", ip, r.UserAgent(), "", campaignEventMetadataJSON(r, "{}", fields))
-			return
-		}
 		email, personID := sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID)
 		ref := sc.referer(r)
 		sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, ref, true, status, bytes, started)
@@ -1296,17 +1207,6 @@ func (sr *Runner) PublishCampaignActivity(ctx context.Context, campaignID string
 }
 
 func (sr *Runner) recordCampaignEvent(ctx context.Context, e store.CampaignEvent) error {
-	if domaintracking.IsCanaryTargetID(e.TargetID) {
-		switch domaintracking.EventType(e.EventType) {
-		case domaintracking.EventPageHeartbeat, domaintracking.EventInputFocused, domaintracking.EventInputBlurred,
-			domaintracking.EventPageLeft, domaintracking.EventInputTyped:
-			return nil
-		}
-		sr.recordCanaryEvent(ctx, store.TrackingToken{
-			ID: e.TokenID, CampaignID: e.CampaignID, TargetID: e.TargetID, IsCanary: true,
-		}, e.EventType, e.IP, e.UserAgent, e.PageID, e.MetadataJSON)
-		return nil
-	}
 	if e.EventType != string(domaintracking.EventFormSubmitted) && e.EventType != string(domaintracking.EventFileDownloaded) {
 		sr.ensureAsyncWriter().enqueue(asyncWriteItem{kind: asyncWriteCampaignEvent, campaignEvent: e})
 		return nil
@@ -1421,6 +1321,46 @@ func (sr *Runner) NotifyFileDownloaded(ctx context.Context, campaignID, targetID
 		extra, notification.LevelWarning, notification.TypeFileDownloaded, "/campaigns/"+campaignID+"?tab=records&stage=downloaded")
 }
 
+type webhookOnlyNotifier interface {
+	HasWebhookForEvent(ctx context.Context, eventType string) bool
+	NotifyWebhookOnly(ctx context.Context, in notification.Input)
+}
+
+func (sr *Runner) NotifyLinkClicked(ctx context.Context, e store.CampaignEvent) {
+	if sr == nil || sr.notifier == nil || e.CampaignID == "" || e.TargetID == "" {
+		return
+	}
+	wh, ok := sr.notifier.(webhookOnlyNotifier)
+	if !ok || !wh.HasWebhookForEvent(ctx, notification.TypeLinkClicked) {
+		return
+	}
+	if !sr.claimAlertSlot(&sr.clickNotified, e.CampaignID+"|"+e.TargetID) {
+		return
+	}
+	targetLine := "目标 ID：" + e.TargetID
+	if email, _ := sr.cachedTargetInfo(ctx, e.CampaignID, e.TargetID); email != "" {
+		targetLine = "目标：" + email
+	}
+	var extra strings.Builder
+	if ip := strings.TrimSpace(e.IP); ip != "" {
+		extra.WriteString("\n来源 IP：" + ip)
+	}
+	var meta map[string]any
+	if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil {
+		if label, ok := meta["label"].(string); ok && strings.TrimSpace(label) != "" {
+			extra.WriteString("\n链接标签：" + strings.TrimSpace(label))
+		}
+	}
+	wh.NotifyWebhookOnly(ctx, notification.Input{
+		Level:      notification.LevelInfo,
+		Type:       notification.TypeLinkClicked,
+		CampaignID: e.CampaignID,
+		Link:       "/campaigns/" + e.CampaignID + "?tab=records&stage=clicked",
+		Title:      i18n.Render(i18n.ZH, msg.M("notification.link_clicked_title", msg.Params{"name": sr.campaignName(ctx, e.CampaignID)})),
+		Body:       targetLine + "\n" + i18n.Render(i18n.ZH, msg.M("notification.link_clicked_body", nil)) + extra.String(),
+	})
+}
+
 func (sr *Runner) NotifyFormAbuse(ctx context.Context, campaignID, targetID, rule, key string, hits int) {
 	if sr == nil || sr.notifier == nil {
 		return
@@ -1431,9 +1371,9 @@ func (sr *Runner) NotifyFormAbuse(ctx context.Context, campaignID, targetID, rul
 	}
 	sr.notifier.Notify(ctx, notification.Input{
 		Level: notification.LevelWarning, Type: notification.TypeFormSubmitAbuse,
-		Title: title, Link: "/settings", CampaignID: campaignID,
+		Title: title, Link: "/settings?tab=security", CampaignID: campaignID,
 		Body: fmt.Sprintf(
-			"规则：%s\n触发对象：%s\n窗口内命中：%d 次\n处置：后续提交已临时静默拦截（不入库、不触发告警与 Webhook），可在「系统设置 → 安全与访问防护」查看或解除封禁，必要时可将该邮箱加入「采集屏蔽邮箱黑名单」。",
+			"规则：%s\n触发对象：%s\n窗口内命中：%d 次\n处置：后续提交已临时静默拦截（不入库、不触发告警与 Webhook），可在「系统设置 → 安全与过滤」查看或解除封禁，必要时可将该邮箱加入「封禁邮箱」。",
 			rule, key, hits,
 		),
 	})
@@ -1597,6 +1537,7 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 	defer cancel()
 	visitSites, campTopics := map[string]struct{}{}, map[string]struct{}{}
 	var exclusions []store.CampaignEvent
+	var linkClicks []store.CampaignEvent
 	runItem := func(execCtx context.Context, item *asyncWriteItem, inBatchTx bool) error {
 		switch item.kind {
 		case asyncWriteVisitLog:
@@ -1616,6 +1557,8 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 			}
 			if e.ScannerSuspected != 0 || e.InvalidTokenSuspected != 0 {
 				exclusions = append(exclusions, e)
+			} else if e.EventType == string(domaintracking.EventLinkClicked) && e.TargetID != "" {
+				linkClicks = append(linkClicks, e)
 			}
 		case asyncWriteMarkTokenSeenFirst:
 			execFirst := func(txCtx context.Context) error {
@@ -1634,6 +1577,9 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 				}
 				if sr.broker != nil && e.CampaignID != "" {
 					campTopics[e.CampaignID] = struct{}{}
+				}
+				if e.EventType == string(domaintracking.EventLinkClicked) && e.ScannerSuspected == 0 && e.InvalidTokenSuspected == 0 && e.TargetID != "" {
+					linkClicks = append(linkClicks, e)
 				}
 				return nil
 			}
@@ -1671,6 +1617,7 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 			clear(visitSites)
 			clear(campTopics)
 			exclusions = exclusions[:0]
+			linkClicks = linkClicks[:0]
 			fbCtx, fbCancel := context.WithTimeout(context.Background(), asyncWriteTxTimeout)
 			for i := range batch {
 				_ = runItem(fbCtx, &batch[i], false)
@@ -1692,6 +1639,9 @@ func (w *asyncWriter) commitBatch(batch []asyncWriteItem) {
 	}
 	for i := range exclusions {
 		sr.recordExclusion(pubCtx, exclusions[i])
+	}
+	for i := range linkClicks {
+		sr.NotifyLinkClicked(pubCtx, linkClicks[i])
 	}
 }
 

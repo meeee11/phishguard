@@ -1,135 +1,119 @@
-# MCP 服务参考
+# 内置 MCP 服务端参考（Model Context Protocol）
 
-内置的 MCP（Model Context Protocol）端点是外部模型 / 自动化客户端操作本平台的编程入口。
-
-- 端点：`{adminPath}/mcp`（`adminPath` 是首启随机生成的管理路径，见启动横幅 / `config.toml`）
-  - **精简发现模式（控制台默认推荐）**：`{adminPath}/mcp?mode=compact` —— `tools/list` 仅暴露最多 6 个高频入口工具（`mcp_search_tools`、`mcp_invoke_tool`、`drill_overview`、`campaign_summary`、`campaign_debrief`；读写令牌额外包含 `audience_prepare_roster`），支持中英文同义词相关性排序搜索与智能 Schema 裁剪（命中 ≤ 5 项自动带出 `inputSchema`，> 5 项省略 Schema 节省 Token），按需检索并调用全部已开放工具，节省约 97% 上下文 Token，且经过完全一致的权限/发信/幂等/确认闸门。
-  - **按客户端收敛分组**：`{adminPath}/mcp?groups=overview,campaigns` —— 与服务端勾选分组取交集（只能收窄、绝不可越权扩大）。
-- 传输：Streamable HTTP，单个 JSON-RPC 2.0 消息一次 POST 一问一答
-- 鉴权：`Authorization: Bearer <token>`
-
-服务默认**关闭**。在「系统设置 → AI 与 MCP → MCP 代理服务」启用、勾选要暴露的工具组、创建令牌后生效。关闭时端点对任何请求都答 404（与不存在的路径不可区分，外部无法探测其存在）。
+PHISHGUARD 内置基于 **Streamable HTTP（JSON-RPC 2.0）** 的 MCP 服务端，无需额外部署胶水进程，即可让 Claude Desktop / Claude Code / Cursor / Codex / Antigravity 或自研 Agent 平台安全地编排与复盘演练。
 
 ---
 
-## 1. 配置与令牌
+## 1. 端点、协议版本与鉴权
 
-| 步骤 | 位置 | 说明 |
-|---|---|---|
-| 启用 | 系统设置 → AI 与 MCP → MCP 代理服务 → 启用端点 | 关闭时已创建的令牌一并失效 |
-| 选组 | 同页「暴露的工具组」 | 只有勾选的组会出现在 `tools/list`；未勾选的组对客户端不可见、不可调用 |
-| 建令牌 | 同页「创建令牌」 | 256 位随机；明文**只在创建时显示一次**，服务端只存 SHA-256 哈希；可勾选「只读」（只能调查询类工具） |
-| 撤销 | 令牌行右侧「撤销」 | 立即失效；记录保留在列表里以便审计 |
-| 允许发送 | 同页「允许 AI 发送」开关 | 默认关闭：只能建草稿（含草稿保存排程，不会自动上膛）与无损探活（`smtp_accounts_test` / `smtp_pools_test` 传 `validate_only: true`）；开启开关后 agent 才可执行启动、单发样信（`campaigns_test_send`）、修改已上膛活动排程、重发/重试与真发 SMTP 测试邮件 |
-| 查看使用 | 令牌行的「最近使用」与调用统计卡片 | 首次使用后开始记录，持久化统计各工具、分组与令牌的调用次数、错误次数与平均耗时（支持 `mcp_tool_stats` 查询及控制台重置） |
-| 设置边界 | — | 系统设置、SMTP 账号凭据、TLS 私钥、Cloudflare Tunnel、LLM 端点与信标密钥环均仅限 Web 控制台管理，不通过 MCP 暴露 |
+- **端点地址**：`POST http(s)://<host>:<port><admin_path>/mcp`（仅支持 `POST`；未启用时返回 `404`；跨域 `Origin` 请求头返回 `403`）。
+- **查询参数**：
+  - `?mode=compact`（**强烈推荐**）：将 `tools/list` 精简为 2 个发现/调用元工具 + 最多 4 个高频组合入口，大幅节省上下文 Token；
+  - `?groups=overview,campaigns`：按逗号分隔仅暴露所选工具组（与服务端已勾选分组取交集，**只能收窄、不可越权放大**）。
+- **鉴权方式**：请求头 `Authorization: Bearer <token>`（256-bit 随机令牌，数据库仅保存 SHA-256 哈希）。
+  - **只读令牌（`read_only: true`）**：隐藏并拒绝全部写操作工具；
+  - **读写令牌（`read_only: false`）**：可使用已开放工具组中的读写工具，但仍受发信门控与删除二次确认约束。
+- **协商协议版本**：支持 `2025-06-18`（推荐）、`2025-03-26`、`2024-11-05`。
+- **控制台管理路径**：**系统设置 → AI 与 MCP → MCP 代理服务**（配置接口为 `GET/PUT /api/settings/mcp`、`GET /api/mcp/groups`、`GET /api/mcp/stats`、`POST /api/mcp/stats/reset`、`GET/POST /api/mcp/tokens`、`DELETE /api/mcp/tokens/{id}`）。
 
-安全边界：
+### 客户端配置示例（Compact 模式）
 
-- 令牌之间彼此独立，按用途分设（CI / 笔记本 / 一次性排障），撤一个不影响其余
-- 工具调用在**进程内**分发到真实管理 API handler，与管理台请求共用同一套校验、审计、并发闸门和错误信封
-- 每次 `tools/call` 使用一枚**一分钟有效期**的内存临时会话，不落库、不上线缆、无需撤销
-- 每令牌 120 次/分钟；单次工具调用上限 15 分钟（EXE 编译以分钟计）
-- **只读令牌**：创建时勾选「只读」后，`tools/list` 自动隐藏所有写工具，且只能调用查询类工具（GET 形状 + 若干文档化只读 POST），任何改状态的工具在服务端直接拒绝。探索与监控用只读令牌，写入另建可写令牌
-- **同源校验**：如果请求携带 `Origin` 头（浏览器上下文），服务端校验其 Host 与当前服务端一致，拒绝跨站/DNS Rebinding 请求（标准非浏览器 MCP 客户端不带 `Origin` 头不受影响）
-- **幂等重试**：全部变更类工具接受可选 `command_id`。同 id 同参数 → 重放首次结果（不会重复创建）；同 id 不同参数 → 拒绝；失败不入缓存，可用同一 id 修正后重试。查询类工具不接受该参数
-
----
-
-## 2. 客户端配置
-
-```jsonc
-// Claude Code / Cursor 的 mcpServers（写入各自的配置）
+```json
 {
   "mcpServers": {
     "phishguard": {
-      "type": "http",
-      "url": "http://host:8080/manage-xxxx/mcp?mode=compact",
-      "headers": { "Authorization": "Bearer <创建令牌时得到的明文>" }
+      "url": "http://127.0.0.1:8080/manage-xxxxxxxx/mcp?mode=compact",
+      "headers": {
+        "Authorization": "Bearer YOUR_MCP_TOKEN"
+      }
     }
   }
 }
 ```
 
-通用 HTTP 客户端可直接发 JSON-RPC：
+---
 
-```bash
-curl -s http://host:8080/manage-xxxx/mcp \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
+## 2. 协议能力面
 
-暴露到公网时请置于 HTTPS 反向代理之后；端点已经在随机管理路径下，未认证探测不会暴露路由结构。
+| JSON-RPC 方法 | 说明 |
+| :--- | :--- |
+| `initialize` | 协议版本握手与服务端能力声明 |
+| `ping` | 轻量连通性探测 |
+| `tools/list` | 列出当前令牌与分组权限下的可见工具（支持 `?mode=compact`） |
+| `tools/call` | 执行工具调用；支持在参数顶层直接扁平传参或嵌套在 `body` 内 |
+| `resources/list` / `resources/read` | 读取 4 份内置权威 Markdown 指南资源 |
+| `prompts/list` / `prompts/get` | 获取 3 套标准化演练工作流提示词模板 |
+
+### 内置资源（`resources/list`，4 份）
+
+| URI | 用途 |
+| :--- | :--- |
+| `phishguard://guides/drill-sop` | 演练筹备与安全操作规范（SOP） |
+| `phishguard://guides/template-variables` | 邮件模板变量白名单与使用规则 |
+| `phishguard://guides/scenario-schema` | 多页场景页面类型、触发器与动作 Schema 指南 |
+| `phishguard://guides/builder` | 载荷构建台资源契约与工作流 |
+
+### 内置提示词（`prompts/list`，3 套）
+
+| 名称 | 参数 | 用途 |
+| :--- | :--- | :--- |
+| `prepare_phishing_drill` | `theme`（必填）, `audience`, `channel` | 按主题筹备一套完整演练草稿 |
+| `analyze_campaign_results` | `campaign_id`（必填） | 复盘演练漏斗、部门风险并输出宣教建议 |
+| `troubleshoot_delivery` | `campaign_id` | 排查发信失败、熔断与预检阻塞项 |
 
 ---
 
-## 3. 协议面
+## 3. Compact 精简发现模式（`?mode=compact`）
 
-| 方法 | 说明 |
-|---|---|
-| `initialize` | 握手，返回协商后的 `protocolVersion`（支持 2025-06-18 / 2025-03-26 / 2024-11-05）、`capabilities`（`tools` / `resources` / `prompts`）、`serverInfo` 与内置操作指引 `instructions` |
-| 通知（任意方法，无 `id`；如 `notifications/initialized`） | 202 无体 |
-| `tools/list` | 列出已暴露工具组的工具（只读令牌自动隐藏写工具；`?mode=compact` 返回最多 6 个精简发现/组合入口工具），附带 `readOnlyHint` / `destructiveHint` / `idempotentHint` 标准注解 |
-| `tools/call` | 执行一次工具调用（结构化请求体工具同时支持标准 `{"body": {...}}` 与顶层扁平参数；未知键名或缺必填项报错会自动附带允许的参数清单便于 1 轮自修复） |
-| `resources/list` / `resources/read` | 读取内置权威规范文档：`phishguard://guides/drill-sop`、`phishguard://guides/template-variables`、`phishguard://guides/scenario-schema`、`phishguard://guides/builder` |
-| `prompts/list` / `prompts/get` | 获取高频标准化任务提示词：`prepare_phishing_drill`、`analyze_campaign_results`、`troubleshoot_delivery` |
-| `ping` | 健康探测 |
+启用 `?mode=compact` 后，`tools/list` 仅直接返回以下最多 **6 个工具**：
 
-约定：
-
-- **不提供服务端推送流**：`GET` / `DELETE` 答 405（Streamable HTTP 规范允许无推送流、无会话状态）
-- **不支持批量**：请求体必须是单个 JSON-RPC 对象（2025-06-18 已移除批量）
-- 未知方法 → `-32601`；参数错误（缺必填、未知参数、工具不存在）→ `-32602`；报文无法解析 → `-32700`
-- 工具执行失败**不是** JSON-RPC 错误：返回 `result.isError=true`，`content[0].text` 是管理 API 的 RFC 9457 problem 文档（含 `code` / `key` / `params` / `request_id`）——按 `key` 分支，不要解析散文
-- 成功时 `structuredContent` 携带原始 JSON 对象（若响应是 JSON 对象）；文本 / CSV / JSON 响应 ≤ 2 MiB 原样返回，二进制产物 ≤ 256 KiB 以 `base64 (...)` 返回，大型 PDF / EXE / 归档 ZIP 请在 Web 控制台下载
+| 工具 | 性质 | 说明 |
+| :--- | :--- | :--- |
+| `mcp_search_tools` | 只读元工具 | 支持中英文关键词与同义词相关性检索工具（`query` / `group` / `read_only` / `include_schema` / `limit` 默认 15 最大 40；命中 ≤ 5 项时自动内联 `inputSchema`） |
+| `mcp_invoke_tool` | 委托执行 | 调用任意已授权工具，完整继承权限、发信门控、`confirm: true` 与 `command_id` 幂等保护 |
+| `drill_overview` | 置顶组合（只读） | 一次拉取平台就绪度、运行态、MCP 设置、资产摘要与近期演练 |
+| `campaign_summary` | 置顶组合（只读） | 一次拉取演练配置、预检（草稿/运行中）、漏斗与作业列表 |
+| `campaign_debrief` | 置顶组合（只读） | 一次拉取结构化 JSON 报告与自动脱敏的表单提交明细 |
+| `audience_prepare_roster` | 置顶组合（写） | 仅读写令牌可见；一次完成人员入库/建组织树/加入演练名单 |
 
 ---
 
-## 4. 工具组（8 个 / 124 个工具）
+## 4. 工具组与全部注册工具（8 工具组 / 123 工具）
 
-| 组 id | 数量 | 覆盖 | 代表工具 |
-| :--- | :---: | :--- | :--- |
-| `overview` | 6 | 全景概览（`drill_overview`）、全局搜索、运行状态、投递趋势、审计日志与丢弃事件排查 | `drill_overview` `global_search` `ops_status` `dashboard_timeseries` `audit_logs_list` `drop_events_list` |
-| `audience` | 16 | 一键受众名单准备（`audience_prepare_roster`）、组织树与部门风险趋势、人员目录/批量导入/风险画像/历史提交（自动脱敏）、名单与版本只读查询 | `audience_prepare_roster` `org_units_list` `org_units_create` `org_unit_risk_trend` `persons_list` `persons_import` `persons_risk` `persons_submissions` `rosters_list` `roster_versions_list` `roster_version_get` |
-| `content` | 31 | 模板市场（Kits 查询/创建/实例化）、邮件模板 CRUD/克隆/垃圾评分检测、附件库只读 ID 查询、多页场景编排（蓝图/原子导入/页面与流转 CRUD/图校验/沙箱推演/热发布） | `kits_list` `kits_instantiate` `templates_create` `templates_spam_check` `attachments_list` `scenarios_list` `scenarios_create_from_blueprint` `scenarios_import` `scenarios_validate` `scenarios_sandbox_render` `scenarios_publish` `scenario_pages_create` `scenario_transitions_create` |
-| `sites` | 12 | 落地站点托管（独立端口 HTTP/HTTPS + 共享域名 vhost）、启停、端口探测、有效路由、访问策略无副作用仿真、公网自探活与白名单回调留证查看 | `sites_list` `sites_create` `sites_update` `sites_start` `sites_stop` `check_port` `sites_routes` `sites_simulate` `sites_probe_url` `sites_callbacks_list` |
-| `smtp` | 7 | 发信账号与发信池只读查看、`validate_only` 纯握手探活（与授权下测试发信）、DNS 投递体检（MX/SPF/DMARC/DKIM） | `smtp_accounts_list` `smtp_accounts_get` `smtp_accounts_test` `smtp_accounts_dns_check` `smtp_pools_list` `smtp_pools_get` `smtp_pools_test` |
-| `campaigns` | 28 | 演练全生命周期、一键摘要/脱敏复盘、预检、样信测试、目标与批量移除、分发链接、批次任务、多维统计/脱敏表单提交/投递日志与跨演练对比 | `campaign_summary` `campaign_debrief` `campaigns_create` `campaigns_precheck` `campaigns_test_send` `campaigns_start` `campaigns_pause` `campaigns_targets_add` `campaigns_links_generate` `campaigns_jobs` `campaigns_stats` `campaigns_form_submissions` `campaigns_logs` `campaigns_compare` |
-| `beacon` | 11 | 加密回连监听器管理、服务端身份归并主机与单次回调运行详情查询（附带观测与证据）、载荷吊销 | `beacon_listeners_list` `beacon_listeners_create` `beacon_listeners_start` `beacon_listeners_stop` `beacon_hosts_list` `beacon_hosts_get` `beacon_runs_list` `beacon_runs_get` `beacon_payload_revoke` |
-| `builder` | 13 | 统一 `kind` 化载荷 Profile CRUD（`behavior`/`transport`/`packaging`）、构建配方 CRUD、工具链自检、只读构建计划预检与触发构建（返回元数据，二进制产物在控制台下载） | `builder_profiles_list` `builder_profiles_get` `builder_profiles_create` `builder_profiles_update` `builder_profiles_delete` `builder_recipes_list` `builder_recipe_create` `builder_toolchain` `builder_check` `builder_build` |
+> 标记说明：`[写]` 为变更类工具（只读令牌不可见）；`[确认]` 须显式传 `confirm: true`；`[发信]` 受 `allow_sending` 门控（带 `*` 表示部分参数组合受门控）。
 
-**刻意不暴露的端点**：
-- **Multipart 文件上传与静态资产维护**：附件上传、CSV 导入、站点静态资源上传/Favicon 绑定、GeoIP 上传、EXE PE 二进制处理工具（签名 / 图标 / 资源 / Manifest）。
-- **大体积二进制 / 归档与导出文件**：PDF / Word / HTML 报告、EXE/ZIP 载荷、演练冷归档 ZIP 与大型附件（请在控制台操作；AI 复盘请使用 `campaign_debrief` 与分页结构化 JSON）。
-- **凭据、私钥与宿主机系统设置**：全部系统设置（MCP 开关、通知/Webhook、数据留存、UA 过滤、GeoIP、Access Guard、私网策略、ACME、反代信任段、共享端口、MinGW 路径）、SMTP 账号凭据配置、TLS 私钥上传、Cloudflare Tunnel Token、LLM 端点配置与 ECDH 密钥环管理均仅限 Web 控制台操作，防止敏感凭据或基础设施权限进入外部模型上下文。
-- **AI 套娃与纯 UI 辅助接口**：内置 LLM 生成接口（外部 AI 直接编写内容即可）、前端画布/删除影响弹窗/预览链接/铃铛通知等。
+| 工具组 | 数量（读/写） | 包含工具 |
+| :--- | :---: | :--- |
+| **`overview`** | 6（6/0） | `drill_overview`, `global_search`, `ops_status`, `dashboard_timeseries`, `audit_logs_list`, `drop_events_list` |
+| **`audience`** | 15（8/7） | `audience_prepare_roster`[写], `org_units_list`, `org_units_create`[写], `org_units_update`[写], `org_units_delete`[写][确认], `org_unit_risk_trend`, `persons_list`, `persons_get`, `persons_create`[写], `persons_update`[写], `persons_import`[写], `persons_risk`, `persons_submissions`, `rosters_list`, `roster_members_list` |
+| **`content`** | 31（13/18） | `kits_list`, `kits_get`, `kits_create`[写], `kits_instantiate`[写], `templates_list`, `templates_get`, `templates_create`[写], `templates_update`[写], `templates_clone`[写], `templates_delete`[写][确认], `templates_spam_check`, `attachments_list`, `scenarios_list`, `scenarios_get`, `scenarios_blueprints`, `scenarios_create_from_blueprint`[写], `scenarios_create`[写], `scenarios_update`[写], `scenarios_delete`[写][确认], `scenarios_import`[写], `scenarios_validate`, `scenarios_sandbox_render`, `scenarios_publish`[写], `scenario_pages_create`[写], `scenario_page_get`, `scenario_page_update`[写], `scenario_page_delete`[写][确认], `scenario_transitions_list`, `scenario_transitions_create`[写], `scenario_transition_update`[写], `scenario_transition_delete`[写][确认] |
+| **`sites`** | 12（7/5） | `sites_list`, `sites_get`, `sites_create`[写], `sites_update`[写], `sites_delete`[写][确认], `sites_start`[写], `sites_stop`[写], `check_port`, `sites_routes`, `sites_simulate`, `sites_probe_url`, `sites_callbacks_list` |
+| **`smtp`** | 7（5/2） | `smtp_accounts_list`, `smtp_accounts_get`, `smtp_accounts_test`[写][发信*], `smtp_accounts_dns_check`, `smtp_pools_list`, `smtp_pools_get`, `smtp_pools_test`[写][发信*] |
+| **`campaigns`** | 28（13/15） | `campaigns_list`, `campaigns_get`, `campaign_summary`, `campaign_debrief`, `campaigns_create`[写][发信*], `campaigns_update`[写][发信*], `campaigns_clone`[写], `campaigns_delete`[写][确认], `campaigns_precheck`, `campaigns_start`[写][发信], `campaigns_test_send`[写][发信], `campaigns_pause`[写], `campaigns_complete`[写][确认], `campaigns_cancel`[写][确认], `campaigns_resend`[写][发信], `campaigns_retry_failed`[写][发信], `campaigns_targets_list`, `campaigns_targets_add`[写][发信*], `campaigns_targets_batch_remove`[写][确认], `campaigns_links_list`, `campaigns_links_generate`[写], `campaigns_links_revoke`[写][确认], `campaigns_jobs`, `campaigns_stats`, `campaigns_org_unit_stats`, `campaigns_form_submissions`, `campaigns_logs`, `campaigns_compare` |
+| **`beacon`** | 11（5/6） | `beacon_listeners_list`, `beacon_listeners_create`[写], `beacon_listeners_update`[写], `beacon_listeners_delete`[写][确认], `beacon_listeners_start`[写], `beacon_listeners_stop`[写], `beacon_hosts_list`, `beacon_hosts_get`, `beacon_runs_list`, `beacon_runs_get`, `beacon_payload_revoke`[写][确认] |
+| **`builder`** | 13（6/7） | `builder_profiles_list`, `builder_profiles_get`, `builder_profiles_create`[写], `builder_profiles_update`[写], `builder_profiles_delete`[写][确认], `builder_recipes_list`, `builder_recipe_get`, `builder_recipe_create`[写], `builder_recipe_update`[写], `builder_recipe_delete`[写][确认], `builder_toolchain`, `builder_check`, `builder_build`[写][确认] |
 
-> 为什么 multipart 与凭据不走 MCP：MCP 工具参数是进入外部模型上下文的纯 JSON，既不适合传输大体积二进制，也不应让 TLS 私钥、SMTP 密码、LLM API Key、Webhook Secret 或 Tunnel Token 暴露在对话历史里。人员导入提供 JSON 行工具（`audience_prepare_roster` / `persons_import`），场景编排提供原子 JSON 导入（`scenarios_import`），兼顾效率与安全边界。
+> **刻意排除在 MCP 之外的高危能力**：创建/修改 SMTP 账号密码、修改系统设置（如封禁名单/防护规则/Webhook/可信代理/自更新/MCP 开关）、管理后台登录账户与令牌——这些操作须由管理员在控制台亲自执行。
 
 ---
 
-## 5. 硬约束
+## 5. 安全硬约束、限流与幂等
 
-1. **删除必须 `confirm: true`**：所有删除类工具在 schema 里带一个必填布尔 `confirm`，缺省或 `false` 直接拒答（`isError`，不会触达 API）。
-2. **只发已授权的名单，发送能力由服务端开关控制**：`campaigns_start` 前必须 `campaigns_precheck` 通过，并核对 `campaigns_targets_list` 与授权名单一致。草稿状态下通过 `campaigns_create` 或 `campaigns_update` 保存 `scheduled_at` / `batch_schedule` 仅保存计划（状态保持 `draft`，不会自动入队发信），必须显式调用 `campaigns_start` 才会上膛。发送本身受「系统设置 → AI 与 MCP → MCP 代理服务 → 允许 AI 发送」约束，默认关闭：关闭时 `campaigns_start`、`campaigns_test_send`、`campaigns_resend`、`campaigns_retry_failed`、真发信模式的 `smtp_accounts_test` / `smtp_pools_test`（传 `validate_only: true` 可无损探活），以及对已激活（`scheduled`/`running`）活动改排程或尝试直接设 `status: scheduled|running` 一律被拒。开启后 agent 可全自动发送——开启即代表你作出了授权决定。
-3. **ID 只能来自工具输出**：所有 `*_id` 参数都是不透明字符串，来源于上一步 list / get 的响应。不要猜测、不要拼接、不要复用其它实例的 ID。
-4. **禁止绕过工具直改数据库**：`schema_stamp` 完整性守卫与主密钥加密不变量会因直改而破坏，导致平台运行时状态脱钩。
+- **发信门控（`allow_sending`，默认 `false`）**：关闭时拒绝 `campaigns_start`、`campaigns_test_send`、`campaigns_resend`、`campaigns_retry_failed`；拒绝未设 `validate_only: true` 的 `smtp_accounts_test` / `smtp_pools_test`；拒绝 `campaigns_create` 直接设 `status: "scheduled"|"running"`；拒绝在非 `draft` 活动上调用 `campaigns_targets_add` 或修改状态/排程/批次字段。
+- **删除与高危二次确认**：所有标有 `[确认]` 的工具必须显式传 `confirm: true`。
+- **敏感字段自动脱敏**：`campaigns_form_submissions`、`persons_submissions`、`campaign_debrief` 与 `sites_callbacks_list` 自动在服务端出口遮蔽密码/令牌/口令类敏感值。
+- **限流与并发隔离**：单令牌 `120 req/min`、单 IP `300 req/min`；最大并发调用 `16`，慢工具（如 `builder_build`）独立并发槽位上限 `6`，单次调用超时 `15m`；文本响应上限 `2 MiB`，二进制上限 `256 KiB`。
+- **全量写操作幂等**：任意写工具均支持 `command_id`（按令牌隔离，15 分钟 TTL、最多缓存 512 项、重放体上限 `128 KiB`）；同 `command_id` 不同参数将被拒答。
+- **实时审计与统计**：所有 MCP 调用均写入操作审计日志（记录操作令牌与参数摘要），调用统计可在控制台 **系统设置 → AI 与 MCP → MCP 代理服务** 实时查看与重置（HTTP 接口 `GET /api/mcp/stats`、`POST /api/mcp/stats/reset`）。
 
 ---
 
-## 6. 排错
+## 6. 控制台内置全局 AI Copilot 策略
 
-| 现象 | 原因 / 处理 |
-|---|---|
-| 任意请求 404 | 端点未启用（系统设置 → AI 与 MCP → MCP 代理服务），或 `adminPath` 写错 |
-| 401 `invalid or revoked token` | 令牌错误 / 已撤销 / 数据库已重建；重新创建 |
-| 405 | 用了 `GET` / `DELETE`；本服务只接受 `POST` |
-| `-32602 unknown tool` | 工具名拼错，或它所属的组未在设置里勾选 |
-| 429 | 超过每令牌 120 次/分钟 |
-| `isError` + `key: settings.mcp_*` | 管理 API 返回的业务错误；按 `key` 查词典 |
-| 二进制结果报「exceeds the 256 KiB in-context cap」 | 二进制产物过大，避免撑爆上下文；请在控制台下载 |
-| `isError`: "disabled by the operator" | 发送开关未开启（系统设置 → AI 与 MCP → MCP 代理服务 → 允许 AI 发送）；不可启动、单发样信、重发、重试或改已激活排程（草稿保存排程允许） |
-| `isError`: "read-only token" | 用的是只读令牌，改不了状态；写入请另建可写令牌 |
-| `isError`: "different arguments" | 同一个 `command_id` 被用于不同的参数；改用新的 id |
-| `-32602 unknown argument: command_id` | 查询类工具不接受幂等键；只在变更类工具上使用 |
+控制台右侧停靠的全局 AI 助手（`Ctrl/Cmd+I`）在「顾问对话」中复用同一套 MCP 调度内核，但强制实行 **41 工具三层 fail-closed 策略**（不依赖外部 MCP 端点开关，且 `allow_sending` 永久锁定为 `false`，单次工具输出截断上限 `16 KiB`，超时 `90s`）：
+
+| 层级 | 工具数 | 策略与涵盖范围 |
+| :--- | :---: | :--- |
+| **Tier 1 自动执行（只读）** | 24 | `drill_overview`、`global_search`、演练/预检/漏斗/部门统计、模板/套件/场景/站点/发信/组织/人员/名单只读查询 |
+| **Tier 2 人工审批（写操作）** | 17 | 创建/更新/克隆邮件模板、实例化/创建模板套件、创建/更新/克隆演练草稿与向草稿添加目标、创建/导入场景、创建/更新站点、创建组织/人员与 `audience_prepare_roster`（动态拦截将活动改为非草稿或修改排程） |
+| **Tier 3 永久禁止** | 其余全部 | 一切删除类、发信/启动/测试发信类、站点启停、SMTP 测试以及全部 `beacon` / `builder` 执行类工具 |

@@ -21,7 +21,9 @@ import (
 	"phishguard/internal/api/handler/crud"
 	"phishguard/internal/api/response"
 	"phishguard/internal/api/shared"
+	domainnotification "phishguard/internal/domain/notification"
 	domainsite "phishguard/internal/domain/site"
+	domainsmtp "phishguard/internal/domain/smtp"
 	"phishguard/internal/geoip"
 	"phishguard/internal/guard"
 	"phishguard/internal/logutil"
@@ -226,15 +228,15 @@ type mingwSettings struct {
 	X86 string `json:"x86"`
 }
 type guardReq struct {
-	Rule  string `json:"rule"`
-	Key   string `json:"key"`
-	IP    string `json:"ip"`
-	Note  string `json:"note"`
-	Hours int    `json:"hours"`
+	Rule      string `json:"rule"`
+	Key       string `json:"key"`
+	IP        string `json:"ip"`
+	Note      string `json:"note"`
+	Hours     int    `json:"hours"`
+	Permanent bool   `json:"permanent"`
 }
 type mailReq struct {
 	Email  string `json:"email"`
-	Note   string `json:"note"`
 	Reason string `json:"reason"`
 }
 
@@ -419,6 +421,18 @@ func (h *Handler) mergeWebhookChannel(existing notification.StoredWebhookChannel
 		crud.ReqVal(!upd.Enabled, urlErrKey)
 	}
 	next := notification.StoredWebhookChannel{Enabled: upd.Enabled && u != "", URL: u}
+	if upd.Events == nil {
+		next.Events = domainnotification.EffectiveWebhookEvents(existing.Events)
+	} else {
+		norm, bad := domainnotification.NormalizeWebhookEvents(upd.Events)
+		if bad != "" {
+			crud.Fail(apperr.NewValidationKey(msg.M("settings.webhook_events_invalid", msg.Params{"event": bad})))
+		}
+		if next.Enabled && len(norm) == 0 {
+			crud.Fail(apperr.NewValidationKey(msg.M("settings.webhook_events_required", nil)))
+		}
+		next.Events = norm
+	}
 	if !supportsSecret || upd.ClearSecret {
 		return next
 	}
@@ -437,7 +451,10 @@ func (h *Handler) mergeWebhookChannel(existing notification.StoredWebhookChannel
 func toWebhooksResponse(cfg notification.StoredNotificationWebhooks) dto.NotificationWebhooksResponse {
 	view := func(ch notification.StoredWebhookChannel) dto.WebhookChannelView {
 		u := strings.TrimSpace(ch.URL)
-		return dto.WebhookChannelView{Enabled: ch.Enabled && u != "", URL: u, SecretSet: channelHasSecret(ch)}
+		return dto.WebhookChannelView{
+			Enabled: ch.Enabled && u != "", URL: u, SecretSet: channelHasSecret(ch),
+			Events: domainnotification.EffectiveWebhookEvents(ch.Events),
+		}
 	}
 	return dto.NotificationWebhooksResponse{Feishu: view(cfg.Feishu), WeCom: view(cfg.WeCom), DingTalk: view(cfg.DingTalk), Webhook: view(cfg.Webhook)}
 }
@@ -573,27 +590,28 @@ func (h *Handler) HandleAccessGuardBans(w http.ResponseWriter, r *http.Request) 
 		switch r.Method {
 		case http.MethodPost:
 			req := crud.MustDecode[guardReq](r)
-			ip := strings.TrimSpace(req.IP)
-			if host, _, err := net.SplitHostPort(ip); err == nil && host != "" {
-				ip = host
-			}
-			crud.ReqVal(net.ParseIP(ip) != nil, "settings.guard.ip_invalid")
-			hours := req.Hours
-			if hours <= 0 || hours > 24*30 {
-				hours = 24
+			ip, ok := guard.NormalizeManualBanTarget(req.IP)
+			crud.ReqVal(ok, "settings.guard.ip_invalid")
+			var dur time.Duration
+			hours := 0
+			permanent := req.Permanent || req.Hours <= 0
+			if !permanent {
+				hours = min(req.Hours, 24*365)
+				dur = time.Duration(hours) * time.Hour
 			}
 			prev := h.guard.ManualBans()
-			h.guard.AddManualBan(ip, strings.TrimSpace(req.Note), time.Duration(hours)*time.Hour)
+			note := strings.TrimSpace(req.Note)
+			h.guard.AddManualBan(ip, note, dur)
 			if err := persist(); err != nil {
 				h.guard.SetManualBans(prev)
 				crud.CheckInt(err, "persist manual bans failed")
 			}
-			crud.Audit(h.audit, r, "access_guard_ban", "system_setting", "access_guard", fmt.Sprintf(`{"ip":%q,"note":%q,"hours":%d}`, ip, req.Note, hours))
+			crud.Audit(h.audit, r, "access_guard_ban", "system_setting", "access_guard", fmt.Sprintf(`{"ip":%q,"note":%q,"hours":%d,"permanent":%t}`, ip, note, hours, permanent))
 			writeOK(w)
 		case http.MethodDelete:
-			ip := crud.MustDecode[guardReq](r).IP
+			ip := strings.TrimSpace(crud.MustDecode[guardReq](r).IP)
 			prev := h.guard.ManualBans()
-			crud.ReqNF(h.guard.RemoveManualBan(strings.TrimSpace(ip)), "settings.guard.ban_not_found")
+			crud.ReqNF(h.guard.RemoveManualBan(ip), "settings.guard.ban_not_found")
 			if err := persist(); err != nil {
 				h.guard.SetManualBans(prev)
 				crud.CheckInt(err, "persist manual bans failed")
@@ -613,78 +631,65 @@ func (h *Handler) LoadManualBans(raw string) {
 	}
 	h.guard.SetManualBans(bans)
 }
-
-type blockedEmailsSetting struct {
-	Emails []guard.BlockedEmail `json:"emails"`
-}
-
-func (h *Handler) HandleBlockedEmails(w http.ResponseWriter, r *http.Request) {
-	writeState := func() {
-		response.WriteJSON(w, http.StatusOK, map[string]any{"emails": h.guard.BlockedEmails(), "dropped": h.guard.Stats()[guard.EntryEmailBlock]})
-	}
-	commit := func(action, email string) {
-		h.saveJSON(r.Context(), "blocked_emails", blockedEmailsSetting{Emails: h.guard.BlockedEmails()}, "blocked email save failed")
-		crud.Audit(h.audit, r, action, "system_setting", "blocked_emails", fmt.Sprintf(`{"email":%q}`, email))
-		writeState()
-	}
-	crud.Serve(w, r, func() {
-		switch r.Method {
-		case http.MethodGet:
-			writeState()
-		case http.MethodPost:
-			req := crud.MustDecode[mailReq](r)
-			addr := mustValidMailbox(req.Email)
-			h.guard.AddBlockedEmail(guard.BlockedEmail{Email: addr, Note: strings.TrimSpace(req.Note), CreatedAt: util.Now().Format(time.RFC3339)})
-			commit("blocked_email_added", addr)
-		case http.MethodDelete:
-			want := strings.TrimSpace(crud.MustDecode[mailReq](r).Email)
-			crud.ReqNF(h.guard.RemoveBlockedEmail(want), "settings.blocked_email_not_found")
-			commit("blocked_email_removed", want)
-		default:
-			response.WriteMethodNotAllowed(w, r)
-		}
-	})
-}
-func (h *Handler) LoadBlockedEmails(raw string) {
-	var s blockedEmailsSetting
-	if json.Unmarshal([]byte(raw), &s) == nil {
-		h.guard.SetBlockedEmails(s.Emails)
-	}
-}
 func mustValidMailbox(raw string) string {
 	addr := strings.TrimSpace(raw)
 	if parsed, err := mail.ParseAddress(addr); err == nil {
 		addr = parsed.Address
 	}
 	at := strings.LastIndex(addr, "@")
-	crud.ReqVal(addr != "" && len(addr) <= 254 && !strings.ContainsAny(addr, " \t\r\n<>,;\"") && at > 0 && at < len(addr)-1, "settings.blocked_email_invalid")
+	crud.ReqVal(addr != "" && len(addr) <= 254 && !strings.ContainsAny(addr, " \t\r\n<>,;\"") && at > 0 && at < len(addr)-1, "settings.banned_email_invalid")
 	return addr
 }
-func (h *Handler) HandleBounces(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) HandleBannedEmails(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
-		response.WriteAppError(w, r, apperr.NewServiceUnavailable("bounce suppression store unavailable"))
+		response.WriteAppError(w, r, apperr.NewServiceUnavailable("banned email store unavailable"))
 		return
 	}
 	crud.Serve(w, r, func() {
 		switch r.Method {
 		case http.MethodGet:
 			page, pageSize := shared.PageParams(r)
-			items, total, err := h.store.ListEmailBounces(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
-			crud.WriteListResponse(w, r, items, total, page, pageSize, err, "settings.bounces_query_failed")
+			q := strings.TrimSpace(r.URL.Query().Get("q"))
+			source := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+			items, total, err := h.store.ListBannedEmails(r.Context(), q, source, page, pageSize)
+			crud.CheckInt(err, apperr.LogPhrase("settings.banned_emails_query_failed"))
+			counts, err := h.store.CountBannedEmails(r.Context())
+			crud.CheckInt(err, apperr.LogPhrase("settings.banned_emails_query_failed"))
+			if items == nil {
+				items = []store.BannedEmail{}
+			}
+			var dropped int64
+			if h.guard != nil {
+				dropped = h.guard.Stats()[guard.EntryEmailBlock]
+			}
+			response.WriteJSON(w, http.StatusOK, dto.BannedEmailsResponse{
+				Data: items, Total: total, Page: page, PageSize: pageSize, Counts: counts, Dropped: dropped,
+			})
 		case http.MethodPost:
 			req := crud.MustDecode[mailReq](r)
-			created, err := h.store.RecordEmailBounce(r.Context(), store.EmailBounce{Email: mustValidMailbox(req.Email), Reason: cmp.Or(strings.TrimSpace(req.Reason), "manual suppression")})
-			crud.CheckInt(err, "record bounce failed")
-			crud.Audit(h.audit, r, "email_bounce_added", "email_bounce", created.Email, fmt.Sprintf(`{"reason":%q}`, created.Reason))
+			addr := mustValidMailbox(req.Email)
+			created, err := h.store.UpsertBannedEmail(r.Context(), store.BannedEmail{
+				Email:  addr,
+				Source: domainsmtp.BanSourceManual,
+				Reason: strings.TrimSpace(req.Reason),
+			})
+			crud.CheckInt(err, "upsert banned email failed")
+			if h.guard != nil {
+				h.guard.AddBlockedEmail(created.Email)
+			}
+			crud.Audit(h.audit, r, "banned_email_added", "banned_email", created.Email, fmt.Sprintf(`{"reason":%q}`, created.Reason))
 			response.WriteJSON(w, http.StatusCreated, created)
 		case http.MethodDelete:
 			addr := strings.TrimSpace(r.URL.Query().Get("email"))
-			crud.ReqVal(addr != "", "settings.blocked_email_invalid")
-			if err := h.store.DeleteEmailBounce(r.Context(), addr); err != nil {
-				crud.ReqNF(!errors.Is(err, store.ErrNotFound), "settings.bounce_not_found")
-				crud.Fail(apperr.NewInternal("delete bounce failed", err))
+			crud.ReqVal(addr != "", "settings.banned_email_invalid")
+			if err := h.store.DeleteBannedEmail(r.Context(), addr); err != nil {
+				crud.ReqNF(!errors.Is(err, store.ErrNotFound), "settings.banned_email_not_found")
+				crud.Fail(apperr.NewInternal("delete banned email failed", err))
 			}
-			crud.Audit(h.audit, r, "email_bounce_removed", "email_bounce", strings.ToLower(addr), "{}")
+			if h.guard != nil {
+				h.guard.RemoveBlockedEmail(addr)
+			}
+			crud.Audit(h.audit, r, "banned_email_removed", "banned_email", strings.ToLower(addr), "{}")
 			writeOK(w)
 		default:
 			response.WriteMethodNotAllowed(w, r)

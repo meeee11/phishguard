@@ -99,9 +99,9 @@ type MembershipResponse struct {
 	UnitPath        string          `json:"unit_path,omitempty"`
 	Title           string          `json:"title"`
 	Tags            []string        `json:"tags"`
-	Source          string          `json:"source"`
-	RosterVersionID string          `json:"roster_version_id"`
-	ValidFrom       doctime.Instant `json:"valid_from"`
+	Source    string          `json:"source"`
+	RosterID  string          `json:"roster_id"`
+	ValidFrom doctime.Instant `json:"valid_from"`
 	ValidTo         doctime.Instant `json:"valid_to"`
 	Active          bool            `json:"active"`
 	IsPrimary       bool            `json:"is_primary"`
@@ -112,7 +112,7 @@ func MembershipResponseFromStore(m store.Membership) MembershipResponse {
 	return MembershipResponse{
 		ID: m.ID, PersonID: m.PersonID, PersonName: m.PersonName, PrimaryAddress: m.PrimaryAddr,
 		OrgUnitID: m.OrgUnitID, UnitName: m.UnitName, UnitPath: m.UnitPath, Title: m.Title, Tags: splitCSVTags(m.Tags),
-		Source: m.Source, RosterVersionID: m.RosterVersionID, ValidFrom: m.ValidFrom, ValidTo: m.ValidTo,
+		Source: m.Source, RosterID: m.RosterID, ValidFrom: m.ValidFrom, ValidTo: m.ValidTo,
 		Active: m.Active(), CreatedAt: m.CreatedAt, IsPrimary: m.IsPrimary,
 	}
 }
@@ -304,9 +304,9 @@ func (r UpdatePersonRequest) ApplyTo(p *store.Person) {
 
 type ImportPeopleRequest struct {
 	People        []CreatePersonRequest `json:"people" mcp:"desc=Array of person rows to upsert (1..10000)"`
-	RosterName    string                `json:"roster_name" mcp:"optional;desc=Optional roster name to record this import as a new version (empty skips roster creation)"`
-	RosterID      string                `json:"roster_id" mcp:"optional;desc=Optional existing roster ID to append the new version to"`
-	Note          string                `json:"note" mcp:"optional"`
+	RosterName    string                `json:"roster_name" mcp:"optional;desc=Optional drill roster name to create or append imported people to (empty skips roster assignment)"`
+	RosterID      string                `json:"roster_id" mcp:"optional;desc=Optional existing drill roster ID to append imported people to"`
+	Note          string                `json:"note" mcp:"optional;desc=Optional notes applied when creating a new roster"`
 	PlacementMode string                `json:"placement_mode" mcp:"optional;enum=move|add;desc=How org placement updates existing memberships: move (default, closes prior) or add (keeps concurrent)"`
 }
 
@@ -363,8 +363,6 @@ type (
 		Updated          int    `json:"updated"`
 		Unplaced         int    `json:"unplaced"`
 		RosterID         string `json:"roster_id"`
-		VersionID        string `json:"version_id"`
-		VersionNo        int    `json:"version_no"`
 		MemberCount      int    `json:"member_count"`
 		ClosedPlacements int    `json:"closed_placements"`
 	}
@@ -435,38 +433,6 @@ type RosterMemberRequest struct {
 	AddressID string `json:"address_id" mcp:"optional;desc=Specific mailbox ID (omit to use the person's primary mailbox)"`
 }
 
-type CreateRosterVersionRequest struct {
-	Note      string                `json:"note" mcp:"optional;desc=Optional version note"`
-	PersonIDs []string              `json:"person_ids" mcp:"optional;desc=Person IDs to include (provide person_ids and/or members)"`
-	Members   []RosterMemberRequest `json:"members" mcp:"optional;desc=Explicit person+address pairs (provide person_ids and/or members)"`
-}
-
-func (r CreateRosterVersionRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	v.MaxLength("note", r.Note, 480)
-	if len(r.PersonIDs) == 0 && len(r.Members) == 0 {
-		valErr(ctx, v, "person_ids", "roster.version_member_required")
-	} else if len(r.PersonIDs)+len(r.Members) > maxEnrollAddresses {
-		valErr(ctx, v, "person_ids", "roster.snapshot_limit")
-	}
-	return v
-}
-
-func (r CreateRosterVersionRequest) ResolvedMembers() []store.RosterMember {
-	out := make([]store.RosterMember, 0, len(r.PersonIDs)+len(r.Members))
-	for _, id := range r.PersonIDs {
-		if pid := strings.TrimSpace(id); pid != "" {
-			out = append(out, store.RosterMember{PersonID: pid})
-		}
-	}
-	for _, m := range r.Members {
-		if pid := strings.TrimSpace(m.PersonID); pid != "" {
-			out = append(out, store.RosterMember{PersonID: pid, AddressID: strings.TrimSpace(m.AddressID)})
-		}
-	}
-	return out
-}
-
 type AddRosterMembersRequest struct {
 	PersonIDs []string              `json:"person_ids" mcp:"optional;desc=Person IDs to add (provide person_ids and/or members)"`
 	Members   []RosterMemberRequest `json:"members" mcp:"optional;desc=Explicit person+address pairs (provide person_ids and/or members)"`
@@ -483,42 +449,41 @@ func (r AddRosterMembersRequest) Validate(ctx context.Context) *validator.Valida
 }
 
 func (r AddRosterMembersRequest) ResolvedMembers() []store.RosterMember {
-	return CreateRosterVersionRequest{PersonIDs: r.PersonIDs, Members: r.Members}.ResolvedMembers()
+	out := make([]store.RosterMember, 0, len(r.PersonIDs)+len(r.Members))
+	for _, id := range r.PersonIDs {
+		if pid := strings.TrimSpace(id); pid != "" {
+			out = append(out, store.RosterMember{PersonID: pid})
+		}
+	}
+	for _, m := range r.Members {
+		if pid := strings.TrimSpace(m.PersonID); pid != "" {
+			out = append(out, store.RosterMember{PersonID: pid, AddressID: strings.TrimSpace(m.AddressID)})
+		}
+	}
+	return out
 }
 
 type (
 	RosterResponse struct {
-		ID              string          `json:"id"`
-		OrgUnitID       string          `json:"org_unit_id"`
-		OrgUnitName     string          `json:"org_unit_name"`
-		Name            string          `json:"name"`
-		Notes           string          `json:"notes"`
-		VersionCount    int             `json:"version_count"`
-		LatestVersionNo int             `json:"latest_version_no"`
-		CreatedAt       doctime.Instant `json:"created_at"`
-		UpdatedAt       doctime.Instant `json:"updated_at"`
-	}
-	RosterVersionResponse struct {
 		ID          string          `json:"id"`
-		RosterID    string          `json:"roster_id"`
-		RosterName  string          `json:"roster_name"`
-		VersionNo   int             `json:"version_no"`
-		Status      string          `json:"status"`
-		Note        string          `json:"note"`
+		OrgUnitID   string          `json:"org_unit_id"`
+		OrgUnitName string          `json:"org_unit_name"`
+		Name        string          `json:"name"`
+		Notes       string          `json:"notes"`
 		MemberCount int             `json:"member_count"`
 		UsageCount  int             `json:"usage_count"`
-		Editable    bool            `json:"editable"`
 		CreatedAt   doctime.Instant `json:"created_at"`
+		UpdatedAt   doctime.Instant `json:"updated_at"`
 	}
-	RosterVersionUsageCampaign struct {
+	RosterUsageCampaign struct {
 		CampaignID   string `json:"campaign_id"`
 		CampaignName string `json:"campaign_name"`
 		Status       string `json:"status"`
 		TargetCount  int    `json:"target_count"`
 	}
-	RosterVersionUsageResponse struct {
-		Version   RosterVersionResponse        `json:"version"`
-		Campaigns []RosterVersionUsageCampaign `json:"campaigns"`
+	RosterUsageResponse struct {
+		Roster    RosterResponse        `json:"roster"`
+		Campaigns []RosterUsageCampaign `json:"campaigns"`
 	}
 	RosterMemberResponse struct {
 		PersonID    string `json:"person_id"`
@@ -527,30 +492,18 @@ type (
 		DisplayName string `json:"display_name"`
 		Status      string `json:"status"`
 	}
-	RosterVersionDetail struct {
-		Version RosterVersionResponse  `json:"version"`
-		Members []RosterMemberResponse `json:"members"`
-	}
-	RosterDiffResponse struct {
-		From    RosterVersionResponse  `json:"from"`
-		To      RosterVersionResponse  `json:"to"`
-		Added   []RosterMemberResponse `json:"added"`
-		Removed []RosterMemberResponse `json:"removed"`
-	}
 	PersonRosterRefResponse struct {
-		RosterID        string          `json:"roster_id"`
-		RosterName      string          `json:"roster_name"`
-		LatestVersionID string          `json:"latest_version_id"`
-		LatestVersionNo int             `json:"latest_version_no"`
-		VersionCount    int             `json:"version_count"`
-		LastAddedAt     doctime.Instant `json:"last_added_at"`
+		RosterID    string          `json:"roster_id"`
+		RosterName  string          `json:"roster_name"`
+		MemberCount int             `json:"member_count"`
+		LastAddedAt doctime.Instant `json:"last_added_at"`
 	}
 )
 
 func RosterResponseFromStore(r store.Roster) RosterResponse {
 	return RosterResponse{
 		ID: r.ID, OrgUnitID: r.OrgUnitID, OrgUnitName: r.OrgUnitName, Name: r.Name, Notes: r.Notes,
-		VersionCount: r.VersionCount, LatestVersionNo: r.LatestVersionNo, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		MemberCount: r.MemberCount, UsageCount: r.UsageCount, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
 
@@ -558,22 +511,11 @@ func RosterResponsesFromStore(list []store.Roster) []RosterResponse {
 	return mapSlice(list, RosterResponseFromStore)
 }
 
-func RosterVersionResponseFromStore(v store.RosterVersion) RosterVersionResponse {
-	return RosterVersionResponse{
-		ID: v.ID, RosterID: v.RosterID, RosterName: v.RosterName, VersionNo: v.VersionNo, Status: v.Status,
-		Note: v.Note, MemberCount: v.MemberCount, UsageCount: v.UsageCount, Editable: v.Editable(), CreatedAt: v.CreatedAt,
-	}
-}
-
-func RosterVersionResponsesFromStore(list []store.RosterVersion) []RosterVersionResponse {
-	return mapSlice(list, RosterVersionResponseFromStore)
-}
-
-func RosterVersionUsageResponseFromStore(version store.RosterVersion, usages []store.RosterVersionUsage) RosterVersionUsageResponse {
-	return RosterVersionUsageResponse{
-		Version: RosterVersionResponseFromStore(version),
-		Campaigns: mapSlice(usages, func(u store.RosterVersionUsage) RosterVersionUsageCampaign {
-			return RosterVersionUsageCampaign{CampaignID: u.CampaignID, CampaignName: u.CampaignName, Status: u.Status, TargetCount: u.TargetCount}
+func RosterUsageResponseFromStore(roster store.Roster, usages []store.RosterUsage) RosterUsageResponse {
+	return RosterUsageResponse{
+		Roster: RosterResponseFromStore(roster),
+		Campaigns: mapSlice(usages, func(u store.RosterUsage) RosterUsageCampaign {
+			return RosterUsageCampaign{CampaignID: u.CampaignID, CampaignName: u.CampaignName, Status: u.Status, TargetCount: u.TargetCount}
 		}),
 	}
 }
@@ -589,8 +531,7 @@ func RosterMemberResponsesFromStore(list []store.RosterMember) []RosterMemberRes
 func PersonRosterRefsFromStore(refs []store.PersonRosterRef) []PersonRosterRefResponse {
 	return mapSlice(refs, func(ref store.PersonRosterRef) PersonRosterRefResponse {
 		return PersonRosterRefResponse{
-			RosterID: ref.RosterID, RosterName: ref.RosterName, LatestVersionID: ref.LatestVersionID,
-			LatestVersionNo: ref.LatestVersionNo, VersionCount: ref.VersionCount, LastAddedAt: ref.LastAddedAt,
+			RosterID: ref.RosterID, RosterName: ref.RosterName, MemberCount: ref.MemberCount, LastAddedAt: ref.LastAddedAt,
 		}
 	})
 }

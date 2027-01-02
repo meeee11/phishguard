@@ -3,13 +3,14 @@ import { ACCENT_STORAGE_KEY, FONT_SIZE_STORAGE_KEY, THEME_META_COLOR, THEME_STOR
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
-export type AccentTheme = 'cobalt' | 'indigo';
+export type AccentTheme = 'teal' | 'cobalt' | 'indigo';
 export type FontSizeScale = 'compact' | 'default' | 'comfortable';
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const ACCENT_OPTIONS: readonly {
-  value: AccentTheme; labelKey: 'appearance.accent.cobalt' | 'appearance.accent.indigo'; swatchClass: string;
+  value: AccentTheme; labelKey: 'appearance.accent.teal' | 'appearance.accent.cobalt' | 'appearance.accent.indigo'; swatchClass: string;
 }[] = [
+  { value: 'teal', labelKey: 'appearance.accent.teal', swatchClass: 'accent-swatch-teal' },
   { value: 'cobalt', labelKey: 'appearance.accent.cobalt', swatchClass: 'accent-swatch-cobalt' },
   { value: 'indigo', labelKey: 'appearance.accent.indigo', swatchClass: 'accent-swatch-indigo' },
 ];
@@ -31,7 +32,7 @@ interface AppearanceContextValue {
 
 const noop = () => {};
 const AppearanceContext = createContext<AppearanceContextValue>({
-  theme: 'system', resolvedTheme: 'light', accent: 'cobalt', fontSize: 'default',
+  theme: 'system', resolvedTheme: 'light', accent: 'teal', fontSize: 'default',
   setTheme: noop, setAccent: noop, setFontSize: noop,
 });
 
@@ -64,7 +65,7 @@ function applyThemeToDOM(resolved: ResolvedTheme): void {
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(() => readOption(THEME_STORAGE_KEY, ['light', 'dark', 'system'] as const, 'system'));
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => resolveTheme(theme));
-  const [accent, setAccentState] = useState<AccentTheme>(() => readOption(ACCENT_STORAGE_KEY, ['cobalt', 'indigo'] as const, 'cobalt', 'data-accent'));
+  const [accent, setAccentState] = useState<AccentTheme>(() => readOption(ACCENT_STORAGE_KEY, ['teal', 'cobalt', 'indigo'] as const, 'teal', 'data-accent'));
   const [fontSize, setFontSizeState] = useState<FontSizeScale>(() => readOption(FONT_SIZE_STORAGE_KEY, ['compact', 'default', 'comfortable'] as const, 'default', 'data-font-size'));
 
   const setTheme = useCallback((next: ThemeMode) => {

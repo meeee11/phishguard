@@ -7,32 +7,24 @@ import { RosterDetailPage } from './RosterDetailPage';
 
 const mockAudApi = vi.hoisted(() => ({
   getRoster: vi.fn(),
-  listRosterVersionMembers: vi.fn(),
-  getRosterVersion: vi.fn(),
-  getRosterVersionUsage: vi.fn(),
+  listRosterMembers: vi.fn(),
+  getRosterUsage: vi.fn(),
   listOrgUnits: vi.fn(),
   listPeople: vi.fn(),
   getPerson: vi.fn(),
-  diffRosterVersions: vi.fn(),
-  createRosterVersion: vi.fn(),
-  publishRosterVersion: vi.fn(),
-  deleteRosterVersion: vi.fn(),
-  addRosterVersionMembers: vi.fn(),
-  removeRosterVersionMember: vi.fn(),
-  batchRemoveRosterVersionMembers: vi.fn(),
+  addRosterMembers: vi.fn(),
+  removeRosterMember: vi.fn(),
+  batchRemoveRosterMembers: vi.fn(),
   listOrgUnitMembers: vi.fn(),
-  downloadRosterVersionCsv: vi.fn(),
+  downloadRosterCsv: vi.fn(),
 }));
 
 vi.mock('@/api/audience', () => mockAudApi);
 
-const draftVer = {
-  id: 'ver-2', roster_id: 'ros-1', version_no: 2, status: 'draft', editable: true,
-  note: '2026 Q4 增量名单', member_count: 1, created_at: 1700002000000,
-};
-const publishedVer = {
-  id: 'ver-1', roster_id: 'ros-1', version_no: 1, status: 'published', editable: false,
-  note: '初版', member_count: 1, created_at: 1700001000000,
+const rosterData = {
+  id: 'ros-1', org_unit_id: '', org_unit_name: '', name: '全员演练名单',
+  notes: '核心演练受众', member_count: 1, usage_count: 0,
+  created_at: 1700000000000, updated_at: 1700002000000,
 };
 
 const aliceMember = {
@@ -50,29 +42,22 @@ const alicePerson = {
 describe('RosterDetailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAudApi.getRoster.mockResolvedValue({
-      roster: { id: 'ros-1', name: '全员演练名单', notes: '核心演练受众', created_at: 1700000000000, updated_at: 1700002000000 },
-      versions: [draftVer, publishedVer],
-    });
-    mockAudApi.listRosterVersionMembers.mockResolvedValue({
+    mockAudApi.getRoster.mockResolvedValue(rosterData);
+    mockAudApi.listRosterMembers.mockResolvedValue({
       data: [aliceMember], total: 1, page: 1, page_size: 25,
     });
-    mockAudApi.getRosterVersion.mockResolvedValue({ version: draftVer, members: [aliceMember] });
-    mockAudApi.getRosterVersionUsage.mockResolvedValue({ campaigns: [] });
+    mockAudApi.getRosterUsage.mockResolvedValue({ roster: rosterData, campaigns: [] });
     mockAudApi.listOrgUnits.mockResolvedValue({ units: [] });
     mockAudApi.listPeople.mockResolvedValue({ data: [alicePerson, bobPerson], total: 2, page: 1, page_size: 10 });
-    mockAudApi.publishRosterVersion.mockResolvedValue({ ...draftVer, status: 'published', editable: false });
-    mockAudApi.addRosterVersionMembers.mockResolvedValue({ added: 1 });
-    mockAudApi.removeRosterVersionMember.mockResolvedValue({ deleted: true });
+    mockAudApi.addRosterMembers.mockResolvedValue({ added: 1 });
+    mockAudApi.removeRosterMember.mockResolvedValue(undefined);
   });
 
-  it('lists versions and members, adds a member, removes a member, and publishes a draft version', async () => {
+  it('lists roster members, adds a member, and removes a member', async () => {
     const user = userEvent.setup();
     renderWithProviders(<RosterDetailPage />, { initialEntries: ['/rosters/ros-1'], routePath: '/rosters/:id' });
 
     expect(await screen.findByText('全员演练名单')).toBeInTheDocument();
-    expect(screen.getByText('v2')).toBeInTheDocument();
-    expect(screen.getByText('v1')).toBeInTheDocument();
     expect(await screen.findByText('alice@example.com')).toBeInTheDocument();
 
     // Open Add Members modal, pick Bob, submit
@@ -83,7 +68,7 @@ describe('RosterDetailPage', () => {
     await user.click(within(bobRow).getByRole('checkbox'));
     await user.click(within(dialog).getByRole('button', { name: zhCN['roster.detail.addSelected'].replace('{count}', '1') }));
     await waitFor(() => {
-      expect(mockAudApi.addRosterVersionMembers).toHaveBeenCalledWith('ver-2', ['p-2']);
+      expect(mockAudApi.addRosterMembers).toHaveBeenCalledWith('ros-1', ['p-2']);
     });
 
     // Remove Alice with confirmation
@@ -92,16 +77,7 @@ describe('RosterDetailPage', () => {
     expect(await screen.findByText(zhCN['roster.detail.removeMemberConfirmTitle'])).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: zhCN['common.delete'] }));
     await waitFor(() => {
-      expect(mockAudApi.removeRosterVersionMember).toHaveBeenCalledWith('ver-2', 'p-1');
-    });
-
-    // Publish draft v2 with confirmation
-    await user.click(screen.getByRole('button', { name: zhCN['roster.detail.publishLock'] }));
-    expect(await screen.findByText(zhCN['roster.detail.publishConfirmTitle'])).toBeInTheDocument();
-    const publishBtns = screen.getAllByRole('button', { name: zhCN['roster.detail.publishLock'] });
-    await user.click(publishBtns[publishBtns.length - 1]!);
-    await waitFor(() => {
-      expect(mockAudApi.publishRosterVersion).toHaveBeenCalledWith('ver-2');
+      expect(mockAudApi.removeRosterMember).toHaveBeenCalledWith('ros-1', 'p-1');
     });
   }, 15_000);
 });

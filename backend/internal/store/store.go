@@ -71,16 +71,12 @@ type (
 	OrgDeletionImpact         = domainorg.DeletionImpact
 	OrgRiskTrendPoint         = domainorg.RiskTrendPoint
 	Roster                    = domainroster.Roster
-	RosterVersion             = domainroster.Version
-	RosterVersionUsage        = domainroster.VersionUsage
+	RosterUsage               = domainroster.Usage
 	PersonRosterRef           = domainroster.PersonRef
 	RosterMember              = domainroster.Member
 	SiteAsset                 = domainsite.SiteAsset
 	CampaignSendLog           = domaincampaign.CampaignSendLog
 	CampaignSendJob           = domaincampaign.CampaignSendJob
-	CanaryTarget              = domaincampaign.CanaryTarget
-	CanaryToken               = domaincampaign.CanaryToken
-	CanaryEvent               = domaincampaign.CanaryEvent
 	BatchEntry                = domaincampaign.BatchEntry
 	DashboardCampaignOverview = domaindashboard.CampaignOverview
 	EventDayCount             = domaindashboard.EventDayCount
@@ -93,7 +89,8 @@ type (
 	SiteVisitLog              = domainsite.SiteVisitLog
 	SiteCallbackCapture       = domainsite.CallbackCapture
 	SMTPAccount               = domainsmtp.SMTPAccount
-	EmailBounce               = domainsmtp.EmailBounce
+	BannedEmail               = domainsmtp.BannedEmail
+	BannedEmailCounts         = domainsmtp.BannedEmailCounts
 	SmtpPool                  = domainsmtp.Pool
 	SmtpPoolMember            = domainsmtp.PoolMember
 	CampaignSenderRoute       = domaincampaign.SenderRoute
@@ -460,9 +457,9 @@ type Store interface {
 	ListTargetIdentities(ctx context.Context, campaignID string) (map[string]TargetIdentity, error)
 	GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error)
 	AddTargets(ctx context.Context, campaignID string, emails []string) (int, error)
-	AddTargetsWithRosterVersion(ctx context.Context, campaignID string, emails []string, rosterVersionID string) (int, error)
+	AddTargetsWithRoster(ctx context.Context, campaignID string, emails []string, rosterID string) (int, error)
 	AddTargetsByPersonIDs(ctx context.Context, campaignID string, personIDs []string) (added, skipped int, err error)
-	AddTargetsFromRosterVersion(ctx context.Context, campaignID, versionID string) (added, skipped int, err error)
+	AddTargetsFromRoster(ctx context.Context, campaignID, rosterID string) (added, skipped int, err error)
 	AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID string, includeDescendants bool) (added, skipped int, err error)
 	RemoveTargets(ctx context.Context, campaignID string, targetIDs []string) (int, error)
 	CountActiveTargets(ctx context.Context, campaignID string) (int, error)
@@ -482,25 +479,13 @@ type Store interface {
 	ListSendLogsFiltered(ctx context.Context, campaignID, search, status string, page, pageSize int) ([]CampaignSendLog, int, error)
 	ListSendLogsInWindow(ctx context.Context, campaignID string, from, to doctime.Instant, action string, limit int) ([]CampaignSendLog, error)
 
-	// Campaign archives & canary
+	// Campaign archives
 	GetCampaignArchive(ctx context.Context, id string) (CampaignArchive, error)
 	CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]string, error)
 	StreamCampaignTables(ctx context.Context, id string, fn func(table string, columns []string, next ArchiveRowIter) error) error
 	CompleteCampaignArchive(ctx context.Context, id string, at doctime.Instant, file string, size int64, summary string, expected map[string]int) (map[string]int, error)
 	RestoreCampaignDataStream(ctx context.Context, id string, fn func(restore func(table string, columns []string, next ArchiveRowIter) error) error) error
 	Vacuum(ctx context.Context) error
-
-	CreateCanaryTarget(ctx context.Context, t CanaryTarget) (CanaryTarget, error)
-	GetCanaryTarget(ctx context.Context, campaignID, canaryTargetID string) (CanaryTarget, error)
-	ListCanaryTargets(ctx context.Context, campaignID string) ([]CanaryTarget, error)
-	UpdateCanaryTargetSendResult(ctx context.Context, id, smtpAccountID, smtpAccountName, sendStatus, sendError string, sentAt doctime.Instant) error
-	CreateCanaryToken(ctx context.Context, tok CanaryToken) (CanaryToken, error)
-	GetCanaryTokenByHash(ctx context.Context, hash string) (CanaryToken, error)
-	MarkCanaryTokenSeen(ctx context.Context, id string) error
-	RecordCanaryEvent(ctx context.Context, ev CanaryEvent) (CanaryEvent, error)
-	ListCanaryEvents(ctx context.Context, campaignID string, limit int) ([]CanaryEvent, error)
-	ListCanarySessionHashes(ctx context.Context, campaignID string) ([]string, error)
-	ClearCanaryData(ctx context.Context, campaignID string) (deletedTargets int64, sessionHashes []string, err error)
 
 	// Email templates & SMTP
 	ListEmailTemplates(ctx context.Context, filterType, status, search string, page, pageSize int) ([]EmailTemplate, int, error)
@@ -530,11 +515,13 @@ type Store interface {
 	RecordSMTPTestResult(ctx context.Context, id string, ok bool) error
 	GetSMTPStats(ctx context.Context, month string) (SMTPStats, error)
 	CountSentTodayBySMTPAccount(ctx context.Context, since doctime.Instant) (map[string]int, error)
-	ListEmailBounces(ctx context.Context, search string, page, pageSize int) ([]EmailBounce, int, error)
-	RecordEmailBounce(ctx context.Context, b EmailBounce) (EmailBounce, error)
-	DeleteEmailBounce(ctx context.Context, email string) error
-	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
-	ListBouncedEmails(ctx context.Context, emails []string) (map[string]string, error)
+	ListBannedEmails(ctx context.Context, search, source string, page, pageSize int) ([]BannedEmail, int, error)
+	CountBannedEmails(ctx context.Context) (BannedEmailCounts, error)
+	ListAllBannedEmailAddresses(ctx context.Context) ([]string, error)
+	UpsertBannedEmail(ctx context.Context, b BannedEmail) (BannedEmail, error)
+	DeleteBannedEmail(ctx context.Context, email string) error
+	IsEmailBanned(ctx context.Context, email string) (bool, string, error)
+	ListBannedEmailsByAddrs(ctx context.Context, emails []string) (map[string]string, error)
 
 	// LLM & MCP
 	ListLLMConfigs(ctx context.Context, search string, page, pageSize int) ([]LLMConfig, int, error)
@@ -669,19 +656,11 @@ type Store interface {
 	SearchRosters(ctx context.Context, search string, limit int) ([]Roster, error)
 	UpdateRoster(ctx context.Context, r Roster) (Roster, error)
 	DeleteRoster(ctx context.Context, id string) error
-	CreateRosterVersion(ctx context.Context, rosterID, note string, members []RosterMember) (RosterVersion, error)
-	GetRosterVersion(ctx context.Context, id string) (RosterVersion, error)
-	ListRosterVersions(ctx context.Context, rosterID string) ([]RosterVersion, error)
-	ListRosterMembers(ctx context.Context, versionID string) ([]RosterMember, error)
-	ListRosterMembersPage(ctx context.Context, versionID, search string, page, pageSize int) ([]RosterMember, int, error)
+	ListRosterMembersPage(ctx context.Context, rosterID, search string, page, pageSize int) ([]RosterMember, int, error)
 	ListPersonRosters(ctx context.Context, personID string) ([]PersonRosterRef, error)
-	AddRosterMembers(ctx context.Context, versionID string, members []RosterMember) (int, error)
-	RemoveRosterMember(ctx context.Context, versionID, personID string) error
-	PublishRosterVersion(ctx context.Context, versionID string) (RosterVersion, error)
-	DeleteRosterVersion(ctx context.Context, versionID string) error
-	CountRosterVersionUsages(ctx context.Context, versionID string) (int, error)
-	ListCampaignsByRosterVersion(ctx context.Context, versionID string) ([]RosterVersionUsage, error)
-	DiffRosterVersions(ctx context.Context, fromVersionID, toVersionID string) (domainroster.Diff, error)
+	AddRosterMembers(ctx context.Context, rosterID string, members []RosterMember) (int, error)
+	RemoveRosterMember(ctx context.Context, rosterID, personID string) error
+	ListCampaignsByRoster(ctx context.Context, rosterID string) ([]RosterUsage, error)
 
 	// Flow sessions & analytics
 	CreateFlowSession(ctx context.Context, s FlowSession) (FlowSession, error)

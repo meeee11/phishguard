@@ -1,189 +1,154 @@
-# 外部大模型自动配置剧本（Agent Setup · MCP）
+# 外部 AI 代理从零筹备演练剧本（MCP Playbook）
 
-面向 AI 客户端的可执行剧本：把一台全新实例配到"可以开始演练"。
+本文档面向通过内置 MCP 服务操作 PHISHGUARD 的外部大模型与自动化代理，提供从空白实例到「可发起授权演练并完成复盘」的标准 **7 步可执行剧本**。
 
-先决条件（由**人**完成，模型不要尝试自己做）：
-
-1. 管理台「系统设置 → AI 与 MCP → MCP 代理服务」启用端点；
-2. 勾选本剧本用到的工具组（推荐直接点「全流程演练预设」启用 `overview` `audience` `content` `sites` `smtp` `campaigns`；需要载荷构建与反连监测再加 `builder` `beacon`）；
-3. 在 Web 控制台「发信配置」中预先配好至少一个 SMTP 账号（SMTP 凭据、系统设置、TLS 私钥与 Cloudflare Tunnel 均仅限控制台配置，不经由 MCP 传输明文凭据）；
-4. 创建一枚令牌，把明文交给客户端（探索/监控用只读令牌，需要写入时另建可写令牌）；
-5. 决定是否开启「允许 AI 发送」：关闭时剧本只能准备草稿，`campaigns_start` 会被服务端拒绝；开启后剧本可执行到发送。
-
-工具语义、错误契约与硬约束见 [mcp.md](mcp.md)（默认推荐使用精简发现模式 `{adminPath}/mcp?mode=compact` 节省约 97% Token，并可通过 `resources/list` 与 `prompts/list` 读取内置 SOP）；如需可直接装入 AI 客户端（Antigravity / Claude Code / Codex / Cursor 等）的标准化操作 Skill，见 [skills/phishguard-mcp-ops/SKILL.md](../skills/phishguard-mcp-ops/SKILL.md)。**工具名与参数以 `tools/list` 的实际返回为准**——本剧本的调用是形状示例，字段冲突时以 schema 为准。
+> 所有工具名、字段与门控规则以当前实例 `tools/list`（及 [mcp.md](mcp.md)）为准；建议连接 `{adminPath}/mcp?mode=compact` 以降低上下文消耗，通过 `mcp_search_tools` 与 `mcp_invoke_tool` 按需调取非置顶工具。
 
 ---
 
-## 执行约定
+## 前置条件与安全边界
 
-- 每次调用都是 `tools/call`，参数写在 `arguments` 对象里；下文写作 `工具名 {参数}`。
-- **ID 只能来自上一步的响应**。本文用 `<SMTP_ID>` 这类占位符标记"从上一响应里取"。
-- 失败判定：JSON-RPC 层有 `error`（参数/方法问题）**或** `result.isError=true`（业务失败）。后者读 `content[0].text` 里的 `key` 分支处理，不要解析散文。
-- 列表工具分页：默认 20 条，翻 `page` 直到拿不到新行。
-- 任何删除类工具都必须带 `confirm: true`，且只在确认目标无误后使用。
-- **发送由设置开关控制**：「系统设置 → AI 与 MCP → MCP 代理服务 → 允许 AI 发送」关闭（默认）时，`campaigns_start`、排程、重发、重试都会被服务端拒绝，剧本停在预检并把结果交给人；开启后剧本可以继续执行发送步骤。
+- 管理员已在控制台 **系统设置 → AI 与 MCP → MCP 代理服务** 启用 MCP、勾选所需工具组（常规演练需 `overview`、`audience`、`content`、`sites`、`smtp`、`campaigns`），并签发 **读写令牌**。
+- **关于发信门控（`allow_sending`）**：默认关闭。关闭时步骤 1–6 可完整筹备并预检草稿，以下操作会被服务端拒绝：
+  - `campaigns_start`、`campaigns_test_send`、`campaigns_resend`、`campaigns_retry_failed`；
+  - `smtp_accounts_test` / `smtp_pools_test` 未传 `validate_only: true` 的真实发信测试；
+  - `campaigns_create` 传入 `status: "scheduled" | "running"`；
+  - `campaigns_update` 将活动置为 `scheduled` / `running`，或在非 `draft` 活动上修改 `scheduled_at` / `batch_schedule` / `send_batch_size` / `send_interval_seconds`；
+  - `campaigns_targets_add` 向非 `draft` 活动追加目标。
+- **幂等键**：任意写工具均可传 `command_id`（按令牌维度 15 分钟有效），重试必须复用同一 `command_id` 与相同参数。
 
 ---
 
-## 步骤 0 · 连通性与现状
+## 步骤 1：握手并盘点实例现状
 
-```jsonc
-initialize            { "protocolVersion": "2025-06-18" }
-drill_overview        {}     // 1 次调用拿齐 readiness / ops / mcp(含 allow_sending) / 资产清单 / 近期演练
+先调用 `initialize`，随后执行 1 次聚合查询 `drill_overview`（返回 `readiness`、运行态、MCP 开关、现有资产摘要与近期演练）：
+
+```json
+{"name": "drill_overview", "arguments": {}}
 ```
 
-断言：`initialize` 返回 `serverInfo.name == "phishguard"`。`dashboard_readiness` 的未完成项就是后面的待办清单。
+**核验点**：
+- 检查返回中的 `readiness` 与 `smtp_accounts` / `smtp_pools`：MCP 刻意不提供创建或修改 SMTP 账号的工具（避免明文凭据流经模型上下文），若尚无可用发件通道，请提示管理员先在控制台 **投递设施 → 发信配置** 创建 SMTP 账号或发送池。
+- 若已有 SMTP 账号，可用只读验证核对配置与 DNS 解析：
+  - `smtp_accounts_test` 传入 `{"id": "<smtp_id>", "validate_only": true}`（无需开启 `allow_sending`）；
+  - `smtp_accounts_dns_check` 传入 `{"id": "<smtp_id>"}` 检查 MX / SPF / DMARC / DKIM 记录。
 
-## 步骤 1 · 核验发信通道（SMTP）
+---
 
-> SMTP 发信账号与发送池在控制台「发信配置」维护，MCP 侧负责只读检视、DNS 体检与无损握手探活：
+## 步骤 2：准备组织架构与演练名单（1 次组合调用）
 
-```jsonc
-smtp_accounts_list      {}
-smtp_accounts_dns_check { "account_id": "<SMTP_ID>" }
-// 无损握手探活（EHLO/STARTTLS/AUTH，不发真邮件，且允许在 allow_sending=false 时调用）：
-smtp_accounts_test      { "account_id": "<SMTP_ID>", "body": { "validate_only": true } }
-// 如需真发一封测试邮件（需允许 AI 发送）：
-smtp_accounts_test      { "account_id": "<SMTP_ID>", "body": { "test_email": "you@example.com" } }
-```
+使用组合工具 `audience_prepare_roster` 在一次调用中完成人员入库/更新、按 `org_path` 自动建立组织树，并组装为可复用的扁平化 **演练名单**（返回 `roster_id`）：
 
-断言：`smtp_accounts_test` 成功并返回延迟/TLS 诊断。若暂无可用 SMTP 账号，停下请操作员先在控制台「发信配置」录入。
-
-## 步骤 2 · 组织与人员（演练对象的唯一来源）
-
-```jsonc
-// 一步完成：导入/更新人员 + 自动建立 org_path 组织节点 + 创建并发布名单版本，直接返回 roster_version_id
-audience_prepare_roster {
-  "roster_name": "9月名单",
-  "people": [
-    { "email": "a@example.com", "display_name": "张三", "org_path": "授权演练单位/财务部" }
-  ],
-  "publish": true
+```json
+{
+  "name": "audience_prepare_roster",
+  "arguments": {
+    "command_id": "prep-roster-2027-q1",
+    "roster_name": "2027-Q1 研发与财务抽测名单",
+    "people": [
+      {"display_name": "张明", "email": "zhang.ming@corp.example", "org_path": "星澜科技/研发部"},
+      {"display_name": "李华", "email": "li.hua@corp.example", "org_path": "星澜科技/财务部"}
+    ]
+  }
 }
 ```
 
-CSV 列名支持 `email`(必填) / `name` / `org_path` / `tags` / `status`（中英文均可）；**`org_path` 第一段是公司根，必须与已有根节点同名**，否则会新建一棵树，人挂在新建的根下、按上面的 `org_unit_id` 查不到。`persons_import` 接受 JSON 行数组（CSV 文件请在控制台导入）。
-
-断言：`persons_list { "q": "a@example.com" }` 返回 1 条，`rosters_list` 里有「9月名单」，`roster_versions_list` 里新增一版。
-
-## 步骤 4 · 场景（落地页流程）
-
-```jsonc
-// 推荐通过 resources/read 读取 phishguard://guides/scenario-schema 获取权威枚举，或用 scenarios_blueprints / kits_list 快速复用
-scenarios_create   { "body": { "name": "密码过期", "description": "登录页 -> 成功页" } }
-scenario_pages_create { "scenario_id": "<SCENARIO_ID>", "body": {
-  "path": "/password-expired", "title": "请更新密码", "page_type": "form",
-  "html_content": "<form>...<input name=\"password\">...</form>" } }
-scenario_pages_create { "scenario_id": "<SCENARIO_ID>", "body": {
-  "path": "/done", "title": "修改成功", "page_type": "static",
-  "html_content": "<p>...</p>" } }
-scenario_transitions_create { "scenario_id": "<SCENARIO_ID>", "page_id": "<FORM_PAGE_ID>",
-  "body": { "trigger_type": "form_submit", "action_type": "navigate",
-            "action_config": "{\"path\":\"/done\"}" } }
-scenarios_update   { "scenario_id": "<SCENARIO_ID>", "body": { "entry_page_id": "<FORM_PAGE_ID>" } }
-scenarios_validate { "scenario_id": "<SCENARIO_ID>" }
-```
-
-字段要点（写错名字不会报"未知字段"，只会得到校验失败）：
-
-- 页面用 **`path`**（受害者可见的 URL 段，服务端会规范化）和 **`html_content`**；没有 `name`/`content` 这两个字段。
-- **输入框必须有 `name` 属性**才能被采集。
-- 跳转用 **`trigger_type`**（`form_submit` / `button_click` / `auto_timer` / `page_load`）+ **`action_type`**（`navigate` / `redirect` / `landing` / `feedback` / `webhook` / `end_flow` / `pipeline`）。
-- **`trigger_config` / `conditions_json` / `action_config` 推荐使用 JSON 字符串（服务端也兼容直接传原生 JSON 对象/数组）**——`navigate` / `landing` / `end_flow` 的路径写在 `action_config` 里，例如 `"{\"path\":\"/done\"}"`。
-- 入口页通过 `scenarios_update.entry_page_id` 设定；`scenarios_validate` 报错（入口缺失 / 死端 / 完成目标页缺失）必须修复，警告（孤儿页 / 闭环）按需处理。
-- 运行中站点绑定的场景可通过草稿编辑 + `scenarios_publish` 发布不可变快照实现零停机热更新（未启用发布模式或修改绑定关系时先停站再改）。`scenario_page_update` 与 `scenario_transition_update` 均支持**局部更新（PATCH 语义）**，仅传要修改的字段即可，无需重传整份 `html_content`。
-
-## 步骤 5 · 站点（落地页托管）
-
-```jsonc
-sites_create { "body": { "name": "登录页托管", "serving_mode": "port", "port": 8081,
-  "bind_addr": "0.0.0.0", "public_url": "http://<对外IP>:8081",
-  "scenario_id": "<SCENARIO_ID>" } }
-sites_start  { "site_id": "<SITE_ID>" }
-sites_routes { "site_id": "<SITE_ID>" }     // 断言：场景页已注册
-```
-
-`public_url` 是邮件里链接的基址，必须是**受害者可达**的地址；通配监听地址下预检会拦下未配置的公开地址，若填写了内网/环回/链路本地地址（如 `192.168.x.x` / `10.x.x.x` / `127.0.0.1`），预检也会给出 `site_url_reachability` 告警提醒。
-
-## 步骤 6 · 邮件模板
-
-```jsonc
-templates_list   { "q": "密码" }
-templates_create { "body": { "name": "密码过期提醒", "subject": "【安全提醒】密码即将过期",
-  "html_body": "<p>{{.DisplayName}} 您好……</p>", "type": "credential" } }
-```
-
-可用变量：`{{.DisplayName}}`、`{{.Email}}`、`{{.OrgName}}`、追踪链接 `{{.ClickURL}}`（或 `{{.TrackingBaseURL}}/r/{{.ClickToken}}`）与二维码 `{{.QRCode}}`。**打开像素不用手写**——由活动的追踪开关统一注入。可用 `templates_spam_check` 检查垃圾评分。
-
-## 步骤 7 · 活动（串联；发送受开关控制）
-
-```jsonc
-rosters_list          { "q": "9月名单" }
-roster_versions_list  { "roster_id": "<ROSTER_ID>" }    // 取要绑定的 version id
-campaigns_create { "body": { "name": "Q3 演练",
-  "smtp_account_id": "<SMTP_ID>", "email_template_id": "<TPL_ID>",
-  "site_service_id": "<SITE_ID>", "roster_version_id": "<VERSION_ID>",
-  "track_pixel": 1, "send_batch_size": 50,
-  "send_interval_seconds": 60, "scheduled_at": "2026-09-10T10:00:00+08:00" } }
-
-// 草稿保存 scheduled_at / batch_schedule 后仍保持 status=draft，不会自动上膛；
-// 需显式调用 campaigns_start 才会转为 scheduled 并入队排程任务。
-// 发送前自检：状态 / SMTP / 模板 / 站点 / 目标逐项校验
-campaigns_precheck { "campaign_id": "<CAMPAIGN_ID>" }
-// 断言：ready == true 且 blockers 为空；warnings 逐条向人说明（含内网 public_url 告警）
-campaigns_targets_list { "campaign_id": "<CAMPAIGN_ID>", "page_size": 100 }
-
-// —— 若「允许 AI 发送」未开启，到此为止，把预检结果与目标清单交给人；开启后继续： ——
-campaigns_start { "campaign_id": "<CAMPAIGN_ID>" }
-```
-
-## 步骤 8 · 等待与报告
-
-```jsonc
-campaign_summary           { "campaign_id": "<CAMPAIGN_ID>" } // 1 次调用查配置 + 预检 + 漏斗 + 发送批次
-campaign_debrief           { "campaign_id": "<CAMPAIGN_ID>" } // 1 次调用拿结构化 JSON 报告 + 自动脱敏表单提交
-campaigns_form_submissions { "campaign_id": "<CAMPAIGN_ID>", "mode": "target" } // 多页表单收集（支持 entry 模式与 page_path 过滤）
-campaigns_logs             { "campaign_id": "<CAMPAIGN_ID>", "page_size": 100 }
-```
-
-- 批次全部发出 ≠ 活动结束：`campaigns_jobs` 收尾后需人确认再 `campaigns_complete`。
-- 活动转 `paused` 且没有失败批次时**不要盲目重排**：先 `campaigns_logs` 与 `campaigns_jobs` 排因（SMTP 熔断 / 目标被移除 / 排程过期）。
-- 「目标数对不上」先看 `drop_events_list { "campaign_id": ... }`——被丢弃 / 排除的输入与原因（黑名单 / 重复提交 / 扫描器 / 令牌异常）。
-- 报告：直接调用 `campaign_debrief`（1 次调用拿到结构化 JSON 报告 + 自动脱敏表单提交；传 `include_submissions: false` 仅取报告）。PDF / Word / HTML / 归档 ZIP 等大文件请到 Web 控制台下载。
-- 报告只呈现聚合特征：它会点名需要改密的账号，但**不包含任何明文口令**。
+**核验点**：
+- 记录返回的 `roster_id`；
+- 可随时用 `roster_members_list`（`{"id": "<roster_id>"}`）抽查名单成员与邮箱是否准确。
 
 ---
 
-## 完整剧本（客户端侧伪代码）
+## 步骤 3：准备邮件模板与多页交互场景
 
-```text
-1  initialize；drill_overview（1 步拿齐 readiness / ops / mcp.allow_sending / 现有资产）
-    若 allow_sending == false：只能准备草稿，发送步交由人确认
+### 方式 A：从模板中心一键实例化（最快）
+1. 调用 `kits_list` 查看内置演练套件（`kind: "bundle"` 包含成对邮件与场景）；
+2. 调用 `kits_instantiate` 传入 `kit_id` 生成独立可编辑的 `email_template_id` 与 `scenario_id`。
 
-2  smtp_accounts_list -> smtp_accounts_test(validate_only=true)（失败即停）
+### 方式 B：从零编写模板与场景
+1. **创建邮件模板**（`templates_create`）：
+   - 可用核心变量：
+     - 目标信息：`{{.DisplayName}}`、`{{.Email}}`、`{{.OrgName}}`、`{{.CampaignName}}`
+     - 追踪链接：`{{.ClickURL}}`、命名入口格式 `{{.ClickURL:<格式名>}}`、带标签链接 `{{.ClickURL_<Label>}}`
+     - 二维码：`{{.QRCode}}` / `{{.QRCodeURL}}`、带标签二维码 `{{.QRCode_<Label>}}` / `{{.QRCodeURL_<Label>}}`
+     - 构建附件（当演练绑定载荷配方时）：`{{.AttachmentName}}`、`{{.AttachmentPassword}}`
+   - **禁止手写 `{{.TrackingPixel}}`**：打开追踪像素由演练 `track_pixel` 开关在发送时自动注入（默认开启）。
+   - 创建后调用 `templates_spam_check`（`{"id": "<template_id>"}`）检查反垃圾得分与链接完整性。
+2. **创建并发布多页场景**：
+   - 使用 `scenarios_blueprints` + `scenarios_create_from_blueprint`，或用 `scenarios_import` 原子导入完整多页 JSON（含页面与跳转规则）；
+   - 调用 `scenarios_validate` 确认图结构无孤立页/循环引用；
+   - 可用 `scenarios_sandbox_render` 在纯内存中干跑表单提交与页面跳转；
+   - 调用 `scenarios_publish`（`{"id": "<scenario_id>"}`）发布不可变线上快照（未发布的草稿改动不会影响线上站点）。
 
-3  audience_prepare_roster（1 步建人 + 组织路径 + 建名单版本 + 发布，返回 roster_version_id）
+---
 
-4  kits_instantiate / scenarios_create_from_blueprint / scenarios_import
-   （或手动 scenarios_create -> scenario_pages_create -> scenario_transitions_create -> scenarios_update(entry_page_id)）
-   -> scenarios_validate（有错误即停） -> scenarios_sandbox_render
+## 步骤 4：创建并启动托管落地站点
 
-5  sites_create -> sites_start -> sites_simulate -> sites_probe_url
+1. 若采用独立端口模式，先调用 `check_port`（`{"port": 18080, "bind_addr": "0.0.0.0"}`）确认端口未被占用；
+2. 调用 `sites_create` 绑定上一步的 `scenario_id`：
+   - 独立端口模式：指定 `serving_mode: "port"`、`port`、`bind_addr`、`scheme` 与对受众可达的 `public_url`；
+   - 共享域名模式：指定 `serving_mode: "domain"` 与站点域名（共享监听端口在控制台「系统设置 → 网络与工具链」管理）；
+   - 可选在 `config.entry_link` 中自定义入口链接格式及 `session_mode`（`"url"` 或 `"cookie"`）；
+3. 调用 `sites_start` 启动站点；
+4. 验证可达性与路由策略：
+   - 调用 `sites_routes` 核对编译后的有效路由表；
+   - 调用 `sites_simulate` 对指定路径/来源 IP/UA 做无副作用访问仿真；
+   - 调用 `sites_probe_url` 对站点 `public_url` 执行无副作用 `HEAD /<open_prefix>/probe` 探活。
 
-6  templates_create -> templates_spam_check
+---
 
-7  campaigns_create（绑定 roster_version_id / SMTP / 模板 / 站点）
-   campaigns_precheck -> 断言 ready
-   campaigns_targets_list -> 与授权名单逐条核对
-   >>> 停下来，把预检与目标清单交给人 <<<
+## 步骤 5：创建演练草稿并执行发前预检
 
-8  campaigns_start 之后（需已开启发送开关）：campaign_summary 跟踪进度
-   需要复盘报告时：campaign_debrief
+调用 `campaigns_create` 创建 `draft` 演练（绑定 `smtp_account_id` 或 `smtp_pool_id` 二选一、`email_template_id`、`site_service_id`、`roster_id`、`track_pixel: 1`、按合规需求设置 `redact_passwords: 0|1`）：
+
+```json
+{
+  "name": "campaigns_create",
+  "arguments": {
+    "command_id": "create-camp-2027-q1",
+    "name": "2027-Q1 统一身份密码到期演练",
+    "status": "draft",
+    "smtp_account_id": "<smtp_id>",
+    "email_template_id": "<template_id>",
+    "site_service_id": "<site_id>",
+    "roster_id": "<roster_id>",
+    "track_pixel": 1,
+    "redact_passwords": 1,
+    "send_batch_size": 20,
+    "send_interval_seconds": 60
+  }
+}
 ```
 
-## 做不到的部分
+**核验点**：
+- 调用 `campaigns_targets_list` 确认入池目标人数与邮箱列表无误；
+- 调用 `campaigns_precheck`（或 `campaign_summary`）核查是否 `ready: true` 且 `blockers: 0`；
+- 如有阻塞项（例如站点未启动、模板无点击链接、SMTP 通道缺失），先修复并再次预检。
 
-- **系统设置与凭据运维**：MCP 开关与令牌、SMTP 凭据增删改、TLS 证书私钥上传、Cloudflare Tunnel、LLM 端点配置、信标密钥环轮换以及各项安全/留存/Webhook 设置均仅限 Web 控制台操作
-- **multipart 上传与大文件导出**：附件、CSV 文件、站点静态资源/Favicon、EXE 二进制产物、PDF/Word/HTML 报告与归档 ZIP 请在控制台操作（人员导入可用 `audience_prepare_roster` / `persons_import`）
-- **修改管理员凭据**：MCP 不提供改密入口；已登录管理员可在控制台侧栏点击「修改登录密码」（`POST /api/auth/change-password`），遗忘密码或需离线重置时由服务器操作员运行 `deploy/scripts/change-admin-password.py`，见 [backup-restore.md](backup-restore.md)
-- **执行 shell / 访问主机文件系统**：MCP 只暴露管理 API 的语义面
+---
+
+## 步骤 6：测试发信与正式启动（需授权与 `allow_sending` 开启）
+
+> 若 `allow_sending` 关闭，到此为止所有筹备已就绪——向管理员汇报 `campaign_id`、目标人数与预检结果，由管理员在控制台审核后一键启动即可。
+
+当且仅当管理员已显式授权并开启 `allow_sending`：
+1. 可先调用 `campaigns_test_send` 向管理员自己的测试邮箱发一封预览邮件，核对收件排版与链接跳转；
+2. 如需定时或分波次发信，先用 `campaigns_update`（带 `expected_revision`）设置 `scheduled_at` 或 `batch_schedule`（波次数组 `[{"scheduled_at":"...","batch_size":20}]`）；
+3. 调用 `campaigns_start`（`{"id": "<campaign_id>"}`）启动或上膛排程；
+4. 运行期可通过 `campaign_summary` 随时查看漏斗、作业状态与发信进度；如需中途暂停，调用 `campaigns_pause`；若有失败目标，排查原因后调用 `campaigns_retry_failed`。
+
+---
+
+## 步骤 7：复盘分析与收尾
+
+1. 调用 `campaign_debrief`（`{"id": "<campaign_id>"}`）一次获取结构化 JSON 报告与自动脱敏的表单提交记录；
+2. 结合 `campaigns_org_unit_stats` 查看各部门点击率/提交率排行，用 `campaigns_compare` 对比历次演练改进趋势；
+3. 演练结束后，如需人工收口，调用 `campaigns_complete`（须带 `confirm: true`）；如需清理落地站点，调用 `sites_stop`。
+
+---
+
+## 失败处理原则
+
+- **遇到 `409 Conflict`（乐观锁冲突）**：重新调用对应 `*_get` 拉取最新 `updated_at` / `revision`，合并修改后带新的 `expected_revision` 重试。
+- **遇到 `422 Validation Error`**：读取响应中的 RFC 9457 `errors` / `key` 字段精准修正参数，切勿盲目重复相同请求。
+- **遇到 `allow_sending` 拦截**：不要尝试绕过，直接暂停并提示管理员在控制台审批或手动启动。

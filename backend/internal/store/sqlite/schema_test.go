@@ -60,7 +60,7 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 	}
 	// Verify newly added hot-path & FK cascade indexes exist.
 	for _, idx := range []string{
-		"idx_campaign_tracking_tokens_target", "idx_campaign_canary_tokens_parent",
+		"idx_campaign_tracking_tokens_target",
 		"idx_perf_ct_campaign_active_created", "idx_rosters_updated_at",
 		"idx_perf_campaigns_live", "idx_perf_site_services_status_updated",
 		"idx_perf_csj_failed_finished", "idx_perf_scenarios_entry_page",
@@ -77,6 +77,8 @@ func TestMigrateFreshIdempotentRefusalsAndIncrementalUpgrade(t *testing.T) {
 		"smtp_pool_routes", "idx_perf_smtp_pool_routes_account",
 		"idx_perf_smtp_pool_routes_org", "idx_resource_revisions_resource",
 		"host_merge_conflicts", "agent_profiles", "delivery_profiles",
+		"campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
+		"roster_versions", "ux_roster_versions_no", "idx_campaign_targets_roster_version",
 	} {
 		var n int
 		mustOK(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name=?`, name).Scan(&n))

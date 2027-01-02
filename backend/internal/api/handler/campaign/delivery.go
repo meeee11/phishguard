@@ -241,67 +241,6 @@ func (h *Handler) TestSend(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) GetCanaryStatus(w http.ResponseWriter, r *http.Request) {
-	cid := r.PathValue("id")
-	st, err := h.svc.GetCanaryStatus(r.Context(), cid)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.query_failed") {
-		return
-	}
-	response.WriteJSON(w, http.StatusOK, st)
-}
-
-func (h *Handler) SendCanaryTest(w http.ResponseWriter, r *http.Request) {
-	if h.rejectIfMCPSendingDisabled(w, r) {
-		return
-	}
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	req, ok := crud.DecodeValid[dto.CampaignCanarySendRequest](w, r)
-	if !ok {
-		return
-	}
-	_ = setDeadline(w, campaignservice.CanarySendWindow, false)
-	rcpts := make([]campaignservice.CanaryRecipientInput, len(req.Recipients))
-	for i, item := range req.Recipients {
-		rcpts[i] = campaignservice.CanaryRecipientInput{Email: item.Email, DisplayName: item.DisplayName}
-	}
-	res, err := h.svc.SendCanaryTest(r.Context(), cid, rcpts, req.ResetPrevious)
-	if failMapped(w, r, err, "campaign.canary_send_failed",
-		errMap{Target: store.ErrNotFound, Code: apperr.ErrNotFound, Key: "campaign.not_found"},
-		errMap{Target: store.ErrCampaignAlreadyArchived, Code: apperr.ErrConflict, Key: "campaign.archived_read_only"},
-		errMap{Target: campaignservice.ErrCampaignEnded, Code: apperr.ErrPrecondition, Key: "campaign.finished_cannot_send"},
-		errMap{Target: campaignservice.ErrPreviewSenderMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_sender_missing"},
-		errMap{Target: campaignservice.ErrPreviewTemplateMissing, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_missing"},
-		errMap{Target: campaignservice.ErrPreviewTemplateEmpty, Code: apperr.ErrPrecondition, Key: "campaign.test_send_template_empty"},
-		errMap{Target: campaignservice.ErrCanarySiteMissing, Code: apperr.ErrPrecondition, Key: "campaign.canary_site_missing"},
-		errMap{Target: campaignservice.ErrCanarySiteNotRunning, Code: apperr.ErrPrecondition, Key: "campaign.canary_site_not_running"},
-		errMap{Target: campaignservice.ErrCanaryInvalidRecipients, Code: apperr.ErrValidation, Key: "campaign.canary_invalid_recipients"},
-		errMap{Target: campaignservice.ErrCanaryTooManyRecipients, Code: apperr.ErrValidation, Key: "campaign.canary_too_many"}) {
-		return
-	}
-	detail, _ := json.Marshal(map[string]any{
-		"attempted": res.Attempted, "sent": res.Sent, "failed": res.Failed,
-		"reset_previous": req.ResetPrevious, "tracking_base_url": res.TrackingBaseURL,
-	})
-	h.auditLog(r, "campaign_canary_send", cid, string(detail))
-	response.WriteJSON(w, http.StatusOK, res)
-}
-
-func (h *Handler) ClearCanary(w http.ResponseWriter, r *http.Request) {
-	cid, ok := h.mutableID(w, r)
-	if !ok {
-		return
-	}
-	cleared, err := h.svc.ClearCanary(r.Context(), cid)
-	if failLookup(w, r, err, "campaign.not_found", "campaign.query_failed") {
-		return
-	}
-	h.auditLog(r, "campaign_canary_clear", cid, fmt.Sprintf(`{"cleared":%d}`, cleared))
-	response.WriteJSON(w, http.StatusOK, dto.CampaignCanaryClearResponse{Cleared: cleared})
-}
-
 func (h *Handler) HandleArchive(w http.ResponseWriter, r *http.Request) {
 	_ = setDeadline(w, archiveIODeadline, true)
 	id := r.PathValue("id")

@@ -302,9 +302,6 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 		bgCtx := context.WithoutCancel(ctx)
 		go s.siteRunner.NotifyFormSubmitted(bgCtx, campaignID, targetID, fields)
 	})
-	s.flowEngine.SetCanaryEventNotifier(func(_ context.Context, campaignID string) {
-		s.siteRunner.PublishCampaignCanary(campaignID)
-	})
 	s.flowEngine.StartCleanupLoop(s.closeCtx)
 
 	s.campaign = campaignservice.New(st, s.siteRunner, s.secretSvc.Decrypt, s.broker)
@@ -314,10 +311,6 @@ func (s *Server) initServices(st store.Store, dataDir, attachmentDir, evidenceDi
 	s.campaign.SetSiteAssetsDir(filepath.Join(dataDir, "site_assets"))
 	s.campaign.SetGeoIP(s.geoipSvc)
 	s.campaign.SetTokenRevocationHook(func(cid string, tids []string) { s.siteRunner.InvalidateTargetTokens(cid, tids) })
-	s.campaign.SetCanaryClearHook(func(cid string, hashes []string) {
-		s.siteRunner.InvalidateCanaryTokens(cid)
-		s.flowEngine.InvalidateCanarySessions(hashes)
-	})
 	s.campaign.SetCampaignSiteInvalidationHook(s.siteRunner.InvalidateCampaignSite)
 	if len(s.masterKey) == 32 {
 		s.campaign.SetSecretCipher(s.secretSvc.Encrypt)
@@ -425,8 +418,8 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 		_ = ingressGuard.UpdateConfig(cfg)
 	}
 	if st != nil {
-		if raw, ok, err := st.GetSystemSetting(ctx, "blocked_emails"); err == nil && ok {
-			s.settingsHandler.LoadBlockedEmails(raw)
+		if addrs, err := st.ListAllBannedEmailAddresses(ctx); err == nil {
+			ingressGuard.SetBlockedEmails(addrs)
 		}
 		if raw, ok, err := st.GetSystemSetting(ctx, "guard_manual_bans"); err == nil && ok {
 			s.settingsHandler.LoadManualBans(raw)
@@ -437,6 +430,9 @@ func (s *Server) applyPersistedSettings(st store.Store, ingressGuard *guard.Guar
 		if raw, ok, err := st.GetSystemSetting(ctx, settings.SystemUpdateSettingKey); err == nil && ok {
 			s.settingsHandler.LoadSystemUpdateConfig(raw)
 		}
+	}
+	if s.campaign != nil {
+		s.campaign.SetOnEmailBanned(ingressGuard.AddBlockedEmail)
 	}
 	s.settingsHandler.SetOnGeoIPChanged(s.campaignHandler.InvalidateAllWarRooms)
 	s.flowEngine.SetEmailBlocker(ingressGuard.EmailBlocked)
@@ -541,7 +537,7 @@ func isLongRunningArchiveOp(ap string) func(*http.Request) bool {
 		if !strings.HasPrefix(p, prefix) {
 			return false
 		}
-		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || strings.HasSuffix(p, "/canary/send") || p == ap+"/api/campaigns/bundle/import")) ||
+		return (r.Method == http.MethodPost && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/restore") || strings.HasSuffix(p, "/export") || p == ap+"/api/campaigns/bundle/import")) ||
 			(r.Method == http.MethodGet && (strings.HasSuffix(p, "/archive") || strings.HasSuffix(p, "/attachment") || strings.HasSuffix(p, "/bundle") || strings.HasSuffix(p, "/report")))
 	}
 }

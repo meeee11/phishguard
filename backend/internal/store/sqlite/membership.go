@@ -19,7 +19,7 @@ const (
 	activeMembershipCond = `(m.valid_to IS NULL OR m.valid_to > ` + sqliteNowMillis + ` + 50) AND m.valid_from <= ` + sqliteNowMillis + ` + 50`
 	membershipAtCond     = `m.valid_from <= ? AND (m.valid_to IS NULL OR m.valid_to > ?)`
 	primaryFirst         = ` ORDER BY m.is_primary DESC, m.valid_from ASC, m.id ASC LIMIT 1)`
-	membershipBaseCols   = `m.id, m.person_id, m.org_unit_id, m.title, m.tags, m.source, m.roster_version_id, m.valid_from, m.valid_to, m.is_primary, m.created_at, m.updated_at`
+	membershipBaseCols   = `m.id, m.person_id, m.org_unit_id, m.title, m.tags, m.source, m.roster_id, m.valid_from, m.valid_to, m.is_primary, m.created_at, m.updated_at`
 )
 
 func membershipAtCondFor(t int64) string {
@@ -43,7 +43,7 @@ func membershipScopeCondSQL(f PersonFilter) string {
 
 func scanMembership(r rowScanner, withUnit, withPerson bool) (Membership, error) {
 	var m Membership
-	dest := []any{&m.ID, &m.PersonID, &m.OrgUnitID, &m.Title, &m.Tags, &m.Source, &m.RosterVersionID,
+	dest := []any{&m.ID, &m.PersonID, &m.OrgUnitID, &m.Title, &m.Tags, &m.Source, &m.RosterID,
 		&m.ValidFrom, &m.ValidTo, &m.IsPrimary, &m.CreatedAt, &m.UpdatedAt}
 	if withPerson {
 		dest = append(dest, &m.PersonName)
@@ -90,9 +90,9 @@ func (s *Store) AssignMembership(ctx context.Context, m Membership) (Membership,
 			}
 		}
 		_, err := exec.ExecContext(ctx,
-			`INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_version_id, valid_from, valid_to, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO memberships (id, person_id, org_unit_id, title, tags, source, roster_id, valid_from, valid_to, is_primary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, m.PersonID, m.OrgUnitID, strings.TrimSpace(m.Title), normalizeTagsString(m.Tags),
-			m.Source, m.RosterVersionID, validFrom, m.ValidTo, boolToInt(m.IsPrimary), now, now)
+			m.Source, m.RosterID, validFrom, m.ValidTo, boolToInt(m.IsPrimary), now, now)
 		if err != nil {
 			if isUniqueViolation(err) {
 				return ErrMembershipExists

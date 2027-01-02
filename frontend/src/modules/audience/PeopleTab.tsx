@@ -4,13 +4,13 @@ import type { ColumnDef, SortingState } from '@/design-system';
 import { Building2, Download, ListChecks, Pencil, Search, ShieldAlert, Sparkles, Trash2, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  addRosterVersionMembers, assignPersonMembership, batchDeletePeople, deletePerson,
-  downloadPeopleCsv, getRoster, listPeople, listPeopleFacets, listRosters, resolvePeopleByAddresses,
+  addRosterMembers, assignPersonMembership, batchDeletePeople, deletePerson,
+  downloadPeopleCsv, listPeople, listPeopleFacets, listRosters, resolvePeopleByAddresses,
 } from '@/api/audience';
 import { getErrorMessage } from '@/api/client';
 import type { OrgUnitResponse, PersonResolveMatch, PersonResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Combobox, EmptyState, Field, IconButton, Modal, ModalFooter, SearchInput, Select, Switch, Textarea } from '@/design-system';
+import { Badge, Button, Combobox, EmptyState, Field, IconButton, Modal, ModalFooter, SearchInput, Select, Switch, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { runBatchAction } from '@/lib/batch';
 import { exportSelectedCsv } from '@/lib/csv';
@@ -21,7 +21,7 @@ import { useBatchAction } from '@/lib/useBatchAction';
 import { useConfirmAction, useConfirmDelete } from '@/lib/useConfirmAction';
 import { useTableState } from '@/lib/useTableState';
 import { ActiveBadge, AudienceTableSurface, PersonIdentity, SelectionCsvBar } from './audienceShared';
-import { toOrgOptions, toRosterOptions, toVersionOptions } from './audienceUtils';
+import { toOrgOptions, toRosterOptions } from './audienceUtils';
 
 const EMPTY_PEOPLE: PersonResponse[] = [];
 const personRowKey = (p: PersonResponse) => p.id;
@@ -47,7 +47,7 @@ export function PeopleTab({
   const sortDir: 'asc' | 'desc' | undefined = sorting[0] ? (sorting[0].desc ? 'desc' : 'asc') : undefined;
   const tbl = useTableState('audience-people', 20, { initialSearch: initialQuery ?? '', resetKey: `${orgId}-${tag}-${status}-${unplaced}-${sortBy}-${sortDir ?? ''}` });
 
-  const [batchRoster, setBatchRoster] = useState({ open: false, rosterId: '', vid: '' });
+  const [batchRoster, setBatchRoster] = useState({ open: false, rosterId: '' });
   const [batchOrg, setBatchOrg] = useState({ open: false, orgId: '', primary: true, pending: false });
   const [resolveOpen, setResolveOpen] = useState(false);
   const [resolveInput, setResolveInput] = useState('');
@@ -79,17 +79,11 @@ export function PeopleTab({
   }, [facetsQuery.data?.tags, tag, setPage]);
 
   const rostersPickerQuery = useQuery({ queryKey: queryKeys.rosters.picker, queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)), enabled: batchRoster.open });
-  const rosterDetailQuery = useQuery({ queryKey: queryKeys.rosters.detail(batchRoster.rosterId), queryFn: () => getRoster(batchRoster.rosterId), enabled: batchRoster.open && Boolean(batchRoster.rosterId) });
-
-  const editableVersions = useMemo(() => (rosterDetailQuery.data?.versions ?? []).filter(v => v.editable), [rosterDetailQuery.data?.versions]);
-  useEffect(() => {
-    if (batchRoster.rosterId && !batchRoster.vid && editableVersions.length > 0) setBatchRoster(s => ({ ...s, vid: editableVersions[0]!.id }));
-  }, [batchRoster.rosterId, batchRoster.vid, editableVersions]);
 
   const batchAddRosterMutation = useAppMutation({
-    mutationFn: () => addRosterVersionMembers(batchRoster.vid, tbl.selectedIds),
+    mutationFn: () => addRosterMembers(batchRoster.rosterId, tbl.selectedIds),
     successToast: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: [queryKeys.rosters.all],
-    onSuccess: () => { setBatchRoster({ open: false, rosterId: '', vid: '' }); tbl.setSelectedIds([]); },
+    onSuccess: () => { setBatchRoster({ open: false, rosterId: '' }); tbl.setSelectedIds([]); },
   });
 
   const resolveMutation = useAppMutation({
@@ -225,7 +219,7 @@ export function PeopleTab({
             count={tbl.selectedIds.length} onClear={() => tbl.setSelectedIds([])}
             beforeExport={
               <>
-                <Button size="xs" variant="soft" onClick={() => setBatchRoster({ open: true, rosterId: '', vid: '' })}><ListChecks className="h-3 w-3" />{t('audience.people.batchAddRoster', { count: tbl.selectedIds.length })}</Button>
+                <Button size="xs" variant="soft" onClick={() => setBatchRoster({ open: true, rosterId: '' })}><ListChecks className="h-3 w-3" />{t('audience.people.batchAddRoster', { count: tbl.selectedIds.length })}</Button>
                 <Button size="xs" variant="secondary" onClick={() => setBatchOrg({ open: true, orgId: '', primary: true, pending: false })}><Building2 className="h-3 w-3" />{t('audience.people.batchAssignOrg', { count: tbl.selectedIds.length })}</Button>
               </>
             }
@@ -258,20 +252,11 @@ export function PeopleTab({
 
       <Modal
         open={batchRoster.open} onOpenChange={open => setBatchRoster(s => ({ ...s, open }))} title={t('audience.people.batchAddRoster', { count: tbl.selectedIds.length })}
-        footer={<ModalFooter onCancel={() => setBatchRoster(s => ({ ...s, open: false }))} confirmDisabled={!batchRoster.vid} confirmLoading={batchAddRosterMutation.isPending} onConfirm={() => batchAddRosterMutation.mutate()} />}
+        footer={<ModalFooter onCancel={() => setBatchRoster(s => ({ ...s, open: false }))} confirmDisabled={!batchRoster.rosterId} confirmLoading={batchAddRosterMutation.isPending} onConfirm={() => batchAddRosterMutation.mutate()} />}
       >
-        <div className="space-y-3">
-          <Field label={t('campaign.wizard.selectRoster')}>
-            <Combobox value={batchRoster.rosterId} onValueChange={rosterId => setBatchRoster(s => ({ ...s, rosterId, vid: '' }))} searchPlaceholder={t('campaign.wizard.searchRoster')} options={toRosterOptions(rostersPickerQuery.data ?? [], t)} />
-          </Field>
-          {batchRoster.rosterId && (
-            <Field label={t('campaign.wizard.selectRosterVersion')}>
-              {rosterDetailQuery.isLoading ? <div className="text-xs text-ink-muted">{t('common.loading')}</div>
-                : editableVersions.length === 0 ? <Alert tone="warning">{t('audience.roster.noDraftVersionHint')}</Alert>
-                  : <Select value={batchRoster.vid} onValueChange={vid => setBatchRoster(s => ({ ...s, vid }))} options={toVersionOptions(editableVersions, t)} />}
-            </Field>
-          )}
-        </div>
+        <Field label={t('campaign.wizard.selectRoster')}>
+          <Combobox value={batchRoster.rosterId} onValueChange={rosterId => setBatchRoster(s => ({ ...s, rosterId }))} searchPlaceholder={t('campaign.wizard.searchRoster')} options={toRosterOptions(rostersPickerQuery.data ?? [], t)} />
+        </Field>
       </Modal>
 
       <Modal

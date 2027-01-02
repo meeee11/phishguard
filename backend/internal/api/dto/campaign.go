@@ -2,7 +2,6 @@ package dto
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"phishguard/internal/doctime"
@@ -51,7 +50,7 @@ type CreateCampaignRequest struct {
 	Name                           string            `json:"name" mcp:"desc=Campaign name"`
 	OrgName                        string            `json:"org_name" mcp:"optional;desc=Organization label printed in reports and templates"`
 	OrgUnitID                      string            `json:"org_unit_id" mcp:"optional;desc=Owning organization unit ID"`
-	RosterVersionID                string            `json:"roster_version_id" mcp:"optional;desc=Published roster version ID; members are automatically enrolled as campaign targets on create"`
+	RosterID                       string            `json:"roster_id" mcp:"optional;desc=Drill roster ID; members are automatically enrolled as campaign targets on create"`
 	Status                         string            `json:"status" mcp:"optional;enum=draft|scheduled;desc=Initial status (default draft; saving a schedule keeps status=draft until campaigns_start)"`
 	SMTPAccountID                  string            `json:"smtp_account_id" mcp:"optional;desc=Single SMTP account ID (mutually exclusive with smtp_pool_id; if both are passed smtp_pool_id wins)"`
 	SMTPPoolID                     string            `json:"smtp_pool_id" mcp:"optional;desc=Sender pool ID (mutually exclusive with smtp_account_id; takes precedence if both are provided)"`
@@ -78,7 +77,7 @@ type CreateCampaignRequest struct {
 func (r CreateCampaignRequest) Validate(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
 	valName(v, r.Name, 0)
-	v.MaxLength("roster_version_id", r.RosterVersionID, 128).MaxLength("org_unit_id", r.OrgUnitID, 128).MaxLength("org_unit_target_id", r.OrgUnitTargetID, 128)
+	v.MaxLength("roster_id", r.RosterID, 128).MaxLength("org_unit_id", r.OrgUnitID, 128).MaxLength("org_unit_target_id", r.OrgUnitTargetID, 128)
 	c := r.Campaign()
 	v.OneOf("status", c.Status, string(store.StatusDraft), string(store.StatusScheduled), "").Range("track_pixel", c.TrackPixel, 0, 1).Range("redact_passwords", c.RedactPasswords, 0, 1)
 	v.NonNegative("send_batch_size", c.SendBatchSize).NonNegative("send_interval_seconds", c.SendIntervalSeconds)
@@ -217,9 +216,9 @@ func scheduledInstant(raw string) doctime.Instant {
 }
 
 type AddCampaignTargetsRequest struct {
-	Addresses          []string `json:"addresses" mcp:"optional;desc=Raw target email addresses (used only when roster_version_id, org_unit_id, and person_ids are all omitted)"`
-	PersonIDs          []string `json:"person_ids" mcp:"optional;desc=Specific person IDs to enroll (used when roster_version_id and org_unit_id are omitted)"`
-	RosterVersionID    string   `json:"roster_version_id" mcp:"optional;desc=Published roster version ID to enroll (highest priority if multiple sources are passed)"`
+	Addresses          []string `json:"addresses" mcp:"optional;desc=Raw target email addresses (used only when roster_id, org_unit_id, and person_ids are all omitted)"`
+	PersonIDs          []string `json:"person_ids" mcp:"optional;desc=Specific person IDs to enroll (used when roster_id and org_unit_id are omitted)"`
+	RosterID           string   `json:"roster_id" mcp:"optional;desc=Drill roster ID to enroll (highest priority if multiple sources are passed)"`
 	OrgUnitID          string   `json:"org_unit_id" mcp:"optional;desc=Organization unit ID to enroll current members from"`
 	IncludeDescendants bool     `json:"include_descendants" mcp:"optional;desc=Include child org units when enrolling by org_unit_id (default false)"`
 }
@@ -238,11 +237,11 @@ func normalizedAddresses(addresses []string) []string {
 
 func (r AddCampaignTargetsRequest) Validate(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
-	v.MaxLength("roster_version_id", r.RosterVersionID, 128).MaxLength("org_unit_id", r.OrgUnitID, 128)
+	v.MaxLength("roster_id", r.RosterID, 128).MaxLength("org_unit_id", r.OrgUnitID, 128)
 	if len(r.PersonIDs) > maxEnrollAddresses {
 		valErr(ctx, v, "person_ids", "roster.add_limit")
 	}
-	noStructured := len(r.PersonIDs) == 0 && strings.TrimSpace(r.RosterVersionID) == "" && strings.TrimSpace(r.OrgUnitID) == ""
+	noStructured := len(r.PersonIDs) == 0 && strings.TrimSpace(r.RosterID) == "" && strings.TrimSpace(r.OrgUnitID) == ""
 	addrs := r.AddressesList()
 	if noStructured && len(addrs) == 0 {
 		valErr(ctx, v, "addresses", "campaign.targets_source_required")
@@ -279,44 +278,6 @@ func (r CampaignTestSendRequest) Validate(ctx context.Context) *validator.Valida
 	}
 	v.MaxLength("display_name", strings.TrimSpace(r.DisplayName), 120)
 	return v
-}
-
-type CampaignCanaryRecipient struct {
-	Email       string `json:"email"`
-	DisplayName string `json:"display_name,omitempty"`
-}
-
-type CampaignCanarySendRequest struct {
-	Recipients    []CampaignCanaryRecipient `json:"recipients"`
-	ResetPrevious bool                      `json:"reset_previous,omitempty"`
-}
-
-func (r CampaignCanarySendRequest) Validate(ctx context.Context) *validator.Validator {
-	v := validator.NewCtx(ctx)
-	if len(r.Recipients) == 0 {
-		v.Required("recipients", "")
-		return v
-	}
-	if len(r.Recipients) > 10 {
-		v.Custom("recipients", func() string {
-			return i18n.RenderCtx(ctx, msg.M("campaign.canary_too_many", msg.Params{"max": 10}))
-		})
-		return v
-	}
-	for i, rcpt := range r.Recipients {
-		email := strings.TrimSpace(rcpt.Email)
-		field := fmt.Sprintf("recipients[%d].email", i)
-		v.Required(field, email)
-		if email != "" {
-			v.Email(field, email)
-		}
-		v.MaxLength(fmt.Sprintf("recipients[%d].display_name", i), strings.TrimSpace(rcpt.DisplayName), 120)
-	}
-	return v
-}
-
-type CampaignCanaryClearResponse struct {
-	Cleared int64 `json:"cleared"`
 }
 
 type (

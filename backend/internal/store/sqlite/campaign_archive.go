@@ -23,13 +23,13 @@ var (
 		"campaign_targets", "campaign_tracking_tokens", "campaign_events",
 		"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
 		"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
-		"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
+		"drop_events", "site_callback_captures",
 	}
 	campaignPruneTables = []string{
 		"campaign_events", "campaign_send_logs", "campaign_send_jobs",
 		"flow_sessions", "payload_runs", "payload_observations", "evidence_links", "payload_seq_windows",
 		"host_payload_links", "build_records", "issued_payloads", "drop_events", "campaign_tracking_tokens",
-		"site_callback_captures", "campaign_canary_events", "campaign_canary_tokens", "campaign_canary_targets",
+		"site_callback_captures",
 	}
 )
 
@@ -71,8 +71,6 @@ func (s *Store) CampaignEvidencePayloadIDs(ctx context.Context, id string) ([]st
 
 func archiveTableFilter(table string) string {
 	switch table {
-	case "flow_sessions":
-		return `campaign_id = ? AND target_id NOT LIKE 'canary\_%' ESCAPE '\'`
 	case "payload_runs", "payload_observations", "payload_seq_windows":
 		return `payload_id IN (SELECT payload_id FROM issued_payloads WHERE campaign_id = ?)`
 	case "evidence_links":
@@ -208,16 +206,6 @@ func (s *Store) CompleteCampaignArchive(ctx context.Context, id string, at docti
 				}
 				continue
 			}
-			if table == "flow_sessions" {
-				// Prune all flow sessions for the archived campaign including canary sessions
-				// (which are excluded from the archive export but must not linger orphaned).
-				cnt, err := execAffected(ctx, exec, `DELETE FROM flow_sessions WHERE campaign_id = ?`, id)
-				if err != nil {
-					return fmt.Errorf("prune %s: %w", table, err)
-				}
-				deleted[table] = int(cnt)
-				continue
-			}
 			cnt, err := execAffected(ctx, exec, `DELETE FROM `+table+` WHERE `+archiveTableFilter(table), id)
 			if err != nil {
 				return fmt.Errorf("prune %s: %w", table, err)
@@ -288,7 +276,7 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		return restoreEvidenceBlobsStream(ctx, exec, expectedCampaignID, columns, allowed, next)
 	}
 	quoted := make([]string, 0, len(columns))
-	campaignColIdx, targetColIdx, payloadColIdx, ownerPayloadIdx := -1, -1, -1, -1
+	campaignColIdx, payloadColIdx, ownerPayloadIdx := -1, -1, -1
 	payloadOwned := table == "payload_runs" || table == "payload_observations" || table == "evidence_links" || table == "payload_seq_windows"
 	for i, col := range columns {
 		if !allowed[col] {
@@ -296,9 +284,6 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 		}
 		if col == "campaign_id" {
 			campaignColIdx = i
-		}
-		if col == "target_id" {
-			targetColIdx = i
 		}
 		if col == "payload_id" {
 			if table == "build_records" || table == "issued_payloads" {
@@ -369,9 +354,6 @@ func restoreTableStream(ctx context.Context, exec sqlExecutor, table, expectedCa
 			if exists == 0 {
 				return fmt.Errorf("restore %s: payload %q does not belong to campaign %q", table, pidCell.S, expectedCampaignID)
 			}
-		}
-		if table == "flow_sessions" && targetColIdx >= 0 && row[targetColIdx].Kind == 's' && strings.HasPrefix(row[targetColIdx].S, "canary_") {
-			continue
 		}
 		for i, cell := range row {
 			args[i] = cell.Value()

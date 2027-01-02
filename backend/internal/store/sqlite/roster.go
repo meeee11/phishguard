@@ -2,8 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -12,40 +10,29 @@ import (
 )
 
 type (
-	Roster             = domainroster.Roster
-	RosterVersion      = domainroster.Version
-	RosterVersionUsage = domainroster.VersionUsage
-	RosterMember       = domainroster.Member
-	PersonRosterRef    = domainroster.PersonRef
-	RosterDiff         = domainroster.Diff
+	Roster          = domainroster.Roster
+	RosterUsage     = domainroster.Usage
+	RosterMember    = domainroster.Member
+	PersonRosterRef = domainroster.PersonRef
 )
 
 const (
 	rosterSelectSQL = `SELECT r.id, r.org_unit_id, r.name, r.notes, COALESCE(u.name, ''), r.created_at, r.updated_at,
-		(SELECT COUNT(*) FROM roster_versions v WHERE v.roster_id = r.id),
-		COALESCE((SELECT MAX(v.version_no) FROM roster_versions v WHERE v.roster_id = r.id), 0)
+		(SELECT COUNT(*) FROM roster_members m WHERE m.roster_id = r.id),
+		(SELECT COUNT(DISTINCT ct.campaign_id) FROM campaign_targets ct WHERE ct.roster_id = r.id)
 		FROM rosters r LEFT JOIN org_units u ON u.id = r.org_unit_id`
-	rosterVersionSelectSQL = `SELECT v.id, v.roster_id, v.version_no, v.status, v.note, v.created_at, r.name,
-		(SELECT COUNT(*) FROM roster_members m WHERE m.version_id = v.id),
-		(SELECT COUNT(*) FROM campaign_targets ct WHERE ct.roster_version_id = v.id)
-		FROM roster_versions v JOIN rosters r ON r.id = v.roster_id`
 	rosterMemberAddrExpr = `rm.address_snapshot`
 	rosterMemberFromSQL  = ` FROM roster_members rm JOIN persons p ON p.id = rm.person_id`
 )
 
 func scanRoster(r rowScanner) (Roster, error) {
 	var v Roster
-	return v, r.Scan(&v.ID, &v.OrgUnitID, &v.Name, &v.Notes, &v.OrgUnitName, &v.CreatedAt, &v.UpdatedAt, &v.VersionCount, &v.LatestVersionNo)
-}
-
-func scanRosterVersion(r rowScanner) (RosterVersion, error) {
-	var v RosterVersion
-	return v, r.Scan(&v.ID, &v.RosterID, &v.VersionNo, &v.Status, &v.Note, &v.CreatedAt, &v.RosterName, &v.MemberCount, &v.UsageCount)
+	return v, r.Scan(&v.ID, &v.OrgUnitID, &v.Name, &v.Notes, &v.OrgUnitName, &v.CreatedAt, &v.UpdatedAt, &v.MemberCount, &v.UsageCount)
 }
 
 func scanRosterMember(r rowScanner) (RosterMember, error) {
 	var m RosterMember
-	return m, r.Scan(&m.VersionID, &m.PersonID, &m.AddressID, &m.Address, &m.DisplayName, &m.Status)
+	return m, r.Scan(&m.RosterID, &m.PersonID, &m.AddressID, &m.Address, &m.DisplayName, &m.Status)
 }
 
 func (s *Store) CreateRoster(ctx context.Context, r Roster) (Roster, error) {
@@ -115,60 +102,25 @@ func (s *Store) UpdateRoster(ctx context.Context, r Roster) (Roster, error) {
 func (s *Store) DeleteRoster(ctx context.Context, id string) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
-		if n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM roster_versions WHERE roster_id = ? AND status = ?`, id, domainroster.StatusPublished); err != nil {
-			return fmt.Errorf("delete roster: count published versions: %w", err)
-		} else if n > 0 {
-			return ErrRosterHasPublishedVersion
-		}
-		if n, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM campaign_targets ct JOIN roster_versions rv ON rv.id = ct.roster_version_id WHERE rv.roster_id = ?`, id); err != nil {
-			return fmt.Errorf("delete roster: count campaign references: %w", err)
-		} else if n > 0 {
-			return ErrRosterInUse
-		}
-		return wrapErr("delete roster", deleteByID(ctx, exec, "rosters", id))
-	})
-}
-
-func (s *Store) CreateRosterVersion(ctx context.Context, rosterID, note string, members []RosterMember) (RosterVersion, error) {
-	var version RosterVersion
-	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
-		exec := s.executor(ctx)
-		if exists, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM rosters WHERE id = ?`, rosterID); err != nil {
-			return fmt.Errorf("create roster version: %w", err)
-		} else if exists == 0 {
-			return ErrNotFound
-		}
-		next, err := queryCount(ctx, exec, `SELECT COALESCE(MAX(version_no), 0) + 1 FROM roster_versions WHERE roster_id = ?`, rosterID)
-		if err != nil {
-			return fmt.Errorf("create roster version: %w", err)
-		}
-		var id string
-		if err := ensureID(&id); err != nil {
-			return fmt.Errorf("generate token: %w", err)
-		}
-		now := doctime.Now()
-		trimmedNote := strings.TrimSpace(note)
-		if _, err := exec.ExecContext(ctx,
-			`INSERT INTO roster_versions (id, roster_id, version_no, status, note, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, rosterID, next, domainroster.StatusDraft, trimmedNote, now); err != nil {
-			return fmt.Errorf("create roster version: %w", err)
-		}
-		written, err := insertRosterMembers(ctx, exec, id, members)
-		if err != nil {
+		if err := wrapErr("delete roster", deleteByID(ctx, exec, "rosters", id)); err != nil {
 			return err
 		}
-		version = RosterVersion{ID: id, RosterID: rosterID, VersionNo: next, Status: domainroster.StatusDraft, Note: trimmedNote, MemberCount: written, CreatedAt: now}
+		if _, err := exec.ExecContext(ctx, `UPDATE campaign_targets SET roster_id = '' WHERE roster_id = ?`, id); err != nil {
+			return fmt.Errorf("detach campaign targets from roster: %w", err)
+		}
+		if _, err := exec.ExecContext(ctx, `UPDATE memberships SET roster_id = '' WHERE roster_id = ?`, id); err != nil {
+			return fmt.Errorf("detach memberships from roster: %w", err)
+		}
 		return nil
 	})
-	return version, err
 }
 
-func insertRosterMembers(ctx context.Context, exec sqlExecutor, versionID string, members []RosterMember) (int, error) {
-	return insertRosterMembersWithKnownPrimary(ctx, exec, versionID, members, nil)
+func insertRosterMembers(ctx context.Context, exec sqlExecutor, rosterID string, members []RosterMember, now doctime.Instant) (int, error) {
+	return insertRosterMembersWithKnownPrimary(ctx, exec, rosterID, members, nil, now)
 }
 
-func insertRosterMembersWithKnownPrimary(ctx context.Context, exec sqlExecutor, versionID string, members []RosterMember, knownPrimary map[string]resolvedAddressInfo) (int, error) {
-	held, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM roster_members WHERE version_id = ?`, versionID)
+func insertRosterMembersWithKnownPrimary(ctx context.Context, exec sqlExecutor, rosterID string, members []RosterMember, knownPrimary map[string]resolvedAddressInfo, now doctime.Instant) (int, error) {
+	held, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM roster_members WHERE roster_id = ?`, rosterID)
 	if err != nil {
 		return 0, fmt.Errorf("count roster members: %w", err)
 	}
@@ -234,7 +186,7 @@ func insertRosterMembersWithKnownPrimary(ctx context.Context, exec sqlExecutor, 
 	}
 
 	stmt, err := exec.PrepareContext(ctx,
-		`INSERT INTO roster_members (version_id, person_id, address_id, address_snapshot) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`)
+		`INSERT INTO roster_members (roster_id, person_id, address_id, address_snapshot, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
 	if err != nil {
 		return 0, fmt.Errorf("prepare insert roster member: %w", err)
 	}
@@ -242,14 +194,14 @@ func insertRosterMembersWithKnownPrimary(ctx context.Context, exec sqlExecutor, 
 
 	written := 0
 	for _, rm := range toInsert {
-		res, err := stmt.ExecContext(ctx, versionID, rm.personID, rm.addressID, rm.snapshot)
+		res, err := stmt.ExecContext(ctx, rosterID, rm.personID, rm.addressID, rm.snapshot, now)
 		if err != nil {
 			return written, fmt.Errorf("insert roster member: %w", err)
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			written += int(n)
-			if held+written > MaxRosterMembersPerVersion {
-				return written, ErrRosterVersionFull
+			if held+written > MaxRosterMembers {
+				return written, ErrRosterFull
 			}
 		}
 	}
@@ -298,180 +250,86 @@ func addressOwners(ctx context.Context, exec sqlExecutor, wanted map[string]stri
 	return out, wrapErr("roster member address owners", err)
 }
 
-func (s *Store) ListRosterVersions(ctx context.Context, rosterID string) ([]RosterVersion, error) {
-	list, err := queryAll(ctx, s.reader(ctx), rosterVersionSelectSQL+` WHERE v.roster_id = ? ORDER BY v.version_no DESC`, []any{rosterID}, scanRosterVersion)
-	return list, wrapErr("list roster versions", err)
-}
-
-func (s *Store) GetRosterVersion(ctx context.Context, id string) (RosterVersion, error) {
-	v, err := getOne(ctx, s.reader(ctx), rosterVersionSelectSQL+` WHERE v.id = ?`, []any{id}, scanRosterVersion)
-	return v, wrapErr("get roster version", err)
-}
-
 func (s *Store) ListPersonRosters(ctx context.Context, personID string) ([]PersonRosterRef, error) {
 	if _, err := s.GetPerson(ctx, personID); err != nil {
 		return nil, err
 	}
 	list, err := queryAll(ctx, s.reader(ctx), `
 		SELECT r.id, r.name,
-			(SELECT rv2.id FROM roster_versions rv2 JOIN roster_members rm2 ON rm2.version_id = rv2.id WHERE rv2.roster_id = r.id AND rm2.person_id = ? ORDER BY rv2.version_no DESC LIMIT 1),
-			MAX(rv.version_no), COUNT(DISTINCT rv.id), MAX(rv.created_at) AS last_added_at
-		FROM rosters r JOIN roster_versions rv ON rv.roster_id = r.id JOIN roster_members rm ON rm.version_id = rv.id
+			(SELECT COUNT(*) FROM roster_members m2 WHERE m2.roster_id = r.id),
+			CASE WHEN rm.added_at > 0 THEN rm.added_at ELSE r.updated_at END AS last_added_at
+		FROM rosters r JOIN roster_members rm ON rm.roster_id = r.id
 		WHERE rm.person_id = ?
-		GROUP BY r.id, r.name ORDER BY last_added_at DESC, r.name ASC`, []any{personID, personID},
+		ORDER BY last_added_at DESC, r.name ASC`, []any{personID},
 		func(r rowScanner) (PersonRosterRef, error) {
 			var ref PersonRosterRef
-			return ref, r.Scan(&ref.RosterID, &ref.RosterName, &ref.LatestVersionID, &ref.LatestVersionNo, &ref.VersionCount, &ref.LastAddedAt)
+			return ref, r.Scan(&ref.RosterID, &ref.RosterName, &ref.MemberCount, &ref.LastAddedAt)
 		})
 	return list, wrapErr("list person rosters", err)
 }
 
-func (s *Store) ListRosterMembers(ctx context.Context, versionID string) ([]RosterMember, error) {
-	if _, err := s.GetRosterVersion(ctx, versionID); err != nil {
-		return nil, err
-	}
-	list, err := queryAll(ctx, s.reader(ctx),
-		`SELECT rm.version_id, rm.person_id, rm.address_id, `+rosterMemberAddrExpr+`, COALESCE(p.display_name, ''), COALESCE(p.status, '')`+
-			rosterMemberFromSQL+` WHERE rm.version_id = ? ORDER BY `+rosterMemberAddrExpr+` ASC, p.id ASC`,
-		[]any{versionID}, scanRosterMember)
-	return list, wrapErr("list roster members", err)
-}
-
-func (s *Store) ListRosterMembersPage(ctx context.Context, versionID, search string, page, pageSize int) ([]RosterMember, int, error) {
-	if _, err := s.GetRosterVersion(ctx, versionID); err != nil {
+func (s *Store) ListRosterMembersPage(ctx context.Context, rosterID, search string, page, pageSize int) ([]RosterMember, int, error) {
+	if _, err := s.GetRoster(ctx, rosterID); err != nil {
 		return nil, 0, err
 	}
 	var wb whereBuilder
-	wb.add(`rm.version_id = ?`, versionID)
+	wb.add(`rm.roster_id = ?`, rosterID)
 	wb.like(strings.TrimSpace(search), `COALESCE(p.display_name, '')`, rosterMemberAddrExpr)
 	where := wb.sql()
 	list, total, err := listPage(ctx, s.reader(ctx),
 		`SELECT COUNT(*)`+rosterMemberFromSQL+where,
-		`SELECT rm.version_id, rm.person_id, rm.address_id, `+rosterMemberAddrExpr+`, COALESCE(p.display_name, ''), COALESCE(p.status, '')`+
+		`SELECT rm.roster_id, rm.person_id, rm.address_id, `+rosterMemberAddrExpr+`, COALESCE(p.display_name, ''), COALESCE(p.status, '')`+
 			rosterMemberFromSQL+where+` ORDER BY `+rosterMemberAddrExpr+` ASC, p.id ASC`,
 		wb.args, page, pageSize, scanRosterMember)
 	return list, total, wrapErr("list roster members page", err)
 }
 
-func (s *Store) AddRosterMembers(ctx context.Context, versionID string, members []RosterMember) (int, error) {
+func (s *Store) AddRosterMembers(ctx context.Context, rosterID string, members []RosterMember) (int, error) {
 	added := 0
 	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
-		version, err := s.GetRosterVersion(ctx, versionID)
+		if _, err := s.GetRoster(ctx, rosterID); err != nil {
+			return err
+		}
+		exec, now := s.executor(ctx), doctime.Now()
+		var err error
+		added, err = insertRosterMembers(ctx, exec, rosterID, members, now)
 		if err != nil {
 			return err
 		}
-		if !version.Editable() {
-			return ErrRosterVersionFrozen
+		if added > 0 {
+			_, err = exec.ExecContext(ctx, `UPDATE rosters SET updated_at = ? WHERE id = ?`, now, rosterID)
 		}
-		added, err = insertRosterMembers(ctx, s.executor(ctx), versionID, members)
-		return err
+		return wrapErr("touch roster updated_at", err)
 	})
 	return added, err
 }
 
-func (s *Store) RemoveRosterMember(ctx context.Context, versionID, personID string) error {
+func (s *Store) RemoveRosterMember(ctx context.Context, rosterID, personID string) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
-		version, err := s.GetRosterVersion(ctx, versionID)
-		if err != nil {
+		if _, err := s.GetRoster(ctx, rosterID); err != nil {
 			return err
 		}
-		if !version.Editable() {
-			return ErrRosterVersionFrozen
-		}
-		return wrapErr("remove roster member", execMustAffect(ctx, s.executor(ctx),
-			`DELETE FROM roster_members WHERE version_id = ? AND person_id = ?`, versionID, personID))
-	})
-}
-
-func (s *Store) PublishRosterVersion(ctx context.Context, versionID string) (RosterVersion, error) {
-	n, err := execAffected(ctx, s.executor(ctx),
-		`UPDATE roster_versions SET status = ? WHERE id = ? AND status = ?`,
-		domainroster.StatusPublished, versionID, domainroster.StatusDraft)
-	if err != nil {
-		return RosterVersion{}, fmt.Errorf("publish roster version: %w", err)
-	}
-	if n == 0 {
-		if _, err := s.GetRosterVersion(ctx, versionID); err != nil {
-			return RosterVersion{}, err
-		}
-	}
-	return s.GetRosterVersion(ctx, versionID)
-}
-
-func (s *Store) DeleteRosterVersion(ctx context.Context, versionID string) error {
-	return RunInTx(ctx, s.db, func(ctx context.Context) error {
 		exec := s.executor(ctx)
-		status, err := queryScalar[string](ctx, exec, `SELECT status FROM roster_versions WHERE id = ?`, versionID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+		if err := wrapErr("remove roster member", execMustAffect(ctx, exec,
+			`DELETE FROM roster_members WHERE roster_id = ? AND person_id = ?`, rosterID, personID)); err != nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("delete roster version: %w", err)
-		}
-		if status == domainroster.StatusPublished {
-			return ErrRosterVersionPublished
-		}
-		if refs, err := queryCount(ctx, exec, `SELECT COUNT(*) FROM campaign_targets WHERE roster_version_id = ?`, versionID); err != nil {
-			return fmt.Errorf("delete roster version: %w", err)
-		} else if refs > 0 {
-			return ErrRosterVersionInUse
-		}
-		return wrapErr("delete roster version", deleteByID(ctx, exec, "roster_versions", versionID))
+		_, err := exec.ExecContext(ctx, `UPDATE rosters SET updated_at = ? WHERE id = ?`, doctime.Now(), rosterID)
+		return wrapErr("touch roster updated_at", err)
 	})
 }
 
-func (s *Store) CountRosterVersionUsages(ctx context.Context, versionID string) (int, error) {
-	return queryCount(ctx, s.reader(ctx), `SELECT COUNT(*) FROM campaign_targets WHERE roster_version_id = ?`, versionID)
-}
-
-func (s *Store) ListCampaignsByRosterVersion(ctx context.Context, versionID string) ([]RosterVersionUsage, error) {
-	if _, err := s.GetRosterVersion(ctx, versionID); err != nil {
+func (s *Store) ListCampaignsByRoster(ctx context.Context, rosterID string) ([]RosterUsage, error) {
+	if _, err := s.GetRoster(ctx, rosterID); err != nil {
 		return nil, err
 	}
 	list, err := queryAll(ctx, s.reader(ctx), `
 		SELECT c.id, c.name, c.status, COUNT(ct.id)
 		FROM campaign_targets ct JOIN campaigns c ON c.id = ct.campaign_id
-		WHERE ct.roster_version_id = ? GROUP BY c.id, c.name, c.status ORDER BY c.created_at DESC`,
-		[]any{versionID}, func(r rowScanner) (RosterVersionUsage, error) {
-			var u RosterVersionUsage
+		WHERE ct.roster_id = ? GROUP BY c.id, c.name, c.status ORDER BY c.created_at DESC`,
+		[]any{rosterID}, func(r rowScanner) (RosterUsage, error) {
+			var u RosterUsage
 			return u, r.Scan(&u.CampaignID, &u.CampaignName, &u.Status, &u.TargetCount)
 		})
-	return list, wrapErr("list campaigns by roster version", err)
-}
-
-func (s *Store) DiffRosterVersions(ctx context.Context, fromVersionID, toVersionID string) (RosterDiff, error) {
-	diff := RosterDiff{Added: []RosterMember{}, Removed: []RosterMember{}}
-	from, err := s.GetRosterVersion(ctx, fromVersionID)
-	if err != nil {
-		return diff, err
-	}
-	to, err := s.GetRosterVersion(ctx, toVersionID)
-	if err != nil {
-		return diff, err
-	}
-	if from.RosterID != to.RosterID {
-		return diff, ErrRosterDiffCrossRoster
-	}
-	if from.VersionNo > to.VersionNo {
-		return diff, ErrRosterDiffOrder
-	}
-	arm := func(label string) string {
-		return `SELECT '` + label + `', rm.version_id, rm.person_id, rm.address_id, ` + rosterMemberAddrExpr + `, COALESCE(p.display_name, ''), COALESCE(p.status, '')` +
-			rosterMemberFromSQL + ` WHERE rm.version_id = ? AND NOT EXISTS (SELECT 1 FROM roster_members o WHERE o.version_id = ? AND o.person_id = rm.person_id AND o.address_id = rm.address_id)`
-	}
-	err = forEachRow(ctx, s.reader(ctx), arm("added")+` UNION ALL `+arm("removed")+` ORDER BY 1, 5`,
-		[]any{toVersionID, fromVersionID, fromVersionID, toVersionID}, func(r rowScanner) error {
-			var side string
-			var m RosterMember
-			if err := r.Scan(&side, &m.VersionID, &m.PersonID, &m.AddressID, &m.Address, &m.DisplayName, &m.Status); err != nil {
-				return err
-			}
-			if side == "added" {
-				diff.Added = append(diff.Added, m)
-			} else {
-				diff.Removed = append(diff.Removed, m)
-			}
-			return nil
-		})
-	return diff, wrapErr("diff roster versions", err)
+	return list, wrapErr("list campaigns by roster", err)
 }

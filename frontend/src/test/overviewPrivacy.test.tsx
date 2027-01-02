@@ -30,7 +30,7 @@ vi.mock('@/modules/templates/TemplateEditorSheet', () => ({
 const summary = {
   campaign_total: 0, target_total: 0, archived_total: 0, site_total: 1, running_site_total: 0, status_counts: {},
   recent_campaigns: [], recent_sites: [{ id: 'sample', name: '阅读室', public_url: 'https://private.invalid', status: 'stopped' }],
-  top_risk_org_units: [{ company: 'PrivateCo', department: 'PrivateTeam', click_rate: 0, submit_rate: 0 }],
+  top_risk_org_units: [{ company: 'PrivateCo', department: 'PrivateTeam', click_rate: 0, submit_rate: 0, sent: 10 }],
 };
 const empty = { data: [], total: 0, page: 1, page_size: 20 };
 const row = { id: '1', name: '办公室开放时间', subject: 'Hidden subject', status: 'draft', updated_at: 1700000000000, text_body: 'Office hours' };
@@ -70,17 +70,11 @@ describe('Dashboard privacy and navigation', () => {
     expect(router.state.location.search).toBe('?days=90');
   });
 
-  it('omits personal and organization details from the DOM by default', async () => {
-    fixtures.summary.mockResolvedValueOnce({
-      ...summary, live_campaigns: [{
-        campaign: { id: 'sample', name: '阅读计划', org_name: 'PrivateOrg' },
-        funnel: { opened: 0, clicked: 0, submitted: 0, interacted: 0 },
-        recent_hits: [{ id: 'sample', target_name: 'PrivateName', target_email: 'sample@example.invalid', department: 'PrivateTeam', created_at: Date.now() }],
-      }],
-    });
+  it('omits organization and site address details from the DOM by default', async () => {
     const { container } = renderWithProviders(<DashboardPage />);
-    expect(await screen.findByText('身份已隐藏')).toBeVisible();
-    expect(container.innerHTML).not.toMatch(/PrivateName|PrivateTeam|PrivateOrg|sample@example.invalid/);
+    expect(await screen.findByText('部门已隐藏')).toBeVisible();
+    expect(screen.getByText('地址已隐藏')).toBeVisible();
+    expect(container.innerHTML).not.toMatch(/PrivateTeam|PrivateCo|private\.invalid/);
   });
 
   it('retains an accessible disclosure and a safe fallback for unknown ranges', async () => {

@@ -1,11 +1,9 @@
 import { apiBatchIds, apiById, apiDelById, apiDownloadBlob, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, endpointUrl, fileFormData } from './client';
 import type {
   AddCampaignTargetsRequest, AddTargetsResponse, BatchResultResponse, BranchRow, Campaign,
-  CampaignBundleImportResult, CampaignCanaryClearResponse, CampaignCanaryRecipient,
-  CampaignCanarySendRequest, CampaignDeletionImpact, CampaignEvent, CampaignFunnel,
+  CampaignBundleImportResult, CampaignDeletionImpact, CampaignEvent, CampaignFunnel,
   CampaignJobTargetsResponse, CampaignLinkStatsResponse, CampaignSendJob, CampaignSendLog,
   CampaignTarget, CampaignTestSendRequest, CampaignTestSendResponse, CampaignWarRoomResponse,
-  CanaryEvent, CanarySendResult, CanaryStages, CanaryStatus, CanarySummary, CanaryTarget,
   CreateCampaignRequest, DistributionLinkItem, DistributionLinksResponse, FlowJourneyEvent,
   FlowSessionStatusResponse, FormSubmissionsResponse, MillisTime, OrgUnitStat,
   OrgUnitStatsResponse, PageFunnelRow, PaginatedResponse, PrecheckResult, RemoveTargetsResponse,
@@ -17,10 +15,8 @@ export type CampaignLifecycleAction = 'start' | 'pause' | 'complete' | 'cancel';
 export interface CampaignArchiveInfo { archived_at: MillisTime; size: number; counts: Record<string, number> }
 export interface AttachmentDistributionStatus { enabled: boolean; reason: string }
 export type FormSubmissionMode = 'target' | 'entry';
-export type CanaryRecipientInput = CampaignCanaryRecipient;
 export type {
-  AddTargetsResponse, CanaryEvent, CanarySendResult, CanaryStages, CanaryStatus, CanarySummary,
-  CanaryTarget, DistributionLinkItem, DistributionLinksResponse, FormSubmissionsResponse,
+  AddTargetsResponse, DistributionLinkItem, DistributionLinksResponse, FormSubmissionsResponse,
   OrgUnitStatsResponse, RemoveTargetsResponse, RetryFailedResponse, RevokeLinksResponse,
   SendCampaignResponse, StatusResponse, TargetLinkRow,
 };
@@ -59,9 +55,6 @@ export const getCampaignPrecheck = apiById<PrecheckResult>('campaignsPrecheck');
 export const sendCampaignEmails = (id: string, commandId?: string) =>
   apiRequest<SendCampaignResponse>('campaignsSend', { params: { id }, query: commandId ? { command_id: commandId } : undefined });
 export const testSendCampaign = apiIdBody<CampaignTestSendResponse, CampaignTestSendRequest>('campaignsTestSend', { timeoutMs: 50_000 });
-export const getCampaignCanary = apiById<CanaryStatus>('campaignsCanaryGet');
-export const sendCampaignCanary = apiIdBody<CanarySendResult, CampaignCanarySendRequest>('campaignsCanarySend', { timeoutMs: 125_000 });
-export const clearCampaignCanary = (id: string) => apiRequest<CampaignCanaryClearResponse>('campaignsCanaryClear', { params: { id } });
 export const retryFailedTargets = apiById<RetryFailedResponse>('campaignsRetryFailed');
 export const resendTargetEmail = (id: string, targetId: string) =>
   apiRequest<StatusResponse>('campaignsResendTarget', { params: { id, targetId }, timeoutMs: ARTIFACT_TIMEOUT_MS });

@@ -1627,10 +1627,8 @@ func (sc siteCtx) maybeTrackAssetDownload(r *http.Request, asset store.SiteAsset
 		fields["from_path"] = ref
 	}
 	ip := shared.ClientIP(r)
-	if !tok.IsCanary {
-		if email, personID := sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID); email != "" || personID != "" {
-			sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, ref, true, http.StatusOK, int(asset.SizeBytes), started)
-		}
+	if email, personID := sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID); email != "" || personID != "" {
+		sr.writeVisitLogRowWithReferer(r, sc.siteID, r.URL.Path, ip, email, personID, ref, true, http.StatusOK, int(asset.SizeBytes), started)
 	}
 	ev := sc.newCampaignEventWithReferer(r, tok, string(domaintracking.EventFileDownloaded), ip, ref, detectSuspiciousActivity(r), campaignEventMetadataJSON(r, "{}", fields))
 	if err := sr.recordCampaignEvent(bgCtx, ev); err != nil {

@@ -120,7 +120,6 @@ func (s *Server) invalidateReadCachesForPath(subPath string) {
 		invalidateDashboard()
 		invalidateWarRoom("")
 	case strings.HasPrefix(subPath, "/api/rosters"),
-		strings.HasPrefix(subPath, "/api/roster-versions"),
 		strings.HasPrefix(subPath, "/api/beacon/"),
 		strings.HasPrefix(subPath, "/api/telemetry/"),
 		strings.HasPrefix(subPath, "/api/email-templates"),
@@ -150,8 +149,7 @@ func isCachePreservingMutation(subPath string) bool {
 		return true
 	}
 	return (strings.HasPrefix(subPath, "/api/notifications/") && strings.HasSuffix(subPath, "/read")) ||
-		(strings.HasPrefix(subPath, "/api/site-services/") && strings.HasSuffix(subPath, "/simulate")) ||
-		(strings.HasPrefix(subPath, "/api/campaigns/") && (strings.HasSuffix(subPath, "/canary") || strings.HasSuffix(subPath, "/canary/send")))
+		(strings.HasPrefix(subPath, "/api/site-services/") && strings.HasSuffix(subPath, "/simulate"))
 }
 
 // buildRouter enforces fail-closed API access via explicit public vs authenticated sub-routers:
@@ -346,18 +344,12 @@ func (s *Server) registerRoutes() {
 		{"GET /persons/{id}/risk", s.personHandler.Risk},
 		{"GET /persons/{id}/submissions", s.personHandler.Submissions},
 		{"POST /rosters/batch-delete", s.rosterHandler.BatchDelete},
-		{"GET /rosters/{id}/versions", s.rosterHandler.ListVersions},
-		{"POST /rosters/{id}/versions", s.rosterHandler.CreateVersion},
-		{"GET /roster-versions/diff", s.rosterHandler.HandleVersionDiff},
-		{"GET /roster-versions/{vid}/usage", s.rosterHandler.VersionUsage},
-		{"GET /roster-versions/{vid}/export", s.rosterHandler.ExportVersion},
-		{"GET /roster-versions/{vid}", s.rosterHandler.GetVersion},
-		{"DELETE /roster-versions/{vid}", s.rosterHandler.DeleteVersion},
-		{"POST /roster-versions/{vid}/publish", s.rosterHandler.PublishVersion},
-		{"GET /roster-versions/{vid}/members", s.rosterHandler.ListVersionMembers},
-		{"POST /roster-versions/{vid}/members", s.rosterHandler.AddMembers},
-		{"POST /roster-versions/{vid}/members/batch-remove", s.rosterHandler.BatchRemoveMembers},
-		{"DELETE /roster-versions/{vid}/members/{pid}", s.rosterHandler.RemoveMember},
+		{"GET /rosters/{id}/usage", s.rosterHandler.Usage},
+		{"GET /rosters/{id}/export", s.rosterHandler.Export},
+		{"GET /rosters/{id}/members", s.rosterHandler.ListMembers},
+		{"POST /rosters/{id}/members", s.rosterHandler.AddMembers},
+		{"POST /rosters/{id}/members/batch-remove", s.rosterHandler.BatchRemoveMembers},
+		{"DELETE /rosters/{id}/members/{pid}", s.rosterHandler.RemoveMember},
 		{"POST /campaigns/batch-delete", s.campaignHandler.BatchDelete},
 		{"POST /campaigns/bundle/import", s.campaignHandler.ImportBundle},
 		{"GET /analytics/campaigns/compare", s.campaignHandler.CompareCampaigns},
@@ -384,9 +376,6 @@ func (s *Server) registerRoutes() {
 		{"POST /campaigns/{id}/attachments/export", s.campaignHandler.AttachmentExport},
 		{"POST /campaigns/{id}/send", s.campaignHandler.SendEmails},
 		{"POST /campaigns/{id}/test-send", s.campaignHandler.TestSend},
-		{"GET /campaigns/{id}/canary", s.campaignHandler.GetCanaryStatus},
-		{"POST /campaigns/{id}/canary/send", s.campaignHandler.SendCanaryTest},
-		{"DELETE /campaigns/{id}/canary", s.campaignHandler.ClearCanary},
 		{"GET /campaigns/{id}/precheck", s.campaignHandler.Precheck},
 		{"GET /campaigns/{id}/deletion-impact", s.campaignHandler.DeletionImpact},
 		{"GET /campaigns/{id}/jobs", s.campaignHandler.Jobs},
@@ -448,9 +437,9 @@ func (s *Server) registerRoutes() {
 		{"POST /settings/access-guard/unban", s.settingsHandler.HandleAccessGuardUnban},
 		{"POST /settings/access-guard/bans", s.settingsHandler.HandleAccessGuardBans},
 		{"DELETE /settings/access-guard/bans", s.settingsHandler.HandleAccessGuardBans},
-		{"GET /settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
-		{"POST /settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
-		{"DELETE /settings/blocked-emails", s.settingsHandler.HandleBlockedEmails},
+		{"GET /settings/banned-emails", s.settingsHandler.HandleBannedEmails},
+		{"POST /settings/banned-emails", s.settingsHandler.HandleBannedEmails},
+		{"DELETE /settings/banned-emails", s.settingsHandler.HandleBannedEmails},
 		{"GET /settings/trusted-proxies", s.settingsHandler.HandleTrustedProxies},
 		{"PUT /settings/trusted-proxies", s.settingsHandler.HandleTrustedProxies},
 		{"GET /settings/vhost-ports", s.settingsHandler.HandleVhostPorts},
@@ -473,9 +462,6 @@ func (s *Server) registerRoutes() {
 		{"POST /settings/retention/run", s.settingsHandler.HandleRetentionRun},
 		{"POST /settings/db/backup", s.settingsHandler.HandleDBBackup},
 		{"POST /settings/db/vacuum", s.settingsHandler.HandleDBVacuum},
-		{"GET /settings/bounces", s.settingsHandler.HandleBounces},
-		{"POST /settings/bounces", s.settingsHandler.HandleBounces},
-		{"DELETE /settings/bounces", s.settingsHandler.HandleBounces},
 		{"GET /settings/geoip", s.settingsHandler.HandleGeoIP},
 		{"DELETE /settings/geoip", s.settingsHandler.HandleGeoIP},
 		{"PUT /settings/geoip/zones", s.settingsHandler.HandleGeoIPZones},

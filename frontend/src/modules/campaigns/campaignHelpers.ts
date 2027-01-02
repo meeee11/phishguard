@@ -105,13 +105,12 @@ export function useTargetSourceState(lowercaseCount = false) {
   const [orgUnitId, setOrgUnitId] = useState('');
   const [includeDesc, setIncludeDesc] = useState(true);
   const [rosterId, setRosterId] = useState('');
-  const [rosterVerId, setRosterVerId] = useState('');
   const [pickedPeople, setPickedPeople] = useState<PickedPerson[]>([]);
   const [rowErrors, setRowErrors] = useState<ApiRowError[]>([]);
 
   const reset = useCallback(() => {
     setSource('emails'); setEmails(''); setOrgUnitId(''); setIncludeDesc(true);
-    setRosterId(''); setRosterVerId(''); setPickedPeople([]); setRowErrors([]);
+    setRosterId(''); setPickedPeople([]); setRowErrors([]);
   }, []);
 
   const parsedEmails = parseEmailList(emails, lowercaseCount);
@@ -120,7 +119,7 @@ export function useTargetSourceState(lowercaseCount = false) {
   const isDirty = Boolean(emails.trim() || orgUnitId || rosterId || pickedPeople.length > 0);
   return {
     source, setSource, emails, setEmails, orgUnitId, setOrgUnitId, includeDesc, setIncludeDesc,
-    rosterId, setRosterId, rosterVerId, setRosterVerId, pickedPeople, setPickedPeople,
+    rosterId, setRosterId, pickedPeople, setPickedPeople,
     rowErrors, setRowErrors, parsedEmails, invalidEmails, validEmailCount, isDirty, reset,
   };
 }
@@ -165,36 +164,9 @@ export function serializeBatchSchedule(rows: BatchWaveRow[]): string {
   );
 }
 
-const CANARY_EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
-const CANARY_NAMED_EMAIL_RE = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/;
-const isValidEmailToken = (token: string): boolean => CANARY_EMAIL_RE.test(token) || CANARY_NAMED_EMAIL_RE.test(token);
-
-export function parseCanaryRecipients(raw: string): { recipients: { email: string; display_name?: string }[]; invalid: string[] } {
-  const tokens = splitTokenList(raw);
-  const seen = new Set<string>();
-  const recipients: { email: string; display_name?: string }[] = [];
-  const invalid: string[] = [];
-
-  for (const token of tokens) {
-    let email: string;
-    let displayName = '';
-    const named = CANARY_NAMED_EMAIL_RE.exec(token);
-    if (named) {
-      displayName = named[1]!.trim().replace(/^["']|["']$/g, '');
-      email = named[2]!.trim();
-    } else if (CANARY_EMAIL_RE.test(token)) {
-      email = token;
-    } else {
-      invalid.push(token);
-      continue;
-    }
-    const key = email.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    recipients.push(displayName ? { email, display_name: displayName } : { email });
-  }
-  return { recipients, invalid };
-}
+const EMAIL_TOKEN_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const NAMED_EMAIL_TOKEN_RE = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/;
+const isValidEmailToken = (token: string): boolean => EMAIL_TOKEN_RE.test(token) || NAMED_EMAIL_TOKEN_RE.test(token);
 
 export type DrillTypeFilter = '' | 'credential' | 'beacon' | 'click';
 

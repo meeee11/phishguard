@@ -239,7 +239,7 @@ export function PersonRiskSheet({
                       <button key={ref.roster_id} type="button" onClick={() => goTo(`/rosters/${ref.roster_id}`)} className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors hover:bg-surface-hover">
                         <div className="min-w-0">
                           <div className="truncate font-medium text-ink">{ref.roster_name}</div>
-                          <div className="text-[11px] text-ink-muted tnum">{t('audience.risk.rosterMeta', { latest: ref.latest_version_no, count: ref.version_count })}</div>
+                          <div className="text-[11px] text-ink-muted tnum">{t('audience.risk.rosterMeta', { count: ref.member_count })}</div>
                         </div>
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
                       </button>

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@/design-system';
 import {
-  Archive, ArchiveRestore, ArrowUpRight, BarChart3, Building2, ChevronDown, ChevronRight, Copy,
+  Archive, ArchiveRestore, ArrowUpRight, BarChart3, Building2, Copy,
   Download, LayoutGrid, List, Package, Pause, Play, Plus, Radio, Send, Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,7 +27,7 @@ import { formatBytes, formatDateTime, formatNumber, formatPercent } from '@/lib/
 import { useLiveInvalidation } from '@/lib/sse';
 import { useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useBooleanStorage, useLocalStorageState } from '@/lib/useLocalStorageState';
+import { useLocalStorageState } from '@/lib/useLocalStorageState';
 import { usePageSize } from '@/lib/usePageSize';
 import { useDebouncedUrlSearch, useUrlPageParam, useUrlSearchParam } from '@/lib/useUrlSearchState';
 import {
@@ -47,7 +47,6 @@ type StatusFilter = '' | 'draft' | 'scheduled' | 'running' | 'paused' | 'complet
 type ViewMode = 'table' | 'cards';
 
 const VIEW_STORAGE_KEY = 'pg:campaigns:view';
-const SPOTLIGHT_OPEN_KEY = 'pg:campaigns:spotlight-open';
 const VALID_STATUSES = new Set(['draft', 'scheduled', 'running', 'paused', 'completed', 'cancelled', 'archived']);
 const VALID_DRILL_TYPES = new Set(['credential', 'beacon', 'click']);
 const NEXT_STATUS_MAP = { start: 'running', pause: 'paused', complete: 'completed', cancel: 'cancelled' } as const;
@@ -72,7 +71,6 @@ export function CampaignsPage() {
   const status = (VALID_STATUSES.has(rawStatus) ? rawStatus : '') as StatusFilter;
   const drillType = (VALID_DRILL_TYPES.has(rawType) ? rawType : '') as DrillTypeFilter;
   const [viewMode, handleViewChange] = useLocalStorageState<ViewMode>(VIEW_STORAGE_KEY, parseViewMode, identityStr);
-  const [spotlightOpen, setSpotlightOpen] = useBooleanStorage(SPOTLIGHT_OPEN_KEY, true);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -362,10 +360,6 @@ export function CampaignsPage() {
   );
 
   const rows = useMemo(() => listQuery.data?.data ?? [], [listQuery.data?.data]);
-  const runningSpotlight = useMemo(
-    () => (!debouncedSearch && !drillType && (status === '' || status === 'running') ? rows.filter(r => r.status === 'running' && !r.archived_at).slice(0, 3) : []),
-    [rows, debouncedSearch, drillType, status],
-  );
   const toggleSelectId = (id: string, checked: boolean) => setSelectedIds(prev => (checked ? Array.from(new Set([...prev, id])) : prev.filter(x => x !== id)));
 
   const handleBatchDelete = async () => {
@@ -462,73 +456,6 @@ export function CampaignsPage() {
       ) : summary ? (
         <CampaignMetricStrip summary={summary} onSelectStatus={next => setRawStatus(next)} />
       ) : null}
-
-      {/* Collapsible Live Running Spotlight */}
-      {runningSpotlight.length > 0 && (
-        <div className="mb-5 rounded-xl border border-success-border/90 bg-success-soft/40 p-3.5">
-          <button
-            type="button"
-            aria-expanded={spotlightOpen}
-            onClick={() => setSpotlightOpen(prev => !prev)}
-            className="flex w-full items-center justify-between gap-2 text-left"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex h-2 w-2 rounded-full bg-success ring-3 ring-success/20" aria-hidden />
-              <span className="text-xs font-semibold text-ink">{t('campaign.list.liveSpotlight')}</span>
-              <span className="text-xs text-ink-secondary">· {t('campaign.list.liveSpotlightSub', { count: runningSpotlight.length })}</span>
-            </div>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary hover:text-ink">
-              {spotlightOpen ? t('common.collapse') : t('common.expand')}
-              {spotlightOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-            </span>
-          </button>
-          {spotlightOpen && (
-            <div className="mt-3 grid gap-3 @2xl/page:grid-cols-2 @5xl/page:grid-cols-3">
-              {runningSpotlight.map(c => {
-                const [targetTotal, sent] = [c.target_count ?? 0, c.sent_count ?? 0];
-                const pct = pctInt(sent, targetTotal);
-                return (
-                  <div key={c.id} className="flex flex-col justify-between gap-3 rounded-lg border border-border-strong/75 bg-surface p-3.5 shadow-card transition-[border-color,box-shadow] duration-150 hover:border-brand/45 hover:shadow-card-hover">
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <button type="button" onClick={() => void navigate(`/campaigns/${c.id}`)} className="min-w-0 flex-1 text-left">
-                          <div className="truncate text-sm font-semibold text-ink hover:text-brand-ink">{c.name}</div>
-                          <div className="mt-0.5 truncate text-[11px] text-ink-secondary">
-                            {[c.code, c.org_name].filter(Boolean).join(' · ') || '—'}
-                          </div>
-                        </button>
-                        <Badge size="sm" tone="success" dot pulse>{t('campaign.status.running')}</Badge>
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-xs text-ink-secondary tnum">
-                          <span>{t('campaign.detail.funnel.sent')} {sent}/{targetTotal}</span>
-                          <span className="font-mono font-semibold text-ink">{pct}%</span>
-                        </div>
-                        <StackedBar layers={[{ pct, cls: 'bg-brand transition-[width] duration-300' }]} />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                      <div className="flex items-center gap-2 font-mono text-xs tnum">
-                        <span className="font-medium text-warning-ink">{t('campaign.detail.funnel.clicked')} {formatPercent(c.clicked_count ?? 0, Math.max(sent, 1))}</span>
-                        <span className="text-ink-muted">·</span>
-                        <span className="font-semibold text-risk-ink">{t('campaign.detail.funnel.submitted')} {formatPercent(c.submitted_count ?? 0, Math.max(sent, 1))}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button size="xs" variant="soft" onMouseEnter={() => prefetchRoute('/war-room')} onClick={() => void navigate(`/campaigns/${c.id}/war-room`)}>
-                          <Radio className="h-3 w-3" />{t('warRoom.openBtn')}
-                        </Button>
-                        <Button size="iconSm" variant="ghost" title={t('common.viewDetails')} aria-label={t('common.viewDetails')} onClick={() => void navigate(`/campaigns/${c.id}`)}>
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
 
       <DataSurface
         className="border-border-strong/80"

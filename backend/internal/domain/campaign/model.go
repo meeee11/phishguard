@@ -121,7 +121,7 @@ type CampaignTarget struct {
 	ID              string          `json:"id"`
 	CampaignID      string          `json:"campaign_id"`
 	PersonID        string          `json:"person_id"`
-	RosterVersionID string          `json:"roster_version_id"`
+	RosterID        string          `json:"roster_id"`
 	OrgUnitID       string          `json:"org_unit_id"`
 	Email           string          `json:"email"`
 	DisplayName     string          `json:"display_name"`

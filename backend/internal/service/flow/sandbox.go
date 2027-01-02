@@ -156,15 +156,6 @@ func (m *sandboxMemStore) GetScenarioPublishedSnapshot(context.Context, string) 
 func (m *sandboxMemStore) BatchExpireFlowSessions(context.Context, doctime.Instant, int) ([]string, error) {
 	return nil, nil
 }
-func (m *sandboxMemStore) GetCanaryTarget(context.Context, string, string) (store.CanaryTarget, error) {
-	return store.CanaryTarget{}, store.ErrNotFound
-}
-func (m *sandboxMemStore) GetCanaryTokenByHash(context.Context, string) (store.CanaryToken, error) {
-	return store.CanaryToken{}, store.ErrNotFound
-}
-func (m *sandboxMemStore) RecordCanaryEvent(_ context.Context, e store.CanaryEvent) (store.CanaryEvent, error) {
-	return e, nil
-}
 func (m *sandboxMemStore) ListScenarioPages(context.Context, string) ([]store.ScenarioPage, int, error) {
 	return m.pages, len(m.pages), nil
 }

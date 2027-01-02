@@ -78,8 +78,11 @@ export type MCPGroup = (typeof MCP_GROUPS)[number];
 export const SSE_TOPICS = ["dashboard", "notifications", "beacon", "audit", "security"] as const;
 export type SSETopic = (typeof SSE_TOPICS)[number];
 
-export const SSE_EVENT_TYPES = ["campaign.status", "campaign.activity", "campaign.progress", "campaign.canary", "site.visit", "site.status", "notification.new", "beacon.listener", "beacon.checkin", "beacon.payload", "audit.new", "drop.new", "security.guard"] as const;
+export const SSE_EVENT_TYPES = ["campaign.status", "campaign.activity", "campaign.progress", "site.visit", "site.status", "notification.new", "beacon.listener", "beacon.checkin", "beacon.payload", "audit.new", "drop.new", "security.guard"] as const;
 export type SSEEventType = (typeof SSE_EVENT_TYPES)[number];
+
+export const WEBHOOK_EVENT_TYPES = ["link_clicked", "file_downloaded", "credential_submitted", "campaign_completed", "campaign_auto_paused", "form_submit_abuse"] as const;
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 
 export interface AuthUserSummary {
   id: string;
@@ -339,7 +342,7 @@ export interface CampaignTarget {
   id: string;
   campaign_id: string;
   person_id: string;
-  roster_version_id: string;
+  roster_id: string;
   org_unit_id: string;
   email: string;
   display_name: string;
@@ -573,7 +576,7 @@ export interface CreateCampaignRequest {
   name: string;
   org_name: string;
   org_unit_id: string;
-  roster_version_id: string;
+  roster_id: string;
   status: string;
   smtp_account_id: string;
   smtp_pool_id: string;
@@ -623,7 +626,7 @@ export interface UpdateCampaignRequest {
 export interface AddCampaignTargetsRequest {
   addresses: string[];
   person_ids: string[];
-  roster_version_id: string;
+  roster_id: string;
   org_unit_id: string;
   include_descendants: boolean;
 }
@@ -817,7 +820,7 @@ export interface MembershipResponse {
   title: string;
   tags: string[];
   source: string;
-  roster_version_id: string;
+  roster_id: string;
   valid_from: MillisTime;
   valid_to: MillisTime;
   active: boolean;
@@ -944,8 +947,6 @@ export interface ImportPeopleResponse {
   updated: number;
   unplaced: number;
   roster_id: string;
-  version_id: string;
-  version_no: number;
   member_count: number;
   closed_placements: number;
 }
@@ -956,23 +957,10 @@ export interface RosterResponse {
   org_unit_name: string;
   name: string;
   notes: string;
-  version_count: number;
-  latest_version_no: number;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-
-export interface RosterVersionResponse {
-  id: string;
-  roster_id: string;
-  roster_name: string;
-  version_no: number;
-  status: string;
-  note: string;
   member_count: number;
   usage_count: number;
-  editable: boolean;
   created_at: MillisTime;
+  updated_at: MillisTime;
 }
 
 export interface RosterMemberResponse {
@@ -983,36 +971,22 @@ export interface RosterMemberResponse {
   status: string;
 }
 
-export interface RosterVersionDetail {
-  version: RosterVersionResponse;
-  members: RosterMemberResponse[];
-}
-
-export interface RosterVersionUsageCampaign {
+export interface RosterUsageCampaign {
   campaign_id: string;
   campaign_name: string;
   status: string;
   target_count: number;
 }
 
-export interface RosterVersionUsageResponse {
-  version: RosterVersionResponse;
-  campaigns: RosterVersionUsageCampaign[];
-}
-
-export interface RosterDiffResponse {
-  from: RosterVersionResponse;
-  to: RosterVersionResponse;
-  added: RosterMemberResponse[];
-  removed: RosterMemberResponse[];
+export interface RosterUsageResponse {
+  roster: RosterResponse;
+  campaigns: RosterUsageCampaign[];
 }
 
 export interface PersonRosterRefResponse {
   roster_id: string;
   roster_name: string;
-  latest_version_id: string;
-  latest_version_no: number;
-  version_count: number;
+  member_count: number;
   last_added_at: MillisTime;
 }
 
@@ -1026,12 +1000,6 @@ export interface UpdateRosterRequest {
   name?: string;
   notes?: string;
   org_unit_id?: string;
-}
-
-export interface CreateRosterVersionRequest {
-  note: string;
-  person_ids: string[];
-  members: RosterMemberRequest[];
 }
 
 export interface RosterMemberRequest {
@@ -1104,15 +1072,6 @@ export interface PersonFormSubmissionsResponse {
   total: number;
   page: number;
   page_size: number;
-}
-
-export interface RosterDetailResponse {
-  roster: RosterResponse;
-  versions: RosterVersionResponse[];
-}
-
-export interface RosterVersionsListResponse {
-  versions: RosterVersionResponse[];
 }
 
 export interface AddRosterMembersResponse {
@@ -1895,14 +1854,30 @@ export interface SmtpPoolRequest {
   members: SmtpPoolMemberRequest[];
 }
 
-export interface EmailBounce {
+export interface BannedEmail {
   email: string;
+  source: string;
   reason: string;
-  smtp_account_id: string;
-  campaign_id: string;
-  bounce_count: number;
-  last_bounced_at: MillisTime;
+  smtp_account_id?: string;
+  campaign_id?: string;
+  hit_count: number;
+  last_hit_at: MillisTime;
   created_at: MillisTime;
+}
+
+export interface BannedEmailCounts {
+  total: number;
+  auto: number;
+  manual: number;
+}
+
+export interface BannedEmailsResponse {
+  data: BannedEmail[];
+  total: number;
+  page: number;
+  page_size: number;
+  counts: BannedEmailCounts;
+  dropped: number;
 }
 
 export interface DNSRecordCheck {
@@ -2195,6 +2170,7 @@ export interface WebhookChannelView {
   enabled: boolean;
   url: string;
   secret_set: boolean;
+  events: string[];
 }
 
 export interface NotificationWebhooksResponse {
@@ -2209,6 +2185,7 @@ export interface WebhookChannelUpdate {
   url: string;
   secret?: string;
   clear_secret?: boolean;
+  events?: string[];
 }
 
 export interface UpdateNotificationWebhooksRequest {
@@ -2487,8 +2464,6 @@ export interface ImportPeopleCSVResponse {
   updated: number;
   unplaced: number;
   roster_id: string;
-  version_id: string;
-  version_no: number;
   member_count: number;
   closed_placements: number;
   skipped: ImportSkippedRow[];
@@ -2826,106 +2801,6 @@ export interface MCPStatsResponse {
 
 export interface MCPStatsResetResponse {
   reset: boolean;
-}
-
-export interface CanaryTarget {
-  id: string;
-  campaign_id: string;
-  email: string;
-  display_name: string;
-  smtp_account_id: string;
-  smtp_account_name: string;
-  send_status: string;
-  send_error: string;
-  sent_at: MillisTime;
-  opened_at: MillisTime;
-  clicked_at: MillisTime;
-  qr_scanned_at: MillisTime;
-  visited_at: MillisTime;
-  downloaded_at: MillisTime;
-  submitted_at: MillisTime;
-  callback_at: MillisTime;
-  last_event_type: string;
-  last_event_at: MillisTime;
-  last_ip: string;
-  created_at: MillisTime;
-  updated_at: MillisTime;
-}
-
-export interface CanaryEvent {
-  id: string;
-  campaign_id: string;
-  canary_target_id: string;
-  target_email?: string;
-  token_id?: string;
-  event_type: string;
-  page_id?: string;
-  ip?: string;
-  user_agent?: string;
-  metadata_json?: string;
-  created_at: MillisTime;
-}
-
-export interface CampaignCanaryRecipient {
-  email: string;
-  display_name?: string;
-}
-
-export interface CampaignCanarySendRequest {
-  recipients: CampaignCanaryRecipient[];
-  reset_previous?: boolean;
-}
-
-export interface CampaignCanaryClearResponse {
-  cleared: number;
-}
-
-export interface CanarySummary {
-  total: number;
-  sent: number;
-  failed: number;
-  opened: number;
-  clicked: number;
-  qr_scanned: number;
-  visited: number;
-  downloaded: number;
-  submitted: number;
-  callback_captured: number;
-}
-
-export interface CanaryStages {
-  delivered: boolean;
-  opened: boolean;
-  clicked: boolean;
-  visited: boolean;
-  completed: boolean;
-}
-
-export interface CanaryStatus {
-  campaign_id: string;
-  site_running: boolean;
-  tracking_base_url: string;
-  track_pixel_enabled: boolean;
-  has_form_pages: boolean;
-  has_callback_rules: boolean;
-  link_verified: boolean;
-  full_chain_verified: boolean;
-  summary: CanarySummary;
-  stages: CanaryStages;
-  targets: CanaryTarget[];
-  events: CanaryEvent[];
-}
-
-export interface CanarySendResult {
-  status: CanaryStatus;
-  attempted: number;
-  sent: number;
-  failed: number;
-  dkim_signed: boolean;
-  inline_qr_count: number;
-  attachment_count: number;
-  skipped_target_build: boolean;
-  tracking_base_url: string;
 }
 
 export interface SystemVersionInfo {

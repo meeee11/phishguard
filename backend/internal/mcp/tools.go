@@ -33,30 +33,28 @@ func registerTools() []Tool {
 		epPage("drop_events_list", "GET /api/drop-events", "List intentional drops/exclusions (blocked addresses, scanner-filtered events, invalid tokens).", ps("campaign_id", "Filter by campaign."), ps("kind", "Filter by drop kind.")),
 	)
 
-	// 2. Audience & Organization (16 tools)
+	// 2. Audience & Organization (15 tools)
 	add("audience",
-		epCustom("audience_prepare_roster", "One-call audience setup: atomically upsert people (with auto-created org_path placements), create or append a roster version, and publish it so roster_version_id is immediately ready for campaigns_create.", 0, runAudiencePrepareRoster,
-			ps("roster_name", "Target roster name (creates a new roster or appends a new version to an existing uniquely named roster; required unless roster_id is provided)."),
-			ps("roster_id", "Optional existing roster ID to append the new version to instead of matching by roster_name."),
+		epCustom("audience_prepare_roster", "One-call audience setup: atomically upsert people (with auto-created org_path placements) and add them to a drill roster so roster_id is immediately ready for campaigns_create.", 0, runAudiencePrepareRoster,
+			ps("roster_name", "Target drill roster name (creates a new roster or appends members to an existing uniquely named roster; required unless roster_id is provided)."),
+			ps("roster_id", "Optional existing roster ID to append members to instead of matching by roster_name."),
 			Param{Name: "people", Type: "array", Required: true, Description: "Array of people to upsert (each object needs email or addresses, plus optional display_name, org_path, org_unit_id, title, tags).", Schema: schemaFor(reflect.TypeFor[[]dto.CreatePersonRequest]())},
-			ps("note", "Optional version note."),
-			pe("placement_mode", "How org placement updates existing memberships: move (default) or add.", "move", "add"),
-			pb("publish", "Publish the created roster version immediately (default true).")),
+			ps("note", "Optional roster notes applied when creating a new roster."),
+			pe("placement_mode", "How org placement updates existing memberships: move (default) or add.", "move", "add")),
 		ep("org_units_list", "GET /api/org-units", "List the organization tree (company → departments).", pb("stats", "Include org stats (required for as_of to take effect)."), ps("as_of", "Historical view date (YYYY-MM-DD, RFC3339, or epoch ms); default now.")),
 		epBody[dto.CreateOrgUnitRequest]("org_units_create", "POST /api/org-units", "Create an organization unit.", "Unit name and parent.", fBodyReq),
 		epBody[dto.UpdateOrgUnitRequest]("org_units_update", "PUT /api/org-units/{org_unit_id}", "Update an organization unit.", "Fields to change.", 0),
 		epD("org_units_delete", "DELETE /api/org-units/{org_unit_id}", "Delete an organization unit (refused while it has child units or active members)."),
 		ep("org_unit_risk_trend", "GET /api/org-units/{org_unit_id}/risk-trend", "Cross-campaign risk trend (open/click/submit rates over time) for an organization unit.", pb01("include_descendants", "Include child units (default true).")),
-		epPage("persons_list", "GET /api/persons", "List/search people (the drill target directory).", ps("q", "Search over name/email."), ps("org_unit_id", "Restrict to a unit's subtree."), ps("status", "Filter by person status."), ps("roster_version_id", "Restrict to a roster version's members.")),
+		epPage("persons_list", "GET /api/persons", "List/search people (the drill target directory).", ps("q", "Search over name/email."), ps("org_unit_id", "Restrict to a unit's subtree."), ps("status", "Filter by person status."), ps("roster_id", "Restrict to a drill roster's members.")),
 		ep("persons_get", "GET /api/persons/{person_id}", "Get one person with addresses and placements."),
 		epBody[dto.CreatePersonRequest]("persons_create", "POST /api/persons", "Create a person. Passing org_unit_id or org_path automatically creates an active org membership placement.", "Person fields incl. mailboxes and optional org_unit_id/org_path.", fBodyReq),
 		epBody[dto.UpdatePersonRequest]("persons_update", "PUT /api/persons/{person_id}", "Update a person.", "Fields to change.", 0),
 		epBody[dto.ImportPeopleRequest]("persons_import", "POST /api/persons/import", "Bulk-import people as JSON rows (idempotent by address; per-row diagnostics on failure).", "Import rows.", fBodyReq),
 		ep("persons_risk", "GET /api/persons/{person_id}/risk", "Cross-campaign risk profile of a person (which drills caught them, when)."),
 		epPage("persons_submissions", "GET /api/persons/{person_id}/submissions", "Paginated historical form submissions across all drills for one person (auto-masked)."),
-		epPage("rosters_list", "GET /api/rosters", "List rosters (versioned target lists).", ps("q", "Search over name."), ps("org_unit_id", "Restrict to a unit.")),
-		ep("roster_versions_list", "GET /api/rosters/{roster_id}/versions", "List a roster's versions."),
-		ep("roster_version_get", "GET /api/roster-versions/{version_id}", "Get one roster version with its members."),
+		epPage("rosters_list", "GET /api/rosters", "List drill rosters (reusable target lists).", ps("q", "Search over name."), ps("org_unit_id", "Restrict to a unit.")),
+		epPage("roster_members_list", "GET /api/rosters/{roster_id}/members", "List a drill roster's members (paginated).", ps("q", "Search over member name or email.")),
 	)
 
 	// 3. Content: Kits, Email Templates, Scenarios & Attachments (31 tools)
@@ -146,7 +144,7 @@ func registerTools() []Tool {
 		ep("campaigns_resend", "POST /api/campaigns/{campaign_id}/resend/{target_id}", "Resend the email to one target (e.g. after a transient failure). Requires \"Allow MCP to send\"."),
 		ep("campaigns_retry_failed", "POST /api/campaigns/{campaign_id}/retry-failed", "Requeue all failed targets of a campaign for another attempt. Requires \"Allow MCP to send\"."),
 		epPage("campaigns_targets_list", "GET /api/campaigns/{campaign_id}/targets", "List the campaign's targets with per-target send status.", ps("q", "Search over target name/address."), ps("send_status", "Filter by send status (pending|sent|failed|skipped...).")),
-		epBody[dto.AddCampaignTargetsRequest]("campaigns_targets_add", "POST /api/campaigns/{campaign_id}/targets", "Add targets to a campaign using ONE source (priority order: roster_version_id > org_unit_id > person_ids > addresses). Only pass the chosen source field; include_descendants (default false) only applies to org_unit_id.", "Target source (provide one of roster_version_id, org_unit_id, person_ids, or addresses).", fBodyReq),
+		epBody[dto.AddCampaignTargetsRequest]("campaigns_targets_add", "POST /api/campaigns/{campaign_id}/targets", "Add targets to a campaign using ONE source (priority order: roster_id > org_unit_id > person_ids > addresses). Only pass the chosen source field; include_descendants (default false) only applies to org_unit_id.", "Target source (provide one of roster_id, org_unit_id, person_ids, or addresses).", fBodyReq),
 		epBody[dto.BatchIDsRequest]("campaigns_targets_batch_remove", "POST /api/campaigns/{campaign_id}/targets/batch-remove", "Remove 1 to 1000 targets from a campaign by id.", "Target ids to remove.", fBodyReq|fConfirm),
 		epPage("campaigns_links_list", "GET /api/campaigns/{campaign_id}/links", "List distribution links (non-email channel) with per-target status.", ps("q", "Search over targets.")),
 		epBody[dto.CampaignLinksRequest]("campaigns_links_generate", "POST /api/campaigns/{campaign_id}/links", "Generate tracked distribution links for selected targets (spread via WeChat/SMS/QR).", "Target ids, or all=true; mark_sent flags targets as externally delivered.", fBodyReq),

@@ -1,97 +1,112 @@
-# 备份与恢复（phishguard）
+# 备份、恢复、升级与运维维护
 
-phishguard 的全部运行时状态都在一个数据目录里（默认 `data/`，可用 `-data-dir` 改）。本文说明如何备份、迁移与恢复。
+本文档涵盖 PHISHGUARD 运行期 `data/` 目录清单、SQLite 热备与恢复、Ed25519 签名 `.pgupdate` 原地升级、主密钥轮换、演练冷存储归档以及离线重置管理员密码。
 
-## 数据目录内容
+---
 
-| 文件 / 目录 | 作用 | 丢失后果 |
-|---|---|---|
-| `phishguard.db`（+ `-wal` / `-shm`） | SQLite 主库：活动、目标、模板、场景、人员库、审计日志、会话 | **全部业务数据丢失** |
-| `master.key` | 敏感字段加密主密钥（SMTP 密码、DKIM 私钥、LLM API Key、Webhook 密钥、Cloudflare 固定隧道 Token） | 已存的上述加密凭据**无法解密**，需重新录入 |
-| `beacon_keys/` | 信标加密回连的 ECDH P-256 密钥环目录（含活跃密钥指针 `active` 与私钥 PEM） | 已分发载荷的加密回连无法解密（新构建不受影响） |
-| `builder_cache/` | 载荷构建 L0/L1 内容寻址磁盘缓存（可再生） | 仅首次重编需重跑 MinGW，无业务数据损失 |
-| `payload_artifacts/` | 手动构建（`source=manual`）留存的可下载载荷产物 | 历史手动构建包无法再次下载（构建记录与配置仍在） |
-| `config.toml` | 管理路径、时区配置（默认 `Asia/Shanghai` / UTC+8） | 管理路径变化（管理端 URL 改变） |
-| `attachments/` | 附件与 EXE 构建引用的原料文件 | 附件无法下载、部分构建步骤失败 |
-| `evidence/` | 信标回传的证据文件（截图等） | 历史截图丢失（DB 记录仍在） |
-| `archives/` | 归档演练的服务器端 ZIP（事件、日志、证据与报告快照） | 归档演练无法从服务器副本恢复（可从已下载的 ZIP 上传恢复） |
-| `site_assets/` | 站点资源（场景页引用的 `/assets/` 图片、字体、样式） | **全部站点资源 404**，场景页图片字体丢失 |
-| `certs/` | 域名模式站点的上传证书与 ACME 缓存 | HTTPS 站点证书失效，需重传证书或等待 ACME 重新签发 |
-| `geoip/` | 离线 IP 归属地数据库（ip2region `.xdb` 文件） | 归属地解析降级（可在控制台重新下载或离线上传） |
-| `tools/` | 平台托管的辅助二进制工具（如按需安装的 `cloudflared`） | Cloudflare Quick / Named Tunnel 不可用（可在控制台重新下载安装） |
-| `beacon_tls.pem` | 信标监听器自签 TLS 证书 | 自动重建（在途回连短暂中断） |
-| `phishguard-*.log` | 运行日志（滚动保留 30 天） | 仅排障历史丢失 |
+## 1. `data/` 运行期目录清单
 
-**关键点**：`master.key` 与数据库必须来自同一次备份。只恢复数据库而换了主密钥，所有加密字段（SMTP 密码、DKIM 私钥、LLM Key、Webhook 密钥与 Cloudflare 固定隧道 Token）将解密失败。
+| 路径 | 重要性 | 说明 |
+| :--- | :---: | :--- |
+| `data/phishguard.db`（及 `-wal` / `-shm`） | **核心必备份** | SQLite 主数据库（组织、演练、模板、场景、日志、封禁名单、配置等） |
+| `data/master.key` | **核心必备份** | 32 字节 AES-256-GCM 主密钥；**丢失后数据库中全部加密凭据将无法解密** |
+| `data/config.toml` | **核心必备份** | 随机管理路径 `admin_path`、时区 `timezone` 与 `guard_max_buckets` |
+| `data/attachments/` | 建议备份 | 上传的静态附件文件 |
+| `data/site_assets/` | 建议备份 | 落地站点静态托管资源 |
+| `data/beacon_keys/` | 建议备份 | 载荷加密回连 ECDH P-256 密钥环 |
+| `data/evidence/` | 建议备份 | 反连采集证据内容寻址存储（`blobs/<aa>/<bb>/<sha256>`） |
+| `data/archives/` | 建议备份 | 演练冷存储归档 ZIP 包 |
+| `data/certs/` | 按需备份 | 落地站点及 ACME TLS 证书 |
+| `data/backups/` | 自动生成 | `.pgupdate` 升级前自动保留的最近 5 份 SQLite 热备（`pre-update-*.db`） |
+| `data/updates/` | 临时/记录 | 待安装 `.pgupdate` 暂存与最近升级记录（`last_update.json`） |
+| `data/geoip/` / `data/builder_cache/` / `data/payload_artifacts/` | 可重建 | 离线 GeoIP 库与载荷构建缓存 |
 
-## 备份步骤
+> ⚠️ **备份原则**：`phishguard.db` 与 `master.key` 必须成对妥善保管，并设置仅运行用户可读权限（如 `chmod 600`）。
 
-1. **停机备份（最简单、最安全）**：
-   ```bash
-   # 优雅停机（Ctrl+C 或信号），确认进程退出后：
-   tar czf phishguard-backup-$(date +%Y%m%d).tar.gz data/
-   # Docker 部署：数据在卷里
-   docker run --rm -v phishguard-data:/data -v $PWD:/backup alpine \
-     tar czf /backup/phishguard-backup.tar.gz /data
-   ```
+---
 
-2. **在线备份（不能停机时）**：SQLite 处于 WAL 模式，直接拷贝 `phishguard.db` 可能拿到不一致快照。可直接在控制台「系统设置 → 运行与维护 → 运行概览」一键下载一致性 SQLite 数据库快照（`POST /api/settings/db/backup`），或在服务器使用 SQLite 自带的备份接口：
-   ```bash
-   sqlite3 data/phishguard.db ".backup 'phishguard.db.backup'"
-   ```
-   控制台运维面板同时支持配置审计日志、站点访问日志与站内通知的数据留存天数（`auto_cleanup` **默认关闭**，绝不静默删除业务数据，后台默认仅执行无损 `PRAGMA optimize` / `incremental_vacuum` 与过期登录会话清理），并可按需手动执行留存清理与 `VACUUM` 压缩。
-   再连同 `master.key`、`beacon_keys/`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一起打包（这些均为静态文件，可直接在线拷贝）。
+## 2. 数据库备份、整理与恢复
 
-## 恢复步骤
+### 在线一致性热备（推荐，无需停服）
+- **控制台入口**：**系统设置 → 运行与维护 → 运行概览 → 数据库运维与备份 → 下载备份 (.db)**；
+- **API 端点**：`POST <admin_path>/api/settings/db/backup`；
+- 底层使用 SQLite `VACUUM INTO` 生成单文件一致性快照（自动合并 WAL），下载为 `phishguard-backup-YYYYMMDD-HHMMSS.db`。
 
-1. 在目标机器准备空的 `data/` 目录（或全新部署后停机）；
-2. 把备份解压 / 拷贝回 `data/`——**必须完整包含 `phishguard.db` + `master.key`**（建议连 `beacon_keys/`、`config.toml`、`attachments/`、`evidence/`、`archives/`、`site_assets/`、`certs/` 一并恢复）；
-3. 启动服务：
-   ```bash
-   ./phishguard -data-dir data
-   ```
-4. 验证：用备份前的管理员凭据登录（管理路径也在备份的 `config.toml` 里）；抽查一条 SMTP 配置能否正常测试发送（验证主密钥配对）。
+### 空间整理与数据保留
+- **整理空间**：控制台点击 **整理空间**（`POST /api/settings/db/vacuum`）执行增量回收（`PRAGMA incremental_vacuum`）并汇报释放字节数。
+- **数据保留策略**：**系统设置 → 运行与维护 → 运行概览 → 数据保留策略**（`GET/PUT /api/settings/retention`、`POST /api/settings/retention/run`）：
+  - `auto_cleanup` **默认关闭**（后台仅每小时清理超过 24 小时宽限期的过期登录会话，绝不静默删业务日志）；
+  - 默认保留天数：审计日志 `365` 天（7–3650）、站点访问日志 `180` 天（7–3650）、站内通知 `30` 天（1–365）。
 
-## 迁移到新机器与版本升级
+### 离线完整备份与恢复
+1. 停止 `phishguard` 进程，确保 WAL 落盘并无残余锁；
+2. 打包整个 `data/` 目录（或单独备份 `phishguard.db` + `master.key` + `config.toml` 及上述资产目录）；
+3. 恢复时先停止服务，清空目标 `data/phishguard.db-wal` 与 `-shm` 残留文件，放回备份的 `phishguard.db` 与对应的 `master.key` 后启动即可。
 
-等价于“恢复”：整目录拷贝 + 启动二进制。**数据库结构模型（统一基线 + 完整性印章）**：数据库以 `schema.sql` 作为统一基线（写入 `schema_stamp` 完整性印章），并在后续版本引入增量迁移前自动创建一致性热备（`phishguard.db.pre-migrate-<时间戳>.bak`）与校验和检查。若检测到未知或损坏的库结构会拒绝启动以防数据错乱；跨环境迁移请先整目录备份，或通过导出的模板、场景、`.pgbundle` 素材包与演练归档快照迁移。
+---
 
-## 演练归档包（第二层备份）
+## 3. Ed25519 签名离线原地升级（`.pgupdate`）
 
-归档（演练详情 → 归档）会把该演练的事件、发送日志 / 批次、流会话、构建审计、遥测记录、丢弃事件与证据文件打包成 `data/archives/campaign-*.zip`，**并从在线库剪枝**。归档包不是额外副本，而是这些行在系统里的唯一来源：
+适用于内网或断网部署的单文件原地升级（容器环境或设置 `PHISHGUARD_DISABLE_SELF_UPDATE=1` 时自动禁用，容器环境请通过重建镜像升级）：
 
-- **整目录备份必须包含 `archives/`**，否则恢复后的归档演练将无法打开（列表可见，恢复会报「服务器压缩包缺失」）；
-- 归档演练的详情页可随时**下载 ZIP**；下载的 ZIP 与服务器副本内容相同，服务器副本丢失时可**上传恢复**（同一实例、同一演练 ID）；
-- 删除演练会连同其服务器端 ZIP 一起删除，下载过的副本不受影响；
-- 归档包内含 `manifest.json` 与逐文件 SHA-256，恢复前会完整校验；损坏的包会被拒绝，不会写入部分数据。
-
-因此，对归档演练而言，「下载并异地保存 ZIP」是比整目录备份更细粒度、也更必要的保留手段。
-
-## 修改与重置管理员密码
-
-已登录管理员可直接在控制台侧栏点击「修改登录密码」（`POST /api/auth/change-password`），验证当前密码后更新哈希、签发新会话并撤销其他浏览器中的历史会话。MCP 不暴露改密工具。
-
-若遗忘当前密码或需要服务器离线操作，由服务器操作员运行 Python 3 脚本（默认采用离线模式，先停止 phishguard 服务或容器）：
+### 制作与验签 `.pgupdate` 更新包（构建机操作，切勿泄露私钥）
 
 ```bash
-python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --confirm-stopped
+# 1. 生成 Ed25519 签名密钥对（仅需一次）
+cd backend
+go run ./cmd/packupdate -gen-key -priv-out update-signing.key -pub-out update-signing.pub
+
+# 2. 将编译好的目标平台二进制打包并签名
+go run ./cmd/packupdate \
+  -binary ../dist/phishguard-linux-amd64 \
+  -version 2.19.1 -os linux -arch amd64 \
+  -priv-key update-signing.key \
+  -notes "安全修复与性能优化"
+
+# 3. 验证离线包完整性与签名
+go run ./cmd/packupdate -verify phishguard-2.19.1-linux-amd64.pgupdate -pub-key update-signing.pub
 ```
 
-需要在线修改时，用 `--online` 替代 `--confirm-stopped`：
+### 在控制台应用升级
+1. 进入 **系统设置 → 系统更新**，配置信任的 Ed25519 公钥（优先级：编译期内嵌公钥 > 环境变量 `PHISHGUARD_UPDATE_PUBKEY` > 系统设置）；
+2. 上传 `.pgupdate`（上限 160 MiB，系统自动验签、校验平台与 SHA-256 并执行新二进制探针自检）；
+3. 输入当前管理员密码确认升级：系统会先在 `data/backups/` 自动生成 SQLite 热备（保留最新 5 份），随后原子替换二进制并平滑重启（若通过 systemd 等外部守护进程托管，可设 `PHISHGUARD_EXTERNAL_SUPERVISOR=1` 由守护进程拉起）。
+
+---
+
+## 4. 主密钥轮换（`rotate-master-key`）
+
+怀疑 `data/master.key` 泄露或按企业合规周期要求轮换主密钥时，请**先停止服务**再执行：
 
 ```bash
-python3 deploy/scripts/change-admin-password.py --data-dir /path/to/data --online
+./phishguard rotate-master-key -data-dir ./data
+# 若数据库路径自定义：
+./phishguard rotate-master-key -data-dir ./data -db-path /path/to/phishguard.db
 ```
 
-也可以用 `--db-path /path/to/phishguard.db` 直接指定数据库。脚本只使用 Python 标准库，交互输入不会回显，新密码至少 12 个字符；自动化运行可增加 `--password-stdin`，从标准输入读取一行密码。
+- 命令会加独占文件锁（`.rotate.lock`）与数据库独占事务，重加密全部敏感字段（含 `notification_webhooks` 等系统配置中的加密密钥）；
+- 旧密钥会备份为 `data/master.key.old`，确认启动正常且各项集成可用后请安全销毁旧密钥副本。
 
-脚本会在修改前通过 SQLite 备份接口在数据库旁创建 `phishguard.db.password-backup-<时间戳>`，随后在一个事务中更新密码哈希并撤销该管理员的全部活动会话。它不改变管理员用户名或状态，也不修改 `master.key` 和 schema 印章。离线和在线操作分别写入 `auth_password_changed_offline` / `auth_password_changed_online` 审计记录。
+---
 
-在线模式下，新密码立即用于后续登录；但已经进入进程缓存的旧会话可能继续使用最多 30 秒，正在进行的旧密码登录也可能与修改产生竞态。需要立即阻断全部旧会话时，必须使用离线模式。离线修改完成后重新启动服务，使用新密码登录。
+## 5. 演练冷存储归档与素材包迁移
 
-## 注意事项
+- **演练冷归档**：仅限 `completed` / `cancelled` 演练；调用 `POST /api/campaigns/{id}/archive` 将演练全部表行、CSV 导出、PDF 报告与证据打包为 `format_version: 1` ZIP（写入 `data/archives/`，强校验所有 SHA-256 后再清理活表数据并回收空间）。可下载保存或随时通过 `POST /api/campaigns/{id}/restore` 原样恢复。
+- **素材包（`.pgbundle`）**：`GET /api/campaigns/{id}/bundle` 导出「邮件模板 + 场景 + 附件 + 站点静态资源」，自动剥离全部目标、凭据、密钥与遥测，便于跨环境安全复用。
 
-- **不要**只备份数据库文件而漏掉 `master.key` / `beacon_keys/`；
-- WAL/SHM 临时文件不需要备份（恢复时自动重建）；
-- 备份包含受害者数据（证据截图、主机信息）与演练凭据，按敏感数据管理其存放与保留期限；
-- 建议备份频率与演练节奏一致（每次大型演练前强制一次）。
+---
+
+## 6. 离线 / 应急重置管理员密码
+
+遗忘管理员密码时，使用仓库与发布包内置的零依赖 Python 3 脚本（密码长度要求 12–1024 位，使用 PBKDF2-SHA256 210,000 次迭代，会自动先备份数据库、撤销全部历史会话并写入审计日志）：
+
+```bash
+# 推荐：停服后离线重置
+python3 deploy/scripts/change-admin-password.py --data-dir ./data --confirm-stopped
+
+# 从标准输入非交互式读取密码
+printf '%s' "$NEW_ADMIN_PASS" | python3 deploy/scripts/change-admin-password.py --data-dir ./data --confirm-stopped --password-stdin
+
+# 无法停服时支持在线模式（--online）
+python3 deploy/scripts/change-admin-password.py --data-dir ./data --online
+```

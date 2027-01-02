@@ -152,9 +152,9 @@ export function CommandMenu({ open, onOpenChange, onOpenShortcuts }: CommandMenu
       onSelect: () => { setTheme(resolvedTheme === 'dark' ? 'light' : 'dark'); onOpenChange(false); },
     },
     {
-      id: 'toggle-accent', label: `${t('appearance.accent')}: ${accent === 'cobalt' ? t('appearance.accent.indigo') : t('appearance.accent.cobalt')}`,
-      shortcut: '', keywords: 'accent color cobalt indigo purple blue 主题色 钴蓝 靛紫 配色', icon: <Palette className="h-4 w-4 text-brand" />,
-      onSelect: () => { setAccent(accent === 'cobalt' ? 'indigo' : 'cobalt'); onOpenChange(false); },
+      id: 'toggle-accent', label: `${t('appearance.accent')}: ${accent === 'teal' ? t('appearance.accent.cobalt') : accent === 'cobalt' ? t('appearance.accent.indigo') : t('appearance.accent.teal')}`,
+      shortcut: '', keywords: 'accent color teal green emerald cobalt indigo purple blue 主题色 青绿 钴蓝 靛紫 配色', icon: <Palette className="h-4 w-4 text-brand" />,
+      onSelect: () => { setAccent(accent === 'teal' ? 'cobalt' : accent === 'cobalt' ? 'indigo' : 'teal'); onOpenChange(false); },
     },
     {
       id: 'toggle-locale', label: `${t('appearance.language')}: ${locale === 'zh-CN' ? 'English' : '简体中文'}`,

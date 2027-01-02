@@ -22,34 +22,26 @@ var (
 	ErrOrgUnitInUse              = store.ErrOrgUnitInUse
 	ErrOrgUnitCycle              = store.ErrOrgUnitCycle
 	ErrOrgUnitHasHistory         = store.ErrOrgUnitHasHistory
-	ErrOrgUnitKind               = store.ErrOrgUnitKind
-	ErrRosterVersionFrozen       = store.ErrRosterVersionFrozen
-	ErrRosterVersionPublished    = store.ErrRosterVersionPublished
-	ErrRosterVersionInUse        = store.ErrRosterVersionInUse
-	ErrRosterHasPublishedVersion = store.ErrRosterHasPublishedVersion
-	ErrRosterInUse               = store.ErrRosterInUse
-	ErrSMTPAccountInUse          = store.ErrSMTPAccountInUse
-	ErrSmtpPoolNameExists        = store.ErrSmtpPoolNameExists
-	ErrSmtpPoolInUse             = store.ErrSmtpPoolInUse
-	ErrEmailTemplateInUse        = store.ErrEmailTemplateInUse
-	ErrPersonInPublishedRoster   = store.ErrPersonInPublishedRoster
-	ErrRosterNameExists          = store.ErrRosterNameExists
-	ErrMembershipOverlap         = store.ErrMembershipOverlap
-	ErrMembershipWindowInvalid   = store.ErrMembershipWindowInvalid
-	ErrMembershipEnded           = store.ErrMembershipEnded
+	ErrOrgUnitKind                = store.ErrOrgUnitKind
+	ErrSMTPAccountInUse           = store.ErrSMTPAccountInUse
+	ErrSmtpPoolNameExists         = store.ErrSmtpPoolNameExists
+	ErrSmtpPoolInUse              = store.ErrSmtpPoolInUse
+	ErrEmailTemplateInUse         = store.ErrEmailTemplateInUse
+	ErrRosterNameExists           = store.ErrRosterNameExists
+	ErrMembershipOverlap          = store.ErrMembershipOverlap
+	ErrMembershipWindowInvalid    = store.ErrMembershipWindowInvalid
+	ErrMembershipEnded            = store.ErrMembershipEnded
 	ErrSmtpPoolMemberMissing      = store.ErrSmtpPoolMemberMissing
 	ErrCampaignSenderRouteMissing = store.ErrCampaignSenderRouteMissing
-	ErrMultiplePrimaryAddresses  = store.ErrMultiplePrimaryAddresses
-	ErrRosterDiffCrossRoster     = store.ErrRosterDiffCrossRoster
-	ErrRosterDiffOrder           = store.ErrRosterDiffOrder
-	ErrAddressNotOwned           = store.ErrAddressNotOwned
-	ErrRosterVersionFull         = store.ErrRosterVersionFull
-	ErrTooManyTargets            = store.ErrTooManyTargets
-	ErrCampaignTerminal          = store.ErrCampaignTerminal
-	ErrHeaderExists              = store.ErrHeaderExists
+	ErrMultiplePrimaryAddresses   = store.ErrMultiplePrimaryAddresses
+	ErrAddressNotOwned            = store.ErrAddressNotOwned
+	ErrRosterFull                 = store.ErrRosterFull
+	ErrTooManyTargets             = store.ErrTooManyTargets
+	ErrCampaignTerminal           = store.ErrCampaignTerminal
+	ErrHeaderExists               = store.ErrHeaderExists
 )
 
-const MaxRosterMembersPerVersion = store.MaxRosterMembersPerVersion
+const MaxRosterMembers = store.MaxRosterMembers
 
 type (
 	DropEvent              = domaintracking.DropEvent

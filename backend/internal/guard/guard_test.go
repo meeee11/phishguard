@@ -76,17 +76,26 @@ func TestRateLimitTripUnbanAndWindowReset(t *testing.T) {
 	}
 }
 
-func TestManualBanIPv6FormSubmitAndBlocklist(t *testing.T) {
+func TestManualBanIPv6CIDRPermanentFormSubmitAndBlocklist(t *testing.T) {
 	g := newTestGuard(2, 60, 60)
-	g.AddManualBan("2001:db8:1:2::10", "abuse", 0) // 0 clamped to 30d
+	// Permanent ban (duration <= 0) for IPv6 /64
+	g.AddManualBan("2001:db8:1:2::10", "abuse", 0)
 	if c2IPAllowed(g, "2001:db8:1:2::10") || g.AllowAnonVisitLog("2001:db8:1:2::ffff:1") || !c2IPAllowed(g, "2001:db8:1:3::1") {
 		t.Fatal("IPv6 /64 manual ban matching failed")
 	}
-	if bans := g.ManualBans(); len(bans) != 1 || time.Until(bans[0].Until) <= 29*24*time.Hour {
-		t.Fatalf("manual ban clamp failed: %+v", bans)
+	if bans := g.ManualBans(); len(bans) != 1 || !bans[0].Permanent {
+		t.Fatalf("permanent manual ban failed: %+v", bans)
 	}
 	if !g.RemoveManualBan("2001:db8:1:2::10") || !c2IPAllowed(g, "2001:db8:1:2::10") {
 		t.Fatal("RemoveManualBan failed")
+	}
+	// Timed CIDR ban
+	g.AddManualBan("203.0.113.0/24", "scanner subnet", 2*time.Hour)
+	if c2IPAllowed(g, "203.0.113.42") || !c2IPAllowed(g, "203.0.114.42") {
+		t.Fatal("CIDR manual ban matching failed")
+	}
+	if !g.RemoveManualBan("203.0.113.0/24") || !c2IPAllowed(g, "203.0.113.42") {
+		t.Fatal("RemoveManualBan CIDR failed")
 	}
 
 	for i := 0; i < 2; i++ {
@@ -101,9 +110,17 @@ func TestManualBanIPv6FormSubmitAndBlocklist(t *testing.T) {
 		t.Fatal("sibling behind same NAT blocked")
 	}
 
-	g.SetBlockedEmails([]BlockedEmail{{Email: "  Junk@Example.Test "}, {Email: ""}})
+	g.SetBlockedEmails([]string{"  Junk@Example.Test ", ""})
 	if !g.EmailBlocked("junk@example.test") || !g.EmailBlocked("JUNK@EXAMPLE.TEST") || g.EmailBlocked("other@example.test") || g.Stats()[EntryEmailBlock] != 2 {
 		t.Fatal("email blocklist normalization/counting failed")
+	}
+	g.AddBlockedEmail("vip@example.test")
+	if !g.EmailBlocked("vip@example.test") {
+		t.Fatal("AddBlockedEmail failed")
+	}
+	g.RemoveBlockedEmail("vip@example.test")
+	if g.EmailBlocked("vip@example.test") {
+		t.Fatal("RemoveBlockedEmail failed")
 	}
 }
 

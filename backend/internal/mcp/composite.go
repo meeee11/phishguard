@@ -179,7 +179,7 @@ func runDrillOverview(ctx context.Context, call InternalCaller, _ Args) callTool
 			rostersRaw, st, eb := callJSON(ctx, call, http.MethodGet, "/api/rosters", q20, nil, "GET /api/rosters")
 			recordPartialErr("rosters", st, eb)
 			mu.Lock()
-			assets["rosters"] = compactAssetRows(rostersRaw, []string{"id", "name", "latest_version_no", "version_count"})
+			assets["rosters"] = compactAssetRows(rostersRaw, []string{"id", "name", "member_count", "usage_count"})
 			mu.Unlock()
 		})
 	}
@@ -504,9 +504,8 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 		importBody["placement_mode"] = pm
 	}
 
-	// Derive a deterministic, token-scoped command_id for Step 1 (/api/persons/import)
-	// so retrying after a Step 2 publish failure replays Step 1 without duplicating
-	// roster versions and distinct MCP tokens never collide in shared.Commands.
+	// Derive a deterministic, token-scoped command_id for /api/persons/import so
+	// retries replay idempotently and distinct MCP tokens never collide in shared.Commands.
 	var impQuery url.Values
 	if cmdID := strings.TrimSpace(args.String("command_id")); cmdID != "" {
 		tokID := mcpTokenIDFromContext(ctx)
@@ -522,35 +521,13 @@ func runAudiencePrepareRoster(ctx context.Context, call InternalCaller, args Arg
 		return callText(impErr, true, nil)
 	}
 	impMap, _ := impRaw.(map[string]any)
-	versionID, _ := impMap["version_id"].(string)
 	out := map[string]any{
 		"roster_id":         impMap["roster_id"],
-		"roster_version_id": versionID,
-		"version_no":        impMap["version_no"],
 		"created":           impMap["created"],
 		"updated":           impMap["updated"],
 		"unplaced":          impMap["unplaced"],
 		"member_count":      impMap["member_count"],
 		"closed_placements": impMap["closed_placements"],
-		"published":         false,
-	}
-
-	publish := true
-	if args.Has("publish") {
-		publish = args.Bool("publish")
-	}
-	if publish && versionID != "" {
-		pubPath := "/api/roster-versions/" + url.PathEscape(versionID) + "/publish"
-		_, pubStatus, pubErr := callJSON(ctx, call, http.MethodPost, pubPath, nil, nil, "POST /api/roster-versions/{version_id}/publish")
-		if pubStatus < 200 || pubStatus >= 300 {
-			if strings.TrimSpace(pubErr) == "" {
-				pubErr = http.StatusText(pubStatus)
-			}
-			out["publish_error"] = pubErr
-			b, _ := json.Marshal(out)
-			return callText(string(b), true, out)
-		}
-		out["published"] = true
 	}
 	b, _ := json.Marshal(out)
 	return callText(string(b), false, out)

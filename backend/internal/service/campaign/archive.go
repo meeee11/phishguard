@@ -152,7 +152,6 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 	if err != nil {
 		return ArchiveInfo{}, fmt.Errorf("list targets for archive: %w", err)
 	}
-	canaryHashes, _ := s.store.ListCanarySessionHashes(ctx, id)
 
 	var (
 		size       int64
@@ -195,12 +194,9 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 		}
 		break
 	}
-	// Evict target and canary tokens/sessions from runtime caches AFTER DB archive commits so failed archives don't break live links.
+	// Evict target tokens from runtime caches AFTER DB archive commits so failed archives don't break live links.
 	for start := 0; start < len(targets); start += 500 {
 		_, _ = s.RevokeTargetLinks(ctx, id, targetIDsOf(targets[start:min(start+500, len(targets))]))
-	}
-	if s.canaryClearHook != nil {
-		s.canaryClearHook(id, canaryHashes)
 	}
 
 	s.cleanupOrphanEvidenceFiles(ctx)
@@ -826,7 +822,7 @@ var canonicalArchiveTableOrder = []string{
 	"campaign_targets", "campaign_tracking_tokens", "campaign_events",
 	"campaign_send_logs", "campaign_send_jobs", "flow_sessions", "build_records", "issued_payloads",
 	"host_payload_links", "payload_runs", "payload_observations", "evidence_links", "evidence_blobs", "payload_seq_windows",
-	"drop_events", "site_callback_captures", "campaign_canary_targets", "campaign_canary_tokens", "campaign_canary_events",
+	"drop_events", "site_callback_captures",
 }
 
 func (s *Service) restoreArchiveTables(ctx context.Context, id string, reader *zip.Reader, manifest archiveManifest) error {

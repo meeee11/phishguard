@@ -242,7 +242,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	c, versionID, targetUnitID := req.Campaign(), strings.TrimSpace(req.RosterVersionID), strings.TrimSpace(req.OrgUnitTargetID)
+	c, rosterID, targetUnitID := req.Campaign(), strings.TrimSpace(req.RosterID), strings.TrimSpace(req.OrgUnitTargetID)
 	if shared.MCPDisallowSending(ctx) && (c.Status == string(store.StatusScheduled) || c.Status == string(store.StatusRunning)) {
 		fail(w, r, apperr.New(apperr.ErrForbidden, "MCP sending is disabled: cannot create a scheduled or running campaign"))
 		return
@@ -265,14 +265,14 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if versionID != "" {
-		if _, ok := crud.GetByID(w, r, versionID, h.store.GetRosterVersion, "roster.not_found", "roster.query_failed"); !ok {
+	if rosterID != "" {
+		if _, ok := crud.GetByID(w, r, rosterID, h.store.GetRoster, "roster.not_found", "roster.query_failed"); !ok {
 			return
 		}
 	}
 	emails, created := req.TargetsList(), store.Campaign{}
 	createErr := func() error {
-		if len(emails) == 0 && versionID == "" && targetUnitID == "" && len(req.PersonIDs) == 0 {
+		if len(emails) == 0 && rosterID == "" && targetUnitID == "" && len(req.PersonIDs) == 0 {
 			var e error
 			created, e = h.svc.CreateCampaign(ctx, c)
 			return e
@@ -284,10 +284,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			}
 			add := func(n, _ int, e error) error { created.TargetCount += n; return e }
 			if len(emails) > 0 {
-				n, e := h.store.AddTargetsWithRosterVersion(tx, created.ID, emails, versionID)
+				n, e := h.store.AddTargetsWithRoster(tx, created.ID, emails, rosterID)
 				terr = add(n, 0, e)
-			} else if versionID != "" {
-				terr = add(h.store.AddTargetsFromRosterVersion(tx, created.ID, versionID))
+			} else if rosterID != "" {
+				terr = add(h.store.AddTargetsFromRoster(tx, created.ID, rosterID))
 			}
 			if terr == nil && targetUnitID != "" {
 				terr = add(h.store.AddTargetsFromOrgUnit(tx, created.ID, targetUnitID, req.IncludeDescendants == nil || *req.IncludeDescendants))

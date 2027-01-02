@@ -1,128 +1,49 @@
-# i18n 与时间架构
+# 架构约定：多语言、时间语义、类型生成与数据库基线
 
-本文描述当前管理 API、受害者页面和前端共同遵守的错误与时间契约。HTTP 字段的完整定义见 [api-contract.md](api-contract.md)，数据库升级与备份见 [backup-restore.md](backup-restore.md)。
+本文档记录 PHISHGUARD 贯穿前后端的核心工程约定，帮助二次开发者与维护者保持代码一致性。
 
-## 1. 错误与文案
+---
 
-### 1.1 领域值
+## 1. 双语架构与服务端错误镜像
 
-具名消息由 `pkg/msg` 表达：
+### 后端（`backend/pkg/i18n/` & `backend/pkg/msg/`）
+- 所有面向客户端的业务错误通过 `msg.M(key, params)` 构造结构化消息键，由 HTTP 错误中间件按请求头 `Accept-Language`（支持 `q=` 权重解析）渲染为简体中文（`zh.json`）或英文（`en.json`），最终以 RFC 9457 `application/problem+json` 返回。
+- 错误响应始终携带稳定的 `key` 与 `params`，供前端或自动化客户端按机器语义处理。
 
-```go
-type Message struct {
-    Key    Key
-    Params Params
-}
-```
+### 前端（`frontend/src/i18n/`）
+- 文案拆分为 **9 个按路由懒加载的命名空间分片**（`core` / `campaign` / `audience` / `templates` / `scenarios` / `sites` / `smtp` / `builder` / `settings`），分别位于 `frontend/src/i18n/chunks/zh-CN/` 与 `en-US/`，显著降低首屏加载体积。
+- **质量守卫测试**：
+  - `frontend/src/i18n/i18n.test.ts`：校验中英文键集合完全一致、占位符匹配，并静态扫描 `frontend/src/` 确保**零未引用死文案键**；
+  - `frontend/src/i18n/serverMirrors.test.ts`：校验前端 `server.*` 错误镜像键与后端 `pkg/contract/keys.go` 及翻译文件保持同步。
 
-- `Key` 是稳定的词典标识，不包含具体语言。
-- `Params` 使用具名参数；值可以是字符串、数字、布尔值或它们的数组。
-- 业务代码传递消息及其参数，不把某种语言的成品文案当作领域值。
-- 机器分支使用 Problem Details 的 HTTP 状态、`code`、`type` 或 `key`，不解析 `detail` 文本。
+---
 
-### 1.2 管理 API
+## 2. 时间表示与时区边界
 
-管理 API 的错误使用 `application/problem+json`，核心字段包括：
+- **内部存储与 API 传输**：全部持久化时间戳统一使用 **UTC Unix 毫秒整数**（后端类型为 `doctime.Instant`，未发生时序列化为 `null`；前端生成类型为 `MillisTime = number | null`）。
+- **外部输入解析**：预约发信等接口接收标准 RFC 3339 字符串，服务端解析后转存 UTC 毫秒。
+- **日历统计与展示时区**：
+  - 部署实例默认时区为 **`Asia/Shanghai`（UTC+8）**，可在 `data/config.toml` 的 `timezone` 字段（或容器 `TZ` 环境变量）调整；
+  - 控制台趋势图按日分桶（`*_date`）、SMTP 账号 `daily_cap` 每日清零边界以及导出的日期字段，均严格按配置时区日切，避免跨午夜错位；
+  - 前端统一通过 `frontend/src/lib/format.ts`（`formatDateTime`、`formatRelativeTime`、`toDatetimeLocalValue`、`toRFC3339`）进行格式化与本地表单双向转换。
 
-```json
-{
-  "type": "urn:phishguard:problem:campaign-resume-has-unplanned",
-  "title": "Conflict",
-  "status": 409,
-  "detail": "人类可读说明",
-  "request_id": "req_abc123",
-  "code": "CONFLICT",
-  "key": "campaign.resume_has_unplanned",
-  "params": { "count": 3 }
-}
-```
+---
 
-- `detail` 是安全的人类可读说明，不承担程序分支。
-- `key + params` 是细粒度展示契约。
-- `fields` 携带 422 字段级校验键。
-- `request_id` 与响应头 `X-Request-ID` 一致。
-- 内部错误不向客户端返回 SQL、堆栈、驱动原始错误或秘密。
+## 3. SQLite 架构与统一基线
 
-### 1.3 前端渲染
+- **纯 Go 零 CGO 驱动**：基于 `modernc.org/sqlite`，启用 WAL 日志模式、**读写分离连接池**（1 个 Writer 连接 + `max(4, min(8, NumCPU))` 个 Reader 连接，5 分钟空闲回收）、后台非阻塞 `PASSIVE` WAL Checkpointer 与 `PRAGMA auto_vacuum = INCREMENTAL`。
+- **统一基线 Schema**：全新建库直接执行 `backend/internal/store/sqlite/migrations/schema.sql`（当前版本 `version = 1`），通过 `schema_migrations` 与 `schema_stamp` 保障数据库结构完整性；全部主键与外键均开启 `PRAGMA foreign_keys = ON`。
+- **写放大控制**：落地页高频访问日志、心跳停留时长与首次追踪事件经 `sitehost` 异步微批队列（8 ms 聚合窗口）在单事务内批量提交；大列表导出（CSV / 归档 NDJSON）采用游标分页流式写出，内存恒定 O(1)。
+- **软内存限制**：运行时默认设置 `512 MiB` 软内存上限（尊重 `GOMEMLIMIT` 或 `PHISHGUARD_MEM_LIMIT` 覆盖）。
 
-`frontend/src/api/errors.ts` 将服务端错误解析为 `ApiError`，保留 `key`、`params`、`code`、`requestId` 和字段错误 `fields`。
+---
 
-- 前端优先用 `server.<key>` 词典条目和具名参数渲染；`serverMirrors.test.ts` 守卫所有 `server.*` 镜像键真实存在于后端词典中，防止漂移。
-- 词典未覆盖时使用服务端 `detail`，再按错误类别使用通用兜底。
-- 界面不直接展示未解析的内部 key。
-- `Accept-Language` 跟随控制台语言；文件下载等导航请求使用 `?lang=`。
+## 4. 前后端类型契约与前端工程结构
 
-### 1.4 服务端渲染
-
-受害者页面、邮件、PDF 和 CSV 等由服务端输出的内容使用显式语言调用 `i18n.Render(lang, message)`。请求语言在 HTTP 边缘解析，不作为领域层的隐式依赖。
-
-词典位于 `backend/pkg/i18n/translations/`：
-
-| 文件 | 用途 | 插值 |
-|---|---|---|
-| `zh.json` / `en.json` | 客户端契约与受害者页面 | `{name}` |
-| `server.zh.json` / `server.en.json` | PDF、CSV、邮件等服务端输出 | `%s` / `%d` 等格式 |
-
-目录测试检查中英文键集合、参数和占位符的一致性。
-
-## 2. 时间契约
-
-### 2.1 唯一瞬时形态
-
-`backend/internal/doctime.Instant` 包装 `time.Time`，存储与线路形态均为 Unix 毫秒：
-
-| 层 | 形态 |
-|---|---|
-| SQLite | `INTEGER`，UTC Unix 毫秒 |
-| JSON | 数字；未设置为 `null` |
-| Go 内存 | `time.Time`，可携带用于日历分桶的 location |
-| 前端普通时间字段 | `MillisTime = number \| null` |
-
-零值表示“无瞬时”，不表示 Unix epoch。瞬时比较和排序使用整数运算，不依赖格式化文本或部署时区。
-
-### 2.2 默认时区与日历分桶
-
-全栈人类可读时间与日历边界**默认统一采用 UTC+8（`Asia/Shanghai`，无夏令时）**：
-
-- 服务端启动时读取 `config.toml` 的 `timezone`（默认 `"Asia/Shanghai"`，空值或兜底使用 `util.ChinaLoc` 即固定 `UTC+8`），由 `util.Location()` / `util.Now()` 提供；Docker 镜像同步设置 `ENV TZ=Asia/Shanghai`。
-- “哪一天”是日历问题，不是瞬时问题。需要按日或按月聚合的事件表使用显式 `<name>_date` 列，格式为 `YYYY-MM-DD`：
-  - 时间戳和日期桶来自同一次时钟读数。
-  - 日期桶按写入时的部署时区（默认 UTC+8）计算。
-  - 聚合查询读取日期桶列，不对整数时间戳使用 `substr`、`date` 或 `julianday`。
-  - 修改部署时区不改变已存瞬时的数值，也不重写已存日期桶；它只影响之后写入行的日历分桶。
-- 发送池成员的每日上限（`daily_cap`）按部署时区日历日（默认 UTC+8 `00:00`）归零，避免按 UTC 零点在北京时间早 `08:00` 提前重置。
-- CSV 单元格（`response.CSVTime`）、PDF 报表、以及导出压缩包/CSV 文件名时间戳均统一输出为部署时区（默认 UTC+8）墙钟时间。
-
-### 2.3 排程
-
-`scheduled_at`、发送任务 `run_at` 等排程字段使用瞬时。`batch_schedule` 是运营者编写的 JSON 批次计划，无时区偏移的墙钟字符串按服务端部署时区（默认 UTC+8）解析并在派发任务时转换为整数毫秒瞬时；前端提交的定时时间统一携带显式 `+08:00` 偏移（如 `2026-11-20T09:00:00+08:00`）。
-
-### 2.4 前端展示与输入
-
-少数端点直接返回预格式化的展示文本，而不是领域瞬时：运维快照的运行时间、站点预览过期时间和截图展示时间。这些字段在前端保持 `string`，其余普通时间字段使用 `MillisTime`。
-
-- **`frontend`**：时间格式化与调度转换统一经 [format.ts](../frontend/src/lib/format.ts)（含 `DateTimePicker` 日历/快捷预设与审计日期筛选），固定按 **UTC+8（`+08:00`）** 展示与解析，不依赖浏览器系统时区。涉及时间算术时必须保留“未设置”状态，不能把 `null` 当作 0 参与计算。
-
-## 3. 前后端类型
-
-`backend/internal/genapitypes` 从显式 Registry 中的 Go wire 类型生成前后端契约文件，生成物提交到仓库并由单测守卫新鲜度：
-
-- `frontend`：`go run ./cmd/genapitypes -out ../frontend/src/api/generated.ts`（`generator_test.go` 校验漂移；另有 `internal/api/TestFrontendEndpointsMatchRoutes` 逐条核对 `frontend` 端点表与真实 Go `ServeMux`）。
-
-新增 wire 类型需要显式加入对应 Registry。
-
-## 4. 数据库结构与完整性印章
-
-数据库由统一基线 `backend/internal/store/sqlite/migrations/schema.sql` 与 `schema_migrations` 共同维护：
-
-- 空库在一个事务中执行完整 `schema.sql`、写入基线 SHA-256 印章至 `schema_stamp` 并校验外键；
-- 已有库启动时核对 `schema_stamp` 与已应用迁移校验和，并在后续引入增量迁移前自动创建一致性热备（`*.pre-migrate-*.bak`）；检测到未知或损坏的库结构时拒绝启动，保护数据一致性；
-- `schema_test.go` 与迁移测试持续守卫 `schema.sql` 外键、索引与启动校验一致。
-
-## 5. 核心不变量
-
-1. 错误领域值是 `key + params`，文案只在输出边界渲染。
-2. 普通瞬时只有 UTC 整数毫秒一种存储和线路形态，`null` 表示未设置。
-3. 日历聚合只读物化的日期桶列。
-4. 时区只影响展示和未来日期桶，不重释已存瞬时。
-5. schema、生成类型和词典由测试守住一致性。
+- **技术栈**：Go `1.25.0`；前端 React `19.2` + TypeScript `6.0` + Vite `8.0` + Tailwind CSS `4.3` + TanStack Query `5` + React Router `7` + Vitest `4`。
+- **单源类型生成**：`backend/cmd/genapitypes` 反射后端 DTO 与枚举（含 `WEBHOOK_EVENT_TYPES`、`SSE_EVENT_TYPES`、`MCP_GROUPS` 等）输出 `frontend/src/api/generated.ts`；配合 `TestGeneratedFileIsFresh` 与 `TestFrontendEndpointsMatchRoutes` 构成编译期到路由期的闭环守卫。
+- **前端内嵌预压缩**：`npm run build:embed` 产物输出至 `backend/internal/frontend/frontend_dist` 并并发预生成 `.br` 与 `.gz` 静态文件，Go 服务端直接从 `embed.FS` 流式返回（`br > gzip > raw`）。
+- **零死导出门禁**：
+  - 后端：`backend/internal/astcheck` 自动拦截不可达导出符号；
+  - 前端：`npm run check:dead-exports`（`frontend/scripts/check-unused-exports.mjs`）静态扫描全量模块与设计系统，保持 0 死导出。
+- **版本一致性**：根目录 `VERSION`（当前 `2.20.0`）为唯一版本真源，通过 `node deploy/scripts/sync-version.mjs` 同步至前后端版本文件与 `README.md` / `README_EN.md`（由 `go test ./internal/version` 中的 `TestVersionConsistency` 守卫）。

@@ -49,7 +49,7 @@ func (s *Store) GetDashboardCampaignOverview(ctx context.Context) (DashboardCamp
 		(SELECT COUNT(*) FROM smtp_accounts),
 		(SELECT COUNT(*) FROM smtp_pools),
 		(SELECT COUNT(*) FROM beacon_hosts),
-		(SELECT COUNT(DISTINCT COALESCE(NULLIF(pr.host_id, ''), pr.payload_id)) FROM payload_runs pr JOIN issued_payloads ip ON ip.payload_id = pr.payload_id JOIN campaigns c ON c.id = ip.campaign_id WHERE c.archived_at IS NULL AND ip.source NOT IN ('campaign_canary', 'campaign_preview')),
+		(SELECT COUNT(DISTINCT COALESCE(NULLIF(pr.host_id, ''), pr.payload_id)) FROM payload_runs pr JOIN issued_payloads ip ON ip.payload_id = pr.payload_id JOIN campaigns c ON c.id = ip.campaign_id WHERE c.archived_at IS NULL AND ip.source != 'campaign_preview'),
 		(SELECT COUNT(*) FROM campaign_send_jobs WHERE status = 'pending'),
 		(SELECT COUNT(*) FROM campaign_send_jobs WHERE status = 'running'),
 		(SELECT MIN(scheduled_at) FROM campaigns WHERE archived_at IS NULL AND status = 'scheduled' AND scheduled_at IS NOT NULL)`,

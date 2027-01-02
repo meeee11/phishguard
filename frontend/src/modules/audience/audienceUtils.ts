@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { deleteOrgUnit, getOrgUnitDeletionImpact } from '@/api/audience';
 import { getErrorMessage } from '@/api/client';
-import type { OrgDeletionImpact, OrgUnitResponse, RosterResponse, RosterVersionResponse } from '@/api/generated';
+import type { OrgDeletionImpact, OrgUnitResponse, RosterResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import { useConfirm } from '@/design-system';
 import { useT, type InterpolationParams, type TranslationKey } from '@/i18n';
@@ -60,18 +60,10 @@ export const toOrgOptions = (
 
 export const toRosterOptions = (rosters: RosterResponse[], t: TFunc) =>
   rosters.map(r => ({
-    value: r.id, label: r.name,
-    description: t('campaign.wizard.rosterDesc', { latest: r.latest_version_no, count: r.version_count }),
-  }));
-
-export const toVersionOptions = (versions: RosterVersionResponse[], t: TFunc, includeNote = false) =>
-  versions.map(v => ({
-    value: v.id,
-    label: t('campaign.wizard.versionLabel', {
-      no: v.version_no, count: v.member_count,
-      status: v.status === 'published' ? t('roster.detail.statusPublished') : t('roster.detail.statusDraft'),
-    }),
-    ...(includeNote && v.note ? { description: v.note } : undefined),
+    value: r.id,
+    label: r.name,
+    badge: t('campaign.wizard.memberCount', { count: r.member_count }),
+    ...(r.org_unit_name ? { description: r.org_unit_name } : undefined),
   }));
 
 export function useOrgUnitDelete(onDeleted?: () => void) {

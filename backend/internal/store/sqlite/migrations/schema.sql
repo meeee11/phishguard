@@ -309,7 +309,7 @@ CREATE TABLE "campaign_targets" (
   id TEXT PRIMARY KEY,
   campaign_id TEXT NOT NULL,
   person_id TEXT NOT NULL DEFAULT '',
-  roster_version_id TEXT NOT NULL DEFAULT '',
+  roster_id TEXT NOT NULL DEFAULT '',
   org_unit_id TEXT NOT NULL DEFAULT '',
   address TEXT NOT NULL,
   display_name TEXT,
@@ -511,7 +511,7 @@ CREATE TABLE "memberships" (
   title TEXT NOT NULL DEFAULT '',
   tags TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('import', 'manual', 'sync')),
-  roster_version_id TEXT NOT NULL DEFAULT '',
+  roster_id TEXT NOT NULL DEFAULT '',
   valid_from INTEGER NOT NULL,
   valid_to INTEGER,
   -- is_primary declares the person's MAIN placement — the one summary rows
@@ -564,27 +564,14 @@ CREATE TABLE "persons" (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL);
 CREATE TABLE roster_members (
-  version_id TEXT NOT NULL,
+  roster_id TEXT NOT NULL,
   person_id TEXT NOT NULL,
   address_id TEXT NOT NULL DEFAULT '',
-  -- The mailbox TEXT as it was when the version froze — history is a fact
-  -- about that moment, not a live view of the address book. address_id stays
-  -- as the enrollment link (dedup, re-pin), but every DISPLAY reads the
-  -- snapshot first, so deleting or changing the live mailbox never rewrites
-  -- what a published version says.
   address_snapshot TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (version_id, person_id),
-  FOREIGN KEY (version_id) REFERENCES roster_versions(id) ON DELETE CASCADE,
+  added_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (roster_id, person_id),
+  FOREIGN KEY (roster_id) REFERENCES rosters(id) ON DELETE CASCADE,
   FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE
-);
-CREATE TABLE "roster_versions" (
-  id TEXT PRIMARY KEY,
-  roster_id TEXT NOT NULL,
-  version_no INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
-  note TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  FOREIGN KEY (roster_id) REFERENCES rosters(id) ON DELETE CASCADE
 );
 CREATE TABLE "rosters" (
   id TEXT PRIMARY KEY,
@@ -728,13 +715,14 @@ CREATE TABLE "smtp_accounts" (
   hourly_cap INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER,
   updated_at INTEGER);
-CREATE TABLE "email_bounces" (
+CREATE TABLE "banned_emails" (
   email TEXT PRIMARY KEY,
+  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('auto', 'manual')),
   reason TEXT NOT NULL DEFAULT '',
   smtp_account_id TEXT NOT NULL DEFAULT '',
   campaign_id TEXT NOT NULL DEFAULT '',
-  bounce_count INTEGER NOT NULL DEFAULT 1,
-  last_bounced_at INTEGER NOT NULL,
+  hit_count INTEGER NOT NULL DEFAULT 1,
+  last_hit_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL);
 CREATE TABLE "system_settings" (
   key TEXT PRIMARY KEY,
@@ -836,7 +824,7 @@ CREATE INDEX idx_campaign_targets_claimed
 ON campaign_targets(claim_at) WHERE send_status = 'claimed';
 CREATE INDEX idx_campaign_targets_pending_created ON campaign_targets(campaign_id, send_status, status, created_at, id);
 CREATE INDEX idx_campaign_targets_person ON campaign_targets(person_id);
-CREATE INDEX idx_campaign_targets_roster_version ON campaign_targets(roster_version_id);
+CREATE INDEX idx_campaign_targets_roster ON campaign_targets(roster_id);
 CREATE INDEX idx_campaign_tracking_tokens_campaign_target
   ON campaign_tracking_tokens(campaign_id, target_id);
 CREATE INDEX idx_campaign_tracking_tokens_target
@@ -850,7 +838,8 @@ CREATE INDEX idx_campaigns_site_service ON campaigns(site_service_id);
 CREATE INDEX idx_campaigns_build_recipe_id ON campaigns(build_recipe_id) WHERE build_recipe_id != '';
 CREATE INDEX idx_drop_events_campaign ON drop_events(campaign_id, created_at);
 CREATE INDEX idx_drop_events_created ON drop_events(created_at);
-CREATE INDEX idx_email_bounces_last_bounced ON email_bounces(last_bounced_at DESC);
+CREATE INDEX idx_banned_emails_last_hit ON banned_emails(last_hit_at DESC);
+CREATE INDEX idx_banned_emails_source ON banned_emails(source, last_hit_at DESC);
 CREATE TABLE "drill_kits" (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('bundle', 'email', 'scenario')),
@@ -947,71 +936,6 @@ CREATE UNIQUE INDEX ux_person_addresses_normalized
 -- count-then-insert check needs this index as the concurrent-create authority
 -- (see CreateRoster).
 CREATE UNIQUE INDEX ux_rosters_name ON rosters(name);
-CREATE UNIQUE INDEX ux_roster_versions_no
-  ON roster_versions(roster_id, version_no);
-CREATE TABLE "campaign_canary_targets" (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL,
-  email TEXT NOT NULL,
-  display_name TEXT NOT NULL DEFAULT '',
-  smtp_account_id TEXT NOT NULL DEFAULT '',
-  smtp_account_name TEXT NOT NULL DEFAULT '',
-  send_status TEXT NOT NULL DEFAULT 'pending' CHECK (send_status IN ('pending', 'sent', 'failed')),
-  send_error TEXT NOT NULL DEFAULT '',
-  sent_at INTEGER,
-  opened_at INTEGER,
-  clicked_at INTEGER,
-  qr_scanned_at INTEGER,
-  visited_at INTEGER,
-  downloaded_at INTEGER,
-  submitted_at INTEGER,
-  callback_at INTEGER,
-  last_event_type TEXT NOT NULL DEFAULT '',
-  last_event_at INTEGER,
-  last_ip TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE);
-CREATE INDEX idx_campaign_canary_targets_campaign
-  ON campaign_canary_targets(campaign_id, created_at DESC);
-CREATE TABLE "campaign_canary_tokens" (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL,
-  canary_target_id TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE,
-  token_type TEXT NOT NULL CHECK (token_type IN ('open', 'click', 'qr', 'page')),
-  parent_token_id TEXT,
-  label TEXT NOT NULL DEFAULT '',
-  expires_at INTEGER NOT NULL,
-  first_seen_at INTEGER,
-  last_seen_at INTEGER,
-  created_at INTEGER NOT NULL,
-  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
-  FOREIGN KEY (canary_target_id) REFERENCES campaign_canary_targets(id) ON DELETE CASCADE,
-  FOREIGN KEY (parent_token_id) REFERENCES campaign_canary_tokens(id) ON DELETE CASCADE);
-CREATE INDEX idx_campaign_canary_tokens_campaign
-  ON campaign_canary_tokens(campaign_id);
-CREATE INDEX idx_campaign_canary_tokens_target
-  ON campaign_canary_tokens(canary_target_id);
-CREATE INDEX idx_campaign_canary_tokens_parent
-  ON campaign_canary_tokens(parent_token_id);
-CREATE TABLE "campaign_canary_events" (
-  id TEXT PRIMARY KEY,
-  campaign_id TEXT NOT NULL,
-  canary_target_id TEXT NOT NULL,
-  token_id TEXT,
-  event_type TEXT NOT NULL,
-  page_id TEXT NOT NULL DEFAULT '',
-  ip TEXT NOT NULL DEFAULT '',
-  user_agent TEXT NOT NULL DEFAULT '',
-  metadata_json TEXT NOT NULL DEFAULT '{}',
-  created_at INTEGER NOT NULL,
-  FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
-  FOREIGN KEY (canary_target_id) REFERENCES campaign_canary_targets(id) ON DELETE CASCADE);
-CREATE INDEX idx_campaign_canary_events_campaign_created
-  ON campaign_canary_events(campaign_id, created_at DESC);
-CREATE INDEX idx_campaign_canary_events_target
-  ON campaign_canary_events(canary_target_id, created_at DESC);
 CREATE INDEX idx_perf_ce_day_rollup
   ON campaign_events(created_at, event_type, created_date, target_id)
   WHERE scanner_suspected = 0 AND invalid_token_suspected = 0 AND event_type IN ('email_sent','email_opened','link_clicked','qr_scanned','form_submitted');

@@ -83,8 +83,8 @@ const TOOL_LABELS_ZH: Record<string, string> = {
   smtp_pools_list: '查询发信池配置',
   org_units_list: '查询组织架构树',
   persons_list: '查询目标人员目录',
-  rosters_list: '查询目标名单列表',
-  roster_versions_list: '查询名单版本列表',
+  rosters_list: '查询演练名单列表',
+  roster_members_list: '查询演练名单成员',
   templates_create: '新建邮件模板',
   templates_update: '更新邮件模板',
   templates_clone: '克隆邮件模板',
@@ -101,7 +101,7 @@ const TOOL_LABELS_ZH: Record<string, string> = {
   sites_update: '更新落地站点配置',
   org_units_create: '新建组织部门',
   persons_create: '新增目标人员',
-  audience_prepare_roster: '导入人员并发布目标名单',
+  audience_prepare_roster: '导入人员并生成演练名单',
 };
 
 const TOOL_LABELS_EN: Record<string, string> = {
@@ -127,8 +127,8 @@ const TOOL_LABELS_EN: Record<string, string> = {
   smtp_pools_list: 'List SMTP sender pools',
   org_units_list: 'List organization tree',
   persons_list: 'List target people',
-  rosters_list: 'List audience rosters',
-  roster_versions_list: 'List roster versions',
+  rosters_list: 'List drill rosters',
+  roster_members_list: 'List drill roster members',
   templates_create: 'Create Email Template',
   templates_update: 'Update Email Template',
   templates_clone: 'Clone Email Template',
@@ -145,7 +145,7 @@ const TOOL_LABELS_EN: Record<string, string> = {
   sites_update: 'Update Landing Site',
   org_units_create: 'Create Organization Unit',
   persons_create: 'Create Target Person',
-  audience_prepare_roster: 'Import People & Publish Roster',
+  audience_prepare_roster: 'Import People & Create Roster',
 };
 
 function getToolLabel(tool: string, locale: string): string {
@@ -188,7 +188,7 @@ function invalidateForCopilotTool(qc: QueryClient, tool: string) {
   }
 }
 
-export function GlobalAiChatView() {
+export function GlobalAiChatView({ noActiveModel = false }: { noActiveModel?: boolean }) {
   const { t, locale } = useT();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -481,7 +481,7 @@ export function GlobalAiChatView() {
               variant="pill"
               label={t('ai.global.chat.startersLabel')}
               items={starterItems}
-              disabled={streaming}
+              disabled={streaming || noActiveModel}
             />
           </div>
         ) : (
@@ -730,15 +730,15 @@ export function GlobalAiChatView() {
         <Textarea
           rows={2}
           value={input}
-          disabled={streaming || hasUnresolvedActions}
+          disabled={streaming || hasUnresolvedActions || noActiveModel}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => {
-            if (!e.shiftKey && e.key === 'Enter' && input.trim() && !streaming && !hasUnresolvedActions) {
+            if (!e.shiftKey && e.key === 'Enter' && input.trim() && !streaming && !hasUnresolvedActions && !noActiveModel) {
               e.preventDefault();
               void sendMessage();
             }
           }}
-          placeholder={t('ai.global.chat.placeholder')}
+          placeholder={t(noActiveModel ? 'ai.global.noModelPlaceholder' : 'ai.global.chat.placeholder')}
           className="bg-surface text-xs"
         />
         <div className="flex items-center justify-between gap-2">
@@ -757,7 +757,7 @@ export function GlobalAiChatView() {
             <Button
               size="sm"
               variant="primary"
-              disabled={!input.trim() || hasUnresolvedActions}
+              disabled={!input.trim() || hasUnresolvedActions || noActiveModel}
               onClick={() => void sendMessage()}
             >
               <Send className="h-3.5 w-3.5" />{t('ai.global.chat.send')}

@@ -1,126 +1,77 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@/design-system';
-import { Building2, CheckCircle2, Copy, Download, ExternalLink, GitCompareArrows, Plus, Trash2, UserPlus } from 'lucide-react';
+import { Building2, Download, ExternalLink, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  addRosterVersionMembers, batchRemoveRosterVersionMembers, createRosterVersion, deleteRosterVersion,
-  diffRosterVersions, downloadRosterVersionCsv, getPerson, getRoster, getRosterVersion,
-  getRosterVersionUsage, listOrgUnitMembers, listOrgUnits, listPeople, listRosterVersionMembers,
-  publishRosterVersion, removeRosterVersionMember,
+  addRosterMembers, batchRemoveRosterMembers, downloadRosterCsv, getPerson, getRoster,
+  getRosterUsage, listOrgUnitMembers, listOrgUnits, listPeople, listRosterMembers, removeRosterMember,
 } from '@/api/audience';
 import { getErrorMessage } from '@/api/client';
 import type { AddressResponse, PersonResponse, RosterMemberResponse } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
 import {
-  Badge, Button, Card, CardHeader, CardTitle, Combobox, EmptyState, Field, IconButton, Input,
-  LoadErrorAlert, Modal, ModalFooter, PageContainer, PageHeader, QueryBoundary, SearchInput, Select, Spinner,
+  Badge, Button, Card, Combobox, EmptyState, Field, IconButton, Modal, ModalFooter,
+  PageContainer, PageHeader, QueryBoundary, SearchInput, Select,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { exportSelectedCsv } from '@/lib/csv';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { formatDateTime } from '@/lib/format';
 import { invalidateQueryKeys, useAppMutation } from '@/lib/useAppMutation';
 import { useBatchAction } from '@/lib/useBatchAction';
-import { useConfirmAction, useConfirmDelete } from '@/lib/useConfirmAction';
-import { useFieldErrors } from '@/lib/useFieldErrors';
+import { useConfirmAction } from '@/lib/useConfirmAction';
 import { useTableState } from '@/lib/useTableState';
-import { useVirtualWindow } from '@/lib/useVirtualWindow';
 import { ActiveBadge, AudienceTableSurface, PersonIdentity, SelectionCsvBar } from './audienceShared';
-import { toOrgOptions, toVersionOptions } from './audienceUtils';
-
-function DiffColumn({
-  title, emptyText, sign, tone, members,
-}: { title: string; emptyText: string; sign: '+' | '-'; tone: 'success' | 'danger'; members: RosterMemberResponse[] }) {
-  const isAdd = tone === 'success';
-  const { containerRef, virtualized, startIndex, endIndex, topSpacerHeight, bottomSpacerHeight, onScroll } =
-    useVirtualWindow<HTMLDivElement>({ itemCount: members.length, estimateRowHeight: 22, overscan: 10, threshold: 60, fallbackViewportHeight: 224 });
-  const visible = virtualized ? members.slice(startIndex, endIndex) : members;
-  return (
-    <div className={cn('rounded-lg border p-3', isAdd ? 'border-success-border/60 bg-success-soft/25' : 'border-danger-border/60 bg-danger-soft/25')}>
-      <div className="mb-2 flex items-center justify-between text-xs font-semibold text-ink">
-        <span>{title}</span><Badge size="sm" tone={tone}>{sign}{members.length}</Badge>
-      </div>
-      <div ref={containerRef} onScroll={virtualized ? onScroll : undefined} className="max-h-56 space-y-1.5 overflow-y-auto overscroll-contain text-xs">
-        {members.length === 0 ? <div className="py-4 text-center text-ink-muted">{emptyText}</div> : (
-          <>
-            {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight }} aria-hidden="true" />}
-            {visible.map(m => (
-              <div key={m.person_id} className={cn('truncate font-mono', isAdd ? 'text-success-ink' : 'text-danger-ink')}>
-                {sign} {m.address} {m.display_name ? `(${m.display_name})` : ''}
-              </div>
-            ))}
-            {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight }} aria-hidden="true" />}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
+import { toOrgOptions } from './audienceUtils';
 
 export function RosterDetailPage() {
   const { id = '' } = useParams();
   const { t } = useT();
   const qc = useQueryClient();
   const confirmRun = useConfirmAction();
-  const confirmDelete = useConfirmDelete();
-  const verErrs = useFieldErrors<'note' | 'person_ids'>();
 
-  const [selectedVid, setSelectedVid] = useState('');
   const rosterQuery = useQuery({ queryKey: queryKeys.rosters.detail(id), queryFn: () => getRoster(id), enabled: Boolean(id) });
-  const versions = rosterQuery.data?.versions ?? [];
-  const effectiveVid = versions.some(v => v.id === selectedVid) ? selectedVid : (versions[0]?.id ?? '');
-
-  const memberTbl = useTableState('roster-version-members', 25, { resetKey: effectiveVid });
+  const memberTbl = useTableState('roster-members', 25, { resetKey: id });
   const pickerTbl = useTableState('roster-people-picker', 10);
 
-  const [newVer, setNewVer] = useState({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
-  const [newVerPersonIds, setNewVerPersonIds] = useState<string[]>([]);
-  const newVerPersonIdsRef = useRef<string[]>([]);
-  useEffect(() => { newVerPersonIdsRef.current = newVerPersonIds; }, [newVerPersonIds]);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
+  const [importOrgOpen, setImportOrgOpen] = useState(false);
+  const [importOrgId, setImportOrgId] = useState('');
+  const [importingOrg, setImportingOrg] = useState(false);
   const [pickedPersonIds, setPickedPersonIds] = useState<string[]>([]);
   const [addressOverrides, setAddressOverrides] = useState<Record<string, string>>({});
   const [loadedAddresses, setLoadedAddresses] = useState<Record<string, AddressResponse[]>>({});
-  const [diff, setDiff] = useState({ open: false, from: '', to: '' });
 
-  const importSessionRef = useRef(0);
   useEffect(() => {
-    importSessionRef.current += 1;
-    setSelectedVid('');
-    setNewVer({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false });
-    setNewVerPersonIds([]);
     setAddMembersOpen(false);
+    setImportOrgOpen(false);
+    setImportOrgId('');
     setPickedPersonIds([]);
     setAddressOverrides({});
-    setDiff({ open: false, from: '', to: '' });
   }, [id]);
 
-  const { setSearchReset: resetMemberSearch } = memberTbl;
-  useEffect(() => { resetMemberSearch(''); }, [effectiveVid, resetMemberSearch]);
-
   const membersQuery = useQuery({
-    queryKey: queryKeys.rosterVersions.members(effectiveVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
-    queryFn: () => listRosterVersionMembers(effectiveVid, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
-    enabled: Boolean(effectiveVid), placeholderData: prev => prev,
+    queryKey: queryKeys.rosters.members(id, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
+    queryFn: () => listRosterMembers(id, memberTbl.page, memberTbl.pageSize, memberTbl.debouncedSearch),
+    enabled: Boolean(id), placeholderData: prev => prev,
   });
-  const allVersionMembersQuery = useQuery({
-    queryKey: queryKeys.rosterVersions.detail(effectiveVid),
-    queryFn: () => getRosterVersion(effectiveVid),
-    enabled: addMembersOpen && Boolean(effectiveVid),
+  const allMembersQuery = useQuery({
+    queryKey: queryKeys.rosters.members(id, 'existing-ids'),
+    queryFn: () => fetchAllPages((p, s) => listRosterMembers(id, p, s), { pageSize: 100, maxPages: 200 }),
+    enabled: addMembersOpen && Boolean(id),
   });
-  const existingMemberIdSet = useMemo(() => {
-    const list = allVersionMembersQuery.data?.members ?? membersQuery.data?.data ?? [];
-    return new Set(list.map(m => m.person_id));
-  }, [allVersionMembersQuery.data?.members, membersQuery.data?.data]);
-  const usageQuery = useQuery({ queryKey: queryKeys.rosterVersions.usage(effectiveVid), queryFn: () => getRosterVersionUsage(effectiveVid), enabled: Boolean(effectiveVid) });
-  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: newVer.open });
+  const existingMemberIdSet = useMemo(
+    () => new Set((allMembersQuery.data ?? membersQuery.data?.data ?? []).map(m => m.person_id)),
+    [allMembersQuery.data, membersQuery.data?.data],
+  );
+  const usageQuery = useQuery({ queryKey: queryKeys.rosters.usage(id), queryFn: () => getRosterUsage(id), enabled: Boolean(id) });
+  const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: importOrgOpen });
   const peoplePickerQuery = useQuery({
     queryKey: queryKeys.people.picker(pickerTbl.page, pickerTbl.pageSize, pickerTbl.debouncedSearch),
     queryFn: () => listPeople(pickerTbl.page, pickerTbl.pageSize, { q: pickerTbl.debouncedSearch }),
-    enabled: addMembersOpen || newVer.open, placeholderData: prev => prev,
+    enabled: addMembersOpen, placeholderData: prev => prev,
   });
 
   useEffect(() => {
@@ -137,55 +88,49 @@ export function RosterDetailPage() {
     return () => { cancelled = true; };
   }, [addMembersOpen, peoplePickerQuery.data?.data, loadedAddresses]);
 
-  const diffQuery = useQuery({
-    queryKey: queryKeys.rosterVersions.diff(diff.from, diff.to),
-    queryFn: () => diffRosterVersions(diff.from, diff.to),
-    enabled: diff.open && Boolean(diff.from) && Boolean(diff.to) && diff.from !== diff.to,
-  });
-
-  const importSourceMembers = async (loadIds: () => Promise<string[]>) => {
-    const session = importSessionRef.current;
-    setNewVer(s => ({ ...s, importing: true }));
-    try {
-      const loaded = await loadIds();
-      if (importSessionRef.current !== session) return;
-      const merged = Array.from(new Set([...newVerPersonIdsRef.current, ...loaded]));
-      newVerPersonIdsRef.current = merged;
-      setNewVerPersonIds(merged);
-      verErrs.clearField('person_ids');
-      toast.success(t('roster.detail.verMembersHint', { count: merged.length }));
-    } catch (err) {
-      if (importSessionRef.current === session) toast.error(getErrorMessage(err));
-    } finally {
-      if (importSessionRef.current === session) setNewVer(s => ({ ...s, importing: false }));
-    }
-  };
-
-  const versionInvalidate = [queryKeys.rosterVersions.all(effectiveVid), queryKeys.rosters.detail(id)] as const;
-  const createVerMutation = useAppMutation({
-    mutationFn: () => createRosterVersion(id, { note: newVer.note.trim(), person_ids: newVerPersonIds, members: [] }),
-    successToast: created => t('roster.detail.createdVerToast', { no: created.version_no }), invalidate: [queryKeys.rosters.detail(id)],
-    onSuccess: created => { verErrs.clearAll(); setNewVer({ open: false, note: '', cloneVid: '', importOrgId: '', importing: false }); setNewVerPersonIds([]); setSelectedVid(created.id); },
-    onError: err => verErrs.setFromError(err),
-  });
-  const publishMutation = useAppMutation({ mutationFn: (vid: string) => publishRosterVersion(vid), successToast: t('roster.detail.publishedToast'), invalidate: versionInvalidate });
+  const rosterInvalidate = [queryKeys.rosters.all] as const;
   const addMembersMutation = useAppMutation({
     mutationFn: () =>
       pickedPersonIds.some(pid => Boolean(addressOverrides[pid]))
-        ? addRosterVersionMembers(effectiveVid, [], pickedPersonIds.map(pid => ({ person_id: pid, address_id: addressOverrides[pid] ?? '' })))
-        : addRosterVersionMembers(effectiveVid, pickedPersonIds),
-    successToast: res => t('roster.detail.addedMembersToast', { count: res.added }), invalidate: versionInvalidate,
+        ? addRosterMembers(id, [], pickedPersonIds.map(pid => ({ person_id: pid, address_id: addressOverrides[pid] ?? '' })))
+        : addRosterMembers(id, pickedPersonIds),
+    successToast: res => t('roster.detail.addedMembersToast', { count: res.added }),
+    invalidate: rosterInvalidate,
     onSuccess: () => { setPickedPersonIds([]); setAddressOverrides({}); setAddMembersOpen(false); },
   });
-  const removeMemberMutation = useAppMutation({ mutationFn: (pid: string) => removeRosterVersionMember(effectiveVid, pid), successToast: t('roster.detail.removedMemberToast'), invalidate: versionInvalidate });
+  const removeMemberMutation = useAppMutation({
+    mutationFn: (pid: string) => removeRosterMember(id, pid),
+    successToast: t('roster.detail.removedMemberToast'),
+    invalidate: rosterInvalidate,
+  });
   const { mutate: removeMemberMutate } = removeMemberMutation;
 
   const batchRemove = useBatchAction({
-    execute: pids => batchRemoveRosterVersionMembers(effectiveVid, pids),
-    onDone: () => { memberTbl.setSelectedIds([]); invalidateQueryKeys(qc, ...versionInvalidate); },
+    execute: pids => batchRemoveRosterMembers(id, pids),
+    onDone: () => { memberTbl.setSelectedIds([]); invalidateQueryKeys(qc, ...rosterInvalidate); },
   });
 
-  const activeVersion = useMemo(() => (rosterQuery.data?.versions ?? []).find(v => v.id === effectiveVid), [rosterQuery.data?.versions, effectiveVid]);
+  const handleImportOrg = async () => {
+    if (!importOrgId) return;
+    setImportingOrg(true);
+    try {
+      const people = await fetchAllPages((p, s) => listOrgUnitMembers(importOrgId, p, s, '', true), { pageSize: 100, maxPages: 100 });
+      const ids = Array.from(new Set(people.map(p => p.id)));
+      if (ids.length === 0) {
+        toast.info(t('orgUnit.empty'));
+        return;
+      }
+      const res = await addRosterMembers(id, ids);
+      toast.success(t('roster.detail.addedMembersToast', { count: res.added }));
+      setImportOrgOpen(false);
+      setImportOrgId('');
+      invalidateQueryKeys(qc, ...rosterInvalidate);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setImportingOrg(false);
+    }
+  };
 
   const memberColumns = useMemo<ColumnDef<RosterMemberResponse, unknown>[]>(
     () => [
@@ -194,7 +139,7 @@ export function RosterDetailPage() {
       { accessorKey: 'status', header: t('common.status'), cell: ({ row }) => <ActiveBadge active={row.original.status === 'active'} /> },
       {
         id: 'actions', header: t('common.actions'), enableSorting: false,
-        cell: ({ row }) => activeVersion?.editable ? (
+        cell: ({ row }) => (
           <div className="flex justify-end">
             <IconButton
               label={t('common.delete')}
@@ -206,15 +151,10 @@ export function RosterDetailPage() {
               <Trash2 className="h-3.5 w-3.5 text-danger" />
             </IconButton>
           </div>
-        ) : null,
+        ),
       },
     ],
-    [activeVersion?.editable, confirmRun, removeMemberMutate, t],
-  );
-
-  const orgCol: ColumnDef<PersonResponse, unknown> = useMemo(
-    () => ({ accessorKey: 'org_path', header: t('audience.people.col.org'), cell: ({ row }) => <span className="text-xs text-ink-secondary">{row.original.org_path || t('audience.people.unassigned')}</span> }),
-    [t],
+    [confirmRun, removeMemberMutate, t],
   );
 
   const addPeopleColumns = useMemo<ColumnDef<PersonResponse, unknown>[]>(
@@ -228,7 +168,12 @@ export function RosterDetailPage() {
           const hasMulti = rowAddresses.length > 1 && !alreadyIn;
           return (
             <div className={cn('min-w-0 space-y-1', alreadyIn && 'opacity-60')}>
-              <PersonIdentity compact name={hasMulti ? '' : p.display_name} email={hasMulti ? (p.display_name || p.primary_address) : p.primary_address} badge={alreadyIn && <Badge size="sm" tone="neutral">{t('roster.detail.alreadyInVersion')}</Badge>} />
+              <PersonIdentity
+                compact
+                name={hasMulti ? '' : p.display_name}
+                email={hasMulti ? (p.display_name || p.primary_address) : p.primary_address}
+                badge={alreadyIn && <Badge size="sm" tone="neutral">{t('roster.detail.alreadyInRoster')}</Badge>}
+              />
               {hasMulti && (
                 <div onClick={e => e.stopPropagation()}>
                   <Select
@@ -243,230 +188,130 @@ export function RosterDetailPage() {
           );
         },
       },
-      orgCol,
+      {
+        accessorKey: 'org_path', header: t('audience.people.col.org'),
+        cell: ({ row }) => <span className="text-xs text-ink-secondary">{row.original.org_path || t('audience.people.unassigned')}</span>,
+      },
     ],
-    [addressOverrides, existingMemberIdSet, loadedAddresses, orgCol, t],
+    [addressOverrides, existingMemberIdSet, loadedAddresses, t],
   );
 
-  const newVerPeopleColumns = useMemo<ColumnDef<PersonResponse, unknown>[]>(
-    () => [{ accessorKey: 'display_name', header: t('audience.people.col.person'), cell: ({ row }) => <PersonIdentity compact name={row.original.display_name} email={row.original.primary_address} /> }, orgCol],
-    [orgCol, t],
-  );
-
-  const sharedPickerProps = {
-    tbl: pickerTbl, query: peoplePickerQuery, rowKey: (p: PersonResponse) => p.id, className: 'shadow-none', skeletonRows: 4,
-    toolbar: <SearchInput value={pickerTbl.search} onChange={pickerTbl.setSearchReset} placeholder={t('audience.people.searchPlaceholder')} className="w-full" />,
+  const openAddMembers = () => {
+    setPickedPersonIds([]);
+    setAddressOverrides({});
+    pickerTbl.setSearchReset('');
+    setAddMembersOpen(true);
   };
 
   return (
     <PageContainer>
       <QueryBoundary isLoading={rosterQuery.isLoading} error={rosterQuery.error} data={rosterQuery.data} onRetry={() => void rosterQuery.refetch()}>
-        {({ roster, versions }) => {
-          const versionOptions = toVersionOptions(versions, t);
+        {roster => {
           const usageCampaigns = usageQuery.data?.campaigns ?? [];
+          const desc = [roster.org_unit_name, roster.notes].filter(Boolean).join(' · ') || t('roster.detail.subtitle');
           return (
-            <>
+            <div className="space-y-5">
               <PageHeader
-                backTo="/targets?tab=rosters" backLabel={t('audience.tab.rosters')} title={roster.name} description={roster.notes || t('roster.detail.subtitle')}
+                backTo="/targets?tab=rosters" backLabel={t('audience.tab.rosters')} title={roster.name} description={desc}
                 actions={
                   <>
-                    {versions.length >= 2 && (
-                      <Button variant="secondary" size="sm" onClick={() => setDiff({ open: true, from: versions[1]!.id, to: versions[0]!.id })}>
-                        <GitCompareArrows className="h-3.5 w-3.5" />{t('audience.rosters.diff')}
-                      </Button>
-                    )}
-                    <Button
-                      variant="primary" size="sm"
-                      onClick={() => { verErrs.clearAll(); setNewVerPersonIds([]); pickerTbl.setSearchReset(''); setNewVer({ open: true, note: '', cloneVid: '', importOrgId: '', importing: false }); }}
-                    >
-                      <Plus className="h-3.5 w-3.5" />{t('audience.rosters.newVersion')}
+                    <Button size="sm" variant="secondary" onClick={() => { void downloadRosterCsv(roster.id).catch(err => toast.error(getErrorMessage(err))); }}>
+                      <Download className="h-3.5 w-3.5" />{t('audience.people.exportCsv')}
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => { setImportOrgId(''); setImportOrgOpen(true); }}>
+                      <Building2 className="h-3.5 w-3.5" />{t('audience.roster.importOrg')}
+                    </Button>
+                    <Button size="sm" variant="primary" onClick={openAddMembers}>
+                      <UserPlus className="h-3.5 w-3.5" />{t('roster.detail.addMembers')}
                     </Button>
                   </>
                 }
               />
 
-              <div className="grid gap-6 @4xl/page:grid-cols-12">
-                <Card className="self-start @4xl/page:col-span-4">
-                  <CardHeader><CardTitle>{t('roster.detail.historyTitle', { count: versions.length })}</CardTitle></CardHeader>
-                  <div className="divide-y divide-border">
-                    {versions.length === 0 ? <EmptyState title={t('roster.detail.noVersions')} className="py-8" /> : versions.map(ver => (
-                      <button
-                        key={ver.id} type="button" aria-current={effectiveVid === ver.id ? 'true' : undefined} onClick={() => setSelectedVid(ver.id)}
-                        className={cn('flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-hover', effectiveVid === ver.id && 'bg-brand-soft/45')}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-sm font-semibold text-ink">v{ver.version_no}</span>
-                            <Badge size="sm" tone={ver.status === 'published' ? 'success' : 'neutral'}>{ver.status === 'published' ? t('roster.detail.statusPublished') : t('roster.detail.statusDraft')}</Badge>
-                          </div>
-                          <div className="mt-0.5 text-xs text-ink-muted tnum">{t('campaign.wizard.memberCount', { count: ver.member_count })} · {formatDateTime(ver.created_at)}</div>
-                          {ver.note && <div className="mt-0.5 truncate text-[11px] text-ink-muted" title={ver.note}>{ver.note}</div>}
-                        </div>
-                      </button>
+              <Card className="p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-ink">{t('roster.detail.usageTitle')}</span>
+                  <Badge size="sm" tone={usageCampaigns.length > 0 ? 'brand' : 'neutral'}>
+                    {usageCampaigns.length > 0 ? t('roster.detail.usageCount', { count: usageCampaigns.length }) : t('roster.detail.usageNone')}
+                  </Badge>
+                </div>
+                {usageCampaigns.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {usageCampaigns.map(c => (
+                      <Link key={c.campaign_id} to={`/campaigns/${c.campaign_id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/40 px-2.5 py-1 text-xs text-ink transition-colors hover:border-brand hover:text-brand-ink">
+                        <span className="font-medium">{c.campaign_name}</span>
+                        <span className="font-mono text-[11px] text-ink-muted tnum">({c.target_count})</span>
+                        <ExternalLink className="h-3 w-3 text-ink-muted" />
+                      </Link>
                     ))}
                   </div>
-                </Card>
+                )}
+              </Card>
 
-                <div className="space-y-4 @4xl/page:col-span-8">
-                  {activeVersion && (
-                    <Card className="p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-ink">{t('roster.detail.usageTitle')}</span>
-                        <Badge size="sm" tone={usageCampaigns.length > 0 ? 'brand' : 'neutral'}>
-                          {usageCampaigns.length > 0 ? t('roster.detail.usageCount', { count: usageCampaigns.length }) : t('roster.detail.usageNone')}
-                        </Badge>
-                      </div>
-                      {usageCampaigns.length > 0 && (
-                        <div className="mt-2.5 flex flex-wrap gap-2">
-                          {usageCampaigns.map(c => (
-                            <Link key={c.campaign_id} to={`/campaigns/${c.campaign_id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted/40 px-2.5 py-1 text-xs text-ink transition-colors hover:border-brand hover:text-brand-ink">
-                              <span className="font-medium">{c.campaign_name}</span>
-                              <span className="font-mono text-[11px] text-ink-muted tnum">({c.target_count})</span>
-                              <ExternalLink className="h-3 w-3 text-ink-muted" />
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                    </Card>
-                  )}
-
-                  <AudienceTableSurface
-                    tbl={memberTbl} query={membersQuery} hideFooter={!activeVersion} rowKey={m => m.person_id} columns={memberColumns}
-                    toolbar={
-                      activeVersion ? (
-                        <>
-                          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
-                            <span>{t('roster.detail.membersHeader', { no: activeVersion.version_no })}</span>
-                            <Badge size="sm" tone="neutral">{t('campaign.wizard.memberCount', { count: activeVersion.member_count })}</Badge>
-                            <SearchInput value={memberTbl.search} onChange={memberTbl.setSearchReset} placeholder={t('audience.people.searchPlaceholder')} className="w-48 font-normal" />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Button size="sm" variant="secondary" onClick={() => { void downloadRosterVersionCsv(activeVersion.id).catch(err => toast.error(getErrorMessage(err))); }}><Download className="h-3.5 w-3.5" />{t('audience.people.exportCsv')}</Button>
-                            {activeVersion.editable && (
-                              <Button size="sm" variant="secondary" onClick={() => { setPickedPersonIds([]); setAddressOverrides({}); pickerTbl.setSearchReset(''); setAddMembersOpen(true); }}><UserPlus className="h-3.5 w-3.5" />{t('roster.detail.addMembers')}</Button>
-                            )}
-                            {activeVersion.status === 'draft' && (
-                              <>
-                                <Button
-                                  size="sm" variant="soft" loading={publishMutation.isPending}
-                                  onClick={() => confirmRun({ title: t('roster.detail.publishConfirmTitle'), description: t('roster.detail.publishConfirmDesc', { no: activeVersion.version_no }), confirmLabel: t('roster.detail.publishLock') }, () => publishMutation.mutate(activeVersion.id))}
-                                >
-                                  <CheckCircle2 className="h-3.5 w-3.5" />{t('roster.detail.publishLock')}
-                                </Button>
-                                <IconButton
-                                  size="icon" variant="dangerOutline" label={t('roster.detail.deleteDraftTitle')}
-                                  onClick={() => {
-                                    const baseDesc = t('roster.detail.deleteDraftConfirm', { no: activeVersion.version_no });
-                                    void confirmDelete({
-                                      title: t('roster.detail.deleteDraftTitle'),
-                                      description: usageCampaigns.length > 0 ? `${t('roster.detail.deleteInUseWarn', { count: usageCampaigns.length })} ${baseDesc}` : baseDesc,
-                                      run: () => deleteRosterVersion(activeVersion.id),
-                                      invalidate: [queryKeys.rosters.detail(id)],
-                                      onDeleted: () => setSelectedVid(''),
-                                    });
-                                  }}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </IconButton>
-                              </>
-                            )}
-                          </div>
-                        </>
-                      ) : <span className="text-xs text-ink-muted">{t('roster.detail.selectVersionPrompt')}</span>
-                    }
-                    selectionBar={
-                      <SelectionCsvBar
-                        count={memberTbl.selectedIds.length} onClear={() => memberTbl.setSelectedIds([])}
-                        onExport={() => exportSelectedCsv(memberTbl.selectedIds, membersQuery.data?.data ?? [], m => m.person_id, `roster_${effectiveVid}_members_selected.csv`, [t('audience.people.nameLabel'), t('campaign.detail.targets.col.email')], m => [m.display_name || '', m.address])}
-                        afterExport={
-                          activeVersion?.editable && (
-                            <Button
-                              size="xs" variant="dangerOutline" loading={batchRemove.pending}
-                              onClick={() => memberTbl.selectedIds.length > 0 && confirmRun({ title: t('common.batchDeleteConfirmTitle', { count: memberTbl.selectedIds.length }), description: t('audience.roster.batchRemoveConfirm', { count: memberTbl.selectedIds.length }), confirmLabel: t('common.delete'), danger: true }, () => batchRemove.run(memberTbl.selectedIds))}
-                            >
-                              <Trash2 className="h-3 w-3" />{t('common.batchDelete')}
-                            </Button>
-                          )
-                        }
-                      />
-                    }
-                    emptyState={
-                      <EmptyState
-                        title={memberTbl.debouncedSearch.trim() ? t('common.noResults') : t('roster.detail.noMembers')}
-                        action={memberTbl.debouncedSearch.trim() ? <Button size="sm" variant="secondary" onClick={() => memberTbl.setSearch('')}>{t('common.resetFilters')}</Button> : undefined}
-                        className="py-10"
-                      />
+              <AudienceTableSurface
+                tbl={memberTbl} query={membersQuery} rowKey={m => m.person_id} columns={memberColumns}
+                toolbar={
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink">
+                    <span>{t('roster.detail.membersHeader')}</span>
+                    <Badge size="sm" tone="neutral">{t('campaign.wizard.memberCount', { count: roster.member_count })}</Badge>
+                    <SearchInput value={memberTbl.search} onChange={memberTbl.setSearchReset} placeholder={t('audience.people.searchPlaceholder')} className="w-56 font-normal" />
+                  </div>
+                }
+                selectionBar={
+                  <SelectionCsvBar
+                    count={memberTbl.selectedIds.length} onClear={() => memberTbl.setSelectedIds([])}
+                    onExport={() => exportSelectedCsv(memberTbl.selectedIds, membersQuery.data?.data ?? [], m => m.person_id, `roster_${roster.id}_members_selected.csv`, [t('audience.people.nameLabel'), t('campaign.detail.targets.col.email')], m => [m.display_name || '', m.address])}
+                    afterExport={
+                      <Button
+                        size="xs" variant="dangerOutline" loading={batchRemove.pending}
+                        onClick={() => memberTbl.selectedIds.length > 0 && confirmRun({ title: t('common.batchDeleteConfirmTitle', { count: memberTbl.selectedIds.length }), description: t('audience.roster.batchRemoveConfirm', { count: memberTbl.selectedIds.length }), confirmLabel: t('common.delete'), danger: true }, () => batchRemove.run(memberTbl.selectedIds))}
+                      >
+                        <Trash2 className="h-3 w-3" />{t('common.batchDelete')}
+                      </Button>
                     }
                   />
-                </div>
-              </div>
+                }
+                emptyState={
+                  <EmptyState
+                    title={memberTbl.debouncedSearch.trim() ? t('common.noResults') : t('roster.detail.noMembers')}
+                    action={
+                      memberTbl.debouncedSearch.trim()
+                        ? <Button size="sm" variant="secondary" onClick={() => memberTbl.setSearch('')}>{t('common.resetFilters')}</Button>
+                        : <Button size="sm" variant="primary" onClick={openAddMembers}><UserPlus className="h-3.5 w-3.5" />{t('roster.detail.addMembers')}</Button>
+                    }
+                    className="py-10"
+                  />
+                }
+              />
 
               <Modal
-                open={newVer.open} dirty={Boolean(newVer.note.trim() || newVerPersonIds.length > 0) && !createVerMutation.isPending} onOpenChange={open => setNewVer(s => ({ ...s, open }))} title={t('roster.detail.newVerTitle')} size="lg"
-                footer={<ModalFooter confirmLabel={t('common.create')} confirmDisabled={newVerPersonIds.length === 0} confirmLoading={createVerMutation.isPending} onConfirm={() => createVerMutation.mutate()} />}
-              >
-                <div className="space-y-4">
-                  <Field label={t('roster.detail.verNoteLabel')} error={verErrs.errors.note}>
-                    <Input value={newVer.note} hasError={Boolean(verErrs.errors.note)} onChange={e => { setNewVer(s => ({ ...s, note: e.target.value })); verErrs.clearField('note'); }} placeholder={t('roster.detail.verNotePlaceholder')} />
-                  </Field>
-                  <div className="grid gap-3 rounded-lg border border-border bg-surface-muted/30 p-3 sm:grid-cols-2">
-                    {versions.length > 0 && (
-                      <Field label={t('audience.roster.cloneFrom')}>
-                        <div className="flex items-center gap-1.5">
-                          <Select size="sm" value={newVer.cloneVid} onValueChange={cloneVid => setNewVer(s => ({ ...s, cloneVid }))} allowEmpty emptyLabel={t('common.none')} options={versionOptions} className="min-w-0 flex-1" />
-                          <Button size="sm" variant="secondary" disabled={!newVer.cloneVid || newVer.importing} loading={newVer.importing} onClick={() => void importSourceMembers(async () => ((await getRosterVersion(newVer.cloneVid)).members ?? []).map(m => m.person_id))}><Copy className="h-3.5 w-3.5" /></Button>
-                        </div>
-                      </Field>
-                    )}
-                    <Field label={t('audience.roster.importOrg')}>
-                      <div className="flex items-center gap-1.5">
-                        <Combobox size="sm" value={newVer.importOrgId} onValueChange={importOrgId => setNewVer(s => ({ ...s, importOrgId }))} allowEmpty emptyLabel={t('common.none')} searchPlaceholder={t('audience.people.searchOrg')} className="min-w-0 flex-1" options={toOrgOptions(orgUnitsQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) }))} />
-                        <Button size="sm" variant="secondary" disabled={!newVer.importOrgId || newVer.importing} loading={newVer.importing} onClick={() => void importSourceMembers(async () => (await fetchAllPages((p, s) => listOrgUnitMembers(newVer.importOrgId, p, s, '', true), { pageSize: 100, maxPages: 100 })).map(p => p.id))}><Building2 className="h-3.5 w-3.5" /></Button>
-                      </div>
-                    </Field>
-                  </div>
-                  <Field label={t('roster.detail.verMembersLabel')} required hint={t('roster.detail.verMembersHint', { count: newVerPersonIds.length })} error={verErrs.errors.person_ids}>
-                    <AudienceTableSurface
-                      {...sharedPickerProps} tableWrapClassName="max-h-64 overflow-y-auto overscroll-contain"
-                      selectedIds={newVerPersonIds} onSelectionChange={ids => { setNewVerPersonIds(ids); verErrs.clearField('person_ids'); }}
-                      emptyState={<EmptyState title={t('audience.people.empty')} className="py-6" />} columns={newVerPeopleColumns}
-                    />
-                  </Field>
-                </div>
-              </Modal>
-
-              <Modal
-                open={addMembersOpen} dirty={pickedPersonIds.length > 0 && !addMembersMutation.isPending} onOpenChange={setAddMembersOpen} title={t('roster.detail.addMembersTitle')} description={t('roster.detail.addMembersDesc')} size="lg"
+                open={addMembersOpen} dirty={pickedPersonIds.length > 0 && !addMembersMutation.isPending} onOpenChange={setAddMembersOpen}
+                title={t('roster.detail.addMembersTitle')} description={t('roster.detail.addMembersDesc')} size="lg"
                 footer={<ModalFooter confirmLabel={t('roster.detail.addSelected', { count: pickedPersonIds.length })} confirmDisabled={pickedPersonIds.length === 0} confirmLoading={addMembersMutation.isPending} onConfirm={() => addMembersMutation.mutate()} />}
               >
                 <AudienceTableSurface
-                  {...sharedPickerProps} tableWrapClassName="max-h-72 overflow-y-auto overscroll-contain"
+                  tbl={pickerTbl} query={peoplePickerQuery} rowKey={(p: PersonResponse) => p.id} className="shadow-none" skeletonRows={4}
+                  toolbar={<SearchInput value={pickerTbl.search} onChange={pickerTbl.setSearchReset} placeholder={t('audience.people.searchPlaceholder')} className="w-full" />}
+                  tableWrapClassName="max-h-72 overflow-y-auto overscroll-contain"
                   selectedIds={pickedPersonIds} onSelectionChange={ids => setPickedPersonIds(ids.filter(pid => !existingMemberIdSet.has(pid)))}
                   emptyState={<EmptyState title={t('roster.detail.noMatchPeople')} className="py-6" />} columns={addPeopleColumns}
                 />
               </Modal>
 
-              <Modal open={diff.open} onOpenChange={open => setDiff(s => ({ ...s, open }))} title={t('roster.detail.diffTitle')} size="lg" footer={<ModalFooter onCancel={() => setDiff(s => ({ ...s, open: false }))} cancelLabel={t('common.close')} />}>
-                <div className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label={t('roster.detail.diffFrom')}><Select value={diff.from} onValueChange={from => setDiff(s => ({ ...s, from }))} options={versionOptions} /></Field>
-                    <Field label={t('roster.detail.diffTo')}><Select value={diff.to} onValueChange={to => setDiff(s => ({ ...s, to }))} options={versionOptions} /></Field>
-                  </div>
-                  {diff.from && diff.to && diff.from === diff.to ? (
-                    <EmptyState title={t('roster.detail.diffSameError')} className="py-8" />
-                  ) : diffQuery.isError ? (
-                    <LoadErrorAlert error={diffQuery.error} onRetry={() => void diffQuery.refetch()} />
-                  ) : diffQuery.data ? (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <DiffColumn title={t('roster.detail.diffAdded')} emptyText={t('roster.detail.diffNoAdded')} sign="+" tone="success" members={diffQuery.data.added} />
-                      <DiffColumn title={t('roster.detail.diffRemoved')} emptyText={t('roster.detail.diffNoRemoved')} sign="-" tone="danger" members={diffQuery.data.removed} />
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center gap-2 py-10 text-xs text-ink-muted"><Spinner size={20} /><span>{t('roster.detail.diffLoading')}</span></div>
-                  )}
-                </div>
+              <Modal
+                open={importOrgOpen} onOpenChange={setImportOrgOpen}
+                title={t('roster.detail.importOrgTitle')} description={t('roster.detail.importOrgDesc')} size="md"
+                footer={<ModalFooter confirmLabel={t('roster.detail.importOrgBtn')} confirmDisabled={!importOrgId} confirmLoading={importingOrg} onConfirm={() => void handleImportOrg()} />}
+              >
+                <Field label={t('campaign.wizard.selectOrg')} required>
+                  <Combobox
+                    value={importOrgId} onValueChange={setImportOrgId}
+                    searchPlaceholder={t('audience.people.searchOrg')}
+                    options={toOrgOptions(orgUnitsQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) }))}
+                  />
+                </Field>
               </Modal>
-            </>
+            </div>
           );
         }}
       </QueryBoundary>

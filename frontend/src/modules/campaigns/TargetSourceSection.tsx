@@ -1,16 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Search, UserCheck, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { getRoster, listOrgUnits, listPeople, listRosters, resolvePeopleByAddresses } from '@/api/audience';
+import { listOrgUnits, listPeople, listRosters, resolvePeopleByAddresses } from '@/api/audience';
 import { getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Checkbox, Combobox, Field, SearchInput, Segmented, Select, Skeleton, Textarea, type ComboboxOption } from '@/design-system';
+import { Badge, Button, Checkbox, Combobox, Field, SearchInput, Segmented, Skeleton, Textarea, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
 import { normalizeMailboxInput } from '@/lib/format';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { toOrgOptions, toRosterOptions, toVersionOptions } from '@/modules/audience/audienceUtils';
+import { toOrgOptions, toRosterOptions } from '@/modules/audience/audienceUtils';
 import { parseEmailList, type PickedPerson, type TargetSource, type TargetSourceController } from './campaignHelpers';
 import { RowErrorsAlert } from './campaignUi';
 
@@ -103,25 +103,16 @@ function PeopleTargetPicker({ selected, onChange }: { selected: PickedPerson[]; 
 }
 
 export function TargetSourceSection({
-  open, state: s, emailsLabel, titledErrors, labelSourceField, autoPickRosterVersion, orgOptions: externalOrgOptions, errors, onClearError,
+  open, state: s, emailsLabel, titledErrors, labelSourceField, orgOptions: externalOrgOptions, errors, onClearError,
 }: {
   open: boolean; state: TargetSourceController; emailsLabel: string;
-  titledErrors?: boolean; labelSourceField?: boolean; autoPickRosterVersion?: boolean;
-  orgOptions?: ComboboxOption[]; errors?: { emails?: string; org?: string; rosterVersion?: string };
-  onClearError?: (field: 'all' | 'emails' | 'org' | 'rosterVersion') => void;
+  titledErrors?: boolean; labelSourceField?: boolean;
+  orgOptions?: ComboboxOption[]; errors?: { emails?: string; org?: string; roster?: string };
+  onClearError?: (field: 'all' | 'emails' | 'org' | 'roster') => void;
 }) {
   const { t } = useT();
   const orgUnitsQuery = useQuery({ queryKey: queryKeys.orgUnits.picker, queryFn: () => listOrgUnits(false), enabled: open && s.source === 'org' && !externalOrgOptions });
   const rostersQuery = useQuery({ queryKey: queryKeys.rosters.picker, queryFn: () => fetchAllPages((page, pageSize) => listRosters(page, pageSize)), enabled: open && s.source === 'roster' });
-  const rosterDetailQuery = useQuery({ queryKey: queryKeys.rosters.detail(s.rosterId), queryFn: () => getRoster(s.rosterId), enabled: open && s.source === 'roster' && Boolean(s.rosterId) });
-
-  useEffect(() => {
-    if (!autoPickRosterVersion || !s.rosterId || s.rosterVerId) return;
-    const versions = rosterDetailQuery.data?.versions ?? [];
-    const pick = versions.find(v => v.status === 'published') ?? versions[0];
-    if (pick) s.setRosterVerId(pick.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoPickRosterVersion, s.rosterId, s.rosterVerId, rosterDetailQuery.data]);
 
   const orgOptions = externalOrgOptions ?? toOrgOptions(orgUnitsQuery.data?.units ?? [], u => ({ badge: t('campaign.wizard.memberCount', { count: u.member_count }) }));
 
@@ -174,25 +165,15 @@ export function TargetSourceSection({
         </div>
       )}
       {s.source === 'roster' && (
-        <div className="space-y-3">
-          <Field label={t('campaign.wizard.selectRoster')}>
-            <Combobox
-              value={s.rosterId}
-              onValueChange={v => { s.setRosterId(v); s.setRosterVerId(''); }}
-              searchPlaceholder={t('campaign.wizard.searchRoster')}
-              options={toRosterOptions(rostersQuery.data ?? [], t)}
-            />
-          </Field>
-          {s.rosterId && (
-            <Field label={t('campaign.wizard.selectRosterVersion')} error={errors?.rosterVersion}>
-              <Select
-                value={s.rosterVerId}
-                onValueChange={v => { s.setRosterVerId(v); onClearError?.('rosterVersion'); }}
-                options={toVersionOptions(rosterDetailQuery.data?.versions ?? [], t, true)}
-              />
-            </Field>
-          )}
-        </div>
+        <Field label={t('campaign.wizard.selectRoster')} error={errors?.roster}>
+          <Combobox
+            value={s.rosterId}
+            hasError={Boolean(errors?.roster)}
+            onValueChange={v => { s.setRosterId(v); onClearError?.('roster'); }}
+            searchPlaceholder={t('campaign.wizard.searchRoster')}
+            options={toRosterOptions(rostersQuery.data ?? [], t)}
+          />
+        </Field>
       )}
       {s.source === 'people' && <PeopleTargetPicker selected={s.pickedPeople} onChange={s.setPickedPeople} />}
       {!titledErrors && <RowErrorsAlert errors={s.rowErrors} />}

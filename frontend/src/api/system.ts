@@ -8,17 +8,18 @@ import { getActiveLocale } from '@/i18n';
 import { withAdminApiPath } from '@/lib/adminPath';
 import { streamAiSseChunks } from '@/lib/sseStream';
 import type {
-  ActionOKResponse, AuditFacetsResponse, AuditLog, BatchResultResponse, CreateLLMConfigRequest,
-  CreateMCPTokenRequest, DBVacuumResponse, DeletedCountResponse, DropEvent, EmailBounce,
-  FetchLLMModelsRequest, GeoIPDBFileInfo, GeoIPIntranetZone, GeoIPLocation, GeoIPStatus,
-  LLMConfigResponse, LLMModelsResponse, MCPGroupCallStat, MCPGroupsResponse, MCPRevokeResponse,
-  MCPStatsResetResponse, MCPStatsResponse, MCPStatsSummary, MCPTokenCallStat,
-  MCPTokenCreatedResponse, MCPTokenResponse, MCPToolCallStat, MillisTime, Notification,
-  NotificationStats, NotificationWebhooksResponse, PaginatedResponse, RetentionPolicy,
-  RetentionRunResult, SystemUpdateApplyResult, SystemUpdateBackup, SystemUpdateManifest,
-  SystemUpdateOnlineCheck, SystemUpdatePreflight, SystemUpdateRecord, SystemUpdateStaged,
-  SystemUpdateStatus, TestLLMRequest, UnreadCountResponse, UpdateLLMConfigRequest,
-  UpdateNotificationWebhooksRequest, VhostPortsConfig, WebhookTestRequest,
+  ActionOKResponse, AuditFacetsResponse, AuditLog, BannedEmail, BannedEmailsResponse,
+  BatchResultResponse, CreateLLMConfigRequest, CreateMCPTokenRequest, DBVacuumResponse,
+  DeletedCountResponse, DropEvent, FetchLLMModelsRequest, GeoIPDBFileInfo, GeoIPIntranetZone,
+  GeoIPLocation, GeoIPStatus, LLMConfigResponse, LLMModelsResponse, MCPGroupCallStat,
+  MCPGroupsResponse, MCPRevokeResponse, MCPStatsResetResponse, MCPStatsResponse,
+  MCPStatsSummary, MCPTokenCallStat, MCPTokenCreatedResponse, MCPTokenResponse,
+  MCPToolCallStat, MillisTime, Notification, NotificationStats, NotificationWebhooksResponse,
+  PaginatedResponse, RetentionPolicy, RetentionRunResult, SystemUpdateApplyResult,
+  SystemUpdateBackup, SystemUpdateManifest, SystemUpdateOnlineCheck, SystemUpdatePreflight,
+  SystemUpdateRecord, SystemUpdateStaged, SystemUpdateStatus, TestLLMRequest,
+  UnreadCountResponse, UpdateLLMConfigRequest, UpdateNotificationWebhooksRequest,
+  VhostPortsConfig, WebhookTestRequest,
 } from './generated';
 
 export const listNotifications = (page = 1, pageSize = 20, unreadOnly = false, types: string[] = []) =>
@@ -236,12 +237,20 @@ export interface AccessGuardEvent {
   id: string; at: string; entry: string; dimension: string; rule: string; key: string;
   hits: number; until: string; manual: boolean; note?: string; released: boolean; active: boolean;
 }
-export interface AccessGuardStatus {
-  config: AccessGuardConfig; events: AccessGuardEvent[]; stats: Record<string, number>;
-  manual_bans: Array<{ ip: string; note: string; until: string }>;
+export interface AccessGuardManualBan {
+  ip: string;
+  note: string;
+  created_at?: string;
+  until?: string;
+  permanent?: boolean;
 }
-export interface BlockedEmailItem { email: string; note?: string; created_at?: string }
-export interface BlockedEmailsResponse { emails: BlockedEmailItem[]; dropped: number }
+export interface AccessGuardStatus {
+  config: AccessGuardConfig;
+  events: AccessGuardEvent[];
+  stats: Record<string, number>;
+  manual_bans: AccessGuardManualBan[];
+}
+export type BannedEmailSourceFilter = '' | 'auto' | 'manual';
 export interface MCPSettings { enabled: boolean; groups: string[]; allow_sending: boolean }
 export type {
   MCPGroupCallStat, MCPStatsResetResponse, MCPStatsResponse, MCPStatsSummary,
@@ -262,16 +271,18 @@ export const getUaFilters = apiCall<{ rules: UAFilterRule[] }>('settingsUaFilter
 export const updateUaFilters = (rules: UAFilterRule[]) => apiRequest<{ rules: UAFilterRule[] }>('settingsUaFiltersPut', { body: { rules } });
 export const getAccessGuard = apiCall<AccessGuardStatus>('settingsAccessGuardGet');
 export const updateAccessGuard = apiWithBody<AccessGuardConfig, AccessGuardConfig>('settingsAccessGuardPut');
-export const addAccessGuardBan = (ip: string, note: string, hours: number) =>
-  apiRequest<ActionOKResponse>('settingsAccessGuardBanAdd', { body: { ip, note, hours } });
+export const addAccessGuardBan = (ip: string, note: string, hours: number, permanent = false) =>
+  apiRequest<ActionOKResponse>('settingsAccessGuardBanAdd', { body: { ip, note, hours, permanent } });
 export const removeAccessGuardBan = (ip: string) => apiRequest<ActionOKResponse>('settingsAccessGuardBanRemove', { body: { ip } });
 export const unbanAccessGuard = (rule: string, key: string) => apiRequest<ActionOKResponse>('settingsAccessGuardUnban', { body: { rule, key } });
-export const listBlockedEmails = apiCall<BlockedEmailsResponse>('settingsBlockedEmailsGet');
-export const addBlockedEmail = (email: string, note: string) => apiRequest<BlockedEmailsResponse>('settingsBlockedEmailsAdd', { body: { email, note } });
-export const removeBlockedEmail = (email: string) => apiRequest<BlockedEmailsResponse>('settingsBlockedEmailsRemove', { body: { email } });
-export const listEmailBounces = apiPaged<EmailBounce>('settingsBouncesGet');
-export const addEmailBounce = (email: string, reason = '') => apiRequest<EmailBounce>('settingsBouncesAdd', { body: { email, reason } });
-export const removeEmailBounce = (email: string) => apiRequest<void>('settingsBouncesRemove', { query: { email }, responseType: 'void' });
+export const listBannedEmails = (page = 1, pageSize = 10, q = '', source: BannedEmailSourceFilter = '') =>
+  apiRequest<BannedEmailsResponse>('settingsBannedEmailsGet', {
+    query: { page, page_size: pageSize, q: q || undefined, source: source || undefined },
+  });
+export const addBannedEmail = (email: string, reason = '') =>
+  apiRequest<BannedEmail>('settingsBannedEmailsAdd', { body: { email, reason } });
+export const removeBannedEmail = (email: string) =>
+  apiRequest<void>('settingsBannedEmailsRemove', { query: { email }, responseType: 'void' });
 export const getRetentionPolicy = apiCall<RetentionPolicy>('settingsRetentionGet');
 export const updateRetentionPolicy = apiWithBody<RetentionPolicy, RetentionPolicy>('settingsRetentionPut');
 export const runRetentionNow = apiCall<RetentionRunResult>('settingsRetentionRun', { timeoutMs: 5 * 60_000 });

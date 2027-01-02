@@ -292,7 +292,7 @@ func (s *Server) serveMessage(w http.ResponseWriter, r *http.Request, settings S
 			},
 			"serverInfo": map[string]any{"name": "phishguard", "version": version.Version},
 			"instructions": "PHISHGUARD security-awareness training platform MCP server.\n" +
-				"- High-leverage composite tools: start with drill_overview (1 call for readiness, ops, MCP settings, and asset inventory), use audience_prepare_roster (1 call to import people + org paths + published roster), campaign_summary (config + precheck + funnel + jobs), and campaign_debrief (1-call JSON report + auto-masked form submissions).\n" +
+				"- High-leverage composite tools: start with drill_overview (1 call for readiness, ops, MCP settings, and asset inventory), use audience_prepare_roster (1 call to import people + org paths + drill roster), campaign_summary (config + precheck + funnel + jobs), and campaign_debrief (1-call JSON report + auto-masked form submissions).\n" +
 				"- In compact mode (?mode=compact, recommended), use mcp_search_tools (supports EN/ZH keywords) and mcp_invoke_tool to discover and call any enabled tool.\n" +
 				"- Read built-in guides via resources/read: phishguard://guides/drill-sop, phishguard://guides/template-variables, phishguard://guides/scenario-schema.\n" +
 				"- Fast paths: prefer kits_instantiate, scenarios_create_from_blueprint, or scenarios_import over manual page-by-page creation.\n" +

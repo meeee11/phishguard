@@ -22,7 +22,14 @@ const renderLogin = () =>
   );
 
 describe('LoginPage', () => {
-  beforeEach(() => { loginMock.mockReset(); prefetchMock.mockReset(); window.localStorage.clear(); window.sessionStorage.clear(); });
+  beforeEach(() => {
+    loginMock.mockReset();
+    prefetchMock.mockReset();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    document.documentElement.removeAttribute('data-accent');
+    document.documentElement.removeAttribute('data-theme');
+  });
 
   it('keeps legal reading separate from authorization, restores focus, and submits trimmed credentials', async () => {
     window.sessionStorage.setItem('pg_notice_accepted', '1');
@@ -34,7 +41,7 @@ describe('LoginPage', () => {
     expect(checkbox).not.toBeChecked();
     expect(submit).toBeDisabled();
 
-    const readTerms = screen.getByRole('button', { name: '《免责声明与使用条款》' });
+    const readTerms = screen.getByRole('button', { name: '《使用条款》' });
     readTerms.focus();
     fireEvent.click(readTerms);
     expect(await screen.findByText('授权演练专用 · 严禁未授权使用')).toBeInTheDocument();
@@ -80,5 +87,22 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: '进入控制台' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('45');
+  });
+
+  it('lets users switch accent and theme from top-right appearance menu', () => {
+    renderLogin();
+    const trigger = screen.getByRole('button', { name: '外观设置' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog', { name: '外观设置' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: '深钴蓝' }));
+    expect(document.documentElement.getAttribute('data-accent')).toBe('cobalt');
+
+    fireEvent.click(screen.getByRole('radio', { name: '深色' }));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '外观设置' })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });

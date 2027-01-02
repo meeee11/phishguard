@@ -81,7 +81,7 @@ describe('CampaignsPage', () => {
     expect(screen.getAllByRole('button', { name: '新建演练' })).toHaveLength(1);
   });
 
-  it('renders unified metric strip, live spotlight, color-coded table, and 3-column card view with topology', async () => {
+  it('renders unified metric strip, color-coded table, and 3-column card view with topology', async () => {
     const user = userEvent.setup();
     mocks.getDashboardSummary.mockResolvedValue(makeSummary({
       campaign_total: 2, target_total: 100, unique_targets_covered: 12, org_people_total: 12,
@@ -103,8 +103,8 @@ describe('CampaignsPage', () => {
 
     renderWithProviders(<CampaignsPage />, { initialEntries: ['/campaigns'], routePath: '/campaigns' });
 
-    expect(await screen.findByText('正在进行中的演练')).toBeInTheDocument();
-    expect(screen.getAllByText('2026 Q4 域控密码过期演练').length).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText('2026 Q4 域控密码过期演练')).toBeInTheDocument();
+    expect(screen.queryByText('正在进行中的演练')).not.toBeInTheDocument();
     expect(screen.getByText('PG-2026-001')).toBeInTheDocument();
     expect(screen.getByText('凭据收集')).toBeInTheDocument();
     expect(screen.getByText('综合中招率')).toBeInTheDocument();

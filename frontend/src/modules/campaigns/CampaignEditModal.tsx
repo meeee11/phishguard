@@ -5,7 +5,7 @@ import { updateCampaign } from '@/api/campaigns';
 import { getErrorMessage } from '@/api/client';
 import type { Campaign } from '@/api/generated';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, Input, Modal, ModalClose, Switch, Textarea } from '@/design-system';
+import { Badge, Button, Field, Input, Modal, ModalClose, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { useSaveShortcut } from '@/lib/useSaveShortcut';
@@ -13,7 +13,7 @@ import { CustomHeadersEditor } from '@/modules/smtp/CustomHeadersEditor';
 import { headersMapToRows, rowsToHeadersMap, type CustomHeaderRow } from '@/modules/smtp/customHeaders';
 import { routesFromApi, routesSig, routesToApi, type SenderKind, type SenderRouteRow } from './campaignHelpers';
 import { CampaignSenderRoutesEditor } from './CampaignSenderRoutesEditor';
-import { ResourceComboField, SenderPickerBox } from './campaignUi';
+import { CampaignTrackingPrivacyBox, ResourceComboField, SenderPickerBox } from './campaignUi';
 import { useCampaignResources } from './useCampaignResources';
 
 export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: Campaign | null; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -24,7 +24,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
     'name' | 'notes' | 'email_template_id' | 'build_recipe_id' | 'site_service_id' | 'smtp_account_id' | 'smtp_pool_id' | 'org_unit_id' | 'custom_headers' | 'sender_routes'
   >();
 
-  const [form, setForm] = useState({ name: '', notes: '', templateId: '', recipeId: '', siteId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', orgUnitId: '', redactPasswords: false });
+  const [form, setForm] = useState({ name: '', notes: '', templateId: '', recipeId: '', siteId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', orgUnitId: '', trackPixel: true, redactPasswords: false });
   const [headerRows, setHeaderRows] = useState<CustomHeaderRow[]>([]);
   const [routeRows, setRouteRows] = useState<SenderRouteRow[]>([]);
   const patch = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm(prev => ({ ...prev, [k]: v }));
@@ -37,7 +37,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
     setForm({
       name: campaign.name, notes: campaign.notes ?? '', templateId: campaign.email_template_id ?? '', recipeId: campaign.build_recipe_id ?? '', siteId: campaign.site_service_id ?? '',
       senderKind: campaign.smtp_pool_id ? 'pool' : 'account', smtpAccountId: campaign.smtp_account_id ?? '', smtpPoolId: campaign.smtp_pool_id ?? '', orgUnitId: campaign.org_unit_id ?? '',
-      redactPasswords: campaign.redact_passwords === 1,
+      trackPixel: campaign.track_pixel !== 0, redactPasswords: campaign.redact_passwords === 1,
     });
     setHeaderRows(headersMapToRows(campaign.custom_headers));
     setRouteRows(routesFromApi(campaign.sender_routes));
@@ -53,7 +53,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
         name: form.name.trim(), notes: form.notes.trim(), email_template_id: form.templateId, build_recipe_id: form.recipeId, site_service_id: form.siteId,
         smtp_account_id: form.senderKind === 'account' ? form.smtpAccountId : '',
         smtp_pool_id: form.senderKind === 'pool' ? form.smtpPoolId : '',
-        org_unit_id: form.orgUnitId, redact_passwords: form.redactPasswords ? 1 : 0, custom_headers: rowsToHeadersMap(headerRows),
+        org_unit_id: form.orgUnitId, track_pixel: form.trackPixel ? 1 : 0, redact_passwords: form.redactPasswords ? 1 : 0, custom_headers: rowsToHeadersMap(headerRows),
         sender_routes: routesToApi(routeRows),
       }),
     onSuccess: () => {
@@ -75,6 +75,7 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
       (form.senderKind === 'account' ? form.smtpAccountId : '') !== (campaign.smtp_account_id ?? '') ||
       (form.senderKind === 'pool' ? form.smtpPoolId : '') !== (campaign.smtp_pool_id ?? '') ||
       form.orgUnitId !== (campaign.org_unit_id ?? '') ||
+      form.trackPixel !== (campaign.track_pixel !== 0) ||
       form.redactPasswords !== (campaign.redact_passwords === 1) ||
       JSON.stringify(rowsToHeadersMap(headerRows)) !== JSON.stringify(campaign.custom_headers ?? {}) ||
       routesSig(routeRows) !== routesSig(campaign.sender_routes ?? [])
@@ -126,13 +127,12 @@ export function CampaignEditModal({ campaign, open, onOpenChange }: { campaign: 
           smtpOptions={res.smtpOptions}
           error={fieldErrs.errors.sender_routes}
         />
-        <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-muted/35 p-3.5">
-          <div className="space-y-1">
-            <div className="text-sm font-medium text-ink">{t('campaign.privacy.redactPasswords')}</div>
-            <p className="text-xs leading-relaxed text-ink-muted">{t('campaign.privacy.redactPasswordsHint')}</p>
-          </div>
-          <Switch checked={form.redactPasswords} aria-label={t('campaign.privacy.redactPasswords')} onCheckedChange={v => patch('redactPasswords', v)} />
-        </div>
+        <CampaignTrackingPrivacyBox
+          trackPixel={form.trackPixel}
+          onTrackPixelChange={v => patch('trackPixel', v)}
+          redactPasswords={form.redactPasswords}
+          onRedactPasswordsChange={v => patch('redactPasswords', v)}
+        />
         <CustomHeadersEditor rows={headerRows} onChange={next => { setHeaderRows(next); fieldErrs.clearField('custom_headers'); }} description={t('campaign.headers.desc')} error={fieldErrs.errors.custom_headers} />
         <Field label={t('common.remark')} error={fieldErrs.errors.notes}>
           <Textarea rows={3} value={form.notes} hasError={Boolean(fieldErrs.errors.notes)} onChange={e => { patch('notes', e.target.value); fieldErrs.clearField('notes'); }} />

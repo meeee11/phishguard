@@ -174,7 +174,7 @@ func TestPersonAddressUniquenessImportReclaimAndMemberships(t *testing.T) {
 	}
 }
 
-func TestRosterVersioningFreezeInUseGuardAndDiff(t *testing.T) {
+func TestRosterMembersEnrollmentAndDeletion(t *testing.T) {
 	ctx, st := context.Background(), openTestStore(t)
 
 	alice, err := st.CreatePerson(ctx, Person{DisplayName: "Alice", Addresses: []PersonAddress{{Address: "alice@r.test", IsPrimary: true}}})
@@ -188,52 +188,41 @@ func TestRosterVersioningFreezeInUseGuardAndDiff(t *testing.T) {
 	}
 
 	// Pinned address owned by another person refused.
-	if _, err := st.CreateRosterVersion(ctx, roster.ID, "bad", []RosterMember{{PersonID: alice.ID, AddressID: bob.Addresses[0].ID}}); !errors.Is(err, ErrAddressNotOwned) {
+	if _, err := st.AddRosterMembers(ctx, roster.ID, []RosterMember{{PersonID: alice.ID, AddressID: bob.Addresses[0].ID}}); !errors.Is(err, ErrAddressNotOwned) {
 		t.Fatalf("foreign pinned addr err = %v", err)
 	}
-	v1, err := st.CreateRosterVersion(ctx, roster.ID, "v1", []RosterMember{{PersonID: alice.ID}})
+	added, err := st.AddRosterMembers(ctx, roster.ID, []RosterMember{{PersonID: alice.ID}, {PersonID: bob.ID}})
 	mustOK(t, err)
-	v1, err = st.PublishRosterVersion(ctx, v1.ID)
+	if added != 2 {
+		t.Fatalf("AddRosterMembers = %d, want 2", added)
+	}
+	mustOK(t, st.RemoveRosterMember(ctx, roster.ID, alice.ID))
+	members, totalMembers, err := st.ListRosterMembersPage(ctx, roster.ID, "", 1, 20)
 	mustOK(t, err)
-
-	// Published version is frozen, blocks deleting version, roster, and member person.
-	if _, err := st.AddRosterMembers(ctx, v1.ID, []RosterMember{{PersonID: bob.ID}}); !errors.Is(err, ErrRosterVersionFrozen) {
-		t.Fatalf("add to published err = %v", err)
-	}
-	if err := st.RemoveRosterMember(ctx, v1.ID, alice.ID); !errors.Is(err, ErrRosterVersionFrozen) {
-		t.Fatalf("remove from published err = %v", err)
-	}
-	if err := st.DeleteRosterVersion(ctx, v1.ID); !errors.Is(err, ErrRosterVersionPublished) {
-		t.Fatalf("delete published version err = %v", err)
-	}
-	if err := st.DeleteRoster(ctx, roster.ID); !errors.Is(err, ErrRosterHasPublishedVersion) {
-		t.Fatalf("delete roster with published version err = %v", err)
-	}
-	if err := st.DeletePerson(ctx, alice.ID); !errors.Is(err, ErrPersonInPublishedRoster) {
-		t.Fatalf("delete person in published roster err = %v", err)
+	if totalMembers != 1 || len(members) != 1 || members[0].PersonID != bob.ID {
+		t.Fatalf("members after remove = %+v (total=%d)", members, totalMembers)
 	}
 
-	// Diff between v1 and v2 + order guard.
-	v2, err := st.CreateRosterVersion(ctx, roster.ID, "v2", []RosterMember{{PersonID: bob.ID}})
-	mustOK(t, err)
-	diff, err := st.DiffRosterVersions(ctx, v1.ID, v2.ID)
-	mustOK(t, err)
-	if len(diff.Added) != 1 || diff.Added[0].PersonID != bob.ID || len(diff.Removed) != 1 || diff.Removed[0].PersonID != alice.ID {
-		t.Fatalf("diff = %+v", diff)
-	}
-	if _, err := st.DiffRosterVersions(ctx, v2.ID, v1.ID); !errors.Is(err, ErrRosterDiffOrder) {
-		t.Fatalf("reversed diff err = %v", err)
-	}
-
-	// Enrolling campaign pins v2 (draft) so DeleteRosterVersion refuses ErrRosterVersionInUse.
+	// Enrolling campaign copies roster members and records usage; deleting roster detaches cleanly.
 	camp, err := st.CreateCampaign(ctx, Campaign{Name: "roster drill"})
 	mustOK(t, err)
-	added, skipped, err := st.AddTargetsFromRosterVersion(ctx, camp.ID, v2.ID)
+	enrolled, skipped, err := st.AddTargetsFromRoster(ctx, camp.ID, roster.ID)
 	mustOK(t, err)
-	if added != 1 || skipped != 0 {
-		t.Fatalf("AddTargetsFromRosterVersion = %d/%d", added, skipped)
+	if enrolled != 1 || skipped != 0 {
+		t.Fatalf("AddTargetsFromRoster = %d/%d", enrolled, skipped)
 	}
-	if err := st.DeleteRosterVersion(ctx, v2.ID); !errors.Is(err, ErrRosterVersionInUse) {
-		t.Fatalf("delete in-use draft version err = %v", err)
+	usages, err := st.ListCampaignsByRoster(ctx, roster.ID)
+	mustOK(t, err)
+	if len(usages) != 1 || usages[0].CampaignID != camp.ID || usages[0].TargetCount != 1 {
+		t.Fatalf("usages = %+v", usages)
 	}
+	mustOK(t, st.DeleteRoster(ctx, roster.ID))
+	// Campaign target snapshot remains intact after roster deletion.
+	targets, total, err := st.ListTargets(ctx, camp.ID, 1, 10)
+	mustOK(t, err)
+	if total != 1 || len(targets) != 1 || targets[0].RosterID != "" {
+		t.Fatalf("targets after roster delete = %+v (total=%d)", targets, total)
+	}
+	// Deleting a person also succeeds cleanly.
+	mustOK(t, st.DeletePerson(ctx, bob.ID))
 }

@@ -1,18 +1,16 @@
 import { apiBatchIds, apiById, apiDelById, apiIdBody, apiRequest, apiWithBody, downloadEndpointFile, fileFormData } from './client';
 import type {
   AddRosterMembersResponse, AssignMembershipRequest, BatchResultResponse, CreateOrgUnitRequest,
-  CreatePersonRequest, CreateRosterRequest, CreateRosterVersionRequest, ImportPeopleCSVResponse,
-  ImportSkippedRow, MembershipResponse, OrgDeletionImpact, OrgRiskTrendPoint, OrgUnitListResponse,
-  OrgUnitResponse, PaginatedResponse, PersonDetailResponse, PersonFacetsResponse,
-  PersonFormSubmissionsResponse, PersonMembershipsResponse, PersonResolveResponse, PersonResponse,
-  PersonRiskProfile, PersonRostersResponse, RosterDetailResponse, RosterDiffResponse,
-  RosterMemberRequest, RosterMemberResponse, RosterResponse, RosterVersionDetail,
-  RosterVersionResponse, RosterVersionUsageResponse, UpdateOrgUnitRequest, UpdatePersonRequest,
-  UpdateRosterRequest,
+  CreatePersonRequest, CreateRosterRequest, ImportPeopleCSVResponse, ImportSkippedRow,
+  MembershipResponse, OrgDeletionImpact, OrgRiskTrendPoint, OrgUnitListResponse, OrgUnitResponse,
+  PaginatedResponse, PersonDetailResponse, PersonFacetsResponse, PersonFormSubmissionsResponse,
+  PersonMembershipsResponse, PersonResolveResponse, PersonResponse, PersonRiskProfile,
+  PersonRostersResponse, RosterMemberRequest, RosterMemberResponse, RosterResponse,
+  RosterUsageResponse, UpdateOrgUnitRequest, UpdatePersonRequest, UpdateRosterRequest,
 } from './generated';
 
 export interface PeopleFilterQuery {
-  q?: string; org_unit_id?: string; include_descendants?: boolean; roster_version_id?: string;
+  q?: string; org_unit_id?: string; include_descendants?: boolean; roster_id?: string;
   tag?: string; status?: string; unplaced?: boolean; sort_by?: string; sort_dir?: 'asc' | 'desc';
 }
 export type ImportPeopleCsvResponse = ImportPeopleCSVResponse;
@@ -20,7 +18,7 @@ export type { ImportSkippedRow };
 
 const peopleQuery = (f: PeopleFilterQuery) => ({
   q: f.q, org_unit_id: f.org_unit_id, include_descendants: f.include_descendants ? '1' : undefined,
-  roster_version_id: f.roster_version_id, tag: f.tag, status: f.status, unplaced: f.unplaced ? '1' : undefined,
+  roster_id: f.roster_id, tag: f.tag, status: f.status, unplaced: f.unplaced ? '1' : undefined,
 });
 
 export const listOrgUnits = (includeStats = true, asOf?: number) =>
@@ -75,7 +73,7 @@ export const listPeopleFacets = (filter: PeopleFilterQuery = {}) =>
     query: {
       q: filter.q, org_unit_id: filter.org_unit_id,
       include_descendants: filter.include_descendants === false ? '0' : undefined,
-      roster_version_id: filter.roster_version_id, status: filter.status, unplaced: filter.unplaced ? '1' : undefined,
+      roster_id: filter.roster_id, status: filter.status, unplaced: filter.unplaced ? '1' : undefined,
     },
   });
 export const getPersonRisk = apiById<PersonRiskProfile>('personsRisk');
@@ -100,27 +98,21 @@ export function importPeopleCsv(
 
 export const listRosters = (page = 1, pageSize = 20, q = '', orgUnitId = '') =>
   apiRequest<PaginatedResponse<RosterResponse>>('rostersList', { query: { page, page_size: pageSize, q, org_unit_id: orgUnitId } });
-export const getRoster = apiById<RosterDetailResponse>('rostersGet');
+export const getRoster = apiById<RosterResponse>('rostersGet');
 export const createRoster = apiWithBody<RosterResponse, CreateRosterRequest>('rostersCreate');
 export const updateRoster = apiIdBody<RosterResponse, UpdateRosterRequest>('rostersUpdate');
 export const deleteRoster = apiDelById('rostersDelete');
 export const batchDeleteRosters = apiBatchIds<BatchResultResponse>('rostersBatchDelete');
-export const createRosterVersion = apiIdBody<RosterVersionResponse, CreateRosterVersionRequest>('rosterVersionsCreate');
-export const getRosterVersion = (vid: string) => apiRequest<RosterVersionDetail>('rosterVersionGet', { params: { vid } });
-export const listRosterVersionMembers = (vid: string, page = 1, pageSize = 25, q = '') =>
-  apiRequest<PaginatedResponse<RosterMemberResponse>>('rosterVersionMembersList', { params: { vid }, query: { page, page_size: pageSize, q } });
-export const getRosterVersionUsage = (vid: string) => apiRequest<RosterVersionUsageResponse>('rosterVersionUsage', { params: { vid } });
-export const publishRosterVersion = (vid: string) => apiRequest<RosterVersionResponse>('rosterVersionPublish', { params: { vid } });
-export const deleteRosterVersion = (vid: string) => apiRequest<void>('rosterVersionDelete', { params: { vid }, responseType: 'void' });
-export const addRosterVersionMembers = (vid: string, personIds: string[], members?: RosterMemberRequest[]) =>
-  apiRequest<AddRosterMembersResponse>('rosterVersionAddMembers', { params: { vid }, body: members?.length ? { members } : { person_ids: personIds } });
-export const batchRemoveRosterVersionMembers = (vid: string, personIds: string[]) =>
-  apiRequest<BatchResultResponse>('rosterVersionBatchRemoveMembers', { params: { vid }, body: { ids: personIds } });
-export const removeRosterVersionMember = (vid: string, pid: string) =>
-  apiRequest<void>('rosterVersionRemoveMember', { params: { vid, pid }, responseType: 'void' });
-export const diffRosterVersions = (fromVid: string, toVid: string) =>
-  apiRequest<RosterDiffResponse>('rosterVersionsDiff', { query: { from: fromVid, to: toVid } });
+export const listRosterMembers = (id: string, page = 1, pageSize = 25, q = '') =>
+  apiRequest<PaginatedResponse<RosterMemberResponse>>('rosterMembersList', { params: { id }, query: { page, page_size: pageSize, q } });
+export const getRosterUsage = apiById<RosterUsageResponse>('rostersUsage');
+export const addRosterMembers = (id: string, personIds: string[], members?: RosterMemberRequest[]) =>
+  apiRequest<AddRosterMembersResponse>('rosterAddMembers', { params: { id }, body: members?.length ? { members } : { person_ids: personIds } });
+export const batchRemoveRosterMembers = (id: string, personIds: string[]) =>
+  apiRequest<BatchResultResponse>('rosterBatchRemoveMembers', { params: { id }, body: { ids: personIds } });
+export const removeRosterMember = (id: string, pid: string) =>
+  apiRequest<void>('rosterRemoveMember', { params: { id, pid }, responseType: 'void' });
 export const downloadPeopleCsv = (filter: PeopleFilterQuery = {}) =>
   downloadEndpointFile('personsExport', { query: peopleQuery(filter), fallbackFilename: 'people.csv' });
-export const downloadRosterVersionCsv = (vid: string) =>
-  downloadEndpointFile('rosterVersionExport', { params: { vid }, fallbackFilename: `roster-${vid}.csv` });
+export const downloadRosterCsv = (id: string) =>
+  downloadEndpointFile('rostersExport', { params: { id }, fallbackFilename: `roster-${id}.csv` });

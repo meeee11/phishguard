@@ -7,7 +7,7 @@ import { getRoster } from '@/api/audience';
 import { createCampaign } from '@/api/campaigns';
 import { ApiError, getErrorMessage } from '@/api/client';
 import { queryKeys } from '@/api/queryKeys';
-import { Badge, Button, Field, Input, ModalClose, Sheet, Switch, Textarea } from '@/design-system';
+import { Badge, Button, Field, Input, ModalClose, Sheet, Textarea } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { useFieldErrors } from '@/lib/useFieldErrors';
@@ -15,11 +15,11 @@ import { CustomHeadersEditor } from '@/modules/smtp/CustomHeadersEditor';
 import { rowsToHeadersMap, type CustomHeaderRow } from '@/modules/smtp/customHeaders';
 import { routesToApi, useTargetSourceState, type SenderKind, type SenderRouteRow } from './campaignHelpers';
 import { CampaignSenderRoutesEditor } from './CampaignSenderRoutesEditor';
-import { ResourceComboField, SenderPickerBox } from './campaignUi';
+import { CampaignTrackingPrivacyBox, ResourceComboField, SenderPickerBox } from './campaignUi';
 import { TargetSourceSection } from './TargetSourceSection';
 import { useCampaignResources } from './useCampaignResources';
 
-const INIT_FORM = { name: '', notes: '', orgUnitId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', templateId: '', recipeId: '', siteId: '', redactPasswords: false };
+const INIT_FORM = { name: '', notes: '', orgUnitId: '', senderKind: 'account' as SenderKind, smtpAccountId: '', smtpPoolId: '', templateId: '', recipeId: '', siteId: '', trackPixel: true, redactPasswords: false };
 
 export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useT();
@@ -63,11 +63,11 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
         smtp_account_id: form.senderKind === 'account' ? form.smtpAccountId : '',
         smtp_pool_id: form.senderKind === 'pool' ? form.smtpPoolId : '',
         email_template_id: form.templateId, build_recipe_id: form.recipeId, site_service_id: form.siteId,
-        redact_passwords: form.redactPasswords ? 1 : 0,
+        track_pixel: form.trackPixel ? 1 : 0, redact_passwords: form.redactPasswords ? 1 : 0,
         targets: ts.source === 'emails' ? ts.parsedEmails : [],
         org_unit_target_id: ts.source === 'org' && ts.orgUnitId ? ts.orgUnitId : undefined,
         include_descendants: ts.source === 'org' ? ts.includeDesc : undefined,
-        roster_version_id: ts.source === 'roster' && ts.rosterVerId ? ts.rosterVerId : undefined,
+        roster_id: ts.source === 'roster' && ts.rosterId ? ts.rosterId : undefined,
         person_ids: ts.source === 'people' && ts.pickedPeople.length > 0 ? ts.pickedPeople.map(p => p.id) : undefined,
         custom_headers: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,
         sender_routes: senderRoutes.length > 0 ? senderRoutes : undefined,
@@ -95,7 +95,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
   const selectedSite = res.sites.find(s => s.id === form.siteId);
   const selectedSiteStopped = Boolean(selectedSite && selectedSite.status !== 'running');
   const selectedOrgUnit = ts.source === 'org' ? res.orgUnits.find(u => u.id === ts.orgUnitId) : undefined;
-  const selectedRosterVer = ts.source === 'roster' ? selectedRosterQuery.data?.versions?.find(v => v.id === ts.rosterVerId) : undefined;
+  const selectedRoster = ts.source === 'roster' ? selectedRosterQuery.data : undefined;
   const targetSummary = (() => {
     if (ts.source === 'emails') {
       return { sourceLabel: t('campaign.wizard.sourceEmails'), count: ts.validEmailCount, detail: ts.validEmailCount > 0 ? t('campaign.wizard.targetSummaryCount', { count: ts.validEmailCount }) : '' };
@@ -106,16 +106,15 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
       return { sourceLabel: t('campaign.wizard.sourceOrg'), count: ts.orgUnitId ? Math.max(count, ts.includeDesc ? 1 : count) : 0, detail: orgName ? `${orgName} (${t('campaign.wizard.memberCount', { count })})` : '' };
     }
     if (ts.source === 'roster') {
-      const count = selectedRosterVer?.member_count ?? 0;
-      const rName = selectedRosterQuery.data?.roster?.name;
-      return { sourceLabel: t('campaign.wizard.sourceRoster'), count: ts.rosterVerId ? count : 0, detail: selectedRosterVer ? `${rName ? `${rName} ` : ''}v${selectedRosterVer.version_no} (${t('campaign.wizard.memberCount', { count })})` : '' };
+      const count = selectedRoster?.member_count ?? 0;
+      return { sourceLabel: t('campaign.wizard.sourceRoster'), count: ts.rosterId ? count : 0, detail: selectedRoster ? `${selectedRoster.name} (${t('campaign.wizard.memberCount', { count })})` : '' };
     }
     return { sourceLabel: t('campaign.targets.byPersons'), count: ts.pickedPeople.length, detail: ts.pickedPeople.length > 0 ? t('campaign.wizard.targetSummaryCount', { count: ts.pickedPeople.length }) : '' };
   })();
   const hasNoTargets = targetSummary.count === 0;
   const customHeaderKeys = Object.keys(rowsToHeadersMap(headerRows)).filter(Boolean);
   const validRouteCount = routesToApi(routeRows).length;
-  const isDirty = Boolean(form.name.trim() || form.notes.trim() || form.orgUnitId || form.templateId || form.recipeId || form.siteId || form.redactPasswords || headerRows.length > 0 || routeRows.length > 0 || ts.isDirty);
+  const isDirty = Boolean(form.name.trim() || form.notes.trim() || form.orgUnitId || form.templateId || form.recipeId || form.siteId || !form.trackPixel || form.redactPasswords || headerRows.length > 0 || routeRows.length > 0 || ts.isDirty);
 
   return (
     <Sheet
@@ -182,13 +181,12 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
           <Field label={t('common.remark')} error={fieldErrs.errors.notes}>
             <Textarea value={form.notes} hasError={Boolean(fieldErrs.errors.notes)} onChange={e => { patch('notes', e.target.value); fieldErrs.clearField('notes'); }} placeholder={t('campaign.wizard.notesPlaceholder')} />
           </Field>
-          <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-surface-muted/35 p-3.5">
-            <div className="space-y-1">
-              <div className="text-sm font-medium text-ink">{t('campaign.privacy.redactPasswords')}</div>
-              <p className="text-xs leading-relaxed text-ink-muted">{t('campaign.privacy.redactPasswordsHint')}</p>
-            </div>
-            <Switch checked={form.redactPasswords} aria-label={t('campaign.privacy.redactPasswords')} onCheckedChange={v => patch('redactPasswords', v)} />
-          </div>
+          <CampaignTrackingPrivacyBox
+            trackPixel={form.trackPixel}
+            onTrackPixelChange={v => patch('trackPixel', v)}
+            redactPasswords={form.redactPasswords}
+            onRedactPasswordsChange={v => patch('redactPasswords', v)}
+          />
         </div>
       )}
 
@@ -219,7 +217,7 @@ export function CampaignWizardModal({ open, onOpenChange }: { open: boolean; onO
       {step === 2 && (
         <div className="space-y-4">
           <TargetSourceSection
-            open={open} state={ts} emailsLabel={t('campaign.wizard.emailsLabel')} titledErrors labelSourceField autoPickRosterVersion
+            open={open} state={ts} emailsLabel={t('campaign.wizard.emailsLabel')} titledErrors labelSourceField
             orgOptions={res.orgOptions} errors={{ emails: fieldErrs.errors.targets }}
             onClearError={f => { if (f === 'emails') fieldErrs.clearField('targets'); }}
           />

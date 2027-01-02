@@ -307,30 +307,20 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var campaignID, targetID, tokenID, targetEmail, personID string
-	var canaryTok store.TrackingToken
 	attributed := false
-	isCanary := false
 	strictRedact := false
 	if rawToken != "" {
 		if tok, _, ok := sr.lookupTokenDigest(r, bgCtx, rawToken); ok && tok.CampaignID != "" && tok.TargetID != "" {
-			// Prevent cross-site attribution & canary spoofing and respect afterCampaignEnd fallback policy.
+			// Prevent cross-site attribution and respect afterCampaignEnd fallback policy.
 			if sid, _, hasSite := sr.campaignSiteInfo(bgCtx, tok.CampaignID); hasSite && sid == siteID {
 				strictRedact = sr.campaignRedactsPasswords(bgCtx, tok.CampaignID)
-				if tok.IsCanary {
-					isCanary, canaryTok = true, tok
-				}
 				if cfg.fallback.afterCampaignEnd && sr.campaignEnded(bgCtx, tok.CampaignID) {
-					if !isCanary {
-						sc.serveFallbackAndLog(w, r, start)
-						return
-					}
-				} else {
-					campaignID, targetID, tokenID, attributed = tok.CampaignID, tok.TargetID, tok.ID, true
-					if !isCanary {
-						if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-							targetEmail, personID = target.Email, target.PersonID
-						}
-					}
+					sc.serveFallbackAndLog(w, r, start)
+					return
+				}
+				campaignID, targetID, tokenID, attributed = tok.CampaignID, tok.TargetID, tok.ID, true
+				if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
+					targetEmail, personID = target.Email, target.PersonID
 				}
 			}
 		}
@@ -417,40 +407,30 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 	slices.Sort(redactedKeys)
 
 	clientIP := shared.ClientIP(r)
-	if isCanary {
-		cbMeta, _ := json.Marshal(map[string]any{
-			"rule_path":    rule.path,
-			"method":       r.Method,
-			"request_path": safePath,
-			"body_bytes":   bodyBytes,
-		})
-		sr.recordCanaryEvent(bgCtx, canaryTok, "callback_captured", clientIP, truncateUTF8(r.UserAgent(), 512), "", string(cbMeta))
-	} else {
-		capItem := store.SiteCallbackCapture{
-			SiteServiceID: siteID,
-			RulePath:      rule.path,
-			Method:        r.Method,
-			RequestPath:   safePath,
-			QueryJSON:     string(queryBytes),
-			HeadersJSON:   string(headersBytes),
-			BodyPreview:   bodyPreview,
-			BodyBytes:     bodyBytes,
-			BodyTruncated: bodyTruncated,
-			ContentType:   truncateUTF8(ct, 128),
-			RedactedKeys:  redactedKeys,
-			SourceIP:      clientIP,
-			UserAgent:     truncateUTF8(r.UserAgent(), 512),
-			Referer:       truncateUTF8(safeReferer, 1024),
-			Origin:        truncateUTF8(strings.TrimSpace(r.Header.Get("Origin")), 256),
-			CampaignID:    campaignID,
-			TargetID:      targetID,
-			TokenID:       tokenID,
-			TargetEmail:   targetEmail,
-			Attributed:    attributed,
-		}
-		if _, err := sr.store.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
-			logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, safePath, err)
-		}
+	capItem := store.SiteCallbackCapture{
+		SiteServiceID: siteID,
+		RulePath:      rule.path,
+		Method:        r.Method,
+		RequestPath:   safePath,
+		QueryJSON:     string(queryBytes),
+		HeadersJSON:   string(headersBytes),
+		BodyPreview:   bodyPreview,
+		BodyBytes:     bodyBytes,
+		BodyTruncated: bodyTruncated,
+		ContentType:   truncateUTF8(ct, 128),
+		RedactedKeys:  redactedKeys,
+		SourceIP:      clientIP,
+		UserAgent:     truncateUTF8(r.UserAgent(), 512),
+		Referer:       truncateUTF8(safeReferer, 1024),
+		Origin:        truncateUTF8(strings.TrimSpace(r.Header.Get("Origin")), 256),
+		CampaignID:    campaignID,
+		TargetID:      targetID,
+		TokenID:       tokenID,
+		TargetEmail:   targetEmail,
+		Attributed:    attributed,
+	}
+	if _, err := sr.store.CreateSiteCallbackCapture(bgCtx, capItem); err != nil {
+		logutil.Errorf("sitehost: create callback capture site=%s path=%s: %v", siteID, safePath, err)
 	}
 
 	var status, written int
@@ -469,13 +449,11 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 		status = rule.responseStatus
 	}
 
-	if !isCanary {
-		sr.writeVisitLogRowWithReferer(r, siteID, safePath, clientIP, targetEmail, personID, truncateUTF8(safeReferer, 1024), attributed, status, written, start)
-		if sr.broker != nil {
-			sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
-			if attributed && campaignID != "" {
-				sr.PublishCampaignActivity(bgCtx, campaignID)
-			}
+	sr.writeVisitLogRowWithReferer(r, siteID, safePath, clientIP, targetEmail, personID, truncateUTF8(safeReferer, 1024), attributed, status, written, start)
+	if sr.broker != nil {
+		sr.broker.Publish(events.Event{Topic: events.SiteTopic(siteID), Type: events.TypeSiteVisit, SiteID: siteID})
+		if attributed && campaignID != "" {
+			sr.PublishCampaignActivity(bgCtx, campaignID)
 		}
 	}
 }

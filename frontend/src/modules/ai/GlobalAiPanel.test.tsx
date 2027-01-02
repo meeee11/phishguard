@@ -127,4 +127,35 @@ describe('GlobalAiPanel', () => {
     expect(await screen.findByText('模板「VPN 证书升级」已创建完成。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /前往查看.*VPN 证书升级/ })).toBeInTheDocument();
   });
+
+  it('shows a clear setup prompt and disables chat input when no active LLM model is configured', async () => {
+    const user = userEvent.setup();
+    mockSystemApi.listLlmConfigs.mockResolvedValueOnce({ data: [], total: 0, page: 1, page_size: 100 });
+
+    const { router } = renderWithProviders(<OpenPanelHarness />, { initialEntries: ['/dashboard'] });
+    await user.click(screen.getByRole('button', { name: 'open-ai' }));
+
+    expect(await screen.findByText(zhCN['ai.global.noModelTitle'])).toBeInTheDocument();
+    expect(screen.getByText(zhCN['ai.global.noModelDesc'])).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(zhCN['ai.global.noModelPlaceholder'])).toBeDisabled();
+    expect(screen.getByRole('button', { name: zhCN['ai.global.chat.send'] })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: zhCN['ai.global.goConfigModel'] }));
+    expect(router.state.location.pathname).toBe('/settings');
+    expect(router.state.location.search).toBe('?tab=llm');
+  });
+
+  it('distinguishes disabled-only LLM profiles from empty configuration', async () => {
+    const user = userEvent.setup();
+    mockSystemApi.listLlmConfigs.mockResolvedValueOnce({
+      data: [{ id: 'cfg-off', name: 'DeepSeek Off', model: 'deepseek-chat', provider: 'deepseek', api_format: 'openai', api_base: 'https://api.deepseek.com/v1', status: 'disabled' }],
+      total: 1, page: 1, page_size: 100,
+    });
+
+    renderWithProviders(<OpenPanelHarness />, { initialEntries: ['/dashboard'] });
+    await user.click(screen.getByRole('button', { name: 'open-ai' }));
+
+    expect(await screen.findByText(zhCN['ai.global.noActiveModelTitle'])).toBeInTheDocument();
+    expect(screen.getByText(zhCN['ai.global.noActiveModelDesc'])).toBeInTheDocument();
+  });
 });

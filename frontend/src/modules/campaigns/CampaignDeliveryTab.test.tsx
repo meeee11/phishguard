@@ -14,7 +14,6 @@ vi.mock('@/api/campaigns', () => ({
 }));
 vi.mock('@/api/audience', () => ({ listOrgUnits: vi.fn() }));
 vi.mock('@/api/infra', () => ({ listSmtpAccounts: vi.fn(), listSmtpPools: vi.fn() }));
-vi.mock('./CampaignCanaryCard', () => ({ CampaignCanaryCard: () => <div data-testid="canary-card" /> }));
 vi.mock('./CampaignTestSendModal', () => ({ CampaignTestSendModal: () => null }));
 
 import { listOrgUnits } from '@/api/audience';

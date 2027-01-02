@@ -90,21 +90,6 @@ type SiteService struct {
 	UpdatedAt        doctime.Instant `json:"updated_at"`
 }
 
-func (s SiteService) AllScenarioIDs() []string {
-	ids := make([]string, 0, 1+len(s.Config.Mounts))
-	if id := strings.TrimSpace(s.ScenarioID); id != "" {
-		ids = append(ids, id)
-	}
-	for _, m := range s.Config.Mounts {
-		if m.Kind == MountKindScenario {
-			if id := strings.TrimSpace(m.ScenarioID); id != "" && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-	}
-	return ids
-}
-
 type Stats struct {
 	Total           int   `json:"total"`
 	Running         int   `json:"running"`

@@ -5,6 +5,7 @@ package guard
 import (
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"sort"
 	"strings"
@@ -125,15 +126,66 @@ type Event struct {
 }
 
 type ManualBan struct {
-	IP    string    `json:"ip"`
-	Note  string    `json:"note"`
-	Until time.Time `json:"until"`
+	IP        string    `json:"ip"`
+	Note      string    `json:"note"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
+	Until     time.Time `json:"until,omitempty"`
+	Permanent bool      `json:"permanent,omitempty"`
 }
 
-type BlockedEmail struct {
-	Email     string `json:"email"`
-	Note      string `json:"note,omitempty"`
-	CreatedAt string `json:"created_at,omitempty"`
+func (b ManualBan) activeAt(now time.Time) bool {
+	return b.Permanent || b.Until.After(now)
+}
+
+type cidrManualBan struct {
+	prefix netip.Prefix
+	ban    ManualBan
+}
+
+type manualSnapshot struct {
+	exact map[ipKey]ManualBan
+	cidrs []cidrManualBan
+}
+
+// NormalizeManualBanTarget parses a single IPv4/IPv6 address or CIDR prefix and returns its canonical string form.
+func NormalizeManualBanTarget(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	if !strings.Contains(s, "/") {
+		if host, _, err := net.SplitHostPort(s); err == nil && host != "" {
+			s = host
+		}
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return "", false
+		}
+		return addr.Unmap().String(), true
+	}
+	pfx, err := netip.ParsePrefix(s)
+	if err != nil {
+		return "", false
+	}
+	addr := pfx.Addr().Unmap()
+	bits := pfx.Bits()
+	if pfx.Addr().Is4In6() && bits >= 96 {
+		bits -= 96
+	}
+	if !addr.IsValid() || bits < 0 || bits > addr.BitLen() {
+		return "", false
+	}
+	return netip.PrefixFrom(addr, bits).Masked().String(), true
+}
+
+func manualBanKey(target string) string {
+	if strings.Contains(target, "/") {
+		if canon, ok := NormalizeManualBanTarget(target); ok {
+			return canon
+		}
+		return strings.TrimSpace(target)
+	}
+	return shared.IPKey(target)
 }
 
 type FormSubmitDecision struct {
@@ -340,17 +392,17 @@ type Guard struct {
 	cfgSnap       atomic.Pointer[Config]
 	buckets       atomic.Pointer[shardedBuckets]
 	manual        map[string]ManualBan
-	manualSnap    atomic.Pointer[map[ipKey]ManualBan]
+	manualSnap    atomic.Pointer[manualSnapshot]
 	events        []Event
 	drops         [4]atomic.Int64
-	blockedEmails map[string]BlockedEmail
-	blockedSnap   atomic.Pointer[map[string]BlockedEmail]
+	blockedEmails map[string]struct{}
+	blockedSnap   atomic.Pointer[map[string]struct{}]
 	onChange      func()
 }
 
 func New() *Guard {
 	cfg := DefaultConfig()
-	g := &Guard{cfg: cfg, manual: map[string]ManualBan{}, blockedEmails: map[string]BlockedEmail{}}
+	g := &Guard{cfg: cfg, manual: map[string]ManualBan{}, blockedEmails: map[string]struct{}{}}
 	g.cfgSnap.Store(&cfg)
 	g.buckets.Store(newShardedBuckets(DefaultMaxBuckets))
 	return g
@@ -363,11 +415,17 @@ func (g *Guard) syncManualLocked() {
 		g.manualSnap.Store(nil)
 		return
 	}
-	snap := make(map[ipKey]ManualBan, len(g.manual))
+	snap := &manualSnapshot{exact: make(map[ipKey]ManualBan, len(g.manual))}
 	for k, ban := range g.manual {
-		snap[parseIPFast(k).key] = ban
+		if strings.Contains(k, "/") {
+			if pfx, err := netip.ParsePrefix(k); err == nil {
+				snap.cidrs = append(snap.cidrs, cidrManualBan{prefix: pfx.Masked(), ban: ban})
+				continue
+			}
+		}
+		snap.exact[parseIPFast(k).key] = ban
 	}
-	g.manualSnap.Store(&snap)
+	g.manualSnap.Store(snap)
 }
 
 func (g *Guard) syncBlockedLocked() {
@@ -450,14 +508,14 @@ func (g *Guard) UpdateConfig(cfg Config) error {
 	return nil
 }
 
-func (g *Guard) SetBlockedEmails(list []BlockedEmail) {
+func (g *Guard) SetBlockedEmails(emails []string) {
 	if g == nil {
 		return
 	}
-	next := make(map[string]BlockedEmail, len(list))
-	for _, entry := range list {
-		if key := strings.ToLower(strings.TrimSpace(entry.Email)); key != "" {
-			next[key] = entry
+	next := make(map[string]struct{}, len(emails))
+	for _, raw := range emails {
+		if key := strings.ToLower(strings.TrimSpace(raw)); key != "" {
+			next[key] = struct{}{}
 		}
 	}
 	g.mu.Lock()
@@ -466,28 +524,27 @@ func (g *Guard) SetBlockedEmails(list []BlockedEmail) {
 	g.mu.Unlock()
 }
 
-func (g *Guard) AddBlockedEmail(entry BlockedEmail) {
-	key := strings.ToLower(strings.TrimSpace(entry.Email))
+func (g *Guard) AddBlockedEmail(email string) {
+	key := strings.ToLower(strings.TrimSpace(email))
 	if g == nil || key == "" {
 		return
 	}
-	entry.Email = key
 	g.mutate(func() bool {
 		if g.blockedEmails == nil {
-			g.blockedEmails = map[string]BlockedEmail{}
+			g.blockedEmails = map[string]struct{}{}
 		}
-		g.blockedEmails[key] = entry
+		g.blockedEmails[key] = struct{}{}
 		g.syncBlockedLocked()
 		return true
 	})
 }
 
-func (g *Guard) RemoveBlockedEmail(email string) bool {
+func (g *Guard) RemoveBlockedEmail(email string) {
 	key := strings.ToLower(strings.TrimSpace(email))
 	if g == nil || key == "" {
-		return false
+		return
 	}
-	return g.mutate(func() bool {
+	g.mutate(func() bool {
 		if _, ok := g.blockedEmails[key]; !ok {
 			return false
 		}
@@ -495,20 +552,6 @@ func (g *Guard) RemoveBlockedEmail(email string) bool {
 		g.syncBlockedLocked()
 		return true
 	})
-}
-
-func (g *Guard) BlockedEmails() []BlockedEmail {
-	if g == nil {
-		return nil
-	}
-	g.mu.Lock()
-	out := make([]BlockedEmail, 0, len(g.blockedEmails))
-	for _, entry := range g.blockedEmails {
-		out = append(out, entry)
-	}
-	g.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
-	return out
 }
 
 // HasBlockedEmails reports via a lock-free atomic load whether any blocked emails are configured.
@@ -686,21 +729,36 @@ func (g *Guard) manualBlockedParsed(p parsedIP) bool {
 	if snap == nil {
 		return false
 	}
-	ban, ok := (*snap)[p.key]
-	if !ok {
-		return false
-	}
-	if !ban.Until.After(time.Now()) {
-		k, now := p.canonicalKey(), time.Now()
+	now := time.Now()
+	if ban, ok := snap.exact[p.key]; ok {
+		if ban.activeAt(now) {
+			return true
+		}
+		k := p.canonicalKey()
 		g.mu.Lock()
-		if cur, exists := g.manual[k]; exists && !cur.Until.After(now) {
+		if cur, exists := g.manual[k]; exists && !cur.activeAt(now) {
 			delete(g.manual, k)
 			g.syncManualLocked()
 		}
 		g.mu.Unlock()
-		return false
 	}
-	return true
+	if len(snap.cidrs) > 0 && p.addr.IsValid() {
+		for _, c := range snap.cidrs {
+			if c.prefix.Contains(p.addr) {
+				if c.ban.activeAt(now) {
+					return true
+				}
+				k := c.prefix.String()
+				g.mu.Lock()
+				if cur, exists := g.manual[k]; exists && !cur.activeAt(now) {
+					delete(g.manual, k)
+					g.syncManualLocked()
+				}
+				g.mu.Unlock()
+			}
+		}
+	}
+	return false
 }
 
 func (g *Guard) recordEventLocked(e Event) func() {
@@ -726,8 +784,14 @@ func (g *Guard) SetManualBans(list []ManualBan) {
 	}
 	next, now := make(map[string]ManualBan, len(list)), time.Now()
 	for _, ban := range list {
-		if ban.IP != "" && ban.Until.After(now) {
-			next[shared.IPKey(ban.IP)] = ban
+		if ban.IP == "" {
+			continue
+		}
+		if !ban.Permanent && ban.Until.IsZero() {
+			ban.Permanent = true
+		}
+		if ban.activeAt(now) {
+			next[manualBanKey(ban.IP)] = ban
 		}
 	}
 	g.mu.Lock()
@@ -736,24 +800,28 @@ func (g *Guard) SetManualBans(list []ManualBan) {
 	g.mu.Unlock()
 }
 
+// AddManualBan adds or updates a manual IP/CIDR ban. A non-positive duration d creates a permanent ban.
 func (g *Guard) AddManualBan(ip, note string, d time.Duration) {
-	if g == nil || ip == "" {
+	if g == nil || strings.TrimSpace(ip) == "" {
 		return
 	}
-	if d <= 0 || d > 30*24*time.Hour {
-		d = 30 * 24 * time.Hour
+	if d > 365*24*time.Hour {
+		d = 365 * 24 * time.Hour
 	}
 	g.mu.Lock()
-	now, key := time.Now(), shared.IPKey(ip)
+	now, key := time.Now(), manualBanKey(ip)
 	if g.manual == nil {
 		g.manual = map[string]ManualBan{}
 	}
-	g.manual[key] = ManualBan{IP: ip, Note: note, Until: now.Add(d)}
+	ban := ManualBan{IP: strings.TrimSpace(ip), Note: note, CreatedAt: now}
+	if d <= 0 {
+		ban.Permanent = true
+	} else {
+		ban.Until = now.Add(d)
+	}
+	g.manual[key] = ban
 	g.syncManualLocked()
-	cb := g.recordEventLocked(Event{
-		ID: newEventID(), At: now, Entry: "manual", Dimension: DimIP,
-		Rule: "manual", Key: key, Until: now.Add(d), Manual: true, Note: note,
-	})
+	cb := g.onChange
 	g.mu.Unlock()
 	if cb != nil {
 		cb()
@@ -765,13 +833,20 @@ func (g *Guard) RemoveManualBan(ip string) bool {
 		return false
 	}
 	return g.mutate(func() bool {
-		key := shared.IPKey(ip)
+		key := manualBanKey(ip)
 		if _, ok := g.manual[key]; !ok {
-			return false
+			if raw := strings.TrimSpace(ip); raw != key {
+				if _, okRaw := g.manual[raw]; okRaw {
+					key = raw
+				} else {
+					return false
+				}
+			} else {
+				return false
+			}
 		}
 		delete(g.manual, key)
 		g.syncManualLocked()
-		g.releaseEventsLocked("manual", key)
 		return true
 	})
 }
@@ -785,7 +860,7 @@ func (g *Guard) ManualBans() []ManualBan {
 	now, pruned := time.Now(), false
 	out := make([]ManualBan, 0, len(g.manual))
 	for ip, ban := range g.manual {
-		if !ban.Until.After(now) {
+		if !ban.activeAt(now) {
 			delete(g.manual, ip)
 			pruned = true
 			continue
@@ -795,6 +870,12 @@ func (g *Guard) ManualBans() []ManualBan {
 	if pruned {
 		g.syncManualLocked()
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].IP < out[j].IP
+	})
 	return out
 }
 

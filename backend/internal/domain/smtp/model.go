@@ -41,14 +41,26 @@ type SMTPAccount struct {
 	UpdatedAt         doctime.Instant   `json:"updated_at"`
 }
 
-type EmailBounce struct {
+const (
+	BanSourceAuto   = "auto"
+	BanSourceManual = "manual"
+)
+
+type BannedEmail struct {
 	Email         string          `json:"email"`
+	Source        string          `json:"source"`
 	Reason        string          `json:"reason"`
-	SMTPAccountID string          `json:"smtp_account_id"`
-	CampaignID    string          `json:"campaign_id"`
-	BounceCount   int             `json:"bounce_count"`
-	LastBouncedAt doctime.Instant `json:"last_bounced_at"`
+	SMTPAccountID string          `json:"smtp_account_id,omitempty"`
+	CampaignID    string          `json:"campaign_id,omitempty"`
+	HitCount      int             `json:"hit_count"`
+	LastHitAt     doctime.Instant `json:"last_hit_at"`
 	CreatedAt     doctime.Instant `json:"created_at"`
+}
+
+type BannedEmailCounts struct {
+	Total  int `json:"total"`
+	Auto   int `json:"auto"`
+	Manual int `json:"manual"`
 }
 
 type Stats struct {

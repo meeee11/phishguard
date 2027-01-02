@@ -27,19 +27,13 @@ func New(st store.Store, a shared.AuditFn) *Handler { return &Handler{store: st,
 
 var rosterErrRules = []crud.ErrRule{
 	{Target: store.ErrNotFound, Make: apperr.NewNotFoundKey, Key: "roster.not_found"},
-	{Target: store.ErrRosterVersionFrozen, Make: apperr.NewValidationKey, Key: "roster.frozen"},
 	{Target: store.ErrAddressNotOwned, Make: apperr.NewValidationKey, Key: "roster.address_not_owned"},
 	{Target: store.ErrRosterNameExists, Make: apperr.NewConflictKey, Key: "roster.name_exists"},
-	{Target: store.ErrRosterDiffCrossRoster, Make: apperr.NewValidationKey, Key: "roster.diff_cross_roster"},
-	{Target: store.ErrRosterDiffOrder, Make: apperr.NewValidationKey, Key: "roster.diff_order"},
-	{Target: store.ErrRosterHasPublishedVersion, Make: apperr.NewConflictKey, Key: "roster.has_published_versions"},
-	{Target: store.ErrRosterInUse, Make: apperr.NewConflictKey, Key: "roster.in_use"},
-	{Target: store.ErrRosterVersionPublished, Make: apperr.NewConflictKey, Key: "roster.version_published"},
 }
 
 func checkRoster(err error, fallbackKey string) {
-	if errors.Is(err, store.ErrRosterVersionFull) {
-		crud.Fail(apperr.NewValidationKey(msg.M(contract.RosterVersionFull, msg.Params{"max": store.MaxRosterMembersPerVersion})))
+	if errors.Is(err, store.ErrRosterFull) {
+		crud.Fail(apperr.NewValidationKey(msg.M(contract.RosterFull, msg.Params{"max": store.MaxRosterMembers})))
 	}
 	crud.MustMappedErr(err, fallbackKey, rosterErrRules)
 }
@@ -51,26 +45,12 @@ func (h *Handler) checkOrgUnit(r *http.Request, orgUnitID string) {
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	page, pageSize, q := 0, 0, r.URL.Query()
-	page, pageSize = shared.PageParams(r)
+	page, pageSize := shared.PageParams(r)
+	q := r.URL.Query()
 	list, total, err := h.store.ListRosters(r.Context(),
 		strings.TrimSpace(q.Get("org_unit_id")), shared.BoolParam(r, "include_descendants", true),
 		strings.TrimSpace(q.Get("q")), page, pageSize)
 	crud.WriteListResponse(w, r, dto.RosterResponsesFromStore(list), total, page, pageSize, err, "roster.query_failed")
-}
-
-func (h *Handler) HandleVersionDiff(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		from, to := strings.TrimSpace(r.URL.Query().Get("from")), strings.TrimSpace(r.URL.Query().Get("to"))
-		crud.ReqVal(from != "" && to != "", "roster.diff_params")
-		fv, tv := mustRoster(h.store.GetRosterVersion(r.Context(), from)), mustRoster(h.store.GetRosterVersion(r.Context(), to))
-		diff, err := h.store.DiffRosterVersions(r.Context(), from, to)
-		checkRoster(err, "roster.diff_failed")
-		response.WriteJSON(w, http.StatusOK, dto.RosterDiffResponse{
-			From: dto.RosterVersionResponseFromStore(fv), To: dto.RosterVersionResponseFromStore(tv),
-			Added: dto.RosterMemberResponsesFromStore(diff.Added), Removed: dto.RosterMemberResponsesFromStore(diff.Removed),
-		})
-	})
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -87,12 +67,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		id := r.PathValue("id")
-		roster := mustRoster(h.store.GetRoster(r.Context(), id))
-		versions := mustRoster(h.store.ListRosterVersions(r.Context(), id))
-		response.WriteJSON(w, http.StatusOK, dto.RosterDetailResponse{
-			Roster: dto.RosterResponseFromStore(roster), Versions: dto.RosterVersionResponsesFromStore(versions),
-		})
+		roster := mustRoster(h.store.GetRoster(r.Context(), r.PathValue("id")))
+		response.WriteJSON(w, http.StatusOK, dto.RosterResponseFromStore(roster))
 	})
 }
 
@@ -123,126 +99,57 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		roster := mustRoster(h.store.GetRoster(r.Context(), id))
 		checkRoster(h.store.DeleteRoster(r.Context(), id), "roster.delete_failed")
-		crud.Audit(h.audit, r, "roster_deleted", "roster", id, fmt.Sprintf(`{"name":%q,"versions":%d}`, roster.Name, roster.VersionCount))
+		crud.Audit(h.audit, r, "roster_deleted", "roster", id, fmt.Sprintf(`{"name":%q,"members":%d}`, roster.Name, roster.MemberCount))
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
 func (h *Handler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	crud.BatchIDs(w, r, shared.MaxBatchSize, func(ctx context.Context, id string) error {
-		err := h.store.DeleteRoster(ctx, id)
-		switch {
-		case errors.Is(err, store.ErrRosterHasPublishedVersion):
-			return apperr.NewConflictKey(msg.M("roster.has_published_versions", nil))
-		case errors.Is(err, store.ErrRosterInUse):
-			return apperr.NewConflictKey(msg.M("roster.in_use", nil))
-		default:
-			return err
-		}
+		return h.store.DeleteRoster(ctx, id)
 	}, h.audit, "rosters_batch_deleted", "roster")
 }
 
-func (h *Handler) ListVersions(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Usage(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
 		id := r.PathValue("id")
-		mustRoster(h.store.GetRoster(r.Context(), id))
-		versions := mustRoster(h.store.ListRosterVersions(r.Context(), id))
-		response.WriteJSON(w, http.StatusOK, dto.RosterVersionsListResponse{Versions: dto.RosterVersionResponsesFromStore(versions)})
+		roster := mustRoster(h.store.GetRoster(r.Context(), id))
+		usages := mustRoster(h.store.ListCampaignsByRoster(r.Context(), id))
+		response.WriteJSON(w, http.StatusOK, dto.RosterUsageResponseFromStore(roster, usages))
 	})
 }
 
-func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListMembers(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		id := r.PathValue("id")
-		req := crud.MustDecodeValid[dto.CreateRosterVersionRequest](r)
-		v, err := h.store.CreateRosterVersion(r.Context(), id, req.Note, req.ResolvedMembers())
-		checkRoster(err, "roster.version_failed")
-		if v.RosterName == "" {
-			if roster, rerr := h.store.GetRoster(r.Context(), id); rerr == nil {
-				v.RosterName = roster.Name
-			}
-		}
-		crud.Audit(h.audit, r, "roster_version_created", "roster", id, fmt.Sprintf(`{"version":%d,"members":%d}`, v.VersionNo, v.MemberCount))
-		response.WriteJSON(w, http.StatusCreated, dto.RosterVersionResponseFromStore(v))
-	})
-}
-
-func (h *Handler) GetVersion(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		id := r.PathValue("vid")
-		v := mustRoster(h.store.GetRosterVersion(r.Context(), id))
-		members := mustRoster(h.store.ListRosterMembers(r.Context(), id))
-		response.WriteJSON(w, http.StatusOK, dto.RosterVersionDetail{
-			Version: dto.RosterVersionResponseFromStore(v), Members: dto.RosterMemberResponsesFromStore(members),
-		})
-	})
-}
-
-func (h *Handler) PublishVersion(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		v, err := h.store.PublishRosterVersion(r.Context(), r.PathValue("vid"))
-		checkRoster(err, "roster.publish_failed")
-		crud.Audit(h.audit, r, "roster_version_published", "roster", v.RosterID, fmt.Sprintf(`{"version":%d}`, v.VersionNo))
-		response.WriteJSON(w, http.StatusOK, dto.RosterVersionResponseFromStore(v))
-	})
-}
-
-func (h *Handler) VersionUsage(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		id := r.PathValue("vid")
-		v := mustRoster(h.store.GetRosterVersion(r.Context(), id))
-		usages := mustRoster(h.store.ListCampaignsByRosterVersion(r.Context(), id))
-		response.WriteJSON(w, http.StatusOK, dto.RosterVersionUsageResponseFromStore(v, usages))
-	})
-}
-
-func (h *Handler) DeleteVersion(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		id := r.PathValue("vid")
-		v := mustRoster(h.store.GetRosterVersion(r.Context(), id))
-		if err := h.store.DeleteRosterVersion(r.Context(), id); err != nil {
-			if errors.Is(err, store.ErrRosterVersionInUse) {
-				count, _ := h.store.CountRosterVersionUsages(r.Context(), id)
-				crud.Fail(apperr.NewConflictKey(msg.M("roster.version_in_use", msg.Params{"count": count})))
-			}
-			checkRoster(err, "roster.delete_failed")
-		}
-		crud.Audit(h.audit, r, "roster_version_deleted", "roster", v.RosterID, fmt.Sprintf(`{"version":%d,"members":%d}`, v.VersionNo, v.MemberCount))
-		w.WriteHeader(http.StatusNoContent)
+		page, pageSize := shared.PageParams(r)
+		members, total, err := h.store.ListRosterMembersPage(r.Context(), r.PathValue("id"), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
+		checkRoster(err, "roster.query_failed")
+		crud.WriteListResponse(w, r, dto.RosterMemberResponsesFromStore(members), total, page, pageSize, nil, "roster.query_failed")
 	})
 }
 
 func (h *Handler) AddMembers(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		id := r.PathValue("vid")
+		id := r.PathValue("id")
 		req := crud.MustDecodeValid[dto.AddRosterMembersRequest](r)
 		added, err := h.store.AddRosterMembers(r.Context(), id, req.ResolvedMembers())
 		checkRoster(err, "roster.member_add_failed")
-		crud.Audit(h.audit, r, "roster_members_added", "roster_version", id, fmt.Sprintf(`{"added":%d}`, added))
+		crud.Audit(h.audit, r, "roster_members_added", "roster", id, fmt.Sprintf(`{"added":%d}`, added))
 		response.WriteJSON(w, http.StatusOK, dto.AddRosterMembersResponse{Added: added})
 	})
 }
 
 func (h *Handler) RemoveMember(w http.ResponseWriter, r *http.Request) {
 	crud.Serve(w, r, func() {
-		vid, pid := r.PathValue("vid"), r.PathValue("pid")
-		checkRoster(h.store.RemoveRosterMember(r.Context(), vid, pid), "roster.member_remove_failed")
-		crud.Audit(h.audit, r, "roster_member_removed", "roster_version", vid, fmt.Sprintf(`{"person":%q}`, pid))
+		id, pid := r.PathValue("id"), r.PathValue("pid")
+		checkRoster(h.store.RemoveRosterMember(r.Context(), id, pid), "roster.member_remove_failed")
+		crud.Audit(h.audit, r, "roster_member_removed", "roster", id, fmt.Sprintf(`{"person":%q}`, pid))
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
-func (h *Handler) ListVersionMembers(w http.ResponseWriter, r *http.Request) {
-	crud.Serve(w, r, func() {
-		page, pageSize := shared.PageParams(r)
-		members, total, err := h.store.ListRosterMembersPage(r.Context(), r.PathValue("vid"), strings.TrimSpace(r.URL.Query().Get("q")), page, pageSize)
-		checkRoster(err, "roster.query_failed")
-		crud.WriteListResponse(w, r, dto.RosterMemberResponsesFromStore(members), total, page, pageSize, nil, "roster.query_failed")
-	})
-}
-
 func (h *Handler) BatchRemoveMembers(w http.ResponseWriter, r *http.Request) {
-	vid := r.PathValue("vid")
+	id := r.PathValue("id")
 	req, ok := crud.DecodeJSON[dto.BatchIDsRequest](w, r)
 	if !ok {
 		return
@@ -253,23 +160,23 @@ func (h *Handler) BatchRemoveMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	crud.RunBatchIDs(w, r, ids, func(ctx context.Context, pid string) error {
-		return h.store.RemoveRosterMember(ctx, vid, pid)
-	}, rosterErrRules, h.audit, "roster_members_batch_removed", "roster_version")
+		return h.store.RemoveRosterMember(ctx, id, pid)
+	}, rosterErrRules, h.audit, "roster_members_batch_removed", "roster")
 }
 
-func (h *Handler) ExportVersion(w http.ResponseWriter, r *http.Request) {
-	vid := r.PathValue("vid")
-	ver, err := h.store.GetRosterVersion(r.Context(), vid)
+func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	roster, err := h.store.GetRoster(r.Context(), id)
 	if err != nil {
 		crud.Serve(w, r, func() { checkRoster(err, "roster.query_failed") })
 		return
 	}
 	crud.ExportPagedCSV(w, r, h.store,
-		fmt.Sprintf("roster_v%d_%s.csv", ver.VersionNo, util.Now().Format("20060102_150405")),
+		fmt.Sprintf("roster_%s_%s.csv", roster.ID, util.Now().Format("20060102_150405")),
 		[]string{"email", "name", "status"},
-		"roster version export truncated at page fetch",
+		"roster export truncated at page fetch",
 		func(snapCtx context.Context, p int) ([]store.RosterMember, int, error) {
-			return h.store.ListRosterMembersPage(snapCtx, vid, "", p, shared.ExportPageSize)
+			return h.store.ListRosterMembersPage(snapCtx, id, "", p, shared.ExportPageSize)
 		},
 		func(_ context.Context, batch []store.RosterMember, write func(...string)) int {
 			for _, m := range batch {
@@ -278,7 +185,7 @@ func (h *Handler) ExportVersion(w http.ResponseWriter, r *http.Request) {
 			return len(batch)
 		},
 		func(count int) {
-			crud.Audit(h.audit, r, "roster_version_exported", "roster_version", vid, fmt.Sprintf(`{"version_no":%d,"count":%d}`, ver.VersionNo, count))
+			crud.Audit(h.audit, r, "roster_exported", "roster", id, fmt.Sprintf(`{"name":%q,"count":%d}`, roster.Name, count))
 		},
 	)
 }

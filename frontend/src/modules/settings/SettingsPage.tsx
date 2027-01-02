@@ -8,8 +8,8 @@ const OpsSection = lazy(() => import('./OpsHealthSection').then(m => ({ default:
 const HealthSection = lazy(() => import('./OpsHealthSection').then(m => ({ default: m.HealthSection })));
 const ToolchainSection = lazy(() => import('./IntegrationsSection').then(m => ({ default: m.ToolchainSection })));
 const SystemUpdateSection = lazy(() => import('./SystemUpdateSection').then(m => ({ default: m.SystemUpdateSection })));
-const SecuritySection = lazy(() => import('./SecuritySection').then(m => ({ default: m.SecuritySection })));
-const FilteringSection = lazy(() => import('./FilteringSection').then(m => ({ default: m.FilteringSection })));
+const BanListsSection = lazy(() => import('./BanListsSection').then(m => ({ default: m.BanListsSection })));
+const ProtectionRulesSection = lazy(() => import('./ProtectionRulesSection').then(m => ({ default: m.ProtectionRulesSection })));
 const NetworkGeoipSection = lazy(() => import('./NetworkGeoipSection').then(m => ({ default: m.NetworkGeoipSection })));
 const NotificationsWebhooksSection = lazy(() => import('./IntegrationsSection').then(m => ({ default: m.NotificationsWebhooksSection })));
 const LlmSection = lazy(() => import('./LlmSection').then(m => ({ default: m.LlmSection })));
@@ -63,8 +63,8 @@ const NAV_ITEMS: ReadonlyArray<NavItem> = [
     icon: Shield,
     separatorBefore: true,
     views: [
-      { tab: 'security', labelKey: 'settings.tab.guard', descKey: 'settings.sectionDesc.security' },
-      { tab: 'filtering', labelKey: 'settings.tab.filtering', descKey: 'settings.sectionDesc.filtering' },
+      { tab: 'security', labelKey: 'settings.tab.bans', descKey: 'settings.sectionDesc.bans' },
+      { tab: 'filtering', labelKey: 'settings.tab.rules', descKey: 'settings.sectionDesc.rules' },
     ],
   },
   {
@@ -157,8 +157,8 @@ export function SettingsPage() {
           {activeView.tab === 'health' && <HealthSection />}
           {activeView.tab === 'toolchain' && <ToolchainSection />}
           {activeView.tab === 'update' && <SystemUpdateSection />}
-          {activeView.tab === 'security' && <SecuritySection />}
-          {activeView.tab === 'filtering' && <FilteringSection />}
+          {activeView.tab === 'security' && <BanListsSection />}
+          {activeView.tab === 'filtering' && <ProtectionRulesSection />}
           {activeView.tab === 'network' && <NetworkGeoipSection />}
           {activeView.tab === 'notifications' && <NotificationsWebhooksSection />}
           {activeView.tab === 'llm' && <LlmSection />}

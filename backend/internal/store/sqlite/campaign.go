@@ -225,7 +225,7 @@ func (s *Store) attachCampaignBeaconCounts(ctx context.Context, list []Campaign)
 			FROM issued_payloads ip
 			JOIN payload_runs pr ON pr.payload_id = ip.payload_id
 			WHERE ip.campaign_id IN (` + ph + `)
-			  AND ip.source NOT IN ('campaign_canary', 'campaign_preview')
+			  AND ip.source != 'campaign_preview'
 			GROUP BY ip.campaign_id`
 	}, nil, func(r rowScanner) error {
 		var cid string
@@ -431,14 +431,14 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 		return Campaign{}, err
 	}
 	type cloneTarget struct {
-		newID, address, name, personID, rosterVersionID, orgUnitID, orgPath, tags, status string
+		newID, address, name, personID, rosterID, orgUnitID, orgPath, tags, status string
 	}
 	targets, err := queryAll(ctx, s.reader(ctx),
-		`SELECT address, COALESCE(display_name, ''), person_id, roster_version_id, org_unit_id,
+		`SELECT address, COALESCE(display_name, ''), person_id, roster_id, org_unit_id,
 			COALESCE(org_path_snapshot, ''), COALESCE(tags, ''), status FROM campaign_targets WHERE campaign_id = ? AND status = 'active'`,
 		[]any{id}, func(r rowScanner) (cloneTarget, error) {
 			var t cloneTarget
-			return t, r.Scan(&t.address, &t.name, &t.personID, &t.rosterVersionID, &t.orgUnitID, &t.orgPath, &t.tags, &t.status)
+			return t, r.Scan(&t.address, &t.name, &t.personID, &t.rosterID, &t.orgUnitID, &t.orgPath, &t.tags, &t.status)
 		})
 	if err != nil {
 		return Campaign{}, wrapErr("clone campaign: read targets", err)
@@ -478,14 +478,14 @@ func (s *Store) CloneCampaign(ctx context.Context, id string) (Campaign, error) 
 		for start := 0; start < len(targets); start += insertTargetsChunkSize {
 			chunk := targets[start:min(start+insertTargetsChunkSize, len(targets))]
 			var sb strings.Builder
-			sb.WriteString(`INSERT INTO campaign_targets (id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at) VALUES `)
+			sb.WriteString(`INSERT INTO campaign_targets (id, campaign_id, person_id, roster_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at) VALUES `)
 			args := make([]any, 0, len(chunk)*12)
 			for i, t := range chunk {
 				if i > 0 {
 					sb.WriteByte(',')
 				}
 				sb.WriteString(`(?,?,?,?,?,?,?,?,?,?,'pending','',?,?)`)
-				args = append(args, t.newID, newID, t.personID, t.rosterVersionID, t.orgUnitID, t.address, t.name, t.orgPath, t.tags, t.status, now, now)
+				args = append(args, t.newID, newID, t.personID, t.rosterID, t.orgUnitID, t.address, t.name, t.orgPath, t.tags, t.status, now, now)
 			}
 			if _, err := exec.ExecContext(ctx, sb.String(), args...); err != nil {
 				return wrapErr("clone campaign: insert targets", err)

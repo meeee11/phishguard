@@ -13,7 +13,7 @@ import { TargetSourceSection } from './TargetSourceSection';
 export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { campaignId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useT();
   const qc = useQueryClient();
-  const addErrs = useFieldErrors<'addresses' | 'org_unit_id' | 'roster_version_id'>();
+  const addErrs = useFieldErrors<'addresses' | 'org_unit_id' | 'roster_id'>();
   const ts = useTargetSourceState();
 
   const resetForm = () => { ts.reset(); addErrs.clearAll(); };
@@ -30,7 +30,7 @@ export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { ca
       addCampaignTargets(campaignId, {
         addresses: ts.source === 'emails' ? ts.parsedEmails : [],
         person_ids: ts.source === 'people' ? ts.pickedPeople.map(p => p.id) : [],
-        roster_version_id: ts.source === 'roster' ? ts.rosterVerId : '',
+        roster_id: ts.source === 'roster' ? ts.rosterId : '',
         org_unit_id: ts.source === 'org' ? ts.orgUnitId : '',
         include_descendants: ts.source === 'org' ? ts.includeDesc : false,
       }),
@@ -50,7 +50,7 @@ export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { ca
   const submitDisabled =
     (ts.source === 'emails' && ts.parsedEmails.length === 0) ||
     (ts.source === 'org' && !ts.orgUnitId) ||
-    (ts.source === 'roster' && !ts.rosterVerId) ||
+    (ts.source === 'roster' && !ts.rosterId) ||
     (ts.source === 'people' && ts.pickedPeople.length === 0);
 
   return (
@@ -74,10 +74,10 @@ export function CampaignAddTargetsModal({ campaignId, open, onOpenChange }: { ca
           open={open}
           state={ts}
           emailsLabel={t('campaign.detail.addModal.emailsLabel')}
-          errors={{ emails: addErrs.errors.addresses, org: addErrs.errors.org_unit_id, rosterVersion: addErrs.errors.roster_version_id }}
+          errors={{ emails: addErrs.errors.addresses, org: addErrs.errors.org_unit_id, roster: addErrs.errors.roster_id }}
           onClearError={f => {
             if (f === 'all') addErrs.clearAll();
-            else addErrs.clearField(f === 'emails' ? 'addresses' : f === 'org' ? 'org_unit_id' : 'roster_version_id');
+            else addErrs.clearField(f === 'emails' ? 'addresses' : f === 'org' ? 'org_unit_id' : 'roster_id');
           }}
         />
       </div>

@@ -321,9 +321,11 @@ export function CsvImportModal({ open, onOpenChange }: { open: boolean; onOpenCh
             options={[{ value: 'move', label: t('audience.csv.placementMoveTitle'), description: t('audience.csv.placementMoveDesc') }, { value: 'add', label: t('audience.csv.placementAddTitle'), description: t('audience.csv.placementAddDesc') }]}
           />
         </Field>
-        <Field label={t('audience.people.importNote')}>
-          <Input value={form.note} onChange={e => patchForm(s => ({ ...s, note: e.target.value }))} placeholder={t('roster.detail.verNotePlaceholder')} />
-        </Field>
+        {form.rosterMode === 'new' && (
+          <Field label={t('audience.people.importNote')}>
+            <Input value={form.note} onChange={e => patchForm(s => ({ ...s, note: e.target.value }))} placeholder={t('audience.csv.importNotePlaceholder')} />
+          </Field>
+        )}
         {result && (
           <div className="space-y-2">
             <Alert tone="success" title={t('audience.csv.successTitle')}>

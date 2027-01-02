@@ -475,7 +475,7 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 	return sp, nil
 }
 
-// resolvePreviewSenderAccount picks an active SMTP account for preview/test/canary sends.
+// resolvePreviewSenderAccount picks an active SMTP account for preview/test sends.
 func (s *Service) resolvePreviewSenderAccount(ctx context.Context, campaign store.Campaign, preloaded *senderPool) (string, error) {
 	sp := preloaded
 	if sp == nil {

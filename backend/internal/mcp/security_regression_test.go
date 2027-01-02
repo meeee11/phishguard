@@ -106,7 +106,7 @@ func TestAudiencePrepareRosterCommandIDScopedPerToken(t *testing.T) {
 		if req.Path == "/api/persons/import" {
 			seen = append(seen, req.Query.Get("command_id"))
 		}
-		return http.StatusOK, http.Header{}, []byte(`{"roster_id":"r1","version_id":"v1","created":1}`)
+		return http.StatusOK, http.Header{}, []byte(`{"roster_id":"r1","created":1,"member_count":1}`)
 	}
 	args := Args{
 		"command_id":  "same-cmd-1",

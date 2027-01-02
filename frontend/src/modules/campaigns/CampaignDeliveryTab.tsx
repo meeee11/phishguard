@@ -14,7 +14,7 @@ import { listSmtpAccounts, listSmtpPools } from '@/api/infra';
 import { queryKeys } from '@/api/queryKeys';
 import {
   Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle,
-  Checkbox, DateTimePicker, EmptyState, Field, Input, LoadErrorAlert, Modal, NumberInput, SearchInput, Skeleton, Switch, useConfirm, type ComboboxOption,
+  Checkbox, DateTimePicker, EmptyState, Field, Input, LoadErrorAlert, Modal, NumberInput, SearchInput, Skeleton, useConfirm, type ComboboxOption,
 } from '@/design-system';
 import { useT } from '@/i18n';
 import { fetchAllPages } from '@/lib/fetchAllPages';
@@ -28,14 +28,13 @@ import { generateUUID } from '@/lib/uuid';
 import { toOrgOptions } from '@/modules/audience/audienceUtils';
 import { POOL_STRATEGY_KEY } from '@/modules/smtp/smtpUtils';
 import { nextWaveKey, parseBatchSchedule, routesFromApi, routesSig, routesToApi, serializeBatchSchedule, validateBatchWaves, type BatchWaveRow, type SenderRouteRow } from './campaignHelpers';
-import { CampaignCanaryCard } from './CampaignCanaryCard';
 import { CampaignSenderRoutesEditor } from './CampaignSenderRoutesEditor';
 import { CampaignTestSendModal } from './CampaignTestSendModal';
 
 type DeliveryMode = 'immediate' | 'scheduled' | 'waves';
 interface DeliveryForm {
   mode: DeliveryMode; scheduledAt: string; waves: BatchWaveRow[]; routes: SenderRouteRow[];
-  batchSize: string; intervalSec: string; perEmailMin: string; perEmailMax: string; trackPixel: boolean;
+  batchSize: string; intervalSec: string; perEmailMin: string; perEmailMax: string;
 }
 
 const formFromCampaign = (c: Campaign): DeliveryForm => {
@@ -49,13 +48,12 @@ const formFromCampaign = (c: Campaign): DeliveryForm => {
     intervalSec: String(c.send_interval_seconds ?? 60),
     perEmailMin: String(c.send_per_email_interval_seconds || 0),
     perEmailMax: String(c.send_per_email_interval_max_seconds || 0),
-    trackPixel: c.track_pixel !== 0,
   };
 };
 
 const formConfigSig = (f: DeliveryForm) =>
   JSON.stringify({
-    batchSize: f.batchSize, intervalSec: f.intervalSec, perEmailMin: f.perEmailMin, perEmailMax: f.perEmailMax, trackPixel: f.trackPixel,
+    batchSize: f.batchSize, intervalSec: f.intervalSec, perEmailMin: f.perEmailMin, perEmailMax: f.perEmailMax,
     scheduledAt: f.mode === 'scheduled' ? f.scheduledAt : '', batchSchedule: f.mode === 'waves' ? serializeBatchSchedule(f.waves) : '',
     senderRoutes: routesSig(f.routes),
   });
@@ -90,7 +88,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
   const serverConfigSig = useMemo(
     () => configSig(campaign),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [campaign.send_batch_size, campaign.send_interval_seconds, campaign.send_per_email_interval_seconds, campaign.send_per_email_interval_max_seconds, campaign.track_pixel, campaign.scheduled_at, campaign.batch_schedule, campaign.sender_routes],
+    [campaign.send_batch_size, campaign.send_interval_seconds, campaign.send_per_email_interval_seconds, campaign.send_per_email_interval_max_seconds, campaign.scheduled_at, campaign.batch_schedule, campaign.sender_routes],
   );
   const localConfigSig = useMemo(() => formConfigSig(cfg), [cfg]);
 
@@ -193,7 +191,6 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
         send_interval_seconds: Math.max(0, Number(cfg.intervalSec) || 0),
         send_per_email_interval_seconds: Math.max(0, Number(cfg.perEmailMin) || 0),
         send_per_email_interval_max_seconds: Math.max(0, Number(cfg.perEmailMax) || 0),
-        track_pixel: cfg.trackPixel ? 1 : 0,
         scheduled_at: cfg.mode === 'scheduled' && cfg.scheduledAt ? toRFC3339(cfg.scheduledAt) : '',
         batch_schedule: cfg.mode === 'waves' ? serializeBatchSchedule(cfg.waves) : '',
         sender_routes: routesToApi(cfg.routes),
@@ -281,12 +278,6 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
 
   return (
     <div className="space-y-5">
-      <CampaignCanaryCard
-        campaign={campaign}
-        precheckReady={Boolean(precheck?.ready)}
-        onLaunchOfficial={() => void handleTriggerSend()}
-        launchingOfficial={sendMutation.isPending}
-      />
       <div className="grid items-start gap-5 @5xl/page:grid-cols-12">
         <div ref={scheduleCardRef} className={campaign.archived_at ? '@5xl/page:col-span-12' : '@5xl/page:col-span-7'}>
           <Card>
@@ -455,8 +446,7 @@ export function CampaignDeliveryTab({ campaign, funnel, onOpenLogs }: { campaign
                     error={fieldErrs.errors.sender_routes}
                   />
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-                    <Switch checked={cfg.trackPixel} onCheckedChange={v => patch('trackPixel', v)} label={t('campaign.schedule.trackPixel')} />
+                  <div className="border-t border-border pt-4">
                     <div className="w-full">
                       <button type="button" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen(v => !v)} className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink">
                         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />

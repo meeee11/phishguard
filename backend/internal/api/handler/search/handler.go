@@ -139,7 +139,7 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
 		func(c context.Context) ([]Result, error) {
 			xs, e := h.store.SearchRosters(c, q, limit)
 			return mapHits(xs, e, func(ro store.Roster) Result {
-				return Result{"roster", ro.ID, ro.Name, fmt.Sprintf("v%d", ro.LatestVersionNo), ""}
+				return Result{"roster", ro.ID, ro.Name, fmt.Sprintf("%d", ro.MemberCount), ""}
 			})
 		},
 		func(c context.Context) ([]Result, error) {

@@ -298,22 +298,14 @@ func TestArchiveRestoreRejectsCrossCampaignInjection(t *testing.T) {
 	}
 }
 
-func TestArchiveCanaryIsolationFunnelAndMutationGuards(t *testing.T) {
+func TestArchiveFunnelAndMutationGuards(t *testing.T) {
 	ctx := context.Background()
 	st, campaignID, _ := archiveFixture(t)
-
-	// Insert a canary flow_session for campaignID; Dump/Archive/Restore must ignore it cleanly.
-	now := doctime.Now().UnixMilli()
-	_, err := st.db.Exec(
-		`INSERT INTO flow_sessions (id, page_token_hash, scenario_id, campaign_id, target_id, current_page_id, started_at, last_active_at) VALUES (?,?,?,?,?, 'page-1', ?, ?)`,
-		"flow-canary-1", "flow-hash-canary", "scenario-1", campaignID, "canary_run1_t1", now, now,
-	)
-	mustOK(t, err)
 
 	dumps, err := dumpCampaignTablesForTest(ctx, st, campaignID)
 	mustOK(t, err)
 	if len(dumps["flow_sessions"].Rows) != 1 {
-		t.Fatalf("dumpCampaignTables included canary flow_session: got %d rows, want 1", len(dumps["flow_sessions"].Rows))
+		t.Fatalf("dumpCampaignTables flow_sessions: got %d rows, want 1", len(dumps["flow_sessions"].Rows))
 	}
 
 	_, err = st.CompleteCampaignArchive(ctx, campaignID, doctime.Now(), "c.zip", 256, `{}`, expectedCounts(dumps))
@@ -340,6 +332,5 @@ func TestArchiveCanaryIsolationFunnelAndMutationGuards(t *testing.T) {
 		t.Fatal("SetCampaignStatus accepted invalid status")
 	}
 
-	// Restore succeeds even when the canary flow_session row was kept or absent.
 	mustOK(t, restoreCampaignDataForTest(ctx, st, campaignID, dumps))
 }

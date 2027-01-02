@@ -17,8 +17,8 @@ const SERIES_LEGEND = [
 
 type SeriesKey = (typeof SERIES_LEGEND)[number]['key'];
 const f1 = (n: number) => n.toFixed(1);
-const CHART_H = 256;
-const PAD = { top: 12, right: 14, bottom: 26, left: 40 };
+const CHART_H = 236;
+const PAD = { top: 14, right: 24, bottom: 26, left: 38 };
 
 function niceYAxisTicks(maxVal: number): { max: number; ticks: number[] } {
   if (maxVal <= 0) return { max: 4, ticks: [0, 1, 2, 3, 4] };
@@ -76,11 +76,11 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
   const yAt = (v: number) => baselineY - (Math.max(0, v) / yMax) * plotH;
 
   const xTickIndices = useMemo(() => {
-    const step = Math.max(1, Math.ceil(count / Math.max(2, Math.floor(plotW / 64))));
+    const step = Math.max(1, Math.ceil(count / Math.max(2, Math.floor(plotW / 68))));
     const indices: number[] = [];
     for (let i = 0; i < count; i += step) indices.push(i);
     if (count > 1 && indices[indices.length - 1] !== count - 1) {
-      if (PAD.left + plotW - (PAD.left + (indices[indices.length - 1]! / (count - 1)) * plotW) >= 42) indices.push(count - 1);
+      if (PAD.left + plotW - (PAD.left + (indices[indices.length - 1]! / (count - 1)) * plotW) >= 46) indices.push(count - 1);
     }
     return indices;
   }, [count, plotW]);
@@ -106,10 +106,11 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
   const safeIdx = activeIdx != null && activeIdx < count ? activeIdx : null;
   const activeRow = safeIdx != null ? formatted[safeIdx] : null;
   const activeX = safeIdx != null ? xAt(safeIdx) : 0;
+  const showRestingDots = count <= 14;
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-ink-secondary">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-secondary">
         {SERIES_LEGEND.map(item => {
           const isHidden = hidden.has(item.key);
           return (
@@ -119,8 +120,8 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
               aria-pressed={!isHidden}
               onClick={() => toggleSeries(item.key)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors',
-                isHidden ? 'border-transparent text-ink-muted/60 line-through hover:bg-surface-hover' : 'border-border/70 bg-surface-muted/40 text-ink-secondary hover:bg-surface-hover',
+                'inline-flex items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:text-ink',
+                isHidden && 'text-ink-muted/55 line-through',
               )}
             >
               <span className={cn('h-2 w-2 rounded-full', isHidden && 'opacity-30')} style={{ backgroundColor: item.colorVar }} aria-hidden />
@@ -130,7 +131,7 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
         })}
       </div>
 
-      <div ref={containerRef} className="relative h-64 w-full select-none">
+      <div ref={containerRef} className="relative h-[236px] w-full select-none">
         <svg
           width="100%"
           height={CHART_H}
@@ -138,7 +139,7 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
           role="img"
           tabIndex={0}
           aria-label={t('dashboard.trend.title')}
-          className="block overflow-visible rounded-md focus-visible:outline-2 focus-visible:outline-brand"
+          className="block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
           onPointerMove={e => {
             const relX = e.clientX - e.currentTarget.getBoundingClientRect().left - PAD.left;
             if (relX < -12 || relX > plotW + 12) return setActiveIdx(null);
@@ -156,8 +157,8 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
           <defs>
             {SERIES_LEGEND.map(s => (
               <linearGradient key={s.key} id={`${uid}-${s.key}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={s.colorVar} stopOpacity={s.key === 'submitted' ? 0.24 : 0.2} />
-                <stop offset="95%" stopColor={s.colorVar} stopOpacity={0} />
+                <stop offset="4%" stopColor={s.colorVar} stopOpacity={s.key === 'submitted' ? 0.2 : 0.16} />
+                <stop offset="96%" stopColor={s.colorVar} stopOpacity={0} />
               </linearGradient>
             ))}
           </defs>
@@ -165,7 +166,7 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
             const y = yAt(tick);
             return (
               <g key={tick}>
-                <line x1={PAD.left} x2={PAD.left + plotW} y1={y} y2={y} stroke="var(--chart-grid)" strokeDasharray="3 3" />
+                <line x1={PAD.left} x2={PAD.left + plotW} y1={y} y2={y} stroke="var(--chart-grid)" strokeWidth={1} />
                 <text x={PAD.left - 8} y={y + 3.5} textAnchor="end" fontSize="11" fill="var(--ink-muted)" className="tnum">{tick}</text>
               </g>
             );
@@ -177,6 +178,9 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
             <g key={s.key}>
               {s.areaPath && <path d={s.areaPath} fill={`url(#${uid}-${s.key})`} />}
               <path d={s.linePath} fill="none" stroke={s.colorVar} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+              {showRestingDots && s.pts.map((pt, i) => (
+                <circle key={i} cx={pt.x} cy={pt.y} r={3} fill="var(--surface)" stroke={s.colorVar} strokeWidth={1.8} />
+              ))}
             </g>
           ))}
           {safeIdx != null && (
@@ -184,7 +188,7 @@ export const TrendChart = memo(function TrendChart({ data, days = 7 }: TrendChar
               <line x1={activeX} x2={activeX} y1={PAD.top} y2={baselineY} stroke="var(--border-strong)" strokeDasharray="3 3" />
               {seriesPaths.map(s => {
                 const pt = s.pts[safeIdx];
-                return pt ? <circle key={s.key} cx={pt.x} cy={pt.y} r={3.5} fill="var(--surface)" stroke={s.colorVar} strokeWidth={2} /> : null;
+                return pt ? <circle key={s.key} cx={pt.x} cy={pt.y} r={4} fill="var(--surface)" stroke={s.colorVar} strokeWidth={2.2} /> : null;
               })}
             </g>
           )}

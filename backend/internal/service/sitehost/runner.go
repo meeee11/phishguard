@@ -67,10 +67,6 @@ type RunnerStore interface {
 	GetTrackingTokenByHash(ctx context.Context, hash string) (store.TrackingToken, error)
 	MarkTokenSeen(ctx context.Context, id string) (first bool, err error)
 	TouchTokenSeen(ctx context.Context, id string) error
-	GetCanaryTokenByHash(ctx context.Context, hash string) (store.CanaryToken, error)
-	CreateCanaryToken(ctx context.Context, t store.CanaryToken) (store.CanaryToken, error)
-	MarkCanaryTokenSeen(ctx context.Context, id string) error
-	RecordCanaryEvent(ctx context.Context, e store.CanaryEvent) (store.CanaryEvent, error)
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
 	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
 	GetScenarioPageByPath(ctx context.Context, scenarioID, path string) (store.ScenarioPage, error)
@@ -109,8 +105,8 @@ type Runner struct {
 	ipLimiters                                [4]atomic.Pointer[ipWindowLimiter]
 	tokThrottles                              [4]atomic.Pointer[shardedTTL[[32]byte, struct{}]]
 	writerPtr                                 atomic.Pointer[asyncWriter]
-	notifier                                  notification.Notifier
-	submittedNotified, downloadNotified       map[string]struct{}
+	notifier                                              notification.Notifier
+	submittedNotified, downloadNotified, clickNotified    map[string]struct{}
 	alertOnce                                 atomic.Bool
 	ingress                                   *guard.Guard
 	drops                                     *dropevent.Recorder
@@ -154,7 +150,7 @@ func NewRunner(s RunnerStore, broker *events.Broker) *Runner {
 		servers: map[string]*http.Server{}, startedAt: map[string]time.Time{},
 		store: s, broker: broker, drops: dropevent.New(s),
 		tokenCache:        newTokenCache(5*time.Minute, 3*time.Minute),
-		submittedNotified: map[string]struct{}{}, downloadNotified: map[string]struct{}{},
+		submittedNotified: map[string]struct{}{}, downloadNotified: map[string]struct{}{}, clickNotified: map[string]struct{}{},
 		previewTokens: map[string]previewAccess{}, proxyCache: map[string]*httputil.ReverseProxy{},
 		vhostRegistry: map[string]vhostEntry{}, vhostSites: map[string][]string{},
 		vhostHTTPPort: defaultVhostHTTPPort, vhostTLSPort: defaultVhostTLSPort,
@@ -646,21 +642,6 @@ func (sr *Runner) InvalidateTargetTokens(campaignID string, targetIDs []string) 
 		}
 		_, ok := wanted[ent.tok.TargetID]
 		return ent.tok.CampaignID == campaignID && ok
-	})
-}
-
-func (sr *Runner) InvalidateCanaryTokens(campaignID string) int {
-	if sr == nil || campaignID == "" {
-		return 0
-	}
-	sr.redirectPageTokens.m.prune(func(_ redirectPageTokenKey, st redirectState) bool {
-		return st.campaignID == campaignID && domaintracking.IsCanaryTargetID(st.targetID)
-	})
-	if sr.tokenCache == nil {
-		return 0
-	}
-	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
-		return !ent.notFound && ent.tok.IsCanary && ent.tok.CampaignID == campaignID
 	})
 }
 

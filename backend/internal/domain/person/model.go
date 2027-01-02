@@ -98,9 +98,9 @@ type PersonFormSubmission struct {
 }
 
 type Filter struct {
-	Search, OrgUnitID, RosterVersionID, Address, Tag, Status string
-	IncludeDescendants, Unplaced                             bool
-	AsOf                                                     int64
+	Search, OrgUnitID, RosterID, Address, Tag, Status string
+	IncludeDescendants, Unplaced                      bool
+	AsOf                                              int64
 }
 
 type ImportRow struct {
@@ -109,9 +109,9 @@ type ImportRow struct {
 }
 
 type ImportResult struct {
-	Created, Updated, Unplaced, VersionNo, MemberCount, ClosedPlacements int
-	PersonIDs                                                            []string
-	RosterID, VersionID                                                  string
+	Created, Updated, Unplaced, MemberCount, ClosedPlacements int
+	PersonIDs                                                 []string
+	RosterID                                                  string
 }
 
 type SearchRow struct{ ID, DisplayName, PrimaryAddress, Status string }

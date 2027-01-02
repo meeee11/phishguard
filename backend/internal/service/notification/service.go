@@ -45,6 +45,7 @@ const (
 	LevelCritical           = domainnotification.LevelCritical
 	TypeCampaignCompleted   = domainnotification.TypeCampaignCompleted
 	TypeCampaignAutoPaused  = domainnotification.TypeCampaignAutoPaused
+	TypeLinkClicked         = domainnotification.TypeLinkClicked
 	TypeCredentialSubmitted = domainnotification.TypeCredentialSubmitted
 	TypeFileDownloaded      = domainnotification.TypeFileDownloaded
 	TypeFormSubmitAbuse     = domainnotification.TypeFormSubmitAbuse
@@ -52,9 +53,10 @@ const (
 )
 
 type StoredWebhookChannel struct {
-	Enabled   bool   `json:"enabled"`
-	URL       string `json:"url"`
-	SecretEnc string `json:"secret_enc,omitempty"`
+	Enabled   bool     `json:"enabled"`
+	URL       string   `json:"url"`
+	SecretEnc string   `json:"secret_enc,omitempty"`
+	Events    []string `json:"events,omitempty"`
 }
 type StoredNotificationWebhooks struct {
 	Feishu   StoredWebhookChannel `json:"feishu"`
@@ -70,7 +72,18 @@ type Store interface {
 	CreateNotification(ctx context.Context, n store.Notification) (store.Notification, error)
 	GetSystemSetting(ctx context.Context, key string) (string, bool, error)
 }
-type webhookTarget struct{ Channel, URL, Secret string }
+type webhookTarget struct {
+	Channel, URL, Secret string
+	Events               map[string]struct{}
+}
+
+func (t webhookTarget) wants(eventType string) bool {
+	if eventType == TypeTest || len(t.Events) == 0 {
+		return true
+	}
+	_, ok := t.Events[eventType]
+	return ok
+}
 type queuedAlert struct {
 	in      Input
 	targets []webhookTarget
@@ -225,25 +238,35 @@ func (s *Service) Close() {
 	s.wg.Wait()
 }
 
-func (s *Service) Notify(ctx context.Context, in Input) {
-	n, err := s.store.CreateNotification(ctx, store.Notification{
-		Level: in.Level, Type: in.Type, Title: in.Title, Body: in.Body, Link: in.Link, CampaignID: in.CampaignID,
-	})
-	if err != nil {
-		logutil.Errorf("notification: persist %q: %v", in.Type, err)
-		return
+func (s *Service) filterTargets(ctx context.Context, eventType string) []webhookTarget {
+	all := s.cachedActiveWebhooks(context.WithoutCancel(ctx))
+	if len(all) == 0 {
+		return nil
 	}
-	if s.broker != nil {
-		s.broker.Publish(events.Event{Topic: TopicNotifications, Type: events.TypeNotificationNew})
+	matched := make([]webhookTarget, 0, len(all))
+	for _, tgt := range all {
+		if tgt.wants(eventType) {
+			matched = append(matched, tgt)
+		}
 	}
-	targets := s.cachedActiveWebhooks(context.WithoutCancel(ctx))
+	return matched
+}
+
+func (s *Service) HasWebhookForEvent(ctx context.Context, eventType string) bool {
+	if s == nil {
+		return false
+	}
+	for _, tgt := range s.cachedActiveWebhooks(context.WithoutCancel(ctx)) {
+		if tgt.wants(eventType) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) enqueueWebhookDelivery(item Input, targets []webhookTarget) {
 	if len(targets) == 0 {
 		return
-	}
-	item := Input{
-		cmp.Or(n.Level, in.Level), cmp.Or(n.Type, in.Type),
-		cmp.Or(n.Title, in.Title), cmp.Or(n.Body, in.Body),
-		cmp.Or(n.Link, in.Link), cmp.Or(n.CampaignID, in.CampaignID),
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -256,6 +279,32 @@ func (s *Service) Notify(ctx context.Context, in Input) {
 	default:
 		logutil.Warnf("notification: webhook queue full (depth %d), dropping %q", webhookQueueDepth, item.Type)
 	}
+}
+
+func (s *Service) NotifyWebhookOnly(ctx context.Context, in Input) {
+	if s == nil {
+		return
+	}
+	s.enqueueWebhookDelivery(in, s.filterTargets(ctx, in.Type))
+}
+
+func (s *Service) Notify(ctx context.Context, in Input) {
+	n, err := s.store.CreateNotification(ctx, store.Notification{
+		Level: in.Level, Type: in.Type, Title: in.Title, Body: in.Body, Link: in.Link, CampaignID: in.CampaignID,
+	})
+	if err != nil {
+		logutil.Errorf("notification: persist %q: %v", in.Type, err)
+		return
+	}
+	if s.broker != nil {
+		s.broker.Publish(events.Event{Topic: TopicNotifications, Type: events.TypeNotificationNew})
+	}
+	item := Input{
+		cmp.Or(n.Level, in.Level), cmp.Or(n.Type, in.Type),
+		cmp.Or(n.Title, in.Title), cmp.Or(n.Body, in.Body),
+		cmp.Or(n.Link, in.Link), cmp.Or(n.CampaignID, in.CampaignID),
+	}
+	s.enqueueWebhookDelivery(item, s.filterTargets(ctx, item.Type))
 }
 
 func (s *Service) decryptSecret(channel, secretEnc string) (string, bool) {
@@ -304,7 +353,12 @@ func (s *Service) activeWebhooksChecked(ctx context.Context) ([]webhookTarget, b
 		}
 		if u := strings.TrimSpace(it.ch.URL); u != "" {
 			if sec, decOK := s.decryptSecret(it.name, it.ch.SecretEnc); decOK {
-				out = append(out, webhookTarget{it.name, u, sec})
+				eff := domainnotification.EffectiveWebhookEvents(it.ch.Events)
+				evSet := make(map[string]struct{}, len(eff))
+				for _, ev := range eff {
+					evSet[ev] = struct{}{}
+				}
+				out = append(out, webhookTarget{Channel: it.name, URL: u, Secret: sec, Events: evSet})
 			}
 		}
 	}

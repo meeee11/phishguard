@@ -21,9 +21,12 @@ type memStore struct {
 	vals   map[string]string
 	setErr error
 	sites  []store.SiteService
+	banned map[string]store.BannedEmail
 }
 
-func newMemStore() *memStore { return &memStore{vals: map[string]string{}} }
+func newMemStore() *memStore {
+	return &memStore{vals: map[string]string{}, banned: map[string]store.BannedEmail{}}
+}
 func (s *memStore) GetSystemSetting(_ context.Context, k string) (string, bool, error) {
 	v, ok := s.vals[k]
 	return v, ok, nil
@@ -44,6 +47,42 @@ func (s *memStore) ListSiteServices(_ context.Context, _, _ string, _, _ int) ([
 }
 func (s *memStore) ListListeners(_ context.Context, _ string, _, _ int) ([]store.Listener, int, error) {
 	return nil, 0, nil
+}
+func (s *memStore) ListBannedEmails(_ context.Context, _, source string, _, _ int) ([]store.BannedEmail, int, error) {
+	out := make([]store.BannedEmail, 0, len(s.banned))
+	for _, b := range s.banned {
+		if source != "" && b.Source != source {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out, len(out), nil
+}
+func (s *memStore) CountBannedEmails(_ context.Context) (store.BannedEmailCounts, error) {
+	var c store.BannedEmailCounts
+	for _, b := range s.banned {
+		c.Total++
+		if b.Source == "auto" {
+			c.Auto++
+		} else {
+			c.Manual++
+		}
+	}
+	return c, nil
+}
+func (s *memStore) UpsertBannedEmail(_ context.Context, b store.BannedEmail) (store.BannedEmail, error) {
+	b.Email = strings.ToLower(strings.TrimSpace(b.Email))
+	b.HitCount = 1
+	s.banned[b.Email] = b
+	return b, nil
+}
+func (s *memStore) DeleteBannedEmail(_ context.Context, email string) error {
+	k := strings.ToLower(strings.TrimSpace(email))
+	if _, ok := s.banned[k]; !ok {
+		return store.ErrNotFound
+	}
+	delete(s.banned, k)
+	return nil
 }
 
 type fakeVhostRunner struct {
@@ -109,8 +148,17 @@ func TestSettingsWebhooksSSRFAndEncryption(t *testing.T) {
 	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"webhook":{"enabled":true,"url":"http://example.com/hook"}}`); r.Code != 422 {
 		t.Fatalf("http webhook = %d, want 422", r.Code)
 	}
-	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"feishu":{"enabled":true,"url":"https://open.feishu.cn/hook/abc","secret":"s3cr3t"}}`); r.Code != 200 || !strings.Contains(r.Body.String(), `"secret_set":true`) || invalidated != 1 {
+	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"feishu":{"enabled":true,"url":"https://open.feishu.cn/hook/abc","secret":"s3cr3t"}}`); r.Code != 200 || !strings.Contains(r.Body.String(), `"secret_set":true`) || !strings.Contains(r.Body.String(), `"credential_submitted"`) || invalidated != 1 {
 		t.Fatalf("webhook save = %d %s inv=%d", r.Code, r.Body.String(), invalidated)
+	}
+	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"feishu":{"enabled":true,"url":"https://open.feishu.cn/hook/abc","events":["link_clicked","credential_submitted"]}}`); r.Code != 200 || !strings.Contains(r.Body.String(), `"link_clicked"`) {
+		t.Fatalf("webhook custom events save = %d %s", r.Code, r.Body.String())
+	}
+	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"feishu":{"enabled":true,"url":"https://open.feishu.cn/hook/abc","events":["unknown_evt"]}}`); r.Code != 422 {
+		t.Fatalf("webhook unknown event = %d, want 422", r.Code)
+	}
+	if r := doReq(h.HandleWebhooks, http.MethodPut, "/api/settings/webhooks", `{"feishu":{"enabled":true,"url":"https://open.feishu.cn/hook/abc","events":[]}}`); r.Code != 422 {
+		t.Fatalf("webhook empty events when enabled = %d, want 422", r.Code)
 	}
 	for _, bad := range []string{"http://127.0.0.1:8080/x", "http://169.254.169.254/latest"} {
 		r := doReq(h.HandleWebhookTest, http.MethodPost, "/api/settings/webhooks/test", `{"channel":"webhook","url":"`+bad+`"}`)
@@ -133,8 +181,23 @@ func TestSettingsAccessGuardAndVhostPorts(t *testing.T) {
 	if r := doReq(h.HandleAccessGuardBans, http.MethodPost, "/api/settings/access-guard/bans", `{"ip":"203.0.113.9","note":"abuse","hours":12}`); r.Code != 200 || len(g.ManualBans()) != 1 {
 		t.Fatalf("manual ban = %d bans=%d", r.Code, len(g.ManualBans()))
 	}
-	if r := doReq(h.HandleAccessGuardBans, http.MethodDelete, "/api/settings/access-guard/bans", `{"ip":"203.0.113.9"}`); r.Code != 200 || len(g.ManualBans()) != 0 {
+	if r := doReq(h.HandleAccessGuardBans, http.MethodPost, "/api/settings/access-guard/bans", `{"ip":"203.0.113.0/24","note":"subnet","permanent":true}`); r.Code != 200 || len(g.ManualBans()) != 2 {
+		t.Fatalf("permanent cidr ban = %d bans=%d", r.Code, len(g.ManualBans()))
+	}
+	if r := doReq(h.HandleAccessGuardBans, http.MethodDelete, "/api/settings/access-guard/bans", `{"ip":"203.0.113.9"}`); r.Code != 200 || len(g.ManualBans()) != 1 {
 		t.Fatalf("manual unban = %d bans=%d", r.Code, len(g.ManualBans()))
+	}
+	if r := doReq(h.HandleAccessGuardBans, http.MethodDelete, "/api/settings/access-guard/bans", `{"ip":"203.0.113.0/24"}`); r.Code != 200 || len(g.ManualBans()) != 0 {
+		t.Fatalf("cidr unban = %d bans=%d", r.Code, len(g.ManualBans()))
+	}
+	if r := doReq(h.HandleBannedEmails, http.MethodPost, "/api/settings/banned-emails", `{"email":"CEO@Corp.Test","reason":"高管免测"}`); r.Code != 201 || !g.EmailBlocked("ceo@corp.test") {
+		t.Fatalf("ban email = %d %s blocked=%v", r.Code, r.Body.String(), g.EmailBlocked("ceo@corp.test"))
+	}
+	if r := doReq(h.HandleBannedEmails, http.MethodGet, "/api/settings/banned-emails", ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"manual":1`) {
+		t.Fatalf("list banned emails = %d %s", r.Code, r.Body.String())
+	}
+	if r := doReq(h.HandleBannedEmails, http.MethodDelete, "/api/settings/banned-emails?email=ceo@corp.test", ""); r.Code != 200 || g.EmailBlocked("ceo@corp.test") {
+		t.Fatalf("unban email = %d blocked=%v", r.Code, g.EmailBlocked("ceo@corp.test"))
 	}
 	if r := doReq(h.HandleVhostPorts, http.MethodPut, "/api/settings/vhost-ports", `{"http_port":8080,"tls_port":8080}`); r.Code != 422 {
 		t.Fatalf("same ports = %d, want 422", r.Code)

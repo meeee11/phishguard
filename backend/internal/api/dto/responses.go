@@ -202,13 +202,6 @@ type (
 		Page        int                        `json:"page"`
 		PageSize    int                        `json:"page_size"`
 	}
-	RosterDetailResponse struct {
-		Roster   RosterResponse          `json:"roster"`
-		Versions []RosterVersionResponse `json:"versions"`
-	}
-	RosterVersionsListResponse struct {
-		Versions []RosterVersionResponse `json:"versions"`
-	}
 	AddRosterMembersResponse struct {
 		Added int `json:"added"`
 	}
@@ -388,9 +381,10 @@ type (
 		Series []store.EventDayCount `json:"series"`
 	}
 	WebhookChannelView struct {
-		Enabled   bool   `json:"enabled"`
-		URL       string `json:"url"`
-		SecretSet bool   `json:"secret_set"`
+		Enabled   bool     `json:"enabled"`
+		URL       string   `json:"url"`
+		SecretSet bool     `json:"secret_set"`
+		Events    []string `json:"events"`
 	}
 	NotificationWebhooksResponse struct {
 		Feishu   WebhookChannelView `json:"feishu"`
@@ -399,10 +393,11 @@ type (
 		Webhook  WebhookChannelView `json:"webhook"`
 	}
 	WebhookChannelUpdate struct {
-		Enabled     bool   `json:"enabled" mcp:"optional;desc=Enable delivery for this channel"`
-		URL         string `json:"url" mcp:"optional;desc=HTTPS webhook URL (required when enabled=true)"`
-		Secret      string `json:"secret,omitempty" mcp:"optional;desc=Optional signing secret (omit to keep existing stored secret)"`
-		ClearSecret bool   `json:"clear_secret,omitempty" mcp:"optional;desc=Set true to erase the stored signing secret"`
+		Enabled     bool     `json:"enabled" mcp:"optional;desc=Enable delivery for this channel"`
+		URL         string   `json:"url" mcp:"optional;desc=HTTPS webhook URL (required when enabled=true)"`
+		Secret      string   `json:"secret,omitempty" mcp:"optional;desc=Optional signing secret (omit to keep existing stored secret)"`
+		ClearSecret bool     `json:"clear_secret,omitempty" mcp:"optional;desc=Set true to erase the stored signing secret"`
+		Events      []string `json:"events,omitempty" mcp:"optional;desc=Subscribed event types (omit to keep existing or default 5 core events)"`
 	}
 	UpdateNotificationWebhooksRequest struct {
 		Feishu   WebhookChannelUpdate `json:"feishu" mcp:"optional;desc=Feishu custom bot webhook config"`
@@ -511,6 +506,14 @@ type (
 		Highlights    []string                    `json:"highlights,omitempty"`
 		Email         *domainkit.EmailSnapshot    `json:"email,omitempty"`
 		Scenario      *domainkit.ScenarioSnapshot `json:"scenario,omitempty"`
+	}
+	BannedEmailsResponse struct {
+		Data     []store.BannedEmail     `json:"data"`
+		Total    int                     `json:"total"`
+		Page     int                     `json:"page"`
+		PageSize int                     `json:"page_size"`
+		Counts   store.BannedEmailCounts `json:"counts"`
+		Dropped  int64                   `json:"dropped"`
 	}
 )
 

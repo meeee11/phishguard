@@ -76,10 +76,10 @@ const STAT_ICON_STYLE: Record<StatTone, string> = {
 
 export interface StatCardProps {
   label: string; value: ReactNode; sub?: ReactNode; icon?: ReactNode; tone?: StatTone;
-  badge?: ReactNode; onClick?: () => void; className?: string; valueClassName?: string; grouped?: boolean;
+  badge?: ReactNode; visual?: ReactNode; onClick?: () => void; className?: string; valueClassName?: string; grouped?: boolean;
 }
 
-export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, onClick, className, valueClassName, grouped }: StatCardProps) {
+export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, visual, onClick, className, valueClassName, grouped }: StatCardProps) {
   return (
     <Card
       interactive={Boolean(onClick)} onClick={onClick}
@@ -92,26 +92,54 @@ export function StatCard({ label, value, sub, icon, tone = 'neutral', badge, onC
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className={cn('text-xs font-medium tracking-[0.005em] text-ink-muted', grouped ? 'text-ink-secondary' : 'truncate')}>{label}</span>
-            {badge}
+      {visual && !grouped ? (
+        <div className="flex h-full flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {icon && (
+                <span className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded-md border', STAT_ICON_STYLE[tone])} aria-hidden>
+                  {icon}
+                </span>
+              )}
+              <span className="truncate text-[13px] font-medium text-ink-secondary">{label}</span>
+              {badge}
+            </div>
             {onClick && (
-              <ArrowUpRight className="h-3 w-3 shrink-0 text-ink-placeholder opacity-0 transition-[opacity,transform] duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:-translate-y-0.5 group-hover/stat:text-brand-ink group-hover/stat:opacity-100 group-focus-visible/stat:opacity-100" aria-hidden />
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-ink-placeholder opacity-0 transition-[opacity,transform] duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:-translate-y-0.5 group-hover/stat:text-brand-ink group-hover/stat:opacity-100 group-focus-visible/stat:opacity-100" aria-hidden />
             )}
           </div>
-          <div className={cn('mt-2 truncate text-[1.625rem] leading-none font-semibold tracking-[-0.025em] text-ink tnum', valueClassName)}>
-            {value}
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className={cn('truncate text-[1.75rem] leading-none font-bold tracking-[-0.03em] text-ink tnum', valueClassName)}>
+                {value}
+              </div>
+              {sub && <div className="mt-2 truncate text-xs text-ink-muted tnum">{sub}</div>}
+            </div>
+            <div className="shrink-0" aria-hidden>{visual}</div>
           </div>
-          {sub && <div className={cn('mt-1.5 text-xs text-ink-muted', grouped ? 'text-pretty leading-relaxed' : 'truncate')}>{sub}</div>}
         </div>
-        {icon && (
-          <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border shadow-xs', STAT_ICON_STYLE[tone], grouped && 'hidden @xl/page:flex')} aria-hidden>
-            {icon}
+      ) : (
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className={cn('text-xs font-medium tracking-[0.005em] text-ink-muted', grouped ? 'text-ink-secondary' : 'truncate')}>{label}</span>
+              {badge}
+              {onClick && (
+                <ArrowUpRight className="h-3 w-3 shrink-0 text-ink-placeholder opacity-0 transition-[opacity,transform] duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:-translate-y-0.5 group-hover/stat:text-brand-ink group-hover/stat:opacity-100 group-focus-visible/stat:opacity-100" aria-hidden />
+              )}
+            </div>
+            <div className={cn('mt-2 truncate text-[1.625rem] leading-none font-semibold tracking-[-0.025em] text-ink tnum', valueClassName)}>
+              {value}
+            </div>
+            {sub && <div className={cn('mt-1.5 text-xs text-ink-muted', grouped ? 'text-pretty leading-relaxed' : 'truncate')}>{sub}</div>}
           </div>
-        )}
-      </div>
+          {icon && (
+            <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border shadow-xs', STAT_ICON_STYLE[tone], grouped && 'hidden @xl/page:flex')} aria-hidden>
+              {icon}
+            </div>
+          )}
+        </div>
+      )}
     </Card>
   );
 }

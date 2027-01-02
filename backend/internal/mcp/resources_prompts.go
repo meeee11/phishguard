@@ -59,7 +59,7 @@ var builtinResources = []builtinResource{
 
 ## 2. Standard Workflow (Minimal Tool Calls)
 1. **Inventory**: Call drill_overview first (1 call replaces readiness + ops + mcp settings + asset listing). Reuse existing healthy SMTP/sites/templates/scenarios whenever possible.
-2. **Audience**: Prefer audience_prepare_roster (1 call atomically upserts people with auto-created org_path placements, creates/appends the roster version, and publishes it). Passing the returned roster_version_id to campaigns_create automatically enrolls all members.
+2. **Audience**: Prefer audience_prepare_roster (1 call atomically upserts people with auto-created org_path placements and adds them to a drill roster). Passing the returned roster_id to campaigns_create automatically enrolls all members.
 3. **Scenario & Template (Fast Paths First)**:
    - Prefer kits_list -> kits_instantiate for ready-made bundles, scenarios_create_from_blueprint for templates, or scenarios_import for atomic multi-page creation.
    - After edits, always run scenarios_validate and optionally dry-run with scenarios_sandbox_render before serving.
@@ -262,7 +262,7 @@ func getPrompt(name string, args map[string]string) (string, []promptMessage, bo
 
 Execution steps:
 1. Call drill_overview first to inspect readiness, allow_sending status, and existing reusable SMTP/sites/templates/scenarios/rosters.
-2. Prepare new targets in one step via audience_prepare_roster (or reuse an existing published roster_version_id from drill_overview).
+2. Prepare new targets in one step via audience_prepare_roster (or reuse an existing roster_id from drill_overview).
 3. Check phishguard://guides/template-variables and phishguard://guides/scenario-schema if creating custom content.
 4. Prefer kits_list -> kits_instantiate, scenarios_create_from_blueprint, or scenarios_import over building pages one by one.
 5. Validate the scenario with scenarios_validate and dry-run key steps with scenarios_sandbox_render; verify email deliverability with templates_spam_check.

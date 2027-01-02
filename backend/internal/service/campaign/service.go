@@ -149,11 +149,10 @@ type CampaignRepository interface {
 	ListFailedTargetIDs(ctx context.Context, campaignID string) ([]string, error)
 	ReconcileClaimedTargets(ctx context.Context, message string) (int, error)
 	ReapAbandonedTargetClaims(ctx context.Context, minAge time.Duration, message string) (int, error)
-	ListCanarySessionHashes(ctx context.Context, campaignID string) ([]string, error)
 	CountSentTodayBySMTPAccount(ctx context.Context, since doctime.Instant) (map[string]int, error)
-	IsEmailBounced(ctx context.Context, email string) (bool, string, error)
-	ListBouncedEmails(ctx context.Context, emails []string) (map[string]string, error)
-	RecordEmailBounce(ctx context.Context, b store.EmailBounce) (store.EmailBounce, error)
+	IsEmailBanned(ctx context.Context, email string) (bool, string, error)
+	ListBannedEmailsByAddrs(ctx context.Context, emails []string) (map[string]string, error)
+	UpsertBannedEmail(ctx context.Context, b store.BannedEmail) (store.BannedEmail, error)
 	GetScenario(ctx context.Context, id string) (store.Scenario, error)
 	GetScenarioPage(ctx context.Context, id string) (store.ScenarioPage, error)
 	ListScenarioPages(ctx context.Context, scenarioID string) ([]store.ScenarioPage, int, error)
@@ -171,15 +170,14 @@ type Service struct {
 	attachmentDir, siteAssetsDir, archiveDir, evidenceDir string
 	archiveRepo                                           ArchiveRepository
 	bundleRepo                                            BundleRepository
-	canaryRepo                                            CanaryRepository
 	payloadBuildSvc                                       PayloadBuildService
 	notifier                                              notification.Notifier
 	geoIP                                                 geoIPStatusProvider
 	senderHealth                                          *SenderHealth
 	relayPool                                             *mailer.RelayPool
 	tokenRevoked                                          TokenRevocationHook
-	canaryClearHook                                       func(campaignID string, sessionHashes []string)
 	campaignSiteInvalidated                               func(campaignID string)
+	onEmailBanned                                         func(email string)
 	evidenceBlobLocks                                     *util.KeyedLock
 	dispatchMu, sweepMu                                   sync.Mutex
 	workers                                               map[string]*campaignWorker
@@ -195,7 +193,6 @@ func New(st CampaignRepository, runner SiteStatusChecker, decrypt SecretDecrypto
 	}
 	svc.archiveRepo, _ = st.(ArchiveRepository)
 	svc.bundleRepo, _ = st.(BundleRepository)
-	svc.canaryRepo, _ = st.(CanaryRepository)
 	return svc
 }
 
@@ -218,8 +215,8 @@ func (s *Service) SetBuildService(svc PayloadBuildService)         { s.payloadBu
 func (s *Service) SetSecretCipher(c SecretCipher)                  { s.secretCipher = c }
 func (s *Service) SetNotifier(n notification.Notifier)             { s.notifier = n }
 func (s *Service) SetTokenRevocationHook(fn TokenRevocationHook)   { s.tokenRevoked = fn }
-func (s *Service) SetCanaryClearHook(fn func(string, []string))    { s.canaryClearHook = fn }
 func (s *Service) SetCampaignSiteInvalidationHook(fn func(string)) { s.campaignSiteInvalidated = fn }
+func (s *Service) SetOnEmailBanned(fn func(string))                { s.onEmailBanned = fn }
 func (s *Service) SetAttachmentDir(dir string)                     { s.attachmentDir = dir }
 func (s *Service) SetSiteAssetsDir(dir string)                     { s.siteAssetsDir = dir }
 func (s *Service) SetArchiveDirs(archiveDir, evidenceDir string) {
@@ -433,16 +430,12 @@ func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	canaryHashes, _ := s.store.ListCanarySessionHashes(ctx, id)
 	if err := s.store.DeleteCampaign(ctx, id); err != nil {
 		return "", err
 	}
 	s.cleanupOrphanEvidenceFiles(ctx)
 	if s.tokenRevoked != nil && len(targets) > 0 {
 		s.tokenRevoked(id, targetIDsOf(targets))
-	}
-	if s.canaryClearHook != nil {
-		s.canaryClearHook(id, canaryHashes)
 	}
 	if s.campaignSiteInvalidated != nil {
 		s.campaignSiteInvalidated(id)

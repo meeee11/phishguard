@@ -133,8 +133,8 @@ type sendScope struct {
 	relayPool      *mailer.RelayPool
 	relays         map[string]*mailer.RelaySender
 	unitPaths      map[string]string
-	bounced        map[string]string
-	bouncedLoaded  bool
+	banned         map[string]string
+	bannedLoaded   bool
 	claimedActive  map[string]struct{}
 }
 
@@ -558,12 +558,12 @@ func (s *Service) sendOneEmail(ctx context.Context, campaign store.Campaign, tar
 			return result, ErrTargetRemoved
 		}
 	}
-	if scope != nil && scope.bouncedLoaded {
-		if reason, bounced := scope.bounced[strings.ToLower(strings.TrimSpace(target.Email))]; bounced {
-			return result, &mailer.RecipientError{Err: fmt.Errorf("已抑制退信地址 (%s)", reason)}
+	if scope != nil && scope.bannedLoaded {
+		if reason, banned := scope.banned[strings.ToLower(strings.TrimSpace(target.Email))]; banned {
+			return result, &mailer.RecipientError{Err: formatBannedEmailErr(reason)}
 		}
-	} else if bounced, reason, berr := s.store.IsEmailBounced(ctx, target.Email); berr == nil && bounced {
-		return result, &mailer.RecipientError{Err: fmt.Errorf("已抑制退信地址 (%s)", reason)}
+	} else if banned, reason, berr := s.store.IsEmailBanned(ctx, target.Email); berr == nil && banned {
+		return result, &mailer.RecipientError{Err: formatBannedEmailErr(reason)}
 	}
 
 	mat, err := s.loadSendMaterial(ctx, campaign, target, scope)
@@ -785,10 +785,22 @@ func (s *Service) deliverEmail(ctx context.Context, campaign store.Campaign, tar
 	if sendErr != nil {
 		var rcptErr *mailer.RecipientError
 		if errors.As(sendErr, &rcptErr) && isPermanentBounceRecipientErr(rcptErr) {
-			_, _ = s.store.RecordEmailBounce(ctx, store.EmailBounce{Email: target.Email, Reason: rcptErr.Error(), SMTPAccountID: mat.account.ID, CampaignID: campaign.ID})
+			if _, uerr := s.store.UpsertBannedEmail(ctx, store.BannedEmail{
+				Email: target.Email, Source: domainsmtp.BanSourceAuto, Reason: rcptErr.Error(),
+				SMTPAccountID: mat.account.ID, CampaignID: campaign.ID,
+			}); uerr == nil && s.onEmailBanned != nil {
+				s.onEmailBanned(target.Email)
+			}
 		}
 	}
 	return sendErr
+}
+
+func formatBannedEmailErr(reason string) error {
+	if r := strings.TrimSpace(reason); r != "" {
+		return fmt.Errorf("已封禁邮箱 (%s)", r)
+	}
+	return fmt.Errorf("已封禁邮箱")
 }
 
 func buildTargetOutcome(campaignID string, target store.CampaignTarget, jobID, action, okMsg string, res EmailSendResult, err error) store.CampaignTargetOutcome {

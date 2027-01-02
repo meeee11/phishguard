@@ -21,7 +21,7 @@ const (
 	insertTargetsChunkSize = 100
 	maxTargetsPerEnroll    = 20000
 
-	campaignTargetColumns = `id, campaign_id, person_id, roster_version_id, org_unit_id,
+	campaignTargetColumns = `id, campaign_id, person_id, roster_id, org_unit_id,
 		address, display_name, org_path_snapshot, tags, status, send_status, send_error,
 		claim_action, claim_at, claim_job_id, first_sent_at, last_sent_at, created_at, updated_at`
 )
@@ -34,7 +34,7 @@ func forEachChunked(ctx context.Context, exec sqlExecutor, ids []string, q func(
 
 func scanCampaignTarget(r rowScanner) (CampaignTarget, error) {
 	var t CampaignTarget
-	err := r.Scan(&t.ID, &t.CampaignID, &t.PersonID, &t.RosterVersionID, &t.OrgUnitID,
+	err := r.Scan(&t.ID, &t.CampaignID, &t.PersonID, &t.RosterID, &t.OrgUnitID,
 		&t.Email, &t.DisplayName, &t.OrgPathSnapshot, &t.Tags, &t.Status,
 		&t.SendStatus, &t.SendError, &t.ClaimAction, &t.ClaimAt, &t.ClaimJobID,
 		&t.FirstSentAt, &t.LastSentAt, &t.CreatedAt, &t.UpdatedAt)
@@ -120,7 +120,7 @@ func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID str
 			args, func(r rowScanner) error {
 				var rt rankedTarget
 				var t *CampaignTarget = &rt.target
-				if err := r.Scan(&rt.rowID, &t.ID, &t.CampaignID, &t.PersonID, &t.RosterVersionID, &t.OrgUnitID,
+				if err := r.Scan(&rt.rowID, &t.ID, &t.CampaignID, &t.PersonID, &t.RosterID, &t.OrgUnitID,
 					&t.Email, &t.DisplayName, &t.OrgPathSnapshot, &t.Tags, &t.Status,
 					&t.SendStatus, &t.SendError, &t.ClaimAction, &t.ClaimAt, &t.ClaimJobID,
 					&t.FirstSentAt, &t.LastSentAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
@@ -203,17 +203,17 @@ func (r targetRow) revivable() bool             { return r.status == "removed" &
 func normalizeAddressKey(address string) string { return strings.ToLower(strings.TrimSpace(address)) }
 
 func (s *Store) AddTargets(ctx context.Context, campaignID string, addresses []string) (int, error) {
-	return s.AddTargetsWithRosterVersion(ctx, campaignID, addresses, "")
+	return s.AddTargetsWithRoster(ctx, campaignID, addresses, "")
 }
 
-func (s *Store) AddTargetsWithRosterVersion(ctx context.Context, campaignID string, addresses []string, rosterVersionID string) (int, error) {
+func (s *Store) AddTargetsWithRoster(ctx context.Context, campaignID string, addresses []string, rosterID string) (int, error) {
 	candidates := make([]targetCandidate, 0, len(addresses))
 	for _, raw := range addresses {
 		if name, addr := parseTargetEmail(raw); strings.TrimSpace(addr) != "" {
 			candidates = append(candidates, targetCandidate{Address: strings.TrimSpace(addr), DisplayName: name})
 		}
 	}
-	added, _, err := s.addTargetCandidates(ctx, campaignID, strings.TrimSpace(rosterVersionID), candidates)
+	added, _, err := s.addTargetCandidates(ctx, campaignID, strings.TrimSpace(rosterID), candidates)
 	return added, err
 }
 
@@ -227,24 +227,24 @@ func (s *Store) AddTargetsByPersonIDs(ctx context.Context, campaignID string, pe
 	return s.addTargetCandidates(ctx, campaignID, "", candidates)
 }
 
-func (s *Store) AddTargetsFromRosterVersion(ctx context.Context, campaignID, versionID string) (added, skipped int, err error) {
+func (s *Store) AddTargetsFromRoster(ctx context.Context, campaignID, rosterID string) (added, skipped int, err error) {
 	exec := s.reader(ctx)
-	if _, err := queryScalar[int](ctx, exec, `SELECT 1 FROM roster_versions WHERE id = ?`, versionID); err != nil {
+	if _, err := queryScalar[int](ctx, exec, `SELECT 1 FROM rosters WHERE id = ?`, rosterID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, 0, ErrNotFound
 		}
-		return 0, 0, wrapErr("check roster version", err)
+		return 0, 0, wrapErr("check roster", err)
 	}
 	candidates, err := queryAll(ctx, exec,
-		`SELECT person_id, address_id, COALESCE(address_snapshot, '') FROM roster_members WHERE version_id = ? ORDER BY address_snapshot ASC, person_id ASC`,
-		[]any{versionID}, func(r rowScanner) (targetCandidate, error) {
+		`SELECT person_id, address_id, COALESCE(address_snapshot, '') FROM roster_members WHERE roster_id = ? ORDER BY address_snapshot ASC, person_id ASC`,
+		[]any{rosterID}, func(r rowScanner) (targetCandidate, error) {
 			var c targetCandidate
 			return c, r.Scan(&c.PersonID, &c.AddressID, &c.Address)
 		})
 	if err != nil {
-		return 0, 0, wrapErr("read roster version members", err)
+		return 0, 0, wrapErr("read roster members", err)
 	}
-	return s.addTargetCandidates(ctx, campaignID, versionID, candidates)
+	return s.addTargetCandidates(ctx, campaignID, rosterID, candidates)
 }
 
 func (s *Store) AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID string, includeDescendants bool) (added, skipped int, err error) {
@@ -283,7 +283,7 @@ func (s *Store) AddTargetsFromOrgUnit(ctx context.Context, campaignID, orgUnitID
 	return s.addTargetCandidates(ctx, campaignID, "", candidates)
 }
 
-func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersionID string, candidates []targetCandidate) (added, skipped int, err error) {
+func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterID string, candidates []targetCandidate) (added, skipped int, err error) {
 	if len(candidates) == 0 {
 		return 0, 0, nil
 	}
@@ -352,13 +352,13 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 							last_opened_at = NULL, last_clicked_at = NULL, last_downloaded_at = NULL, last_submitted_at = NULL, last_event_at = NULL,
 							dwell_ms = 0, fields_touched_count = 0, touched_keys = '',
 							last_ua = '', last_ua_at = NULL, last_open_ua = '', last_open_ua_at = NULL,
-							person_id = ?, roster_version_id = ?, org_unit_id = ?, display_name = ?,
+							person_id = ?, roster_id = ?, org_unit_id = ?, display_name = ?,
 							org_path_snapshot = ?, tags = ?, updated_at = ? WHERE id = ?`)
 					if perr != nil {
 						return wrapErr("prepare revive target", perr)
 					}
 				}
-				if _, err := reviveStmt.ExecContext(ctx, snap.PersonID, rosterVersionID, snap.OrgUnitID, snap.DisplayName, snap.OrgPath, snap.Tags, now, row.id); err != nil {
+				if _, err := reviveStmt.ExecContext(ctx, snap.PersonID, rosterID, snap.OrgUnitID, snap.DisplayName, snap.OrgPath, snap.Tags, now, row.id); err != nil {
 					return wrapErr("revive target", err)
 				}
 				// Clear historical event/session/token rows for the revived target so
@@ -384,14 +384,14 @@ func (s *Store) addTargetCandidates(ctx context.Context, campaignID, rosterVersi
 		for start := 0; start < len(toInsert); start += insertTargetsChunkSize {
 			chunk := toInsert[start:min(start+insertTargetsChunkSize, len(toInsert))]
 			var sb strings.Builder
-			sb.WriteString(`INSERT INTO campaign_targets (id, campaign_id, person_id, roster_version_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at) VALUES `)
+			sb.WriteString(`INSERT INTO campaign_targets (id, campaign_id, person_id, roster_id, org_unit_id, address, display_name, org_path_snapshot, tags, status, send_status, send_error, created_at, updated_at) VALUES `)
 			args := make([]any, 0, len(chunk)*11)
 			for i, item := range chunk {
 				if i > 0 {
 					sb.WriteByte(',')
 				}
 				sb.WriteString(`(?,?,?,?,?,?,?,?,?,'active','pending','',?,?)`)
-				args = append(args, item.id, campaignID, item.snap.PersonID, rosterVersionID, item.snap.OrgUnitID, item.snap.Address, item.snap.DisplayName, item.snap.OrgPath, item.snap.Tags, now, now)
+				args = append(args, item.id, campaignID, item.snap.PersonID, rosterID, item.snap.OrgUnitID, item.snap.Address, item.snap.DisplayName, item.snap.OrgPath, item.snap.Tags, now, now)
 			}
 			sb.WriteString(` ON CONFLICT DO NOTHING`)
 			res, ierr := exec.ExecContext(ctx, sb.String(), args...)

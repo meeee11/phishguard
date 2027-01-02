@@ -80,7 +80,7 @@ var (
 		"org_units_list",
 		"persons_list",
 		"rosters_list",
-		"roster_versions_list",
+		"roster_members_list",
 	}
 
 	copilotConfirmOrder = []string{

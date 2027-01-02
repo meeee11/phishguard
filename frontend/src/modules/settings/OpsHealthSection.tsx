@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, ArrowUpRight, Cpu, Database, Folder, HardDrive, Layers, RefreshCw, Server } from 'lucide-react';
+import { Activity, Cpu, Database, Folder, HardDrive, RefreshCw, Server } from 'lucide-react';
 import { getHealthDetail, getMetricsText, getOperationsStatus, type OperationsStatus } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import { Alert, Badge, Button, Card, CardFooter, CopyButton, DisclosurePanel, QueryBoundary, Skeleton, type BadgeTone } from '@/design-system';
@@ -178,89 +177,45 @@ function StorageCard({ storage, database }: Pick<OperationsStatus, 'storage' | '
 
 export function OpsSection() {
   const { t } = useT();
-  const navigate = useNavigate();
   const opsQuery = useQuery({ queryKey: queryKeys.ops.status, queryFn: getOperationsStatus, refetchInterval: 30_000 });
 
   return (
     <QueryBoundary isLoading={opsQuery.isLoading} error={opsQuery.error} data={opsQuery.data} onRetry={() => void opsQuery.refetch()}>
-      {ops => {
-        const entities = [
-          { label: t('settings.ops.entCampaigns'), val: formatNumber(ops.entities.campaigns), to: '/campaigns' },
-          { label: t('settings.ops.entTemplates'), val: formatNumber(ops.entities.email_templates), to: '/templates' },
-          { label: t('settings.ops.entSmtp'), val: formatNumber(ops.entities.smtp_accounts), sub: t('settings.ops.activeCount', { count: ops.entities.active_smtp }), to: '/smtp' },
-          { label: t('settings.ops.entSites'), val: formatNumber(ops.entities.site_services), sub: t('settings.ops.runningCount', { count: ops.entities.running_sites }), to: '/sites' },
-          { label: t('settings.ops.entScenarios'), val: formatNumber(ops.entities.scenarios), to: '/scenarios' },
-          { label: t('settings.ops.entAttachments'), val: formatNumber(ops.entities.attachments), to: '/attachments' },
-          { label: t('settings.ops.entListeners'), val: formatNumber(ops.entities.beacon_listeners), sub: t('settings.ops.runningCount', { count: ops.entities.running_listeners }), to: '/beacon' },
-          { label: t('settings.ops.entHosts'), val: formatNumber(ops.entities.hosts), to: '/beacon' },
-        ];
+      {ops => (
+        <div className="@container/ops space-y-4">
+          <OperationsSummary ops={ops} refreshing={opsQuery.isFetching} onRefresh={() => void opsQuery.refetch()} />
 
-        return (
-          <div className="@container/ops space-y-4">
-            <OperationsSummary ops={ops} refreshing={opsQuery.isFetching} onRefresh={() => void opsQuery.refetch()} />
-
-            <div className="grid gap-4 @3xl/ops:grid-cols-2">
-              <SettingsCard
-                title={t('settings.ops.schedulerTitle')}
-                icon={<Cpu className="size-4 text-brand-ink" aria-hidden />}
-                actions={<Badge size="sm" tone={ops.scheduler.running ? 'success' : 'danger'} dot>{ops.scheduler.running ? t('settings.ops.schedulerRunning') : t('settings.ops.schedulerStopped')}</Badge>}
-                contentClassName="space-y-3"
-              >
-                <dl className="grid grid-cols-3 gap-3 text-xs">
-                  {([
-                    ['settings.ops.jobsProcessed', ops.scheduler.jobs_processed],
-                    ['settings.ops.pendingTargets', ops.scheduler.pending_targets],
-                    ['settings.ops.failedJobs', ops.scheduler.failed_jobs],
-                  ] as const).map(([key, value]) => (
-                    <div key={key} className="flex flex-col justify-between gap-1">
-                      <dt className="text-ink-muted">{t(key)}</dt>
-                      <dd className="text-lg font-semibold [overflow-wrap:anywhere] tnum">{formatNumber(value)}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
-                  <span className="text-ink-muted">{t('settings.ops.lastRun')}</span>
-                  <span className="font-medium text-ink tnum">{ops.scheduler.last_run_at ? formatDateTime(ops.scheduler.last_run_at, true) : '—'}</span>
-                </div>
-                {ops.scheduler.last_run_error && <Alert tone="danger">{ops.scheduler.last_run_error}</Alert>}
-              </SettingsCard>
-              <StorageCard storage={ops.storage} database={ops.database} />
-            </div>
-
-            <DisclosurePanel
-              title={t('settings.ops.entitiesTitle')}
-              icon={<Layers className="h-4 w-4" />}
-              summary={t('settings.ux.entitiesSummary', {
-                total: formatNumber(
-                  ops.entities.campaigns + ops.entities.email_templates + ops.entities.smtp_accounts + ops.entities.site_services
-                    + ops.entities.scenarios + ops.entities.attachments + ops.entities.beacon_listeners + ops.entities.hosts,
-                ),
-              })}
-              badge={
-                <span className="hidden flex-wrap items-center gap-1.5 sm:inline-flex">
-                  <Badge size="sm" tone="neutral">{t('settings.ops.entCampaigns')} {formatNumber(ops.entities.campaigns)}</Badge>
-                  <Badge size="sm" tone="neutral">{t('settings.ops.entSites')} {formatNumber(ops.entities.site_services)}</Badge>
-                  <Badge size="sm" tone="neutral">{t('settings.ops.entListeners')} {formatNumber(ops.entities.beacon_listeners)}</Badge>
-                </span>
-              }
-              bodyClassName="grid grid-cols-2 gap-3 sm:grid-cols-4"
+          <div className="grid gap-4 @3xl/ops:grid-cols-2">
+            <SettingsCard
+              title={t('settings.ops.schedulerTitle')}
+              icon={<Cpu className="size-4 text-brand-ink" aria-hidden />}
+              actions={<Badge size="sm" tone={ops.scheduler.running ? 'success' : 'danger'} dot>{ops.scheduler.running ? t('settings.ops.schedulerRunning') : t('settings.ops.schedulerStopped')}</Badge>}
+              contentClassName="space-y-3"
             >
-              {entities.map(item => (
-                <button key={item.label} type="button" onClick={() => void navigate(item.to)} className="group rounded-lg border border-border bg-surface p-3 text-left transition-[border-color,background-color] hover:border-brand-border hover:bg-surface-hover/60">
-                  <div className="flex items-center justify-between gap-1 text-[11px] text-ink-muted">
-                    <span className="truncate">{item.label}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-brand opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+              <dl className="grid grid-cols-3 gap-3 text-xs">
+                {([
+                  ['settings.ops.jobsProcessed', ops.scheduler.jobs_processed],
+                  ['settings.ops.pendingTargets', ops.scheduler.pending_targets],
+                  ['settings.ops.failedJobs', ops.scheduler.failed_jobs],
+                ] as const).map(([key, value]) => (
+                  <div key={key} className="flex flex-col justify-between gap-1">
+                    <dt className="text-ink-muted">{t(key)}</dt>
+                    <dd className="text-lg font-semibold [overflow-wrap:anywhere] tnum">{formatNumber(value)}</dd>
                   </div>
-                  <div className="mt-1 font-mono text-base font-semibold text-ink tnum">{item.val}</div>
-                  {item.sub && <div className="mt-0.5 text-[11px] text-ink-muted tnum">{item.sub}</div>}
-                </button>
-              ))}
-            </DisclosurePanel>
-
-            <OpsMaintenanceCard />
+                ))}
+              </dl>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
+                <span className="text-ink-muted">{t('settings.ops.lastRun')}</span>
+                <span className="font-medium text-ink tnum">{ops.scheduler.last_run_at ? formatDateTime(ops.scheduler.last_run_at, true) : '—'}</span>
+              </div>
+              {ops.scheduler.last_run_error && <Alert tone="danger">{ops.scheduler.last_run_error}</Alert>}
+            </SettingsCard>
+            <StorageCard storage={ops.storage} database={ops.database} />
           </div>
-        );
-      }}
+
+          <OpsMaintenanceCard />
+        </div>
+      )}
     </QueryBoundary>
   );
 }

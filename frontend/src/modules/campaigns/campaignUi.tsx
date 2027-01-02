@@ -1,5 +1,5 @@
 import type { ApiRowError } from '@/api/client';
-import { Alert, Badge, Combobox, Field, Segmented, type ComboboxOption } from '@/design-system';
+import { Alert, Badge, Combobox, Field, Segmented, Switch, type ComboboxOption } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatDateTime, formatRelativeTime, toDate } from '@/lib/format';
@@ -100,6 +100,38 @@ export function SenderPickerBox({
         searchPlaceholder={t(isAcct ? 'campaign.wizard.searchSmtp' : 'campaign.wizard.searchPool')}
         options={isAcct ? smtpOptions : poolOptions}
       />
+    </div>
+  );
+}
+
+export function CampaignTrackingPrivacyBox({
+  trackPixel,
+  onTrackPixelChange,
+  redactPasswords,
+  onRedactPasswordsChange,
+}: {
+  trackPixel: boolean;
+  onTrackPixelChange: (v: boolean) => void;
+  redactPasswords: boolean;
+  onRedactPasswordsChange: (v: boolean) => void;
+}) {
+  const { t } = useT();
+  return (
+    <div className="divide-y divide-border rounded-xl border border-border bg-surface-muted/35">
+      <div className="flex items-start justify-between gap-4 p-3.5">
+        <div className="space-y-1">
+          <div className="text-sm font-medium text-ink">{t('campaign.schedule.trackPixel')}</div>
+          <p className="text-xs leading-relaxed text-ink-muted">{t('campaign.privacy.trackPixelHint')}</p>
+        </div>
+        <Switch checked={trackPixel} aria-label={t('campaign.schedule.trackPixel')} onCheckedChange={onTrackPixelChange} />
+      </div>
+      <div className="flex items-start justify-between gap-4 p-3.5">
+        <div className="space-y-1">
+          <div className="text-sm font-medium text-ink">{t('campaign.privacy.redactPasswords')}</div>
+          <p className="text-xs leading-relaxed text-ink-muted">{t('campaign.privacy.redactPasswordsHint')}</p>
+        </div>
+        <Switch checked={redactPasswords} aria-label={t('campaign.privacy.redactPasswords')} onCheckedChange={onRedactPasswordsChange} />
+      </div>
     </div>
   );
 }

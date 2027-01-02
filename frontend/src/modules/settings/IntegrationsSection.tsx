@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, KeyRound, Send, Trash2, Webhook } from 'lucide-react';
+import { Check, ChevronDown, KeyRound, Send, Trash2, Webhook } from 'lucide-react';
 import { toast } from 'sonner';
 import { checkMingw } from '@/api/builder';
-import type { NotificationWebhooksResponse, UpdateNotificationWebhooksRequest } from '@/api/generated';
+import { WEBHOOK_EVENT_TYPES, type NotificationWebhooksResponse, type UpdateNotificationWebhooksRequest, type WebhookEventType } from '@/api/generated';
 import { getAcmeSettings, getMingwSettings, getNotificationSettings, getNotificationWebhooks, testNotificationWebhook, updateAcmeSettings, updateMingwSettings, updateNotificationSettings, updateNotificationWebhooks } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
 import { Badge, Button, Field, PasswordInput, Skeleton, Switch } from '@/design-system';
@@ -17,11 +17,57 @@ import { useSavedFeedback, useSyncedDraft } from './settingsHooks';
 import { QueryBody, SaveActions, SettingsCard, SettingsChangeBar, TextField } from './settingsUi';
 
 type WebhookChannelKey = 'feishu' | 'wecom' | 'dingtalk' | 'webhook';
-interface ChannelDraft { enabled: boolean; url: string; secret: string; secretSet: boolean; clearSecret: boolean; }
+interface ChannelDraft { enabled: boolean; url: string; secret: string; secretSet: boolean; clearSecret: boolean; events: WebhookEventType[]; }
 type WebhooksDraft = Record<WebhookChannelKey, ChannelDraft>;
 
-const EMPTY_CHANNEL: ChannelDraft = { enabled: false, url: '', secret: '', secretSet: false, clearSecret: false };
-const EMPTY_DRAFT: WebhooksDraft = { feishu: { ...EMPTY_CHANNEL }, wecom: { ...EMPTY_CHANNEL }, dingtalk: { ...EMPTY_CHANNEL }, webhook: { ...EMPTY_CHANNEL } };
+const ALL_EVENTS: ReadonlyArray<WebhookEventType> = [...WEBHOOK_EVENT_TYPES];
+const DEFAULT_EVENTS: ReadonlyArray<WebhookEventType> = [
+  'file_downloaded', 'credential_submitted', 'campaign_completed', 'campaign_auto_paused', 'form_submit_abuse',
+];
+const CRITICAL_EVENTS: ReadonlyArray<WebhookEventType> = [
+  'file_downloaded', 'credential_submitted', 'campaign_auto_paused', 'form_submit_abuse',
+];
+const HIT_EVENTS: ReadonlyArray<WebhookEventType> = [
+  'link_clicked', 'file_downloaded', 'credential_submitted',
+];
+
+const EVENT_GROUPS: ReadonlyArray<{
+  labelKey: TranslationKey;
+  items: ReadonlyArray<{ type: WebhookEventType; labelKey: TranslationKey; titleKey?: TranslationKey }>;
+}> = [
+  {
+    labelKey: 'settings.int.eventsGroupBehavior',
+    items: [
+      { type: 'link_clicked', labelKey: 'settings.int.eventLinkClicked', titleKey: 'settings.int.eventLinkClickedHint' },
+      { type: 'file_downloaded', labelKey: 'settings.int.eventFileDownloaded' },
+      { type: 'credential_submitted', labelKey: 'settings.int.eventCredentialSubmitted' },
+    ],
+  },
+  {
+    labelKey: 'settings.int.eventsGroupSystem',
+    items: [
+      { type: 'campaign_completed', labelKey: 'settings.int.eventCampaignCompleted' },
+      { type: 'campaign_auto_paused', labelKey: 'settings.int.eventCampaignAutoPaused' },
+      { type: 'form_submit_abuse', labelKey: 'settings.int.eventFormSubmitAbuse' },
+    ],
+  },
+];
+
+const normalizeEvents = (raw?: ReadonlyArray<string>): WebhookEventType[] => {
+  if (!raw) return [...DEFAULT_EVENTS];
+  const set = new Set(raw);
+  return ALL_EVENTS.filter(ev => set.has(ev));
+};
+
+const sameEvents = (a: ReadonlyArray<WebhookEventType>, b: ReadonlyArray<WebhookEventType>) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+const makeEmptyChannel = (): ChannelDraft => ({
+  enabled: false, url: '', secret: '', secretSet: false, clearSecret: false, events: [...DEFAULT_EVENTS],
+});
+const EMPTY_DRAFT: WebhooksDraft = {
+  feishu: makeEmptyChannel(), wecom: makeEmptyChannel(), dingtalk: makeEmptyChannel(), webhook: makeEmptyChannel(),
+};
 
 const CHANNEL_META: ReadonlyArray<{ key: WebhookChannelKey; titleKey: TranslationKey; descKey: TranslationKey; urlPlaceholder: string; supportsSecret: boolean }> = [
   { key: 'feishu', titleKey: 'settings.int.channelFeishu', descKey: 'settings.int.channelFeishuDesc', urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...', supportsSecret: true },
@@ -32,19 +78,36 @@ const CHANNEL_META: ReadonlyArray<{ key: WebhookChannelKey; titleKey: Translatio
 
 const hydrateDraft = (data: NotificationWebhooksResponse): WebhooksDraft => {
   const toCh = (v: NotificationWebhooksResponse[WebhookChannelKey]): ChannelDraft => ({
-    enabled: Boolean(v?.enabled), url: v?.url ?? '', secret: '', secretSet: Boolean(v?.secret_set), clearSecret: false,
+    enabled: Boolean(v?.enabled),
+    url: v?.url ?? '',
+    secret: '',
+    secretSet: Boolean(v?.secret_set),
+    clearSecret: false,
+    events: normalizeEvents(v?.events && v.events.length > 0 ? v.events : undefined),
   });
   return { feishu: toCh(data.feishu), wecom: toCh(data.wecom), dingtalk: toCh(data.dingtalk), webhook: toCh(data.webhook) };
 };
 
 const buildUpdatePayload = (draft: WebhooksDraft): UpdateNotificationWebhooksRequest => {
-  const pack = (c: ChannelDraft, sec: boolean) => ({ enabled: c.enabled, url: c.url.trim(), secret: sec ? c.secret.trim() : '', clear_secret: sec ? c.clearSecret : false });
+  const pack = (c: ChannelDraft, sec: boolean) => ({
+    enabled: c.enabled,
+    url: c.url.trim(),
+    secret: sec ? c.secret.trim() : '',
+    clear_secret: sec ? c.clearSecret : false,
+    events: normalizeEvents(c.events),
+  });
   return { feishu: pack(draft.feishu, true), wecom: pack(draft.wecom, false), dingtalk: pack(draft.dingtalk, true), webhook: pack(draft.webhook, true) };
 };
 
 const webhooksSig = (d: WebhooksDraft) => JSON.stringify(buildUpdatePayload(d));
 const channelChanged = (cur: ChannelDraft, prev: ChannelDraft | undefined) =>
-  Boolean(prev && (cur.enabled !== prev.enabled || cur.url.trim() !== prev.url.trim() || cur.secret.trim() !== '' || cur.clearSecret !== prev.clearSecret));
+  Boolean(prev && (
+    cur.enabled !== prev.enabled
+    || cur.url.trim() !== prev.url.trim()
+    || cur.secret.trim() !== ''
+    || cur.clearSecret !== prev.clearSecret
+    || !sameEvents(cur.events, prev.events)
+  ));
 
 export function NotificationsWebhooksSection() {
   const { t } = useT();
@@ -90,8 +153,23 @@ export function NotificationsWebhooksSection() {
     onSettled: () => setTestingChannel(null),
   });
 
-  const canSaveWebhooks = Boolean(webhooks.dirty && webhooksQuery.data && !webhooksQuery.isLoading && !webhooksQuery.isError);
+  const hasInvalidEvents = CHANNEL_META.some(m => draft[m.key].enabled && draft[m.key].events.length === 0);
+  const canSaveWebhooks = Boolean(webhooks.dirty && !hasInvalidEvents && webhooksQuery.data && !webhooksQuery.isLoading && !webhooksQuery.isError);
   useSaveShortcut(canSaveWebhooks && !saveWebhooksMutation.isPending, () => saveWebhooksMutation.mutate(), { ignoreInDialog: true });
+
+  const toggleChannelEvent = (key: WebhookChannelKey, ev: WebhookEventType) => {
+    webhooks.setDraft(prev => {
+      const base = prev ?? EMPTY_DRAFT;
+      const cur = base[key].events;
+      const next = cur.includes(ev)
+        ? cur.filter(item => item !== ev)
+        : ALL_EVENTS.filter(item => item === ev || cur.includes(item));
+      return { ...base, [key]: { ...base[key], events: next } };
+    });
+  };
+
+  const setChannelEvents = (key: WebhookChannelKey, events: ReadonlyArray<WebhookEventType>) =>
+    updateChannel(key, { events: [...events] });
 
   const webhookChanges = useMemo(() => {
     if (!webhooks.dirty || !webhooks.savedDraft) return [];
@@ -104,6 +182,7 @@ export function NotificationsWebhooksSection() {
       if (cur.url.trim() !== prev.url.trim()) parts.push(t('settings.ux.urlModified'));
       if (cur.secret.trim()) parts.push(t('settings.ux.secretModified'));
       else if (cur.clearSecret) parts.push(t('settings.ux.secretCleared'));
+      if (!sameEvents(cur.events, prev.events)) parts.push(t('settings.ux.eventsModified', { count: cur.events.length }));
       list.push(`${t(meta.titleKey)}: ${parts.join(' · ')}`);
     }
     return list;
@@ -145,7 +224,7 @@ export function NotificationsWebhooksSection() {
           isLoading={webhooksQuery.isLoading} isError={webhooksQuery.isError} error={webhooksQuery.error} onRetry={() => void webhooksQuery.refetch()}
           skeleton={<div className="grid gap-4 xl:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)}</div>}
         >
-          <SettingsChangeBar dirty={webhooks.dirty} changes={webhookChanges} />
+          <SettingsChangeBar dirty={webhooks.dirty} hasError={hasInvalidEvents} changes={webhookChanges} />
           <div className="grid gap-4 xl:grid-cols-2">
             {CHANNEL_META.map(meta => {
               const ch = draft[meta.key];
@@ -154,14 +233,20 @@ export function NotificationsWebhooksSection() {
               const hasUrl = Boolean(ch.url.trim());
               const isActive = ch.enabled && hasUrl;
               const isOpen = expandedOverrides[meta.key] ?? (ch.enabled || isModified || hasUrl);
+              const eventsMissing = ch.enabled && ch.events.length === 0;
+              const allEventsSelected = ch.events.length === ALL_EVENTS.length;
+              const eventSummaryText = allEventsSelected
+                ? t('settings.int.eventsAllBadge')
+                : t('settings.int.eventsCountBadge', { count: ch.events.length, total: ALL_EVENTS.length });
               return (
                 <div
                   key={meta.key}
                   className={cn(
                     'flex flex-col justify-between rounded-xl border p-4 transition-colors',
-                    isModified ? 'border-warning-border/80 bg-warning-soft/15 shadow-xs'
-                      : ch.enabled ? 'border-brand-border/65 bg-surface shadow-xs'
-                        : 'border-border bg-surface-muted/25',
+                    eventsMissing ? 'border-danger/70 bg-danger-soft/10 shadow-xs'
+                      : isModified ? 'border-warning-border/80 bg-warning-soft/15 shadow-xs'
+                        : ch.enabled ? 'border-brand-border/65 bg-surface shadow-xs'
+                          : 'border-border bg-surface-muted/25',
                   )}
                 >
                   <div className="space-y-3">
@@ -170,6 +255,7 @@ export function NotificationsWebhooksSection() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-sm font-semibold text-ink">{t(meta.titleKey)}</span>
                           {!isOpen && <Badge tone={hasUrl ? 'info' : 'neutral'} size="sm">{hasUrl ? t('settings.ux.configured') : t('settings.ux.notConfigured')}</Badge>}
+                          {(hasUrl || ch.enabled) && <Badge tone={eventsMissing ? 'danger' : 'neutral'} size="sm">{eventSummaryText}</Badge>}
                           {isModified && <Badge tone="warning" size="sm">{t('settings.ux.modifiedTag')}</Badge>}
                           {meta.supportsSecret && ch.secretSet && !ch.clearSecret && <Badge tone="success" size="sm"><KeyRound className="h-3 w-3" />{t('settings.int.secretConfigured')}</Badge>}
                           {meta.supportsSecret && ch.clearSecret && <Badge tone="warning" size="sm">{t('settings.int.clearSecretPending')}</Badge>}
@@ -218,6 +304,86 @@ export function NotificationsWebhooksSection() {
                             </div>
                           </Field>
                         )}
+                        <div className="space-y-2 rounded-lg border border-border/70 bg-surface-muted/20 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-ink">
+                              {t('settings.int.eventsLabel')}
+                              <span className="ml-1.5 font-mono text-[11px] font-normal text-ink-muted tnum">
+                                ({ch.events.length}/{ALL_EVENTS.length})
+                              </span>
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {([
+                                ['all', 'settings.int.eventsPresetAll', ALL_EVENTS],
+                                ['critical', 'settings.int.eventsPresetCritical', CRITICAL_EVENTS],
+                                ['hits', 'settings.int.eventsPresetHits', HIT_EVENTS],
+                              ] as const).map(([presetId, presetLabelKey, presetEvents]) => {
+                                const isPresetActive = sameEvents(ch.events, presetEvents);
+                                return (
+                                  <button
+                                    key={presetId}
+                                    type="button"
+                                    onClick={() => setChannelEvents(meta.key, presetEvents)}
+                                    className={cn(
+                                      'rounded-md px-2 py-0.5 text-[11px] transition-colors',
+                                      isPresetActive
+                                        ? 'bg-brand-soft font-medium text-brand-ink'
+                                        : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
+                                    )}
+                                  >
+                                    {t(presetLabelKey)}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {EVENT_GROUPS.map(group => (
+                              <div key={group.labelKey} className="flex flex-wrap items-center gap-1.5">
+                                <span className="w-16 shrink-0 text-[11px] text-ink-muted">{t(group.labelKey)}</span>
+                                <div className="flex flex-1 flex-wrap items-center gap-1.5">
+                                  {group.items.map(item => {
+                                    const selected = ch.events.includes(item.type);
+                                    return (
+                                      <button
+                                        key={item.type}
+                                        type="button"
+                                        role="checkbox"
+                                        aria-checked={selected}
+                                        title={item.titleKey ? t(item.titleKey) : undefined}
+                                        onClick={() => toggleChannelEvent(meta.key, item.type)}
+                                        className={cn(
+                                          'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] leading-none transition-colors',
+                                          selected
+                                            ? 'border-brand-border bg-brand-soft/65 font-medium text-brand-ink'
+                                            : 'border-border bg-surface text-ink-muted hover:border-border-strong hover:text-ink',
+                                        )}
+                                      >
+                                        <span
+                                          className={cn(
+                                            'flex h-3 w-3 items-center justify-center rounded-[3px] border',
+                                            selected ? 'border-brand bg-brand text-white' : 'border-border-strong bg-surface',
+                                          )}
+                                          aria-hidden
+                                        >
+                                          {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                                        </span>
+                                        <span>{t(item.labelKey)}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {eventsMissing && (
+                            <p className="text-[11px] font-medium text-danger" role="alert">
+                              {t('settings.int.eventsRequiredHint')}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

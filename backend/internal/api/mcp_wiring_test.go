@@ -321,7 +321,7 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 	if toolIsError(prepRoster) {
 		t.Fatalf("audience_prepare_roster failed: %v", prepRoster)
 	}
-	if sc, _ := prepRoster["result"].(map[string]any)["structuredContent"].(map[string]any); sc == nil || sc["published"] != true || sc["roster_version_id"] == "" {
+	if sc, _ := prepRoster["result"].(map[string]any)["structuredContent"].(map[string]any); sc == nil || sc["roster_id"] == "" {
 		t.Fatalf("audience_prepare_roster result incomplete: %v", prepRoster)
 	}
 	// audience_prepare_roster must enforce the 'audience' group boundary.
