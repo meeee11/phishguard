@@ -90,7 +90,13 @@ func (s *Store) attachAddresses(ctx context.Context, people []Person) error {
 					return err
 				}
 				if i, ok := index[a.PersonID]; ok {
+					if len(people[i].Addresses) == 0 && people[i].PrimaryAddress == "" {
+						people[i].PrimaryAddress = a.Address
+					}
 					people[i].Addresses = append(people[i].Addresses, a)
+					if people[i].AddressCount < len(people[i].Addresses) {
+						people[i].AddressCount = len(people[i].Addresses)
+					}
 				}
 				return nil
 			})
@@ -238,12 +244,10 @@ func (s *Store) attachPersonSummaries(ctx context.Context, people []Person, scop
 	for i := range people {
 		idxByID[people[i].ID], ids[i] = i, people[i].ID
 	}
-	needOrgPaths := false
-	err := chunked(ids, func(chunk []string) error {
-		chunkArgs, ph := toAnySlice(chunk), placeholders(len(chunk))
-		if err := forEachRow(ctx, exec,
-			`SELECT person_id, address FROM person_addresses WHERE person_id IN (`+ph+`) ORDER BY person_id, is_primary DESC, created_at ASC, id ASC`,
-			chunkArgs, func(r rowScanner) error {
+	if err := chunked(ids, func(chunk []string) error {
+		return forEachRow(ctx, exec,
+			`SELECT person_id, address FROM person_addresses WHERE person_id IN (`+placeholders(len(chunk))+`) ORDER BY person_id, is_primary DESC, created_at ASC, id ASC`,
+			toAnySlice(chunk), func(r rowScanner) error {
 				var pid, addr string
 				if err := r.Scan(&pid, &addr); err != nil {
 					return err
@@ -255,9 +259,26 @@ func (s *Store) attachPersonSummaries(ctx context.Context, people []Person, scop
 					people[idx].AddressCount++
 				}
 				return nil
-			}); err != nil {
-			return fmt.Errorf("attach person primary addresses: %w", err)
-		}
+			})
+	}); err != nil {
+		return fmt.Errorf("attach person primary addresses: %w", err)
+	}
+	return s.attachPersonMemberships(ctx, people, scope)
+}
+
+func (s *Store) attachPersonMemberships(ctx context.Context, people []Person, scope string) error {
+	if len(people) == 0 {
+		return nil
+	}
+	exec := s.reader(ctx)
+	idxByID := make(map[string]int, len(people))
+	ids := make([]string, len(people))
+	for i := range people {
+		idxByID[people[i].ID], ids[i] = i, people[i].ID
+	}
+	needOrgPaths := false
+	err := chunked(ids, func(chunk []string) error {
+		chunkArgs, ph := toAnySlice(chunk), placeholders(len(chunk))
 		return wrapErr("attach person memberships", forEachRow(ctx, exec,
 			`SELECT m.person_id, m.org_unit_id, m.tags FROM memberships m WHERE m.person_id IN (`+ph+`) AND `+scope+` ORDER BY m.person_id, m.is_primary DESC, m.valid_from ASC, m.id ASC`,
 			chunkArgs, func(r rowScanner) error {
@@ -346,7 +367,7 @@ func (s *Store) ListPersonsByAddresses(ctx context.Context, addresses []string) 
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.attachPersonSummaries(ctx, people, activeMembershipCond); err != nil {
+	if err := s.attachPersonMemberships(ctx, people, activeMembershipCond); err != nil {
 		return nil, err
 	}
 	return people, s.attachAddresses(ctx, people)

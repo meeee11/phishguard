@@ -309,7 +309,13 @@ func (s *Server) initServices(st store.Store, masterKey []byte, dataDir, attachm
 	s.campaign.SetAttachmentDir(attachmentDir)
 	s.campaign.SetSiteAssetsDir(filepath.Join(dataDir, "site_assets"))
 	s.campaign.SetGeoIP(s.geoipSvc)
-	s.campaign.SetTokenRevocationHook(func(cid string, tids []string) { s.siteRunner.InvalidateTargetTokens(cid, tids) })
+	s.campaign.SetTokenRevocationHook(func(cid string, tids []string) {
+		if tids == nil {
+			s.siteRunner.InvalidateCampaignTokens(cid)
+			return
+		}
+		s.siteRunner.InvalidateTargetTokens(cid, tids)
+	})
 	s.campaign.SetCampaignSiteInvalidationHook(s.siteRunner.InvalidateCampaignSite)
 	if len(masterKey) == 32 {
 		s.campaign.SetSecretCipher(s.secretSvc.Encrypt)

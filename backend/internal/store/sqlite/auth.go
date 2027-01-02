@@ -142,12 +142,14 @@ func (s *Store) resolveAuditActorUsername(ctx context.Context, actorUserID strin
 	return ""
 }
 
-func (s *Store) WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error {
+func (s *Store) WriteAudit(ctx context.Context, actorUserID, actorUsername, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error {
 	id, err := secret.OrderedToken()
 	if err != nil {
 		return err
 	}
-	actorUsername := s.resolveAuditActorUsername(ctx, actorUserID)
+	if actorUsername == "" && actorUserID != "" {
+		actorUsername = s.resolveAuditActorUsername(ctx, actorUserID)
+	}
 	_, err = s.executor(ctx).ExecContext(ctx,
 		`INSERT INTO audit_logs (id, actor_user_id, actor_username, action, resource_type, resource_id, metadata_json, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, nullIfEmpty(actorUserID), actorUsername, action, resourceType, nullIfEmpty(resourceID), defaultStr(metadataJSON, "{}"), nullIfEmpty(ip), nullIfEmpty(userAgent), doctime.Now())

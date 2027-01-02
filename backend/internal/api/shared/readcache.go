@@ -378,11 +378,11 @@ func (c *ReadCache) InvalidateScopeThrottled(scope string, minInterval time.Dura
 	}
 	now := time.Now()
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.scopeLastInval == nil {
 		c.scopeLastInval = make(map[string]time.Time, 8)
 	}
 	if last, ok := c.scopeLastInval[scope]; ok && now.Sub(last) < minInterval {
-		c.mu.Unlock()
 		return
 	}
 	c.scopeLastInval[scope] = now
@@ -390,8 +390,7 @@ func (c *ReadCache) InvalidateScopeThrottled(scope string, minInterval time.Dura
 		clear(c.scopeLastInval)
 		c.scopeLastInval[scope] = now
 	}
-	c.mu.Unlock()
-	c.InvalidateScope(scope)
+	c.invalidateScopeLocked(scope)
 }
 
 func (c *ReadCache) InvalidateScope(scope string) {
@@ -404,6 +403,10 @@ func (c *ReadCache) InvalidateScope(scope string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.invalidateScopeLocked(scope)
+}
+
+func (c *ReadCache) invalidateScopeLocked(scope string) {
 	if c.scopeEpoch == nil {
 		c.scopeEpoch = make(map[string]uint64, 8)
 	}
@@ -415,16 +418,22 @@ func (c *ReadCache) InvalidateScope(scope string) {
 	}
 	curEpoch := c.epoch.Load()
 	if old := c.snap.Load(); old != nil && old.epoch == curEpoch {
-		next, matched := make(map[string]readCacheEntry, len(old.entries)), false
-		for k, v := range old.entries {
+		matched := false
+		for _, v := range old.entries {
 			if v.scope == scope {
 				matched = true
-			} else {
+				break
+			}
+		}
+		if !matched {
+			return
+		}
+		next := make(map[string]readCacheEntry, len(old.entries))
+		for k, v := range old.entries {
+			if v.scope != scope {
 				next[k] = v
 			}
 		}
-		if matched {
-			c.snap.Store(&readCacheSnap{epoch: curEpoch, entries: next})
-		}
+		c.snap.Store(&readCacheSnap{epoch: curEpoch, entries: next})
 	}
 }

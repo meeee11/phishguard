@@ -171,7 +171,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) rejectLogin(w http.ResponseWriter, r *http.Request, ip, ipKey, username, auditAction string) {
 	now := time.Now()
 	limIP := rateLimitRawIP(r, ip)
-	_ = h.store.WriteAudit(r.Context(), "", auditAction, "user", "", "{}", ip, r.UserAgent())
+	_ = h.store.WriteAudit(r.Context(), "", "", auditAction, "user", "", "{}", ip, r.UserAgent())
 	srcBlocked, acctBlocked, retryAfter := h.limiter.throttledDims(limIP, ipKey, username, now)
 	h.limiter.failureExcluding(limIP, ipKey, username, now, srcBlocked, acctBlocked)
 	if srcBlocked || acctBlocked {
@@ -198,7 +198,7 @@ func (h *Handler) writeIssuedSession(w http.ResponseWriter, r *http.Request, use
 	cookie := SessionCookie(token, expiresAt, h.adminPath)
 	cookie.Secure = shared.RequestIsTLS(r)
 	http.SetCookie(w, cookie)
-	_ = h.store.WriteAudit(r.Context(), user.ID, auditAction, "user", user.ID, "{}", shared.ClientIP(r), r.UserAgent())
+	_ = h.store.WriteAudit(r.Context(), user.ID, user.Username, auditAction, "user", user.ID, "{}", shared.ClientIP(r), r.UserAgent())
 	response.WriteJSON(w, http.StatusOK, dto.LoginResponse{
 		User: dto.AuthUserSummary{ID: user.ID, Username: user.Username}, ExpiresAt: session.ExpiresAt,
 	})
@@ -408,15 +408,15 @@ func (h *Handler) VerifyCurrentUserPassword(r *http.Request, password string) (s
 	status, retryAfter := h.verifyStoredPassword(r, fresh, password)
 	switch status {
 	case verifyThrottledLocked:
-		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_locked", "user", fresh.ID, "{}", ip, r.UserAgent())
+		_ = h.store.WriteAudit(r.Context(), fresh.ID, fresh.Username, "auth_reauth_locked", "user", fresh.ID, "{}", ip, r.UserAgent())
 		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": max(int(retryAfter.Seconds()), 1)}))
 	case verifyThrottledRate:
-		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_rate", "user", fresh.ID, "{}", ip, r.UserAgent())
+		_ = h.store.WriteAudit(r.Context(), fresh.ID, fresh.Username, "auth_reauth_rate", "user", fresh.ID, "{}", ip, r.UserAgent())
 		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": max(int(retryAfter.Seconds()), 1)}))
 	case verifySlotsBusy:
 		return "", apperr.NewTooManyRequestsKey(msg.M("auth.too_many_attempts", msg.Params{"seconds": 5}))
 	case verifyMismatch:
-		_ = h.store.WriteAudit(r.Context(), fresh.ID, "auth_reauth_failed", "user", fresh.ID, "{}", ip, r.UserAgent())
+		_ = h.store.WriteAudit(r.Context(), fresh.ID, fresh.Username, "auth_reauth_failed", "user", fresh.ID, "{}", ip, r.UserAgent())
 		return "", apperr.NewForbiddenKey(msg.M("updater.wrong_password", nil))
 	}
 	return fresh.Username, nil

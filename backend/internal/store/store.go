@@ -221,7 +221,7 @@ const (
 // Narrow interfaces consumed independently by handlers/services outside Store.
 
 type AuditStore interface {
-	WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
+	WriteAudit(ctx context.Context, actorUserID, actorUsername, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
 	ListAuditLogs(ctx context.Context, filter AuditLogFilter, page, pageSize int) ([]AuditLog, int, error)
 	SearchAuditLogs(ctx context.Context, query string, limit int) ([]AuditLog, error)
 	ListAuditLogFacets(ctx context.Context, filter AuditLogFilter) (actions []string, resourceTypes []string, err error)
@@ -233,6 +233,7 @@ type BeaconStore interface {
 	GetListener(ctx context.Context, id string) (Listener, error)
 	CreateListener(ctx context.Context, l Listener) (Listener, error)
 	UpdateListener(ctx context.Context, l Listener) (Listener, error)
+	ListenerInUse(ctx context.Context, id string) (bool, error)
 	DeleteListener(ctx context.Context, id string) error
 	SetListenerStatus(ctx context.Context, id, status string) error
 	ListRunningListeners(ctx context.Context) ([]Listener, error)
@@ -447,7 +448,7 @@ type Store interface {
 	ListTargetsFiltered(ctx context.Context, campaignID, search, sendStatus string, page, pageSize int) ([]CampaignTarget, int, error)
 	ListPendingTargets(ctx context.Context, campaignID string, limit int) ([]CampaignTarget, error)
 	ListPendingOrgUnitIDs(ctx context.Context, campaignID string) ([]string, error)
-	ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit int) ([]CampaignTarget, error)
+	ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit, offset int) ([]CampaignTarget, error)
 	ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]CampaignTarget, error)
 	ListTargetIdentities(ctx context.Context, campaignID string) (map[string]TargetIdentity, error)
 	GetTarget(ctx context.Context, campaignID, targetID string) (CampaignTarget, error)

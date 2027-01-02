@@ -31,16 +31,6 @@
 #include <cstdlib>
 #include <ctime>
 
-#pragma comment(lib, "winhttp.lib")
-#pragma comment(lib, "bcrypt.lib")
-#pragma comment(lib, "gdiplus.lib")
-#pragma comment(lib, "iphlpapi.lib")
-#pragma comment(lib, "shell32.lib")
-#pragma comment(lib, "advapi32.lib")
-#pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "user32.lib")
-#pragma comment(lib, "gdi32.lib")
-
 #include "agent_json.h"
 #include "agent_crypto.h"
 #include "agent_win.h"
@@ -440,26 +430,21 @@ struct HttpResult {
     int status = 0;
 };
 
-inline HttpResult http_post_once(const std::string& body, const std::string& contentType) {
+struct WinHttpGuard {
+    HINTERNET h = NULL;
+    explicit WinHttpGuard(HINTERNET v = NULL) : h(v) {}
+    ~WinHttpGuard() { if (h) WinHttpCloseHandle(h); }
+    WinHttpGuard(const WinHttpGuard&) = delete;
+    WinHttpGuard& operator=(const WinHttpGuard&) = delete;
+    operator HINTERNET() const { return h; }
+};
+
+inline HttpResult http_post_on_conn(HINTERNET conn, const std::wstring& method, const std::wstring& path,
+                                    const std::wstring& headers, const std::string& body) {
     HttpResult res;
-    const ConfigPayload& cfg = config_store();
-    std::wstring host = utf8_to_wide(cfg.host);
-    std::wstring method = utf8_to_wide(cfg.transport.method.empty() ? "POST" : cfg.transport.method);
-    std::wstring path = utf8_to_wide(cfg.transport.path.empty() ? "/" : cfg.transport.path);
-    std::wstring ua = utf8_to_wide(cfg.transport.user_agent.empty() ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" : cfg.transport.user_agent);
-    HINTERNET session = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return res;
-    WinHttpSetTimeouts(session, 10000, 10000, 10000, 20000);
-    HINTERNET conn = WinHttpConnect(session, host.c_str(), (INTERNET_PORT)(cfg.port > 0 ? cfg.port : 443), 0);
-    if (!conn) { WinHttpCloseHandle(session); return res; }
-    HINTERNET req = WinHttpOpenRequest(conn, method.c_str(), path.c_str(), NULL,
-                                       WINHTTP_DEFAULT_ACCEPT_TYPES, NULL, WINHTTP_FLAG_SECURE);
-    if (!req) { WinHttpCloseHandle(conn); WinHttpCloseHandle(session); return res; }
-    std::wstring headers = L"Content-Type: " + utf8_to_wide(contentType) + L"\r\n";
-    for (const auto& kv : cfg.transport.headers) {
-        headers += utf8_to_wide(kv.first + ": " + kv.second + "\r\n");
-    }
+    WinHttpGuard req(WinHttpOpenRequest(conn, method.c_str(), path.c_str(), NULL,
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, NULL, WINHTTP_FLAG_SECURE));
+    if (!req) return res;
     auto sendIt = [&]() -> BOOL {
         return WinHttpSendRequest(req, headers.c_str(), (DWORD)-1L, (LPVOID)body.data(),
                                   (DWORD)body.size(), (DWORD)body.size(), 0);
@@ -483,9 +468,6 @@ inline HttpResult http_post_once(const std::string& body, const std::string& con
             dbg_log("http: status=" + std::to_string(res.status));
         }
     }
-    WinHttpCloseHandle(req);
-    WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
     return res;
 }
 
@@ -514,9 +496,25 @@ inline SendResult send_frame(uint8_t msg_type, const std::string& payload_id_hex
     if (!encode_transport(frame, ct, reqBody)) return SEND_FAILED;
     int attempts = (cfg.transport.max_retries < 0 ? 0 : cfg.transport.max_retries) + 1;
     if (attempts > 20) attempts = 20;
+
+    std::wstring host = utf8_to_wide(cfg.host);
+    std::wstring method = utf8_to_wide(cfg.transport.method.empty() ? "POST" : cfg.transport.method);
+    std::wstring path = utf8_to_wide(cfg.transport.path.empty() ? "/" : cfg.transport.path);
+    std::wstring ua = utf8_to_wide(cfg.transport.user_agent.empty() ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" : cfg.transport.user_agent);
+    std::wstring headers = L"Content-Type: " + utf8_to_wide(ct) + L"\r\n";
+    for (const auto& kv : cfg.transport.headers) {
+        headers += utf8_to_wide(kv.first + ": " + kv.second + "\r\n");
+    }
+    WinHttpGuard session(WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session) return SEND_FAILED;
+    WinHttpSetTimeouts(session, 10000, 10000, 10000, 20000);
+    WinHttpGuard conn(WinHttpConnect(session, host.c_str(), (INTERNET_PORT)(cfg.port > 0 ? cfg.port : 443), 0));
+    if (!conn) return SEND_FAILED;
+
     for (int i = 0; i < attempts; ++i) {
         if (timed_out()) return SEND_FAILED;
-        HttpResult r = http_post_once(reqBody, ct);
+        HttpResult r = http_post_on_conn(conn, method, path, headers, reqBody);
         if (r.networkOk) {
             if (r.status >= 200 && r.status < 300) return SEND_OK;
             if (r.status == 410) return SEND_REVOKED;

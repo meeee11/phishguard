@@ -121,21 +121,20 @@ func (s *Store) WriteCampaignEvent(ctx context.Context, e CampaignEvent) error {
 	}
 	e.CreatedDate, e.MetadataJSON = e.CreatedAt.Date(), defaultStr(e.MetadataJSON, "{}")
 	evPath, fieldKey := extractEventMetaPathAndField(e.MetadataJSON, e.EventType)
-	_, err = s.executor(ctx).ExecContext(ctx, `INSERT INTO campaign_events
-		(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, duration_ms, path, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.CampaignID, e.TargetID, nullIfEmpty(e.TokenID), e.EventType, e.IP, e.UserAgent, e.Referer,
-		nullIfEmpty(e.PageID), e.DurationMs, evPath, e.MetadataJSON,
-		e.ScannerSuspected, e.InvalidTokenSuspected, e.CreatedAt, e.CreatedDate)
-	if err != nil {
-		return wrapErr("write campaign event", err)
-	}
-	if e.TargetID != "" && e.ScannerSuspected == 0 && e.InvalidTokenSuspected == 0 {
-		if rerr := s.rollupCampaignTargetEvent(ctx, e, fieldKey); rerr != nil {
-			return rerr
+	return s.RunInTx(ctx, func(txCtx context.Context) error {
+		if _, err := s.executor(txCtx).ExecContext(txCtx, `INSERT INTO campaign_events
+			(id, campaign_id, target_id, token_id, event_type, ip, user_agent, referer, page_id, duration_ms, path, metadata_json, scanner_suspected, invalid_token_suspected, created_at, created_date)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			e.ID, e.CampaignID, e.TargetID, nullIfEmpty(e.TokenID), e.EventType, e.IP, e.UserAgent, e.Referer,
+			nullIfEmpty(e.PageID), e.DurationMs, evPath, e.MetadataJSON,
+			e.ScannerSuspected, e.InvalidTokenSuspected, e.CreatedAt, e.CreatedDate); err != nil {
+			return wrapErr("write campaign event", err)
 		}
-	}
-	return nil
+		if e.TargetID != "" && e.ScannerSuspected == 0 && e.InvalidTokenSuspected == 0 {
+			return s.rollupCampaignTargetEvent(txCtx, e, fieldKey)
+		}
+		return nil
+	})
 }
 
 func (s *Store) rollupCampaignTargetEvent(ctx context.Context, e CampaignEvent, fieldKey string) error {

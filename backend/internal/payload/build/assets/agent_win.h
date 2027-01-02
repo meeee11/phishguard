@@ -6,8 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <sstream>
 #include <algorithm>
+#include <unordered_set>
 
 namespace agentrt {
 
@@ -123,10 +123,15 @@ inline OSInfo get_os_info() {
     return info;
 }
 
-inline std::string get_os_version() { return get_os_info().version; }
-inline long long get_os_major() { return get_os_info().major; }
-inline long long get_os_minor() { return get_os_info().minor; }
-inline long long get_os_build() { return get_os_info().build; }
+inline const OSInfo& cached_os_info() {
+    static const OSInfo info = get_os_info();
+    return info;
+}
+
+inline std::string get_os_version() { return cached_os_info().version; }
+inline long long get_os_major() { return cached_os_info().major; }
+inline long long get_os_minor() { return cached_os_info().minor; }
+inline long long get_os_build() { return cached_os_info().build; }
 
 inline long long get_uptime_seconds() {
     ULONGLONG ms = GetTickCount64();
@@ -140,14 +145,14 @@ struct NetInfo {
     std::string dns;
 };
 
-inline std::string join_unique(std::vector<std::string> vals, const std::string& sep) {
+inline std::string join_unique(const std::vector<std::string>& vals, const std::string& sep) {
     std::string out;
-    for (size_t i = 0; i < vals.size(); ++i) {
-        bool dup = false;
-        for (size_t j = 0; j < i; ++j) if (vals[j] == vals[i]) { dup = true; break; }
-        if (dup || vals[i].empty()) continue;
+    std::unordered_set<std::string> seen;
+    seen.reserve(vals.size());
+    for (const auto& v : vals) {
+        if (v.empty() || !seen.insert(v).second) continue;
         if (!out.empty()) out += sep;
-        out += vals[i];
+        out += v;
     }
     return out;
 }
@@ -203,10 +208,15 @@ inline NetInfo get_net_info() {
     return ni;
 }
 
-inline std::string get_mac_addresses() { return get_net_info().macs; }
-inline std::string get_internal_ips() { return get_net_info().ips; }
-inline std::string get_gateway() { return get_net_info().gateway; }
-inline std::string get_dns_servers() { return get_net_info().dns; }
+inline const NetInfo& cached_net_info() {
+    static const NetInfo ni = get_net_info();
+    return ni;
+}
+
+inline std::string get_mac_addresses() { return cached_net_info().macs; }
+inline std::string get_internal_ips() { return cached_net_info().ips; }
+inline std::string get_gateway() { return cached_net_info().gateway; }
+inline std::string get_dns_servers() { return cached_net_info().dns; }
 
 struct ProcessInfo {
     std::string name;

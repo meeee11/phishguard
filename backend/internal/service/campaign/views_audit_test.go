@@ -179,7 +179,7 @@ func TestAuditMCPActorMembershipPathsOrgStatsArchiveFunnelAndSiteQueries(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WriteAudit(ctx, u.ID+" via mcp:ops-bot", "campaign_created", "campaign", "c1", `{}`, "127.0.0.1", "mcp"); err != nil {
+	if err := st.WriteAudit(ctx, u.ID+" via mcp:ops-bot", "", "campaign_created", "campaign", "c1", `{}`, "127.0.0.1", "mcp"); err != nil {
 		t.Fatal(err)
 	}
 	logs, total, err := st.ListAuditLogs(ctx, store.AuditLogFilter{Query: uname}, 1, 10)

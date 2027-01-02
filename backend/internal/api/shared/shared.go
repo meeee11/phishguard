@@ -254,7 +254,7 @@ func RequestIsTLS(r *http.Request) bool {
 // ── Audit & Diff ───────────────────────────────────────────────────────
 
 type auditStore interface {
-	WriteAudit(ctx context.Context, actorUserID, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
+	WriteAudit(ctx context.Context, actorUserID, actorUsername, action, resourceType, resourceID, metadataJSON, ip, userAgent string) error
 }
 
 type AuditLogger struct {
@@ -275,11 +275,15 @@ func (a *AuditLogger) Write(r *http.Request, action, resourceType, resourceID, m
 	if a == nil || a.store == nil {
 		return
 	}
-	actorID := a.currentUserID(r)
+	actorID, actorName := a.currentActor(r)
 	if label := MCPProvenanceFromContext(r.Context()); label != "" {
-		actorID += " via mcp:" + label
+		suffix := " via mcp:" + label
+		actorID += suffix
+		if actorName != "" {
+			actorName += suffix
+		}
 	}
-	if err := a.store.WriteAudit(r.Context(), actorID, action, resourceType, resourceID, metadataJSON, ClientIP(r), r.UserAgent()); err != nil {
+	if err := a.store.WriteAudit(r.Context(), actorID, actorName, action, resourceType, resourceID, metadataJSON, ClientIP(r), r.UserAgent()); err != nil {
 		logutil.Errorf("write audit log %s %s/%s: %v", action, resourceType, resourceID, err)
 		return
 	}
@@ -288,11 +292,11 @@ func (a *AuditLogger) Write(r *http.Request, action, resourceType, resourceID, m
 	}
 }
 
-func (a *AuditLogger) currentUserID(r *http.Request) string {
+func (a *AuditLogger) currentActor(r *http.Request) (string, string) {
 	if user, ok := ActorFromContext(r.Context()); ok {
-		return user.ID
+		return user.ID, user.Username
 	}
-	return ""
+	return "", ""
 }
 
 type AuditChange struct {

@@ -115,6 +115,63 @@ type attachmentCacheEntry struct {
 	encoded           []byte
 }
 
+type staticAttachCacheItem struct {
+	encoded []byte
+}
+
+const (
+	staticAttachCacheMaxEntries = 32
+	staticAttachCacheMaxBytes   = 64 << 20
+)
+
+func (s *Service) getEncodedStaticAttachment(key string) ([]byte, bool) {
+	if s == nil || key == "" {
+		return nil, false
+	}
+	s.attachCacheMu.Lock()
+	defer s.attachCacheMu.Unlock()
+	item, ok := s.attachCache[key]
+	if !ok {
+		return nil, false
+	}
+	for i, k := range s.attachCacheOrder {
+		if k == key {
+			if i > 0 {
+				copy(s.attachCacheOrder[1:i+1], s.attachCacheOrder[:i])
+				s.attachCacheOrder[0] = key
+			}
+			break
+		}
+	}
+	return item.encoded, true
+}
+
+func (s *Service) putEncodedStaticAttachment(key string, encoded []byte) {
+	if s == nil || key == "" || len(encoded) > staticAttachCacheMaxBytes/2 {
+		return
+	}
+	s.attachCacheMu.Lock()
+	defer s.attachCacheMu.Unlock()
+	if s.attachCache == nil {
+		s.attachCache = make(map[string]*staticAttachCacheItem, 8)
+	}
+	if old, ok := s.attachCache[key]; ok {
+		s.attachCacheBytes -= int64(len(old.encoded))
+	} else {
+		s.attachCacheOrder = append([]string{key}, s.attachCacheOrder...)
+	}
+	s.attachCache[key] = &staticAttachCacheItem{encoded: encoded}
+	s.attachCacheBytes += int64(len(encoded))
+	for len(s.attachCacheOrder) > staticAttachCacheMaxEntries || (s.attachCacheBytes > staticAttachCacheMaxBytes && len(s.attachCacheOrder) > 1) {
+		victim := s.attachCacheOrder[len(s.attachCacheOrder)-1]
+		s.attachCacheOrder = s.attachCacheOrder[:len(s.attachCacheOrder)-1]
+		if old, ok := s.attachCache[victim]; ok {
+			s.attachCacheBytes -= int64(len(old.encoded))
+			delete(s.attachCache, victim)
+		}
+	}
+}
+
 type sendScope struct {
 	mu             sync.RWMutex
 	entries        map[string]*attachmentCacheEntry
@@ -196,22 +253,38 @@ func (s *Service) newSendScope(ctx context.Context, campaign store.Campaign) *se
 		for _, m := range sp.pool.Members {
 			_, _ = s.getAccountCache(ctx, m.SMTPAccountID, campaign.CustomHeaders, scope, false)
 		}
+		for id := range sp.routedOnly {
+			_, _ = s.getAccountCache(ctx, id, campaign.CustomHeaders, scope, false)
+		}
 	}
 	return scope
 }
 
 func (s *Service) getAccountCache(ctx context.Context, accountID string, campaignHeaders map[string]string, scope *sendScope, skipEmptyPassword bool) (accountCache, error) {
+	var preloaded store.SMTPAccount
+	hasPreloaded := false
 	if scope != nil {
 		scope.mu.RLock()
 		ac, ok := scope.accounts[accountID]
+		if !ok && scope.senderPool != nil {
+			preloaded, hasPreloaded = scope.senderPool.accounts[accountID]
+		}
 		scope.mu.RUnlock()
 		if ok {
 			return ac, nil
 		}
 	}
-	account, err := s.store.GetSMTPAccount(ctx, accountID)
-	if err != nil {
-		return accountCache{}, fmt.Errorf("获取SMTP配置失败: %w", err)
+	var (
+		account store.SMTPAccount
+		err     error
+	)
+	if hasPreloaded {
+		account = preloaded
+	} else {
+		account, err = s.store.GetSMTPAccount(ctx, accountID)
+		if err != nil {
+			return accountCache{}, fmt.Errorf("获取SMTP配置失败: %w", err)
+		}
 	}
 	if account.Status != "active" {
 		return accountCache{}, fmt.Errorf("发件邮箱 %s 已禁用，无法发信", account.Name)
@@ -310,17 +383,25 @@ func (s *Service) resolveTemplateAttachments(ctx context.Context, tmpl store.Ema
 		if strings.TrimSpace(s.attachmentDir) == "" {
 			return nil, fmt.Errorf("邮件模板配置了附件，但附件存储目录未配置")
 		}
-		path, err := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
-		if err != nil {
-			return nil, fmt.Errorf("附件 %s 存储路径无效: %w", att.Name, err)
+		cacheKey := ""
+		if att.StorageName != "" && att.SHA256 != "" {
+			cacheKey = att.StorageName + ":" + att.SHA256
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("读取邮件附件文件 %s 失败: %w", att.Name, err)
-		}
-		encoded := mailer.EncodeAttachmentBody(data)
-		if encoded == nil {
-			encoded = []byte{}
+		encoded, hit := s.getEncodedStaticAttachment(cacheKey)
+		if !hit {
+			path, err := attachmentfile.StoragePath(s.attachmentDir, att.StorageName)
+			if err != nil {
+				return nil, fmt.Errorf("附件 %s 存储路径无效: %w", att.Name, err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, fmt.Errorf("读取邮件附件文件 %s 失败: %w", att.Name, err)
+			}
+			encoded = mailer.EncodeAttachmentBody(data)
+			if encoded == nil {
+				encoded = []byte{}
+			}
+			s.putEncodedStaticAttachment(cacheKey, encoded)
 		}
 		if scope != nil {
 			scope.mu.Lock()

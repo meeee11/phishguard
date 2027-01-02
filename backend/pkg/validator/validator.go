@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/mail"
 	"strings"
+	"unicode/utf8"
 
 	"phishguard/pkg/contract"
 	"phishguard/pkg/i18n"
@@ -20,7 +21,7 @@ func NewCtx(ctx context.Context) *Validator {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &Validator{errors: make(map[string][]string), lang: i18n.Lang(ctx)}
+	return &Validator{lang: i18n.Lang(ctx)}
 }
 
 func (v *Validator) Valid() bool { return len(v.errors) == 0 }
@@ -64,7 +65,7 @@ func (v *Validator) RequiredSlice(field string, n int) *Validator {
 }
 
 func (v *Validator) MaxLength(field, value string, n int) *Validator {
-	if len([]rune(value)) > n {
+	if utf8.RuneCountInString(value) > n {
 		v.addKey(field, string(contract.ValidatorMaxLength), msg.Params{"max": n})
 	}
 	return v
@@ -110,11 +111,13 @@ func (v *Validator) Email(field, value string) *Validator {
 }
 
 func (v *Validator) OneOf(field, value string, allowed ...string) *Validator {
-	display := make([]string, 0, len(allowed))
 	for _, a := range allowed {
 		if value == a {
 			return v
 		}
+	}
+	display := make([]string, 0, len(allowed))
+	for _, a := range allowed {
 		if a != "" {
 			display = append(display, a)
 		}

@@ -16,7 +16,7 @@ func TestFlowCoreInvariants(t *testing.T) {
 	}
 	fs := FlowSession{VariablesJSON: "{}"}
 	fs.SetFlowVar("k", "v")
-	if p, tot := fs.ApplySubmitVars(map[string]string{"email": "a@b.c"}, "p1"); p != 1 || tot != 1 || fs.GetPublicVariables()["email"] != "a@b.c" || fs.GetFlowVars()["k"] != "v" {
+	if p, tot := fs.ApplySubmitVars(nil, map[string]string{"email": "a@b.c"}, "p1"); p != 1 || tot != 1 || fs.GetPublicVariables()["email"] != "a@b.c" || fs.GetFlowVars()["k"] != "v" {
 		t.Fatalf("session state mismatch: %+v", fs)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,10 +121,10 @@ func TestRuntimeSubmitDedupRetryWebhookAndRender(t *testing.T) {
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc2.ID, FromPageID: p1.ID, TriggerType: "form_submit", TriggerConfig: `{"form_id":"f1"}`, ConditionsJSON: `{}`, Priority: 10, ActionType: "webhook", ActionConfig: `{"url":"` + srv.URL + `","fallback":"/done"}`})
 	_, _ = st.CreateScenarioTransition(ctx, store.ScenarioTransition{ScenarioID: sc2.ID, FromPageID: p2.ID, TriggerType: "auto_timer", ConditionsJSON: `{}`, ActionType: "end_flow"})
 	rs := startSessionAt(t, eng, "retry-tok", sc2.ID, p1.ID, "", "")
-	if r1, err := eng.ProcessSubmit(ctx, &rs, p1, map[string]string{"code": "<b>1</b>"}, SubmitMeta{FormID: "f1"}); err != nil || r1.Render(i18n.ZH).FeedbackMode != "inline" || rs.HasSubmittedPage(p1.ID) {
+	if r1, err := eng.ProcessSubmit(ctx, &rs, p1, map[string]string{"code": "<b>1</b>"}, SubmitMeta{FormID: "f1"}); err != nil || r1.Render(i18n.ZH).FeedbackMode != "inline" || slices.Contains(rs.GetSubmittedPages(), p1.ID) {
 		t.Fatalf("attempt 1 failed: res=%+v err=%v", r1, err)
 	}
-	if r2, err := eng.ProcessSubmit(ctx, &rs, p1, map[string]string{"code": "<script>x</script>"}, SubmitMeta{FormID: "f1"}); err != nil || r2.Redirect != "/done" || !rs.HasSubmittedPage(p1.ID) {
+	if r2, err := eng.ProcessSubmit(ctx, &rs, p1, map[string]string{"code": "<script>x</script>"}, SubmitMeta{FormID: "f1"}); err != nil || r2.Redirect != "/done" || !slices.Contains(rs.GetSubmittedPages(), p1.ID) {
 		t.Fatalf("attempt 2 failed: res=%+v err=%v", r2, err)
 	}
 	if htmlOut, err := eng.RenderPage(ctx, &rs, p2, nil); err != nil || !strings.Contains(htmlOut, "&lt;script&gt;x&lt;/script&gt;") {

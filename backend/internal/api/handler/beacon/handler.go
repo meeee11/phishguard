@@ -203,13 +203,9 @@ func (h *Handler) DeleteListener(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pre-check recipe references BEFORE stopping a live listener so an in-use
 	// listener never drops active callbacks on a rejected 409 DELETE.
-	if recipes, _, err := h.store.ListRecipes(r.Context(), "", 0, 0); err == nil {
-		for _, rec := range recipes {
-			if rec.Endpoint.ListenerID == id {
-				writeErr(w, r, http.StatusConflict, store.ErrListenerInUse.Error())
-				return
-			}
-		}
+	if inUse, err := h.store.ListenerInUse(r.Context(), id); err == nil && inUse {
+		writeErr(w, r, http.StatusConflict, store.ErrListenerInUse.Error())
+		return
 	}
 	wasRunning := h.listenerSvc != nil && h.listenerSvc.IsRunning(id)
 	if wasRunning {

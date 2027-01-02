@@ -310,7 +310,7 @@ type ImportPeopleRequest struct {
 	PlacementMode string                `json:"placement_mode" mcp:"optional;enum=move|add;desc=How org placement updates existing memberships: move (default, closes prior) or add (keeps concurrent)"`
 }
 
-func (r ImportPeopleRequest) Validate(ctx context.Context) *validator.Validator {
+func (r ImportPeopleRequest) ValidateMeta(ctx context.Context) *validator.Validator {
 	v := validator.NewCtx(ctx)
 	v.MaxLength("roster_name", r.RosterName, 120).MaxLength("roster_id", r.RosterID, 128).MaxLength("note", r.Note, 480)
 	v.OneOf("placement_mode", r.PlacementMode, domainperson.ImportModeMove, domainperson.ImportModeAdd, "")
@@ -320,6 +320,14 @@ func (r ImportPeopleRequest) Validate(ctx context.Context) *validator.Validator 
 	}
 	if len(r.People) > 10000 {
 		valErr(ctx, v, "people", "person.import_limit")
+		return v
+	}
+	return v
+}
+
+func (r ImportPeopleRequest) Validate(ctx context.Context) *validator.Validator {
+	v := r.ValidateMeta(ctx)
+	if !v.Valid() {
 		return v
 	}
 	for i, p := range r.People {

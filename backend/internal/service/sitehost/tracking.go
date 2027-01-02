@@ -942,7 +942,8 @@ func (sc siteCtx) prepareFlowRequest(w http.ResponseWriter, r *http.Request, raw
 		cancel()
 		return fail("session not found", http.StatusNotFound)
 	}
-	session, err := sr.flowEngine.GetSession(ctx, rawToken)
+	tokHash := cmp.Or(tok.TokenHash, hex.EncodeToString(digest[:]))
+	session, err := sr.flowEngine.GetSessionByHash(ctx, tokHash)
 	if err != nil || (len(allowedScenarios) > 0 && !slices.Contains(allowedScenarios, session.ScenarioID)) {
 		cancel()
 		return fail("session not found", http.StatusNotFound)

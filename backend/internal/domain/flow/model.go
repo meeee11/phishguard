@@ -321,11 +321,17 @@ func CanonicalPagePath(path string) string  { return strings.Trim(strings.TrimSp
 func IsInternalSessionVarKey(key string) bool {
 	return key == "_page_load_chain" || strings.HasPrefix(key, "__")
 }
-func (fs *FlowSession) HasSubmittedPage(pageID string) bool {
-	return slices.Contains(unmarshalJSON[[]string](fs.SubmittedPages), pageID)
+func (fs *FlowSession) GetSubmittedPages() []string {
+	return unmarshalJSON[[]string](fs.SubmittedPages)
+}
+func (fs *FlowSession) SetSubmittedPages(pages []string) {
+	marshalToString(&fs.SubmittedPages, pages)
 }
 func (fs *FlowSession) PageSubmitCount(pageID string) int {
-	return parseNonNegInt(fs.GetVariables()[sessionSubmitCountPrefix+pageID])
+	return PageSubmitCountFromVars(fs.GetVariables(), pageID)
+}
+func PageSubmitCountFromVars(vars map[string]string, pageID string) int {
+	return parseNonNegInt(vars[sessionSubmitCountPrefix+pageID])
 }
 func (fs *FlowSession) TotalSubmitCount() int {
 	return parseNonNegInt(fs.GetVariables()[sessionTotalSubmitsKey])
@@ -347,8 +353,11 @@ func (fs *FlowSession) SetVariable(key, value string) {
 
 // ApplySubmitVars updates submitted fields, increments per-page and total submit
 // counters, and clears specified internal keys in a single JSON round-trip.
-func (fs *FlowSession) ApplySubmitVars(fields map[string]string, pageID string, clearKeys ...string) (int, int) {
-	data := fs.GetVariables()
+// When data is non-nil it reuses the caller's already-decoded variables map.
+func (fs *FlowSession) ApplySubmitVars(data, fields map[string]string, pageID string, clearKeys ...string) (int, int) {
+	if data == nil {
+		data = fs.GetVariables()
+	}
 	for k, v := range fields {
 		data[k] = v
 	}
@@ -390,12 +399,6 @@ func (fs *FlowSession) MarkPageLeft(leftAt, trigger string) {
 		last := pages[len(pages)-1]
 		last["left_at"], last["trigger"] = leftAt, trigger
 		marshalToString(&fs.VisitedPages, pages)
-	}
-}
-
-func (fs *FlowSession) MarkPageSubmitted(pageID string) {
-	if s := unmarshalJSON[[]string](fs.SubmittedPages); !slices.Contains(s, pageID) {
-		marshalToString(&fs.SubmittedPages, append(s, pageID))
 	}
 }
 

@@ -132,7 +132,7 @@ type CampaignRepository interface {
 	ListTargets(ctx context.Context, campaignID string, page, pageSize int) ([]store.CampaignTarget, int, error)
 	ListPendingTargets(ctx context.Context, campaignID string, limit int) ([]store.CampaignTarget, error)
 	ListPendingOrgUnitIDs(ctx context.Context, campaignID string) ([]string, error)
-	ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit int) ([]store.CampaignTarget, error)
+	ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit, offset int) ([]store.CampaignTarget, error)
 	ListTargetsByIDs(ctx context.Context, campaignID string, ids []string) ([]store.CampaignTarget, error)
 	GetTarget(ctx context.Context, campaignID, targetID string) (store.CampaignTarget, error)
 	RemoveTargets(ctx context.Context, campaignID string, targetIDs []string) (int, error)
@@ -181,6 +181,10 @@ type Service struct {
 	workersFull                                           bool
 	workerWG                                              sync.WaitGroup
 	lastClaimSweep                                        time.Time
+	attachCacheMu                                         sync.Mutex
+	attachCache                                           map[string]*staticAttachCacheItem
+	attachCacheOrder                                      []string
+	attachCacheBytes                                      int64
 }
 
 func New(st CampaignRepository, runner SiteStatusChecker, decrypt SecretDecryptor, broker *events.Broker) *Service {
@@ -203,8 +207,14 @@ func (s *Service) Close() {
 }
 
 func (s *Service) EvictRelayAccount(accountID string) {
-	if s != nil && s.relayPool != nil {
+	if s == nil {
+		return
+	}
+	if s.relayPool != nil {
 		s.relayPool.Evict(accountID)
+	}
+	if s.senderHealth != nil {
+		s.senderHealth.ForgetAccount(accountID)
 	}
 }
 
@@ -423,19 +433,18 @@ func (s *Service) RemoveTargets(ctx context.Context, campaignID string, targetID
 func (s *Service) DeleteCampaign(ctx context.Context, id string) (string, error) {
 	s.cancelCampaignWorker(id)
 	archivePath := s.ArchiveFileForDelete(ctx, id)
-	targets, _, err := s.store.ListTargets(ctx, id, 0, 0)
-	if err != nil {
-		return "", err
-	}
 	if err := s.store.DeleteCampaign(ctx, id); err != nil {
 		return "", err
 	}
 	s.cleanupOrphanEvidenceFiles(ctx)
-	if s.tokenRevoked != nil && len(targets) > 0 {
-		s.tokenRevoked(id, targetIDsOf(targets))
+	if s.tokenRevoked != nil {
+		s.tokenRevoked(id, nil)
 	}
 	if s.campaignSiteInvalidated != nil {
 		s.campaignSiteInvalidated(id)
+	}
+	if s.senderHealth != nil {
+		s.senderHealth.ForgetCampaign(id)
 	}
 	return archivePath, nil
 }

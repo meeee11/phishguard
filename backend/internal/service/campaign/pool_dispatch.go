@@ -117,7 +117,7 @@ func (s *Service) loadPoolBatchTargets(
 	slices.Sort(keys)
 
 	if len(keys) == 1 {
-		return s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[keys[0]], batchSize)
+		return s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[keys[0]], batchSize, 0)
 	}
 
 	// Balanced 2-pass fetch across sendable buckets so all healthy routed accounts
@@ -136,7 +136,7 @@ func (s *Service) loadPoolBatchTargets(
 		if want <= 0 {
 			continue
 		}
-		rows, lerr := s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], want)
+		rows, lerr := s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], want, 0)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -166,16 +166,16 @@ func (s *Service) loadPoolBatchTargets(
 			}
 			curLen := len(fetched[k])
 			add := min(step, batchSize-total)
-			rows, lerr := s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], curLen+add)
+			rows, lerr := s.store.ListPendingTargetsByOrgUnits(ctx, campaign.ID, bucketOrgs[k], add, curLen)
 			if lerr != nil {
 				return nil, lerr
 			}
-			if len(rows) > curLen {
-				fetched[k] = rows
-				total += len(rows) - curLen
+			if len(rows) > 0 {
+				fetched[k] = append(fetched[k], rows...)
+				total += len(rows)
 				progressed = true
 			}
-			if len(rows) < curLen+add {
+			if len(rows) < add {
 				exhausted[k] = true
 			}
 		}

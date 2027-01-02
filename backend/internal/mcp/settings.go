@@ -46,6 +46,10 @@ func sharedCompiledTools() []Tool {
 				ann["idempotentHint"] = true
 			}
 			tools[i].cachedAnn = ann
+			tools[i].nameLower = strings.ToLower(tools[i].Name)
+			tools[i].nameParts = strings.Split(tools[i].nameLower, "_")
+			tools[i].groupLower = strings.ToLower(tools[i].Group)
+			tools[i].descLower = strings.ToLower(tools[i].Description)
 			if st, ok := byGroup[tools[i].Group]; ok {
 				st.ToolCount++
 				if tools[i].readOnly {

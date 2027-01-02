@@ -279,10 +279,16 @@ func scoreToolForQuery(t Tool, clauses [][]string, joinedQuery string) (int, boo
 	if len(clauses) == 0 {
 		return 1, true
 	}
-	nameLower := strings.ToLower(t.Name)
-	nameParts := strings.Split(nameLower, "_")
-	groupLower := strings.ToLower(t.Group)
-	descLower := strings.ToLower(t.Description)
+	nameLower := t.nameLower
+	nameParts := t.nameParts
+	groupLower := t.groupLower
+	descLower := t.descLower
+	if nameLower == "" && t.Name != "" {
+		nameLower = strings.ToLower(t.Name)
+		nameParts = strings.Split(nameLower, "_")
+		groupLower = strings.ToLower(t.Group)
+		descLower = strings.ToLower(t.Description)
+	}
 
 	totalScore := 0
 	for _, variants := range clauses {

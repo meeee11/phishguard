@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,13 +153,13 @@ func TestSandboxHintsAndSubmitUnlimitedLock(t *testing.T) {
 	}
 	// Feedback submit must NOT lock page, allowing repeated submissions.
 	resFB, err := eng.ProcessSubmit(ctx, &sess, p1, map[string]string{"go": "0"})
-	if err != nil || resFB.Action != "feedback" || sess.HasSubmittedPage(p1.ID) {
-		t.Fatalf("feedback submit should leave SubmitUnlimited unlocked, got res=%+v locked=%v err=%v", resFB, sess.HasSubmittedPage(p1.ID), err)
+	if err != nil || resFB.Action != "feedback" || slices.Contains(sess.GetSubmittedPages(), p1.ID) {
+		t.Fatalf("feedback submit should leave SubmitUnlimited unlocked, got res=%+v locked=%v err=%v", resFB, slices.Contains(sess.GetSubmittedPages(), p1.ID), err)
 	}
 	// Navigate submit sets LockPage=true -> marks submitted.
 	resNav, err := eng.ProcessSubmit(ctx, &sess, p1, map[string]string{"go": "1"})
-	if err != nil || resNav.Redirect != "/p2" || !sess.HasSubmittedPage(p1.ID) {
-		t.Fatalf("navigate submit should lock page, got res=%+v locked=%v err=%v", resNav, sess.HasSubmittedPage(p1.ID), err)
+	if err != nil || resNav.Redirect != "/p2" || !slices.Contains(sess.GetSubmittedPages(), p1.ID) {
+		t.Fatalf("navigate submit should lock page, got res=%+v locked=%v err=%v", resNav, slices.Contains(sess.GetSubmittedPages(), p1.ID), err)
 	}
 	// Returning to p1 and resubmitting MUST now be blocked!
 	sess.CurrentPageID = p1.ID

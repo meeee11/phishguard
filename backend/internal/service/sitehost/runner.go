@@ -620,6 +620,24 @@ func (sr *Runner) IsRunning(id string) bool {
 	return domainMode
 }
 
+func (sr *Runner) InvalidateCampaignTokens(campaignID string) int {
+	if sr == nil || campaignID == "" {
+		return 0
+	}
+	sr.redirectPageTokens.m.prune(func(_ redirectPageTokenKey, st redirectState) bool {
+		return st.campaignID == campaignID
+	})
+	sr.targetInfo.prune(func(k [2]string, _ targetInfoEntry) bool {
+		return k[0] == campaignID
+	})
+	if sr.tokenCache == nil {
+		return 0
+	}
+	return sr.tokenCache.prune(func(_ [32]byte, ent tokenCacheEntry) bool {
+		return !ent.notFound && ent.tok.CampaignID == campaignID
+	})
+}
+
 func (sr *Runner) InvalidateTargetTokens(campaignID string, targetIDs []string) int {
 	if sr == nil || len(targetIDs) == 0 {
 		return 0
@@ -1039,6 +1057,9 @@ func loadUploadedCert(certDir, key string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析证书文件 %s: %w", key, err)
 	}
+	if cert.Leaf == nil && len(cert.Certificate) > 0 {
+		cert.Leaf, _ = x509.ParseCertificate(cert.Certificate[0])
+	}
 	return &cert, nil
 }
 
@@ -1217,6 +1238,7 @@ func (sr *Runner) SetCertificate(ss store.SiteService, hostname, certPEM, keyPEM
 		if err != nil {
 			return nil, fmt.Errorf("解析证书失败: %w", err)
 		}
+		cert.Leaf = leaf
 		if matchHost != "" && !hostCoveredByCert(leaf, matchHost) {
 			return nil, fmt.Errorf("证书不覆盖主机名 %s（SAN: %v）", matchHost, leaf.DNSNames)
 		}
@@ -1262,7 +1284,25 @@ func (sr *Runner) ClearCertificate(ss store.SiteService, hostname string) error 
 	})
 }
 
-func fillUploadedCertStatus(certDir, fileKey string, st *CertStatus) bool {
+func fillCertLeafStatus(cert *tls.Certificate, st *CertStatus) {
+	st.Source = "uploaded"
+	leaf := cert.Leaf
+	if leaf == nil && len(cert.Certificate) > 0 {
+		leaf, _ = x509.ParseCertificate(cert.Certificate[0])
+	}
+	if leaf != nil {
+		st.NotAfter, st.DaysLeft = leaf.NotAfter.Format(time.RFC3339), int(time.Until(leaf.NotAfter).Hours()/24)
+	}
+}
+
+func fillUploadedCertStatus(inMem *tls.Certificate, certDir, fileKey string, st *CertStatus) bool {
+	if inMem != nil {
+		fillCertLeafStatus(inMem, st)
+		return true
+	}
+	if certDir == "" {
+		return false
+	}
 	cert, err := loadUploadedCert(certDir, fileKey)
 	if err != nil {
 		st.Source, st.NotAfter, st.DaysLeft = "uploaded", time.Now().Format(time.RFC3339), 0
@@ -1271,24 +1311,37 @@ func fillUploadedCertStatus(certDir, fileKey string, st *CertStatus) bool {
 	if cert == nil {
 		return false
 	}
-	st.Source = "uploaded"
-	if leaf, perr := x509.ParseCertificate(cert.Certificate[0]); perr == nil {
-		st.NotAfter, st.DaysLeft = leaf.NotAfter.Format(time.RFC3339), int(time.Until(leaf.NotAfter).Hours()/24)
-	}
+	fillCertLeafStatus(cert, st)
 	return true
 }
 
 func (sr *Runner) CertificateStatus(ss store.SiteService) []CertStatus {
 	sr.vhostMu.RLock()
 	certDir, manager := sr.certDir, sr.acmeManager
+	var portInMem *tls.Certificate
+	if ptr := sr.portCerts[ss.ID]; ptr != nil {
+		portInMem = ptr.Load()
+	}
+	var hostInMem map[string]*tls.Certificate
+	if ss.ServingMode == string(domainsite.ServingModeDomain) && len(ss.Hostnames) > 0 {
+		hostInMem = make(map[string]*tls.Certificate, len(ss.Hostnames))
+		for _, raw := range ss.Hostnames {
+			h := domainsite.NormalizeHostname(raw)
+			if ent, ok := sr.vhostRegistry[h]; ok && ent.siteID == ss.ID && ent.uploadedCert != nil {
+				if c := ent.uploadedCert.Load(); c != nil {
+					hostInMem[h] = c
+				}
+			}
+		}
+	}
 	sr.vhostMu.RUnlock()
 	if ss.ServingMode != string(domainsite.ServingModeDomain) {
 		if ss.Scheme != string(domainsite.SchemeHTTPS) {
 			return []CertStatus{}
 		}
 		st := CertStatus{Hostname: portCertHostname, Source: "self-signed"}
-		if fileKey, err := portCertKey(ss.ID); err == nil && certDir != "" {
-			fillUploadedCertStatus(certDir, fileKey, &st)
+		if fileKey, err := portCertKey(ss.ID); err == nil {
+			fillUploadedCertStatus(portInMem, certDir, fileKey, &st)
 		}
 		return []CertStatus{st}
 	}
@@ -1296,7 +1349,7 @@ func (sr *Runner) CertificateStatus(ss store.SiteService) []CertStatus {
 	for _, raw := range ss.Hostnames {
 		h := domainsite.NormalizeHostname(raw)
 		st := CertStatus{Hostname: h, Source: "self-signed"}
-		if !(certDir != "" && fillUploadedCertStatus(certDir, h, &st)) && manager != nil {
+		if !fillUploadedCertStatus(hostInMem[h], certDir, h, &st) && manager != nil {
 			st.Source = "acme"
 			if manager.Cache != nil {
 				if rawCert, err := manager.Cache.Get(context.Background(), h); err == nil {

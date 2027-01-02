@@ -55,6 +55,10 @@ type Tool struct {
 	readOnly                  bool
 	cachedSchema              map[string]any
 	cachedAnn                 map[string]any
+	nameLower                 string
+	nameParts                 []string
+	groupLower                string
+	descLower                 string
 }
 
 func validatePathParam(name, val string) error {

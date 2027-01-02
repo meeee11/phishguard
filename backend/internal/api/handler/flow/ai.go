@@ -640,8 +640,8 @@ func evaluateTransferScenario(ctx context.Context, imp dto.ScenarioImportRequest
 			allTrans = append(allTrans, st)
 		}
 	}
-	val := runScenarioValidation(ctx, sc, pages, allTrans)
 	reports := analyzeScenarioPagesQuality(ctx, pages, allTrans)
+	val := runScenarioValidationWithReports(ctx, sc, pages, allTrans, reports)
 	avg := 100
 	if len(reports) > 0 {
 		sum := 0

@@ -719,7 +719,11 @@ func (e *FlowEngine) CreateSessionWithToken(ctx context.Context, rawToken, scena
 }
 
 func (e *FlowEngine) GetSession(ctx context.Context, publicToken string) (*store.FlowSession, error) {
-	fs, err := e.CachedSessionByHash(ctx, TokenHash(publicToken))
+	return e.GetSessionByHash(ctx, TokenHash(publicToken))
+}
+
+func (e *FlowEngine) GetSessionByHash(ctx context.Context, tokenHash string) (*store.FlowSession, error) {
+	fs, err := e.CachedSessionByHash(ctx, tokenHash)
 	if err != nil {
 		return nil, err
 	}
@@ -1233,13 +1237,25 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			e.recordDrop(ctx, session, store.DropWrongPageType, "form", "非表单页面收到提交，已忽略（"+page.Path+"，"+page.PageType+"）")
 			return alertResult(contract.FlowAlertInvalidAction), nil
 		}
-		pageCfg := domainflow.ParsePageConfig(page.ConfigJSON)
-		submitPolicy, prevAttempts, maxSubmits := pageCfg.EffectiveSubmitPolicy(), session.PageSubmitCount(page.ID), pageCfg.EffectiveMaxSubmits()
-		if (submitPolicy == domainflow.SubmitOnce || submitPolicy == domainflow.SubmitUnlimited) && session.HasSubmittedPage(page.ID) {
+		var pageCfg domainflow.PageConfig
+		if pub, perr := e.runtimeCompiled(ctx, session.ScenarioID); perr == nil {
+			if cfg, ok := pub.pageCfgByID[page.ID]; ok {
+				pageCfg = cfg
+			} else {
+				pageCfg = domainflow.ParsePageConfig(page.ConfigJSON)
+			}
+		} else {
+			pageCfg = domainflow.ParsePageConfig(page.ConfigJSON)
+		}
+		vars := session.GetVariables()
+		submittedPages := session.GetSubmittedPages()
+		hasSubmitted := slices.Contains(submittedPages, page.ID)
+		submitPolicy, prevAttempts, maxSubmits := pageCfg.EffectiveSubmitPolicy(), domainflow.PageSubmitCountFromVars(vars, page.ID), pageCfg.EffectiveMaxSubmits()
+		if (submitPolicy == domainflow.SubmitOnce || submitPolicy == domainflow.SubmitUnlimited) && hasSubmitted {
 			e.recordDrop(ctx, session, store.DropDuplicateSubmit, "form", "页面已提交过，重复提交被忽略（"+page.Path+"）")
 			return alertResult(contract.FlowAlertDuplicateSubmit), nil
 		}
-		if submitPolicy == domainflow.SubmitAllowRetry && (session.HasSubmittedPage(page.ID) || prevAttempts >= maxSubmits) {
+		if submitPolicy == domainflow.SubmitAllowRetry && (hasSubmitted || prevAttempts >= maxSubmits) {
 			e.recordDrop(ctx, session, store.DropDuplicateSubmit, "form", fmt.Sprintf("页面已达最大提交次数上限（%s，%d/%d）", page.Path, prevAttempts, maxSubmits))
 			if strings.TrimSpace(pageCfg.MaxSubmitMessage) != "" {
 				return &TransitionResult{Action: string(domainflow.ActionFeedback), FeedbackMode: string(domainflow.FeedbackAlert), Message: msg.TextOf(pageCfg.MaxSubmitMessage)}, nil
@@ -1272,9 +1288,11 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 		if !emailBlocked {
 			fieldsToStore = storedData
 		}
-		pageAttempt, _ := session.ApplySubmitVars(fieldsToStore, page.ID, pageLoadChainKey)
-		if submitPolicy == domainflow.SubmitOnce {
-			session.MarkPageSubmitted(page.ID)
+		pageAttempt, _ := session.ApplySubmitVars(vars, fieldsToStore, page.ID, pageLoadChainKey)
+		if submitPolicy == domainflow.SubmitOnce && !hasSubmitted {
+			submittedPages = append(submittedPages, page.ID)
+			session.SetSubmittedPages(submittedPages)
+			hasSubmitted = true
 		}
 		session.MarkPageLeft(util.Now().Format(time.RFC3339Nano), "submit")
 
@@ -1303,8 +1321,10 @@ func (e *FlowEngine) ProcessSubmit(ctx context.Context, session *store.FlowSessi
 			} else if submitPolicy == domainflow.SubmitUnlimited {
 				shouldLock = res != nil && res.LockPage
 			}
-			if shouldLock && session.Status == "active" && !session.HasSubmittedPage(page.ID) {
-				session.MarkPageSubmitted(page.ID)
+			if shouldLock && session.Status == "active" && !hasSubmitted {
+				submittedPages = append(submittedPages, page.ID)
+				session.SetSubmittedPages(submittedPages)
+				hasSubmitted = true
 				if err := e.persistSession(stepCtx, session); err != nil {
 					return fmt.Errorf("persist lock state: %w", err)
 				}

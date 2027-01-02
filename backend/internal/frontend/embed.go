@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"html"
 	"io"
@@ -87,6 +88,25 @@ func isForbiddenAssetPath(p string) bool {
 		len(p) == len("assets/")
 }
 
+var hashedViteAssetRe = regexp.MustCompile(`^assets/.+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$`)
+
+func gzipTrailerISIZE(assetGzPath string) (int64, bool) {
+	f, err := spaFS.Open(assetGzPath)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	if rs, ok := f.(io.ReadSeeker); ok {
+		if _, err := rs.Seek(-4, io.SeekEnd); err == nil {
+			var tail [4]byte
+			if _, err := io.ReadFull(rs, tail[:]); err == nil {
+				return int64(binary.LittleEndian.Uint32(tail[:])), true
+			}
+		}
+	}
+	return 0, false
+}
+
 func loadAssetMeta(assetPath string) (*assetMeta, bool) {
 	if spaFS == nil || isForbiddenAssetPath(assetPath) {
 		return nil, false
@@ -105,71 +125,91 @@ func loadAssetMeta(assetPath string) (*assetMeta, bool) {
 		return nil, false
 	}
 
-	h := sha256.New()
-	var sniff [512]byte
-	sniffN := 0
-	var rawSize int64
-
-	streamHash := func(r io.Reader) error {
-		bp := copyBufPool.Get().(*[]byte)
-		buf := *bp
-		defer copyBufPool.Put(bp)
-		for {
-			n, rerr := r.Read(buf)
-			if n > 0 {
-				rawSize += int64(n)
-				if sniffN < len(sniff) {
-					copied := copy(sniff[sniffN:], buf[:n])
-					sniffN += copied
-				}
-				_, _ = h.Write(buf[:n])
-			}
-			if rerr != nil {
-				if rerr == io.EOF {
-					return nil
-				}
-				return rerr
-			}
-		}
-	}
-
-	if hasRaw {
-		f, err := spaFS.Open(assetPath)
-		if err != nil {
-			return nil, false
-		}
-		serr := streamHash(f)
-		_ = f.Close()
-		if serr != nil {
-			return nil, false
-		}
-		rawSize = rawSt.Size()
-	} else {
-		f, err := spaFS.Open(assetPath + ".gz")
-		if err != nil {
-			return nil, false
-		}
-		gr, gerr := gzip.NewReader(f)
-		if gerr != nil {
-			_ = f.Close()
-			return nil, false
-		}
-		serr := streamHash(gr)
-		_ = gr.Close()
-		_ = f.Close()
-		if serr != nil {
-			return nil, false
-		}
-	}
-
-	var sum [sha256.Size]byte
-	h.Sum(sum[:0])
-	digest := base64.RawURLEncoding.EncodeToString(sum[:16])
-
 	ext := strings.ToLower(path.Ext(assetPath))
 	ct := mime.TypeByExtension(ext)
-	if ct == "" {
-		ct = http.DetectContentType(sniff[:sniffN])
+	var rawSize int64
+	var digest string
+
+	// Fast path for content-hashed immutable Vite assets with known MIME type:
+	// skip streaming gunzip + SHA-256 over multi-MB bundles on first request.
+	fastHashed := ct != "" && hashedViteAssetRe.MatchString(assetPath)
+	if fastHashed {
+		if hasRaw {
+			rawSize = rawSt.Size()
+		} else if sz, ok := gzipTrailerISIZE(assetPath + ".gz"); ok && sz > 0 {
+			rawSize = sz
+		} else {
+			fastHashed = false
+		}
+		if fastHashed {
+			sum := sha256.Sum256([]byte(assetPath + ":" + strconv.FormatInt(rawSize, 10)))
+			digest = base64.RawURLEncoding.EncodeToString(sum[:16])
+		}
+	}
+
+	if !fastHashed {
+		h := sha256.New()
+		var sniff [512]byte
+		sniffN := 0
+
+		streamHash := func(r io.Reader) error {
+			bp := copyBufPool.Get().(*[]byte)
+			buf := *bp
+			defer copyBufPool.Put(bp)
+			for {
+				n, rerr := r.Read(buf)
+				if n > 0 {
+					rawSize += int64(n)
+					if sniffN < len(sniff) {
+						copied := copy(sniff[sniffN:], buf[:n])
+						sniffN += copied
+					}
+					_, _ = h.Write(buf[:n])
+				}
+				if rerr != nil {
+					if rerr == io.EOF {
+						return nil
+					}
+					return rerr
+				}
+			}
+		}
+
+		if hasRaw {
+			f, err := spaFS.Open(assetPath)
+			if err != nil {
+				return nil, false
+			}
+			serr := streamHash(f)
+			_ = f.Close()
+			if serr != nil {
+				return nil, false
+			}
+			rawSize = rawSt.Size()
+		} else {
+			f, err := spaFS.Open(assetPath + ".gz")
+			if err != nil {
+				return nil, false
+			}
+			gr, gerr := gzip.NewReader(f)
+			if gerr != nil {
+				_ = f.Close()
+				return nil, false
+			}
+			serr := streamHash(gr)
+			_ = gr.Close()
+			_ = f.Close()
+			if serr != nil {
+				return nil, false
+			}
+		}
+
+		var sum [sha256.Size]byte
+		h.Sum(sum[:0])
+		digest = base64.RawURLEncoding.EncodeToString(sum[:16])
+		if ct == "" {
+			ct = http.DetectContentType(sniff[:sniffN])
+		}
 	}
 	meta := &assetMeta{
 		rawLenStr:   strconv.FormatInt(rawSize, 10),

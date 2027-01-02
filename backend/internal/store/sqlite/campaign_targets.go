@@ -91,17 +91,20 @@ func (s *Store) ListPendingOrgUnitIDs(ctx context.Context, campaignID string) ([
 	return out, wrapErr("list pending org unit ids", err)
 }
 
-func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit int) ([]CampaignTarget, error) {
+func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID string, orgUnitIDs []string, limit, offset int) ([]CampaignTarget, error) {
 	if limit <= 0 || len(orgUnitIDs) == 0 {
 		return []CampaignTarget{}, nil
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	if len(orgUnitIDs) <= addTargetsBatchSize {
-		args := make([]any, 0, len(orgUnitIDs)+2)
+		args := make([]any, 0, len(orgUnitIDs)+3)
 		args = append(args, campaignID)
 		args = append(args, toAnySlice(orgUnitIDs)...)
-		args = append(args, limit)
+		args = append(args, limit, offset)
 		list, err := queryAll(ctx, s.reader(ctx),
-			`SELECT `+campaignTargetColumns+` FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending' AND t.org_unit_id IN (`+placeholders(len(orgUnitIDs))+`) ORDER BY t.created_at, t.rowid LIMIT ?`,
+			`SELECT `+campaignTargetColumns+` FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending' AND t.org_unit_id IN (`+placeholders(len(orgUnitIDs))+`) ORDER BY t.created_at, t.rowid LIMIT ? OFFSET ?`,
 			args, scanCampaignTarget)
 		return list, wrapErr("list pending targets by org units", err)
 	}
@@ -109,12 +112,13 @@ func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID str
 		rowID  int64
 		target CampaignTarget
 	}
+	fetchLimit := limit + offset
 	var merged []rankedTarget
 	err := chunkStrings(orgUnitIDs, addTargetsBatchSize, func(batch []string) error {
 		args := make([]any, 0, len(batch)+2)
 		args = append(args, campaignID)
 		args = append(args, toAnySlice(batch)...)
-		args = append(args, limit)
+		args = append(args, fetchLimit)
 		return forEachRow(ctx, s.reader(ctx),
 			`SELECT t.rowid, `+campaignTargetColumns+` FROM campaign_targets t WHERE t.campaign_id = ? AND t.status = 'active' AND t.send_status = 'pending' AND t.org_unit_id IN (`+placeholders(len(batch))+`) ORDER BY t.created_at, t.rowid LIMIT ?`,
 			args, func(r rowScanner) error {
@@ -139,6 +143,10 @@ func (s *Store) ListPendingTargetsByOrgUnits(ctx context.Context, campaignID str
 		}
 		return merged[i].rowID < merged[j].rowID
 	})
+	if offset >= len(merged) {
+		return []CampaignTarget{}, nil
+	}
+	merged = merged[offset:]
 	if len(merged) > limit {
 		merged = merged[:limit]
 	}

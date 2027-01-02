@@ -59,13 +59,17 @@ func (h *Handler) ValidateScenario(w http.ResponseWriter, r *http.Request) {
 }
 
 func runScenarioValidation(ctx context.Context, sc store.Scenario, pages []store.ScenarioPage, allTrans []store.ScenarioTransition) dto.ScenarioValidationResponse {
+	return runScenarioValidationWithReports(ctx, sc, pages, allTrans, analyzeScenarioPagesQuality(ctx, pages, allTrans))
+}
+
+func runScenarioValidationWithReports(ctx context.Context, sc store.Scenario, pages []store.ScenarioPage, allTrans []store.ScenarioTransition, reports []domainflow.PageQualityReport) dto.ScenarioValidationResponse {
 	lang := string(i18n.Lang(ctx))
 	rep := flowengine.ValidateScenarioGraph(sc, pages, allTrans, lang)
 	issues := make([]dto.ScenarioValidationIssue, 0, len(rep.Issues))
 	for _, iss := range rep.Issues {
 		issues = append(issues, dto.ScenarioValidationIssue{Level: iss.Level, Code: iss.Code, Message: iss.Message, Params: iss.Params})
 	}
-	for _, qrep := range analyzeScenarioPagesQuality(ctx, pages, allTrans) {
+	for _, qrep := range reports {
 		for _, iss := range qrep.Issues {
 			switch iss.Code {
 			case "empty_html", "truncated_html", "form_missing_tag", "form_external_action", "form_input_missing_name",

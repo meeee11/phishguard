@@ -6,7 +6,7 @@ func (s *Store) CampaignDeletionImpact(ctx context.Context, campaignID string) (
 	var out CampaignDeletionImpact
 	err := s.reader(ctx).QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = ?),
-		(SELECT COUNT(DISTINCT target_id) FROM campaign_events WHERE campaign_id = ? AND event_type = 'form_submitted'),
+		(SELECT COUNT(DISTINCT target_id) FROM campaign_events WHERE campaign_id = ? AND event_type = 'form_submitted' AND scanner_suspected = 0 AND invalid_token_suspected = 0),
 		(SELECT COUNT(*) FROM campaign_events WHERE campaign_id = ?),
 		(SELECT COUNT(*) FROM campaign_send_logs WHERE campaign_id = ?),
 		(SELECT COUNT(*) FROM campaign_send_jobs WHERE campaign_id = ?),

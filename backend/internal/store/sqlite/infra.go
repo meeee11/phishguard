@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,10 +31,12 @@ var sqliteReaderMaxConns = max(4, min(8, runtime.NumCPU()))
 func ReaderMaxConns() int { return sqliteReaderMaxConns }
 
 type Store struct {
-	db          *sql.DB
-	readDB      *sql.DB
-	onDropEvent func()
-	dropWrites  atomic.Int64
+	db               *sql.DB
+	readDB           *sql.DB
+	onDropEvent      func()
+	dropWrites       atomic.Int64
+	dropThrottleMu   sync.Mutex
+	dropThrottleLast map[string]time.Time
 }
 
 func (s *Store) SetOnDropEvent(fn func()) {
@@ -160,6 +163,10 @@ func (s *Store) StartCheckpointer(ctx context.Context) {
 	if s == nil || s.db == nil {
 		return
 	}
+	walPath := ""
+	if dbFile := s.mainDBFilePath(ctx); dbFile != "" && dbFile != ":memory:" {
+		walPath = dbFile + "-wal"
+	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -168,6 +175,11 @@ func (s *Store) StartCheckpointer(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if walPath != "" {
+					if fi, err := os.Stat(walPath); err != nil || fi.Size() == 0 {
+						continue
+					}
+				}
 				_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`)
 			}
 		}

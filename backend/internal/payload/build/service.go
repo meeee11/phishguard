@@ -158,6 +158,18 @@ type BuildResult struct {
 	HitTier      string
 }
 
+type resolvedAttachment struct {
+	data []byte
+	name string
+}
+
+var sharedAgentCfgPlaceholder = func() []byte {
+	b := make([]byte, ConfigCapacity)
+	copy(b, []byte(ConfigMagic))
+	binary.BigEndian.PutUint16(b[4:6], ConfigVersion)
+	return b
+}()
+
 type ResolvedBuild struct {
 	Recipe              model.BuildRecipe
 	BehaviorRecord      model.ProfileRecord
@@ -179,6 +191,36 @@ type ResolvedBuild struct {
 	behaviorHash        string
 	transportHash       string
 	packagingHash       string
+	behaviorValidated   bool
+	attachMu            sync.Mutex
+	attachCache         map[string]resolvedAttachment
+}
+
+func (s *Service) resolveAttachment(rb *ResolvedBuild, id string) ([]byte, string, error) {
+	if s.attach == nil {
+		return nil, "", fmt.Errorf("attachment resolver unavailable")
+	}
+	if rb != nil {
+		rb.attachMu.Lock()
+		if cached, ok := rb.attachCache[id]; ok {
+			rb.attachMu.Unlock()
+			return cached.data, cached.name, nil
+		}
+		rb.attachMu.Unlock()
+	}
+	data, name, err := s.attach(id)
+	if err != nil {
+		return nil, "", err
+	}
+	if rb != nil {
+		rb.attachMu.Lock()
+		if rb.attachCache == nil {
+			rb.attachCache = make(map[string]resolvedAttachment, 4)
+		}
+		rb.attachCache[id] = resolvedAttachment{data: data, name: name}
+		rb.attachMu.Unlock()
+	}
+	return data, name, nil
 }
 
 func (s *Service) resolveProfileRef(ctx context.Context, kind string, ref model.ResourceRef) (model.ProfileRecord, error) {
@@ -319,6 +361,7 @@ func (s *Service) ResolveBuild(ctx context.Context, req BuildRequest) (*Resolved
 		behaviorHash:        model.ContentSHA256(behaviorJSON),
 		transportHash:       model.ContentSHA256(transportJSON),
 		packagingHash:       model.ContentSHA256(packagingJSON),
+		behaviorValidated:   true,
 	}
 	snap := map[string]any{
 		"runtime_version":    RuntimeVersion,
@@ -381,8 +424,10 @@ func (s *Service) CheckResolved(ctx context.Context, rb *ResolvedBuild) error {
 	if len(rb.Behavior.CustomSource) > 8<<20 {
 		return fmt.Errorf("template source exceeds 8 MiB")
 	}
-	if err := model.ValidateBehaviorProfile(&rb.Behavior); err != nil {
-		return fmt.Errorf("behavior invalid: %w", err)
+	if !rb.behaviorValidated {
+		if err := model.ValidateBehaviorProfile(&rb.Behavior); err != nil {
+			return fmt.Errorf("behavior invalid: %w", err)
+		}
 	}
 	if err := validateWorkspaceAgainstCustomHeaders(rb.Behavior.Files, rb.CustomHeaders); err != nil {
 		return err
@@ -412,7 +457,7 @@ func (s *Service) CheckResolved(ctx context.Context, rb *ResolvedBuild) error {
 		if s.attach == nil {
 			return fmt.Errorf("packaging %s attachment configured but attachment resolver unavailable", pair.name)
 		}
-		if _, _, err := s.attach(pair.id); err != nil {
+		if _, _, err := s.resolveAttachment(rb, pair.id); err != nil {
 			return fmt.Errorf("packaging %s attachment %s: %w", pair.name, pair.id, err)
 		}
 	}
@@ -421,7 +466,7 @@ func (s *Service) CheckResolved(ctx context.Context, rb *ResolvedBuild) error {
 			if s.attach == nil {
 				return fmt.Errorf("document node %s requires attachment resolver", n.ID)
 			}
-			if _, _, err := s.attach(n.AssetID); err != nil {
+			if _, _, err := s.resolveAttachment(rb, n.AssetID); err != nil {
 				return fmt.Errorf("document node %s attachment %s: %w", n.ID, n.AssetID, err)
 			}
 		}
@@ -465,8 +510,12 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 
 	finalize := func(exe []byte, kind string) (*BuildResult, error) {
 		t0 := time.Now()
+		var cachedResolver AttachmentResolver
+		if s.attach != nil {
+			cachedResolver = func(id string) ([]byte, string, error) { return s.resolveAttachment(rb, id) }
+		}
 		del, derr := buildDeliverable(deliveryInput{
-			Profile: rb.Packaging.Delivery, Exe: exe, Resolver: s.attach,
+			Profile: rb.Packaging.Delivery, Exe: exe, Resolver: cachedResolver,
 			PayloadID: payloadID, TargetLabel: targetLabel, OutputName: rb.OutputName, Now: time.Now(),
 		})
 		if derr != nil {
@@ -599,9 +648,9 @@ func (s *Service) Build(ctx context.Context, req BuildRequest) (*BuildResult, er
 		copy(padded, cfgBlock)
 	}
 
-	// L2 per-target injection
+	// L2 per-target injection (packaged is already an exclusive clone from getOrBuildCached).
 	t2 := time.Now()
-	exe, err := s.injectAndSign(bytes.Clone(packaged), padded, rb)
+	exe, err := s.injectAndSign(packaged, padded, rb)
 	if err != nil {
 		s.recordFailure(ctx, buildID, rb, req, targetLabel, err, time.Since(start).Milliseconds(), stageTimings, hitTier)
 		return nil, err
@@ -634,10 +683,7 @@ func (s *Service) buildRuntimeBase(ctx context.Context, rb *ResolvedBuild) ([]by
 		return nil, err
 	}
 	if _, size, ok := peutil.FindResourceData(exe, "AGENTCFG"); !ok || size != ConfigCapacity {
-		placeholder := make([]byte, ConfigCapacity)
-		copy(placeholder, []byte(ConfigMagic))
-		binary.BigEndian.PutUint16(placeholder[4:6], ConfigVersion)
-		exe, err = peutil.AddRCDATAResource(exe, "AGENTCFG", placeholder)
+		exe, err = peutil.AddRCDATAResource(exe, "AGENTCFG", sharedAgentCfgPlaceholder)
 		if err != nil {
 			return nil, fmt.Errorf("inject AGENTCFG resource: %w", err)
 		}
@@ -706,7 +752,7 @@ func (s *Service) l1MetadataHash(rb *ResolvedBuild) (string, error) {
 		if s.attach == nil {
 			return "", fmt.Errorf("packaging %s attachment configured but resolver missing", pair.name)
 		}
-		data, _, err := s.attach(pair.id)
+		data, _, err := s.resolveAttachment(rb, pair.id)
 		if err != nil {
 			return "", fmt.Errorf("resolve %s attachment: %w", pair.name, err)
 		}
@@ -734,7 +780,7 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		if s.attach == nil {
 			return nil, fmt.Errorf("resources attachment configured but resolver missing")
 		}
-		src, _, err := s.attach(meta.ResourcesAttachmentID)
+		src, _, err := s.resolveAttachment(rb, meta.ResourcesAttachmentID)
 		if err != nil {
 			return nil, fmt.Errorf("resolve resources attachment: %w", err)
 		}
@@ -744,7 +790,7 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		if s.attach == nil {
 			return nil, fmt.Errorf("icon attachment configured but resolver missing")
 		}
-		icon, _, err := s.attach(meta.IconAttachmentID)
+		icon, _, err := s.resolveAttachment(rb, meta.IconAttachmentID)
 		if err != nil {
 			return nil, fmt.Errorf("resolve icon attachment: %w", err)
 		}
@@ -754,10 +800,7 @@ func (s *Service) applyPackaging(base []byte, rb *ResolvedBuild) ([]byte, error)
 		vi := buildVersionInfo(meta.VersionInfo)
 		opts.VersionInfo = &vi
 	}
-	placeholder := make([]byte, ConfigCapacity)
-	copy(placeholder, []byte(ConfigMagic))
-	binary.BigEndian.PutUint16(placeholder[4:6], ConfigVersion)
-	opts.EnsureRCDATA = map[string][]byte{"AGENTCFG": placeholder}
+	opts.EnsureRCDATA = map[string][]byte{"AGENTCFG": sharedAgentCfgPlaceholder}
 
 	resBytes := make(map[string][]byte)
 	for _, f := range rb.Behavior.Files {
@@ -829,7 +872,7 @@ func (s *Service) injectAndSign(exe []byte, cfgBlockPadded []byte, rb *ResolvedB
 		if s.attach == nil {
 			return nil, fmt.Errorf("signature attachment configured but resolver missing")
 		}
-		cert, _, err := s.attach(id)
+		cert, _, err := s.resolveAttachment(rb, id)
 		if err != nil {
 			return nil, fmt.Errorf("resolve signature attachment: %w", err)
 		}

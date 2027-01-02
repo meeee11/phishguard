@@ -246,7 +246,7 @@ func (h *Handler) importCSVRows(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		crud.ReqVal(len(req.People) > 0, "person.import_empty")
-		crud.MustValid(req.Validate(r.Context()))
+		crud.MustValid(req.ValidateMeta(r.Context()))
 		res := h.mustExecImport(r, req)
 		crud.Audit(h.audit, r, "people_import_csv", "person", "", fmt.Sprintf(`{"created":%d,"updated":%d,"unplaced":%d,"skipped":%d}`, res.Created, res.Updated, res.Unplaced, len(skipped)))
 		response.WriteJSON(w, http.StatusOK, dto.ImportPeopleCSVResponse{ImportPeopleResponse: toImportResp(res), Skipped: skipped})

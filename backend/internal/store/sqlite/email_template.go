@@ -44,18 +44,15 @@ func (s *Store) ListEmailTemplates(ctx context.Context, filterType, status, sear
 	w.like(strings.TrimSpace(search), "name", "type", "subject", "notes")
 	where := w.sql()
 	orderBy := resolveOrderBy(ctx, map[string]string{"name": "name", "type": "type", "status": "status", "created_at": "created_at", "updated_at": "updated_at"}, "rowid", "created_at DESC, rowid DESC")
-	var ids []string
 	list, total, err := listPage(ctx, s.reader(ctx), `SELECT COUNT(*) FROM email_templates`+where,
 		`SELECT `+emailTemplateCols+` FROM email_templates`+where+` ORDER BY `+orderBy, w.args, page, pageSize,
-		func(r rowScanner) (EmailTemplate, error) {
-			t, err := scanEmailTemplate(r)
-			if err == nil {
-				ids = append(ids, t.ID)
-			}
-			return t, err
-		})
+		scanEmailTemplate)
 	if err != nil {
 		return nil, 0, err
+	}
+	ids := make([]string, len(list))
+	for i := range list {
+		ids[i] = list[i].ID
 	}
 	attachMap, err := s.loadAttachmentIDs(ctx, ids)
 	if err != nil {
@@ -74,10 +71,20 @@ func (s *Store) ListEmailTemplates(ctx context.Context, filterType, status, sear
 	return list, total, nil
 }
 func (s *Store) loadTemplateUsageCounts(ctx context.Context, templateIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(templateIDs))
 	if len(templateIDs) == 0 {
-		return map[string]int{}, nil
+		return out, nil
 	}
-	out, err := queryMap[string, int](ctx, s.reader(ctx), `SELECT email_template_id, COUNT(*) FROM campaigns WHERE email_template_id IN (`+placeholders(len(templateIDs))+`) GROUP BY email_template_id`, toAnySlice(templateIDs)...)
+	err := chunked(templateIDs, func(chunk []string) error {
+		part, err := queryMap[string, int](ctx, s.reader(ctx), `SELECT email_template_id, COUNT(*) FROM campaigns WHERE email_template_id IN (`+placeholders(len(chunk))+`) GROUP BY email_template_id`, toAnySlice(chunk)...)
+		if err != nil {
+			return err
+		}
+		for k, v := range part {
+			out[k] = v
+		}
+		return nil
+	})
 	return out, wrapErr("template usage counts", err)
 }
 func (s *Store) GetEmailTemplate(ctx context.Context, id string) (EmailTemplate, error) {
@@ -158,10 +165,20 @@ func (s *Store) ListEmailTemplateNamesByAttachment(ctx context.Context, attachme
 	})
 }
 func (s *Store) loadAttachmentIDs(ctx context.Context, templateIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(templateIDs))
 	if len(templateIDs) == 0 {
-		return map[string][]string{}, nil
+		return out, nil
 	}
-	out, err := queryMultiMap(ctx, s.reader(ctx), `SELECT template_id, attachment_id FROM email_template_attachments WHERE template_id IN (`+placeholders(len(templateIDs))+`)`, toAnySlice(templateIDs)...)
+	err := chunked(templateIDs, func(chunk []string) error {
+		part, err := queryMultiMap(ctx, s.reader(ctx), `SELECT template_id, attachment_id FROM email_template_attachments WHERE template_id IN (`+placeholders(len(chunk))+`)`, toAnySlice(chunk)...)
+		if err != nil {
+			return err
+		}
+		for k, v := range part {
+			out[k] = v
+		}
+		return nil
+	})
 	return out, wrapErr("load attachment IDs", err)
 }
 func (s *Store) setTemplateAttachments(ctx context.Context, templateID string, ids []string) error {

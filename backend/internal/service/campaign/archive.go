@@ -148,10 +148,6 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 	finalPath := filepath.Join(s.archiveDir, fileName)
 
 	reportBytes, reportErr := s.buildArchiveReport(ctx, id, actor)
-	targets, _, err := s.store.ListTargets(ctx, id, 0, 0)
-	if err != nil {
-		return ArchiveInfo{}, fmt.Errorf("list targets for archive: %w", err)
-	}
 
 	var (
 		size       int64
@@ -172,7 +168,9 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 			_ = os.Remove(finalPath)
 			return ArchiveInfo{}, err
 		}
-		if _, _, err := openVerifiedArchive(finalPath, id, false, false); err != nil {
+		// Verify the freshly written ZIP central directory and manifest without re-decompressing
+		// and re-hashing every gigabyte entry (writeArchiveStreaming already hashed entries on write).
+		if err := verifyWrittenArchiveStructure(finalPath, id); err != nil {
 			_ = os.Remove(finalPath)
 			return ArchiveInfo{}, apperr.NewInternal("archive verification failed", err)
 		}
@@ -194,9 +192,10 @@ func (s *Service) ArchiveCampaign(ctx context.Context, id, actor string) (Archiv
 		}
 		break
 	}
-	// Evict target tokens from runtime caches AFTER DB archive commits so failed archives don't break live links.
-	for start := 0; start < len(targets); start += 500 {
-		_, _ = s.RevokeTargetLinks(ctx, id, targetIDsOf(targets[start:min(start+500, len(targets))]))
+	// Evict campaign tokens from runtime caches AFTER DB archive commits (CompleteCampaignArchive
+	// already deleted campaign_tracking_tokens in SQLite).
+	if s.tokenRevoked != nil {
+		s.tokenRevoked(id, nil)
 	}
 
 	s.cleanupOrphanEvidenceFiles(ctx)
@@ -547,6 +546,22 @@ func (s *Service) cleanupOrphanEvidenceFiles(ctx context.Context) {
 		}
 		unlock()
 	}
+}
+
+func verifyWrittenArchiveStructure(path, campaignID string) error {
+	rc, err := zip.OpenReader(path)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	manifest, err := readArchiveManifest(&rc.Reader, campaignID)
+	if err != nil {
+		return err
+	}
+	if len(rc.File) != len(manifest.Files)+1 { // +1 for manifest.json itself
+		return fmt.Errorf("archive entry count mismatch: zip=%d manifest=%d", len(rc.File), len(manifest.Files))
+	}
+	return nil
 }
 
 func openVerifiedArchive(path, campaignID string, userErrors, deferEvidenceHash bool) (*zip.ReadCloser, archiveManifest, error) {

@@ -567,9 +567,12 @@ inline bool read(const std::string& path, std::vector<uint8_t>& out) {
 }
 
 inline uint64_t size(const std::string& path) {
-    std::vector<uint8_t> data;
-    if (!read(path, data)) return 0;
-    return static_cast<uint64_t>(data.size());
+    const FileInfo* e = find(path);
+    if (!e) return 0;
+    HRSRC hr = FindResourceExW(NULL, MAKEINTRESOURCEW(10), e->resource, 0x0409);
+    if (!hr) hr = FindResourceW(NULL, e->resource, MAKEINTRESOURCEW(10));
+    if (!hr) return 0;
+    return static_cast<uint64_t>(SizeofResource(NULL, hr));
 }
 
 inline std::wstring wide_from_utf8(const std::string& s) {

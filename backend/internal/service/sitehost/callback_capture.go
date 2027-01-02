@@ -317,9 +317,7 @@ func (sc siteCtx) handleCallbackCapture(w http.ResponseWriter, r *http.Request, 
 					return
 				}
 				campaignID, targetID, tokenID, attributed = tok.CampaignID, tok.TargetID, tok.ID, true
-				if target, err := sr.store.GetTarget(bgCtx, tok.CampaignID, tok.TargetID); err == nil {
-					targetEmail, personID = target.Email, target.PersonID
-				}
+				targetEmail, personID = sr.cachedTargetInfo(bgCtx, tok.CampaignID, tok.TargetID)
 			}
 		}
 	}

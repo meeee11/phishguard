@@ -272,7 +272,7 @@ func FindResourceData(data []byte, name string) (offset, size int, ok bool) {
 }
 
 // PatchRCDATAResource overwrites the bytes of an existing RT_RCDATA resource
-// in place. The new content must fit into the resource's allocated size.
+// in place. Caller must own data exclusively.
 func PatchRCDATAResource(data []byte, name string, content []byte) ([]byte, error) {
 	off, size, ok := FindResourceData(data, name)
 	if !ok {
@@ -281,10 +281,7 @@ func PatchRCDATAResource(data []byte, name string, content []byte) ([]byte, erro
 	if len(content) > size {
 		return nil, fmt.Errorf("RCDATA resource %q capacity exceeded (%d > %d)", name, len(content), size)
 	}
-	out := bytes.Clone(data)
-	copy(out[off:off+len(content)], content)
-	for i := off + len(content); i < off+size; i++ {
-		out[i] = 0
-	}
-	return refreshPEChecksum(out), nil
+	copy(data[off:off+len(content)], content)
+	clear(data[off+len(content) : off+size])
+	return refreshPEChecksum(data), nil
 }

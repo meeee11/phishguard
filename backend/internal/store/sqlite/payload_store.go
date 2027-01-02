@@ -75,6 +75,13 @@ func (s *Store) UpdateListener(ctx context.Context, l model.Listener) (model.Lis
 	return l, nil
 }
 
+func (s *Store) ListenerInUse(ctx context.Context, id string) (bool, error) {
+	n, err := queryCount(ctx, s.reader(ctx),
+		`SELECT COUNT(*) FROM build_recipes WHERE json_valid(endpoint_json) AND json_extract(endpoint_json, '$.listener_id') = ?`,
+		id)
+	return n > 0, wrapErr("check listener usage", err)
+}
+
 func (s *Store) DeleteListener(ctx context.Context, id string) error {
 	return s.RunInTx(ctx, func(txCtx context.Context) error {
 		exec := s.executor(txCtx)
@@ -412,7 +419,11 @@ func (s *Store) ListRecipes(ctx context.Context, search string, page, pageSize i
 }
 
 func (s *Store) SearchBuildRecipes(ctx context.Context, search string, limit int) ([]model.BuildRecipe, error) {
-	return searchLike(ctx, s.reader(ctx), "build_recipes", recipeCols, "updated_at DESC, rowid DESC", search, []string{"name", "description", "output_name"}, limit, scanRecipe)
+	return searchLike(ctx, s.reader(ctx), "build_recipes", `id, name, description, revision, arch, output_name, created_at, updated_at`, "updated_at DESC, rowid DESC", search, []string{"name", "description", "output_name"}, limit, func(r rowScanner) (model.BuildRecipe, error) {
+		var b model.BuildRecipe
+		err := r.Scan(&b.ID, &b.Name, &b.Description, &b.Revision, &b.Arch, &b.OutputName, &b.CreatedAt, &b.UpdatedAt)
+		return b, err
+	})
 }
 
 func (s *Store) GetRecipe(ctx context.Context, id string) (model.BuildRecipe, error) {
@@ -687,13 +698,24 @@ func (s *Store) CountActiveIssuedPayloadsByKey(ctx context.Context, keyID string
 	return n, nil
 }
 
-// Search helpers used by global search.
+// Search helpers used by global search (lightweight metadata projection; omits multi-MB config_json).
 func (s *Store) SearchProfiles(ctx context.Context, kind, search string, limit int) ([]model.ProfileRecord, error) {
 	table, err := profileTable(kind)
 	if err != nil {
 		return nil, err
 	}
-	return searchLike(ctx, s.reader(ctx), table, profileSelectCols(kind), "updated_at DESC, rowid DESC", search, []string{"name", "description"}, limit, scanProfile(kind))
+	cols := `id, name, description, revision, schema_version, 0 AS builtin, created_at, updated_at`
+	if kind == model.KindTransport {
+		cols = `id, name, description, revision, schema_version, COALESCE(builtin,0), created_at, updated_at`
+	}
+	return searchLike(ctx, s.reader(ctx), table, cols, "updated_at DESC, rowid DESC", search, []string{"name", "description"}, limit, func(r rowScanner) (model.ProfileRecord, error) {
+		var p model.ProfileRecord
+		var builtin int
+		err := r.Scan(&p.ID, &p.Name, &p.Description, &p.Revision, &p.SchemaVersion, &builtin, &p.CreatedAt, &p.UpdatedAt)
+		p.Kind = kind
+		p.Builtin = builtin != 0
+		return p, err
+	})
 }
 
 // ---- Custom Runtime Headers ----

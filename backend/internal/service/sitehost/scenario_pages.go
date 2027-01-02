@@ -1001,11 +1001,12 @@ func (sc siteCtx) checkSpecialPageAccess(w http.ResponseWriter, r *http.Request,
 	}
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
-	session, err := sc.sr.flowEngine.GetSession(bgCtx, rawToken)
+	tokHash := flowengine.TokenHash(rawToken)
+	session, err := sc.sr.flowEngine.GetSessionByHash(bgCtx, tokHash)
 	if err != nil {
 		switch {
 		case errors.Is(err, flowengine.ErrSessionInactive):
-			if doneSess, derr := sc.sr.flowEngine.CachedSessionByHash(bgCtx, flowengine.TokenHash(rawToken)); derr == nil &&
+			if doneSess, derr := sc.sr.flowEngine.CachedSessionByHash(bgCtx, tokHash); derr == nil &&
 				doneSess.Status == "completed" && doneSess.ScenarioID == scenario.ID {
 				if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" {
 					if completion == strings.Trim(page.Path, "/") {
@@ -1133,12 +1134,13 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 	cookieMode := sc.cfg.isCookieSession()
 	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
-	session, serr := sr.flowEngine.GetSession(bgCtx, raw)
+	tokHash := cmp.Or(tok.TokenHash, flowengine.TokenHash(raw))
+	session, serr := sr.flowEngine.GetSessionByHash(bgCtx, tokHash)
 	completedRender := false
 	if serr != nil {
 		switch {
 		case errors.Is(serr, flowengine.ErrSessionInactive):
-			doneSess, derr := sr.flowEngine.CachedSessionByHash(bgCtx, flowengine.TokenHash(raw))
+			doneSess, derr := sr.flowEngine.CachedSessionByHash(bgCtx, tokHash)
 			if derr == nil && doneSess.Status == "completed" && doneSess.ScenarioID == scenario.ID {
 				if completion := strings.Trim(scenario.CompletionPath, "/"); completion != "" && completion != strings.Trim(page.Path, "/") {
 					sc.redirectWithToken(w, r, mountPrefix, "/"+completion, raw, true)
@@ -1160,7 +1162,7 @@ func (sc siteCtx) renderTrackedPage(w http.ResponseWriter, r *http.Request, scen
 				initPageID = entryPage.ID
 			}
 			if _, newSess, cerr := sr.flowEngine.CreateSessionWithToken(bgCtx, raw, scenario.ID, tok.CampaignID, tok.TargetID, initPageID); cerr != nil {
-				if existing, rerr := sr.flowEngine.GetSession(bgCtx, raw); rerr != nil {
+				if existing, rerr := sr.flowEngine.GetSessionByHash(bgCtx, tokHash); rerr != nil {
 					logutil.Errorf("flow: create session token=%s: %v (re-read: %v)", redactTokenForLog(raw), cerr, rerr)
 					http.Error(w, "session unavailable", http.StatusInternalServerError)
 					return "", true

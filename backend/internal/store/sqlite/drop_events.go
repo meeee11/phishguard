@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"phishguard/internal/doctime"
@@ -16,21 +15,26 @@ const (
 	dropThrottleWindow = time.Minute
 )
 
-var (
-	dropThrottleMu   sync.Mutex
-	dropThrottleLast = map[string]time.Time{}
-)
-
-func dropThrottled(key string, now time.Time) bool {
-	dropThrottleMu.Lock()
-	defer dropThrottleMu.Unlock()
-	if len(dropThrottleLast) > 4096 {
-		dropThrottleLast = make(map[string]time.Time)
+func (s *Store) dropThrottled(key string, now time.Time) bool {
+	s.dropThrottleMu.Lock()
+	defer s.dropThrottleMu.Unlock()
+	if s.dropThrottleLast == nil {
+		s.dropThrottleLast = make(map[string]time.Time, 64)
 	}
-	if last, ok := dropThrottleLast[key]; ok && now.Sub(last) < dropThrottleWindow {
+	if len(s.dropThrottleLast) >= 4096 {
+		for k, ts := range s.dropThrottleLast {
+			if now.Sub(ts) >= dropThrottleWindow {
+				delete(s.dropThrottleLast, k)
+			}
+		}
+		if len(s.dropThrottleLast) >= 4096 {
+			clear(s.dropThrottleLast)
+		}
+	}
+	if last, ok := s.dropThrottleLast[key]; ok && now.Sub(last) < dropThrottleWindow {
 		return true
 	}
-	dropThrottleLast[key] = now
+	s.dropThrottleLast[key] = now
 	return false
 }
 
@@ -40,7 +44,7 @@ func (s *Store) WriteDropEvent(ctx context.Context, e DropEvent) error {
 	}
 	if !e.CreatedAt.Valid() {
 		now := util.Now()
-		if dropThrottled(e.Kind+"|"+e.CampaignID+"|"+e.TargetID+"|"+e.Email, now) {
+		if s.dropThrottled(e.Kind+"|"+e.CampaignID+"|"+e.TargetID+"|"+e.Email, now) {
 			return nil
 		}
 		e.CreatedAt = doctime.New(now)

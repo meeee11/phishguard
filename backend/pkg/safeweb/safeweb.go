@@ -257,7 +257,7 @@ func ValidateURLContext(ctx context.Context, rawURL string) (*url.URL, error) {
 	if host == "" {
 		return nil, errors.New("missing host")
 	}
-	if _, err := resolvePublicHost(ctx, host); err != nil {
+	if err := resolvePublicHost(ctx, host); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -327,19 +327,12 @@ func ValidRedirectTarget(raw string) bool {
 	return true
 }
 
-func resolvePublicHost(ctx context.Context, host string) ([]net.IP, error) {
+func resolvePublicHost(ctx context.Context, host string) error {
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	addrs, err := ResolveHost(ctx, host, false)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]net.IP, 0, len(addrs))
-	for _, a := range addrs {
-		out = append(out, net.IP(a.AsSlice()))
-	}
-	return out, nil
+	_, err := ResolveHost(ctx, host, false)
+	return err
 }

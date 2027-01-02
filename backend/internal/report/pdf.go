@@ -198,6 +198,9 @@ type pdfCanvas struct {
 	buf           []byte
 	fill          Color
 	haveFill      bool
+	stroke        Color
+	strokeWidth   float64
+	haveStroke    bool
 	used          map[string]int
 	width, height float64
 }
@@ -221,9 +224,20 @@ func (c *pdfCanvas) Fill(p Path, col Color) {
 }
 
 func (c *pdfCanvas) Stroke(p Path, col Color, width float64) {
-	if !p.Empty() {
-		c.buf = append(appendPath(append(appendFloat(append(appendRGB(c.buf, col), " RG\n"...), pick(width > 0, width, 0.5)), " w\n"...), p), "S\n"...)
+	if p.Empty() {
+		return
 	}
+	w := pick(width > 0, width, 0.5)
+	if !c.haveStroke || c.stroke != col {
+		c.buf = append(appendRGB(c.buf, col), " RG\n"...)
+		c.stroke = col
+	}
+	if !c.haveStroke || c.strokeWidth != w {
+		c.buf = append(appendFloat(c.buf, w), " w\n"...)
+		c.strokeWidth = w
+	}
+	c.haveStroke = true
+	c.buf = append(appendPath(c.buf, p), "S\n"...)
 }
 
 func (c *pdfCanvas) DrawGlyph(key GlyphKey, outline Path, x, y, size float64, col Color) {

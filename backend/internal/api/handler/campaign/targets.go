@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"phishguard/internal/api/dto"
@@ -207,25 +208,50 @@ func (h *Handler) CompareCampaigns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	unassigned := i18n.T(ctx, "stats.unassigned")
+	type compareSlot struct {
+		item map[string]any
+		ok   bool
+		err  error
+	}
+	slots := make([]compareSlot, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func(idx int, cid string) {
+			defer wg.Done()
+			c, err := h.store.GetCampaign(ctx, cid)
+			if err != nil {
+				return
+			}
+			orgStats, err := h.store.GetCampaignOrgUnitStats(ctx, cid)
+			if err != nil {
+				slots[idx].err = err
+				return
+			}
+			for j := range orgStats {
+				orgStats[j].Company, orgStats[j].Department = cmp.Or(orgStats[j].Company, unassigned), cmp.Or(orgStats[j].Department, unassigned)
+			}
+			funnel := funnels[cid]
+			denom := tern(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
+			slots[idx] = compareSlot{
+				ok: true,
+				item: map[string]any{
+					"id": c.ID, "name": c.Name, "org_name": c.OrgName, "status": c.Status, "archived_at": c.ArchivedAt, "created_at": c.CreatedAt, "target_count": c.TargetCount,
+					"funnel": funnel, "open_rate": roundPct(funnel.Opened, denom), "click_rate": roundPct(funnel.Clicked, denom), "submit_rate": roundPct(funnel.Submitted, denom), "org_unit_stats": nonNil(orgStats),
+				},
+			}
+		}(i, id)
+	}
+	wg.Wait()
 	items := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		c, err := h.store.GetCampaign(ctx, id)
-		if err != nil {
-			continue
-		}
-		funnel := funnels[id]
-		orgStats, err := h.store.GetCampaignOrgUnitStats(ctx, id)
-		if failInt(w, r, "compare org stats failed", err) {
+	for _, sl := range slots {
+		if sl.err != nil {
+			failInt(w, r, "compare org stats failed", sl.err)
 			return
 		}
-		for i := range orgStats {
-			orgStats[i].Company, orgStats[i].Department = cmp.Or(orgStats[i].Company, unassigned), cmp.Or(orgStats[i].Department, unassigned)
+		if sl.ok {
+			items = append(items, sl.item)
 		}
-		denom := tern(funnel.Sent > 0, funnel.Sent, funnel.TargetTotal)
-		items = append(items, map[string]any{
-			"id": c.ID, "name": c.Name, "org_name": c.OrgName, "status": c.Status, "archived_at": c.ArchivedAt, "created_at": c.CreatedAt, "target_count": c.TargetCount,
-			"funnel": funnel, "open_rate": roundPct(funnel.Opened, denom), "click_rate": roundPct(funnel.Clicked, denom), "submit_rate": roundPct(funnel.Submitted, denom), "org_unit_stats": nonNil(orgStats),
-		})
 	}
 	response.WriteJSON(w, http.StatusOK, map[string]any{"campaigns": items})
 }

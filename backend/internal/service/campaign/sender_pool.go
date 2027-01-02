@@ -109,9 +109,51 @@ func (h *SenderHealth) acquireSlotLeaseWithTick(ctx context.Context, accountID s
 	}
 }
 
+const senderHealthMaxKeys = 2048
+
+func (h *SenderHealth) ForgetAccount(accountID string) {
+	if h == nil || accountID == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.entries, accountID)
+	delete(h.lastSent, accountID)
+	for _, m := range h.swrr {
+		delete(m, accountID)
+	}
+	h.mu.Unlock()
+}
+
+func (h *SenderHealth) ForgetCampaign(campaignID string) {
+	if h == nil || campaignID == "" {
+		return
+	}
+	prefix := campaignID + ":"
+	h.mu.Lock()
+	for k := range h.rr {
+		if strings.HasPrefix(k, prefix) {
+			delete(h.rr, k)
+		}
+	}
+	for k := range h.swrr {
+		if strings.HasPrefix(k, prefix) {
+			delete(h.swrr, k)
+		}
+	}
+	h.mu.Unlock()
+}
+
 func (h *SenderHealth) entryForWindow(accountID, day, hourKey string) *breakerEntry {
 	e := h.entries[accountID]
 	if e == nil {
+		if len(h.entries) >= senderHealthMaxKeys {
+			now := time.Now()
+			for k, ent := range h.entries {
+				if ent.inFlight == 0 && (ent.blockedTill.IsZero() || now.After(ent.blockedTill)) && (day == "" || ent.sentDay != day) {
+					delete(h.entries, k)
+				}
+			}
+		}
 		e = &breakerEntry{}
 		h.entries[accountID] = e
 	}
@@ -268,6 +310,9 @@ func (h *SenderHealth) pickWeighted(key string, eligible []domainsmtp.PoolMember
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if len(h.swrr) >= senderHealthMaxKeys {
+		clear(h.swrr)
+	}
 	state := h.swrr[key]
 	if state == nil {
 		state = make(map[string]int, len(eligible))
@@ -294,6 +339,9 @@ func (h *SenderHealth) nextRR(key string) int {
 		return 0
 	}
 	h.mu.Lock()
+	if len(h.rr) >= senderHealthMaxKeys {
+		clear(h.rr)
+	}
 	cur := h.rr[key]
 	h.rr[key] = cur + 1
 	h.mu.Unlock()
@@ -333,6 +381,7 @@ type senderPool struct {
 	routedOnly   map[string]domainsmtp.PoolMember
 	routes       []routeEntry
 	accountNames map[string]string
+	accounts     map[string]store.SMTPAccount
 	health       *SenderHealth
 	rrKey        string
 }
@@ -382,6 +431,7 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 				},
 				routedOnly:   map[string]domainsmtp.PoolMember{},
 				accountNames: map[string]string{acct.ID: acct.Name},
+				accounts:     map[string]store.SMTPAccount{acct.ID: acct},
 				health:       s.senderHealth,
 				rrKey:        campaign.ID + ":single:" + acct.ID,
 			}
@@ -396,6 +446,7 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 			pool:         pool,
 			routedOnly:   map[string]domainsmtp.PoolMember{},
 			accountNames: make(map[string]string, len(pool.Members)),
+			accounts:     make(map[string]store.SMTPAccount, len(pool.Members)),
 			health:       s.senderHealth,
 			rrKey:        campaign.ID + ":" + pool.ID,
 		}
@@ -415,6 +466,7 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 			if acct.Status != "active" {
 				continue
 			}
+			sp.accounts[acct.ID] = acct
 			m.DailyCap = acct.DailyCap
 			m.HourlyCap = acct.HourlyCap
 			m.MinIntervalSec = acct.MinIntervalSec
@@ -438,6 +490,7 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 			pool:         store.SmtpPool{ID: "__routes:" + campaign.ID, Strategy: domainsmtp.PoolRoundRobin},
 			routedOnly:   map[string]domainsmtp.PoolMember{},
 			accountNames: map[string]string{},
+			accounts:     map[string]store.SMTPAccount{},
 			health:       s.senderHealth,
 			rrKey:        campaign.ID + ":routes",
 		}
@@ -454,6 +507,7 @@ func (s *Service) loadSenderPool(ctx context.Context, campaign store.Campaign) (
 						sp.accountNames[r.SMTPAccountID] = acct.Name
 					}
 					if acct.Status == "active" {
+						sp.accounts[acct.ID] = acct
 						sp.routedOnly[r.SMTPAccountID] = domainsmtp.PoolMember{
 							SMTPAccountID:  acct.ID,
 							AccountName:    acct.Name,

@@ -250,8 +250,16 @@ func addressOwners(ctx context.Context, exec sqlExecutor, wanted map[string]stri
 	return out, wrapErr("roster member address owners", err)
 }
 
+func ensureRowExists(ctx context.Context, exec sqlExecutor, table, id, op string) error {
+	var one int
+	if err := exec.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE id = ?`, id).Scan(&one); err != nil {
+		return wrapErr(op, err)
+	}
+	return nil
+}
+
 func (s *Store) ListPersonRosters(ctx context.Context, personID string) ([]PersonRosterRef, error) {
-	if _, err := s.GetPerson(ctx, personID); err != nil {
+	if err := ensureRowExists(ctx, s.reader(ctx), "persons", personID, "get person"); err != nil {
 		return nil, err
 	}
 	list, err := queryAll(ctx, s.reader(ctx), `
@@ -269,7 +277,7 @@ func (s *Store) ListPersonRosters(ctx context.Context, personID string) ([]Perso
 }
 
 func (s *Store) ListRosterMembersPage(ctx context.Context, rosterID, search string, page, pageSize int) ([]RosterMember, int, error) {
-	if _, err := s.GetRoster(ctx, rosterID); err != nil {
+	if err := ensureRowExists(ctx, s.reader(ctx), "rosters", rosterID, "get roster"); err != nil {
 		return nil, 0, err
 	}
 	var wb whereBuilder
@@ -287,7 +295,7 @@ func (s *Store) ListRosterMembersPage(ctx context.Context, rosterID, search stri
 func (s *Store) AddRosterMembers(ctx context.Context, rosterID string, members []RosterMember) (int, error) {
 	added := 0
 	err := RunInTx(ctx, s.db, func(ctx context.Context) error {
-		if _, err := s.GetRoster(ctx, rosterID); err != nil {
+		if err := ensureRowExists(ctx, s.executor(ctx), "rosters", rosterID, "get roster"); err != nil {
 			return err
 		}
 		exec, now := s.executor(ctx), doctime.Now()
@@ -306,7 +314,7 @@ func (s *Store) AddRosterMembers(ctx context.Context, rosterID string, members [
 
 func (s *Store) RemoveRosterMember(ctx context.Context, rosterID, personID string) error {
 	return RunInTx(ctx, s.db, func(ctx context.Context) error {
-		if _, err := s.GetRoster(ctx, rosterID); err != nil {
+		if err := ensureRowExists(ctx, s.executor(ctx), "rosters", rosterID, "get roster"); err != nil {
 			return err
 		}
 		exec := s.executor(ctx)
@@ -320,7 +328,7 @@ func (s *Store) RemoveRosterMember(ctx context.Context, rosterID, personID strin
 }
 
 func (s *Store) ListCampaignsByRoster(ctx context.Context, rosterID string) ([]RosterUsage, error) {
-	if _, err := s.GetRoster(ctx, rosterID); err != nil {
+	if err := ensureRowExists(ctx, s.reader(ctx), "rosters", rosterID, "get roster"); err != nil {
 		return nil, err
 	}
 	list, err := queryAll(ctx, s.reader(ctx), `

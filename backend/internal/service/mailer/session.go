@@ -3,9 +3,7 @@ package mailer
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -553,35 +551,36 @@ type RelayPool struct {
 	closed  bool
 }
 
+type relayConfigKey struct {
+	host        string
+	port        int
+	username    string
+	password    string
+	tlsMode     string
+	heloName    string
+	fromAddress string
+}
+
 type relayPoolEntry struct {
-	fingerprint string
-	sender      *RelaySender
+	key    relayConfigKey
+	sender *RelaySender
 }
 
 func NewRelayPool() *RelayPool {
 	return &RelayPool{entries: make(map[string]relayPoolEntry)}
 }
 
-func relayConfigFingerprint(host string, port int, username, password, tlsMode, heloName, fromAddress string) string {
-	h := sha256.New()
-	for _, part := range []string{host, strconv.Itoa(port), username, password, tlsMode, heloName, fromAddress} {
-		_, _ = h.Write([]byte(part))
-		_, _ = h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
 func (p *RelayPool) Get(accountID, host string, port int, username, password, tlsMode, heloName, fromAddress string) (*RelaySender, error) {
 	if p == nil || accountID == "" {
 		return NewRelaySender(host, port, username, password, tlsMode, heloName, fromAddress)
 	}
-	fp := relayConfigFingerprint(host, port, username, password, tlsMode, heloName, fromAddress)
+	key := relayConfigKey{host: host, port: port, username: username, password: password, tlsMode: tlsMode, heloName: heloName, fromAddress: fromAddress}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return NewRelaySender(host, port, username, password, tlsMode, heloName, fromAddress)
 	}
-	if ent, ok := p.entries[accountID]; ok && ent.fingerprint == fp {
+	if ent, ok := p.entries[accountID]; ok && ent.key == key {
 		p.mu.Unlock()
 		return ent.sender, nil
 	}
@@ -598,14 +597,14 @@ func (p *RelayPool) Get(accountID, host string, port int, username, password, tl
 		return rs, nil
 	}
 	if ent, ok := p.entries[accountID]; ok {
-		if ent.fingerprint == fp {
+		if ent.key == key {
 			p.mu.Unlock()
 			rs.Close()
 			return ent.sender, nil
 		}
 		stale = ent.sender
 	}
-	p.entries[accountID] = relayPoolEntry{fingerprint: fp, sender: rs}
+	p.entries[accountID] = relayPoolEntry{key: key, sender: rs}
 	p.mu.Unlock()
 	if stale != nil {
 		stale.Close()
