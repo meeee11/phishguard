@@ -3,7 +3,7 @@ import type { CodeEditorHandle, CodeEditorProps } from './CodeEditorInner';
 import { Skeleton } from './Feedback';
 
 const LazyCodeEditor = lazy(() => import('./CodeEditorInner'));
-export type { CodeEditorHandle, CodeEditorProps, CodeLanguage } from './CodeEditorInner';
+export type { CodeEditorHandle, CodeEditorProps } from './CodeEditorInner';
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(props, ref) {
   return (

@@ -2,7 +2,9 @@ import { createElement, Fragment } from 'react';
 import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SSE_EVENT_TYPES, SSE_TOPICS } from '@/api/generated';
-import { campaignTopic, siteTopic, useLiveInvalidation, type SSETopicParam } from './sse';
+import { campaignTopic, siteTopic, useLiveInvalidation } from './sse';
+
+type SSETopicParam = Parameters<typeof useLiveInvalidation>[0]['topics'][number];
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];

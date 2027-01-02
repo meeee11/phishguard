@@ -6,7 +6,7 @@ export interface TabItem {
   value: string; label: ReactNode; icon?: ReactNode; count?: number;
   disabled?: boolean; separatorBefore?: boolean; onPrefetch?: () => void;
 }
-export interface PageTabsProps { value: string; onValueChange: (value: string) => void; items: TabItem[]; className?: string }
+interface PageTabsProps { value: string; onValueChange: (value: string) => void; items: TabItem[]; className?: string }
 
 export function PageTabs({ value, onValueChange, items, className }: PageTabsProps) {
   const listRef = useRef<HTMLDivElement | null>(null);

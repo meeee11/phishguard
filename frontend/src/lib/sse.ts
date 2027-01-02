@@ -4,7 +4,7 @@ import { ENDPOINTS } from '@/api/endpoints';
 import type { SSEEventType, SSETopic } from '@/api/generated';
 import { getAdminPath, withAdminApiPath } from './adminPath';
 
-export type SSETopicParam = SSETopic | `campaign:${string}` | `site:${string}`;
+type SSETopicParam = SSETopic | `campaign:${string}` | `site:${string}`;
 export const campaignTopic = (id: string): `campaign:${string}` => `campaign:${id}`;
 export const siteTopic = (id: string): `site:${string}` => `site:${id}`;
 

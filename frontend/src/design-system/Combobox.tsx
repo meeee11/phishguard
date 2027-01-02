@@ -9,7 +9,7 @@ import { useFieldContext } from './fieldContext';
 export interface ComboboxOption {
   value: string; label: string; description?: string; badge?: string; keywords?: string[]; disabled?: boolean;
 }
-export interface ComboboxProps {
+interface ComboboxProps {
   value: string; onValueChange: (value: string) => void; options: ComboboxOption[];
   placeholder?: string; searchPlaceholder?: string; emptyText?: string; allowEmpty?: boolean;
   emptyLabel?: string; disabled?: boolean; hasError?: boolean; size?: 'sm' | 'md';

@@ -1,7 +1,7 @@
 import { memo, useId, useMemo } from 'react';
 import { buildMonotonePath } from '@/lib/chartPath';
 
-export interface KpiSparklineProps {
+interface KpiSparklineProps {
   values: readonly number[];
   /** CSS variable or color value, e.g. `var(--brand)` or `--brand` (auto-wrapped in `var(...)` when prefixed with `--`). */
   colorVar: string;

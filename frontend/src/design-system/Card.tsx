@@ -2,7 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
-export type CardProps = HTMLAttributes<HTMLDivElement>;
+type CardProps = HTMLAttributes<HTMLDivElement>;
 
 export function Card({ className, ...props }: CardProps) {
   return (
@@ -32,7 +32,7 @@ export function CardFooter({ className, ...props }: HTMLAttributes<HTMLDivElemen
   return <div className={cn('flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-muted/40 px-5 py-3 rounded-b-xl', className)} {...props} />;
 }
 
-export interface SectionCardProps {
+interface SectionCardProps {
   title: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
@@ -61,7 +61,7 @@ export function SectionCard({ icon, title, badge, description, actions, classNam
   );
 }
 
-export type StatTone = 'brand' | 'success' | 'warning' | 'danger' | 'info' | 'risk' | 'neutral';
+type StatTone = 'brand' | 'success' | 'warning' | 'danger' | 'info' | 'risk' | 'neutral';
 
 const STAT_ICON_STYLE: Record<StatTone, string> = {
   brand: 'bg-brand-soft text-brand-ink border-brand-border/60',

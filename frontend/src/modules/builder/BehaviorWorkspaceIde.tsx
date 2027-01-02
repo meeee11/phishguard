@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cog, Download, FileArchive,
-  FileCode2, FilePlus2, FileText, Folder, FolderOpen, FolderTree, FolderUp,
-  Package, Pin, Plus, SlidersHorizontal, Sparkles, Trash2, Upload, X,
+  Download, FileCode2, FilePlus2, FolderTree, FolderUp,
+  Package, SlidersHorizontal, Sparkles, Trash2, Upload, X,
 } from 'lucide-react';
 import {
   Alert, Badge, Button, CodeEditor, CopyButton, Input, Modal, useConfirm,
@@ -15,12 +14,13 @@ import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { CompileOptionsForm } from './CompileOptionsPanel';
 import { DEFAULT_CPP_SKELETON } from './builderShared';
+import { WorkspaceFileTree, WorkspaceRoleIcon } from './WorkspaceFileTree';
 import {
   MAIN_TAB_KEY, browserFileToWorkspaceFile, buildWorkspaceTree, collectWorkspaceFolders,
   decodeBase64Bytes, filterWorkspaceTree, insertSnippetIntoSource, isImageWorkspaceFile,
   isWorkspaceTextFile, validateWorkspaceFilesClient, validateWorkspacePathClient,
-  workspaceFileSize, workspaceRole, workspaceSnippet,
-  type WorkspaceRole, type WorkspaceTreeNode,
+  workspaceFileSize, workspaceImageDataUrl, workspaceRole, workspaceSnippet,
+  type WorkspaceRole,
 } from './workspaceShared';
 
 const EMPTY_WORKSPACE_FILES: WorkspaceFile[] = [];
@@ -29,12 +29,6 @@ interface BehaviorWorkspaceIdeProps {
   value: BehaviorProfileConfig;
   onChange: (next: BehaviorProfileConfig) => void;
   onOpenHeaders?: (headerName?: string, builtin?: boolean) => void;
-}
-
-function formatShortBytes(n: number): string {
-  if (n < 1024) return `${n}B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)}KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)}MB`;
 }
 
 function starterContentFor(path: string): string {
@@ -296,75 +290,6 @@ export function BehaviorWorkspaceIde({
       + (value.compile.libraries?.length ?? 0) + (value.compile.flags_preset?.length ?? 0)
     : 0;
 
-  const fileIcon = (role: WorkspaceRole, small = false) => {
-    const cls = cn('shrink-0', small ? 'h-3 w-3' : 'h-3.5 w-3.5');
-    switch (role) {
-      case 'header': return <FileCode2 className={cn(cls, 'text-brand')} />;
-      case 'source': return <FileCode2 className={cn(cls, 'text-info-ink')} />;
-      case 'archive': return <FileArchive className={cn(cls, 'text-ink-muted')} />;
-      case 'rc': return <Cog className={cn(cls, 'text-ink-muted')} />;
-      case 'resource': return <Package className={cn(cls, 'text-warning-ink')} />;
-      default: return <FileText className={cn(cls, 'text-ink-muted')} />;
-    }
-  };
-
-  const renderTreeNode = (node: WorkspaceTreeNode, depth: number): ReactNode => {
-    const padLeft = { paddingLeft: `${depth * 14 + 8}px` };
-    if (node.kind === 'dir') {
-      const isOpen = filter.trim() ? true : expanded.has(node.path);
-      return (
-        <div key={`dir:${node.path}`}>
-          <div className="group flex items-center gap-1 rounded-md pr-1.5 text-xs hover:bg-surface-hover/70" style={padLeft}>
-            <button
-              type="button"
-              onClick={() => toggleFolder(node.path)}
-              className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-ink"
-              aria-expanded={isOpen}
-            >
-              {isOpen ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" />}
-              {isOpen ? <FolderOpen className="h-3.5 w-3.5 shrink-0 text-brand" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-brand" />}
-              <span className="truncate font-medium">{node.name}</span>
-              <span className="ml-auto text-[10px] text-ink-muted">{node.children.length}</span>
-            </button>
-            <button
-              type="button"
-              title={t('builder.ws.newFileInFolder')}
-              aria-label={`${t('builder.ws.newFileInFolder')}: ${node.path}`}
-              onClick={() => openNewFileForm(node.path)}
-              className="rounded p-0.5 text-ink-muted hover:bg-surface-muted hover:text-brand"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-          </div>
-          {isOpen && node.children.map(child => renderTreeNode(child, depth + 1))}
-        </div>
-      );
-    }
-    const active = node.path === currentActiveKey;
-    const size = workspaceFileSize(files[node.index]!);
-    return (
-      <div
-        key={`file:${node.index}`}
-        className={cn(
-          'group flex items-center rounded-md pr-1.5 text-xs transition-colors',
-          active ? 'bg-brand-soft/45 text-brand-ink' : 'text-ink hover:bg-surface-hover/70',
-        )}
-        style={padLeft}
-      >
-        <button
-          type="button"
-          onClick={() => openWorkspaceTab(node.path)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left"
-          title={node.path}
-        >
-          {fileIcon(node.role)}
-          <span className={cn('truncate font-mono text-[11px]', active && 'font-semibold')}>{node.name}</span>
-          <span className="ml-auto shrink-0 pl-1 text-[10px] text-ink-muted">{formatShortBytes(size)}</span>
-        </button>
-      </div>
-    );
-  };
-
   const tabLabel = (path: string): string => {
     const base = path.slice(path.lastIndexOf('/') + 1);
     const dupCount = visibleOpenPaths.filter(p => p.slice(p.lastIndexOf('/') + 1) === base).length;
@@ -429,109 +354,29 @@ export function BehaviorWorkspaceIde({
 
       {/* IDE body: left tree + right tabbed editor */}
       <div className="grid lg:grid-cols-[268px_minmax(0,1fr)]">
-        {/* Directory tree pane */}
-        <div className="flex flex-col border-b border-border bg-surface-muted/15 lg:border-b-0 lg:border-r">
-          <div className="flex items-center justify-between gap-1.5 border-b border-border px-2.5 py-1.5">
-            <span className="text-[11px] font-medium text-ink-secondary">{t('builder.ws.treeTitle')}</span>
-            <span className="flex items-center gap-0.5">
-              <button
-                type="button"
-                title={t('builder.ws.expandAll')}
-                aria-label={t('builder.ws.expandAll')}
-                onClick={() => setExpanded(new Set(collectWorkspaceFolders(files)))}
-                className="rounded p-0.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
-              >
-                <ChevronsUpDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                title={t('builder.ws.collapseAll')}
-                aria-label={t('builder.ws.collapseAll')}
-                onClick={() => setExpanded(new Set())}
-                className="rounded p-0.5 text-ink-muted hover:bg-surface-muted hover:text-ink"
-              >
-                <ChevronsDownUp className="h-3.5 w-3.5" />
-              </button>
-            </span>
-          </div>
-          <div className="border-b border-border/70 px-2.5 py-1.5">
-            <Input
-              value={filter}
-              aria-label={t('builder.ide.treeFilterLabel')}
-              placeholder={t('builder.ide.treeFilterPh')}
-              className="h-7 text-xs"
-              onChange={e => setFilter(e.target.value)}
-            />
-          </div>
-
-          <div className="h-[520px] overflow-y-auto py-1.5">
-            {/* Pinned main.cpp entry */}
-            <div
-              className={cn(
-                'mx-1 flex items-center rounded-md px-1.5 text-xs',
-                isMainActive ? 'bg-brand-soft/50 text-brand-ink' : 'text-ink hover:bg-surface-hover/70',
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => setActiveKey(MAIN_TAB_KEY)}
-                title={t('builder.ide.mainTitleTip')}
-                className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left"
-              >
-                <Pin className="h-3 w-3 shrink-0 text-brand" />
-                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-brand" />
-                <span className="font-mono font-semibold">main.cpp</span>
-                <span className="ml-auto rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-ink">
-                  {t('builder.ide.mainBadge')}
-                </span>
-              </button>
-            </div>
-
-            {files.length > 0 && <div className="mx-2.5 my-1 border-t border-border/70" />}
-
-            {/* Inline new file form inside tree */}
-            {newOpen && (
-              <div className="mx-2 mb-2 space-y-1.5 rounded-lg border border-brand-border/60 bg-surface p-2">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-semibold text-ink">{t('builder.ws.newFileTitle')}</span>
-                  <button type="button" onClick={() => setNewOpen(false)} className="text-ink-muted hover:text-ink" aria-label={t('common.cancel')}>
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  <Button size="xs" variant="ghost" className="h-5 px-1 text-[10px]" onClick={() => applyPrefixToNewPath('include')}>include/</Button>
-                  <Button size="xs" variant="ghost" className="h-5 px-1 text-[10px]" onClick={() => applyPrefixToNewPath('src')}>src/</Button>
-                  <Button size="xs" variant="ghost" className="h-5 px-1 text-[10px]" onClick={() => applyPrefixToNewPath('resources')}>resources/</Button>
-                </div>
-                <Input
-                  ref={newPathInputRef}
-                  value={newPath}
-                  aria-label={t('builder.ws.newFilePath')}
-                  className="h-7 font-mono text-[11px]"
-                  onChange={e => { setNewPath(e.target.value); setNewError(''); }}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitNewFile(); } }}
-                />
-                {newError && <p className="text-[10px] leading-snug text-danger-ink">{newError}</p>}
-                <div className="flex items-center gap-1.5">
-                  <Button size="xs" variant="primary" className="h-6 text-[11px]" onClick={commitNewFile}>{t('common.confirm')}</Button>
-                  <Button size="xs" variant="ghost" className="h-6 text-[11px]" onClick={() => setNewOpen(false)}>{t('common.cancel')}</Button>
-                </div>
-              </div>
-            )}
-
-            {tree.length === 0 ? (
-              <p className="px-3 py-4 text-center text-[11px] text-ink-muted">
-                {filter.trim() ? t('builder.ide.noMatch') : t('builder.ws.emptyTree')}
-              </p>
-            ) : (
-              tree.map(n => renderTreeNode(n, 0))
-            )}
-          </div>
-
-          <div className="border-t border-border px-2.5 py-1.5 text-[10px] leading-snug text-ink-muted">
-            {t('builder.ws.resFolderRule')}
-          </div>
-        </div>
+        <WorkspaceFileTree
+          files={files}
+          tree={tree}
+          expanded={expanded}
+          filter={filter}
+          isMainActive={isMainActive}
+          currentActiveKey={currentActiveKey}
+          newOpen={newOpen}
+          newPath={newPath}
+          newError={newError}
+          newPathInputRef={newPathInputRef}
+          onFilterChange={setFilter}
+          onExpandAll={() => setExpanded(new Set(collectWorkspaceFolders(files)))}
+          onCollapseAll={() => setExpanded(new Set())}
+          onSelectMain={() => setActiveKey(MAIN_TAB_KEY)}
+          onToggleFolder={toggleFolder}
+          onOpenTab={openWorkspaceTab}
+          onOpenNewFileForm={openNewFileForm}
+          onCloseNewFileForm={() => setNewOpen(false)}
+          onApplyPrefix={applyPrefixToNewPath}
+          onNewPathChange={v => { setNewPath(v); setNewError(''); }}
+          onCommitNewFile={commitNewFile}
+        />
 
         {/* Right editor pane */}
         <div className="flex min-w-0 flex-col bg-surface">
@@ -570,7 +415,7 @@ export function BehaviorWorkspaceIde({
                     title={p}
                     className="flex items-center gap-1.5 py-1.5 pl-2.5 pr-1 font-mono text-[11px]"
                   >
-                    {fileIcon(role, true)}
+                    <WorkspaceRoleIcon role={role} small />
                     {tabLabel(p)}
                   </button>
                   <button
@@ -687,7 +532,7 @@ export function BehaviorWorkspaceIde({
                 if (isMainActive) onChange({ ...value, custom_source: v });
                 else updateFileAt(selectedIndex, { ...selectedFile!, path: selectedFile!.path, content: v });
               }}
-              aria-label={isMainActive ? '主行为源码编辑器' : t('builder.ws.contentEditor')}
+              aria-label={isMainActive ? t('builder.ws.mainEditor') : t('builder.ws.contentEditor')}
             />
           ) : selectedFile ? (
             <div className="flex h-[420px] flex-col items-center justify-center gap-3 bg-surface-muted/10 p-6 text-center">
@@ -700,7 +545,7 @@ export function BehaviorWorkspaceIde({
               </div>
               {isImageWorkspaceFile(selectedFile.path) && selectedFile.content_base64 && (
                 <img
-                  src={`data:image/png;base64,${selectedFile.content_base64}`}
+                  src={workspaceImageDataUrl(selectedFile.path, selectedFile.content_base64)}
                   alt={selectedFile.path}
                   className="max-h-40 rounded border border-border bg-surface object-contain p-1"
                 />

@@ -56,8 +56,8 @@ interface BasePickerProps {
   ariaLabel?: string;
 }
 
-export type DatePickerProps = BasePickerProps;
-export type DateTimePickerProps = BasePickerProps;
+type DatePickerProps = BasePickerProps;
+type DateTimePickerProps = BasePickerProps;
 
 function PickerTrigger({
   displayText, placeholder, clearLabel, disabled, showClear, size, resolvedError, ariaLabel, className, onClear,

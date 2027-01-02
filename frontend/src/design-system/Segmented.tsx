@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
-export interface SegmentedOption<T extends string> {
+interface SegmentedOption<T extends string> {
   value: T; label: ReactNode; count?: number; icon?: ReactNode; ariaLabel?: string; title?: string;
 }
-export interface SegmentedProps<T extends string> {
+interface SegmentedProps<T extends string> {
   value: T; onChange: (value: T) => void; options: readonly SegmentedOption<T>[];
   size?: 'sm' | 'md'; className?: string; ariaLabel?: string;
 }

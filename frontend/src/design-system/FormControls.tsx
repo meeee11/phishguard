@@ -7,7 +7,7 @@ import { CONTROL_BASE, ERR_RING, Field, Input, type FieldProps, type InputProps 
 
 export { Field, Input, type FieldProps, type InputProps };
 
-export interface NumberInputProps extends Omit<InputProps, 'type' | 'value' | 'onChange' | 'min' | 'max'> {
+interface NumberInputProps extends Omit<InputProps, 'type' | 'value' | 'onChange' | 'min' | 'max'> {
   value: number;
   onValueChange: (value: number) => void;
   min?: number;
@@ -75,7 +75,7 @@ export function NumberInput({ value, onValueChange, min, max, fallback, onFocus,
   );
 }
 
-export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> { hasError?: boolean }
+interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> { hasError?: boolean }
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
   { className, hasError, id, 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...props },
@@ -94,7 +94,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   );
 });
 
-export interface PasswordInputProps extends Omit<InputProps, 'type' | 'rightSlot'> {
+interface PasswordInputProps extends Omit<InputProps, 'type' | 'rightSlot'> {
   showCapsLockHint?: boolean;
 }
 
@@ -147,7 +147,7 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(fu
   );
 });
 
-export interface SearchInputProps {
+interface SearchInputProps {
   value: string; onChange: (value: string) => void; placeholder?: string; className?: string; ariaLabel?: string;
 }
 

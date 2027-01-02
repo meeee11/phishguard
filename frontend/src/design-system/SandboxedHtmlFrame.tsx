@@ -1,9 +1,9 @@
 import { memo, type CSSProperties } from 'react';
 
 // Keep resource restrictions local to the preview. Never write the policy into a template.
-export const PREVIEW_CSP_POLICY = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
+const PREVIEW_CSP_POLICY = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
 
-export interface SandboxedHtmlFrameProps {
+interface SandboxedHtmlFrameProps {
   title: string;
   srcDoc: string;
   /** Optional raw HTML prepended right after the CSP meta tag (e.g. thumbnail reset CSS). */

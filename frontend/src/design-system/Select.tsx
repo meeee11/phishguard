@@ -9,7 +9,7 @@ const SELECT_TRIGGER_BASE =
 const EMPTY_SENTINEL = '__phishguard_empty__';
 
 export interface SelectOption { value: string; label: string; description?: string; disabled?: boolean }
-export interface SelectProps {
+interface SelectProps {
   value: string; onValueChange: (value: string) => void; options: SelectOption[];
   placeholder?: string; disabled?: boolean; hasError?: boolean; size?: 'sm' | 'md';
   className?: string; ariaLabel?: string; allowEmpty?: boolean; emptyLabel?: string;

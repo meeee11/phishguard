@@ -24,7 +24,7 @@ const DOT_COLOR: Record<BadgeTone, string> = {
 };
 
 export type BadgeTone = NonNullable<VariantProps<typeof badgeVariants>['tone']>;
-export interface BadgeProps extends HTMLAttributes<HTMLSpanElement>, VariantProps<typeof badgeVariants> {
+interface BadgeProps extends HTMLAttributes<HTMLSpanElement>, VariantProps<typeof badgeVariants> {
   dot?: boolean; pulse?: boolean;
 }
 

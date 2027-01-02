@@ -495,6 +495,7 @@ export const redteam = {
   "builder.ws.replaceFile": '替换内容',
   "builder.ws.download": '下载文件',
   "builder.ws.insertPdfOpen": '插入 PDF 释放并打开',
+  "builder.ws.mainEditor": '主行为源码编辑器',
   "builder.ws.contentEditor": '工作区文件内容编辑器',
   "builder.ws.binaryInfo": '二进制大小 {size} B（Base64 文本 {base64} 字符）',
   "builder.ws.cacheL1Hint": '改内容仅重打包 L1',

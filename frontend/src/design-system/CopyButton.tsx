@@ -5,7 +5,7 @@ import { useCopyFeedback } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { Button, type ButtonProps } from './Button';
 
-export interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'children'> {
+interface CopyButtonProps extends Omit<ButtonProps, 'onClick' | 'children'> {
   text: string;
   label?: ReactNode;
   successMessage?: string;

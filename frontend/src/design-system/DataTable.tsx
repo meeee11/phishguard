@@ -10,24 +10,24 @@ import { Checkbox } from './Checkbox';
 import { Alert, EmptyState, Skeleton } from './Feedback';
 import { Select } from './Select';
 
-export interface ColumnSort {
+interface ColumnSort {
   id: string;
   desc: boolean;
 }
 export type SortingState = ColumnSort[];
 
-export interface ColumnMeta {
+interface ColumnMeta {
   align?: 'left' | 'right' | 'center';
   className?: string;
 }
 
-export interface CellContext<T, V = unknown> {
+interface CellContext<T, V = unknown> {
   row: { original: T; id: string; index: number };
   getValue: () => V;
   column: { id: string };
 }
 
-export interface HeaderContext<T> {
+interface HeaderContext<T> {
   column: { id: string };
   table?: T;
 }
@@ -155,7 +155,7 @@ function DataTableRowInner<T>({
 const DataTableRow = memo(DataTableRowInner) as typeof DataTableRowInner;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
-export interface DataTableProps<T> {
+interface DataTableProps<T> {
   ariaLabel?: string;
   columns: ColumnDef<T, unknown>[];
   data: T[];
@@ -426,7 +426,7 @@ export function DataTable<T>({
   );
 }
 
-export interface PaginationProps {
+interface PaginationProps {
   page: number; pageSize: number; total: number;
   onPageChange: (page: number) => void; onPageSizeChange?: (pageSize: number) => void;
 }
@@ -503,7 +503,7 @@ export const Pagination = memo(function Pagination({
   );
 });
 
-export interface SelectionBarProps { count: number; onClear: () => void; children: ReactNode; className?: string }
+interface SelectionBarProps { count: number; onClear: () => void; children: ReactNode; className?: string }
 
 export const SelectionBar = memo(function SelectionBar({ count, onClear, children, className }: SelectionBarProps) {
   const { t } = useT();

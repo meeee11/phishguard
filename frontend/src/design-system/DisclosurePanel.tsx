@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
-export interface DisclosurePanelProps {
+interface DisclosurePanelProps {
   title: ReactNode;
   summary?: ReactNode;
   icon?: ReactNode;

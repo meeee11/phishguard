@@ -15,7 +15,15 @@ export type WorkspaceRole = 'resource' | 'source' | 'archive' | 'rc' | 'header' 
 
 const HEADER_EXTS = new Set(['.h', '.hpp', '.hh', '.hxx']);
 const SOURCE_EXTS = new Set(['.cpp', '.cc', '.cxx']);
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico']);
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+};
 
 function extOf(p: string): string {
   const base = p.slice(p.lastIndexOf('/') + 1);
@@ -39,7 +47,12 @@ export function isWorkspaceTextFile(f: WorkspaceFile): boolean {
 }
 
 export function isImageWorkspaceFile(path: string): boolean {
-  return IMAGE_EXTS.has(extOf(path));
+  return extOf(path) in IMAGE_MIME_BY_EXT;
+}
+
+export function workspaceImageDataUrl(path: string, base64: string): string {
+  const mime = IMAGE_MIME_BY_EXT[extOf(path)] ?? 'image/png';
+  return `data:${mime};base64,${base64}`;
 }
 
 export function decodeBase64Bytes(b64: string): Uint8Array {

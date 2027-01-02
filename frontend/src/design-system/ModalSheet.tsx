@@ -21,13 +21,13 @@ interface BaseDialogProps {
   dirty?: boolean;
 }
 
-export interface ModalProps extends BaseDialogProps {
+interface ModalProps extends BaseDialogProps {
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   defaultExpanded?: boolean;
   dismissible?: boolean;
 }
 
-export interface SheetProps extends BaseDialogProps {
+interface SheetProps extends BaseDialogProps {
   width?: 'md' | 'lg' | 'xl' | 'full';
 }
 
@@ -180,7 +180,7 @@ export function Sheet({ width = 'lg', ...props }: SheetProps) {
   );
 }
 
-export interface ModalFooterProps {
+interface ModalFooterProps {
   onCancel?: () => void;
   cancelLabel?: string;
   onConfirm?: () => void;

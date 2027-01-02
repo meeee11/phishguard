@@ -4,18 +4,18 @@ import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 
-export type PageWidthVariant = 'standard' | 'narrow' | 'full';
+type PageWidthVariant = 'standard' | 'narrow' | 'full';
 const WIDTH_CLASS: Record<PageWidthVariant, string> = {
   standard: 'max-w-[var(--content-max)]', narrow: 'max-w-[var(--content-narrow)]', full: 'max-w-none',
 };
 
-export interface PageContainerProps extends HTMLAttributes<HTMLDivElement> { variant?: PageWidthVariant }
+interface PageContainerProps extends HTMLAttributes<HTMLDivElement> { variant?: PageWidthVariant }
 
 export function PageContainer({ variant = 'standard', className, ...props }: PageContainerProps) {
   return <div className={cn('@container/page mx-auto w-full px-4 py-5 sm:px-8 sm:py-6', variant === 'full' && 'py-4', WIDTH_CLASS[variant], className)} {...props} />;
 }
 
-export interface PageHeaderProps {
+interface PageHeaderProps {
   title: ReactNode; description?: ReactNode; backTo?: string; backLabel?: string;
   badge?: ReactNode; actions?: ReactNode; layout?: 'row' | 'stacked' | 'responsive'; className?: string;
 }
@@ -67,7 +67,7 @@ export function PrivacyToggle({ label, pressed, onChange }: { label: string; pre
   );
 }
 
-export interface DataSurfaceProps { toolbar?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }
+interface DataSurfaceProps { toolbar?: ReactNode; footer?: ReactNode; children: ReactNode; className?: string }
 
 export function DataSurface({ toolbar, footer, children, className }: DataSurfaceProps) {
   return (

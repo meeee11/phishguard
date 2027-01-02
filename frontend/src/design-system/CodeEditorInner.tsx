@@ -10,7 +10,7 @@ import { useT } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { cn } from '@/lib/cn';
 
-export type CodeLanguage = 'cpp' | 'html' | 'plain';
+type CodeLanguage = 'cpp' | 'html' | 'plain';
 export interface CodeEditorHandle { insertAtCursor: (text: string) => void; focus: () => void }
 export interface CodeEditorProps {
   value: string; onChange: (value: string) => void; language?: CodeLanguage;

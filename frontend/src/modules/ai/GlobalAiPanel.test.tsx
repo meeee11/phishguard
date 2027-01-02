@@ -1,7 +1,9 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CopilotStreamEvent } from '@/api/system';
+import type { streamCopilotChat } from '@/api/system';
+
+type CopilotStreamEvent = ReturnType<typeof streamCopilotChat> extends AsyncGenerator<infer E> ? E : never;
 import { zhCN } from '@/i18n/zh-CN';
 import { renderWithProviders } from '@/test/renderWithProviders';
 import { GlobalAiPanel } from './GlobalAiPanel';

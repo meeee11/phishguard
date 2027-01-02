@@ -46,7 +46,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
-export interface IconButtonProps extends Omit<ButtonProps, 'size' | 'aria-label'> {
+interface IconButtonProps extends Omit<ButtonProps, 'size' | 'aria-label'> {
   label: string;
   size?: 'iconSm' | 'icon';
 }

@@ -3,7 +3,7 @@ import * as CheckboxPrimitive from '@radix-ui/react-checkbox';
 import { Check, Minus } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
-export interface CheckboxProps {
+interface CheckboxProps {
   checked: boolean | 'indeterminate'; onCheckedChange: (checked: boolean) => void;
   id?: string; label?: ReactNode; disabled?: boolean; className?: string; 'aria-label'?: string;
 }

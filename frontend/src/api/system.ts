@@ -104,7 +104,7 @@ export interface CopilotResourceLink {
   route: string;
 }
 
-export type CopilotStreamEvent =
+type CopilotStreamEvent =
   | { type: 'tool_start'; tool_call_id: string; tool: string; args?: Record<string, unknown> }
   | { type: 'tool_result'; tool_call_id: string; tool: string; ok: boolean; summary: string; resource?: CopilotResourceLink }
   | { type: 'pending_action'; action_id: string; tool_call_id: string; tool: string; args: Record<string, unknown>; target_route: string }

@@ -495,6 +495,7 @@ export const redteam = {
   "builder.ws.replaceFile": 'Replace',
   "builder.ws.download": 'Download file',
   "builder.ws.insertPdfOpen": 'Insert PDF drop & open',
+  "builder.ws.mainEditor": 'Main behavior source editor',
   "builder.ws.contentEditor": 'Workspace file content editor',
   "builder.ws.binaryInfo": 'Binary size {size} B (Base64 {base64} chars)',
   "builder.ws.cacheL1Hint": 'Content edit repacks L1 only',

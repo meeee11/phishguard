@@ -14,7 +14,7 @@ const ALERT_STYLES: Record<AlertTone, { box: string; icon: ReactNode }> = {
   danger: { box: 'border-danger-border bg-danger-soft text-danger-ink', icon: <AlertCircle className="h-4 w-4 shrink-0" aria-hidden /> },
 };
 
-export interface AlertProps { tone?: AlertTone; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string }
+interface AlertProps { tone?: AlertTone; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string }
 
 export function Alert({ tone = 'info', title, children, action, className }: AlertProps) {
   const style = ALERT_STYLES[tone];
@@ -30,7 +30,7 @@ export function Alert({ tone = 'info', title, children, action, className }: Ale
   );
 }
 
-export interface EmptyStateProps { icon?: ReactNode; title: string; description?: string; action?: ReactNode; headingAs?: 'h1' | 'h2' | 'h3'; className?: string }
+interface EmptyStateProps { icon?: ReactNode; title: string; description?: string; action?: ReactNode; headingAs?: 'h1' | 'h2' | 'h3'; className?: string }
 
 export function EmptyState({ icon, title, description, action, headingAs = 'h3', className }: EmptyStateProps) {
   const Heading = headingAs;
@@ -58,7 +58,7 @@ export function Spinner({ size = 20, className }: { size?: number; className?: s
   return <Loader2 size={size} className={cn('animate-spin text-brand', className)} aria-hidden />;
 }
 
-export interface LoadErrorAlertProps {
+interface LoadErrorAlertProps {
   error?: unknown;
   title?: ReactNode;
   message?: ReactNode;
@@ -101,7 +101,7 @@ export function LoadNotice({ label, stale, onRetry, className }: {
   );
 }
 
-export interface QueryBoundaryProps<T = unknown> {
+interface QueryBoundaryProps<T = unknown> {
   isLoading: boolean;
   isError?: boolean;
   error: unknown;

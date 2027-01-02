@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowRight, ArrowUpCircle, BookOpen, CheckCircle2, CloudDownload, Cpu, Database,
-  ExternalLink, KeyRound, PackageCheck, RefreshCw, ShieldCheck, Trash2, Upload,
+  ArrowUpCircle, BookOpen, CloudDownload, Cpu, Database,
+  ExternalLink, KeyRound, PackageCheck, RefreshCw, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -11,7 +11,7 @@ import {
   type SystemUpdateApplyResult, type SystemUpdateOnlineCheck, type SystemUpdateStatus,
 } from '@/api/system';
 import { queryKeys } from '@/api/queryKeys';
-import { Alert, Badge, Button, Checkbox, CopyButton, Field, Input, Modal, ModalFooter, PasswordInput, QueryBoundary } from '@/design-system';
+import { Alert, Badge, Button, CopyButton, Field, Input, Modal, ModalFooter, PasswordInput, QueryBoundary } from '@/design-system';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/cn';
 import { formatBytes, formatDateTime, safeHttpUrl } from '@/lib/format';
@@ -21,9 +21,8 @@ import { useSaveShortcut } from '@/lib/useSaveShortcut';
 import { useUnsavedTabGuard } from '@/lib/useUnsavedChangesGuard';
 import { useSavedFeedback } from './settingsHooks';
 import { MetricTile, SaveActions, SettingsCard } from './settingsUi';
-
-const RESTART_POLL_INTERVAL_MS = 1500;
-const RESTART_TIMEOUT_SEC = 60;
+import { UpdateRestartBanner } from './UpdateRestartBanner';
+import { UpdateStagedPanel } from './UpdateStagedPanel';
 
 const PACK_GEN_KEY_CMD = 'cd backend && go run ./cmd/packupdate -gen-key -priv-out update-signing.key -pub-out update-signing.pub';
 const PACK_BUILD_CMD = '.\\deploy\\scripts\\build.ps1 -TargetOS windows -TargetArch amd64 -UpdatePubKey update-signing.pub -UpdatePrivKey update-signing.key -PackageUpdate';
@@ -44,79 +43,6 @@ function pubkeySourceKey(src: SystemUpdateStatus['public_key_source']) {
     case 'setting': return 'settings.update.pubkeySource.setting' as const;
     default: return 'settings.ux.notConfigured' as const;
   }
-}
-
-function UpdateRestartBanner({
-  result,
-  prevStartedAt,
-}: {
-  result: SystemUpdateApplyResult;
-  prevStartedAt: string;
-}) {
-  const { t } = useT();
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [phase, setPhase] = useState<'waiting' | 'online' | 'timeout'>('waiting');
-  const toVersion = result.to_version;
-
-  useEffect(() => {
-    if (phase !== 'waiting') return;
-    let cancelled = false;
-    const startedMs = Date.now();
-    const tickTimer = window.setInterval(() => {
-      if (cancelled) return;
-      const elapsed = Math.floor((Date.now() - startedMs) / 1000);
-      setElapsedSec(elapsed);
-      if (elapsed >= RESTART_TIMEOUT_SEC) setPhase('timeout');
-    }, 1000);
-
-    const pollTimer = window.setInterval(() => {
-      void getSystemUpdateStatus()
-        .then(next => {
-          if (cancelled) return;
-          const restarted = prevStartedAt
-            ? next.started_at !== prevStartedAt
-            : next.current.version === toVersion;
-          if (restarted) setPhase('online');
-        })
-        .catch(() => { /* Server is still restarting; keep polling. */ });
-    }, RESTART_POLL_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(tickTimer);
-      window.clearInterval(pollTimer);
-    };
-  }, [phase, prevStartedAt, toVersion]);
-
-  useEffect(() => {
-    if (phase !== 'online') return;
-    const reloadTimer = window.setTimeout(() => { window.location.reload(); }, 1500);
-    return () => window.clearTimeout(reloadTimer);
-  }, [phase]);
-
-  return (
-    <Alert
-      tone={phase === 'online' ? 'success' : phase === 'timeout' ? 'warning' : 'info'}
-      title={
-        phase === 'online'
-          ? t('settings.update.restartedOk', { version: toVersion })
-          : phase === 'timeout'
-            ? t('settings.update.restartTimeout')
-            : t('settings.update.restartingTitle')
-      }
-      action={(
-        <Button size="xs" variant="secondary" onClick={() => window.location.reload()}>
-          <RefreshCw className="size-3.5" />{t('settings.update.manualReload')}
-        </Button>
-      )}
-    >
-      {phase === 'waiting' && (
-        result.backup_file
-          ? t('settings.update.restartingDesc', { backup: result.backup_file, version: toVersion, seconds: elapsedSec })
-          : t('settings.update.restartingNoBackup', { version: toVersion, seconds: elapsedSec })
-      )}
-    </Alert>
-  );
 }
 
 export function SystemUpdateSection() {
@@ -411,107 +337,22 @@ export function SystemUpdateSection() {
                 </Button>
               </div>
             ) : (
-              <div className="space-y-4 rounded-xl border border-brand-border/70 bg-surface-muted/25 p-4">
-                {/* Version transition header */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-sm font-semibold text-ink-secondary">
-                      {status.current.version}
-                    </span>
-                    <ArrowRight className="size-4 text-brand-ink" aria-hidden />
-                    <span className="rounded-md border border-brand-border bg-brand-soft px-2.5 py-1 font-mono text-sm font-semibold text-brand-ink">
-                      {staged.manifest.version}
-                    </span>
-                    <span className="text-xs text-ink-muted">
-                      {staged.filename} · {formatBytes(staged.manifest.binary_size)}
-                    </span>
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    loading={discardMutation.isPending}
-                    disabled={applyMutation.isPending || Boolean(restarting)}
-                    onClick={() => discardMutation.mutate()}
-                  >
-                    <Trash2 className="size-3.5" />{t('settings.update.discardBtn')}
-                  </Button>
-                </div>
-
-                {/* 4 cryptographic & probe verification badges */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge size="sm" tone="success"><ShieldCheck className="size-3" />{t('settings.update.checkSig')}</Badge>
-                  <Badge size="sm" tone="success"><CheckCircle2 className="size-3" />{t('settings.update.checkPlatform')} ({staged.manifest.os}/{staged.manifest.arch})</Badge>
-                  <Badge size="sm" tone="success"><CheckCircle2 className="size-3" />{t('settings.update.checkSha')}</Badge>
-                  <Badge size="sm" tone="success"><CheckCircle2 className="size-3" />{t('settings.update.checkProbe')}</Badge>
-                </div>
-
-                <div className="grid gap-1.5 rounded-lg border border-border/80 bg-surface px-3 py-2 font-mono text-[11px] text-ink-secondary">
-                  <div className="break-all">SHA-256: {staged.manifest.binary_sha256}</div>
-                  {staged.preflight.disk_available_bytes > 0 && (
-                    <div className="font-sans text-ink-muted">
-                      {t('settings.update.diskAvail', { size: formatBytes(staged.preflight.disk_available_bytes) })}
-                    </div>
-                  )}
-                </div>
-
-                {staged.manifest.notes && (
-                  <div className="space-y-1">
-                    <div className="text-xs font-medium text-ink-secondary">{t('settings.update.notesLabel')}</div>
-                    <pre className="max-h-40 overflow-y-auto rounded-lg border border-border bg-surface p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-ink">
-                      {staged.manifest.notes}
-                    </pre>
-                  </div>
-                )}
-
-                {hasActiveWorkloads && (
-                  <Alert tone="warning">
-                    <span className="inline-flex items-center gap-1.5">
-                      <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-                      {t('settings.update.activeWorkloadWarn', {
-                        campaigns: staged.preflight.running_campaigns,
-                        sites: staged.preflight.running_sites,
-                        listeners: staged.preflight.running_listeners,
-                      })}
-                    </span>
-                  </Alert>
-                )}
-
-                {/* Password verification & confirm */}
-                <div className="space-y-3 border-t border-border pt-3">
-                  <Field label={t('settings.update.passwordLabel')} required>
-                    <PasswordInput
-                      showCapsLockHint
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      placeholder={t('settings.update.passwordPh')}
-                      wrapperClassName="max-w-sm"
-                      className="bg-surface"
-                    />
-                  </Field>
-
-                  {needsDowngradeAck && (
-                    <Checkbox
-                      checked={allowDowngrade}
-                      onCheckedChange={setAllowDowngrade}
-                      label={t('settings.update.allowDowngradeLabel')}
-                    />
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={!canApply}
-                      loading={applyMutation.isPending}
-                      onClick={() => applyMutation.mutate()}
-                    >
-                      <ArrowUpCircle className="size-3.5" />
-                      {applyMutation.isPending ? t('settings.update.applyingBtn') : t('settings.update.applyBtn')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
+              <UpdateStagedPanel
+                currentVersion={status.current.version}
+                staged={staged}
+                password={password}
+                allowDowngrade={allowDowngrade}
+                canApply={canApply}
+                needsDowngradeAck={needsDowngradeAck}
+                hasActiveWorkloads={hasActiveWorkloads}
+                discardPending={discardMutation.isPending}
+                applyPending={applyMutation.isPending}
+                restarting={Boolean(restarting)}
+                onPasswordChange={setPassword}
+                onAllowDowngradeChange={setAllowDowngrade}
+                onDiscard={() => discardMutation.mutate()}
+                onApply={() => applyMutation.mutate()}
+              />
             )}
           </div>
         </SettingsCard>

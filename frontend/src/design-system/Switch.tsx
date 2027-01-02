@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import * as SwitchPrimitive from '@radix-ui/react-switch';
 import { cn } from '@/lib/cn';
 
-export interface SwitchProps {
+interface SwitchProps {
   checked: boolean; onCheckedChange: (checked: boolean) => void;
   id?: string; label?: ReactNode; disabled?: boolean; className?: string; 'aria-label'?: string;
 }

@@ -9,7 +9,7 @@ export interface ActionMenuItem {
   label: string; icon?: ReactNode; onSelect: () => void; tone?: 'default' | 'danger';
   disabled?: boolean; separatorBefore?: boolean;
 }
-export interface ActionMenuProps {
+interface ActionMenuProps {
   items: ActionMenuItem[]; trigger?: ReactNode; ariaLabel?: string; align?: 'start' | 'center' | 'end';
 }
 
